@@ -559,8 +559,8 @@ pub(crate) fn drive_tick(
             }
             for i in 1..opponents.standings.len() {
                 // Stopped by the AI's retire drive: terminal damage, stuck,
-                // failure or damage (AUTHORED: the original keeps the entry
-                // racing until the race is finalised).
+                // failure or damage. The native choreographer consumes
+                // the same request and marks the vehicle out (0x4047E0).
                 if opponents.drivers[i - 1].removal_requested()
                     && opponents.standings.status(i) == Status::Racing
                 {
@@ -680,6 +680,13 @@ pub(crate) fn drive_tick(
     }
 }
 
+type DriveActionScreens<'w> = (
+    Option<Res<'w, front_end::FrontEnd>>,
+    Option<Res<'w, pause_menu::PauseMenu>>,
+    Option<Res<'w, post_race::PostRace>>,
+    Option<ResMut<'w, touge_event::TougeEvent>>,
+);
+
 pub(crate) fn drive_actions(
     mut driving: ResMut<Driving>,
     input: Res<ButtonInput<KeyCode>>,
@@ -687,7 +694,7 @@ pub(crate) fn drive_actions(
     mut exit: MessageWriter<AppExit>,
     mut trial: Option<ResMut<time_trial::Trial>>,
     replay: Option<Res<replay::Replay>>,
-    (front, pause): (Option<Res<front_end::FrontEnd>>, Option<Res<pause_menu::PauseMenu>>),
+    (front, pause, post, mut touge): DriveActionScreens,
 ) {
     // A replay owns the keys while it plays, the front end before the race.
     if replay.is_some_and(|r| r.owns_input())
@@ -696,8 +703,8 @@ pub(crate) fn drive_actions(
     {
         return;
     }
-    if input.just_pressed(KeyCode::KeyR) {
-        restart(&mut driving, trial.as_deref_mut());
+    if input.just_pressed(KeyCode::KeyR) && !post.as_ref().is_some_and(|p| p.shows_touge_legs() && p.active()) {
+        touge_event::restart_event(&mut driving, trial.as_deref_mut(), post.as_deref(), touge.as_deref_mut());
     }
     // F after the player's finish: "Finish Race" ends the race now; cars
     // still racing are estimated or, below 5 mph, retired [V 0x90FCD0].
@@ -745,7 +752,7 @@ pub(crate) fn log_reset(segment: u64, tick: u64, event: &grid_tools::source_vehi
     }
 }
 
-/// Restart Race / R: the whole event from its start (`StateRestartRace`):
+/// Reset the selected run to its grid:
 /// every car, the shared world with its props, damage, the AI field and
 /// race manager, timing and the countdown.
 pub(crate) fn restart(driving: &mut Driving, trial: Option<&mut time_trial::Trial>) {

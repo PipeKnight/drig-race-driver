@@ -236,7 +236,17 @@ pub(crate) fn start_driving(
             }));
             let standings = match run_finish {
                 Some(finish) => {
-                    grid_tools::race::Standings::new_run(&ai.line, start, finish, &positions)
+                    let standings = grid_tools::race::Standings::new_run(&ai.line, start, finish, &positions);
+                    if pro_touge
+                        && let Some(estimator) = grid_tools::virtual_race::free_run_estimator(
+                            root, route.path(), "legal_touge", difficulty,
+                        )?
+                        && let Some(line) = grid_tools::race::run_estimate_line(root, route, progress.total_distance)?
+                    {
+                        standings.with_run_estimator(estimator, line, &positions)
+                    } else {
+                        standings
+                    }
                 }
                 None => {
                     let standings = grid_tools::race::Standings::new(

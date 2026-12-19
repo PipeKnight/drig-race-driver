@@ -91,6 +91,9 @@ pub struct Fade {
     pub loading: bool,
     start: Option<Start>,
     leaving: Option<Next>,
+    // AppExit is sent in First, but the outgoing app still runs Update and
+    // Last. Keep it closed to input and race progression through that frame.
+    exit_sent: bool,
     /// The go marker was written; waiting for the next process.
     handed: bool,
     waited: f32,
@@ -112,6 +115,7 @@ impl Fade {
             loading: start == Some(Start::Race),
             start,
             leaving: None,
+            exit_sent: false,
             handed: false,
             waited: 0.,
             frames: 0,
@@ -363,6 +367,10 @@ impl Leave<'_> {
 
     /// Back to the menu when the race came from it, else closes the app.
     pub fn event(&mut self) {
+        self.event_at(Speed::Normal, "leave_event");
+    }
+
+    pub(crate) fn event_at(&mut self, speed: Speed, reason: &str) {
         let Some(fade) = self.fade.as_mut() else {
             crate::event_menu::leave(&mut self.exit, self.from_menu.is_some());
             return;
@@ -376,7 +384,7 @@ impl Leave<'_> {
         } else {
             Next::Close
         };
-        fade.leave(next, Speed::Normal, "leave_event");
+        fade.leave(next, speed, reason);
     }
 
     /// Return to the garage without submitting the current Career race.
@@ -466,6 +474,9 @@ fn finish(
     borders: Option<ResMut<Borders>>,
     mut exit: MessageWriter<AppExit>,
 ) {
+    if fade.exit_sent {
+        return;
+    }
     let Some(next) = fade.leaving else {
         return;
     };
@@ -490,7 +501,7 @@ fn finish(
         _ => {
             log_line!("screen_transition version=1 event=exit next={next:?}");
             exit_with(next, &mut exit);
-            fade.leaving = None;
+            fade.exit_sent = true;
             return;
         }
     };
@@ -514,7 +525,7 @@ fn finish(
         if let Err(error) = handed {
             warn!("hand-off failed, exiting at once: {error}");
             exit_with(next, &mut exit);
-            fade.leaving = None;
+            fade.exit_sent = true;
             return;
         }
         allow_foreground();
@@ -528,7 +539,7 @@ fn finish(
     };
     let Some(ready) = ready else {
         exit_with(next, &mut exit);
-        fade.leaving = None;
+        fade.exit_sent = true;
         return;
     };
     fade.waited += time.delta_secs();
@@ -540,7 +551,7 @@ fn finish(
             fade.waited
         );
         exit_with(next, &mut exit);
-        fade.leaving = None;
+        fade.exit_sent = true;
     }
 }
 
@@ -1344,6 +1355,27 @@ mod tests {
         fade.leave(Next::Code(21), Speed::Quick, "test");
         assert_eq!(fade.leaving, Some(Next::Close));
         assert_eq!(fade.frame(), frame);
+    }
+
+    #[test]
+    fn a_dispatched_exit_keeps_the_outgoing_app_closed_until_teardown() {
+        let mut fade = Fade::clear();
+        fade.leave(Next::Close, Speed::Quick, "test");
+        fade.advance_exact(1.);
+        let mut app = App::new();
+        app.insert_resource(fade)
+            .init_resource::<Time<Real>>()
+            .add_systems(First, finish)
+            .add_systems(Update, |mut fade: ResMut<Fade>| {
+                assert!(fade.leaving());
+                fade.leave(Next::Code(21), Speed::Normal, "late input");
+                assert_eq!(fade.next(), Some(Next::Close));
+            });
+        app.update();
+        assert!(matches!(app.should_exit(), Some(AppExit::Success)));
+        app.world_mut().resource_mut::<Messages<AppExit>>().clear();
+        app.update();
+        assert!(app.should_exit().is_none());
     }
 
     #[test]

@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1610](log/F1610.md) | 2026-12-19 | Keep separate leg results and close paired events once |
 | [F1609](log/F1609.md) | 2026-12-19 | Correct nested foliage transforms and test vehicle wake exposure |
 | [F1608](log/F1608.md) | 2026-12-19 | Check projected garage controls and focused row lighting |
 | [F1607](log/F1607.md) | 2026-12-19 | Animate nearby foliage from the active scene wind |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1553](log/F1553.md) | 2026-12-17 | Row 442: precomputed prop shape reach measured, rejected |
 | [F1552](log/F1552.md) | 2026-12-17 | Scripted wreck restart exercised live (row 443) |
 | [F1551](log/F1551.md) | 2026-12-17 | Main CI Clippy: cockpit ownership pass |
-| [F1550](log/F1550.md) | 2026-12-17 | Pipeline warm-up: dither variants only for meshes that can fade (row 393) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

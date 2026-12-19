@@ -1849,6 +1849,7 @@ fn starting_event(merged: &[(String, String)], dir: &std::path::Path) -> Vec<(St
 
 #[derive(Resource)]
 struct Saving {
+    game_root: PathBuf,
     settings: PathBuf,
     profile: PathBuf,
 }
@@ -2121,6 +2122,7 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     app.insert_resource(menu)
         .insert_resource(labels)
         .insert_resource(Saving {
+            game_root: root,
             settings: data.join("settings.ini"),
             profile: data.join(PROFILE),
         })
@@ -2562,6 +2564,22 @@ fn go(
     crate::settings::write_replacing(&saving.settings, new)
         .map_err(|e| format!("{}: {e}", saving.settings.display()))?;
     let mut race = crate::settings::with_driver_aids(&profile(kind, choice), &aids);
+    if matches!(kind, Kind::Touge | Kind::ProTouge) {
+        match touge_opponent(&saving.game_root, choice) {
+            Ok(opponent) => {
+                race = crate::settings::with_keys(&race, "game", &[
+                    ("opponent_cars", Some(opponent.car.to_string())),
+                    ("opponent_liveries", opponent.livery_index.map(|index| index.to_string())),
+                    ("opponent_drivers", opponent.driver.map(|driver| driver.to_string())),
+                ]);
+            }
+            Err(error) => {
+                // Stand-ins and custom routes outside the installed pool
+                // still race against the caller's car.
+                warn!("Race Day Touge field unavailable: {error}");
+            }
+        }
+    }
     if choice.livery == Livery::Team
         && let Some(design) = team_design
     {
@@ -2573,6 +2591,16 @@ fn go(
     crate::settings::write_replacing(&saving.profile, race)
         .map_err(|e| format!("{}: {e}", saving.profile.display()))?;
     Ok(())
+}
+
+/// Draw the two-car free-race field once. The hosted profile carries the
+/// same opponent through setup, both leg runtimes, restart and Results.
+fn touge_opponent(root: &Path, choice: &Choice) -> Result<grid_tools::series::Entry, Box<dyn std::error::Error>> {
+    let route = route::Route::new(&choice.route)?;
+    let car = Car::new(&choice.car)?;
+    let seed = crate::car_load::series_seed(None);
+    grid_tools::series::Event::prepare(root, &choice.key, &route, Some(&car), Some(1), true, seed)?
+        .opponents.into_iter().next().ok_or_else(|| "missing opponent in the Touge field".into())
 }
 
 #[allow(clippy::type_complexity)]

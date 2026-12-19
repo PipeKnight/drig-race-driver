@@ -17,7 +17,7 @@ pub(crate) fn install_player_screens(
     profile: &settings::Settings,
     input_settings: &input::Settings,
     drive_touch: Option<Option<tilt::Settings>>,
-    opponent_drivers: &[Option<i32>],
+    entrants: post_race::ResultEntrants<'_>,
     trial_laps: Option<u32>,
     career_result: &Option<PathBuf>,
     #[cfg_attr(not(any(windows, target_os = "android", target_os = "macos")), allow(unused_variables, reason = "force feedback only"))]
@@ -60,19 +60,22 @@ pub(crate) fn install_player_screens(
         );
     }
     let labels = pause_menu::Labels::load(root);
-    if !opponent_drivers.is_empty() || profile.results_team.is_some() {
-        let roster = post_race::DriverRoster::load(root, profile, opponent_drivers, &labels);
-        // The race HUD names the drivers the event's roster put on the
-        // grid; a profile alias keeps its place (docs/SERIES.md "Grid fill").
-        if let Some(opponents) = driving.opponents.as_mut() {
-            for (car, name) in opponents.names.iter_mut().enumerate().skip(1) {
-                if let Some(roster_name) = roster.name(car) {
-                    *name = roster_name.to_owned();
-                }
+    let staged = app.world().get_resource::<race_start::drift_stage::Stage>();
+    let roster = if staged.is_some() {
+        post_race::DriverRoster::with_staged_rival(root, profile, &labels, entrants, staged)
+    } else {
+        post_race::DriverRoster::load(root, profile, &labels, entrants)
+    };
+    // The race HUD names the drivers the event's roster put on the
+    // grid; a profile alias keeps its place (docs/SERIES.md "Grid fill").
+    if let Some(opponents) = driving.opponents.as_mut() {
+        for (car, name) in opponents.names.iter_mut().enumerate().skip(1) {
+            if let Some(roster_name) = roster.name(car) {
+                *name = roster_name.to_owned();
             }
         }
-        app.insert_resource(roster);
     }
+    app.insert_resource(roster);
     // The original's overlay fade and loading screen
     // (docs/SCREEN_FLOW.md): black with "Loading" until the
     // pipelines are warm, then the race fades in.
@@ -80,6 +83,9 @@ pub(crate) fn install_player_screens(
         transition::install(app, labels.get("loading"), transition::Start::Race);
     }
     pause_menu::install(app, menu, labels);
+    if let Err(error) = race_start::install_intro_panels(app, root, profile, driving) {
+        warn!("Staged intro panels unavailable for {}: {error}", route.path());
+    }
     perf_test::install(app);
     adpf::install(app);
     // Android: the mobile preset (lower render resolution).
@@ -115,7 +121,15 @@ pub(crate) fn install_player_screens(
         app,
         profile.osd_fps.unwrap_or(cfg!(target_os = "android")),
     );
-    let results_mode = if standard_grid && profile.time_limit.is_none() {
+    let race_day_touge = from_menu && career_result.is_none()
+        && profile.discipline.as_deref() == Some("pro_touge");
+    let race_day_drift = from_menu && career_result.is_none()
+        && matches!(profile.discipline.as_deref(), Some("drift_battle" | "drift_freestyle" | "drift_grand_prix"));
+    let results_mode = if race_day_touge {
+        post_race::ResultsMode::RaceDayTouge
+    } else if race_day_drift {
+        post_race::ResultsMode::RaceDayDrift
+    } else if standard_grid && profile.time_limit.is_none() {
         if career_result.is_some() {
             profile.career_results_more_races.map_or(post_race::ResultsMode::Other, |has_next_race| {
                 // Career's Pro Mode selection is not exposed yet.
@@ -129,7 +143,10 @@ pub(crate) fn install_player_screens(
     } else {
         post_race::ResultsMode::Other
     };
-    post_race::install(app, variant, standard_grid, results_mode);
+    let race_day_freestyle = race_day_drift && profile.discipline.as_deref() == Some("drift_freestyle");
+    post_race::install(app, variant, standard_grid || race_day_touge || race_day_freestyle, results_mode);
+    app.world_mut().resource_mut::<post_race::PostRace>().race_day_drift_gp =
+        from_menu && career_result.is_none() && profile.discipline.as_deref() == Some("drift_grand_prix");
     if standard_grid {
         match post_race::ResultsCamera::load(
             root, route, driving.runtime.track(), format!("slot_{player_slot:02}").as_bytes(),
@@ -138,10 +155,8 @@ pub(crate) fn install_player_screens(
             Err(error) => warn!("Results camera unavailable for {}: {error}", route.path()),
         }
     }
-    // A Drift GP with its pair staged (race_start::drift_stage) plays the
-    // results scene on the same pair.
-    if let Err(error) = post_race::drift_scene::install(app, root, route, driving.runtime.track()) {
-        warn!("Drift GP results scene unavailable for {}: {error}", route.path());
+    if let Err(error) = post_race::drift_scene::install(app, root, route, driving, profile, race_day_touge) {
+        warn!("Staged results scene unavailable for {}: {error}", route.path());
     }
     match post_race::StatsCamera::load(root) {
         Ok(camera) => { app.insert_resource(camera); }

@@ -7,7 +7,7 @@
 //!   "Virtual race not initialised", "Competitor not in virtual race",
 //!   `virtualRace::updateVirtualLapBaseResult`) at race world +0x21A0 →
 //!   +0xF2D8;
-//! - its set-up from the event (0x646320 free race, 0x646A90 career): the
+//! - its set-up from the event (0x646320 career, 0x646A90 free race): the
 //!   `difficulty` row's `base_time_factor` (+0x10), `top_time_factor`
 //!   (+0x14) and `performance_variance` (+0x18) [V row reader 0x60A7B0], the
 //!   track pool's `base_result_list` summed into +0x20 and the format's
@@ -233,7 +233,7 @@ pub struct VirtualRace {
 }
 
 impl VirtualRace {
-    /// The set-up of 0x646320 for a free-race track pool row (`None`: no
+    /// The set-up of 0x646A90 for a free-race track pool row (`None`: no
     /// base results, every estimate is 0).
     pub fn new(pool: Option<&Pool>, difficulty: &Difficulty, seed: u32) -> Self {
         Self {
@@ -369,6 +369,17 @@ impl LapEstimator {
         }
     }
 
+    /// The nonempty `base_result_list` from the selected pool (0x680CE0).
+    fn from_pool_sectors(sectors: &[f32], difficulty: &Difficulty, seed: u32) -> Self {
+        let mut estimator = Self::new(0., difficulty, seed);
+        estimator.sector_count = sectors.len() as u32;
+        for (slot, &sector) in estimator.sectors.iter_mut().zip(sectors) {
+            *slot = micros(f64::from(sector));
+            estimator.base += *slot;
+        }
+        estimator
+    }
+
     /// 0x67D6C0 for a competitor of `skill`: U(clamp(1 − (skill + v/2)),
     /// clamp(1 − (skill − v/2))).
     fn draw(&mut self, skill: f32) -> f32 {
@@ -471,21 +482,7 @@ impl LapEstimator {
 /// table order [I]), [`NO_WORLD_RECORD`] without one. `route` is
 /// `tracks/{folder}/{file}/{route}`.
 pub fn world_record(db: &grid_formats::database::Database, route: &str) -> f32 {
-    let parts: Vec<&str> = route.split('/').collect();
-    let [_, folder, file, layout] = parts[..] else {
-        return NO_WORLD_RECORD;
-    };
-    let eq = |r: &grid_formats::database::Row<'_>, col: &str, v: &str| {
-        r.text(col).is_some_and(|t| t.eq_ignore_ascii_case(v))
-    };
-    let model = db.table("track_model").and_then(|t| {
-        t.rows()
-            .find(|m| {
-                eq(m, "folder_string", folder) && eq(m, "file_string", file) && eq(m, "route_string", layout)
-            })
-            .and_then(|m| m.int("id"))
-    });
-    model
+    track_model_id(db, route)
         .and_then(|id| {
             db.table("world_record")?
                 .rows()
@@ -493,6 +490,51 @@ pub fn world_record(db: &grid_formats::database::Database, route: &str) -> f32 {
                 .and_then(|r| r.float("world_record"))
         })
         .unwrap_or(NO_WORLD_RECORD)
+}
+
+fn track_model_id(db: &grid_formats::database::Database, route: &str) -> Option<i32> {
+    let mut parts = route.split('/');
+    let (_, folder, file, layout) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() {
+        return None;
+    }
+    let eq = |r: &grid_formats::database::Row<'_>, col: &str, v: &str| {
+        r.text(col).is_some_and(|t| t.eq_ignore_ascii_case(v))
+    };
+    db.table("track_model")?
+        .rows()
+        .find(|m| {
+            eq(m, "folder_string", folder) && eq(m, "file_string", file) && eq(m, "route_string", layout)
+        })
+        .and_then(|m| m.int("id"))
+}
+
+/// 0x646A90/0x680CE0: build a free race's estimator from its selected pool
+/// row. An experimental route outside that pool has no authored estimator.
+pub fn free_run_estimator(
+    root: &std::path::Path,
+    route: &str,
+    pool: &str,
+    ai_ratio: f32,
+) -> Result<Option<LapEstimator>, Box<dyn std::error::Error>> {
+    let db = crate::read_database(root)?;
+    let Some(model) = track_model_id(&db, route) else {
+        return Ok(None);
+    };
+    let Some(pool) = db.table("free_race_track_pool").and_then(|table| {
+        table.rows().find(|r| r.int("track_model_id") == Some(model) && r.text("name") == Some(pool))
+    }) else {
+        return Ok(None);
+    };
+    let row = difficulty(2, crate::flashback::star_level(ai_ratio));
+    let Some(list) = pool.text("base_result_list").filter(|list| !list.trim().is_empty()) else {
+        return Ok(Some(LapEstimator::new(world_record(&db, route), row, 0x5eed)));
+    };
+    let sectors = list.split(',').map(|value| value.trim().parse::<f32>()).collect::<Result<Vec<_>, _>>()?;
+    if sectors.len() > 4 || sectors.iter().any(|value| !value.is_finite() || *value < 0.) {
+        return Err(format!("invalid free-race base results for {route}: {list}").into());
+    }
+    Ok(Some(LapEstimator::from_pool_sectors(&sectors, row, 0x5eed)))
 }
 
 /// [`world_record`] from the game's `database/schema.bin` and

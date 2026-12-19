@@ -70,6 +70,7 @@ pub(crate) struct SpeechSound {
 pub(crate) struct SpeechSource {
     commands: std::sync::Mutex<Option<Receiver<Command>>>,
     group_db: Arc<[AtomicU32; 2]>,
+    playback: Option<Arc<AtomicU32>>,
 }
 pub(crate) struct Decoder {
     commands: Option<Receiver<Command>>,
@@ -81,13 +82,28 @@ pub(crate) struct Decoder {
     value: f32,
     channel: usize,
     count: usize,
+    playback: Option<Arc<AtomicU32>>,
 }
+
+const VOICE_IDLE: u32 = 1;
+const VOICE_QUEUED: u32 = 2;
+const VOICE_PLAYING: u32 = 3;
+/// `0x57DFC0` ignores a cue after it has spent over ten seconds busy.
+const INTRO_BUSY_LIMIT: f32 = 10.;
+
 impl Decoder {
+    fn playback(&self, value: u32) {
+        if let Some(state) = &self.playback {
+            state.store(value, Ordering::Relaxed);
+        }
+    }
+
     fn sample(&mut self) -> f32 {
         let Some((line, _)) = &self.line else { return 0. };
         let i = self.at as usize;
         if i + 1 >= line.len() {
             self.line = None;
+            self.playback(VOICE_IDLE);
             return 0.;
         }
         // 32 kHz to the output rate, linear [I: the backend's resampler is not reconstructed].
@@ -108,8 +124,12 @@ impl Iterator for Decoder {
                             Command::Play(line, pa) => {
                                 self.line = Some((line, pa));
                                 self.at = 0.;
+                                self.playback(VOICE_PLAYING);
                             }
-                            Command::Stop => self.line = None,
+                            Command::Stop => {
+                                self.line = None;
+                                self.playback(VOICE_IDLE);
+                            }
                         }
                     }
                 }
@@ -141,9 +161,14 @@ impl Source for Decoder {
 impl Decodable for SpeechSource {
     type Decoder = super::voice_out::Tapped<Decoder>;
     fn decoder(&self) -> Self::Decoder {
+        let commands = self.commands.lock().ok().and_then(|mut c| c.take());
+        let playback = commands.as_ref().and(self.playback.clone());
+        if let Some(state) = &playback {
+            state.store(VOICE_IDLE, Ordering::Relaxed);
+        }
         super::voice_out::Tapped::new(Decoder {
             // One decoder owns the queue; a second decoder plays nothing.
-            commands: self.commands.lock().ok().and_then(|mut c| c.take()),
+            commands,
             group_db: self.group_db.clone(),
             line: None,
             at: 0.,
@@ -151,6 +176,7 @@ impl Decodable for SpeechSource {
             value: 0.,
             channel: 0,
             count: 0,
+            playback,
         })
     }
 }
@@ -195,12 +221,12 @@ pub(crate) fn install(
     open_cockpit: bool,
 ) -> Result<(), String> {
     let rules = Arc::new(Rules::load(&root)?);
-    app.add_audio_source::<SpeechSource>();
     let (commands, receiver) = channel();
     let group_db = Arc::new([AtomicU32::new(audio_mix::SILENT.to_bits()), AtomicU32::new(audio_mix::SILENT.to_bits())]);
     let source = SpeechSource {
         commands: std::sync::Mutex::new(Some(receiver)),
         group_db: group_db.clone(),
+        playback: None,
     };
     let lines = rules.messages.iter().filter(|m| rules.events[m.event].on).count();
     let mut manager = Manager::new(rules, SEED);
@@ -238,20 +264,136 @@ pub(crate) fn install(
         crowd: Vec::new(),
         statuses: Vec::new(),
     })
-    .insert_resource(PendingSource(Some(source)))
-    .add_systems(Startup, start)
     .add_systems(FixedUpdate, tick.after(super::drive_tick));
+    queue_source(app, source);
     println!("speech_audio version=1 event=queued rate={RATE} line_rate={} language={LANGUAGE} events={} messages={lines} group=Codriver", speech::LINE_RATE, speech::SLICE.join(","));
     Ok(())
 }
 
 #[derive(Resource)]
-struct PendingSource(Option<SpeechSource>);
+struct PendingSource(Vec<SpeechSource>);
+
+fn queue_source(app: &mut App, source: SpeechSource) {
+    if let Some(mut pending) = app.world_mut().get_resource_mut::<PendingSource>() {
+        pending.0.push(source);
+    } else {
+        app.add_audio_source::<SpeechSource>()
+            .insert_resource(PendingSource(vec![source]))
+            .add_systems(Startup, start);
+    }
+}
 
 fn start(mut commands: Commands, mut pending: ResMut<PendingSource>, mut assets: ResMut<Assets<SpeechSource>>) {
-    if let Some(source) = pending.0.take() {
+    for source in pending.0.drain(..) {
         // ONCE: the decoder never ends (F482).
         commands.spawn((AudioPlayer(assets.add(source)), PlaybackSettings::ONCE));
+    }
+}
+
+/// Direct external speech for a scripted race intro (0x445220 → 0x42FDD0).
+/// It shares the Codriver output and trim, independently of conditional radio.
+#[derive(Resource)]
+pub(crate) struct IntroVoice {
+    line: Line,
+    samples: Option<Arc<[i16]>>,
+    commands: Sender<Command>,
+    group_db: Arc<[AtomicU32; 2]>,
+    playback: Arc<AtomicU32>,
+    table: Option<Arc<Table>>,
+    elapsed: f32,
+    requested: bool,
+    talking: bool,
+}
+
+pub(crate) fn install_intro(
+    app: &mut App,
+    root: &std::path::Path,
+    table: Option<Arc<Table>>,
+    cue: &str,
+    seed: u32,
+) -> Result<(), String> {
+    let bytes = grid_formats::game_fs::read(root.join("audio/audioEventSpeech.bin"))
+        .map_err(|error| error.to_string())?;
+    let bank = speech::Bank::parse(&bytes)?;
+    let speech = bank.speeches.into_iter().find(|line| line.name == cue && !line.variations.is_empty())
+        .ok_or_else(|| format!("intro speech {cue} missing from the bank"))?;
+    let index = grid_tools::series::Mt::new(seed).range(0, speech.variations.len() as u32) as usize;
+    let line = Line { message: speech.name, folder: speech.folder, file: speech.variations[index].clone(), pa: false };
+    let path = line.path(root, LANGUAGE);
+    let bytes = grid_formats::game_fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let (samples, tail) = bytes.as_chunks::<2>();
+    if !tail.is_empty() || samples.len() < 2 {
+        return Err(format!("invalid intro speech PCM: {}", path.display()));
+    }
+    let samples = samples.iter().map(|b| i16::from_le_bytes(*b)).collect();
+    let (commands, receiver) = channel();
+    let group_db = Arc::new([AtomicU32::new(audio_mix::SILENT.to_bits()), AtomicU32::new(audio_mix::SILENT.to_bits())]);
+    let playback = Arc::new(AtomicU32::new(0));
+    queue_source(app, SpeechSource {
+        commands: std::sync::Mutex::new(Some(receiver)),
+        group_db: group_db.clone(),
+        playback: Some(playback.clone()),
+    });
+    app.insert_resource(IntroVoice {
+        line, samples: Some(samples), commands, group_db, playback, table,
+        elapsed: 0., requested: false, talking: false,
+    });
+    Ok(())
+}
+
+impl IntroVoice {
+    pub(crate) fn start(&mut self) {
+        let Some(samples) = self.samples.take() else { return };
+        // A disabled audio plugin never installs this resource. A backend
+        // without an output device never creates the decoder.
+        if self.playback.compare_exchange(VOICE_IDLE, VOICE_QUEUED, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+            return;
+        }
+        self.requested = self.commands.send(Command::Play(samples, false)).is_ok();
+        if self.requested {
+            log_line!("speech_intro event=play cue={} file={}/{}", self.line.message, self.line.folder, self.line.file);
+        }
+    }
+
+    pub(crate) fn advance(&mut self, dt: f32) -> bool {
+        let busy = self.requested && self.playback.load(Ordering::Relaxed) >= VOICE_QUEUED;
+        if busy {
+            self.elapsed += dt;
+        }
+        busy && self.elapsed <= INTRO_BUSY_LIMIT
+    }
+
+    pub(crate) fn update(
+        &mut self,
+        listening: &super::engine_sound::Listening,
+        mode: Option<&super::engine_sound::AudioMode>,
+        active: bool,
+    ) {
+        if !self.requested {
+            return;
+        }
+        let state = self.playback.load(Ordering::Relaxed);
+        let playing = active && state == VOICE_PLAYING;
+        if let Some(Ok(mut mix)) = mode.map(|mode| mode.0.lock()) {
+            if playing && !self.talking && mix.mode() != audio_mix::INTRO {
+                self.talking = mix.set_tied(audio_mix::TALKING);
+            } else if !playing && self.talking {
+                mix.release();
+                self.talking = false;
+            }
+        }
+        let trim = listening.speech_trim();
+        let level = self.table.as_ref().map_or(-9. + trim, |table| {
+            listening.modes().group_db(table, listening.camera(), CODRIVER, trim)
+        });
+        self.group_db[0].store(level.to_bits(), Ordering::Relaxed);
+        if !active || state == VOICE_IDLE {
+            self.requested = false;
+            if state != VOICE_IDLE {
+                let _ = self.commands.send(Command::Stop);
+            }
+            log_line!("speech_intro event={} cue={}", if active { "complete" } else { "stop" }, self.line.message);
+        }
     }
 }
 
@@ -370,7 +512,11 @@ fn tick(
     touge: Option<Res<super::touge_event::TougeEvent>>,
     derby: Option<Res<super::demolition_event::DemolitionEvent>>,
     flashback: Option<Res<super::flashback::Flashback>>,
+    intro: Option<Res<IntroVoice>>,
 ) {
+    if intro.as_ref().is_some_and(|intro| intro.requested) {
+        return;
+    }
     let sound = &mut *sound;
     let now = (driving.segment, driving.runtime.ticks);
     let time = now.1 as f64 * f64::from(DELTA);

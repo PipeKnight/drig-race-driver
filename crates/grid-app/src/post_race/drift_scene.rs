@@ -14,17 +14,26 @@
 //! The two scores count in float [`Counter`]s with the original's tick
 //! sounds (a loop while counting, a finish tick), and the result plays the
 //! winner/loser stingers from the panels' `show_winner_loser` keys.
-//! Not ported: the world-space score panels and their winner/loser text,
-//! and the wheel locks.
+//! The paired score panels are placed beside the loaded cars.
+
+pub(crate) mod panels;
 
 use super::{PostRace, Stage};
 use crate::hud_sound::{HudSink, Message};
 use crate::race_start::{self, drift_stage, Reveal};
+use crate::transition::{Borders, Leave, Speed};
 use bevy::prelude::*;
 use grid_formats::{osd, pssg};
 use grid_tools::hud_audio::Cue;
-use grid_tools::{route::Route, track::Track};
+use grid_tools::route::Route;
 use std::{error::Error, path::Path};
+
+pub(crate) struct Source {
+    pub(crate) reveal: Reveal,
+    pub(crate) timing: Timing,
+    pub(crate) stingers: Vec<Stinger>,
+    pub(crate) panels: Result<panels::Design, Box<dyn Error>>,
+}
 
 /// The scene's parameters (`drift_results_sequence`, states.bin) [D].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -143,7 +152,16 @@ impl Counter {
         [player, rival].map(|target| Self { target: target.max(0) as f32, rate, value: 0., looping: false, finished: false })
     }
 
-    /// The count shown (the panels draw whole points).
+    /// One Touge side starts at its first adjusted time and adds its own
+    /// second duration over the full count-up, in hundredths of a second.
+    fn for_leg_times([first, second]: [f64; 2], countup: f32) -> Self {
+        let value = super::touge_hundredths(first) as f32;
+        let increment = super::touge_hundredths(second) as f32;
+        let rate = increment / countup.max(f32::EPSILON);
+        Self { target: value + increment, rate, value, looping: false, finished: false }
+    }
+
+    /// The whole displayed point or hundredth of a second.
     pub(crate) fn shown(&self) -> i64 {
         self.value.floor() as i64
     }
@@ -176,9 +194,9 @@ impl Counter {
 }
 
 /// The HUD orders of one counter's tick: the player's loop is
-/// `raceout_drift_tick_loop_r`, the rival's `raceout_drift_tick_loop_l`,
-/// both finish on `raceout_drift_tick_finish` (0x5A1BD0) [D].
-fn tick_orders(tick: Tick, loop_cue: Cue) -> Vec<Message> {
+/// `raceout_drift_tick_loop_r`, the rival's `raceout_drift_tick_loop_l`.
+/// The Pro Touge flag empties the left finish sound (0x5A1E70).
+fn tick_orders(tick: Tick, loop_cue: Cue, finish_tick: bool) -> Vec<Message> {
     match tick {
         Tick::Quiet => Vec::new(),
         Tick::LoopStart => vec![Message::Play(loop_cue)],
@@ -187,7 +205,9 @@ fn tick_orders(tick: Tick, loop_cue: Cue) -> Vec<Message> {
             if stop_loop {
                 orders.push(Message::Stop(loop_cue));
             }
-            orders.push(Message::Play(Cue::RaceoutTickFinish));
+            if finish_tick {
+                orders.push(Message::Play(Cue::RaceoutTickFinish));
+            }
             orders
         }
     }
@@ -237,9 +257,9 @@ pub(crate) fn stingers(tree: &pssg::Tree<'_>, scene: &osd::Scene<'_>) -> Result<
 #[derive(Clone, Debug)]
 pub(crate) struct Score {
     pub counters: [Counter; 2],
-    /// The player wins only with the strictly larger score (0x599A30:
-    /// +0x1c0 = rival < player) [D].
+    /// Larger drift score or smaller combined Touge duration wins (0x599A30).
     pub player_wins: bool,
+    finish_ticks: [bool; 2],
     stingers: Vec<Stinger>,
     /// Cues already dispatched per stinger.
     sent: Vec<usize>,
@@ -249,8 +269,20 @@ pub(crate) struct Score {
 
 impl Score {
     pub(crate) fn new(player: i64, rival: i64, timing: Timing, stingers: Vec<Stinger>) -> Self {
+        Self::with_counters(Counter::pair(player, rival, timing.countup), player > rival, [true; 2], stingers)
+    }
+
+    /// Adjusted leg durations in `[player, rival]`, then `[leg 1, leg 2]` order.
+    pub(super) fn touge(legs: [[f64; 2]; 2], timing: Timing, stingers: Vec<Stinger>) -> Self {
+        let [player, rival] = legs.map(|legs| Counter::for_leg_times(legs, timing.countup));
+        Self::with_counters([player, rival], player.target < rival.target, [true, false], stingers)
+    }
+
+    fn with_counters(
+        counters: [Counter; 2], player_wins: bool, finish_ticks: [bool; 2], stingers: Vec<Stinger>,
+    ) -> Self {
         let sent = vec![0; stingers.len()];
-        Self { counters: Counter::pair(player, rival, timing.countup), player_wins: player > rival, stingers, sent, result_at: None }
+        Self { counters, player_wins, finish_ticks, stingers, sent, result_at: None }
     }
 
     /// Advances the counts and the reveal from the clock's step `before` →
@@ -260,7 +292,7 @@ impl Score {
         let cues = [Cue::RaceoutTickLoopRight, Cue::RaceoutTickLoopLeft];
         let beat = clock.beat();
         let start = clock.timing.score_delay;
-        for (counter, cue) in self.counters.iter_mut().zip(cues) {
+        for ((counter, cue), finish_tick) in self.counters.iter_mut().zip(cues).zip(self.finish_ticks) {
             let tick = if beat == Beat::Opening {
                 Tick::Quiet
             } else if beat == Beat::Counting {
@@ -268,7 +300,7 @@ impl Score {
             } else {
                 counter.finish()
             };
-            orders.extend(tick_orders(tick, cue));
+            orders.extend(tick_orders(tick, cue, finish_tick));
         }
         if matches!(beat, Beat::Result | Beat::Done) {
             let at = *self.result_at.get_or_insert(clock.elapsed);
@@ -287,11 +319,16 @@ pub(crate) struct DriftScene {
     reveal: Reveal,
     /// The player's standing pose on slot 0 of the pair ([`drift_stage::Stage`]).
     player_pose: Mat4,
+    /// Pro Touge uses the live rival model. Drift GP stages its separate model.
+    rival_pose: Option<Mat4>,
     timing: Timing,
     clock: Clock,
     stingers: Vec<Stinger>,
     score: Option<Score>,
+    winner_reveal_seconds: f32,
+    captured: [bool; 2],
     playing: bool,
+    fading: bool,
 }
 
 impl DriftScene {
@@ -304,29 +341,77 @@ impl DriftScene {
     pub(crate) fn holds_pair(&self) -> bool {
         self.playing
     }
+
+    fn restore(&mut self, driving: &mut crate::Driving, borders: Option<&mut Borders>, sink: Option<&HudSink>) {
+        self.playing = false;
+        self.fading = false;
+        driving.shown.stage = None;
+        driving.shown.rival_stage = None;
+        if let Some(borders) = borders {
+            borders.slide_off();
+        }
+        stop_loops(sink);
+    }
 }
 
-/// Loads the scene where a Drift GP staged its pair ([`drift_stage::Stage`]);
-/// elsewhere, or if it fails, the post-race flow goes straight to the stats.
-pub(crate) fn install(app: &mut App, root: &Path, route: &Route, track: &Track) -> Result<(), Box<dyn Error>> {
-    let Some(stage) = app.world().get_resource::<drift_stage::Stage>() else {
-        return Ok(());
+/// Drift GP reuses its intro pair. Pro Touge places the two loaded cars on
+/// the same type-5 grid, without touching either driving runtime.
+pub(crate) fn install(
+    app: &mut App,
+    root: &Path,
+    route: &Route,
+    driving: &crate::Driving,
+    profile: &crate::settings::Settings,
+    touge: bool,
+) -> Result<(), Box<dyn Error>> {
+    let loaded_pair;
+    let (markers, player_pose, staged_rival, state_id) = if touge {
+        let pair = if let Some(pair) = app.world().get_resource::<drift_stage::LoadedPair>() {
+            pair
+        } else {
+            loaded_pair = drift_stage::LoadedPair::load(root, route, driving)?;
+            &loaded_pair
+        };
+        (&pair.markers, pair.player_pose, pair.rival_pose, "touge_round_2_results_sequence")
+    } else if let Some(stage) = app.world().get_resource::<drift_stage::Stage>() {
+        (&stage.markers, stage.player_pose, stage.rival_pose, "drift_results_sequence")
+    } else {
+        return Ok(())
     };
     let grid = race_start::Grid {
-        route, track, cars: 2, player_slot: 0, focus_car: None,
-        intro: race_start::Intro::DriftGp(&stage.markers),
+        route, track: driving.runtime.track(), cars: 2, player_slot: 0, focus_car: None,
+        intro: race_start::Intro::DriftGp(markers),
     };
-    let player_pose = stage.player_pose;
-    let (reveal, timing, stingers) = race_start::drift_results(root, grid)?;
-    app.world_mut().resource_mut::<PostRace>().drift_scene = true;
-    app.insert_resource(DriftScene { reveal, player_pose, timing, clock: Clock::new(timing), stingers, score: None, playing: false })
+    let Source { reveal, timing, stingers, panels } = race_start::drift_results(root, grid, state_id)?;
+    let winner_reveal_seconds = panels.as_ref().map_or(0., panels::Design::winner_reveal_seconds);
+    let bodies = [player_pose, staged_rival];
+    let panel_corners = markers.each_ref().map(|marker| marker.corners);
+    let install_panels = || -> Result<(), Box<dyn Error>> {
+        let zone = reveal.panel_lighting().ok_or("paired scene has no lighting cue")?;
+        let world = app.world();
+        let labels = world.resource::<crate::pause_menu::Labels>();
+        let drivers = world.resource::<super::DriverRoster>().paired_drivers(labels, profile, touge);
+        panels?.install_results(app, root, zone, (driving.runtime.track(), panel_corners, bodies), drivers)
+    };
+    if let Err(error) = install_panels() {
+        warn!("Staged results panels unavailable for {}: {error}", route.path());
+    }
+    let mut post = app.world_mut().resource_mut::<PostRace>();
+    post.drift_scene = !touge;
+    post.touge_scene = touge;
+    app.insert_resource(DriftScene {
+        reveal, player_pose, rival_pose: touge.then_some(staged_rival), timing, clock: Clock::new(timing), stingers,
+        score: None, winner_reveal_seconds, captured: [false; 2], playing: false, fading: false,
+    })
         .add_systems(Update, advance.after(super::update));
     Ok(())
 }
 
+type SceneTransition<'w> = (Option<Res<'w, Time<Real>>>, Leave<'w>, Option<ResMut<'w, Borders>>);
+
 fn advance(
     mut commands: Commands,
-    time: Option<Res<Time<Real>>>,
+    (time, mut leave, mut borders): SceneTransition,
     mut post: ResMut<PostRace>,
     mut driving: ResMut<crate::Driving>,
     mut scene: ResMut<DriftScene>,
@@ -335,22 +420,48 @@ fn advance(
 ) {
     if post.stage != Stage::DriftScene {
         if scene.playing {
-            scene.playing = false;
-            driving.shown.stage = None;
-            stop_loops(sink.as_deref());
+            if scene.fading && let Some(fade) = leave.overlay().filter(|fade| !fade.leaving()) {
+                fade.fade_to_clear(crate::transition::Speed::Normal, "drift_gp_scene_interrupted");
+            }
+            scene.restore(&mut driving, borders.as_deref_mut(), sink.as_deref());
         }
         post.scene_continue = false;
         return;
     }
+    let touge = scene.rival_pose.is_some();
     if !scene.playing {
+        if (post.race_day_drift_gp || touge) && let Some(fade) = leave.overlay() {
+            if !fade.done() {
+                return;
+            }
+            if fade.is_black() {
+                fade.fade_to_clear(Speed::Normal, if touge { "touge_combined_intro" } else { "drift_gp_results" });
+            }
+        }
         // The player's car stands on slot 0 again, as the intro staged it.
         driving.shown.stage = Some(scene.player_pose);
+        driving.shown.rival_stage = scene.rival_pose;
+        // StateRaceIntroDrift enables the same overlay bars at scene entry
+        // (0x5A2019); teardown takes them off again (0x59845B).
+        if let Some(borders) = borders.as_deref_mut() {
+            *borders = Borders::on();
+        }
         scene.clock = Clock::new(scene.timing);
+        scene.captured = [false; 2];
         // The player's score and the last virtual rival's (0x4D9AB0).
         let (player, rival) = event
             .as_deref()
             .map_or((0, 0), |e| (e.entries.first().map_or(0, |x| x.score()), e.entries.last().map_or(0, |x| x.score())));
-        scene.score = Some(Score::new(player, rival, scene.timing, scene.stingers.clone()));
+        scene.score = Some(if let Some(legs) = post.touge_combined.take() {
+            log_line!(
+                "drive_touge version=1 event=combined_start legs={legs:?} player={:?} rival={:?}",
+                scene.player_pose.w_axis.truncate(),
+                scene.rival_pose.map(|pose| pose.w_axis.truncate()),
+            );
+            Score::touge(legs, scene.timing, scene.stingers.clone())
+        } else {
+            Score::new(player, rival, scene.timing, scene.stingers.clone())
+        });
         scene.playing = true;
         log_line!(
             "drive_post_race version=1 segment={} tick={} drift_scene=start player={:?} score={player} rival_score={rival}",
@@ -362,7 +473,10 @@ fn advance(
     let before = scene.clock.beat();
     let elapsed = scene.clock.elapsed;
     scene.clock.advance(time.map_or(0., |time| time.delta_secs().min(0.1)));
-    if std::mem::take(&mut post.scene_continue) {
+    if std::mem::take(&mut post.scene_continue)
+        && (!touge || leave.overlay().is_none_or(|fade| fade.done()))
+        && before != Beat::Done
+    {
         scene.clock.press();
     }
     let beat = scene.clock.beat();
@@ -379,20 +493,50 @@ fn advance(
             driving.runtime.ticks,
             scene.clock.elapsed
         );
-        // Diagnostics `results_shot` also keeps one window shot of the
-        // scene as the result shows (tools/results_window_check.py).
-        if beat == Beat::Result && crate::settings::diagnostics().results_shot.is_some() {
+    }
+    if crate::settings::diagnostics().results_shot.is_some() {
+        // Take the counter during its hold and the outcome after the authored
+        // reveal. The first Result frame starts the animation at its hidden pose.
+        let capture = match beat {
+            Beat::Counted if clock.elapsed - clock.counted() >= 0.1 => Some((0, "window-shot-drift-counts.png")),
+            Beat::Result if scene.score.as_ref().and_then(|score| score.result_at)
+                .is_some_and(|at| clock.elapsed - at >= scene.winner_reveal_seconds) =>
+            {
+                Some((1, "window-shot-drift-scene.png"))
+            }
+            _ => None,
+        };
+        if let Some((index, name)) = capture
+            && !std::mem::replace(&mut scene.captured[index], true)
+        {
             use bevy::render::view::screenshot::{Screenshot, save_to_disk};
-            let path = crate::settings::data_dir().join("window-shot-drift-scene.png");
-            log_line!("drift_scene_shot path={}", path.display());
+            let path = crate::settings::data_dir().join(name);
+            log_line!("drift_scene_shot path={} beat={beat:?} time_s={:.3}", path.display(), clock.elapsed);
             commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
         }
     }
     if beat == Beat::Done {
+        if touge {
+            if !scene.fading {
+                scene.fading = true;
+                let speed = if scene.clock.left { Speed::Quick } else { Speed::Normal };
+                leave.event_at(speed, "touge_combined_exit");
+            }
+            if leave.overlay().is_some_and(|fade| !fade.is_black()) {
+                return;
+            }
+            post.stage = Stage::Hidden;
+        } else if post.race_day_drift_gp && let Some(fade) = leave.overlay() {
+            if !scene.fading {
+                scene.fading = true;
+                fade.fade_to_black(crate::transition::Speed::Quick, "drift_gp_finish_replay");
+            }
+            if !fade.is_black() {
+                return;
+            }
+        }
         post.end_drift_scene();
-        scene.playing = false;
-        driving.shown.stage = None;
-        stop_loops(sink.as_deref());
+        scene.restore(&mut driving, borders.as_deref_mut(), sink.as_deref());
     }
 }
 
@@ -553,5 +697,34 @@ mod tests {
     fn the_count_takes_the_same_time_at_any_frame_rate() {
         let finish = |dt| run(30_000, 12_000, dt, &[]).0.iter().find(|(_, o)| *o == Message::Stop(Cue::RaceoutTickLoopLeft)).unwrap().0;
         assert!((finish(1. / 30.) - finish(1. / 240.)).abs() < 0.04);
+    }
+
+    #[test]
+    fn touge_counts_from_each_adjusted_leg_and_only_the_right_finishes_audibly() {
+        let timing = Timing { score_delay: 1.6, countup: 5., text_delay: 3., pre_fade: 4. };
+        let mut clock = Clock::new(timing);
+        let mut score = Score::touge([[50.009, 48.009], [37.999, 61.999]], timing, Vec::new());
+        assert_eq!(score.counters.map(|c| c.shown()), [5000, 3799]);
+        clock.advance(4.1);
+        assert_eq!(clock.beat(), Beat::Counting);
+        assert_eq!(score.step(0., &clock), [
+            Message::Play(Cue::RaceoutTickLoopRight),
+            Message::Play(Cue::RaceoutTickLoopLeft),
+        ]);
+        assert_eq!(score.counters.map(|c| c.shown()), [7400, 6898]);
+        let before = clock.elapsed;
+        clock.advance(2.51);
+        assert_eq!(score.step(before, &clock), [
+            Message::Stop(Cue::RaceoutTickLoopRight),
+            Message::Play(Cue::RaceoutTickFinish),
+            Message::Stop(Cue::RaceoutTickLoopLeft),
+        ]);
+        assert_eq!(clock.beat(), Beat::Counted);
+        assert_eq!(score.counters.map(|c| c.shown()), [9800, 9998]);
+        assert!(score.player_wins);
+        assert!(score.step(clock.elapsed, &clock).is_empty());
+
+        let tied = Score::touge([[50.009, 48.009], [49., 49.]], timing, Vec::new());
+        assert!(!tied.player_wins);
     }
 }

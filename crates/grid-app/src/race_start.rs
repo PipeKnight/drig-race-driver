@@ -153,10 +153,12 @@ struct Source {
     prepare: f32,
     pre_lights: f32,
     hud_on: f32,
+    pan_fade_off: f32,
     pan: Pan,
     reveal: Option<reveal::Reveal>,
     scripted_intro: bool,
     staged_pair: bool,
+    intro_panels: Option<crate::post_race::drift_scene::panels::Design>,
 }
 
 impl Source {
@@ -193,7 +195,23 @@ impl Source {
                 }
             }
         });
+        let intro_panels = if scripted_intro && reveal.is_some() {
+            use crate::post_race::drift_scene::panels::Design;
+            let design = || {
+                let state = states.elements.iter().find(|node| attribute(node, "id") == Some("race_intro_drift"))
+                    .ok_or("staged intro state missing")?;
+                let setting = |key| seconds(attribute(state, key));
+                Design::load(&tree, &scene, setting("info_glyph_height")?, setting("info_glyph_sideways_offset")?)
+            };
+            match design() {
+                Ok(panels) => Some(panels),
+                Err(error) => { warn!("Staged intro panel design unavailable: {error}"); None }
+            }
+        } else {
+            None
+        };
         Ok(Self {
+            intro_panels,
             prepare: pre
                 .get("kf_wait")
                 .copied()
@@ -203,6 +221,7 @@ impl Source {
                 .copied()
                 .ok_or("start lights key missing")?,
             hud_on: seconds(attribute(pan, "osd_on_time"))?,
+            pan_fade_off: seconds(attribute(pan, "fade_off_time"))?,
             pan: Pan::read(&tree, &scene)?,
             reveal,
             scripted_intro,
@@ -217,7 +236,9 @@ enum Phase {
     Prepare,
     Reveal,
     Approach,
+    FadeOut,
     Handoff(u8),
+    FadeIn,
     Pan,
     PreLights,
     Lights,
@@ -240,6 +261,7 @@ pub(crate) struct Presentation {
     phase: Phase,
     elapsed: f32,
     approach: reveal::Playback,
+    voice_holds: bool,
     segment: u64,
 }
 
@@ -250,6 +272,7 @@ impl Presentation {
             phase: Phase::Waiting,
             elapsed: 0.,
             approach: reveal::Playback::default(),
+            voice_holds: false,
             segment: 0,
         }
     }
@@ -267,15 +290,41 @@ impl Presentation {
         self.segment == 0 && self.source.reveal.is_some()
     }
 
+    fn fades_after_intro(&self) -> bool {
+        self.source.scripted_intro && self.reveals()
+    }
+
+    pub(crate) fn intro_cue(&self, rival_driver: Option<i32>) -> Option<&'static str> {
+        if !self.source.scripted_intro || self.source.reveal.is_none() {
+            return None;
+        }
+        Some(if self.source.staged_pair {
+            match rival_driver {
+                Some(24) => "DriftGPIntro_Youichi",
+                Some(26) => "DriftGPIntro_Nobushige",
+                Some(27) => "DriftGPIntro_Kazuhiro",
+                Some(455) => "DriftGPIntro_Madoka",
+                _ => "DriftGPIntro",
+            }
+        } else {
+            "TougeIntro"
+        })
+    }
+
     fn uses_drift_stage(&self) -> bool {
-        self.source.staged_pair && self.reveals()
-            && matches!(self.phase, Phase::Waiting | Phase::Prepare | Phase::Reveal | Phase::Approach)
+        self.source.staged_pair && self.stages_intro_actors()
+    }
+
+    fn stages_intro_actors(&self) -> bool {
+        self.fades_after_intro()
+            && matches!(self.phase, Phase::Waiting | Phase::Prepare | Phase::Reveal | Phase::Approach | Phase::FadeOut)
     }
 
     fn reset(&mut self, segment: u64) {
         self.phase = Phase::Waiting;
         self.elapsed = 0.;
         self.approach = reveal::Playback::default();
+        self.voice_holds = false;
         self.segment = segment;
     }
 
@@ -290,7 +339,7 @@ impl Presentation {
     /// the intro and take the pan's S = 1 only.
     pub(crate) fn start_state(&self, car: usize) -> u8 {
         match self.phase {
-            Phase::Reveal | Phase::Approach if self.reveals() => self
+            Phase::Reveal | Phase::Approach | Phase::FadeOut if self.reveals() => self
                 .source
                 .reveal
                 .as_ref()
@@ -303,7 +352,8 @@ impl Presentation {
     }
 
     pub(crate) fn camera_locked(&self) -> bool {
-        matches!(self.phase, Phase::Waiting | Phase::Prepare | Phase::Reveal | Phase::Approach | Phase::Handoff(_) | Phase::Pan)
+        matches!(self.phase, Phase::Waiting | Phase::Prepare | Phase::Reveal | Phase::Approach
+            | Phase::FadeOut | Phase::Handoff(_) | Phase::FadeIn | Phase::Pan)
     }
 
     pub(crate) fn uses_pan_camera(&self, head_cam: bool) -> bool {
@@ -312,7 +362,21 @@ impl Presentation {
     }
 
     pub(crate) fn hud_hidden(&self) -> bool {
-        self.camera_locked() && (self.phase != Phase::Pan || self.elapsed < self.source.hud_on)
+        self.camera_locked() && self.phase != Phase::FadeIn
+            && (self.phase != Phase::Pan || self.elapsed < self.source.hud_on)
+    }
+
+    pub(crate) fn intro_panel_frame(&self) -> Option<(crate::camera::Shot, f32)> {
+        if !self.fades_after_intro() {
+            return None;
+        }
+        let reveal = self.source.reveal.as_ref()?;
+        let elapsed = match self.phase {
+            Phase::Reveal => self.elapsed,
+            Phase::Approach | Phase::FadeOut => reveal.duration + self.approach.scripted_time(),
+            _ => return None,
+        };
+        Some((self.reveal_shot()?, elapsed))
     }
 
     pub(crate) fn reveal_shot(&self) -> Option<crate::camera::Shot> {
@@ -323,8 +387,8 @@ impl Presentation {
         let elapsed = match self.phase {
             Phase::Waiting | Phase::Prepare => 0.,
             Phase::Reveal => self.elapsed,
-            Phase::Handoff(_) if self.source.staged_pair => return None,
-            Phase::Approach | Phase::Handoff(_) => return Some(reveal.approach_shot(&self.approach)),
+            Phase::Handoff(_) if self.fades_after_intro() => return None,
+            Phase::Approach | Phase::FadeOut | Phase::Handoff(_) => return Some(reveal.approach_shot(&self.approach)),
             _ => return None,
         };
         Some(reveal.shot(elapsed))
@@ -359,8 +423,16 @@ impl Presentation {
         let handoff = if self.source.scripted_intro { Phase::Handoff(2) } else { next_view };
         if self.phase == Phase::Waiting {
             self.phase = Phase::Prepare;
+        } else if self.phase == Phase::FadeOut {
+            self.phase = handoff;
+        } else if self.phase == Phase::FadeIn {
+            self.phase = Phase::PreLights;
         } else if let Phase::Handoff(frames) = self.phase {
-            self.phase = if frames == 1 { next_view } else { Phase::Handoff(frames - 1) };
+            self.phase = match frames {
+                1 if head_cam && self.fades_after_intro() => Phase::FadeIn,
+                1 => next_view,
+                _ => Phase::Handoff(frames - 1),
+            };
             self.elapsed = 0.;
         } else {
             self.elapsed += dt;
@@ -369,9 +441,11 @@ impl Presentation {
                 Phase::Reveal => (self.source.reveal.as_ref().unwrap().duration, Phase::Approach),
                 Phase::Approach => {
                     let (track, focus) = scene.map_or((None, None), |(track, focus)| (Some(track), focus));
-                    if self.source.reveal.as_ref().unwrap().advance_approach(&mut self.approach, dt, focus, track) {
+                    if self.source.reveal.as_ref().unwrap().advance_approach(&mut self.approach, dt, focus, track)
+                        && !self.voice_holds
+                    {
                         self.elapsed = 0.;
-                        self.phase = handoff;
+                        self.phase = if self.fades_after_intro() { Phase::FadeOut } else { handoff };
                     }
                     return;
                 }
@@ -390,31 +464,38 @@ impl Presentation {
     }
 }
 
-/// The Drift GP results scene (`drift_results_sequence`): its camera and
-/// its timing (post_race/drift_scene.rs).
+/// The shared staged results camera and the selected state's timing.
 pub(crate) fn drift_results(
     root: &Path,
     grid: Grid<'_>,
-) -> Result<(Reveal, crate::post_race::drift_scene::Timing, Vec<crate::post_race::drift_scene::Stinger>), Box<dyn Error>> {
+    state_id: &str,
+) -> Result<crate::post_race::drift_scene::Source, Box<dyn Error>> {
+    use crate::post_race::drift_scene::{self, panels};
+
     let states = game_fs::read(root.join("system/states.bin"))?;
     let states = binxml::read(&states)?;
     let bytes = game_fs::read(root.join(crate::results_art::PACKAGES[0]))?;
     let tree = pssg::read_tree(&bytes)?;
     let scene = osd::read_scene(&tree)?;
-    let reveal = Reveal::load_results(root, grid, &states, &tree, &scene)?;
+    let reveal = Reveal::load_results(root, grid, &states, &tree, &scene, state_id)?;
     let stingers = crate::post_race::drift_scene::stingers(&tree, &scene)?;
     let state = states
         .elements
         .iter()
-        .find(|n| attribute(n, "id") == Some("drift_results_sequence"))
-        .ok_or("drift_results_sequence state missing")?;
+        .find(|n| attribute(n, "id") == Some(state_id))
+        .ok_or("staged results state missing")?;
     let time = |key| seconds(attribute(state, key));
-    Ok((reveal, crate::post_race::drift_scene::Timing {
-        score_delay: time("pre_score_count_delay")?,
-        countup: time("points_countup_time")?,
-        text_delay: time("pre_result_text_delay")?,
-        pre_fade: time("pre_fade_timeout")?,
-    }, stingers))
+    Ok(drift_scene::Source {
+        reveal,
+        timing: drift_scene::Timing {
+            score_delay: time("pre_score_count_delay")?,
+            countup: time("points_countup_time")?,
+            text_delay: time("pre_result_text_delay")?,
+            pre_fade: time("pre_fade_timeout")?,
+        },
+        stingers,
+        panels: panels::Design::load(&tree, &scene, time("info_glyph_height")?, time("info_glyph_sideways_offset")?),
+    })
 }
 
 pub(crate) fn install(
@@ -433,16 +514,58 @@ pub(crate) fn install(
     Ok(())
 }
 
+pub(crate) fn install_intro_panels(
+    app: &mut App, root: &Path, profile: &crate::settings::Settings, driving: &crate::Driving,
+) -> Result<(), Box<dyn Error>> {
+    let world = app.world_mut();
+    let Some(mut presentation) = world.get_resource_mut::<Presentation>() else { return Ok(()) };
+    let Some(design) = presentation.source.intro_panels.take() else { return Ok(()) };
+    let zone = presentation.source.reveal.as_ref().and_then(Reveal::panel_lighting)
+        .ok_or("paired intro has no lighting cue")?.to_owned();
+    let world = app.world();
+    let stage = world.get_resource::<drift_stage::Stage>()
+        .map(|pair| (&pair.markers, [pair.player_pose, pair.rival_pose]));
+    let touge = world.get_resource::<drift_stage::LoadedPair>()
+        .map(|pair| (&pair.markers, [pair.player_pose, pair.rival_pose]));
+    let Some((markers, poses)) = stage.or(touge) else { return Ok(()) };
+    let corners = markers.each_ref().map(|marker| marker.corners);
+    let roster = world.resource::<crate::post_race::DriverRoster>();
+    let drivers = roster.paired_drivers(world.resource::<crate::pause_menu::Labels>(), profile, touge.is_some());
+    design.install_intro(app, root, &zone, (driving.runtime.track(), corners, poses), drivers)
+}
+
+type IntroScene<'w, 's> = (
+    Option<Res<'w, crate::camera::Cameras>>,
+    Option<ResMut<'w, crate::transition::Fade>>,
+    Option<Res<'w, drift_stage::Stage>>,
+    Option<Res<'w, drift_stage::LoadedPair>>,
+    Local<'s, bool>,
+);
+
+type IntroAudio<'w, 's> = (
+    Option<ResMut<'w, crate::speech_sound::IntroVoice>>,
+    crate::engine_sound::Listening<'w, 's>,
+    Option<Res<'w, crate::engine_sound::AudioMode>>,
+);
+
 fn advance(
     time: Res<Time<Real>>,
     mut driving: ResMut<crate::Driving>,
     trial: Res<crate::time_trial::Trial>,
-    (cameras, fade): (Option<Res<crate::camera::Cameras>>, Option<Res<crate::transition::Fade>>),
+    (cameras, mut fade, stage, touge, mut staging): IntroScene,
     mut borders: ResMut<crate::transition::Borders>,
     mut presentation: ResMut<Presentation>,
-    (stage, mut staging): (Option<Res<drift_stage::Stage>>, Local<bool>),
+    (mut voice, listening, mode): IntroAudio,
 ) {
+    use crate::transition::Speed;
+
     if presentation.segment != driving.segment {
+        if presentation.fades_after_intro()
+            && matches!(presentation.phase, Phase::FadeOut | Phase::Handoff(_) | Phase::FadeIn | Phase::Pan)
+            && let Some(fade) = fade.as_deref_mut().filter(|fade| !fade.loading && !fade.leaving())
+        {
+            fade.fade_to_clear(Speed::Normal, "discipline_intro_restart");
+        }
         presentation.reset(driving.segment);
         *borders = crate::transition::Borders::on();
     }
@@ -456,8 +579,13 @@ fn advance(
             trial.state.phase(),
             grid_tools::time_trial::Phase::Countdown(_)
         )
-        && fade.is_none_or(|fade| {
-            !fade.loading && !fade.leaving() && (!wait_for_fade || fade.done())
+        && fade.as_deref().is_none_or(|fade| {
+            !fade.loading && !fade.leaving()
+                && match before {
+                    Phase::FadeOut => fade.is_black(),
+                    Phase::FadeIn => fade.done(),
+                    _ => !wait_for_fade || fade.done(),
+                }
         });
     // Keep a stalled frame from consuming the visible camera pass.
     let focus_car = presentation.source.reveal.as_ref().and_then(|reveal| reveal.focus_car);
@@ -476,19 +604,42 @@ fn advance(
     let was_focusing = presentation.approach.focusing();
     let scene = (ready && matches!(before, Phase::Reveal | Phase::Approach))
         .then(|| (driving.runtime.track(), focus));
-    presentation.advance(time.delta_secs().min(0.1), ready, head_cam, scene);
-    // Only the intro's own staging: the post-race results scene stages the
-    // car again (post_race/drift_scene.rs).
-    let stage_pose = stage.filter(|_| presentation.uses_drift_stage()).map(|stage| stage.player_pose);
-    if stage_pose.is_some() || *staging {
-        if driving.shown.stage.is_some() && stage_pose.is_none() {
-            log_line!("race_start_drift_stage event=restored segment={} tick={}", driving.segment, driving.runtime.ticks);
+    let dt = time.delta_secs().min(0.1);
+    presentation.voice_holds = ready && voice.as_mut().is_some_and(|voice| voice.advance(dt));
+    presentation.advance(dt, ready, head_cam, scene);
+    if let Some(voice) = voice.as_mut() {
+        if before == Phase::Prepare && presentation.phase == Phase::Reveal {
+            voice.start();
         }
-        if driving.shown.stage != stage_pose {
-            driving.shown.stage = stage_pose;
+        let active = ready && matches!(presentation.phase, Phase::Reveal | Phase::Approach);
+        voice.update(&listening, mode.as_deref(), active);
+    }
+    if let Some(fade) = fade.as_deref_mut() {
+        match (before, presentation.phase) {
+            (Phase::Approach, Phase::FadeOut) => fade.fade_to_black(Speed::Normal, "discipline_intro"),
+            (Phase::Handoff(1), Phase::FadeIn) => fade.fade_to_clear(Speed::Normal, "discipline_intro_head_cam"),
+            (Phase::Pan, after)
+                if ready && presentation.fades_after_intro() && fade.is_black()
+                    && (after != Phase::Pan || presentation.elapsed >= presentation.source.pan_fade_off) =>
+            {
+                fade.fade_to_clear(Speed::Normal, "discipline_intro_pan");
+            }
+            _ => {}
         }
     }
-    *staging = stage_pose.is_some();
+    // The post-race results scene can stage the car again independently.
+    let poses = stage.filter(|_| presentation.uses_drift_stage())
+        .map(|stage| (stage.player_pose, None))
+        .or_else(|| touge.filter(|_| presentation.stages_intro_actors())
+            .map(|pair| (pair.player_pose, Some(pair.rival_pose))));
+    if poses.is_some() || *staging {
+        if *staging && poses.is_none() {
+            log_line!("race_start_drift_stage event=restored segment={} tick={}", driving.segment, driving.runtime.ticks);
+        }
+        driving.shown.stage = poses.map(|(player, _)| player);
+        driving.shown.rival_stage = poses.and_then(|(_, rival)| rival);
+    }
+    *staging = poses.is_some();
     if !was_focusing && presentation.approach.focusing() && let Some(car) = focus_car {
         log_line!("race_start_presentation segment={} focus={} tick={}", driving.segment, car, driving.runtime.ticks);
     }
@@ -629,6 +780,8 @@ mod tests {
         for path in route::HARUNA_RACED {
             let route = route::Route::new(path).unwrap();
             let track = Track::read(&game_fs::read(root.join(route.file("track.jpk"))).unwrap()).unwrap();
+            let bytes = game_fs::read(root.join(route.file("grids.pssg"))).unwrap();
+            let pair = grid_formats::grid::drift_intro_pair(&pssg::read_tree(&bytes).unwrap(), [1.9, 4.8]).unwrap();
             for (head_cam, player_slot) in [(false, 0), (true, 1)] {
                 let source = Source::load(&root, Some(Grid {
                     route: &route,
@@ -636,7 +789,7 @@ mod tests {
                     cars: 2,
                     player_slot,
                     focus_car: None,
-                    intro: Intro::ProTouge,
+                    intro: Intro::ProTouge(Some(&pair)),
                 })).unwrap();
                 let reveal = source.reveal.as_ref().unwrap();
                 let duration = reveal.duration;
@@ -645,6 +798,7 @@ mod tests {
                 p.advance(0., true, head_cam, None);
                 p.advance(0.1, true, head_cam, None);
                 assert_eq!(p.phase, Phase::Reveal);
+                assert!(p.stages_intro_actors());
                 // The drift intro (0x59D050) revs the whole field at S = 3.
                 assert_eq!((p.start_state(0), p.start_state(1)), (3, 3));
                 let opening = p.reveal_shot().unwrap();
@@ -663,8 +817,13 @@ mod tests {
                         p.advance(0.1, true, head_cam, None);
                     }
                 }
+                assert_eq!(p.phase, Phase::FadeOut);
+                p.advance(0.1, false, head_cam, None);
+                assert_eq!(p.phase, Phase::FadeOut);
+                p.advance(0.1, true, head_cam, None);
                 let check_handoff = |p: &mut Presentation| {
                     assert_eq!(p.phase, Phase::Handoff(2));
+                    assert!(!p.stages_intro_actors());
                     // The intro's exit 0x598180 restored S = 0.
                     assert_eq!(p.start_state(1), 0);
                     p.advance(0.1, false, head_cam, None);
@@ -672,6 +831,13 @@ mod tests {
                     p.advance(0.1, true, head_cam, None);
                     assert_eq!(p.phase, Phase::Handoff(1));
                     p.advance(0.1, true, head_cam, None);
+                    if head_cam && p.reveals() {
+                        assert_eq!(p.phase, Phase::FadeIn);
+                        assert!(!p.hud_hidden());
+                        p.advance(0.1, false, head_cam, None);
+                        assert_eq!(p.phase, Phase::FadeIn);
+                        p.advance(0.1, true, head_cam, None);
+                    }
                     assert_eq!(p.phase, if head_cam { Phase::PreLights } else { Phase::Pan });
                     assert_eq!(p.start_state(1), u8::from(!head_cam));
                     assert!(p.reveal_shot().is_none() && !p.lights());
@@ -727,6 +893,8 @@ mod tests {
             let duration = source.reveal.as_ref().unwrap().duration;
             let mut p = Presentation::new(source);
             assert!(p.uses_drift_stage());
+            assert_eq!(p.intro_cue(Some(24)), Some("DriftGPIntro_Youichi"));
+            assert_eq!(p.intro_cue(Some(246)), Some("DriftGPIntro"));
             let opening = p.reveal_shot().unwrap();
             p.advance(0., true, head_cam, None);
             p.advance(0.1, true, head_cam, None);
@@ -738,18 +906,26 @@ mod tests {
             }
             assert!(p.uses_drift_stage());
             assert!(p.reveal_shot().unwrap().eye.distance(opening.eye) > 1., "{path}");
+            p.voice_holds = true;
             for _ in 0..30 {
-                if p.phase == Phase::Approach {
-                    p.advance(0.1, true, head_cam, None);
-                }
+                p.advance(0.1, true, head_cam, None);
             }
+            assert_eq!(p.phase, Phase::Approach);
+            assert!(p.uses_drift_stage());
+            p.voice_holds = false;
+            p.advance(0.1, true, head_cam, None);
+            assert_eq!(p.phase, Phase::FadeOut);
+            let last_intro = p.reveal_shot();
+            p.advance(0.1, false, head_cam, None);
+            assert!(p.uses_drift_stage() && p.reveal_shot() == last_intro);
+            p.advance(0.1, true, head_cam, None);
             assert_eq!(p.phase, Phase::Handoff(2));
             assert!(!p.uses_drift_stage() && p.reveal_shot().is_none());
             assert_eq!(p.start_state(1), 0, "{path}");
             p.advance(0.1, true, head_cam, None);
             assert_eq!(p.phase, Phase::Handoff(1));
             p.advance(0.1, true, head_cam, None);
-            assert_eq!(p.phase, if head_cam { Phase::PreLights } else { Phase::Pan });
+            assert_eq!(p.phase, if head_cam { Phase::FadeIn } else { Phase::Pan });
             assert_eq!(p.start_state(1), u8::from(!head_cam), "{path}");
 
             p.reset(1);
@@ -777,7 +953,9 @@ mod tests {
             let bytes = game_fs::read(root.join(route.file("grids.pssg"))).unwrap();
             let pair = grid_formats::grid::drift_intro_pair(&pssg::read_tree(&bytes).unwrap(), [2.4, 6.]).unwrap();
             let grid = Grid { route: &route, track: &track, cars: 2, player_slot: 0, focus_car: None, intro: Intro::DriftGp(&pair) };
-            let (reveal, timing, stingers) = drift_results(&root, grid).unwrap();
+            let crate::post_race::drift_scene::Source { reveal, timing, stingers, panels } =
+                drift_results(&root, grid, "drift_results_sequence").unwrap();
+            assert!(panels.is_ok(), "{path}: installed panel bounds and materials");
             // Both panels' reveals carry the two stingers as `sample` keys.
             let samples: Vec<Vec<&str>> = stingers.iter().map(|s| s.samples(0, 60.).1).collect();
             eprintln!("{path}: stingers {samples:?} lengths {:?}", stingers.iter().map(|s| s.seconds()).collect::<Vec<_>>());

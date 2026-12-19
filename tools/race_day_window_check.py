@@ -4,13 +4,16 @@ Run under the GPU lock, with a Release developer build and a full game copy:
   py -I tools/race_day_window_check.py target/release/grid-app.exe local/retire-01
   py -I tools/race_day_window_check.py target/release/grid-app.exe local/finish-01 --finish
   py -I tools/race_day_window_check.py target/release/grid-app.exe local/history-01 --history
+  py -I tools/race_day_window_check.py target/release/grid-app.exe local/legs-01 --paired natural
 
 The default changes an assist, retires, watches a replay and launches a
 different series with the menu keys. --finish drives the first race to
 completion with the AI, exits the replay and changes series with the same
 menu keys. --history uses automated menu entry after Main and also
 checks the saved lap count across Pause Restart, retirement, Results Restart
-and a two-lap finish. The settings and captures live in a new directory.
+and a two-lap finish. --paired checks both Pro Touge leg boards, Replay,
+direction-specific records and the return to Main after a complete, skipped
+or retired second leg. The settings and captures live in a new directory.
 No global input or desktop capture.
 Image checks reject blank frames, not visual differences.
 With WGPU_VALIDATION=1 on Vulkan, require the Khronos layer and fail on its errors.
@@ -103,7 +106,7 @@ def read_log(pipe, log, events):
                                  "race_start_presentation ", "results_art board", "drive_assists ",
                                  "drive_autopilot ", "raceday_garage ", "results_shot ", "pipeline_warmup phase=Done",
                                  "drive_replay ", "drive_trial_event ", "drive_race_history ", "prototype_build ",
-                                 "window_shot at_s="))
+                                 "drive_touge ", "results_art enter ", "window_shot at_s="))
                     or "pause_input screen=" in line
                     or "Screenshot saved to " in line or FAILURE.search(line)):
                 file.flush()
@@ -113,6 +116,7 @@ def read_log(pipe, log, events):
 
 def exercise(process, events, out, args):
     deadline = time.monotonic() + args.timeout
+    automated = args.history or args.paired is not None
     hwnd = None
     history = []
     user = ctypes.windll.user32
@@ -347,6 +351,71 @@ def exercise(process, events, out, args):
             garage_shot(f"{series}-returned.png")
         return go - lights
 
+    def paired_race():
+        expect(r"event=go type=legal_touge route=tracks/japan/haruna/route_7 car=350 laps=1 ")
+        expect("event=build screen=Race")
+        expect("event=attach screen=Loading")
+        expect("event=attach screen=Race", 180)
+        window()
+        if not any("drive_touge version=1 event=setup runs=2 run2=subroute_1" in line for line in history):
+            raise RuntimeError("Missing reverse run setup")
+        if not any("route=tracks/japan/haruna/route_7 opponents=1 grid_position=2" in line for line in history):
+            raise RuntimeError("Expected a paired start in the rear slot")
+        holds = []
+        for leg in range(2):
+            lights = int(expect(fr"segment={leg} phase=Lights tick=(\d+)", 180)[1])
+            go = int(expect(fr"segment={leg} phase=Go tick=(\d+)")[1])
+            holds.append(go - lights)
+            saved_laps(7 + leg)
+            if leg and args.paired == "retire":
+                press_until(BACK, "action=open screen=Main", "pause opened")
+                retire()
+            else:
+                expect(r"drive_trial_event .*type=lap .*completed=1 target=1$", 260)
+                expect(r"drive_trial_event .*type=finish .*laps=1 .*invalid_attempts=0$")
+                expect(fr"segment={leg} .*stage=stats$")
+                expect(fr"segment={leg} accepted_laps=1 total_laps={8 + leg} saved=true$")
+                saved_laps(8 + leg)
+                press_until(ENTER, "stage=finish_replay$", f"leg {leg+1} stats closed")
+                expect("event=finish_replay_ready$")
+                press_until(BACK, "event=exit origin=Results", f"leg {leg+1} finish replay closed")
+                expect("command=Finalize stage=Results")
+            expect(fr"items=\[Continue, Replay{', Restart' if leg else ''}\] focus=0 art=true$")
+            expect("results_art board rows=2 drift=false drawn=[1-9][0-9]* screen=Results ")
+            if not leg:
+                shot("window-shot-results.png", "pair-table.png")
+                press_until(RIGHT, r"items=\[Continue, Replay\] focus=1 art=true$", "Replay focused")
+                press_until(ENTER, r"command=Replay\(Full\) stage=Results", "Replay accepted")
+                expect(r"event=start kind=Full origin=Results segment=0 .* frames=[1-9]\d* ")
+                press_until(BACK, "event=exit origin=Results", "replay closed")
+                press_until(LEFT, r"items=\[Continue, Replay\] focus=0 art=true$", "Continue focused")
+                saved_laps(8)
+            else:
+                expect("results_art enter screen=Results .* done$")
+            press_until(ENTER, fr"segment={leg} .*command=Continue stage=Results", f"leg {leg+1} Continue")
+            if not leg:
+                expect("event=run_end run=1 ")
+                expect("event=run_start run=2 subroute=1 slots=kept$")
+        if holds != [312, 312]:
+            raise RuntimeError(f"Unexpected paired countdowns: {holds}")
+        if args.paired != "retire":
+            expect("event=combined_start ")
+            expect("drift_scene=Counting ")
+            if args.paired == "skip":
+                tap(ENTER)
+                expect("drift_scene=Counted ")
+                press_until(ENTER, "drift_scene=Done ", "close counted totals")
+            else:
+                expect("drift_scene=Result ")
+                expect("drift_scene=Done ")
+        expect("event=exit screen=Race code=21")
+        expect("event=attach screen=Menu")
+        window()
+        if args.check_audio:
+            check_audio(out / "drig-audio.wav")
+        saved_laps(8 if args.paired == "retire" else 9)
+        return holds
+
     expect("event=open window=one")
     expect("event=attach screen=Career")
     if args.navigation:
@@ -357,7 +426,7 @@ def exercise(process, events, out, args):
     expect("raceday_garage event=ready")
     expect("event=attach screen=Menu")
     window()
-    if not args.history:
+    if not automated:
         garage_shot("selection.png")
         tap(ENTER)
         expect("event=page page=Options")
@@ -376,14 +445,18 @@ def exercise(process, events, out, args):
             raise RuntimeError("Race prepared before Go To Race")
         if not args.navigation:
             tap(DOWN, DOWN, ENTER)
-    holds = [] if args.navigation else [race("pro_tuned")]
-    if not args.history and not args.navigation:
+    holds = []
+    if args.paired:
+        holds = paired_race()
+    elif not args.navigation:
+        holds.append(race("pro_tuned"))
+    if not automated and not args.navigation:
         # Continue wraps to Discipline; Pro Muscle follows Pro Tuned.
         tap(DOWN, RIGHT, ENTER)
         expect("event=page page=Options")
         tap(ENTER)
         holds.append(race("pro_muscle"))
-    if not args.history:
+    if not automated:
         tap(BACK)
         expect("event=back_to_main_menu")
     expect("event=attach screen=Career")
@@ -402,6 +475,60 @@ def exercise(process, events, out, args):
     if process.wait(timeout=20) != 0:
         raise RuntimeError(f"Unexpected exit {process.returncode}")
     return holds
+
+
+def check_pair(text, out, mode):
+    """Compare what the boards actually printed with the final counters and profile."""
+    retired = mode == "retire"
+    start, end = "event=attach screen=Race\n", "event=exit screen=Race code=21\n"
+    if text.count(start) != 1 or text.count(end) != 1 or text.index(start) >= text.index(end):
+        raise RuntimeError("Expected both legs in a single race session")
+    race = text.split(start)[1].split(end)[0]
+    dispatch = "event=exit next=Code(21)"
+    if race.count(dispatch) != 1 or re.search(
+            r"^(drive_post_race .*stage=|results_art board )", race.split(dispatch)[1], re.M):
+        raise RuntimeError("Race dispatch was not final")
+    if (race.count("stage=stats\n") != 2 - retired or race.count("event=combined_start ") != 1 - retired
+            or race.count("command=Continue stage=Results") != 2):
+        raise RuntimeError("Wrong number of Stats, combined scenes or leg boards")
+    drivers = None
+    totals = [0, 0]
+    for leg, section in enumerate(race.split("command=Continue stage=Results")[:2]):
+        rows = [r.split("|") for r in re.findall(r"^drive_post_race_table .*cells=(.*)$", section, re.M)[:3]]
+        if len(rows) != 3 or rows[0] != ["Pos", "Name", "Time", "Vehicle", "Team", "Penalty"]:
+            raise RuntimeError(f"Missing leg {leg+1} board: {rows}")
+        if any(len(row) != 6 or row[0] != str(rank) for rank, row in enumerate(rows[1:], 1)):
+            raise RuntimeError(f"Invalid leg rows: {rows}")
+        identities = {(r[1], r[3], r[4]) for r in rows[1:]}
+        if (len(identities) != 2 or sum(name == "You" for name, _, _ in identities) != 1
+                or drivers is not None and identities != drivers):
+            raise RuntimeError(f"Unexpected drivers: {drivers} -> {identities}")
+        drivers = identities
+        for row in rows[1:]:
+            car = int(row[1] != "You")
+            if retired and leg and not car:
+                if row[2] != "DNF":
+                    raise RuntimeError(f"Retirement recorded as finish: {row}")
+            else:
+                stamp = re.fullmatch(r"(\d+):(\d\d)\.(\d\d)", row[2])
+                if not stamp:
+                    raise RuntimeError(f"Missing finish time: {row}")
+                minutes, seconds, hundredths = map(int, stamp.groups())
+                totals[car] += minutes * 6000 + seconds * 100 + hundredths
+    if not retired:
+        done = re.search(r"drift_scene=Done .*counts=\[(\d+), (\d+)\] player_wins=(\w+)", race)
+        if not done or list(map(int, done.groups()[:2])) != totals or (done[3] == "true") != (totals[0] < totals[1]):
+            raise RuntimeError(f"Combined outcome disagrees with displayed times: {totals}")
+        fade = "0.50" if mode == "skip" else "1.00"
+        if f"event=fade_to_black seconds={fade} reason=touge_combined_exit" not in race:
+            raise RuntimeError(f"Unexpected combined exit for {mode}")
+    times = re.findall(r"^drive_trial_event .*type=finish .*best_lap=([0-9.]+) ", race, re.M)
+    best = json.loads((out / "achievements/progress.json").read_bytes())["lap_bests"]
+    expected = {"tracks/europe/donington/route_0:1:sup": 23.5}
+    expected.update({f"tracks/japan/haruna/route_7:{i}:350": float(t) for i, t in enumerate(times)})
+    if (len(times) != 2 - retired or best.keys() != expected.keys()
+            or any(abs(best[k] - t) > 1e-8 for k, t in expected.items())):
+        raise RuntimeError(f"Unexpected lap records for {mode}: {best} vs {expected}")
 
 
 def check_renderer(text):
@@ -424,6 +551,7 @@ def main():
                       help="navigate without a saved event and check the initial selection")
     mode.add_argument("--finish", action="store_true")
     mode.add_argument("--history", action="store_true")
+    mode.add_argument("--paired", choices=("natural", "skip", "retire"))
     parser.add_argument("--check-audio", action="store_true",
                         help="record and verify game audio during each race")
     parser.add_argument("--observe-focus", action="store_true",
@@ -432,6 +560,7 @@ def main():
     parser.add_argument("--sha256")
     args = parser.parse_args()
     args.navigation |= args.first_visit
+    automated = args.history or args.paired is not None
     if args.navigation and args.check_audio:
         parser.error("--check-audio requires a race")
     out = args.out.resolve()
@@ -440,7 +569,7 @@ def main():
     if args.sha256 and digest != args.sha256.lower():
         parser.error("Unexpected executable SHA-256")
     out.mkdir(parents=True)
-    if args.history:
+    if automated:
         # A legacy solo result on the same circuit belongs to another
         # car and ruleset. It must neither win the PB nor be overwritten.
         legacy = out / "playtest/time-trial-records.tsv"
@@ -453,9 +582,11 @@ def main():
             json.dumps({"version": 1, "total_m": 142.5, "total_laps": 7,
                         "lap_bests": {"tracks/europe/donington/route_0:1:sup": 23.5}}),
             encoding="ascii")
+    event = ("type = legal_touge\nroute = tracks/japan/haruna/route_7\ncar = 350\n" if args.paired else
+             "type = pro_tuned\nroute = tracks/europe/donington/route_0\ncar = sup\n")
     (out / "settings.ini").write_text(
         "[update]\ncheck = off\n" if args.first_visit else
-        "[event]\ntype = pro_tuned\nroute = tracks/europe/donington/route_0\ncar = sup\n"
+        f"[event]\n{event}"
         f"laps = {2 if args.history else 1}\ndifficulty = normal\ngrid = back\n[update]\ncheck = off\n", encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if not k.startswith("GRID_")}
     if not args.navigation:
@@ -469,7 +600,7 @@ def main():
         env["GRID_AUDIO_RECORD"] = str(out)
     if args.finish:
         env.update(GRID_MENU_DRIVE_TICKS="30000", GRID_AUTOPILOT="1")
-    if args.history:
+    if automated:
         env.update(GRID_MENU_AUTO="30000", GRID_MENU_AUTO_RACES="1", GRID_AUTOPILOT="1",
                    GRID_ACHIEVEMENTS_CHECK="1")
     # Stats and Results share a renderer; capture only the visible table.
@@ -490,10 +621,10 @@ def main():
                 process.wait(timeout=10)
             reader.join(timeout=10)
     text = log.read_text(encoding="utf-8")
-    if args.history and legacy.read_bytes() != solo:
+    if automated and legacy.read_bytes() != solo:
         raise RuntimeError("Race replaced the separate solo trial file")
     check_renderer(text)
-    if ("drive_autopilot enabled=true" in text) != (args.finish or args.history):
+    if ("drive_autopilot enabled=true" in text) != (args.finish or automated):
         raise RuntimeError("Unexpected driving mode")
     images = ["main.png", "main-return.png"]
     if args.navigation:
@@ -514,11 +645,18 @@ def main():
         detail = {name: image_detail(out / name) for name in images + ["selection.png", "options.png"]}
         print(f"PASS: Main -> Race Day -> Options -> Race Day -> Main; one window, colour bins={detail}")
         return
-    images.append("pro_tuned-race.png")
-    if args.history:
+    if args.paired:
+        check_pair(text, out, args.paired)
+        images.append("pair-table.png")
+        if args.paired == "natural":
+            images += ["window-shot-drift-counts.png", "window-shot-drift-scene.png"]
+        description = f"two Pro Touge leg boards ({args.paired})"
+    elif args.history:
+        images.append("pro_tuned-race.png")
         images.append("one-lap-retirement.png")
         description = "both restarts + saved laps 7 -> 7 -> 8 -> 8 -> 10"
     else:
+        images.append("pro_tuned-race.png")
         description = ("AI finish + replay, second series + retire" if args.finish
                        else "two series, retire + replay")
         images += ["selection.png", "pro_muscle-race.png"]

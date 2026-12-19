@@ -778,6 +778,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004C9A70	param_read_vector	func	crates/grid-app/src/fe_world.rs:244 grid-app::fe_world::group_vector	docs/FRONT_END_FLOW.md:148	F819 F813	[D]	group_vector	reader 0x4C9A70 stores them in that order, whatever the file's comment
 0x004C9C70	FeRender_MaterialLibrary	func	not ported	docs/RACE_HUD.md:1066	F1379	[D]		Material library by index: 0 picks +0x2278/+0x227C/+0x2280 by mode +0x229C; 1..4 return +0x2284..+0x2290
 0x004CA6A0	can_show_loading_standings	func	crates/grid-app/src/career_screen.rs:3528 grid-app::career_screen::points	docs/FRONT_END_FLOW.md:521		[V]	points	Original `can_show_loading_standings` (0x4CA6A0). Bracket events
+0x004CAA30	touge_current_leg_penalty	func	crates/grid-app/src/post_race.rs:1903	docs/TOUGE.md	F1610	[D]		Gets penalty duration for the active leg through 0x631280 and passes it to the Points glyph formatter.
+0x004CAAB0	touge_read_leg_result_time	func	crates/grid-app/src/touge_event.rs:120	docs/TOUGE.md	F1610	[D]		Reads the penalty-adjusted leg duration via 0x6311D0, using the active round when the index is -1.
+0x004CAB40	touge_combined_result_time	func	crates/grid-app/src/post_race/drift_scene.rs:158	docs/TOUGE.md	F1610	[D]		Reads both adjusted driver durations via 0x6311D0, truncates each to 10 ms and adds them for the combined count-up.
 0x004CACE0	is_midnight_touge	func	not ported	docs/TOUGE.md:241	F1366	[D]		True when the Touge state kind is 1.
 0x004CAD80	available	func	crates/grid-tools/src/flashback.rs:72 grid-tools::flashback::available ; crates/grid-app/src/replay.rs:287 grid-app::replay	docs/FLASHBACK.md:68	F366	[D]		0x542A00: 0x937150 and 0x4CAD80).
 0x004CADD0		func	not ported	docs/FLASHBACK.md:70		[D]		Using one: `used += 1` (0x6A2260) through 0x4CADD0, called only from 0x59AFA0 [D], the enter
@@ -952,6 +955,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0051CBB0	results_titles_drift	func	not ported	docs/RACE_HUD.md	F1442	[D]		ScreenPostRaceResults drift slot 31
 0x0051CE80	results_titles_touge	func	not ported	docs/RACE_HUD.md	F1442	[D]		ScreenPostRaceResults touge slot 31
 0x0051D2F0	select_results_board_frame	func	not ported	docs/RACE_HUD.md:1123		[D]		Board frame.** Generic enter `0x550E00` → `0x54E010` → `0x51D2F0`
+0x0051D360	race_day_team_from_livery	func	crates/grid-app/src/post_race.rs:253	docs/EVENT_MENU.md	F1610	[D]		Matches the local livery to event_driver, then driver.team_id and team.name_string_id; falls back to the livery name unless it matches *User or *user.
 0x0051D820	post_race_stats_exit	func	not ported	docs/RACE_HUD.md:959	F826			0xCD3078; load 0x5552B0, enter 0x542560, exit 0x51D820, message handler 0x5426F0, trigger handler
 0x0051D940	post_race_stats_on_trigger	func	not ported	docs/RACE_HUD.md:960	F826	[D]		not a function entry in the master analysis; 0x51D940 (vtable slot 34), camera state 0x537170.
 0x0051D9F0		func	not ported	docs/RACE_HUD.md:965				the stat id at the cursor (1 position 0x537270, 2 0x51D9F0, 3 0x51DB70, 4 0x51DD30, 5 0x51DEF0,
@@ -1000,6 +1004,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00546ED0	rank_hire	func	crates/grid-app/src/career_screen.rs:1985 grid-app::career_screen::rank_hire ; crates/grid-tools/src/career/state.rs:755 grid-tools::career::state::leaderboard_hire	docs/CAREER_RESEARCH.md:499 ; docs/CAREER_SCREEN.md:203 ; docs/FIDELITY_BACKLOG.md:120	F1134	[V]	leaderboard_hire	not a function entry in the master analysis; Driver Rankings' button4, 0x546ED0): the drivers on show from row
 0x00547050	rejection_line	func	crates/grid-tools/src/career/state.rs:793 grid-tools::career::state::rejection_line	docs/CAREER_RESEARCH.md:503 ; docs/LEFTOVER_AUDIT_2026-12-02.md:85	F1134	[V]		not a function entry in the master analysis; 0x547050) [V]: 1 once every licence is held (0x4DA670: countdown 0),
 0x0054D270	RaceResultsList_FillRows	func	crates/grid-app/src/results_art.rs:725 grid-app::results_art::hold_ends	docs/RACE_HUD.md:842	F1080 F810	[D]	held hold_ends results_art_held	row filler 0x54D270 instancing one row glyph per entry (`list.%d`, with a
+0x0054D660	drift_scoreboard_setup	func	crates/grid-app/src/post_race.rs:643	docs/DISCIPLINES.md	F1610	[D]		Scoreboard vtable slot 13 calls 0x52E160 for the headings and 0x51C440 for the rating rows. Mode 5 hides Exit and gates Replay on two readiness bytes. GP (11/16) offers Restart and continues to free_race_exit; Freestyle and Battle continue to the field table.
 0x0054DD70	select_generic_results_pills	func	crates/grid-app/src/post_race.rs:252 grid-app::post_race::ResultsMode	docs/RACE_HUD.md:1095		[D]	ResultsMode	The generic offline Results itemflow (0x54DD70). Other screens keep
 0x0054E010	configure_results_board_frame	func	not ported	docs/RACE_HUD.md:1123		[D]		Board frame.** Generic enter `0x550E00` → `0x54E010` → `0x51D2F0`
 0x0054E430	results_screen_slot33	func	not ported	docs/RACE_HUD.md	F1442	[D]		shared slot 33 of every ScreenPostRaceResults subclass
@@ -1056,6 +1061,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0057DFC0	drift_scene_cue_blocks_exit	func	not ported	docs/FRONT_END_FLOW.md:903	F1367	[D]		Busy cue with at most ten seconds of accumulated busy time.
 0x0057E11E		label	not ported	docs/CAMERA_VIEWS.md:269				inside 0x0057E0B0; +0x123 = 1**, transitions enabled. Writers (setter 0x7F6E20): the car attach 0x98D741 (1), the enter of StateRaceTransitions (0x59AA22, vtable 0xCD9F24, the ...
 0x0057E260	post_race_replay_link	func	not ported	docs/RACE_HUD.md:1028	F1067	[D]		not a function entry in the master analysis; enter 0x59AED0), fades in, and holds in `StateReplay` until exit or loop (0x57E260).
+0x0057EA40	touge_round_two_scene_retirement_link	func	crates/grid-app/src/post_race.rs:1320	docs/TOUGE.md	F1610	[D]		Skips the combined scene on the Touge retirement flag or local car result status 3.
 0x0057EAA0	hof_decision_link	func	not ported	docs/FRONT_END_FLOW.md	F1442	[D]		StateRewardsDecisionHoF: view if 0x585F70 else bypass
 0x0057EC57		label	not ported		F1120			inside 0x0057EC10; Native team-fixture launch from F1119 reached the initial selector getter, but stopped before calling AddMoney: the debugger used the loading-phase owner for...
 0x0057F140	terminal_damage_delay_enter	func	not ported	docs/RACE_HUD.md:506	F770			not a function entry in the master analysis; base-class stub) ends by itself. Enter 0x57F140 zeroes its timers. Update 0x57F1A0 waits for the
@@ -1521,6 +1527,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00630FD0		func	crates/grid-tools/src/touge.rs:7 grid-tools::touge	docs/TOUGE.md:211	F412 G130	[V]		not a function entry in the master analysis; (state +0xB0; reader 0x630FD0): minor and major penalty seconds,
 0x00631080		func	not ported	docs/TOUGE.md:61	F407 G130	[V]		Its setter 0x631080 `set_state(s)` writes `+8 = s`. For `s == 1` it seeds the generator and sets `+4 = 3 - (rand(0..10) > 5)`, so 2 or 3; otherwise `+4 = 0`.
 0x00631130		func	not ported	docs/RACE_HUD.md:496				setup hands it to the touge state (0x631130, touge+0xEC) for every race.
+0x006311D0	touge_driver_read_leg_time	func	crates/grid-app/src/touge_event.rs:107	docs/TOUGE.md	F1610	[D]		Returns the adjusted duration at driver record +8 + 8*round for rounds 0 and 1, or zero otherwise.
 0x00631210	contact	func	crates/grid-tools/src/touge.rs:93 grid-tools::touge::contact	docs/TOUGE.md:227	F412 G130	[V]		`ignoreCollisionTime` when none is open (0x631210 minor, 0x631240
 0x00631240		func	crates/grid-tools/src/touge.rs:13 grid-tools::touge	docs/TOUGE.md:227	F412 G130	[V]		`ignoreCollisionTime` when none is open (0x631210 minor, 0x631240
 0x006314F0		func	not ported	docs/FLASHBACK.md:109	F366	[D]		not a function entry in the master analysis; object** (0x6314F0 copies the read values into the live touge state and clears its flags).
@@ -1583,6 +1590,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00640950		func	not ported	docs/SPEECH_CAREER_PARAMETERS.md:294				| 0x00640950 | standings_find | line of a driver |
 0x006409E0		func	not ported	docs/SPEECH_CAREER_PARAMETERS.md:295				| 0x006409E0 | standings_points_of_rank | points of the first line with a rank |
 0x00640A10		func	not ported	docs/SPEECH_CAREER_PARAMETERS.md:296				| 0x00640A10 | standings_count_rank | lines with a rank |
+0x00640D90	make_virtual_race_result	func	crates/grid-app/src/drift_event.rs:165	docs/DISCIPLINES.md	F1610	[D]		Registers driver skill from 0x62B170; preset drift formats 2/3/4 scale the virtual result by event +0x40 at 0x640E93 and construct a score record.
 0x00641980	race_factory_register	func	not ported	docs/FLASHBACK.md §2.1	F1443	[D]		adds a factory to the registry 0xE6DF50 unless its key is present
 0x006419E0	race_factory_create	func	not ported	docs/FLASHBACK.md §2.1	F1443	[D]		registry lookup by key (entry +4) and create (entry vfunc +4)
 0x00641BE0	multi_part_race_delete	func	not ported	docs/FLASHBACK.md:287 ; docs/FLASHBACK.md §2.1	F795 F1443	[D]		multi-part race class destructor | build multi-part races (constructors 0x641BE0, 0x66CD80, 0x670B20 reached through the
@@ -1610,10 +1618,11 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00644D12		label	not ported	docs/UTF8_CODEPAGE_STARTUP_CRASH.md:34				inside 0x00644C60; | 0x00644C60 | `update_task_work` | Reads the flag at 0x644D12 and posts the exit message (class 0xCD83D4, restart 0) at 0x644D23/0x644D48. |
 0x00644D23		label	not ported	docs/UTF8_CODEPAGE_STARTUP_CRASH.md:34				inside 0x00644C60; | 0x00644C60 | `update_task_work` | Reads the flag at 0x644D12 and posts the exit message (class 0xCD83D4, restart 0) at 0x644D23/0x644D48. |
 0x00645940		func	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md:580		[I]		| visibility_loss (6) | 0x77E8A0: a record ahead within vlViewHalfWidth (3 m) of our nose line and closer than speed·vlDropoffEndTime (1 s), whose `+0xF8` (o...
-0x00646320	virtual_race_new	func	crates/grid-tools/src/virtual_race.rs:236 grid-tools::virtual_race::new	docs/DISCIPLINES.md:466	F764	[V]	new	its set-up from the event (0x646320 free race, 0x646A90 career): the
+0x00646320	virtual_race_new	func	crates/grid-tools/src/virtual_race.rs:356 grid-tools::virtual_race::new	docs/DISCIPLINES.md:474	F764	[V]	new	Career event setup reads event_track_pool. Free Race uses 0x646A90.
 0x00646920		func	not ported	docs/VEHICLE_TUNING.md:45		[D]		Virtual set-up that reads event_track_pool / track_model_id and sets the civilian traffic switch +0x9E8.
-0x00646A90		func	crates/grid-tools/src/virtual_race.rs:10 grid-tools::virtual_race	docs/DISCIPLINES.md:466	F764	[V]		not a function entry in the master analysis; its set-up from the event (0x646320 free race, 0x646A90 career): the
+0x00646A90	setup_free_race_lap_estimator	func	crates/grid-tools/src/virtual_race.rs:514	docs/TOUGE.md	F764 F1610	[D]		Free-race mode vf +0xA0. Initializes the difficulty fields and passes the selected pool id +0x238 and free-race flag 1 to 0x680CE0.
 0x00646B70	free_race_length_setup	func	crates/grid-app/src/event_menu.rs grid-app::event_menu::le_mans_drive	docs/LE_MANS.md	F1369	[V]		(isTime, value, track): time limit +0x10 = micros(minutes x 60.0f); laps +8 = value for freestyle (+0x4C == 4), else 0 (unlimited)
+0x00647250	propagate_multipart_race_length	func	crates/grid-app/src/drift_event.rs:288	docs/DISCIPLINES.md	F1610	[D]		Copies config+0x8 to race+0x48 and each child+0x40. Race Day Freestyle's AI-only child uses this as selected whole minutes for its virtual preset score.
 0x00647370	field_has_primary_team	func	crates/grid-tools/src/career/state.rs:814 grid-tools::career::state::update_guests	docs/CAREER_RESEARCH.md:697	F1134	[V]		one whose field had a car of a `primary_key` team (0x647370) marks
 0x006478E0		func	crates/grid-tools/src/career/rules.rs:155 grid-tools::career::rules	docs/CAREER_RESEARCH.md:200		[V]		Dense rank: equal points share a rank (0x6478E0) [V].
 0x00649320		func	crates/grid-tools/src/career/data.rs:320 grid-tools::career::data::Hireable	docs/CAREER_RESEARCH.md:386 ; docs/CAREER_SCREEN.md:230		[V]		candidate pool 0x662850, object 0x649320) [V]. The `team_mate` table is
@@ -1871,6 +1880,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006808C0		func	not ported	docs/DISCIPLINES.md:495				vtable 0xCE87FC = {+0 0x6808C0, +4 0x67FF20 add, +8 0x67D650 clear, +0xC 0x67D660 remove, +0x10
 0x00680B20		func	crates/grid-tools/src/virtual_race.rs:16 grid-tools::virtual_race	docs/DISCIPLINES.md:486		[D]		(0x6850F0 → 0x67D6C0 → 0x680B20), remove it (0x67D660);
 0x00680CE0		func	crates/grid-tools/src/virtual_race.rs:14 grid-tools::virtual_race	docs/DISCIPLINES.md:469		[V]		`time_based` flag (+0xAB8) (0x680CE0);
+0x00683980	make_race_score_record	func	crates/grid-app/src/drift_event.rs:462	docs/DISCIPLINES.md	F1610	[D]		Initializes a score record with vtable 0xCE8860; 0x640EE3 supplies the integer virtual drift score.
 0x00683E50		func	not ported	docs/SPEECH_CAREER_PARAMETERS.md:84		[O]		(0x683E50 → E vf 0x38 = 0x81A500, the current leaf race; its +0x64/+0x68 vector), and not
 0x00684110	sponsor_offer_compare	func	crates/grid-tools/src/career/state.rs:889 grid-tools::career::state::available_sponsors	docs/CAREER_SCREEN.md:238	F808	[V]		received ones sorted by `money_reward` (comparator 0x684110, then
 0x00684EF0	leaderboards_push_team	func	not ported	docs/CAREER_RESEARCH.md:442		[V]		teams: every `team` row whose type is not `various_team` (value 0), pushed by 0x684EF0;
@@ -3324,6 +3334,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0090D6E0		func	not ported	docs/RACE_RULES_RESEARCH.md:50		[V]		| vf 18 (0x90D6E0) | int laps + float +0x70 | race progress: laps plus lap fraction [V] |
 0x0090D730	entry_lap_fraction	func	not ported	docs/SPEECH_AUDIO_RESEARCH.md		[O]		race entry vf 19: lap fraction (+0x70, XOR-obfuscated)
 0x0090D820	tracker_record_of_vehicle	func	not ported	docs/RESET_AND_RESPAWN_RESEARCH.md:150 ; docs/AI_RULES_RE_2026_12.md	F1435			1. Tracker record = 0x90D820: the entry of the list +0xAC..+0xB0 whose +0xA0 is the
+0x0090D850	update_tracker_route_fraction	func	crates/grid-tools/src/race.rs:114	docs/TOUGE.md	F1610	[D]		Stores signed distance from the start split divided by route length at +0x84, clamped to 0..1. No route gives zero.
 0x0090DA20		func	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md:719				`m2`: 0x911530, 0x90DA20, 0x5C5B50;
 0x0090DA50		func	not ported	docs/AUDIO_RESEARCH.md:2542				0x90DA50 `AmbienceReverbTrigger_Fire`, 0x90DC80 `ReverbTrigger_Fire`, 0x434BD0 `AudioTriggerBroadcaster_OnReverb`.
 0x0090DC80		func	not ported	docs/AUDIO_RESEARCH.md:2502				0x90DC80 → 0x434BD0 → 0x433840 → 0x43E460 sets the preset at once (no cross-fade).
@@ -3331,6 +3342,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0090DEC0		func	not ported	docs/LE_MANS.md:88				finalisation; a flashback restores it (0x90DEC0).
 0x0090E020	lap_cap	func	crates/grid-tools/src/race.rs:36 grid-tools::race::UNLIMITED_LAPS	docs/LE_MANS.md:95		[V]	UNLIMITED_LAPS	50 internally) [V 0x90E020].
 0x0090E1B0		func	crates/grid-tools/src/race.rs:6 grid-tools::race	docs/LE_MANS.md:89 ; docs/RACE_RULES_RESEARCH.md:62 ; docs/RESET_AND_RESPAWN_RESEARCH.md:463	F755 F440 F308	[V]		has finished [V 0x912170, 0x90e1b0 type 1];
+0x0090E870	update_race_entry_clock	func	crates/grid-tools/src/race.rs:429	docs/TOUGE.md	F1610	[D]		For an entry starting the update with status 0, copies a nonzero vehicle race state into entry+0x74, advances +0x30 and writes the live lap timestamp via vf slots +0x2C and +0x88. Future ticks skip a nonzero status.
 0x0090EDB0		func	not ported	docs/RACE_RULES_RESEARCH.md:57				when the crossing makes laps == event laps (and the race type is not 3), 0x90EDB0 stores the finish
 0x0090EE50		func	not ported	docs/RACE_RULES_RESEARCH.md:47		[V]		not a function entry in the master analysis; | vf 2 (0x90EE50), set by vf 21 | +0x8 | position, 0 = leader [V] |
 0x0090EE90	race_entry_previous_position	func	not ported	docs/AI_RULES_RE_2026_12.md	F1435	[V]		vf+0xC: entry+0xC

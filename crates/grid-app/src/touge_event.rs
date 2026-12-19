@@ -5,10 +5,8 @@
 //! (`touge_round_one_results_table_title`, `touge_round_two_results_table_title`,
 //! `touge_race_results_table_title` [D]).
 //!
-//! AUTHORED: the event moves on to run 2 by itself once both cars are done
-//! (or 30 s after the player's finish, the other car's time estimated);
-//! the original's round sequence (`touge_round_2_sequence`, the round
-//! decision state) is not ported. Restart Race restarts the current run.
+//! Race Day opens each leg's Results before continuing. Unattended runs
+//! still move on once both cars are done, or after the 30 s wait.
 use bevy::prelude::*;
 use grid_tools::touge::{Frame, Penalties, Settings, Standing, classify, fault};
 
@@ -16,7 +14,7 @@ use grid_tools::touge::{Frame, Penalties, Settings, Standing, classify, fault};
 /// car before ending the run (AUTHORED).
 pub const RUN_WAIT: f64 = 30.;
 
-/// The second run, built at start-up: reverse subroute, the same slot numbers.
+/// The parked run. Initially the reverse subroute, with the same slot numbers.
 pub(crate) struct NextRun {
     pub runtime: grid_tools::source_vehicle::Runtime,
     pub geometry: Option<grid_tools::body_geometry::BodyGeometry>,
@@ -41,10 +39,12 @@ pub(crate) struct TougeEvent {
     settings: Settings,
     /// 0 or 1.
     pub run: usize,
-    next: Option<NextRun>,
+    other: NextRun,
     pub penalties: [Penalties; 2],
     /// Finish time per run and car (s from GO; `None` unfinished).
     pub times: [[Option<f64>; 2]; 2],
+    /// The cinematic keeps a duration for the staged rival even on a DNF.
+    rival_scene_time: [Option<f64>; 2],
     /// The player's latest penalty (`None` before the first).
     pub pill: Option<PenaltyPill>,
     /// Smoke only: `GRID_SMOKE_CONTACT=S` counts one contact for the player
@@ -61,9 +61,10 @@ impl TougeEvent {
         Self {
             settings,
             run: 0,
-            next: Some(next),
+            other: next,
             penalties: Default::default(),
             times: [[None; 2]; 2],
+            rival_scene_time: [None; 2],
             pill: None,
             smoke_contact: crate::dev::var("GRID_SMOKE_CONTACT").ok().and_then(|v| v.parse().ok()),
             waiting: 0.,
@@ -85,6 +86,122 @@ impl TougeEvent {
         )
     }
 
+    /// Take the leg's standings at the finish/retire boundary, before the
+    /// presentation opens. An absent time is never promoted to a completion.
+    pub(crate) fn record_leg(&mut self, driving: &crate::Driving) {
+        if let Some(field) = &driving.opponents {
+            let [player, rival] = [0, 1].map(|car| field.standings.finished(car));
+            self.times[self.run] = [player, rival];
+            // A DNF retains a timing record for the combined scene. Its
+            // elapsed input belongs to the rival, not to the player's finish.
+            self.rival_scene_time[self.run] = rival.or_else(|| field.standings.out_run_time(1));
+        }
+    }
+
+    pub(crate) fn player_completed_leg(&self) -> bool {
+        self.times[self.run][0].is_some()
+    }
+
+    /// Adjusted scene times in actor order. The leg boards retain a DNF even
+    /// when the placed rival has a separate time estimate for the scene.
+    pub(crate) fn combined_leg_times(&self) -> Option<[[f64; 2]; 2]> {
+        if self.run != 1 {
+            return None;
+        }
+        let adjusted = |car: usize, leg: usize, raw: Option<f64>| {
+            Some(raw? + self.penalties[car].seconds(&self.settings, leg))
+        };
+        Some([
+            [adjusted(0, 0, self.times[0][0])?, adjusted(0, 1, self.times[1][0])?],
+            [adjusted(1, 0, self.rival_scene_time[0])?, adjusted(1, 1, self.rival_scene_time[1])?],
+        ])
+    }
+
+    pub(crate) fn leg_results(
+        &self,
+        mut rows: Vec<crate::post_race::Row>,
+    ) -> Vec<crate::post_race::Row> {
+        use crate::post_race::{Cell, TougeTimes};
+        for row in &mut rows {
+            let penalty = self.penalties[row.car].seconds(&self.settings, self.run);
+            row.touge = Some(TougeTimes::Leg { penalty });
+            if let Some(time) = self.times[self.run].get(row.car).copied().flatten() {
+                row.time = Cell::Total(time + penalty);
+            } else if !matches!(row.time, Cell::Out(..)) {
+                row.time = Cell::Out(grid_tools::race::Out::Retired, 0);
+            }
+        }
+        let order = |row: &crate::post_race::Row| match row.time {
+            Cell::Total(time) => time,
+            _ => f64::INFINITY,
+        };
+        rows.sort_by(|a, b| order(a).total_cmp(&order(b)));
+        for (i, row) in rows.iter_mut().enumerate() {
+            row.position = i + 1;
+        }
+        rows
+    }
+
+    fn swap_run(&mut self, driving: &mut crate::Driving) {
+        let other = &mut self.other;
+        std::mem::swap(&mut driving.runtime, &mut other.runtime);
+        std::mem::swap(&mut driving.geometry, &mut other.geometry);
+        std::mem::swap(&mut driving.opponents, &mut other.opponents);
+        std::mem::swap(&mut driving.reset_line, &mut other.reset_line);
+        std::mem::swap(&mut driving.reset_tracker, &mut other.reset_tracker);
+        self.run ^= 1;
+    }
+
+    /// The normal forward-to-reverse handoff, or a fresh reverse start after
+    /// restarting the full event. Keep the completed forward result.
+    pub(crate) fn begin_reverse(&mut self, driving: &mut crate::Driving, trial: &mut crate::time_trial::Trial) {
+        debug_assert_eq!(self.run, 0);
+        log_line!(
+            "drive_touge version=1 event=run_end run=1 times={:?} penalties={:?}",
+            self.times[0],
+            [0, 1].map(|car| self.penalties[car].counts[0])
+        );
+        self.swap_run(driving);
+        if driving.runtime.ticks == 0 {
+            // The initially prepared reverse run already owns its fresh grid.
+            driving.auto_reset.reset();
+            driving.segment += 1;
+            driving.last_controls = None;
+            driving.failure = None;
+            driving.notices.clear();
+            trial.reset();
+        } else {
+            crate::restart(driving, Some(trial));
+        }
+        self.last_tick = 0;
+        for penalty in &mut self.penalties {
+            penalty.reset_window();
+        }
+        log_line!("drive_touge version=1 event=run_start run=2 subroute=1 slots=kept");
+    }
+
+    /// Native Restart Race (as opposed to Restart Leg) clears the two
+    /// times and both penalty counters and puts the first route back live.
+    fn restart_race(
+        &mut self,
+        driving: &mut crate::Driving,
+        trial: Option<&mut crate::time_trial::Trial>,
+    ) {
+        let previous_run = self.run + 1;
+        if self.run == 1 {
+            self.swap_run(driving);
+        }
+        self.times = [[None; 2]; 2];
+        self.rival_scene_time = [None; 2];
+        self.penalties = Default::default();
+        self.pill = None;
+        self.reported = false;
+        self.waiting = 0.;
+        self.last_tick = 0;
+        crate::restart(driving, trial);
+        log_line!("drive_touge version=1 event=restart_race run=1 previous_run={previous_run} segment={}", driving.segment);
+    }
+
     /// The results rows ordered and filled by both runs once run 2 is on.
     pub fn results(&self, rows: Vec<crate::post_race::Row>) -> Vec<crate::post_race::Row> {
         if self.run == 0 {
@@ -104,7 +221,7 @@ impl TougeEvent {
                     _ => crate::post_race::Cell::Out(grid_tools::race::Out::Retired, 0),
                 };
                 row.estimated = false;
-                row.touge = Some([s.run_total(0), s.run_total(1)]);
+                row.touge = Some(crate::post_race::TougeTimes::Total([s.run_total(0), s.run_total(1)]));
                 Some(row)
             })
             .collect()
@@ -126,6 +243,20 @@ fn player_pill(pill: Option<PenaltyPill>, before: [u32; 2], after: [u32; 2], set
     })
 }
 
+/// Restart Race from Pause, Results or the in-race shortcut.
+pub(crate) fn restart_event(
+    driving: &mut crate::Driving,
+    trial: Option<&mut crate::time_trial::Trial>,
+    post: Option<&crate::post_race::PostRace>,
+    touge: Option<&mut TougeEvent>,
+) {
+    if let Some(touge) = touge.filter(|_| post.is_some_and(crate::post_race::PostRace::shows_touge_legs)) {
+        touge.restart_race(driving, trial);
+    } else {
+        crate::restart(driving, trial);
+    }
+}
+
 fn damaged(runtime: &grid_tools::source_vehicle::Runtime) -> bool {
     (runtime.state.car.owner.vehicle[0xba5 / 4] >> 8) & 255 != 0
 }
@@ -136,6 +267,7 @@ pub(crate) fn tick(
     trial: Option<ResMut<crate::time_trial::Trial>>,
     mut event: ResMut<TougeEvent>,
     history: Option<ResMut<crate::achievements::race::RaceAchievements>>,
+    post: Option<Res<crate::post_race::PostRace>>,
 ) {
     let Some(mut trial) = trial else {
         return;
@@ -173,9 +305,7 @@ pub(crate) fn tick(
         }
         event.pill = player_pill(event.pill, before, event.penalties[0].counts[event.run], &event.settings);
     }
-    for car in 0..2 {
-        event.times[event.run][car] = o.standings.finished(car);
-    }
+    event.times[event.run] = [0, 1].map(|car| o.standings.finished(car));
     if event.run == 1 && trial.finished() && o.standings.over() && !event.reported {
         event.reported = true;
         for (place, s) in event.standings().iter().enumerate() {
@@ -191,7 +321,7 @@ pub(crate) fn tick(
             );
         }
     }
-    if event.run != 0 || !trial.finished() {
+    if event.run != 0 || !trial.finished() || post.is_some_and(|post| post.shows_touge_legs()) {
         return;
     }
     // Run 1 is over once both cars are done, or after the wait.
@@ -207,36 +337,12 @@ pub(crate) fn tick(
             event.times[0][car] = o.standings.finished(car);
         }
     }
-    let Some(next) = event.next.take() else {
-        return;
-    };
     // The first leg switches directly to the return grid. Its accepted
     // crossings would otherwise disappear with the outgoing trial below.
     if let Some(mut history) = history {
         history.record_history(driving, &trial);
     }
-    log_line!(
-        "drive_touge version=1 event=run_end run=1 times={:?} penalties={:?}",
-        event.times[0],
-        [0, 1].map(|car| event.penalties[car].counts[0])
-    );
-    driving.runtime = next.runtime;
-    driving.geometry = next.geometry;
-    driving.opponents = next.opponents;
-    driving.reset_line = next.reset_line;
-    driving.reset_tracker = next.reset_tracker;
-    driving.auto_reset.reset();
-    driving.segment += 1;
-    driving.last_controls = None;
-    driving.failure = None;
-    driving.notices.clear();
-    event.run = 1;
-    event.last_tick = 0;
-    for p in &mut event.penalties {
-        p.reset_window();
-    }
-    trial.reset();
-    log_line!("drive_touge version=1 event=run_start run=2 subroute=1 slots=kept");
+    event.begin_reverse(driving, &mut trial);
 }
 
 #[cfg(test)]

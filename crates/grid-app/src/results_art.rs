@@ -147,8 +147,7 @@ const DEFS: [Def; 3] = [
         visible: 7,
         // states.xml binds both lists' content to these objects [D].
         content: &[("null=online_leaderboard", Variant::Any), ("null=event_standings", Variant::Any)],
-        // `title_01` = drift_scoreboard_screen_title; `title_00` and
-        // `table_title` are not bound [D].
+        // The fixed title is from states.bin; 0x52E160 binds the other two.
         title: &["title_01"],
         body: &[],
         hidden: &[],
@@ -210,6 +209,7 @@ pub enum Fourth {
     Class,
     Points,
     Round,
+    TougeLeg,
 }
 
 /// The results the art shows.
@@ -344,9 +344,12 @@ fn view_column(c: Column, fourth: Fourth) -> Option<usize> {
         Column::Time => Some(2),
         Column::Car => Some(3),
         Column::Team => (fourth != Fourth::Points).then_some(4),
-        Column::Points => (fourth == Fourth::Points).then_some(4),
+        Column::Points => match fourth {
+            Fourth::Points => Some(4),
+            Fourth::TougeLeg => Some(5),
+            _ => None,
+        },
         Column::Class => (fourth == Fourth::Class).then_some(4),
-        // The touge's second run [I: the gap column's place].
         Column::Difference => (fourth == Fourth::Round).then_some(5),
         Column::DriftType => Some(0),
         Column::Amount => Some(1),
@@ -361,6 +364,8 @@ enum Field {
     Cell(Column),
     /// A drift statistic (`View::stats` index): its label, or its value.
     Stat(usize, bool),
+    ScoreboardPlayer,
+    ScoreboardEvent,
     /// The label of a pill of the strip ([`Strip`]).
     Pill,
     /// A line of the stats page (`View::stat`): 0 the title, 1 the value,
@@ -393,6 +398,13 @@ fn field(names: &[&str], g: &Gate, def: &Def) -> Option<Field> {
     }
     if def.body.contains(&text) {
         return Some(Field::Body);
+    }
+    if def.screen == Screen::DriftScoreboard.def().screen {
+        match text {
+            "title_00" => return Some(Field::ScoreboardPlayer),
+            "table_title" => return Some(Field::ScoreboardEvent),
+            _ => {}
+        }
     }
     if let Some(page) = g.page {
         return line(text, page).map(Field::Line);
@@ -438,15 +450,24 @@ fn text_of(field: Field, slot: Option<usize>, board: &Board) -> String {
             v.team_header.clone()
         }
         Field::Header(c) => cell(0, c),
-        Field::Cell(Column::Team) if matches!(board.fourth, Fourth::Team | Fourth::Points) && !v.identities.is_empty() => {
+        Field::Cell(Column::Team)
+            if matches!(board.fourth, Fourth::Team | Fourth::Points | Fourth::TougeLeg) && !v.identities.is_empty() =>
+        {
             row_identity(slot, board).and_then(|identity| identity.team.clone()).unwrap_or_default()
         }
         Field::Cell(c) => {
             let rows = v.table.len().saturating_sub(1);
             let start = window(rows, v.player_row.map(|p| p.saturating_sub(1)), board.screen.def().visible);
-            cell(1 + start + slot.unwrap_or(0), c)
+            let row = start + slot.unwrap_or(0);
+            if c == Column::Difference && board.fourth == Fourth::TougeLeg {
+                v.touge_gaps.get(row).cloned().unwrap_or_default()
+            } else {
+                cell(1 + row, c)
+            }
         }
         Field::Stat(i, value) => v.stats.get(i).map(|s| s[usize::from(value)].clone()).unwrap_or_default(),
+        Field::ScoreboardPlayer | Field::ScoreboardEvent => v.scoreboard_headings.as_ref()
+            .map(|headings| headings[usize::from(field == Field::ScoreboardEvent)].clone()).unwrap_or_default(),
         Field::Pill => slot.and_then(|k| v.buttons.get(k)).cloned().unwrap_or_default(),
         Field::Line(k) => v.stat.as_ref().map(|p| p.lines[k].clone()).unwrap_or_default(),
     }
@@ -1062,10 +1083,11 @@ fn layout_items(
             },
             None => Shape::Static(render.mesh.clone()),
         };
-        // The table's centre face is a backdrop for the whole list. A
-        // transparent mesh-centre sort can put it over the heading even
-        // though most of the glyph surface lies nearer to the camera.
-        let backdrop = g.chrome_scroll.is_some() && node.name() == "null=centre_face";
+        // The centre faces are backdrops for the whole table. The transparent
+        // sort uses mesh centres and can draw them over the authored headings.
+        let backdrop = (g.chrome_scroll.is_some() && node.name() == "null=centre_face")
+            || (def.screen == Screen::DriftScoreboard.def().screen
+                && matches!(node.name(), "null=centre_face_0" | "null=centre_face_1"));
         let material = *material_index.entry((p.scene, render.material, backdrop)).or_insert_with(|| {
             let name = |n: &str| m.texture(n).map(str::to_owned);
             materials.push(MaterialDef {
@@ -2336,7 +2358,7 @@ fn update(
         if let Ok((_, mut transform, mut projection)) = cameras.get_mut(live.camera) {
             transform.set_if_neq(current.camera);
             if let Projection::Perspective(p) = projection.as_mut() {
-                p.fov = current.fov_degrees.to_radians();
+                p.fov = board_fov(board.screen, current.fov_degrees.to_radians(), p.aspect_ratio);
                 p.near = current.near;
                 p.far = current.far;
             }
@@ -2466,6 +2488,17 @@ fn results_bands() -> (f32, f32, f32) {
     (top * 100., bottom * 100., 31. * 100. / 951.722)
 }
 
+/// Preserve the scoreboard's horizontal coverage from its validated 16:10
+/// art layout on narrower displays, around the same camera target.
+fn board_fov(screen: Screen, vertical_fov: f32, aspect: f32) -> f32 {
+    const SCOREBOARD_ASPECT: f32 = 16. / 10.;
+    if screen == Screen::DriftScoreboard && aspect < SCOREBOARD_ASPECT {
+        2. * ((vertical_fov * 0.5).tan() * SCOREBOARD_ASPECT / aspect).atan()
+    } else {
+        vertical_fov
+    }
+}
+
 /// Composite Results at its fitted size. Other post-race screens use their
 /// existing full-window view.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -2562,6 +2595,10 @@ fn resize(
         && let Projection::Perspective(p) = p.as_mut()
     {
         p.aspect_ratio = size.x as f32 / size.y as f32;
+        if let Some(board) = &live.board {
+            let fov = live.screens[board.screen as usize].fov_degrees.to_radians();
+            p.fov = board_fov(board.screen, fov, p.aspect_ratio);
+        }
     }
 }
 
@@ -2646,7 +2683,8 @@ mod tests {
         let total = ["text=score", "component/drift_cursor_total=total"];
         assert_eq!(field(&total, &gate(&total, D), D), Some(Field::Stat(6, true)));
         assert_eq!(field(&["text=title_01"], &gate(&["text=title_01"], D), D), Some(Field::Title));
-        assert_eq!(field(&["text=table_title"], &gate(&["text=table_title"], D), D), None, "not bound");
+        assert_eq!(field(&["text=title_00"], &gate(&["text=title_00"], D), D), Some(Field::ScoreboardPlayer));
+        assert_eq!(field(&["text=table_title"], &gate(&["text=table_title"], D), D), Some(Field::ScoreboardEvent));
         let header = ["text=drift_amount", "null=event_standings", "library_simple=content", "gadget/drift_list_titles=drift_titles"];
         assert_eq!(field(&header, &gate(&header, D), D), Some(Field::Header(Column::Amount)));
     }
@@ -2672,6 +2710,22 @@ mod tests {
         assert_eq!(text_of(Field::Header(Column::Car), None, &b), "h3");
         assert_eq!(text_of(Field::Cell(Column::Points), Some(0), &b), "");
         assert_eq!(text_of(Field::Title, None, &b), "T");
+    }
+
+    #[test]
+    fn touge_leg_has_separate_penalty_and_gap_glyphs() {
+        let mut b = board(2, 0, false);
+        b.view.table[0][5] = "Penalty".into();
+        b.view.table[1][5] = "--:--:--".into();
+        b.view.table[2][5] = "00:02.00".into();
+        b.view.touge_gaps = vec![" ".into(), "+00.37".into()];
+        assert_eq!(text_of(Field::Header(Column::Points), None, &b), "");
+        b.fourth = Fourth::TougeLeg;
+        assert_eq!(text_of(Field::Header(Column::Points), None, &b), "Penalty");
+        assert_eq!(text_of(Field::Cell(Column::Points), Some(0), &b), "--:--:--");
+        assert_eq!(text_of(Field::Cell(Column::Points), Some(1), &b), "00:02.00");
+        assert_eq!(text_of(Field::Cell(Column::Difference), Some(0), &b), " ");
+        assert_eq!(text_of(Field::Cell(Column::Difference), Some(1), &b), "+00.37");
     }
 
     #[test]
@@ -2767,6 +2821,9 @@ mod tests {
         let mut b = board(3, 0, true);
         b.screen = Screen::DriftScoreboard;
         b.view.player_row = None;
+        b.view.scoreboard_headings = Some(["Driver".into(), "Race Day".into()]);
+        assert_eq!(text_of(Field::ScoreboardPlayer, None, &b), "Driver");
+        assert_eq!(text_of(Field::ScoreboardEvent, None, &b), "Race Day");
         b.view.stats = crate::post_race::DRIFT_STATS.iter().map(|k| [format!("{k} label"), format!("{k} value")]).collect();
         assert_eq!(text_of(Field::Stat(1, false), None, &b), "drift_time label");
         assert_eq!(text_of(Field::Stat(6, true), None, &b), "total value");
@@ -2904,22 +2961,34 @@ mod tests {
         for f in [Field::Title, Field::Header(Column::DriftType), Field::Header(Column::Amount), Field::Cell(Column::DriftType), Field::Cell(Column::Time)] {
             assert!(l.items.iter().any(|i| matches!(&i.shape, Shape::Text { field, .. } if *field == f)), "{f:?}");
         }
-        let view = Mat4::look_at_rh(l.pose.eye, l.pose.target, Vec3::Y);
-        let proj = Mat4::perspective_rh(l.pose.fov_degrees.to_radians(), 1.6, l.near, l.far);
-        let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
-        for it in &l.items {
-            let b = it.bounds;
-            for k in 0..8 {
-                let c = Vec3::new(b[if k & 1 == 0 { 0 } else { 3 }], b[if k & 2 == 0 { 1 } else { 4 }], b[if k & 4 == 0 { 2 } else { 5 }]);
-                let q = proj * view * it.world.transform_point3(c).extend(1.);
-                assert!(q.w > 0., "art behind the camera");
-                let n = q.truncate().truncate() / q.w;
-                lo = lo.min(n);
-                hi = hi.max(n);
-            }
+        for field in [Field::ScoreboardPlayer, Field::ScoreboardEvent] {
+            assert!(l.items.iter().any(|item| matches!(&item.shape, Shape::Text { field: glyph, .. } if *glyph == field)), "{field:?}");
         }
-        println!("ndc lo {lo:.2} hi {hi:.2}");
-        assert!(lo.cmpge(Vec2::splat(-1.)).all() && hi.cmple(Vec2::splat(1.)).all(), "art leaves the view: {lo} {hi}");
+        assert_eq!(
+            l.items.iter().filter(|item| l.materials[item.material].backdrop).count(),
+            2,
+            "each personal scoreboard centre face is behind the headings and statistics",
+        );
+        let view = Mat4::look_at_rh(l.pose.eye, l.pose.target, Vec3::Y);
+        let authored_fov = l.pose.fov_degrees.to_radians();
+        for aspect in [1.25, 4. / 3., 1.6, 16. / 9., 21. / 9.] {
+            let fov = board_fov(Screen::DriftScoreboard, authored_fov, aspect);
+            let proj = Mat4::perspective_rh(fov, aspect, l.near, l.far);
+            let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+            for it in &l.items {
+                let b = it.bounds;
+                for k in 0..8 {
+                    let c = Vec3::new(b[if k & 1 == 0 { 0 } else { 3 }], b[if k & 2 == 0 { 1 } else { 4 }], b[if k & 4 == 0 { 2 } else { 5 }]);
+                    let q = proj * view * it.world.transform_point3(c).extend(1.);
+                    assert!(q.w > 0., "art behind the camera");
+                    let n = q.truncate().truncate() / q.w;
+                    lo = lo.min(n);
+                    hi = hi.max(n);
+                }
+            }
+            println!("aspect {aspect}: ndc lo {lo:.2} hi {hi:.2}");
+            assert!(lo.cmpge(Vec2::splat(-1.)).all() && hi.cmple(Vec2::splat(1.)).all(), "art leaves the view at aspect {aspect}: {lo} {hi}");
+        }
     }
 
     /// Needs GRID_GAME_ROOT: the results screen lays out and loads.

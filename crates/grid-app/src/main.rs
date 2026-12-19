@@ -1688,6 +1688,22 @@ fn scene_app(
     let mut cockpit = None;
     let mut exterior_drivers = None;
     let mut vehicle_shadow_fit = None;
+    let opponent_count = driving.as_ref().and_then(|d| d.opponents.as_ref())
+        .map_or(0, |o| o.multi.cars.len().saturating_sub(1));
+    let opponent_livery_indices: Vec<_> = (1..=opponent_count).map(|k| {
+        let model = &field.models[field.car_model[k]];
+        opponent_livery(&root, model, &series_liveries, k, (&player_car, player_livery))
+    }).collect();
+    let player_livery_key = if use_hero {
+        format!("{}_hero", player_car.stem())
+    } else {
+        format!("{}_{player_livery:02}", player_car.stem())
+    };
+    let mut result_liveries: Vec<_> = std::iter::once(player_livery_key)
+        .chain(opponent_livery_indices.iter().enumerate().map(|(i, index)| {
+            let model = &field.models[field.car_model[i + 1]];
+            format!("{}_{index:02}", model.stem())
+        })).collect();
     if reference {
         let model = if let Some(driving) = &driving {
             model_offset(&driving.runtime)
@@ -1720,11 +1736,7 @@ fn scene_app(
             let stems: Vec<&str> = (1..=opponents.len()).map(|k| field.models[field.car_model[k]].stem()).collect();
             // Each car's suit from its livery (docs/COCKPIT.md "Suit tint").
             let liveries: Vec<String> = std::iter::once(focus_suit)
-                .chain((1..=opponents.len()).map(|k| {
-                    let model = &field.models[field.car_model[k]];
-                    let index = opponent_livery(&root, model, &series_liveries, k, (&player_car, player_livery));
-                    format!("{}_{index:02}", model.stem())
-                }))
+                .chain(result_liveries.iter().skip(1).cloned())
                 .collect();
             let suits = suit::read(&root, &liveries).unwrap_or_else(|error| {
                 eprintln!("driver suits skipped: {error}");
@@ -1771,10 +1783,9 @@ fn scene_app(
                 if let Some((p,_)) = &mut source_projector_preparation {p.retain_anchor(m,append_anchor)?;}
             }
             // Each opponent wears its own shipped livery (01, 02, ...); the player keeps 00.
-            for k in 1..opponents.multi.cars.len() {
-                let m = field.car_model[k];
+            for (i, &index) in opponent_livery_indices.iter().enumerate() {
+                let m = field.car_model[i + 1];
                 let model = &field.models[m];
-                let index = opponent_livery(&root, model, &series_liveries, k, (&player_car, player_livery));
                 let high = load_livery(&root, model, m, index)?;
                 livery_origins.push(car_load::LiveryOrigin::installed(&root, model, Some(m), index, &high));
                 car.liveries.push(high);
@@ -1807,10 +1818,25 @@ fn scene_app(
         }
         None => None,
     };
+    let race_day_solo_drift = from_menu && career_result.is_none() && profile.drift_rivals.is_none();
+    let drift_seed = series_seed(profile.series_seed);
+    let free_drift_field = drift_format
+        .filter(|format| matches!(format, Format::DriftGrandPrix | Format::DriftFreestyle))
+        .filter(|_| race_day_solo_drift || (drift_gp_start && named_rival.is_none()))
+        .and_then(|format| {
+            drift_event::FreeRaceField::load(&root, format, &route, &player_car, drift_seed)
+                .map_err(|error| warn!("Solo drift field unavailable for {}: {error}", route.path()))
+                .ok()
+        });
+    let virtual_driver_ids: Option<Vec<_>> = free_drift_field.as_ref().filter(|_| race_day_solo_drift)
+        .map(|field| {
+            result_liveries.extend(field.opponents.iter().map(|opponent| opponent.livery.clone()));
+            field.opponents.iter().map(|opponent| opponent.driver).collect()
+        });
     let drift_stage = driving.as_ref().filter(|_| drift_gp_start).and_then(|driving| {
         race_start::drift_stage::prepare(
             &root, &route, &driving.runtime, (&mut car, &mut field, &lod),
-            series_seed(profile.series_seed), named_rival,
+            drift_seed, (named_rival, free_drift_field.as_ref().map_or(&[], |field| field.opponents.as_slice())),
         ).unwrap_or_else(|error| {
             warn!("Drift GP stage unavailable for {}: {error}", route.path());
             None
@@ -1821,6 +1847,7 @@ fn scene_app(
             &root, &player_car, car.track.then_some(0), player_livery, &car.textures,
         );
     }
+    let race_day_player_team = from_menu && career_result.is_none() && (drift_format.is_some() || pro_touge);
     // The career team's livery (docs/TEAM_LIVERY.md) on the player and the team-mate; a model
     // without a livery_user package, or a failed composite, keeps the shipped livery.
     // Whether the player wears the team's user livery: the original carries
@@ -1832,6 +1859,9 @@ fn scene_app(
         match team_livery::apply(&root, &field.models, &field.car_model, &mut car, profile.teammate, paint_player, design) {
             Ok(painted) => {
                 user_livery = paint_player && team_livery::available(&root, &field.models[0]);
+                if user_livery {
+                    result_liveries[0] = format!("{}_user", player_car.stem());
+                }
                 println!("team_livery_applied cars={painted}");
             }
             Err(error) => eprintln!("team livery skipped: {error}"),
@@ -2121,6 +2151,17 @@ fn scene_app(
         let no_intro_discipline = offline_grid && from_menu && career_result.is_none()
             && (drift_format == Some(Format::DriftBattle) || demolition);
         let touge_intro = offline_grid && pro_touge;
+        let touge_pair = if touge_intro {
+            match race_start::drift_stage::LoadedPair::load(&root, &route, &driving) {
+                Ok(pair) => Some(pair),
+                Err(error) => {
+                    warn!("Pro Touge staged pair unavailable for {}: {error}", route.path());
+                    None
+                }
+            }
+        } else {
+            None
+        };
         if standard_grid || no_intro_discipline || touge_intro || drift_gp_start {
             let reveal = drift_stage.as_ref().map(|stage| race_start::Grid {
                 route: &route,
@@ -2142,12 +2183,19 @@ fn scene_app(
                     };
                     race_start::Grid {
                         route: &route, track: driving.runtime.track(), cars, player_slot, focus_car,
-                        intro: if touge_intro { race_start::Intro::ProTouge } else { race_start::Intro::Grid },
+                        intro: if touge_intro {
+                            race_start::Intro::ProTouge(touge_pair.as_ref().map(|pair| &pair.markers))
+                        } else {
+                            race_start::Intro::Grid
+                        },
                     }
                 }));
             if let Err(error) = race_start::install(&mut app, &root, reveal) {
                 warn!("Grid presentation unavailable; starting with the route's countdown: {error}");
             }
+        }
+        if let Some(pair) = touge_pair {
+            app.insert_resource(pair);
         }
         if let Some(stage) = drift_stage {
             app.insert_resource(stage);
@@ -2218,7 +2266,11 @@ fn scene_app(
                 &profile,
                 &input_settings,
                 drive_touch,
-                &opponent_drivers,
+                post_race::ResultEntrants {
+                    drivers: virtual_driver_ids.as_deref().unwrap_or(&opponent_drivers),
+                    liveries: &result_liveries,
+                    race_day_player_team,
+                },
                 trial_laps,
                 &career_result,
                 interactive,
@@ -2239,6 +2291,7 @@ fn scene_app(
                     count: profile.drift_rivals,
                     base_result: profile.drift_base_result,
                     names: opponent_names.clone().unwrap_or_default(),
+                    free_race: free_drift_field.filter(|_| race_day_solo_drift),
                 },
             ),
             trial_laps,

@@ -68,13 +68,19 @@ pub struct Row {
     pub score: Option<i64>,
     /// Pro Touge: each run's time with its penalty (`None` unfinished);
     /// the time column then holds the total (docs/TOUGE.md §7).
-    pub touge: Option<[Option<f64>; 2]>,
+    pub touge: Option<TougeTimes>,
     /// Le Mans Series: the car's class name key (`db_lmp1`, ...), shown in
     /// the Class column (`post_race_results_lemans`, F413).
     pub class: Option<String>,
     /// A career race: the points this position scores (the event's points
     /// table, 0 past it), shown in the Points column.
     pub points: Option<i32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TougeTimes {
+    Leg { penalty: f64 },
+    Total([Option<f64>; 2]),
 }
 
 /// Each car's class name key by car index (the player first) in a Le Mans
@@ -87,6 +93,15 @@ struct DriverIdentity {
     name: Option<String>,
     team: Option<String>,
     flag: Option<String>,
+    vehicle: Option<String>,
+}
+
+/// Entrant metadata in runtime car order. The player has a livery at index
+/// zero; driver IDs start with the first opponent.
+pub(crate) struct ResultEntrants<'a> {
+    pub drivers: &'a [Option<i32>],
+    pub liveries: &'a [String],
+    pub race_day_player_team: bool,
 }
 
 /// Presentation metadata keyed by runtime car index, not grid or finish position.
@@ -97,25 +112,53 @@ impl DriverRoster {
     pub(crate) fn load(
         root: &std::path::Path,
         profile: &crate::settings::Settings,
-        drivers: &[Option<i32>],
         labels: &Labels,
+        entrants: ResultEntrants<'_>,
+    ) -> Self {
+        Self::with_staged_rival(root, profile, labels, entrants, None)
+    }
+
+    pub(crate) fn with_staged_rival(
+        root: &std::path::Path,
+        profile: &crate::settings::Settings,
+        labels: &Labels,
+        entrants: ResultEntrants<'_>,
+        staged_rival: Option<&crate::race_start::drift_stage::Stage>,
     ) -> Self {
         let own_team = profile.results_team.as_ref().filter(|name| !name.is_empty());
         let player = DriverIdentity { team: own_team.cloned(), ..default() };
         let mut identities = vec![player];
         let Ok(db) = grid_tools::read_database(root) else { return Self(identities) };
-        let (Some(entries), Some(teams), Some(nations)) =
-            (db.table("driver"), db.table("team"), db.table("nationality"))
-        else { return Self(identities) };
+        let entries = db.table("driver");
+        let teams = db.table("team");
+        let nations = db.table("nationality");
         let localized = |key: &str| {
             labels.0.as_ref().and_then(|language| {
                 language.get(&format!("db_{key}")).or_else(|| language.get(key))
             }).unwrap_or(key).to_owned()
         };
-        for (i, driver) in drivers.iter().enumerate() {
-            let mut identity = DriverIdentity::default();
-            if let Some(id) = driver
-                && let Some(entry) = entries.rows().find(|row| row.int("id") == Some(*id))
+        if let Some(livery) = entrants.liveries.first().and_then(|file| livery_row(&db, file)) {
+            identities[0].vehicle = results_vehicle_name(&db, &livery, labels);
+            if own_team.is_none() && entrants.race_day_player_team {
+                identities[0].team = Some(race_day_livery_team(&db, &livery).map(localized)
+                    .unwrap_or_else(|| labels.get("race_results_no_team").to_owned()));
+            }
+        } else if own_team.is_none() && entrants.race_day_player_team {
+            identities[0].team = Some(labels.get("race_results_no_team").to_owned());
+        }
+        let cars = entrants.liveries.len().max(entrants.drivers.len() + 1)
+            .max(1 + usize::from(staged_rival.is_some()));
+        for car in 1..cars {
+            let i = car - 1;
+            // Drift GP's staged last rival is not a car in the live solo field.
+            let staged = staged_rival.filter(|_| car + 1 == cars);
+            let file = staged.map(|stage| &stage.rival_livery).or_else(|| entrants.liveries.get(car));
+            let vehicle = file.and_then(|file| livery_row(&db, file))
+                .and_then(|livery| results_vehicle_name(&db, &livery, labels));
+            let mut identity = DriverIdentity { vehicle, ..default() };
+            let id = staged.and_then(|stage| stage.rival_driver).or_else(|| entrants.drivers.get(i).copied().flatten());
+            if let Some(id) = id
+                && let Some(entry) = entries.and_then(|table| table.rows().find(|row| row.int("id") == Some(id)))
             {
                 let alias = profile.opponent_names.as_ref().and_then(|names| names.get(i))
                     .is_some_and(|alias| !alias.is_empty());
@@ -127,10 +170,10 @@ impl DriverRoster {
                 }
                 let team_id = profile.opponent_teams.as_ref().and_then(|teams| teams.get(i)).copied()
                     .filter(|&id| id > 0).or_else(|| entry.int("team_id"));
-                identity.team = team_id.and_then(|id| teams.rows().find(|row| row.int("id") == Some(id)))
+                identity.team = team_id.and_then(|id| teams?.rows().find(|row| row.int("id") == Some(id)))
                     .and_then(|team| team.text("name_string_id")).map(localized);
                 identity.flag = entry.int("nationality_id")
-                    .and_then(|id| nations.rows().find(|row| row.int("id") == Some(id)))
+                    .and_then(|id| nations?.rows().find(|row| row.int("id") == Some(id)))
                     .and_then(|nation| nation.text("file_string"))
                     .filter(|name| !name.is_empty()).map(|name| format!("image_flag_{name}"));
             }
@@ -148,6 +191,25 @@ impl DriverRoster {
         self.0.get(car).and_then(|driver| driver.name.as_deref())
     }
 
+    pub(crate) fn paired_drivers(
+        &self, labels: &Labels, profile: &crate::settings::Settings, touge: bool,
+    ) -> [drift_scene::panels::Driver; 2] {
+        let rival = if touge { 1 } else { self.0.len().saturating_sub(1).max(1) };
+        let rival_alias = profile.opponent_names.as_deref().and_then(|names| names.get(rival - 1))
+            .filter(|name| !name.is_empty()).map(String::as_str);
+        let rival_name = rival_alias.or_else(|| self.name(rival)).map(str::to_owned)
+            .unwrap_or_else(|| format!("AI {rival}"));
+        let driver = |index, name| {
+            let identity = self.0.get(index);
+            drift_scene::panels::Driver {
+                name,
+                team: identity.and_then(|driver: &DriverIdentity| driver.team.clone()).unwrap_or_default(),
+                vehicle: identity.and_then(|driver| driver.vehicle.clone()).unwrap_or_default(),
+            }
+        };
+        [driver(0, labels.get("default_player_name").to_owned()), driver(rival, rival_name)]
+    }
+
     pub(crate) fn flag_textures(&self) -> impl Iterator<Item = &str> {
         self.0.iter().filter_map(|driver| driver.flag.as_deref())
     }
@@ -158,9 +220,56 @@ impl DriverRoster {
             if let Some(name) = &driver.name {
                 row.name.clone_from(name);
             }
+            if let Some(vehicle) = &driver.vehicle {
+                row.vehicle.clone_from(vehicle);
+            }
             ResultIdentity { team: driver.team.clone(), flag: driver.flag.clone() }
         }).collect()
     }
+}
+
+fn livery_row<'db>(
+    db: &'db grid_formats::database::Database,
+    file: &str,
+) -> Option<grid_formats::database::Row<'db>> {
+    db.table("vehicle_livery")?.rows()
+        .find(|row| row.text("file_string").is_some_and(|name| file.eq_ignore_ascii_case(name)))
+}
+
+/// 0x4D6860: resolve the entrant's livery to its vehicle before localizing
+/// its manufacturer and model. A single asset stem can denote multiple cars.
+fn results_vehicle_name(
+    db: &grid_formats::database::Database,
+    livery: &grid_formats::database::Row<'_>,
+    labels: &Labels,
+) -> Option<String> {
+    let vehicle = livery.int("vehicle_id")?;
+    let vehicle = db.table("vehicle")?.rows().find(|row| row.int("id") == Some(vehicle))?;
+    crate::event_menu::vehicle_name(db, &vehicle, labels)
+}
+
+/// 0x51D360: the first named event driver assigned to the player's livery,
+/// or the livery's own name (user liveries use the no-team fallback).
+fn race_day_livery_team<'db>(
+    db: &'db grid_formats::database::Database,
+    livery: &grid_formats::database::Row<'db>,
+) -> Option<&'db str> {
+    if let Some(livery_id) = livery.int("id")
+        && let (Some(assignments), Some(drivers), Some(teams)) =
+            (db.table("event_driver"), db.table("driver"), db.table("team"))
+        && let Some(team) = assignments.rows()
+            .filter(|row| row.int("vehicle_livery_id") == Some(livery_id))
+            .find_map(|assignment| {
+                let id = assignment.int("driver_id")?;
+                let driver = drivers.rows().find(|row| row.int("id") == Some(id))?;
+                let id = driver.int("team_id")?;
+                teams.rows().find(|row| row.int("id") == Some(id))?.text("name_string_id")
+            })
+    {
+        return Some(team);
+    }
+    livery.text("livery_name_string_id")
+        .filter(|name| !name.is_empty() && !name.ends_with("User") && !name.ends_with("user"))
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -265,6 +374,8 @@ pub(crate) enum ResultsMode {
     #[default]
     Other,
     RaceDay,
+    RaceDayDrift,
+    RaceDayTouge,
     Career { has_next_race: bool, pro_mode: bool },
 }
 
@@ -272,8 +383,8 @@ impl ResultsMode {
     fn pills(self, replay: bool) -> &'static [(Pill, &'static str)] {
         match (self, replay) {
             (Self::Other, _) => &RESULTS_PILLS,
-            (Self::RaceDay, true) => &[CONTINUE, VIEW_REPLAY, RESTART],
-            (Self::RaceDay, false) => &[CONTINUE, RESTART],
+            (Self::RaceDay | Self::RaceDayDrift | Self::RaceDayTouge, true) => &[CONTINUE, VIEW_REPLAY, RESTART],
+            (Self::RaceDay | Self::RaceDayDrift | Self::RaceDayTouge, false) => &[CONTINUE, RESTART],
             (Self::Career { has_next_race: true, pro_mode: false }, true) => {
                 &[CONTINUE, VIEW_REPLAY, EXIT]
             }
@@ -281,6 +392,10 @@ impl ResultsMode {
             (Self::Career { .. }, true) => &[CONTINUE, VIEW_REPLAY],
             (Self::Career { .. }, false) => &[CONTINUE],
         }
+    }
+
+    fn records_circuit_results(self) -> bool {
+        matches!(self, Self::RaceDay | Self::Career { .. })
     }
 }
 pub const WRECK_PILLS: [(Pill, &str); 3] = [
@@ -391,8 +506,16 @@ pub struct PostRace {
     pub(crate) drift_scene: bool,
     /// Continue pressed during the results scene, for [`drift_scene`].
     scene_continue: bool,
+    pub(crate) race_day_drift_gp: bool,
+    drift_gp_replay_pending: bool,
     pub(crate) results_mode: ResultsMode,
     results_replay: bool,
+    touge_round: usize,
+    touge_continue: bool,
+    /// Camera and both loaded car poses are available for the combined scene.
+    touge_scene: bool,
+    /// Adjusted leg durations, by car then leg, held through the board's fade.
+    touge_combined: Option<[[f64; 2]; 2]>,
     retired_from_race: bool,
     pub stage: Stage,
     cursor: usize,
@@ -430,8 +553,14 @@ impl PostRace {
             finish_replay: false,
             drift_scene: false,
             scene_continue: false,
+            race_day_drift_gp: false,
+            drift_gp_replay_pending: false,
             results_mode: ResultsMode::Other,
             results_replay: false,
+            touge_round: 0,
+            touge_continue: false,
+            touge_scene: false,
+            touge_combined: None,
             retired_from_race: false,
             stage: Stage::Hidden,
             cursor: 0,
@@ -461,16 +590,47 @@ impl PostRace {
     }
 
     pub(crate) fn uses_generic_offline_results(&self) -> bool {
-        self.results_mode != ResultsMode::Other
+        self.results_mode.records_circuit_results() || self.shows_touge_legs()
     }
 
     pub(crate) fn has_next_career_race(&self) -> bool {
         matches!(self.results_mode, ResultsMode::Career { has_next_race: true, .. })
     }
 
-    pub(crate) fn on_race_retirement(&mut self) {
+    pub(crate) fn shows_touge_legs(&self) -> bool {
+        self.results_mode == ResultsMode::RaceDayTouge
+    }
+
+    pub(crate) fn on_race_retirement(
+        &mut self,
+        driving: &mut crate::Driving,
+        touge: Option<&mut crate::touge_event::TougeEvent>,
+        drift: Option<&mut crate::drift_event::DriftEvent>,
+    ) {
         self.retired_from_race = true;
-        self.on_retire();
+        if driving.opponents.is_none() && let Some(drift) = drift {
+            drift.finish_solo(driving, "Retired");
+            driving.paused = true;
+        }
+        if self.shows_touge_legs() && let Some(touge) = touge {
+            touge.record_leg(driving);
+            self.touge_round = touge.run;
+        }
+        if self.race_day_drift_gp {
+            self.cursor = 0;
+            if self.drift_scene {
+                self.stage = Stage::DriftScene;
+            } else {
+                self.queue_drift_gp_replay();
+            }
+        } else {
+            self.on_retire();
+        }
+    }
+
+    fn queue_drift_gp_replay(&mut self) {
+        self.stage = Stage::FinishReplay;
+        self.drift_gp_replay_pending = true;
     }
 
     pub fn wreck_pills(&self) -> &'static [(Pill, &'static str)] {
@@ -483,8 +643,24 @@ impl PostRace {
     fn pills(&self) -> &'static [(Pill, &'static str)] {
         match self.stage {
             Stage::Wreck | Stage::Confirm(_, Return::Wreck) => self.wreck_pills(),
+            Stage::Results | Stage::Confirm(_, Return::Results)
+                if self.shows_touge_legs() && self.touge_round == 0 =>
+            {
+                if self.results_replay { &[CONTINUE, VIEW_REPLAY] } else { &[CONTINUE] }
+            }
             Stage::Results | Stage::Confirm(_, Return::Results) => {
                 self.results_mode.pills(self.results_replay)
+            }
+            Stage::Scoreboard | Stage::Confirm(_, Return::Scoreboard)
+                if self.results_mode == ResultsMode::RaceDayDrift =>
+            {
+                if self.race_day_drift_gp {
+                    self.results_mode.pills(self.results_replay)
+                } else if self.results_replay {
+                    &[CONTINUE, VIEW_REPLAY]
+                } else {
+                    &[CONTINUE]
+                }
             }
             _ => &RESULTS_PILLS,
         }
@@ -494,7 +670,8 @@ impl PostRace {
         if self.results_replay == available {
             return;
         }
-        if !self.shows_results() {
+        let scoreboard = matches!(self.stage, Stage::Scoreboard | Stage::Confirm(_, Return::Scoreboard));
+        if !self.shows_results() && !scoreboard {
             self.results_replay = available;
             return;
         }
@@ -506,18 +683,22 @@ impl PostRace {
     /// The player crossed the line for the last time.
     pub fn on_finish(&mut self) {
         if self.stage == Stage::Hidden {
-            self.stage = if self.drift_scene { Stage::DriftScene } else { Stage::Stats };
+            self.stage = if self.drift_scene && !self.race_day_drift_gp { Stage::DriftScene } else { Stage::Stats };
             self.stat_page = 0;
             self.stat_time = 0.;
         }
     }
 
-    /// The Drift GP results scene ended: on to the stats.
+    /// The paired scene leads to Replay in Race Day.
     pub(crate) fn end_drift_scene(&mut self) {
         if self.stage == Stage::DriftScene {
-            self.stage = Stage::Stats;
-            self.stat_page = 0;
-            self.stat_time = 0.;
+            if self.race_day_drift_gp {
+                self.queue_drift_gp_replay();
+            } else {
+                self.stage = Stage::Stats;
+                self.stat_page = 0;
+                self.stat_time = 0.;
+            }
         }
     }
 
@@ -624,6 +805,8 @@ impl PostRace {
     }
 
     pub fn reset(&mut self, segment: u64) {
+        let race_day_drift_gp = self.race_day_drift_gp;
+        let touge_scene = self.touge_scene;
         let (repeat, drift, finish_replay, drift_scene, results_mode, wreck_restarts) = (
             self.repeat,
             self.drift,
@@ -633,6 +816,8 @@ impl PostRace {
             self.wreck_restarts,
         );
         *self = Self::new(self.variant);
+        self.race_day_drift_gp = race_day_drift_gp;
+        self.touge_scene = touge_scene;
         self.segment = segment;
         self.wreck_restarts = wreck_restarts;
         self.repeat = repeat;
@@ -695,7 +880,7 @@ impl PostRace {
                 let confirm = |c| Stage::Confirm(c, back);
                 match pill {
                     // The scoreboard's Continue opens the drift results.
-                    Pill::Continue if self.stage == Stage::Scoreboard => {
+                    Pill::Continue if self.stage == Stage::Scoreboard && !self.race_day_drift_gp => {
                         self.stage = Stage::Results;
                         self.cursor = 0;
                         return None;
@@ -775,7 +960,7 @@ pub(crate) fn install(app: &mut App, variant: Variant, finish_replay: bool, resu
     post.results_mode = results_mode;
     // The race-side achievements (achievements/race.rs): the classified
     // circuit races decide wins.
-    crate::achievements::race::install(app, results_mode != ResultsMode::Other);
+    crate::achievements::race::install(app, results_mode.records_circuit_results());
     app.insert_resource(post)
         .add_systems(
             Update,
@@ -845,7 +1030,7 @@ pub fn update(
     sink: Option<Res<crate::hud_sound::HudSink>>,
     mut replay: Option<ResMut<crate::replay::Replay>>,
     flashback: Option<Res<crate::flashback::Flashback>>,
-    touge: Option<Res<crate::touge_event::TougeEvent>>,
+    mut touge: Option<ResMut<crate::touge_event::TougeEvent>>,
     result_path: Option<Res<crate::career_screen::ResultPath>>,
     mut race: Option<ResMut<crate::achievements::race::RaceAchievements>>,
     mut waited: Local<f32>,
@@ -862,6 +1047,25 @@ pub fn update(
         return;
     }
     let dt = time.map_or(0., |t| t.delta_secs());
+    if post.stage == Stage::Results && post.touge_combined.is_some() {
+        if leave.overlay().is_none_or(|fade| fade.is_black()) {
+            post.stage = Stage::DriftScene;
+        }
+        return;
+    }
+    if post.touge_continue {
+        if leave.overlay().is_none_or(|fade| fade.is_black()) {
+            if let (Some(touge), Some(trial)) = (touge.as_deref_mut(), trial.as_deref_mut()) {
+                touge.begin_reverse(&mut driving, trial);
+                post.reset(driving.segment);
+            }
+            post.touge_continue = false;
+            if let Some(fade) = leave.overlay() {
+                fade.fade_to_clear(crate::transition::Speed::Normal, "touge_reverse_leg");
+            }
+        }
+        return;
+    }
     if post.segment != driving.segment {
         let segment = driving.segment;
         if post.stats_to_results && let Some(fade) = leave.overlay() {
@@ -869,14 +1073,16 @@ pub fn update(
         }
         post.reset(segment);
     }
+    if let Some(touge) = touge.as_ref() {
+        post.touge_round = touge.run;
+    }
     if post.results_mode != ResultsMode::Other {
         post.set_results_replay(
             replay.as_ref().is_some_and(|r| r.window(crate::replay::Kind::Full).is_some()),
         );
     }
-    // A Pro Touge's first run ends without the results (touge_event).
     let finished = trial.as_ref().is_some_and(|t| t.finished())
-        && touge.as_ref().is_none_or(|t| t.run == 1);
+        && (post.shows_touge_legs() || touge.as_ref().is_none_or(|t| t.run == 1));
     if finished && post.stage == Stage::Hidden {
         post.on_finish();
         log_line!(
@@ -885,7 +1091,7 @@ pub fn update(
             driving.runtime.ticks,
             if post.stage == Stage::DriftScene { "drift_scene" } else { "stats" }
         );
-        if post.results_mode != ResultsMode::Other
+        if post.results_mode.records_circuit_results()
             && let Some(opponents) = &driving.opponents
             // Scripted and autopilot races unlock nothing, except in the
             // diagnostics achievements_check validation run.
@@ -1016,6 +1222,17 @@ pub fn update(
         post.stage = post.first_results();
         Some(Command::Finalize)
     } else if post.stage == Stage::FinishReplay {
+        if std::mem::take(&mut post.drift_gp_replay_pending) && scripted_continue.is_none()
+            && let Some(replay) = replay.as_mut()
+            && replay.window(crate::replay::Kind::Full).is_some_and(|(start, end)| start < end)
+        {
+            replay.request(crate::replay::Kind::Full, crate::replay::Origin::Results);
+            log_line!(
+                "drive_post_race version=1 segment={} tick={} stage=finish_replay reason=drift_gp",
+                driving.segment, driving.runtime.ticks,
+            );
+            return;
+        }
         // The replay owns even its exit frame. Advance here on the next
         // frame, also covering a request that could not start.
         if let Some(fade) = leave.overlay() {
@@ -1030,6 +1247,18 @@ pub fn update(
     let Some(command) = command else {
         return;
     };
+    if command == Command::Finalize && leaving_stats && post.race_day_drift_gp && post.drift_scene
+        && scripted_continue.is_none()
+        && replay.as_ref().is_some_and(|replay| {
+            replay.window(crate::replay::Kind::Full).is_some_and(|(start, end)| start < end)
+        })
+    {
+        post.stage = Stage::DriftScene;
+        if let Some(fade) = leave.overlay() {
+            fade.fade_to_black(crate::transition::Speed::Normal, "drift_gp_results");
+        }
+        return;
+    }
     if command == Command::Finalize && leaving_stats && post.finish_replay && scripted_continue.is_none() {
         if let Some(replay) = replay.as_mut()
             && replay.window(crate::replay::Kind::Full).is_some_and(|(start, end)| start < end)
@@ -1063,15 +1292,38 @@ pub fn update(
         post.stage
     );
     match command {
-        Command::Finalize => finalize_standings(&mut driving, trial.as_deref()),
+        Command::Finalize => {
+            finalize_standings(&mut driving, trial.as_deref());
+            if post.shows_touge_legs() && let Some(touge) = touge.as_deref_mut() {
+                touge.record_leg(&driving);
+            }
+        }
         Command::Restart => {
             if wreck_confirm && scripted_continue.is_some() && wreck_restart > 0 {
                 scripted_wreck_restart(&mut post, &mut driving);
             }
-            crate::restart(&mut driving, trial.as_deref_mut())
+            crate::touge_event::restart_event(&mut driving, trial.as_deref_mut(), Some(&post), touge.as_deref_mut());
         }
         Command::Exit if post.shows_results() && matches!(post.results_mode, ResultsMode::Career { .. }) => {
             leave.career_save_exit();
+        }
+        Command::Continue
+            if post.shows_touge_legs()
+                && !post.retired_from_race
+                && touge.as_ref().is_some_and(|event| event.run == 0 && event.player_completed_leg()) =>
+        {
+            post.touge_continue = true;
+            if let Some(fade) = leave.overlay() {
+                fade.fade_to_black(crate::transition::Speed::Normal, "touge_continue");
+            }
+        }
+        Command::Continue if post.touge_scene && !post.retired_from_race && finished
+            && let Some(times) = touge.as_ref().and_then(|event| event.combined_leg_times()) =>
+        {
+            post.touge_combined = Some(times);
+            if let Some(fade) = leave.overlay() {
+                fade.fade_to_black(crate::transition::Speed::Normal, "touge_combined_intro");
+            }
         }
         Command::Continue
             if (finished || post.retired_from_race)
@@ -1163,13 +1415,21 @@ pub(crate) fn table(driving: &crate::Driving, trial: Option<&crate::time_trial::
 /// `+%02u:%02u.%02u` with whole minutes, truncated hundredths; a zero
 /// difference is a blank [D]. The `*` for an estimated finish is AUTHORED.
 fn results_gap(seconds: f64) -> String {
-    let hundredths = (seconds.max(0.) * 1000.).round() as u64 / 10;
+    results_gap_hundredths((seconds.max(0.) * 1000.).round() as u64 / 10)
+}
+
+fn results_gap_hundredths(hundredths: u64) -> String {
     let (minutes, seconds, hundredths) = (hundredths / 6000, hundredths / 100 % 60, hundredths % 100);
     match (minutes, seconds, hundredths) {
         (0, 0, 0) => " ".into(),
         (0, _, _) => format!("+{seconds:02}.{hundredths:02}"),
         _ => format!("+{minutes:02}:{seconds:02}.{hundredths:02}"),
     }
+}
+
+/// 0x541990 truncates from the recorded microseconds before subtracting.
+fn touge_hundredths(seconds: f64) -> u64 {
+    (seconds * 1_000_000.).round() as u64 / 10_000
 }
 
 fn time_text(row: &Row, l: &dyn Fn(&'static str) -> String) -> String {
@@ -1338,6 +1598,8 @@ pub struct View {
     pub body: String,
     /// Header row then one row per car: six cells.
     pub table: Vec<[String; 6]>,
+    /// The separate `difference` glyph of each Touge leg row.
+    pub(crate) touge_gaps: Vec<String>,
     /// Team text and flag texture for each displayed data row, without the header.
     pub(crate) identities: Vec<ResultIdentity>,
     pub(crate) team_header: String,
@@ -1350,6 +1612,8 @@ pub struct View {
     /// The drift scoreboard's statistics, label and value, in the order of
     /// [`DRIFT_STATS`].
     pub stats: Vec<[String; 2]>,
+    /// Driver and event names drawn on the personal drift scoreboard.
+    pub(crate) scoreboard_headings: Option<[String; 2]>,
     /// The stats screen's page, drawn by the front-end art.
     pub stat: Option<StatPage>,
 }
@@ -1489,6 +1753,9 @@ impl PostRace {
             }
             Stage::Scoreboard | Stage::Confirm(_, Return::Scoreboard) => {
                 view.title = l("drift_scoreboard_screen_title");
+                if self.results_mode == ResultsMode::RaceDayDrift {
+                    view.scoreboard_headings = Some([l("default_player_name"), l("free_race_menu_screen_title")]);
+                }
                 if let Some(b) = board {
                     view.stats = [
                         (l("drift_scoreboard_fastest_speed"), format!("{:.0} mph", b.fastest)),
@@ -1557,6 +1824,8 @@ impl PostRace {
                 view.title = l("post_race_results_screen_title");
                 view.body = l(if self.drift {
                     "post_race_drift_results_table_title"
+                } else if self.shows_touge_legs() {
+                    if self.touge_round == 0 { "touge_round_one_results_table_title" } else { "touge_round_two_results_table_title" }
                 } else {
                     "post_race_results_table_title"
                 });
@@ -1570,12 +1839,15 @@ impl PostRace {
                     header[2] = l("drift_leaderboard_drift_score_column");
                     header[5] = String::new();
                 }
-                let touge = rows.iter().any(|r| r.touge.is_some());
-                if touge {
+                if rows.iter().any(|r| matches!(r.touge, Some(TougeTimes::Total(_)))) {
                     // Total Times, Round 1, Round 2 [D strings; layout I].
                     header[2] = l("touge_race_results_table_title");
                     header[4] = l("touge_round_one_results_table_title");
                     header[5] = l("touge_round_two_results_table_title");
+                }
+                let touge_leg = self.shows_touge_legs();
+                if touge_leg {
+                    header[5] = l("post_race_positions_table_penalties_column");
                 }
                 let classes = rows.iter().any(|r| r.class.is_some());
                 if classes {
@@ -1590,26 +1862,46 @@ impl PostRace {
                     header[4] = l("post_race_positions_table_points_column");
                 }
                 view.table.push(header);
+                let leg_winner = rows.first().and_then(|row| match row.time {
+                    Cell::Total(t) if touge_leg => Some(touge_hundredths(t)),
+                    _ => None,
+                });
                 for (i, row) in rows.iter().enumerate() {
                     if row.car == 0 {
                         view.player_row = Some(i + 1);
+                    }
+                    let leg_time = match row.time {
+                        Cell::Total(time) => Some(touge_hundredths(time)),
+                        _ => None,
+                    };
+                    if touge_leg {
+                        let gap = leg_time.zip(leg_winner).map_or_else(String::new, |(time, winner)| {
+                            results_gap_hundredths(time.saturating_sub(winner))
+                        });
+                        view.touge_gaps.push(gap);
                     }
                     view.table.push([
                         row.position.to_string(),
                         row.name.clone(),
                         match row.score {
                             Some(score) => crate::drift_event::grouped(score),
+                            None if touge_leg => leg_time.map_or_else(
+                                || l("net_lobby_status_dnf"),
+                                |time| grid_tools::race::format_lemans_time(time as f64 / 100.),
+                            ),
                             None => time_text(row, &l),
                         },
                         row.vehicle.clone(),
                         match (row.touge, &row.class, row.points) {
-                            (Some([run, _]), _, _) => run.map_or_else(|| "DNF".into(), crate::race_hud::lap_time),
-                            (None, Some(class), _) => labels.get(class).to_owned(),
-                            (None, None, Some(points)) => points.to_string(),
-                            (None, None, None) => "--".into(),
+                            (Some(TougeTimes::Total([run, _])), _, _) => run.map_or_else(|| "DNF".into(), crate::race_hud::lap_time),
+                            (_, Some(class), _) => labels.get(class).to_owned(),
+                            (_, None, Some(points)) => points.to_string(),
+                            (_, None, None) => "--".into(),
                         },
                         match (row.touge, row.score) {
-                            (Some([_, run]), _) => run.map_or_else(|| "DNF".into(), crate::race_hud::lap_time),
+                            (Some(TougeTimes::Total([_, run])), _) => run.map_or_else(|| "DNF".into(), crate::race_hud::lap_time),
+                            (Some(TougeTimes::Leg { penalty }), _) => grid_tools::race::format_lemans_time(penalty),
+                            (_, _) if touge_leg => "--:--:--".into(),
                             (None, Some(_)) => String::new(),
                             (None, None) => row
                                 .best
@@ -1738,7 +2030,11 @@ fn present(
         return;
     }
     let board = drift.as_ref().and_then(|d| d.board());
-    let mut rows = classification(&driving, trial.as_deref(), drift.as_deref(), touge.as_deref(), le_mans.as_deref());
+    let mut rows = if results && post.shows_touge_legs() && let Some(touge) = touge.as_deref() {
+        touge.leg_results(table(&driving, trial.as_deref()))
+    } else {
+        classification(&driving, trial.as_deref(), drift.as_deref(), touge.as_deref(), le_mans.as_deref())
+    };
     if let Some(c) = &classes {
         for row in &mut rows {
             row.class = c.0.get(row.car).cloned();
@@ -1759,7 +2055,7 @@ fn present(
             row.points = Some(points);
         }
     }
-    let identities = if results && !post.drift {
+    let identities = if results {
         roster.as_ref().map_or_else(Vec::new, |roster| roster.fill_view(&mut rows))
     } else {
         Vec::new()
@@ -1779,7 +2075,9 @@ fn present(
         art.board = None;
     }
     if wanted && let Some(art) = art.as_mut() {
-        let fourth = if rows.iter().any(|r| r.touge.is_some()) {
+        let fourth = if results && post.shows_touge_legs() {
+            crate::results_art::Fourth::TougeLeg
+        } else if rows.iter().any(|r| matches!(r.touge, Some(TougeTimes::Total(_)))) {
             crate::results_art::Fourth::Round
         } else if rows.iter().any(|r| r.class.is_some()) {
             crate::results_art::Fourth::Class
@@ -1814,15 +2112,17 @@ fn present(
             node.align_items = if art_on { AlignItems::FlexEnd } else { AlignItems::Center };
         }
     }
-    // The shown table, one line per row (unattended runs check it).
+    let pill_trace = match post.stage {
+        Stage::Results if post.results_mode != ResultsMode::Other => Some("drive_post_race_pills"),
+        Stage::Scoreboard if post.results_mode == ResultsMode::RaceDayDrift => Some("drive_drift_scoreboard_pills"),
+        _ => None,
+    };
+    if let Some(trace) = pill_trace {
+        let pills: Vec<_> = post.pills().iter().map(|(pill, _)| pill).collect();
+        log_line!("{trace} version=1 items={pills:?} focus={} art={art_on}", view.button);
+    }
+    // The shown field table, one line per row (unattended runs check it).
     if matches!(post.stage, Stage::Results) {
-        if post.results_mode != ResultsMode::Other {
-            let pills: Vec<_> = post.pills().iter().map(|(pill, _)| pill).collect();
-            log_line!(
-                "drive_post_race_pills version=1 items={pills:?} focus={} art={art_on}",
-                view.button
-            );
-        }
         for (i, row) in view.table.iter().enumerate() {
             log_line!("drive_post_race_table version=1 row={i} cells={}", row.join("|"));
         }
@@ -1906,6 +2206,7 @@ mod tests {
 
         for (mode, last_pill) in [
             (ResultsMode::RaceDay, Some(Restart)),
+            (ResultsMode::RaceDayDrift, Some(Restart)),
             (ResultsMode::Career { has_next_race: true, pro_mode: false }, Some(Exit)),
             (ResultsMode::Career { has_next_race: false, pro_mode: false }, None),
             (ResultsMode::Career { has_next_race: true, pro_mode: true }, None),
@@ -1972,6 +2273,35 @@ mod tests {
     }
 
     #[test]
+    fn race_day_drift_scoreboard_shares_replay_availability_and_only_gp_can_restart() {
+        let mut post = PostRace::new(Variant::FreeRace);
+        post.results_mode = ResultsMode::RaceDayDrift;
+        post.stage = Stage::Scoreboard;
+        assert_eq!(post.pills(), &[CONTINUE]);
+        post.set_results_replay(true);
+        assert_eq!(post.pills(), &[CONTINUE, VIEW_REPLAY]);
+        post.step(press(|nav| nav.right = true));
+        assert_eq!(post.cursor, 1);
+        post.set_results_replay(false);
+        assert_eq!(post.cursor, 0);
+        assert_eq!(post.step(press(|nav| nav.select = true)), None);
+        assert_eq!(post.stage, Stage::Results);
+        assert_eq!(post.pills(), &[CONTINUE, RESTART]);
+
+        post.race_day_drift_gp = true;
+        post.stage = Stage::Scoreboard;
+        assert_eq!(post.pills(), &[CONTINUE, RESTART]);
+        post.step(press(|nav| nav.right = true));
+        post.set_results_replay(true);
+        assert_eq!(post.pills(), &[CONTINUE, VIEW_REPLAY, RESTART]);
+        assert_eq!(post.cursor, 2);
+        post.set_results_replay(false);
+        assert_eq!(post.cursor, 1);
+        post.step(press(|nav| nav.left = true));
+        assert_eq!(post.step(press(|nav| nav.select = true)), Some(Command::Continue));
+    }
+
+    #[test]
     #[ignore = "requires GRID_GAME_ROOT purchased source"]
     fn results_roster_resolves_the_assigned_driver_and_preserves_a_caller_alias() {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
@@ -1980,7 +2310,11 @@ mod tests {
         profile.results_team = Some("My Team".into());
         profile.teammate = Some(2);
         let labels = Labels::load(&root);
-        let roster = DriverRoster::load(&root, &profile, &[Some(289), Some(289), None], &labels);
+        let roster = DriverRoster::load(&root, &profile, &labels, ResultEntrants {
+            drivers: &[Some(289), Some(289), None],
+            liveries: &["tch_00".into(), "ply_00".into(), "350_00".into(), "missing".into()],
+            race_day_player_team: false,
+        });
         assert_eq!(roster.0[0].team.as_deref(), Some("My Team"));
         assert_eq!(roster.0[1].name.as_deref(), Some("Daniel Lee"));
         assert_eq!(roster.0[1].team.as_deref(), Some("KenDrift"));
@@ -1991,9 +2325,28 @@ mod tests {
         let mut rows = [row(3), row(2), row(0), row(1)];
         let metadata = roster.fill_view(&mut rows);
         assert_eq!(rows.each_ref().map(|row| row.name.as_str()), ["Rival", "Rival", "Rival", "Daniel Lee"]);
+        assert_eq!(rows.each_ref().map(|row| row.vehicle.as_str()),
+            ["BMW", "NISSAN 350Z", "TVR TUSCAN CHALLENGE", "PLYMOUTH AAR CUDA"]);
         assert_eq!(metadata[1].flag.as_deref(), Some("image_flag_f_usa"));
         assert_eq!(metadata[3].team.as_deref(), Some("KenDrift"));
         assert_eq!(metadata[0].flag, None);
+    }
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT purchased source"]
+    fn race_day_results_resolve_the_first_team_for_the_selected_livery() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let db = grid_tools::read_database(&root).unwrap();
+        for (livery, key) in [
+            ("gto_00", Some("RMR_Red_Bull_Rac")),
+            ("tch_00", Some("Aarron_Hance_Aut")),
+            ("tch_01", Some("Lumenition")),
+            ("tch_hero", Some("Ravenwest_Motors")),
+            ("gto_user", None),
+        ] {
+            let row = livery_row(&db, livery).unwrap();
+            assert_eq!(race_day_livery_team(&db, &row), key, "{livery}");
+        }
     }
 
     /// The stats screen pages by itself: a big position page, then the
@@ -2084,6 +2437,30 @@ mod tests {
                 Cue::OverlayOff,
             ]
         );
+    }
+
+    #[test]
+    fn race_day_drift_gp_uses_stats_then_exits_from_its_scoreboard() {
+        let mut post = PostRace::new(Variant::FreeRace);
+        post.drift = true;
+        post.race_day_drift_gp = true;
+        post.drift_scene = true;
+        post.on_finish();
+        assert_eq!(post.stage, Stage::Stats);
+        for (segment, retired) in [false, true].into_iter().enumerate() {
+            post.retired_from_race = retired;
+            post.stage = Stage::DriftScene;
+            post.end_drift_scene();
+            assert_eq!(post.stage, Stage::FinishReplay);
+            assert!(post.drift_gp_replay_pending);
+            post.stage = post.first_results();
+            assert_eq!(post.stage, Stage::Scoreboard);
+            assert_eq!(post.step(press(|n| n.select = true)), Some(Command::Continue));
+            assert_eq!(post.stage, Stage::Scoreboard);
+            post.reset(segment as u64 + 1);
+            assert!(post.race_day_drift_gp && !post.retired_from_race);
+            assert!(!post.drift_gp_replay_pending);
+        }
     }
 
     #[test]
@@ -2303,7 +2680,7 @@ mod tests {
             best: None,
             vehicle: "Lacetti".into(),
             score: None,
-            touge: Some(touge),
+            touge: Some(TougeTimes::Total(touge)),
             class: None,
             points: None,
         };
@@ -2319,6 +2696,33 @@ mod tests {
         assert_eq!(view.table[1][5], crate::race_hud::lap_time(146.864));
         assert_eq!(view.table[2][5], "DNF");
         assert_eq!(view.player_row, Some(2));
+    }
+
+    #[test]
+    fn race_day_touge_buttons_and_heading_follow_the_leg() {
+        let mut post = PostRace::new(Variant::FreeRace);
+        post.results_mode = ResultsMode::RaceDayTouge;
+        post.stage = Stage::Results;
+        assert_eq!(post.pills(), &[CONTINUE]);
+        post.set_results_replay(true);
+        assert_eq!(post.pills(), &[CONTINUE, VIEW_REPLAY]);
+        let mut rows = ["Winner", "Second", "Retired"].map(|name| solo_row(name, "TVR", None));
+        rows[0].time = Cell::Total(82.1299);
+        rows[1].time = Cell::Total(82.131);
+        rows[2].time = Cell::Out(Out::Retired, 0);
+        rows[1].touge = Some(TougeTimes::Leg { penalty: 2. });
+        let labels = Labels(None);
+        assert_eq!(post.view_with(&rows, &labels, None).body, "touge_round_one_results_table_title");
+        post.touge_round = 1;
+        assert_eq!(post.pills(), &[CONTINUE, VIEW_REPLAY, RESTART]);
+        let view = post.view_with(&rows, &labels, None);
+        assert_eq!(view.body, "touge_round_two_results_table_title");
+        assert_eq!(view.table[0][5], "post_race_positions_table_penalties_column");
+        assert_eq!((&*view.table[1][2], &*view.table[1][5]), ("01:22.12", "--:--:--"));
+        assert_eq!((&*view.table[2][2], &*view.table[2][5]), ("01:22.13", "00:02.00"));
+        assert_eq!((&*view.table[3][2], &*view.table[3][5]), ("net_lobby_status_dnf", "--:--:--"));
+        assert_eq!(view.touge_gaps, [" ", "+00.01", ""]);
+        assert_eq!(touge_hundredths(0.29), 29);
     }
 
     #[test]

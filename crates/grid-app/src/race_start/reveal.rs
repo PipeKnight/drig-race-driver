@@ -20,13 +20,21 @@ pub(crate) struct Grid<'a> {
 #[derive(Clone, Copy)]
 pub(crate) enum Intro<'a> {
     Grid,
-    ProTouge,
+    ProTouge(Option<&'a [grid::Marker; 2]>),
     DriftGp(&'a [grid::Marker; 2]),
 }
 
 impl Intro<'_> {
     pub(super) fn scripted(&self) -> bool {
         !matches!(self, Self::Grid)
+    }
+
+    fn staged_markers(&self) -> Option<&[grid::Marker; 2]> {
+        match self {
+            Self::DriftGp(markers) => Some(markers),
+            Self::ProTouge(markers) => *markers,
+            Self::Grid => None,
+        }
     }
 }
 
@@ -68,6 +76,10 @@ pub(super) struct Playback {
 }
 
 impl Playback {
+    pub(super) fn scripted_time(&self) -> f32 {
+        self.scripted_time
+    }
+
     pub(super) fn focusing(&self) -> bool {
         self.focus.focusing()
     }
@@ -81,7 +93,7 @@ impl Reveal {
         tree: &pssg::Tree<'_>,
         scene: &osd::Scene<'_>,
     ) -> Result<Self, Box<dyn Error>> {
-        Self::load_scene(root, grid, states, tree, scene, false)
+        Self::load_scene(root, grid, states, tree, scene, None)
     }
 
     /// `drift_results_sequence`: the same StateRaceIntroDrift scene after a
@@ -96,11 +108,12 @@ impl Reveal {
         states: &binxml::Document<'_>,
         tree: &pssg::Tree<'_>,
         scene: &osd::Scene<'_>,
+        state_id: &str,
     ) -> Result<Self, Box<dyn Error>> {
         if !matches!(grid.intro, Intro::DriftGp(_)) {
             return Err("the drift results scene needs the staged pair".into());
         }
-        Self::load_scene(root, grid, states, tree, scene, true)
+        Self::load_scene(root, grid, states, tree, scene, Some(state_id))
     }
 
     fn load_scene(
@@ -109,15 +122,12 @@ impl Reveal {
         states: &binxml::Document<'_>,
         tree: &pssg::Tree<'_>,
         scene: &osd::Scene<'_>,
-        results: bool,
+        results_state: Option<&str>,
     ) -> Result<Self, Box<dyn Error>> {
         let route = grid.route;
         let scripted = grid.intro.scripted();
-        let state = match (results, scripted) {
-            (true, _) => "drift_results_sequence",
-            (false, true) => "race_intro_drift",
-            (false, false) => "race_intro",
-        };
+        let results = results_state.is_some();
+        let state = results_state.unwrap_or(if scripted { "race_intro_drift" } else { "race_intro" });
         let intro = states
             .elements
             .iter()
@@ -270,8 +280,7 @@ impl Reveal {
         let motion = if scripted {
             movement.push(channel(osd::Semantic::Scale)?);
             // The authored end cue arms the pre-fade hold (0x59D79E).
-            // This takes the no-busy-voice path; the cue player and its
-            // transition/PPS effects are not installed for this scene yet.
+            // Intro Presentation also waits for the named voice's busy gate.
             // The results scene leaves by its own count-up and Continue.
             let exit_time = if results {
                 f32::INFINITY
@@ -337,6 +346,12 @@ impl Reveal {
         }
         let frame = loops[index].at(from, rest).0;
         self.camera(frame, self.eye, self.target).shot(self.fov, self.near)
+    }
+
+    pub(crate) fn panel_lighting(&self) -> Option<&str> {
+        self.opening.sample(self.start, 0.).1.into_iter().find(|cue| {
+            cue.name == "material" && cue.attribute("glyph") == Some("pre_race_info_1")
+        })?.attribute("zone")
     }
 
     /// The opening's cues and the loop its cue starts.
@@ -500,7 +515,7 @@ pub(crate) fn rival_intro_cue(driver: Option<i32>) -> &'static str {
 fn drift_reveal(intro: &Intro<'_>, track: &str) -> Option<&'static str> {
     match intro {
         Intro::Grid => None,
-        Intro::ProTouge => Some("drift_intro_reveal"),
+        Intro::ProTouge(_) => Some("drift_intro_reveal"),
         // 0x48E4C0 compares bytes (0xA66720); the database names are lowercase.
         Intro::DriftGp(_) if track == "shibuya" => Some("shibuya_drift_intro_reveal"),
         Intro::DriftGp(_) => Some("drift_intro_reveal"),
@@ -609,7 +624,7 @@ fn grid_basis(
     if grid.cars < 2 {
         return Err("reveal requires a front row".into());
     }
-    if matches!(grid.intro, Intro::ProTouge) && (grid.cars != 2 || grid.player_slot >= 2) {
+    if matches!(grid.intro, Intro::ProTouge(_)) && (grid.cars != 2 || grid.player_slot >= 2) {
         return Err("Pro Touge reveal requires two occupied grid slots".into());
     }
     let offset = |key| scalar(intro, key).map(|value| value * 0.01);
@@ -619,7 +634,7 @@ fn grid_basis(
         let [a1, _, c1] = rival.corners.map(Vec3::from_array);
         Ok((b0.midpoint(a1), (b0 - a0 + c0).midpoint(c1) + Vec3::Y * offset("target_vertical_offset")?))
     };
-    let (origin, aim) = if let Intro::DriftGp([player, rival]) = grid.intro {
+    let (origin, aim) = if let Some([player, rival]) = grid.intro.staged_markers() {
         pair_basis(player, rival)?
     } else {
         let bytes = read(root.join(grid.route.file("grids.pssg")))?;
@@ -627,7 +642,7 @@ fn grid_basis(
         let marker = |slot| {
             grid::read_slot(&tree, format!("slot_{slot:02}").as_bytes(), grid.route.subroute())
         };
-        if matches!(grid.intro, Intro::ProTouge) {
+        if matches!(grid.intro, Intro::ProTouge(_)) {
             pair_basis(&marker(grid.player_slot)?, &marker(1 - grid.player_slot)?)?
         } else {
             let [a0, _, _] = marker(0)?.corners.map(Vec3::from_array);
@@ -677,7 +692,7 @@ mod tests {
         });
         let drift_gp = Intro::DriftGp(&pair);
         assert_eq!(drift_reveal(&Intro::Grid, "shibuya"), None);
-        assert_eq!(drift_reveal(&Intro::ProTouge, "shibuya"), Some("drift_intro_reveal"));
+        assert_eq!(drift_reveal(&Intro::ProTouge(None), "shibuya"), Some("drift_intro_reveal"));
         assert_eq!(drift_reveal(&drift_gp, "shibuya"), Some("shibuya_drift_intro_reveal"));
         // The comparison is case-sensitive (0xA66720).
         assert_eq!(drift_reveal(&drift_gp, "Shibuya"), Some("drift_intro_reveal"));

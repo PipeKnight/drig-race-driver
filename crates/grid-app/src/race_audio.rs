@@ -117,6 +117,16 @@ pub(crate) fn install_race_audio(
         {
             warn!("Speech unavailable; driving continues: {error}");
         }
+        let world = app.world();
+        let displayed_driver = world.get_resource::<race_start::drift_stage::Stage>()
+            .and_then(|stage| stage.rival_driver);
+        let cue = world.get_resource::<race_start::Presentation>()
+            .and_then(|presentation| presentation.intro_cue(displayed_driver));
+        if let Some(cue) = cue
+            && let Err(error) = speech_sound::install_intro(app, root, mix.clone(), cue, series_seed(profile.series_seed))
+        {
+            warn!("Intro speech unavailable; starting without it: {error}");
+        }
         match grid_tools::tyre_audio::Bank::load(root) {
             Ok(bank) => tyre_sound::install(app, bank, mix),
             Err(error) => warn!("Tyre audio unavailable; driving continues: {error}"),

@@ -139,6 +139,12 @@ culling. Arrow symbols and text are separate, two-sided meshes. See
 
 ## Processes and Back to menu
 
+For hosted drift and Pro Touge, Results reads the assigned livery's vehicle
+and resolves its model through the same language table as selection. The
+player team comes from the first matching named event driver, with the
+livery's own name as fallback (`0x51D360`). A custom team livery without
+a matching record uses the no-team label.
+
 The race set-up (track, cars, AI, collision) is about 1,200 lines in `race_app`, and winit allows one event loop per process. The desktop front end therefore runs each screen as its own Bevy app under one host app that owns the window and the event loop (docs/FRONT_END_FLOW.md section 5).
 
 - **Desktop:** `grid-app --menu` runs the menu, a loading screen and the race in one process and one window. Each screen is built on a background thread while the loading screen shows, and dropped when the window moves on. The exit codes below drive it: the menu's 20 (Continue, the profile is written) builds the race with `--settings <data dir>/event-menu.ini --from-menu`, and the race's 21 (back to menu) builds the menu. Any other exit, such as closing the window or Yes on the menu's Exit Game prompt, ends the process with that code. `--game-root`, `--data-dir` and `--settings` are passed on. `launchers/Play GRID.cmd` runs it.
@@ -160,6 +166,11 @@ The race set-up (track, cars, AI, collision) is about 1,200 lines in `race_app`,
   `--history` explicitly enables progress recording for a scripted drive
   in an isolated data directory. It checks Pause Restart, retirement after
   an accepted lap, Results Restart, a two-lap finish and the saved records.
+  `--paired natural`, `--paired skip` and `--paired retire` drive a two-leg
+  Pro Touge fixture through Main. Each checks both boards, the first Replay,
+  direction-specific records and the final handoff. The first two compare
+  the displayed times to the combined counters and check the exit fade.
+  The third retires on the reverse leg and rejects a combined scene.
   A wreck or disqualification while waiting for a lap fails at the terminal
   event. The first Results capture must show the expected table.
   To check cold Vulkan presentation, run `--first-visit` and the default

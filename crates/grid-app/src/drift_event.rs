@@ -27,10 +27,12 @@ pub(crate) struct DriftEvent {
     pub flags: Vec<[f32; 3]>,
     pub entries: Vec<Entry>,
     pub laps: u32,
+    /// Race Day Freestyle's virtual preset uses selected minutes. Virtual
+    /// scores in lap-based events use configured laps as before.
+    virtual_score_scale: u32,
     /// drift_battle or drift_grand_prix.
     pub format: Format,
-    /// Cars on the track; the entries after them are a Drift GP's virtual
-    /// rivals.
+    /// Cars on the track; the entries after them are virtual rivals.
     cars: usize,
     /// The result estimator of zero scores (0x64D940).
     race: VirtualRace,
@@ -48,6 +50,8 @@ pub(crate) struct DriftEvent {
     /// The names of the cars after the player (`[game] opponent_names`):
     /// a career Drift GP's virtual rivals are the event's drivers.
     names: Vec<String>,
+    /// Vehicle labels for the virtual entries, in field order.
+    virtual_vehicles: Vec<String>,
     segment: u64,
     last_tick: u64,
 }
@@ -81,6 +85,7 @@ impl DriftEvent {
             flags,
             entries: Vec::new(),
             laps,
+            virtual_score_scale: laps,
             format,
             cars,
             race_start: race.clone(),
@@ -90,6 +95,7 @@ impl DriftEvent {
             solo: None,
             ai_level,
             names: Vec::new(),
+            virtual_vehicles: Vec::new(),
             segment: 0,
             last_tick: 0,
         };
@@ -158,12 +164,66 @@ impl DriftEvent {
     /// Banks an entry at its finish or the race end (0x65F250, 0x64D940).
     fn finish(&mut self, i: usize, gone: bool, speed: f32) {
         let performance = self.performances[i];
+        let length = if i < self.cars { self.laps } else { self.virtual_score_scale };
         self.entries[i].finish_race(
             &self.settings,
-            (gone, speed, self.laps),
+            (gone, speed, length),
             &mut self.race,
             performance,
         );
+    }
+
+    /// Bank the player's actual score and classify the virtual field at the
+    /// solo race boundary. A retired player is out of the race, so only
+    /// the virtual opponents are eligible for a score estimate.
+    pub(crate) fn finish_solo(&mut self, driving: &crate::Driving, player_status: &str) {
+        for i in 0..self.entries.len() {
+            if self.entries[i].done {
+                continue;
+            }
+            let (velocity, status) = if i == 0 {
+                (driving.runtime.velocity(), player_status)
+            } else {
+                ([0.; 4], "Virtual")
+            };
+            bank(self, driving, i, i == 0, velocity, status);
+        }
+    }
+}
+
+/// The authored entrants in a solo Race Day drift event. The staged GP rival
+/// and the results scorer use the same last opponent.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct FreeRaceField {
+    pub opponents: Vec<grid_tools::series::Entry>,
+    performances: Vec<f32>,
+}
+
+impl FreeRaceField {
+    pub fn load(
+        root: &std::path::Path,
+        format: Format,
+        route: &grid_tools::route::Route,
+        player: &grid_tools::car::Car,
+        seed: u32,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let series = match format {
+            Format::DriftGrandPrix => "drift_gp",
+            Format::DriftFreestyle => "Free_Drift",
+            Format::DriftBattle => return Err("Drift Battle has no solo field".into()),
+        };
+        let event = grid_tools::series::Event::prepare(root, series, route, Some(player), None, true, seed)?;
+        let db = grid_tools::read_database(root)?;
+        let drivers = db.table("driver");
+        let ai_drivers = db.table("ai_driver");
+        // 0x62B170: no AI driver record means the maximum performance (1).
+        let performances = event.opponents.iter().map(|opponent| {
+            let id = opponent.driver?;
+            let driver = drivers?.rows().find(|r| r.int("id") == Some(id))?;
+            let ai_id = driver.int("ai_driver_id")?;
+            ai_drivers?.rows().find(|r| r.int("id") == Some(ai_id))?.float("Virtual_Performance")
+        }).map(|performance| performance.unwrap_or(1.)).collect();
+        Ok(Self { opponents: event.opponents, performances })
     }
 }
 
@@ -176,11 +236,12 @@ pub(crate) struct Rivals {
     pub count: Option<usize>,
     pub base_result: Option<f32>,
     pub names: Vec<String>,
+    pub free_race: Option<FreeRaceField>,
 }
 
 /// Loads `drift.xml`, the route's close-drift flags and the virtual race of
-/// the route's free-race pool row. `cars` are on the track; a Drift GP adds
-/// the pool's other cars as virtual rivals and runs the player alone. A
+/// the route's free-race pool row. `cars` are on the track; the solo drift
+/// formats keep the field's other cars as virtual rivals. A
 /// career event's `rivals` replace the pool's count and base result.
 pub(crate) fn install(
     app: &mut App,
@@ -209,10 +270,8 @@ pub(crate) fn install(
     });
     let pool = career.as_ref().or(free);
     let level = ai_level(ai_difficulty);
-    // [D] free-race pools: up to 8 cars in a battle, 2 in most Drift GPs;
-    // a career event names its rivals (the field's cars).
-    let names = rivals.names.clone();
-    let rivals = match (format, rivals.count) {
+    let count = rivals.count.or_else(|| rivals.free_race.as_ref().map(|field| field.opponents.len()));
+    let count = match (format, count) {
         (Format::DriftBattle, _) => 0,
         (_, Some(n)) => n,
         (Format::DriftGrandPrix, None) => pool.map_or(1, |p| p.max_cars as usize).saturating_sub(1),
@@ -220,17 +279,35 @@ pub(crate) fn install(
     };
     // AUTHORED seed (the original seeds its generator from the clock).
     let race = VirtualRace::new(pool, grid_tools::virtual_race::difficulty(2, level), 0x5eed);
+    // The free-race length record stores whole minutes for Freestyle. Its
+    // AI-only child uses those minutes as its preset score scale (0x647250
+    // → 0x640D90), separately from the player's timed trial or lap cap.
+    let mut event = DriftEvent::new(settings, flags, (format, cars, count), laps, level, race);
+    if format == Format::DriftFreestyle && rivals.free_race.is_some()
+        && let Some(minutes) = app.world().get_resource::<crate::time_trial::Trial>()
+            .and_then(|trial| trial.state.time_limit())
+            .map(|seconds| seconds / 60.)
+            .filter(|minutes| *minutes >= 1. && minutes.fract() == 0.)
+    {
+        event.virtual_score_scale = minutes as u32;
+    }
     println!(
-        "drive_drift_event version=2 discipline={} route={} cars={cars} rivals={rivals} laps={laps} close_drift_flags={} ai_level={level} base_result={:?}",
+        "drive_drift_event version=2 discipline={} route={} cars={cars} rivals={count} laps={laps} close_drift_flags={} ai_level={level} base_result={:?} virtual_score_scale={}",
         format.name(),
         route.path(),
-        flags.len(),
-        pool.map(|p| p.base_result)
+        event.flags.len(),
+        pool.map(|p| p.base_result),
+        event.virtual_score_scale,
     );
-    let mut event = DriftEvent::new(settings, flags, (format, cars, rivals), laps, level, race);
-    event.names = names;
+    event.names.clone_from(&rivals.names);
     for (p, &v) in event.performances.iter_mut().zip(performances) {
         *p = v;
+    }
+    if let Some(field) = &rivals.free_race {
+        event.virtual_vehicles = field.opponents.iter().map(|opponent| opponent.car.label().to_owned()).collect();
+        for (p, &performance) in event.performances[cars..].iter_mut().zip(&field.performances) {
+            *p = performance;
+        }
     }
     app.insert_resource(event)
         .add_systems(FixedUpdate, tick.after(crate::drive_tick))
@@ -337,19 +414,7 @@ pub(crate) fn tick(
                 score(event, &driving, 0, &sample, false);
             }
             if over {
-                for i in 0..event.entries.len() {
-                    if !event.entries[i].done {
-                        let v = if i == 0 { car.velocity() } else { [0.; 4] };
-                        bank(
-                            event,
-                            &driving,
-                            i,
-                            i == 0,
-                            v,
-                            if i == 0 { "Finished" } else { "Virtual" },
-                        );
-                    }
-                }
+                event.finish_solo(&driving, "Finished");
             }
         }
     }
@@ -455,8 +520,7 @@ impl DriftEvent {
         })
     }
 
-    /// Results rows in drift order, each with its score; a Drift GP's
-    /// virtual rivals get rows of their own (named like the race's AI cars).
+    /// Results rows in drift order, including each virtual rival's own car.
     pub fn results(
         &self,
         standings: Option<&grid_tools::race::Standings>,
@@ -468,6 +532,7 @@ impl DriftEvent {
                 rows.push(crate::post_race::Row {
                     car,
                     name: name.unwrap_or_else(|| format!("AI {car}")),
+                    vehicle: self.virtual_vehicles.get(car - self.cars).cloned().unwrap_or_else(|| player.vehicle.clone()),
                     time: crate::post_race::Cell::Running,
                     estimated: false,
                     best: None,
@@ -649,6 +714,26 @@ mod tests {
     }
 
     #[test]
+    fn freestyle_virtual_score_scale_does_not_change_live_laps_or_player_points() {
+        let pool = grid_tools::virtual_race::drift_pool(Format::DriftFreestyle, "tracks/japan/yokohama_docks/route_3");
+        let race = VirtualRace::new(pool, grid_tools::virtual_race::difficulty(2, 1), 0x5eed);
+        let mut event = DriftEvent::new(
+            Settings::default(), Vec::new(), (Format::DriftFreestyle, 1, 1), 1, 1, race.clone(),
+        );
+        event.virtual_score_scale = 2;
+        event.entries[0].scorer.total = 5000.;
+        event.entries[0].scorer.display = 5000.;
+        event.finish(0, true, 0.);
+        event.finish(1, false, 0.);
+        assert_eq!(event.laps, 1);
+        assert_eq!(event.entries[0].score(), 5000);
+        assert!(!event.entries[0].estimated);
+        let mut expected = race;
+        assert_eq!(event.entries[1].score(), expected.drift_score(1., 2) as i64);
+        assert!(event.entries[1].estimated);
+    }
+
+    #[test]
     fn a_drift_gp_estimates_its_virtual_rivals_and_ranks_them() {
         use grid_tools::virtual_race::{difficulty, drift_pool};
         let pool = drift_pool(Format::DriftGrandPrix, "tracks/usa/long_beach/route_1");
@@ -674,6 +759,7 @@ mod tests {
         );
         // The player finishes with points; the rival never moved and gets
         // the estimate (rival skill 1.0: near base / top_time_factor × laps).
+        event.virtual_vehicles.push("Nissan Silvia".into());
         event.entries[0].scorer.total = 5000.;
         event.entries[0].scorer.display = 5000.;
         event.finish(0, true, 30.);
@@ -704,6 +790,8 @@ mod tests {
             [(1, 1, Some(expected)), (2, 0, Some(5000))]
         );
         assert_eq!(rows[0].name, "AI 1");
+        assert_eq!(rows[0].vehicle, "Nissan Silvia");
+        assert_eq!(rows[1].vehicle, "BMW 320si");
         // Restart Race: fresh entries and the same estimator draws.
         event.reset(1, 0);
         assert!(event.entries.iter().all(|e| !e.done));

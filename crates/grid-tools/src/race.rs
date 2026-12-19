@@ -90,6 +90,63 @@ pub struct Standings {
     /// The circuit race's lap estimator (0x67FFB0) for cars ended early;
     /// without one the AUTHORED mean-speed estimate.
     estimator: Option<LapEstimator>,
+    /// Point-to-point Results use the progress track's signed fraction and
+    /// pass no previous lap or clamp flag (0x63C830).
+    run_estimate: Option<RunEstimate>,
+}
+
+#[derive(Clone, Debug)]
+struct RunEstimate {
+    lap: LapEstimator,
+    line: grid_world::reset_lines::TrackerLine,
+    distance: f32,
+    entries: Vec<RunEntry>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct RunEntry {
+    tracker: grid_world::reset_lines::Tracker,
+    /// Port race clock sampled while this entrant's lap is still live.
+    elapsed: f64,
+}
+
+impl RunEstimate {
+    fn fraction(&self, car: usize) -> f32 {
+        (self.entries[car].tracker.distance / self.distance).clamp(0., 1.)
+    }
+
+    fn seconds(estimator: &mut LapEstimator, fraction: f32, elapsed: f64) -> f64 {
+        let mut lap = LapRecord::new(micros(elapsed));
+        estimator.estimate(&mut lap, 1., None, fraction, false);
+        seconds(lap.total)
+    }
+}
+
+/// The race estimator needs the signed progress line around the assigned
+/// start split. The reset line is trimmed to the first point after that
+/// split, which can make a car still on the grid look as if it has advanced.
+pub fn run_estimate_line(
+    root: &std::path::Path,
+    route: &crate::route::Route,
+    finish: f32,
+) -> Result<Option<crate::source_vehicle::player_reset::ResetLine>, Box<dyn std::error::Error>> {
+    use grid_formats::progress::SplitKind;
+    use grid_world::reset_lines::TrackerLine;
+
+    let progress = crate::lap_progress::read_route(root, route)?;
+    let run = progress.routes.get(usize::from(route.subroute())).ok_or("run estimator subroute missing")?;
+    let start = run.splits.iter().find(|split| split.kind == SplitKind::Start).ok_or("run estimator start split missing")?;
+    let origin = progress.gates[start.gate].distance;
+    let sign = if run.reverse { -1. } else { 1. };
+    let mut points: Vec<_> = progress.points.iter().map(|point| {
+        (point.position, (point.distance - origin) * sign)
+    }).collect();
+    if run.reverse {
+        points.reverse();
+    }
+    Ok(TrackerLine::new(&points, false, run.reverse, finish).map(|line| {
+        crate::source_vehicle::player_reset::ResetLine { line, finish: Some(finish) }
+    }))
 }
 
 /// `m:ss.mmm`.
@@ -227,6 +284,7 @@ impl Standings {
             finalized: false,
             limit: None,
             estimator: None,
+            run_estimate: None,
         };
         standings.reset(line, positions);
         standings
@@ -247,6 +305,7 @@ impl Standings {
             finalized: false,
             limit: None,
             estimator: None,
+            run_estimate: None,
         };
         standings.reset(line, positions);
         standings
@@ -255,6 +314,13 @@ impl Standings {
     /// Restart from grid positions (cars behind the line start below zero).
     pub fn reset(&mut self, line: &Line, positions: &[[f32; 3]]) {
         self.finalized = false;
+        if let Some(run) = &mut self.run_estimate {
+            run.entries.resize(positions.len(), RunEntry::default());
+            run.entries.fill(RunEntry::default());
+            for (entry, &position) in run.entries.iter_mut().zip(positions) {
+                entry.tracker.update(&run.line, position);
+            }
+        }
         self.cars = positions
             .iter()
             .map(|&p| {
@@ -291,6 +357,7 @@ impl Standings {
             finalized: false,
             limit: None,
             estimator: None,
+            run_estimate: None,
         }
     }
 
@@ -305,6 +372,25 @@ impl Standings {
     /// (0x67FFB0) instead of the AUTHORED mean race speed.
     pub fn with_estimator(mut self, estimator: LapEstimator) -> Self {
         self.estimator = Some(estimator);
+        self
+    }
+
+    /// Set up a single-leg estimator using the selected subroute's progress
+    /// line (0x90D850). The standings keep their existing finish clock and
+    /// ranking; these track distances are used only for the estimate.
+    pub fn with_run_estimator(
+        mut self,
+        lap: LapEstimator,
+        progress: crate::source_vehicle::player_reset::ResetLine,
+        positions: &[[f32; 3]],
+    ) -> Self {
+        if let Some(distance) = progress.finish.filter(|distance| *distance > 0.) {
+            let mut entries = vec![RunEntry::default(); self.cars.len()];
+            for (entry, &position) in entries.iter_mut().zip(positions) {
+                entry.tracker.update(&progress.line, position);
+            }
+            self.run_estimate = Some(RunEstimate { lap, line: progress.line, distance, entries });
+        }
         self
     }
 
@@ -341,6 +427,16 @@ impl Standings {
     /// Cars listed in `external` finish only through [`Self::finish`] or
     /// [`Self::line_crossing`] (every car with lap timing).
     pub fn update(&mut self, line: &Line, positions: &[[f32; 3]], time: f64, external: &[usize]) {
+        if let Some(run) = &mut self.run_estimate {
+            for ((entry, car), &position) in run.entries.iter_mut().zip(&self.cars).zip(positions) {
+                entry.tracker.update(&run.line, position);
+                // 0x90E870 stops writing a non-racing entrant's lap clock.
+                // The progress tracker used by 0x63C830 is separate.
+                if car.status == Status::Racing {
+                    entry.elapsed = time;
+                }
+            }
+        }
         let arcs: Vec<f64> = positions.iter().map(|&p| f64::from(line.arc(p))).collect();
         self.step(&arcs, time, external);
     }
@@ -465,6 +561,10 @@ impl Standings {
                 car.status = Status::Out(Out::Retired);
             } else if !(human_unfinished || speed > FINALIZE_MINIMUM_SPEED) {
                 car.status = Status::Out(Out::Stopped);
+            } else if let Some(run) = &mut self.run_estimate {
+                let fraction = run.fraction(i);
+                car.finish = Some(RunEstimate::seconds(&mut run.lap, fraction, time));
+                car.status = Status::Estimated;
             } else if let Some(estimator) = self.estimator.as_mut() {
                 estimate_laps(estimator, car, (laps, length), time, human_unfinished);
                 car.status = Status::Estimated;
@@ -530,6 +630,17 @@ impl Standings {
 
     pub fn finished(&self, car: usize) -> Option<f64> {
         self.cars.get(car).and_then(|c| c.finish)
+    }
+
+    /// Timing-only result for a dropped point-to-point entrant (0x63C830).
+    /// Keep race classification and the estimator's live random stream intact.
+    pub fn out_run_time(&self, car: usize) -> Option<f64> {
+        if !matches!(self.cars.get(car)?.status, Status::Out(_)) {
+            return None;
+        }
+        let run = self.run_estimate.as_ref()?;
+        let estimate = RunEstimate::seconds(&mut run.lap.clone(), run.fraction(car), run.entries[car].elapsed);
+        (estimate.is_finite() && estimate > 0.).then_some(estimate)
     }
 
     /// Completed laps of `car` and their times (s), measured on the race
@@ -762,6 +873,50 @@ mod tests {
             finalized: false,
             limit: None,
             estimator: None,
+            run_estimate: None,
+        }
+    }
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT purchased source"]
+    fn point_to_point_scene_estimate_keeps_the_rivals_clock_and_dnf_on_both_legs() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        for (number, base) in [(2, 125.), (4, 146.), (5, 76.), (7, 49.)] {
+            let route = crate::route::Route::new(&format!("tracks/japan/haruna/route_{number}")).unwrap();
+            for leg in 0..=1 {
+                let route = route.clone().with_subroute(leg).unwrap();
+                let progress = crate::lap_progress::load_route(&root, &route).unwrap().progress;
+                let line = Line::load_route(&root, &route).unwrap();
+                let source = run_estimate_line(&root, &route, progress.total_distance).unwrap().unwrap();
+                let quarter = source.line.point_at(progress.total_distance * 0.25).0;
+                let grid = [source.line.point_at(0.).0, source.line.point_at(-5.).0];
+                let finish = source.line.point_at(progress.total_distance).0;
+                let estimator = crate::virtual_race::free_run_estimator(&root, route.path(), "legal_touge", 0.606)
+                    .unwrap().unwrap();
+                assert_eq!(estimator.base, micros(base));
+                let mut race = Standings::new_run(&line, grid[0], finish, &grid)
+                    .with_run_estimator(estimator, source, &grid);
+                race.update(&line, &[grid[0], quarter], 56., &[0, 1]);
+                race.retire(1, Out::Wrecked);
+                race.update(&line, &[finish, quarter], 120., &[0, 1]);
+                race.finish(0, 120.);
+                assert_eq!(race.out_run_time(0), None);
+                let scene = race.out_run_time(1).unwrap();
+                assert!((scene - 224.).abs() < 0.001, "route {number} leg {leg}: {scene}");
+                assert_eq!(race.out_run_time(1), Some(scene));
+                assert_eq!(race.status(1), Status::Out(Out::Wrecked));
+                assert_eq!(race.finished(1), None);
+                assert!(race.lap_times(1).is_empty());
+
+                // A restart discards both progress and elapsed time. When the
+                // human retires on the grid the still-live rival is estimated.
+                race.reset(&line, &grid);
+                race.finalize(&[0., 0.], 0., &[0]);
+                assert_eq!(race.status(0), Status::Out(Out::Retired));
+                assert_eq!(race.status(1), Status::Estimated);
+                assert!((base..=base * 1.13).contains(&race.finished(1).unwrap()));
+                assert!(race.lap_times(1).is_empty());
+            }
         }
     }
 

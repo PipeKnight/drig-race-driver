@@ -1155,6 +1155,8 @@ pub fn update(
     mut replay: Option<ResMut<crate::replay::Replay>>,
     sink: Option<Res<crate::hud_sound::HudSink>>,
     result_path: Option<Res<crate::career_screen::ResultPath>>,
+    mut touge: Option<ResMut<crate::touge_event::TougeEvent>>,
+    mut drift: Option<ResMut<crate::drift_event::DriftEvent>>,
     mut script: Local<RestartScript>,
 ) {
     // A replay owns the input; after it the menu shows again. The front end
@@ -1179,9 +1181,11 @@ pub fn update(
             retire_player(&mut driving, trial.as_deref());
             driving.paused = false;
             if let Some(post) = post.as_mut() {
-                post.on_race_retirement();
+                post.on_race_retirement(&mut driving, touge.as_deref_mut(), drift.as_deref_mut());
             }
-            if let Some(fade) = leave.overlay() {
+            if !post.as_ref().is_some_and(|post| post.race_day_drift_gp)
+                && let Some(fade) = leave.overlay()
+            {
                 fade.fade_to_clear(crate::transition::Speed::Normal, "retire_race_results");
             }
         }
@@ -1203,7 +1207,9 @@ pub fn update(
                 driving.segment,
                 driving.runtime.ticks
             );
-            crate::restart(&mut driving, trial.as_deref_mut());
+            crate::touge_event::restart_event(
+                &mut driving, trial.as_deref_mut(), post.as_deref(), touge.as_deref_mut(),
+            );
         }
         *shifts = ShiftQueue::default();
         return;
@@ -1271,7 +1277,7 @@ pub fn update(
             reset_car(&mut driving);
         }
         Command::RetireRace => {
-            if post.as_ref().is_some_and(|post| post.uses_generic_offline_results())
+            if post.as_ref().is_some_and(|post| post.uses_generic_offline_results() || post.race_day_drift_gp)
                 && let Some(fade) = leave.overlay()
             {
                 // Yes hides the question; keep the pause scene and race held under the darken.
@@ -1285,7 +1291,7 @@ pub fn update(
             retire_player(&mut driving, trial.as_deref());
             driving.paused = false;
             match post.as_mut() {
-                Some(post) => post.on_race_retirement(),
+                Some(post) => post.on_race_retirement(&mut driving, touge.as_deref_mut(), drift.as_deref_mut()),
                 None => leave.event(),
             }
         }

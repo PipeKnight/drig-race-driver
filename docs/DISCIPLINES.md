@@ -753,11 +753,25 @@ the original's rule and stays as is.
 - [D flow.bin] Pre-race `c_pre_drift_gp_place_vehicles` (`state_drift_gp_pre_results`), the
   results through `end_race_prepare_retire_event` → `state_drift_gp_pre_results` →
   `drift_results_sequence` (a StateRaceIntroDrift scene with two drivers' wheel locks) and a
-  `c_full_drift_gp_next_round` → `next_race` path for the rounds; stats → scoreboard → results as
-  the other drift formats. `drift_gp_info.round/track_type/track_name` (0x5A0CC0) and the rival
+  `c_full_drift_gp_next_round` → `next_race` path for the rounds. `drift_gp_info.round/track_type/track_name` (0x5A0CC0) and the rival
   intros `DriftGPIntro_Kazuhiro/Nobushige/Madoka/Youichi` are front-end/audio.
 - [V] 0x64D940 gives every car still unfinished with a zero shown score the virtual race's
   estimate.
+
+**Hosted Race Day ([F1610](../log/F1610.md)).**
+The personal scoreboard and field table have different actions. In Race Day,
+`0x54D660` routes Drift GP Continue back to the garage after either finish or
+retirement. GP also offers Restart Race. Freestyle and Battle Continue opens
+the field table, where Restart Race is available. Both screens offer Replay
+only when a recording exists. The field table has no Exit action.
+
+For solo events, choose the named opponents once from the selected pool.
+The GP presentation uses the last of those opponents. The results roster
+uses the same drivers and liveries. The player's score is banked on retirement;
+the virtual rivals receive estimates using their own performance values.
+Freestyle's configured minutes scale those estimates (`0x647250`, `0x640D90`,
+`0x683980`) separately from the player's timed run. They are neither a lap
+target nor a multiplier on the player's score.
 
 **Interpretation [I, supported by the AI config and the race end].** In a Drift GP the player
 drifts alone; the rivals do not drive (every behaviour off) and their results are the virtual
