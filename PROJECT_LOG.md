@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1606](log/F1606.md) | 2026-12-19 | Measure near foliage motion in Milan and San Francisco races |
 | [F1605](log/F1605.md) | 2026-12-18 | Check Race Day fields, personal records and repeated starts |
 | [F1604](log/F1604.md) | 2026-12-19 | Split the SMAA lamp replay and bound marking transfers |
 | [F1603](log/F1603.md) | 2026-12-19 | Resume scene wind and track cloth after Instant Replay |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1549](log/F1549.md) | 2026-12-17 | Q39 desktop FPS matrix after the lamp scissor |
 | [F1548](log/F1548.md) | 2026-12-15 | Trace the chase camera residual across cockpit builds |
 | [F1547](log/F1547.md) | 2026-12-15 | Test coincident surfaces during covered chase warmup |
-| [F1546](log/F1546.md) | 2026-12-14 | Separate cockpit side highlights from Charger reference changes |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
