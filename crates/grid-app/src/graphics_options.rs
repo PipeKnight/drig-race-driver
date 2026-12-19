@@ -9,7 +9,7 @@
 //! port's switches. An option that neither a preset nor its own key sets keeps
 //! the port's default, so a settings file without `[graphics]` changes nothing.
 //!
-//! Categories the port does not honour (mirrors, reflections, trees, wind,
+//! Categories the port does not honour (mirrors, reflections, wind,
 //! headlights, post, track_relections, physics, the preset's resolution and
 //! gamma) are listed with their reasons in docs/GRAPHICS_OPTIONS.md.
 
@@ -40,6 +40,7 @@ pub enum Opt {
     Skidmarks,
     VehicleDrivers,
     VehicleLod,
+    Trees,
 }
 
 /// One option: its XML category, `[graphics]` key, title id, levels and the
@@ -67,7 +68,7 @@ const OFF_ON: &[(&str, &str)] = &[("off", "on_off_off"), ("on", "on_off_on")];
 
 /// The options in the Advanced Settings screen's order [I: the original's
 /// order is its menu's; this one follows the XML].
-pub const SPECS: [Spec; 10] = [
+pub const SPECS: [Spec; 11] = [
     Spec {
         opt: Opt::Multisampling,
         category: "multisampling",
@@ -188,6 +189,19 @@ pub const SPECS: [Spec; 10] = [
             ("ultra", "setting_quantifier_ultra"),
         ],
         presets: [0, 0, 1, 2, 3],
+        port_default: 2,
+    },
+    Spec {
+        opt: Opt::Trees,
+        category: "trees",
+        key: "trees",
+        title: "pc_gfx_title_adv_trees",
+        levels: &[
+            ("low", "setting_quantifier_low"),
+            ("medium", "setting_quantifier_medium"),
+            ("high", "setting_quantifier_high"),
+        ],
+        presets: [0, 0, 1, 2, 2],
         port_default: 2,
     },
 ];
@@ -319,6 +333,8 @@ impl Choice {
             skid_marks: on(Opt::Skidmarks),
             driver_quality: self.level(Opt::VehicleDrivers) as usize,
             car_lod_quality: self.level(Opt::VehicleLod) as usize,
+            // Low and medium both specify lodQuality=1, not 0 and 1.
+            tree_lod_quality: self.level(Opt::Trees).max(1),
         }
     }
 }
@@ -348,6 +364,8 @@ pub struct Knobs {
     pub driver_quality: usize,
     /// vehicleLOD lodQuality 0..3: `cars/carlodsettings.xml` race set.
     pub car_lod_quality: usize,
+    /// Full-tree distance policy, independent of the leaf texture filter.
+    pub tree_lod_quality: u8,
 }
 
 impl Default for Knobs {
@@ -372,7 +390,7 @@ impl Knobs {
     /// One log line with every switch.
     pub fn log_line(&self, choice: &Choice) -> String {
         format!(
-            "graphics_options version=1 detail={} shadows={:?} ao={:?} aa_off={} particles={} crowd={} cloth={} ground_cover={} motion_blur={} skid_marks={} driver_quality={} car_lod_quality={}",
+            "graphics_options version=1 detail={} shadows={:?} ao={:?} aa_off={} particles={} crowd={} cloth={} ground_cover={} motion_blur={} skid_marks={} driver_quality={} car_lod_quality={} tree_lod_quality={}",
             choice.shown_detail().map_or("custom", |d| DETAILS[d].0),
             self.shadows,
             self.ambient_occlusion,
@@ -385,6 +403,7 @@ impl Knobs {
             self.skid_marks,
             self.driver_quality,
             self.car_lod_quality,
+            self.tree_lod_quality,
         )
     }
 }
@@ -405,6 +424,7 @@ mod tests {
         );
         // The constants these replaced (exterior_driver, car_lod).
         assert_eq!((k.driver_quality, k.car_lod_quality), (2, 2));
+        assert_eq!(k.tree_lod_quality, 2);
         // The port's own mix matches no preset.
         assert_eq!(Choice::default().shown_detail(), None);
         let mut g = crate::graphics::Settings::default();
@@ -447,6 +467,10 @@ mod tests {
         let ultra = knobs("ultra");
         assert_eq!(ultra.shadows, Some(Quality::High));
         assert_eq!((ultra.driver_quality, ultra.car_lod_quality), (4, 3));
+        assert_eq!(
+            [ultralow, low, medium, high, ultra].map(|k| k.tree_lod_quality),
+            [1, 1, 1, 2, 2]
+        );
     }
 
     #[test]
@@ -455,7 +479,9 @@ mod tests {
         c.set("detail", "ultra").unwrap();
         c.set("crowd", "off").unwrap();
         c.set("shadows", "off").unwrap();
+        c.set("trees", "medium").unwrap();
         let k = c.knobs();
+        assert_eq!(k.tree_lod_quality, 1);
         assert!(!k.crowd && k.cloth);
         assert_eq!(
             (k.shadows, k.ambient_occlusion),
@@ -531,6 +557,16 @@ mod tests {
                     s.category
                 );
             }
+        }
+        let trees = section("<category name=\"trees\"");
+        for &(level, _) in spec(Opt::Trees).levels {
+            let mut choice = Choice::default();
+            choice.set("trees", level).unwrap();
+            let quality = choice.knobs().tree_lod_quality;
+            let start = format!("<option name=\"{level}\"");
+            let block = trees.split_once(&start).unwrap().1;
+            let option = block.split_once("</option>").unwrap().0;
+            assert!(option.contains(&format!("lodQuality=\"{quality}\"")));
         }
     }
 }

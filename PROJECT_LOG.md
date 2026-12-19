@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1601](log/F1601.md) | 2026-12-19 | Check near foliage eligibility and respect tree detail in scene LOD |
 | [F1600](log/F1600.md) | 2026-12-19 | Remove pause and quota notes from the owner queue; platform orders stay out of the repository |
 | [F1599](log/F1599.md) | 2026-12-19 | Withdraw owner queue Q60: the weekly-limit pause covers Claude sessions only |
 | [F1598](log/F1598.md) | 2026-12-19 | Stream local crowd reactions to vehicle impacts |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1544](log/F1544.md) | 2026-12-10 | Rasterize opaque interior ownership for the wide cockpit |
 | [F1543](log/F1543.md) | 2026-12-15 | Locate the first chase bloom divergence during covered warmup |
 | [F1542](log/F1542.md) | 2026-12-17 | Join Jarama group states to two presented uploads and retain the startup wind mismatch |
-| [F1541](log/F1541.md) | 2026-12-15 | Identify the Charger metal shadow and trace chase bloom stores |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
