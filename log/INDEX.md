@@ -1505,6 +1505,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G478](G0478.md) | 2026-12-19 | Stage sky lighting before a height or distance crossing on Metal |
 | [G477](G0477.md) | 2026-12-19 | Cache daylight on Windows and smooth sky refresh and mesh uploads on macOS |
 | [G476](G0476.md) | 2026-12-19 | Measure Metal display intervals through camera changes and cockpit depth trials |
 | [G475](G0475.md) | 2026-12-19 | Skip empty mirror cascades and warm hidden reflection overlays on macOS |

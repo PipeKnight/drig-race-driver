@@ -125,10 +125,17 @@ impl<K: PartialEq, I: PartialEq> History<K, I> {
             h.skipped = 1;
             return Some(ProbeStep::Publish);
         }
-        if h.skipped < 119 && h.filtered.is_some_and(|origin| near(origin, source)) {
+        if h.skipped < 119
+            && let Some(origin) = h.filtered
+            && near(origin, source)
+        {
             h.skipped += 1;
-            if h.skipped == 119
-                && let Some(id) = group
+            // Core3d will write the cube for `eye` later in this frame. If that
+            // source would leave the reuse bounds on the next frame, start a
+            // split refresh now. A jump beyond one full radius needs both
+            // filters together, since the staged result could not be published.
+            if let Some(id) = group
+                && (h.skipped == 119 || (!near(origin, eye) && near(source, eye)))
             {
                 h.staged = Some((id, source));
                 return Some(ProbeStep::Stage);
@@ -278,6 +285,41 @@ mod tests {
                 assert_eq!(slot.as_ref().unwrap().skipped, 1);
             }
         }
+    }
+
+    #[test]
+    fn crossing_the_spatial_bound_splits_only_when_both_frames_are_safe() {
+        use ProbeStep::*;
+        for (axis, radius) in [(Vec3::Y, 4.), (-Vec3::Y, 4.), (Vec3::X, 128.)] {
+            for group in [None, Some(1)] {
+                let mut history = None;
+                let mut step = |at: f32| History::plan(&mut history, (), axis * at, group);
+                assert!(step(0.) == Some(Whole));
+                assert!(step(0.) == Some(Whole));
+                // The raw cube still belongs to the preceding position.
+                assert!(step(radius).is_none());
+                assert!(step(radius + 0.1) == group.map(|_| Stage));
+                assert!(step(radius + 0.2) == Some(if group.is_some() { Publish } else { Whole }));
+                let source = if group.is_some() {
+                    radius
+                } else {
+                    radius + 0.1
+                };
+                assert_eq!(history.unwrap().filtered, Some(axis * source));
+            }
+        }
+    }
+
+    #[test]
+    fn do_not_stage_an_unpublishable_jump() {
+        use ProbeStep::*;
+        let mut history = None;
+        let mut step = |y| History::plan(&mut history, (), Vec3::Y * y, Some(1));
+        assert!(step(0.) == Some(Whole));
+        assert!(step(0.) == Some(Whole));
+        assert!(step(5.).is_none());
+        assert!(step(5.) == Some(Whole));
+        assert!(step(5.).is_none());
     }
 
     #[test]

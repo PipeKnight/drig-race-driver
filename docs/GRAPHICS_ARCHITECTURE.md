@@ -688,6 +688,56 @@ Long forward cockpit display FPS rose from 53.47 to 55.23 and 53.36 to 54.21. p9
 
 **Final executable.** After removing temporary instrumentation, run release `27a848b94e73` for 1,850 ticks in both configurations on each track. With `GRID_CAMERA_PRESSES=2,0.75` the wall clock gave 8 → 7 camera changes on Donington and 8 → 8 on Istanbul. Treat these runs as smoke checks only. All four reported active reuse and only the defaults reported staged lighting. Final poses matched. Across 21 one-second windows per run, average mesh queue writes per frame fell from 174.57 and 174.64 to one. CPU mesh times fell from 2.12 to 1.34 ms and 2.65 to 1.83 ms. The display comparisons above use the fixed event schedule instead.
 
+#### Lighting updates on elevation changes
+
+**Why the spikes repeat.** G477 splits the regular refresh after 119 skipped frames, but a hill can move the viewer 4 m in only 50–70 frames. A nine-second Metal System Trace of the Donington control showed both convolutions in the same GPU frame near ticks 1502, 1558, 1641 and 1697. The two active intervals in each such frame ranged from 5.52 to 8.53 ms apiece. Individual GPU intervals can overlap other work. The original periodic split was still active at 1263–1264 and 1410–1411.
+
+**Change.** Core3d renders the raw sky after the filter. Its next source position is therefore already known. While the previous source is still within the cache bounds, check the current eye against the last filtered source. If that cube would expire on the next frame and the last step was small enough, stage diffuse lighting now. Publish both maps together on the next frame after the existing key, binding and displacement checks. This uses a source one frame older at the crossing. It keeps both the 4 m vertical and 128 m total limits and the 119-frame limit. No prediction of player motion. A jump too large for staging still triggers the full update. Only macOS with G477 staging enabled receives this change. Windows keeps its existing cache policy.
+
+**Reproduction.** Compare against `45ee624c`, with staging on in both builds. Disabling staging also disables the G477 periodic split and would change the control. Use the G477 M4 setup and G476 presented handler, Rust 1.99.0, Bevy 0.19.1, wgpu 29.0.4, Xcode 26.3, macOS 15.7.7 on AC. BMW 320si from slot 12 of 12, Enhanced, Temporal 1512×945 → 3024×1890, packed Type2, fullscreen, muted autopilot, FIFO latency 2. Change cameras at 180 + 360n and look back during [360 + 360n, 420 + 360n). No profiler, screenshots or compiler during timing. A temporary branch switch selected the new spatial trigger in release `18c2ac37de8c`. Log each whole, stage and publish decision with the adjacent simulation tick. Compare positive intervals between consecutive Metal drawable IDs from tick 500 through end minus 50. Exclude equal timestamps (0–3 per long run). Camera windows include seven ticks before through 62 after each event. No lost focus or bad or lost GPU windows in the eight long runs. Final poses matched per track.
+
+**Long pairs.** Four 5,400-tick runs per track, 77 one-second windows each. Trial first on Donington and last on Istanbul in pair 1, then reverse both orders. The background column is the approximate average CPU percentage of other processes sampled every three seconds, including startup. Node, browser and system activity varied substantially. No recorded thermal warning. Treat the results as evidence about repeated stalls at height crossings. Average FPS gains did not survive the order reversal.
+
+| Circuit and pair | Background % | Display FPS | Forward cockpit FPS | Display p99, ms | Intervals over 33⅓ ms | Whole / staged updates |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Donington 1 | 287 → 135 | 55.36 → 58.22 | 49.44 → 54.42 | 33.33 → 25 | 13 → 2 | 15 / 26 → 0 / 42 |
+| Donington 2 | 162 → 213 | 57.86 → 57.21 | 53.73 → 53.02 | 25 → 29.17 | 7 → 6 | 10 / 31 → 0 / 41 |
+| Istanbul 1 | 163 → 142 | 56.63 → 57.54 | 51.77 → 52.48 | 29.17 → 25 | 16 → 2 | 24 / 21 → 0 / 46 |
+| Istanbul 2 | 197 → 205 | 56.95 → 56.58 | 52.30 → 51.98 | 25 → 29.17 | 6 → 6 | 22 / 23 → 0 / 45 |
+
+**Height crossings.** Select the steep sections identified in the short traces, ticks 1440–1730 on Donington and 1320–1620 on Istanbul. Record the peak spacing between GPU starts of MetalFX MidProcessing from two ticks before through six ticks after each whole or stage decision. Average those peaks per run (4, 4, 4 and 5 events in each arm, in table order). This includes intervening work. It does not measure the duration of a MetalFX kernel. Also check the entire fixed section independently of update timing.
+
+| Circuit and pair | Mean peak spacing near updates, ms | Section p99 GPU start spacing, ms | Section p99 display, ms |
+| --- | ---: | ---: | ---: |
+| Donington 1 | 32.90 → 23.91 | 33.48 → 23.83 | 33.33 → 25 |
+| Donington 2 | 30.63 → 23.96 | 31.50 → 24.16 | 33.33 → 29.17 |
+| Istanbul 1 | 30.49 → 25.05 | 31.47 → 26.19 | 33.33 → 33.33 |
+| Istanbul 2 | 28.99 → 24.54 | 29.48 → 25.11 | 29.17 → 29.17 |
+
+In five additional 1,810-tick pairs, the same mean peak statistic improved in each pair (Donington 29.00 → 24.30 and 31.57 → 24.00, Istanbul 31.64 → 25.03, 31.85 → 26.70 and 29.40 → 25.68). A heavily loaded Istanbul trial still had a worse section p99. In the eight long runs, intervals between GPU starts over 26 ms fell in each pair (101 → 21, 28 → 22, 60 → 21 and 37 → 25).
+
+**Camera stalls remain.** Across 172 event windows per arm the number of display intervals over 33⅓ ms fell from 29 to 9, but intervals rounding to at least 50 ms rose from 3 to 4. The worst trial gap was 66.67 ms near the Istanbul change requested at tick 4140. No lighting refresh occurred within 40 ticks. The nearby engine hitch spent 41.09 ms on the main thread with 1.60 ms of main-thread CPU time and 23.34 ms elapsed in fixed updates. Inspect scheduling and fixed-step waits here. The trace cannot assign the delay to camera work.
+
+**Other trials.** Use `ee82da787ac8` for the first 1,810-tick screen. On clean cockpit panes branch around the cracked texture and a reflection multiplied by zero. Separately distribute the same 1,024 diffuse samples across eight lanes and reduce in workgroup memory. For MetalFX, alternate the reconstructed output between the existing float targets when using a packed grade. Keep a single scaler, its history, pixel formats and input textures. Each row gives Donington / Istanbul Park. Use these single runs only to select repeat trials.
+
+| Variant | Display FPS | Forward cockpit FPS | Engine GPU span, ms |
+| --- | ---: | ---: | ---: |
+| G477 | 57.12 / 56.63 | 52.87 / 53.22 | 12.91 / 14.36 |
+| Clean pane | 57.26 / 56.97 | 52.57 / 53.57 | 12.99 / 14.41 |
+| Eight lanes | 57.28 / 57.19 | 52.59 / 53.50 | 12.75 / 14.28 |
+| Alternate float targets | 57.50 / 57.14 | 52.76 / 53.78 | 12.96 / 14.27 |
+| All three | 57.89 / 56.11 | 53.38 / 53.08 | 12.47 / 14.09 |
+
+The first Istanbul control included a 133.33 ms interval near tick 1714. A nearby engine hitch spent 87.3 ms encoding and 33.4 ms submitting commands. The gap did not repeat at that tick. Repeat the combinations with the new spatial trigger in `18c2ac37de8c`. With just that trigger, display FPS was 56.98 / 54.99. Adding the clean pane gave 55.76 / 57.46. Adding all three gave 57.68 / 55.93. Background load changed during these trials. No consistent independent gain justified carrying any of the three into the final patch.
+
+**Separate GPU capture.** On Donington, attach Metal System Trace for nine seconds near tick 995 in the control and for four seconds near tick 1160 with all four changes. In the exported `metal-gpu-intervals` table, select active compute intervals for grid-app. Match the clock offset to the MetalFX command callback. The 488 and 237 matched MidProcessing starts cover ticks 1202–1796 and 1371–1661 respectively. Median PreProcessing / MidProcessing / PostProcessing durations were 1.27 / 1.86 / 1.70 ms and 1.19 / 1.90 / 1.71 ms. The windows differ, and Xcode perturbs scheduling. These captures establish the stage boundaries only. In the combined trial the refresh near tick 1502 split across ticks 1502–1503 and the one near 1558 split across 1558–1559. The median summed fragment duration of lamp-labelled passes in the sampled forward cockpit frames was 3.33 → 3.40 ms. Those passes include adjacent transparent draws. Keep both MetalFX and cockpit shaders unchanged.
+
+**Image checks.** Use `GRID_MAX_TICKS_PER_FRAME=1`, `GRID_TICK_INTERPOLATION=0` and `GRID_WINDOW_SHOT_TICKS=90,235,455,675,925,1120,1260,1270,1300,1325,1350,1375,1390,1400,1430,1460,1485,1505,1510,1525,1545,1565,1580,1590,1607,1610,1620,1645,1680,1700,1740` on both circuits. Match the tick, alpha 1.0, eye position and rotation, camera and car pose. As in G477, exclude the top 400 rows because one run displayed the performance overlay, and the bottom two rows for complete 8×8 tiles. Median luminance SSIM over 31 pairs per track was 0.99236 and 0.99157. The largest mean brightness offsets were 4.10 and 2.75 levels out of 255 at tick 1460 during a look-back. Repeat Donington with `GRID_WINDOW_SHOT_TICKS=1435,1440,1441,1445,1450,1455,1458,1459,1460,1461,1462,1465,1467,1468,1469,1470,1471,1472,1473,1474,1475,1476,1477,1478,1479,1480,1481,1482,1483,1484,1485,1486,1487,1488,1489,1490,1495,1500,1505,1535,1540,1541,1542,1543,1544,1545,1546` in control, trial, control order. At that tick the difference was 0.75 between variants and 1.77 between controls. Median SSIM over the extra 47 pairs was 0.98974 compared with 0.98975 for the two controls. The largest mean offsets were 1.11 and 2.48 respectively. No obvious lighting discontinuity or loss of detail in the frames reviewed. This does not establish equivalence across all lighting conditions.
+
+**Final executable.** Rebuild without the tick driver, callbacks and trial variants. Run release `c102474f8f8b` with `GRID_CAMERA_PRESSES=2,0.75` for 1,810 ticks on both circuits. Both runs completed with Temporal and packed grading, active reuse and staged updates. Final poses matched the corresponding short trials. The wall-clock camera schedule differs, so these checks are excluded from the timing comparisons.
+
+**Next.** Trace thread scheduling around the fixed step and render submission when display intervals exceed 50 ms, using matching system load and no profiler for timing. Isolate the different transparent draws inside the cockpit span before changing blending or the mirror. No evidence here of a sustained 60 FPS or a faster MetalFX kernel.
+
 ### 5. Acquire the drawable later only if the trace warrants it
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.
