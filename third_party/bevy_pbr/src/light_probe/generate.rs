@@ -549,6 +549,20 @@ pub struct FilteringConstants {
     noise_size_bits: UVec2,
 }
 
+/// DRIG: split a static sky update over consecutive frames. Stage writes only
+/// the private diffuse texture. Publish reads the same intermediate mip chain
+/// and updates both visible maps in order before lighting the scene.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum ProbeStep {
+    #[default]
+    Whole,
+    Stage,
+    Publish,
+}
+
+#[derive(Resource)]
+pub struct StageSky;
+
 /// Stores bind groups for the environment map generation pipelines
 #[derive(Component, Clone)] // DRIG patch (F874): Clone
 pub struct GeneratorBindGroups {
@@ -557,6 +571,16 @@ pub struct GeneratorBindGroups {
     pub radiance: Vec<BindGroup>, // One per mip level
     pub irradiance: BindGroup,
     pub copy: BindGroup,
+    pub step: ProbeStep,
+    staged: Option<(Texture, BindGroup)>,
+}
+
+impl GeneratorBindGroups {
+    /// A change to any generator input creates a new group. A staged update
+    /// must never publish through a different group.
+    pub fn staging_id(&self) -> Option<bevy_render::render_resource::BindGroupId> {
+        self.staged.as_ref().map(|(_, group)| group.id())
+    }
 }
 
 /// Prepares bind groups for environment map generation pipelines
@@ -573,6 +597,7 @@ pub fn prepare_generated_environment_map_bind_groups(
     mut commands: Commands,
     // DRIG patch (F874): each probe's bind groups and the inputs they were made from.
     mut drig_cache: Local<HashMap<Entity, (GeneratorInputKey, GeneratorBindGroups)>>,
+    stage: Option<Res<StageSky>>,
 ) {
     // DRIG patch (F874): forget probes that are gone.
     drig_cache.retain(|entity, _| light_probes.contains(*entity));
@@ -804,17 +829,42 @@ pub fn prepare_generated_environment_map_bind_groups(
                     ..Default::default()
                 });
 
-        let irradiance_bind_group = render_device.create_bind_group(
-            "irradiance_bind_group",
-            &pipeline_cache.get_bind_group_layout(&layouts.irradiance),
-            &BindGroupEntries::sequential((
-                &textures.environment_map.default_view,
-                &samplers.linear,
-                &irradiance_map,
-                &irradiance_constants_buffer,
-                &stbn_texture_view,
-            )),
-        );
+        let bind_irradiance = |view: &TextureView| {
+            render_device.create_bind_group(
+                "irradiance_bind_group",
+                &pipeline_cache.get_bind_group_layout(&layouts.irradiance),
+                &BindGroupEntries::sequential((
+                    &textures.environment_map.default_view,
+                    &samplers.linear,
+                    view,
+                    &irradiance_constants_buffer,
+                    &stbn_texture_view,
+                )),
+            )
+        };
+        let irradiance_bind_group = bind_irradiance(&irradiance_map);
+
+        // DRIG. Without cached bindings the intermediate texture cannot be
+        // identified on the next frame, so keep the single-frame path.
+        let staged = if stage.is_some()
+            && drig_key.is_some()
+            && env_map_light.diffuse_map.texture.usage().contains(TextureUsages::COPY_DST)
+        {
+            let texture = render_device.create_texture(&TextureDescriptor {
+                label: Some("DRIG staged diffuse lighting"),
+                size: env_map_light.diffuse_map.texture.size(),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Rgba16Float,
+                usage: TextureUsages::STORAGE_BINDING | TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let view = create_storage_view(&texture, 0, &render_device);
+            Some((texture, bind_irradiance(&view)))
+        } else {
+            None
+        };
 
         // Create copy bind group (source env map → destination mip0)
         let src_view = env_map_light
@@ -839,6 +889,8 @@ pub fn prepare_generated_environment_map_bind_groups(
             radiance: radiance_bind_groups,
             irradiance: irradiance_bind_group,
             copy: copy_bind_group,
+            step: ProbeStep::Whole,
+            staged,
         };
         // DRIG patch (F874)
         match drig_key {
@@ -937,6 +989,9 @@ pub fn downsampling_system(
     let diagnostics = diagnostics.as_deref();
 
     for (bind_groups, env_map_light) in &query {
+        if bind_groups.step == ProbeStep::Publish {
+            continue;
+        }
         // Copy base mip using compute shader with pre-built bind group
         {
             let mut compute_pass =
@@ -1008,7 +1063,7 @@ pub fn downsampling_system(
 }
 
 pub fn filtering_system(
-    query: Query<(&GeneratorBindGroups, &RenderEnvironmentMap)>,
+    mut query: Query<(&mut GeneratorBindGroups, &RenderEnvironmentMap)>,
     pipeline_cache: Res<PipelineCache>,
     pipelines: Option<Res<GeneratorPipelines>>,
     mut ctx: RenderContext,
@@ -1028,9 +1083,12 @@ pub fn filtering_system(
     let diagnostics = ctx.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();
 
-    for (bind_groups, env_map_light) in &query {
+    for (mut bind_groups, env_map_light) in &mut query {
+        // Consume a split request once, even if prepare cannot replace the
+        // groups on the next frame (for example during an asset reload).
+        let step = core::mem::take(&mut bind_groups.step);
         // Radiance convolution pass
-        {
+        if step != ProbeStep::Stage {
             let mut compute_pass =
                 ctx.command_encoder()
                     .begin_compute_pass(&ComputePassDescriptor {
@@ -1059,6 +1117,18 @@ pub fn filtering_system(
             pass_span.end(&mut compute_pass);
         }
 
+        let irradiance = match (&bind_groups.staged, step) {
+            (Some((texture, _)), ProbeStep::Publish) => {
+                ctx.command_encoder().copy_texture_to_texture(
+                    texture.as_image_copy(),
+                    env_map_light.diffuse_map.texture.as_image_copy(),
+                    texture.size(),
+                );
+                continue;
+            }
+            (Some((_, group)), ProbeStep::Stage) => group,
+            _ => &bind_groups.irradiance,
+        };
         // Irradiance convolution pass
         // Generate the diffuse environment map
         {
@@ -1072,7 +1142,7 @@ pub fn filtering_system(
             let irr_span = diagnostics.pass_span(&mut compute_pass, "lightprobe_irradiance_map");
 
             compute_pass.set_pipeline(irradiance_pipeline);
-            compute_pass.set_bind_group(0, &bind_groups.irradiance, &[]);
+            compute_pass.set_bind_group(0, irradiance, &[]);
 
             // 32×32 texture processed with 8×8 workgroups for all 6 faces
             compute_pass.dispatch_workgroups(4, 4, 6);
@@ -1125,6 +1195,10 @@ pub fn generate_environment_map_light(
 
         diffuse.texture_descriptor.usage =
             TextureUsages::TEXTURE_BINDING | TextureUsages::STORAGE_BINDING;
+        #[cfg(target_os = "macos")]
+        {
+            diffuse.texture_descriptor.usage |= TextureUsages::COPY_DST;
+        }
 
         diffuse.texture_view_descriptor = Some(TextureViewDescriptor {
             dimension: Some(TextureViewDimension::Cube),

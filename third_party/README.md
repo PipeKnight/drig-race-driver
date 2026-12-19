@@ -239,6 +239,10 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
   - `src/light_probe/generate.rs`: `prepare_generated_environment_map_bind_groups` reuses a light
     probe's bind groups while its input key (texture, view, sampler and layout ids, sizes) is
     unchanged; Bevy never reuses these ids.
+    DRIG can also stage a static sky update across consecutive frames on macOS.
+    The private diffuse map and the frozen mip chain share the binding lifetime.
+    The publish pass filters specular light and copies diffuse light to the live map.
+    [Controls and measurements](../docs/GRAPHICS_ARCHITECTURE.md#desktop-sky-cache-and-split-lighting-updates).
   - `src/render/mod.rs`: declares the module. `Cargo.toml`: `wgpu` dependency (the key holds wgpu
     handles).
   - `src/atmosphere/resources.rs` and `src/atmosphere/environment.rs` (F905):
@@ -289,6 +293,15 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
 - Upgrading Bevy: drop the patch if upstream keeps these bind groups itself; otherwise copy the new
   release here and re-apply the marked changes (`grep -rn "DRIG patch" third_party/bevy_pbr`).
   After any change here, the coordinator refreshes the shared build seed (`tools/build_seed.ps1`).
+
+### Directional lighting in the cockpit mirror
+
+The macOS mirror removes its cascade frusta before light visibility.
+The DRIG patch in `bevy_pbr/src/render/light.rs` checks for the view's
+frusta before enabling directional shadow maps. Keep the sun and the
+main camera's cascades. When upgrading, check for both the per-view
+flag and the later shadow pass that reads the frusta.
+[Camera checks](../docs/GRAPHICS_ARCHITECTURE.md#mirror-cascades-and-opponent-reflection-warm-up-on-macos)
 
 ### Pre-upscale lighting and cockpit visibility
 

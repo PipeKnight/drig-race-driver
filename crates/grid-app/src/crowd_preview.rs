@@ -831,9 +831,18 @@ pub(crate) struct Batch {
     pub(crate) indices: Vec<u32>,
 }
 fn card(batch: &mut Batch, row: &Row, s: &Spec, eye: Vec3) -> Result<(), &'static str> {
-    card_values(batch, row.position, s, eye, s.instance_scale)
+    card_vertices(batch, row.position, s, eye, s.instance_scale)?;
+    let first = (batch.p.len() - 4) as u32;
+    batch.indices.extend(card_indices(first));
+    Ok(())
 }
-pub(crate) fn card_values(
+
+pub(crate) fn card_indices(first: u32) -> [u32; 6] {
+    [first, first + 1, first + 2, first + 3, first + 2, first + 1]
+}
+
+/// Append only attributes. Live cells reuse the original triangle list.
+pub(crate) fn card_vertices(
     batch: &mut Batch,
     position: Vec3,
     s: &Spec,
@@ -894,9 +903,6 @@ pub(crate) fn card_values(
     batch.p.extend(positions);
     batch.n.extend(normals);
     batch.uv.extend(uvs);
-    batch
-        .indices
-        .extend([first, first + 1, first + 2, first + 3, first + 2, first + 1]);
     Ok(())
 }
 fn spawn(

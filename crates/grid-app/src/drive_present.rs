@@ -75,9 +75,10 @@ pub(crate) fn drive_present(
     trial: Option<Res<time_trial::Trial>>,
     actions: Option<Res<input::Actions>>,
     mut look_back: Local<Option<bool>>,
-    (mut free_look, mut cameras): (
+    (mut free_look, mut cameras, warmup): (
         Option<ResMut<free_look::FreeLook>>,
         Option<ResMut<camera::Cameras>>,
+        Option<Res<pipeline_warmup::Warmup>>,
     ),
     mut refused: Local<Option<&'static str>>,
     (mut dent_fast, mut dent_counts, mut demoted, mut shots, stream, mut dent_spread): (
@@ -472,7 +473,11 @@ pub(crate) fn drive_present(
         shots.now = Some(previous);
     }
     let shot = shots.show(shot, clock, view_change && cameras.cut_history.is_none(), driving.shown.alpha);
-    let (shot, view) = if let Some(results) = results_camera {
+    let (shot, view) = if warmup.is_some_and(|warm| warm.cockpit())
+        && let Some(interior) = cameras.warm_cockpit()
+    {
+        (interior, "warm_cockpit")
+    } else if let Some(results) = results_camera {
         if !*results_shown {
             log_line!("drive_camera event=results tick={} eye={:?}", driving.runtime.ticks, results.eye.to_array());
         }

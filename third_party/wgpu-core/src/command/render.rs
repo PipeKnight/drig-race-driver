@@ -2276,6 +2276,27 @@ pub(super) fn encode_render_pass(
 
         let pending_discard_init_fixups = state.pass.pending_discard_init_fixups;
 
+        // DRIG: Metal implements transition_buffers/textures as no-ops.
+        // Advance the same usage trackers on the still-open encoder after
+        // end_render_pass. Avoid a separate "Pre Pass" buffer only when it
+        // would contain nothing else. In particular, a query reset is a
+        // real blit on Metal, and a discarded surface may need clearing.
+        #[cfg(all(target_os = "macos", feature = "std"))]
+        if device.backend() == wgt::Backend::Metal
+            && pending_discard_init_fixups.is_empty()
+            && pending_query_resets.is_empty()
+            && indirect_draw_validation_batcher.is_empty()
+            && skip_empty_metal_prepass()
+        {
+            CommandEncoder::insert_barriers_from_scope(
+                parent_state.raw_encoder.raw.as_mut(),
+                parent_state.tracker,
+                &trackers,
+                parent_state.snatch_guard,
+            );
+            parent_state.raw_encoder.close().map_pass_err(pass_scope)?;
+            return Ok(());
+        }
         parent_state.raw_encoder.close().map_pass_err(pass_scope)?;
         (trackers, pending_discard_init_fixups, pending_query_resets)
     };
@@ -2326,6 +2347,12 @@ pub(super) fn encode_render_pass(
     encoder.close_and_swap().map_pass_err(pass_scope)?;
 
     Ok(())
+}
+
+#[cfg(all(target_os = "macos", feature = "std"))]
+fn skip_empty_metal_prepass() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("GRID_METAL_SKIP_EMPTY").as_deref() != Ok("0"))
 }
 
 fn set_pipeline(

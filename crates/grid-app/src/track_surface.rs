@@ -1292,11 +1292,19 @@ pub fn install(
             app.insert_resource(InfieldLighting::Fixed(light));
         }
     }
+    let skip_replaced = cfg!(target_os = "macos")
+        && !crate::dev::var("GRID_METAL_ROAD_LIGHT").is_ok_and(|v| v == "0");
+    let mut defs = Vec::new();
+    if skip_replaced {
+        defs.push("GRID_SKIP_REPLACED_ROAD_LIGHT".into());
+    }
+    println!("track_surface skip_replaced_light={skip_replaced}");
     app.world_mut().resource_mut::<Assets<Shader>>().insert(
         SHADER.id(),
-        Shader::from_wgsl(
+        Shader::from_wgsl_with_defs(
             concat!(include_str!("track_surface.wgsl"), "\n", include_str!("road_day.wgsl")),
             "grid_track_surface.wgsl",
+            defs,
         ),
     )?;
     if !source.normal_maps.is_empty() {

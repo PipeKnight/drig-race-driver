@@ -958,6 +958,7 @@ fn spawn(
         };
         let visibility = if batch.p.is_empty() { Visibility::Hidden } else { Visibility::Inherited };
         pad_cards(&mut batch, rows.len());
+        batch.indices = cell_indices(batch.p.len());
         // Bounds account for every possible camera-facing width and sway.
         let mut min = Vec3::splat(f32::INFINITY);
         let mut max = Vec3::splat(f32::NEG_INFINITY);
@@ -1223,8 +1224,38 @@ fn make_batch(
     authored_coverage: &[Option<u8>],
 ) -> Result<Batch, &'static str> {
     let mut batch = Batch::default();
+    let frame = CardFrame { source, eye, seconds, distance_scale, authored_coverage };
+    fill_cards(&mut batch, rows.iter().copied(), spec, &frame)?;
+    Ok(batch)
+}
+
+fn cell_indices(vertices: usize) -> Vec<u32> {
+    (0..vertices).step_by(4).flat_map(|i| crowd_preview::card_indices(i as u32)).collect()
+}
+
+struct CardFrame<'a> {
+    source: &'a Prepared,
+    eye: Vec3,
+    seconds: f32,
+    distance_scale: Option<f32>,
+    authored_coverage: &'a [Option<u8>],
+}
+
+// Reuse attribute storage across cells once the largest cell fits.
+// No stream lock is held during geometry generation or validation.
+fn fill_cards(
+    batch: &mut Batch,
+    rows: impl Iterator<Item = usize>,
+    spec: &Spec,
+    frame: &CardFrame,
+) -> Result<(), &'static str> {
+    let CardFrame { source, eye, seconds, distance_scale, authored_coverage } = *frame;
+    batch.p.clear();
+    batch.n.clear();
+    batch.uv.clear();
+    batch.light_uv.clear();
     let witness = owner_witness() != 0;
-    for &index in rows {
+    for index in rows {
         let row = &source.rows[index];
         let position = row.position;
         let delta = eye - position;
@@ -1245,7 +1276,7 @@ fn make_batch(
         };
         let first = batch.p.len();
         let scale = row.standing_scale.unwrap_or(spec.instance_scale);
-        crowd_preview::card_values(&mut batch, position, spec, camera_point, scale)?;
+        crowd_preview::card_vertices(batch, position, spec, camera_point, scale)?;
         let shade = if witness {
             if index >= 100_000 || !matches!(row.sun_visibility, 0. | 1.) {
                 return Err("unsupported crowd owner marker input");
@@ -1268,7 +1299,7 @@ fn make_batch(
             *vertex = (Vec3::from_array(*vertex) + right * movement).to_array();
         }
     }
-    Ok(batch)
+    Ok(())
 }
 
 const NEAR_DISTANCE: f32 = 20.;
@@ -1633,11 +1664,13 @@ fn update_actors(
     }
 }
 
+#[expect(clippy::too_many_arguments)] // System-local storage stays separate from the shared mesh resources.
 fn update_cards(
     prepared: Res<Prepared>,
     clock: Res<CrowdClock>,
     live: Res<NearRuntime>,
     view: Single<(&Transform, &Projection), With<super::ViewerCamera>>,
+    mut scratch: Local<Batch>,
     mut cells: Query<(&Mesh3d, &mut CardCell, &mut Visibility)>,
     mut meshes: ResMut<Assets<Mesh>>,
     stream: Option<Res<super::mesh_stream::MeshStream>>,
@@ -1648,6 +1681,13 @@ fn update_cards(
     let fade_end = distance_scale.map(|scale| CARD_FADE_END / scale);
     let frame = (clock.seconds * UPDATES_PER_SECOND) as u64;
     let seconds = (frame as f64 / UPDATES_PER_SECOND) as f32;
+    let cards = CardFrame {
+        source: &prepared,
+        eye,
+        seconds,
+        distance_scale,
+        authored_coverage: &live.standing.cards,
+    };
     for (mesh, mut cell, mut visibility) in &mut cells {
         let distance = eye.distance_squared(eye.clamp(cell.min, cell.max));
         if fade_end.is_some_and(|end| distance >= end * end) {
@@ -1686,32 +1726,25 @@ fn update_cards(
         {
             continue;
         }
-        let visible: Vec<_> = cell
+        let mut visible = cell
             .rows
             .iter()
             .copied()
             .filter(|&row| coverage(row).is_some() || !live.bodies.contains_key(&row))
-            .collect();
-        if visible.is_empty() {
+            .peekable();
+        if visible.peek().is_none() {
             *visibility = Visibility::Hidden;
         } else {
-            let Ok(mut batch) = make_batch(
-                &prepared,
-                &visible,
-                &prepared.specs[cell.material],
-                eye,
-                seconds,
-                distance_scale,
-                &live.standing.cards,
-            ) else {
+            let batch = &mut *scratch;
+            if fill_cards(batch, visible, &prepared.specs[cell.material], &cards).is_err() {
                 continue;
-            };
+            }
             // Cards a live body replaces become zero-area padding, so the
             // asset keeps one card per row and its vertices are streamed:
             // a replaced or modified asset makes Bevy revisit every mesh
             // entity that frame (F854).
             *visibility = if batch.p.is_empty() { Visibility::Hidden } else { Visibility::Inherited };
-            pad_cards(&mut batch, cell.rows.len());
+            pad_cards(batch, cell.rows.len());
             // The cards face the camera, so their corners change with every
             // move of the eye. Same cards: their bytes go over the mesh's GPU
             // allocation (mesh_stream), as replacing the asset would upload
@@ -1723,17 +1756,18 @@ fn update_cards(
                 (true, Some(stream)) => {
                     let layout = meshes.get(&mesh.0).map(super::mesh_stream::VertexLayout::of);
                     if let Some(layout) = layout {
-                        stream.write(mesh.0.id(), |bytes| pack_cards(&batch, &layout, bytes));
+                        stream.write(mesh.0.id(), |bytes| pack_cards(batch, &layout, bytes));
                     }
                 }
                 _ => {
                     if let Some(mut mesh) = meshes.get_mut(&mesh.0) {
+                        let batch = std::mem::take(batch);
                         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, batch.p);
                         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, batch.n);
                         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, batch.uv);
                         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, batch.light_uv);
                         if !same {
-                            mesh.insert_indices(Indices::U32(batch.indices));
+                            mesh.insert_indices(Indices::U32(cell_indices(cell.rows.len() * 4)));
                         }
                     }
                 }
@@ -1750,17 +1784,13 @@ fn update_cards(
 }
 
 /// Pads `batch` to `cards` cards with zero-area cards at the origin, which
-/// draw nothing, in the cards' own index pattern.
+/// draw nothing. The index buffer always covers the entire cell.
 fn pad_cards(batch: &mut Batch, cards: usize) {
     while batch.p.len() < cards * 4 {
-        let first = batch.p.len() as u32;
         batch.p.extend([[0.; 3]; 4]);
         batch.n.extend([[0., 1., 0.]; 4]);
         batch.uv.extend([[0.; 2]; 4]);
         batch.light_uv.extend([[0.; 2]; 4]);
-        batch
-            .indices
-            .extend([first, first + 1, first + 2, first + 3, first + 2, first + 1]);
     }
 }
 
@@ -2199,8 +2229,7 @@ pub(crate) fn install_route(app: &mut App, root: &Path, route: &Route) -> AnyRes
 mod tests {
     use super::*;
 
-    #[test]
-    fn live_billboard_deforms_only_the_top_and_keeps_its_saved_footing() {
+    fn billboard_fixture() -> (Prepared, Spec) {
         let spec = Spec {
             uv: [0., 0., 1., 1.],
             dimensions: [0.6, 1.4],
@@ -2240,6 +2269,12 @@ mod tests {
             skin_only: Vec::new(),
             flags: None,
         };
+        (source, spec)
+    }
+
+    #[test]
+    fn live_billboard_deforms_only_the_top_and_keeps_its_saved_footing() {
+        let (source, spec) = billboard_fixture();
         let eye = Vec3::new(3., 5., 10.);
         let a = make_batch(&source, &[0], &spec, eye, 0., Some(1.), &[]).unwrap();
         let b = make_batch(&source, &[0], &spec, eye, 0.5, Some(1.), &[]).unwrap();
@@ -2254,13 +2289,54 @@ mod tests {
         let narrow = make_batch(&source, &[0], &spec, foot + Vec3::Z * 250., 0., Some(0.5), &[]).unwrap();
         assert_eq!(narrow.light_uv, vec![[0., 511.]; 4]);
         assert_eq!(a.light_uv, b.light_uv);
-        assert_eq!(a.indices, b.indices);
+        assert_eq!(cell_indices(a.p.len()), [0, 1, 2, 3, 2, 1]);
+        assert_eq!(cell_indices(b.p.len()), cell_indices(a.p.len()));
         assert_eq!(a.p[0], b.p[0]);
         assert_eq!(a.p[2], b.p[2]);
         assert_ne!(a.p[1], b.p[1]);
         assert_ne!(a.p[3], b.p[3]);
         let footing = (Vec3::from_array(b.p[0]) + Vec3::from_array(b.p[2])) * 0.5;
         assert_eq!(footing, source.rows[0].position);
+    }
+
+    #[test]
+    fn streamed_cell_reuses_vertices_without_carrying_over_previous_cards() {
+        let (source, spec) = billboard_fixture();
+        let eye = Vec3::new(3., 5., 10.);
+        // Simulate a reused cell after a larger one, an invalid view, a live
+        // replacement and a fully faded frame. No stale attributes may leak.
+        let frame = CardFrame {
+            source: &source,
+            eye,
+            seconds: 0.5,
+            distance_scale: Some(1.),
+            authored_coverage: &[Some(128)],
+        };
+        let mut scratch = Batch::default();
+        fill_cards(&mut scratch, [0, 0].into_iter(), &spec, &frame).unwrap();
+        let storage = scratch.p.as_ptr();
+        let invalid = CardFrame { eye: Vec3::NAN, ..frame };
+        assert!(fill_cards(&mut scratch, [0].into_iter(), &spec, &invalid).is_err());
+        let faded = CardFrame { authored_coverage: &[Some(0)], ..frame };
+        fill_cards(&mut scratch, [0].into_iter(), &spec, &faded).unwrap();
+        assert!(scratch.p.is_empty());
+        pad_cards(&mut scratch, 2);
+        fill_cards(&mut scratch, [0].into_iter(), &spec, &frame).unwrap();
+        pad_cards(&mut scratch, 2);
+        assert!(scratch.indices.is_empty());
+        assert_eq!(scratch.p.as_ptr(), storage);
+        assert_eq!(cell_indices(scratch.p.len()), [0, 1, 2, 3, 2, 1, 4, 5, 6, 7, 6, 5]);
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+        let mut expected = make_batch(&source, &[0], &spec, eye, 0.5, Some(1.), &[]).unwrap();
+        expected.light_uv = vec![[0., 384.]; 4];
+        pad_cards(&mut expected, 2);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, expected.p);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, expected.n);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, expected.uv);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, expected.light_uv);
+        let mut bytes = vec![];
+        pack_cards(&scratch, &crate::mesh_stream::VertexLayout::of(&mesh), &mut bytes);
+        assert_eq!(bytes, mesh.create_packed_vertex_buffer_data());
     }
 
     #[test]

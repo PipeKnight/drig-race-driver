@@ -1,0 +1,702 @@
+# Rendering architecture and frame pacing
+
+Keep scene data resident for as long as it stays valid, and measure each change through to the display. This is a working plan for the raster renderer. The starting point is [G459](../log/G0459.md) and [G460](../log/G0460.md) in [PR 118](https://github.com/PipeKnight/drig-race-driver/pull/118). The measurements below apply to one Apple M4. Other targets need their own controls.
+
+## The target
+
+Sustain 45 FPS with eleven rivals at Enhanced, a 1512×945 scene, MetalFX Spatial and 3024×1890 output. Keep the simulation, visibility, sample pattern, lighting and output quality fixed. Dynamic resolution can hide regressions and stays off during comparisons. Test it separately for the shipping configuration. Follow the [graphics quality contract](GRAPHICS_QUALITY_CONTRACT.md) and the [simulation performance constraints](PERFORMANCE.md).
+
+| Track | Reference FPS | Time per frame | To 45 FPS (22.22 ms) | To 60 FPS (16.67 ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Donington | 39.74 | 25.16 ms | 2.94 ms | 8.50 ms |
+| Istanbul Park | 38.99 | 25.65 ms | 3.43 ms | 8.98 ms |
+
+These are throughput budgets from the G460 instrumented scheduling variant. Stable delivery also requires controlling the slow frames. A short race start cannot establish sustained performance.
+
+## The cost of the new renderer
+
+The track and car data date from 2008. DRIG makes its own choices about how often to transform that data, how many times to draw it and how to composite the result. A 1.43 megapixel scene feeds a 5.72 megapixel output. Cascaded shadows process geometry again. Some transparent materials need ordered reads and writes of the scene. Reconstruction and the native UI still touch output-sized resources. A modern GPU can spend substantial time moving attachments and waiting for dependent passes even with modest triangle counts. Confirm the bottleneck with counters before changing the shading model.
+
+### What can overlap
+
+```text
+Main world      fixed ticks -> poses, camera and visibility -> extract N -> start N+1
+Render world                                                  prepare N -> queue and sort
+                                                              acquire    -> encode -> finish -> submit
+GPU             previous submissions in flight .......................... -> execute N
+Display         previously queued images ........................................ -> present N
+```
+
+This shows dependencies schematically. Acquisition happens in view preparation. Different stages can work on different frames. A wait on the render thread can be harmless for throughput while the GPU drains its queue. The same wait on a worker needed by a simulation join can delay the entire next frame.
+
+In the G460 trace one 19.32 ms car update contained 18.80 ms of drawable acquisition on the same thread. A waiting nested compute scope could pick up Bevy's `prepare_windows`. On macOS [window preparation](../third_party/bevy_render/src/view/window/mod.rs) now runs exclusively on the render schedule thread. Surface creation stays on the main thread. Both scheduler markers matter in Bevy 0.19.1. The exclusive marker alone stalled a dependent non-Send system. Serializing the whole renderer broke window access.
+
+| Three runs per condition | Donington, before → after | Istanbul Park, before → after |
+| --- | ---: | ---: |
+| Nested waits over 2 ms inside car maps over 3 ms | 207 → 0 | 120 → 0 |
+| Fixed phase p99, ms | 21.01 → 6.91 | 18.43 → 5.19 |
+| Main frame p99, ms | 44.77 → 39.26 | 42.39 → 40.66 |
+| Display interval p99, ms | 37.50 → 33.33 | 37.50 → 37.50 |
+| Main intervals at least 50 ms | 1 → 3 | 1 → 0 |
+| FPS | 39.74 → 39.74 | 38.52 → 38.99 |
+
+Across both circuits 129 of 130 fixed phases of at least 15 ms contained a nested wait. None of the 8,457 observed display intervals reached 50 ms. The seven long Donington main intervals in G459 predate these probes. Their causes remain unknown. The paired experiment used an exclusive function after acquisition in an instrumented build of `5c8204e3`. The implementation in `c752b3e0` uses equivalent scheduler flags. Keep the two measurements distinct.
+
+### Where to look next
+
+Medians on the G460 scheduling variant. Engine counters cover 54 one-second windows per track. Native timing covers individual frames in the same interval. The rows overlap and must never be added together.
+
+| Measurement | Donington | Istanbul Park |
+| --- | ---: | ---: |
+| Main work, ms | 7.27 | 8.27 |
+| Prepare meshes, ms | 2.10 | 3.47 |
+| Prepare resources / bind groups, ms | 1.49 / 1.63 | 1.85 / 1.81 |
+| Encode, ms | 2.20 | 2.53 |
+| Finish and submit, ms | 4.84 | 5.10 |
+| Native drawable wait, ms | 11.34 | 9.83 |
+| Drawable ready to largest submission commit, ms | 10.26 | 11.16 |
+| GPU span of that submission, ms | 23.73 | 24.69 |
+| Drawable ready to display, ms | 49.63 | 49.64 |
+| Native command buffers in largest submission | 116 | 121 |
+| Visible items / shadow casters | 1,264 / 930 | 1,887 / 544 |
+| Sorted transparent draws / estimated pipeline changes | 157 / 124 | 129 / 112 |
+| Mesh asset updates per second | 0.5 | 760 |
+| Estimated mesh asset uploads, KiB/s | 0.5 | 40,857 |
+| Streamed vertices, KiB/s | 49,892 | 63,052 |
+| Stream writes per frame | 193 | 184 |
+
+The GPU span includes gaps between command buffers. It cannot establish GPU saturation. Drawable-to-display time excludes input and simulation. The earlier `0d0d3643` FIFO study found that submitted GPU spans overlapped 98.9% and 98.5% of the acquisition wait. Reducing the drawable count from three to two lowered Donington from 38.10 to 22.90 FPS in a pilot. Keep FIFO with frame latency 2. Track latency separately from throughput.
+
+## Implementation sequence
+
+Keep game-specific data in grid-app. Change Bevy where only the scheduler or render context owns a dependency. Touch wgpu only when a trace shows backend work that survives the higher-level change. Maintain one reference path for each experiment and remove unsuccessful variants. Recheck each vendor patch on upgrades.
+
+### Where to change Bevy
+
+The unit of work should be the data that changed. Today a car simulation step, the camera and a visible-cell decision can all trigger preparation in one frame. They have different lifetimes. A moved camera should change a view uniform or a visibility list. It should leave the track vertex buffer alone. A changed pose should touch only that actor's dynamic range, even if a material batch contains many actors.
+
+| Boundary | Responsibility | First evidence needed for a deeper change |
+| --- | --- | --- |
+| DRIG main world → extract | Publish immutable asset identity, a generation and compact dirty ranges. Retain the simulation as the single owner of poses. | Changed rows and bytes by owner compared with all rows and bytes uploaded |
+| DRIG render systems | Keep buffers and bind groups valid while their underlying allocation, layout and view generation stay valid. Build per-view draw lists from resident ranges. | Allocation churn, repeated bindings or repeated visibility work on a long frame |
+| Bevy render schedule and context | Express thread affinity and independent command recording. Keep submission order explicit. | A blocked worker or a join on the critical path, as in G460 |
+| wgpu and Metal | Handle resource transitions, attachment lifetime and actual command submission. Keep platform-specific code small. | A trace showing redundant native work after the game and render graph have done their part |
+
+For persistent data, extract a snapshot tagged with the route generation and mesh identity. Resolve the current allocation in the render world before applying writes. On a generation mismatch, reject stale writes and republish the complete current state. Never overwrite a range still in flight without the backend's synchronization. Use bounded staging storage and record its high-water mark. Device loss, route reload and replay seek exercise different invalidation paths and all need tests.
+
+A renderer replacement would have to reproduce the ordered glass and lamp semantics, extraction, asset lifetime, shader variants, diagnostics and the other backends. The observed scheduling stall needed a narrow Bevy change. The geometry and scratch experiments can proceed within DRIG. Reconsider a larger fork only if a measured dependency cannot be expressed through these boundaries.
+
+### 1. Separate persistent geometry from per-frame changes
+
+Use a resource lifetime that matches what changes. Track or material changes create geometry. A view change supplies camera data. A simulation tick updates poses. A transition between a distant spectator and a near actor changes coverage. Rebuilding all four categories on each view update multiplies CPU work and transfers.
+
+| Data | Owner and lifetime | Invalidation |
+| --- | --- | --- |
+| Index order, base UVs, cell membership | Immutable scene geometry | Track reload, mesh replacement or layout change |
+| Spectator anchor, dimensions, palette and phase | Instance record per row | Appearance or population change |
+| View basis, projection and clock | View uniforms | Camera change, replay seek or animation step |
+| Live replacement and authored fade | Per-row state | Near actor enters or leaves, visibility transition |
+| Cloth positions, normals and bounds | Simulation pose and dynamic GPU ranges | New pose, restore, detach or reset |
+
+**First change.** [Crowd billboards](../crates/grid-app/src/crowd_billboards.rs) already stream fixed-size cells. Previously every refresh built a temporary list of visible rows, four attribute arrays and six indices per card, then discarded the indices on the streaming path. Iterate the visible rows directly, reuse one system-local set of attribute vectors and build indices at spawn or a topology change. Keep validation outside the [stream lock](../crates/grid-app/src/mesh_stream.rs). If the stream is unavailable the normal mesh asset path still works. A fully replaced cell stays hidden. Partially populated cells retain zero-area padding and their original triangle order. This removes temporary CPU work while preserving the number of GPU bytes.
+
+**Next experiment.** Replace repeated four-vertex expansion with a unit quad and persistent spectator records. In the vertex shader derive the horizontal basis from eye and anchor, including the coincident-eye fallback. Keep the two curved normals, top-only sway, quantized animation clock, palette, sun visibility and authored fade. Keep the conservative cell bounds. Update only changing coverage ranges. Compare streamed bytes, write count, main work, vertex GPU time and silhouettes from chase, reverse and cockpit views. Reject the shader path if it trades CPU time for a slower GPU or changes occupancy during a camera cut. Keep the CPU implementation as a reference until the new path passes.
+
+**Flags.** A separate offscreen `GRID_MESH_UPLOADS=1` run attributed the top 20 Istanbul mesh asset groups in its final window to flag fronts and backs. Crowd cells led the separate vertex stream on both tracks. Use those runs for attribution only. [Cloth publication](../crates/grid-app/src/route_cloth_cache/prepared.rs) checks both bindings and updates normals and batch bounds. First measure how many poses and spans change. Then try one dynamic position range and distinct side normals, immutable UVs and index lists. Preserve mirrored winding, static members of mixed batches, shadow draws and restore semantics. Coalesce only contiguous dirty spans in the same live allocation. Clear cached offsets on relocation or asset replacement. [F1494](../log/F1494.md) reduced preparation time by streaming flags with flat FPS. A new experiment must also measure actual presentation.
+
+#### Streaming flag poses after F1562
+
+[Main change F1562](../log/F1562.md) streams the edited vertex span and avoids a mesh asset event. Compare `GRID_CLOTH_STREAM=0` with the normal path. Use the same executable for both. Rounds 22 and 23 use a different main revision from the scheduling studies below (`2e9793af` with the G463 selection, arm64 SHA-256 `11ecb2a382e4359e32546bee6d6a80bdc77848aba2d3356d117dc7d6ed057cc1`). That revision also changes AI and paint. Both final pose hashes changed across revisions and matched within each circuit in this series. Compare only within the new series.
+
+| Circuit | Round 22, old → streamed FPS | Round 23, old → streamed FPS | Full mesh updates/s, medians | Streamed + split FPS, round 23 |
+| --- | ---: | ---: | ---: | ---: |
+| Donington | 39.33 → 39.42 | 39.51 → 39.69 | 0 → 0 in both | 39.66 |
+| Istanbul Park | 39.69 → 39.35 | 38.94 → 38.37 | 779 → 0 and 768 → 0 | 38.75 |
+
+On Istanbul the two runs with streaming reduced main time from 7.51 to 7.08 ms and 7.51 to 7.30 ms. Full mesh traffic fell from about 41,000 KiB/s to zero at the median. Dynamic vertex traffic continued at about 66,000 KiB/s, up from 63,500. Stream writes rose from about 184 to 214–218 per main frame. Drawable waits increased from 8.95 to 10.88 ms and 9.21 to 10.95 ms. The two FPS deltas were negative. On Donington, which had no comparable full-mesh load, one legacy run had a main median of 11.01 ms vs 6.84 ms in the other. Avoid inferring a general slowdown from two pairs. Keep main's cloth behavior. Before changing it on Metal, compare write counts, bytes, GPU copy time and display intervals when coalescing adjacent dirty spans in the same allocation. Do not copy untouched vertices across overlapping updates or merge across a draw boundary.
+
+
+#### Crowd experiment on 17 December 2026
+
+Compared `c752b3e0` with only the crowd change before integrating `main` at `1ff73909`. The two release executables used the same locked toolchain. Two fullscreen pairs per track, A/B/B/A on Donington and B/A/A/B on Istanbul Park. All eight runs completed with 18 accepted windows, the same player pose per track and no reported focus or GPU sample errors. Startup and the separate image captures are excluded. The main work column averages each run's median `main_ms`. This counter includes other update work.
+
+| Circuit | Reference FPS | Candidate FPS | Main work before → after | Main hitches ≥50 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Donington | 40.67, 39.78 | 39.72, 40.02 | 7.40 → 6.93 ms | 0 → 1 |
+| Istanbul Park | 38.81, 37.37 | 38.44, 37.84 | 8.19 → 7.70 ms | 0 → 0 |
+
+All four pairs showed lower main work. FPS changed by −0.36 and +0.05 respectively, with both signs within each track. These short runs support a CPU allocation improvement. They do not establish better throughput or pacing. The 58.37 ms Donington main interval included 27.09 ms inside the main schedule and 31.28 ms outside it. This comparison did not collect drawable timestamps.
+
+A local optimized Rust probe compared the two geometry loops with 4, 16, 64 and 256 synthetic rows per cell. It omitted every seventh row, padded the cell, reused a warmed batch in the candidate and counted allocations and reallocations over 1,000 updates per size. The old loop averaged 16, 28, 40 and 52 calls respectively. The new loop had zero at each size. This excludes layout lookup, omitted actor bookkeeping, GPU packing and submission. A regression test compares the packed bytes with the mesh representation after an invalid view, fading, partial coverage and padding. No shader or draw order change is involved. At tick 1100, the HUD-free 1512×945 offscreen PNG files matched byte for byte within each track. This samples one frame per track at a virtual 40 FPS. It cannot verify all camera transitions.
+
+### 2. Bound the scratch area for lamps and glass
+
+This is the first GPU experiment. [Encoded optics](../crates/grid-app/src/car_reflection_overlay/encoded_lamp_owner.rs) limits transfer fragments with scissors and preserves ordered cover draws. Its two-sample scratch resources still cover the whole scene. RGB10A2, R8 and depth32 have a nominal footprint of `1512 × 945 × 2 × (4 + 1 + 4)` bytes, about 24.5 MiB. That describes capacity. Only hardware counters can establish per-pass traffic.
+
+**Measurement in G461.** In a developer build set `GRID_LAMP_AREAS=1` for one run and leave it off for timing. Each successful optical replay emits `lamp_lane_areas`. For the desired tick range and variant, sum each column before dividing. Count each two-sample cover group once, regardless of how many transfers read the same pixels.
+
+| Field | Meaning |
+| --- | --- |
+| `groups`, `full`, `pairs` | Sampled groups, those using the whole view, and those split across two non-overlapping rectangles |
+| `target_px` | Full view pixels summed over sampled groups |
+| `bounds_px` | Pixels in one bounding rectangle per group, including any gap between separated cars |
+| `transfer_px` | Pixels actually covered by the transfer scissors, excluding that gap |
+
+Use `sum(bounds_px) / sum(target_px)` for the ideal fraction of the existing extent needed by one compact target per group, before alignment. Use `sum(transfer_px) / sum(target_px)` to measure the current scissor footprint. Omit ratios when the denominator is zero. Neither ratio estimates the percentage of GPU time saved. The centre pass, clears, loads, stores and repeated reads have different costs. With `GRID_GPU_PASSES=1`, [F1539](../log/F1539.md) also times spans. When a resolve absorbs the next stock range on scaled Metal views, its cover timer includes both operations and the consumed stock index is skipped.
+
+1. Correlate area, group count and pass boundaries with GPU timestamps and attachment loads and stores in a Metal capture. Skip resizing if most groups already cover most of the view.
+2. Allocate reusable scratch targets in a few size classes. Map scene coordinates to a padded, aligned local rectangle, and use the inverse mapping for every depth read, seed and composite. Keep screen-space sampling positions, MSAA lanes, decal ordering and alpha masks. Use the existing full target for invalid bounds, near-plane crossings or unsupported views.
+3. Check overlapping headlights, glass edges and reflections at night, at the edge of the screen and after a camera switch. Test scene resizes and split groups. Only discard attachments after their last consumer. Try a Metal-specific tile-local implementation only if stores dominate after these changes.
+
+#### First area measurements after integrating main
+
+One diagnostic fullscreen run per circuit at `1ff73909` plus the PR changes, same race settings and tick interval as above. Both completed. These runs enable both probes and have different final poses from the earlier build. Keep their results separate from the crowd A/B test. The denominator for the overall ratios is all full-size sampled groups in the interval. Per-frame percentiles use the ratio of summed bounding pixels to target pixels in each replay frame.
+
+| Track | Replay frames | Sampled groups | Full / split groups | Overall bounds / transfers | Per-frame bounds p50 / p95 / p99 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Donington | 711 | 2,333 | 43 / 2 | 3.988% / 3.983% | 2.12% / 9.24% / 57.75% |
+| Istanbul Park | 683 | 2,065 | 42 / 0 | 4.502% / 4.502% | 2.38% / 9.47% / 55.26% |
+
+The extra split removed little area in these samples. Prioritize a single compact bounding rectangle per group with a full-size fallback. Full spans occurred in 21 Donington and 16 Istanbul replay frames. Inspect these outliers for missing bounds and camera-plane crossings before reducing a margin. Measure width and height distributions separately before picking size classes. Peak memory can rise if all classes coexist with the full-size fallback.
+
+The Bevy per-pass rows for lamps all reported `gpu_ms=0.000` on this Metal device even with timestamp support reported. Treat them as unavailable. The application frame markers were active. The next timing check should bracket the entire group with supported GPU queries and validate a nonzero result against a Metal capture. Do that before inferring any speedup from area.
+
+### Optical replay results on the M4
+
+[G462](../log/G0462.md) used the same race and timing protocol as G461 with a local switchable release build based on `f4a2bd2d`. Each cell below represents one run, 18 stats windows. The ordinary frame markers stayed on. The extra pass and area probes stayed off. Donington ran reference, both, depth, compact. Istanbul Park reversed that order. The two bypass runs came last. Each circuit had a consistent final player pose across all five runs. No measured window reported a focus or GPU sample error.
+
+| Local experiment | Donington FPS | Istanbul Park FPS |
+| --- | ---: | ---: |
+| Reference | 40.27 | 39.44 |
+| Centre depth in the resolve pass | 39.44 | 39.16 |
+| Smaller two-sample attachments | 39.83 | 39.34 |
+| Both | 39.76 | 39.74 |
+| Diagnostic only, bypass encoded replay | 42.14 | 40.90 |
+
+The first Donington reference recorded two main intervals over 50 ms (124.13 and 65.17 ms). The remaining nine runs recorded none in the selected interval. The first launch also spent seconds compiling Metal pipelines before racing. Window management, browser and storage processes were active on AC power. No thermal warnings were reported. These are screening observations. Neither optical change showed enough consistent gain to promote. Skipping the replay changes how glass, lamps and markings blend. Its observed 1.10 and 0.90 ms reductions include secondary effects on other passes. At the reference rates, reaching 45 FPS requires 2.61 and 3.14 ms respectively.
+
+Two separate diagnostic runs per circuit compared reference and depth fusion. For each non-decal two-sample group the candidate replayed centre depth in the resolve pass, preserving the original depth test and fragment discard. The reference averaged 3.42 and 2.97 standalone centre passes per replay frame. Fusion removed them all in these samples. Of the reference group rectangles, 2,035/2,165 and 1,688/1,831 fit inside a 752×472 target at (376, 354) with a two-pixel inset. The local prototype remapped clip coordinates and source and resolve reads. It retained the full allocation for outliers and added memory for the smaller target.
+
+**Counter caveat.** Per-pass timestamp pairs were nonzero and ordered across 636 and 607 Donington replay frames and 622 and 656 Istanbul frames. Adding their durations produced median sums of 84.05 and 80.18 ms on Donington and 72.99 and 62.59 ms on Istanbul, much longer than an entire frame. These intervals overlap and the extra queries perturb the workload. Use them to verify which passes ran. Use wall time and actual presentation intervals to decide whether to keep a change.
+
+**Visual controls.** Captured two reference runs and the combined change at ticks 425, 660 and 895 on each track at 3024×1890 with the FPS overlay off, one tick per frame and interpolation off. All 18 frames reported the requested draw tick and alpha 1. At Istanbul tick 425, 5,834 of 5,901 pixels with a channel delta above 25/255 fell in the flag region (x 490–1023, y 0–429). None fell in the player region (x 950–2069, y 940–1779). The two reference runs had no such differences at this tick but differed elsewhere, including 2,352 pixels at Donington tick 660. Cloth animation can vary with the number of rendered frames before the start. Treat the results as limited evidence. The offscreen check selected a different target format and did not exercise this branch.
+
+### 3. Shorten the CPU dependency before submission
+
+In the earlier FIFO study [PendingCommandBuffers::take](../third_party/bevy_render/src/renderer/render_context.rs) occupied about 4.86 ms on each circuit. The queue call took 0.61 ms, including the native commits. The render context already finishes multiple deferred encoders in parallel and preserves order. Its remaining encoder list is drained separately. A slow encoder or a long serial tail can determine the join time.
+
+- Record encoder ID, pass family, item count, ready time, finish start/end, worker, join time and submission position. Count state changes per encoder. Correlate with GPU idle gaps. Use bounded buffers and flush after the run.
+- If one encoder dominates, start finishing independent shadow commands while the main view is still being recorded. Preserve resource dependencies, transitions, query resets and submit order. Avoid splitting passes that would introduce extra attachment stores.
+- Reject a shorter finish that simply lengthens acquisition or worsens display p99. Keep unrelated compute work parallel. Do not move surface creation off the main thread.
+
+#### Splitting the view and presenting the UI on Metal
+
+**Current status.** The split is opt-in in developer builds with `GRID_METAL_SPLIT=1`. The UI uses the ordinary Bevy path. The following description and historical switches refer to the experiment in [56c95720](https://github.com/PipeKnight/drig-race-driver/commit/56c95720d8e93136cbcee5512016dc3992bcb330). See [the isolation results](#isolating-the-changes-and-the-enhanced-effects) for the decision.
+
+The main view is one unusually large unit of work. In a Donington control, the median finish durations of eight deferred encoders in submission order were 0.18, 0.14, 0.09, 0.04, 0.15, **4.34**, 0.18 and 0.02 ms. The median time to finish all of them was 4.37 ms. Extra workers alone cannot divide the sixth encoder.
+
+1. On a supported Spatial view, [frame markers](../crates/grid-app/src/frame_split.rs) split the shared encoder before opaque draws, before transparency and after the main pass. These schedule edges exist even with the FPS counter hidden. [ViewEncoder](../third_party/bevy_render/src/renderer/render_context.rs) moves only the open prefix into the ordered list. Bevy finishes those prefixes concurrently and submits in the same order. No new render passes, early submits or GPU waits. Native and temporal views keep the old schedule. Serial finishing and inactive view encoders ignore a split.
+2. On the [dedicated display camera](../crates/grid-app/src/render_scale.rs), the UI already includes the reconstructed scene as its bottom layer. Draw that layer and the HUD to the final, format-matched sRGB output. Omit the empty 2D transparency pass and the redundant 3024×1890 final blit. A clear still runs if the UI has nothing to present. The opt-in is for a full-window UI-only view without post effects. Incompatible outputs, blended or later cameras, storage use, viewports, MSAA and HDR retain intermediate rendering. No claim of reduced allocation, since the fallback textures are still prepared.
+3. For the control in a developer build set both `GRID_METAL_SPLIT=0` and `GRID_METAL_DIRECT_DISPLAY=0`. Remove just one to isolate it. Remove both for the candidate. Confirm the Spatial input/output sizes, `metal_display direct=true` and the change in `enc_cbs` on the same scene. Do not compare the Bevy encoder count directly with the native command buffer count.
+
+**Paired results.** Same hardware and settings as the optical study. A local instrumented binary included encoder, submission and presentation clocks. Three pairs per circuit, reversing the order in the middle pair. Game FPS uses counted frames over elapsed time within the selected windows. Display FPS uses consecutive valid Metal presentation timestamps. The last two columns list per-run display p99 values.
+
+| Track | Game FPS, control → both | Savings per pair, ms/frame | Mean display FPS | Control p99, ms | Both p99, ms |
+| --- | --- | --- | --- | --- | --- |
+| Donington | 39.86 → 41.42, 39.60 → 40.48, 39.04 → 40.32 | 0.94, 0.55, 0.81 | 39.51 → 40.72 | 33.33, 33.33, 41.67 | 33.33, 33.33, 33.33 |
+| Istanbul Park | 38.84 → 38.97, 38.82 → 39.46, 39.04 → 39.57 | 0.09, 0.42, 0.34 | 39.10 → 39.54 | 37.50, 37.50, 37.50 | 41.67, 33.33, 33.33 |
+
+| Mean of per-run medians, ms | Donington, control → both | Istanbul Park, control → both |
+| --- | ---: | ---: |
+| Finish including the worker join | 4.34 → 2.42 | 4.36 → 2.32 |
+| Sum of overlapping finish durations | 5.27 → 5.92 | 5.22 → 5.86 |
+| Drawable acquisition | 11.14 → 12.89 | 9.86 → 11.29 |
+| Drawable ready to largest submission commit | 10.40 → 8.46 | 11.36 → 9.37 |
+| Largest submission GPU span | 23.79 → 22.80 | 24.79 → 24.40 |
+| Drawable ready to presentation | 55.02 → 54.98 | 49.65 → 49.64 |
+
+Parallel work shortened the CPU dependency by about 2 ms, but total worker time rose and the next acquisition took longer. Donington improved by 0.77 ms per frame on average. Istanbul improved by 0.28 ms and one display p99 got worse. Its mean per-run p99 from drawable ready to presentation rose from 62.16 to 63.36 ms. That interval excludes simulation and input. Donington recorded two displayed intervals of at least 50 ms on control and zero with both changes. Istanbul recorded zero in both arms. These are short race starts. At the observed mean game rates of 40.74 and 39.33 FPS, a further 2.33 and 3.20 ms/frame would be needed for 45 FPS.
+
+**Controls and exclusions.** The split alone gave 40.87 and 40.11 FPS in the first two Donington comparisons. Adding direct output gave 41.42 and 40.48. The result supports the combination. It does not isolate a repeatable gain from direct output alone. A separate transient two-sample resolve experiment with both changes ran at 33.74 and 33.60 FPS under variable load. It stays out. Excluded three Istanbul pairs from the comparison. Two controls reached only 30.10 and 32.67 FPS with 50 and 37 main hitches. In the latter run other processes used a median 250% CPU and memory compression was active, with no swap-in or swap-out delta in the sampled race interval. One other candidate lost focus for 473 frames. Keep the slow runs for workload analysis. The accepted pairs were Donington 3–5 and Istanbul 6–8. Later runs required three quiet samples before launch. The monitor recorded background load every 1.5 s in round 4 and later. No system settings or other processes were changed.
+
+**Image checks.** Compared the split alone and the combination with the same six fullscreen reference frames used above. Minimum mean 8×8 block luminance SSIM for the split was 0.99873 overall and 0.99992 in the player region (x 1100–1899, y 1000–1649). The combination scored at least 0.99385 and 0.99537 respectively. At Donington tick 895, direct presentation changed many pixels by small amounts, averaging 0.37 levels per channel on the 0–255 scale. Treat the two output paths as visually similar in these samples. They are not bit-identical. Check additional skies, cameras, overlays, resize and monitor changes before generalizing.
+
+#### Release controls with the wgpu usage-scope change
+
+All pairs include [F1557](../log/F1557.md) from `4bfdc687` in both arms. Rounds 11–13 used arm64 release SHA-256 `a8a062ee43858b77817183712c19783775050ac284531674cdf40a4e7d9a3ac0`. Cargo relinked the application during the integration test build with different Bevy and wgpu dependency fingerprints. Rounds 14–20 used SHA-256 `19712d9fde14ce071f5f26bb682c971d500890128d6d4e1fec1dc84a3c2641e6`. Each pair used a single binary. With both switches off the median encoder count was 9. With both changes active it was 12 and the log confirmed direct sRGB output. These runs use ordinary frame statistics, without the local native presentation hooks. Three AC pairs per track (11, 12 and 14) included both run orders. Each completed run had 18 selected windows, matching final poses within each circuit, focus and valid GPU samples. An interrupted Donington run was discarded before analysis.
+
+| Circuit | AC pair 1, FPS | AC pair 2, FPS | AC pair 3, FPS | Main intervals ≥50 ms across AC pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Donington | 40.70 → 41.30 | 39.44 → 40.34 | 40.73 → 40.96 | 1 → 0 |
+| Istanbul Park | 39.61 → 39.39 | 39.26 → 39.72 | 39.45 → 39.44 | 1 → 6 |
+
+Unweighted means of per-run medians for finish plus submit fell from 4.36 to 2.91 ms on Donington and 4.66 to 2.96 ms on Istanbul. Acquisition increased from 11.91 to 12.95 ms and 9.05 to 11.09 ms respectively. Mean game rates were 40.29 → 40.87 and 39.44 → 39.52 FPS. The Istanbul results show why a faster submit alone is insufficient. Five of six long main intervals coincided with 26.7–33.3 ms in acquisition. The 75.27 ms outlier included several slow stages. These are main-loop intervals, not observed display intervals. The AC samples alone do not meet the 0.5 ms adoption threshold. Isolate the two changes before treating this combination as ready for general use.
+
+Pair 13 started on battery with Low Power Mode off. Donington reached 41.41 → 42.41 FPS (one long main interval → zero). Istanbul reached 41.18 → 40.80 (zero → one). macOS recorded AC power four seconds before the end of the last run, so the pair is separate from the AC series. The earlier controls on `441a2324` (40.59 → 41.18 and 39.30 → 40.20 FPS) also stay separate.
+
+#### Isolating the changes and the Enhanced effects
+
+[Experiment G463](../log/G0463.md) used the second executable above, on AC power. Both experimental paths were switchable in `56c95720`. Same input, timing window and quality settings as the previous tests. In round 15 the four conditions ran in opposite order on the two circuits. Each cell below is one run.
+
+| Circuit | Original | Split only | Direct only | Both |
+| --- | ---: | ---: | ---: | ---: |
+| Donington | 39.70 | 40.45 | 40.64 | 40.27 |
+| Istanbul Park | 39.19 | 40.41 | 39.45 | 39.10 |
+
+Direct output alone showed some promise in this one comparison. Both changes together had one long main interval on Donington and two on Istanbul. None of the other variants in round 15 logged one. This sample cannot identify the cause. The direct path also changes the final image slightly and needs special handling for window formats, clears and multiple views. Remove it pending stronger evidence.
+
+| Split only vs original | Paired FPS deltas, rounds 15–17 | Mean FPS | Finish + submit, ms | Acquisition, ms | Main intervals ≥50 ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Donington | +0.75, +0.04, +0.14 | 40.42 → 40.73 | 4.40 → 2.84 | 12.00 → 13.36 | 0 → 0 |
+| Istanbul Park | +1.22, +0.18, −0.33 | 39.61 → 39.96 | 4.80 → 2.93 | 8.49 → 10.65 | 3 → 2 |
+
+The reduction in finish time was repeatable. Throughput only improved by about 0.19 and 0.22 ms per frame respectively, below the 0.5 ms target. Retain the split as a developer experiment (`GRID_METAL_SPLIT=1`) for future work with heavier command streams. Normal Spatial keeps the shared encoder and the standard UI path.
+
+**Effect costs.** Round 20 disabled each effect in turn with both scheduling experiments off. Run order was reversed on Istanbul. The launcher settings and installed app were untouched. These one-run diagnostics change the picture. They bound the opportunity only approximately because switching an effect can also change the prepass, bindings, scheduling and bandwidth.
+
+| Circuit | Enhanced | `--ao off` | `--aa off` | Both off |
+| --- | ---: | ---: | ---: | ---: |
+| Donington | 40.92 | 42.72 | 41.10 | 43.43 |
+| Istanbul Park | 40.04 | 41.75 | 40.06 | 42.05 |
+
+Disabling SSAO saved approximately 1.03 and 1.02 ms per frame. Removing SMAA Ultra alone saved 0.11 and 0.01 ms. Even with both disabled these runs did not reach 45 FPS. Keep both enabled. Investigate geometry and cascades alongside pixel costs.
+
+**SSAO prototype.** In round 21 the same local build (`95d8144984a4`) selected a shorter inverse-projection multiplication only for a non-jittered view with the exact sparse matrix pattern and wrote full visibility at zero depth after generating the denoiser edge mask. Kept all 18 depth samples on geometry. One pair per circuit gave 40.75 → 41.07 FPS on Donington and 39.75 → 40.05 FPS on Istanbul. Both differences were about 0.19 ms/frame. The gain was below the threshold even before checking sky edges or denoiser artifacts. The shader change stays out of the PR.
+
+### 4. Queue visible world batches once per view
+
+In an older isolation test on `62617f14`, removing rival opaque geometry barely moved FPS. Removing world geometry and its casters improved FPS by roughly 18–21% while changing depth and overdraw. This cannot predict the gain from culling. On Donington, removing most environment casters dropped shadow groups from 201.5 to 15 but FPS only went from 33.62 to 34.06.
+
+Build immutable draw ranges by material and visibility cell at route load. Cull cells conservatively before queueing items. Keep independent visibility sets for the main camera and each shadow cascade. A hidden object can still cast a visible shadow. Separate breakable props, animated trees and damage. Invalidate bounds on motion or destruction. Test camera cuts, mirrors, distant fences and low sun before considering depth caching. Monitor submitted triangles, overdraw and CPU queue time together. Leave opponent LOD thresholds intact.
+
+#### World visibility and atmospheric work on M4
+
+[G464](../log/G0464.md) used the same circuits and quality settings as G463, with main through F1565. The first screen used a single arm64 release executable (`2573c1d62bae`). Each cell represents one run. Compare the start and end controls to gauge drift.
+
+| Change | Donington FPS | Istanbul Park FPS |
+| --- | ---: | ---: |
+| Initial control | 40.52 | 38.93 |
+| Check each static batch against its constituent bounds | 39.20 | 38.76 |
+| Add projected receiver bounds to world cascade culling | 40.23 | 38.65 |
+| Reuse stationary atmosphere LUTs and omit unused aerial volume | 38.80 | 38.83 |
+| All three | 40.86 | 39.30 |
+| Culling cascades and preparing the LUTs before the depth pass | 39.28 | 38.09 |
+| End control | 39.38 | 39.01 |
+
+The combined runs removed fewer than four main-view batches per sampled frame on average. The median visible caster count fell from 936 to 604 on Donington and from 540 to 400 on Istanbul Park. Both static LUTs hit the cache in every sampled frame of the combined run. The three changes together saved only 0.21 and 0.24 ms relative to the initial controls. Keep the existing paths. A reduction in caster count does not measure the cost of filtering shadows on the receiving pixels.
+
+#### Fixed shadow tap indices on macOS Metal
+
+Filtering the shadows on the receiving pixels gave the largest gain in this series. The two inner WGSL loops index constant arrays with a loop variable. On macOS Metal, generate the same additions with literal indices at shader setup. Keep the centre sample, seven further car taps, four world taps and the outer 3×3 weighted filter. This preserves sampling order, offsets, bias, map sizes and the overlap between cascades. The shader still takes 72 car comparisons and 36 world comparisons where the full filter applies. The measurements isolate the source change. They do not establish which instruction the driver optimizes.
+
+Screening on `b946c8516429` gave 42.14 / 42.01 FPS (Donington / Istanbul Park) for expanding both loops and sharing the centre read. Adding all three changes above gave 41.71 / 41.24. On `ce17505c4bfd`, sharing just the centre gave 39.84 / 39.65. Expanding just the inner loops gave 43.04 / 41.47, or 43.09 / 41.58 with centre sharing too. Keep only the inner expansion. The first new shader variants spent 66–76 s warming pipelines on their first circuit. There was no matched cold baseline. Do not compare those times to warm controls.
+
+Three paired starts per circuit used one release binary (`6e17381a9879316c1dbd6b7ad42a1ff6300a9539a109d42982412e7f80cc970d`, main through F1566). Set `GRID_METAL_SHADOW_TAPS=0` for the developer control and unset it for the default. Check `shadow_layout patched=true` and `fixed_taps=false` or `true`. Other backends retain the loops. Same M4 protocol below, on AC, Enhanced with SSAO and SMAA, 1512×945 to 3024×1890 MetalFX Spatial. The second pair reversed the order. The first and third ran the control first on Donington and last on Istanbul Park. All 12 runs matched the final pose per circuit, had 18 selected windows and reported no lost or invalid GPU samples or focus changes in those windows. The median background CPU load per run ranged from 77 to 88 percent of one core. No swap-outs were observed in the sampled intervals.
+
+| Circuit | Pair 1 FPS | Pair 2 FPS | Pair 3 FPS | Mean FPS | Frame time saved per pair, ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Donington | 40.60 → 42.67 | 39.61 → 41.72 | 39.96 → 42.70 | 40.06 → 42.36 | 1.19, 1.28, 1.61 |
+| Istanbul Park | 38.60 → 41.32 | 38.72 → 41.11 | 39.59 → 41.73 | 38.97 → 41.39 | 1.70, 1.50, 1.29 |
+
+Mean frame savings from unrounded run rates were 1.36 and 1.50 ms. Main intervals of at least 50 ms went from three to two and zero to zero. Mean run medians of the engine's one-second p99 went from 33.73 to 33.90 and 34.35 to 34.19 ms respectively. The slight movements go both ways. These counters do not measure display latency. Warm pipeline preparation took 4.70–4.98 s across both arms.
+
+Compared fullscreen captures with the FPS overlay off at ticks 425, 660 and 895 and interpolation 1.0. Across the first six comparisons, 8×8 luminance SSIM ranged from 0.99183 to 0.99994. The largest localized differences involved moving flags. Repeating the control also changed the flags. Donington tick 425 had a broader low-level difference (mean absolute channel difference 0.53 on a 0–255 scale). A repeat with the fixed indices gave 0.99998 SSIM against the initial control. No visible loss in the sampled shadows, car edges or smoke. These samples do not cover every camera or lighting condition. With a separate executable path, the first Donington captures took 68.06 s for the loop shader and 56.83 s for the fixed indices to warm up. The runs shared the driver cache, so these are observations only.
+
+The mean remaining gap to 45 FPS is 1.39 ms on Donington and 1.94 ms on Istanbul Park. Next isolate duplicate receiver filtering where the track material evaluates both the source specular lobe and Bevy lighting. Verify the light, receiver position, normal, bias and pixel coordinates agree before sharing a result. Test an extended race and native presentation tails before inferring sustained performance.
+
+#### Skip replaced road lighting on macOS
+
+[G465](../log/G0465.md) found two lighting evaluations in the forward track shader. With full infield weight and positive haze density, the authored branch replaces all of the ordinary RGB. The only surviving component is the opaque alpha, which Bevy copies from the base colour. Skip the ordinary specular lobe and PBR lighting in this case on macOS. Keep the authored sun, shadow, specular, contact, skid marks, haze and post-processing. Blended lighting, zero haze, the separate reflective path and the deferred prepass keep their original evaluation.
+
+**Screening.** On top of `ddf6a66a`, three pairs on each circuit saved 0.96 / 1.12 ms (Donington / Istanbul Park). Checked shadow reuse within a fragment, expanding the Day kernel, guarding tree shadow work, a dedicated daylight pipeline, a single-channel Day mask and separating window depth. Tried combinations with the road change. The best single combination with specialization, mask and depth gave 45.01 / 44.04 FPS versus 44.85 / 43.59 for road alone in that round. The extra changes did not clear the 0.5 ms gate. Excluded an unfocused mask test. Removed all these probes.
+
+**Release controls.** M4, arm64, macOS 15.7.7, main through `85899d17`, binary SHA-256 `90f620270dded3c38cacd7a44f85e98bc7ceabbe3f2cdb70dd650daa58963272`. Use the protocol below, Enhanced, SSAO, SMAA Ultra, 1512×945 to 3024×1890. Set `GRID_METAL_ROAD_LIGHT=0` in a developer build for the reference. The candidate uses the default. Keep fixed shadow taps on for both. The first Donington pair spanned a power source change (44.31 → 46.15 FPS), so we replaced it with a fourth pair. Each retained short pair ran on the same power source within the pair, two Donington pairs and three Istanbul pairs on battery and one Donington pair on AC. Median background CPU per run was 63.5–87.4% of one core. No thermal warning was reported. Each pair finished at the same player pose with focus and valid GPU markers.
+
+| Circuit | Pair 1 FPS | Pair 2 FPS | Pair 3 FPS | Mean FPS | Frame time saved per pair, ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Donington | 42.81 → 45.18 | 43.47 → 45.57 | 43.19 → 44.77 | 43.16 → 45.17 | 1.23, 1.06, 0.82 |
+| Istanbul Park | 42.90 → 44.79 | 42.98 → 44.23 | 42.75 → 44.38 | 42.87 → 44.47 | 0.99, 0.66, 0.86 |
+
+Mean frame time fell by 1.03 / 0.835 ms. Mean run medians of one-second engine p99 moved from 33.78 to 33.36 ms and 33.87 to 34.09 ms. Main intervals ≥50 ms went from 0 to 1 and 1 to 0. The separate `GRID_PRESENT_TRACE=1` runs matched consecutive frame IDs with no gaps. For Donington, p95/p99 between `present_done` events went from 31.69/34.22 to 31.06/34.22 ms. Across two Istanbul pairs, p99 went from 34.71/34.74 to 34.34/34.38 ms and intervals over 33.333 ms from 80 of 1,513 to 55 of 1,573. The longest Istanbul interval rose from 36.02 to 37.83 ms. These are swap-chain handoffs. Actual display timestamps were unavailable.
+
+**Longer races.** In 5,400-tick pairs, using the 78 windows from tick 500 onward, Donington improved from 42.07 to 44.51 FPS and Istanbul from 42.88 to 44.18. Windows at or above 45 FPS went from 3 to 33 and from 3 to 23. Engine p99 medians moved from 34.05 to 33.63 ms and 33.81 to 34.27 ms. Main intervals ≥50 ms went from 2 to 3 and 0 to 1. Donington crossed from battery to AC. Istanbul used AC. Excluded two earlier Istanbul pairs, one with background indexing at roughly 295% versus 83% total other CPU, the other with 114 unfocused frames. These are throughput gains with occasional long frames remaining.
+
+**Interaction with G464.** One additional AC run per cell on the same executable. To restore dynamic indexing set `GRID_METAL_SHADOW_TAPS=0`. Run the table left to right on Donington and right to left on Istanbul. The combined improvement over both switches off was 10.7% / 10.2% in this screen. Use the paired results above to estimate the incremental road gain.
+
+| Circuit | Both off | Fixed taps only | Road only | Both on |
+| --- | ---: | ---: | ---: | ---: |
+| Donington | 40.59 | 43.11 | 43.34 | 44.91 |
+| Istanbul Park | 39.60 | 41.94 | 42.04 | 43.63 |
+
+**Image check.** Compared three fullscreen captures per circuit at ticks 425, 660 and 895 against both the candidate and a second reference run. Interpolation was pinned, the FPS overlay was off and the race HUD remained visible. Full-frame 8×8 luminance SSIM ranged from 0.99517 to 0.99999 for the change and 0.99504 to 0.99998 for the repeat. Moving flags differed in both comparisons. No visible loss on the sampled surface, shadows, smoke or vehicle edges. This check covers the sampled views on Metal only.
+
+**Next experiment.** Split each longer candidate run at 45 FPS. In slower windows, median queued transparent items (`d_transp`) rose from 251 to 337 and 232 to 300. After batching, median draw counts (`t_draws`) rose from 115 to 166 and 120 to 148. The corresponding GPU marker rose from 0.73 to 2.60 ms and 0.71 to 1.21 ms. Visibility and shadow work also rose, while median acquire fell on both circuits. These are correlated counters and the Metal marker scopes can overlap.
+
+Two separate `GRID_TRN_DUMP=1` runs after test relinking (binary `08c35003ff7a`, 11 blocks of 300 frames per circuit ending in the selected interval) averaged 102.9 of 144.0 and 99.3 of 133.3 draws for car reflection overlays. These are command shares. Measure their cost separately. Bevy already batches consecutive compatible mesh items. Check which pipeline variants, material groups and vertex buffer changes break those batches before trying a shared buffer or a common pipeline. Preserve depth and blend state and the order of glass, decals, smoke and headlights.
+
+#### Direct draws and empty compute buffers on macOS
+
+[G466](../log/G0466.md) uses the M4 protocol below, on AC power, with main through F1567 and the road and shadow changes enabled on both sides. A switchable release build (`99907b062e5f8b6bf6a75cb2d68b267841320c566c7a0c3755ca62cabb63e3dd`) runs two changes together. For the control, set both `GRID_METAL_DIRECT_DRAWS=0` and `GRID_METAL_SKIP_EMPTY_COMPUTE=0` before launch. The first is a developer switch. Unset both for the candidate. Verify `metalfx spatial_direct_draws` and the actual extents.
+
+1. Choose direct draws for a newly created race viewer with MetalFX Spatial on Metal. Keep the choice for that camera's lifetime. Bevy still builds instance data on the GPU. Its indirect frustum and range checks no longer run for the view. Bevy's CPU visibility tests remain. In wgpu 29 the Metal backend loops over the indirect draw count. Sampled opaque, masked and shadow phases had median indirect capacity of 1,356 and 1,751 commands on Donington and Istanbul Park (491 and 419 API calls). The direct path had 1,353 and 1,751 API calls. These counts describe the submission path, not how many primitives reached the screen.
+2. As in the render pass, advance wgpu's usage trackers after the compute pass on the still-open encoder. Metal buffer and texture transitions emit no commands. If a discarded surface needs clearing, keep the separate buffer and its original placement before compute.
+
+**Optics regression caught during testing.** Direct draws split Bevy's sorted batch sets at mesh changes. Applying the small-cover decision to individual pieces changed blending inside the BMW's rear lights. Reordering opaque bins and disabling the optical pass fusion or scissor alone did not resolve it. The replay now evaluates adjacent compatible cover draws as a set, using the pipeline, draw function, material group, mesh slabs and lightmap slab. Each draw keeps its original instance range and order. Recheck these keys against Bevy's sorted GPU batcher when upgrading.
+
+| Circuit | Pair 1 FPS | Pair 2 FPS | Pair 3 FPS | Mean FPS | Frame time saved per pair, ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Donington | 43.03 → 45.57 | 43.97 → 45.26 | 44.50 → 46.08 | 43.83 → 45.64 | 1.29, 0.65, 0.77 |
+| Istanbul Park | 43.94 → 45.24 | 43.27 → 44.23 | 43.01 → 44.97 | 43.41 → 44.81 | 0.66, 0.499, 1.01 |
+
+The first and third pairs ran the candidate first on Donington and last on Istanbul Park. All 12 starts retained focus and had 18 selected stats windows with matching final poses per track and no invalid or lost GPU samples. Mean paired savings were 0.91 and 0.72 ms. One candidate main-loop hitch on Donington reached 54.37 ms. The slower first Donington control had a median 9.19 ms on the main thread. Removing that pair still gives 0.71 ms mean savings there.
+
+**Longer races.** Two reversed pairs per circuit ran 5,400 ticks with `GRID_PRESENT_TRACE=1`, evaluating [500, 5400). Donington ran at 43.94 → 45.32 and 44.49 → 45.91 FPS. Istanbul Park ran at 44.44 → 45.81 and 44.55 → 46.22. The fraction of `present_done` intervals over 33.333 ms on Istanbul rose from 3.2% to 4.7%. These timestamps are taken on the CPU. Check the drawable's presentation time separately.
+
+**Metal presentation.** A separate diagnostic build (`0f4f0255e3a6`) read `MTLDrawable.presentedTime` from presentation callbacks for two further 5,400-tick pairs per track, reversing the run order. All retained adjacent display intervals had both endpoints. Excluded an additional Istanbul pair whose control had 347% median background CPU during indexing and one missing interval. In the retained long pairs, median background CPU per run was 85–95% of one core. No sampled swap-outs. Thermal status was unavailable.
+
+| Circuit | Display FPS, pair 1 | Display FPS, pair 2 | p95, ms | p99, ms | Display intervals above 29 ms, pairs 1 and 2 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Donington | 44.00 → 45.24 | 43.97 → 45.33 | 33.33 → 29.17 | 33.33 → 33.33 | 31.38% → 23.29%, 31.82% → 21.98% |
+| Istanbul Park | 44.19 → 45.48 | 44.10 → 45.52 | 33.33 → 33.33 | 33.33 → 33.33 | 30.25% → 19.74%, 30.48% → 19.62% |
+
+The diagnostic measures time between distinct presentations. The 29 ms threshold includes the recurring 29.17 ms step without cutting through the 33.33 ms step. Median native command buffers in the largest submission fell from 120 to 104–105. Median GPU start-to-end spans fell from 21.06–21.09 to 20.65–20.69 ms on Donington and from 21.69–21.70 to 21.17–21.21 ms on Istanbul. The internal shadow and prepass markers change scope with indirect processing and cannot explain the total GPU time on their own.
+
+One additional 1,620-tick interaction check with the same diagnostic build, engine FPS, control / direct only / compute only / both, gave 44.58 / 45.39 / 44.77 / 46.40 on Donington and 43.70 / 44.21 / 43.52 / 45.40 on Istanbul. The decision rests on the paired results for the combination.
+
+**Image check.** Repeated the control and compared all six pairs on the final release code at ticks 425, 660 and 895. Pinned interpolation, race HUD on and performance overlay off. Full-frame luminance SSIM ranged from 0.99362 to 0.99998 against the candidate and 0.99183 to 0.99998 against the repeat. The fixed rear lights matched visually. No visible regression in the sampled vehicle edges, track, smoke or shadows. Flags moved between runs. This covers the two sampled chase views and cannot establish parity for every material, camera or circuit.
+
+**Other experiments.** In local builds, skipping the reflection overlay reduced median transparent draws from 156.5 to 35 on Donington but did not improve FPS there. Reusing Metal resource declarations and raster state together with shader shortcuts missed the threshold. Neither changing static cell width (16–256 m) nor combining adjacent render passes and deferring transit buffers gave a repeatable gain on both circuits. A shadow-only direct path with the compute change saved 0.28 and 0.04 ms in one pair. Reusing a shadow lookup within a fragment did not help. A CPU-only mesh setup failed Bevy resource validation before racing. None of these probes ship.
+
+#### Temporal after the macOS default changed
+
+[G470](../log/G0470.md) repeats the submission experiment after [G469](../log/G0469.md). On the M4, use a locked Rust 1.99.0 release with the developer switches, AC power and a muted fullscreen BMW chase race with 11 opponents, Enhanced, FIFO with latency 2, 1512×945 to 3024×1890. Omit the MetalFX key and check that Temporal logs `order=before_type2`. Leave empty compute buffer suppression enabled on both sides. Set `GRID_METAL_DIRECT_DRAWS=0` for the indirect control and check `metalfx temporal_direct_draws` at startup.
+
+Short test, 1,620 ticks per race, frame-weighted FPS for stats windows ending at ticks 500–1570, no captures. Three pairs per circuit in the same executable (`42606c674f2c`). The order was indirect first on Donington in pairs 1 and 3, direct first in pair 2. Istanbul used the reverse. All 14 starts including the two separate references had 17 retained windows, matching final poses per track and zero unfocused frames, invalid or lost GPU intervals there.
+
+| Track | Indirect FPS | Direct FPS | Mean frame time saved |
+| --- | --- | --- | --- |
+| Donington | 35.96, 34.98, 35.75 | 35.65, 35.81, 36.51 | 0.33 ms |
+| Istanbul Park | 34.41, 34.63, 35.53 | 35.65, 35.92, 36.12 | 0.84 ms |
+
+Donington lost 0.24 ms in one pair. Its signal is weaker than Istanbul's. A separate single reference at the tree merged in #120 (`8d4a81a32791` executable) gave 32.61 and 31.10 FPS. The difference from those references includes the other changes in #118. Avoid attributing it to direct drawing alone. These are engine timings. The GPU counters change scope when indirect processing changes.
+
+**Transparent commands.** A temporary counter walked batch leaders in phase order before optical regrouping. It skipped followers and empty batches. In the last 450 plans of separate deterministic single-step Temporal captures, median leader counts were 256 and 296, including 97 and 125 optics leaders. Respectively 144 and 155 adjacent pairs shared the pipeline, draw function, material binding group, lightmap slab, mesh slabs and cover class. Only 23 and 26 also shared the exact material asset. These are upper bounds before transform, vertex layout, instance and replay order checks. A separate offscreen render had no optical covers in its median sample. It cannot stand in for the live Temporal path. Keep the sort and replay boundaries intact. Profile the busiest material variants and their fragment cost before pursuing a shared index buffer.
+
+**Longer races.** In the locked build without the inspection counter (`cc047dbf76d1`), run 5,400 ticks with `GRID_PRESENT_TRACE=1`. Measure 500–5350. Times below are consecutive CPU-side `present_done` intervals, including only adjacent frame numbers. They do not measure display scanout, GPU duration or input latency. Reject an Istanbul control with 801 unfocused frames. Every retained run has a matching final pose on its track.
+
+| Track | Order | Engine FPS, indirect → direct | p95 ms | p99 ms | Above 33.33 ms |
+| --- | --- | --- | --- | --- | --- |
+| Donington | direct first | 34.95 → 36.24 | 34.72 → 33.93 | 39.44 → 39.04 | 11.69% → 7.54% |
+| Istanbul Park | indirect first | 36.88 → 37.62 | 31.30 → 33.26 | 37.02 → 38.06 | 3.11% → 4.76% |
+| Istanbul Park | direct repeat | excluded → 37.81 | — → 33.17 | — → 37.87 | — → 4.46% |
+
+The reverse Istanbul control lost focus for 2,082 frames. The second direct run again had more long intervals than the clean first control. There is only one complete long pair on this track. Leave Temporal on indirect draws and enable the direct path for development with `GRID_METAL_DIRECT_DRAWS=1`. Spatial still defaults to direct draws. This is a camera creation decision. The camera retains the selection over resolution and scaler changes.
+
+**Image check.** Separate 925-tick runs, one tick per frame, no interpolation, chase camera. At ticks 425, 660 and 895 on each track, both draws and repeated controls reached the requested tick and matched the track's final pose. Mean absolute RGB differences against the first indirect run were 0.16/0.57/0.69 on Donington and 0.53/0.61/0.62 on Istanbul (8-bit units). Repeating indirect gave 0.14/0.55/0.09 and 0.54/0.73/0.63. These include the live HUD. Donington 895 differed more than the repeat. Its largest differing 126-pixel tile was over the minimap. Median peak-to-trough luma proxy (mean RGB, columns 1020–1699, rows 1080–1199 across the wing) stayed at 216.3 codes in all four captures. No claim of identical pixels or temporal stability from isolated frames. The diagnostic and final timing builds forced direct by default. The final selector keeps the measured indirect path by default.
+
+**Projection cost.** For a finite bounding box inside the clip depth slab, project eight unique corners instead of clipping and projecting both endpoints of twelve edges. Keep the existing path at either depth plane and for unsafe W. With Rust 1.99.0 and glam 0.32.1 on M4, compare the two projection routines on 100,000 synthetic boxes with each of ordinary and infinite reverse perspective. All 200,000 integer rectangles matched. Median times over 11 alternating repetitions after three warm-ups were 53.1 → 20.4 and 53.6 → 20.1 microseconds per thousand boxes. This is an isolated CPU saving, too small to explain the FPS changes.
+
+#### Packed Temporal output and direct Metal draws
+
+This supersedes the default draw policy in G470 for the early Temporal path. In the Type2 motion path, CheapFinalMerge already rounds the final colour to the original display's 8-bit codes. Write those codes through a linear UNORM view. The existing display material samples the sRGB view of the same texture, so sharpening still works on linear light. This halves bytes per texel for that write and subsequent display reads. It costs an additional 21.8 MiB at 3024×1890 because late MetalFX still needs a writable RGBA16F destination. Retain the float pipeline during warm-up and for late reconstruction. Keep linear reconstruction, the two RGB10 stages, exposure, cut detection, sharpening and UI resolution unchanged.
+
+**Reproduction.** Same M4, AC, macOS 15.7.7 and locked developer release settings as G470. Fullscreen, muted BMW chase, autopilot, 11 opponents, Enhanced, Temporal before Type2, FIFO latency 2, 1512×945 → 3024×1890. Start with the default and compare with `GRID_PACKED_GRADE=0 GRID_METAL_DIRECT_DRAWS=0`. Use `GRID_METAL_DIRECT_DRAWS=0` alone to isolate packing. The player build ignores both overrides. The diagnostic executable (`3a31519fbb7e`) used explicit switches for the same variants, recorded drawable presentation times and included two rejected experiments. No screenshots during timing. Frame-weighted engine FPS from one-second windows ending between tick 500 and 50 ticks before completion. Matching final poses per track and run length. Zero unfocused frames, lost or invalid GPU intervals in retained windows.
+
+| 1,620 ticks | Float, indirect | Packed, indirect | Packed, direct |
+| --- | --- | --- | --- |
+| Donington | 35.65 / 33.79 / 35.80 | 36.58 / 32.12 / 36.73 | — / 36.65 / 37.34 |
+| Istanbul Park | 34.84 / 35.14 / 35.51 | 35.89 / 35.69 / 36.56 | — / 36.98 / 37.73 |
+
+The first round screened individual changes. The next two reversed the order of the combined and control runs. Keep Donington's low second round in the table. The packed run had an unusual 79.17 ms displayed p99 and a later sample during the same round showed heavy indexing and contacts activity. Attribution is uncertain. Packing alone won five of six pairs. The broad GPU post marker did not consistently decrease, so these results measure the whole frame.
+
+**Long control.** One pair per circuit, 5,400 ticks and 77 retained windows per run. Control first at Donington, last at Istanbul. Compute displayed intervals from consecutive Metal drawable presentation times with no missing pairs in these windows. The 34 ms cutoff separates 33.33 ms and longer display intervals without rounding ambiguity.
+
+| Track | Engine FPS | Displayed FPS | Displayed p95 / p99, ms | Displayed >34 ms | CPU present >33⅓ ms |
+| --- | --- | --- | --- | --- | --- |
+| Donington | 34.29 → 36.62 | 34.28 → 36.62 | 37.50 / 41.67 → 33.33 / 37.50 | 8.23% → 3.06% | 15.67% → 10.07% |
+| Istanbul Park | 36.30 → 38.01 | 36.32 → 38.03 | 33.33 / 37.50 → 33.33 / 37.50 | 2.41% → 1.80% | 4.12% → 4.85% |
+
+The Istanbul CPU tail still worsened slightly, but the display did not show a corresponding regression in this sample. The time from first GPU command start through last command end in the main submission fell from 24.91 to 23.89 ms and 22.99 to 21.96 ms respectively. This span includes inter-command gaps. Do not equate it with shader time or add drawable waits to it.
+
+**Rejected variants.** Splitting commands before post alone gave 35.38 / 34.99 FPS. Suppressing centre colour writes for paired lenses gave 35.74 / 35.21. Both with packing gave 36.71 / 35.99, but raised Donington's displayed >34 ms share from 6.40% to 12.92%. Pairing the lens change with packing alone gave 34.64 / 36.04. No clear incremental win across both circuits. Keep the existing transparency path.
+
+**Image check.** Capture one simulation tick per frame with interpolation off at ticks 425, 660 and 895. Compare RGB in x=370..2599, y=360..1599 to avoid the FPS readout. Mean absolute differences in 8-bit levels for the combined path were 0.34 and 0.78. Repeating the control gave 0.31 and 0.55. Mean absolute neighbour contrast in the spoiler region (x=970..1909, y=1080..1289) changed by +0.20% and +1.63%, versus +0.06% and +1.72% for the repeat. No systematic softening in these samples. They cannot establish pixel identity or rule out every temporal artifact.
+
+**Final release check.** Rebuilt without Metal callbacks or rejected experiments (`187dabc895e7`). Checked the actual default against both overrides set to zero. Verified the log markers for early Temporal, direct draws and packed output on both circuits. The first Donington default lost focus for 625 sampled frames. Discard that pair (35.69 / 38.48). Reversing the order gave 35.24 → 36.98 FPS. Istanbul gave 35.21 → 35.89 and 35.87 → 36.95 FPS. Each usable run retained 17 windows with no missing GPU intervals or unfocused frames. Istanbul's CPU present intervals above 33⅓ ms increased from 5.63% to 9.84% and 5.35% to 8.20%. These short runs have no drawable callbacks. Do not infer a display improvement for every start.
+
+**Next.** Recheck start versus steady-state display cadence over more long pairs on Istanbul, including camera changes. Split motion sampling from final merge timing to locate the remaining full-resolution cost. Profile transparent draw encoding separately from material traffic before changing replay order. The long means still need about 10.64 and 9.64 ms per frame respectively to reach 60 FPS.
+
+#### Temporal motion, colour and lens replay follow-up
+
+G471 remains the default. These trials use the same AC-powered M4, Rust 1.99.0 locked release, Enhanced, muted fullscreen BMW chase with 11 opponents, FIFO latency 2 and 1512×945 → 3024×1890. The test tree was `645b8ac5` (main through `fb035ecd`). Use the race.ini and race-istanbul.ini autopilot scenarios with the FPS overlay, GRID_PRESENT_TRACE=1 and GRID_GPU_DETAIL=0. All controls used Temporal before Type2, packed display codes and direct draws. Compare frame-weighted FPS in stats windows ending at ticks 500 to N−50. The main short comparisons used 1,620 ticks and 17 windows. The long pair used 5,400 ticks and 77 windows. All main comparisons matched final poses per track and run length, with zero unfocused frames and no reported lost or invalid GPU intervals. The separate timing experiments include one 16-window run and two runs with GPU queries disabled. A preliminary screen overlapped another benchmark and included focus losses. Exclude that entire screen and the interrupted restart.
+
+**Five changes in one executable** (`216762f88058`). The motion variant shared coincident taps at zero velocity and tested reciprocal square root for clamping. The packed grade variant obtained texel size from the source dimensions, skipping zero-weight softening or bloom samples. The transparent variant preserved the lens centre raster and depth writes in the same pass as paired colour resolve and adjacent stock draws. The last two changes skipped the low-resolution scene copy after consecutive successful early reconstructions and reused Type2 bind groups.
+
+| Track | Control → all five, short pair 1 | Short pair 2 | Long pair | Long CPU present p99, ms |
+| --- | --- | --- | --- | --- |
+| Donington | 36.33 → 36.27 | 36.76 → 36.43 | 36.23 → 35.82 | 38.73 → 35.76 |
+| Istanbul Park | 37.22 → 37.02 | 35.26 → 36.62 | 37.96 → 37.75 | 37.96 → 39.07 |
+
+In pair 1 the candidate ran first on Donington and last of the two on Istanbul. Pair 2 reversed the order. The long pair repeated the first order. One Istanbul gain failed to repeat. CPU present intervals are not drawable display times.
+
+None of the 77 windows in either long pair reached 40 FPS. On Donington, mean CPU command encoding per window moved from 2.59 to 2.55 ms and submit from 3.89 to 3.78 ms, while drawable acquisition grew from 15.82 to 16.23 ms. Istanbul showed the same pattern (2.58 → 2.50, 3.79 → 3.61 and 14.86 → 15.36 ms). These are unweighted window means. A blocked acquire can reflect work still in flight or display pacing. Its duration is not a budget that can simply be recovered by skipping the wait.
+
+| Short screen, FPS | Donington | Istanbul Park |
+| --- | ---: | ---: |
+| Pair 1 control | 36.33 | 37.22 |
+| Motion and grade | 36.08 | 36.55 |
+| Lens pass fusion | 36.37 | 36.77 |
+| Copy suppression and bind group reuse | 36.05 | 36.27 |
+| Pair 2 control | 36.76 | 35.26 |
+| Motion | 36.45 | 36.76 |
+| Grade | 36.52 | 36.49 |
+| Bind group reuse | 36.47 | 36.79 |
+| Lens pass fusion and copy suppression | 36.55 | 36.54 |
+
+**Combining the full-resolution passes.** A compute trial (`18f2d2d4cf1f`) kept a 17×17 tile of motion-filtered RGB10 codes in workgroup memory for 16×16 output pixels. The extra row and column supply the +0.4 texel merge footprint. This skips the exposed target round trip but recomputes 33 halo pixels per full group. A separate trial (`577958c32235`) kept the two raster passes and moved adaptation and motion before the independent bloom passes. Each row is two opposite-order comparisons without the extra pass timestamps.
+
+| Track | Compute tile, control → trial | Earlier motion, control → trial |
+| --- | --- | --- |
+| Donington | 37.17 → 36.28 and 36.28 → 35.72 | 37.15 → 36.76 and 36.96 → 36.75 |
+| Istanbul Park | 36.17 → 35.27 and 36.52 → 35.34 | 36.89 → 36.60 and 36.47 → 36.47 |
+
+**GPU timing.** Separate profiling runs used start-of-vertex and end-of-fragment pass timestamps. Standalone blit markers gave misleadingly small gaps (about 0.02 ms around motion). Pass intervals overlap heavily on this GPU. Do not sum them or read the first pass duration as an isolated cost. End timestamps were ordered throughout the selected samples. The table shows median differences between successive fragment completions, not the savings available by removing either pass.
+
+| Track | Samples | Type2 passes | Previous completion → motion end | Motion end → grade end |
+| --- | ---: | ---: | ---: | ---: |
+| Donington | 671 | 14 | 0.437 ms | 0.250 ms |
+| Istanbul Park | 632 | 17 | 0.444 ms | 0.335 ms |
+
+Istanbul ran three additional softening passes. The first RGB10 conversion spanned about 3.28 ms from vertex start to fragment end on both tracks and can include waiting for reconstructed colour. Isolate that dependency before optimizing its conversion math. No candidate produced a repeatable gain on both tracks. We stopped before image comparisons, removed the temporary instrumentation and kept the renderer unchanged.
+
+**Observer effect.** On the same binary we compared ordinary frame markers with additional start and end queries on every Type2 pass plus a per-frame print. Donington improved in both short repeats (36.63 → 38.69, 36.77 → 38.31). Istanbul's short pair gave 36.92 → 36.73. The long pair gave 36.58 → 38.30 and 37.72 → 36.88 respectively. Disabling frame GPU queries altogether increased the fraction of CPU present intervals above 33⅓ ms to 30.25% and 40.00% in single short runs. Use equal instrumentation on both sides of any comparison.
+
+A second probe (`99bff1018055`) added just three pairs of timestamps on the last three passes, without per-frame prints. The table shows engine FPS and the percentage of CPU present intervals longer than 33⅓ ms. Each cell compares ordinary markers → three additional pairs.
+
+| Track | Short run 1 | Short run 2 | Short run 3 |
+| --- | --- | --- | --- |
+| Donington, FPS | 37.26 → 38.30 | 37.02 → 38.47 | 37.26 → 38.86 |
+| Donington, slow intervals | 11.30% → 3.83% | 15.17% → 4.41% | 13.66% → 2.87% |
+| Istanbul Park, FPS | 36.60 → 34.38 | 37.54 → 36.97 | 36.96 → 36.93 |
+| Istanbul Park, slow intervals | 8.29% → 12.69% | 5.58% → 6.46% | 5.99% → 8.36% |
+
+The first Istanbul probe had 16 windows and higher main-thread cost. The next two full pairs still showed no benefit there. The change in timing on Donington alone does not justify adding queries to the default path.
+
+**Next measurements.** The long controls need to save about 5.38 ms on Donington and 4.12 ms on Istanbul to reach 45 FPS. Keep the query layout fixed. Use an external Metal trace to separate the wait for the Temporal output from the first RGB10 conversion. Compare the opaque and shadow passes, the final colour work, command buffer completion and actual drawable presentation times. Check slow intervals as well as mean FPS, then compare matched frames in motion before accepting a faster path.
+
+**Previous plan.** Of 156 one-second windows per circuit in the two longer engine traces, windows below 45 FPS fell from 104 to 46 and from 85 to 41. On the direct path the slower windows still had more transparent draws (median 349 vs 265 and 344 vs 241) and more CPU time encoding commands. Break these down by pipeline and compatible adjacent draws. Test a shared index and vertex allocation for adjacent car parts that use the same material and transform, keeping the optical replay boundaries above. Recheck chase, cockpit and rear views. Compare presentation timestamps and the number of slow windows before judging steady performance.
+
+#### Reusing the filtered daylight sky on Metal
+
+**Finding.** Xcode 26.3 Metal System Trace on `c0ce14a6` showed that Bevy filtered the atmospheric sky cube for diffuse and specular lighting on every frame. This ran even with static vehicle reflections. At Donington the median active compute intervals labelled `lightprobe_radiance_map` and `lightprobe_irradiance_map` were 5.85 and 5.39 ms. At Istanbul Park they were 9.17 and 5.79 ms. The first Type2 fragment interval after reconstruction took about 0.75 and 0.79 ms. These are individual intervals, which can overlap or split. The earlier 3.28 ms vertex-to-fragment span included other work. The frame comparisons below measure the actual savings.
+
+**Change.** [The MetalFX race camera](../crates/grid-app/src/sky_filter.rs) keeps the last filtered lighting maps when the raw sky has changed very little. Bevy still renders the raw atmosphere and the visible sky. The new system runs after bind group preparation and before downsampling. It removes only the eligible probe's generator bindings for that frame, so Bevy skips its copy, mip generation and convolutions. Bevy 0.19.1 reinserts the bindings on every prepare, including cache hits. Verify that contract on upgrades. Retain the original kernels, map sizes, sun shadows and vehicle reflection path.
+
+This is a bounded approximation. Refilter at least once every 24 rendered frames, sooner after more than 1 m of vertical or 32 m of total displacement from the filtered source. Generation reads the previous raw cube before Core3d draws the next one. After a key change, run the filter twice before allowing reuse. The key covers the camera entity, three map textures, sun direction, colour and illuminance, scattering medium ID, atmosphere transform, albedo and radii. Clear history during Temporal cuts, missing or ambiguous inputs and pipeline warm-up. Leave timeline lighting, other probes, native resolution without MetalFX and other backends alone.
+
+**Control.** M4 on AC, macOS 15.7.7, Rust 1.99.0, Bevy 0.19.1, wgpu 29.0.4. Locked release `fe6c63b6f7e0`. Set `GRID_METAL_SKY_CACHE=0` for the developer control. Leave it unset for normal play (the test harness set it to 1). Check `metal_sky_cache active=true` only with reuse. BMW 320si on autopilot from 12th, chase view, Enhanced, muted fullscreen, FPS overlay, FIFO latency 2, Temporal before Type2, packed display, direct draws, 1512×945 → 3024×1890 throughout. Same tick ranges and frame weighting as the preceding study. Two short pairs in opposite orders and one long pair per circuit. No profiling or screenshots in these runs. Each pair matched final pose, with no unfocused frames or reported invalid or lost GPU intervals.
+
+| Track | Short pair 1, FPS | Short pair 2, FPS | Long pair, FPS | Long CPU present p99, ms | CPU intervals over 33⅓ ms |
+| --- | --- | --- | --- | --- | --- |
+| Donington | 35.48 → 57.15 | 37.29 → 58.26 | 36.20 → 57.06 | 39.78 → 28.58 | 12.71% → 0.16% |
+| Istanbul Park | 37.39 → 49.90 | 37.22 → 54.04 | 36.16 → 55.72 | 38.85 → 29.21 | 7.52% → 0.32% |
+
+At Donington the control ran first in short pair 1 and the long pair. Istanbul used the reverse order. The long pairs saved 10.10 and 9.71 ms per frame. Mean acquisition per stats window dropped from 15.38 to 2.69 ms and 15.02 to 3.50 ms. Every control window in the long runs was below 45 FPS. All 77 candidate windows on each circuit exceeded 45 FPS, with minima of 49.29 and 46.66. One of the 68 short candidate windows fell below 45 (43.25 at Istanbul). These are window means, not minimum instantaneous frame rates.
+
+**Presentation check.** Separate short races with a four-second Metal System Trace request attached to grid-app after tick 520. Reference `413094de229e` before the patch and candidate as above. Thermal status was nominal. Filter displayed surfaces to the IDs in DRIG's Core Animation present requests. Compare adjacent display starts where the preceding end matches the next start within 2 µs. The table excludes truncated edges. Instruments reported backdated signposts, so use exported completed traces. Neither sample is a sustained display measurement.
+
+| Track | Display intervals | Display FPS | Display p50 / p95 / p99, ms, control | With reuse |
+| --- | --- | --- | --- | --- |
+| Donington | 166 → 259 | 35.89 → 57.72 | 29.17 / 37.50 / 37.50 | 16.67 / 25.00 / 29.17 |
+| Istanbul Park | 157 → 222 | 34.76 → 49.24 | 29.17 / 37.50 / 37.50 | 20.83 / 29.17 / 33.33 |
+
+DRIG GPU activity overlapped 98.0% and 98.9% of the control's buffer waits. With reuse, only 11 and 10 active radiance intervals appeared for 262 and 225 presentation requests respectively. Waiting for the drawable fell without changing the present mode or queuing extra frames.
+
+**Image check.** Separate single-step runs with FPS overlay off, `GRID_MAX_TICKS_PER_FRAME=1`, `GRID_TICK_INTERPOLATION=0` and `GRID_WINDOW_SHOT_TICKS=425,657,658,659,660,661,662,663,895`. Compared each capture with both the candidate and a second control at the exact tick and alpha 1.0. The median 8×8 luminance SSIM at Donington was 0.99354 against 0.99128 for the repeat. Istanbul gave 0.98892 against 0.98882. At Istanbul tick 895 the candidate differed more than the repeat (0.99465 versus 0.99920). Moving flags differed between captures. No visible loss in the sampled lighting, bodywork or shadows. This does not establish pixel identity or cover all camera moves, elevations or weather.
+
+Across the seven consecutive samples per circuit, the largest step in mean frame luminance on a 0–255 scale was 0.245 and 0.154 with reuse. Control repeats reached 0.247 and 0.169. The sample does not isolate a known refresh instant. A separate short Spatial fallback pair per track gave 45.71 → 59.66 and 44.13 → 59.20 engine FPS. Keep Temporal as the default. No driver data, captures or game files are included here.
+
+**Remaining work.** For a sustained 60 FPS the long means still need about 0.86 and 1.28 ms per frame, plus headroom for the slowest windows. Check the periodic refresh cost on hills and after camera switches. Compare MetalFX preprocessing and postprocessing against simultaneous shadow and SSAO work with the same query layout before adjusting the queue. Inspect the 60 Hz pacing path near the cap. A 45 FPS window floor on these two long samples does not guarantee that floor on other tracks.
+
+#### Temporal on hills and first cockpit entry on macOS
+
+**Cold entry.** A BMW 320si on Spa first entered head-cam at tick 2335 on the merged reference `473ba4ec`. The CPU intervals between completed presents were 95.17, 203.96, 86.93 and 51.55 ms. In the 203.96 ms interval the render thread spent 195 ms encoding. A second run with a warm driver cache did not reproduce that stall. With `GRID_PIPELINE_TRACE=1` the first cockpit switch queued nine pipelines in four frames. These covered door shadows, shell depth and cabin ownership. A tenth shell layout appeared later. Bevy 0.19.1 runs `create_pipeline_task` synchronously on macOS even with the window's normal settings.
+
+**Warm-up.** Rendering every mesh behind the cover misses passes gated on the actual cockpit view. After the dither pass, draw a real interior shot under the cover with normal culling. Queue both shell and receiver variants for exterior layouts even outside the fitted sun view. Return to the selected view before lifting the cover. The shot overrides only the displayed rig. It leaves the driver's selected view and profile alone. The extra phase ran for 12 frames (356 ms at Spa, 369 ms in San Francisco in this pair). Driver cache state affects loading time. The savings during play are a trade for work at startup.
+
+**Lighting.** The atmospheric cube in Bevy's `environment.wgsl` uses directions from its cube faces. The local basis in `prepare_atmosphere_transforms` depends on the observer position and a fixed world reference. Turning the camera alone does not change it. Keep the two initial passes for new lighting or resources. Reuse a filtered result for at most 119 intervening frames while the previous raw source stays within 4 m vertically and 128 m overall. This is a wider spatial approximation than G473. Displacement accumulates relative to the filtered source, including across a view switch. The visible sky, the raw cube, vehicle reflections and Temporal history rejection still run as before.
+
+**Frame pacing.** On macOS at an automatic pace near 60 Hz, wait for three successive drawable waits over 1 ms before shifting the deadline. This filters isolated waits without changing the present mode or queue depth. `GRID_METAL_PACE_WAITS=0` retains G473's immediate response in a developer build. At plain FIFO with refresh pacing off the reference gave 57.50 and 53.71 FPS. With the new sky policy and the old deadline logic, one short pair yielded 58.23 and 55.29 FPS. The combined configuration needs the paired checks below. A lone short pair cannot isolate the contribution of the timer.
+
+**Throughput.** Same locked M4 setup as G473, BMW from slot 12 in a 12-car field. Muted fullscreen, Enhanced, autopilot, 1512×945 → 3024×1890 MetalFX Temporal, packed grade, FIFO latency 2, FPS overlay, `GRID_PRESENT_TRACE=1`, `GRID_GPU_DETAIL=0`. Use fixed chase view and separate runs for pipeline trace, display trace and screenshots. Frame-weighted engine FPS from one-second windows ending between ticks 500 and N−50. CPU percentiles use consecutive `present_done` intervals, which are distinct from display times. Reference first on both tracks in pair 1, second on both in pair 2. In the long pair the reference ran first on Donington and last on Istanbul Park. First candidate `dd3c5d83fcc0`, then `b484e7992a6c` with the extra shell layout warm-up.
+
+| Track | Short 1 FPS | Short 2 FPS | Long FPS | Slowest long window FPS | Long CPU p95 / p99 / max in ms | Over 33⅓ ms |
+| --- | --- | --- | --- | --- | --- | --- |
+| Donington | 57.95 → 58.85 | 57.13 → 58.50 | 57.32 → 58.30 | 50.30 → 51.63 | 25.14 / 27.57 / 105.51 → 24.32 / 27.06 / 36.63 | 8/4450 → 3/4518 |
+| Istanbul Park | 54.47 → 56.38 | 55.55 → 56.59 | 56.86 → 57.98 | 51.92 → 52.16 | 25.23 / 27.62 / 48.38 → 23.52 / 26.67 / 35.32 | 5/4414 → 1/4501 |
+
+Each short run covered 1,620 ticks and 17 measured windows. Each long run covered 5,400 ticks and 77 windows. Matched final poses, no focus losses or invalid or lost GPU intervals. The long mean savings (0.293 and 0.339 ms) fall below the 0.5 ms throughput target for a new rendering path. The existing path's CPU p99 improved in all six pairs by 0.51–2.18 ms. The two long runs still missed 60 FPS in 66 and 73 windows.
+
+**Camera stress.** Run the same 5,400 ticks with `GRID_CAMERA_PRESSES=3,1` and `GRID_PIPELINE_TRACE=1`. Measure from the change request, including the half-second blend, or the large orientation reversal for look-back and release. Require a second of driving before and after the event. Include completed presents in [−100, +1000) ms relative to the event frame. The 42 windows per track include 14 changes, 14 rear views and 14 returns. These runs differ from the original five-second press cadence and from the fixed-camera pairs. Use them to detect stalls, not to attribute a speedup.
+
+| Track | Driven elevation range | View changes, mean FPS before → during | Max change / look / return, ms | First head-cam interval window max, ms | Head-cam window FPS range |
+| --- | --- | --- | --- | --- | --- |
+| Spa | −37.9 to 47.8 m | 54.34 → 54.73 | 34.49 / 35.65 / 35.76 | 27.83 | 49.8–50.8 |
+| San Francisco | 1.4 to 83.5 m | 55.31 → 54.20 | 36.04 / 43.45 / 38.97 | 26.35 | 51.3–53.3 |
+
+None of the 84 event windows in `50efcea71cba` reached 50 ms. The two 5,400-tick runs gave 54.52 and 54.72 engine FPS. No new cockpit pipeline after the cover lifted on either route. This establishes that those builds moved compilation to loading. The driver cache was not forcibly cleared, so this is not a controlled cold-cache speed ratio. A cockpit can still be slower throughout its use. For example, on Spa the first entry went from 60.0 to 50.4 FPS and the next second averaged 50.3. The 512×128 mirror was enabled every frame when visible.
+
+**Other stalls.** The reference also had a 428 ms interval near Spa tick 977 outside a camera switch. A separate trace at that point exposed a new dithered stock material on an opponent lamp. During a level transition the prepared replacement may temporarily give way to the stock material. Draw a deduplicated stock specimen with the fade range under the cover. Against `b484e7992a6c`, this warmed seven extra pipelines per track. Late PBR alpha-blend pipeline counts fell from two to one at Spa and three to two in San Francisco. MPJRI251 still produced a late variant, and a separate alpha-blend layout appeared near the start. Treat the link to the original 428 ms stall as a hypothesis. No per-pipeline timestamp from that run identifies its cause.
+
+**Profiling limits.** Xcode 26.3 Metal System Trace, six-second requests attached after tick 520 in separate runs. Use the same Core Animation surface selection and contiguous intervals as G473. Active radiance intervals per presentation request fell from 15/377 to 3/331 on Donington and 14/328 to 3/325 on Istanbul. The raw cube still ran approximately once per frame. The trace runs themselves showed 56.93 → 49.54 and 49.61 → 49.31 displayed FPS. The first Donington export overlapped the candidate process, which logged multiple CPU stalls over 60 ms. Do not treat those traces as evidence of improved display cadence. No thermal warning was recorded. No control over other desktop processes.
+
+**Isolated repeat.** Repeat with three-second requests and postpone export until all four races finish. Use the same reference and the tested binary `0a1cc7b80b97` after removing the raw cube experiment. Candidate first at Donington, reference first at Istanbul. No compilation or capture export during either pair.
+
+| Circuit | Contiguous intervals | Display FPS | Display p50 / p95 / p99 / max in ms |
+| --- | --- | --- | --- |
+| Donington | 205 → 212 | 58.64 → 58.75 | 16.67 / 25.00 / 29.17 / 37.50 → 16.67 / 20.83 / 29.17 / 33.33 |
+| Istanbul Park | 174 → 175 | 49.60 → 49.94 | 20.83 / 29.17 / 33.33 / 37.50 → 20.83 / 25.00 / 33.33 / 33.33 |
+
+The p95 shortened by one 4.17 ms step in both samples. Display p99 was unchanged. These are brief instrumented samples of a busy section, not sustained display rates. The small mean differences alone are inconclusive.
+
+**Rejected raw cube experiment.** On the same build (`c3b47f2b7f76`), omit the raw cube when the following pass will reuse the filter. Short paired FPS went 59.17 → 59.38 and 56.43 → 58.18 at Donington, 55.41 → 56.36 and 55.91 → 55.90 at Istanbul. Long means of 58.59 and 58.23 saved only 0.083 and 0.072 ms relative to the preceding long candidate. Keep the unfiltered source live every frame. This also keeps it current on unexpected changes to lighting or pipeline readiness.
+
+**Lighting check.** Use `GRID_METAL_SKY_CACHE=0` for full filtering and default caching for the candidate. Keep the FPS counter off, `GRID_TICK_INTERPOLATION=0`, `GRID_MAX_TICKS_PER_FRAME=1` and the raw source live. During this check the experimental build used `GRID_METAL_SKY_SOURCE=0` before the experiment was removed. Use `GRID_WINDOW_SHOT_TICKS=1100,1870,2140,2141,2142,2980,3580` for Spa and `3300,3950,4300,4301,4302,4700,5185` for San Francisco. All 14 pairs matched requested tick, alpha 1.0, car pose and camera pose in the trace. Median 8×8 luminance SSIM was 0.98809 and 0.98444. Maximum absolute difference in frame-mean luma was below 0.066 on a 0–255 scale. No obvious lighting jump or changed shadow boundary in the sampled images. Temporal history, moving flags and smoke preclude a pixel-identity claim. This check covers the selected viewpoints only. The test build ran concurrently with these captures, so exclude them from timing.
+
+**Next steps.** The 16.67 ms target still needs roughly 0.5–0.6 ms on the two long means and 2.5–2.7 ms in the slowest windows. Check cooldown and input latency at the 60 Hz anchor, isolate the cockpit mirror from the ownership and shadow passes at identical poses, and inspect the remaining opponent fade variants. Compare SSAO and Temporal mid-processing against the same events in a shorter capture before changing the quality settings. Keep the fixed chase comparison separate from camera stress.
+
+#### Mirror cascades and opponent reflection warm-up on macOS
+
+**Scope.** The mirror used a rejecting frustum for each directional cascade. That kept casters out but still walked the scene, prepared empty shadow passes and allowed the mirror shader to sample them. On macOS remove only the mirror's frustum entry before light visibility. The vendored `prepare_lights` skips shadow flags and cascades for a view without an entry. Keep direct sunlight, the viewer's cascades, interior ownership and the live 512×128 mirror every frame. Other platforms retain the previous mirror frusta.
+
+**Opponent LOD.** The 76-byte reflection vertex layout on the children of opponent 6's LOD3 parts MPJRI514, 513 and 501 compiled after loading. Both circuits queued `alpha_blend_mesh_pipeline` near frame 81. Forcing visibility alone misses hidden layer 30. During the covered dither phase, submit a detached reflection specimen on the viewer layer for each unique hidden mesh/material pair whose parent fades. Preserve the instance tag and shadow exclusions. The real parts keep their layers. This addresses a specific late compilation, with no claim of an average FPS gain from the warm-up.
+
+**Method.** Same M4 configuration and metrics as G474, including audio off, 11 opponents, Enhanced, Temporal 1512×945 → 3024×1890, FIFO latency 2 and a 60 Hz target. Main through `b4f06d02`, reference merge `58d7f0f0`. Use the BMW on `settings/race.ini` and `settings/race-istanbul.ini`. The timing binary `c3dc19037c38` used temporary switches and a tick-based driver. From chase close, request the next view at the first displayed tick crossing 180 + 360n and hold reverse for ticks [360 + 360n, 420 + 360n). This exercises the normal camera blend and cut paths. Some boundaries land one tick later. No pipeline logging or captures during timed pairs. Each 5,400-tick run contributed 77 one-second windows ending in ticks 500–5350. Final car poses matched by track. No focus losses or invalid or lost GPU intervals in the measured windows.
+
+**Paired results.** Engine FPS is frame-weighted. Forward cockpit FPS uses consecutive CPU `present_done` intervals assigned to the head camera, excluding scripted look-backs. Display scan-out requires a separate trace. Both long pairs use the mirror change plus warm-up. The test warm-up also covered stock blends and visible overlays. The shipping version limits the extra work to hidden reflections.
+
+| Circuit | First build in pair | Engine FPS, control → trial | Forward cockpit FPS | CPU p99, ms | Intervals over 33⅓ ms | Slowest window FPS |
+| --- | --- | --- | --- | --- | --- | --- |
+| Donington | Control | 58.36 → 58.36 | 53.80 → 55.16 | 27.00 → 27.13 | 2 → 14 | 51.65 → 47.57 |
+| Donington | Trial | 58.47 → 58.40 | 54.05 → 55.43 | 26.71 → 24.54 | 2 → 1 | 51.55 → 52.27 |
+| Istanbul Park | Trial | 57.94 → 57.83 | 52.55 → 54.06 | 26.10 → 27.12 | 4 → 0 | 48.64 → 52.06 |
+| Istanbul Park | Control | 58.09 → 58.24 | 52.57 → 54.01 | 27.35 → 27.26 | 2 → 8 | 48.64 → 47.92 |
+
+Forward cockpit throughput improved on all 12 paired entries. Whole-run FPS was essentially flat. Each run had 15 changes and 28 reverse or return events. From 100 ms before to 1 s after each event, none of 172 trial windows or 172 control windows reached 50 ms. Worst change / reverse-or-return interval was 33.54 / 36.94 ms on Donington and 30.99 / 34.87 ms on Istanbul in the trial. A cluster of 14 intervals over 33⅓ ms on Donington came from the bonnet view at ticks 4637–4835, before cockpit entry. The slowest window included a 25.9 ms acquire. The cluster did not repeat in the reverse pair. Long intervals outside the cockpit still need work.
+
+**Rejected SSAO variants.** Retain all 18 samples on geometry. Test early return after edge generation on all-clear 3×3 depth neighborhoods and unroll the three sample pairs per slice. The two individual 1,810-tick runs gave 57.64 and 57.50 FPS against 57.78 on Donington, 57.04 and 57.17 against 56.82 on Istanbul. With both, the mirror and warm-up, two short pairs went 57.43 → 57.76 and 57.78 → 58.08 on Donington, 54.02 → 55.02 and 56.82 → 57.15 on Istanbul. A single mirror-only run gave 58.00 and 55.55. No consistent independent SSAO win. Keep the existing SSAO and MetalFX reconstruction. These measurements do not isolate Apple's internal Temporal mid-processing.
+
+**Image check.** Use the timing build with the same tick driver at a shorter period (120 + 240n for changes, 240 + 240n for 60 ticks looking back). Turn off the FPS overlay, disable interpolation and cap simulation to one tick per frame. Capture ticks 90, 235, 455, 800, 875, 915, 935, 990, 1050 and 1165. All 20 pairs matched the requested tick, alpha 1.0, car pose and eye pose. Median 8×8 luminance SSIM was 0.99466 on Donington and 0.99932 on Istanbul. The largest absolute frame-mean luma delta was 0.77 or less on a 0–255 scale. For a 480×144 region inside the rear-view mirror at (2480, 424), the mean absolute luma differences across the eight forward cockpit pairs were 0.49–4.09 levels. The mirror picture, cabin shading and track details remained visible in the reviewed frames. The sampled images include Temporal history and differ slightly. Exclude these captures from timings because compilation ran concurrently.
+
+**Final smoke check.** Rebuild without the tick driver and SSAO trials. Run 2,100 ticks with `GRID_CAMERA_PRESSES=2,0.75` and `GRID_PIPELINE_TRACE=1`. Build `c774f8bbecb1` warmed the missing reflection variant on both circuits. No new pipeline on Istanbul after the cover lifted. On Donington, frame 1779 specialized a different `grid_cabin_basic` for `car_batch/2/0` without `GRID_COCKPIT_PRIORITY`. The adjacent CPU interval was 25.1 ms. The smoke check overlapped test compilation and has no weight in the throughput comparison.
+
+**Next.** Reproduce that opponent cabin variant with a cold cache before increasing the warm-up workload. Correlate drawable waits in the bonnet section with actual display timestamps. Profile the two exterior depth passes (2048² on High) separately from mirror geometry, then compare SSAO and MetalFX compute intervals on the same poses. Sustained 60 FPS still requires about 2 ms in the forward cockpit and additional headroom in the worst windows.
+
+#### Display timing across camera changes on Metal
+
+**Protocol.** Start from `54d49f2c`. Use a single instrumented arm64 release (`872edfb50307`) with the G475 BMW setup and tick driver on both tracks. M4 on AC, macOS 15.7.7, Rust 1.99.0, Bevy 0.19.1, wgpu 29.0.4. Muted fullscreen, 11 opponents, Enhanced, Temporal 1512×945 → 3024×1890 before Type2, packed output, FIFO latency 2, automatic pacing on the 120 Hz display. No compilation or captures during timings. Thermal state unavailable. Background CPU load varied, including a browser renderer and intermittent window and storage services. Do not rank sub-FPS differences on one run.
+
+**What the numbers measure.** Add a temporary Metal presented handler to each acquired drawable. Measure FPS as 1000 divided by the mean interval in ms between successive drawable IDs with positive, increasing `presentedTime`. Use the latest game tick at acquisition as an approximate label. This can be off by a frame. Keep ticks 500 through end minus 50 for throughput. Read the MetalFX command buffer's GPU start and end times in a completion handler. That span includes stalls and can overlap other work. Do not add it to the engine GPU totals. The control runs the same probes. No timing callbacks or experimental switches ship.
+
+**Cockpit depth.** The Enhanced startup line prints a preset size of 4096. The later `shadow_layout quality=High map_size=2048` line and the actual depth attachment agree on 2048. For the authored layout, Ultra uses 4096. For 1,620 ticks, cycle at ticks 60, 180, 300 and 420, then hold the cockpit view. Clip the receiver pass to projected cabin bounds with four texels of padding and unroll the eight shell taps. In separate diagnostic runs skip one entire pass at a time. Skips can leave stale shadows and are unsuitable for play.
+
+| Track | Control FPS | Clip + unroll | Skip receiver | Skip shell |
+| --- | ---: | ---: | ---: | ---: |
+| Donington | 56.56 | 54.98 | 54.58 | 56.17 |
+| Istanbul Park | 53.05 | 52.97 | 51.09 | 51.64 |
+
+One pass through the table per track in opposite order. These comparisons show no reliable gain from clipping. They cannot isolate the GPU duration of either pass.
+
+**Camera stress.** In 1,810 ticks, test two changes to the automatic 60 Hz clock after three consecutive waits over 1 ms. Either omit the deadline correction or allow it only on a frame that slept and cap it at 1 ms plus a quarter of the wait. Separately declare a fixed 2× scale to MetalFX and share coincident Type2 taps only at exactly zero motion. Keep the offset centre sample. Each group has its own control. The combined test includes clipping, unrolling, limited correction, fixed scale and shared taps. Reverse the order of control and combined runs for the second pair.
+
+| Test, displayed FPS | Donington | Istanbul Park |
+| --- | ---: | ---: |
+| Control → combined, first pair | 60.11 → 57.04 | 56.23 → 56.94 |
+| Control → combined, second pair | 56.89 → 57.46 | 56.34 → 56.30 |
+| Second control → no correction / limited correction | 56.89 → 56.44 / 57.34 | 56.34 → 56.77 / 57.08 |
+| Third control → fixed scale / shared taps / both | 59.91 → 55.59 / 57.29 / 57.36 | 56.52 → 56.88 / 55.80 / 57.40 |
+
+Median GPU time of the Temporal command buffer ranged from 1.72 to 1.78 ms across the short switching runs. In the second Istanbul control a 50 ms display interval at tick 612 followed a 0.038 ms acquisition for that drawable. Conversely, long acquisition can overlap work on previous frames. A shorter wait alone is insufficient evidence of smoother presentation.
+
+**Long pairs.** Retest limited correction, fixed scale and shared taps together without either depth change. Run the control first on Donington and last on Istanbul Park. Each 5,400-tick run contributed 77 frame-stat windows. Poses matched by track. No focus loss, invalid or lost GPU intervals or gaps in measured drawable IDs. Forward cockpit excludes look-backs.
+
+| Track | Display samples | Display FPS | Forward cockpit FPS | Display p99, ms | Intervals over 33⅓ ms | Slowest engine window, FPS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Donington | 4,539 → 4,516 | 58.48 → 58.18 | 55.00 → 54.28 | 25.00 → 29.17 | 5 → 4 | 51.52 → 50.13 |
+| Istanbul Park | 4,485 → 4,460 | 57.79 → 57.48 | 54.00 → 53.55 | 25.00 → 25.00 | 2 → 6 | 52.14 → 48.90 |
+
+Median and p95 display intervals were 16.67 and 25.00 ms in all four runs. After acquisition, the p99 time to display rose from 43.21 to 44.05 ms and from 42.62 to 45.49 ms respectively. This excludes input and earlier work. Keep the existing renderer and pacing. The trial missed the throughput goal on both circuits, so it did not advance to visual acceptance.
+
+**Camera events.** Check each interval tagged from seven ticks before to 62 ticks after the event. Each run had 15 camera changes and 28 look-back or return events. The worst control intervals around changes were 37.50 and 33.33 ms respectively. Look-back or return maxima were 41.67 and 37.50 ms. The trial had one interval rounding to 50 ms across 86 event windows, in the Istanbul chase transition at tick 3813 after the request at 3780. Its acquisition took 0.016 ms. Neither long control reached 50 ms in those windows. The tick 612 outlier from the short run did not recur at that tick.
+
+**Uphill.** Both long Donington runs had a 37.50 ms display interval tagged at tick 3056, before switching from bonnet to cockpit at tick 3061. Both acquisitions took less than 0.04 ms. The next Temporal GPU start was about 30 ms after the previous start, while the Temporal command itself took about 2 ms. Subsequent gaps between GPU starts recurred roughly every 120 frames, matching the maximum lifetime of the filtered daylight probe.
+
+**Metal System Trace.** In a separate control run on Donington, attach Xcode 26.3 at tick 2780 for eight seconds. Exclude that run from FPS comparisons because attaching perturbed frame times. Import the raw Apple trace with the same template and export `metal-gpu-intervals`. Select active intervals for the game. Match the clock offset with a MetalFX sample, then check every mid-processing start and duration. All 477 matched within 0.01 ms. On this system the command buffer timer measures **only MidProcessing**. Median active intervals were 1.23 ms for PreProcessing, 1.92 ms for MidProcessing and 1.68 ms for PostProcessing. The latter can appear in the next trace frame. These spans can overlap other work.
+
+| GPU frame | Tick at MidProcessing | Radiance, ms | Irradiance, ms | Time between MidProcessing starts, ms |
+| ---: | ---: | ---: | ---: | ---: |
+| 166 | 3058 | 7.50 | 6.22 | 26.49 |
+| 286 | 3193 | 10.61 | 6.30 | 31.44 |
+| 406 | 3326 | 6.48 | 5.45 | 30.79 |
+| 526 | 3465 | 9.47 | 5.90 | 31.98 |
+
+The only four radiance and irradiance pairs in the capture ran exactly 120 frames apart. The first pair preceded cockpit entry at tick 3060. This supports a periodic cost from refreshing the cached sky. The capture cannot identify every outlier in other runs.
+
+**Next experiment.** Split specular and diffuse filtering over successive frames from a single frozen mip chain. Start ahead of expiry, keep the current lighting until both replacement maps are complete and swap them together. Fall back to the full update on discontinuities or missing resources. Compare long display intervals on hills and camera cuts, across refresh boundaries, with the original kernels and matched images. Even removing 15 ms once per 120 frames would save only 0.125 ms on average. For sustained cockpit FPS, profile transparent materials and the separate Temporal pre- and post-processing stages alongside the live mirror.
+
+#### Desktop sky cache and split lighting updates
+
+**Scope.** G473 now also applies on Windows with DX12 or Vulkan. The main race camera must have a generated atmospheric environment map, one sun and no lighting timeline. Native resolution and DLSS can both qualify. On macOS keep the MetalFX requirement. Other cameras, Android and Linux keep their previous paths. The cache is for the sky used in shading. It does not freeze reflections of the track or the visible sky. Only the macOS measurements below justify the two additional macOS defaults.
+
+**Mac changes.** At the last reusable frame before regular expiry, freeze the mip chain and filter diffuse light into a private 32×32×6 RGBA16F texture (48 KiB). On the following frame, filter specular light from that chain and copy diffuse light to the live map before drawing the scene. The intermediate texture and bind groups must still match. If they change or movement exceeds the previous bounds, refresh both maps together. Changes of lighting or view identity invalidate history. Keep the existing kernels, sample counts and output formats. Count the staged source's age toward the next expiry. This spreads the periodic update, while steep climbs can still trigger a full refresh.
+
+Also enable F943 mesh staging on macOS. Batch aligned writes in one buffer and copy the ranges to their final slabs before drawing. The staging buffer grows to the next power of two and persists. A copy before the first GPU marker means the reported GPU span alone cannot prove a reduction in GPU work.
+
+**Controls.** Use a developer build. Set `GRID_SKY_CACHE=0` for full filtering on both platforms. The original `GRID_METAL_SKY_CACHE=0` remains a macOS fallback when the new switch is absent. Leave caching on and set both `GRID_METAL_STAGE_SKY=0` and `GRID_MESH_STREAM_COPY=0` for the previous macOS behaviour. Omit either zero to test just that change. Check `metal_sky_cache active=true`, `metal_sky_cache staged=true` and `mesh_stream_writes`. The latter counts queue writes, not GPU copies or bytes.
+
+**Windows follow-up.** With the same release executable, run both BMW races from slot 12 in Enhanced on DX12 and Vulkan where available. Compare default versus `GRID_SKY_CACHE=0`, then reverse order. Repeat at native resolution and with DLSS on supported hardware. Confirm the selected backend, `sky_cache active=true` only with reuse, unchanged resolution and camera, and matching final pose. Check the first cockpit view, look-backs and lighting continuity on climbs. Compare CPU, GPU and actual presentation intervals with the same markers, and compare matched screenshots separately. Verify timeline lighting still updates. Windows GPU performance and image quality have not been measured here.
+
+**Mac measurement protocol.** Merge `04b80f65`, one locked release with temporary controls (`8d8c5dbf60c9`), M4, macOS 15.7.7, AC, Rust 1.99.0, Bevy 0.19.1, wgpu 29.0.4. Use the G476 display callbacks and G475 camera schedule. Fullscreen, sound off, BMW 320si plus 11 opponents, Enhanced, Temporal 1512×945 → 3024×1890 before Type2, FIFO latency 2. Use `settings/race.ini` and `settings/race-istanbul.ini`. No simultaneous builds, screenshots or Xcode capture during timings. Background browser and system services varied. Thermal state unknown. Each short run had 1,810 ticks, each long run 5,400. Compare consecutive display times tagged within ticks 500 through end minus 50. No missing IDs, focus losses or invalid GPU windows in the paired data. Poses matched by track and length. Average CPU and GPU counters over 20 or 77 one-second windows per run.
+
+**What the earlier FPS screen missed.** Revisit the developer controls for splitting the view encoder and batching mesh writes. The former had shortened submission in the Spatial study. Also time a separate cache of Type2 bindings after Temporal, reuse of optical seed and merge bindings, and the staged sky update. The split trial enabled all three existing split points on Temporal. The other binding caches were bounded and keyed by the actual resources. The following short runs isolate one change at a time. Each cell gives Donington / Istanbul Park.
+
+| Change | Display FPS | Mesh preparation, ms | Submit, ms | Acquire, ms | CPU cores used |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control | 57.30 / 56.89 | 2.01 / 2.65 | 4.25 / 4.26 | 2.26 / 3.67 | 2.13 / 2.15 |
+| Split view encoder | 57.50 / 56.72 | 2.16 / 2.69 | 2.94 / 2.46 | 2.79 / 4.97 | 2.20 / 2.21 |
+| Batched mesh writes | 57.20 / 56.73 | 1.37 / 1.88 | 4.17 / 4.22 | 2.25 / 4.35 | 2.07 / 2.11 |
+| Staged sky | 57.26 / 56.77 | 1.98 / 2.63 | 4.25 / 4.33 | 2.33 / 3.34 | 2.13 / 2.18 |
+| Type2 bindings | 57.30 / 56.77 | 2.05 / 2.62 | 4.21 / 4.48 | 2.32 / 3.10 | 2.11 / 2.16 |
+| Optical bindings | 57.73 / 57.36 | 2.06 / 2.60 | 4.14 / 4.22 | 2.45 / 3.29 | 2.12 / 2.16 |
+
+All five together reduced submission but lost display throughput against a separate control (57.14 → 56.69 and 56.99 → 55.15). CPU use increased on both. Adding the optics cache to just the two selected changes moved display FPS by +0.01 and −0.10 on Donington and −0.07 and −0.07 on Istanbul in two short pairs. One Istanbul run with that cache showed 79 and 83 ms intervals on return from a look-back. This did not repeat, so attribution is uncertain. Keep the existing command boundaries, transparent replay and Type2 bindings.
+
+**Selected pair.** Staged sky plus mesh batching. Reverse order between short pairs, then run one long pair per track with the control first on Donington and last on Istanbul. The final column measures p99 spacing between GPU starts of MetalFX MidProcessing, including intervening work. It does not time the kernel. The three internal MetalFX stages remain unchanged.
+
+| Track | Display FPS | CPU mesh work, ms | CPU cores used | Display p99, ms | Intervals over 33⅓ ms | MidProcessing spacing p99, ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Donington short 1 | 57.37 → 57.26 | 2.06 → 1.32 | 2.13 → 2.06 | 25 → 25 | 2 → 0 | 28.20 → 22.66 |
+| Donington short 2 | 57.24 → 57.53 | 2.01 → 1.36 | 2.11 → 2.06 | 25 → 25 | 1 → 1 | 28.50 → 23.01 |
+| Donington long | 58.03 → 58.63 | 2.19 → 1.39 | 2.24 → 2.16 | 29.17 → 25 | 10 → 3 | 28.01 → 22.67 |
+| Istanbul short 1 | 56.29 → 56.51 | 2.77 → 1.86 | 2.18 → 2.11 | 29.17 → 29.17 | 1 → 1 | 27.28 → 24.81 |
+| Istanbul short 2 | 56.81 → 57.00 | 2.66 → 1.86 | 2.16 → 2.10 | 29.17 → 25 | 3 → 0 | 27.28 → 24.26 |
+| Istanbul long | 58.34 → 58.48 | 2.01 → 1.39 | 2.09 → 2.05 | 25 → 25 | 3 → 4 | 26.15 → 23.22 |
+
+Long forward cockpit display FPS rose from 53.47 to 55.23 and 53.36 to 54.21. p99 drawable-ready to display fell from 45.19 to 42.61 ms and 45.32 to 43.87 ms. These are not input latency measurements. No interval rounded to 50 ms in the 86 trial or 86 control event windows (15 changes and 28 look-back or return events per run, same event bounds as G476). The worst trial windows reached 41.67 and 37.50 ms. Late intervals outside those windows still occur. Across all six pairs CPU usage, mesh time and p99 spacing improved. Small average FPS differences alone would be inconclusive.
+
+**Image check.** Repeat the G475 single-step protocol. Use the ten original ticks plus 645–695 on Donington and 650–670 on Istanbul. Match eye, car, camera, tick and alpha 1.0. Exclude the top 400 rows to avoid a performance overlay in one control and the last two rows for complete 8×8 tiles. Median luminance SSIM was 0.98977 over 61 pairs and 0.99109 over 31. Two controls on the shorter tick list gave 0.99099 and 0.99816. The largest mean brightness differences were 1.45 and 1.13 levels out of 255, during look-back and smoke. The largest consecutive mean brightness steps on the bonnet sequences were 0.82 → 0.83 and 0.19 → 0.21, away from the traced publications near ticks 676 and 662. No obvious lighting jump, missing meshes or loss of detail in the reviewed frames. These are finite samples with different Temporal histories.
+
+**Final executable.** After removing temporary instrumentation, run release `27a848b94e73` for 1,850 ticks in both configurations on each track. With `GRID_CAMERA_PRESSES=2,0.75` the wall clock gave 8 → 7 camera changes on Donington and 8 → 8 on Istanbul. Treat these runs as smoke checks only. All four reported active reuse and only the defaults reported staged lighting. Final poses matched. Across 21 one-second windows per run, average mesh queue writes per frame fell from 174.57 and 174.64 to one. CPU mesh times fell from 2.12 to 1.34 ms and 2.65 to 1.83 ms. The display comparisons above use the fixed event schedule instead.
+
+### 5. Acquire the drawable later only if the trace warrants it
+
+Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.
+
+## How to decide
+
+- Build the reference and candidate with the same locked toolchain. Use a single switchable binary when practical. Keep temporary probes, captures, original data and raw logs outside Git. Record revisions, settings, power, thermal state, background load and whether GPU timing is enabled. Run timing separately from compilation and capture.
+- Use arm64 release, Rust 1.99.0, Bevy 0.19.1, wgpu 29.0.4, macOS 15.7.7 and AC power for the original M4 comparison. Start a BMW 320si in slot 12 in [Donington](../settings/race.ini) and [Istanbul Park](../settings/race-istanbul.ini) with autopilot, muted audio, fullscreen, FIFO, latency 2 and Spatial. Use isolated data directories and verify the actual input and output extents in the log.
+- Run 1,620 ticks and select stats windows whose latest input tick lies in [500, 1620). Require completion, matching player pose, 11 opponents, focus and valid GPU samples. Compute FPS from total frames divided by total window time per run. Report individual paired deltas. Reverse order between pairs. Compare A, B and A+B against a shared control for interacting changes.
+- For scheduling studies correlate simulation tick, main frame ID, view, submission and drawable ID. Use monotonic CPU timestamps, GPU spans and actual presentation times separately. Report p50/p95/p99, intervals over budget and missing samples. The original probes are local diagnostics. Ordinary frame stats cannot reproduce the native-clock columns.
+- For visual checks use deterministic captures at matched ticks with the HUD hidden. Inspect moving edges, occlusion, smoke, headlight and shadow transitions. A virtual render clock cannot measure FPS. Check cold and warm runs, a sustained race and a second backend before generalizing.
+- For a new rendering path, use at least three valid pairs per circuit. Accept repeatable gains in FPS, CPU cost, GPU cost or slow-frame frequency and latency. Measure the other costs too. Check for work moved outside the timed interval, waits shifted to another thread and increased queue latency. Reject repeatable regressions on either track and visible losses. Repeat noisy results with more pairs. Report memory or allocation improvements separately. Keep fixes for demonstrated stalls distinct from throughput wins. Roll back the individual experiment if correctness fails.
