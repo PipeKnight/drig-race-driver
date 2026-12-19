@@ -376,7 +376,7 @@ membership, inputs or success criteria requires a new suite version so results r
 - [Awesome Open Source Games (michelpereira)](https://github.com/michelpereira/awesome-open-source-games/pull/106)
 - [Awesome REA (kaixinbaba)](https://github.com/kaixinbaba/awesome-rea/issues/454)
 - [Awesome REA Games (HaozheH3)](https://github.com/HaozheH3/awesome-rea-games/pull/5)
-- [Awesome Rebuilt Games](https://github.com/no7z/awesome-rebuilt-games/pull/1)
+- [Awesome Rebuilt Games](https://github.com/no7z/awesome-rebuilt-games/issues/4)
 - [decomp.fun](https://github.com/PipeKnight/drig-race-driver/blob/main/docs/re/OBJDIFF_PILOT.md#submissions-7-december-2026) (submission recorded, status unconfirmed)
 - [Frogress](https://github.com/decompals/frogress/issues/39)
 - [Open Source Game Clones](https://github.com/opengaming/osgameclones/pull/5201)
