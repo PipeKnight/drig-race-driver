@@ -1501,6 +1501,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G476](G0476.md) | 2026-12-19 | Measure Metal display intervals through camera changes and cockpit depth trials |
 | [G475](G0475.md) | 2026-12-19 | Skip empty mirror cascades and warm hidden reflection overlays on macOS |
 | [G474](G0474.md) | 2026-12-19 | Warm Metal cockpit pipelines and measure Temporal frame pacing on hills |
 | [G473](G0473.md) | 2026-12-19 | Reuse the filtered atmosphere on Metal during steady daylight races |

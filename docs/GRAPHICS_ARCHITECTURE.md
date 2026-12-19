@@ -590,7 +590,59 @@ Forward cockpit throughput improved on all 12 paired entries. Whole-run FPS was 
 
 **Final smoke check.** Rebuild without the tick driver and SSAO trials. Run 2,100 ticks with `GRID_CAMERA_PRESSES=2,0.75` and `GRID_PIPELINE_TRACE=1`. Build `c774f8bbecb1` warmed the missing reflection variant on both circuits. No new pipeline on Istanbul after the cover lifted. On Donington, frame 1779 specialized a different `grid_cabin_basic` for `car_batch/2/0` without `GRID_COCKPIT_PRIORITY`. The adjacent CPU interval was 25.1 ms. The smoke check overlapped test compilation and has no weight in the throughput comparison.
 
-**Next.** Reproduce that opponent cabin variant with a cold cache before increasing the warm-up workload. Correlate drawable waits in the bonnet section with actual display timestamps. Profile the two 4096² exterior depth passes separately from mirror geometry, then compare SSAO and MetalFX compute intervals on the same poses. Sustained 60 FPS still requires about 2 ms in the forward cockpit and additional headroom in the worst windows.
+**Next.** Reproduce that opponent cabin variant with a cold cache before increasing the warm-up workload. Correlate drawable waits in the bonnet section with actual display timestamps. Profile the two exterior depth passes (2048² on High) separately from mirror geometry, then compare SSAO and MetalFX compute intervals on the same poses. Sustained 60 FPS still requires about 2 ms in the forward cockpit and additional headroom in the worst windows.
+
+#### Display timing across camera changes on Metal
+
+**Protocol.** Start from `54d49f2c`. Use a single instrumented arm64 release (`872edfb50307`) with the G475 BMW setup and tick driver on both tracks. M4 on AC, macOS 15.7.7, Rust 1.99.0, Bevy 0.19.1, wgpu 29.0.4. Muted fullscreen, 11 opponents, Enhanced, Temporal 1512×945 → 3024×1890 before Type2, packed output, FIFO latency 2, automatic pacing on the 120 Hz display. No compilation or captures during timings. Thermal state unavailable. Background CPU load varied, including a browser renderer and intermittent window and storage services. Do not rank sub-FPS differences on one run.
+
+**What the numbers measure.** Add a temporary Metal presented handler to each acquired drawable. Measure FPS as 1000 divided by the mean interval in ms between successive drawable IDs with positive, increasing `presentedTime`. Use the latest game tick at acquisition as an approximate label. This can be off by a frame. Keep ticks 500 through end minus 50 for throughput. Read the MetalFX command buffer's GPU start and end times in a completion handler. That span includes stalls and can overlap other work. Do not add it to the engine GPU totals. The control runs the same probes. No timing callbacks or experimental switches ship.
+
+**Cockpit depth.** The Enhanced startup line prints a preset size of 4096. The later `shadow_layout quality=High map_size=2048` line and the actual depth attachment agree on 2048. For the authored layout, Ultra uses 4096. For 1,620 ticks, cycle at ticks 60, 180, 300 and 420, then hold the cockpit view. Clip the receiver pass to projected cabin bounds with four texels of padding and unroll the eight shell taps. In separate diagnostic runs skip one entire pass at a time. Skips can leave stale shadows and are unsuitable for play.
+
+| Track | Control FPS | Clip + unroll | Skip receiver | Skip shell |
+| --- | ---: | ---: | ---: | ---: |
+| Donington | 56.56 | 54.98 | 54.58 | 56.17 |
+| Istanbul Park | 53.05 | 52.97 | 51.09 | 51.64 |
+
+One pass through the table per track in opposite order. These comparisons show no reliable gain from clipping. They cannot isolate the GPU duration of either pass.
+
+**Camera stress.** In 1,810 ticks, test two changes to the automatic 60 Hz clock after three consecutive waits over 1 ms. Either omit the deadline correction or allow it only on a frame that slept and cap it at 1 ms plus a quarter of the wait. Separately declare a fixed 2× scale to MetalFX and share coincident Type2 taps only at exactly zero motion. Keep the offset centre sample. Each group has its own control. The combined test includes clipping, unrolling, limited correction, fixed scale and shared taps. Reverse the order of control and combined runs for the second pair.
+
+| Test, displayed FPS | Donington | Istanbul Park |
+| --- | ---: | ---: |
+| Control → combined, first pair | 60.11 → 57.04 | 56.23 → 56.94 |
+| Control → combined, second pair | 56.89 → 57.46 | 56.34 → 56.30 |
+| Second control → no correction / limited correction | 56.89 → 56.44 / 57.34 | 56.34 → 56.77 / 57.08 |
+| Third control → fixed scale / shared taps / both | 59.91 → 55.59 / 57.29 / 57.36 | 56.52 → 56.88 / 55.80 / 57.40 |
+
+Median GPU time of the Temporal command buffer ranged from 1.72 to 1.78 ms across the short switching runs. In the second Istanbul control a 50 ms display interval at tick 612 followed a 0.038 ms acquisition for that drawable. Conversely, long acquisition can overlap work on previous frames. A shorter wait alone is insufficient evidence of smoother presentation.
+
+**Long pairs.** Retest limited correction, fixed scale and shared taps together without either depth change. Run the control first on Donington and last on Istanbul Park. Each 5,400-tick run contributed 77 frame-stat windows. Poses matched by track. No focus loss, invalid or lost GPU intervals or gaps in measured drawable IDs. Forward cockpit excludes look-backs.
+
+| Track | Display samples | Display FPS | Forward cockpit FPS | Display p99, ms | Intervals over 33⅓ ms | Slowest engine window, FPS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Donington | 4,539 → 4,516 | 58.48 → 58.18 | 55.00 → 54.28 | 25.00 → 29.17 | 5 → 4 | 51.52 → 50.13 |
+| Istanbul Park | 4,485 → 4,460 | 57.79 → 57.48 | 54.00 → 53.55 | 25.00 → 25.00 | 2 → 6 | 52.14 → 48.90 |
+
+Median and p95 display intervals were 16.67 and 25.00 ms in all four runs. After acquisition, the p99 time to display rose from 43.21 to 44.05 ms and from 42.62 to 45.49 ms respectively. This excludes input and earlier work. Keep the existing renderer and pacing. The trial missed the throughput goal on both circuits, so it did not advance to visual acceptance.
+
+**Camera events.** Check each interval tagged from seven ticks before to 62 ticks after the event. Each run had 15 camera changes and 28 look-back or return events. The worst control intervals around changes were 37.50 and 33.33 ms respectively. Look-back or return maxima were 41.67 and 37.50 ms. The trial had one interval rounding to 50 ms across 86 event windows, in the Istanbul chase transition at tick 3813 after the request at 3780. Its acquisition took 0.016 ms. Neither long control reached 50 ms in those windows. The tick 612 outlier from the short run did not recur at that tick.
+
+**Uphill.** Both long Donington runs had a 37.50 ms display interval tagged at tick 3056, before switching from bonnet to cockpit at tick 3061. Both acquisitions took less than 0.04 ms. The next Temporal GPU start was about 30 ms after the previous start, while the Temporal command itself took about 2 ms. Subsequent gaps between GPU starts recurred roughly every 120 frames, matching the maximum lifetime of the filtered daylight probe.
+
+**Metal System Trace.** In a separate control run on Donington, attach Xcode 26.3 at tick 2780 for eight seconds. Exclude that run from FPS comparisons because attaching perturbed frame times. Import the raw Apple trace with the same template and export `metal-gpu-intervals`. Select active intervals for the game. Match the clock offset with a MetalFX sample, then check every mid-processing start and duration. All 477 matched within 0.01 ms. On this system the command buffer timer measures **only MidProcessing**. Median active intervals were 1.23 ms for PreProcessing, 1.92 ms for MidProcessing and 1.68 ms for PostProcessing. The latter can appear in the next trace frame. These spans can overlap other work.
+
+| GPU frame | Tick at MidProcessing | Radiance, ms | Irradiance, ms | Time between MidProcessing starts, ms |
+| ---: | ---: | ---: | ---: | ---: |
+| 166 | 3058 | 7.50 | 6.22 | 26.49 |
+| 286 | 3193 | 10.61 | 6.30 | 31.44 |
+| 406 | 3326 | 6.48 | 5.45 | 30.79 |
+| 526 | 3465 | 9.47 | 5.90 | 31.98 |
+
+The only four radiance and irradiance pairs in the capture ran exactly 120 frames apart. The first pair preceded cockpit entry at tick 3060. This supports a periodic cost from refreshing the cached sky. The capture cannot identify every outlier in other runs.
+
+**Next experiment.** Split specular and diffuse filtering over successive frames from a single frozen mip chain. Start ahead of expiry, keep the current lighting until both replacement maps are complete and swap them together. Fall back to the full update on discontinuities or missing resources. Compare long display intervals on hills and camera cuts, across refresh boundaries, with the original kernels and matched images. Even removing 15 ms once per 120 frames would save only 0.125 ms on average. For sustained cockpit FPS, profile transparent materials and the separate Temporal pre- and post-processing stages alongside the live mirror.
 
 ### 5. Acquire the drawable later only if the trace warrants it
 
