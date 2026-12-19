@@ -282,6 +282,15 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
   release here and re-apply the marked changes (`grep -rn "DRIG patch" third_party/bevy_pbr`).
   After any change here, the coordinator refreshes the shared build seed (`tools/build_seed.ps1`).
 
+### Directional lighting in the cockpit mirror
+
+The macOS mirror removes its cascade frusta before light visibility.
+The DRIG patch in `bevy_pbr/src/render/light.rs` checks for the view's
+frusta before enabling directional shadow maps. Keep the sun and the
+main camera's cascades. When upgrading, check for both the per-view
+flag and the later shadow pass that reads the frusta.
+[Camera checks](../docs/GRAPHICS_ARCHITECTURE.md#mirror-cascades-and-opponent-reflection-warm-up-on-macos)
+
 ### Pre-upscale lighting and cockpit visibility
 
 In `bevy_pbr`, `render/clustered_forward.wgsl` selects light tiles using

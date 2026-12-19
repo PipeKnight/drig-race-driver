@@ -361,6 +361,10 @@ fn step(
         (&Mesh3d, &MeshMaterial3d<StandardMaterial>),
         (With<Fades>, With<crate::car_reflection_overlay::lamp_linear_trial::Draw>),
     >,
+    overlays: Query<(
+        &Mesh3d, &MeshMaterial3d<crate::car_reflection_overlay::Overlay>, &bevy::mesh::MeshTag, &ChildOf,
+        &bevy::camera::visibility::RenderLayers,
+    )>,
     cameras: Query<Entity, With<crate::ViewerCamera>>,
     meshes: Query<(Entity, Has<NoFrustumCulling>, Option<&VisibilityRange>, Has<Fades>), With<Mesh3d>>,
     mut visibility: Query<(Entity, &mut Visibility), (Without<Node>, Or<(With<Mesh3d>, With<Children>)>)>,
@@ -492,6 +496,21 @@ fn step(
                                 specimens.add_bundle((
                                     mesh.clone(), stock.clone(), bevy::light::NotShadowCaster,
                                     crate::ornament_lod::fade_range(false, 0),
+                                ));
+                            }
+                        }
+                        // A hidden opponent level keeps its reflection child on
+                        // layer 30 even when the cover forces visibility. Draw a
+                        // detached copy on the viewer layer for each pairing.
+                        let mut seen = std::collections::HashSet::new();
+                        for (mesh, overlay, tag, parent, layers) in &overlays {
+                            if crate::car_batch::hidden(Some(layers))
+                                && meshes.get(parent.parent()).is_ok_and(|(_, _, _, fades)| fades)
+                                && seen.insert((mesh.id(), overlay.id()))
+                            {
+                                specimens.add_bundle((
+                                    mesh.clone(), overlay.clone(), tag.clone(),
+                                    bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver,
                                 ));
                             }
                         }
@@ -1068,6 +1087,47 @@ mod tests {
         assert!(app.world().resource::<Warmup>().ready());
         assert_eq!(covers(&mut app), 0);
     }
+    #[test]
+    fn hidden_opponent_overlays_warm_once_without_moving_the_real_parts() {
+        use crate::car_reflection_overlay::Overlay;
+        use bevy::camera::visibility::RenderLayers;
+        use bevy::mesh::MeshTag;
+
+        let mut app = App::new();
+        app.init_resource::<Counters>()
+            .init_resource::<Warmup>()
+            .init_resource::<WarmSpecimens>()
+            .add_systems(PostUpdate, step);
+        app.world_mut().spawn(crate::ViewerCamera);
+        let mut children = Vec::new();
+        for tag in [8, 16] {
+            let parent = app.world_mut().spawn((Mesh3d::default(), Fades)).id();
+            children.push(app.world_mut().spawn((
+                Mesh3d::default(), MeshMaterial3d::<Overlay>::default(), MeshTag(tag),
+                ChildOf(parent), crate::car_batch::hidden_layer(),
+            )).id());
+        }
+        let mut copies = 0;
+        for _ in 0..(QUIET_FRAMES * 4 + 2) {
+            app.world_mut().run_schedule(PostUpdate);
+            for &child in &children {
+                assert!(crate::car_batch::hidden(app.world().get::<RenderLayers>(child)));
+            }
+            let mut query = app.world_mut().query_filtered::<
+                (Option<&RenderLayers>, Has<bevy::light::NotShadowCaster>), With<WarmSpecimen>,
+            >();
+            let current = query.iter(app.world()).collect::<Vec<_>>();
+            assert!(current.iter().all(|(layers, shadowless)| layers.is_none() && *shadowless));
+            copies = copies.max(current.len());
+            if app.world().resource::<Warmup>().ready() {
+                assert!(current.is_empty());
+                break;
+            }
+        }
+        assert!(app.world().resource::<Warmup>().ready());
+        assert_eq!(copies, usize::from(cfg!(target_os = "macos")));
+    }
+
     #[test]
     fn capture_budget_leaves_out_only_the_capped_warm_up() {
         // Row 350: a pipeline that never compiles keeps the cache busy.

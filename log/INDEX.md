@@ -1500,6 +1500,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G475](G0475.md) | 2026-12-19 | Skip empty mirror cascades and warm hidden reflection overlays on macOS |
 | [G474](G0474.md) | 2026-12-19 | Warm Metal cockpit pipelines and measure Temporal frame pacing on hills |
 | [G473](G0473.md) | 2026-12-19 | Reuse the filtered atmosphere on Metal during steady daylight races |
 | [G472](G0472.md) | 2026-12-18 | Measure motion sampling, final colour and paired lens replay on Metal |

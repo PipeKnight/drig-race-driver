@@ -276,10 +276,10 @@ fn thin_mirror(
     });
 }
 
-/// The original renders no cascade shadows for the mirror (no cascade pass,
-/// 0x5EA6A0), and Bevy gives every active camera the sun's cascades: the
-/// mirror's cascade frusta reject every caster, so its shadow maps stay
-/// empty (lit, no shadow) and cost no draws.
+/// The original renders no cascade shadows for the mirror (0x5EA6A0).
+/// On macOS opt the view out before caster visibility. Patched prepare_lights
+/// keeps the sun but no longer renders or samples three empty maps. Other
+/// backends retain the tested all-rejecting frusta until measured there.
 fn no_mirror_shadows(
     mirror: Query<Entity, With<MirrorCamera>>,
     mut lights: Query<&mut bevy::camera::primitives::CascadesFrusta>,
@@ -287,6 +287,12 @@ fn no_mirror_shadows(
     let Ok(mirror) = mirror.single() else {
         return;
     };
+    if cfg!(target_os = "macos") {
+        for mut frusta in &mut lights {
+            frusta.frusta.remove(&mirror);
+        }
+        return;
+    }
     let none = bevy::math::primitives::HalfSpace::new(Vec4::new(1., 0., 0., f32::NEG_INFINITY));
     for mut frusta in &mut lights {
         if let Some(cascades) = frusta.frusta.get_mut(&mirror) {
@@ -850,6 +856,25 @@ pub(crate) fn descends(tree: &pssg::Tree, mut node: usize, ancestor: usize) -> b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mirror_exclusion_leaves_the_viewer_cascades_intact() {
+        use bevy::camera::primitives::{CascadesFrusta, Frustum};
+
+        let mut app = App::new();
+        app.add_systems(Update, no_mirror_shadows);
+        let viewer = app.world_mut().spawn_empty().id();
+        let mirror = app.world_mut().spawn(MirrorCamera).id();
+        let mut sun = CascadesFrusta::default();
+        for camera in [viewer, mirror] {
+            sun.frusta.insert(camera, vec![Frustum::default(); 3]);
+        }
+        let light = app.world_mut().spawn(sun).id();
+        app.update();
+        let frusta = &app.world().get::<CascadesFrusta>(light).unwrap().frusta;
+        assert_eq!(frusta[&viewer].len(), 3);
+        assert_eq!(frusta.contains_key(&mirror), !cfg!(target_os = "macos"));
+    }
 
     #[test]
     fn slots_follow_the_exact_node_names_above_a_draw() {
