@@ -51,7 +51,8 @@ Where the executable reads them (`docs/re/symbols.tsv`):
 | 0x5C6640, 0x5F5D50 | cloth enabled: the world-database cloth setup and the cloth objects |
 | 0x60CD50 | motion blur: picks the `_noblur` render-persistent data when off |
 | 0x7C1430 | physics: `environmentalDamage` |
-| 0x733DE0 | draw distances, tree visibility |
+| 0x733DE0 | ground cover setup and its default draw distances |
+| 0x9637C0, 0x981D40 | tree buffer counts and species LOD thresholds |
 | 0x734120 | ground cover: wind and `layers` (code default 4; 0 is read as 1; at most 4) |
 | 0x73E430 | skid marks |
 | 0x735740 | headlights |
@@ -76,10 +77,10 @@ Where the executable reads them (`docs/re/symbols.tsv`):
 | skidmarks | skid marks | off: none | |
 | vehicleDrivers | exterior driver set (`characterQuality`) | off: no exterior drivers | the cockpit driver stays, as in the original |
 | vehicleLOD | car LOD set (`lodQuality`) | low | was hard-coded to quality 2 (medium) before |
+| trees | full-tree and card LOD distances | low and medium: `lodQuality=1`, high: `2` | The lower two settings disable the near interval. The separate XML visibility values are not mapped. See [tree quality](SOURCE_VEGETATION.md#tree-quality-and-near-eligibility). |
 
 Not mapped, with the reason:
 
-- trees: the port has no tree visibility distance yet.
 - mirrors: the original ignores the option.
 - reflections and track_relections: the car reflection pass is being changed by another task; left alone.
 - wind: the port has no wind on vegetation or ground cover.
@@ -89,7 +90,7 @@ Not mapped, with the reason:
 - The presets' resolution, gamma and aspect lines: the port has its own `[video]` settings.
 - Particle counts and collisions: the port has no particle cap.
 
-Each option keeps one port default (`Spec::port_default`), which is what the port drew before row 92: multisampling 2x (SMAA), shadows high, particles high, crowd, cloth, motion blur and skid marks on, ground cover high, drivers medium, vehicle LOD medium.
+Each option keeps one port default (`Spec::port_default`), which is what the port drew before row 92: multisampling 2x (SMAA), shadows high, particles high, crowd, cloth, motion blur and skid marks on, ground cover high, drivers medium, vehicle LOD medium, trees high.
 
 ## 4. Settings, menu and logs
 
@@ -99,7 +100,7 @@ detail = ultralow      # ultralow, low, medium, high, ultra
 crowd = on             # each option overrides the preset
 ```
 
-- Keys: `detail`, `multisampling` (`off`, `2xmsaa`, `4xmsaa`, `8xmsaa`), `shadows`, `particles`, `ground_cover` (`off`/`low`/`medium`/`high`, `ultra` for particles), `crowd`, `cloth`, `motion_blur`, `skidmarks` (`on`/`off`), `vehicle_drivers` (`off`..`ultra`), `vehicle_lod` (`low`..`ultra`). Unknown keys or values are refused with the line number.
+- Keys: `detail`, `multisampling` (`off`, `2xmsaa`, `4xmsaa`, `8xmsaa`), `shadows`, `particles`, `ground_cover` (`off`/`low`/`medium`/`high`, `ultra` for particles), `crowd`, `cloth`, `motion_blur`, `skidmarks` (`on`/`off`), `vehicle_drivers` (`off`..`ultra`), `vehicle_lod` (`low`..`ultra`), `trees` (`low`/`medium`/`high`). Unknown keys or values are refused with the line number.
 - Read at start-up (`scene_args`); a run with a choice prints `graphics_options version=1 detail=... ...`. The CLI's `--aa` and `--ao` still win.
 - The Race Options **Video** screen ([DRIVER_AIDS.md](DRIVER_AIDS.md)) has the original's two rows, Graphics Detail (`pc_gfx_title_overall`) and Advanced (`pc_gfx_goto_adv_screen`). Advanced opens the Advanced Graphics Options list (`pc_gfx_screen_adv_title`) with the mapped options above. Left and right cycle a value; undo restores the screen's starting values; back returns to Video, which saves `[graphics]` with the other keys. Picking a detail level clears the single overrides, as in the original.
 - The Video screen writes `detail` and only the options that differ from the preset; it removes the section when nothing is chosen.

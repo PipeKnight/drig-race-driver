@@ -1664,7 +1664,7 @@ fn scene_app(
     // After the audit, which covers the track's own placements; the forest
     // is drawn on every preset (it was an enhanced-only pilot before).
     if track && !collision && graphics.source_trees {
-        match source_trees::append(&root, &route, &mut car, graphics.foliage_coverage, graphics.tree_sheet_colours) {
+        match source_trees::append(&root, &route, &mut car, &graphics) {
             Ok(cards) => tree_cards = cards,
             // A mod's forest placements (Dirt 3's route trees.bin) may use a
             // layout the reader does not take; the track draws without them.

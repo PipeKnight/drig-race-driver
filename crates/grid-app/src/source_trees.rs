@@ -41,6 +41,19 @@ fn level_of(tree: &pssg::Tree<'_>, node: usize) -> Option<u8> {
     None
 }
 
+/// Tree records have different defaults from ordinary scenery (0x9637C0).
+const TREE_DEFAULTS: [f32; 3] = [30., 100., 300.];
+
+/// Apply quality before computing either the card crossover or the near
+/// motion interval (0x981D40). Both shipped lower levels disable the latter.
+fn quality_distances([d0, d1, far]: [f32; 3], lod_quality: u8) -> [f32; 3] {
+    match lod_quality {
+        0 => [0., 0., far],
+        1 => [0., d1, far],
+        _ => [d0, d1, far],
+    }
+}
+
 /// `tree_attributes.xml` (0x9637C0): `lod_distance_00..02` by species name.
 fn tree_distances(root: &Path, route: &Route) -> Result<BTreeMap<String, [f32; 3]>, Box<dyn Error>> {
     let path = root.join(route.file("tree_attributes.xml"));
@@ -53,11 +66,11 @@ fn tree_distances(root: &Path, route: &Route) -> Result<BTreeMap<String, [f32; 3
     for element in document.elements.iter().filter(|e| e.name == "tree_attributes") {
         let field = |key: &str| element.attributes.iter().find(|(k, _)| *k == key).map(|(_, v)| *v);
         let Some(name) = field("name") else { continue };
-        let mut d = super::ornament_lod::DEFAULT_DISTANCES;
+        let mut d = TREE_DEFAULTS;
         for (i, value) in d.iter_mut().enumerate() {
             if let Some(v) = field(&format!("lod_distance_0{i}")).and_then(|v| v.trim().parse::<f32>().ok())
                 && v.is_finite()
-                && v > 0.
+                && (v > 0. || (i < 2 && v == 0.))
             {
                 *value = v;
             }
@@ -71,9 +84,11 @@ pub fn append(
     root: &Path,
     route: &Route,
     car: &mut Car,
-    coverage: bool,
-    sheet_colours: bool,
+    graphics: &super::graphics::Settings,
 ) -> Result<super::tree_cards::Cards, Box<dyn Error>> {
+    let coverage = graphics.foliage_coverage;
+    let sheet_colours = graphics.tree_sheet_colours;
+    let lod_quality = graphics.options.tree_lod_quality;
     let bytes = read(&root.join(route.track_file("trees.pssg")))?;
     let tree = pssg::read_tree(&bytes)?;
     let sources = mesh::read_static_meshes(&tree)?;
@@ -192,27 +207,21 @@ pub fn append(
                 d.prototype == Some(format!("{name} Root").as_bytes())
                     && selected.get(d.id) == Some(&1)
             });
+            let authored = distances.get(name).copied().unwrap_or_else(|| {
+                missing += 1;
+                TREE_DEFAULTS
+            });
             levels.types.push(super::ornament_lod::Type {
-                distances: distances.get(name).copied().unwrap_or_else(|| {
-                    missing += 1;
-                    super::ornament_lod::DEFAULT_DISTANCES
-                }),
+                distances: quality_distances(authored, lod_quality),
                 levels: 1 + u8::from(has_card),
                 scenery: false,
                 impostor: has_card,
                 route_probe_key: None,
                 reflection_group: false,
             });
-            let [x0, y0, z0, x1, y1, z1] = p.bounds;
-            let (a, b) = (Vec3::new(x0, y0, z0), Vec3::new(x1, y1, z1));
-            let (lo, hi) = (a.min(b), a.max(b));
             for instance in &p.instances {
                 let m = Mat4::from_cols_array(&instance.transform);
-                let (mut min, mut max) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
-                for c in 0..8 {
-                    let w = m.transform_point3(Vec3::select(BVec3::new(c & 1 != 0, c & 2 != 0, c & 4 != 0), hi, lo));
-                    (min, max) = (min.min(w), max.max(w));
-                }
+                let (min, max) = super::ornament_lod::placed_bounds(p.bounds, m);
                 levels.instances.push(super::ornament_lod::Instance {
                     kind: kind_base + k as u32,
                     min,
@@ -401,7 +410,7 @@ pub fn append(
         "source_tree_sheets draws={sheet_draws} triangles={sheet_triangles} expansion=cylindrical-world-up orientation=main-camera saved_rgb={sheet_colours} physics=unchanged"
     );
     println!(
-        "source_trees enabled=true prototypes={} instances={} library_draws={library_draws} closest_draws={closest_draws} placed_draws={count} triangles={triangles} textures={} bounds={world_min:?}..{world_max:?} lod={} tree_attributes_missing={missing} card_parts={} card_parts_with_normal_atlas={} wind=false physics=unchanged alpha=authored-mask05 sampler=existing-repeat",
+        "source_trees enabled=true prototypes={} instances={} library_draws={library_draws} closest_draws={closest_draws} placed_draws={count} triangles={triangles} textures={} bounds={world_min:?}..{world_max:?} lod={} tree_attributes_missing={missing} card_parts={} card_parts_with_normal_atlas={} wind=false physics=unchanged alpha=authored-mask05 sampler=existing-repeat tree_lod_quality={lod_quality}",
         matched.len(),
         placements.total_instances,
         images.len(),
@@ -421,6 +430,33 @@ pub fn append(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tree_detail_changes_the_crossover_without_losing_close_or_distant_trees() {
+        use crate::ornament_lod::{Type, level, metric};
+        let at = |setting, distance: f32| {
+            let mut choice = crate::graphics_options::Choice::default();
+            choice.set("trees", setting).unwrap();
+            let kind = Type {
+                distances: quality_distances([30., 150., 940.], choice.knobs().tree_lod_quality),
+                levels: 2,
+                scenery: false,
+                impostor: true,
+                route_probe_key: None,
+                reflection_group: false,
+            };
+            let eye = Vec3::new(-distance, 0.5, 0.5);
+            level(&kind, metric(Vec3::ZERO, Vec3::ONE, eye, 1., kind.distances[2]))
+        };
+        // Full geometry on all settings up close. The crossover is at
+        // 125 m on low/medium, 130 m on high. Far cards survive both.
+        for setting in ["low", "medium", "high"] {
+            assert_eq!(at(setting, 10.), 0);
+            assert_eq!(at(setting, 127.), u8::from(setting != "high"));
+            assert_eq!(at(setting, 200.), 1);
+        }
+    }
+
     #[test]
     fn facing_offsets_expand_in_camera_plane_after_scaled_rotated_placement() {
         let matrix = Mat4::from_scale_rotation_translation(
@@ -605,7 +641,12 @@ mod tests {
             piece_skins: Default::default(),
             lamp_associations: Default::default(),
         };
-        let tree_cards = append(Path::new(&root), &Route::default(), &mut car, false, true).unwrap();
+        let graphics = crate::graphics::Settings {
+            foliage_coverage: false,
+            tree_sheet_colours: true,
+            ..Default::default()
+        };
+        let tree_cards = append(Path::new(&root), &Route::default(), &mut car, &graphics).unwrap();
         // Cards with a normal atlas get the original's card lighting (tree_cards.rs).
         assert!(tree_cards.parts.keys().all(|name| name.starts_with("trees/card/")));
         assert!(tree_cards.parts.values().all(|(key, ..)| tree_cards.normals.contains_key(key)));
@@ -714,7 +755,7 @@ mod tests {
                 .all(|key| car.textures.contains_key(key))
         );
         let types = car.ornament_lods.types.len();
-        assert!(append(Path::new(&root), &Route::default(), &mut car, false, true).is_err());
+        assert!(append(Path::new(&root), &Route::default(), &mut car, &graphics).is_err());
         assert_eq!(car.parts.len(), 27);
         assert_eq!(car.ornament_lods.types.len(), types);
     }

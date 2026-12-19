@@ -135,8 +135,8 @@ ship `trees.pssg` and a `trees.bin` per route. The phone draws it too (its only 
 The tree pass 0x97A160 computes the ornament FOV factor `k` and calls 0x972500 per instance
 (made by 0x963C30 in 0x971A20: box at +0x20, type at +0xA4), which takes `v` from the ornament
 metric 0x965790 with `far = lod_distance_02` (type +0x4C). The type is built by 0x981D40: it copies
-the species record (0x48 bytes) to type +0x14, so d0, d1, d2 sit at +0x44, +0x48, +0x4C, clamps
-them to a caller limit, applies `lodQuality` "trees" (0 zeroes d1 and d0, 1 zeroes d0, 2 keeps both) and
+the species record (0x48 bytes) to type +0x14, so d0, d1, d2 sit at +0x44, +0x48, +0x4C,
+applies `lodQuality` "trees" (0 zeroes d1 and d0, 1 zeroes d0, 2 keeps both) and
 calls 0x986550 on them. 0x986550 writes, with `v(x) = 1 - x / d2` and `D = d1 - d0`:
 
 | field | v at | role in 0x972500 |
@@ -156,7 +156,7 @@ Washington `large_tree` (30 / 150 / 940 m): full tree from 150 m (fully in at 12
 between 144 and 102 m. A species without a card draws its one geometry fading in from d2. The
 full-tree draw appends into buffer 0 (inside d0) or 1 (d0..d1) only while the buffer holds fewer
 than `instance_buffer_max_00/01`; extra instances are not drawn [O, 0x962250; order = the pass's
-visible list, not sorted]. The ×6 / 2000 m branch of 0x9637C0 and the "all distances = limit"
+visible list, not sorted]. The ×6 / 2000 m branch of 0x9637C0 and the "all counts = limit"
 branch of 0x981D40 depend on manager +0x1EC, which only an initialiser stores (0x97E390) [I: off].
 All routes' distances: `local/r52/tree_attributes.tsv` (d0 10-30 m, d1 90-200 m for carded species).
 
@@ -367,3 +367,80 @@ progress point and the local path tangent, **not** measured camera or LOD
 state. Milan route 0 has a facing birch candidate at sample 1 and San
 Francisco route 0 a mesh palm at sample 1. Check actual draw eligibility,
 tree quality and the uploaded weight before inferring movement.
+
+### Tree quality and near eligibility
+
+The PC options `trees` low and medium both set `lodQuality=1`; high sets
+`2`. These are **not** the option indices. The port now applies that choice
+to each species before deriving the LOD switch. With 30/150 m, for example,
+the lower settings move the switch from 130 to 125 m and eliminate the
+near-motion interval. High and the unset port default use the authored
+distances. The separate `--trees` mode still selects texture coverage or
+omits the forest. Missing distance fields use the tree record defaults
+30/100/300 m; explicit zero near distances are valid.
+
+The integer comparisons in 0x981D40 cap the three instance **counts**
+(record +0x24..2C), not the float distances (+0x30..38). In particular
+they do not establish a cap using the XML `visibility` values 500/1000/2000.
+The previously cited 0x733DE0 initializes ground cover. A tree visibility
+reader remains unverified. In 96 attribute files, 127 of 681 records have
+d2 above 2000 m, including distant sheets. The port keeps their d2.
+
+Cross-checks: the resource dispatcher 0x984BB0 calls the attribute reader
+at 0x984C40 [O, call site only]. At quality 1 the reader adds the first
+capacity into the second. Its call to 0x9867E0 propagates a value to ten
+slots per entry, without a distance comparison. The full-geometry setup
+0x981690 gets the species record before 0x981D40 clears the near threshold
+in the LOD copy. Buffer allocation and near-motion eligibility therefore
+need separate checks.
+
+Rechecking the 152 garage uploads against the placed bounding boxes and the
+eye and vertical projection scale from each draw gives a **minimum effective
+distance of 42.53 m** (nearest translation 49.02 m). All would have zero
+weight even at high quality, since d0 is 30 m. They cannot establish which
+quality was active. The current profile is not evidence of trace-time settings.
+
+For the 60 candidate layouts, a second screen uses the near corner projected
+towards the box centre, a 55° vertical lens, a forward cosine above 0.8 and
+counts *all* near placements of that species against buffer 0, even those
+behind the eye. 193 species/layout pairs have a candidate; 190 also have
+an intermediate weight between 0.2 and 0.8. At progress sample 0, Milan
+route 0 birch 57 gives 19.61 m (weight 1, 6 of 12 slots); San Francisco
+route 0 palm 38 gives 25.42 m (weight 0.611, 3 of 15 slots). These are
+fixture predictions with a road-tangent camera, not observed race draws.
+Private evidence: `local/handoff/wind62/screen.json`.
+
+### Isolated near-leaf response
+
+The local `tree_facing` and `tree_foliage` vertex programs can be exercised
+without a race. A private windowless D3D9 test passed local vertex data and
+placements through them as points. The eye is fixed on the centre of each
+placed box, at the road sample with a 55° lens. To isolate one term, use two
+different rustle tables from the garage trace, then the first again. The
+scale is held at 0.03 **by the test**; bluster and directed force are zero.
+This does not measure either course's settings or the game's time source.
+
+| Geometry | Vertices | Test weight | Changed point-mask pixels A → B | Predicted 95th percentile motion at 1080p |
+|---|---:|---:|---:|---:|
+| Milan birch | 132 | 1 | 87 | 1.30 px |
+| Milan birch | 132 | 0.605 | 54 | 0.65 px |
+| San Francisco palm | 235 | 1 | 121 | 0.60 px |
+| San Francisco palm | 235 | 0.611 | 32 | 0.25 px |
+
+With weight zero all four masks stay fixed. All return passes match the
+first mask. Independently projecting on the CPU and submitting the resulting
+clip positions through a pass-through vertex program gives identical
+point coverage on all 24 comparisons. Rounding projected points directly
+to integer pixels instead differed at up to four pixels even without motion.
+Coverage equality is not bitwise vertex equality. Evidence:
+`local/handoff/wind62/{prediction,control}.json`.
+
+The two responses need different inputs. The facing quads use the
+fractional scaled local X coordinate for a 16-bin table lookup and
+fractional Y for amplitude. The angle also contributes to horizontal
+translation. The mesh foliage uses separate X and Z lookups, with amplitude
+proportional to the larger absolute horizontal coordinate divided by the
+radius. Both use the local node transform *before* world placement.
+This isolated test does not establish a moving race draw, the shadow
+variant or the effect's visibility in ordinary driving. Keep those as
+separate checks before changing vertex presentation.
