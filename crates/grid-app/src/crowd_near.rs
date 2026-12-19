@@ -16,6 +16,8 @@ use std::{error::Error, path::Path};
 
 #[path = "crowd_near/budget.rs"]
 mod budget;
+#[path = "crowd_near/recoil.rs"]
+pub(super) mod recoil;
 #[path = "crowd_near/flag_bank.rs"]
 pub(super) mod flag_bank;
 #[path = "crowd_near/flag_rod.rs"]
@@ -40,6 +42,7 @@ pub(super) enum Motion {
 pub(super) struct Baked {
     idle: Clip,
     action: Option<Clip>,
+    recoil: Option<recoil::Bank>,
     pub(super) diffuse: Vec<u8>,
     pub(super) tint: Vec<u8>,
     pub(super) foot_offset: Vec3,
@@ -52,6 +55,7 @@ pub(super) struct PoseMeshes {
     idle_duration: f64,
     action: Vec<Handle<Mesh>>,
     action_duration: f64,
+    recoil: Vec<recoil::Slot>,
 }
 
 impl PoseMeshes {
@@ -120,6 +124,7 @@ impl Baked {
             |clip| (meshes(&clip.frames), f64::from(clip.duration)),
         );
         PoseMeshes {
+            recoil: self.slots(assets),
             idle,
             idle_duration: f64::from(self.idle.duration),
             action,
@@ -201,16 +206,16 @@ fn bake_modifiers(
     let Some(anchor_rig) = rigs.first() else { return Ok(Vec::new()) };
     let policy = PosePolicy::AbsoluteLocalChannelsIgnoringSourceDelta { mirrored: false };
     let foot_offset = foot_offset(&anchor_rig.sample(&anchor_rig.saved_locals(), &[], policy)?)?;
-    let rigs = if let Some(slots) = standing_slots {
+    if let Some(slots) = standing_slots {
         if slots == 0 || slots > rigs.len() || rigs.len() != skin.instances.len()
             || rigs.windows(2).any(|pair| pair[0].indices.len() == pair[1].indices.len())
         {
             return Ok(Vec::new());
         }
-        &rigs[rigs.len() - slots..]
+        rigs.drain(..rigs.len() - slots);
     } else {
-        &rigs[..1]
-    };
+        rigs.truncate(1);
+    }
     let mut bakes = Vec::with_capacity(rigs.len());
     for rig in rigs {
         let Some(bake) = bake_rig(&geometry, rig, metadata, template, library, bank, &motion, foot_offset)? else {
@@ -224,7 +229,7 @@ fn bake_modifiers(
 #[allow(clippy::too_many_arguments)]
 fn bake_rig(
     geometry: &pssg::Tree<'_>,
-    rig: &Source,
+    rig: Source,
     metadata: &Metadata<'_, '_, '_, '_>,
     template: &Template,
     library: &Library<'_>,
@@ -246,7 +251,7 @@ fn bake_rig(
         template,
         library,
         bank,
-        rig,
+        rig: &rig,
         prior: &prior,
     };
     let sample = |performance, require_motion, exclude| {
@@ -266,7 +271,9 @@ fn bake_rig(
         // placements can select a stable variant across replay and restart.
         Motion::Walking => sample(2, true, Some(idle.raw_ordinal)),
     };
-    Ok(Some(Baked {
+    let clips = pose_source.reactions(motion, idle.raw_ordinal);
+    let mut body = Baked {
+        recoil: None,
         idle,
         action,
         diffuse,
@@ -274,7 +281,9 @@ fn bake_rig(
         foot_offset,
         uv: rig.uv.clone(),
         indices: rig.indices.clone(),
-    }))
+    };
+    recoil::attach(&mut body, rig, clips);
+    Ok(Some(body))
 }
 
 fn foot_offset(neutral: &VertexBuffers) -> AnyResult<Vec3> {
@@ -330,6 +339,51 @@ impl PoseSource<'_, '_, '_, '_, '_, '_, '_, '_> {
         require_motion: bool,
         exclude: Option<usize>,
     ) -> Option<Clip> {
+        let mut result = None;
+        self.visit_clips(performance, exclude, |ordinal, name, clip, left, duration, count| {
+            let frames = (0..count)
+                .map(|i| -> AnyResult<VertexBuffers> {
+                    let coordinate = left + duration * i as f32 / count as f32;
+                    sample_clip_frame(clip, coordinate, |channels| {
+                        self.rig.sample(
+                            self.prior,
+                            channels,
+                            PosePolicy::AbsoluteLocalChannelsIgnoringSourceDelta { mirrored: false },
+                        )
+                    })
+                })
+                .collect::<AnyResult<Vec<_>>>();
+            if let Ok(frames) = frames
+                && (!require_motion
+                    || frames
+                        .windows(2)
+                        .any(|pair| pair[0].positions != pair[1].positions))
+            {
+                println!(
+                    "crowd_source_pose map={} performance={performance} clip={} samples={} duration={duration}",
+                    self.template.map_name,
+                    name,
+                    frames.len()
+                );
+                result = Some(Clip {
+                    frames,
+                    duration,
+                    raw_ordinal: ordinal,
+                });
+            }
+            result.is_some()
+        });
+        result
+    }
+
+    // Both ordinary bakes and streamed reactions must resolve the same
+    // variant and binding on every detail level.
+    fn visit_clips(
+        &self,
+        performance: u32,
+        exclude: Option<usize>,
+        mut visit: impl FnMut(usize, &str, &BoundClip<'_>, f32, f32, usize) -> bool,
+    ) {
         let mut random = 1u32;
         let mut draw = || {
             random = random.wrapping_mul(214_013).wrapping_add(2_531_011);
@@ -366,64 +420,39 @@ impl PoseSource<'_, '_, '_, '_, '_, '_, '_, '_> {
             let Some(count) = budget::frame_count(duration) else {
                 continue;
             };
-            let frames = (0..count)
-                .map(|i| -> AnyResult<VertexBuffers> {
-                    let coordinate = left + duration * i as f32 / count as f32;
-                    sample_clip_frame(&clip, coordinate, |channels| {
-                        self.rig.sample(
-                            self.prior,
-                            channels,
-                            PosePolicy::AbsoluteLocalChannelsIgnoringSourceDelta { mirrored: false },
-                        )
-                    })
-                })
-                .collect::<AnyResult<Vec<_>>>();
-            if let Ok(frames) = frames
-                && (!require_motion
-                    || frames
-                        .windows(2)
-                        .any(|pair| pair[0].positions != pair[1].positions))
-            {
-                println!(
-                    "crowd_source_pose map={} performance={performance} clip={} samples={} duration={duration}",
-                    self.template.map_name,
-                    selected.candidate.raw_name,
-                    frames.len()
-                );
-                return Some(Clip {
-                    frames,
-                    duration,
-                    raw_ordinal: selected.raw_ordinal,
-                });
+            if visit(selected.raw_ordinal, selected.candidate.raw_name, &clip, left, duration, count) {
+                break;
             }
         }
-        None
     }
 }
 
 fn blend_action_with_idle(action: &mut Clip, idle: &Clip) {
     let count = action.frames.len();
-    let blend_duration = 0.2f32.min(action.duration * 0.25);
     for (i, frame) in action.frames.iter_mut().enumerate() {
-        let seconds = action.duration * i as f32 / count as f32;
-        let remaining = action.duration - seconds;
-        let weight = (seconds.min(remaining) / blend_duration).min(1.);
-        if weight >= 1. {
-            continue;
-        }
-        let coordinate = seconds.rem_euclid(idle.duration) / idle.duration;
-        let base = &idle.frames
-            [((coordinate * idle.frames.len() as f32) as usize).min(idle.frames.len() - 1)];
-        for (action, idle) in frame.positions.iter_mut().zip(&base.positions) {
-            *action = Vec3::from_array(*idle)
-                .lerp(Vec3::from_array(*action), weight)
-                .to_array();
-        }
-        for (action, idle) in frame.normals.iter_mut().zip(&base.normals) {
-            *action = Vec3::from_array(*idle)
-                .lerp(Vec3::from_array(*action), weight)
-                .normalize_or_zero()
-                .to_array();
-        }
+        blend_frame(frame, idle, action.duration, i, count);
+    }
+}
+
+fn blend_frame(frame: &mut VertexBuffers, idle: &Clip, duration: f32, index: usize, count: usize) {
+    let blend_duration = 0.2f32.min(duration * 0.25);
+    let seconds = duration * index as f32 / count as f32;
+    let weight = (seconds.min(duration - seconds) / blend_duration).min(1.);
+    if weight >= 1. {
+        return;
+    }
+    let coordinate = seconds.rem_euclid(idle.duration) / idle.duration;
+    let base = &idle.frames
+        [((coordinate * idle.frames.len() as f32) as usize).min(idle.frames.len() - 1)];
+    for (action, idle) in frame.positions.iter_mut().zip(&base.positions) {
+        *action = Vec3::from_array(*idle)
+            .lerp(Vec3::from_array(*action), weight)
+            .to_array();
+    }
+    for (action, idle) in frame.normals.iter_mut().zip(&base.normals) {
+        *action = Vec3::from_array(*idle)
+            .lerp(Vec3::from_array(*action), weight)
+            .normalize_or_zero()
+            .to_array();
     }
 }

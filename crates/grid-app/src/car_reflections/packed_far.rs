@@ -92,8 +92,14 @@ struct Slicing {
     near_per_frame: usize,
     far_every: usize,
     far_geometry_every: usize,
+    view_face: super::slice::ViewFace,
     /// The views were drawn last frame; after a pause all are redrawn.
     was_active: bool,
+    /// `GRID_REFL_AGE_LOG`: frames between lines with each near face's
+    /// longest wait (0: no log).
+    age_log: u32,
+    /// Sliced frames since the last age line.
+    logged: u32,
 }
 
 #[derive(Clone)]
@@ -314,7 +320,10 @@ pub(super) fn install(
             near_per_frame: levers.near_per_frame,
             far_every: levers.far_every,
             far_geometry_every: levers.far_geometry_every,
+            view_face: levers.view_face,
             was_active: false,
+            age_log: crate::dev::var("GRID_REFL_AGE_LOG").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
+            logged: 0,
         });
     }
     println!(
@@ -530,6 +539,17 @@ fn geometry_face(near: bool, face: usize) -> bool {
     if near { face != DOWN } else { face == FAR_GEOMETRY_FACE }
 }
 
+/// The near face that looks from the cube centre toward `toward` (the
+/// camera): a body surface seen from the camera reflects mostly that way.
+/// None when the camera sits at the centre (inside the car).
+fn view_face(toward: Vec3) -> Option<usize> {
+    let toward = toward.try_normalize().filter(|_| toward.length() > 0.5)?;
+    (0..6).max_by(|&a, &b| {
+        let look = |face| Projector { face, heading: Vec2::X, size: Vec2::ONE, near: true }.basis().2.dot(toward);
+        look(a).total_cmp(&look(b))
+    })
+}
+
 #[allow(clippy::type_complexity)]
 fn follow(
     selection: Res<Selection>,
@@ -545,10 +565,8 @@ fn follow(
 ) {
     let off = test.is_some_and(|t| t.active().reflections)
         || (producer.timeline && timeline.is_none_or(|timeline| !timeline.ready()));
+    let viewer = viewer.single().ok().filter(|_| !off);
     let heading = viewer
-        .single()
-        .ok()
-        .filter(|_| !off)
         .map(|viewer| {
             let forward = viewer.forward();
             Vec2::new(-forward.z, forward.x)
@@ -562,7 +580,22 @@ fn follow(
             let (step, cut) = slicing.near.moved(Some(centre));
             let all = cut || !slicing.was_active || !producer.published.load(Ordering::Acquire);
             slicing.was_active = true;
-            let near = slicing.near.pick(slicing.near_per_frame, step, all);
+            let view = viewer
+                .and_then(|viewer| view_face(viewer.translation - centre))
+                .map(|face| (face, slicing.view_face));
+            let near = slicing.near.pick_viewed(slicing.near_per_frame, step, all, view);
+            if slicing.age_log > 0 {
+                slicing.logged += 1;
+                if slicing.logged >= slicing.age_log {
+                    slicing.logged = 0;
+                    let worst = slicing.near.take_worst().map(|age| age as u32);
+                    println!(
+                        "car_reflections near_face_ages frames={} worst={worst:?} view_face={:?}",
+                        slicing.age_log,
+                        view.map(|(face, _)| face),
+                    );
+                }
+            }
             let (far, heading) =
                 slicing.far.step(slicing.far_every, slicing.far_geometry_every, heading, all);
             (near, far, heading)
@@ -1103,6 +1136,20 @@ fn write_dump(event: On<ReadbackComplete>, mut commands: Commands, producer: Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_view_face_looks_from_the_car_toward_the_camera() {
+        // Chase camera 6 m behind and 2 m above, along each horizontal axis.
+        let up = Vec3::Y * 2.;
+        assert_eq!(view_face(Vec3::X * 6. + up), Some(0));
+        assert_eq!(view_face(Vec3::NEG_X * 6. + up), Some(1));
+        assert_eq!(view_face(Vec3::NEG_Z * 6. + up), Some(4));
+        assert_eq!(view_face(Vec3::Z * 6. + up), Some(5));
+        // A camera above the bonnet sees the up face reflected.
+        assert_eq!(view_face(Vec3::new(0.3, 1.5, 0.2)), Some(2));
+        // In the cockpit there is none.
+        assert_eq!(view_face(Vec3::new(0.1, 0.2, 0.)), None);
+    }
 
     #[test]
     fn projection_inverts_the_near_copy_on_native_integer_centres() {

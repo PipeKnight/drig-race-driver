@@ -635,7 +635,8 @@ Each view costs a fixed amount of render-schedule CPU, so the cost does not depe
 | Lever (brief) | Setting | Default | What it does |
 |---|---|---|---|
 | 4 fewer views | `GRID_REFL_WORKING_IDLE` | `1` | The six working faces stay idle while the materials sample the packed near cube. They wake in the same frame the receiver falls back to them. |
-| 1 slicing | `GRID_REFL_NEAR_PER_FRAME` | `1` | Packed near faces redrawn per frame (6 is unsliced). The motion scheduler picks the face whose content changed most. |
+| 1 slicing | `GRID_REFL_NEAR_PER_FRAME` | `2` (4.9; `1` before) | Packed near faces redrawn per frame by priority (6 is unsliced). The motion scheduler picks the faces whose content changed most. |
+| view face (4.9) | `GRID_REFL_VIEW_FACE` | `extra` | The packed near face that looks from the car toward the camera is redrawn every frame, on top of the faces above. `0` turns it off. |
 | 1, 5 slicing and reuse | `GRID_REFL_FAR_EVERY` | `3` | One packed far face every N frames. With the 4.8 scenery lever off, a full far round takes 15 frames and all faces of a round use the heading latched when the round began. With it on (the default), only the four sky faces form the round (12 frames), each drawn with the current heading. |
 | scenery face (4.8) | `GRID_REFL_FAR_GEOMETRY_EVERY` | `1` | The far face that holds the scenery beyond 15 m (−Z) is drawn every N frames, outside the sky round, and the far image is refiltered after every far draw. |
 | compose (4.8) | `GRID_REFL_COMPOSE` | `1` | Packed near faces store only their near geometry; every frame a compose pass puts it over the current far background. |
@@ -776,3 +777,56 @@ Each view costs a fixed amount of render-schedule CPU, so the cost does not depe
 - Scenery every 2nd frame costs about the same within run spread and looks slightly worse, so every frame is the default.
 
 **Platforms.** The levers apply wherever `original` reflections run: the discrete-GPU desktop default. Android and macOS default to `static` (4.6), which this change does not touch.
+
+### 4.9 No jerking silhouettes: the view face every frame and two near faces (18 December 2026)
+
+**Request.** Owner, 18 December 2026 (backlog row 474): at the start of a race, silhouettes reflected in the rear lamps and bumper move across them unevenly, in jerks. Seen on the Aston Martin DBR9 at Le Mans, chase camera, standing start, opponents close by.
+
+**Cause (measured).** Opponents within 15 m are drawn only into the packed near faces. With 4.8's default one near face per frame (the motion scheduler picks by age × weight), each face waits several frames between draws.
+- The age log of the old default (`GRID_REFL_AGE_LOG=60`, the longest wait of each near face per 60 frames, order +X −X +Y −Y +Z −Z) on Le Mans gives worst waits of 4–6 frames for the side faces, 6 for the up face and 9–11 for ±Z once the car moves.
+- The rear lamps and bumper seen from the chase camera reflect mostly the face that looks from the car toward the camera (the view face, −Z here) and the side faces at the corners. An opponent's silhouette in them stands still for 4–11 frames and then jumps: a sawtooth against "all".
+- Row 475's 24-frame beat is a separate thing: the capture clock steps 16.667 ms a frame and the simulation tick is 16 ms, so every 24th frame advances two ticks. On "all" the sky and the rear window change about 1.5× more on those frames and the road does not, so the camera or the far view steps with the extra tick. That is not a reflection defect (row 487).
+
+**The change.** Code: `car_reflections/slice.rs` and `packed_far.rs`.
+- View face (`GRID_REFL_VIEW_FACE`, default `extra`): `follow` finds the near face that looks from the cube centre toward the camera (`view_face`) and the scheduler draws it every frame on top of the faces it picks by priority. With the camera inside the car (cockpit) there is none.
+- Two near faces per frame by priority (`GRID_REFL_NEAR_PER_FRAME`, default 2 instead of 1).
+- Together this is 3 near views a frame, against 6 for unsliced faces.
+- `GRID_REFL_AGE_LOG=N` prints `car_reflections near_face_ages` every N frames: each near face's longest wait. The unit test `the_view_face_is_drawn_every_frame_and_no_geometry_face_waits_long` caps the wait of every geometry face at 5 frames for straight, diagonal and standing motion. The down face (3) renders sky only, never near geometry, so its longer wait is harmless.
+- `GRID_REFL_VIEW_FACE=0 GRID_REFL_NEAR_PER_FRAME=1` restores 4.8. Check: that combination on the new exe gave 0 differing pixels against the 4.8 default exe on Le Mans, Donington and Shibuya over all frames.
+
+**Longest wait per near face** (frames, the maximum of the 60-frame age lines over 300 frames; 1 = drawn every frame). Same captures as the look table:
+
+| Track, car | 4.8 default (+X −X +Y −Y +Z −Z) | new default | view face |
+|---|---|---|---|
+| Le Mans, DBR9 | 6 6 6 89 11 11 | 3 3 3 31 4 1 | −Z |
+| Donington, middle of the grid | 10 9 6 91 6 6 | 1 4 3 32 3 3 | +X |
+| Shibuya night | 6 6 7 108 8 8 | 2 2 3 37 3 1 | −Z |
+| Milan, BMW 320si, middle of the grid | 6 6 7 103 6 6 | 3 3 3 41 3 3 | −X, then +Z |
+
+**Look.** Motion captures (`--motion-capture 250,300`, 1920x1080 at a fixed 60 fps, Enhanced, the same exe and seed for every variant), compared with "all" (`GRID_REFL_NEAR_PER_FRAME=0 GRID_REFL_FAR_EVERY=0`). Metric as in 4.8: pixels that differ from "all" by more than 24/255 per frame, frames 150–299, in the rear box (380,540 to 880,660: lamps and bumper) and the car box (300,380 to 980,700). Mean / max per frame:
+
+| Track | 4.8 default rear | new rear | 4.8 default car | new car |
+|---|---|---|---|---|
+| Le Mans, DBR9 | 251 / 1003 | **50 / 326** | 359 / 1104 | **94 / 364** |
+| Donington | 73 / 635 | **26 / 613** | 192 / 1867 | **113 / 2050** |
+| Shibuya night | 25 / 82 | **4 / 18** | 120 / 311 | **26 / 168** |
+| Milan, BMW 320si | 8 / 104 | **2 / 35** | 101 / 2706 | **38 / 2418** |
+
+- The levers alone on Le Mans (rear mean / max): view face only 127 / 514, two near faces only 106 / 707, both 50 / 326. The view face does most for the centre and right corner, the second face for the sides; the defaults take both.
+- The remaining spikes are one or two frames when an overhead object enters the reflection: the start gantry on Donington (frames 192–207, in the boot under the wing) and a bridge on Milan (frame 266, rear window). Both are as large in the 4.8 default; the up face and the far faces still lag one to three frames there (row 488).
+- Private evidence: motion crops `local/refl474/anim-{lm,don,shib}-rear.webp` (left to right: 4.8 default, view face only, new default, all), a strip `strip-lm-282-287.png`, captures `cap/fin-*` and `cap/fx-*`, metrics `look2.txt` and `look3.txt`.
+- Verdict: the new default converges toward "all"; nothing else in the look changes.
+
+**Cost.** Release exe `0AD6490639E4` with the levers set by environment (the final exe `11065EE4D90E` only changes the defaults; 0 pixels apart). RTX 4070, Enhanced, windowed, `auto_no_vsync`, autopilot, exclusive gpu lock, ABBA order. Median race FPS (render_ms / gpu_ms) of the clean second run; the first run was disturbed by other work on the PC. Private logs `local/refl474/t/`, summaries `time.log` and `time2.log`.
+
+| Track, resolution | 4.8 default | view face only | two near faces only | **new default** |
+|---|---|---|---|---|
+| Donington 2560x1440 | 64.3 (15.04 / 10.63) | 61.5 (15.75 / 10.95) | 63.4 (15.20 / 10.95) | **62.6 (15.26 / 11.00)** |
+| Shibuya night 1920x1080 | 58.8 (16.31 / 7.18) | 57.9 (16.77 / 7.26) | 57.6 (16.69 / 7.23) | **57.4 (16.80 / 7.29)** |
+| Shibuya night 2560x1440 | 58.9 (16.31 / 10.55) | 58.0 (16.43 / 10.67) | 55.6 (17.17 / 10.57) | **56.4 (16.64 / 10.66)** |
+
+- Donington 1920x1080: the new default 63.3 (15.10 / 7.46); the 4.8 default did not finish within the lock window, so there is no pair.
+- Observation: the new default costs 1.4–2.5 FPS (render +0.2–0.5 ms, GPU +0.1–0.4 ms), about the same as 4.8's change. Each extra near view costs about 0.15 ms of render CPU and 0.05–0.07 ms of GPU. Run spread is about 1 FPS, so the single-lever columns do not rank against each other.
+- As in 4.8, these runs are bound by render-thread CPU (row 452).
+
+**Platforms.** As 4.8: only where `original` reflections run (the discrete-GPU desktop default). Android and macOS default to `static`, which this change does not touch.

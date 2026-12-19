@@ -463,7 +463,7 @@ fn percentile(values: &mut [f32], p: f32) -> f32 {
 
 /// Measures the frame, decides once a second and sleeps to the pace (`Last`,
 /// on the main thread for winit's monitor).
-fn pace(
+pub(crate) fn pace(
     mut state: ResMut<RefreshPace>,
     windows: Query<&Window, With<PrimaryWindow>>,
     _main: NonSendMarker,

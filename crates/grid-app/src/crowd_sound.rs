@@ -12,9 +12,9 @@ use bevy::{
 use grid_tools::{
     ambience_audio::Mixer,
     audio_mix::{self, Table},
-    crowd_audio::{Bank, CROWD, Cells, Crowd, Event, Listener, Recoils},
+    crowd_audio::{Bank, CROWD, Cells, Crowd, Event, Listener},
     hud_audio::Sound,
-    source_vehicle::{DELTA, multi::Contacted},
+    source_vehicle::DELTA,
 };
 use std::{
     sync::{
@@ -42,7 +42,6 @@ pub(crate) struct CrowdSound {
     last: Option<(u64, u64)>,
     hushed: bool,
     events: Vec<Event>,
-    recoils: Recoils,
 }
 
 #[derive(Asset, TypePath)]
@@ -118,6 +117,7 @@ pub(crate) fn install(app: &mut App, bank: Arc<Bank>, cells: Cells, table: Optio
 }
 /// `install` without the device playback (tests).
 pub(crate) fn install_systems(app: &mut App, bank: Arc<Bank>, cells: Cells, table: Option<Arc<Table>>) {
+    crate::crowd_recoil::install(app);
     let (messages, receiver) = channel();
     let source = CrowdSource { sounds: bank.sounds.clone(), messages: Mutex::new(Some(receiver)) };
     app.insert_resource(CrowdSound {
@@ -128,11 +128,10 @@ pub(crate) fn install_systems(app: &mut App, bank: Arc<Bank>, cells: Cells, tabl
         last: None,
         hushed: false,
         events: Vec::new(),
-        recoils: Recoils::default(),
     })
     .insert_resource(PendingSource(Some(source)))
     .add_systems(Startup, start)
-    .add_systems(FixedUpdate, tick.after(super::drive_tick))
+    .add_systems(FixedUpdate, tick.after(crate::crowd_recoil::record))
     .add_systems(
         PostUpdate,
         present.after(bevy::transform::TransformSystems::Propagate),
@@ -149,6 +148,7 @@ fn start(mut commands: Commands, mut pending: ResMut<PendingSource>, mut assets:
 
 /// Once per successful vehicle tick: 0x44E220 for the player's car.
 fn tick(
+    feed: Res<crate::crowd_recoil::Feed>,
     mut sound: ResMut<CrowdSound>,
     driving: Res<super::Driving>,
     listening: super::engine_sound::Listening,
@@ -179,21 +179,8 @@ fn tick(
         forward: [pose[8], pose[9], pose[10]],
         speed: (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt(),
     };
-    // The visual crowd's frame (0x608940, 0x76A620): last tick's records broadcast, then this
-    // tick's contacts of every car are recorded (0x756E40).
-    let mut recoils = Vec::new();
-    sound.recoils.frame(DELTA, &mut recoils);
-    for r in &recoils {
+    for r in feed.broadcasts() {
         sound.crowd.recoil(r);
-    }
-    let mut record = |k: usize, impacts: Vec<(grid_tools::body_impacts::Impact, Contacted)>| {
-        for (i, other) in impacts {
-            sound.recoils.add(k, i.point, i.normal, i.impact, !matches!(other, Contacted::Car(_)));
-        }
-    };
-    match &driving.opponents {
-        Some(o) => (0..o.multi.cars.len()).for_each(|k| record(k, o.multi.contact_impacts(k))),
-        None => record(0, driving.runtime.contact_impacts()),
     }
     advance_crowd(sound, &car, &pose, &listening, DELTA);
 }
@@ -315,7 +302,8 @@ pub(crate) fn gasping(sound: &CrowdSound) -> bool {
 /// A hard wall hit at the centre of the populated cell nearest `at`, recorded as a contact of a
 /// car outside the field (tests): the next tick broadcasts it (0x76A620).
 #[cfg(test)]
-pub(crate) fn hit_wall_near(sound: &mut CrowdSound, at: [f32; 3]) {
+pub(crate) fn hit_wall_near(world: &mut World, at: [f32; 3]) {
+    let sound = world.resource::<CrowdSound>();
     let distance = |c: [f32; 3]| (0..3).map(|k| (at[k] - c[k]).powi(2)).sum::<f32>();
     let centre = sound
         .cells
@@ -325,7 +313,7 @@ pub(crate) fn hit_wall_near(sound: &mut CrowdSound, at: [f32; 3]) {
         .map(|c| c.centre)
         .min_by(|a, b| distance(*a).total_cmp(&distance(*b)))
         .expect("a populated crowd cell");
-    sound.recoils.add(usize::MAX, centre, [1., 0., 0.], 20_000., true);
+    world.resource_mut::<crate::crowd_recoil::Feed>().wall_hit(centre);
 }
 /// The nearest crowd cell to `at`: its distance and people (tests).
 #[cfg(test)]

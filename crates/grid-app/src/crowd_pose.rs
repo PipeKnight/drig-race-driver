@@ -483,8 +483,23 @@ impl Source {
         Ok(nodes)
     }
 
+    pub(crate) fn sample_palette(
+        &self,
+        prior: &[[f32; 16]],
+        channels: &[PoseChannel<'_>],
+    ) -> AnyResult<Vec<[f32; 16]>> {
+        let policy = PosePolicy::AbsoluteLocalChannelsIgnoringSourceDelta { mirrored: false };
+        let locals = self.sample_locals(prior, channels, policy)?;
+        let nodes = self.nodes_with_locals(&locals)?;
+        Ok(palette_values(&nodes, &self.names, &self.inverse, false)?.0)
+    }
+
     fn deform_nodes(&self, nodes: &[Node]) -> AnyResult<VertexBuffers> {
         let (palette, _) = palette_values(nodes, &self.names, &self.inverse, false)?;
+        self.deform_palette(&palette)
+    }
+
+    pub(crate) fn deform_palette(&self, palette: &[[f32; 16]]) -> AnyResult<VertexBuffers> {
         let mut positions = Vec::with_capacity(self.positions.len());
         let mut normals = Vec::with_capacity(self.normals.len());
         for i in 0..self.positions.len() {
@@ -493,7 +508,7 @@ impl Source {
                 self.render_normals[i],
                 &self.skin.weights[i],
                 &self.skin.joints[i],
-                &palette,
+                palette,
             )?;
             positions.push(p);
             normals.push(n);
