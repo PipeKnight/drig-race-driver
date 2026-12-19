@@ -653,8 +653,14 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
     for row in &mut skin_only {
         row.material += actors.len();
     }
+    let regular_recoil = near::recoil::reserve(
+        actors.iter_mut().flatten(), REGULAR_FRAME_VERTEX_LIMIT - regular_vertex_count,
+    );
+    let role_recoil = near::recoil::reserve(
+        uncarded_models.iter_mut(), NEAR_FRAME_VERTEX_LIMIT - near_vertex_count,
+    );
     println!(
-        "crowd_pose_banks role_vertices={near_vertex_count} regular_vertices={regular_vertex_count}"
+        "crowd_pose_banks role_vertices={near_vertex_count} regular_vertices={regular_vertex_count} role_recoil={role_recoil} regular_recoil={regular_recoil}"
     );
     actors.extend(uncarded_models.into_iter().map(Some));
     if rows.len() as u64
@@ -801,7 +807,14 @@ fn install(app: &mut App, prepared: Prepared) -> AnyResult<()> {
             update_flash.before(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
         );
     }
-    app.init_resource::<CrowdClock>()
+    crate::crowd_recoil::install(app);
+    app.init_resource::<near::recoil::History>()
+        .add_systems(
+            FixedUpdate,
+            near::recoil::record.after(crate::crowd_recoil::record)
+                .run_if(bevy::ecs::schedule::common_conditions::resource_exists::<super::Driving>),
+        )
+        .init_resource::<CrowdClock>()
         .init_resource::<NearRuntime>()
         .add_systems(
             Update,
@@ -1355,7 +1368,10 @@ struct NearRuntime {
 fn update_actors(
     mut commands: Commands,
     (prepared, clock): (Res<Prepared>, Res<CrowdClock>),
-    models: Option<Res<NearModels>>,
+    models: Option<ResMut<NearModels>>,
+    (reactions, mut meshes, stream): (
+        Res<near::recoil::History>, ResMut<Assets<Mesh>>, Option<Res<crate::mesh_stream::MeshStream>>,
+    ),
     (flag_models, mut replay): (
         Option<Res<flag_render::Installed>>,
         Option<ResMut<super::replay::Replay>>,
@@ -1375,7 +1391,7 @@ fn update_actors(
     time: Res<Time>,
     mut reported_standing: Local<bool>,
 ) {
-    let Some(models) = models else { return };
+    let Some(mut models) = models else { return };
     let (camera, projection, msaa, coverage) = *view;
     let eye = camera.translation;
     let dt = time.delta_secs();
@@ -1544,11 +1560,19 @@ fn update_actors(
         // Keep visibility above the coverage byte, page and 12-bit palette.
         let sun_visible = prepared.rows.get(index).is_none_or(|row| row.sun_visibility > 0.);
         let mesh_tag = u32::from(alpha) | appearance | (u32::from(sun_visible) << 22);
-        let Some(model) = models.0[model].as_ref().and_then(|levels| levels.get(slot)) else {
+        let group = model;
+        let Some(model) = models.0[group].as_mut().and_then(|levels| levels.get_mut(slot)) else {
             continue;
         };
         let unit_phase = f64::from(phase(index) / std::f32::consts::TAU);
-        let handle = if let Some(walker) = walker {
+        let response = reactions.age(&clock, group, position).and_then(|age| {
+            let actor = prepared.actors[group].as_ref()?;
+            let level = std::iter::once(&actor.body).chain(&actor.other_lods).nth(slot)?;
+            model.frames.response(level, age, index, &mut meshes, stream.as_deref(), position)
+        });
+        let handle = if let Some(handle) = &response {
+            handle
+        } else if let Some(walker) = walker {
             // Start the selected clip at its first key. The global, rate-scaled
             // phase rewinds with the path using the same shown race coordinate.
             model.frames.walking_frame(
@@ -2419,6 +2443,28 @@ mod tests {
                     .any(|model| model.body.has_animated_action()),
                 "{region}: no distinct source action reached the actor consumer"
             );
+            let mut meshes = Assets::<Mesh>::default();
+            let mut total = 0;
+            let mut reacting = 0;
+            for model in p.actors[..p.specs.len()].iter().flatten() {
+                let active = model.body.recoil_vertices() > 0;
+                for level in std::iter::once(&model.body).chain(&model.other_lods) {
+                    total += level.frame_vertices() + level.recoil_vertices();
+                    assert_eq!(level.recoil_vertices() > 0, active);
+                    if !active { continue; }
+                    let mut poses = level.meshes(&mut meshes);
+                    let mut pose = |age| poses.response(level, age, 0, &mut meshes, None, Vec3::ZERO);
+                    let first = pose(0.).unwrap();
+                    assert_eq!(pose(0.35), Some(first.clone()));
+                    assert!(pose(61.).is_none());
+                    let pos = |handle: &Handle<Mesh>| {
+                        meshes.get(handle).unwrap().attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap()
+                    };
+                    assert_ne!(pos(&first), pos(poses.frame(0., 0.)));
+                    reacting += 1;
+                }
+            }
+            assert!(total <= REGULAR_FRAME_VERTEX_LIMIT && reacting > 0, "{region}: {total}, {reacting}");
             assert!(p.diffuse.starts_with(b"DDS "));
             assert!(p.tint.starts_with(b"DDS "));
             assert!(
@@ -2485,7 +2531,12 @@ mod tests {
                 .map(|clip| clip.frames.len() * bank.uv.len()).sum();
             assert!(actor_reserve + used <= NEAR_FRAME_VERTEX_LIMIT);
             assert_eq!(bank.total_vertices, actor_reserve + used);
-            assert!(regular_reserve <= REGULAR_FRAME_VERTEX_LIMIT);
+            let streams = |models: &[Option<ActorModel>]| models.iter().flatten()
+                .flat_map(|m| std::iter::once(&m.body).chain(&m.other_lods))
+                .map(near::Baked::recoil_vertices).sum::<usize>();
+            assert!(actor_reserve + used + streams(role_models) <= NEAR_FRAME_VERTEX_LIMIT);
+            assert!(regular_reserve + streams(regular) <= REGULAR_FRAME_VERTEX_LIMIT);
+            assert!(streams(regular) > 0);
             assert_eq!(bank.groups.len(), roles);
             assert_eq!(bank.clips.len(), 1 + roles * 3);
 

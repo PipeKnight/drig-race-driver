@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1598](log/F1598.md) | 2026-12-19 | Stream local crowd reactions to vehicle impacts |
 | [F1597](log/F1597.md) | 2026-12-18 | Input-to-display latency trace and matrix |
 | [F1596](log/F1596.md) | 2026-12-18 | Smooth near reflections: view face every frame and two near faces (row 474) |
 | [F1595](log/F1595.md) | 2026-12-18 | Row 469: wgpu command census per pass label |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1541](log/F1541.md) | 2026-12-15 | Identify the Charger metal shadow and trace chase bloom stores |
 | [F1540](log/F1540.md) | 2026-12-14 | Check cockpit 10 against six matched camera views |
 | [F1539](log/F1539.md) | 2026-12-17 | Lamp transfer scissor and lamp replay GPU spans |
-| [F1538](log/F1538.md) | 2026-12-17 | Main CI Clippy: grid-world eq_op, screen AO view alias, decal wet inputs |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

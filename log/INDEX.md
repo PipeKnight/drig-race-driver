@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1598](F1598.md) | 2026-12-19 | Stream local crowd reactions to vehicle impacts |
 | [F1597](F1597.md) | 2026-12-18 | Input-to-display latency trace and matrix |
 | [F1596](F1596.md) | 2026-12-18 | Smooth near reflections: view face every frame and two near faces (row 474) |
 | [F1595](F1595.md) | 2026-12-18 | Row 469: wgpu command census per pass label |

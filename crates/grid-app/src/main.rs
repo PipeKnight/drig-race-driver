@@ -49,6 +49,7 @@ mod foundation_front_audit;
 mod foundation_backing;
 mod foundation_backing_audit;
 mod crowd_billboards;
+mod crowd_recoil;
 mod crowd_pairs;
 mod crowd_population;
 mod crowd_preview;

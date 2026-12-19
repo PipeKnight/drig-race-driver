@@ -1180,6 +1180,47 @@ transition. Returning to idle hides the rod and releases the panel mesh;
 the next cue initializes a new fold at the current hand. This is a
 presentation decision, not a reconstruction of native duty flags.
 
+### Local reactions to vehicle impacts
+
+The visual trigger is a contact, not a playing sound. `0x76A620`
+broadcasts the preceding frame's qualifying records with a radius of
+5 m. In addition to constructing the message consumed by audio,
+`0x764A40` searches cells, checks individual placement distance and
+selects a recoil slot. `0x759B10` reads `numRandomAnims`,
+`numRecoilInstances` and `numRecoilsPerInstance`. In the animation job
+setup (`0x76EA20`), the first Danger slot follows idle and the random
+actions. The unpropped selectors have 15 Danger leaves across spectators,
+leaners and officials. This is separate from the flag official's race
+danger action and from sustained excitement.
+
+`crowd_recoil::Feed` owns the existing contact aggregator for all cars.
+It advances once per successful driving tick, even without audio. Only the
+audio consumer uses the static-wall flag to qualify a gasp. A restart
+clears pending records. The visual consumer checks the strict 3D radius
+against the standing placement, independent of visibility, then checks
+again at display time. Thus an actor entering the view during a reaction
+joins it at the shown time. A replay reads prior cues without broadcasting
+new ones; a rewind drops future cues. Keep at most 16,384 starts per group
+in the current scene. This history is not part of an exported replay.
+
+The enabled standing maps request one concurrent instance and one to
+four variants. One group can start a wave for all contacts on a tick.
+The port holds its slot for the longest admitted clip, picks a variant by
+stable placement index, blends at both ends using the ordinary action
+envelope and resumes the normal timeline. These are port choices; native
+random order, release and interruption times have not been verified.
+Walking actors, seated groups with zero slots, distant cards and flag
+actions do not take standing reaction poses.
+
+The pose budget is tight on some layouts. For example Milan route 0
+already uses 312,500 of 320,000 regular vertices. Baking a full vertex
+sequence for every reaction could displace a whole actor type. Retain
+joint matrices instead. Reserve one streamed mesh per admitted variant
+and detail level after the ordinary actors and flag clips. All levels must
+agree on clip ordinals. Admit the first variant across groups before
+spending spare space on additional variants. Skin only when a visible
+actor needs a different sample; actors showing it share the same mesh.
+
 ### Native cloth solver tap
 
 Static inspection joins the allocated wrapper to the exact solver through
