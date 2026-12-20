@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1627](F1627.md) | 2026-12-20 | Archive the cold OpenCode cockpit captures to the HSE cloud |
 | [F1626](F1626.md) | 2026-12-20 | Measure the post-overlap frame budget and native coverage cost |
 | [F1625](F1625.md) | 2026-12-20 | Measure hand flag presentation during moving attachments |
 | [F1624](F1624.md) | 2026-12-20 | Keep race overlays readable and hide them with the driving HUD |
