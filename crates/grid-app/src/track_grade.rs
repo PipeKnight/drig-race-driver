@@ -499,6 +499,8 @@ struct Pipeline {
     motion_ms: Option<(BindGroupLayoutDescriptor, CachedRenderPipelineId)>,
     #[cfg(target_os = "macos")]
     motion_thin: Option<CachedRenderPipelineId>,
+    #[cfg(target_os = "macos")]
+    packed: Option<CachedRenderPipelineId>,
 }
 
 fn initialize(
@@ -535,7 +537,11 @@ fn initialize(
             fragment: Some(FragmentState {
                 shader: SHADER,
                 entry_point: Some(stage.name.into()),
-                shader_defs: if stage.name == "swig_ms" { vec!["SWIG_MS".into()] } else { vec![] },
+                shader_defs: match (stage.name, stage.format) {
+                    ("swig_ms", _) => vec!["SWIG_MS".into()],
+                    ("cheap_final_merge", TextureFormat::Rgba8Unorm) => vec!["PACKED_GRADE".into()],
+                    _ => vec![],
+                },
                 targets: vec![Some(ColorTargetState {
                     format: stage.format,
                     blend: None,
@@ -554,6 +560,10 @@ fn initialize(
     });
     commands.insert_resource(Pipeline {
         motion_ms,
+        #[cfg(target_os = "macos")]
+        packed: crate::spatial::packed_grade().then(|| {
+            queue(Stage { name: "cheap_final_merge", format: TextureFormat::Rgba8Unorm }, &layout)
+        }),
         #[cfg(target_os = "macos")]
         motion_thin: crate::spatial::selective().then(|| queue(Stage { name: "swig_thin", format: SCENE_CODE_FORMAT }, &layout)),
         layout,
@@ -893,8 +903,12 @@ fn draw(
         return;
     }
     #[cfg(target_os = "macos")]
+    let packed = pipeline.packed.and_then(|id| cache.get_render_pipeline(id));
+    #[cfg(target_os = "macos")]
     let early = if swig.is_some() && *msaa == Msaa::Off {
-        reconstruct.before_grade(&mut ctx, view, frame.0, target.main_texture(), prepass)
+        reconstruct.before_grade(
+            &mut ctx, view, frame.0, target.main_texture(), prepass, packed.is_some(),
+        )
     } else {
         None
     };
@@ -973,6 +987,12 @@ fn draw(
     };
     #[cfg(not(target_os = "macos"))]
     let early: Option<(TextureView, TextureView, UVec2)> = None;
+    #[cfg(target_os = "macos")]
+    let merge = match (&early, packed) {
+        (Some((_, dst, _)), Some(shader))
+            if dst.texture().format() == TextureFormat::Rgba8UnormSrgb => shader,
+        _ => merge,
+    };
     let (source, destination) = if let Some((src, dst, _)) = &early {
         (src, dst)
     } else {

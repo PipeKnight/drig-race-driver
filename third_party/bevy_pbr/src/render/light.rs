@@ -1808,7 +1808,10 @@ pub fn prepare_lights(
 
             // Shadow enabled lights are second
             let mut num_cascades = 0;
-            if light.shadow_maps_enabled {
+            // DRIG patch: a view without cascade frusta (the cockpit mirror)
+            // still takes directional light. Leave both its shadow flag and
+            // cascade count clear so the per-view pass below skips it too.
+            if light.shadow_maps_enabled && light.frusta.contains_key(&entity) {
                 let cascades = light
                     .cascade_shadow_config
                     .bounds

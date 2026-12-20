@@ -106,11 +106,25 @@ pub fn frame_work(interval_ms: f32, slept_ms: f32, acquire_ms: f32) -> f32 {
 #[derive(Default)]
 struct Anchor {
     hold: u8,
+    /// Successive drawable waits beyond the queue noise floor.
+    waits: u8,
     /// Re-anchors since the last report.
     count: u32,
 }
 
 impl Anchor {
+    /// An isolated Metal stall (for example refreshing the sky probe)
+    /// is not evidence that the drawable queue remains full. Require a
+    /// wait on three successive frames before delaying the 60 Hz timer.
+    fn sustained(&mut self, acquire: f32) -> f32 {
+        if acquire > ANCHOR_MS {
+            self.waits = self.waits.saturating_add(1);
+        } else {
+            self.waits = 0;
+        }
+        if self.waits >= 3 { acquire } else { 0. }
+    }
+
     /// The deadline after `next` once the last frame waited `acquire_ms`.
     fn next(&mut self, next: Instant, acquire_ms: f32, period: Duration) -> Instant {
         if self.hold > 0 {
@@ -347,6 +361,7 @@ pub struct RefreshPace {
     intervals: Vec<f32>,
     work: Vec<f32>,
     anchor: Anchor,
+    sustained_waits: bool,
 }
 
 impl RefreshPace {
@@ -364,6 +379,8 @@ impl RefreshPace {
             intervals: Vec::with_capacity(256),
             work: Vec::with_capacity(256),
             anchor: Anchor::default(),
+            sustained_waits: cfg!(target_os = "macos")
+                && crate::dev::var("GRID_METAL_PACE_WAITS").as_deref() != Ok("0"),
         }
     }
 
@@ -537,6 +554,7 @@ impl RefreshPace {
             state.work.clear();
         }
         let Some(hz) = state.target_hz() else {
+            state.anchor.waits = 0;
             state.due = None;
             state.slept = Duration::ZERO;
             return Duration::ZERO;
@@ -544,7 +562,13 @@ impl RefreshPace {
         let period = Duration::from_secs_f32(1. / hz);
         let (sleep, next) = crate::render_scale::pace(now, state.due, period);
         state.slept = sleep;
-        state.due = Some(state.anchor.next(next, acquire, period));
+        let correction = if state.sustained_waits && state.pace_hz() == Some(hz) && (59. ..=61.).contains(&hz) {
+            state.anchor.sustained(acquire)
+        } else {
+            state.anchor.waits = 0;
+            acquire
+        };
+        state.due = Some(state.anchor.next(next, correction, period));
         sleep
     }
 }
@@ -750,6 +774,18 @@ mod tests {
         assert_eq!(run(&mut p, 120., 3, 15.3, 15.3), 60.);
         assert_eq!(run(&mut p, 120., 120, 16.9, frame_work(25., 1., 10.)), 60.);
         assert_eq!(run(&mut p, 120., 2, 16.9, 25. - 1.), 120.);
+    }
+
+    #[test]
+    fn transient_drawable_wait_does_not_move_the_clock() {
+        let mut a = Anchor::default();
+        for wait in [7., 8., 0.1, 4., 0., 2., 4.] {
+            assert_eq!(a.sustained(wait), 0.);
+        }
+        assert_eq!(a.sustained(6.), 6.);
+        assert_eq!(a.sustained(3.), 3.);
+        assert_eq!(a.sustained(ANCHOR_MS), 0.);
+        assert_eq!(a.sustained(5.), 0.);
     }
 
     #[test]

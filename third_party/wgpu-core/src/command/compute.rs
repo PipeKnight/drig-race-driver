@@ -755,6 +755,25 @@ pub(super) fn encode_compute_pass(
         ..
     } = state;
 
+    // DRIG: as in encode_render_pass, Metal's buffer and texture
+    // transitions are no-ops. Keep the tracker update, but don't submit a
+    // separate empty buffer. Discard fixups need a real clear *before*
+    // the compute pass, so always use the original path for those.
+    #[cfg(all(target_os = "macos", feature = "std"))]
+    if device.backend() == wgt::Backend::Metal
+        && pending_discard_init_fixups.is_empty()
+        && skip_empty_metal_compute_prepass()
+    {
+        CommandEncoder::insert_barriers_from_tracker(
+            parent_state.raw_encoder.raw.as_mut(),
+            parent_state.tracker,
+            &intermediate_trackers,
+            parent_state.snatch_guard,
+        );
+        parent_state.raw_encoder.close().map_pass_err(pass_scope)?;
+        return Ok(());
+    }
+
     // Stop the current command encoder.
     parent_state.raw_encoder.close().map_pass_err(pass_scope)?;
 
@@ -789,6 +808,12 @@ pub(super) fn encode_compute_pass(
         .map_pass_err(pass_scope)?;
 
     Ok(())
+}
+
+#[cfg(all(target_os = "macos", feature = "std"))]
+fn skip_empty_metal_compute_prepass() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("GRID_METAL_SKIP_EMPTY_COMPUTE").as_deref() != Ok("0"))
 }
 
 fn set_pipeline(

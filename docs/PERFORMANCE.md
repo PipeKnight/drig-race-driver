@@ -8,6 +8,9 @@ Machine: Intel i7-12700 (8 P-cores + 4 E-cores, 20 logical processors), Windows 
 1.99.0, Bevy 0.19.1, release profile. The PC was shared with other sessions throughout, and
 part of the time the owner was playing a game; see "Measurement noise".
 
+See [Rendering architecture and frame pacing](GRAPHICS_ARCHITECTURE.md) for GPU work,
+Metal synchronization and the M4 race benchmarks.
+
 Landing rule (owner, 17 December 2026): a change lands when it saves measured CPU time per
 frame, on any thread, even when the frame rate on this PC does not move (other machines are
 limited elsewhere). Its results must stay identical: bit-identical simulation and the same

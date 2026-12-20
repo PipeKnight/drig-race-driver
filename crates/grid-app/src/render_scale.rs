@@ -837,11 +837,19 @@ fn present_spatial(
 /// Windowed runs only (offscreen captures keep their own image target).
 pub fn install(app: &mut App, profile: &crate::settings::Settings) {
     let height = profile.video_render_height();
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    crate::sky_filter::install(app);
     #[cfg(target_os = "macos")]
     {
         crate::spatial::install(app);
-        app.add_systems(PostUpdate, (crate::spatial::prepare_camera, present_spatial)
-            .after(apply).before(bevy::ui::UiSystems::Prepare));
+        app.add_systems(
+            PostUpdate,
+            (
+                crate::spatial::select_draw_path.run_if(resource_exists::<crate::Driving>),
+                crate::spatial::prepare_camera,
+                present_spatial,
+            ).after(apply).before(bevy::ui::UiSystems::Prepare),
+        );
     }
     let dynamic = auto_dynamic(height);
     if let Some(d) = &dynamic {

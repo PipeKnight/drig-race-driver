@@ -144,6 +144,7 @@ impl Scaler {
 pub(crate) struct Spatial {
     input: Handle<Image>,
     output: Handle<Image>,
+    packed: Option<PackedGrade>,
     ready: Arc<AtomicBool>,
     unsupported: Arc<AtomicBool>,
     cut: bool,
@@ -151,7 +152,47 @@ pub(crate) struct Spatial {
     sharpen: bool,
 }
 
+// Early Type2 already rounds RGB to display codes. Write those bytes through
+// a UNORM view and let the display material sample the default sRGB view.
+// The late MetalFX path still needs its writable floating-point target.
+#[derive(Clone)]
+struct PackedGrade {
+    image: Handle<Image>,
+    active: Arc<AtomicBool>,
+}
+
+impl PackedGrade {
+    fn new(screen: UVec2, images: &mut Assets<Image>, previous: Option<&Self>) -> Self {
+        let image = match previous {
+            Some(old) => old.image.clone(),
+            None => {
+                let mut image = Image::new_target_texture(
+                    screen.x,
+                    screen.y,
+                    TextureFormat::Rgba8UnormSrgb,
+                    None,
+                );
+                image.texture_descriptor.view_formats = &[TextureFormat::Rgba8Unorm];
+                images.add(image)
+            }
+        };
+        Self {
+            image,
+            active: default(),
+        }
+    }
+}
+
 impl Spatial {
+    /// Developer experiment for Spatial. Finishing commands earlier also
+    /// increased drawable waits, so leave normal frame scheduling alone.
+    pub(crate) fn split_commands(&self) -> bool {
+        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        !self.temporal
+            && !self.unsupported.load(Ordering::Acquire)
+            && *ENABLED.get_or_init(|| crate::dev::var("GRID_METAL_SPLIT").as_deref() == Ok("1"))
+    }
+
     pub(crate) fn temporal_failed(&self) -> bool {
         self.temporal && self.unsupported.load(Ordering::Acquire)
     }
@@ -187,9 +228,14 @@ impl Spatial {
                 images.add(target)
             }
         };
+        let packed = (temporal && packed_grade() && !late_temporal()).then(|| {
+            let old = previous.filter(|old| old.output == output);
+            PackedGrade::new(screen, images, old.and_then(|fx| fx.packed.as_ref()))
+        });
         Self {
             input,
             output,
+            packed,
             ready: default(),
             unsupported: default(),
             cut: true,
@@ -200,7 +246,12 @@ impl Spatial {
 
     pub(crate) fn presentation(&self) -> (&Handle<Image>, bool) {
         if self.ready.load(Ordering::Acquire) {
-            (&self.output, self.sharpen)
+            let image = self
+                .packed
+                .as_ref()
+                .filter(|grade| grade.active.load(Ordering::Acquire))
+                .map_or(&self.output, |grade| &grade.image);
+            (image, self.sharpen)
         } else {
             (&self.input, false)
         }
@@ -222,6 +273,7 @@ pub(crate) struct Early {
 }
 
 struct LinearScene {
+    codes: Option<bevy::render::render_resource::TextureView>,
     output: TextureId,
     input_size: wgpu::Extent3d,
     scaler: Scaler,
@@ -250,6 +302,7 @@ impl Reconstruct<'_, '_> {
         frame: u32,
         input: &Texture,
         prepass: Option<&ViewPrepassTextures>,
+        pack: bool,
     ) -> Option<(
         bevy::render::render_resource::TextureView,
         bevy::render::render_resource::TextureView,
@@ -264,6 +317,10 @@ impl Reconstruct<'_, '_> {
             return None;
         }
         let output = self.gpu.get(&fx.output)?;
+        let packed = match &fx.packed {
+            Some(grade) => Some(self.gpu.get(&grade.image)?),
+            None => None,
+        };
         let size = output.texture.size();
         let create = self
             .cache
@@ -303,6 +360,12 @@ impl Reconstruct<'_, '_> {
                 input_size: input.size(),
                 scaler: Scaler::new(input, &resolved, true)?,
                 resolved: surface,
+                codes: packed.map(|image| {
+                    image.texture.create_view(&wgpu::TextureViewDescriptor {
+                        format: Some(TextureFormat::Rgba8Unorm),
+                        ..default()
+                    })
+                }),
                 last: view.world_from_view,
             });
         }
@@ -328,9 +391,16 @@ impl Reconstruct<'_, '_> {
         }
         self.state.done = Some((entity, frame));
         scene.last = view.world_from_view;
+        let codes = scene.codes.as_ref().filter(|_| pack);
+        if let Some(grade) = &fx.packed {
+            let was_active = grade.active.swap(codes.is_some(), Ordering::AcqRel);
+            if codes.is_some() && !was_active {
+                println!("metalfx temporal_grade packed=true");
+            }
+        }
         Some((
             scene.resolved.clone(),
-            output.texture_view.clone(),
+            codes.unwrap_or(&output.texture_view).clone(),
             UVec2::new(size.width, size.height),
         ))
     }
@@ -363,6 +433,9 @@ fn encode(
         *cache = None;
         spatial.ready.store(true, Ordering::Release);
         return;
+    }
+    if let Some(grade) = &spatial.packed {
+        grade.active.store(false, Ordering::Release);
     }
     let (Some(input), Some(output)) = (images.get(&spatial.input), images.get(&spatial.output))
     else {
@@ -438,6 +511,11 @@ pub(crate) fn install(app: &mut App) {
             .init_resource::<Early>()
             .add_systems(Core3d, encode.after(upscaling));
     }
+}
+
+pub(crate) fn packed_grade() -> bool {
+    static PACKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *PACKED.get_or_init(|| crate::dev::var("GRID_PACKED_GRADE").as_deref() != Ok("0"))
 }
 
 // Keep the previous ordering available for developer comparisons. A view
@@ -610,6 +688,44 @@ type RaceCameras<'w, 's> = Query<
     With<crate::ViewerCamera>,
 >;
 
+// Keep the float-only Temporal comparison on its original indirect path.
+// The packed path and Spatial both use direct draws by default.
+fn direct_draws(temporal: bool, packed: bool, setting: Option<&str>) -> bool {
+    match setting {
+        Some("0") => false,
+        Some("1") => true,
+        _ => !temporal || packed,
+    }
+}
+
+// wgpu 29 on Metal loops over every draw in a multi-draw indirect
+// command. For scaled MetalFX races keep Bevy's GPU instance preparation, but
+// submit the batches directly. Choose once per viewer, before extraction.
+// Shadow views live with this camera, even across render target changes.
+pub(crate) fn select_draw_path(
+    mut commands: Commands,
+    adapter: Option<Res<bevy::render::renderer::RenderAdapterInfo>>,
+    viewers: Query<(Entity, &Spatial), Added<crate::ViewerCamera>>,
+) {
+    for (entity, fx) in &viewers {
+        if adapter
+            .as_ref()
+            .is_none_or(|info| info.backend != wgpu::Backend::Metal)
+        {
+            continue;
+        }
+        let setting = crate::dev::var("GRID_METAL_DIRECT_DRAWS").ok();
+        let direct = direct_draws(fx.temporal, fx.packed.is_some(), setting.as_deref());
+        if direct {
+            commands
+                .entity(entity)
+                .insert(bevy::render::view::NoIndirectDrawing);
+        }
+        let mode = if fx.temporal { "temporal" } else { "spatial" };
+        println!("metalfx {mode}_direct_draws={direct}");
+    }
+}
+
 // Only change the race camera. Keep existing prepasses and restore MSAA
 // when the player switches back to native resolution.
 pub(crate) fn prepare_camera(
@@ -703,6 +819,19 @@ pub(crate) fn prepare_camera(
 mod tests {
     use super::*;
     #[test]
+    fn direct_draws_default_to_spatial_and_packed_temporal() {
+        for (temporal, packed, expected) in [
+            (true, false, false),
+            (true, true, true),
+            (false, false, true),
+        ] {
+            assert_eq!(direct_draws(temporal, packed, None), expected);
+            assert!(direct_draws(temporal, packed, Some("1")));
+            assert!(!direct_draws(temporal, packed, Some("0")));
+        }
+    }
+
+    #[test]
     fn failed_temporal_replaces_float_output_and_restores_smaa() {
         let mut app = App::new();
         app.insert_resource(Coverage::Single)
@@ -732,6 +861,30 @@ mod tests {
         next.unsupported.store(true, Ordering::Release);
         assert!(!next.temporal_failed());
         assert_eq!(next.presentation(), (&next.input, false));
+    }
+
+    #[test]
+    fn packed_grade_only_presents_completed_codes_and_reuses_storage() {
+        let mut images = Assets::<Image>::default();
+        let size = UVec2::new(32, 32);
+        let mut fx = Spatial::new(default(), size, &mut images, None, true);
+        let grade = PackedGrade::new(size, &mut images, None);
+        fx.packed = Some(grade.clone());
+        let desc = &images.get(&grade.image).unwrap().texture_descriptor;
+        assert_eq!(desc.format, TextureFormat::Rgba8UnormSrgb);
+        assert_eq!(desc.view_formats, &[TextureFormat::Rgba8Unorm]);
+        assert_eq!(fx.presentation(), (&fx.input, false));
+        fx.ready.store(true, Ordering::Release);
+        assert_eq!(fx.presentation().0, &fx.output);
+        grade.active.store(true, Ordering::Release);
+        assert_eq!(fx.presentation().0, &grade.image);
+        let next = PackedGrade::new(size, &mut images, Some(&grade));
+        assert_eq!(next.image, grade.image);
+        assert!(!next.active.load(Ordering::Acquire));
+        grade.active.store(false, Ordering::Release);
+        assert_eq!(fx.presentation().0, &fx.output);
+        let spatial = Spatial::new(default(), size, &mut images, Some(&fx), false);
+        assert!(spatial.packed.is_none());
     }
 
     #[test]
@@ -774,6 +927,7 @@ mod tests {
         let fx = Spatial {
             input: default(),
             output: default(),
+            packed: None,
             ready: default(),
             unsupported: default(),
             cut: true,
@@ -805,6 +959,7 @@ mod tests {
         let fx = Spatial {
             input: default(),
             output: default(),
+            packed: None,
             ready: default(),
             unsupported: default(),
             cut: true,
@@ -850,6 +1005,7 @@ mod tests {
         let fx = Spatial {
             input: default(),
             output: default(),
+            packed: None,
             ready: default(),
             unsupported: default(),
             cut: true,
@@ -905,6 +1061,7 @@ mod tests {
         let fx = Spatial {
             input: default(),
             output: default(),
+            packed: None,
             ready: default(),
             unsupported: default(),
             cut: true,

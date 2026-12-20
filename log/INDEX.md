@@ -1512,9 +1512,26 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G478](G0478.md) | 2026-12-19 | Stage sky lighting before a height or distance crossing on Metal |
+| [G477](G0477.md) | 2026-12-19 | Cache daylight on Windows and smooth sky refresh and mesh uploads on macOS |
+| [G476](G0476.md) | 2026-12-19 | Measure Metal display intervals through camera changes and cockpit depth trials |
+| [G475](G0475.md) | 2026-12-19 | Skip empty mirror cascades and warm hidden reflection overlays on macOS |
+| [G474](G0474.md) | 2026-12-19 | Warm Metal cockpit pipelines and measure Temporal frame pacing on hills |
+| [G473](G0473.md) | 2026-12-19 | Reuse the filtered atmosphere on Metal during steady daylight races |
+| [G472](G0472.md) | 2026-12-18 | Measure motion sampling, final colour and paired lens replay on Metal |
+| [G471](G0471.md) | 2026-12-18 | Pack Temporal display codes and pair them with direct Metal draws |
+| [G470](G0470.md) | 2026-12-18 | Measure direct Metal draws with Temporal and project interior bounds once |
 | [G469](G0469.md) | 2026-12-18 | Prefer MetalFX Temporal on scaled macOS views with Spatial fallback |
 | [G468](G0468.md) | 2026-12-18 | Align MetalFX Temporal jitter and reconstruct before Type2 |
 | [G467](G0467.md) | 2026-12-18 | Separate static vehicle sky reflections and stabilize thin SMAA details |
+| [G466](G0466.md) | 2026-12-17 | Keep the optical batch sets for direct draws on Metal |
+| [G465](G0465.md) | 2026-12-17 | Skip replaced road lighting on macOS |
+| [G464](G0464.md) | 2026-12-17 | Measure world bounds, cascade culling and fixed shadow taps on Metal |
+| [G463](G0463.md) | 2026-12-17 | Separate the Metal experiments and measure Enhanced effects and cloth streaming |
+| [G462](G0462.md) | 2026-12-17 | Measure Metal optical passes and isolate display and command costs |
+| [G461](G0461.md) | 2026-12-17 | Separate crowd topology from frame updates and plan renderer changes |
+| [G460](G0460.md) | 2026-12-17 | Keep Metal drawable waits out of parallel simulation jobs |
+| [G459](G0459.md) | 2026-12-17 | Reduce Metal pre-pass buffers and batch scaled optical transfers |
 | [G458](G0458.md) | 2026-12-16 | Keep the camera clear of the moving player car on view changes |
 | [G457](G0457.md) | 2026-12-16 | Synchronize opponent finish layers at LOD changes |
 | [G456](G0456.md) | 2026-12-16 | Mac Retina MetalFX and bounded optical transfers |

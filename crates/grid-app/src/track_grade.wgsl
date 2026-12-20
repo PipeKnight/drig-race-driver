@@ -430,5 +430,9 @@ fn grade_merge(pixel_uv: vec2<f32>, exposed: vec3<f32>, alpha: f32, no_blur: boo
     let vignette_weight = fx.tint.w * z * z * (3.0 - 2.0 * z);
     let shaded = mix(tinted, fx.vignette.rgb, vignette_weight);
     let graded = clamp(shaded * fx.balance.x + fx.balance.y, vec3(0.0), vec3(fx.balance.z));
+#ifdef PACKED_GRADE
+    return vec4(source_display_codes(graded), alpha);
+#else
     return vec4(to_linear(source_display_codes(graded)), alpha);
+#endif
 }

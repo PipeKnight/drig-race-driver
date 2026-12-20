@@ -792,15 +792,11 @@ fn grid_kernel(car: bool, uv: vec2<f32>, depth: f32, array_index: i32, angle: f3
     if (car) {
         let scale = radius * vec2(s, c);
         lit = sample_shadow_map_hardware(uv, depth, array_index);
-        for (var i = 0; i < 7; i++) {
-            lit += sample_shadow_map_hardware(uv + scale * GRID_CAR_TAPS[i], depth, array_index);
-        }
+        GRID_CAR_SUM
         return lit * 0.125;
     }
     let scale = radius * vec2(s + c, c - s);
-    for (var i = 0; i < 4; i++) {
-        lit += sample_shadow_map_hardware(uv + scale * GRID_WORLD_TAPS[i], depth, array_index);
-    }
+    GRID_WORLD_SUM
     return lit * 0.25;
 }
 
@@ -956,8 +952,22 @@ type Filter = (u32, f32, f32, u32);
 #[derive(Resource)]
 struct LayoutQuality(Quality);
 
+/// Metal benefits from literal indices into the constant tap arrays. Expand
+/// just the taps, keeping the outer 3x3 tent, sampling order and weights.
+/// Generate both paths from the same expression once at shader setup.
+fn tap_sum(array: &str, count: u32, fixed: bool) -> String {
+    let sample = |index: &str| {
+        format!("lit += sample_shadow_map_hardware(uv + scale * {array}[{index}], depth, array_index);")
+    };
+    if fixed {
+        (0..count).map(|i| sample(&i.to_string())).collect::<Vec<_>>().join("\n")
+    } else {
+        format!("for (var i = 0; i < {count}; i++) {{ {} }}", sample("i"))
+    }
+}
+
 /// Bevy's `fetch_directional_shadow` with the layout's head, or why not.
-fn patch(source: &str, (mode, soft, car_soft, bias): Filter) -> Result<String, &'static str> {
+fn patch(source: &str, (mode, soft, car_soft, bias): Filter, fixed: bool) -> Result<String, &'static str> {
     if source.matches(BEVY_FETCH).count() != 1 {
         return Err("pinned Bevy fetch_directional_shadow absent or ambiguous");
     }
@@ -965,6 +975,8 @@ fn patch(source: &str, (mode, soft, car_soft, bias): Filter) -> Result<String, &
         return Err("pinned Bevy shadow_sampling import absent or ambiguous");
     }
     let fetch = LAYOUT_FETCH
+        .replace("GRID_CAR_SUM", &tap_sum("GRID_CAR_TAPS", 7, fixed))
+        .replace("GRID_WORLD_SUM", &tap_sum("GRID_WORLD_TAPS", 4, fixed))
         .replace("GRID_FILTER_VALUE", &mode.to_string())
         .replace("GRID_SOFT_VALUE", &format!("{soft:?}"))
         .replace("GRID_CAR_SOFT_VALUE", &format!("{car_soft:?}"))
@@ -972,7 +984,12 @@ fn patch(source: &str, (mode, soft, car_soft, bias): Filter) -> Result<String, &
     Ok(source.replacen(BEVY_IMPORT, LAYOUT_IMPORT, 1).replacen(BEVY_FETCH, &fetch, 1))
 }
 
-fn patch_shader(mut shaders: ResMut<Assets<Shader>>, quality: Res<LayoutQuality>, mut done: Local<bool>) {
+fn patch_shader(
+    mut shaders: ResMut<Assets<Shader>>,
+    quality: Res<LayoutQuality>,
+    adapter: Option<Res<bevy::render::renderer::RenderAdapterInfo>>,
+    mut done: Local<bool>,
+) {
     if *done {
         return;
     }
@@ -997,10 +1014,13 @@ fn patch_shader(mut shaders: ResMut<Assets<Shader>>, quality: Res<LayoutQuality>
         return;
     };
     let (mode, soft, car_soft, bias) = filter(quality.0);
-    match patch(source, (mode, soft, car_soft, bias)) {
+    let fixed = cfg!(target_os = "macos")
+        && adapter.is_some_and(|info| info.backend == wgpu::Backend::Metal)
+        && !crate::dev::var("GRID_METAL_SHADOW_TAPS").is_ok_and(|v| v == "0");
+    match patch(source, (mode, soft, car_soft, bias), fixed) {
         Ok(source) => {
             shader.source = Source::Wgsl(source.into());
-            println!("shadow_layout patched=true bevy=0.19.1 maps=3 car_map=cascade0 filter={mode} soft={soft} car_soft={car_soft} bias={bias}");
+            println!("shadow_layout patched=true bevy=0.19.1 maps=3 car_map=cascade0 filter={mode} soft={soft} car_soft={car_soft} bias={bias} fixed_taps={fixed}");
         }
         Err(error) => eprintln!("shadow_layout patched=false reason={error}"),
     }
@@ -1166,16 +1186,36 @@ mod tests {
     }
 
     #[test]
+    fn fixed_taps_preserve_the_kernel_and_tent() {
+        let source = format!("{BEVY_IMPORT}{BEVY_FETCH}");
+        let layout = (1, 1., 1., 1);
+        let mut expanded = patch(&source, layout, false).unwrap();
+        let fixed = patch(&source, layout, true).unwrap();
+        for (array, count) in [("GRID_CAR_TAPS", 7), ("GRID_WORLD_TAPS", 4)] {
+            let loop_body = tap_sum(array, count, false);
+            assert_eq!(expanded.matches(&loop_body).count(), 1);
+            let taps = (0..count)
+                .map(|i| format!("lit += sample_shadow_map_hardware(uv + scale * {array}[{i}], depth, array_index);"))
+                .collect::<Vec<_>>();
+            expanded = expanded.replace(&loop_body, &taps.join("\n"));
+        }
+        assert_eq!(fixed, expanded);
+        assert!(fixed.contains("lit = sample_shadow_map_hardware(uv, depth, array_index);"));
+        assert!(fixed.contains("return lit / 16.0;"));
+        assert!(!fixed.contains("_TAPS[i]"));
+    }
+
+    #[test]
     fn the_patch_replaces_one_exact_head() {
         let source = format!("{BEVY_IMPORT}before\n{BEVY_FETCH}    var shadow = 1.0;\n    return shadow;\n}}\nafter");
-        let patched = patch(&source, (1, 1., 1., 1)).unwrap();
+        let patched = patch(&source, (1, 1., 1., 1), false).unwrap();
         assert!(patched.contains("fn grid_world_shadow("));
         assert!(patched.contains("return min(car, world);"));
         assert!(patched.contains(LAYOUT_IMPORT));
         assert!(!patched.contains("_VALUE"));
-        assert!(patch(&patched, (1, 1., 1., 1)).is_err());
-        assert!(patch(&format!("{BEVY_IMPORT}{BEVY_FETCH}{BEVY_FETCH}"), (1, 1., 1., 1)).is_err());
-        assert!(patch(BEVY_FETCH, (1, 1., 1., 1)).is_err());
+        assert!(patch(&patched, (1, 1., 1., 1), false).is_err());
+        assert!(patch(&format!("{BEVY_IMPORT}{BEVY_FETCH}{BEVY_FETCH}"), (1, 1., 1., 1), false).is_err());
+        assert!(patch(BEVY_FETCH, (1, 1., 1., 1), false).is_err());
     }
 
 
