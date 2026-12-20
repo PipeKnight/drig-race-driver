@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1617](F1617.md) | 2026-12-19 | Archive the perf session's finished studies to the HSE cloud |
 | [F1616](F1616.md) | 2026-12-20 | Hold cinematic time until scene shadows return |
 | [F1615](F1615.md) | 2026-12-20 | Check timed endurance finishes and both directions of single-run races |
 | [F1614](F1614.md) | 2026-12-20 | Compare SMAA CPU timings under measured desktop load |
