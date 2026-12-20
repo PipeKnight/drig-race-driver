@@ -99,6 +99,14 @@ Pro Touge now uses the `pro_touge` AI section [D] (headless `grid-opponent-race`
   With the derby section on route 8, 11 of the 12 stopped cars stood within 17 m of (790, 174, 570), the stadium crossing; the twelfth stopped at (810, 174, 613). They were mostly in `RecoverTbone`, `Avoid` or `Recovery` behaviour, upright (up y 1.00).
 - **Derby soak** seeds 33..36: 4/4 pass (5,000 ticks; up to 16 prop breaks and 232 world bodies).
 - **Asset test** `player_reset::tests::a_flipped_derby_car_is_disqualified_not_reset`: the stock car flipped on the route-8 grid is disqualified (not placed), stays on its roof, and its controls are disabled on the next tick.
+- **Race Day window, route 8** (F1615): 12 stock cars,
+  six laps, back slot, AI-driven player. After a rollover the reset trigger,
+  disqualification, complete classification and Results all occurred at
+  tick 1657. The player was 12th, `Disqualified (0)`. Results Restart was
+  still at tick 1657. The next start released the field; retiring immediately
+  gave `Retired (0)` and Continue returned to Main. The same AI seed
+  (`0x5eed`) with a different grid hold (GO 544 rather than 539) produced
+  a six-lap finish instead. This is a captured case, not a guaranteed flip.
 - **App,** windowed, route 8, autopilot player and 11 AI stock cars (`local/dd/app/dd-r8.log`):
   - the derby settings load (`wrongWayThreshold` 50 from the file);
   - the AI cars are disqualified as they stop (all 11 by tick 8772);
@@ -109,4 +117,10 @@ Pro Touge now uses the `pro_touge` AI section [D] (headless `grid-opponent-race`
 - ~~**AI at the crossing.**~~ Ported in F476: the avoid behaviour locates the obstacle's predicted position on the track view's 32-link window (0x798C00), and with `avFigureOfEightTrack` on the first window link whose gate lines bracket it (0x78DCD0), instead of the nearest point of the whole racing line, which at the stadium crossing picked the other branch. `avOncomingTraffic` has no reader in the AI (F421 research). Route 8, 12 stock cars, 6 laps, DF01 and characteristics, window lookup alone: 6 finishers (winner car 2, 3:38.832; 5 disqualified, 1 wrecked) instead of 12 disqualified; route 9: 6 finishers plus car 11 at the tick limit, 4 disqualified, 1 wrecked (was 12 disqualified). With the F476 brake-line ratio as well (the pushed state): route 8 2 finishers (car 6, 3:58.512), 6 disqualified, 4 wrecked; route 9 5 finishers (car 7, 2:55.216), 5 disqualified, 2 wrecked. The outcome is chaotic in the contacts; the counts are evidence of the crossing fix, not a stable figure. Evidence: main checkout `local/driving/derby-avoid-20261019/`.
 - **Settings without a reader.** The flipped countdown, wrong way and warning fields and the "You will be disqualified!" warning; their readers are not found.
 - ~~**Results.**~~ Closed in F1338: the original routes the derby to the generic results (§2), and 0x64E130 is the Last Man Standing check, now ported with its 8-car minimum.
-- **Stadium laps.** One timed lap fewer than counted laps (the grid stands past the line), as on other routes whose grid is after the finish.
+- **Stadium laps.** The earlier solo distance measurement above is not a
+  Race Day lap count. Two-car Race Day, player in the back slot: on route 8
+  GO / first start / first finish were ticks 538 / 672 / 2775, on route 9
+  538 / 668 / 2360. The grid run-up took 2.116 and 2.063 s respectively.
+  Each first timed lap ended the event and added one saved lap. Neither run
+  supports changing closed-course timing. Other starts and crossing pileups
+  are separate questions.

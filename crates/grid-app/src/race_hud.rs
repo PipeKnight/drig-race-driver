@@ -399,6 +399,7 @@ impl WorldRecord {
 
 #[derive(Resource, Default)]
 struct HudState {
+    touge: Option<crate::touge_event::Format>,
     wrong_way: WrongWay,
     split: SplitDisplay,
     odometer: f64,
@@ -432,10 +433,10 @@ pub(crate) enum Part {
 #[derive(Component)]
 struct CarDot(usize);
 
-pub fn install(app: &mut App) {
+pub(crate) fn install(app: &mut App, touge: Option<crate::touge_event::Format>) {
     let osd = app.world().contains_resource::<crate::osd_scene::Installed>();
     app.insert_resource(Active)
-        .init_resource::<HudState>()
+        .insert_resource(HudState { touge, ..default() })
         .init_resource::<HudView>();
     if osd {
         app.add_systems(Update, ((crate::speed_advice::update, frame, crate::race_osd::drive, crate::drift_osd::drive, crate::race_osd::minimap).chain(), crate::race_osd::place_help));
@@ -830,11 +831,12 @@ fn frame(
     use crate::race_osd::LapFormat;
     use grid_tools::virtual_race::Format;
     let stack = LapStack {
-        format: match (drift.as_ref().map(|d| d.format), touge.is_some()) {
+        format: match (drift.as_ref().map(|d| d.format), state.touge) {
             (Some(Format::DriftFreestyle), _) => LapFormat::DriftFreestyle,
             (Some(_), _) => LapFormat::Drift,
-            (None, true) => LapFormat::Touge,
-            (None, false) => LapFormat::Race,
+            (None, Some(crate::touge_event::Format::Pro)) => LapFormat::Touge,
+            (None, Some(crate::touge_event::Format::Midnight)) => LapFormat::Midnight,
+            (None, None) => LapFormat::Race,
         },
         remaining: le_mans.and_then(|l| l.scale).map(|s| (86400. - info.race.unwrap_or(0.) * s).max(0.)),
     };
@@ -912,6 +914,9 @@ fn update(
         };
         match part {
             Part::LapGroup => show(visibility, view.show_lap),
+            Part::LapText if view.stack.format == crate::race_osd::LapFormat::Midnight => {
+                set(text, format!("{}  {}", l("osd_time"), lap_time(info.race.unwrap_or(0.))));
+            }
             Part::LapText => {
                 let lap = match info.total {
                     Some(total) => format!("{} {}/{}", l("osd_lap"), info.lap, total),

@@ -25,6 +25,7 @@ pub(crate) fn install_player_screens(
     windowed: bool,
     from_menu: bool,
     standard_grid: bool,
+    touge: Option<touge_event::Format>,
     player_slot: usize,
 ) {
     #[cfg(any(windows, target_os = "android", target_os = "macos"))]
@@ -115,14 +116,15 @@ pub(crate) fn install_player_screens(
     if let Err(error) = osd_scene::install(app, root) {
         warn!("Original OSD unavailable, plain HUD panels used: {error}");
     }
-    race_hud::install(app);
+    race_hud::install(app, touge);
     // Frame-rate counter ([osd] fps; on by default on Android, F9 on the desktop).
     fps_counter::install(
         app,
         profile.osd_fps.unwrap_or(cfg!(target_os = "android")),
     );
     let race_day = from_menu && career_result.is_none();
-    let race_day_touge = race_day && profile.discipline.as_deref() == Some("pro_touge");
+    let race_day_touge = race_day && touge == Some(touge_event::Format::Pro);
+    let midnight = touge == Some(touge_event::Format::Midnight);
     let race_day_drift = race_day
         && matches!(profile.discipline.as_deref(), Some("drift_battle" | "drift_freestyle" | "drift_grand_prix"));
     let race_day_derby = race_day && profile.discipline.as_deref() == Some("demolition_derby");
@@ -132,7 +134,7 @@ pub(crate) fn install_player_screens(
         post_race::ResultsMode::RaceDayTouge
     } else if race_day_drift {
         post_race::ResultsMode::RaceDayDrift
-    } else if race_day_derby || race_day_endurance {
+    } else if race_day_derby || race_day_endurance || (race_day && midnight) {
         post_race::ResultsMode::RaceDayField
     } else if standard_grid && profile.time_limit.is_none() {
         if career_result.is_some() {
@@ -149,7 +151,7 @@ pub(crate) fn install_player_screens(
         post_race::ResultsMode::Other
     };
     let race_day_freestyle = race_day_drift && profile.discipline.as_deref() == Some("drift_freestyle");
-    let field_presentation = standard_grid || race_day_derby;
+    let field_presentation = standard_grid || race_day_derby || (race_day && midnight);
     post_race::install(app, variant, field_presentation || race_day_touge || race_day_freestyle, results_mode);
     app.world_mut().resource_mut::<post_race::PostRace>().race_day_drift_gp =
         race_day && profile.discipline.as_deref() == Some("drift_grand_prix");

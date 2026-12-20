@@ -1072,6 +1072,12 @@ decision and start lights.
   pan/head-cam countdown on the reverse start and Pause Restart.
   See [Touge round and grid rules](TOUGE.md#7-pro-touge-f412) and the
   [verification](../log/F1366.md).
+- **Midnight Touge:** Race Day resolves one direction before loading and
+  stages the two entered drivers for the Midnight reveal. The player starts
+  in slot 0 of that direction's standing grid. Only race time appears in
+  the lap stack. An accepted run opens Stats, Full Replay and a single
+  field table; retirement goes straight to the table. Continue returns
+  to the garage without a reverse leg or combined scene.
 
 **Kept outside the host:**
 

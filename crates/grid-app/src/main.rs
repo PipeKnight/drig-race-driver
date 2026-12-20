@@ -1396,14 +1396,13 @@ fn scene_app(
         Some("drift_freestyle") => {
             return Err("drift_freestyle needs --drive and no opponents (docs/DISCIPLINES.md)".into());
         }
-        Some("pro_touge" | "demolition_derby") => None,
+        Some("pro_touge" | "midnight_touge" | "demolition_derby") => None,
         Some(other) => {
-            return Err(format!("unknown discipline {other}: race, drift_battle, drift_grand_prix, drift_freestyle or pro_touge").into());
+            return Err(format!("unknown discipline {other}: race, drift_battle, drift_grand_prix, drift_freestyle, pro_touge, midnight_touge or demolition_derby").into());
         }
     };
     let freestyle = drift_format == Some(Format::DriftFreestyle);
-    // Pro Touge: two runs against one AI car on a point-to-point road.
-    let pro_touge = discipline.as_deref() == Some("pro_touge");
+    let touge = touge_event::Format::from_discipline(discipline.as_deref());
     // Demolition Derby: a lap race of the field with disqualification
     // (docs/DEMOLITION_DERBY.md).
     let demolition = discipline.as_deref() == Some("demolition_derby");
@@ -1414,13 +1413,13 @@ fn scene_app(
     // I: sections are named by format, F290].
     let ai_format = if demolition {
         Some("single_demolition_race")
-    } else if pro_touge {
-        Some("pro_touge")
+    } else if touge.is_some() {
+        discipline.as_deref()
     } else {
         drift_format.and_then(|f| (f == Format::DriftBattle).then_some("drift_battle"))
     };
-    if pro_touge && (opponents != Some(1) || !drive) {
-        return Err("pro_touge needs --drive and one opponent (docs/TOUGE.md)".into());
+    if touge.is_some() && (opponents != Some(1) || !drive) {
+        return Err("Touge needs --drive and one opponent (docs/TOUGE.md)".into());
     }
     if freestyle {
         // [V] drift_freestyle ignores race progress (Route::ignoring_progress);
@@ -1495,7 +1494,7 @@ fn scene_app(
             race_limit,
             demolition,
             drift,
-            pro_touge,
+            touge,
             smoke_boundary,
             player_slot,
             drive_ticks,
@@ -1850,7 +1849,7 @@ fn scene_app(
         );
     }
     let race_day_player_team = from_menu && career_result.is_none()
-        && (drift_format.is_some() || pro_touge || demolition || !car_classes.is_empty());
+        && (drift_format.is_some() || touge.is_some() || demolition || !car_classes.is_empty());
     // The career team's livery (docs/TEAM_LIVERY.md) on the player and the team-mate; a model
     // without a livery_user package, or a failed composite, keeps the shipped livery.
     // Whether the player wears the team's user livery: the original carries
@@ -2148,24 +2147,24 @@ fn scene_app(
     if let Some(mut driving) = driving {
         let offline_grid = windowed && !cfg!(target_os = "android") && (career_result.is_some() || from_menu)
             && trial_laps.is_some() && driving.opponents.is_some();
-        let standard_grid = offline_grid && drift_format.is_none() && !pro_touge && !demolition;
+        let standard_grid = offline_grid && drift_format.is_none() && touge.is_none() && !demolition;
         // Race Day Battle and Derby bypass the reveal and rejoin the ordinary
         // pan/head-cam and lights. Keep their separate Results branches.
         let no_intro_discipline = offline_grid && from_menu && career_result.is_none()
             && (drift_format == Some(Format::DriftBattle) || demolition);
-        let touge_intro = offline_grid && pro_touge;
-        let touge_pair = if touge_intro {
+        let touge_intro = touge.filter(|_| offline_grid);
+        let touge_pair = if touge_intro.is_some() {
             match race_start::drift_stage::LoadedPair::load(&root, &route, &driving) {
                 Ok(pair) => Some(pair),
                 Err(error) => {
-                    warn!("Pro Touge staged pair unavailable for {}: {error}", route.path());
+                    warn!("Touge staged pair unavailable for {}: {error}", route.path());
                     None
                 }
             }
         } else {
             None
         };
-        if standard_grid || no_intro_discipline || touge_intro || drift_gp_start {
+        if standard_grid || no_intro_discipline || touge_intro.is_some() || drift_gp_start {
             let reveal = drift_stage.as_ref().map(|stage| race_start::Grid {
                 route: &route,
                 track: driving.runtime.track(),
@@ -2174,20 +2173,20 @@ fn scene_app(
                 focus_car: None,
                 intro: race_start::Intro::DriftGp(&stage.markers),
             }).or_else(|| driving.opponents.as_ref()
-                .filter(|_| touge_intro || career_result.is_some() && profile.career_grid_reveal)
+                .filter(|_| touge_intro.is_some() || career_result.is_some() && profile.career_grid_reveal)
                 .map(|field| {
                     let cars = field.multi.cars.len();
                     // The native speech list can nominate the front eligible car.
                     // Use that candidate until the other speech selectors are ported.
-                    let focus_car = if touge_intro {
+                    let focus_car = if touge_intro.is_some() {
                         None
                     } else {
                         (1..cars).find(|&car| car_classes.is_empty() || car_classes.get(car) == car_classes.first())
                     };
                     race_start::Grid {
                         route: &route, track: driving.runtime.track(), cars, player_slot, focus_car,
-                        intro: if touge_intro {
-                            race_start::Intro::ProTouge(touge_pair.as_ref().map(|pair| &pair.markers))
+                        intro: if let Some(format) = touge_intro {
+                            race_start::Intro::Touge(format, touge_pair.as_ref().map(|pair| &pair.markers))
                         } else {
                             race_start::Intro::Grid
                         },
@@ -2280,6 +2279,7 @@ fn scene_app(
                 windowed,
                 from_menu,
                 standard_grid,
+                touge,
                 player_slot,
             );
         }

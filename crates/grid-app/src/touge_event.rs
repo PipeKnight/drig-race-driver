@@ -1,4 +1,4 @@
-//! Pro Touge (docs/TOUGE.md §7): two runs against one AI car on a Haruna
+//! Touge formats. Pro Touge (docs/TOUGE.md §7): two runs against one AI car on a Haruna
 //! road, the second in the reverse direction from the subroute's own grid
 //! slots, collision penalties per run (`grid_tools::touge`), and the results by
 //! total time with the Round 1, Round 2 and Total Times columns
@@ -9,6 +9,31 @@
 //! still move on once both cars are done, or after the 30 s wait.
 use bevy::prelude::*;
 use grid_tools::touge::{Frame, Penalties, Settings, Standing, classify, fault};
+
+/// One road may host both events. Only Pro owns a reverse run and a
+/// two-leg classification; Midnight races the selected direction once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Format {
+    Midnight,
+    Pro,
+}
+
+impl Format {
+    pub(crate) fn from_discipline(discipline: Option<&str>) -> Option<Self> {
+        match discipline? {
+            "midnight_touge" => Some(Self::Midnight),
+            "pro_touge" => Some(Self::Pro),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn pool(self) -> &'static str {
+        match self {
+            Self::Midnight => "illegal_touge",
+            Self::Pro => "legal_touge",
+        }
+    }
+}
 
 /// Seconds the event waits after the player's run-1 finish for the other
 /// car before ending the run (AUTHORED).

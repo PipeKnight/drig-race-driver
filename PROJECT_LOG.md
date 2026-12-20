@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1615](log/F1615.md) | 2026-12-20 | Check timed endurance finishes and both directions of single-run races |
 | [F1614](log/F1614.md) | 2026-12-20 | Compare SMAA CPU timings under measured desktop load |
 | [F1613](log/F1613.md) | 2026-12-19 | Freeze race classification at disqualification and solo retirement |
 | [F1612](log/F1612.md) | 2026-12-19 | Drive local wind from passing cars and check a live wake in San Francisco |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1558](log/F1558.md) | 2026-12-17 | AI choreographer RNG seeder and window-limited next brake line (rows 366, 367) |
 | [F1557](log/F1557.md) | 2026-12-17 | Row 448: wgpu usage scopes clear only their members |
 | [F1556](log/F1556.md) | 2026-12-17 | Merge PRs 113, 117 and 116 (macOS smoothing, LOD flash and camera cuts, updater tests) |
-| [F1555](log/F1555.md) | 2026-12-16 | Use the installed shell in macOS updater tests (row 439) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

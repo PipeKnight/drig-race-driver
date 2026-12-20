@@ -273,6 +273,8 @@ pub enum LapFormat {
     DriftFreestyle,
     /// F 5 pro touge.
     Touge,
+    /// F 6 midnight touge.
+    Midnight,
 }
 
 /// The groups the lap-time stacker shows, top down, and their elements, for
@@ -303,6 +305,7 @@ pub fn lap_layout(format: LapFormat, time_limited: bool) -> &'static [(&'static 
         (LapFormat::DriftFreestyle, true) => &[("race_group", Remaining { minutes: true })],
         (LapFormat::DriftFreestyle, false) => &[],
         (LapFormat::Touge, _) => &[("main_group", Laps), ("race_group", RaceTime)],
+        (LapFormat::Midnight, _) => &[("race_group", RaceTime)],
     }
 }
 
@@ -1063,6 +1066,7 @@ mod tests {
         assert!(names(LapFormat::DriftFreestyle, false).is_empty());
         assert_eq!(lap_layout(LapFormat::DriftFreestyle, true), [("race_group", Element::Remaining { minutes: true })]);
         assert_eq!(names(LapFormat::Touge, false), ["main_group", "race_group"]);
+        assert_eq!(lap_layout(LapFormat::Midnight, false), [("race_group", Element::RaceTime)]);
     }
 
     #[test]
