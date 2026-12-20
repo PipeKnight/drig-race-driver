@@ -253,12 +253,25 @@ fn read_inputs(path: &str, segment: u32) -> Result<Vec<Controls>, Box<dyn std::e
     Ok(out)
 }
 
-/// Before the frame: the virtual frame step follows the speed ramp.
+/// Decide in First, before time advances. Restore can finish later in this
+/// same frame; neither the script nor the screenshot should run on that frame.
 pub fn pace(
     cine: Res<Cine>,
     driving: Res<crate::Driving>,
     mut strategy: ResMut<TimeUpdateStrategy>,
+    warmup: Option<Res<crate::pipeline_warmup::Warmup>>,
+    probes: Option<Res<crate::water_probe::Capture>>,
+    cube: Option<Res<crate::scene_probe::Cube>>,
 ) {
+    // The static probes also run (with the sun's shadows off) when the
+    // pipeline warm-up is explicitly disabled. Keep rendering to finish them.
+    if warmup.is_some_and(|w| !w.ready())
+        || probes.is_some_and(|p| !p.done())
+        || cube.is_some_and(|c| !c.ready())
+    {
+        *strategy = TimeUpdateStrategy::ManualDuration(Duration::ZERO);
+        return;
+    }
     let t = driving.runtime.ticks as f32;
     let car = driving.shown_pose(0).map_or(Vec3::ZERO, |m| m.w_axis.truncate());
     let (_, _, speed) = cine.at(t, car);
@@ -271,8 +284,12 @@ pub fn shoot(
     mut cine: ResMut<Cine>,
     driving: Res<crate::Driving>,
     capture: Res<crate::Capture>,
+    time: Res<Time<Real>>,
     mut hud: Query<&mut Visibility, (With<Node>, Without<ChildOf>)>,
 ) {
+    if time.delta().is_zero() {
+        return;
+    }
     // A clean picture: the HUD's root nodes stay hidden.
     for mut visibility in &mut hud {
         *visibility = Visibility::Hidden;

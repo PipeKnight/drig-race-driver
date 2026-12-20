@@ -771,6 +771,56 @@ lateral car position, timing, pool occupancy and the camera all matter.
 The screen only keeps up to eight nearest placements per species/layout.
 It is not a runtime filter.
 
+**Cloth exposure screen.** Using the same raised progress segments and
+the cached first particle, 633 of 5,548 valid cache entries on 48 of 92
+layouts with paths are within 12 m. Only four entries are within 4 m.
+This tests proximity, not exposure to a live trail or visible movement.
+In retained car observations, San Francisco route 0 panels 5 and 32
+and Milan route 0 panel 131 have candidate passes. These are cache
+indices, not scene object IDs. The uploaded panels moved in all 55
+candidate display intervals. Subtract the first point, average particle
+travel, and divide by the measured presentation interval:
+
+| Recording / panel | Candidate steps | Other steps | Median speed, candidate / other (m/s) |
+|---|---:|---:|---:|
+| SF08 / 32 | 12 | 137 | 1.51 / 1.75 |
+| SF08 / 5 | 24 | 163 | 1.89 / 1.96 |
+| SF12 / 5 | 8 | 112 | 1.34 / 1.33 |
+| Milan07 / 131 | 11 | 209 | 0.97 / 0.73 |
+
+Exclude exact repeats of the relative centroid within five presentations:
+SF08 / 5 cycles through the last three values at 4078–4100, after all
+candidate intervals. An upload need not be a new simulation or visible draw.
+These are relative motion measurements, not air speeds. Neither the sign
+nor the magnitude repeats. The distant San Francisco panels in the same
+uploads were frozen. A controlled comparison with the same ambient field,
+time steps and attachments is still needed to isolate a vehicle term.
+
+**Hand-panel check.** Screen 420-byte index and 1,536-byte vertex upload
+pairs for a straight six-point edge spanning 0.48–0.52 m, with less than
+10 mm deviation from equally spaced points. SF08 has 381 matches and
+Milan07 has 442. In one continuous sequence in each, both ends of the
+attachment moved by less than 0.003 mm (191 and 221 displays). To measure
+folds separately from translation, subtract each pin from its opposite
+free point, then average the six distances from the mean of those vectors.
+Median spread inside / outside the candidate windows: 15.4 / 15.7 mm
+in SF08 (33 / 158 displays) and 28.1 / 18.5 mm in Milan07 (16 / 205).
+Both peaks were outside. A fixed attachment removes hand motion from the
+comparison but not ambient fluctuations. This does not isolate a wake.
+None of the 242 SF12 pairs met the edge test. SF12 frame intervals were
+55.7–64.9 ms, compared with 40.5–49.9 ms in SF08; the reason for the
+failed edge test is unknown.
+
+**Helicopter sources.** All 18 `basewind.xml` files reserve ten slots.
+`audio/animatedObjectEmitters.xml` names `heli_rescu_01` and `Heli_engine`.
+The `os_helicopter` sample in `audio/autoplaybanks.bin` belongs to
+`fe_garage_4` and `fe_garage_5` (rare one-shot). A case-insensitive
+ASCII and UTF-16LE string screen of 662 route and object files found
+no `heli_rescu_01`, `helicopter`, `chopper`, `heli_engine` or `heli_`.
+This cannot exclude compressed, hashed or dynamically created objects.
+Neither an audio emitter definition nor pool capacity establishes
+a live source of rotor wash. No positive observation yet.
+
 ### Near foliage in the renderer
 
 `source_trees/wind.rs` joins each route's `fx_id` to `effects/tree_fx.xml`

@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1616](log/F1616.md) | 2026-12-20 | Hold cinematic time until scene shadows return |
 | [F1615](log/F1615.md) | 2026-12-20 | Check timed endurance finishes and both directions of single-run races |
 | [F1614](log/F1614.md) | 2026-12-20 | Compare SMAA CPU timings under measured desktop load |
 | [F1613](log/F1613.md) | 2026-12-19 | Freeze race classification at disqualification and solo retirement |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1559](log/F1559.md) | 2026-12-17 | Gate record for F1558: choreographer RNG seeder and window-limited next brake line, pushed as eb87f847f |
 | [F1558](log/F1558.md) | 2026-12-17 | AI choreographer RNG seeder and window-limited next brake line (rows 366, 367) |
 | [F1557](log/F1557.md) | 2026-12-17 | Row 448: wgpu usage scopes clear only their members |
-| [F1556](log/F1556.md) | 2026-12-17 | Merge PRs 113, 117 and 116 (macOS smoothing, LOD flash and camera cuts, updater tests) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

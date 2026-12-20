@@ -76,7 +76,16 @@ driver cache made Le Mans 24 hit it, F1446), so a slow PC
 never compiles warm-up pipelines after GO. Before, the countdown started at once and its first
 seconds passed under the cover; in a slow derby trace run the warm-up ended after GO (F884). One
 line `drive_start_hold event=released held_steps=N reason=warmup_done|limit|ticking` is logged.
-`GRID_START_AFTER_WARMUP=0` starts at once as before. Headless and offscreen runs never hold.
+`GRID_START_AFTER_WARMUP=0` starts at once as before. `StartHold` is window-only.
+
+Offscreen **`GRID_CINE`** sequences have a separate clock. `cine::pace` sets the manual
+frame duration to zero until the warm-up is done, the static environment cameras have
+restored shadows and any diagnostic reflection cube is ready. This also covers the
+standalone probe pass with `GRID_PIPELINE_WARMUP=0`. Rendering continues, but the
+script and wind do not advance. `cine::shoot` skips zero-duration frames, including
+the frame that removes the cover in `PostUpdate`. The next frame takes the requested
+camera speed step. This preserves early shot windows instead of dropping their first
+seconds. Headless input checks and ordinary still captures use their own clocks.
 
 Not covered: car levels hidden through `car_batch::hidden_layer()` and their demoted meshes (the
 levels the other cars show at the start share their materials and layouts), meshes spawned
