@@ -148,6 +148,7 @@ pub(crate) struct Spatial {
     ready: Arc<AtomicBool>,
     unsupported: Arc<AtomicBool>,
     cut: bool,
+    interior: bool,
     temporal: bool,
     sharpen: bool,
 }
@@ -184,13 +185,23 @@ impl PackedGrade {
 }
 
 impl Spatial {
-    /// Developer experiment for Spatial. Finishing commands earlier also
-    /// increased drawable waits, so leave normal frame scheduling alone.
-    pub(crate) fn split_commands(&self) -> bool {
-        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        !self.temporal
-            && !self.unsupported.load(Ordering::Acquire)
-            && *ENABLED.get_or_init(|| crate::dev::var("GRID_METAL_SPLIT").as_deref() == Ok("1"))
+    // Split packed Temporal once, before transparency in the cockpit.
+    // Keep the original three-boundary Spatial trial opt-in.
+    fn split_at(&self, before_transparent: bool, setting: Option<&str>) -> bool {
+        if self.unsupported.load(Ordering::Acquire) {
+            return false;
+        }
+        if self.temporal {
+            self.interior && self.packed.is_some() && before_transparent && setting != Some("0")
+        } else {
+            setting == Some("1")
+        }
+    }
+
+    pub(crate) fn split_commands(&self, before_transparent: bool) -> bool {
+        static SETTING: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+        let setting = SETTING.get_or_init(|| crate::dev::var("GRID_METAL_SPLIT").ok());
+        self.split_at(before_transparent, setting.as_deref())
     }
 
     pub(crate) fn temporal_failed(&self) -> bool {
@@ -239,6 +250,7 @@ impl Spatial {
             ready: default(),
             unsupported: default(),
             cut: true,
+            interior: false,
             temporal,
             sharpen: temporal && crate::dev::var("GRID_METALFX_SHARPEN").as_deref() != Ok("0"),
         }
@@ -755,6 +767,8 @@ pub(crate) fn prepare_camera(
             }
             let view = views.as_ref().map_or("", |c| c.ident());
             let tick = driving.as_ref().map_or(0, |d| d.runtime.ticks);
+            // Use the displayed rig, including a reverse view or an unfinished blend.
+            fx.interior = views.as_ref().is_some_and(|c| c.own_car() == crate::camera::OwnCar::Interior);
             fx.cut = view != last.0 || tick < last.1;
             if view != last.0 {
                 last.0 = view.to_owned();
@@ -818,6 +832,30 @@ pub(crate) fn prepare_camera(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_supported_packed_temporal_interior_splits_by_default() {
+        let mut images = Assets::<Image>::default();
+        let size = UVec2::splat(32);
+        let mut fx = Spatial::new(default(), size, &mut images, None, true);
+        fx.packed = Some(PackedGrade::new(size, &mut images, None));
+        assert!(!fx.split_at(true, None));
+        fx.interior = true;
+        assert!(fx.split_at(true, None));
+        assert!(!fx.split_at(false, None));
+        assert!(!fx.split_at(true, Some("0")));
+        fx.unsupported.store(true, Ordering::Release);
+        assert!(!fx.split_at(true, Some("1")));
+        fx.unsupported.store(false, Ordering::Release);
+        fx.packed = None;
+        assert!(!fx.split_at(true, None));
+        fx.temporal = false;
+        for boundary in [false, true] {
+            assert!(!fx.split_at(boundary, None));
+            assert!(fx.split_at(boundary, Some("1")));
+        }
+    }
+
     #[test]
     fn direct_draws_default_to_spatial_and_packed_temporal() {
         for (temporal, packed, expected) in [
@@ -931,6 +969,7 @@ mod tests {
             ready: default(),
             unsupported: default(),
             cut: true,
+            interior: false,
             temporal: false,
             sharpen: false,
         };
@@ -963,6 +1002,7 @@ mod tests {
             ready: default(),
             unsupported: default(),
             cut: true,
+            interior: false,
             temporal: false,
             sharpen: false,
         };
@@ -1009,6 +1049,7 @@ mod tests {
             ready: default(),
             unsupported: default(),
             cut: true,
+            interior: false,
             temporal: true,
             sharpen: true,
         };
@@ -1065,6 +1106,7 @@ mod tests {
             ready: default(),
             unsupported: default(),
             cut: true,
+            interior: false,
             temporal: false,
             sharpen: false,
         };

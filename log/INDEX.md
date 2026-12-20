@@ -1518,6 +1518,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G480](G0480.md) | 2026-12-20 | Split packed MetalFX commands before cockpit transparency |
 | [G479](G0479.md) | 2026-12-20 | Reduce race tick scheduling and skip redundant windscreen lighting |
 | [G478](G0478.md) | 2026-12-19 | Stage sky lighting before a height or distance crossing on Metal |
 | [G477](G0477.md) | 2026-12-19 | Cache daylight on Windows and smooth sky refresh and mesh uploads on macOS |

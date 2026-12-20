@@ -1457,7 +1457,7 @@ fn view_marker<const K: u8>(
         && camera.order == 0
         && let Some(shared) = &shared
         && let Ok(spatial) = scaled.get(entity)
-        && spatial.split_commands()
+        && spatial.split_commands(K == K_C3_TRANSPARENT)
     {
         shared.split_for_parallel_finish();
     }
