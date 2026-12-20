@@ -7,6 +7,7 @@ Run under the GPU lock, with a Release developer build and a full game copy:
   py -I tools/race_day_window_check.py target/release/grid-app.exe local/legs-01 --paired natural
   py -I tools/race_day_window_check.py target/release/grid-app.exe local/field-01 --field derby
   py -I tools/race_day_window_check.py target/release/grid-app.exe local/day-01 --field endurance-finish
+  py -I tools/race_day_window_check.py target/release/grid-app.exe local/rewind-01 --field midnight-random --rewind
 
 The default changes an assist, retires, watches a replay and launches a
 different series with the menu keys. --finish drives the first race to
@@ -16,7 +17,9 @@ checks the saved lap count across Pause Restart, retirement, Results Restart
 and a two-lap finish. --paired checks both Pro Touge leg boards, Replay,
 direction-specific records and the return to Main after a complete, skipped
 or retired second leg. --field checks a special-event classification and
-the return to Main. The settings and captures live in a new directory.
+the return to Main. --rewind adds keyboard Flashback on both sides of
+a Pause restart and Full Replay after retirement. The settings and
+captures live in a new directory.
 No global input or desktop capture.
 Image checks reject blank frames, not visual differences.
 With WGPU_VALIDATION=1 on Vulkan, require the Khronos layer and fail on its errors.
@@ -27,6 +30,7 @@ import ctypes
 from ctypes import wintypes
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import queue
@@ -114,7 +118,7 @@ def check_audio(path):
         print(f"Race audio: {channels} channels at {rate} Hz, {active / 10:.1f} s with signal")
 
 
-def read_log(pipe, log, events):
+def read_log(pipe, log, events, rewind):
     with log.open("w", encoding="utf-8") as file:
         for raw in pipe:
             line = ANSI.sub("", raw).rstrip()
@@ -125,6 +129,7 @@ def read_log(pipe, log, events):
                                  "drive_autopilot ", "raceday_garage ", "results_shot ", "pipeline_warmup phase=Done",
                                  "drive_replay ", "drive_trial_event ", "drive_race_history ", "prototype_build ",
                                  "drive_touge ", "results_art enter ", "window_shot at_s="))
+                    or (rewind and line.startswith(("drive_sample ", "drive_flashback ")))
                     or "pause_input screen=" in line
                     or "Screenshot saved to " in line or FAILURE.search(line)):
                 file.flush()
@@ -252,15 +257,18 @@ def exercise(process, events, out, args):
         shot("window-shot-results.png", dest)
         image_detail(out / dest)
 
-    def restart_attempts():
-        saved_laps(7)
-        expect(r"drive_trial_event .*type=lap .*completed=1 target=2$", 240)
+    def pause_restart():
         press_until(BACK, "action=open screen=Main", "pause opened")
         pause_press(DOWN, "InstantReplay")
         pause_press(DOWN, "Restart")
         pause_press(ENTER, "Restart", confirm=True)
         press_until(ENTER, "action=restart_darken ", "restart accepted")
         expect("action=restart$")
+
+    def restart_attempts():
+        saved_laps(7)
+        expect(r"drive_trial_event .*type=lap .*completed=1 target=2$", 240)
+        pause_restart()
         expect("segment=1 phase=Go ")
         saved_laps(7)
         expect(r"drive_trial_event .*type=lap .*completed=1 target=2$", 240)
@@ -286,6 +294,13 @@ def exercise(process, events, out, args):
         if saved_best() != retired or saved_speed() != peak:
             raise RuntimeError("Restart changed the records before the next finish")
         return retired, peak
+
+    def replay_from_results():
+        press_until(RIGHT, r"items=\[Continue, Replay, Restart\] focus=1 art=true$", "Replay focused")
+        press_until(ENTER, r"command=Replay\(Full\) stage=Results", "Replay accepted")
+        expect(r"event=start kind=Full origin=Results .* frames=[1-9]\d* ")
+        press_until(BACK, "event=exit origin=Results", "replay closed")
+        press_until(LEFT, r"items=\[Continue, Replay, Restart\] focus=0 art=true$", "Continue focused")
 
     def race(series):
         finish = args.history or (args.finish and series == "pro_tuned")
@@ -348,11 +363,7 @@ def exercise(process, events, out, args):
             if any("stage=stats" in l or "stage=finish_replay" in l for l in history[begin:]):
                 raise RuntimeError("Retirement entered finish presentation")
             if series == "pro_tuned":
-                press_until(RIGHT, r"items=\[Continue, Replay, Restart\] focus=1 art=true$", "Replay focused")
-                press_until(ENTER, r"command=Replay\(Full\) stage=Results", "Replay accepted")
-                expect(r"event=start kind=Full origin=Results .* frames=[1-9]\d* ")
-                press_until(BACK, "event=exit origin=Results", "replay closed")
-                press_until(LEFT, r"items=\[Continue, Replay, Restart\] focus=0 art=true$", "Continue focused")
+                replay_from_results()
         press_until(ENTER, "command=Continue stage=Results", "Continue accepted")
         expect("event=exit screen=Race code=21")
         expect("event=attach screen=Loading")
@@ -434,6 +445,26 @@ def exercise(process, events, out, args):
         saved_laps(8 if args.paired == "retire" else 9)
         return holds
 
+    def rewind_attempt(segment, go):
+        # Leave more than ten seconds of driving before opening Replay.
+        # For timed endurance, cross the first hour (30 real seconds) so
+        # the time-of-day log can also demonstrate the rewind.
+        delay = 2000 if args.field == "endurance" else 800
+        tick = (go + delay + 15) // 16 * 16
+        expect(fr"^drive_sample .*event=tick segment={segment} tick={tick} ")
+        press_until(ENTER, fr"event=start kind=Instant origin=Race segment={segment} ", "Instant Replay")
+        tap((0x70, 0x3B), (0x77, 0x42), (0x76, 0x41))  # F1, F8, F7
+        press_until((0x7B, 0x58), r"^drive_flashback .*event=(jump_in |refused |failed )", "F12")
+        if "event=jump_in " not in history[-1]:
+            raise RuntimeError(history[-1])
+        resume = expect(fr"^drive_flashback .*event=resume segment={segment} tick=(\d+) origin=Some\(Race\)", 30)
+        if segment == 0:
+            # Compare a second of driving, then on the next attempt retire
+            # as soon as possible: replay can still own the first live input.
+            compare_until = (int(resume[1]) + 64 + 15) // 16 * 16
+            expect(fr"^drive_sample .*event=tick segment=0 tick={compare_until} ")
+            saved_laps(7)
+
     def field_race():
         kind, route, car, _ = FIELDS[args.field]
         start = expect(fr"event=go type={kind} route={route} car={car} laps=1 .*subroute=(\d+)$")
@@ -455,6 +486,16 @@ def exercise(process, events, out, args):
         # A staged intro can run beyond tick 700, unlike a standing start.
         shot_tick = 1500 if kind == "illegal_touge" else 700
         shot(f"window-shot-tick-{shot_tick}.png", "field-race.png")
+        if args.rewind:
+            profile = (out / "event-menu.ini").read_bytes()
+            rewind_attempt(0, go)
+            pause_restart()
+            lights = int(expect(r"segment=1 phase=Lights tick=(\d+)", 180)[1])
+            go = int(expect(r"segment=1 phase=Go tick=(\d+)")[1])
+            holds.append(go - lights)
+            if holds[0] != holds[1] or (out / "event-menu.ini").read_bytes() != profile:
+                raise RuntimeError("Pause Restart changed the grid hold or race profile")
+            rewind_attempt(1, go)
         accepted = 0
         if args.field.endswith("-finish"):
             if args.field == "endurance-finish":
@@ -476,6 +517,8 @@ def exercise(process, events, out, args):
             expect(r"items=\[Continue, Replay, Restart\] focus=0 art=true$")
         expect(r"results_art board rows=\d+ drift=false drawn=[1-9]\d* screen=Results ")
         shot("window-shot-results.png", "field-table.png")
+        if args.rewind:
+            replay_from_results()
         press_until(ENTER, "command=Continue stage=Results", "leave field table")
         expect("event=exit screen=Race code=21")
         expect("event=attach screen=Menu")
@@ -658,7 +701,97 @@ def check_day(text, rows):
             raise RuntimeError(f"Wrong class order for {category}: {places}")
 
 
-def check_field(text, case):
+def check_rewind(text, timed, progress):
+    """Follow both branches from the same grid through the adopted replay frame."""
+    events = iter(text.splitlines())
+
+    def take(pattern):
+        for line in events:
+            if match := re.match(pattern, line):
+                return match
+        raise RuntimeError(f"Missing or out-of-order rewind event: {pattern}")
+
+    maximum = int(take(r"drive_flashback .*event=install maximum=(\d+) ")[1])
+    if maximum != 4 or text.count("event=jump_in ") != 2 or text.count("event=resume segment=") != 2:
+        raise RuntimeError("Expected one Flashback per Normal attempt")
+    # The automated driver receives the same inputs on both traversals.
+    # Compare simulation time and car state, excluding only wall time.
+    samples = {}
+    for segment, tick, elapsed, state in re.findall(
+            r"^drive_sample .*event=tick segment=(\d+) tick=(\d+) seconds=(\S+) wall_seconds=\S+ (.+)$", text, re.M):
+        samples.setdefault((int(segment), int(tick)), []).append((elapsed, state))
+    poses = []
+    distance = 0.0
+    for segment in range(2):
+        poses.append(take(fr"drive_sample .*event=tick segment={segment} tick=1 .*pose=(\[.*?\])")[1])
+        go = int(take(fr"race_start_presentation segment={segment} phase=Go tick=(\d+)")[1])
+        if timed:
+            take(fr"drive_time_of_day .*segment={segment} tick=\d+ clock=16:00:00 ")
+        source = int(take(fr"drive_race_replay .*event=start kind=Instant origin=Race segment={segment} tick=(\d+) ")[1])
+        jump = take(fr"drive_flashback .*event=jump_in segment={segment} from={source} "
+                    fr"target=(\d+) checkpoint=(\d+) cut=true remaining={maximum - 1}$")
+        target, base = map(int, jump.groups())
+        if not go < target < source or base > target:
+            raise RuntimeError(f"Invalid Flashback interval: GO {go}, {jump[0]}")
+        take(fr"drive_flashback .*event=restored segment={segment} from={source} target={target} "
+             fr"checkpoint={base} ran={target - base} ")
+        take(fr"replay_effects .*event=adopt segment={segment} tick={target} shown=Some\({target}\)")
+        take(fr"drive_flashback .*event=resume segment={segment} tick={target} origin=Some\(Race\)")
+        paused = int(take(fr"drive_menu .*segment={segment} tick=(\d+) action=open screen=Main")[1])
+        if not target + (64 if segment == 0 else 0) <= paused < source:
+            raise RuntimeError(f"Pause did not land on the retained branch: {target}, {paused}, {source}")
+        overlap = [states for (s, tick), states in samples.items()
+                   if s == segment and target <= tick <= paused and len(states) > 1]
+        if len(overlap) < (4 if segment == 0 else 1) or any(len(set(states)) != 1 for states in overlap):
+            raise RuntimeError(f"Simulation samples diverged after Flashback on attempt {segment}")
+        # Both attempts count for the odometer, but only the one that
+        # reaches Results can set a peak. Keep one sample per surviving
+        # tick and interpolate gaps when telemetry skipped unchanged input.
+        speeds = {int(t): math.hypot(*json.loads(v)[:3]) for t, v in re.findall(
+            fr"^drive_sample .*event=tick segment={segment} tick=(\d+) .*?velocity=(\[.*?\])", text, re.M)
+            if int(t) <= paused}
+        previous = 0
+        for tick, speed in sorted(speeds.items()):
+            distance += 0.016 * (tick - previous) * (speeds.get(previous, 0) + speed) / 2
+            previous = tick
+        # Convert the trapezoidal integral to the simulation's end-of-tick sum.
+        distance += 0.016 * speeds[previous] / 2
+        if timed:
+            clocks = re.findall(fr"^drive_time_of_day .*segment={segment} tick=(\d+) clock=15:(\d\d):(\d\d) ",
+                                text, re.M)
+            # The hour toggles once while advancing from the checkpoint;
+            # the event can precede the final jump-in frame.
+            if not any(base <= int(t) <= paused and abs(int(m) * 60 + int(s) - (int(t) - go - 1) * 1.92) <= 1
+                       for t, m, s in clocks):
+                raise RuntimeError(f"Day clock did not rewind with the race: {clocks}")
+        if not segment:
+            take(r"drive_menu .*action=restart$")
+    if poses[0] != poses[1]:
+        raise RuntimeError("Restart changed the physical starting pose")
+    take(fr"drive_menu .*segment=1 tick={paused} action=retire-race ")
+    take(r"drive_race_history .*segment=1 accepted_laps=0 total_laps=7 saved=true$")
+    saved_peak = progress.get("top_speed_mps", 0)
+    if not math.isclose(max(speeds.values()), saved_peak, abs_tol=0.001):
+        raise RuntimeError(f"Retained peak {max(speeds.values())} differs from saved {saved_peak}")
+    added = progress["total_m"] - 142.5
+    if not math.isclose(added, distance, abs_tol=0.5) or not math.isclose(
+            added, sum(progress["car_m"].values()), abs_tol=1e-5):
+        raise RuntimeError(f"Retained distance {distance} differs from saved {added} or per-car totals")
+    replay = take(fr"drive_race_replay .*event=start kind=Full origin=Results segment=1 tick={paused} "
+                  r".* end=([\d.]+) .* frames=[1-9]\d* ")
+    # The 30 Hz recording stores the first simulation tick in each frame
+    # interval. Retirement may be one or two 16 ms ticks after that sample.
+    frame = paused * 16 * 30 // 1000
+    last_tick = (frame * 1000 + 16 * 30 - 1) // (16 * 30)
+    if abs(float(replay[1]) - last_tick * 0.016) > 0.001:
+        raise RuntimeError("Full Replay retained frames past retirement or ended early")
+    take(r"drive_race_replay .*event=exit origin=Results ")
+    take(fr"drive_post_race .*segment=1 tick={paused} command=Continue stage=Results$")
+
+
+def check_field(text, case, rewind_progress=None):
+    if rewind_progress is not None:
+        check_rewind(text, case == "endurance", rewind_progress)
     # A full race logs every driving input. Keep only the events used
     # below before making repeated passes over the trace.
     prefixes = ("front_end ", "drive_replay ", "drive_post_race", "drive_trial_event ",
@@ -678,6 +811,15 @@ def check_field(text, case):
         size = int(grid[1]) + 1
     board = re.search(r"^results_art board rows=(\d+) .*screen=Results .*teams=(\d+) .*classes=(\d+)$", text, re.M)
     rows = [r.split("|") for r in re.findall(r"^drive_post_race_table .* cells=(.*)$", text, re.M)]
+    if rewind_progress is not None:
+        # Focus changes redraw the table. Every redraw, including the one
+        # after Full Replay, must retain the exact classification.
+        first = rows[:size + 1]
+        after = text.partition("event=exit origin=Results ")[2]
+        if ("drive_post_race_table " not in after or len(rows) < 2 * len(first)
+                or any(rows[i:i + size + 1] != first for i in range(0, len(rows), size + 1))):
+            raise RuntimeError("Missing or changed classification across Results Replay")
+        rows = first
     if not board or int(board[1]) != size or len(rows) != size + 1 or any(len(r) != 6 for r in rows):
         raise RuntimeError(f"Expected a stable {size}-car table: {rows[:2]}")
     header, *rows = rows
@@ -783,6 +925,7 @@ def main():
     mode.add_argument("--history", action="store_true")
     mode.add_argument("--paired", choices=("natural", "skip", "retire"))
     mode.add_argument("--field", choices=FIELDS)
+    parser.add_argument("--rewind", action="store_true", help="rewind before and after Pause Restart")
     parser.add_argument("--check-audio", action="store_true",
                         help="record and verify game audio during each race")
     parser.add_argument("--observe-focus", action="store_true",
@@ -790,6 +933,8 @@ def main():
     parser.add_argument("--timeout", type=int)
     parser.add_argument("--sha256")
     args = parser.parse_args()
+    if args.rewind and args.field not in ("midnight-random", "series", "endurance"):
+        parser.error("--rewind requires --field midnight-random, series or endurance")
     if args.timeout is None:
         args.timeout = 2100 if args.field == "endurance-finish" else 720
     args.navigation |= args.first_visit
@@ -849,7 +994,7 @@ def main():
     with subprocess.Popen([args.exe.resolve(), "--data-dir", out, "--windowed", "--resolution", "1280x720"],
                           env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           text=True, encoding="utf-8", errors="replace") as process:
-        reader = threading.Thread(target=read_log, args=(process.stdout, log, events), daemon=True)
+        reader = threading.Thread(target=read_log, args=(process.stdout, log, events, args.rewind), daemon=True)
         reader.start()
         try:
             ticks = exercise(process, events, out, args)
@@ -884,9 +1029,12 @@ def main():
         print(f"PASS: Main -> Race Day -> Options -> Race Day -> Main; one window, colour bins={detail}")
         return
     if args.field:
-        check_field(text, args.field)
+        progress = json.loads((out / "achievements/progress.json").read_bytes()) if args.rewind else None
+        check_field(text, args.field, progress)
         images += ["field-race.png", "field-table.png"]
         description = f"field ({args.field})"
+        if args.rewind:
+            description += " + two Flashbacks, Pause Restart and Results Replay"
     elif args.paired:
         check_pair(text, out, args.paired)
         images.append("pair-table.png")

@@ -721,7 +721,7 @@ impl Tracker {
 // ---- The running race ----------------------------------------------------
 
 /// The race tracker of the running race and the progress it adds to.
-#[derive(Resource)]
+#[derive(Resource, Default)]
 pub(crate) struct RaceAchievements {
     circuit: bool,
     tracker: Tracker,
@@ -730,9 +730,6 @@ pub(crate) struct RaceAchievements {
     /// The tracker's measures after each processed tick, kept while the
     /// Instant Replay window (the reach of a Flashback) covers it.
     history: VecDeque<(u64, Stats)>,
-    /// A Flashback rewound the race; the measures are restored at the next
-    /// tick the tracker runs (after the jump-in's ticks run again).
-    rewind: bool,
     /// Unlocked in this segment, for the results screen.
     earned: Vec<Achievement>,
     shown: usize,
@@ -742,6 +739,22 @@ pub(crate) struct RaceAchievements {
 }
 
 impl RaceAchievements {
+    /// Adopt the completed Flashback before the player can pause or retire.
+    /// There need not be another driving tick before history is saved.
+    pub(crate) fn rewind_to(&mut self, segment: u64, tick: u64, car: &str) {
+        if self.last.is_none_or(|(s, _)| s != segment) || self.history.is_empty() {
+            return;
+        }
+        self.last = Some((segment, tick));
+        self.history.truncate(self.history.partition_point(|&(t, _)| t <= tick));
+        if let Some(&(_, stats)) = self.history.back() {
+            self.tracker.restore(stats, car, &mut self.progress);
+            self.progress_dirty = true;
+        } else {
+            self.tracker.rewound();
+        }
+    }
+
     fn save_progress(&mut self, data: &Path) {
         self.progress_dirty = !self.progress.save(data);
         if !self.progress_dirty {
@@ -795,16 +808,8 @@ impl RaceAchievements {
 pub(crate) fn install(app: &mut App, circuit: bool) {
     app.insert_resource(RaceAchievements {
         circuit,
-        tracker: Tracker::default(),
         progress: Progress::load(crate::settings::data_dir()),
-        last: None,
-        history: VecDeque::new(),
-        rewind: false,
-        earned: Vec::new(),
-        shown: 0,
-        round_recorded: false,
-        history_segment: None,
-        progress_dirty: false,
+        ..default()
     })
     .add_systems(FixedUpdate, tick.after(crate::drive_tick).before(crate::touge_event::tick))
     .add_systems(Last, flush_progress_on_exit);
@@ -855,17 +860,16 @@ pub(crate) fn tick(
         state.shown = 0;
         state.round_recorded = false;
         state.history.clear();
-        state.rewind = false;
     } else if state.last == Some(now) {
         return;
-    } else if state.last.is_some_and(|(_, tick)| now.1 < tick) {
-        state.rewind = true;
     }
     state.last = Some(now);
     if now.1 == 0
         || driving.paused
         || driving.failure.is_some()
-        || replay.as_ref().is_some_and(|r| r.owns_input())
+        // Replay still owns the exit key on the first live frame. That
+        // frame's physics ticks count even though menus cannot take input.
+        || replay.as_ref().is_some_and(|r| r.session.is_some())
     {
         return;
     }
@@ -877,20 +881,6 @@ pub(crate) fn tick(
     }
     let runtime = &driving.runtime;
     let car = runtime.car().stem();
-    if std::mem::take(&mut state.rewind) {
-        // The measures after the last tick before this one.
-        match state.history.iter().rposition(|&(t, _)| t < now.1) {
-            Some(i) => {
-                state.history.truncate(i + 1);
-                let to = state.history[i].1;
-                state.tracker.restore(to, car, &mut state.progress);
-            }
-            None => {
-                state.history.clear();
-                state.tracker.rewound();
-            }
-        }
-    }
     let field = driving.opponents.as_ref().map(|o| {
         let s = &o.standings;
         Field {
@@ -1514,6 +1504,26 @@ mod tests {
         assert_eq!(p.rolls, ROLLS, "twenty is not enough");
         assert_eq!(roll(&mut circuit(), &mut p), [Achievement::KeepRolling]);
         assert_eq!(p.rolls, ROLLS + 1);
+    }
+
+    #[test]
+    fn a_rewind_discards_future_records_before_an_immediate_retirement() {
+        let mut race = RaceAchievements { last: Some((1, 3)), ..default() };
+        for (tick, speed) in [(1, 10.), (2, 30.), (3, 65.)] {
+            race.tracker.tick(&driving(speed), "car", &mut race.progress);
+            race.history.push_back((tick, race.tracker.stats()));
+        }
+        let retained = race.history[1].1;
+        race.rewind_to(1, 2, "car");
+        assert_eq!(race.tracker.stats().top_speed, 30.);
+        assert_eq!(race.history.back(), Some(&(2, retained)));
+        assert!((race.progress.total_m - retained.distance_m).abs() < 1e-6);
+        assert!(race.progress_dirty);
+        // A second jump must not find the discarded peak at the same tick.
+        race.tracker.tick(&driving(20.), "car", &mut race.progress);
+        race.history.push_back((3, race.tracker.stats()));
+        race.rewind_to(1, 3, "car");
+        assert_eq!(race.tracker.stats().top_speed, 30.);
     }
 
     #[test]

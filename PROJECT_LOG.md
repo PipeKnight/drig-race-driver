@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1618](log/F1618.md) | 2026-12-20 | Check rewind across pause restart and results replay |
 | [F1617](log/F1617.md) | 2026-12-19 | Archive the perf session's finished studies to the HSE cloud |
 | [F1616](log/F1616.md) | 2026-12-20 | Hold cinematic time until scene shadows return |
 | [F1615](log/F1615.md) | 2026-12-20 | Check timed endurance finishes and both directions of single-run races |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1561](log/F1561.md) | 2026-12-17 | Rear-wing edge shimmer: gate the paint overlay's integer-centre shift on fast-changing attributes (row 451) |
 | [F1560](log/F1560.md) | 2026-12-17 | Backlog row 454: VirtualRace draws from an authored LCG |
 | [F1559](log/F1559.md) | 2026-12-17 | Gate record for F1558: choreographer RNG seeder and window-limited next brake line, pushed as eb87f847f |
-| [F1558](log/F1558.md) | 2026-12-17 | AI choreographer RNG seeder and window-limited next brake line (rows 366, 367) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

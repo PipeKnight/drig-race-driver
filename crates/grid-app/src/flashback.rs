@@ -1074,7 +1074,12 @@ fn resume(world: &mut World) {
         replay.finish()
     });
     grade(world, None);
-    world.resource_mut::<crate::Driving>().paused = false;
+    world.resource_scope(|world, mut driving: Mut<crate::Driving>| {
+        if let Some(mut race) = world.get_resource_mut::<crate::achievements::race::RaceAchievements>() {
+            race.rewind_to(driving.segment, driving.runtime.ticks, driving.runtime.car().stem());
+        }
+        driving.paused = false;
+    });
     if let Some(mut menu) = world.get_resource_mut::<crate::pause_menu::PauseMenu>()
         && menu.open
     {
