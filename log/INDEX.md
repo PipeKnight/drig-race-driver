@@ -1513,6 +1513,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G479](G0479.md) | 2026-12-20 | Reduce race tick scheduling and skip redundant windscreen lighting |
 | [G478](G0478.md) | 2026-12-19 | Stage sky lighting before a height or distance crossing on Metal |
 | [G477](G0477.md) | 2026-12-19 | Cache daylight on Windows and smooth sky refresh and mesh uploads on macOS |
 | [G476](G0476.md) | 2026-12-19 | Measure Metal display intervals through camera changes and cockpit depth trials |

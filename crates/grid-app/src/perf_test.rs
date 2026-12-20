@@ -391,6 +391,13 @@ pub fn install(app: &mut App) {
     // phone has no environment, so tools/android_bench.ps1 uses the setting.
     if let Some(value) = crate::settings::diagnostics().perf_test.clone() {
         apply_words(&mut test, &value);
+    } else if cfg!(target_os = "macos") && crate::dev::var("GRID_FIXED_SERIAL").as_deref() != Ok("0") {
+        // Run after all race plugins have installed their systems. Explicit
+        // perf_test configurations retain their own executor policy.
+        app.add_systems(PreStartup, |mut schedules: ResMut<Schedules>| {
+            let count = serial_fixed_schedules(&mut schedules);
+            log_line!("fixed_executor serial=true schedules={count}");
+        });
     }
     app.insert_resource(test)
         .add_systems(Last, (cycle, apply, main_executors).chain())
@@ -475,6 +482,20 @@ fn main_schedules() -> [InternedScheduleLabel; 9] {
         Update.intern(),
         PostUpdate.intern(),
     ]
+}
+
+/// Short dependent fixed systems can cost more to hand to workers than to
+/// execute locally. Parallel queries and the simulation's own pool stay active.
+/// Leave frame updates, rendering and the fixed-loop driver alone.
+fn serial_fixed_schedules(schedules: &mut Schedules) -> usize {
+    let labels = [
+        FixedFirst.intern(),
+        FixedPreUpdate.intern(),
+        FixedUpdate.intern(),
+        FixedPostUpdate.intern(),
+        FixedLast.intern(),
+    ];
+    set_executors(schedules, &labels, true)
 }
 
 /// Render-world schedules `render_single` switches (multi-threaded in Bevy;
@@ -1081,6 +1102,27 @@ mod tests {
 
     fn counter(mut n: ResMut<Count>) {
         n.0 += 1;
+    }
+
+    #[test]
+    fn serial_fixed_preserves_order_and_leaves_other_schedules_alone() {
+        let mut world = World::new();
+        world.init_resource::<Count>();
+        let mut schedules = Schedules::default();
+        for label in main_schedules() {
+            schedules.insert(Schedule::new(label));
+        }
+        let fixed = schedules.get_mut(FixedUpdate).unwrap();
+        fixed.add_systems((counter, |mut n: ResMut<Count>| n.0 *= 2).chain());
+        assert_eq!(serial_fixed_schedules(&mut schedules), 5);
+        for expected in [2, 6] {
+            schedules.get_mut(FixedUpdate).unwrap().run(&mut world);
+            assert_eq!(world.resource::<Count>().0, expected);
+        }
+        let mut other = Schedules::default();
+        other.insert(Schedule::new(Update));
+        other.insert(Schedule::new(PostUpdate));
+        assert_eq!(serial_fixed_schedules(&mut other), 0);
     }
 
     /// The switch swaps the executors of the main-world schedules and back,

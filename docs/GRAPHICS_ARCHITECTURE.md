@@ -738,6 +738,65 @@ The first Istanbul control included a 133.33 ms interval near tick 1714. A nearb
 
 **Next.** Trace thread scheduling around the fixed step and render submission when display intervals exceed 50 ms, using matching system load and no profiler for timing. Isolate the different transparent draws inside the cockpit span before changing blending or the mirror. No evidence here of a sustained 60 FPS or a faster MetalFX kernel.
 
+#### Fixed schedules and cockpit glass on Apple M4
+
+**Test setup.** Base `69f1c8c5`, release `a2ebf2308139` with local measurement switches, Rust 1.99.0, Bevy 0.19.1, wgpu 29.0.4, macOS 15.7.7, AC power. Same BMW races and display setup as G477. Use 11 opponents, last slot, muted autopilot, Enhanced, MetalFX Temporal, 1512×945 to 3024×1890, fullscreen FIFO latency 2, automatic pacing. Change camera at tick 180 and every 360 ticks thereafter. Look back for 60 ticks starting at 360 and every 360 ticks thereafter. Both orders used identical final car poses and velocities per track and run length. No unfocused, invalid or lost GPU windows in the measured sections.
+
+**Screen.** One 1,810-tick run per cell, displayed FPS from positive presentation intervals of consecutive drawables at ticks 500–1760. Run top to bottom on Donington and reverse on Istanbul Park. S runs the fixed schedules with Bevy's single-threaded executor. P skips the unused standard lighting result on authored cockpit panes. R suppresses raw atmosphere cube generation within 0.25 m vertically and 8 m of the previous raw source, away from filter expiry and movement limits.
+
+| Change | Donington | Istanbul Park |
+| --- | ---: | ---: |
+| Control | 57.68 | 56.75 |
+| S | 55.13 | 56.14 |
+| P | 58.95 | 57.21 |
+| R | 56.54 | 56.18 |
+| S + P + R | 57.57 | 56.05 |
+| Diagnostic only, constant zero authored glass output | 57.57 | 55.80 |
+
+R omitted 890 / 834 raw writes in the sampled sections but neither CPU time per tick nor whole-frame GPU time improved consistently. R also complicates the last valid source on a sudden cut. Keep that cube live. The constant-output diagnostic retained the render passes. It did not isolate per-draw GPU duration. The transparent marker includes adjacent draws and varies with frame pacing. Make no claim for individual Metal shader milliseconds.
+
+**Long confirmation.** For each track compare control, S and S + P over 5,400 ticks. Run the trials in reverse order in the other round. Donington started with S + P and Istanbul with control. Select ticks 500–5350. Cockpit FPS includes forward head-cam intervals only. For fixed milliseconds per tick divide total fixed-loop wall time by ticks advanced, including catch-up frames. Fixed p99 uses only frames that advanced one tick. Report control / S / S + P throughout.
+
+| Circuit and round | Display FPS | Forward cockpit FPS | Fixed ms/tick | Fixed p99 ms | Display p99 ms |
+| --- | --- | --- | --- | --- | --- |
+| Donington 1 | 58.08 / 58.73 / 58.65 | 54.28 / 54.82 / 56.22 | 1.694 / 1.582 / 1.526 | 3.064 / 2.896 / 2.903 | 29.17 / 25 / 25 |
+| Donington 2 | 57.73 / 58.39 / 58.51 | 54.09 / 54.77 / 56.77 | 1.733 / 1.587 / 1.650 | 3.285 / 2.844 / 2.957 | 33.33 / 25 / 25 |
+| Istanbul 1 | 57.58 / 57.79 / 58.36 | 53.77 / 53.09 / 56.20 | 1.535 / 1.419 / 1.445 | 2.772 / 2.423 / 2.494 | 25 / 25 / 25 |
+| Istanbul 2 | 57.40 / 57.49 / 57.58 | 52.21 / 53.13 / 55.33 | 1.527 / 1.415 / 1.419 | 2.936 / 2.520 / 2.539 | 33.33 / 30.88 / 33.33 |
+
+**Interpretation.** S alone shortened fixed wall time in all four long pairs. Four individual ticks in the controls exceeded 6 ms. The main thread consumed only 0.07–0.16 ms during those ticks while FixedUpdate slot 6 occupied 4.34–7.63 ms. No such ticks occurred with S or S + P. This includes worker execution and scheduling waits and does not establish a reduction in total CPU consumption. Average process CPU actually rose slightly with S + P. The GPU markers also showed no uniform whole-frame saving. P raised cockpit FPS over S in all four long comparisons. The pacing policy can switch between a 60 Hz target and vsync. Average display FPS remains below 60.
+
+**Camera events.** Across four runs per arm, include ticks −7 through +62 around each of 15 changes and 28 look-back or return events per run. Count intervals over 33.34 ms. Camera changes gave 6 / 8 / 4 and reverse or return gave 21 / 12 / 10. Worst camera change was 41.67 ms for all three arms. S + P had one 50 ms interval near Istanbul tick 4060, in chase view after returning from look-back. No other arm reached 50 ms in those windows. The cause remains open. Between zero and two invalid or non-increasing display intervals per run were excluded.
+
+**Scope and controls.** Only macOS races use serial fixed schedules by default. Existing parallel computations inside systems stay enabled. Use `GRID_FIXED_SERIAL=0` in a developer build for the old scheduler. Explicit `perf_test` configurations keep their own executor policy. All platforms use the authored glass path when available. Preserve masked alpha discard, dither, cracked glass, dirt, blending and the standard fallback. The timing prototype selected the executor during setup and tested blended panes. Production selects it in PreStartup and explicitly retains alpha discard on masked variants.
+
+**Additional pairs and release decision.** Repeat control and S + P without S alone on Donington (trial first) and Istanbul (control first, then trial first). A fifth Istanbul pair ran control first with a separate background sampler. Same tick ranges. The table shows control → S + P. The last column counts display gaps above 33.34 ms in all 43 event windows.
+
+| Pair | Display FPS | Forward cockpit FPS | Fixed ms/tick | Fixed p99 ms | Display p99 ms | Long gaps |
+| --- | --- | --- | --- | --- | --- | --- |
+| Donington 3 | 57.40 → 58.68 | 53.45 → 56.00 | 1.754 → 1.629 | 3.378 → 2.972 | 25 → 25 | 4 → 1 |
+| Istanbul 3 | 58.04 → 56.59 | 53.73 → 53.97 | 1.537 → 1.376 | 2.852 → 2.418 | 25 → 33.33 | 4 → 14 |
+| Istanbul 4 | 56.90 → 56.62 | 53.33 → 53.47 | 1.511 → 1.432 | 2.904 → 2.510 | 29.17 → 33.33 | 3 → 19 |
+| Istanbul 5 | 54.48 → 54.77 | 50.44 → 50.05 | 1.594 → 1.516 | 3.223 → 2.730 | 29.17 → 29.17 | 6 → 5 |
+
+Istanbul 4 had 12 coincident display times in the trial. Its control had a 125 ms interval and a nearby main frame of 113.77 ms with just 1.18 ms of main-thread CPU. In pair 5, sampling process CPU every four seconds from launch through exit gave median Spotlight use of 2.47 → 1.00 logical cores and all processes outside the game of 7.56 → 7.24 cores. The earlier pairs lack continuous external load data. Two extra Istanbul S-only runs gave 55.93 and 54.78 FPS, P-only 54.12 and 54.11. Two other runs in that block both launched the clean executable, so neither counts as a comparison.
+
+Across **all eight pairs**, fixed wall time and single-tick p99 improved in eight, cockpit FPS in seven, display FPS in six. Average GPU marker time was 13.03 → 12.76 ms on Donington and 14.13 → 13.93 ms on Istanbul. These markers cannot isolate specific draws. Mean process CPU in cores was 2.20 → 2.22 and 2.10 → 2.10. Average display FPS was 57.74 → 58.61 and 56.88 → 56.78. Gaps above 33.34 ms near changes and reversals went from 18 to 5 on Donington and **26 to 48 on Istanbul**. Keep this as a review candidate pending an Istanbul pacing check. Re-test the four configurations at matched external load. Trace 60 Hz pacing transitions and drawable acquisition alongside the fixed loop, then test with audio enabled before rollout. Do not infer the cause from a single long frame.
+
+**Image and integration checks.** Use the G478 screenshot list and same single-step and pose checks, separately from timing. All 93 pairs matched tick, car and camera. Median 8×8 luminance SSIM excluding the top 400 and bottom two rows was 0.9910 and 0.9922 in the two Donington comparisons and 0.9916 on Istanbul. The largest mean luma difference at Donington tick 1460 during look-back fell from 7.03 to 1.56 levels on repeat. Two S + P repeats differed by 7.01 there. Forward cockpit differences in the first two circuits were at most 0.61 levels. No evident loss of detail or missing glass in the reviewed frames. These samples do not cover every material, damage state or platform.
+
+Clean release `302d733e84a9` completed 1,810 ticks on each track with `GRID_CAMERA_PRESSES=2,0.75`. Both logged four serial fixed schedules, active Temporal, three cockpit panes and the same final pose as the timing build. Those wall-clock camera events are smoke checks only.
+
+#### Windows and Android follow-up for row 490
+
+Start with the G477 Windows protocol above. Keep the existing parallel finish enabled in both arms. Run native DX12 and Vulkan separately, then repeat with DLSS on supported hardware. Check an uncapped CPU-limited case and a GPU-limited case with identical presentation settings within each pair. Record `cpu_other` alongside `cpu_load` on Windows (F1614) and compare samples with similar background load. Use actual display intervals (for example PresentMon on Windows), camera-event tails, thread CPU and wall times, GPU durations, memory and matched frames. Reverse the order. Do not equate time moved from submit into acquire with work saved.
+
+1. **G463 first on Windows.** `GRID_METAL_SPLIT=1` is a macOS Spatial experiment. Setting it on Windows does nothing. Prototype a developer switch for the primary race view only, in `frame_split::view_marker` and the vendored `ViewEncoder::split_for_parallel_finish`. Split before main, transparent and post, separately and together. Preserve queue order and the single submission. Verify encoder counts and compare finish, submit, acquire and render-thread CPU. Watch the first cockpit view, look-back and return with the driver cache cold and warm.
+2. **Transparent replay second.** Profile seed and merge group creations by pass and resource generation before reintroducing a bounded cache. Count hits, churn and retained memory. Check stock fallback, sample count changes, damage, cockpit, resize, a second race and device recreation. Compare at high opponent density. G477's promising single comparison did not repeat with the selected pair.
+3. **Type2 last.** First confirm that the selected backend actually runs the relevant grade path. The earlier post-Temporal experiment was specific to MetalFX. Instrument the analogous active Windows path before adding a cache. Alternate input and output views, change resolution and reset history. Require stable group lifetimes and a repeatable saving. Neither rejected binding cache is a shipping switch.
+
+On Android first log the active quality preset, generated probes, crowd and upload paths. Test only work the device actually performs. Compare sustained runs at matched temperature and refresh rate on Adreno and Mali where possible. Check bandwidth, memory pressure and thermal throttling alongside frame tails. Keep platform defaults unchanged until native validation.
+
 ### 5. Acquire the drawable later only if the trace warrants it
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.
