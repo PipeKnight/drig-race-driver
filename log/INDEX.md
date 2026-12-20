@@ -1522,6 +1522,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G483](G0483.md) | 2026-12-20 | Keep chase blends on the car clock and bound newly visible covers |
 | [G482](G0482.md) | 2026-12-20 | Balance Mac sky updates and reuse opponent part placement checks |
 | [G481](G0481.md) | 2026-12-20 | Measure Mac frame scheduling and preserve main-thread surface creation |
 | [G480](G0480.md) | 2026-12-20 | Split packed MetalFX commands before cockpit transparency |

@@ -68,8 +68,7 @@ struct Covers {
     windscreens: bool,
     viewer: Option<Entity>,
     materials: HashMap<MainEntity, Cover>,
-    /// World-space boxes of the entities the last main-view replay drew,
-    /// extracted with this frame's transforms (see [`Bounds`]).
+    /// Current world boxes for last frame's phase and newly visible covers.
     bounds: HashMap<MainEntity, (Vec3, Vec3)>,
     markings: marking_bounds::Markings,
     /// Main entities of the last replayed phase: whose boxes to extract next.
@@ -205,6 +204,7 @@ type CoverDiagnostics = (
 fn extract(
     camera: Extract<Query<Entity, With<crate::ViewerCamera>>>,
     draws: Extract<Query<(Entity, &Draw)>>,
+    visible: Extract<Query<(&GlobalTransform, &Aabb, &ViewVisibility), Without<NoFrustumCulling>>>,
     decals: Extract<Query<(Entity, &MeshMaterial3d<DecalMaterial>, &Mesh3d)>>,
     meshes: Extract<Res<Assets<Mesh>>>,
     windscreens: Extract<Query<(Entity, &MeshMaterial3d<windscreen::Material>)>>,
@@ -273,6 +273,19 @@ fn extract(
                 },
             )
         }));
+    }
+
+    // A turn or a camera change can bring an entire grid into view before
+    // it reaches wanted. Use the same conservative boxes on that first
+    // frame too. Visibility is only a hint to prefetch, never a draw filter.
+    let Covers { materials, bounds, .. } = &mut *covers;
+    for &entity in materials.keys() {
+        if !bounds.contains_key(&entity)
+            && let Ok((transform, aabb, visibility)) = visible.get(entity.id())
+            && visibility.get()
+        {
+            bounds.insert(entity, world_box(transform, aabb));
+        }
     }
 }
 
@@ -632,7 +645,7 @@ fn world_box(transform: &GlobalTransform, aabb: &Aabb) -> (Vec3, Vec3) {
 /// since the last compatible cover span cannot share a pixel with them, so
 /// it joins that span: blending, depth and the masked resolve give the same
 /// value in every pixel. An item without a box (no `Aabb`, `NoFrustumCulling`,
-/// first frame) or wholly outside the depth range covers the whole view and keeps
+/// first seen stock item) or wholly outside the depth range covers the whole view and keeps
 /// the stock order. `GRID_LAMP_SPAN_MERGE=0` keeps the per-change spans.
 struct Bounds<'a> {
     covers: &'a Covers,
@@ -1926,6 +1939,39 @@ mod scissor_tests {
         let a = IRect::new(-8, 201, 60, 350);
         let b = IRect::new(850, 300, 1031, 960);
         assert_eq!(transfer_rect(&[a, IRect::EMPTY, b], full), Some(IRect::new(0, 201, 1031, 945)));
+    }
+
+    #[test]
+    fn first_frame_cover_bounds_follow_visibility_and_do_not_survive_a_hide() {
+        use bevy::{ecs::system::RunSystemOnce, render::MainWorld};
+
+        let mut main = MainWorld::default();
+        main.init_resource::<Assets<Mesh>>();
+        let transform = GlobalTransform::from_translation(Vec3::NEG_Z * 8.);
+        let aabb = Aabb::from_min_max(-Vec3::ONE, Vec3::ONE);
+        let spawn = |world: &mut World| {
+            world.spawn((
+                MeshMaterial3d::<DecalMaterial>::default(),
+                Mesh3d::default(),
+                transform,
+                aabb,
+                ViewVisibility::VISIBLE,
+            )).id()
+        };
+        let car = spawn(&mut main);
+        let unbounded = spawn(&mut main);
+        main.entity_mut(unbounded).insert(NoFrustumCulling);
+        let mut render = World::new();
+        render.insert_resource(main);
+        render.insert_resource(Covers { decals: true, ..default() });
+        render.run_system_once(extract).unwrap();
+        let bounds = &render.resource::<Covers>().bounds;
+        assert_eq!(bounds.get(&MainEntity::from(car)), Some(&world_box(&transform, &aabb)));
+        assert!(!bounds.contains_key(&MainEntity::from(unbounded)));
+
+        render.resource_mut::<MainWorld>().entity_mut(car).insert(ViewVisibility::HIDDEN);
+        render.run_system_once(extract).unwrap();
+        assert!(render.resource::<Covers>().bounds.is_empty());
     }
 
     #[test]

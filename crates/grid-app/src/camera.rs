@@ -1984,6 +1984,12 @@ impl Cameras {
         }
     }
 
+    /// A blend continues the previous forward shot. A press that also
+    /// leaves look-back must not interpolate from the reverse rig.
+    pub(crate) fn starts_with_cut(&self, tr: &Transition) -> bool {
+        tr.duration == 0. || self.shown != Some(tr.from)
+    }
+
     /// Change View (0x833DD0): starts the blend from the current view to the
     /// next visible one, placed with `sample`'s pose; `car` is the car's
     /// collision box for the lift. A press during a blend is dropped.
@@ -2675,6 +2681,42 @@ mod tests {
         run(&close, &Shot { rotation: -turned.rotation, ..turned }, 0.5, 0.3, &negated);
         // Inside <-> outside: duration 0 draws the new view at once.
         run(&bumper, &turned, 0., 0., &[(0., Some(turned)), (a, None)]);
+    }
+
+    #[test]
+    fn change_view_keeps_the_chase_eye_on_the_cars_fractional_tick() {
+        let at = |t: u64| sample(
+            Mat4::from_translation(Vec3::Z * (t as f32 * 0.8)),
+            Vec3::Z * 50.,
+            t,
+        );
+        let mut cameras = Cameras::new(lacetti(), DEFAULT_VIEW, None);
+        let mut shots = crate::drive_present::ShownShots::default();
+        for t in 0..10 {
+            let shot = cameras.frame(&at(t), false, Look::default(), |o| o);
+            shots.show(shot, (0, t, t), false, 1.);
+        }
+        let previous = shots.now.unwrap();
+        let change = cameras.change_view(&at(10), None).unwrap();
+        let cut = cameras.starts_with_cut(&change);
+        let first = cameras.frame(&at(10), false, Look::default(), |o| o);
+        let shown = shots.show(first, (0, 10, 10), cut, 0.25);
+        assert!(first.eye.distance(previous.eye) > 0.5);
+        assert!(shown.eye.distance(previous.eye.lerp(first.eye, 0.25)) < 1e-5);
+        assert!(cameras.change_view(&at(10), None).is_none());
+        let again = shots.show(first, (0, 10, 10), false, 0.75);
+        assert!(again.eye.distance(previous.eye.lerp(first.eye, 0.75)) < 1e-5);
+    }
+
+    #[test]
+    fn change_view_still_cuts_from_reverse_and_across_the_windscreen() {
+        let at = sample(Mat4::IDENTITY, Vec3::ZERO, 1);
+        for (name, back) in [(DEFAULT_VIEW, true), ("bonnet", false), ("head-cam", false)] {
+            let mut cameras = Cameras::new(lacetti(), name, None);
+            cameras.frame(&at, back, Look::default(), |o| o);
+            let change = cameras.change_view(&at, None).unwrap();
+            assert!(cameras.starts_with_cut(&change), "{name}");
+        }
     }
 
     #[test]

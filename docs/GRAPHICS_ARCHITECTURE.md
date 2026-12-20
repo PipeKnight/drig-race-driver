@@ -901,6 +901,43 @@ All three runs on each circuit reduced car refresh time, Stage span and the two-
 **Next.** Trace the CPU lead at Istanbul 1548 and 1861 and time the individual transparent groups around 1860. A controlled repeat with identical exposure and a fixed camera path can separate lighting history from geometry. Neither local saving establishes sustained 60 FPS.
 
 
+#### First-frame transparency and chase camera presentation (G483)
+
+**Scope.** [G483](../log/G0483.md) keeps the previous phase's requests for stock geometry. It also checks the current cover material set for newly visible optics, decals and windscreens. On a turn or a look-back release, hundreds of transparent items can return together. A missing box forced a whole-view rectangle, blocking disjoint merges and the existing small-cover path for one frame. At Istanbul tick 1861 a screening control had 39 cover groups and 14.6 ms of transparent GPU work. Use the same padded world box and projection as the next frame. Visibility is a prefetch hint only. Missing geometry, missing visibility on a new item, disabled frustum culling and uncertain projections keep the conservative fallback. The camera fix keeps a moving car and an animated view on the same fractional tick (see [Change View](CAMERA_VIEWS.md)).
+
+**Protocol.** Base `87b1a664`, instrumented arm64 release `8fe478d1f994`, same M4 on AC as G482, macOS 15.7.7, Rust 1.99.0, Bevy 0.19.1, wgpu 29.0.4. Muted fullscreen BMW 320si from 12th, autopilot, Enhanced, MetalFX Temporal, 1512×945 to 3024×1890, FIFO 2, automatic pacing. Each variant ran three times per track for 5,400 ticks. Rotate order between sets. Change view at 180 + 360k, look back for 60 ticks at 360 + 360k. All 18 logs show 15 changes and all 14 look-back cycles with no reported focus loss. A is the base, B adds current bounds and camera interpolation, C adds an overlapping encoder finish near the middle of the scaled replay. Same executable and tracing in all three. No capture during timing.
+
+Mean of runs, with positive successive display timestamps for FPS and per-frame costs from stats windows at ticks 500–5350. CPU is process CPU-ms per frame including workers. Events count intervals over 33.34 ms across all three runs in the union of switch, reverse and return windows (−7 to +62 ticks, samples from tick 100). All runs had 25 ms display p99.
+
+| Track | Variant | FPS | Cockpit FPS | CPU | GPU ms | Transparent ms | Submit ms | Acquire ms | Events | Worst event ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Istanbul | A | 58.29 | 55.94 | 35.03 | 13.73 | 3.80 | 3.87 | 3.58 | 7 | 104.17 |
+| Istanbul | B | 58.01 | 56.11 | 35.09 | 13.51 | 3.53 | 3.90 | 2.35 | 2 | 216.66 |
+| Istanbul | C | 58.12 | 55.88 | 35.58 | 13.55 | 3.65 | 3.48 | 2.81 | 7 | 104.17 |
+| Donington | A | 58.42 | 56.37 | 37.09 | 12.66 | 2.93 | 4.14 | 2.11 | 2 | 37.50 |
+| Donington | B | 58.58 | 55.90 | 36.96 | 12.75 | 3.01 | 4.15 | 2.60 | 2 | 41.67 |
+| Donington | C | 58.36 | 56.09 | 37.76 | 12.67 | 2.97 | 3.75 | 1.78 | 1 | 37.50 |
+
+**Return to forward view.** Pool matched display, command-buffer and GPU marker samples with positive transparency time in the first four ticks starting at 420 + 360k. Sum transparent markers over views. GPU span measures the start of the first through the end of the last native command buffer in the main submission. These sample counts are separate from the number of switches.
+
+| Track | Variant | Frames | Cover groups | Transparent mean / p95 / max ms | GPU span ms | Display ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Istanbul | A | 143 | 7.78 | 5.00 / 8.65 / 16.19 | 13.78 | 18.24 |
+| Istanbul | B | 148 | 4.72 | 3.70 / 6.98 / 8.18 | 12.33 | 17.54 |
+| Istanbul | C | 143 | 4.73 | 3.70 / 6.55 / 8.91 | 12.00 | 17.45 |
+| Donington | A | 141 | 9.63 | 4.19 / 12.57 / 17.38 | 12.76 | 18.35 |
+| Donington | B | 150 | 6.77 | 3.44 / 7.40 / 8.26 | 11.56 | 17.17 |
+| Donington | C | 154 | 7.08 | 3.38 / 7.38 / 8.52 | 11.40 | 17.18 |
+
+**Decision.** Keep B for the local reduction in return spikes. Whole-run FPS is effectively flat and the Donington GPU mean rose slightly. C shortens submit but uses more CPU on both tracks and has mixed tails. Leave it out along with alternate transfer rectangles, sinking disjoint covers past stock draws and an earlier encoder finish. In short Istanbul screening the early finish cut submit from 4.01 to 3.41 ms while acquire rose from 4.22 to 5.21 ms.
+
+**Outlier.** The 216.66 ms Istanbul interval at tick 2761 in B1 came 61 ticks after a view press. The first commit was 197.7 ms after the preceding GPU completion, with 12.3 ms of GPU span. The other two B runs peaked at 20.83 ms within four ticks of that location. Keep the outlier. The trace cannot distinguish descheduling from application work before submission. Record a system trace on recurrence. Some intervals in A and C also exceeded 100 ms, including waits after GPU completion. Sustained 60 FPS remains open.
+
+**Camera.** Across six moving close-to-far presses per track per variant (ticks near 1980 and 3780), measure the largest one-frame decrease in eye-to-car distance on the press. A → B was 48.1 → 4.2 cm on Istanbul and 98.8 → 0.2 cm on Donington. This measure includes real chase motion. The existing half-second blend still commits after 30–32 simulation ticks.
+
+**Images.** Capture separately at ticks 90, 180, 181, 235, 360, 361, 420, 421, 422, 540, 601, 675, 780, 781, 900, 901, 925, 1120, 1140, 1141, 1260, 1270, 1300, 1390, 1485, 1500, 1501, 1505, 1548, 1580, 1620, 1645, 1680, 1740, 1800, 1801, 1860, 1861, 1862, 1865, 1980, 1981, 2000, 2011 with one tick per frame and interpolation off. All 88 A/B pairs matched tick, car, camera and alpha. At 3024×1890, G478 8×8 luminance SSIM (omit the top 400 and bottom two rows) had medians 0.99220 and 0.99173 and minima 0.97889 (Istanbul 1800) and 0.97155 (Donington 1620). B/C, which share bounds, had medians 0.99114 and 0.99017. Inspection of the A/B minima and returns at Istanbul 1861 and Donington 421 found no obvious clipped or missing parts. This finite check allows variation in lighting, smoke and history. Normal interpolation was assessed separately in the moving traces.
+
+
 ### 5. Acquire the drawable later only if the trace warrants it
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.
