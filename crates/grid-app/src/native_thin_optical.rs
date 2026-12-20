@@ -164,6 +164,30 @@ impl Pipelines {
     }
 }
 
+// Screen-space refraction needs the main HDR colour. Neither scratch pass
+// supplies it, so check both live views before recording their commands.
+pub(super) fn transmission_clear(
+    world: &World,
+    key: RetainedViewEntity,
+    native: RetainedViewEntity,
+    pipeline: &Pipelines,
+) -> bool {
+    let reason = match world.get_resource::<ViewSortedRenderPhases<Transmissive3d>>() {
+        None => "missing transmission phase resource",
+        Some(phases) => {
+            if [key, native]
+                .iter()
+                .all(|key| phases.get(key).is_some_and(|phase| phase.items.is_empty()))
+            {
+                return true;
+            }
+            "active screen-space transmission"
+        }
+    };
+    trace_refusal(pipeline, Some(reason));
+    false
+}
+
 /// Keep the engine's full-size smoke replay after ordinary transparency.
 fn split_phase(
     world: &World,
@@ -183,17 +207,6 @@ fn split_phase(
     let reduced = optical_smoke.is_some_and(|(_, reduced)| reduced.is_some());
     if reduced && !crate::smoke_reduced::thin_coverage::prepared(world, frame, key) {
         return Err("current reduced smoke bindings not prepared");
-    }
-    let transmission = world
-        .get_resource::<ViewSortedRenderPhases<Transmissive3d>>()
-        .ok_or("missing transmission phase resource")?;
-    if [key, native].iter().any(|key| {
-        !transmission
-            .get(key)
-            .is_some_and(|frame| frame.items.is_empty())
-    }) {
-        // Screen-space refraction reads the underlying main HDR color.
-        return Err("active screen-space transmission");
     }
     let phases = world
         .get_resource::<ViewSortedRenderPhases<Transparent3d>>()
@@ -250,6 +263,18 @@ fn split_phase(
     Ok((surface, smoke, reduced))
 }
 
+fn trace_refusal(pipeline: &Pipelines, reason: Option<&'static str>) {
+    if crate::dev::var("GRID_NATIVE_THIN_TRACE").as_deref() == Ok("1") {
+        let mut last = pipeline.refusal.lock().unwrap();
+        if *last != reason {
+            if let Some(reason) = reason {
+                println!("native_thin_optical refusal={reason}");
+            }
+            *last = reason;
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn shade(
     world: &World,
@@ -263,16 +288,7 @@ pub(super) fn shade(
 ) -> bool {
     let cache = world.resource::<PipelineCache>();
     let planned = split_phase(world, key, main, cache);
-    if crate::dev::var("GRID_NATIVE_THIN_TRACE").as_deref() == Ok("1") {
-        let reason = planned.as_ref().err().copied();
-        let mut last = pipeline.refusal.lock().unwrap();
-        if *last != reason {
-            if let Some(reason) = reason {
-                println!("native_thin_optical refusal={reason}");
-            }
-            *last = reason;
-        }
-    }
+    trace_refusal(pipeline, planned.as_ref().err().copied());
     let Ok((surface, smoke, reduced)) = planned else {
         return false;
     };

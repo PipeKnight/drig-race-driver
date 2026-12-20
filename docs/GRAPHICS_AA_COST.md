@@ -183,7 +183,9 @@ with the same discard would lose history.
    pad by two pixels (including the translated sample viewport). Use the intersection with the
    existing rectangle and propagate it to the backing union. Missing geometry in **any** batch
    member, unreadable indices, unsupported topology, nonfinite projection, empty result or exceeding
-   the 16,384-triangle extraction budget keeps the previous bounds. `GRID_LAMP_MARKING_BOUNDS=0`
+   the original 16,384-triangle extraction budget keeps the previous bounds
+   ([row 476](#separating-projection-and-geometry-limits-row-476) raises it to 32,768).
+   `GRID_LAMP_MARKING_BOUNDS=0`
    disables it. Neither change alters the pass or depth-copy count for a given plan.
 
 ### Measurements, December 19 [O]
@@ -384,6 +386,159 @@ Thus the 62% on Shibuya cannot be explained by combining separate partial spans.
 It is a lower bound on full-area work, not an attribution to a specific mesh.
 Inspect the retained batches of sampled spans after `Markings::tighten`; an incomplete
 mesh set or empty tighter result conservatively retains the original rectangle.
+
+### Retained sampled batches after tightening (row 476)
+
+The F1619 diagnostic inspects **only** sampled spans after tightening and
+successful opaque replay. For each unclipped span, walk the actual retained
+leader and follower ranges, check their count against the original batch
+rectangles, and project the available marking triangles per draw. A successful
+tightening leaves one partial rectangle; a remaining full or empty span
+therefore still has its original batch rectangles. Do not query `Bounds::rect`
+again: that would increment the live fallback counters.
+
+| SMAA scene | Frames | `None` | `Some(full)` | Smaller rect | Mean backing area | Sampled transfers |
+|---|---:|---:|---:|---:|---:|---:|
+| Donington 1080p | 2,402 | 71 | 19 | 2,312 | 45.5% | 0.378 |
+| Donington 1440p | 2,154 | 69 | 18 | 2,067 | 45.0% | 0.378 |
+| Shibuya 1080p | 2,224 | 1,224 | 122 | 878 | 84.5% | 1.779 |
+| Shibuya 1440p | 1,938 | 1,037 | 110 | 791 | 83.9% | 1.757 |
+
+Last column: sum of per-span transfer rectangles in screen areas per frame,
+before MSAA. These are geometric footprints, not measured bandwidth or time.
+All 8,718 driving records decoded. Each run used 2,400 ticks. Frame counts
+differ with machine load. The diagnostic is unsuitable for FPS comparisons.
+
+On Shibuya at 1440p, 462 frames had a full decal span with boxes but
+incomplete triangle data, 438 had at least one full projected decal draw
+in a complete span, 96 had a decal missing a box, 52 had an unboxed lens
+and 48 had a full union of smaller decal projections. Categories can
+overlap. The corresponding 1080p counts were 637, 460, 100, 52 and 49.
+All 685 boxed draws with missing triangle data at 1440p and all 935 at
+1080p belonged to entities with valid triangles elsewhere in the same
+run. This suggests checking the per-frame geometry budget. It does not
+prove that every miss is caused by that budget.
+
+Even replacing **all** transfers in the incomplete and full-draw categories
+with empty rectangles could save at most 12.3 percentage points of mean
+backing area at 1440p (12.7 at 1080p) on Shibuya. Recompute the union with
+all unaffected spans still present. The corresponding ceiling for summed
+transfer area is 0.524 screens per frame at 1440p. On Donington the same
+categories account for at most 0.2 percentage points of backing area.
+The next experiment measures budget refusals and excludes triangles entirely
+outside the padded viewport before clamping projections to its edges. It
+keeps the same geometry, span membership, sample count and draw order.
+
+Local evidence: `local/aa476a/experiment.patch`, `trace.py`, `results.json`,
+`limits.py`, `limits.json` and `runs/*/stdout.log`.
+
+### Separating projection and geometry limits (row 476)
+
+The old projection clamped both extrema of each triangle to the screen
+**before** adding a two-pixel margin. A triangle wholly to the left therefore
+contributed a strip at the left edge. A long marking with triangles on
+opposite sides could produce a screen-wide union. Test the padded projection
+for separation first, retaining the existing near/far clipping, margin and
+empty-span fallback. Independently test a larger but still bounded per-frame
+triangle budget. Neither change culls geometry from the actual draw.
+
+`local/aa476b/probe.log` and `results.json`: ten SMAA windows, 29,672
+driving reports from `lamp_lane_areas` (one per replay). **At cap** =
+frames that refused at least one extraction for lack of budget. **Full**
+= frames with at least one full-target sampled transfer. **Screens** =
+mean summed sampled transfer area per frame, in units of one viewport.
+
+| Scene | Budget | Reject offscreen before clamp | At cap | Full | Screens |
+|---|---:|:---:|---:|---:|---:|
+| Shibuya 1440p | 16,384 | No | 36.49% | 54.33% | 1.742 |
+| Shibuya 1440p | 32,768 | No | 0% | 34.94% | 1.629 |
+| Shibuya 1440p | 16,384 | Yes | 34.95% | 33.30% | 1.064 |
+| Shibuya 1440p | 32,768 | Yes | 0% | 7.03% | 0.828 |
+| Shibuya 1080p | 16,384 | No | 35.31% | 53.74% | 1.751 |
+| Shibuya 1080p | 32,768 | Yes | 0% | 7.42% | 0.839 |
+| Donington 1440p | 16,384 | No | 0% | 2.49% | 0.372 |
+| Donington 1440p | 32,768 | Yes | 0% | 2.18% | 0.202 |
+| Donington 1080p | 16,384 | No | 0% | 2.44% | 0.404 |
+| Donington 1080p | 32,768 | Yes | 0% | 2.14% | 0.207 |
+
+Shibuya reached 21,647 extracted triangles; Donington peaked at 1,751.
+The cap explains many missing spans, while pre-clamp rejection also helps
+when the cap is never reached. It shrinks some already-partial transfers,
+which were excluded from the preceding full-span ceilings. The figures
+do not measure the cost of projecting more triangles or the time saved
+by touching fewer pixels.
+
+### Transfer timing without area tracing (row 476)
+
+`local/aa476b/timing.log`, `verification.json`: 16 focused SMAA windows.
+Use variants 0 and 3 of the same executable without per-frame area logging.
+Compare by [race tick and load](#measuring-coverage-cost-on-a-busy-machine).
+Values are median paired differences in ms, original minus candidate; a
+positive number means less time. `g_transp` includes the optical replay;
+the GPU span includes unlabelled gaps.
+
+| Scene and order | Matched seconds | Lower `g_transp` | `g_transp` | Other marked GPU | GPU span | `r_encode` | Frame |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Shibuya AB | 22 | 19 | 1.290 | 0.070 | 1.715 | 0.010 | 1.635 |
+| Shibuya BA | 21 | 19 | 0.620 | −0.010 | 0.610 | −0.090 | 0.130 |
+| Donington AB | 10 | 4 | −0.025 | −0.015 | −0.035 | −0.025 | −0.520 |
+| Donington BA | 34 | 24 | 0.080 | 0.020 | 0.140 | 0.020 | 0.120 |
+
+Shibuya: 43/147 eligible seconds, median `g_transp` saving 0.680 ms
+(0.590 at 1080p, 0.930 at 1440p). Halving all three load tolerances
+retained 23 seconds and the same median. All 22 AB matches had at least
+10% external 3D load on both sides; all 21 BA matches had less than 10%.
+Order and GPU load are confounded. Donington: 44/146, median saving
+0.030 ms, inconsistent across orders. Only four matches had CPU load
+at or above four on both sides, all on Donington. These are intervals
+inside eight pairs, not independent trials or a general FPS estimate.
+
+The repeat adds two orders on Donington at both sizes and Shibuya at
+1080p. All six repeat pairs had lower median `g_transp` and GPU span,
+but only three had lower median frame time. Pooling **both series** by
+matched second, with the same tick and load criteria:
+
+| Scene | Pairs | Seconds | Lower `g_transp` | `g_transp` saved | GPU span saved | Frame saved |
+|---|---:|---:|---:|---:|---:|---:|
+| Shibuya 1080p | 4 | 29 | 28 | 0.560 | 0.560 | 0.170 |
+| Shibuya 1440p | 2 | 29 | 24 | 0.930 | 0.930 | 0.760 |
+| Donington 1080p | 4 | 54 | 37 | 0.040 | 0.060 | 0.045 |
+| Donington 1440p | 4 | 49 | 35 | 0.140 | 0.170 | −0.030 |
+
+Across 28 windows (161/513 eligible seconds), Shibuya saved a median
+0.670 ms in transparency and 0.640 ms over the GPU span. Every pair
+improved on both measures; four of six also improved median frame time.
+The transparency saving held in both orders (AB 0.790 ms, BA 0.560 ms),
+with both external GPU loads ≥10% (26/29 faster, median 0.790 ms)
+and both <10% (26/29, 0.450 ms). The latter now includes both orders;
+all 29 busy matches were AB, so the gap cannot be attributed to load.
+Donington saved 0.070 ms in transparency but frame time was flat
+(−0.010 ms saved). Of 13 busy GPU matches there only four showed a
+transparency saving. Median combined extraction and encoding cost rose
+0.010 ms on Shibuya and 0.030 ms on Donington. CPU load groups (both
+≥4 / both <4 / crossing): Shibuya 3/50/5, Donington 11/81/11.
+The case for the change is GPU headroom on long markings. These data
+do not establish a uniform throughput gain.
+
+Evidence: `local/aa476b/validation.log`, `validation/verification.json`,
+`verification-all.json`, `matched-report.json` and `local/aaSubmit2/matched_report.py`.
+
+### Transfer image checks (row 476)
+
+18 interactive windows, 108 images at ticks 240, 390, 800, 1500, 1515
+and 1530. Use ABBA for Donington and Shibuya SMAA, forced-night Shibuya
+SMAA and Shibuya Off, plus AB for Donington TAA. All logged the requested
+variant. For each of the 30 scene/tick combinations also compare against
+the corresponding F1619 default capture. The unamplified panels show no
+visible change to markings, car edges or lamps. The largest repeat-separated
+difference was at Shibuya tick 240, in the upper half with moving light
+beams. For each channel, compare the non-overlapping part of the two
+repeat ranges. At most 26 pixels in the lower half exceeded 16 levels in
+any channel (Donington tick 800); none exceeded 64. Use this to locate
+possible issues, not as a requirement for pixel identity.
+
+Evidence: `local/aa476b/visual.log`, `scene-check.json`, `comparison-ru.png`
+and `sky-check.png`. The TAA pair has no repeat control.
 
 ## Checking the apparent CPU slowdown (Q62)
 
@@ -638,3 +793,402 @@ in early postprocessing. `native_thin_view.rs` creates a separate 4×
 camera one order before the main view. Its `OpaqueCompanionGraph` has
 no Core3d markers, so the lead is a place to look for this cost, not a
 direct measurement of the companion's draw time.
+
+### Frame budget with encoder overlap (rows 441, 485)
+
+The default arm of the same low-load measurements above covers 12 windows,
+443 one-second reports and 37,268 frames. Times are means of interval means
+(ms); the percentage counts individual frames from `frames - over10`, not
+the histogram's 10–10.5 ms bucket. `Render + X` is `render_ms + extract_ms`,
+a wall-clock interval that can include waits. The main update and GPU can
+run in parallel with it. Do not add them.
+
+| Scene | Mode | Frame | ≤10 ms | Render + X | GPU phases | GPU span | Reports with span ≥10 ms |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Donington | SMAA 1080p | 10.87 | 26.3% | 10.76 | 6.93 | 6.97 | 0/73 |
+| Donington | SMAA 1440p | 11.46 | 14.7% | 11.35 | 10.19 | 10.25 | 39/74 |
+| Shibuya | SMAA 1080p | 11.72 | 13.0% | 11.61 | 6.53 | 6.57 | 0/74 |
+| Shibuya | SMAA 1440p | 11.85 | 11.7% | 11.75 | 9.38 | 9.44 | 15/74 |
+| Donington | DLAA 1080p | 13.80 | 0.0% | 13.70 | 4.47 | 6.86 | 0/74 |
+| Shibuya | DLAA 1080p | 13.13 | 1.1% | 13.03 | 3.77 | 4.67 | 0/74 |
+
+`frame_split.rs` reports `gpu_ms` as the **sum of marked phases**.
+On Windows the timestamp range from graph begin through the end of
+the camera driver is `gpu_ms + g_gap` (rounded separately; no bad or
+lost samples in this series). That includes unmarked camera schedules
+and any gaps between passes. In particular the 4× native companion has
+no Core3d markers. Comparing phase sums alone understates its cost.
+The range is elapsed GPU time, not measured GPU utilization or an
+isolated duration for that camera. In Donington 1440p the phase sum
+reaches 10 ms in 38 intervals; the full range does so in 39.
+
+`main_ms + extract_ms` averaged below 10 ms in all 443 reports, while
+`render_ms + extract_ms` reached 10 ms in 417. At 1080p start with render
+thread preparation and recording. At 1440p the GPU also needs attention.
+Whole-mesh uploads occur on only 1.4–2.2% of frames by mean interval
+share; `r_meshes` includes extraction commands, asset preparation and
+specialization. Do not attribute that entire stage to uploads. In-place
+streaming writes are separate. Evidence: `local/aaSubmit2/budget.py`,
+`budget.json`, `budget-ru.png`.
+
+### Measuring coverage cost on a busy machine
+
+The low-load whole-window comparisons above remain a reference. When
+background work persists, keep recording both orders of each comparison.
+Use the same build and driving script, with a matching scene, AA mode
+and resolution. Compare the same driving second **within the original
+pair**. Discard unfocused runs, the first two driving reports, irregular
+CPU samples and reports outside 60–65 simulation ticks/s. Require elapsed
+time adjusted for the warmup cutoff within 250 ms, external
+CPU within one busy logical processor and Windows `% Processor Performance`
+within 5% relative. The latter is a system-wide proxy for effective frequency,
+not the clock of the render thread. Split out comparisons with both sides
+at or above four external processors, both below four, or crossing four.
+For runs with Windows GPU Engine counters, sum external 3D utilization
+by physical engine, excluding the game PID. Compare the busiest engine
+within five percentage points, rejecting missing readings. Record game
+3D load separately. Selection uses neither FPS nor the stage time being
+compared.
+
+**Align the race, not just the report number.** A first positive report
+can contain only one tick or almost a second of driving. Even after
+discarding the first two, the same report index differed by up to 66
+ticks in the Donington transfer trial. Reconstruct the tick delta of
+each report including warmup as `round(sim_ticks_per_s × frames ×
+avg_ms / 1000)`; check rounding residuals below 0.25 ticks and compare
+against the surrounding `drive_sample` ticks. Require a unique one-to-one
+match with both start and end within 15 ticks (240 ms). Add 16 ms per
+tick preceding the first retained interval to each elapsed clock.
+`local/aaSubmit2/verify_pairs.py` performs this extra check on saved
+captures; `load_match.py` preserves the earlier ordinal-only results.
+
+Cross-check this rule on the earlier low-load overlap A/B runs with
+coverage unchanged. Ordinal matching kept 253 of 293 eligible SMAA seconds and 130
+of 147 DLAA seconds. All 12 pairs retained the same FPS direction.
+Averaging the percentage gain of each pair, the full and matched runs
+gave +17.34% and +17.15% for SMAA, +9.67% and +9.82% for DLAA. One
+Donington 1440p pair moved from +18.11% to +14.65%. Use both orders
+and report the spread, especially for smaller changes. This checks
+the selection method on known low-load data; it does not establish
+the same FPS gains under load. Race-tick alignment retained 385/440
+seconds (58 shifted), +16.87% SMAA and +9.82% DLAA, still positive in
+all 12 pairs. `local/aaSubmit2/recheck.py` and `tick-recheck.json` also
+confirmed that no intervals shifted in either companion control below
+or in the subsequent indirect pilot.
+
+The diagnostic control `GRID_NATIVE_THIN_COMPANIONS=0` changes how thin
+details are drawn, so it only helps locate the cost. In the first four
+1080p DLAA pairs, 54 matched seconds had higher `r_encode` with the
+companion enabled, in both run orders. Of those, 24 had high load on
+both sides: median paired difference +1.785 ms on Donington (18), +0.750
+on Shibuya (6). The main-camera lead increased by 2.125 and 1.095 ms
+respectively. These are repeated observations from four pairs, not
+54 independent trials. GPU contention was not controlled per interval;
+do not infer a GPU saving or predict a player's FPS from this control.
+The repeat, stopped early by the previous idle cutoff, supplied another
+19 high-load matches in the on → off order. All had higher `r_encode`
+with the companion (+2.160 ms median on Donington, +1.290 on Shibuya).
+The optimization comparison must retain four-sample coverage in both arms.
+
+### Depth replay and eligibility (row 485)
+
+The direct/indirect pilot (`local/aaNative1/experiment.patch`) kept the
+companion enabled in both arms. Indirect mode used the normal Bevy
+preprocessing and indirect parameter builds before drawing. The CPU
+timers bracketed recording the opaque + cutout depth pass, then current
+coverage and optical work. Means of the two per-run means, 1080p DLAA,
+with actual composition counts from the same driving intervals:
+
+| Scene | Submission | Recorded depth, µs | Coverage + optics, µs | Composed / attempted |
+|---|---|---:|---:|---:|
+| Donington | Direct | 845 | 392 | 4,615 / 4,621 |
+| Donington | Indirect | 289 | 319 | 4,318 / 4,323 |
+| Shibuya | Direct | 1,076 | 16 | 8 / 4,429 |
+| Shibuya | Indirect | 445 | 12 | 10 / 4,600 |
+
+These are descriptive timings under variable load. Adding a five-point
+external 3D load tolerance to the CPU tests left only eight matched
+seconds out of 147. There is no reliable whole-frame benefit established
+for indirect drawing. The composition guard stopped the image run.
+
+The low Shibuya composition rate also occurs in the direct control.
+`native_thin_optical::split_phase` rejects active screen-space transmission
+because it needs the underlying main HDR colour. The old path records
+the entire private scene depth and coverage **before** discovering that
+the result cannot be composited. Donington normally needs the result.
+Test planning the optical foreground once before either private pass.
+On refusal the native draw must retain its geometry, the scratch bins
+must still be restored, and history must reset on the same transitions.
+Do not skip the entire camera based on a previous frame's result.
+
+### Early optical check: composition and image controls
+
+The pilot builds the current foreground plan once. On refusal the control
+still records private scene depth and sample coverage, then drops the result;
+the candidate returns before either pass. The independent `close_scratch`
+system returns borrowed bins in both cases. `open_native` can only detach
+the main geometry on a complete frame and still handles history transitions.
+The control tests the cost of the discarded passes, not the cost of moving
+the plan itself.
+
+`local/aaNative2/visual.log` and `coverage-audit.json`: 20 fixed-tick capture
+windows plus two ordinary SMAA smoke runs. Among 36,051 logged decisions
+between the first and last decision of each capture, every frame number
+occurred exactly once (composed or refused). Donington DLAA and DLSS Quality
+composed 6,724/6,736 before and 6,843/6,855 after. Both groups had 16
+transitions between composition and fallback. The transient refusals
+involved optical pipelines and reduced smoke bindings. Their exact timing
+varied between repeats. These counts do not measure the total number of
+frames presented or prove identical transitions on identical ticks.
+
+Shibuya used the main draw throughout the shorter 1,560-tick captures:
+11,028 late and 11,432 early refusals. The 2,400-tick indirect pilot above
+also visited a short eligible section. A track-wide disable would be wrong.
+
+120 images: ABBA for DLAA on both tracks, DLSS Quality on Donington
+and Performance on Shibuya; AB for Balanced and Ultra Performance on
+Shibuya. Checked 36 scene/tick combinations including 24 with F1619
+controls. No visible regression in the unamplified panels. At Donington
+tick 800 the aerial was visible in 27 of 29 test rows in all eight shots
+(median contrast 11 levels for DLAA, 10–11 for Quality). The largest
+repeat-separated difference was again above the road at Shibuya tick 240,
+with moving sky beams. Evidence: `transition-audit.json`, `scene-check.json`,
+`roof-dlaa.png`, `roof-dlss-quality.png`, `comparison-ru.png` and `sky-check.png`.
+
+### Early optical check: timing under load (row 485)
+
+`local/aaNative2/timing2.log`, `verification.json`, `initial-matched-report.json`:
+16 focused windows, both orders in each cell. The first launch stopped
+before opening a window: a legacy memory cutoff rejected 3,882 MiB
+resident with 0% utilization. The rerun measured external 3D load rather
+than inferring it from resident memory. Of 590 intervals 588 had GPU
+engine readings; external usage reached 76.77%. Tick and load matching
+retained 74 of 294 aligned seconds. Median savings are paired A minus B
+in ms; FPS is the mean of the same matched reports in each arm.
+
+| Scene | Seconds | Lower encode / span / frame | Encode saved | GPU span saved | Frame saved | FPS A → B |
+|---|---:|---:|---:|---:|---:|---:|
+| Shibuya DLAA 1080p | 27 | 27 / 26 / 27 | 0.810 | 0.640 | 0.940 | 73.37 → 78.78 |
+| Shibuya DLAA 1440p | 19 | 19 / 18 / 18 | 0.840 | 1.360 | 1.210 | 72.85 → 79.11 |
+| Shibuya DLSS Quality 1080p | 13 | 13 / 13 / 7 | 0.810 | 1.120 | 0.460 | 68.25 → 70.20 |
+| Donington DLAA 1080p | 15 | 4 / 5 / 5 | −0.110 | −0.020 | −0.650 | 69.45 → 67.33 |
+
+Shibuya: the camera lead dropped 1.020 ms, `r_encode` 0.810 ms and
+`g_gap` 0.920 ms. These overlap; do not sum them. Both orders gained
+encode time (AB 16/16, BA 43/43), including the three matches with both
+external CPU readings ≥4, 50 with both <4 and six crossing the threshold.
+Only one match had both external GPU loads ≥10%. Halving the CPU,
+performance and GPU tolerances retained 26 seconds with median savings
+0.835 ms encode, 0.995 ms GPU span and 1.075 ms frame. Frames ≤10 ms
+rose from 5/4,284 to 160/4,568, still well short of sustained 100 FPS.
+
+Donington: the initial result failed the 0.35 ms frame regression guard.
+BA saved 0.240 ms in seven seconds while AB lost 0.860 ms in eight.
+In AB the main thread also slowed 0.495 ms; render time excluding encode
+and submit plus extraction rose 0.500 ms. Those measurements do not
+isolate a causal slowdown in the companion. All 15 matches had external
+GPU usage <10%, 12 had both CPU readings below four and three crossed
+four. The seven stricter matches saved 0.050 ms frame time, with essentially
+flat encode and GPU span. Keep the failed initial result and repeat the
+1080p control in both orders before accepting this change.
+
+The repeat added 16 windows. In Donington DLAA 1080p, the first arm
+lost focus in pairs 3 and 4 (1,764 and 924 unfocused frames respectively).
+Exclude both complete pairs, leaving just four AB and three BA matches
+in the repeat. These saved 0.330 ms frame time, but the pooled 1080p
+median over 22 seconds still lost 0.555 ms (strict 11 saved 0.050 ms).
+The validation guard stopped. Replace only the two unfocused pairs in
+their original orders, keeping the initial and repeat series intact.
+`local/aaNative2/validation.log`, `validation/verification.json`,
+`pre-retry-verification-all.json`, `local/aaClean1/decision.log`.
+
+The unaffected Shibuya data now cover eight pairs and 66 matched
+seconds. Encoding improved in 66/66 (median saving 0.820 ms). Median
+GPU span and frame time improved in seven of eight pairs. The pooled
+frame-time saving was 0.950 ms; halving the three load tolerances left
+27 seconds and 1.080 ms. The two added DLSS Quality pairs contributed
+only seven matches, so do not project this gain across DLSS modes.
+
+**Reject the full preflight.** Replacing the two unfocused pairs gave
+15 matched Donington 1080p seconds in the repeat (11 AB and four BA).
+That missed the five-per-order minimum. The repeat saved 0.170 ms per
+frame, but pooling all 30 seconds lost 0.445 ms, beyond the 0.350 ms
+limit. Encoding lost 0.065 ms and GPU span saved 0.005 ms. The strict
+14 seconds saved 0.040 ms per frame. The sign still depended on order
+and load; these data neither prove a causal slowdown nor justify moving
+the entire optical plan. The rejected code and data remain under
+`local/aaNative2/` (`experiment.patch`, `retry.log`, `verification-all.json`).
+
+**Simulation control.** The 14 marking pairs and 18 full-preflight
+pairs had identical `drive_script_complete` poses and velocities within
+each pair, including the two excluded for focus. All 67,764 reported
+tick poses also matched (2,157 per Donington pair and 2,067 per Shibuya
+pair). These are logged poses, not an assertion that all simulation
+state was identical. See `local/aaNative3/pilot-poses.json`.
+
+### Reject incompatible transmission before drawing (row 485)
+
+The narrower version moves just the existing transmission test. Read
+both views' current sorted transmission lists before touching scratch
+depth. If either list is absent or nonempty, or the resource is missing,
+the optical pass cannot supply the main HDR colour needed by refraction.
+Return without recording private depth and coverage. `close_scratch`
+still restores the bins. Only a completed frame can remove geometry from
+the native draw. Keep the 4× camera and depth, smoke readiness, pipeline
+checks, foreground split and history transitions on the existing path.
+
+`local/aaNative3/candidate.patch` includes the marking change in both
+arms. With `GRID_NATIVE_THIN_PREFLIGHT=0`, record the redundant scratch
+commands on rejection; the default skips them. Both arms make exactly
+the same transmission decision. `native_thin_transmission skip_scratch=`
+is printed once, on **first rejection**, not on startup. If absent from
+both arms, neither executed the switch and their difference measures
+control noise. This experiment isolates skipped commands; it does not
+measure the cost of moving the test relative to F1619.
+
+**Timing.** `local/aaNative3/timing.log`, `verification.json`,
+`initial-matched-report.json`: 21 launches, one Shibuya DLAA 1440p
+window lost focus and was replaced, leaving ten focused AB/BA pairs.
+Every Shibuya run logged a transmission rejection. Among 216 eligible
+seconds, 42 matched across four pairs. Both arms had at least four
+logical processors busy outside the game in all matches (means 6.06
+and 6.07). Mean FPS and median paired savings in ms:
+
+| Shibuya | AB / BA seconds | FPS A → B | Encode saved | GPU span saved | Frame saved |
+|---|---:|---:|---:|---:|---:|
+| DLAA 1080p | 7 / 0 | 56.34 → 61.04 | 1.160 | 0.720 | 1.230 |
+| DLAA 1440p | 9 / 2 | 54.11 → 57.23 | 1.260 | 1.430 | 1.030 |
+| DLSS Quality 1080p | 0 / 24 | 59.92 → 65.28 | 1.150 | 0.385 | 1.225 |
+
+Encoding improved in 42/42, GPU span in 39/42 and frame time in 40/42.
+All four contributing pairs improved median frame time. Pooled median
+savings: 1.150 ms encode, 0.680 ms GPU span, 1.225 ms frame. The stricter
+19 matches saved 1.080, 0.440 and 1.220 ms respectively. Only the 1440p
+cell retained both orders; do not rank the modes. Mean render plus
+extraction fell from 17.40 to 16.08 ms. Neither arm had any frames
+within 10 ms in these matches (2,444 A and 2,643 B).
+
+On Donington neither arm logged a rejection in eight runs. Of 145 eligible
+seconds 23 matched, 10 at 1080p and 13 at 1440p. Median frame time at
+1080p rose 0.035 ms; the 0.750 ms saving at 1440p is **not** a treatment
+effect. Only one 1080p AB second matched, below the five-per-order
+minimum. Four further 1080p pairs ran in alternating order on the same
+binary, leaving the Shibuya sample fixed.
+
+**Control result and decision.** No transmission rejection in any of
+16 Donington runs. At 1080p, 25 matches (seven AB and 18 BA) gave median
+savings of 0.010 ms frame and 0.020 ms GPU span, within the original
+0.350/0.250 ms limits. The AB frame median lost 1.450 ms while BA gained
+0.090 ms even with identical command paths. Do not treat either as a code
+effect. Across both sizes, 38 of 288 seconds matched. All 38 had both
+external CPU readings ≥4 and ten had both external GPU readings ≥10%.
+All 14 final timing pairs across both tracks matched 29,658 reported tick
+poses and their final pose and velocity. Accept the narrower check for
+the consistent reduction in wasted encoding on rejection. Successful
+coverage still has a cost. `local/aaNative3/control.log`, `audit-all.json`,
+`verification-all.json`, `verification-all-budget.json`, `stages-ru.png`.
+
+**Final-candidate window checks.** `local/aaClean1/windows.log`,
+`images.json`, `outside-range.json`: release `12625A1C86DA`, 14/14
+interactive Windows/Vulkan runs. Eleven runs captured 66 single-step
+1080p frames (SMAA Ultra including forced night, Off, TAA, DLAA and all
+four DLSS modes). Three 1440p runs used ordinary interpolation, SMAA,
+DLAA and DLSS Balanced. The rejection marker appeared in all four
+Shibuya native capture runs and neither Donington native run. All 31
+available comparisons against the first run of each reference arm
+matched the final logged pose and velocity. F1619 supplied references
+for 54 of 66 images; the other 12 use the earlier experiments.
+
+No visible loss of markings, glass, lamps or roof detail in the matched
+panels `spatial-ru.png`, `native-ru.png`, `markings-native-ru.png` and
+`roof-ru.png`. At Donington tick 800 the aerial was present in 27/29
+rows in the reference and candidate, median contrast 11 in DLAA and
+10 in DLSS Quality. These images are not bit-identical. With the
+per-channel range of the available reference repeats, at most five
+lower-half pixels exceeded that range by more than 16 levels in SMAA;
+the largest native difference by that measure was 672 pixels in Shibuya
+DLSS Ultra Performance. No amplified differences were used for acceptance.
+
+### Render preparation after encoder overlap (rows 417, 441)
+
+For the candidate windows in the initial native comparison, `render_ms`
+plus `extract_ms` reached 10 ms in 74/74 matched reports. `main_ms` plus
+extraction reached it once and the measured GPU span never did. In Shibuya
+DLAA 1440p the means were 12.68 ms render plus extraction, 7.36 ms main
+plus extraction and 5.38 ms GPU. The three broad preparation intervals
+`r_meshes`, `r_prepare` and `r_bind` accounted for 2.34, 1.08 and 1.78 ms
+of that render budget. With the marking candidate in the separate SMAA
+comparison, render plus extraction reached 10 ms in 158/161 reports and
+the GPU span did so in 50/78 at 1440p versus 8/83 at 1080p. Different
+background loads and scenes preclude an AA ranking from these series.
+See `local/aaSubmit2/postcheck_budget.py`, `local/aaNative2/verification-budget.json`
+and `local/aa476b/verification-all-budget.json`.
+
+`local/aaPrep1/sample.py` used the existing Windows `sample_profile.py` on
+the early optical check build. Each 1080p window drove 1,700 ticks. Sample
+threads with changed cycle counts from the third driving report to script
+completion, requesting a 3.7 ms sampling interval. `symbols.py` restored
+the leading underscore on Rust v0 symbols for the NDK's `llvm-cxxfilt`
+(LLVM 21.0.0). Of 2,110 names submitted, one truncated name did not resolve.
+Exclude stacks whose innermost symbol matches the listed NT wait, delay,
+queue, UI or worker calls in `symbols.py`. The remainder still includes
+blocking calls and profiler overhead. Counts are not CPU shares or timings.
+
+| Scene | All stacks | Retained | `prepare_preprocess_bind_groups` | Cache `begin_frame` | Bin unpacking groups | Of those, reached `device_create_bind_group` |
+|---|---:|---:|---:|---:|---:|---:|
+| Donington DLAA | 31,457 | 2,023 | 25 | 7 | 17 | 14 |
+| Donington SMAA | 25,638 | 1,795 | 32 | 9 | 18 | 9 |
+| Shibuya SMAA | 28,352 | 1,758 | 24 | 9 | 13 | 9 |
+
+These are inclusive stack counts within the preprocessing system. All
+three runs used the F893 cache. Among 81 retained preprocessing stacks,
+48 involved bin unpacking and 25 involved starting the cache frame
+(including eviction). F874 in [PERFORMANCE](PERFORMANCE.md) identified
+the changing metadata offset as a common source of misses. A candidate
+is to bind one 256-byte record at offset zero, then pass the existing
+`metadata_index.uniform_offset()` at dispatch as a dynamic uniform offset.
+Keep the storage buffers, metadata order, dispatches and cache key checks
+intact. First measure creations and evictions and distinguish them from
+the other systems included in `r_bind`. A hit-rate change on its own
+does not establish a frame-time improvement.
+
+`local/aaPrep1/samples/*/stacks.json`, `names.json` and `profile.json`.
+Each run had 24 focused driving reports after the sampling start; median
+external CPU was 4.24, 6.96 and 6.47 logical processors respectively.
+
+### Multisampling dependencies (Q59)
+
+The Advanced screen already lists 2×, 4× and 8× MSAA. The default stored
+level is 2×, but `graphics_options::knobs` only tests for Off. Treating the
+stored level as the main camera's new sample count would change the default
+on existing installations. Enhanced sets `Msaa::Off`, and Type2 Swig also
+requests a single-sample motion input. The private 2× optical attachments
+and 4× thin companion are independent of the main camera's sample count.
+
+There is a useful starting point for a separate desktop experiment:
+
+- `track_grade.rs` queues `motion_ms` on macOS only. `track_grade.wgsl`
+  `swig_ms` tests the velocity of **four** samples before blurring the
+  resolved colour. Two or eight samples require a count-aware loop.
+- The vendored `bevy_pbr/src/ssao/mod.rs` extraction guard admits only Off
+  or macOS 4×. Its multisampled depth and normal paths both read sample
+  zero. Reduced smoke already has separate depth layouts.
+- `encoded_lamp_owner` requires single-sample colour and depth, and
+  `object_samples` specializes from single-sample pipelines. Both need
+  an explicit compatible treatment before offering full-view MSAA.
+  Checking only that a window opens would miss a lost replay path.
+
+Check the adapter's support for the requested sample count across all
+attachments and colour resolves, preserve the normal SMAA path, and test
+Type2 motion, occlusion, smoke, glass, markings and lamp coverage together.
+These are source observations, not a Windows MSAA compatibility result.
+
+`local/aa466a/vulkan-samples.json`: queried the system Vulkan loader's
+`vkGetPhysicalDeviceImageFormatProperties` for 2D optimal-tiling sampled
+images with colour or depth attachment usage, no create flags. The RTX
+4070 and Intel UHD 770 both reported 1, 2, 4 and 8 samples for `Rgba16Float`,
+`Rgb10a2Unorm`, `Rg16Float`, `Depth32Float`, `Rgba8UnormSrgb`,
+`Bgra8UnormSrgb`, `Rgba8Unorm` and `R8Unorm`. The profiled RTX 4070 device
+logged `TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES`. This establishes the
+driver's advertised image counts for those usage pairs only. Still check
+the full wgpu usage sets and actual resolves at runtime.

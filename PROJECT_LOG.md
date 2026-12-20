@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1626](log/F1626.md) | 2026-12-20 | Measure the post-overlap frame budget and native coverage cost |
 | [F1625](log/F1625.md) | 2026-12-20 | Measure hand flag presentation during moving attachments |
 | [F1624](log/F1624.md) | 2026-12-20 | Keep race overlays readable and hide them with the driving HUD |
 | [F1623](log/F1623.md) | 2026-12-20 | Verify whole-event Restart after spending Flashbacks on both grids |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1569](log/F1569.md) | 2026-12-17 | Check Shibuya opponent contact shadows in the DLAA and DLSS benchmark |
 | [F1568](log/F1568.md) | 2026-12-17 | Backlog rows 464-472: upscalers, latency, AA choice, draw calls, first-run benchmark |
 | [F1567](log/F1567.md) | 2026-12-17 | Row 456: serial walk in the specialization checks |
-| [F1566](log/F1566.md) | 2026-12-17 | Row 450: sharded shader cache removes the lock wait, not the warm-up time (rejected) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
