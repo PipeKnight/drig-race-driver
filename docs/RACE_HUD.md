@@ -633,9 +633,10 @@ and the port takes it as 0 [I].
 
 Ported (F814): `race_osd::lap_layout` (the table above), `race_osd::reflow` (build and append on
 the rest y read from dial2 by `Osd::children`/`Osd::rest`), `hours_minutes`/`minutes_seconds`
-and `BestRow` (the popup). `race_hud::LapStack` gives the format (drift event's format, touge
-event, else race) and the remaining time (the Le Mans clock scale). The port has no midnight
-touge or online and test-drive layouts (T 3/4). Each layout change prints `osd_stack groups=...`.
+and `BestRow` (the popup). `race_hud::LapStack` gives the format and the remaining time (the
+Le Mans clock scale). The selected Touge format determines the layout independently of the
+two-leg penalty state: Pro shows laps and time, Midnight only time. The port has no online
+or test-drive layouts (T 3/4). Each layout change prints `osd_stack groups=...`.
 [I] the race row shows only once the race clock runs (the original's update shows it from
 activate; not traced whether the value is blank before the start).
 

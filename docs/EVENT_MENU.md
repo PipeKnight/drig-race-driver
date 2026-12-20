@@ -47,7 +47,7 @@ promise that every AI entrant finishes.
 | Drift Battle | `drift_battle` | 24 | the `drift_battle` pool's raceable drift cars (`Series::raceable_cars`, F768); the field is the original's grid fill | Laps (2), Opponents 1–7 (7, pool `max_cars` − 1) |
 | Drift GP | `drift_gp` | 25 | the `drift_gp` pool's raceable drift cars (7, `Series::raceable_cars`) | Laps (2) |
 | Freestyle Drift | `Free_Drift` | the four Yokohama arenas | the `Free_Drift` pool's raceable drift cars (7) | Time (`free_race_times`; 2 minutes AUTHORED default) |
-| Midnight Touge | `illegal_touge` | 5 roads | Lacetti, then the pool's raceable cars | Direction Downhill/Uphill (subroute 0/1) |
+| Midnight Touge | `illegal_touge` | 5 roads | Lacetti, then the pool's raceable cars | Random (default), Downhill or Uphill; one run (`discipline = midnight_touge`) |
 | Pro Touge | `legal_touge` (F412) | 4 roads, then the launcher's extra Haruna 1 (AUTHORED) | Lacetti, then the pool's raceable cars | two runs, downhill then uphill (`discipline = pro_touge`) |
 | Demolition Derby | `Demolition_D` (F421) | the Detroit stadium routes 8 and 9 (`route::DETROIT_STADIUM`, `_SHORT`) | the stock car `stk` | laps (6 [D]), opponents (11), `discipline = demolition_derby` (docs/DEMOLITION_DERBY.md) |
 
@@ -57,7 +57,7 @@ promise that every AI entrant finishes.
   - practice and the body-contact test drive: not events; their launchers stay.
 - All three drift disciplines offer the raceable cars of their own pools. The two road disciplines also include the launcher's Lacetti (AUTHORED).
 - A route or car whose folder is missing is left out. On the phone's data subset that leaves Race and Time Trial at Donington with the Lacetti. That subset has no `database/`, so the series and drift disciplines are absent, and venue and layout names fall back to folder names (AUTHORED).
-- AUTHORED rows: Opponents (the original fills the grid from the pool), Direction (the original's Midnight Touge picks it at random, docs/TOUGE.md) and the lap range 1–10 (the original's lap choices are not decoded).
+- AUTHORED rows: Opponents (the original fills the grid from the pool), Direction (the original draws the direction, [Touge](TOUGE.md)) and the lap range 1–10 (the original's lap choices are not decoded). The Direction preference survives the race. Random draws once at launch, so a restart keeps the actual direction. The preview waits for a fixed choice before showing a direction-specific best.
 
 ### Player liveries
 
@@ -172,9 +172,15 @@ The race set-up (track, cars, AI, collision) is about 1,200 lines in `race_app`,
   the displayed times to the combined counters and check the exit fade.
   The third retires on the reverse leg and rejects a combined scene.
   `--field derby` retires early in a full stadium field and checks the
-  estimated lap times. `--field derby-finish` drives the shorter layout
-  to a finish, replay and Results. `--field endurance` and `--field series`
-  compare the timed and lap-based class tables. `--field solo` checks
+  estimated lap times. `--field derby-finish` and `--field derby-long-finish`
+  check the grid run-up, first accepted lap, replay and Results on each layout.
+  `--field endurance` and `--field series` compare the timed and lap-based
+  class tables. `--field endurance-finish` runs the full 12 minutes (allow
+  35 minutes of wall time), including the day clock and class ranks.
+  `--field downhill-finish` and `--field uphill-finish` check a single
+  Midnight run and its direction-specific record. `--field midnight-random`
+  checks the seeded draw, saved preference and retirement on another road.
+  `--field solo` checks
   retirement without opponents. Each case checks the saved lap count
   and returns to Main in the original window.
   A wreck or disqualification while waiting for a lap fails at the terminal

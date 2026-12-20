@@ -204,6 +204,11 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1619](log/F1619.md) | 2026-12-20 | Measure overlap between camera recording and command encoder finish |
+| [F1618](log/F1618.md) | 2026-12-20 | Check rewind across pause restart and results replay |
+| [F1617](log/F1617.md) | 2026-12-19 | Archive the perf session's finished studies to the HSE cloud |
+| [F1616](log/F1616.md) | 2026-12-20 | Hold cinematic time until scene shadows return |
+| [F1615](log/F1615.md) | 2026-12-20 | Check timed endurance finishes and both directions of single-run races |
 | [F1614](log/F1614.md) | 2026-12-20 | Compare SMAA CPU timings under measured desktop load |
 | [F1613](log/F1613.md) | 2026-12-19 | Freeze race classification at disqualification and solo retirement |
 | [F1612](log/F1612.md) | 2026-12-19 | Drive local wind from passing cars and check a live wake in San Francisco |
@@ -259,11 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1562](log/F1562.md) | 2026-12-17 | Main-thread budget per system; route cloth poses streamed without mesh change events |
 | [F1561](log/F1561.md) | 2026-12-17 | Rear-wing edge shimmer: gate the paint overlay's integer-centre shift on fast-changing attributes (row 451) |
 | [F1560](log/F1560.md) | 2026-12-17 | Backlog row 454: VirtualRace draws from an authored LCG |
-| [F1559](log/F1559.md) | 2026-12-17 | Gate record for F1558: choreographer RNG seeder and window-limited next brake line, pushed as eb87f847f |
-| [F1558](log/F1558.md) | 2026-12-17 | AI choreographer RNG seeder and window-limited next brake line (rows 366, 367) |
-| [F1557](log/F1557.md) | 2026-12-17 | Row 448: wgpu usage scopes clear only their members |
-| [F1556](log/F1556.md) | 2026-12-17 | Merge PRs 113, 117 and 116 (macOS smoothing, LOD flash and camera cuts, updater tests) |
-| [F1555](log/F1555.md) | 2026-12-16 | Use the installed shell in macOS updater tests (row 439) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

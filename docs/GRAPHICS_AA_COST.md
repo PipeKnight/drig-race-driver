@@ -509,3 +509,132 @@ gained 1.38 and 2.22 FPS. The excluded Shibuya 1440p pair had the largest
 apparent FPS gain (+4.10), but other load fell from 3.12 to 1.32. GPU time
 also fell in that pair (10.33 → 9.51 ms). The GPU saving is consistent; the
 render thread still limits the frame rate.
+
+## Overlapping command encoding with camera recording
+
+`r_submit` includes waiting for the compute pool to finish command buffers.
+In wgpu 29 much of the backend recording happens inside `CommandEncoder::finish`.
+F1604 allowed workers to do this in parallel, but they started only after all
+cameras finished recording. Once a section is closed, subsequent recording
+needs a new encoder anyway. The worker can start on that section immediately.
+
+### Measuring the wait
+
+Local experiment `local/aaSubmit1/experiment.patch` on `2c99e1a8d857`:
+timestamp each finish relative to `PendingCommandBuffers::take`, and measure
+the whole `take` and the following `Queue::submit` separately. One Windows
+release executable with DLAA, RTX 4070/Vulkan, i7-12700, eight compute workers.
+Enhanced, 1920×1080, `auto_no_vsync`, seed 1001, 2400 ticks per run. Both
+project locks held. The 26 focused runs gave 958 driving intervals, with
+median external load per run between 0.99 and 1.79 logical processors.
+
+Selected per-frame medians in milliseconds (`results.json`). Each row is
+one exploratory run with tracing enabled. The medians need not add up;
+`r_submit` is a median of one-second reports and includes other work.
+
+| Scene | Worker start and additional boundaries | `take` | Queue call | `r_submit` | `render_ms` |
+|---|---|---:|---:|---:|---:|
+| Shibuya SMAA | Deferred, F1604 boundaries | 2.780 | 0.666 | 3.78 | 13.22 |
+| Shibuya SMAA | At F1604 boundaries | 2.260 | 0.688 | 3.34 | 12.25 |
+| Shibuya SMAA | Early, before opaque and halfway through replay | 1.255 | 1.233 | 2.34 | 11.20 |
+| Shibuya SMAA | Early, after opaque, halfway and after replay | 0.819 | 1.265 | 1.91 | 10.81 |
+| Donington SMAA | Deferred, F1604 boundaries | 2.834 | 1.062 | 3.89 | 11.83 |
+| Donington SMAA | Early, before opaque and halfway through replay | 0.882 | 1.163 | 2.02 | 10.12 |
+| Donington SMAA | Early, before opaque and after replay | 0.917 | 1.141 | 2.06 | 10.03 |
+| Shibuya DLAA | Deferred, no optical replay | 2.434 | 0.521 | 3.10 | 13.60 |
+| Shibuya DLAA | Early, before opaque | 1.186 | 0.552 | 1.86 | 12.33 |
+
+On Shibuya, with the most common nine-buffer layout, the prefix ended last
+in 74% of the baseline frames. Starting that work about 0.84 ms before
+`take` left the replay and postprocessing section last in 73% instead.
+Splitting that section again after the last span let the workers finish
+both halves while the render thread recorded postprocessing. Extra buffers
+can cost more in the queue call, so compare the full render time and FPS.
+
+### Shared scheduling rule
+
+Start the prepass and shadow work at the existing Type2 main-view marker
+before opaque, whether the FPS counter is visible or not. The earlier point
+gives the prefix more time to finish on Donington and also helps native
+DLAA, where the optical replay is absent. For a sampled opaque backing,
+start both existing F1604 sections when closed. For a replay of two or more
+spans, close a section at the midpoint and another after the last span.
+Every split falls between complete spans, after history writes. A split
+changes neither draw order nor attachments. Submit once at the usual point,
+with completed tasks, deferred encoders and prefinished buffers in list order.
+
+`GRID_VIEW_OVERLAP=0` restores the F1604 scheduling boundaries with deferred
+finish. The default is on for Windows; other platforms can test with `1`.
+It requires the shared view encoder, parallel finish and a compute pool
+with at least two workers. `GRID_LAMP_SPLIT=0` still suppresses replay
+splits independently of the prepass boundary.
+
+### Same-executable comparison without tracing
+
+`local/aaSubmit2/paired.json`, `audit.json`, `runs/time~*/`: release with
+DLAA, SHA-256 `51AECE4C48B3F16DC6EE5746E75F8F65F95CDC39D5D07DB7CEFCEBF985713719`.
+Same setup as the probe, including the 1080p and additional 1440p windowed
+tests on the RTX 4070. A = `GRID_VIEW_OVERLAP=0`, B = default. Run both AB
+and BA, reversing the scene order in the second block. All 24 runs passed:
+886 focused intervals after dropping the first two driving reports per run,
+0–1% GPU use before launch, no other project build, median external CPU below
+four logical processors and at most one apart within each pair (observed
+maximum gap 0.202). Average the two runs' mean reported FPS, inverse p99
+frame-time histogram bucket (1% low estimate) and median stage times.
+
+| Scene | FPS A → B | Change | 1% low | `render_ms` | `r_submit` |
+|---|---:|---:|---:|---:|---:|
+| Donington SMAA 1080p | 77.19 → 92.62 | +20.0% | 60.66 → 75.50 | 12.03 → 9.80 | 3.89 → 1.76 |
+| Donington SMAA 1440p | 75.38 → 87.98 | +16.7% | 60.66 → 67.97 | 12.31 → 10.39 | 4.15 → 1.89 |
+| Shibuya SMAA 1080p | 73.71 → 86.18 | +16.9% | 57.19 → 66.67 | 12.62 → 10.77 | 3.71 → 1.85 |
+| Shibuya SMAA 1440p | 73.61 → 85.17 | +15.7% | 55.73 → 63.05 | 12.51 → 10.78 | 4.18 → 2.22 |
+| Donington DLAA 1080p | 66.44 → 72.91 | +9.7% | 54.09 → 58.82 | 13.97 → 12.64 | 3.27 → 1.98 |
+| Shibuya DLAA 1080p | 70.25 → 76.99 | +9.6% | 55.60 → 58.87 | 13.50 → 12.29 | 3.08 → 1.83 |
+
+FPS and the 1% low estimate improved in all 12 pairs. Across eight SMAA
+pairs, FPS rose 74.97 → 87.99. `r_encode` increased 2.984 → 3.072 ms but
+`r_submit` fell 3.980 → 1.929 ms and `render_ms` fell 12.363 → 10.432 ms.
+GPU time barely changed (8.269 → 8.247 ms); the main-view work is spread
+over three more buffers. On DLAA only the pre-opaque boundary applies:
+one more buffer, `r_submit` 3.175 → 1.905 ms, FPS 68.34 → 74.95.
+The measurements do not establish 100 FPS or performance on other hardware.
+
+### Window and image checks
+
+`local/aaSubmit2/images2.log`, `images.json`, `dlaa.json`: 28 windows exited
+0. Of those, 24 captured six 1080p PNGs each with the FPS counter off, at
+ticks 240, 390, 800, 1500, 1515 and 1530. Used the same capture controls
+as F1611. A/B/B/A covered Donington, Shibuya and forced night with SMAA,
+and Donington with DLAA. Also checked night DLAA, TAA, Off, and all four
+DLSS modes. Separate smoke runs covered serial finish, unshared encoders,
+private backing without the spectator pair, and a one-thread compute pool.
+
+No consistent visible degradation in the matched road or vehicle images.
+The largest SMAA difference between the two runs of each arm was in the
+moving sky beams on Shibuya at tick 240: 27,903 of the 29,896 pixels whose
+channel ranges were more than 16 apart lay in the top 180 rows, none in
+the car or road regions. Across 18 SMAA positions there were 42 such
+pixels in the car region and 43 in the road region, with no gaps over 64
+in either. These are repeat comparisons, not a pixel identity claim.
+Local panels: `before-after.png`, `shi-240.jpg`, `dlaa-ab.png`, `dlss.png`.
+
+### Where native AA spends CPU time (row 485)
+
+For the same 1080p runs, `local/aaSubmit2/cameras.py` splits `enc` by
+camera and marker. These are **means** of the one-second reports with
+overlap on. `lead` starts at the end of the last marked camera (or at
+graph start). It includes any unmarked intervening camera schedules.
+
+| Scene | Mode | `r_encode` | Main lead | Prepass | Opaque | Transparent | Post | Other marked cameras | Tail |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Donington | SMAA | 2.893 | 0.733 | 0.832 | 0.235 | 0.889 | 0.125 | 0 | 0.079 |
+| Donington | DLAA | 4.129 | 2.742 | 0.569 | 0.168 | 0.183 | 0.368 | 0 | 0.100 |
+| Shibuya | SMAA | 3.302 | 0.020 | 0.498 | 0.260 | 1.457 | 0.127 | 0.866 | 0.077 |
+| Shibuya | DLAA | 3.603 | 1.093 | 0.433 | 0.220 | 0.290 | 0.384 | 1.091 | 0.097 |
+
+The main lead difference (+2.009/+1.073 ms) exceeds the net difference
+because DLAA spends less time on transparency. The DLSS node runs later,
+in early postprocessing. `native_thin_view.rs` creates a separate 4×
+camera one order before the main view. Its `OpaqueCompanionGraph` has
+no Core3d markers, so the lead is a place to look for this cost, not a
+direct measurement of the companion's draw time.

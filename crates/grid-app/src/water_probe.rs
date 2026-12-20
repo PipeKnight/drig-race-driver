@@ -137,6 +137,10 @@ pub(crate) struct Capture {
 }
 
 impl Capture {
+    pub(crate) fn done(&self) -> bool {
+        self.stage == Stage::Done
+    }
+
     pub(crate) fn collecting(&self) -> bool {
         self.stage == Stage::Capturing
     }

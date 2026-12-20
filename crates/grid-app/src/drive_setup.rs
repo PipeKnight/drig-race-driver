@@ -27,7 +27,7 @@ pub(crate) fn start_driving(
     race_limit: Option<f64>,
     demolition: bool,
     drift: bool,
-    pro_touge: bool,
+    touge: Option<touge_event::Format>,
     smoke_boundary: smoke_boundary::Mode,
     player_slot: usize,
     drive_ticks: Option<u64>,
@@ -237,9 +237,9 @@ pub(crate) fn start_driving(
             let standings = match run_finish {
                 Some(finish) => {
                     let standings = grid_tools::race::Standings::new_run(&ai.line, start, finish, &positions);
-                    if pro_touge
+                    if let Some(format) = touge
                         && let Some(estimator) = grid_tools::virtual_race::free_run_estimator(
-                            root, route.path(), "legal_touge", difficulty,
+                            root, route.path(), format.pool(), difficulty,
                         )?
                         && let Some(line) = grid_tools::race::run_estimate_line(root, route, progress.total_distance)?
                     {
@@ -355,7 +355,7 @@ pub(crate) fn start_driving(
     // slot again. [D] 0x5D7630 places a pro touge field with 0x5B60B0 (car i
     // in slot i) in both runs; the subroute-1 grid's own slot layout reverses
     // the start order (docs/TOUGE.md §7).
-    if pro_touge {
+    if touge == Some(touge_event::Format::Pro) {
         let reverse = route.clone().with_subroute(1)?;
         let (runtime, geometry, opponents) = build_race(&reverse, player_slot)?;
         *touge_run = Some(touge_event::NextRun {
@@ -366,6 +366,8 @@ pub(crate) fn start_driving(
             reset_tracker: grid_tools::source_vehicle::player_reset::ResetLine::load(root, &reverse)?,
         });
         println!("drive_touge version=1 event=setup runs=2 run2=subroute_1 slots=kept");
+    } else if touge == Some(touge_event::Format::Midnight) {
+        println!("drive_touge version=1 event=setup runs=1 subroute={} player_slot={player_slot}", route.subroute());
     }
     // Set-up for headless replays of this log (grid-soak replay-log).
     println!(

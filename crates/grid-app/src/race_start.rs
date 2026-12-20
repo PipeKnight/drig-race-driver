@@ -789,7 +789,7 @@ mod tests {
                     cars: 2,
                     player_slot,
                     focus_car: None,
-                    intro: Intro::ProTouge(Some(&pair)),
+                    intro: Intro::Touge(crate::touge_event::Format::Pro, Some(&pair)),
                 })).unwrap();
                 let reveal = source.reveal.as_ref().unwrap();
                 let duration = reveal.duration;

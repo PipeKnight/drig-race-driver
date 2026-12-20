@@ -20,7 +20,7 @@ pub(crate) struct Grid<'a> {
 #[derive(Clone, Copy)]
 pub(crate) enum Intro<'a> {
     Grid,
-    ProTouge(Option<&'a [grid::Marker; 2]>),
+    Touge(crate::touge_event::Format, Option<&'a [grid::Marker; 2]>),
     DriftGp(&'a [grid::Marker; 2]),
 }
 
@@ -32,7 +32,7 @@ impl Intro<'_> {
     fn staged_markers(&self) -> Option<&[grid::Marker; 2]> {
         match self {
             Self::DriftGp(markers) => Some(markers),
-            Self::ProTouge(markers) => *markers,
+            Self::Touge(_, markers) => *markers,
             Self::Grid => None,
         }
     }
@@ -515,7 +515,10 @@ pub(crate) fn rival_intro_cue(driver: Option<i32>) -> &'static str {
 fn drift_reveal(intro: &Intro<'_>, track: &str) -> Option<&'static str> {
     match intro {
         Intro::Grid => None,
-        Intro::ProTouge(_) => Some("drift_intro_reveal"),
+        Intro::Touge(crate::touge_event::Format::Midnight, _) if track == "haruna" => {
+            Some("haruna_drift_intro_reveal")
+        }
+        Intro::Touge(..) => Some("drift_intro_reveal"),
         // 0x48E4C0 compares bytes (0xA66720); the database names are lowercase.
         Intro::DriftGp(_) if track == "shibuya" => Some("shibuya_drift_intro_reveal"),
         Intro::DriftGp(_) => Some("drift_intro_reveal"),
@@ -624,8 +627,8 @@ fn grid_basis(
     if grid.cars < 2 {
         return Err("reveal requires a front row".into());
     }
-    if matches!(grid.intro, Intro::ProTouge(_)) && (grid.cars != 2 || grid.player_slot >= 2) {
-        return Err("Pro Touge reveal requires two occupied grid slots".into());
+    if matches!(grid.intro, Intro::Touge(..)) && (grid.cars != 2 || grid.player_slot >= 2) {
+        return Err("Touge reveal requires two occupied grid slots".into());
     }
     let offset = |key| scalar(intro, key).map(|value| value * 0.01);
     let pair_basis = |player: &grid::Marker, rival: &grid::Marker| -> Result<_, Box<dyn Error>> {
@@ -642,7 +645,7 @@ fn grid_basis(
         let marker = |slot| {
             grid::read_slot(&tree, format!("slot_{slot:02}").as_bytes(), grid.route.subroute())
         };
-        if matches!(grid.intro, Intro::ProTouge(_)) {
+        if matches!(grid.intro, Intro::Touge(..)) {
             pair_basis(&marker(grid.player_slot)?, &marker(1 - grid.player_slot)?)?
         } else {
             let [a0, _, _] = marker(0)?.corners.map(Vec3::from_array);
@@ -692,7 +695,11 @@ mod tests {
         });
         let drift_gp = Intro::DriftGp(&pair);
         assert_eq!(drift_reveal(&Intro::Grid, "shibuya"), None);
-        assert_eq!(drift_reveal(&Intro::ProTouge(None), "shibuya"), Some("drift_intro_reveal"));
+        use crate::touge_event::Format;
+        let midnight = Intro::Touge(Format::Midnight, None);
+        assert_eq!(drift_reveal(&midnight, "haruna"), Some("haruna_drift_intro_reveal"));
+        assert_eq!(drift_reveal(&midnight, "shibuya"), Some("drift_intro_reveal"));
+        assert_eq!(drift_reveal(&Intro::Touge(Format::Pro, None), "haruna"), Some("drift_intro_reveal"));
         assert_eq!(drift_reveal(&drift_gp, "shibuya"), Some("shibuya_drift_intro_reveal"));
         // The comparison is case-sensitive (0xA66720).
         assert_eq!(drift_reveal(&drift_gp, "Shibuya"), Some("drift_intro_reveal"));

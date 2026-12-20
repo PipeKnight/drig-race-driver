@@ -182,6 +182,30 @@ impl Livery {
     }
 }
 
+/// A menu preference, distinct from the concrete subroute used for a race.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Direction {
+    Random,
+    Downhill,
+    Uphill,
+}
+
+impl Direction {
+    fn subroute(self) -> Option<u8> {
+        match self {
+            Self::Random => None,
+            Self::Downhill => Some(0),
+            Self::Uphill => Some(1),
+        }
+    }
+
+    fn resolve(self, seed: u32) -> u8 {
+        // StateMidnightTouge, docs/TOUGE.md §2: state 2 (reverse) above
+        // 5, otherwise 3 (forward). The seed source is the menu's own.
+        self.subroute().unwrap_or_else(|| u8::from(grid_tools::series::Mt::new(seed).range(0, 10) > 5))
+    }
+}
+
 /// What the user picked (`[event]` keys).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Choice {
@@ -191,7 +215,7 @@ pub struct Choice {
     pub laps: u32,
     pub opponents: usize,
     pub minutes: u32,
-    pub subroute: u8,
+    direction: Direction,
     /// Race Options Difficulty: the star level, 0 Basic .. 4 Extreme
     /// (`difficulty_1..5` [D]); the AI's `[ai] difficulty` is
     /// `flashback::AI_RATIOS[level]`.
@@ -210,7 +234,7 @@ impl Default for Choice {
             laps: 0,
             opponents: 0,
             minutes: 0,
-            subroute: 0,
+            direction: Direction::Random,
             difficulty: NORMAL,
             grid: GridOption::default(),
             livery: Livery::Number(0),
@@ -792,10 +816,12 @@ impl EventType {
             laps,
             opponents,
             minutes,
-            subroute: if self.directions {
-                old.subroute.min(1)
+            direction: if !self.directions {
+                Direction::Downhill
+            } else if same {
+                old.direction
             } else {
-                0
+                Direction::Random
             },
             // Race Options carry over between types; the menu keeps the
             // level within the unlocked ones (Menu::difficulties).
@@ -814,13 +840,13 @@ const PRIVATE: &str =
 
 /// The settings profile of a choice: the same keys as the launchers'
 /// `settings/*.ini` for that event.
-pub fn profile(kind: Kind, c: &Choice) -> String {
+fn race_profile(kind: Kind, c: &Choice, subroute: u8) -> String {
     let mut game = format!("[game]\nroute = {}\ncar = {}\n", c.route, c.car);
     let mut drive = String::from("[drive]\nenabled = on\n");
     let characteristics = "ai_characteristics = ai-driver-characteristics.tsv\n";
-    // The Race Options grid choice; a touge pair starts the player behind.
+    // Both Touge formats hide Grid Position. A single run starts the
+    // player first; the two-leg event keeps its existing opening slot.
     let field = format!("grid_position = {}\n{characteristics}", c.grid.key());
-    let touge_field = format!("grid_position = back\n{characteristics}");
     let ai = match kind {
         Kind::Race => {
             drive += &format!("laps = {}\nopponents = {}\n{field}", c.laps, c.opponents);
@@ -862,13 +888,12 @@ pub fn profile(kind: Kind, c: &Choice) -> String {
             ""
         }
         Kind::Touge => {
-            // The opponent drives the player's car (the default field).
-            game += &format!("subroute = {}\n", c.subroute);
-            drive += &format!("laps = 1\nopponents = 1\n{touge_field}");
+            game += &format!("subroute = {subroute}\n");
+            drive += &format!("discipline = midnight_touge\nlaps = 1\nopponents = 1\ngrid_position = front\n{characteristics}");
             AI_TOUGE
         }
         Kind::ProTouge => {
-            drive += &format!("discipline = pro_touge\nlaps = 1\nopponents = 1\n{touge_field}");
+            drive += &format!("discipline = pro_touge\nlaps = 1\nopponents = 1\ngrid_position = back\n{characteristics}");
             AI_TOUGE
         }
         Kind::LeMans => {
@@ -909,7 +934,7 @@ pub fn profile(kind: Kind, c: &Choice) -> String {
 }
 
 /// Whether a type offers Grid Position: the events with a starting grid of
-/// the player's choice (a touge pair starts the player behind).
+/// the player's choice (the Touge formats supply their own slots).
 fn has_grid(kind: Kind) -> bool {
     matches!(
         kind,
@@ -926,17 +951,11 @@ pub fn keys(c: &Choice) -> Vec<(&'static str, Option<String>)> {
         ("laps", Some(c.laps.to_string())),
         ("opponents", Some(c.opponents.to_string())),
         ("time", Some(c.minutes.to_string())),
-        (
-            "direction",
-            Some(
-                if c.subroute == 1 {
-                    "uphill"
-                } else {
-                    "downhill"
-                }
-                .into(),
-            ),
-        ),
+        ("direction", Some(match c.direction {
+            Direction::Random => "random",
+            Direction::Downhill => "downhill",
+            Direction::Uphill => "uphill",
+        }.into())),
         (
             "difficulty",
             Some(DIFFICULTIES[c.difficulty.min(DIFFICULTIES.len() - 1)].into()),
@@ -957,7 +976,11 @@ pub fn saved(event: &[(String, String)]) -> Choice {
             "laps" => c.laps = value.parse().unwrap_or(0),
             "opponents" => c.opponents = value.parse().unwrap_or(0),
             "time" => c.minutes = value.parse().unwrap_or(0),
-            "direction" => c.subroute = u8::from(value == "uphill"),
+            "direction" => c.direction = match value.as_str() {
+                "downhill" => Direction::Downhill,
+                "uphill" => Direction::Uphill,
+                _ => Direction::Random,
+            },
             "difficulty" => {
                 if let Some(level) = DIFFICULTIES.iter().position(|d| value == d) {
                     c.difficulty = level;
@@ -1247,7 +1270,9 @@ impl Menu {
                 let list: Vec<usize> = (1..=most).collect();
                 c.opponents = step_in(&list, &c.opponents, right);
             }
-            Row::Direction => c.subroute = 1 - c.subroute.min(1),
+            Row::Direction => c.direction = step_in(
+                &[Direction::Random, Direction::Downhill, Direction::Uphill], &c.direction, right,
+            ),
             Row::Difficulty => {
                 c.difficulty = if right {
                     (c.difficulty + 1).min(difficulties - 1)
@@ -1513,12 +1538,11 @@ impl Menu {
                     Row::Opponents => ("Opponents".into(), c.opponents.to_string()),
                     Row::Direction => (
                         "Direction".into(),
-                        if c.subroute == 1 {
-                            "Uphill"
-                        } else {
-                            "Downhill"
-                        }
-                        .into(),
+                        match c.direction {
+                            Direction::Random => l(GridOption::Random.label_id(), "Random"),
+                            Direction::Downhill => "Downhill".into(),
+                            Direction::Uphill => "Uphill".into(),
+                        },
                     ),
                     Row::Difficulty => (
                         l("event_options_difficulty_setting_title", "Difficulty"),
@@ -1878,14 +1902,15 @@ pub fn list_routes(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         let Some(dir) = &out else { continue };
         for (kind, choice) in catalog.route_choices(&route) {
             let slug = route.trim_start_matches("tracks/").replace('/', "-");
-            let up = if choice.subroute == 1 { "-up" } else { "" };
+            let subroute = choice.direction.subroute().expect("route audits use explicit directions");
+            let up = if subroute == 1 { "-up" } else { "" };
             let path = dir.join(format!("{slug}{up}.ini"));
-            std::fs::write(&path, profile(kind, &choice))?;
+            std::fs::write(&path, race_profile(kind, &choice, subroute))?;
             println!(
                 "menu_route_profile route={route} type={} car={} subroute={} path={}",
                 choice.key,
                 choice.car,
-                choice.subroute,
+                subroute,
                 path.display()
             );
         }
@@ -2003,11 +2028,13 @@ impl Catalog {
         let Some(t) = self.types.iter().find(|t| t.layouts.iter().any(|l| l.route == route)) else {
             return Vec::new();
         };
-        let old = Choice { key: t.key.clone(), route: route.to_owned(), ..Choice::default() };
+        let old = Choice {
+            key: t.key.clone(), route: route.to_owned(), direction: Direction::Downhill, ..Choice::default()
+        };
         let first = t.choice(&old);
         let mut out = vec![(t.kind, first.clone())];
         if t.directions {
-            out.push((t.kind, t.choice(&Choice { subroute: 1, ..old })));
+            out.push((t.kind, t.choice(&Choice { direction: Direction::Uphill, ..old })));
         }
         out
     }
@@ -2465,7 +2492,7 @@ fn update(
             *done = true;
             let kind = menu.kind().kind;
             match go(&saving, kind, &choice, menu.aids.values, live_options, menu.catalog.team_design.as_ref()) {
-                Ok(()) => {
+                Ok(subroute) => {
                     log_line!(
                         "drive_event_menu version=1 event=go type={} route={} car={} laps={} opponents={} time={} subroute={}",
                         choice.key,
@@ -2474,7 +2501,7 @@ fn update(
                         choice.laps,
                         choice.opponents,
                         choice.minutes,
-                        choice.subroute
+                        subroute
                     );
                     // The original's `fade_to_black_quickest`, then the
                     // loading overlay until the race shows (transition.rs).
@@ -2539,7 +2566,7 @@ fn update(
     }
 }
 
-/// Saves the choice in `[event]` and writes the event profile.
+/// Save the preference, then draw once for the whole race, including restarts.
 fn go(
     saving: &Saving,
     kind: Kind,
@@ -2547,7 +2574,7 @@ fn go(
     aids: grid_tools::source_vehicle::assists::Assists,
     live_options: bool,
     team_design: Option<&crate::team_livery::Design>,
-) -> Result<(), String> {
+) -> Result<u8, String> {
     let old = match grid_formats::game_fs::read_to_string(&saving.settings) {
         Ok(text) => text.trim_start_matches('\u{feff}').to_owned(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -2563,7 +2590,12 @@ fn go(
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     crate::settings::write_replacing(&saving.settings, new)
         .map_err(|e| format!("{}: {e}", saving.settings.display()))?;
-    let mut race = crate::settings::with_driver_aids(&profile(kind, choice), &aids);
+    let subroute = if kind == Kind::Touge {
+        choice.direction.resolve(crate::car_load::series_seed(None))
+    } else {
+        0
+    };
+    let mut race = crate::settings::with_driver_aids(&race_profile(kind, choice, subroute), &aids);
     if matches!(kind, Kind::Touge | Kind::ProTouge) {
         match touge_opponent(&saving.game_root, choice) {
             Ok(opponent) => {
@@ -2590,7 +2622,7 @@ fn go(
     }
     crate::settings::write_replacing(&saving.profile, race)
         .map_err(|e| format!("{}: {e}", saving.profile.display()))?;
-    Ok(())
+    Ok(subroute)
 }
 
 /// Draw the two-car free-race field once. The hosted profile carries the
@@ -2632,7 +2664,7 @@ fn present(
             route: menu.layout().minimap.clone(),
             personal_best: labels.get("free_race_text_pbest").replace(
                 "[PB]",
-                menu.lap_bests.get(&menu.choice.route, menu.choice.subroute, car)
+                menu.choice.direction.subroute().and_then(|side| menu.lap_bests.get(&menu.choice.route, side, car))
                     .map(crate::race_hud::lap_time).as_deref()
                     .unwrap_or_else(|| labels.get("test_track_select_no_recorded_time")),
             ),
@@ -2714,6 +2746,10 @@ fn present(
 
 #[cfg(test)]
 mod tests {
+    fn profile(kind: Kind, choice: &Choice) -> String {
+        race_profile(kind, choice, choice.direction.resolve(0))
+    }
+
     #[test]
     fn bench_file_gives_one_argument_per_line() {
         let text = "# bench
@@ -3259,13 +3295,42 @@ env PATH=/x
         assert_eq!(menu.choice.key, "pro_muscle");
         let saved = Choice {
             key: "race".into(), car: "lac".into(), route: route::DONINGTON.into(),
-            laps: 7, opponents: 5, ..Choice::default()
+            laps: 7, opponents: 5, direction: Direction::Downhill, ..Choice::default()
         };
         let menu = Menu::new(catalog(), &saved);
         assert_eq!(menu.choice, saved);
         let pro = menu.catalog.find("legal_touge").unwrap();
         assert_ne!(pro.layouts[0].route, route::HARUNA);
         assert!(pro.layouts.iter().any(|l| l.route == route::HARUNA));
+    }
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT purchased source"]
+    fn midnight_keeps_the_preference_but_launches_one_concrete_direction() {
+        let root = PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let catalog = Catalog::load(&root, &Labels::default());
+        let mut menu = Menu::new(catalog, &Choice { key: "illegal_touge".into(), ..Choice::default() });
+        assert_eq!(menu.choice.direction, Direction::Random);
+        assert!(menu.rows().contains(&Row::Direction));
+        let mut sides = BTreeSet::new();
+        for seed in 0..32 {
+            sides.insert(menu.choice.direction.resolve(seed));
+        }
+        assert_eq!(sides, BTreeSet::from([0, 1]));
+        for direction in [Direction::Downhill, Direction::Uphill, Direction::Random] {
+            menu.change(Row::Direction, true);
+            assert_eq!(menu.choice.direction, direction);
+            let race = parsed(&profile(menu.kind().kind, &menu.choice));
+            assert_eq!(race.discipline.as_deref(), Some("midnight_touge"));
+            assert_eq!(race.grid_option, Some(GridOption::Front));
+            assert_eq!((race.laps, race.opponents), (Some(1), Some(1)));
+            if let Some(side) = direction.subroute() {
+                assert_eq!(race.subroute.unwrap_or(0), side);
+            }
+            let mut s = crate::settings::Settings::new();
+            s.apply(&crate::settings::with_keys("", "event", &keys(&menu.choice)), Path::new("d")).unwrap();
+            assert_eq!(saved(&s.event), menu.choice);
+        }
     }
 
     #[test]
@@ -3333,10 +3398,8 @@ env PATH=/x
                 (None, Some("drift_grand_prix"), _) => "drift_gp".into(),
                 (None, Some("drift_freestyle"), _) => "Free_Drift".into(),
                 (None, Some("pro_touge"), _) => "legal_touge".into(),
+                (None, Some("midnight_touge"), _) => "illegal_touge".into(),
                 (None, Some("demolition_derby"), _) => "Demolition_D".into(),
-                (None, _, _) if ini.route.as_deref() == Some(route::HARUNA) => {
-                    "illegal_touge".into()
-                }
                 (None, _, Some(_)) => "race".into(),
                 (None, _, None) => "time_trial".into(),
             };
@@ -3350,7 +3413,7 @@ env PATH=/x
                 laps: ini.laps.unwrap_or(1),
                 opponents: ini.opponents.unwrap_or(0),
                 minutes: ini.time_limit.map_or(0, |s| (s / 60.).round() as u32),
-                subroute: ini.subroute.unwrap_or(0),
+                direction: if ini.subroute == Some(1) { Direction::Uphill } else { Direction::Downhill },
                 // The launchers: Normal, from their own grid choice (the
                 // drift battles draw the slot, the original's default).
                 difficulty: NORMAL,
@@ -3424,7 +3487,7 @@ env PATH=/x
             laps: 1,
             opponents: 0,
             minutes: 0,
-            subroute: 1,
+            direction: Direction::Uphill,
             difficulty: 3,
             grid: GridOption::Middle,
             livery: Livery::Number(12),

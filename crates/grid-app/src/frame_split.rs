@@ -1426,17 +1426,32 @@ fn count_buffers(pending: Res<PendingCommandBuffers>) {
     with_acc(|a| a.enc_buffers += n);
 }
 
+/// Start backend encoding at pass boundaries on the main view. The extra
+/// sections only pay for themselves with workers to overlap the recording.
+pub(crate) fn overlap_view_encoding() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        crate::dev::var("GRID_VIEW_OVERLAP").map_or(cfg!(windows), |v| v == "1")
+            && bevy::render::renderer::parallel_finish_enabled()
+            && bevy::render::renderer::view_encoder_enabled()
+            && bevy::tasks::ComputeTaskPool::try_get().is_some_and(|pool| pool.thread_num() > 1)
+    })
+}
+
 fn view_marker<const K: u8>(
-    view: ViewQuery<(Entity, &ExtractedCamera)>,
+    view: ViewQuery<(Entity, &ExtractedCamera, Has<bevy::pbr::MainPassZeroAlphaMaterial>)>,
     gpu: Option<Res<FrameGpu>>,
     #[cfg(target_os = "macos")] shared: Option<Res<bevy::render::renderer::ViewEncoder>>,
     #[cfg(target_os = "macos")] scaled: Query<&crate::spatial::Spatial>,
     mut ctx: RenderContext,
 ) {
     let now = Instant::now();
-    let (entity, camera) = view.into_inner();
+    let (entity, camera, type2) = view.into_inner();
     // Reuse the existing dependency edges, even when F9 is off. Split
     // before recording the marker so it stays with the following pass.
+    if K == K_C3_MAIN && type2 && overlap_view_encoding() {
+        ctx.split_view_encoder_with_overlap(true);
+    }
     #[cfg(target_os = "macos")]
     if matches!(K, K_C3_MAIN | K_C3_TRANSPARENT | K_C3_POST)
         && camera.order == 0

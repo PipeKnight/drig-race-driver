@@ -204,8 +204,8 @@ LMP1s, four Courage C65 LMP2s, lam); Spyker 17.
   player's trial ends at the limit; `le_mans_event` keeps the clock, logs
   `drive_time_of_day` and `drive_lemans_result`, shows its own HUD line
   (clock, time remaining on the race clock, lights) and reorders the results
-  by 0x4EC820 with the time on the race clock (the shared results table
-  prints `1440:00.000`; the Class column comes from F413's `CarClasses`).
+  by 0x4EC820 with the time on the race clock (the Race Day table prints
+  `1440:00.00`; the Class column comes from F413's `CarClasses`).
   The event menu offers it as the original's free race: `free_race_times`
   minutes and no Laps row; it writes `laps = 52` (`UNLIMITED_LAPS`, the
   original's laps 0, which `[drive] laps` does not accept) and `time_limit =
@@ -217,6 +217,13 @@ LMP1s, four Courage C65 LMP2s, lam); Spyker 17.
   so it stops while paused, as inferred for the original). The estimator of
   an early end is ported (F1338); `lemans_progress_adjustment` was
   already ported (grid-tools race.rs, series.rs).
+- Race Day window check `--field endurance-finish`: the 12-minute DBR9
+  fixture at ×120 went from 15:00 to 15:00, with all 16 headlight sets on
+  at midnight and off at the end. Three accepted laps, progress 3.526,
+  third overall and first in GT1. Nine finished, seven wrecked; none were
+  estimated. The recorded full replay had 21,751 frames. The check compares
+  the ranked board with every final class and place, separately from
+  `--field endurance`, which exits early and exercises estimates.
 
 ## 3. Time of day
 

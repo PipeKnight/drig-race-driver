@@ -1117,12 +1117,12 @@ impl Settings {
                 }
                 ("drive", "discipline") => match value.to_ascii_lowercase().as_str() {
                     d @ ("race" | "drift_battle" | "drift_grand_prix" | "drift_freestyle"
-                    | "pro_touge" | "demolition_derby") => {
+                    | "pro_touge" | "midnight_touge" | "demolition_derby") => {
                         self.discipline = Some(d.into())
                     }
                     _ => {
                         return Err(at(
-                            "`discipline` needs race, drift_battle, drift_grand_prix, drift_freestyle, pro_touge or demolition_derby"
+                            "`discipline` needs race, drift_battle, drift_grand_prix, drift_freestyle, pro_touge, midnight_touge or demolition_derby"
                                 .into(),
                         ));
                     }

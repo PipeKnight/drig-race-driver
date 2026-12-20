@@ -394,7 +394,18 @@ The same end state is reached exactly another way (AUTHORED):
   (`settings/race.ini`, 1280×800): the whiteout, FlashbackFX_01 on the replay camera, flash 2 on
   `replay_driver2`, flash 3 fading to the in-game camera, the race resuming 3 s after the jump-in
   (log `graphics_balance_pass active=true`).
-- Results: see the F entry in PROJECT_LOG.md.
+- Race Day through Main: under the GPU lock, run
+  `py -I tools/race_day_window_check.py target/release/grid-app.exe local/rewind-01 --field midnight-random --rewind`
+  with a fresh output directory. `series` and `endurance` exercise larger
+  fields. On each side of Pause Restart the checker uses the keyboard to
+  enter Instant Replay and jump back into the race. It retires on the
+  second restored timeline and opens Full Replay from Results. The end
+  of that recording should be the last 30 Hz sample at or before
+  retirement, with no discarded frames. Both attempts contribute their
+  retained distances; only the one reaching Results can set a speed record.
+  The race tracker restores its measures on resume, before another driving
+  tick is required. Replay still owns its exit key on the first live frame.
+  See F1618.
 
 ## 5. Open items
 

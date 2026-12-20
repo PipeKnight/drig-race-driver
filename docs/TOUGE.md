@@ -120,6 +120,16 @@ Forward grids stand 3.6 m past their start gate; reverse grids stand 9.3 m behin
   - `[game] subroute` / `--subroute`;
   - a point-to-point race is one run;
   - run standings, AI data and reset line from the subroute;
+  - Race Day passes `midnight_touge` separately from `pro_touge`. Both use
+    the selected pool for the unfinished rival's estimate and the matching
+    AI configuration. Only Pro prepares a second run and assigns penalties.
+    Midnight uses player slot 0, the single-run HUD and a two-driver field
+    table. The hosted intro selects the track's Midnight opening where
+    available, then hands off to the same start lights.
+  - The Random menu choice uses the state threshold in §2 with the menu
+    seed and an upper-exclusive draw [I]. It writes the actual subroute
+    into the race profile only. The saved menu preference stays Random;
+    explicit Downhill/Uphill still select 0/1 and show their own records.
   - entity draws without a diffuse binding (Haruna `flag_a_01`, 4 draws) are omitted on non-default routes; Donington stays strict.
 
 ### Freestyle (arenas)
@@ -213,7 +223,7 @@ Cars that finish drive on past the end of the road; terminal damage there happen
 
 ## 6. Open
 
-- Pro Touge (§7): verify Random across both starts and compare the combined scene with a live reference finish. Midnight Touge: traffic and the random direction (state 1) in the app.
+- Pro Touge (§7): verify Random across both starts and compare the combined scene with a live reference finish. Midnight Touge: verify the direction draw against a live start. Civilian traffic is still absent. The four potential non-racers in [the vehicle data](VEHICLE_TUNING.md) have no standing slots and do not belong on the two-car leaderboard. Their activation, spawn locations and movement need separate verification.
 - `resetlines.cqtc` is read since F806: crossing a final boundary disqualifies the car. The original has no other below-world reset; a car that falls where no boundary exists keeps falling.
 - Route 9 forward grid; AI behaviour at the road end.
 - The app race and freestyle runs were measured before F406 and not rerun.

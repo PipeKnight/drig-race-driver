@@ -44,7 +44,8 @@ impl Gpu {
 /// System `k`: records one step in the render context's encoder; every third
 /// system also records a step of its own and adds it as a finished buffer, and
 /// system 4 adds its buffer before it records. System 1 isolates its step
-/// between two deferred splits, like the opaque replay in the main view.
+/// between an overlapped split and a deferred split. Both must stay in
+/// sequence with the prefinished buffers, regardless of worker timing.
 fn step<const K: u32>(mut context: RenderContext, mut gpu: ResMut<Gpu>, device: Res<RenderDevice>) {
     let add = |gpu: &mut Gpu, context: &mut RenderContext| {
         let mut own = device.create_command_encoder(&Default::default());
@@ -55,7 +56,7 @@ fn step<const K: u32>(mut context: RenderContext, mut gpu: ResMut<Gpu>, device: 
         add(&mut gpu, &mut context);
     }
     if K == 1 {
-        context.split_view_encoder();
+        context.split_view_encoder_with_overlap(true);
     }
     gpu.record(context.command_encoder());
     if K == 1 {
