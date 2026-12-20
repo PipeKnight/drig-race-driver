@@ -1914,8 +1914,8 @@ pub fn install(app: &mut App, root: &Path) {
 fn shot(
     mut commands: Commands,
     shown: Res<Shown>,
-    (live, ready, replay): (Option<Res<Live>>, Option<Res<Ready>>, Option<Res<crate::replay::Replay>>),
-    fade: Option<Res<crate::transition::Fade>>,
+    (live, ready): (Option<Res<Live>>, Option<Res<Ready>>),
+    (replay, fade): (Option<Res<crate::replay::Replay>>, Option<Res<crate::transition::Fade>>),
     (request, time): (Res<ShotRequest>, Res<Time<Real>>),
     visibility: Query<&InheritedVisibility>,
     (mut since, mut done): (Local<Option<(Screen, f64)>>, Local<bool>),

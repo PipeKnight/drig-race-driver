@@ -197,7 +197,9 @@ safe updates and duplicate protection. Add a collection screen with descriptions
 and earned states, progress for counters, and separate base-game and add-on groups. Check
 that a brand-new player, a player with existing unlocks and a player with an older career
 can all open the screen. Define and test the policy for retroactive credit before offering it.
-The existing end-of-race notifications should stay tied to new unlocks.
+Stats and Results show only new unlocks, above the heading. The notice fits up to three
+names per page and cycles every three seconds for longer lists. Replay hides it with the
+panel and pauses the page clock. The notice updates independently of table selection.
 
 ### 4. Integrate with RecompLauncher
 

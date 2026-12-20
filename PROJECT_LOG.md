@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1628](log/F1628.md) | 2026-12-20 | Fit new unlocks above the post-race heading |
 | [F1627](log/F1627.md) | 2026-12-20 | Archive the cold OpenCode cockpit captures to the HSE cloud |
 | [F1626](log/F1626.md) | 2026-12-20 | Measure the post-overlap frame budget and native coverage cost |
 | [F1625](log/F1625.md) | 2026-12-20 | Measure hand flag presentation during moving attachments |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1571](log/F1571.md) | 2026-12-17 | Check night light tiles and cockpit coverage at DLSS input resolution |
 | [F1570](log/F1570.md) | 2026-12-17 | Continuous sweep shares the hull's pose bounds |
 | [F1569](log/F1569.md) | 2026-12-17 | Check Shibuya opponent contact shadows in the DLAA and DLSS benchmark |
-| [F1568](log/F1568.md) | 2026-12-17 | Backlog rows 464-472: upscalers, latency, AA choice, draw calls, first-run benchmark |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
