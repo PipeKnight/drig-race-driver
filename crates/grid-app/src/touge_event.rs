@@ -81,7 +81,45 @@ pub(crate) struct TougeEvent {
     reported: bool,
 }
 
+/// Only the active race's mutable state belongs to a Flashback. The other
+/// grid and its physics world stay parked for the whole recording.
+#[derive(Clone, Debug)]
+pub(crate) struct Checkpoint {
+    pub run: usize,
+    penalties: [Penalties; 2],
+    times: [Option<f64>; 2],
+    pill: Option<PenaltyPill>,
+    smoke_contact: Option<f64>,
+    waiting: f64,
+    last_tick: u64,
+    reported: bool,
+}
+
 impl TougeEvent {
+    pub fn checkpoint(&self) -> Checkpoint {
+        Checkpoint {
+            run: self.run,
+            penalties: self.penalties.clone(),
+            times: self.times[self.run],
+            pill: self.pill,
+            smoke_contact: self.smoke_contact,
+            waiting: self.waiting,
+            last_tick: self.last_tick,
+            reported: self.reported,
+        }
+    }
+
+    pub fn restore(&mut self, saved: &Checkpoint) {
+        debug_assert_eq!(self.run, saved.run);
+        self.penalties.clone_from(&saved.penalties);
+        self.times[self.run] = saved.times;
+        self.pill = saved.pill;
+        self.smoke_contact = saved.smoke_contact;
+        self.waiting = saved.waiting;
+        self.last_tick = saved.last_tick;
+        self.reported = saved.reported;
+    }
+
     pub fn new(settings: Settings, next: NextRun) -> Self {
         Self {
             settings,
@@ -286,24 +324,18 @@ fn damaged(runtime: &grid_tools::source_vehicle::Runtime) -> bool {
     (runtime.state.car.owner.vehicle[0xba5 / 4] >> 8) & 255 != 0
 }
 
-/// After each fixed tick: penalties, run times and the switch to run 2.
-pub(crate) fn tick(
-    mut driving: ResMut<crate::Driving>,
-    trial: Option<ResMut<crate::time_trial::Trial>>,
-    mut event: ResMut<TougeEvent>,
-    history: Option<ResMut<crate::achievements::race::RaceAchievements>>,
-    post: Option<Res<crate::post_race::PostRace>>,
-) {
-    let Some(mut trial) = trial else {
-        return;
-    };
-    let driving = &mut *driving;
-    let event = &mut *event;
+/// Advance only the current leg. A Flashback replays the contact windows
+/// and crossings, never the finish presentation or handoff to another grid.
+pub(crate) fn advance_leg(
+    driving: &crate::Driving,
+    trial: &crate::time_trial::Trial,
+    event: &mut TougeEvent,
+) -> u64 {
     let ticks = driving.runtime.ticks;
     let advanced = ticks.saturating_sub(event.last_tick);
     event.last_tick = ticks;
-    let Some(o) = &mut driving.opponents else {
-        return;
+    let Some(o) = &driving.opponents else {
+        return advanced;
     };
     if advanced > 0
         && let Some(time) = trial.race_time(ticks)
@@ -331,6 +363,27 @@ pub(crate) fn tick(
         event.pill = player_pill(event.pill, before, event.penalties[0].counts[event.run], &event.settings);
     }
     event.times[event.run] = [0, 1].map(|car| o.standings.finished(car));
+    advanced
+}
+
+/// After each fixed tick: penalties, run times and the switch to run 2.
+pub(crate) fn tick(
+    mut driving: ResMut<crate::Driving>,
+    trial: Option<ResMut<crate::time_trial::Trial>>,
+    mut event: ResMut<TougeEvent>,
+    history: Option<ResMut<crate::achievements::race::RaceAchievements>>,
+    post: Option<Res<crate::post_race::PostRace>>,
+) {
+    let Some(mut trial) = trial else {
+        return;
+    };
+    let driving = &mut *driving;
+    let event = &mut *event;
+    let advanced = advance_leg(driving, &trial, event);
+    let Some(o) = &mut driving.opponents else {
+        return;
+    };
+    let ticks = driving.runtime.ticks;
     if event.run == 1 && trial.finished() && o.standings.over() && !event.reported {
         event.reported = true;
         for (place, s) in event.standings().iter().enumerate() {

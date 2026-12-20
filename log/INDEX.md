@@ -8,6 +8,10 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1623](F1623.md) | 2026-12-20 | Verify whole-event Restart after spending Flashbacks on both grids |
+| [F1622](F1622.md) | 2026-12-20 | Restore replay views, Flashback timing and safe screen handoff |
+| [F1621](F1621.md) | 2026-12-20 | Locate free hand cloth at initial scene presentation |
+| [F1620](F1620.md) | 2026-12-20 | Test cloth response against matched vehicle passages |
 | [F1619](F1619.md) | 2026-12-20 | Measure overlap between camera recording and command encoder finish |
 | [F1618](F1618.md) | 2026-12-20 | Check rewind across pause restart and results replay |
 | [F1617](F1617.md) | 2026-12-19 | Archive the perf session's finished studies to the HSE cloud |

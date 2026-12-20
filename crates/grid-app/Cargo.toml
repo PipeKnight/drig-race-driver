@@ -10,9 +10,9 @@ grid-formats = { path = "../grid-formats" }
 grid-tools = { path = "../grid-tools" }
 grid-world = { path = "../grid-world" }
 bevy = { version = "=0.19.1", default-features = false, features = ["3d", "ui_bevy_render", "bevy_audio", "dds", "png", "pbr_clustered_decals"] }
-# Timestamp queries for the frame split (src/frame_split.rs); the version
-# Bevy 0.19.1 uses.
-wgpu = { version = "=29.0.4", default-features = false }
+# Match Bevy's version. Hosted screens share a device across build threads;
+# without std, wgpu uses one validation scope stack for all of them.
+wgpu = { version = "=29.0.4", default-features = false, features = ["std"] }
 # In-app update (src/update.rs, docs/UPDATES.md): the SHA-256 of a release
 # file and its optional minisign signature, both pure Rust. Built on every
 # target to keep update.rs free of cfg, though Android never updates in-app.

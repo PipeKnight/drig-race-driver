@@ -793,8 +793,8 @@ SF08 / 5 cycles through the last three values at 4078–4100, after all
 candidate intervals. An upload need not be a new simulation or visible draw.
 These are relative motion measurements, not air speeds. Neither the sign
 nor the magnitude repeats. The distant San Francisco panels in the same
-uploads were frozen. A controlled comparison with the same ambient field,
-time steps and attachments is still needed to isolate a vehicle term.
+uploads were frozen. The one-step test below holds the ambient field,
+time steps and attachments fixed.
 
 **Hand-panel check.** Screen 420-byte index and 1,536-byte vertex upload
 pairs for a straight six-point edge spanning 0.48–0.52 m, with less than
@@ -808,8 +808,88 @@ in SF08 (33 / 158 displays) and 28.1 / 18.5 mm in Milan07 (16 / 205).
 Both peaks were outside. A fixed attachment removes hand motion from the
 comparison but not ambient fluctuations. This does not isolate a wake.
 None of the 242 SF12 pairs met the edge test. SF12 frame intervals were
-55.7–64.9 ms, compared with 40.5–49.9 ms in SF08; the reason for the
-failed edge test is unknown.
+55.7–64.9 ms, compared with 40.5–49.9 ms in SF08. See the free-drift
+check below before interpreting those pairs.
+
+#### Predicting the next cloth upload
+
+**Test [O].** Keep the candidate intervals from the proximity screen,
+including the slow SF12 passage. Use two consecutive original uploads
+to estimate the initial position and velocity. Recompute normals, drag,
+gravity, spring forces and extension limits from that state and the
+installed template. Use the independent scene clock, with the solver
+step capped at 50 ms. Score the next upload only after predicting it.
+Exclude sequences with repeated positions and use only stationary
+attachments. For the Milan track template, distinguish the two widths
+by their residuals outside the candidate windows.
+
+For each step compare the **same** initial state and field with and
+without a vehicle term. The proxy uses body palettes, never cloth
+motion. Join tracks across LOD changes, admit after reaching 10 m/s,
+keep ageing stored samples after a body leaves view, and add no new
+samples there. Use the preceding update and average ten evenly spaced
+registration phases over 0.1 s. The query is the pre-step position of
+particle zero. Reverse the contribution or shift it by 15 displays
+as controls. Errors are RMS 3D distances in mm over free points and
+candidate steps; the last column counts individual steps with lower
+mean squared error than ambient alone.
+
+| Recording / panel | Ambient | With trail | Reversed | Shifted ±15 (better of two) | Improved |
+|---|---:|---:|---:|---:|---:|
+| SF08 / 32 | 24.126 | 5.593 | 52.649 | 24.107 | 12/12 |
+| SF08 / 5 | 26.619 | 5.753 | 56.763 | 20.263 | 24/24 |
+| Milan07 / 131 | 17.256 | 2.984 | 34.025 | 15.966 | 11/11 |
+| SF12 / 5 | 0.028 | 1.658 | 1.583 | 0.028 | 0/8 |
+| SF08 / hand | 13.262 | 3.914 | 24.180 | 11.525 | 32/33 |
+| Milan07 / hand | 19.478 | 5.739 | 37.753 | 17.879 | 16/16 |
+
+As a separate check, estimate air velocity from three successive cloth
+poses without the cars. A robust fit to the impulse before extension
+correction gives median excess speeds of 3.75, 4.22 and 3.16 m/s on
+the first three rows. Median cosines against the earlier, unadjusted
+body predictor are 0.996, 0.999 and 1.000. The same inverse fit is
+unreliable for the hand template with ten correction passes. The table
+uses the forward solve throughout.
+
+The results support local vehicle flow on both kinds of cloth. They do
+not identify exact admission or timing. In SF12 the nearest body crosses
+the speed threshold almost at closest approach (9.5, 10.2, 11.0 m/s).
+Letting it emit immediately raises the error to 22.144 mm. The actual
+cloth agrees with ambient alone. In Milan some visible body tracks end
+before the nearest point. Absence of a predicted trail is not evidence
+of quiet air, and adjacent steps are not independent passages.
+
+**Where a hand panel samples.** A track flag can pin particle zero.
+On the 8 × 6 hand template, zero is the free corner across from pin 7.
+Compare both queries on fixed-edge sequences outside the candidate
+windows where all three proxy timing variants give zero. Median
+per-step RMS errors in mm:
+
+| Recording / hand | Steps | Pin 7 | Old particle 0 |
+|---|---:|---:|---:|
+| SF08 / first | 130 | 2.540 | 0.066 |
+| SF08 / second, before the cue | 43 | 4.676 | 0.065 |
+| Milan07 / first | 198 | 5.065 | 0.052 |
+| Milan07 / second, before the cue | 25 | 6.556 | 0.046 |
+
+For the two shorter sequences the free corner wins on all 68 steps.
+The first Milan sequence includes large outliers (overall RMS 18.21
+and 17.69 mm). These comparisons isolate the query location much more
+reliably than the exact strength or phase of the trail.
+
+**SF12 free drift.** All 242 updates have the same 70-triangle indices
+as SF08 and Milan07. Both groups travel several metres below the track.
+With **no** fixed points, the one-step model predicts their 48 positions
+with median errors 0.031 and 0.028 mm (15.887 and 12.247 mm with no
+wind). Even 1,305 of 1,428 nominal pin positions agree within 0.1 mm.
+This is consistent with free cloth, not a different vertex order.
+Join the lock, upload and stream-zero handle and offset through to
+successful 48-vertex, 70-triangle draws. Each of the 1,065 uploads
+across the three windows has four submissions on the same display,
+including `vpBack` and `vpFront` in SF12. All three end settings
+files are identical with cloth and crowd enabled. Submission does
+not prove visible pixels or explain why the edge is free. Do not
+detach flags based on frame rate.
 
 **Helicopter sources.** All 18 `basewind.xml` files reserve ten slots.
 `audio/animatedObjectEmitters.xml` names `heli_rescu_01` and `Heli_engine`.
@@ -820,6 +900,56 @@ no `heli_rescu_01`, `helicopter`, `chopper`, `heli_engine` or `heli_`.
 This cannot exclude compressed, hashed or dynamically created objects.
 Neither an audio emitter definition nor pool capacity establishes
 a live source of rotor wash. No positive observation yet.
+
+#### Rotor wash: registration and sampling
+
+The second pool does have a working *calculation* [D]. It has a separate
+entry point from vehicle admission. In the unpacked PC image, the grid
+initialiser at 0x7E06C0 builds 0x80-byte entries with table 0xCFB4FC.
+The free head is at grid +0x38, the active head at +0x3C. The entry
+itself uses those same offsets for two different pointers.
+
+- 0x7DC420 takes the first free slot if one exists and tail-jumps to
+  0x7DC190. That routine moves an inactive entry to the active list,
+  saves both arguments, sets the active byte at +0x34 and clears the
+  plane flag at +0x70. 0x7DC180 only clears the pointers and plane flag.
+  Table +4 (0x7DF6E0) also unlinks the effect from its cell and returns
+  it to the free list.
+- Table +0x14 (0x7E2310) needs an active entry and a live position
+  pointer. It copies the centre, sets horizontal bounds of ±10 m and
+  vertical bounds from 20 m below the source to source height, then
+  calls 0x7E1340. The optional second pointer enables a ground-plane
+  estimate. Table +0x10 (0x7DF770) draws diagnostics, including the
+  plane when valid. The shared +0xC stub (0x7E6460) returns false.
+- Table +8 (0x7E2870) rejects horizontal radii above 10 m. Beyond 5 m it
+  also requires a valid plane and a query height at most 4 m above it.
+  The vertical component changes sign across that inner radius. The
+  sampler uses height below the source, radial falloff and a vortex
+  contribution. This is distinct from a moving vehicle trail.
+
+**Reachability.** In the reference image `grid_re.py xrefs` finds
+exactly one reference to 0x7DC190 (the jump at 0x7DC427), and **none**
+to 0x7DC420. By comparison it finds the call to vehicle activation
+0x7DC110 at 0x7DC404. A separate `.text` screen for immediate byte-one
+stores at displacement +0x34 with nearby list operations also finds
+the two activators. These screens do not rule out computed targets or
+other ways to write the list. A live non-null second active head or
+an observed source registration would justify revisiting this. Do not
+spawn an effect from a sound name or an allocated free slot.
+
+**Other local effects [D].** The other +0x34 activation near the wind
+code is 0x7E2FF0. It uses grid +0x48/+0x4C, not the helicopter lists.
+0x7E37C0 creates 0x90-byte entries (table 0xCFB514) from `LOCALWINDBOX`
+elements with a 16-number `box` attribute. 0x7DFFF0 tests projected
+distances on three box axes and returns the scalar at entry +0x7C
+inside; 0x7DFCA0 releases the entry and 0x7DFD20 draws diagnostics.
+There is a separate grid +0x54 map: 0x7E5AF0 contains branches for
+loading the box and map data; 0x7DC280 samples one byte divided by 255
+at the XZ cell, or returns 1 for missing/out-of-range data. 0x7DC500
+takes the minimum attenuation, separate from additive wake velocity.
+No contiguous case-insensitive ASCII `LOCALWINDBOX` in the 1,252
+installed track XML and BIN files screened. That result says nothing
+about map presence or packed data.
 
 ### Near foliage in the renderer
 

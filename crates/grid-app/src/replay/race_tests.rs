@@ -8,6 +8,55 @@ use crate::{Driving, pause_menu::PauseMenu, post_race::PostRace};
 use grid_tools::route::{DONINGTON, ISTANBUL_PARK, LONG_BEACH, NURBURGRING, Route};
 use std::time::Duration;
 
+#[test]
+fn direction_changes_clear_zone_history_and_a_restart_restores_the_first_director() {
+    use director::{Activation, Director};
+    let camera = |name: &str| Activation::Car(name.to_owned());
+    let views = |name| Director {
+        cameras: Vec::new(),
+        zones: Vec::new(),
+        initial: Some(camera(name)),
+    };
+    let mut r = Replay::new(stream::Stream::new(stream::Limits::default(), None), Some(views("out")));
+    r.other_director = Some(views("back"));
+    r.entries.push((42, 0));
+    r.last_target = Some(Vec3::X);
+    let mut pending = frame::tests::snapshot(3).shots;
+    assert!(!pending.is_empty());
+    r.prepare_recording(1, 1, 1, &mut pending);
+    assert!(pending.is_empty(), "no collision from the outgoing leg");
+    assert_eq!(r.activation(42), Some(camera("back")));
+    assert!(r.last_target.is_none());
+    r.prepare_recording(2, 1, 0, &mut pending);
+    assert_eq!(r.activation(42), Some(camera("out")));
+    r.other_director = None;
+    r.prepare_recording(3, 1, 1, &mut pending);
+    assert_eq!(r.activation(42), None);
+    r.prepare_recording(4, 1, 0, &mut pending);
+    assert_eq!(r.activation(42), Some(camera("out")));
+}
+
+#[test]
+#[ignore = "requires GRID_GAME_ROOT purchased source"]
+fn road_replay_openings_are_at_the_recorded_end_of_the_road() {
+    let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+    for layout in 1..=9 {
+        let road = Route::new(&format!("tracks/japan/haruna/route_{layout}")).unwrap();
+        let reverse = road.clone().with_subroute(1).unwrap();
+        let a = crate::grid_slot(&root, &road, "slot_00").unwrap();
+        let b = crate::grid_slot(&root, &reverse, "slot_00").unwrap();
+        for (route, grid, other) in [(&road, a, b), (&reverse, b, a)] {
+            let d = director::Director::load(&root, route).unwrap();
+            if let director::Activation::Track(i) = d.initial.expect("opening camera") {
+                let (_, shot) = d.cameras[i].start(&Pose::from_mat4(grid), Vec3::ZERO);
+                let here = shot.eye.distance(grid.w_axis.truncate());
+                let there = shot.eye.distance(other.w_axis.truncate());
+                assert!(here < there, "{route:?}: camera {here} m from start, {there} m from other grid");
+            }
+        }
+    }
+}
+
 /// The wreck screen's replay asks for the terminal-damage session; its
 /// director takes each zone's `TERMINAL` camera and keeps the ordinary one
 /// where a zone has none. Any other request is an ordinary replay.

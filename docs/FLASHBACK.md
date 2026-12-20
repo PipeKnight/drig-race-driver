@@ -308,9 +308,11 @@ The same end state is reached exactly another way (AUTHORED):
   on a restart (`four_flashbacks_at_normal_then_none`). A multi-race career event does **not**
   carry `used` between its races: `StateNextRace` calls 0x6AF7C0 for every race that is not a
   multi-part race (§2.1 above) [D]. The port builds `Flashback::new` for every race it starts
-  (`flashback.rs`), which matches for every format except Drift GP, pro touge and midnight touge,
-  whose races are multi-part races in the original and never reset the count, not even for the
-  first part (§2.1, row 386) [D]. (0x641BE0 is the multi-part class's destructor, 0x66CD80 its
+  (`flashback.rs`). Within a Race Day Pro Touge, switching from the first
+  grid to the second clears the recording but carries the remaining
+  allowance. Restart Race returns to grid one with the setup allowance.
+  Carrying use between separately launched parts of a multi-part career
+  event remains open (§2.1, row 386). (0x641BE0 is the multi-part class's destructor, 0x66CD80 its
   constructor and 0x670B20 a size function that calls it [D].)
 
 ### 3.3 Flow and UI
@@ -406,6 +408,22 @@ The same end state is reached exactly another way (AUTHORED):
   The race tracker restores its measures on resume, before another driving
   tick is required. Replay still owns its exit key on the first live frame.
   See F1618.
+- `--paired retire --rewind` on the same checker jumps across the first
+  sector on each leg. The old split must disappear before the new crossing,
+  then the same driver clocks and signed gap must return. The two jumps
+  should leave three and two uses on Normal. Field checkpoints include
+  every car's split times. Pro Touge also saves both cars' open contact
+  windows, counts, timing and penalty notification. Reconstruction advances
+  the active leg through the same contact logic without dispatching results
+  or changing grids. Field `--rewind` checks the keyboard acknowledgements
+  for pause, stepping and camera cycling in Instant and Full Replay, plus
+  slow motion and normal playback in Instant Replay.
+- `--paired restart` exercises the same two crossings and restarts the
+  whole event from Pause on the second grid. After the new countdown it
+  uses a third Flashback, retires and returns to Main. On Normal expect
+  three, two and three remaining after each use, the reverse and then
+  the forward replay director, and only the completed first leg in the
+  lap records. All three starts take place in the same race session.
 
 ## 5. Open items
 

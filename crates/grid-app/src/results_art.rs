@@ -1891,7 +1891,16 @@ pub fn install(app: &mut App, root: &Path) {
     app.insert_resource(Loading(slot))
         .init_resource::<Ready>()
         .add_systems(Update, spawn)
-        .add_systems(PostUpdate, (update, resize, continue_hint).chain().before(TransformSystems::Propagate))
+        // The board remains loaded behind View Replay. Set its normal
+        // visibility first so replay can hide the composite and dim layer
+        // together, and restore them on exit, before visibility propagates.
+        .add_systems(
+            PostUpdate,
+            (update, resize, continue_hint)
+                .chain()
+                .before(crate::replay::present)
+                .before(TransformSystems::Propagate),
+        )
         .add_systems(
             PostUpdate,
             drop_sun_cascades
@@ -1905,13 +1914,26 @@ pub fn install(app: &mut App, root: &Path) {
 fn shot(
     mut commands: Commands,
     shown: Res<Shown>,
-    (live, ready): (Option<Res<Live>>, Option<Res<Ready>>),
+    (live, ready, replay): (Option<Res<Live>>, Option<Res<Ready>>, Option<Res<crate::replay::Replay>>),
     fade: Option<Res<crate::transition::Fade>>,
     (request, time): (Res<ShotRequest>, Res<Time<Real>>),
-    mut since: Local<Option<(Screen, f64)>>,
-    mut done: Local<bool>,
+    visibility: Query<&InheritedVisibility>,
+    (mut since, mut done): (Local<Option<(Screen, f64)>>, Local<bool>),
 ) {
     use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+    // Sample after visibility propagation. A replay can be running and
+    // accepting camera controls even when the table still covers the car.
+    if let Some(replay) = replay.as_deref()
+        && (replay.session.is_some() || replay.exited)
+        && let Some(live) = live.as_deref().filter(|l| l.board.is_some())
+    {
+        let [dim, board] = live.nodes.map(|node| visibility.get(node).is_ok_and(|v| v.get()));
+        trace!("results_replay active={} dim={dim} board={board}", replay.session.is_some());
+        if replay.session.is_some() {
+            *since = None;
+            return;
+        }
+    }
     if *done {
         return;
     }

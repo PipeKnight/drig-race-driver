@@ -1157,8 +1157,12 @@ six points from the first to the adjusted second, starting at index 7
 and advancing by width. Only this edge follows the rod rigidly.
 
 The port runs the track particle solver in the stationary, yaw-only body
-frame. It samples the scene wind in world coordinates and rotates the
-velocity into that frame. The rod owns the simulation state, while the
+frame. Each substep samples the scene wind at the previous position of
+particle zero, the free corner opposite pin 7. Transform that point to
+world space for the query, then rotate velocity back into the body
+frame. [One-step predictions](SOURCE_VEGETATION.md#predicting-the-next-cloth-upload)
+compare this with sampling at the rod and test passing vehicles.
+The rod owns the simulation state, while the
 two-sided mesh is a sibling: attaching the mesh to the rod would move
 free particles a second time. Culling the body releases both children.
 With cloth off the body and rod still use their ordinary pose selection.
@@ -1179,6 +1183,51 @@ Show the rod and panel from the entry transition through the exit
 transition. Returning to idle hides the rod and releases the panel mesh;
 the next cue initializes a new fold at the current hand. This is a
 presentation decision, not a reconstruction of native duty flags.
+
+#### Initial hand panels without a posed edge
+
+The [SF12 drifting panels](SOURCE_VEGETATION.md#predicting-the-next-cloth-upload)
+already differ from SF08 on the **first** upload. Look back from the
+vehicle windows to the first paired index and vertex copies with the
+same 70 triangles. Both recordings are San Francisco route 0. SF12 was
+a diagnostic tree-placement run; this comparison does not isolate a
+trigger for the difference.
+
+* **Handle versus pose [D].** 0x765180 consumes a request byte at
+  record +10. For an empty handle it builds the initial frame from the
+  mapped standing position and packed orientation. For a live handle
+  it releases it. The request is then cleared. This does not require the
+  posed edge. 0x7653F0 resolves a nonnegative group, an in-range slot,
+  a pose and an attachment with +0x33C or +0x340 set and a non-null
+  +0x394. The separate visual pass 0x765630 needs a writable buffer
+  and uses +0x341 instead. In these offsets the attachment index adds
+  a stride of 0x60 to the pose base.
+* **SF12 [O].** On display 3683 both panels are flat in XZ. Particle 7
+  matches the standing XYZ at byte offsets 33480 and 33508 in
+  `crowd_standing.bin` bit for bit. Let `L[i]` be the authored rest
+  point rotated by the placement's yaw pair truncated to half precision,
+  `P` the standing position, and `c` the zero-based column. The raw
+  placement `P + L[i]` misses the uploaded positions by 279 mm RMS.
+  `P + L[i] - (c / 7) L[7]` misses by just 0.024 and 0.021 mm. This
+  is the translation-only case of a column-weighted adjustment; it
+  places the first pin at the actor origin. A straight edge in that
+  upload does not establish a physical attachment.
+* **Do not feed the adjustment back.** Start instead with the raw
+  placement, zero velocity and no pins. One 50 ms solve using the
+  moving-head field predicts display 3684 within 0.021 and 0.019 mm
+  RMS over all 48 points (8.06 and 2.38 mm without wind). For displays
+  3686–3704, where both prior poses follow the initial adjustment,
+  median errors on the six nominal pins are 0.031 and 0.027 mm under
+  free motion. The first pair is consistent with a visual correction
+  applied only to output. It does not show a later detachment at the
+  vehicle passage.
+* **SF08 control.** The first uploads at 3778 already span 0.967 and
+  0.943 m vertically. Both first pins remain at the posed positions
+  through 3890. In 3781–3799 holding the six pins gives median errors
+  of 0.031 and 0.029 mm on the free points, versus 3.71 and 4.27 mm
+  without constraints. The registration, slot and visibility state
+  behind the two cases is not in the draw stream. Check those inputs
+  at admission before changing the port's lifecycle.
 
 ### Local reactions to vehicle impacts
 

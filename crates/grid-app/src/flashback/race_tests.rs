@@ -66,7 +66,7 @@ fn state(app: &App) -> (Vec<u64>, String) {
         rest.push_str(&format!(" drift={:?}", d.checkpoint()));
     }
     if let Some(o) = app.world().resource::<crate::Driving>().opponents.as_ref() {
-        rest.push_str(&format!(" flags={:?} yellow={}", o.flags, o.yellow_flag));
+        rest.push_str(&format!(" flags={:?} yellow={} splits={:?}", o.flags, o.yellow_flag, o.split_times));
     }
     (cars, rest)
 }
@@ -188,6 +188,12 @@ fn check(case: &Case) {
     let mut app = app_for(case);
     run(&mut app, case, now, |_| {});
     assert_eq!(Some(state(&app)), expected[now as usize]);
+    // Even a short fixture that never reaches a sector must discard future
+    // player and opponent crossings when the checkpoint is restored.
+    if let Some(field) = &mut app.world_mut().resource_mut::<Driving>().opponents {
+        field.split_times.record(0, seconds(now));
+        field.split_times.record(1, seconds(now));
+    }
     let checkpoints = flashback(&app).checkpoint_ticks();
     let packed = flashback(&app).checkpoint_packed_bytes();
     eprintln!(

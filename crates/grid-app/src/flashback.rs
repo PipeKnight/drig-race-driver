@@ -87,6 +87,7 @@ struct Checkpoint {
     trial: Option<(grid_tools::time_trial::State, Option<u64>, bool)>,
     damage: Option<crate::damage_parts::Saved>,
     drift: Option<(Vec<grid_tools::drift::Entry>, u64, u64)>,
+    touge: Option<crate::touge_event::Checkpoint>,
     /// Per car (the player's runtime, then the shared world's cars): the
     /// vehicle words, the deformation owner and the solver rows, moved out
     /// of the copied runtimes ([`Checkpoint::pack`]).
@@ -181,6 +182,7 @@ struct Field {
     multi: grid_tools::source_vehicle::multi::MultiRuntime,
     drivers: Vec<grid_tools::ai_driver::AiDriver>,
     standings: grid_tools::race::Standings,
+    split_times: crate::race_hud::SplitTimes,
     autopilot: Option<grid_tools::ai_driver::AiDriver>,
     after_finish: Option<grid_tools::ai_driver::AiDriver>,
     throttles: Vec<f32>,
@@ -226,10 +228,11 @@ impl Checkpoint {
         trial: Option<&crate::time_trial::Trial>,
         damage: Option<&crate::damage_parts::DamageParts>,
         drift: Option<&crate::drift_event::DriftEvent>,
+        touge: Option<&crate::touge_event::TougeEvent>,
         bases: &mut Bases,
     ) -> Self {
         let words: Vec<Words> = cars_mut(driving).map(take_words).collect();
-        let mut c = Self::take(driving, trial, damage, drift, false);
+        let mut c = Self::take(driving, trial, damage, drift, touge, false);
         c.packed = Self::pack_words(&words, bases);
         for (r, w) in cars_mut(driving).zip(words) {
             put_words(r, w);
@@ -265,6 +268,7 @@ impl Checkpoint {
         trial: Option<&crate::time_trial::Trial>,
         damage: Option<&crate::damage_parts::DamageParts>,
         drift: Option<&crate::drift_event::DriftEvent>,
+        touge: Option<&crate::touge_event::TougeEvent>,
         after_change: bool,
     ) -> Self {
         Self {
@@ -280,6 +284,7 @@ impl Checkpoint {
                 multi: o.multi.clone(),
                 drivers: o.drivers.clone(),
                 standings: o.standings.clone(),
+                split_times: o.split_times.clone(),
                 autopilot: o.autopilot.clone(),
                 after_finish: o.after_finish.clone(),
                 throttles: o.throttles.clone(),
@@ -290,6 +295,7 @@ impl Checkpoint {
             trial: trial.map(|t| t.checkpoint()),
             damage: damage.map(|d| d.checkpoint()),
             drift: drift.map(|d| d.checkpoint()),
+            touge: touge.map(|event| event.checkpoint()),
             packed: Vec::new(),
         }
     }
@@ -319,6 +325,7 @@ impl Checkpoint {
             o.multi = f.multi.clone();
             o.drivers = f.drivers.clone();
             o.standings = f.standings.clone();
+            o.split_times.clone_from(&f.split_times);
             o.autopilot = f.autopilot.clone();
             o.after_finish = f.after_finish.clone();
             o.throttles = f.throttles.clone();
@@ -350,6 +357,9 @@ impl Checkpoint {
         }
         if let (Some(mut d), Some(saved)) = (world.get_resource_mut::<crate::drift_event::DriftEvent>(), &self.drift) {
             d.restore(saved);
+        }
+        if let (Some(mut event), Some(saved)) = (world.get_resource_mut::<crate::touge_event::TougeEvent>(), &self.touge) {
+            event.restore(saved);
         }
     }
 
@@ -598,7 +608,8 @@ pub fn install(
             capture
                 .after(crate::replay::record)
                 .after(crate::damage_parts::tick)
-                .after(crate::drift_event::tick),
+                .after(crate::drift_event::tick)
+                .after(crate::touge_event::tick),
         )
         .add_systems(
             Update,
@@ -656,6 +667,7 @@ fn last(driving: &crate::Driving) -> Last {
 
 /// After each tick: a checkpoint every [`CHECKPOINT_TICKS`], kept while the
 /// Instant Replay window reaches back to it.
+#[allow(clippy::too_many_arguments)]
 pub fn capture(
     mut flashback: ResMut<Flashback>,
     mut inputs: ResMut<Inputs>,
@@ -663,6 +675,7 @@ pub fn capture(
     trial: Option<Res<crate::time_trial::Trial>>,
     damage: Option<Res<crate::damage_parts::DamageParts>>,
     drift: Option<Res<crate::drift_event::DriftEvent>>,
+    touge: Option<Res<crate::touge_event::TougeEvent>>,
     replay: Option<Res<Replay>>,
 ) {
     let flashback = &mut *flashback;
@@ -678,7 +691,11 @@ pub fn capture(
     if flashback.segment != Some(driving.segment)
         || flashback.last.is_some_and(|(t, ..)| tick < t)
     {
-        if flashback.segment.is_some() {
+        // The second grid gets a new recording, not another allowance.
+        // A restart from either leg returns to the first grid.
+        let next_leg = touge.as_ref().is_some_and(|event| event.run == 1)
+            && flashback.checkpoints.back().and_then(|c| c.touge.as_ref()).is_some_and(|c| c.run == 0);
+        if flashback.segment.is_some() && !next_leg {
             flashback.manager = flashback.published;
         }
         flashback.segment = Some(driving.segment);
@@ -699,6 +716,7 @@ pub fn capture(
             trial.as_deref(),
             damage.as_deref(),
             drift.as_deref(),
+            touge.as_deref(),
             &mut flashback.bases,
         );
         // The first holds the shared copies of the packed words; the second
@@ -739,6 +757,7 @@ pub fn watch(
     trial: Option<Res<crate::time_trial::Trial>>,
     damage: Option<Res<crate::damage_parts::DamageParts>>,
     drift: Option<Res<crate::drift_event::DriftEvent>>,
+    touge: Option<Res<crate::touge_event::TougeEvent>>,
 ) {
     let Some(before @ (tick, ..)) = flashback.last else {
         return;
@@ -763,6 +782,7 @@ pub fn watch(
         trial.as_deref(),
         damage.as_deref(),
         drift.as_deref(),
+        touge.as_deref(),
         true,
     )
     .pack(&mut flashback.bases);
@@ -988,7 +1008,7 @@ fn jump_in(world: &mut World, tick: u64) {
 }
 
 /// Runs ticks of the pending jump-in again with the logged player inputs
-/// (`drive_tick`, damage parts, drift scorers), for up to [`RUN_BUDGET`].
+/// (`drive_tick`, damage parts, drift scorers, contact penalties), for up to [`RUN_BUDGET`].
 fn advance(world: &mut World) {
     let Some(pending) = world.resource::<Flashback>().pending else {
         return;
@@ -996,6 +1016,7 @@ fn advance(world: &mut World) {
     let started = std::time::Instant::now();
     let damage = world.contains_resource::<crate::damage_parts::DamageParts>();
     let drift = world.contains_resource::<crate::drift_event::DriftEvent>();
+    let touge = world.contains_resource::<crate::touge_event::TougeEvent>();
     world.resource_mut::<crate::Driving>().paused = false;
     let mut result = Ok(());
     while world.resource::<crate::Driving>().runtime.ticks < pending.target {
@@ -1011,6 +1032,13 @@ fn advance(world: &mut World) {
                 world
                     .run_system_cached(crate::drift_event::tick)
                     .map_err(|e| e.to_string())?;
+            }
+            if touge {
+                world.resource_scope(|world, mut event: Mut<crate::touge_event::TougeEvent>| {
+                    if let Some(trial) = world.get_resource::<crate::time_trial::Trial>() {
+                        crate::touge_event::advance_leg(world.resource::<crate::Driving>(), trial, &mut event);
+                    }
+                });
             }
             Ok(())
         };

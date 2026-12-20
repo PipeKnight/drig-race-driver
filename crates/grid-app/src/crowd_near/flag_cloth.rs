@@ -180,7 +180,7 @@ impl Simulation {
         clock: &Clock,
         edge: [Vec3; 2],
         across: Vec3,
-        airflow: impl Fn(Vec3, f64) -> Vec3,
+        mut airflow: impl FnMut(Vec3, f64) -> Vec3,
     ) -> bool {
         let now = clock.seconds;
         let [a, b] = edge;
@@ -234,7 +234,10 @@ impl Simulation {
             if dt == 0. {
                 self.normals.fill(across.cross(axis));
             } else {
-                let wind = airflow(p, start + f64::from(dt) * (step - 1) as f64);
+                // Like route cloth, query at particle zero before each solve.
+                // On a hand panel this corner is free, opposite the first pin.
+                let head = self.particles.position[0];
+                let wind = airflow(head, start + f64::from(dt) * (step - 1) as f64);
                 if !self
                     .scratch
                     .advance(&self.shape, &mut self.particles, dt, wind)
@@ -320,9 +323,9 @@ pub(in crate::crowd_billboards) fn animate(
         let across = rod.rotation * panel.across;
         if !panel
             .simulation
-            .advance(template, &clock, edge, across, |pin, t| {
+            .advance(template, &clock, edge, across, |head, t| {
                 breeze.as_ref().map_or(Vec3::ZERO, |field| {
-                    body.rotation.inverse() * field.cloth(body.transform_point(pin), t)
+                    body.rotation.inverse() * field.cloth(body.transform_point(head), t)
                 })
             })
         {
@@ -394,7 +397,15 @@ mod tests {
         let shift = Vec3::Z * 0.06;
         let moved = edge.map(|p| p + shift);
         clock.seconds = crate::replay::seconds(2);
-        assert!(sim.advance(&panel, &clock, moved, Vec3::X, wind));
+        let mut samples = Vec::new();
+        assert!(sim.advance(&panel, &clock, moved, Vec3::X, |head, t| {
+            samples.push(head);
+            wind(head, t)
+        }));
+        assert_eq!(samples.len(), 2);
+        assert_eq!(samples[0], first[0]);
+        assert_ne!(samples[1], samples[0]);
+        assert_ne!(samples[1], sim.particles.position[0]);
         sim.write(&mut mesh);
         let Some(VertexAttributeValues::Float32x3(p)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {
