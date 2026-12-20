@@ -101,6 +101,25 @@ impl Player {
         !self.loops && self.mode == Mode::Pause && self.time >= self.end
     }
 
+    /// Simulation seconds per real second. Scrubbing a paused replay is
+    /// independent of the slow setting used when playback resumes.
+    pub(super) fn rate(&self) -> f64 {
+        match self.mode {
+            Mode::Pause => 0.,
+            Mode::Play if self.slow => f64::from(self.shuttle) * SLOW,
+            Mode::Play | Mode::Scrub => f64::from(self.shuttle),
+        }
+    }
+
+    pub(super) fn status(&self) -> String {
+        match self.mode {
+            Mode::Pause if self.slow => "PAUSED (slow)".into(),
+            Mode::Pause => "PAUSED".into(),
+            Mode::Play if !self.slow && self.shuttle == 1. => "PLAY".into(),
+            _ => format!("{:+.2}x", self.rate()),
+        }
+    }
+
     /// Lap markers (seconds): Next Lap jumps to the first after now,
     /// Previous Lap to the last more than a second before now (AUTHORED).
     pub fn step(&mut self, input: Input, dt: f64, laps: &[f64]) -> Option<Event> {
@@ -154,11 +173,7 @@ impl Player {
                 .find(|&&t| t < self.time - 1. && t >= self.start);
             self.time = before.copied().unwrap_or(self.start);
         }
-        let rate = match self.mode {
-            Mode::Pause => 0.,
-            Mode::Play if self.slow => f64::from(self.shuttle) * SLOW,
-            Mode::Play | Mode::Scrub => f64::from(self.shuttle),
-        };
+        let rate = self.rate();
         let next = self.time + rate * dt;
         if next >= self.end && self.mode == Mode::Play && rate > 0. {
             if !self.loops {
@@ -230,13 +245,16 @@ mod tests {
         let mut p = Player::new(0., 20., 5.);
         p.step(Input { slow: true, ..Default::default() }, 1., &[]);
         assert!(p.slow);
+        assert_eq!(p.status(), "+0.10x");
         assert!((p.time - 5.1).abs() < 1e-9, "{}", p.time);
         // Slow reverse: -4.33 x 0.1.
         p.step(input(1., 0.), 1., &[]);
+        assert_eq!(p.status(), "-0.43x");
         assert!((p.time - (5.1 - (3. / 0.9 + 1.) * 0.1)).abs() < 1e-5);
         // A frame step pauses one frame on; paused time stays.
         let t = p.time;
         p.step(Input { step_forward: true, ..Default::default() }, 1., &[]);
+        assert_eq!(p.status(), "PAUSED (slow)");
         assert_eq!(p.mode, Mode::Pause);
         assert!((p.time - (t + FRAME_STEP)).abs() < 1e-12);
         p.step(Input::default(), 1., &[]);
@@ -247,6 +265,7 @@ mod tests {
         // Toggled off: play at 1x again.
         p.step(Input { pause: true, slow: true, ..Default::default() }, 1., &[]);
         assert!(!p.slow);
+        assert_eq!(p.status(), "PLAY");
         assert!((p.time - (t - FRAME_STEP + 1.)).abs() < 1e-9);
         // Steps stop at the window.
         let mut p = Player::new(0., 20., 0.);

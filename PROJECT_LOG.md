@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1622](log/F1622.md) | 2026-12-20 | Restore replay views, Flashback timing and safe screen handoff |
 | [F1621](log/F1621.md) | 2026-12-20 | Locate free hand cloth at initial scene presentation |
 | [F1620](log/F1620.md) | 2026-12-20 | Test cloth response against matched vehicle passages |
 | [F1619](log/F1619.md) | 2026-12-20 | Measure overlap between camera recording and command encoder finish |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1565](log/F1565.md) | 2026-12-17 | Half B: the render thread limits every frame; no main-thread change (row 462) |
 | [F1564](log/F1564.md) | 2026-12-17 | Row 449: the disk pipeline cache misses late pipelines in NVIDIA's driver |
 | [F1563](log/F1563.md) | 2026-12-17 | Quiet dents, streamed debris; material writes measured (rows 457-459) |
-| [F1562](log/F1562.md) | 2026-12-17 | Main-thread budget per system; route cloth poses streamed without mesh change events |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

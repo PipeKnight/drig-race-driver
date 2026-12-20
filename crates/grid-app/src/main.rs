@@ -2308,6 +2308,7 @@ fn scene_app(
             race_limit,
         )?;
         install_race_info(&mut app, &root, &route, &player_car, &profile, &driving, &opponent_drivers);
+        let other_route = touge_run.as_ref().map(|next| next.runtime.route().clone());
         if let Some(next) = touge_run.take() {
             app.insert_resource(touge_event::TougeEvent::new(grid_tools::touge::Settings::load(&root)?, next))
             .add_systems(FixedUpdate, touge_event::tick.after(drive_tick));
@@ -2325,7 +2326,7 @@ fn scene_app(
         damage_hud::install(&mut app);
         reset_fade::install(&mut app);
         if app.world().contains_resource::<input::Actions>() {
-            replay::install(&mut app, &root, &route);
+            replay::install(&mut app, &root, &route, other_route.as_ref());
             flashback::install(&mut app, ai_settings.difficulty, &root, graphics.postprocess);
             replay_effects::install(&mut app);
         }

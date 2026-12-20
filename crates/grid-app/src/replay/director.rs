@@ -1,5 +1,5 @@
 //! The original's replay director: trackside cameras switched by activation
-//! zones that the replay's target car passes (`replay_camera_config.xml`,
+//! zones that the replay's target car passes (`replay_camera_config[_1].xml`,
 //! grid_formats::replay_cameras; docs/REPLAY.md, docs/REPLAY_DIRECTOR_RESEARCH.md).
 //!
 //! [D] from the data: each zone's `entry` handler activates one ordinary
@@ -362,7 +362,11 @@ impl Director {
     }
 
     pub fn load(root: &std::path::Path, route: &grid_tools::route::Route) -> Result<Self, String> {
-        let path = root.join(route.file("replay_camera_config.xml"));
+        let name = match route.subroute() {
+            0 => "replay_camera_config.xml",
+            _ => "replay_camera_config_1.xml",
+        };
+        let path = root.join(route.file(name));
         let bytes = grid_formats::game_fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let config = replay_cameras::read(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(Self::from_config(&config))
@@ -501,7 +505,9 @@ impl TrackCamera {
     fn static_shot(&self) -> Shot {
         Shot {
             eye: self.position,
-            rotation: self.orientation,
+            // The authored basis faces +Z. Turn Bevy's -Z around the
+            // camera's local up, keeping its pitch and bank.
+            rotation: self.orientation * Quat::from_rotation_y(std::f32::consts::PI),
             fov: self.default_fov * DEG,
         }
     }
@@ -659,10 +665,19 @@ mod tests {
         odd.zoom_per_second = -6.;
         let (mut state, _) = odd.start(&car, Vec3::ZERO);
         assert!(odd.step(&mut state, &car, Vec3::ZERO, 0.1).fov < 10. * DEG);
-        // Static cameras keep their FOV and orientation.
-        let (mut state, s) = d.cameras[2].start(&car, Vec3::ZERO);
-        assert_eq!(s.fov, 55. * DEG);
-        assert_eq!(d.cameras[2].step(&mut state, &car, Vec3::ZERO, 1.).rotation, Quat::IDENTITY);
+    }
+
+    #[test]
+    fn static_shots_keep_the_authored_forward_and_up_as_the_car_passes() {
+        let mut d = Director::from_config(&config());
+        let camera = &mut d.cameras[2];
+        camera.orientation = Quat::from_rotation_x(0.3) * Quat::from_rotation_z(-0.2);
+        let (mut state, start) = camera.start(&at(0., 40.), Vec3::ZERO);
+        let end = camera.step(&mut state, &at(0., -40.), Vec3::NEG_Z * 40., 2.);
+        assert_eq!(end, start);
+        assert_eq!(start.fov, 55. * DEG);
+        assert!((start.rotation * Vec3::NEG_Z).abs_diff_eq(camera.orientation * Vec3::Z, 1e-6));
+        assert!((start.rotation * Vec3::Y).abs_diff_eq(camera.orientation * Vec3::Y, 1e-6));
     }
 
     #[test]

@@ -265,6 +265,10 @@ pub struct Replay {
     /// Player lap starts, ticks.
     laps: Vec<u64>,
     pub director: Option<director::Director>,
+    /// The two directions have independent zone and camera indices.
+    /// Keep the other leg ready without reading files on a driving tick.
+    other_director: Option<director::Director>,
+    director_subroute: u8,
     /// Camera index last applied to the viewer by `frame_camera`, only for an
     /// authored Static shot. An active director zone alone does not set it.
     pub(crate) static_track_camera: Option<usize>,
@@ -321,6 +325,8 @@ impl Replay {
             flag_tick: None,
             laps: Vec::new(),
             director,
+            other_director: None,
+            director_subroute: 0,
             static_track_camera: None,
             entries: Vec::new(),
             last_target: None,
@@ -584,6 +590,26 @@ impl Replay {
         Some(tick.clamp(self.stream.tick(frames.start), self.stream.tick(frames.end - 1)))
     }
 
+    /// Bind the recording to the actual grid, including a return to the
+    /// first grid on a whole-event restart. A missing director leaves the
+    /// car views available, never the other direction's trackside shots.
+    fn prepare_recording(&mut self, segment: u64, tick: u64, subroute: u8, shots: &mut Vec<frame::Shot>) {
+        let switched = self.director_subroute != subroute;
+        if switched || self.seen.is_some_and(|(s, t)| s != segment || tick < t) {
+            self.clear();
+            shots.clear();
+        }
+        if switched {
+            std::mem::swap(&mut self.director, &mut self.other_director);
+            self.director_subroute = subroute;
+            log_line!(
+                "drive_race_replay version=1 event=direction subroute={subroute} director_cameras={} zones={}",
+                self.director.as_ref().map_or(0, |d| d.cameras.len()),
+                self.director.as_ref().map_or(0, |d| d.zones.len()),
+            );
+        }
+    }
+
     /// Records the cars and props if `tick` is due (see [`sample_due`]).
     /// `shots` holds the collision one-shots played since the last frame
     /// ([`PendingShots`]); the frame takes them.
@@ -610,13 +636,7 @@ impl Replay {
             return;
         }
         let tick = player.ticks;
-        if self
-            .seen
-            .is_some_and(|(s, t)| s != segment || tick < t)
-        {
-            self.clear();
-            shots.clear();
-        }
+        self.prepare_recording(segment, tick, player.route().subroute(), shots);
         // Lap starts of the player (Started, then every Finished).
         if self.seen != Some((segment, tick)) {
             self.seen = Some((segment, tick));
@@ -1027,14 +1047,20 @@ pub fn wheel_motion(wheel: &Wheel, geometry: &WheelGeometry) -> Mat4 {
     })
 }
 
-pub fn install(app: &mut App, root: &std::path::Path, route: &grid_tools::route::Route) {
-    let director = match director::Director::load(root, route) {
+pub fn install(
+    app: &mut App,
+    root: &std::path::Path,
+    route: &grid_tools::route::Route,
+    other_route: Option<&grid_tools::route::Route>,
+) {
+    let load = |route: &grid_tools::route::Route| match director::Director::load(root, route) {
         Ok(d) => Some(d),
         Err(error) => {
             warn!("Replay director unavailable; car views only: {error}");
             None
         }
     };
+    let director = load(route);
     let spool = crate::settings::data_dir().join("replay-cache").join("replay.spool");
     let stream = stream::Stream::new(stream::Limits::default(), Some(spool));
     log_line!(
@@ -1044,7 +1070,10 @@ pub fn install(app: &mut App, root: &std::path::Path, route: &grid_tools::route:
         director.as_ref().map_or(0, |d| d.cameras.len()),
         director.as_ref().map_or(0, |d| d.zones.len()),
     );
-    app.insert_resource(Replay::new(stream, director))
+    let mut replay = Replay::new(stream, director);
+    replay.director_subroute = route.subroute();
+    replay.other_director = other_route.and_then(load);
+    app.insert_resource(replay)
         .init_resource::<PendingShots>()
         .add_systems(
             FixedUpdate,
@@ -1283,6 +1312,13 @@ pub fn control(
     session.held = preparing;
     let event = if preparing { None } else { session.player.step(step, f64::from(dt), &laps) };
     session.laps = laps;
+    if busy && !preparing {
+        let p = &session.player;
+        trace!(
+            "replay_input mode={:?} camera={:?} slow={} rate={:.3} before={before:.6} time={:.6} dt={dt:.6}",
+            p.mode, session.cameras.get(session.camera), p.slow, p.rate(), p.time
+        );
+    }
     if event == Some(player::Event::Loop) {
         log_line!("drive_race_replay version=1 event=loop time={:.3}", session.player.time);
         if session.finish_fade == Some(FinishFade::Play) && let Some(fade) = fade.as_mut() {
@@ -1579,11 +1615,7 @@ pub fn present(
         Kind::Full => l.get("post_race_menu_replay_button_header"),
     });
     let p = &session.player;
-    let state = match p.mode {
-        player::Mode::Pause => "PAUSED".to_owned(),
-        player::Mode::Play if p.shuttle == 1. => "PLAY".to_owned(),
-        _ => format!("{:+.2}x", p.shuttle),
-    };
+    let state = p.status();
     let clock = |s: f64| crate::race_hud::lap_time(s.max(0.));
     let camera = match session.cameras.get(session.camera) {
         Some(Choice::Director) => "Replay Director".to_owned(),
@@ -1596,7 +1628,7 @@ pub fn present(
         clock(p.end - p.start)
     );
     if session.idle < INTERFACE_TIMEOUT {
-        text.push_str("\nF1 pause   F2/F3 hold: rewind/forward   F7/F8 camera   F4/F5 lap   Esc exit");
+        text.push_str("\nF1 pause   F2/F3 seek   F4/F5 lap   F6 slow   ,/. step   F7/F8 camera   Esc exit");
     }
     // The Flashback icon and count show while a jump-in is possible.
     if let Some(f) = replay.flashback

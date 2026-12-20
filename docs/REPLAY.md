@@ -288,7 +288,10 @@ manager's update 0x44E860 (docs/AUDIO_RESEARCH.md §7.4):
   - starts 10 s before the newest frame, clamped to the in-memory window [D];
   - loops back to that point at the end [D `loop`].
 - View Replay (results) plays the whole recorded race from its first frame and loops to the start
-  [D]. The terminal-damage replay plays by itself once the wrecked car has rested (round 5) and
+  [D]. The results art updates before replay hides the UI. The board and dim layer stay
+  loaded but hidden until Replay Exit. `race_day_window_check.py --field series --rewind`
+  checks both nodes after visibility propagation, including their return on exit.
+  The terminal-damage replay plays by itself once the wrecked car has rested (round 5) and
   again from the wreck screen's Replay: from 10 s before the crash (not before the oldest frame)
   to the replay's start (§6), with the zones' TERMINAL cameras and the ordinary image; the wreck
   menu shows on its exit.
@@ -348,6 +351,9 @@ manager's update 0x44E860 (docs/AUDIO_RESEARCH.md §7.4):
 - HUD and menus are hidden while the replay plays (`osd_play_off`, `hide_pause_show_overlay`) [D].
   The replay panel (AUTHORED plain text) shows the title (the user's language strings), time,
   play state, camera and, for 6 s after the last input [D `timeOut`], the keys.
+  Playback and the displayed speed share one rate. F6 scales playback and
+  its shuttle to one tenth; paused scrubbing stays independent. Comma and
+  period step by 1/60 s and pause, including in the Results replay.
 - Engine sound (F797): every frame records each car's engine control (normalised engine
   speed, applied throttle, gear; `frame::Effects`). While a replay is shown, `engine_sound`
   sends the replayed controls to every car's engine voices once per frame and places them at
@@ -384,8 +390,12 @@ manager's update 0x44E860 (docs/AUDIO_RESEARCH.md §7.4):
 
 ### 3.3 Cameras (`replay/director.rs`)
 
-- Default: the **replay director**. It loads the route's `replay_camera_config.xml`; while
-  recording, each crossing of a zone by the player's car (segment between two samples against the
+- Default: the **replay director**. Subroute 0 uses `replay_camera_config.xml` and subroute 1
+  uses `replay_camera_config_1.xml`. For a two-leg event both are loaded before the race.
+  The recorder selects by the player runtime's direction and clears zone history on a switch,
+  including a restart from the second leg. If that direction's configuration cannot be read,
+  the replay offers car views only (F1622).
+  While recording, each crossing of a zone by the player's car (segment between two samples against the
   oriented box with `size` as half extents [I: the racing line passes 9–11 m below the zone
   centres on every circuit, so a full-size box would never be entered; see §4]) is logged with its
   tick. At any replay time the active
@@ -400,7 +410,10 @@ manager's update 0x44E860 (docs/AUDIO_RESEARCH.md §7.4):
     speed; time paths follow their percentage curve;
   - FOV = atan(radius/distance) within the limits, from `defaultFov` at `zoomPerSecond`, or fixed;
   - `turnEnabled` turns with angular dynamics;
-  - static cameras never turn.
+  - static cameras never turn. Their stored orientation faces local +Z [I from
+    activation zones and player poses]; Bevy faces −Z, so a half turn about
+    local Y preserves the authored up direction. Zoom shots already compute
+    a Bevy look direction from the target.
 
   The camera state is stepped at each replay sample from the activation and interpolated, as the
   original replays its recorded camera state. No shake.

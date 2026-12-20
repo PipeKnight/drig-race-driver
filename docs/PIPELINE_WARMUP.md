@@ -552,10 +552,12 @@ gpu lock, RTX 4070, Vulkan; lock times summed over the compile threads:
 - [V] wgpu 29 without its `std` feature (Bevy enables it with default features off) keys error
   scopes by a stub thread id, so all threads share one scope stack. Shader modules created on
   several threads at once then pop each other's scopes: "Mismatched pop_error_scope call", then a
-  poisoned shader cache lock. Today every `push_error_scope` runs under the shader cache lock or
-  once at start, so nothing breaks. A change that creates modules or pipelines with scopes on
-  several threads needs the `std` feature of wgpu in `third_party/bevy_render/Cargo.toml`
-  (in the patch above).
+  poisoned shader cache lock. A shader cache lock covers one app only. Hosted screens share
+  their device, and a new screen can open a disk pipeline cache while the previous app still
+  creates shaders. The same panic occurred on `front-end-build` during a return to the menu.
+  `grid-app` now enables wgpu's `std` feature for real thread IDs, including Bevy's calls on
+  that device. `tests/shared_device.rs` opens overlapping scopes on two threads and closes
+  them in opening order. This does not require sharding or a change to the shader cache lock.
 - One of the 13 runs of that build lost its Vulkan device during the warm-up (row 463).
 
 Open: about 24 s of cover on a first start and 13 s after an update on this PC, bounded by the
