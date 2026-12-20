@@ -20,20 +20,24 @@ use wgpu::CommandBuffer;
 
 // DRIG patch (F935): a pending item is a finished command buffer or, with
 // `GRID_BEVY_PARALLEL_FINISH=1`, a render system's encoder whose `finish` is
-// left for `take`. wgpu 29 records the backend commands in `finish`
+// left for `take` or started at a view split. wgpu 29 records the backend commands in `finish`
 // (wgpu-core `CommandEncoder::encode_commands`), so finishing every system's
 // encoder in turn on the render thread costs most of the encode time; `take`
 // finishes them on the compute pool instead, keeping the submit order.
 enum PendingItem {
     Buffer(CommandBuffer),
     Encoder(CommandEncoder),
+    // A closed view section can finish while the next one is still being
+    // recorded. Keep its place in the list, not its completion order.
+    Finishing(bevy_tasks::Task<CommandBuffer>),
 }
 
 impl PendingItem {
-    fn finish(self) -> CommandBuffer {
+    async fn finish(self) -> CommandBuffer {
         match self {
             PendingItem::Buffer(buffer) => buffer,
             PendingItem::Encoder(encoder) => encoder.finish(),
+            PendingItem::Finishing(task) => task.await,
         }
     }
 }
@@ -99,15 +103,7 @@ impl PendingCommandBuffers {
         // DRIG patch (F935): deferred encoders are finished here, in parallel
         // when there are several; the order is kept.
         let items = core::mem::take(&mut self.0.items);
-        let deferred = items
-            .iter()
-            .filter(|item| matches!(item, PendingItem::Encoder(_)))
-            .count();
-        let mut buffers = if deferred > 1 {
-            finish_in_parallel(items)
-        } else {
-            items.into_iter().map(PendingItem::finish).collect()
-        };
+        let mut buffers = finish_in_order(items);
         let encoders: Vec<_> = self.0.encoders.drain(..).collect();
         for encoder in encoders {
             buffers.push(encoder.finish());
@@ -124,17 +120,21 @@ impl PendingCommandBuffers {
     }
 }
 
-/// DRIG patch (F935): finishes `items` on the compute task pool (the calling
-/// thread helps), returning the command buffers in the order of `items`.
-fn finish_in_parallel(items: Vec<PendingItem>) -> Vec<CommandBuffer> {
-    let Some(pool) = bevy_tasks::ComputeTaskPool::try_get() else {
-        return items.into_iter().map(PendingItem::finish).collect();
-    };
-    pool.scope(|scope| {
-        for item in items {
-            scope.spawn(async move { item.finish() });
-        }
-    })
+/// DRIG patch (F935): the scope returns buffers in spawn order. Await even
+/// a single in-flight finish inside the scope so the caller can help drive
+/// the same pool instead of blocking a worker waiting for another worker.
+fn finish_in_order(items: Vec<PendingItem>) -> Vec<CommandBuffer> {
+    let parallel = items.iter().any(|item| matches!(item, PendingItem::Finishing(_)))
+        || items.iter().filter(|item| matches!(item, PendingItem::Encoder(_))).count() > 1;
+    if parallel && let Some(pool) = bevy_tasks::ComputeTaskPool::try_get() {
+        return pool.scope(|scope| {
+            for item in items {
+                scope.spawn(item.finish());
+            }
+        });
+    }
+    // No pool or only inline work. Finishing tasks require the global pool.
+    items.into_iter().map(|item| bevy_tasks::block_on(item.finish())).collect()
 }
 
 #[derive(Default)]
@@ -236,13 +236,12 @@ impl ViewEncoder {
             items.push(PendingItem::Encoder(encoder));
         }
         for item in items {
-            match item {
-                PendingItem::Buffer(buffer) => pending.push([buffer]),
-                PendingItem::Encoder(encoder) if parallel_finish_enabled() => {
-                    pending.push_unfinished(encoder);
+            pending.0.items.push(match item {
+                PendingItem::Encoder(encoder) if !parallel_finish_enabled() => {
+                    PendingItem::Buffer(encoder.finish())
                 }
-                PendingItem::Encoder(encoder) => pending.push([encoder.finish()]),
-            }
+                other => other,
+            });
         }
     }
 }
@@ -381,6 +380,13 @@ impl<'w, 's> RenderContext<'w, 's> {
     /// schedule its backend encoding alongside the rest of the view. No-op
     /// outside a shared view or without parallel finish.
     pub fn split_view_encoder(&mut self) -> bool {
+        self.split_view_encoder_with_overlap(false)
+    }
+
+    /// Like [`Self::split_view_encoder`], optionally starting backend encoding
+    /// immediately on the compute pool. Only the closed encoder is moved;
+    /// the draw order and the point of queue submission stay the same.
+    pub fn split_view_encoder_with_overlap(&mut self, overlap: bool) -> bool {
         if !parallel_finish_enabled() {
             return false;
         }
@@ -389,7 +395,15 @@ impl<'w, 's> RenderContext<'w, 's> {
             && let Some(view) = &self.view_encoder
             && let Some(encoder) = self.state.0.command_encoder.take()
         {
-            view.lock().items.push(PendingItem::Encoder(encoder));
+            let item = if overlap
+                && let Some(pool) = bevy_tasks::ComputeTaskPool::try_get()
+                && pool.thread_num() > 1
+            {
+                PendingItem::Finishing(pool.spawn(async move { encoder.finish() }))
+            } else {
+                PendingItem::Encoder(encoder)
+            };
+            view.lock().items.push(item);
             return true;
         }
         false

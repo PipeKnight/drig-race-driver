@@ -117,8 +117,8 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
     `set_view_encoder_default`). Between `begin` and `end`, `RenderContext` borrows the view's open
     encoder on first use (`ensure_device`) and hands it back when the system parameter drops;
     `add_command_buffer` closes the borrowed encoder in front of the added buffer, in the view's
-    item list, so the command order stays upstream's. `end` queues the items in order (encoders
-    unfinished when the parallel finish is on). `view_encoder_enabled` reads
+    item list, so the command order stays upstream's. `end` queues the items in order.
+    `view_encoder_enabled` reads
     `GRID_BEVY_VIEW_ENCODER` once (`1` on, any other value off; without it the value given to
     `set_view_encoder_default`, off unless the app sets it; DRIG turns it on on every platform).
   - `bevy_core_pipeline/src/schedule.rs`: while the switch is on, `Core3d` and `Core2d` run with
@@ -128,10 +128,15 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
     encoders, finishes and submitted command buffers, each with wgpu's fixed per-buffer work
     (an internal transit buffer and tracker merge per submitted buffer). With `original` car
     reflections a frame has 17 views and about 256 command buffers (21 with the static map).
+  - `RenderContext::split_view_encoder` closes the current section for deferred finish.
+    `split_view_encoder_with_overlap(true)` starts its `finish` on the compute pool when it has
+    multiple workers. `PendingItem::Finishing` holds the task in its original slot, and `take`
+    awaits it in the same scope as deferred encoders. No worker blocks on another worker and
+    no early queue submission is needed. See [the CPU timings](../docs/GRAPHICS_AA_COST.md#overlapping-command-encoding-with-camera-recording).
   - Test: `crates/grid-app/tests/view_encoder.rs` runs nine chained `RenderContext` systems that
-    mix encoder steps with added buffers, once shared and once upstream, and checks on the GPU that
-    every step ran right after the previous one, with 8 buffers instead of 13. It needs a GPU and
-    runs in prepush's full tier.
+    mix an overlapped section, a deferred section and added buffers, once shared and once upstream.
+    It checks on the GPU that every step observed the previous write: 10 buffers with splits
+    (8 without parallel finish), versus 13 upstream. It needs a GPU and runs in grid-app prepush.
   - Upgrading Bevy: drop it if upstream shares encoders between a view's render systems itself;
     otherwise re-apply it and check that no render system inside a camera schedule pushes to
     `PendingCommandBuffers` directly (such a buffer would jump ahead of the view's commands).

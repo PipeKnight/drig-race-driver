@@ -1593,7 +1593,8 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
     let diagnostics = diagnostics.as_deref();
     // Keep the remaining replay in GPU order but finish separately from
     // the view. The 1x layer can already be ready from the earlier pass.
-    let split = backing.is_some() && tuning().split && ctx.split_view_encoder();
+    let overlap = crate::frame_split::overlap_view_encoding();
+    let split = backing.is_some() && tuning().split && ctx.split_view_encoder_with_overlap(overlap);
     let shared = backing.as_ref().is_some_and(|p| p.shared);
     let name = if tuning().centre_ab && shared { "lamp_backing_shared" } else { "lamp_backing_opaque" };
     let timed = diagnostics.time_span(ctx.command_encoder(), name);
@@ -1608,7 +1609,7 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
         static FIRST: std::sync::Once = std::sync::Once::new();
         FIRST.call_once(|| println!("lamp_backing_centre shared=true samples=1"));
     }
-    if split && ctx.split_view_encoder() {
+    if split && ctx.split_view_encoder_with_overlap(overlap) {
         static FIRST: std::sync::Once = std::sync::Once::new();
         FIRST.call_once(|| println!("lamp_backing_split active=true"));
     }
@@ -1636,10 +1637,17 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
     let mut areas = TRACE_AREAS
         .get_or_init(|| crate::dev::var("GRID_LAMP_AREAS").as_deref() == Ok("1"))
         .then(LaneAreas::default);
+    // The sample replay and postprocessing otherwise finish in one long
+    // tail. Split only between complete spans, after any history writes.
+    let split_replay = split && overlap && spans.len() >= 2;
+    let midpoint = spans.len() / 2;
     // Keep the original span number when a cover consumes the following stock
     // span. Its GPU measurement then includes both draws in the same pass.
     let mut pending = spans.into_iter().enumerate().peekable();
     while let Some((index, span)) = pending.next() {
+        if split_replay && index == midpoint {
+            ctx.split_view_encoder_with_overlap(true);
+        }
         let kind = if matches!(span, Span::Stock { .. }) { "stock" } else { "cover" };
         let name: std::borrow::Cow<'static, str> =
             if diagnostics.is_some() { format!("lamp_{kind}{index:02}").into() } else { kind.into() };
@@ -1817,6 +1825,9 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
             );
             return true;
         }
+    }
+    if split_replay {
+        ctx.split_view_encoder_with_overlap(true);
     }
     if let Some(a) = areas {
         println!(
