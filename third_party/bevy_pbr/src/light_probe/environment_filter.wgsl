@@ -144,12 +144,23 @@ fn generate_radiance_map(@builtin(global_invocation_id) global_id: vec3u) {
 
 @compute
 @workgroup_size(8, 8, 1)
-fn generate_irradiance_map(@builtin(global_invocation_id) global_id: vec3u) {
+fn generate_irradiance_map(
+    @builtin(global_invocation_id) global_id: vec3u,
+#ifdef DRIG_SPLIT_FACES
+    @builtin(num_workgroups) groups: vec3u,
+#endif
+) {
     let size = textureDimensions(output_texture).xy;
     let invSize = 1.0 / vec2f(size);
     
     let coords = vec2u(global_id.xy);
+    // DRIG patch (G482): a full update dispatches six faces. On a
+    // split update Stage writes 0..3, then Publish finishes 4 and 5.
+#ifdef DRIG_SPLIT_FACES
+    let face = global_id.z + select(0u, 4u, groups.z == 2u);
+#else
     let face = global_id.z;
+#endif
     
     if (any(coords >= size)) {
         return;

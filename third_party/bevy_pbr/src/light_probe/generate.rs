@@ -399,6 +399,10 @@ pub fn initialize_generated_environment_map_resources(
         zero_initialize_workgroup_memory: false,
     });
 
+    // DRIG patch (G482): only the macOS shader needs the dispatch size.
+    #[cfg(target_os = "macos")]
+    shader_defs.push(ShaderDefVal::Bool("DRIG_SPLIT_FACES".into(), true));
+
     // Irradiance map for diffuse environment maps
     let irradiance = pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
         label: Some("irradiance_pipeline".into()),
@@ -1117,21 +1121,18 @@ pub fn filtering_system(
             pass_span.end(&mut compute_pass);
         }
 
-        let irradiance = match (&bind_groups.staged, step) {
-            (Some((texture, _)), ProbeStep::Publish) => {
-                ctx.command_encoder().copy_texture_to_texture(
-                    texture.as_image_copy(),
-                    env_map_light.diffuse_map.texture.as_image_copy(),
-                    texture.size(),
-                );
-                continue;
-            }
-            (Some((_, group)), ProbeStep::Stage) => group,
-            _ => &bind_groups.irradiance,
+        // DRIG patch (G482): spread the six faces over the two existing
+        // steps. Publish reuses Stage's downsampled source, like radiance
+        // above. Never expose a partly updated diffuse cube.
+        let split = cfg!(target_os = "macos");
+        let (irradiance, faces) = match (&bind_groups.staged, step) {
+            (Some((_, group)), ProbeStep::Stage) => (group, if split { 4 } else { 6 }),
+            (Some((_, group)), ProbeStep::Publish) => (group, if split { 2 } else { 0 }),
+            _ => (&bind_groups.irradiance, 6),
         };
         // Irradiance convolution pass
         // Generate the diffuse environment map
-        {
+        if faces != 0 {
             let mut compute_pass =
                 ctx.command_encoder()
                     .begin_compute_pass(&ComputePassDescriptor {
@@ -1144,10 +1145,17 @@ pub fn filtering_system(
             compute_pass.set_pipeline(irradiance_pipeline);
             compute_pass.set_bind_group(0, irradiance, &[]);
 
-            // 32×32 texture processed with 8×8 workgroups for all 6 faces
-            compute_pass.dispatch_workgroups(4, 4, 6);
+            // DRIG patch (G482): four 8×8 groups per axis for each requested face.
+            compute_pass.dispatch_workgroups(4, 4, faces);
 
             irr_span.end(&mut compute_pass);
+        }
+        if let (Some((texture, _)), ProbeStep::Publish) = (&bind_groups.staged, step) {
+            ctx.command_encoder().copy_texture_to_texture(
+                texture.as_image_copy(),
+                env_map_light.diffuse_map.texture.as_image_copy(),
+                texture.size(),
+            );
         }
     }
 }

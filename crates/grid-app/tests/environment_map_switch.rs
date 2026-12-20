@@ -65,10 +65,22 @@ fn environment_map_switch_gives_new_bind_groups() {
     app.finish();
     app.cleanup();
 
+    #[cfg(target_os = "macos")]
+    app.sub_app_mut(RenderApp).insert_resource(bevy::pbr::generate::StageSky);
+
     let (first, second, target) = {
         let mut images = app.world_mut().resource_mut::<Assets<Image>>();
         (
-            images.add(cube([200, 40, 40, 255])),
+            images.add({
+                // Distinct face colours make a duplicated or misplaced face visible.
+                let mut src = cube([200, 40, 40, 255]);
+                for (i, face) in src.data.as_mut().unwrap().chunks_exact_mut(16 * 16 * 4).enumerate() {
+                    for pixel in face.chunks_exact_mut(4) {
+                        pixel[1] = 40 * i as u8;
+                    }
+                }
+                src
+            }),
             images.add(cube([40, 40, 200, 255])),
             images.add(Image::new_target_texture(64, 64, TextureFormat::Rgba8UnormSrgb, None)),
         )
@@ -122,4 +134,105 @@ fn environment_map_switch_gives_new_bind_groups() {
     let (texture_back, groups_back) = switch(&mut app, &first);
     assert_eq!(texture_back, texture_a);
     assert!(all_new(&groups_b, &groups_back), "switch back: all bind groups new");
+
+    #[cfg(target_os = "macos")]
+    check_staged_faces(&mut app, camera);
+}
+
+// G482. Exercise the real pipeline with an empty public cube between two
+// complete updates. A missing face, a premature copy or a stale partial
+// result must be visible in the readback.
+#[cfg(target_os = "macos")]
+fn check_staged_faces(app: &mut App, camera: Entity) {
+    use bevy::pbr::generate::{ProbeStep, downsampling_system};
+    use bevy::render::renderer::{RenderDevice, RenderQueue};
+    use bevy::render::{Render, RenderSystems};
+
+    // Only the test needs readback. A 32-pixel RGBA16F row is exactly 256 bytes.
+    const SIZE: usize = 6 * 32 * 256;
+    let diffuse = app
+        .world()
+        .get::<bevy::light::EnvironmentMapLight>(camera)
+        .unwrap()
+        .diffuse_map
+        .clone();
+    app.world_mut()
+        .resource_mut::<Assets<Image>>()
+        .get_mut(&diffuse)
+        .unwrap()
+        .texture_descriptor
+        .usage |= wgpu::TextureUsages::COPY_SRC;
+    let layout = wgpu::TexelCopyBufferLayout {
+        offset: 0,
+        bytes_per_row: Some(256),
+        rows_per_image: Some(32),
+    };
+    let read = |app: &mut App, clear: bool| {
+        let w = app.sub_app_mut(RenderApp).world_mut();
+        let mut query = w.query::<(&RenderEnvironmentMap, &GeneratorBindGroups)>();
+        let (map, groups) = query.iter(w).next()?;
+        let tex = &map.diffuse_map.texture;
+        if !tex.usage().contains(wgpu::TextureUsages::COPY_SRC) {
+            return None;
+        }
+        let id = groups.staging_id()?;
+        let device = w.resource::<RenderDevice>().wgpu_device();
+        let queue = w.resource::<RenderQueue>();
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: SIZE as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&default());
+        encoder.copy_texture_to_buffer(
+            tex.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout,
+            },
+            tex.size(),
+        );
+        queue.submit([encoder.finish()]);
+        buffer.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap());
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let bytes = buffer.slice(..).get_mapped_range().to_vec();
+        if clear {
+            queue.write_texture(tex.as_image_copy(), &vec![0; SIZE], layout, tex.size());
+        }
+        Some((id, bytes))
+    };
+    let expected = (0..240)
+        .find_map(|_| {
+            app.update();
+            let (id, bytes) = read(app, true)?;
+            bytes
+                .chunks_exact(8)
+                .all(|p| p[0] != 0 || p[1] != 0)
+                .then_some((id, bytes))
+        })
+        .expect("complete diffuse map after pipeline compilation");
+
+    let mut next = ProbeStep::Stage;
+    let request = move |mut groups: Query<&mut GeneratorBindGroups>| {
+        groups.single_mut().unwrap().step = next;
+        next = ProbeStep::Publish;
+    };
+    app.sub_app_mut(RenderApp).add_systems(
+        Render,
+        request
+            .after(RenderSystems::PrepareBindGroups)
+            .before(downsampling_system),
+    );
+    app.update();
+    let (id, staged) = read(app, false).unwrap();
+    assert_eq!(id, expected.0);
+    assert!(staged.iter().all(|&b| b == 0), "Stage exposed a partial map");
+    app.update();
+    let (id, published) = read(app, false).unwrap();
+    assert_eq!(id, expected.0);
+    assert!(
+        published == expected.1,
+        "Publish must match all six faces byte for byte"
+    );
 }
