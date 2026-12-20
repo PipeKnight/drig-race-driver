@@ -530,6 +530,16 @@ release line and the gpu `holds.log` say how many seconds of the hold overlapped
 hold. `-Priority` (push gates) queues before every ordinary waiter; a holder is never
 interrupted, and old clients sort priority entries first too. `-Status` prints all three.
 `tools/build_lock_test.ps1` covers the gpu lock, priority order and the lock order.
+
+An exclusive measurement excludes other cooperating jobs, not CPU work elsewhere on
+the machine. On Windows compare `cpu_other` across driving windows as well as `cpu_load`
+and focus. Both are CPU seconds per wall second: `cpu_load=3 cpu_other=12` means about
+three logical processors busy in the game and twelve elsewhere. The latter includes
+system work; it neither identifies programs nor measures GPU use. It is absent without
+two valid samples or on a machine with multiple processor groups. Avoid comparing
+FPS across substantially different background loads. `py -I tools/frame_dips.py LOG`
+shows both fields for the slowest windows. See [the matched CPU comparison](GRAPHICS_AA_COST.md#checking-the-apparent-cpu-slowdown-q62).
+
 **One queue entry per checkout (owner, 15 December 2026).** On 15 December the build queue
 held 17 waiters, several from one checkout that compiled every experiment variant as its own
 build; over the previous day one external agent made 69 holds of about 6 minutes each. AGENTS.md

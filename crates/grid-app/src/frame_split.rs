@@ -1639,13 +1639,22 @@ fn usage() -> Option<Usage> {
 }
 
 #[cfg(windows)]
-fn usage() -> Option<Usage> {
-    #[repr(C)]
-    #[derive(Default)]
-    struct FileTime {
-        low: u32,
-        high: u32,
+#[repr(C)]
+#[derive(Default)]
+struct FileTime {
+    low: u32,
+    high: u32,
+}
+
+#[cfg(windows)]
+impl FileTime {
+    fn ticks(self) -> u64 {
+        (u64::from(self.high) << 32) | u64::from(self.low)
     }
+}
+
+#[cfg(windows)]
+fn usage() -> Option<Usage> {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetCurrentProcess() -> isize;
@@ -1660,12 +1669,11 @@ fn usage() -> Option<Usage> {
     let [mut c, mut e, mut k, mut u] = std::array::from_fn(|_| FileTime::default());
     // SAFETY: this process's pseudo handle and four out-pointers to locals.
     let ok = unsafe { GetProcessTimes(GetCurrentProcess(), &mut c, &mut e, &mut k, &mut u) } != 0;
-    let ns = |t: &FileTime| ((u64::from(t.high) << 32) | u64::from(t.low)) * 100;
     if !ok {
         return None;
     }
     Some(Usage {
-        cpu_ns: ns(&k) + ns(&u),
+        cpu_ns: (k.ticks() + u.ticks()) * 100,
         faults: crate::fixed_ticks::page_faults()?,
         major: None,
         ivcsw: None,
@@ -1678,25 +1686,69 @@ fn usage() -> Option<Usage> {
     None
 }
 
+/// Cumulative busy time in 100 ns units. Only sample at report boundaries,
+/// not in the frame-by-frame spike recorder. GetSystemTimes includes idle
+/// in kernel time and only covers the calling group on multi-group systems.
+#[cfg(windows)]
+fn system_busy_ticks() -> Option<u64> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetActiveProcessorGroupCount() -> u16;
+        fn GetSystemTimes(idle: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
+    }
+    let [mut idle, mut kernel, mut user] = std::array::from_fn(|_| FileTime::default());
+    // SAFETY: the group query takes no arguments; all outputs point at valid, distinct FILETIMEs.
+    unsafe {
+        if GetActiveProcessorGroupCount() != 1 || GetSystemTimes(&mut idle, &mut kernel, &mut user) == 0 {
+            return None;
+        }
+    }
+    kernel.ticks().checked_sub(idle.ticks())?.checked_add(user.ticks())
+}
+
 /// `cpu_load`, `faults`, `ivcsw` and `vcsw` since the previous call (the
 /// previous window); empty on the first call or where the counters are
-/// missing.
+/// missing. On Windows `cpu_other` is the rest of the machine's busy time
+/// in the same units as `cpu_load` (logical processors, not percent).
 fn usage_fields() -> String {
-    static LAST: Mutex<Option<(Instant, Usage)>> = Mutex::new(None);
-    let now = (Instant::now(), usage());
+    struct Sample {
+        at: Instant,
+        process: Usage,
+        #[cfg(windows)]
+        busy: Option<u64>,
+    }
+    static LAST: Mutex<Option<Sample>> = Mutex::new(None);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     let previous = last.take();
-    let Some(current) = now.1 else { return String::new() };
-    *last = Some((now.0, current));
-    let Some((at, before)) = previous else { return String::new() };
-    let wall = now.0.duration_since(at).as_nanos().max(1) as f64;
-    format!(
+    let at = Instant::now();
+    let Some(current) = usage() else { return String::new() };
+    #[cfg(windows)]
+    let busy = system_busy_ticks();
+    *last = Some(Sample {
+        at,
+        process: current,
+        #[cfg(windows)]
+        busy,
+    });
+    let Some(prev) = previous else { return String::new() };
+    let before = prev.process;
+    let wall = at.duration_since(prev.at).as_nanos().max(1) as f64;
+    let process = current.cpu_ns.saturating_sub(before.cpu_ns);
+    let fields = format!(
         " cpu_load={:.2} faults={} ivcsw={} vcsw={}",
-        current.cpu_ns.saturating_sub(before.cpu_ns) as f64 / wall,
+        process as f64 / wall,
         current.faults.saturating_sub(before.faults),
         delta(current.ivcsw, before.ivcsw),
         delta(current.vcsw, before.vcsw),
-    )
+    );
+    #[cfg(windows)]
+    if let Some((end, start)) = busy.zip(prev.busy)
+        && let Some(ns) = end.checked_sub(start).and_then(|ticks| ticks.checked_mul(100))
+    {
+        // The two clocks are sampled separately and can round to adjacent ticks.
+        return format!("{fields} cpu_other={:.2}", ns.saturating_sub(process) as f64 / wall);
+    }
+    fields
 }
 
 /// Resident and private memory of the process now, MB (`-` where the

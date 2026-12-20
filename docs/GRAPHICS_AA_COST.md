@@ -384,3 +384,128 @@ Thus the 62% on Shibuya cannot be explained by combining separate partial spans.
 It is a lower bound on full-area work, not an attribution to a specific mesh.
 Inspect the retained batches of sampled spans after `Markings::tighten`; an incomplete
 mesh set or empty tighter result conservatively retains the original rectangle.
+
+## Checking the apparent CPU slowdown (Q62)
+
+The F1611 private-centre control already had much higher CPU times than F1604.
+Compare the same settings, not the two defaults: the later run used
+`GRID_LAMP_CENTRE=0`. Both include the encoder split and marking bounds.
+On the four 1080p repeats per build, the mean of per-run medians changed as follows:
+
+| Historical control | Main ms | Fixed ms/tick¹ | Bind ms | Encode ms | Submit ms | Render ms | GPU ms | Process CPU-ms/frame² |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| F1604 | 6.95 | 1.55 | 1.80 | 3.18 | 4.38 | 13.40 | 7.82 | 42.2 |
+| F1611, private | 14.84 | 2.65 | 3.45 | 6.43 | 6.65 | 24.17 | 7.95 | 81.2 |
+
+1. Approximate, `fixed_ms × fps / sim_ticks_per_s` within each driving interval.
+   The main schedule includes the fixed loop. Main and render overlap.
+2. `1000 × cpu_load / fps`, summed over all process threads, **not** frame latency.
+   On Windows `frame_split.rs` obtains the process kernel and user times from
+   `GetProcessTimes`. This does not measure other applications or core frequency.
+
+The mean median transparent draw count was 163.1 vs 163.6. A change to one render
+pass does not explain why fixed simulation, main and several render stages all
+became slower. The historical comparison alone cannot isolate a source change.
+
+### Matched protocol
+
+Use the frozen F1604 and F1611 binaries, not a reconstruction from a later main.
+On each track use A/B/C and C/B/A. A is F1604, B is F1611 with reuse disabled,
+C is F1611 default. A receives the same environment as B and predates the switch.
+Use Enhanced, 1080p native SMAA, 2,400 ticks and the same focus and warm-up rules.
+The project GPU and all build slots are reserved. At the application's frame
+reports, read system busy time (`GetSystemTimes` minus idle), process time,
+`QueryProcessCycleTime` and Windows performance counters. Subtract process time
+from system busy time and divide by elapsed time to estimate the other work in
+logical-processor equivalents. `% Processor Performance` is a system-wide
+performance indicator, not a reading from the specific core running the renderer.
+Keep timing runs and telemetry separate: reject irregular telemetry intervals
+outside 0.65–1.6 s without trimming the FPS series.
+
+### Results on the i7-12700 (20 logical processors)
+
+`local/aaCPU1/compare.log`, `results.json`, `runs/*/telemetry.json`: all 12 windows
+passed the checks, 443 focused intervals, 442 with regular telemetry. Pre-launch
+GPU utilization was 3–19%. No other project build held a lock during the timing.
+Other CPU use nevertheless ranged from 4.68 at the 10th percentile to 14.60 at the
+90th. Median FPS by **measured** external load, pooling the three arms:
+
+| Other logical processors busy | Donington intervals | FPS | Main / render ms | Shibuya intervals | FPS | Main / render ms |
+|---|---:|---:|---:|---:|---:|---:|
+| <6 | 53 | 59.2 | 8.20 / 15.73 | 35 | 56.5 | 8.94 / 16.49 |
+| 6–<10 | 47 | 50.4 | 9.77 / 18.54 | 7 | 58.2 | 7.32 / 15.93 |
+| 10–<14 | 88 | 40.9 | 13.73 / 22.77 | 149 | 36.3 | 16.24 / 25.67 |
+| ≥14 | 33 | 30.1 | 18.87 / 31.22 | 30 | 25.6 | 24.07 / 36.72 |
+
+This variation occurs even within a run. In the Donington C/B/A order, C went
+from about 38 to 58 FPS as other use fell from about 12 to 5. Removing each run's
+own mean, the correlation between other use and main time was +0.65, render time
++0.55 and encode time +0.59. These are associations, not independent samples.
+There is no historical system counter from which to reconstruct the exact load
+at the time of F1611.
+
+For each track and driving interval ordinal, take the A/B pair with closest other
+use across the two orders, at most one logical processor apart. This matches
+approximately the same race time, not an identical frame. Median **paired** B−A
+differences (`match-ab.json`):
+
+| Scene | Pairs | Main ms | Encode ms | Render ms | FPS |
+|---|---:|---:|---:|---:|---:|
+| Donington | 18 | −0.220 | −0.060 | −0.345 | +1.15 |
+| Shibuya | 24 | −0.065 | +0.005 | +0.025 | +0.20 |
+
+The old binary also slows under load. The historical doubling of main time did
+not reproduce at comparable load. This does not resolve smaller differences or
+the remaining baseline render cost (row 441). On the same matching rule C−B
+GPU medians were −0.59 ms on Donington and −0.47 ms on Shibuya.
+
+### Low-load repeat of the private-centre comparison
+
+An independent A/B and B/A repeat with Windows per-process counters gave eight
+focused runs, 296 intervals (`local/aaCPU1/external2.log`, `external/`). Median
+external use was 1.72 logical processors. Unlike the previous series, all runs
+were quiet enough to compare the controls directly:
+
+| Scene | A → B mean FPS | Main ms | Render ms | GPU ms |
+|---|---:|---:|---:|---:|
+| Donington 1080p | 74.00 → 74.96 | 6.29 → 6.27 | 12.74 → 12.43 | 7.43 → 7.44 |
+| Shibuya 1080p | 72.14 → 72.13 | 6.85 → 6.96 | 13.00 → 12.89 | 7.13 → 7.22 |
+
+Using the same nearest-load match as before gave 73 pairs: median B−A main
+time +0.065 ms and +0.060 ms respectively. The Windows performance counter for
+the WSL VM averaged under 0.01 logical processor in this series. It was not
+recorded alongside the earlier high-load intervals; isolated observations
+outside those runs are insufficient to assign the earlier load to WSL.
+Use `cpu_other` on Windows to check background load in future `frame_stats`
+captures. It measures aggregate busy time outside the process and records no
+application names.
+
+Checked the in-engine field in two focused 1080p SMAA windows (37 intervals
+each). Median absolute error against an external system-minus-process sample
+was 0.003 logical processor on each track. Against the independent Windows
+PDH `Processor(_Total)\% Processor Time` times the logical processor count
+divided by 100, `cpu_load + cpu_other` had a median absolute error of 0.086
+and maximum of 0.251. The samplers have slightly different boundaries.
+These runs deliberately allowed concurrent compilation to exercise the
+counter; they are not FPS benchmarks.
+
+### F1611 private versus shared under low CPU load
+
+`local/aaCPU1/low.log`, `low/results.json`: 16 focused windows, 591 driving
+intervals with both orders on each track and resolution. Before comparing FPS,
+require each run's median other load below four processors and the absolute
+gap within a pair at most one. Seven pairs (517 intervals) qualified.
+
+| Scene | Pairs | GPU ms private → shared | Mean FPS private → shared | Render ms private → shared |
+|---|---:|---:|---:|---:|
+| Donington 1080p | 2 | 7.435 → 6.905 | 75.88 → 75.52 | 12.30 → 12.39 |
+| Donington 1440p | 2 | 10.962 → 10.000 | 71.65 → 73.45 | 12.98 → 12.84 |
+| Shibuya 1080p | 2 | 7.195 → 6.615 | 72.33 → 72.99 | 12.85 → 12.80 |
+| Shibuya 1440p | 1 | 10.320 → 9.550 | 69.51 → 68.96 | 13.43 → 13.44 |
+
+Equal weight per retained pair: GPU 8.786 → 8.084 ms (−8.0%, 7/7 faster),
+FPS 72.75 → 73.27 (5/7 higher), render 12.81 → 12.78 ms. Donington 1440p
+gained 1.38 and 2.22 FPS. The excluded Shibuya 1440p pair had the largest
+apparent FPS gain (+4.10), but other load fell from 3.12 to 1.32. GPU time
+also fell in that pair (10.33 → 9.51 ms). The GPU saving is consistent; the
+render thread still limits the frame rate.
