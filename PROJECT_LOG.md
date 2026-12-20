@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1623](log/F1623.md) | 2026-12-20 | Verify whole-event Restart after spending Flashbacks on both grids |
 | [F1622](log/F1622.md) | 2026-12-20 | Restore replay views, Flashback timing and safe screen handoff |
 | [F1621](log/F1621.md) | 2026-12-20 | Locate free hand cloth at initial scene presentation |
 | [F1620](log/F1620.md) | 2026-12-20 | Test cloth response against matched vehicle passages |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1566](log/F1566.md) | 2026-12-17 | Row 450: sharded shader cache removes the lock wait, not the warm-up time (rejected) |
 | [F1565](log/F1565.md) | 2026-12-17 | Half B: the render thread limits every frame; no main-thread change (row 462) |
 | [F1564](log/F1564.md) | 2026-12-17 | Row 449: the disk pipeline cache misses late pipelines in NVIDIA's driver |
-| [F1563](log/F1563.md) | 2026-12-17 | Quiet dents, streamed debris; material writes measured (rows 457-459) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

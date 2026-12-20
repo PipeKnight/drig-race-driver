@@ -9,6 +9,7 @@ Run under the GPU lock, with a Release developer build and a full game copy:
   py -I tools/race_day_window_check.py target/release/grid-app.exe local/day-01 --field endurance-finish
   py -I tools/race_day_window_check.py target/release/grid-app.exe local/rewind-01 --field midnight-random --rewind
   py -I tools/race_day_window_check.py target/release/grid-app.exe local/paired-01 --paired retire --rewind
+  py -I tools/race_day_window_check.py target/release/grid-app.exe local/restart-01 --paired restart
 
 The default changes an assist, retires, watches a replay and launches a
 different series with the menu keys. --finish drives the first race to
@@ -21,8 +22,9 @@ or retired second leg. --field checks a special-event classification and
 the return to Main. --rewind checks pause, camera cycling, stepping and
 slow motion, Flashback on both sides of a Pause restart, and pause,
 camera cycling and stepping in Full Replay after field retirement.
-With --paired retire it crosses a split twice per leg and checks the shared allowance. The settings and
-captures live in a new directory.
+With --paired retire it crosses a split twice per leg and checks the shared allowance.
+--paired restart adds a whole-event restart on the second grid and a third
+Flashback on the new first grid. The settings and captures live in a new directory.
 No global input or desktop capture.
 Image checks reject blank frames, not visual differences.
 With WGPU_VALIDATION=1 on Vulkan, require the Khronos layer and fail on its errors.
@@ -395,6 +397,8 @@ def exercise(process, events, out, args):
         return go - lights
 
     def paired_race():
+        restart = args.paired == "restart"
+        retire_early = restart or args.paired == "retire"
         expect(r"event=go type=legal_touge route=tracks/japan/haruna/route_7 car=350 laps=1 ")
         expect("event=build screen=Race")
         expect("event=attach screen=Loading")
@@ -406,6 +410,7 @@ def exercise(process, events, out, args):
             raise RuntimeError("Expected a paired start in the rear slot")
         holds = []
         for leg in range(2):
+            segment = leg
             lights = int(expect(fr"segment={leg} phase=Lights tick=(\d+)", 180)[1])
             go = int(expect(fr"segment={leg} phase=Go tick=(\d+)")[1])
             holds.append(go - lights)
@@ -417,7 +422,17 @@ def exercise(process, events, out, args):
                 expect(fr"^drive_sample .*event=tick segment={leg} tick={tick} ")
                 jump_in(leg)
                 expect(fr"^drive_sample .*event=tick segment={leg} tick={tick} ")
-            if leg and args.paired == "retire":
+            if leg and retire_early:
+                if restart:
+                    pause_restart()
+                    segment = 2
+                    expect("event=restart_race run=1 previous_run=2 segment=2")
+                    lights = int(expect(r"segment=2 phase=Lights tick=(\d+)")[1])
+                    go = int(expect(r"segment=2 phase=Go tick=(\d+)")[1])
+                    holds.append(go - lights)
+                    saved_laps(8)
+                    rewind_attempt(segment, go)
+                    saved_laps(8)
                 press_until(BACK, "action=open screen=Main", "pause opened")
                 retire()
             else:
@@ -430,7 +445,7 @@ def exercise(process, events, out, args):
                 expect("event=finish_replay_ready$")
                 press_until(BACK, "event=exit origin=Results", f"leg {leg+1} finish replay closed")
                 expect("command=Finalize stage=Results")
-            expect(fr"items=\[Continue, Replay{', Restart' if leg else ''}\] focus=0 art=true$")
+            expect(fr"items=\[Continue, Replay{', Restart' if segment == 1 else ''}\] focus=0 art=true$")
             expect("results_art board rows=2 drift=false drawn=[1-9][0-9]* screen=Results ")
             if not leg:
                 shot("window-shot-results.png", "pair-table.png")
@@ -442,13 +457,13 @@ def exercise(process, events, out, args):
                 saved_laps(8)
             else:
                 expect("results_art enter screen=Results .* done$")
-            press_until(ENTER, fr"segment={leg} .*command=Continue stage=Results", f"leg {leg+1} Continue")
+            press_until(ENTER, fr"segment={segment} .*command=Continue stage=Results", f"segment {segment} Continue")
             if not leg:
                 expect("event=run_end run=1 ")
                 expect("event=run_start run=2 subroute=1 slots=kept$")
-        if holds != [312, 312]:
+        if holds != [312] * (3 if restart else 2):
             raise RuntimeError(f"Unexpected paired countdowns: {holds}")
-        if args.paired != "retire":
+        if not retire_early:
             expect("event=combined_start ")
             expect("drift_scene=Counting ")
             if args.paired == "skip":
@@ -463,7 +478,7 @@ def exercise(process, events, out, args):
         window()
         if args.check_audio:
             check_audio(out / "drig-audio.wav")
-        saved_laps(8 if args.paired == "retire" else 9)
+        saved_laps(8 if retire_early else 9)
         return holds
 
     def jump_in(segment):
@@ -633,7 +648,7 @@ def exercise(process, events, out, args):
 
 def check_pair(text, out, mode):
     """Compare what the boards actually printed with the final counters and profile."""
-    retired = mode == "retire"
+    retired = mode in ("retire", "restart")
     start, end = "event=attach screen=Race\n", "event=exit screen=Race code=21\n"
     if text.count(start) != 1 or text.count(end) != 1 or text.index(start) >= text.index(end):
         raise RuntimeError("Expected both legs in a single race session")
@@ -725,10 +740,23 @@ def check_day(text, rows):
             raise RuntimeError(f"Wrong class order for {category}: {places}")
 
 
-def check_paired_rewind(text):
-    remaining = re.findall(r"^drive_flashback .*event=jump_in .* remaining=(\d+)$", text, re.M)
-    if remaining != ["3", "2"]:
-        raise RuntimeError(f"Incorrect Flashback allowance across legs: {remaining}")
+def check_paired_rewind(text, restart=False):
+    remaining = re.findall(r"^drive_flashback .*event=jump_in segment=(\d+) .* remaining=(\d+)$", text, re.M)
+    expected = [("0", "3"), ("1", "2")]
+    if restart:
+        expected.append(("2", "3"))
+        directions = re.findall(r"^drive_race_replay .*event=direction subroute=(\d+) "
+                                r"director_cameras=[1-9]\d* zones=[1-9]\d*$", text, re.M)
+        text, marker, fresh = text.partition("event=restart_race run=1 previous_run=2 segment=2")
+        if not marker or directions != ["1", "0"] or "event=direction subroute=0 " not in fresh:
+            raise RuntimeError("Restart did not restore the forward grid and replay director")
+        jump = re.search(r"^drive_flashback .*event=jump_in segment=2 .* target=(\d+) ", fresh, re.M)
+        if not jump or not re.search(fr"event=resume segment=2 tick={jump[1]} origin=Some\(Race\)"
+                                    r".*?\ndrive_menu [^\n]*segment=2 tick=\d+ action=retire-race ",
+                                    fresh[jump.end():], re.S):
+            raise RuntimeError("Missing resume or retirement on the restarted grid")
+    if remaining != expected:
+        raise RuntimeError(f"Incorrect Flashback allowance across grids: {remaining}")
     for leg in range(2):
         start = text.index(f"segment={leg} phase=Go ")
         section = text[start:].split("command=Continue stage=Results", 1)[0]
@@ -1010,7 +1038,7 @@ def main():
                       help="navigate without a saved event and check the initial selection")
     mode.add_argument("--finish", action="store_true")
     mode.add_argument("--history", action="store_true")
-    mode.add_argument("--paired", choices=("natural", "skip", "retire"))
+    mode.add_argument("--paired", choices=("natural", "skip", "retire", "restart"))
     mode.add_argument("--field", choices=FIELDS)
     parser.add_argument("--rewind", action="store_true", help="rewind across Pause Restart or on each paired leg")
     parser.add_argument("--check-audio", action="store_true",
@@ -1020,8 +1048,10 @@ def main():
     parser.add_argument("--timeout", type=int)
     parser.add_argument("--sha256")
     args = parser.parse_args()
-    if args.rewind and args.paired != "retire" and args.field not in ("midnight-random", "series", "endurance"):
-        parser.error("--rewind requires --paired retire or --field midnight-random, series or endurance")
+    if args.paired == "restart":
+        args.rewind = True
+    elif args.rewind and args.paired != "retire" and args.field not in ("midnight-random", "series", "endurance"):
+        parser.error("--rewind requires --paired retire/restart or --field midnight-random, series or endurance")
     if args.timeout is None:
         args.timeout = 2100 if args.field == "endurance-finish" else 720
     args.navigation |= args.first_visit
@@ -1129,11 +1159,12 @@ def main():
     elif args.paired:
         check_pair(text, out, args.paired)
         if args.rewind:
-            check_paired_rewind(text)
+            check_paired_rewind(text, restart=args.paired == "restart")
         images.append("pair-table.png")
         if args.paired == "natural":
             images += ["window-shot-drift-counts.png", "window-shot-drift-scene.png"]
-        description = f"two Pro Touge leg boards ({args.paired})"
+        description = ("three Flashbacks across both grids and Restart" if args.paired == "restart"
+                       else f"two Pro Touge leg boards ({args.paired})")
     elif args.history:
         images.append("pro_tuned-race.png")
         images.append("one-lap-retirement.png")

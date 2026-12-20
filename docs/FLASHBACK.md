@@ -418,6 +418,12 @@ The same end state is reached exactly another way (AUTHORED):
   or changing grids. Field `--rewind` checks the keyboard acknowledgements
   for pause, stepping and camera cycling in Instant and Full Replay, plus
   slow motion and normal playback in Instant Replay.
+- `--paired restart` exercises the same two crossings and restarts the
+  whole event from Pause on the second grid. After the new countdown it
+  uses a third Flashback, retires and returns to Main. On Normal expect
+  three, two and three remaining after each use, the reverse and then
+  the forward replay director, and only the completed first leg in the
+  lap records. All three starts take place in the same race session.
 
 ## 5. Open items
 
