@@ -2749,8 +2749,12 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x007DBE30		func	not ported	docs/RESET_AND_RESPAWN_RESEARCH.md:509				Materials.** 0x7DBE30(race+0x2054) sets +0x48 and +0x44 = 0x7EF510(8, parser
 0x007DC020	wind_local_contains	func	not ported	docs/SOURCE_VEGETATION.md#vehicle-wake-exposure		[D]		Test the sample against the active effect's XYZ bounds.
 0x007DC110	wind_wake_activate	func	not ported	docs/SOURCE_VEGETATION.md#vehicle-wake-exposure		[D]		Move a free wake to the active list, reset its ring and prime the interval.
+0x007DC180	wind_rotor_clear	func	not ported	docs/SOURCE_VEGETATION.md#rotor-wash-registration-and-sampling		[D]		Clear both rotor source pointers and invalidate the ground plane.
+0x007DC190	wind_rotor_activate	func	not ported	docs/SOURCE_VEGETATION.md#rotor-wash-registration-and-sampling		[D]		Link the entry into grid +0x3C and bind the position and optional plane provider.
+0x007DC280	wind_attenuation_map_sample	func	not ported	docs/SOURCE_VEGETATION.md#rotor-wash-registration-and-sampling		[D]		Read the XZ attenuation byte or return unity without a valid map cell.
 0x007DC2F0	wind_vehicle_body	func	not ported	docs/SOURCE_VEGETATION.md#vehicle-wake-exposure		[D]		Resolve a manager index to the physical body for wake admission.
 0x007DC330	wind_wake_admit	func	crates/grid-app/src/route_cloth_motion/wind/wake.rs	docs/SOURCE_VEGETATION.md#vehicle-wake-exposure		[D]		Check for duplicate vehicle, speed squared at least 100 and a free wake.
+0x007DC420	wind_rotor_admit	func	not ported	docs/SOURCE_VEGETATION.md#rotor-wash-registration-and-sampling		[D]		Take a free rotor entry at grid +0x38 if available; no direct caller found.
 0x007DC430	wind_local_step	func	not ported	docs/SOURCE_VEGETATION.md#vehicle-wake-exposure		[D]		Step both active lists through slot +0x14.
 0x007DC500	wind_local_sample	func	not ported	docs/SOURCE_VEGETATION.md#vehicle-wake-exposure		[D]		Visit neighbouring grid cells; accumulate local velocity and minimum attenuation.
 0x007DD1C0		func	not ported	docs/RESET_AND_RESPAWN_RESEARCH.md:516	F806	[V]		No parser value gives type 2, so the update's ResetCar branch (0x7DD1C0) is
@@ -2758,6 +2762,11 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x007DD3C0		func	not ported	docs/RESET_AND_RESPAWN_RESEARCH.md:508				not a function entry in the master analysis; 0x5A42B0]; the secondary vtable 0xCFB76C holds the resource callback 0x7DD3C0.
 0x007DD430		func	crates/grid-tools/src/reset_line_crossing.rs:18 grid-tools::reset_line_crossing	docs/RESET_AND_RESPAWN_RESEARCH.md:545				"warning", "reset" and "unrecoverable" all give type 3: 0x7DD430,
 0x007DD480		func	crates/grid-tools/src/reset_line_crossing.rs:16 grid-tools::reset_line_crossing	docs/RESET_AND_RESPAWN_RESEARCH.md:551				0x7DD480.
+0x007DF6E0	wind_rotor_release	func	not ported	docs/SOURCE_VEGETATION.md#rotor-wash-registration-and-sampling		[D]		Detach from cell and active list, clear sources and return to the free list.
+0x007DF770	wind_rotor_debug_draw	func	not ported	docs/SOURCE_VEGETATION.md#rotor-wash-registration-and-sampling		[D]		Draw centre markers and the valid projected plane.
+0x007DFCA0	wind_box_release	func	not ported	docs/SOURCE_VEGETATION.md#rotor-wash-registration-and-sampling		[D]		Unlink a local wind box.
+0x007DFD20	wind_box_debug_draw	func	not ported	docs/SOURCE_VEGETATION.md#rotor-wash-registration-and-sampling		[D]		Draw local box edges.
+0x007DFFF0	wind_box_attenuation	func	not ported	docs/SOURCE_VEGETATION.md#rotor-wash-registration-and-sampling		[D]		Return the scalar at +0x7C for a point inside the oriented box.
 0x007E0000		label	not ported	docs/ROBUSTNESS_RESEARCH.md:45				inside 0x007DFFF0; No call from the entity code (0x7B0000–0x7E0000) reaches a world ray query on that path.
 0x007E06C0	wind_local_grid_init	func	not ported	docs/SOURCE_VEGETATION.md#vehicle-wake-exposure		[D]		Allocate cells and distinct local-effect pools including 0x70-byte vehicle wakes.
 0x007E0CC0	wind_vortex_lookup	func	not ported	docs/SOURCE_VEGETATION.md#vehicle-wake-exposure		[D]		Periodic cell vector with boundary taper, also used inside a wake.
@@ -2767,14 +2776,20 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x007E1340	wind_local_reindex	func	crates/grid-app/src/route_cloth_motion/wind/wake.rs	docs/SOURCE_VEGETATION.md#vehicle-wake-exposure		[D]		Index an active effect by the XZ centre of its expanded bounds; unlink outside the grid.
 0x007E14A0	wind_vehicle_wake_step	func	crates/grid-app/src/route_cloth_motion/wind/wake.rs	docs/SOURCE_VEGETATION.md#vehicle-wake-exposure		[D]		Record body samples, age ten-slot trail, expand radii and refresh bounds.
 0x007E19C0	wind_vehicle_wake_sample	func	crates/grid-app/src/route_cloth_motion/wind/wake.rs	docs/SOURCE_VEGETATION.md#vehicle-wake-exposure		[D]		Project onto trail and evaluate inner and outer flow with lifetime fade.
+0x007E2310	wind_rotor_step	func	not ported	docs/SOURCE_VEGETATION.md#rotor-wash-registration-and-sampling		[D]		Read source position, update bounds and cell, optionally estimate the ground plane.
+0x007E2870	wind_rotor_sample	func	not ported	docs/SOURCE_VEGETATION.md#rotor-wash-registration-and-sampling		[D]		Sample a descending core and ground-dependent outer flow below the source.
+0x007E2FF0	wind_box_activate	func	not ported	docs/SOURCE_VEGETATION.md#rotor-wash-registration-and-sampling		[D]		Activate an oriented box on the third list and index its bounds.
+0x007E37C0	wind_read_local_boxes	func	not ported	docs/SOURCE_VEGETATION.md#rotor-wash-registration-and-sampling		[D]		Allocate and activate the LOCALWINDBOX entries.
 0x007E4390	wind_activate_field	func	not ported	docs/SOURCE_VEGETATION.md#vehicle-wake-exposure		[D]		Initialize the field and attach the local grid at +0x1C.
 0x007E4400	wind_plugin_step	func	not ported	log/F1326.md	F1326	[D]		Scene wind callee at 0x005FD149, this in ECX and f32 time step at ESP+4 on entry.
 0x007E4D80		func	not ported	docs/RESET_AND_RESPAWN_RESEARCH.md:521				loaded flag +0x41 (called from 0x669700 at 0x669ECD); 0x7E4D80 frees it (from 0x63E4E0).
 0x007E4DF0	reset_line_crossing_update	func	crates/grid-tools/src/reset_line_crossing.rs:236 grid-tools::reset_line_crossing::update ; crates/grid-tools/src/source_vehicle/multi.rs:719 grid-tools::source_vehicle::multi::reset_line_crossings	docs/RESET_AND_RESPAWN_RESEARCH.md:507	F806	[V]	reset_line_crossings update	0x7E4DF0). A car whose body origin crosses a triangle between two ticks
 0x007E53E0	wind_read_settings	func	not ported	docs/SOURCE_VEGETATION.md#vehicle-wake-exposure		[D]		Read base wind parameters, local grid extent, cell size and wake and helicopter pool limits.
+0x007E5AF0	wind_finish_buffers	func	not ported	docs/SOURCE_VEGETATION.md#rotor-wash-registration-and-sampling		[D]		Consume pending field buffers; includes conditional box and attenuation map setup.
 0x007E5C60	wind_release_field	func	not ported	docs/SOURCE_VEGETATION.md#vehicle-wake-exposure		[D]		Deactivate the scene field, release local grid and clear wind state.
 0x007E6160		func	crates/grid-tools/src/reset_line_crossing.rs:2 grid-tools::reset_line_crossing	docs/RESET_AND_RESPAWN_RESEARCH.md:59	F806	[V]		of the race's ResetLines object (race+0x22AC; ctor 0x7E6160, update
 0x007E6220	Tracker	func	crates/grid-tools/src/reset_line_crossing.rs:223 grid-tools::reset_line_crossing::Tracker	docs/RESET_AND_RESPAWN_RESEARCH.md:522	F806	[V]		zero at registration 0x7E6220).
+0x007E6460	wind_no_local_contribution	func	not ported	docs/SOURCE_VEGETATION.md#rotor-wash-registration-and-sampling		[D]		False-returning stub shared by local effect tables.
 0x007E6FB0		func	not ported	docs/RESET_AND_RESPAWN_RESEARCH.md:507				(allocation tag "RESETLINES"). Vtable 0xCFB778 = [0x7E6FB0 dtor, 0x7E4DF0 update,
 0x007E78A0		func	not ported	docs/RESET_AND_RESPAWN_RESEARCH.md:60				0x20-byte elements reserved for 32 (0x7E78A0).
 0x007E7DA0	ffb_sample_init	func	crates/grid-app/src/force_feedback.rs:129 grid-app::force_feedback::Sample	docs/FORCE_FEEDBACK.md:51		[D]	Sample	FFBSample (`7E7DA0`): at most 16 wave and envelope digits; a wave digit is stored as

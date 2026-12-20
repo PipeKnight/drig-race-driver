@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1620](F1620.md) | 2026-12-20 | Test cloth response against matched vehicle passages |
 | [F1619](F1619.md) | 2026-12-20 | Measure overlap between camera recording and command encoder finish |
 | [F1618](F1618.md) | 2026-12-20 | Check rewind across pause restart and results replay |
 | [F1617](F1617.md) | 2026-12-19 | Archive the perf session's finished studies to the HSE cloud |

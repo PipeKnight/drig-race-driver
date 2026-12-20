@@ -1157,8 +1157,12 @@ six points from the first to the adjusted second, starting at index 7
 and advancing by width. Only this edge follows the rod rigidly.
 
 The port runs the track particle solver in the stationary, yaw-only body
-frame. It samples the scene wind in world coordinates and rotates the
-velocity into that frame. The rod owns the simulation state, while the
+frame. Each substep samples the scene wind at the previous position of
+particle zero, the free corner opposite pin 7. Transform that point to
+world space for the query, then rotate velocity back into the body
+frame. [One-step predictions](SOURCE_VEGETATION.md#predicting-the-next-cloth-upload)
+compare this with sampling at the rod and test passing vehicles.
+The rod owns the simulation state, while the
 two-sided mesh is a sibling: attaching the mesh to the rod would move
 free particles a second time. Culling the body releases both children.
 With cloth off the body and rod still use their ordinary pose selection.
