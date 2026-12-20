@@ -750,20 +750,34 @@ pub(crate) fn drive_present(
     }
 }
 
-/// The Results panel owns the window's button help while it is active, and
-/// the Drift GP results scene shows only its own panels (the original has no
-/// drive help there).
-pub(crate) fn driving_help_visibility(
+/// These text overlays are independent UI roots, outside the OSD scene.
+/// Apply the same visibility rule after replay restores its saved roots.
+#[allow(clippy::type_complexity)]
+pub(crate) fn driving_overlay_visibility(
+    presentation: Option<Res<race_start::Presentation>>,
+    menu: Option<Res<pause_menu::PauseMenu>>,
     results: Option<Res<post_race::PostRace>>,
-    mut help: Query<&mut Visibility, With<DrivingHud>>,
+    replay: Option<Res<replay::Replay>>,
+    front: Option<Res<front_end::FrontEnd>>,
+    mut overlays: Query<
+        (&mut Visibility, Has<le_mans_event::LeMansHud>),
+        Or<(With<DrivingHud>, With<le_mans_event::LeMansHud>, With<drift_event::Panel>)>,
+    >,
 ) {
-    let visibility = if results.is_some_and(|post| post.shows_results() || post.stage == post_race::Stage::DriftScene) {
-        Visibility::Hidden
-    } else {
-        Visibility::Inherited
-    };
-    for mut current in &mut help {
-        current.set_if_neq(visibility);
+    let hidden = race_hud::osd_hidden(
+        presentation.as_deref(),
+        menu.as_deref(),
+        results.as_deref(),
+        replay.as_deref(),
+        front.as_deref(),
+    );
+    let timer_off = menu.is_some_and(|m| !m.values.lap_timer);
+    for (mut current, clock) in &mut overlays {
+        current.set_if_neq(if hidden || (clock && timer_off) {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        });
     }
 }
 
@@ -804,30 +818,54 @@ mod tests {
     use super::*;
 
     #[test]
-    fn driving_help_visibility_is_separate_from_driving_presentation() {
+    fn driving_overlays_follow_pause_timer_settings_and_post_race_screens() {
         let mut app = App::new();
         let help = app.world_mut().spawn((DrivingHud, Visibility::Inherited)).id();
-        app.add_systems(PostUpdate, driving_help_visibility);
+        let clock = app.world_mut().spawn((le_mans_event::LeMansHud, Visibility::Inherited)).id();
+        let score = app.world_mut().spawn((drift_event::Panel, Visibility::Inherited)).id();
+        app.add_systems(PostUpdate, driving_overlay_visibility);
         // Bevy validates the complete set of driving presentation queries
         // during initialization, even on a track without active headlights.
         IntoSystem::into_system(drive_present).initialize(app.world_mut());
         app.update();
         assert_eq!(app.world().get::<Visibility>(help), Some(&Visibility::Inherited));
 
+        let mut menu = pause_menu::PauseMenu::new(pause_menu::Variant::FreeRace, false, false, default());
+        menu.open = true;
+        app.insert_resource(menu);
+        app.update();
+        assert_eq!(app.world().get::<Visibility>(help), Some(&Visibility::Hidden));
+        assert_eq!(app.world().get::<Visibility>(clock), Some(&Visibility::Hidden));
+        assert_eq!(app.world().get::<Visibility>(score), Some(&Visibility::Hidden));
+        let mut menu = app.world_mut().resource_mut::<pause_menu::PauseMenu>();
+        menu.open = false;
+        menu.values.lap_timer = false;
+        app.update();
+        assert_eq!(app.world().get::<Visibility>(help), Some(&Visibility::Inherited));
+        assert_eq!(app.world().get::<Visibility>(clock), Some(&Visibility::Hidden));
+        assert_eq!(app.world().get::<Visibility>(score), Some(&Visibility::Inherited));
+        app.world_mut().resource_mut::<pause_menu::PauseMenu>().values.lap_timer = true;
+        app.update();
+        assert_eq!(app.world().get::<Visibility>(clock), Some(&Visibility::Inherited));
+
         let mut results = post_race::PostRace::new(pause_menu::Variant::FreeRace);
         results.on_retire();
         app.insert_resource(results);
         app.update();
         assert_eq!(app.world().get::<Visibility>(help), Some(&Visibility::Hidden));
+        assert_eq!(app.world().get::<Visibility>(clock), Some(&Visibility::Hidden));
         app.world_mut().remove_resource::<post_race::PostRace>();
         app.update();
         assert_eq!(app.world().get::<Visibility>(help), Some(&Visibility::Inherited));
 
-        // The Drift GP results scene hides it as well.
-        let mut scene = post_race::PostRace::new(pause_menu::Variant::FreeRace);
-        scene.stage = post_race::Stage::DriftScene;
-        app.insert_resource(scene);
-        app.update();
-        assert_eq!(app.world().get::<Visibility>(help), Some(&Visibility::Hidden));
+        use post_race::Stage;
+        app.insert_resource(post_race::PostRace::new(pause_menu::Variant::FreeRace));
+        for stage in [Stage::Stats, Stage::Scoreboard, Stage::DriftScene, Stage::Wreck] {
+            app.world_mut().resource_mut::<post_race::PostRace>().stage = stage;
+            app.update();
+            assert_eq!(app.world().get::<Visibility>(help), Some(&Visibility::Hidden));
+            assert_eq!(app.world().get::<Visibility>(clock), Some(&Visibility::Hidden));
+            assert_eq!(app.world().get::<Visibility>(score), Some(&Visibility::Hidden));
+        }
     }
 }

@@ -117,10 +117,13 @@ pub(crate) fn spawn_hud(mut commands: Commands) {
             ..default()
         },
         TextColor(Color::srgb(1., 0.9, 0.6)),
+        BackgroundColor(Color::srgba(0.025, 0.04, 0.065, 0.78)),
+        UiTransform::from_xy(percent(-50.), px(0.)),
         Node {
             position_type: PositionType::Absolute,
-            top: Val::Px(8.),
-            left: Val::Percent(38.),
+            top: px(8.),
+            left: percent(50.),
+            padding: UiRect::axes(px(10.), px(3.)),
             ..default()
         },
     ));

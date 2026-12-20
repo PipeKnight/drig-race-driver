@@ -913,7 +913,7 @@ fn update(
             }
         };
         match part {
-            Part::LapGroup => show(visibility, view.show_lap),
+            Part::LapGroup => show(visibility, !view.hidden && view.show_lap),
             Part::LapText if view.stack.format == crate::race_osd::LapFormat::Midnight => {
                 set(text, format!("{}  {}", l("osd_time"), lap_time(info.race.unwrap_or(0.))));
             }
@@ -939,7 +939,7 @@ fn update(
                 ));
                 set(text, s);
             }
-            Part::PositionGroup => show(visibility, view.show_position),
+            Part::PositionGroup => show(visibility, !view.hidden && view.show_position),
             Part::PositionText => {
                 if let Some((pos, total, _)) = &view.position {
                     set(text, format!("{} {pos}/{total}", l("osd_pos")));
@@ -966,7 +966,7 @@ fn update(
                     .unwrap_or_default();
                 set(text, s);
             }
-            Part::Dial => show(visibility, view.show_dials),
+            Part::Dial => show(visibility, !view.hidden && view.show_dials),
             Part::Speed => {
                 let unit = if view.mph { l("mph") } else { l("kph") };
                 set(text, format!("{:>3.0} {unit}", view.speed));
@@ -1006,9 +1006,15 @@ fn update(
                 };
                 set(text, format!("{d:07.2} {unit}"));
             }
-            Part::Message => set(text, view.countdown.clone().unwrap_or_default()),
-            Part::WrongWay => set(text, if view.wrong_way { l("osd_wrong_way") } else { String::new() }),
-            Part::Minimap => show(visibility, view.show_minimap),
+            Part::Message => {
+                show(visibility, !view.hidden);
+                set(text, view.countdown.clone().unwrap_or_default());
+            }
+            Part::WrongWay => {
+                show(visibility, !view.hidden);
+                set(text, if view.wrong_way { l("osd_wrong_way") } else { String::new() });
+            }
+            Part::Minimap => show(visibility, !view.hidden && view.show_minimap),
             Part::MinimapFlag => set(text, if view.yellow_flag { "YELLOW".into() } else { String::new() }),
         }
     }

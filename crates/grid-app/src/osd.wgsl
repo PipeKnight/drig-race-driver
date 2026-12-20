@@ -5,7 +5,7 @@
 // Drawn by the OSD overlay pass (osd_scene.rs `overlay`), not through Bevy's
 // mesh pipeline. The vertex stage repeats Bevy 0.19's mesh transforms
 // (mesh_functions.wgsl, and the inverse transpose of mesh_preprocess.wgsl)
-// so the picture matches the former OSD camera's bit for bit.
+// before applying the screen-space edge to generated text.
 #import bevy_render::maths
 
 struct Params {
@@ -28,6 +28,7 @@ struct Draw {
     // world_from_local, transposed (Bevy's `Affine3::to_transpose`)
     world_from_local: mat3x4<f32>,
     p: Params,
+    edge: vec2<f32>,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -52,10 +53,11 @@ struct Out {
     @location(0) uv: vec2<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) world: vec3<f32>,
+    @location(3) @interpolate(flat) rim: u32,
 }
 
 @vertex
-fn vertex(v: Vertex) -> Out {
+fn vertex(v: Vertex, @builtin(instance_index) instance: u32) -> Out {
     let model = maths::affine3_to_square(draw.world_from_local);
     let world = model * vec4(v.position, 1.0);
     var normal = v.normal;
@@ -63,7 +65,15 @@ fn vertex(v: Vertex) -> Out {
         let l = transpose(maths::inverse_affine3(transpose(draw.world_from_local)));
         normal = normalize(mat3x3<f32>(l[0].xyz, l[1].xyz, l[2].xyz) * v.normal);
     }
-    return Out(view.clip_from_world * vec4(world.xyz, 1.0), v.uv, normal, world.xyz);
+    var clip = view.clip_from_world * vec4(world.xyz, 1.0);
+    // Four silhouettes underneath the face, all in the same sorted draw.
+    let rim = draw.edge.x > 0.0 && instance < 4u;
+    if rim {
+        let corner = vec2(select(-1.0, 1.0, (instance & 1u) != 0u),
+                          select(-1.0, 1.0, (instance & 2u) != 0u));
+        clip = vec4(clip.xy + corner * draw.edge * clip.w, clip.zw);
+    }
+    return Out(clip, v.uv, normal, world.xyz, u32(rim));
 }
 
 fn linear(c: vec3<f32>) -> vec3<f32> {
@@ -140,6 +150,9 @@ fn fragment(i: Out) -> @location(0) vec4<f32> {
             rgb = t.rgb * colour;
             a = t.a * alpha;
         }
+    }
+    if i.rim != 0u {
+        return vec4(0.0, 0.0, 0.0, 0.65 * clamp(a, 0.0, 1.0));
     }
     return vec4(rgb, clamp(a, 0.0, 1.0));
 }

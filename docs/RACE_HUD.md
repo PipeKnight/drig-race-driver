@@ -278,7 +278,9 @@ the repository. Private evidence: worktree `local/race-hud-look/` (`dial2-tree.t
   - fonts: atlas × colour.
 - Text: glyphs set by the original metrics and kerning. The box spans the font's descender to
   ascender [I]; left, right or centre alignment from where the box sits around its origin [I];
-  titles upper-cased (the fonts have upper case only).
+  titles upper-cased (the fonts have upper case only). For contrast over sky, generated glyph
+  meshes get a dark edge (AUTHORED): four offset instances under the face in the same sorted
+  draw. Offsets use the current target size, not the glyph's distance from the camera.
 - Values to times [I]: speed and odometer digits at digit/6 s (the atlas steps), leading speed zeros
   hidden (AUTHORED), seven odometer drums with tenths on the red one; the needle at rpm/scale of its
   240 degree sweep; the red zone from the red line (`RED_LINE` 2000 rpm before the face's top);
@@ -302,6 +304,10 @@ the repository. Private evidence: worktree `local/race-hud-look/` (`dial2-tree.t
 - Touch zones (P11, AUTHORED): they fill the lower half's sides, so with touch controls the minimap
   and the dial move up to end at 48 % screen height, and the app's help strip moves under the top
   buttons. Without touch the help strip is a small bottom-centre line (it used to cover the lap group).
+- Independent driving UI roots (help, endurance clock and fallback drift score) follow
+  `race_hud::osd_hidden` after Replay restores its saved visibility. Returning to Pause keeps
+  them hidden; resuming brings them back. The clock also follows the lap-timer option. The
+  text fallback for a missing OSD scene applies the same rule to its six groups.
 - Phone: `tools/push_android_data.ps1` (and so `build_android.ps1 -BundleData`) now also copies
   `Osd/` and the five OSD fonts (about 3.6 MB); without them the app falls back to the panels.
 - Drift groups: `drift_osd` drives the meter, the points box and the combo panel in drift events
