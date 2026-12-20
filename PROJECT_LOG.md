@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1621](log/F1621.md) | 2026-12-20 | Locate free hand cloth at initial scene presentation |
 | [F1620](log/F1620.md) | 2026-12-20 | Test cloth response against matched vehicle passages |
 | [F1619](log/F1619.md) | 2026-12-20 | Measure overlap between camera recording and command encoder finish |
 | [F1618](log/F1618.md) | 2026-12-20 | Check rewind across pause restart and results replay |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1564](log/F1564.md) | 2026-12-17 | Row 449: the disk pipeline cache misses late pipelines in NVIDIA's driver |
 | [F1563](log/F1563.md) | 2026-12-17 | Quiet dents, streamed debris; material writes measured (rows 457-459) |
 | [F1562](log/F1562.md) | 2026-12-17 | Main-thread budget per system; route cloth poses streamed without mesh change events |
-| [F1561](log/F1561.md) | 2026-12-17 | Rear-wing edge shimmer: gate the paint overlay's integer-centre shift on fast-changing attributes (row 451) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
