@@ -74,8 +74,9 @@ fn environment_map_switch_gives_new_bind_groups() {
             images.add({
                 // Distinct face colours make a duplicated or misplaced face visible.
                 let mut src = cube([200, 40, 40, 255]);
-                for (i, face) in src.data.as_mut().unwrap().chunks_exact_mut(16 * 16 * 4).enumerate() {
-                    for pixel in face.chunks_exact_mut(4) {
+                let (faces, _) = src.data.as_mut().unwrap().as_chunks_mut::<{ 16 * 16 * 4 }>();
+                for (i, face) in faces.iter_mut().enumerate() {
+                    for pixel in face.as_chunks_mut::<4>().0 {
                         pixel[1] = 40 * i as u8;
                     }
                 }
@@ -207,7 +208,9 @@ fn check_staged_faces(app: &mut App, camera: Entity) {
             app.update();
             let (id, bytes) = read(app, true)?;
             bytes
-                .chunks_exact(8)
+                .as_chunks::<8>()
+                .0
+                .iter()
                 .all(|p| p[0] != 0 || p[1] != 0)
                 .then_some((id, bytes))
         })
