@@ -1157,7 +1157,7 @@ six points from the first to the adjusted second, starting at index 7
 and advancing by width. Only this edge follows the rod rigidly.
 
 The port runs the track particle solver in the stationary, yaw-only body
-frame. Each substep samples the scene wind at the previous position of
+frame. Each solve samples the scene wind at the previous position of
 particle zero, the free corner opposite pin 7. Transform that point to
 world space for the query, then rotate velocity back into the body
 frame. [One-step predictions](SOURCE_VEGETATION.md#predicting-the-next-cloth-upload)
@@ -1168,14 +1168,12 @@ free particles a second time. Culling the body releases both children.
 With cloth off the body and rod still use their ordinary pose selection.
 
 The starting side is inferred from the authored simulation node. The
-displayed actor clock supplies elapsed time, subdivided at the vehicle
-step, with interpolated edge targets. A pause holds state. On admission,
+displayed actor clock supplies elapsed time. Advance once with the
+preceding pose, cap integration at 50 ms, then apply the current pose
+to the draw as described below. A pause holds state. On admission,
 restart, switching replay, backwards time or a gap over 100 ms the panel
-starts afresh at the current hand. These are port choices, not a native
-scheduling result. The original also has a separately gated visual
-correction (0x765630), blending by column in 32-byte vertex records.
-The port pins directly to the displayed pose; the original correction,
-eligibility timing and historical solver state remain unverified.
+starts afresh at the current hand. Those resets are port choices;
+native eligibility timing and historical solver state remain open.
 
 The shared idle pose is a single spectator frame with the hand at rest.
 Displaying the prop in that pose put cloth behind the body before a cue.
@@ -1183,6 +1181,103 @@ Show the rod and panel from the entry transition through the exit
 transition. Returning to idle hides the rod and releases the panel mesh;
 the next cue initializes a new fold at the current hand. This is a
 presentation decision, not a reconstruction of native duty flags.
+
+#### Moving hand flag alignment
+
+The solver and the draw see different poses. Let `A` and `B` be the
+preceding and current first pin positions. Rotate the preceding edge
+direction onto the current one by the shortest arc `R` (identity for
+dot product at least 0.99999). For the solved point `x` in column `c`,
+the draw gets
+
+`x + c / (width - 1) * (B + R(x - A) - x)`.
+
+The free column receives no correction. The attached column follows the
+hand. Keep the unadjusted positions and velocities for the next job,
+and upload the **pre-step** normals without rotating them. This is the
+position adjustment in 0x765630, applied to the two rendered sides in
+the port. It does not require the actor to have moved in world space.
+
+* **Call paths [D].** Wrappers 0x62D890, 0x62D8C0 and 0x62D8F0 all
+  require byte 0xDB0201, a manager at +0x78 and state 3 at +0x70.
+  The first two dispatch handle requests and physical targets. The
+  third (disassembly) additionally tests +0x1B4 and +0xE0. It calls
+  0x76A6B0, which processes the group vector via 0x764430 and runs
+  0x765630 only when manager +0x416C is clear. These shared checks do
+  not identify the per-attachment flags in the initial SF12 case.
+* **Independent channel [O].** Use the second 48-point upload per
+  display on SF08 (3890–4079) and Milan07 (4140–4360). Invert the
+  proposed weighted affine map on the preceding upload, replace its
+  six pins with the preceding displayed edge, then rebuild the normal
+  from incident unit faces. Compare with the next upload's normals
+  up to winding. During motion (>5 mm on any pin) and the following
+  display, the 90th percentile angular errors are 0.033° and 0.023°
+  (73 and 194 displays). Skipping the correction gives 23.49° and
+  18.63°; translation alone gives 37.51° and 34.15°. A two-display
+  lag gives 24.20° and 20.08°.
+* **Position prediction [O].** Supply the new edge, never the new
+  free points. Recover the previous two physical states, difference
+  the free positions for velocity and take one capped step. With
+  the same ambient and approximate vehicle field, preceding pins plus
+  the draw adjustment beat a direct move to current pins on **71/71**
+  SF08 and **194/194** Milan07 moving displays by free-point RMS.
+  RMS over all moving free points (mm):
+
+  | Input and output | SF08 | Milan07 |
+  | --- | ---: | ---: |
+  | Preceding pins, adjusted draw | 2.92 | 9.34 |
+  | Same, ambient alone | 1.37 | 18.72 |
+  | Current pins, direct draw | 62.13 | 57.01 |
+  | Feed adjusted draw back into solver | 51.17 | 43.92 |
+  | Preceding pins, unadjusted draw | 117.33 | 107.41 |
+  | Three substeps, adjusted draw | 47.98 | 51.57 |
+
+* **Accumulation check.** Across non-overlapping five-display windows,
+  supply only the edge and ambient after initialization. The preceding
+  pose wins on 14/14 and 37/38 windows against current pins. Fifth-step
+  median free-point errors are 0.21 and 0.40 mm, but RMS is 5.96 and
+  79.13 mm. Some sequences diverge substantially. These tests establish
+  the order of the operations, not the exact wind history or game clock.
+
+#### Attachment demand and consumption
+
+The three fields tested by the cloth passes are successive stages of
+crowd work, not three independently authored flag settings [D]. Offsets
+below are relative to the pose plus `0x60 * attachment index`.
+
+1. **Count (+0x33C).** On pass 0x400, 0x76AE70 builds render lists
+   (0x75DF70), assigns 0x28-byte records to pose slots and processes
+   random actions and recoils (0x763A30, 0x764A40). The separate
+   0x75CC70 copies 0x50-byte records. In the nonempty instance path,
+   0x755390 counts records whose byte +0x24 matches each attachment
+   and stores that count at +0x33C. If +0x341 is clear it can use a
+   neighbouring processed attachment for output. The raw count is taken
+   **before** this remap. The pose's instance list and count are cleared
+   at the end of the pass.
+2. **Refresh (+0x340).** A nonzero count is not necessary. A change of
+   more than 20 in the position vector or a direction dot product below
+   0.5 in 0x769C40 → 0x7644A0 requests every attachment, then stores
+   the vectors at manager +0x3700/+0x3710. Random slot transitions
+   and recoil selection also set refresh bytes. 0x74FC50 tests whether
+   any attachment has count or refresh; the action update
+   0x7572E0 → 0x750AA0 uses that test on its cancellation path.
+   0x764700 uses the same predicate when assigning enabled poses to
+   animation jobs. 0x7653F0 still needs an attachment provider.
+3. **Processed (+0x341).** Inside 0x764430, 0x750010 skips a pose if
+   its +0x42 is clear. Otherwise, with output available, it processes
+   attachments with count or refresh, sets their +0x341 and consumes
+   both inputs. Unrequested attachments get +0x341 zero. With no
+   output, it clears all three fields. Even a requested attachment with
+   zero mesh entries can be marked processed. 0x74FD30 counts output
+   bytes using *any* of the three fields. 0x765630 therefore sees a
+   record of work after its request fields have been cleared. This
+   marker alone does not establish a submitted or visible actor.
+4. **Other gates.** Manager +0x416C also gates the cooldown update
+   in 0x764FE0. Its meaning is not established by that use.
+
+For a live comparison, sample the same group/slot **before** physical
+targets and **after** output processing. A late read of zero demand
+cannot distinguish a skipped pose from a consumed request.
 
 #### Initial hand panels without a posed edge
 
@@ -1200,8 +1295,8 @@ trigger for the difference.
   posed edge. 0x7653F0 resolves a nonnegative group, an in-range slot,
   a pose and an attachment with +0x33C or +0x340 set and a non-null
   +0x394. The separate visual pass 0x765630 needs a writable buffer
-  and uses +0x341 instead. In these offsets the attachment index adds
-  a stride of 0x60 to the pose base.
+  and uses the processed marker +0x341 instead. In these offsets the
+  attachment index adds a stride of 0x60 to the pose base.
 * **SF12 [O].** On display 3683 both panels are flat in XZ. Particle 7
   matches the standing XYZ at byte offsets 33480 and 33508 in
   `crowd_standing.bin` bit for bit. Let `L[i]` be the authored rest
@@ -1225,9 +1320,40 @@ trigger for the difference.
   0.943 m vertically. Both first pins remain at the posed positions
   through 3890. In 3781–3799 holding the six pins gives median errors
   of 0.031 and 0.029 mm on the free points, versus 3.71 and 4.27 mm
-  without constraints. The registration, slot and visibility state
-  behind the two cases is not in the draw stream. Check those inputs
-  at admission before changing the port's lifecycle.
+  without constraints. The draw stream does not expose the internal
+  registration or slot. Check those inputs before changing admission.
+
+#### Which hand panels reach the view
+
+The two San Francisco starts use different camera positions. At the
+first submission the standing origins have projected horizontal
+coordinates of −1.61 and −1.94 in SF12, versus −0.60 and −0.63 in
+SF08, where −1 is the left edge. The vertical field of view is 52° in
+both. The difference persists beyond the opening display:
+
+* Join each 48-vertex, 70-triangle draw to its buffer, byte range,
+  upload and successful presentation. Both cloth vertex programs
+  transform position by constants 4–7. For each clip plane, test
+  whether **all** 48 vertices fail its homogeneous D3D9 inequality.
+  A shared rejecting plane excludes the entire panel. No such plane
+  does not prove pixel visibility: triangles can still miss the view,
+  be occluded or fail depth or alpha tests.
+* SF12 displays 3683–3930: **496/496** uploads lie completely left of
+  the view. Ten are also below it. The two matches for the standing
+  positions on display 3683 are vertex 7 of the cloth itself. None of
+  the nine sampled displays from admission has a matching 32-byte
+  crowd instance bound to a body or prop draw.
+* SF08 displays 3778–4080: **410/605** uploads have no common rejecting
+  plane. On seven sampled displays including the first, both standing
+  positions match stream-one instances for `crowd_skin_skin` and
+  `props_simple` within 1 cm. On the other two (3803 and 4070) both
+  origins and panels are outside and no matching instances were found.
+  The first camera cut takes the actors out of view, but the early
+  fixed edges survive it. Losing the view is not itself a detach rule.
+
+This supports a difference in initial pose demand. It does not show
+which actor shared a pose slot or why a particular request was absent.
+The drifting SF12 panels provide no visible example to reproduce.
 
 ### Local reactions to vehicle impacts
 

@@ -887,8 +887,9 @@ Join the lock, upload and stream-zero handle and offset through to
 successful 48-vertex, 70-triangle draws. Each of the 1,065 uploads
 across the three windows has four submissions on the same display,
 including `vpBack` and `vpFront` in SF12. All three end settings
-files are identical with cloth and crowd enabled. Submission does
-not prove visible pixels or explain why the edge is free. Do not
+files are identical with cloth and crowd enabled. A subsequent
+[clip-plane check](CROWD_ANIMATION_RESEARCH.md#which-hand-panels-reach-the-view)
+places both drifting panels entirely outside the SF12 view. Do not
 detach flags based on frame rate.
 
 **Helicopter sources.** All 18 `basewind.xml` files reserve ten slots.

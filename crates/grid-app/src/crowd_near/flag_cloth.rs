@@ -1,5 +1,5 @@
 //! Hand-held cloth lives with the selected official. Simulate in the stationary
-//! body frame (metres, Y up), so moving the rod moves only the attached edge.
+//! body frame (metres, Y up). Align the draw to the new hand pose separately.
 use super::{AnyResult, Attachment, affine, attr, exact_node, prop_name};
 use crate::crowd_billboards::CrowdClock as Clock;
 use crate::{
@@ -158,6 +158,7 @@ struct Simulation {
     shape: Shape,
     particles: Particles,
     scratch: Scratch,
+    displayed: Vec<Vec3>,
     normals: Vec<Vec3>,
     last: Option<(u64, bool, f64, [Vec3; 2])>,
 }
@@ -169,6 +170,7 @@ impl Simulation {
             shape: template.shape.clone(),
             particles: Particles::from_cache(template.rest.clone()),
             scratch: Scratch::new(n, template.shape.links.len()),
+            displayed: vec![Vec3::ZERO; n],
             normals: vec![Vec3::ZERO; n],
             last: None,
         }
@@ -180,7 +182,7 @@ impl Simulation {
         clock: &Clock,
         edge: [Vec3; 2],
         across: Vec3,
-        mut airflow: impl FnMut(Vec3, f64) -> Vec3,
+        airflow: impl FnOnce(Vec3, f64) -> Vec3,
     ) -> bool {
         let now = clock.seconds;
         let [a, b] = edge;
@@ -208,45 +210,45 @@ impl Simulation {
                 self.particles.velocity.fill(Vec3::ZERO);
                 (now, edge)
             };
-        let elapsed = now - start;
-        let steps = ((elapsed / f64::from(grid_tools::source_vehicle::DELTA) - 1e-6).ceil()
-            as usize)
-            .max(1);
-        let dt = (elapsed / steps as f64) as f32;
-        for step in 1..=steps {
-            let fraction = step as f32 / steps as f32;
-            let [p, q] = if step == steps {
-                edge
-            } else {
-                [
-                    from[0].lerp(edge[0], fraction),
-                    from[1].lerp(edge[1], fraction),
-                ]
-            };
-            for row in 0..template.height {
-                let i = template.first + row * template.width;
-                let pin = p.lerp(q, row as f32 / (template.height - 1) as f32);
-                self.shape.pins[i] = Some(pin);
-                if dt == 0. {
-                    self.particles.position[i] = pin;
-                }
-            }
+        // The cloth job sees the preceding pose. Like route cloth it integrates
+        // once per advancing display, even if several vehicle ticks elapsed.
+        let dt = ((now - start) as f32).min(0.05);
+        for row in 0..template.height {
+            let i = template.first + row * template.width;
+            let pin = from[0].lerp(from[1], row as f32 / (template.height - 1) as f32);
+            self.shape.pins[i] = Some(pin);
             if dt == 0. {
-                self.normals.fill(across.cross(axis));
-            } else {
-                // Like route cloth, query at particle zero before each solve.
-                // On a hand panel this corner is free, opposite the first pin.
-                let head = self.particles.position[0];
-                let wind = airflow(head, start + f64::from(dt) * (step - 1) as f64);
-                if !self
-                    .scratch
-                    .advance(&self.shape, &mut self.particles, dt, wind)
-                {
-                    self.last = None;
-                    return false;
-                }
-                self.scratch.copy_pre_step_normals(&mut self.normals);
+                self.particles.position[i] = pin;
             }
+        }
+        if dt == 0. {
+            self.normals.fill(across.cross(axis));
+        } else {
+            // Particle zero is the free corner opposite the first pin.
+            let wind = airflow(self.particles.position[0], start);
+            if !self
+                .scratch
+                .advance(&self.shape, &mut self.particles, dt, wind)
+            {
+                self.last = None;
+                return false;
+            }
+            self.scratch.copy_pre_step_normals(&mut self.normals);
+        }
+
+        // 0x765630: only the uploaded positions follow the current hand.
+        // Never rotate the pre-step normals or feed this adjustment into velocity.
+        let prior_axis = (from[1] - from[0]).normalize();
+        let turn = if prior_axis.dot(axis) >= 0.99999 {
+            Quat::IDENTITY
+        } else {
+            Quat::from_rotation_arc(prior_axis, axis)
+        };
+        for (i, dst) in self.displayed.iter_mut().enumerate() {
+            let point = self.particles.position[i];
+            let aligned = a + turn * (point - from[0]);
+            let weight = (i % template.width) as f32 / (template.width - 1) as f32;
+            *dst = point.lerp(aligned, weight);
         }
         self.last = Some((clock.segment, clock.replaying, now, edge));
         true
@@ -255,7 +257,7 @@ impl Simulation {
     fn write(&self, mesh: &mut Mesh) {
         let n = self.normals.len();
         for (attr, src, opposite) in [
-            (Mesh::ATTRIBUTE_POSITION, &self.particles.position, 1.),
+            (Mesh::ATTRIBUTE_POSITION, &self.displayed, 1.),
             (Mesh::ATTRIBUTE_NORMAL, &self.normals, -1.),
         ] {
             let Some(VertexAttributeValues::Float32x3(dst)) = mesh.attribute_mut(attr) else {
@@ -395,17 +397,21 @@ mod tests {
             (96, 420)
         );
         let shift = Vec3::Z * 0.06;
-        let moved = edge.map(|p| p + shift);
+        let turn = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let moved = edge.map(|p| edge[0] + shift + turn * (p - edge[0]));
         clock.seconds = crate::replay::seconds(2);
-        let mut samples = Vec::new();
+        let mut sample = None;
         assert!(sim.advance(&panel, &clock, moved, Vec3::X, |head, t| {
-            samples.push(head);
+            sample = Some((head, t));
             wind(head, t)
         }));
-        assert_eq!(samples.len(), 2);
-        assert_eq!(samples[0], first[0]);
-        assert_ne!(samples[1], samples[0]);
-        assert_ne!(samples[1], sim.particles.position[0]);
+        assert_eq!(sample, Some((first[0], 0.)));
+        let mut held = Simulation::new(&panel);
+        assert!(held.advance(&panel, &Clock::default(), edge, Vec3::X, wind));
+        assert!(held.advance(&panel, &clock, edge, Vec3::X, wind));
+        assert_eq!(sim.particles.position, held.particles.position);
+        assert_eq!(sim.particles.velocity, held.particles.velocity);
+        assert_eq!(sim.normals, held.normals);
         sim.write(&mut mesh);
         let Some(VertexAttributeValues::Float32x3(p)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {
@@ -423,11 +429,30 @@ mod tests {
             assert_eq!(normal, -Vec3::from_array(normals[i + 48]));
         }
         for i in [7, 15, 23, 31, 39, 47] {
-            assert!(Vec3::from_array(p[i]).distance(first[i] + shift) < 1e-6);
+            let target = moved[0] + turn * (first[i] - edge[0]);
+            assert!(Vec3::from_array(p[i]).distance(target) < 1e-6);
         }
-        assert!(Vec3::from_array(p[0]).distance(first[0] + shift) > 1e-3);
+        assert_eq!(Vec3::from_array(p[0]), held.particles.position[0]);
         assert!(Vec3::from_array(p[0]).distance(first[0]) > 1e-3);
+        let mid = held.particles.position[3];
+        let aligned = moved[0] + turn * (mid - edge[0]);
+        assert!(Vec3::from_array(p[3]).distance(mid.lerp(aligned, 3. / 7.)) < 1e-6);
         assert!(!sim.advance(&panel, &clock, moved, Vec3::X, wind));
+        clock.seconds = crate::replay::seconds(3);
+        assert!(sim.advance(&panel, &clock, moved, Vec3::X, wind));
+        assert_eq!(sim.particles.position[7], moved[0]);
+        assert!(sim.particles.position[47].distance(moved[0] + Vec3::X * panel.span) < 1e-6);
+        // A slow display consumes the full clock interval but caps the solve.
+        let mut capped = Simulation::new(&panel);
+        assert!(capped.advance(&panel, &Clock::default(), edge, Vec3::X, wind));
+        let mut slow = Simulation::new(&panel);
+        assert!(slow.advance(&panel, &Clock::default(), edge, Vec3::X, wind));
+        clock.seconds = 0.05;
+        assert!(capped.advance(&panel, &clock, edge, Vec3::X, wind));
+        clock.seconds = 0.08;
+        assert!(slow.advance(&panel, &clock, edge, Vec3::X, wind));
+        assert_eq!(slow.particles.position, capped.particles.position);
+        assert!(!slow.advance(&panel, &clock, edge, Vec3::X, wind));
         clock.seconds = 0.;
         assert!(sim.advance(&panel, &clock, edge, Vec3::X, wind));
         assert_eq!(sim.particles.position, first);

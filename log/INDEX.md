@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1625](F1625.md) | 2026-12-20 | Measure hand flag presentation during moving attachments |
 | [F1624](F1624.md) | 2026-12-20 | Keep race overlays readable and hide them with the driving HUD |
 | [F1623](F1623.md) | 2026-12-20 | Verify whole-event Restart after spending Flashbacks on both grids |
 | [F1622](F1622.md) | 2026-12-20 | Restore replay views, Flashback timing and safe screen handoff |
