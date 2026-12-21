@@ -525,7 +525,9 @@ pub(crate) fn install(
     app.insert_resource(Presentation::new(source))
         .add_systems(PreUpdate, advance);
     if staged_pair {
-        app.add_systems(PreUpdate, drift_stage::show_rival.after(advance));
+        app.add_systems(PostUpdate, drift_stage::show_rival
+            .before(bevy::transform::TransformSystems::Propagate)
+            .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate));
     }
     crate::transition::borders(app);
     Ok(())
@@ -657,8 +659,8 @@ fn advance(
         if *staging && poses.is_none() {
             log_line!("race_start_drift_stage event=restored segment={} tick={}", driving.segment, driving.runtime.ticks);
         }
-        driving.shown.stage = poses.map(|(player, _)| player);
-        driving.shown.rival_stage = poses.and_then(|(_, rival)| rival);
+        driving.shown.stage = poses.zip(presentation.source.reveal.as_ref())
+            .map(|((player, rival), reveal)| drift_stage::Poses { player, rival, locks: reveal.wheel_locks });
     }
     *staging = poses.is_some();
     if !was_focusing && presentation.approach.focusing() && let Some(car) = focus_car {
@@ -921,6 +923,7 @@ mod tests {
             let duration = source.reveal.as_ref().unwrap().duration;
             let mut p = Presentation::new(source);
             assert!(p.uses_drift_stage());
+            assert_eq!(p.source.reveal.as_ref().unwrap().wheel_locks, [Some(-0.8), Some(0.9)]);
             assert_eq!(p.intro_cue(Some(24)), Some("DriftGPIntro_Youichi"));
             assert_eq!(p.intro_cue(Some(246)), Some("DriftGPIntro"));
             let opening = p.reveal_shot().unwrap();
@@ -998,6 +1001,7 @@ mod tests {
                 assert_eq!(panel, &["raceout_winlose_prewhoosh", "raceout_winlose_whack"], "{path}");
             }
             assert_eq!(reveal.opening.name, "drift_results_intro", "{path}");
+            assert_eq!(reveal.wheel_locks, [Some(-0.9), Some(0.8)]);
             let (cues, first) = reveal.results_cues();
             eprintln!("{path}: opening {:.2} s cues [{cues}] first loop {first:?}", reveal.duration);
             assert_eq!(first, Some(1), "{path}: reveal_end starts loop_1");

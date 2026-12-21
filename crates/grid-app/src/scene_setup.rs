@@ -113,7 +113,7 @@ pub(crate) fn setup(
         let parent = commands.spawn((
             Name::new("Drift GP staged rival"),
             race_start::drift_stage::Rival,
-            Transform::IDENTITY,
+            Transform::from_matrix(stage.rival_pose),
             Visibility::Hidden,
         )).id();
         (stage.rival_model, parent)
@@ -604,6 +604,9 @@ pub(crate) fn setup(
             }
             if let Some(parent) = stage_parent && let Some(entity) = &mut entity {
                 entity.insert(ChildOf(parent));
+                if let Some(index) = part.wheel.or_else(|| Caliper::of(&part.joint).map(|c| c.0)) {
+                    entity.insert(race_start::drift_stage::RivalWheel { index, rest: matrix });
+                }
             }
             if let Some(source) = &ripple && let Some(entity) = &mut entity {
                 source.attach(entity, matrix, initial_bounds);

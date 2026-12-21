@@ -21,10 +21,8 @@ pub(crate) struct ShownPoses {
     /// Fixed steps run, a tick or not (a step that does not advance stops the
     /// drawn motion: pause, a stopped simulation).
     pub(crate) steps: u64,
-    /// Alternate player pose during a staged intro or results scene.
-    pub(crate) stage: Option<Mat4>,
-    /// Alternate pose of the loaded opponent in a two-car results scene.
-    pub(crate) rival_stage: Option<Mat4>,
+    /// Drop body and wheel overrides together on leaving a staged scene.
+    pub(crate) stage: Option<race_start::drift_stage::Poses>,
     /// Per car, the drawn offset that smooths a tick's position-only
     /// correction ([`Correction`]).
     pub(crate) corrections: Vec<Correction>,
@@ -106,7 +104,6 @@ impl Default for ShownPoses {
             alpha: 1.,
             steps: 0,
             stage: None,
-            rival_stage: None,
             corrections: Vec::new(),
             settled: 0,
             smooth: false,
@@ -287,12 +284,7 @@ impl Driving {
     }
 
     pub(crate) fn shown_sample(&self, car: usize, rows: u32) -> Option<(Mat4, u32)> {
-        let stage = match car {
-            0 => self.shown.stage,
-            1 => self.shown.rival_stage,
-            _ => None,
-        };
-        if let Some(stage) = stage {
+        if let Some(stage) = self.shown.stage.as_ref().and_then(|s| s.pose(car)) {
             return Some((stage, rows));
         }
         let (pose, rows) = self.shown.sample(car, Mat4::from_cols_array(&self.pose_of(car)?), rows);

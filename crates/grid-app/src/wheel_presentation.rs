@@ -24,6 +24,29 @@ pub fn wheels(runtime: &Runtime, remainder: f32) -> [WheelPose; 4] {
     wheels
 }
 
+/// A parked display car has no steering input or assist history. Interpret
+/// the signed scene value as a fraction of this car's lock [I]. Both front
+/// wheels turn around one point on the rear axle. The sine/cosine form also
+/// works at zero lock, without an infinite turning radius.
+pub(crate) fn stage_steering(wheels: &mut [WheelPose; 4], maximum: f32, lock: f32) {
+    let points = wheels.each_ref().map(|w| {
+        let [x, y, z] = w.anchor;
+        [x, y, z, 1.]
+    });
+    let Ok(g) = grid_world::steering_geometry::initialize(points, maximum) else {
+        return;
+    };
+    if g.span_21d8 <= 0. || maximum <= 0. || !lock.is_finite() {
+        return;
+    }
+    let (sin, cos) = (maximum * lock.clamp(-1., 1.)).sin_cos();
+    let offset = sin * (0.5 * g.span_21d4 / g.span_21d8);
+    for (i, x) in g.pair.into_iter().zip([cos + offset, cos - offset]) {
+        let norm = x.hypot(sin);
+        wheels[i].steering = [x / norm, sin / norm];
+    }
+}
+
 pub fn angular_speed(runtime: &Runtime, wheel: usize) -> f32 {
     assert!(wheel < 4);
     let speed =
@@ -102,6 +125,32 @@ pub fn limited_exposure(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parked_axles_intersect_on_the_rear_axle_for_either_lock() {
+        for (width, length) in [(1.4, 2.2), (1.9, 3.1)] {
+            let (x, z) = (width * 0.5, length * 0.5);
+            let mut wheels = [(-x, -z), (x, -z), (-x, z), (x, z)].map(|(x, z)| WheelPose {
+                anchor: [x, 0., z],
+                axis: [0., 1., 0.],
+                displacement: 0.,
+                steering: [1., 0.],
+                phase: 0.,
+                deformation_translation: [0.; 3],
+                deformation_orientation: bevy::prelude::Mat4::IDENTITY.to_cols_array_2d(),
+            });
+            for lock in [-0.9, 0.8] {
+                stage_steering(&mut wheels, 0.5, lock);
+                for wheel in &wheels[2..] {
+                    let [cos, sin] = wheel.steering;
+                    let x = wheel.anchor[0] + length * cos / sin;
+                    assert!((x - length / (lock * 0.5).tan()).abs() < 1e-5);
+                }
+            }
+            stage_steering(&mut wheels, 0.5, 0.);
+            assert!(wheels.iter().all(|w| w.steering == [1., 0.]));
+        }
+    }
 
     #[test]
     fn render_rates_do_not_change_continuous_spin_or_lose_turns() {

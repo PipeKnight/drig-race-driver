@@ -903,8 +903,16 @@ pre-results scene, or on the grid) was not traced.
   - Both the intro and the scored scene use world-space driver panels
     (`post_race/drift_scene/panels.rs`); the latter animates the result text.
     The Midnight reveal selection is described in [the start flow](FRONT_END_FLOW.md#race-day-first).
-    Staged wheel locks remain open. Android runs neither scene (the
+    Android runs neither scene (the
     `drift_gp_start` gate keeps its cfg until a phone check).
+  - The pair's signed `driver1_wheel_lock_value` and `driver2_wheel_lock_value`
+    travel with the displayed body poses. The scene can therefore turn both
+    front wheels without affecting steering input, the physics state or replay
+    samples. The display-only rival uses its own wheel anchors and maximum
+    steering angle. A missing lock leaves the car's steering alone. [I] The
+    renderer treats each value as a fraction of that car's full lock and uses
+    its track width and wheelbase to give both wheels a common turning centre.
+    The precise conversion in the original is unverified.
 - **Results scene: panels, counters and sounds (traced statically after F1398; counters,
   sounds and career staging ported since F1423; panels open).**
   - Panels [D 0x5A1BD0, 0x58C150, fePersistentDatabase.pssg]. The scene reuses the pre-race info

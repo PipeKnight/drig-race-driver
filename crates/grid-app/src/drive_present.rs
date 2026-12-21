@@ -233,7 +233,15 @@ pub(crate) fn drive_present(
     } else {
         0.
     };
-    let poses = wheel_presentation::wheels(&driving.runtime, remainder);
+    let shown_wheels = |slot: usize, car: &grid_tools::source_vehicle::Runtime| {
+        let lock = driving.shown.stage.as_ref().and_then(|s| s.lock(slot));
+        let mut poses = wheel_presentation::wheels(car, if lock.is_some() { 0. } else { remainder });
+        if let Some(lock) = lock {
+            wheel_presentation::stage_steering(&mut poses, car.maximum_steering_angle(), lock);
+        }
+        poses
+    };
+    let poses = shown_wheels(0, &driving.runtime);
     let (wheels, calipers) = (poses.map(wheel_motion), poses.map(caliper_motion));
     for (part, mut transform, caliper) in &mut parts {
         let motion = part_motion(part.wheel, caliper, &wheels, &calipers);
@@ -246,7 +254,7 @@ pub(crate) fn drive_present(
             .iter()
             .enumerate()
             .map(|(k, car)| {
-                let poses = wheel_presentation::wheels(car, remainder);
+                let poses = shown_wheels(k, car);
                 (
                     driving.shown_pose(k).unwrap_or_else(|| Mat4::from_cols_array(&car.pose())),
                     poses.map(wheel_motion),
