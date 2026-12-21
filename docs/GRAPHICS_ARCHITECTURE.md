@@ -1255,6 +1255,43 @@ Average run means over ticks 500–5350. Display intervals use consecutive actua
 
 **Images.** Separate 1,910-tick runs at the 16 G487 ticks per track, one tick per frame, interpolation and F9 off. Matched tick, alpha, view and car and eye poses in 32 pairs. Median 8×8 luminance SSIM over rows 400–1887 was 0.98846 / 0.99070. Compared entry frames and the lowest-scoring pairs (tick 1620 on both). No obvious missing mirror content, track geometry or car details. These samples do not establish parity throughout motion.
 
+#### Reduce extraction stalls on Apple silicon (G493)
+
+**Change.** During a race Bevy temporarily gives the render world the simulation world. Both wait for extraction. Run the short ExtractSchedule systems on the caller on Apple silicon Macs. Keep parallel queries, the Render schedule, graph and worker priorities unchanged. Replacing the executor resets its final flush policy. Restore the extractor's deferred flush so commands still run after returning the simulation world. A two-frame test checks this boundary. In a developer build set `GRID_EXTRACT_SERIAL=0` for the previous path. Disabling frame or fixed serialization or setting an explicit perf_test also bypasses this policy.
+
+**System traces.** On Istanbul attach Xcode Instruments System Trace to the running game with `xcrun xctrace record --template "System Trace" --attach <pid>`. Export the thread-state table. Align its start with sampled wall time and uptime, then join local extraction, render and Metal timestamps by frame and drawable. Keep captures local. The two usable ranges were short (about 3.9 and 3.7 seconds). At tick 1223 a 37.5 ms display interval included 2.22 ms of extraction, 0.10 ms to render start, 7.98 ms acquiring the drawable and 26.97 ms from render start to the large commit excluding acquisition. Across the corresponding 37.27 ms window the render thread spent about 20.7 ms running, 13.2 ms blocked, 2.0 ms runnable and 1.1 ms preempted. The sampled frame does not establish a priority problem. Exclude attach and recording runs from performance comparisons.
+
+In a separate 5,400-tick control, the hand-off after extraction averaged 0.062 ms with p99 0.162 ms. In a separate series with proc_pidinfo sampling, the probes showed bursts affecting several stages at once. For example, at tick 745 the mesh stage took 23.55 ms but its inner collection scope took 0.18 ms. The sampler itself had an 11 ms gap. We cannot assign that gap to a particular system or to OS preemption. The 120.83 ms outliers in G492 did not recur in the recorded windows.
+
+**Rejected variants.** Moving both channel waits to their callers increased Donington camera intervals above 29 ms from 5 to 33. Dropping all positive clock corrections or skipping targets after short intervals traded some long intervals for more short/long alternation. Keep the G492 clock. Running Last locally and serializing the root render graph looked promising in short tests. In two long comparisons per track, serializing the graph alone raised camera counts from 3 to 15 on Donington and 9 to 13 on Istanbul. Combining the graph with local extraction gave 5 and 14, including a 54.17 ms Istanbul interval at tick 4066 with 41.72 ms to commit excluding acquisition. Keep only local extraction.
+
+**Confirmation.** Base `da06b4a2`, one instrumented developer release `8a10eca65e49`, M4 on AC, macOS 15.7.7, Rust 1.99.0, Bevy 0.19.1, wgpu 29.0.4. No system sampler in these drives. Muted fullscreen BMW 320si under autopilot with 11 rivals, seed 0x5eed, Enhanced, Temporal 1512×945 → 3024×1890, F9, 120 Hz FIFO latency 2 and automatic pacing. A is G492, B changes extraction only. Donington A/B, B/A, B/A, A/B. Istanbul B/A, A/B, A/B, B/A. All 16 drives reached tick 5,400 with matching terminal pose and velocity per track, all five views, no focus losses and no missing presentation samples in the comparison.
+
+Average per-run display FPS and stage means over ticks 500–5350. Pool percentiles and counts. Use successive actual display times. Camera windows cover −7 through +62 ticks at ticks 100–5350. Switches are 15 changes starting at tick 180 every 360 ticks. All events also include 14 rear views at multiples of 360 and returns 60 ticks later, counting overlapping windows once. An event window measures nearby delays regardless of cause.
+
+| Metric | Donington A → B | Istanbul Park A → B |
+| --- | ---: | ---: |
+| Display FPS | 58.30 → 59.44 | 59.06 → 59.26 |
+| Extraction mean ms | 1.239 → 1.134 | 1.114 → 1.058 |
+| Extraction p99 ms | 2.384 → 1.667 | 2.088 → 1.556 |
+| Render start to large commit excluding acquire ms | 8.64 → 7.65 | 7.72 → 7.50 |
+| GPU span including waits ms | 17.21 → 17.06 | 17.01 → 16.80 |
+| Acquire to display ms | 32.48 → 32.08 | 31.97 → 31.76 |
+| Switch intervals above 29 ms | 14/3,932 → 4/3,994 | 9/3,950 → 5/3,966 |
+| Of those, entering cockpit | 4 → 1 | 1 → 1 |
+| All events above 29 ms | 35/10,736 → 16/10,922 | 18/10,830 → 14/10,862 |
+| All events above 33.34 ms | 0 → 1 | 2 → 0 |
+| All events worst interval ms | 33.33 → 37.50 | 50 → 29.17 |
+| All events extraction above 3 ms | 10 → 0 | 4 → 0 |
+| All events extraction max ms | 4.69 → 2.06 | 5.68 → 2.01 |
+| All events display p99 ms | 25 → 25 | 25 → 25 |
+
+**Sensitivity.** The first Donington control averaged 55.41 FPS and used paired pacing on only 17% of frames. Excluding that entire pair gives 59.26 → 59.52 FPS, 6 → 3 switch intervals above 29 ms and 9 → 13 across all events. The two arms then each have 14 intervals above 29 ms across ticks 100–5350. Do not attribute the full Donington gain to extraction. Across all four pairs the counts above 29 ms within just ±7 ticks of a view change were 4 → 0 and 1 → 2. Istanbul's all-event p99 time to commit excluding acquire rose from 12.39 to 13.81 ms. Extraction was more predictable. Rendering time still varied.
+
+**Remaining delays.** Istanbul controls showed 50 ms intervals at ticks 1302 and 5072. The former had 21.48 ms in the mesh stage and the latter a 4.12 ms hand-off. Neither delay is proven fixed. In B, eight of nine remaining switch intervals above 29 ms had a GPU span above 25 ms. The worst Donington interval at tick 5051 followed a look back and included a 30.1 ms GPU span. Profile GPU work by view and test for queue overlap before changing pacing again. Stable 60 FPS remains open.
+
+**Images.** Separate 1,910-tick runs at the 16 G487 ticks per track with one tick per frame, interpolation and F9 off. Matched tick, alpha, view and car and eye poses in 32 pairs. Median 8×8 luminance SSIM over rows 400–1887 was 0.99027 / 0.98999. Inspected both cockpit entries and the lowest scores (Donington tick 1500, Istanbul tick 360). No obvious missing track, cars or mirror content in those samples. This does not test all motion.
+
 ### 5. Acquire the drawable later only if the trace warrants it
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.

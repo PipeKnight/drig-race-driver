@@ -392,6 +392,17 @@ pub fn install(app: &mut App) {
     if let Some(value) = crate::settings::diagnostics().perf_test.clone() {
         apply_words(&mut test, &value);
     } else if cfg!(target_os = "macos") && crate::dev::var("GRID_FIXED_SERIAL").as_deref() != Ok("0") {
+        // G493. Extraction holds both worlds. Avoid dispatching its short
+        // systems between workers at this barrier on Apple silicon.
+        if cfg!(target_arch = "aarch64")
+            && crate::dev::var("GRID_FRAME_SERIAL").as_deref() != Ok("0")
+            && crate::dev::var("GRID_EXTRACT_SERIAL").as_deref() != Ok("0")
+            && let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp)
+            && let Some(schedule) = render.get_schedule_mut(bevy::render::ExtractSchedule)
+        {
+            serial_extraction(schedule);
+            log_line!("extract_executor serial=true");
+        }
         // Run after all race plugins have installed their systems. Explicit
         // perf_test configurations retain their own executor policy.
         app.add_systems(PreStartup, |mut schedules: ResMut<Schedules>| {
@@ -485,6 +496,12 @@ fn main_schedules() -> [InternedScheduleLabel; 9] {
         Update.intern(),
         PostUpdate.intern(),
     ]
+}
+
+/// Bevy stores the final flush policy on the executor. Preserve ExtractPlugin's
+/// deferred commands until RenderSystems::ExtractCommands on the render thread.
+fn serial_extraction(schedule: &mut Schedule) {
+    schedule.set_executor(SingleThreadedExecutor::new()).set_apply_final_deferred(false);
 }
 
 /// Short dependent fixed systems can cost more to hand to workers than to
@@ -1114,6 +1131,24 @@ mod tests {
 
     fn counter(mut n: ResMut<Count>) {
         n.0 += 1;
+    }
+
+    #[test]
+    fn serial_extraction_keeps_commands_pending_until_render() {
+        let mut world = World::new();
+        let mut schedule = Schedule::new(bevy::render::ExtractSchedule);
+        schedule.set_apply_final_deferred(false);
+        schedule.add_systems(|mut commands: Commands| {
+            commands.queue(|world: &mut World| world.resource_mut::<Count>().0 += 1);
+        });
+        serial_extraction(&mut schedule);
+        world.init_resource::<Count>();
+        for before in 0..2 {
+            schedule.run(&mut world);
+            assert_eq!(world.resource::<Count>().0, before);
+            schedule.apply_deferred(&mut world);
+            assert_eq!(world.resource::<Count>().0, before + 1);
+        }
     }
 
     #[test]
