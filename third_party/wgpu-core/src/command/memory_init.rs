@@ -64,6 +64,12 @@ impl CommandBufferTextureMemoryActions {
         self.init_actions.drain(..)
     }
 
+    /// DRIG: pending discards may require an immediate clear before a pass.
+    #[cfg(all(target_os = "macos", feature = "std"))]
+    pub(super) fn has_discards(&self) -> bool {
+        !self.discards.is_empty()
+    }
+
     pub(crate) fn discard(&mut self, discard: TextureSurfaceDiscard) {
         self.discards.push(discard);
     }

@@ -1522,6 +1522,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G485](G0485.md) | 2026-12-21 | Share Metal command buffers across direct render passes and recycle compute trackers |
 | [G484](G0484.md) | 2026-12-21 | Skip leading stock projections in transparent replay planning |
 | [G483](G0483.md) | 2026-12-20 | Keep chase blends on the car clock and bound newly visible covers |
 | [G482](G0482.md) | 2026-12-20 | Balance Mac sky updates and reuse opponent part placement checks |
