@@ -316,6 +316,10 @@ fn variant(mut d: RenderPipelineDescriptor, pass: Pass) -> Option<RenderPipeline
     match pass {
         Pass::Rail => {
             f.shader_defs.push("GRID_OBJECT_SAMPLE_RAIL".into());
+            #[cfg(target_os = "macos")]
+            if crate::dev::var("GRID_METAL_RAIL_LIGHTING").as_deref() != Ok("0") {
+                f.shader_defs.push("DRIG_AUTHORED_RAIL".into());
+            }
             d.multisample.alpha_to_coverage_enabled = true;
             d.label = Some("mesh samples rail".into());
         }

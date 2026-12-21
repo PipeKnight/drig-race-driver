@@ -1100,6 +1100,42 @@ On `c63c0b70590e` the 2,300-tick interactive thread priority trial raised proces
 
 **Next.** Capture thread states and waits around the long bind and submit gaps using a scheduler trace. Correlate them with command buffer completion and presentation on the same clock. For GPU work, measure rail seed bandwidth and SSAO separately with the direct paths active. Require paired camera-window and full-frame gains before changing sample coverage or pass ordering.
 
+#### Skip fully replaced rail lighting on macOS (G489)
+
+**Kept.** In the two-sample rail variant of `foundation_backing.wgsl`, skip standard PBR and its post-lighting call when UV A is present, the material is lit and the authored lighting weight is exactly 1. The later mix fully replaces that RGB and the shader restores raw alpha for coverage. Preserve decals, authored shadowing, specular, haze, both samples and all geometry. Unlit materials, missing UVs, partial weights (including timeline transitions), other passes and other platforms keep ordinary lighting. Use `GRID_METAL_RAIL_LIGHTING=0` in a developer build for the control. This is a GPU saving with mixed presentation results.
+
+**Protocol.** Base `3fec404a`, M4 on AC, macOS 15.7.7, Xcode 26.3, Rust 1.99.0, Bevy 0.19.1, wgpu 29.0.4. Same G488 muted fullscreen 120 Hz FIFO auto pace, latency 2, Enhanced Temporal 1512×945 → 3024×1890, F9, BMW 320si starting 12th of 12. Six 5,400-tick pairs per track, three in each order. Change at 180 + 360k, look back for 60 ticks at 360 + 360k. All 24 runs completed 15 switches and 14 look-backs each. Terminal drive record matched per circuit. No reported unfocused frames, missing drawable IDs or missing large submissions in the main comparison.
+
+Two pairs per track with each locked release. `0d88edebfad6` included phase, thread CPU and submit probes. `0c5bb33a9f36` and `5d16aa3617c4` kept drawable and command buffer callbacks, without the per-stage probes or per-frame pose trace. The last also logged the pacing decision once per second. Use the same executable for both arms of each pair. Drain output through a pipe for all long pairs. No trial scheduling policy in this comparison. As in G488, use ticks 500–5350 and average run means. Pool intervals for tail percentiles and counts. GPU span runs from the first buffer of the large submission through completion of the presentation buffer, including stalls.
+
+| Metric | Istanbul Park off → on | Donington off → on |
+| --- | ---: | ---: |
+| Display FPS | 58.47 → 58.68 | 58.33 → 58.48 |
+| Forward cockpit FPS | 56.91 → 57.23 | 56.49 → 56.84 |
+| GPU span ms | 17.25 → 16.89 | 17.13 → 16.89 |
+| GPU span p95 ms | 19.59 → 19.21 | 19.50 → 19.34 |
+| Acquire to presentation buffer completion ms | 26.75 → 26.25 | 26.82 → 26.41 |
+| Process CPU ms/frame | 32.94 → 33.17 | 35.96 → 36.18 |
+| Within 0.2 ms of 16.67 ms | 66.35% → 64.49% | 74.90% → 78.46% |
+| Display p99 ms | 29.17 → 29.17 | 25 → 25 |
+| Display intervals over 29 ms | 280/27,232 → 316/27,334 | 93/27,162 → 126/27,227 |
+| Display intervals over 33.34 ms | 25 → 26 | 4 → 5 |
+
+GPU span fell in 11 of 12 pairs, including all six Donington pairs. Mean GPU savings were smaller with the lighter probes (17.20 → 16.94 and 17.15 → 16.94 ms). FPS differences are small. CPU cost rose slightly and some tails worsened. Stable 60 FPS and smoother camera changes are still open.
+
+**Camera windows.** Ticks 100–5350, union of −7 to +62 ticks around switches, rear views and returns. Intervals above 33.34 ms went from 15 to 21 on Istanbul and stayed at three on Donington. Maxima went 70.83 → 91.67 and 41.67 → 41.67 ms. The 91.67 ms display interval at tick 1099 included a 67.18 ms delay from acquisition to first large commit, with 47.56 ms in pending encoder finish. In a lighter run, a separate 83.33 ms interval at tick 2693 showed 59.20 ms to first commit and 15.74 ms GPU span. These pre-commit stalls did not consistently occur at the same camera transition. Do not attribute them to a particular lock from these timings.
+
+**Images.** Separate 1,910-tick runs on `5d16aa3617c4`, same 16 ticks, pose matching, one step per frame and luminance crop as G487. Interpolation and F9 off, HUD on. All 32 pairs matched poses. Median SSIM 0.99135 and 0.99108. The lowest scores (both at 1620) and largest mean brightness shifts (1645 and 1140) showed no obvious loss of rail, track or car detail in the inspected frames. Still images do not establish parity in motion.
+
+**Profiling and rejected trials.**
+
+- Xcode System Trace on Istanbul, requested seven seconds, 3.865 s of exported thread states. Align the render thread's phase markers with running intervals by cross-correlation. Across 219 view recordings the mean 2.246 ms included 2.190 ms running, 0.013 ms blocked and 0.015 ms preempted. In the slowest recording, drawable 1174 near tick 1255, the thread was blocked 2.508 ms and woken by the stdout thread. Synchronous phase writes shared the log destination. This may be instrumentation overhead. The sample does not explain the separate stalls above.
+- Seven-second Metal System Trace captures starting around tick 680, control and the combined shader trial. Use active GPU intervals only. Ignore the signpost backdating warning for this breakdown. The combined seed and rail fragment interval averaged 0.804 → 0.496 ms (417 and 434 intervals). SSAO went 1.720 → 1.709, Type2 RGB10 encode 0.780 → 0.802. Capture windows differ and intervals can overlap. Only the rail change also showed repeatable independent whole-frame GPU savings.
+- Screened 2,290 ticks per circuit for the standard-lighting bypass, zero-alpha discard, SSAO sector masks and sparse inverse projection, exact 2× alpha indexing for RGB10, finishing the encoder preceding a ready buffer on the calling thread, and combinations. No reliable incremental gain from the other changes. In 2,600-tick screens, excluding ready buffers from finish tasks and dispatching SSAO at 16×8 or 8×4 instead of 8×8 also gave mixed results. Keep 18 samples, original workgroup size, RGB10 quantization and executor.
+- After an overrun the 120 Hz pacer can leave 60 Hz for at least 20 seconds. Tried holding 60 when the entry rule still fits, extending that decision to four seconds, and shortening retries to four seconds. Compared against rail-only at 3,990 ticks, then tested hold plus retry in reverse-order 5,400-tick pairs. Some changes never triggered. Exclude both affected Donington pairs after focus loss in three runs. All four repeats stayed focused, but other CPU activity varied from 3.42 to 5.20 core equivalents. No reliable incremental benefit. Leave cadence policy unchanged.
+
+**Next.** Capture a naturally slow pre-commit interval with low-overhead per-encoder timestamps in memory. Separate the last worker to start from the last worker to finish and correlate each with thread states. Test pacing against the same recorded workloads before more live comparisons. Monitor the fraction of camera-window intervals above 33.34 ms independently of mean GPU time.
+
 ### 5. Acquire the drawable later only if the trace warrants it
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.
