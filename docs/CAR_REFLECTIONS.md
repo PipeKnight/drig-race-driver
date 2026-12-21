@@ -367,7 +367,9 @@ Approved by the coordinator on 31 October 2026; step 4 waits for the owner. One 
 
 ## 4. The port (F670)
 
-Common build. Until F801 the cars reflected nothing by default (`off`). Since F801 the default is the original's low setting, the track's static map (4.4); `--car-reflections original|high|ultra` or `GRID_CAR_REFLECTIONS` picks a dynamic level, `off` none. Step 4 (the owner's comparison) decides whether the default becomes the shipped `original`; the owner's rule of 7 December 2026 (dynamic on a discrete GPU) is measured in 4.5 and not switched yet.
+In track races with scenery, the desktop default is the dynamic `original` cube on a known discrete GPU and `static` on other or uncertain adapters. Android and macOS keep the static sky. Section 4.5 records the first experiment. Sections 4.6–4.9 cover the subsequent performance and motion changes.
+
+Setting `WGPU_BACKEND=vulkan` or `vk` keeps the same adapter probe as leaving the backend unset. A named adapter, a forced fallback adapter or an explicit backend list other than Vulkan alone makes the prediction uncertain. Check the startup log for `car_reflections default` and the actual adapter's `fits` result. In a developer build, use `--car-reflections off|static|original|high|ultra` or `GRID_CAR_REFLECTIONS` to choose a level explicitly.
 
 ### 4.1 The cube (`car_reflections.rs`)
 

@@ -47,9 +47,11 @@ Ray tracing is on the [graphics roadmap](docs/GRAPHICS_ADVANCED_RENDERING.md).
 
 Four Dodge Vipers collide on a straight in Washington, D.C. The orange Viper loses both front wheels, rolls over and lands on its rear wheels. DRIG simulates the impacts, body damage and loose wheels.
 
-I captured the scene in 4K with DLAA and Type2 post-processing. My [shot script](docs/assets/screenshots/washington-viper.cine) sets the starting positions, speeds and camera moves.
+I captured the scene in 4K with DLAA, Ultra car reflections and Type2 post-processing. My [shot script](docs/assets/screenshots/washington-viper.cine) sets the starting positions, speeds and camera moves.
 
 ![Four-car pileup in Washington, D.C. The orange Viper sheds its front wheels and rolls over](docs/assets/screenshots/washington-viper.webp)
+
+[Watch the full crash on YouTube](https://youtu.be/P22SKchm0KU)
 
 ## Download and play
 

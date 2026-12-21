@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1643](F1643.md) | 2026-12-21 | Keep automatic car reflections with Vulkan and capture the Washington crash on Ultra |
 | [F1642](F1642.md) | 2026-12-20 | Reduce cockpit transition cost and record Windows and Android frame-time trials |
 | [F1641](F1641.md) | 2026-12-21 | Identify duplicate spectators and pose loss in the Washington film |
 | [F1640](F1640.md) | 2026-12-21 | Trace Washington spectator lighting shadows and motion |

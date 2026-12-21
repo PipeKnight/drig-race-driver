@@ -143,21 +143,24 @@ pub fn default_for(adapter: Option<wgpu::DeviceType>) -> Level {
     }
 }
 
+/// Restricting the backend to Vulkan still lets the shared Vulkan probe
+/// predict adapter selection. A named or fallback adapter bypasses its ranking.
+fn can_use_vulkan_probe(backends: Option<wgpu::Backends>, adapter_override: bool) -> bool {
+    !adapter_override && backends.is_none_or(|set| set == wgpu::Backends::VULKAN)
+}
+
 /// The device type of the adapter the renderer will pick, when it is certain
 /// before the app is built (the race app installs its level while it is
 /// built, before the render device exists in its world), and where that came
-/// from. Android and macOS keep the static map until measured otherwise. The
-/// `WGPU_*` variables that change Bevy's adapter choice leave it unknown;
-/// otherwise the shared Vulkan probe ([`crate::texture_upload`]) answers.
+/// from. Android and macOS keep the static map until measured otherwise.
 fn expected_adapter() -> (Option<wgpu::DeviceType>, &'static str) {
     if cfg!(any(target_os = "android", target_os = "macos", target_os = "ios")) {
         return (None, "platform");
     }
     // Bevy and wgpu read these in every build, so the player build does too.
-    if ["WGPU_BACKEND", "WGPU_ADAPTER_NAME", "WGPU_FORCE_FALLBACK_ADAPTER"]
-        .iter()
-        .any(|name| std::env::var_os(name).is_some())
-    {
+    let adapter_override = std::env::var_os("WGPU_ADAPTER_NAME").is_some()
+        || std::env::var_os("WGPU_FORCE_FALLBACK_ADAPTER").is_some();
+    if !can_use_vulkan_probe(wgpu::Backends::from_env(), adapter_override) {
         return (None, "wgpu-environment");
     }
     let power = wgpu::PowerPreference::from_env().unwrap_or(wgpu::PowerPreference::HighPerformance);
@@ -936,6 +939,21 @@ mod tests {
         assert_eq!(Level::parse("static").map(Level::size), Some(128));
         assert_eq!(Level::default(), Level::Static);
         assert_eq!(Level::parse("2048"), None);
+    }
+
+    #[test]
+    fn explicit_vulkan_keeps_the_automatic_adapter_probe() {
+        use wgpu::Backends;
+        assert!(can_use_vulkan_probe(None, false));
+        for value in ["vulkan", "VK", " Vulkan "] {
+            let backends = Some(Backends::from_comma_list(value));
+            assert!(can_use_vulkan_probe(backends, false));
+            assert!(!can_use_vulkan_probe(backends, true));
+        }
+        assert!(!can_use_vulkan_probe(None, true));
+        for set in [Backends::DX12, Backends::VULKAN | Backends::DX12, Backends::empty()] {
+            assert!(!can_use_vulkan_probe(Some(set), false));
+        }
     }
 
     #[test]

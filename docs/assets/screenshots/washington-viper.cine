@@ -4,7 +4,7 @@
 # --drive --route tracks/usa/washington/route_0 --car vip --opponent-cars vip
 # --opponents 3 --grid-position 4 --assists preset=none,gearbox=automatic,damage=realistic
 # --body-contacts derive --body-events derive --deformation derive --drive-ticks 240
-# --graphics enhanced --aa dlaa --grade track --motion-shutter 0.05
+# --graphics enhanced --aa dlaa --car-reflections ultra --grade track --motion-shutter 0.05
 # --resolution 3840x2160 --render local/end.png --render-fps 30
 # For the sunny take, copy tracks/usa/washington/lighting.xml under
 # <data-dir>/mods/sunlight/ at the same relative path. In the copy, replace

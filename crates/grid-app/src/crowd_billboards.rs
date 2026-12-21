@@ -2036,10 +2036,8 @@ fn flash_origin(position: Vec3, [x, z]: [f32; 2], hands: near::Hands, random: &m
 }
 
 fn update_flash(
-    prepared: Res<Prepared>,
-    clock: Res<CrowdClock>,
-    mut live: ResMut<NearRuntime>,
-    reactions: Res<near::recoil::History>,
+    (prepared, clock): (Res<Prepared>, Res<CrowdClock>),
+    (mut live, reactions): (ResMut<NearRuntime>, Res<near::recoil::History>),
     mut flashes: Option<ResMut<Flashes>>,
     mut cell_indices: Local<Vec<usize>>,
     view: Single<(&Transform, &Projection), With<super::ViewerCamera>>,

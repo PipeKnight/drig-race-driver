@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1643](log/F1643.md) | 2026-12-21 | Keep automatic car reflections with Vulkan and capture the Washington crash on Ultra |
 | [F1642](log/F1642.md) | 2026-12-20 | Reduce cockpit transition cost and record Windows and Android frame-time trials |
 | [F1641](log/F1641.md) | 2026-12-21 | Identify duplicate spectators and pose loss in the Washington film |
 | [F1640](log/F1640.md) | 2026-12-21 | Trace Washington spectator lighting shadows and motion |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1586](log/F1586.md) | 2026-12-18 | Crowd skips far cells |
 | [F1585](log/F1585.md) | 2026-12-18 | Check wind response on placed scenery meshes |
 | [F1584](log/F1584.md) | 2026-12-18 | Recheck disk growth and archive closed Shibuya captures |
-| [F1583](log/F1583.md) | 2026-12-18 | Compare track cloth steps with measured wind and upload timing |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
