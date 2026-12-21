@@ -496,6 +496,8 @@ struct CarDamage {
     shards: Vec<&'static str>,
     /// Wheels the simulation has detached (car +22E4..+22E7) and their flight.
     lost: [bool; 4],
+    /// Last attached frames seed the first interval across a wheel loss.
+    wheel_frames: Option<[Mat4; 4]>,
     wheels: [Option<LostWheel>; 4],
 }
 
@@ -503,6 +505,8 @@ struct CarDamage {
 #[derive(Clone, Copy)]
 struct LostWheel {
     origin: Mat4,
+    /// Centre of spin in the space of the unposed wheel mesh.
+    anchor: Vec3,
     /// The wheel's motion on the car (car-local, [`crate::wheel_motion`]) at
     /// the loss: the disc left on the hub keeps it, as 9FA6E0 stops posing all
     /// four wheel nodes of a detached wheel (+22E4+i set).
@@ -559,7 +563,7 @@ impl LostWheel {
     /// Drawn between the last two ticks (main.rs `ShownPoses`).
     fn shown(&self, alpha: f32) -> Mat4 {
         let now = self.matrix();
-        self.before.map_or(now, |before| crate::between_poses(before, now, alpha))
+        self.before.map_or(now, |before| crate::between_wheel_poses(before, now, self.anchor, alpha))
     }
 
     /// Where a part of this wheel is drawn: the tyre and rim at the debris,
@@ -639,6 +643,18 @@ impl DamageParts {
     /// The part was drawn at its world frame this frame (detached).
     pub(crate) fn placed_in_world(&self, entity: Entity) -> bool {
         self.world_placed.contains(&entity)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_lost_wheel(car: usize, wheel: usize) -> Self {
+        let mut damage = Self::default();
+        damage.cars.resize_with(car + 1, CarDamage::default);
+        damage.cars[car].lost[wheel] = true;
+        damage
+    }
+
+    pub(crate) fn wheel_lost(&self, car: usize, wheel: usize) -> bool {
+        self.cars.get(car).is_some_and(|c| c.lost[wheel])
     }
 
     /// Where car `car`'s wheel `wheel` is drawn once it has come off (world).
@@ -735,6 +751,7 @@ struct ModelDamage {
 pub(crate) struct Presented;
 
 #[derive(Resource)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct DamageParts {
     /// Per field model (`crate::Field::models`).
     models: Vec<ModelDamage>,
@@ -954,7 +971,7 @@ struct Reading {
     wheel_frames: [Mat4; 4],
     /// The same without the spin phase: where each brake caliper is drawn.
     caliper_frames: [Mat4; 4],
-    hubs: [Vec3; 4],
+    anchors: [Vec3; 4],
     /// Wheel spins +104 (rad/s).
     spins: [f32; 4],
     /// Car +C754 while a deformation impact is active (+C7A0 = 1).
@@ -966,8 +983,8 @@ fn reading(runtime: &grid_tools::source_vehicle::Runtime) -> Reading {
     let f = |o: usize| f32::from_bits(owner.vehicle[o / 4]);
     let v = runtime.velocity();
     let pose = Mat4::from_cols_array(&runtime.pose());
-    let anchors = runtime.wheels().map(|w| Vec3::from_array(w.anchor));
     let wheels = crate::wheel_presentation::wheels(runtime, 0.);
+    let anchors = wheels.map(|w| Vec3::from_array(w.anchor));
     let wheel_frames = wheels.map(|w| pose * crate::wheel_motion(w));
     let caliper_frames = wheels.map(|w| pose * crate::caliper_motion(w));
     Reading {
@@ -976,7 +993,7 @@ fn reading(runtime: &grid_tools::source_vehicle::Runtime) -> Reading {
         velocity: Vec3::new(v[0], v[1], v[2]),
         parts: runtime.parts().clone(),
         detached: runtime.detached_wheels(),
-        hubs: std::array::from_fn(|i| wheel_frames[i].transform_point3(anchors[i])),
+        anchors,
         wheel_frames,
         caliper_frames,
         spins: std::array::from_fn(|i| crate::wheel_presentation::angular_speed(runtime, i)),
@@ -1017,14 +1034,15 @@ fn launch(r: &Reading, i: usize, seed: u32) -> Debris {
             velocity += r.pose.transform_vector3(direction.normalize() * magnitude);
         }
     }
+    let centre = r.wheel_frames[i].transform_point3(r.anchors[i]);
     Debris {
         origin: r.wheel_frames[i],
-        centre: r.hubs[i],
-        position: r.hubs[i],
+        centre,
+        position: centre,
         velocity,
         rotation: Quat::IDENTITY,
         spin: r.pose.x_axis.truncate() * r.spins[SPIN_RECORD[i]],
-        ground: r.hubs[i].y,
+        ground: centre.y,
         lift: 0.,
         resting: false,
         panel: None,
@@ -1109,6 +1127,7 @@ pub(crate) fn tick(
         .map(|(car, wheel, start, now)| ((car, wheel), (row_pose(&start), row_pose(&now))))
         .collect();
     for (index, (car, r)) in damage.cars.iter_mut().zip(&readings).enumerate() {
+        let previous = car.wheel_frames.replace(r.wheel_frames);
         for i in 0..4 {
             if r.detached[i] && !car.lost[i] {
                 car.lost[i] = true;
@@ -1123,7 +1142,8 @@ pub(crate) fn tick(
                     hub: r.pose.inverse() * r.wheel_frames[i],
                     body: None,
                     flight,
-                    before: None,
+                    anchor: r.anchors[i],
+                    before: previous.map(|frames| frames[i]),
                     caliper_origin: r.caliper_frames[i],
                     caliper_hub: r.pose.inverse() * r.caliper_frames[i],
                     caliper: None,
@@ -2014,7 +2034,7 @@ mod tests {
             detached: [false, false, true, false],
             wheel_frames: [pose; 4],
             caliper_frames: [pose; 4],
-            hubs: [Vec3::new(1., 0.3, 2.); 4],
+            anchors: [Vec3::new(1., 0.3, 2.); 4],
             spins: [10., 20., 30., 40.],
             strength: None,
         };
@@ -2022,7 +2042,7 @@ mod tests {
         let quiet = launch(&r, 2, 7);
         assert_eq!(quiet.velocity, r.velocity);
         assert_eq!(quiet.spin, pose.x_axis.truncate() * 40.);
-        assert_eq!((quiet.position, quiet.ground), (r.hubs[2], 0.3));
+        assert_eq!((quiet.position, quiet.ground), (pose.transform_point3(r.anchors[2]), 1.3));
         // An impact of strength 2: kick 2.5..7.5 x 1.75, outward along local +X.
         r.strength = Some(2.);
         let kicked = launch(&r, 2, 7);
@@ -2246,6 +2266,7 @@ mod tests {
         let start = Mat4::from_translation(Vec3::new(1., 0.3, 2.)) * Mat4::from_rotation_z(1.);
         let mut wheel = LostWheel {
             origin,
+            anchor: Vec3::new(-0.8, 0.32, 1.4),
             hub: Mat4::IDENTITY,
             body: Some((start, start)),
             flight,
@@ -2266,8 +2287,9 @@ mod tests {
         wheel.before = Some(origin);
         assert!(wheel.shown(0.).abs_diff_eq(origin, 1e-5));
         assert_eq!(wheel.shown(1.), wheel.matrix());
-        let half = wheel.shown(0.5).w_axis.truncate();
-        assert!(half.abs_diff_eq((origin.w_axis.truncate() + (moved * origin).w_axis.truncate()) / 2., 1e-4));
+        let centre = |frame: Mat4| frame.transform_point3(wheel.anchor);
+        let half = centre(wheel.shown(0.5));
+        assert!(half.abs_diff_eq(centre(origin).lerp(centre(moved * origin), 0.5), 1e-4));
         wheel.body = None;
         assert_eq!(wheel.matrix(), flight.matrix());
     }
@@ -2298,6 +2320,7 @@ mod tests {
         let caliper_hub = Mat4::from_translation(Vec3::new(0.8, 0.1, 1.3)) * Mat4::from_rotation_y(0.3);
         let mut wheel = LostWheel {
             origin,
+            anchor: Vec3::new(-0.8, 0.32, 1.4),
             hub,
             body: Some((start, moved)),
             flight,

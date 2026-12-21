@@ -1094,7 +1094,9 @@ pub fn interpolate(a: &Snapshot, b: &Snapshot, t: f32, seconds: f32) -> Snapshot
                 geometry: ca.geometry,
                 deformation: ca.deformation.clone(),
                 lost: std::array::from_fn(|k| match (ca.lost[k], cb.lost[k]) {
-                    (Some(x), Some(y)) => Some(x.lerp(y, s)),
+                    (Some(x), Some(y)) => Some(Pose::from_mat4(crate::between_wheel_poses(
+                        x.to_mat4(), y.to_mat4(), Vec3::from_array(ca.geometry[k].anchor), s,
+                    ))),
                     (x, _) => x,
                 }),
                 parts: ca
@@ -1515,6 +1517,29 @@ pub(crate) mod tests {
             fresh.props.unwrap().broken,
             Shared::Inline(_)
         ));
+    }
+
+    #[test]
+    fn fast_detached_wheel_spins_about_its_moving_hub() {
+        let mut a = snapshot(0);
+        let mut b = snapshot(1);
+        let anchor = Vec3::new(0.8, 0.3, -1.5);
+        let start = Vec3::new(12., 1., -4.);
+        let travel = Vec3::new(0.3, 0.2, 0.5);
+        for (frame, t) in [(&mut a, 0.), (&mut b, 1.)] {
+            let car = &mut frame.cars[0];
+            car.geometry[2].anchor = anchor.to_array();
+            car.lost[2] = Some(Pose::from_mat4(
+                Mat4::from_translation(start + travel * t)
+                    * Mat4::from_rotation_x(2.9 * t)
+                    * Mat4::from_translation(-anchor),
+            ));
+        }
+        for t in [0., 0.25, 0.5, 0.75, 1.] {
+            let frame = interpolate(&a, &b, t, 0.016 * t);
+            let hub = frame.cars[0].lost[2].unwrap().to_mat4().transform_point3(anchor);
+            assert!(hub.abs_diff_eq(start + travel * t, 1e-5));
+        }
     }
 
     #[test]

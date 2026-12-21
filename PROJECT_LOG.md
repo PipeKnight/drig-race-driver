@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1635](log/F1635.md) | 2026-12-21 | Stabilize detached wheels and reshoot the Washington pileup in sunlight |
 | [F1634](log/F1634.md) | 2026-12-21 | Keep parked steering with the staged body poses |
 | [F1633](log/F1633.md) | 2026-12-21 | Start looping replay flybys in the occupied camera zone |
 | [F1632](log/F1632.md) | 2026-12-21 | Keep race HUD time aligned across Pause and Flashback |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1578](log/F1578.md) | 2026-12-17 | Keep aerials out of DLSS history and publish the cinematic camera before visibility |
 | [F1577](log/F1577.md) | 2026-12-18 | Choose DLAA automatically on supported desktop GPUs |
 | [F1576](log/F1576.md) | 2026-12-18 | Row 452: compute passes reuse pooled intermediate trackers |
-| [F1575](log/F1575.md) | 2026-12-18 | Vehicle step layers share one copy; collect_set reuses its stack |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

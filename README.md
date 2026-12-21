@@ -45,7 +45,9 @@ DRIG supports **NVIDIA DLAA** and **DLSS Super Resolution** on GeForce RTX cards
 
 Ray tracing is on the [graphics roadmap](docs/GRAPHICS_ADVANCED_RENDERING.md).
 
-Four Dodge Vipers collide on a Washington, D.C. straight. Watch the orange car lose both front wheels, roll over and land on its rear wheels. The [shot script](docs/assets/screenshots/washington-viper.cine) sets the starting positions, velocities and camera moves. DRIG simulates the collisions, body damage and loose wheels.
+Four Dodge Vipers collide on a straight in Washington, D.C. The orange Viper loses both front wheels, rolls over and lands on its rear wheels. DRIG simulates the impacts, body damage and loose wheels.
+
+We captured the scene in 4K with DLAA and Type2 post-processing. The [shot script](docs/assets/screenshots/washington-viper.cine) sets the starting positions and speeds of the cars and controls the camera. We raised the sun to light the street between the buildings.
 
 ![Four-car pileup in Washington, D.C. The orange Viper sheds its front wheels and rolls over](docs/assets/screenshots/washington-viper.webp)
 

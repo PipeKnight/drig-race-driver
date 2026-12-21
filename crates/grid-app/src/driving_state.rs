@@ -119,6 +119,20 @@ pub(crate) fn between_poses(previous: Mat4, now: Mat4, alpha: f32) -> Mat4 {
     interpolated_pose(previous, now, alpha).unwrap_or(now)
 }
 
+/// The tyre and rim vertices are in car space. Interpolating that frame's
+/// origin makes the hub orbit it between ticks, especially at high spin.
+/// Move the origin to the axle centre for the blend, then undo the offset.
+pub(crate) fn between_wheel_poses(previous: Mat4, now: Mat4, anchor: Vec3, alpha: f32) -> Mat4 {
+    if alpha <= 0. {
+        return previous;
+    }
+    if alpha >= 1. {
+        return now;
+    }
+    let shift = Mat4::from_translation(anchor);
+    between_poses(previous * shift, now * shift, alpha) * Mat4::from_translation(-anchor)
+}
+
 /// `None` selects the latest tick for both the pose and its stepwise inputs.
 fn interpolated_pose(previous: Mat4, now: Mat4, alpha: f32) -> Option<Mat4> {
     let (scale, r0, t0) = previous.to_scale_rotation_translation();
