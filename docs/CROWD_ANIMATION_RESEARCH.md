@@ -2257,6 +2257,41 @@ reserves a mesh per outgoing slot and one shared mesh for the rest
 of the response, within the ordinary vertex budget. The transition
 policy is a presentation choice; the exact original blend is unknown.
 
+### Washington gesture timing
+
+The F1638 film is a 60 Hz render of F1637. The owner's report of
+individual jerks is compatible with **zero held frames**. A hand can
+move on every step but skip part of a gesture. Use the final moving
+shot (frames 2217–2388, zero based), long after the logged impact
+response at tick 157. Film frame 873 starts the staged take. Check
+the original capture PNGs as well as the encoded frames.
+
+Reconstruct the six groups in file order, the shared lanes and the
+member choices at the recorded fractional ticks. Use the USA meshes
+and the 30 Hz joint samples, including the endpoint. Project the head
+and hands with the 52° lens and interpolated camera keys. Centre each
+crop on a fixed world point 1.56 m above the placement, not a moving
+joint. Track local image features around the expected hand and head
+in the unencoded images, rejecting inconsistent forward/backward tracks.
+These are local motion estimates; overlapping people can corrupt them.
+
+| Film step | Placement index in the regular population | Observation |
+|---|---:|---|
+| 2274 → 2275 (37.917 s) | 5039 | Within `m_np_s1_ex_09`, left-hand steps increase from 3.1 to 9.3 px, then 9.9 and 11.0. Projected steps are 4.0, 10.0, 9.1 and 8.2 px. The other hand moves about 1–2 px. |
+| 2306 → 2307 (38.450 s) | 5053 | Both arms accelerate in `m_np_s1_ex_04`. The source left hand advances 6, 49, 98 and 87 mm on consecutive displayed steps. Occlusion makes the individual optical tracks less reliable here. |
+| 2359 → 2360 (39.333 s) | 5077 | The man in the stars-and-stripes hat joins `m_np_s1_ex_09` from `m_np_s1_en_02`. The left-hand region moves 0.6, **11.5**, 4.2 px; the head 1.0, **4.8**, 2.0 px. Predictions are 1.4, **10.2**, 2.2 and 0, **4.5**, 2.2 px. |
+
+The third case is a late join. At the last outgoing sample the action
+is 3.9911 s into a 4 s clip. One display step later the shared target
+is already 74.5 ms in, within the 100 ms join window. The predicted
+left-hand step jumps from 1.2 to 51.7 mm. A first-key to last-key
+comparison cannot test this case. The first two cases instead occur
+inside a single source action. Do not smooth all gestures or slow the
+shared clock based on these examples. For the late entrant, test a
+continuous transition into the existing group pose, keeping the other
+members' timing, hand attachments and replay seeks consistent. Compare
+at normal speed on a second route before adopting a change.
+
 ### Continuous motion of officials and walkers
 
 In the SF08 reference, the unpropped official `ma_np` at placement 1

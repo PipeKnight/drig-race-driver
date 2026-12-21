@@ -129,6 +129,62 @@ clothing page, pose and surface normal before grading. For Jarama,
 separate the flash from the clothing sample first. No probe replaces
 the ordinary renderer or counts as a new passing region.
 
+### Washington: light on spectators and shadows on the ground
+
+The owner's F1638 film is a useful stress test for a change of sun angle.
+The three takes (`lap4k`, `lapnew`, `crash4k`) override only Washington's
+`lighting.xml`, changing height/rotation from 154.3/56.1 to 69/54 degrees.
+The route still supplies the same `route.clm`. Separate two questions:
+
+1. **Which spectators see the sun?** `install_card_lighting` samples the
+   static grid once at each placement's XZ. The standing mesh carries
+   the result in tag bit 22 and the card in its vertex data. Both ordinary
+   paths in `crowd_preview.wgsl` use the current light direction but this
+   fixed visibility. With Washington's `shadow_strength=0.850`, a shaded
+   placement retains 15% of the direct term. Ambient, back light, the
+   normal, clothing and fog still matter. The shader does not test the
+   live street shadow at the person.
+2. **Does a spectator cast a shadow?** Both the standing actor and the
+   card batch have `NotShadowCaster`. Changing the CLM lookup cannot
+   produce a silhouette on a pavement, seat or wall. A view-facing
+   rectangle is not a suitable opaque caster.
+
+At 39.000 s (frame 2340, zero based), the left pavement is sunlit and
+the opposite side dark. Within 40 m horizontally of the stopped player
+at tick 920, **325/325** ordinary placements are marked shaded, on both
+sides of the road (215 and 110). They are `m_cr`/`f_cr`, not grandstand
+rows. The same test near the impact aftermath at tick 160 gives 327/327.
+The route total is 7,669/22,328, matching the renderer after excluding
+the five officials. The actual elevated stands on approach are different:
+within 50 m of the car at frame 675 (11.250 s, nearest tick 7241), only
+10/574 `m_gr`/`f_gr` placements are marked shaded. Neither radius counts
+visible pixels. A stale shade flag explains why opposite pavements can
+get the same attenuation, not every dark shirt in the elevated stands.
+
+**Did the original draw crowd shadows?** A plugin lookup in
+[Sun shadows](SUN_SHADOWS.md) and a packaged `crowd.cg.vp_shadow` are
+not proof of a draw. The SF08 and Milan07 D3D9 captures contain 13,476
+and 23,313 indexed crowd body draws, plus 360 and 481 card draws.
+Neither trace interval uses the identified crowd shadow variant. As a
+second check, bracket three presentations per route by render target,
+depth surface and viewport. SF08 frames 3971/4061/4151 have 1,060
+draws in the two 1024² world maps; Milan07 frames 4155/4275/4395 have
+984. No identified crowd program appears in those maps or in the 72
+focus-map draws. The same six colour passes include 275 crowd-family
+draws, including props. Shared generic depth programs can have many
+material names. This does not exclude other geometry, settings or
+routes. In particular it does not establish a Washington reference
+silhouette. Treat adding one as a visual improvement request until
+there is direct evidence for it in the original.
+
+For comparison, hold camera, pose, palette and exposure fixed, vary only
+the sun, and check both the people and what they stand on. Use the
+authored sun as the reference for original parity. Test a second route,
+both levels of detail, transitions and shadows off. Keep the existing
+grid as a control: globally dropping its attenuation failed the earlier
+comparison. This is separate from loss of the whole shadow mask during
+reflection preparation (F1616).
+
 ### Shibuya: shaded rows at the first left turn
 
 The right barrier in G428 cannot answer how spectators look under
