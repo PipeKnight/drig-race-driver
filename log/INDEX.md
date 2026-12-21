@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1629](F1629.md) | 2026-12-21 | Keep sunlight consistent through the Washington Viper pileup |
 | [F1628](F1628.md) | 2026-12-20 | Fit new unlocks above the post-race heading |
 | [F1627](F1627.md) | 2026-12-20 | Archive the cold OpenCode cockpit captures to the HSE cloud |
 | [F1626](F1626.md) | 2026-12-20 | Measure the post-overlap frame budget and native coverage cost |

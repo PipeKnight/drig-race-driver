@@ -4,7 +4,9 @@
 # --drive --route tracks/usa/washington/route_0 --car vip --opponent-cars vip
 # --opponents 3 --grid-position 4 --assists preset=none,gearbox=automatic,damage=realistic
 # --body-contacts derive --body-events derive --deformation derive --drive-ticks 240
-# --graphics enhanced --aa dlaa --resolution 2560x1440 --render local/end.png --render-fps 30
+# --graphics enhanced --aa dlaa --resolution 3840x2160 --render local/end.png --render-fps 30
+# The README uses all 194 frames at 30 fps. Crop 3680x2070 at (80, 0) to omit the controls,
+# then scale to 768x432 for WebP. Check that the sun is restored before the first drive tick.
 # No lap countdown. The output directory must be new. For a simulation check,
 # replace the graphics and render arguments with --headless.
 start 0 -0.41430035 -0.00018647 0.9101401 0.0 0.00769746 0.9999639 0.00370858 0 -0.9101066 0.008542 -0.41428357 0.0 -80.279759 26.00691714 -532.38377505 1.0 -68.257995 0.6406497 -31.07126775 0.0 0.0 0.0 0.0 0.0

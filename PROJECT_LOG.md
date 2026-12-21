@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1629](log/F1629.md) | 2026-12-21 | Keep sunlight consistent through the Washington Viper pileup |
 | [F1628](log/F1628.md) | 2026-12-20 | Fit new unlocks above the post-race heading |
 | [F1627](log/F1627.md) | 2026-12-20 | Archive the cold OpenCode cockpit captures to the HSE cloud |
 | [F1626](log/F1626.md) | 2026-12-20 | Measure the post-overlap frame budget and native coverage cost |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1572](log/F1572.md) | 2026-12-17 | Keep vehicle contact shadows aligned with scaled main passes |
 | [F1571](log/F1571.md) | 2026-12-17 | Check night light tiles and cockpit coverage at DLSS input resolution |
 | [F1570](log/F1570.md) | 2026-12-17 | Continuous sweep shares the hull's pose bounds |
-| [F1569](log/F1569.md) | 2026-12-17 | Check Shibuya opponent contact shadows in the DLAA and DLSS benchmark |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
