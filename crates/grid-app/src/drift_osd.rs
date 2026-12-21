@@ -107,6 +107,7 @@ pub(crate) struct Texts<'a> {
 #[derive(Default)]
 pub(crate) struct DriftOsd {
     started: bool,
+    last_live: Option<(u64, u64)>,
     smoothed: f32,
     previous: f32,
     bars: [f32; 2],
@@ -123,7 +124,6 @@ pub(crate) struct DriftOsd {
     close_drifts: i32,
     bonus: f32,
     exit: f32,
-    total: f32,
     /// The ring shake runs (+0x1E4 bit 2) and its random state (+0x20C;
     /// 0 stands for the unused seed).
     shaking: bool,
@@ -138,18 +138,51 @@ pub(crate) struct DriftOsd {
 }
 
 impl DriftOsd {
-    /// One frame. `dt` is seconds since the last frame.
-    pub(crate) fn update(&mut self, s: &Scorer, settings: &Settings, texts: &Texts, dt: f32, sink: &mut impl Sink) {
-        // Restart Race: the scorer starts again from zero.
-        if self.started && s.total < self.total {
-            // The box reset [D 0x6B8CE0] rolls the shown value down to 0.
-            let shown = self.shown;
-            *self = Self { roll_from: shown, ..Self::default() };
+    /// Do not interpret checkpoint reconstruction as live banks or failures.
+    /// A jump can discard an open combo without changing the banked score.
+    fn present(&mut self, clock: crate::race_hud::HudClock, s: &Scorer, settings: &Settings, texts: &Texts, sink: &mut impl Sink) {
+        let Some(dt) = clock.delta else {
+            return;
+        };
+        if let Some((segment, tick)) = self.last_live
+            && (segment != clock.segment || clock.tick < tick)
+        {
+            self.stop_shake(sink);
+            self.reset_max(sink);
+            if self.bonus > 0. {
+                sink.play("redflag", "bonus_off");
+            }
+            sink.show("multiplier_bag", false);
+            sink.text("points_text", "");
+            // Restart rolls the old value down to zero. A jump shows the
+            // retained score immediately, without replaying old bonuses.
+            let from = if segment == clock.segment { (s.total as i32) as f32 } else { self.shown };
+            *self = Self {
+                shown: from,
+                roll_from: from,
+                close_drifts: s.close_drifts,
+                smoothed: s.wrong_way.clamp(-1., 1.),
+                ..default()
+            };
+            self.start(texts, sink);
+            sink.text("points_total", &grouped(s.total as i64));
+            log_line!(
+                "osd_drift_reset segment={} tick={} restart={} total={} combo={}",
+                clock.segment, clock.tick, segment != clock.segment, s.total as i64, s.combo
+            );
+            for seg in SEGMENTS {
+                sink.play(seg, "on");
+            }
         }
+        self.last_live = Some((clock.segment, clock.tick));
+        self.update(s, settings, texts, dt, sink);
+    }
+
+    /// One live frame. `dt` is seconds since the last frame.
+    fn update(&mut self, s: &Scorer, settings: &Settings, texts: &Texts, dt: f32, sink: &mut impl Sink) {
         if !self.started {
             self.start(texts, sink);
         }
-        self.total = s.total;
         // The 2 s exit counts from the frame after the bank or fail.
         if self.exit > 0. {
             self.exit -= dt;
@@ -499,7 +532,7 @@ pub(crate) fn drive(
     event: Option<Res<DriftEvent>>,
     osd: Option<ResMut<Osd>>,
     labels: Option<Res<crate::pause_menu::Labels>>,
-    time: Option<Res<Time<Real>>>,
+    view: Res<crate::race_hud::HudView>,
     mut state: Local<DriftOsd>,
 ) {
     let Some(mut osd) = osd else {
@@ -521,9 +554,8 @@ pub(crate) fn drive(
         perfect: labels.get("osd_perfect"),
         ratings: event.settings.types.iter().map(|t| labels.get(&t.name)).collect(),
     };
-    let dt = time.map_or(0., |t| t.delta_secs());
     let before = (state.open, state.combo);
-    state.update(&entry.scorer, &event.settings, &texts, dt, osd.as_mut());
+    state.present(view.clock, &entry.scorer, &event.settings, &texts, osd.as_mut());
     // One line per combo change for the window smoke (hud_window_check.py --expect-drift).
     if (state.open, state.combo) != before {
         let digits = &DIGITS[state.multiplier_slot];
@@ -542,6 +574,7 @@ pub(crate) fn drive(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::race_hud::HudClock;
     use std::collections::HashMap;
 
     #[derive(Default)]
@@ -688,17 +721,53 @@ mod tests {
         let (mut osd, mut rec) = (DriftOsd::default(), Recorder::default());
         let mut s = Scorer::new(false, None, true);
         s.total = 500.;
-        osd.update(&s, &settings, &texts, 0.016, &mut rec);
+        osd.present(HudClock { segment: 0, tick: 800, delta: Some(1.) }, &s, &settings, &texts, &mut rec);
         rec.texts.insert("points_total".into(), "500".into());
         s.total = 0.;
-        osd.update(&s, &settings, &texts, 0.016, &mut rec);
+        osd.present(HudClock { segment: 1, tick: 0, delta: Some(0.016) }, &s, &settings, &texts, &mut rec);
         assert_eq!(rec.texts["points_total"], "0");
+        assert_eq!(rec.texts["numbers"], "500");
         assert!(rec.played("points_anim", "out"));
         // The rolled value counts back down to 0 [D 0x6B8CE0].
         for _ in 0..70 {
             osd.update(&s, &settings, &texts, 0.016, &mut rec);
         }
         assert_eq!(rec.texts["numbers"], "0");
+    }
+
+    #[test]
+    fn pause_freezes_the_roll_and_a_jump_discards_only_future_points_and_combos() {
+        let (settings, texts) = (settings(), texts());
+        let (mut osd, mut rec) = (DriftOsd::default(), Recorder::default());
+        let mut s = Scorer::new(false, None, true);
+        let live = |tick| HudClock { segment: 0, tick, delta: Some(0.1) };
+        s.total = 2000.;
+        osd.present(live(600), &s, &settings, &texts, &mut rec);
+        for _ in 0..120 {
+            osd.present(HudClock { delta: None, ..live(600) }, &s, &settings, &texts, &mut rec);
+        }
+        osd.present(live(606), &s, &settings, &texts, &mut rec);
+        assert_eq!(rec.texts["numbers"], "200");
+        // The intermediate checkpoint is older than the target.
+        s.total = 0.;
+        osd.present(HudClock { delta: None, ..live(250) }, &s, &settings, &texts, &mut rec);
+        assert_eq!(rec.texts["numbers"], "200");
+        (s.total, s.combo, s.combo_timer, s.close_drifts, s.last_close_bonus) = (1234., 2, 1., 1, 200.);
+        rec.take();
+        osd.present(live(400), &s, &settings, &texts, &mut rec);
+        for name in ["points_total", "points_total_echo", "numbers"] {
+            assert_eq!(rec.texts[name], "1,234");
+        }
+        assert!(!rec.played("redflag", "bonus"));
+        assert!(rec.shown[COMBO] && osd.shaking);
+        assert_eq!(rec.texts["multiplier_text!2"], "X2");
+        (s.combo, s.combo_timer) = (0, 0.);
+        rec.take();
+        osd.present(live(350), &s, &settings, &texts, &mut rec);
+        assert!(!rec.shown[COMBO] && !rec.shown["multiplier_bag"]);
+        assert!(rec.offsets.values().all(|v| *v == Vec3::ZERO));
+        assert!(!rec.played("multiplier_bag", "on"));
+        assert_eq!(rec.texts["numbers"], "1,234");
     }
 
     #[test]

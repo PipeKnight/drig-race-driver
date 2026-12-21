@@ -211,20 +211,26 @@ pub(crate) fn install_window_shots(app: &mut App) {
 /// screen's of the same time: `window-shot-<screen>-<t>.png`.
 pub(crate) fn install_window_shots_as(app: &mut App, screen: &'static str) {
     if !crate::settings::diagnostics().window_shots.is_empty() {
-        app.add_systems(Last, move |commands: Commands, time: Res<Time<Real>>, next: Local<usize>| {
-            window_shots(screen, commands, time, next)
-        });
+        app.add_systems(
+            Last,
+            move |commands: Commands, time: Res<Time<Real>>, next: Local<usize>, fade: Option<Res<crate::transition::Fade>>| {
+                let covered = fade.is_some_and(|f| f.loading || f.alpha() > 0.);
+                window_shots(screen, commands, time, next, covered)
+            },
+        );
     }
 }
 
-fn window_shots(screen: &str, mut commands: Commands, time: Res<Time<Real>>, mut next: Local<usize>) {
+fn window_shots(screen: &str, mut commands: Commands, time: Res<Time<Real>>, mut next: Local<usize>, covered: bool) {
     use bevy::render::view::screenshot::{save_to_disk, Screenshot};
     while let Some(&at) = crate::settings::diagnostics().window_shots.get(*next)
         && time.elapsed_secs() >= at
     {
         let name = if screen.is_empty() { String::new() } else { format!("{screen}-") };
         let path = crate::settings::data_dir().join(format!("window-shot-{name}{at:05.1}.png"));
-        println!("window_shot at_s={at} path={}", path.display());
+        // Keep intentional transition captures, but identify them at request time.
+        let overlay = if covered { " covered=true" } else { "" };
+        println!("window_shot at_s={at}{overlay} path={}", path.display());
         commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
         *next += 1;
     }

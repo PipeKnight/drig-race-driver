@@ -1135,7 +1135,7 @@ fn set_size(osd: &mut Osd, size: UVec2, images: &mut Assets<Image>, displays: &m
 /// Advances the animations and writes node transforms and material values.
 fn animate(
     osd: Option<ResMut<Osd>>,
-    time: Option<Res<Time<Real>>>,
+    view: Option<Res<crate::race_hud::HudView>>,
     mut transforms: Query<&mut Transform>,
     mut materials: ResMut<Assets<OsdMaterial>>,
     mut bound: Query<&mut OsdDraw>,
@@ -1143,7 +1143,7 @@ fn animate(
     let Some(mut osd) = osd else {
         return;
     };
-    let dt = time.map_or(0., |t| t.delta_secs());
+    let dt = view.and_then(|v| v.clock.delta).unwrap_or_default();
     let osd = &mut *osd;
     // Offset nodes whose translation an animation wrote this frame.
     let mut moved: Vec<Entity> = Vec::new();

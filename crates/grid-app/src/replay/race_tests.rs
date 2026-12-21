@@ -503,6 +503,60 @@ fn view_replay_plays_the_whole_race_from_the_results() {
     });
 }
 
+#[test]
+#[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS"]
+fn one_exit_tap_during_the_finish_reveal_or_loop_returns_under_black() {
+    use crate::{post_race::Stage, transition::Fade};
+    big_stack(|| {
+        // Tap on the request, under the preparation cover, during the
+        // opening fade, or while fading out at the loop boundary.
+        for frames_before_exit in 0..=3 {
+            let mut app = with_replay(race_app_with(DONINGTON, &["lac"], 1, true), DONINGTON);
+            for _ in 0..96 {
+                frame(&mut app);
+            }
+            let tick = ticks(&app);
+            app.insert_resource(Fade::clear());
+            app.world_mut().resource_mut::<Driving>().paused = true;
+            app.world_mut().resource_mut::<PostRace>().stage = Stage::FinishReplay;
+            app.world_mut().resource_mut::<Replay>().request(Kind::Full, Origin::Results);
+            let advance = |app: &mut App, dt| app.world_mut().resource_mut::<Fade>().advance_exact(dt);
+            for _ in 0..frames_before_exit.min(2) {
+                frame(&mut app);
+            }
+            let looping = frames_before_exit == 3;
+            if looping {
+                advance(&mut app, 1.);
+                {
+                    let mut r = app.world_mut().resource_mut::<Replay>();
+                    let player = &mut r.session.as_mut().unwrap().player;
+                    player.time = player.end;
+                }
+                frame(&mut app);
+            }
+            if frames_before_exit < 2 {
+                keys(&mut app).press(KeyCode::Escape);
+                frame(&mut app);
+                keys(&mut app).release(KeyCode::Escape);
+            } else {
+                advance(&mut app, 0.375);
+                let alpha = app.world().resource::<Fade>().alpha();
+                assert!(alpha > 0. && alpha < 1.);
+                tap(&mut app, KeyCode::Escape);
+                assert_eq!(app.world().resource::<Fade>().alpha(), alpha, "no cut on Exit");
+                assert!(replay(&app).session.is_some());
+                advance(&mut app, if looping { 0.625 } else { 1. });
+                frame(&mut app);
+            }
+            assert!(app.world().resource::<Fade>().is_black());
+            assert!(replay(&app).session.is_none() && replay(&app).owns_input());
+            assert_eq!(app.world().resource::<PostRace>().stage, Stage::FinishReplay);
+            assert!(!app.world().resource::<PauseMenu>().open);
+            assert_eq!(ticks(&app), tick);
+        }
+    });
+}
+
 /// A regular finish requests the recorded race before showing its results.
 #[test]
 #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS"]

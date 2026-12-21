@@ -10,6 +10,7 @@ Run under the GPU lock, with a Release developer build and a full game copy:
   py -I tools/race_day_window_check.py target/release/grid-app.exe local/rewind-01 --field midnight-random --rewind
   py -I tools/race_day_window_check.py target/release/grid-app.exe local/paired-01 --paired retire --rewind
   py -I tools/race_day_window_check.py target/release/grid-app.exe local/restart-01 --paired restart
+  py -I tools/race_day_window_check.py target/release/grid-app.exe local/gp-01 --drift-gp retire --check-audio
 
 The default changes an assist, retires, watches a replay and launches a
 different series with the menu keys. --finish drives the first race to
@@ -25,6 +26,8 @@ camera cycling and stepping in Full Replay after field retirement.
 With --paired retire it crosses a split twice per leg and checks the shared allowance.
 --paired restart adds a whole-event restart on the second grid and a third
 Flashback on the new first grid. The settings and captures live in a new directory.
+--drift-gp taps Exit once during automatic replay reveal (finish) or loop
+(retire), then checks the personal scoreboard and the return to Main.
 No global input or desktop capture.
 Image checks reject blank frames, not visual differences.
 With WGPU_VALIDATION=1 on Vulkan, require the Khronos layer and fail on its errors.
@@ -70,6 +73,11 @@ FIELDS = {
     "uphill-finish": ("illegal_touge", "tracks/japan/haruna/route_6", "350", "direction = uphill"),
     "midnight-random": ("illegal_touge", "tracks/japan/haruna/route_8", "sup", "direction = random"),
     "solo": ("time_trial", "tracks/europe/donington/route_0", "sup", ""),
+}
+
+DRIFT_GP = {
+    "retire": ("tracks/japan/yokohama_docks/route_0", "gto", "1280x720"),
+    "finish": ("tracks/japan/okutama/route_2", "cor", "1280x1024"),
 }
 
 
@@ -133,7 +141,9 @@ def read_log(pipe, log, events, rewind):
                                  "race_start_presentation ", "results_art board", "drive_assists ",
                                  "drive_autopilot ", "raceday_garage ", "results_shot ", "pipeline_warmup phase=Done",
                                  "drive_replay ", "drive_trial_event ", "drive_race_history ", "prototype_build ",
-                                 "drive_touge ", "results_art enter ", "window_shot at_s="))
+                                 "drive_touge ", "results_art enter ", "window_shot at_s=",
+                                 "drive_drift_scoreboard_pills ", "start_lights enabled=",
+                                 "screen_transition ", "race_start_drift_stage ", "drive_drift_event "))
                     or (rewind and line.startswith(("drive_sample ", "drive_flashback ")))
                     or "pause_input screen=" in line or "replay_input mode=" in line
                     or "Screenshot saved to " in line or FAILURE.search(line)):
@@ -144,7 +154,7 @@ def read_log(pipe, log, events, rewind):
 
 def exercise(process, events, out, args):
     deadline = time.monotonic() + args.timeout
-    automated = args.history or args.paired is not None or args.field is not None
+    automated = any((args.history, args.paired, args.field, args.drift_gp))
     hwnd = None
     history = []
     user = ctypes.windll.user32
@@ -227,8 +237,9 @@ def exercise(process, events, out, args):
         shutil.copyfile(out / name, out / dest)
 
     def garage_shot(dest):
-        # A cold garage can still be compiling when the first shot arrives.
-        # Select a request made after the cover lifted, not a delayed disk write.
+        # Compilation can finish just before a shot. The one-second reveal
+        # can still be in progress: accept only 'at_s=... path=...' requests
+        # without the 'covered=true' marker, not a delayed disk write.
         attached = next(i for i in reversed(range(len(history))) if "event=attach screen=" in history[i])
         if not any("pipeline_warmup phase=Done " in line for line in history[attached:]):
             expect("pipeline_warmup phase=Done ", 180)
@@ -395,6 +406,80 @@ def exercise(process, events, out, args):
         if not args.history:
             garage_shot(f"{series}-returned.png")
         return go - lights
+
+    def drift_gp():
+        route, car, _ = DRIFT_GP[args.drift_gp]
+        finish = args.drift_gp == "finish"
+        expect(fr"event=go type=drift_gp route={route} car={car} laps=1 opponents=0 ")
+        expect("event=attach screen=Loading")
+        expect(fr"race_start_drift_stage event=ready route={route} .*cue=DriftGPIntro\w* ", 180)
+        expect("event=attach screen=Race", 180)
+        window()
+        expect("phase=Reveal ", 180)
+        expect("race_start_drift_stage event=restored segment=0 ")
+        lights = int(expect(r"phase=Lights tick=(\d+)")[1])
+        go = int(expect(r"phase=Go tick=(\d+)")[1])
+        lights_log = next((line for line in history if line.startswith("start_lights enabled=true ")), "")
+        if not lights_log:
+            raise RuntimeError("Missing start-light timing")
+        seconds = float(lights_log.split("sequence_seconds=")[1])
+        if go - lights != math.ceil(seconds / 0.016) - 1:
+            raise RuntimeError(f"Unexpected hold: {go - lights} ticks for {seconds} s")
+        if finish:
+            expect(r"drive_trial_event .*type=finish .*laps=1 .*invalid_attempts=0$", 300)
+        else:
+            press_until(BACK, "action=open screen=Main", "pause opened")
+            retire()
+        start = expect(r"drift_scene=start .* score=(\d+) rival_score=(\d+)")
+        scores = tuple(map(int, start.groups()))
+        field = next((re.search(r" cars=1 rivals=(\d+) ", line) for line in history
+                      if line.startswith("drive_drift_event ") and "discipline=drift_grand_prix " in line), None)
+        banked = [row.groups() for line in history if (row := re.match(
+            r"drive_drift_event .* car=(\d+) banked score=(\d+) estimated=(\w+) status=(\w+)$", line))]
+        if not field or len(banked) != 1 + int(field[1]) or len(banked) < 2:
+            raise RuntimeError(f"Incomplete GP classification: {banked}")
+        # The staged rival is the last entrant, not the highest score.
+        if (banked[0] != ("0", str(scores[0]), "false", "Finished" if finish else "Retired")
+                or banked[-1] != (field[1], str(scores[1]), "true", "Virtual")
+                or (not finish and scores[0]) or not scores[1]):
+            raise RuntimeError(f"Unexpected staged scores: {scores} vs {banked}")
+        if sum(line.endswith(" stage=stats") for line in history) != int(finish):
+            raise RuntimeError("Only a GP finish should show Stats")
+        expect("drift_scene=Counting ")
+        for beat in ("Counted", "Result", "Done"):
+            row = expect(fr"drift_scene={beat} .*counts=\[(\d+), (\d+)\] player_wins=(\w+)")
+            if tuple(map(int, row.groups()[:2])) != scores or row[3] != str(scores[0] > scores[1]).lower():
+                raise RuntimeError(f"Wrong count or winner: {row[0]}")
+        expect("stage=finish_replay reason=drift_gp$")
+        expect(r"event=start kind=Full origin=Results .* frames=[1-9]\d* ")
+        if finish:
+            expect("event=fade_to_clear .*reason=post_race_replay$")
+        else:
+            expect("event=fade_to_black .*reason=post_race_replay_loop$")
+        # Release before the one-second transition finishes. A later exit
+        # in ordinary playback must not count as a successful early exit.
+        threading.Event().wait(0.35)
+        tap(BACK)
+        ack = expect(r"event=(exit origin=Results |finish_replay_ready|fade_to_clear )", 8)
+        if "exit origin=Results" not in ack[0]:
+            raise RuntimeError(f"Lost Exit during the automatic replay transition: {ack[0]}")
+        if sum("reason=post_race_replay_exit" in line for line in history) != int(finish):
+            raise RuntimeError("Exit must reverse the reveal or reuse the loop fade")
+        expect("command=Finalize stage=Scoreboard$")
+        expect(r"drive_drift_scoreboard_pills .*items=\[Continue, Replay, Restart\] focus=0 art=true$")
+        expect("results_art enter screen=DriftScoreboard .* done$")
+        expect(r"^results_shot .* art=on rows=[1-9]\d* screen=DriftScoreboard$")
+        shot("window-shot-results.png", "gp-table.png")
+        press_until(ENTER, "command=Continue stage=Scoreboard$", "leave scoreboard")
+        expect("event=exit screen=Race code=21")
+        expect("event=attach screen=Menu")
+        window()
+        if sum("action=open screen=Main" in line for line in history) != int(not finish):
+            raise RuntimeError("Replay input leaked to Pause")
+        saved_laps(7 + int(finish))
+        if args.check_audio:
+            check_audio(out / "drig-audio.wav")
+        return [go - lights]
 
     def paired_race():
         restart = args.paired == "restart"
@@ -615,6 +700,8 @@ def exercise(process, events, out, args):
     holds = []
     if args.field:
         holds = field_race()
+    elif args.drift_gp:
+        holds = drift_gp()
     elif args.paired:
         holds = paired_race()
     elif not args.navigation:
@@ -1040,6 +1127,7 @@ def main():
     mode.add_argument("--history", action="store_true")
     mode.add_argument("--paired", choices=("natural", "skip", "retire", "restart"))
     mode.add_argument("--field", choices=FIELDS)
+    mode.add_argument("--drift-gp", choices=DRIFT_GP)
     parser.add_argument("--rewind", action="store_true", help="rewind across Pause Restart or on each paired leg")
     parser.add_argument("--check-audio", action="store_true",
                         help="record and verify game audio during each race")
@@ -1055,7 +1143,7 @@ def main():
     if args.timeout is None:
         args.timeout = 2100 if args.field == "endurance-finish" else 720
     args.navigation |= args.first_visit
-    automated = args.history or args.paired is not None or args.field is not None
+    automated = any((args.history, args.paired, args.field, args.drift_gp))
     if args.navigation and args.check_audio:
         parser.error("--check-audio requires a race")
     out = args.out.resolve()
@@ -1079,9 +1167,13 @@ def main():
             encoding="ascii")
     event = ("type = legal_touge\nroute = tracks/japan/haruna/route_7\ncar = 350\n" if args.paired else
              "type = pro_tuned\nroute = tracks/europe/donington/route_0\ncar = sup\n")
+    resolution = "1280x720"
     if args.field:
         kind, route, car, extra = FIELDS[args.field]
         event = f"type = {kind}\nroute = {route}\ncar = {car}\n{extra}\n"
+    elif args.drift_gp:
+        route, car, resolution = DRIFT_GP[args.drift_gp]
+        event = f"type = drift_gp\nroute = {route}\ncar = {car}\nopponents = 0\n"
     (out / "settings.ini").write_text(
         "[update]\ncheck = off\n" if args.first_visit else
         f"[event]\n{event}"
@@ -1106,11 +1198,11 @@ def main():
         env.update(GRID_MENU_AUTO=ticks, GRID_MENU_AUTO_RACES="1", GRID_AUTOPILOT="1",
                    GRID_ACHIEVEMENTS_CHECK="1")
     # Stats and Results share a renderer; capture only the visible table.
-    env.update(GRID_RESULTS_SHOT="1.5", GRID_RESULTS_SHOT_SCREEN="results")
+    env.update(GRID_RESULTS_SHOT="1.5", GRID_RESULTS_SHOT_SCREEN="scoreboard" if args.drift_gp else "results")
     events = queue.Queue()
     log = out / "window.log"
     print(f"Race Day: sha256={digest} log={log}", flush=True)
-    with subprocess.Popen([args.exe.resolve(), "--data-dir", out, "--windowed", "--resolution", "1280x720"],
+    with subprocess.Popen([args.exe.resolve(), "--data-dir", out, "--windowed", "--resolution", resolution],
                           env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           text=True, encoding="utf-8", errors="replace") as process:
         reader = threading.Thread(target=read_log, args=(process.stdout, log, events, args.rewind), daemon=True)
@@ -1156,6 +1248,19 @@ def main():
         description = f"field ({args.field})"
         if args.rewind:
             description += " + two Flashbacks, Pause Restart and Results Replay"
+    elif args.drift_gp:
+        if args.check_audio:
+            cue = re.search(r"^race_start_drift_stage event=ready .*cue=(\w+) ", text, re.M)[1]
+            play, done = f"speech_intro event=play cue={cue} file=", f"speech_intro event=complete cue={cue}\n"
+            if (text.count(play) != 1 or text.count(done) != 1
+                    or not text.index(play) < text.index(done) < text.index("phase=Lights")):
+                raise RuntimeError("Missing or interrupted GP intro voice")
+        if ("command=Continue stage=Results" in text or "screen=Results " in text
+                or text.count("command=Finalize stage=Scoreboard") != 1):
+            raise RuntimeError("Expected only the GP personal board after Replay")
+        images += ["window-shot-tick-300.png", "window-shot-drift-counts.png",
+                   "window-shot-drift-scene.png", "gp-table.png"]
+        description = f"Drift GP ({args.drift_gp}), single-tap replay exit"
     elif args.paired:
         check_pair(text, out, args.paired)
         if args.rewind:

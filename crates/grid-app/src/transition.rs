@@ -243,7 +243,7 @@ const VIEW_CENTRE_Y: f32 = 307.908;
 const VIEW_HALF_HEIGHT: f32 = 475.861;
 /// `border_off` plays to this frame; `border_on` to 0 (0.3 s each).
 const BARS_OFF: f32 = 0.6667;
-const BORDER_SECONDS: f32 = 0.3;
+pub(crate) const BORDER_SECONDS: f32 = 0.3;
 
 /// A value keyed over time: linear between the keys, held outside them.
 fn keyed(keys: &[(f32, f32)], t: f32) -> f32 {
@@ -305,7 +305,7 @@ impl Borders {
         self.to >= BARS_OFF && self.elapsed >= BORDER_SECONDS
     }
 
-    fn advance(&mut self, dt: f32) {
+    pub(crate) fn advance(&mut self, dt: f32) {
         self.elapsed = (self.elapsed + dt.min(MAX_STEP)).min(BORDER_SECONDS);
     }
 }
@@ -313,7 +313,7 @@ impl Borders {
 /// Shows the overlay's letterbox bars on a front-end screen (after
 /// [`install`]). The original's screens draw their button help on the
 /// bottom bar (`component/overlay_helptext` is its child). The grid
-/// presentation removes them at the hand-over to the driving camera.
+/// presentation removes them before the driving HUD appears.
 pub fn borders(app: &mut App) {
     app.insert_resource(Borders::on());
 }

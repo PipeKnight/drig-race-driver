@@ -96,19 +96,15 @@ pub struct Driver {
     stack_rest: Option<Vec<(String, f32)>>,
     /// The layout last applied, for the `osd_stack` report.
     stack: Vec<&'static str>,
-    /// The best-lap row of a popup layout (`BestRow`).
-    best: BestRow,
 }
 
 pub fn drive(
     view: Res<HudView>,
     osd: Option<ResMut<Osd>>,
     mobile: Option<Res<crate::touch_controls::Mobile>>,
-    time: Option<Res<Time<Real>>>,
     advice: Option<Res<crate::speed_advice::SpeedAdvice>>,
     mut driver: Local<Driver>,
 ) {
-    let dt = time.map_or(0., |t| t.delta_secs());
     let Some(mut osd) = osd else {
         return;
     };
@@ -137,6 +133,9 @@ pub fn drive(
     osd.offset("object/minimap_main=minimap", Vec3::new(0., lift(MINIMAP_BOTTOM), 0.));
     osd.offset("object/dial_main=dial", Vec3::new(0., lift(DIAL_BOTTOM), 0.));
     osd.show(LAYOUT, !view.hidden);
+    let Some(dt) = view.clock.delta else {
+        return;
+    };
     for g in GROUPS {
         osd.play_once(g, "on");
     }
@@ -158,7 +157,7 @@ pub fn drive(
             osd.show(&format!("object/{kind}=driver_id_{i:02}"), false);
         }
     }
-    lap_group(&view, &mut osd, &mut driver, dt);
+    lap_group(&view, &mut osd, &mut driver);
     penalty_pill(&view, &mut osd, &mut driver);
     position_group(&view, &mut osd, &mut driver);
     dial(&view, &mut osd, &mut driver, dt);
@@ -364,7 +363,7 @@ pub const BEST_POPUP: f32 = 5.;
 /// The popup best-lap row (0x6B89C0) [D]: a best lap faster than the one
 /// last shown (the first counts) shows the row for [`BEST_POPUP`] s; the
 /// row is hidden before the first best lap.
-#[derive(Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct BestRow {
     shown: Option<f64>,
     timer: f32,
@@ -386,7 +385,7 @@ impl BestRow {
     }
 }
 
-fn lap_group(view: &HudView, osd: &mut Osd, driver: &mut Driver, dt: f32) {
+fn lap_group(view: &HudView, osd: &mut Osd, driver: &mut Driver) {
     let up = |id: &'static str| view.label(id).to_uppercase();
     let info = &view.lap;
     // The original's OSD timers read mm:ss.hh (race_hud::osd_clock); the
@@ -440,8 +439,7 @@ fn lap_group(view: &HudView, osd: &mut Osd, driver: &mut Driver, dt: f32) {
             Element::Best { popup } => {
                 osd.set_text(&title, &up("osd_best"));
                 osd.set_text(&value, &time(info.best));
-                // The OSD's clock stands while it is hidden (pause) [I].
-                !popup || driver.best.update(info.best, if view.hidden { 0. } else { dt })
+                !popup || view.best_popup
             }
         };
         osd.show(group, on);

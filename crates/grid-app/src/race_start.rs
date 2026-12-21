@@ -262,6 +262,7 @@ pub(crate) struct Presentation {
     elapsed: f32,
     approach: reveal::Playback,
     voice_holds: bool,
+    bars_cover_hud: bool,
     segment: u64,
 }
 
@@ -273,6 +274,7 @@ impl Presentation {
             elapsed: 0.,
             approach: reveal::Playback::default(),
             voice_holds: false,
+            bars_cover_hud: false,
             segment: 0,
         }
     }
@@ -299,13 +301,7 @@ impl Presentation {
             return None;
         }
         Some(if self.source.staged_pair {
-            match rival_driver {
-                Some(24) => "DriftGPIntro_Youichi",
-                Some(26) => "DriftGPIntro_Nobushige",
-                Some(27) => "DriftGPIntro_Kazuhiro",
-                Some(455) => "DriftGPIntro_Madoka",
-                _ => "DriftGPIntro",
-            }
+            rival_intro_cue(rival_driver)
         } else {
             "TougeIntro"
         })
@@ -325,6 +321,7 @@ impl Presentation {
         self.elapsed = 0.;
         self.approach = reveal::Playback::default();
         self.voice_holds = false;
+        self.bars_cover_hud = false;
         self.segment = segment;
     }
 
@@ -361,9 +358,29 @@ impl Presentation {
             || matches!(self.phase, Phase::Waiting | Phase::Prepare | Phase::Handoff(_)) && !head_cam
     }
 
+    // The HUD cue can precede the end of the pan. Let the bars clear
+    // before the cue, and respect their slower clock on a stalled frame.
+    fn release_bars(&mut self, bars: &mut crate::transition::Borders) {
+        let approaching = self.phase == Phase::Pan
+            && self.elapsed + crate::transition::BORDER_SECONDS >= self.source.hud_on;
+        if approaching || matches!(self.phase, Phase::FadeIn | Phase::PreLights | Phase::Lights) {
+            bars.slide_off();
+        }
+        self.bars_cover_hud = !bars.off();
+    }
+
     pub(crate) fn hud_hidden(&self) -> bool {
-        self.camera_locked() && self.phase != Phase::FadeIn
-            && (self.phase != Phase::Pan || self.elapsed < self.source.hud_on)
+        self.bars_cover_hud || (self.camera_locked() && self.phase != Phase::FadeIn
+            && (self.phase != Phase::Pan || self.elapsed < self.source.hud_on))
+    }
+
+    pub(crate) fn framed_reveal(&self, aspect: f32) -> Option<crate::camera::Shot> {
+        let mut shot = self.reveal_shot()?;
+        if self.stages_intro_actors() {
+            // The two world-space name panels can reach both edges at 16:9.
+            shot.fov = crate::camera::fit_width(shot.fov, aspect, 16. / 9.);
+        }
+        Some(shot)
     }
 
     pub(crate) fn intro_panel_frame(&self) -> Option<(crate::camera::Shot, f32)> {
@@ -607,6 +624,10 @@ fn advance(
     let dt = time.delta_secs().min(0.1);
     presentation.voice_holds = ready && voice.as_mut().is_some_and(|voice| voice.advance(dt));
     presentation.advance(dt, ready, head_cam, scene);
+    // A harness without the overlay has no system advancing the bars.
+    if fade.is_some() && (!borders.off() || presentation.bars_cover_hud) {
+        presentation.release_bars(&mut borders);
+    }
     if let Some(voice) = voice.as_mut() {
         if before == Phase::Prepare && presentation.phase == Phase::Reveal {
             voice.start();
@@ -651,9 +672,6 @@ fn advance(
             driving.runtime.ticks,
             time.elapsed_secs_f64(),
         );
-        if presentation.phase == Phase::PreLights {
-            borders.slide_off();
-        }
     }
 }
 
@@ -713,8 +731,18 @@ mod tests {
         // Pan enter 0x57A840 holds the field at S = 1 (throttle 0).
         assert_eq!(p.start_state(1), 1);
         p.advance(1.7, true, false, None);
+        let mut bars = crate::transition::Borders::on();
+        p.release_bars(&mut bars);
+        bars.advance(0.2); // a slow frame: the overlay clamps its step
         assert!(p.hud_hidden());
         p.advance(0.2, true, false, None);
+        p.release_bars(&mut bars);
+        assert!(p.hud_hidden(), "bars still cover the dials at the HUD cue");
+        for _ in 0..6 {
+            bars.advance(0.05);
+            p.release_bars(&mut bars);
+        }
+        assert!(bars.off());
         assert!(!p.hud_hidden() && p.camera_locked());
         p.advance(0.6, true, false, None);
         assert_eq!(p.phase, Phase::PreLights);
@@ -896,6 +924,12 @@ mod tests {
             assert_eq!(p.intro_cue(Some(24)), Some("DriftGPIntro_Youichi"));
             assert_eq!(p.intro_cue(Some(246)), Some("DriftGPIntro"));
             let opening = p.reveal_shot().unwrap();
+            assert_eq!(p.framed_reveal(21. / 9.), Some(opening));
+            let narrow = p.framed_reveal(5. / 4.).unwrap();
+            let width = |fov: f32, aspect: f32| (0.5 * fov).tan() * aspect;
+            assert!((width(narrow.fov, 5. / 4.) - width(opening.fov, 16. / 9.)).abs() < 1e-5);
+            assert_eq!(narrow.eye, opening.eye);
+            assert_eq!(narrow.rotation, opening.rotation);
             p.advance(0., true, head_cam, None);
             p.advance(0.1, true, head_cam, None);
             assert_eq!((p.start_state(0), p.start_state(1)), (3, 3), "{path}");

@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1632](F1632.md) | 2026-12-21 | Keep race HUD time aligned across Pause and Flashback |
+| [F1631](F1631.md) | 2026-12-21 | Accept a single replay exit during automatic reveals and loops |
 | [F1630](F1630.md) | 2026-12-21 | Trace crowd continuity across a camera cut and measure shared stance movement |
 | [F1629](F1629.md) | 2026-12-21 | Keep sunlight consistent through the Washington Viper pileup |
 | [F1628](F1628.md) | 2026-12-20 | Fit new unlocks above the post-race heading |

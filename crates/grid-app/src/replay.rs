@@ -1213,6 +1213,7 @@ pub fn control(
     {
         replay.request(Kind::Instant, Origin::Race);
     }
+    let exit = actions.pressed(Action::ReplayExit);
     if let Some((kind, origin)) = replay.request.take() {
         let fallback = crate::camera::Views::fallback();
         let views = cameras.as_ref().map_or(&fallback, |c| &c.views);
@@ -1246,7 +1247,11 @@ pub fn control(
             replay.exited = true;
         }
         *shifts = crate::input::ShiftQueue::default();
-        return;
+        // An automatic replay can receive Exit on the frame it opens.
+        // Handle it under the cover just installed, before showing any frame.
+        if !exit || replay.session.as_ref().is_none_or(|s| s.finish_fade != Some(FinishFade::Prepare)) {
+            return;
+        }
     }
     let Some(session) = replay.session.as_mut() else {
         return;
@@ -1259,6 +1264,18 @@ pub fn control(
         return;
     }
     if let Some(fade) = fade.as_mut() {
+        // Exit is an edge, not a held key. Keep it even during the first
+        // reveal and the loop boundary. A loop is already fading to black:
+        // redirect that fade instead of restarting it or showing frame one.
+        if exit && let Some(phase) = &mut session.finish_fade {
+            match phase {
+                FinishFade::Play | FinishFade::Reveal => {
+                    fade.fade_to_black(Speed::Normal, "post_race_replay_exit");
+                }
+                FinishFade::Prepare | FinishFade::Loop | FinishFade::Exit => {}
+            }
+            *phase = FinishFade::Exit;
+        }
         match session.finish_fade {
             Some(FinishFade::Reveal) if !fade.done() => return,
             Some(FinishFade::Reveal) => {
@@ -1279,12 +1296,7 @@ pub fn control(
         session.finish_fade = None;
     }
     let preparing = session.finish_fade == Some(FinishFade::Prepare);
-    if session.finish_fade == Some(FinishFade::Exit) || (!preparing && actions.pressed(Action::ReplayExit)) {
-        if session.finish_fade == Some(FinishFade::Play) && let Some(fade) = fade.as_mut() {
-            fade.fade_to_black(Speed::Normal, "post_race_replay_exit");
-            session.finish_fade = Some(FinishFade::Exit);
-            return;
-        }
+    if session.finish_fade == Some(FinishFade::Exit) || exit {
         let origin = session.origin;
         driving.paused = session.resume_paused;
         log_line!(

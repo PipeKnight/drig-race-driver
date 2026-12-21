@@ -88,6 +88,7 @@ struct Checkpoint {
     damage: Option<crate::damage_parts::Saved>,
     drift: Option<(Vec<grid_tools::drift::Entry>, u64, u64)>,
     touge: Option<crate::touge_event::Checkpoint>,
+    hud: Option<crate::race_hud::HudState>,
     /// Per car (the player's runtime, then the shared world's cars): the
     /// vehicle words, the deformation owner and the solver rows, moved out
     /// of the copied runtimes ([`Checkpoint::pack`]).
@@ -229,10 +230,11 @@ impl Checkpoint {
         damage: Option<&crate::damage_parts::DamageParts>,
         drift: Option<&crate::drift_event::DriftEvent>,
         touge: Option<&crate::touge_event::TougeEvent>,
+        hud: Option<&crate::race_hud::HudState>,
         bases: &mut Bases,
     ) -> Self {
         let words: Vec<Words> = cars_mut(driving).map(take_words).collect();
-        let mut c = Self::take(driving, trial, damage, drift, touge, false);
+        let mut c = Self::take(driving, trial, damage, drift, touge, hud, false);
         c.packed = Self::pack_words(&words, bases);
         for (r, w) in cars_mut(driving).zip(words) {
             put_words(r, w);
@@ -269,6 +271,7 @@ impl Checkpoint {
         damage: Option<&crate::damage_parts::DamageParts>,
         drift: Option<&crate::drift_event::DriftEvent>,
         touge: Option<&crate::touge_event::TougeEvent>,
+        hud: Option<&crate::race_hud::HudState>,
         after_change: bool,
     ) -> Self {
         Self {
@@ -296,6 +299,7 @@ impl Checkpoint {
             damage: damage.map(|d| d.checkpoint()),
             drift: drift.map(|d| d.checkpoint()),
             touge: touge.map(|event| event.checkpoint()),
+            hud: hud.cloned(),
             packed: Vec::new(),
         }
     }
@@ -360,6 +364,9 @@ impl Checkpoint {
         }
         if let (Some(mut event), Some(saved)) = (world.get_resource_mut::<crate::touge_event::TougeEvent>(), &self.touge) {
             event.restore(saved);
+        }
+        if let (Some(mut hud), Some(saved)) = (world.get_resource_mut::<crate::race_hud::HudState>(), &self.hud) {
+            hud.clone_from(saved);
         }
     }
 
@@ -607,6 +614,7 @@ pub fn install(
             FixedUpdate,
             capture
                 .after(crate::replay::record)
+                .after(crate::race_hud::tick)
                 .after(crate::damage_parts::tick)
                 .after(crate::drift_event::tick)
                 .after(crate::touge_event::tick),
@@ -676,6 +684,7 @@ pub fn capture(
     damage: Option<Res<crate::damage_parts::DamageParts>>,
     drift: Option<Res<crate::drift_event::DriftEvent>>,
     touge: Option<Res<crate::touge_event::TougeEvent>>,
+    hud: Option<Res<crate::race_hud::HudState>>,
     replay: Option<Res<Replay>>,
 ) {
     let flashback = &mut *flashback;
@@ -717,6 +726,7 @@ pub fn capture(
             damage.as_deref(),
             drift.as_deref(),
             touge.as_deref(),
+            hud.as_deref(),
             &mut flashback.bases,
         );
         // The first holds the shared copies of the packed words; the second
@@ -758,6 +768,7 @@ pub fn watch(
     damage: Option<Res<crate::damage_parts::DamageParts>>,
     drift: Option<Res<crate::drift_event::DriftEvent>>,
     touge: Option<Res<crate::touge_event::TougeEvent>>,
+    hud: Option<Res<crate::race_hud::HudState>>,
 ) {
     let Some(before @ (tick, ..)) = flashback.last else {
         return;
@@ -783,6 +794,7 @@ pub fn watch(
         damage.as_deref(),
         drift.as_deref(),
         touge.as_deref(),
+        hud.as_deref(),
         true,
     )
     .pack(&mut flashback.bases);
@@ -1017,12 +1029,16 @@ fn advance(world: &mut World) {
     let damage = world.contains_resource::<crate::damage_parts::DamageParts>();
     let drift = world.contains_resource::<crate::drift_event::DriftEvent>();
     let touge = world.contains_resource::<crate::touge_event::TougeEvent>();
+    let hud = world.contains_resource::<crate::race_hud::HudState>();
     world.resource_mut::<crate::Driving>().paused = false;
     let mut result = Ok(());
     while world.resource::<crate::Driving>().runtime.ticks < pending.target {
         let before = world.resource::<crate::Driving>().runtime.ticks;
         let mut step = || -> Result<(), String> {
             world.run_system_cached(crate::drive_tick).map_err(|e| e.to_string())?;
+            if hud {
+                world.run_system_cached(crate::race_hud::tick).map_err(|e| e.to_string())?;
+            }
             if damage {
                 world
                     .run_system_cached(crate::damage_parts::tick)

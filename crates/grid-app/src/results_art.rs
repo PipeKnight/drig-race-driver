@@ -2531,8 +2531,8 @@ fn results_bands() -> (f32, f32, f32) {
 /// art layout on narrower displays, around the same camera target.
 fn board_fov(screen: Screen, vertical_fov: f32, aspect: f32) -> f32 {
     const SCOREBOARD_ASPECT: f32 = 16. / 10.;
-    if screen == Screen::DriftScoreboard && aspect < SCOREBOARD_ASPECT {
-        2. * ((vertical_fov * 0.5).tan() * SCOREBOARD_ASPECT / aspect).atan()
+    if screen == Screen::DriftScoreboard {
+        crate::camera::fit_width(vertical_fov, aspect, SCOREBOARD_ASPECT)
     } else {
         vertical_fov
     }

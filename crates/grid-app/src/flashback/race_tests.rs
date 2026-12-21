@@ -14,10 +14,13 @@ fn with_flashback(app: App, route: &str) -> App {
     let mut app = with_replay(app, route);
     app.insert_resource(Flashback::new(Manager::new(rules::star_level(0.606), 2, false)))
         .init_resource::<Inputs>()
+        .init_resource::<crate::race_hud::HudState>()
         .add_systems(
             Update,
             (
+                crate::race_hud::tick.after(crate::drive_tick),
                 capture
+                    .after(crate::race_hud::tick)
                     .after(crate::replay::record)
                     .after(crate::drift_event::tick),
                 watch
@@ -62,6 +65,7 @@ fn drive_frame(app: &mut App) {
 
 fn state(app: &App) -> (Vec<u64>, String) {
     let (cars, mut rest) = digest(app);
+    rest.push_str(&format!(" hud={:?}", app.world().resource::<crate::race_hud::HudState>()));
     if let Some(d) = app.world().get_resource::<crate::drift_event::DriftEvent>() {
         rest.push_str(&format!(" drift={:?}", d.checkpoint()));
     }
@@ -229,6 +233,7 @@ fn check(case: &Case) {
     }
     // Exactly the state the race had at that tick.
     assert_eq!(Some(state(&app)), expected[target as usize], "restored at {target}");
+    assert!(app.world().resource::<crate::race_hud::HudState>().odometer > 0.);
     if checks_dirt {
         let dirt = app.world().resource::<Driving>().runtime.dirt();
         assert!(dirt > 0., "no Donington dirt at restored tick {target}");

@@ -78,6 +78,11 @@ are the same for both.
   - Dials → dial.
 - Mini Map and Dials are now real options: `[osd] minimap`, `[osd] dials` in docs/SETTINGS.md.
 - The old text HUD keeps only the heading (car / circuit / event) and the status lines.
+- The odometer, lap and best holds, split timers and wrong-way delay advance once per simulation
+  tick. Flashback restores them with the cars, then runs them up to the selected tick. A fresh
+  grid starts them from zero. The odometer measures this grid's distance, independent of profile
+  tracking. Pause and Replay freeze the dial animations and drift score roll. On jumping back,
+  the points box and combo read the restored scorer directly; a lost combo is not a bank or a fail.
 
 | Group | Port | Rule |
 |---|---|---|
@@ -639,8 +644,11 @@ and the port takes it as 0 [I].
 
 Ported (F814): `race_osd::lap_layout` (the table above), `race_osd::reflow` (build and append on
 the rest y read from dial2 by `Osd::children`/`Osd::rest`), `hours_minutes`/`minutes_seconds`
-and `BestRow` (the popup). `race_hud::LapStack` gives the format and the remaining time (the
-Le Mans clock scale). The selected Touge format determines the layout independently of the
+and `BestRow` (the popup). `race_hud::LapStack` gives the format and remaining time.
+Freestyle subtracts the trial's elapsed seconds from its configured limit. It starts at the
+full duration, follows Pause, Flashback and Restart, and uses `MM:SS` in the OSD and plain HUD.
+Only timed Le Mans applies the 24-hour clock scale.
+The selected Touge format determines the layout independently of the
 two-leg penalty state: Pro shows laps and time, Midnight only time. The port has no online
 or test-drive layouts (T 3/4). Each layout change prints `osd_stack groups=...`.
 [I] the race row shows only once the race clock runs (the original's update shows it from
@@ -1125,7 +1133,11 @@ on the replay's `NEXT` and `loop` links, and `overlay_fade_off_no_wait` around g
 (F1068). These are the normal 1 s overlay events. The port
 starts covered, prepares the first replay sample, and reveals it before advancing replay time.
 On loop or exit it holds the replay shot until the overlay is black; it then rewinds or returns
-to Results, respectively. Regular finishes without a recording use the shipped `no_replay`
+to Results, respectively. One Replay Exit press is enough during either
+transition. During reveal it fades back from the current opacity. During
+loop it keeps the running fade and goes to the board instead of rewinding.
+Before the first shot it can return immediately under the existing cover.
+Regular finishes without a recording use the shipped `no_replay`
 overlay pair (`quickest`, 0.5 s each), with the Results menu becoming active as reveal starts.
 Unattended results checks and builds without the overlay retain the direct handoff.
 Results' separate View Replay pill, the native Stats loop condition, special-event branches and

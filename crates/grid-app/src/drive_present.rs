@@ -485,7 +485,13 @@ pub(crate) fn drive_present(
     } else if let Some(scene) = drift_scene {
         let _ = cameras.exterior_view();
         (scene, "drift_results_sequence")
-    } else if let Some(reveal) = grid_presentation.and_then(race_start::Presentation::reveal_shot) {
+    } else if let Some(reveal) = grid_presentation.and_then(|grid| {
+        let aspect = match camera.1.as_deref() {
+            Some(Projection::Perspective(lens)) => lens.aspect_ratio,
+            _ => 0.,
+        };
+        grid.framed_reveal(aspect)
+    }) {
         // The reveal is outside the car even if the player saved head-cam.
         let _ = cameras.exterior_view();
         (reveal, "intro_reveal")
