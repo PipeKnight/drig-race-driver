@@ -17,6 +17,12 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
 
 ## bevy_render 0.19.1
 
+- G491. On Apple silicon Macs, `src/render_resource/sparse_buffer_vec.rs`
+  uploads dirty pages directly in at most eight writes. See
+  `metal_upload_ranges.rs` for the range planner. All targets retain a
+  dirty bit for a partial final page after growth or truncation. Exercise
+  both paths with `crates/grid-app/tests/metal_upload_ranges.rs`.
+
 - F1605: `bevy_core_pipeline/src/upscaling/node.rs` and
   `bevy_render/src/view/window/screenshot.rs` encode the output attachment
   pass even when the final blit pipeline is pending. Obtaining the attachment
@@ -224,6 +230,10 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
   the shared build seed (`tools/build_seed.ps1`).
 
 ## bevy_pbr 0.19.1
+
+- G491. In `src/render/mesh.rs` the GPU culling fast path on Apple silicon
+  Macs leaves bit-identical model-space bounds clean. It still updates
+  transforms and motion history. See the matching bevy_render change.
 
 - Upstream: crates.io `bevy_pbr` 0.19.1, crate sha256
   `244ae7d618b51a59c913c36b0564a295cd85ea91a5e777b542bb7bdb846a23d6` (the `Cargo.lock`

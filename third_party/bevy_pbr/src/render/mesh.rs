@@ -2599,8 +2599,18 @@ pub fn collect_meshes_for_gpu_building(
 
                                 current_input_buffer
                                     .set(current_uniform_index, prepared.mesh_input_uniform);
-                                mesh_culling_data_buffer
-                                    .set(current_uniform_index, mesh_culling_builder);
+                                // DRIG G491. Motion changes the transform, but usually
+                                // leaves the model-space bounding box untouched. Avoid
+                                // dirtying a whole page for an identical box. Compare
+                                // bits so even a signed-zero change reaches the GPU.
+                                if !cfg!(all(target_os = "macos", target_arch = "aarch64"))
+                                    || bytemuck::bytes_of(
+                                        &mesh_culling_data_buffer.get(current_uniform_index),
+                                    ) != bytemuck::bytes_of(&mesh_culling_builder)
+                                {
+                                    mesh_culling_data_buffer
+                                        .set(current_uniform_index, mesh_culling_builder);
+                                }
                             }
 
                             for entity in removed.drain(..) {

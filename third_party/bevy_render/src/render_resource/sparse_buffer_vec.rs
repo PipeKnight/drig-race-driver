@@ -1,6 +1,9 @@
 //! GPU buffers that support sparse updates if only a small number of elements
 //! have changed.
 
+#[path = "metal_upload_ranges.rs"]
+mod metal_upload_ranges;
+
 use alloc::sync::{Arc, Weak};
 use core::{
     iter, slice,
@@ -622,29 +625,18 @@ where
         self.values.reserve(new_len as usize - old_len as usize);
         self.values.resize_with(new_len as usize, T::Blob::default);
 
-        // This is a bit tricky. We want to set the dirty bits corresponding to
-        // all pages that we added, if any. First, we compute the index of the
-        // last page word before the append operation.
-        let old_final_page = self.index_to_page(old_len);
-        let old_final_page_word_index = old_final_page / PAGES_PER_DIRTY_WORD;
-        let old_final_page_in_word = old_final_page % PAGES_PER_DIRTY_WORD;
-
-        // Next, we set the bits corresponding to every page that we added to
-        // that final page word. Note that this might set bits corresponding to
-        // pages past the end of our buffer; that's OK as we ignore them.
-        if old_final_page_in_word != 0
-            && let Some(ref mut old_final_atomic_page_word) =
-                self.dirty_pages.get_mut(old_final_page_word_index as usize)
-        {
-            *old_final_atomic_page_word.get_mut() |= !((1u64 << old_final_page_in_word) - 1);
+        // A partial page also needs a dirty bit. In particular, growing
+        // from 64 pages to 64 pages plus one element needs a second word.
+        let first = self.index_to_page(old_len);
+        let last = self.index_to_page(new_len - 1);
+        let word = (first / PAGES_PER_DIRTY_WORD) as usize;
+        if let Some(bits) = self.dirty_pages.get_mut(word) {
+            *bits.get_mut() |= u64::MAX << (first % PAGES_PER_DIRTY_WORD);
         }
-
-        // Finally, we add any new page words, with all bits set.
-        let new_page_count = self.index_to_page(new_len);
-        self.dirty_pages.resize_with(
-            (new_page_count as usize).div_ceil(PAGES_PER_DIRTY_WORD as usize),
-            || AtomicU64::new(u64::MAX),
-        );
+        self.dirty_pages
+            .resize_with((last / PAGES_PER_DIRTY_WORD) as usize + 1, || {
+                AtomicU64::new(u64::MAX)
+            });
     }
 
     /// Truncates the buffer to the given length.
@@ -654,9 +646,9 @@ where
     pub fn truncate(&mut self, len: u32) {
         self.values.truncate(len as usize);
 
-        let page = self.index_to_page(len);
+        let pages = len.div_ceil(self.page_size());
         self.dirty_pages
-            .truncate(page.div_ceil(PAGES_PER_DIRTY_WORD) as usize);
+            .truncate(pages.div_ceil(PAGES_PER_DIRTY_WORD) as usize);
     }
 
     /// Writes the data to the GPU, either via a sparse upload or a bulk data
@@ -671,8 +663,12 @@ where
         let good_size = calculate_allocation_size(self.values.len());
         self.reserve(good_size, render_device);
 
-        if self.should_perform_full_reupload(render_device) {
-            self.write_entire_buffer(render_queue);
+        // DRIG G491. On Apple silicon use the CPU mirror directly. This avoids
+        // both staging a scatter dispatch and copying every clean page when
+        // more than 15% of pages changed. Resize still needs a full upload.
+        let direct = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+        if direct || self.should_perform_full_reupload(render_device) {
+            self.write_buffer_ranges(render_queue, direct && !self.needs_full_reupload);
         } else {
             self.prepare_sparse_upload(render_device, render_queue);
         }
@@ -701,29 +697,42 @@ where
             .should_perform_full_reupload(changed_page_count, self.values.len())
     }
 
-    /// Writes the entire buffer in bulk.
-    ///
-    /// This is the method used when a sparse update is not used, either because
-    /// the buffer resized or because too much data changed for a sparse update
-    /// to be worthwhile.
-    fn write_entire_buffer(&mut self, render_queue: &RenderQueue) {
+    /// Writes directly to the destination buffer in one or more contiguous runs.
+    fn write_buffer_ranges(&mut self, render_queue: &RenderQueue, dirty_only: bool) {
+        use metal_upload_ranges::{MAX_WRITES, upload_ranges};
+
+        let mut runs = [const { 0..0 }; MAX_WRITES];
+        let ranges = if dirty_only {
+            upload_ranges(
+                self.values.len(),
+                self.page_size() as usize,
+                self.dirty_pages
+                    .iter()
+                    .map(|word| word.load(Ordering::Relaxed)),
+                &mut runs,
+            )
+        } else {
+            runs[0] = 0..self.values.len();
+            &runs[..1]
+        };
+
         let Some(ref mut data_buffer) = self.data_buffer else {
             error!("Dirty sparse buffer should have created a data buffer by now");
             return;
         };
 
-        // SAFETY: We're just writing atomic data to the GPU. The worst that
-        // can happen is that we race with somebody, which is unfortunate
-        // but not memory-unsafe.
-        unsafe {
-            render_queue.write_buffer(
-                data_buffer,
-                0,
-                slice::from_raw_parts(
-                    self.values.as_ptr().cast::<u8>(),
-                    self.values.len() * size_of::<T::Blob>(),
-                ),
-            );
+        let stride = size_of::<T::Blob>();
+        // SAFETY: AtomicPodBlob is a transparent array of initialized AtomicU32
+        // words. The exclusive borrow prevents concurrent mutation during upload.
+        let bytes = unsafe {
+            slice::from_raw_parts(
+                self.values.as_ptr().cast::<u8>(),
+                self.values.len() * stride,
+            )
+        };
+        for range in ranges {
+            let start = range.start * stride;
+            render_queue.write_buffer(data_buffer, start as u64, &bytes[start..range.end * stride]);
         }
 
         // Mark all pages as clean.

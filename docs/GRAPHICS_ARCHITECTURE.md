@@ -1173,6 +1173,48 @@ Average run means over ticks 500–5350. Process CPU uses one-second stats windo
 
 **Images.** Run each arm separately to tick 1800 on each circuit with F9 off, interpolation off and one tick per frame. Capture ticks 178, 200, 366, 423, 548, 720, 784, 922, 1092, 1145, 1260, 1282, 1443, 1510, 1620 and 1645. All 32 pairs matched tick, interpolation, view and logged camera and vehicle poses. Median 8×8 luminance SSIM outside the top 400 and bottom two rows was 0.99136 / 0.99162. Compared the lowest scores (720 / 1620) and highest mean luminance offsets (548 / 1443) visually. No apparent missing geometry or loss of image detail in those samples. This does not establish parity throughout motion.
 
+#### Direct mesh page uploads on Apple silicon (G491)
+
+**Scope.** Bevy keeps two CPU mirrors for mesh inputs and local culling bounds. Moving a car changes its transform but rarely its local box. G491 leaves bit-identical bounds clean on the existing-instance fast path, checks every component including signed zeros and still updates motion history. New instances, changed layers and changes of culling mode keep the normal initialization path.
+
+On arm64 macOS, send consecutive dirty pages directly to their original offsets. Merge across at most one clean page and use one full write on allocation, reallocation or a ninth disjoint run. Keep the CPU mirror authoritative. The two 256-element page types contain 24 KiB of input data and 8 KiB of bounds. No new command buffer or compute dispatch is required. Other targets keep Bevy's normal choice between full writes and GPU scatter. On all targets, growth and truncation now retain a dirty bit for a partial last page, including a one-element page at the start of a new 64-page word. No change to shading, geometry detail, resolution, camera interpolation or MetalFX history.
+
+**Screens.** Base 81bfc971. Forty separate 1,820-tick drives across both tracks, excluded from the long comparison. Use the same binary for the control and each variant in a round. Run variants in reverse order on Donington.
+
+- Release `7c5bfd5d715d`. CPU-culling result batching, inline direct phase buffer writes, an extra 0.6 ms of allowance in the paired display deadline, batching with inline writes, then all three. The mesh collector actually used the GPU culling branch even with direct draws on the primary camera. The Donington control spent its measurement window at plain vsync. No reliable gain from these combinations.
+- Release `bd8a34dcf57a`. Skip identical bounds, skip history writes for identical transforms, prefer full writes up to 2 MiB, then bounds with history alone and combined with full writes or a two- or five-wait pacing threshold. Sample the existing GPU culling fast path every 300 frames after frame 300. Only 4 of 3,505 / 3 of 3,139 sampled boxes differed in the controls (Istanbul / Donington). Skipping identical bounds alone lowered bounds traffic to 66 / 78 KiB per frame but normally invoked the scatter pass. GPU span increased from 17.08 to 18.47 / 16.84 to 17.61 ms. A 104.17 ms display gap at Istanbul tick 759 with the full-write experiment had a 0.04 ms acquisition wait and 82.86 ms from acquisition to first large commit. Its cause is unresolved.
+- Release `3df93169f3e7`. Try direct ranges for bounds with the equality check, for input alone, for both with the check, then combine the latter with history elision or inlining. The joint change cut preparation from 1.24 to 1.03 / 1.25 to 0.98 ms. Neither extra change consistently improved the camera tail.
+
+**Long comparison.** M4, macOS 15.7.7, Rust 1.99.0, Bevy 0.19.1, wgpu 29.0.4. Same `3df93169f3e7` instrumented release for both arms. Muted fullscreen BMW 320si on autopilot, 11 opponents, Enhanced, Temporal 1512×945 → 3024×1890, F9, 120 Hz FIFO latency 2 and automatic pacing. Change camera at 180 + 360k ticks and look back for 60 ticks at 360 + 360k. All 14 drives reached tick 5,400 with 15 changes, all five views, 14 rear views before the final tick, identical terminal pose and velocity per circuit and no reported focus loss. No missing drawable IDs or large commits in the comparison. A is G490. B uses both direct uploads and unchanged bounds suppression. Istanbul A/B, B/A, A/B. Donington B/A, A/B, B/A plus a fourth A/B pair after the camera tail worsened.
+
+Average run means over ticks 500–5350. Display FPS uses successive Metal presentation timestamps. Process CPU is a frame-weighted estimate from one-second windows, summed across threads. GPU span includes stalls. Upload volume counts just these two destinations. Preparation spans phase sort completion to the bind group stage. Pool camera intervals within −7 through +62 ticks of view changes, rear views and returns, ticks 100–5350.
+
+| Metric | Istanbul A → B | Donington A → B |
+| --- | ---: | ---: |
+| Display FPS | 59.18 → 59.25 | 58.94 → 59.06 |
+| Mesh inputs and bounds KiB/frame | 3,254 → 949 | 3,932 → 1,307 |
+| Mesh stage ms | 1.46 → 1.44 | 1.51 → 1.49 |
+| Resource preparation ms | 1.27 → 0.99 | 1.32 → 1.03 |
+| Process CPU ms/frame | 33.61 → 33.18 | 36.49 → 35.82 |
+| GPU span ms | 16.89 → 16.75 | 16.95 → 16.78 |
+| Wait for drawable ms | 1.42 → 1.23 | 1.64 → 1.70 |
+| Render start to large commit excluding acquisition ms | 7.92 → 7.65 | 8.22 → 7.85 |
+| Acquire to display ms | 32.26 → 31.98 | 32.51 → 32.23 |
+| Camera preparation p99 ms | 2.07 → 1.69 | 2.20 → 1.79 |
+| Camera display p99 ms | 25 → 25 | 25 → 25 |
+| Camera display p99.9 ms | 25 → 25 | 25 → 29.17 |
+| Camera intervals over 29 ms | 8/8,133 → 4/8,153 | 7/10,844 → 17/10,861 |
+| Camera intervals over 33.34 ms | 0 → 1 | 1 → 1 |
+| Camera maximum ms | 29.17 → 41.67 | 37.50 → 50.00 |
+
+**Limits.** Resource preparation improved in all seven pairs. The small FPS differences do not establish sustained 60 FPS. The second Donington B run had 14 one-second samples at plain vsync. Excluding that entire pair changes the mean wait from 1.66 to 1.50 ms but still leaves 2 versus 14 camera intervals above 29 ms. The 50 ms interval at tick 2722 had 13.78 ms between extraction start and render start, 10.51 ms in the mesh stage, 0.09 ms acquisition wait and 0.59 ms resource preparation. The 41.67 ms interval on Istanbul at tick 4357 had 31.21 ms GPU span. These observations do not locate the cause of the stalls.
+
+**Images.** Separate 1,910-tick runs. Use G487's 16 capture ticks, one simulation step per frame, interpolation and F9 off. Match tick, view, player and camera position and orientation in all 32 pairs. Median 8×8 luminance SSIM on rows 400–1887 was 0.99148 / 0.99314. Both minima occurred at tick 1620 (0.97157 / 0.96510). No obvious missing track or vehicle detail in those pairs. This does not establish parity in motion.
+
+**Extra timing check.** After the comparison, keep the same uploads and change only the paired deadline allowance from 0.7 to 1.3 ms. One 5,400-tick pair on Istanbul and two in opposite orders on Donington. All six completed without reported focus loss. Istanbul wait was 1.25 → 1.27 ms. Donington wait was 1.48 → 3.38 and 1.69 → 3.14 ms. Both modified Donington runs dropped to plain vsync for part of the window. Reject the timer change. At Donington tick 1293 one 125 ms presentation interval included 47.76 ms preparing resources and 42.76 ms in the bind stage, with a process load of only 0.45 cores and 0.08 ms waiting for a drawable. The trial does not prove that the deadline change caused that gap. Next, correlate worker scheduling and queue writes with the prepare and bind stages around cockpit entry. Keep the unmodified timing policy as the control.
+
+**Verification.** The new [range tests](../crates/grid-app/tests/metal_upload_ranges.rs) exercise 65,536 dirty masks, fragmentation, growth across a 64-page word and partial final pages. The Apple silicon readback test compares every tag after changes, an idle frame, reallocation, truncation and regrowth. The release measurements used local instrumentation. The final patch also corrects partial dirty-word tracking and removes all measurement hooks.
+
 ### 5. Acquire the drawable later only if the trace warrants it
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.
