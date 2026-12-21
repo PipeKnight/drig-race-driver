@@ -1426,16 +1426,20 @@ fn count_buffers(pending: Res<PendingCommandBuffers>) {
     with_acc(|a| a.enc_buffers += n);
 }
 
-/// Start backend encoding at pass boundaries on the main view. The extra
-/// sections only pay for themselves with workers to overlap the recording.
+/// Keep the explicit switch authoritative for both main-view and lamp
+/// splits. Only the main view can opt into the MetalFX default.
+fn overlap_enabled(default_on: bool) -> bool {
+    static SETTING: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    SETTING
+        .get_or_init(|| crate::dev::var("GRID_VIEW_OVERLAP").ok().map(|v| v == "1"))
+        .unwrap_or(default_on)
+        && bevy::render::renderer::parallel_finish_enabled()
+        && bevy::render::renderer::view_encoder_enabled()
+        && bevy::tasks::ComputeTaskPool::try_get().is_some_and(|pool| pool.thread_num() > 1)
+}
+
 pub(crate) fn overlap_view_encoding() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| {
-        crate::dev::var("GRID_VIEW_OVERLAP").map_or(cfg!(windows), |v| v == "1")
-            && bevy::render::renderer::parallel_finish_enabled()
-            && bevy::render::renderer::view_encoder_enabled()
-            && bevy::tasks::ComputeTaskPool::try_get().is_some_and(|pool| pool.thread_num() > 1)
-    })
+    overlap_enabled(cfg!(windows))
 }
 
 fn view_marker<const K: u8>(
@@ -1449,8 +1453,20 @@ fn view_marker<const K: u8>(
     let (entity, camera, type2) = view.into_inner();
     // Reuse the existing dependency edges, even when F9 is off. Split
     // before recording the marker so it stays with the following pass.
-    if K == K_C3_MAIN && type2 && overlap_view_encoding() {
-        ctx.split_view_encoder_with_overlap(true);
+    if K == K_C3_MAIN && type2 {
+        // Finish the prepass while recording the main draws. This moves
+        // CPU work forward without submitting any command buffer early.
+        #[cfg(target_os = "macos")]
+        let overlap = overlap_enabled(
+            cfg!(target_arch = "aarch64")
+                && camera.order == 0
+                && scaled.get(entity).is_ok_and(crate::spatial::Spatial::overlap_prepass),
+        );
+        #[cfg(not(target_os = "macos"))]
+        let overlap = overlap_view_encoding();
+        if overlap {
+            ctx.split_view_encoder_with_overlap(true);
+        }
     }
     #[cfg(target_os = "macos")]
     if matches!(K, K_C3_MAIN | K_C3_TRANSPARENT | K_C3_POST)

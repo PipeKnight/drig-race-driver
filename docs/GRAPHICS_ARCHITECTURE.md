@@ -1136,6 +1136,43 @@ GPU span fell in 11 of 12 pairs, including all six Donington pairs. Mean GPU sav
 
 **Next.** Capture a naturally slow pre-commit interval with low-overhead per-encoder timestamps in memory. Separate the last worker to start from the last worker to finish and correlate each with thread states. Test pacing against the same recorded workloads before more live comparisons. Monitor the fraction of camera-window intervals above 33.34 ms independently of mean GPU time.
 
+#### Overlap packed Temporal prepass encoding on Apple Silicon (G490)
+
+**Change.** At the main 3D pass boundary, start finishing the preceding encoder on Bevy's existing compute pool while the render thread records the main draws. Retain the encoder's slot and wait for every result at the usual join. The queue receives the same draws in the same order, in one submission. Keep the extra cockpit split before transparency. This changes neither MetalFX history nor camera interpolation, sample coverage, resolution or draw selection.
+
+The new default applies to the primary Type2 view on Apple Silicon with supported packed Temporal, shared view encoding, parallel finish and more than one compute worker. Recheck the scaler on each frame. Keep Spatial, float-only Temporal, secondary views, lamp replay and other platforms on their existing defaults. In a developer build use `GRID_VIEW_OVERLAP=0` for the previous path. Explicit `1` still opts into the broader overlap experiment, including lamp backing when present.
+
+**Question.** G489 saw a 47.56 ms encoder join. Was the render thread waiting for workers to start? Record monotonic timestamps, thread IDs and per-thread CPU in memory at extraction, render stages, task start and completion, join and first large Metal commit. Record presentation and GPU times with Metal callbacks. Write the records after the drive. Use thread CPU differences only within a single thread, since awaiting a task can resume on another worker. Compute presentation intervals on the drawable clock. Align acquisition to that clock with the measured clock offset.
+
+In the initial G489 control, the last finishing task started 0.075 / 0.071 ms after entering the join on average (Istanbul / Donington). The gap after its completion averaged 0.016 / 0.017 ms. Its work took 2.85 / 3.10 ms. At Donington tick 1208 it started after 0.03 ms and took 12.22 ms including 4.66 ms of thread CPU. That leaves time off CPU, with no evidence to distinguish blocking from preemption. The common cost was finishing one long encoder. Moving part of that work before the join shortens the critical path. The earlier 91.67 ms display interval did not recur in the controls, so its root cause remains open.
+
+**Comparison.** Base `7013a607`, local instrumented release `81a6258edb6c`, M4 on AC, macOS 15.7.7, Rust 1.99.0, Bevy 0.19.1, wgpu 29.0.4. G489 race setup, fullscreen Enhanced, Temporal before Type2, 1512×945 → 3024×1890, FIFO latency 2, automatic 120 Hz pacing, F9, muted BMW 320si on autopilot in slot 12 of 12. Change view at tick 180 + 360k and look back for 60 ticks at 360 + 360k. Three 5,400-tick pairs per track. A uses G489, O enables overlap on the same binary. A/O, A/O, O/A on both tracks, with separate screening runs interleaved. The primary view used scene colour without lamp backing, so the additional lamp splits were inactive. All 12 runs matched the final pose and velocity per circuit, completed 15 switches and 14 rear views before the final tick, and had no reported focus loss, missing drawable IDs or invalid GPU intervals in the comparison. Estimated external load ranged from 1.58 to 2.50 cores on Istanbul and 1.55 to 1.61 on Donington.
+
+Average run means over ticks 500–5350. Process CPU uses one-second stats windows. GPU span includes stalls through completion of the presentation buffer. Camera rows pool the union of −7 through +62 ticks around switches, rear views and returns, ticks 100–5350. Acquisition wait precedes the measured acquisition-to-commit interval.
+
+| Metric | Istanbul A → O | Donington A → O |
+| --- | ---: | ---: |
+| Display FPS | 58.81 → 59.25 | 58.98 → 59.23 |
+| Acquire to first large commit ms | 7.78 → 6.54 | 8.18 → 6.66 |
+| Pending encoder join ms | 3.01 → 1.52 | 3.36 → 1.58 |
+| Acquisition wait ms | 1.50 → 1.31 | 1.98 → 2.72 |
+| Acquire to display ms | 32.98 → 32.09 | 33.06 → 32.32 |
+| Process CPU ms/frame | 33.29 → 34.01 | 35.78 → 36.06 |
+| GPU span ms | 16.68 → 16.66 | 16.62 → 16.93 |
+| Camera pre-commit p99 ms | 11.90 → 10.16 | 11.89 → 9.94 |
+| Camera join p99 ms | 4.97 → 3.00 | 5.31 → 2.97 |
+| Camera joins over 5 ms | 70 → 1 | 251 → 0 |
+| Camera display p99 ms | 25 → 25 | 25 → 25 |
+| Camera display max ms | 41.67 → 33.33 | 41.67 → 33.33 |
+| Camera intervals over 29 ms | 37/8,084 → 7/8,143 | 25/8,123 → 31/8,167 |
+| Camera intervals over 33.34 ms | 2 → 0 | 3 → 0 |
+
+**Limits.** Pre-commit and acquisition-to-display time improved in all six pairs. Total CPU increased, and part of the saving moved to acquisition on Donington. All five camera intervals over 33.34 ms in A came from two runs. Two were near view changes on Istanbul and three after returning from rear view on Donington. The comparison does not establish a zero hitch rate. Outside those windows O had a 50 ms interval at Istanbul tick 2825. The first render stage took 15.0 ms, acquisition 0.1 ms, acquisition to commit 16.02 ms and GPU span 18.01 ms. Continue tracing scheduling in the mesh and resource preparation stages and presentation under background load. Sustained 60 FPS remains open.
+
+**Excluded.** One 5,400-tick run per track each with a separate three-worker encoder pool, the render thread no longer helping the global executor, or two or three shared workers alone. No consistent latency gain. Combining overlap and two shared workers over three runs per track reduced process CPU to 31.06 / 33.90 ms, but left two / four camera intervals above 33.34 ms. The latter four were in a run with about 3.56 cores of background work. The combination also had a 112.5 ms interval elsewhere on Istanbul. Keep the ordinary pool size.
+
+**Images.** Run each arm separately to tick 1800 on each circuit with F9 off, interpolation off and one tick per frame. Capture ticks 178, 200, 366, 423, 548, 720, 784, 922, 1092, 1145, 1260, 1282, 1443, 1510, 1620 and 1645. All 32 pairs matched tick, interpolation, view and logged camera and vehicle poses. Median 8×8 luminance SSIM outside the top 400 and bottom two rows was 0.99136 / 0.99162. Compared the lowest scores (720 / 1620) and highest mean luminance offsets (548 / 1443) visually. No apparent missing geometry or loss of image detail in those samples. This does not establish parity throughout motion.
+
 ### 5. Acquire the drawable later only if the trace warrants it
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.

@@ -185,7 +185,13 @@ impl PackedGrade {
 }
 
 impl Spatial {
-    // Split packed Temporal once, before transparency in the cockpit.
+    // The prepass can finish in parallel in every packed Temporal view.
+    // Re-evaluate the view on each frame to respect runtime fallback.
+    pub(crate) fn overlap_prepass(&self) -> bool {
+        self.temporal && self.packed.is_some() && !self.unsupported.load(Ordering::Acquire)
+    }
+
+    // One additional deferred split before transparency in the cockpit.
     // Keep the original three-boundary Spatial trial opt-in.
     fn split_at(&self, before_transparent: bool, setting: Option<&str>) -> bool {
         if self.unsupported.load(Ordering::Acquire) {
@@ -852,6 +858,26 @@ pub(crate) fn prepare_camera(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prepass_overlap_follows_temporal_fallback_in_both_camera_modes() {
+        let mut images = Assets::<Image>::default();
+        let size = UVec2::splat(32);
+        let mut fx = Spatial::new(default(), size, &mut images, None, true);
+        for interior in [false, true] {
+            fx.interior = interior;
+            fx.temporal = true;
+            fx.packed = None;
+            assert!(!fx.overlap_prepass());
+            fx.packed = Some(PackedGrade::new(size, &mut images, None));
+            assert!(fx.overlap_prepass());
+            fx.unsupported.store(true, Ordering::Release);
+            assert!(!fx.overlap_prepass());
+            fx.unsupported.store(false, Ordering::Release);
+            fx.temporal = false;
+            assert!(!fx.overlap_prepass());
+        }
+    }
 
     #[test]
     fn only_a_supported_packed_temporal_interior_splits_by_default() {
