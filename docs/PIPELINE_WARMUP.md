@@ -170,6 +170,14 @@ occasionally as the player approached them.
   because the keys come from the targets that exist, not from a list. The first time it sees a
   format it prints `blit_prewarm format=F keys=N`.
 - Test: `blit_prewarm::tests::colour_targets_get_replace_and_blend_keys_and_depth_or_integer_targets_none`.
+- **DX12/FXC limit (Q63).** Requesting the key early does not guarantee
+  completion before the 900-frame cap. In a Donington Enhanced window
+  on the RTX 4070, all ten frame-1 blits were still pending at render
+  frame 902, among 361 of 437 pipelines. Two stack samples after the
+  probe cameras appeared found `prepare_view_upscaling_pipelines`
+  parked in `block_on` for a pipeline task while eight workers were in
+  `D3DCompile` on render pipelines. The trace cannot identify which
+  blit key the caller awaited. See [the Q63 diagnosis](GRAPHICS_ARCHITECTURE.md#windows-and-android-measurement-notes-q63).
 - Side effect found [V] (A/B `hy-*`, `local/ab/lift.py`; `pipeline_warmup phase=… ms=` now prints the
   time since the warm-up started): without the block, the ~23 probe-view pipelines the Restore
   phase queues (pbr opaque/blend variants for the Hdr, MSAA-off face views, their tonemapping and
@@ -351,6 +359,13 @@ those mesh and material pairs, so their pipelines compiled mid-race and the part
   `FIRST_CASCADE_SIGNED_DEPTH_WITNESS`), and `shadow_layout::car_casters` kept only the player
   car's casters there, so the specimens never reached it. The filter now keeps specimens too.
 - Specimens are left out of the car reflection overlay's part list.
+
+After the row 393 change, a specimen needs `Fades` or an explicit
+`VisibilityRange` to compile the dithered form. `pane_slab::warm_specimens`
+registers both materials but does not copy `Fades` from the real pane.
+The real part can therefore warm the dithered pane copy while the
+dithered source material first appears during damage. The stock optics
+specimen uses an explicit range; see [the Windows glass comparison](GRAPHICS_ARCHITECTURE.md#windows-and-android-measurement-notes-q63).
 
 Row 283's census (`pipeline_missed_casters`) counted every ornament part absent from the shadow
 cascade lists. Most of them never enter a list by design: `NotShadowCaster` parts, and parts that

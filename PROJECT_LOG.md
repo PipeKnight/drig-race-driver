@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1642](log/F1642.md) | 2026-12-20 | Reduce cockpit transition cost and record Windows and Android frame-time trials |
 | [F1641](log/F1641.md) | 2026-12-21 | Identify duplicate spectators and pose loss in the Washington film |
 | [F1640](log/F1640.md) | 2026-12-21 | Trace Washington spectator lighting shadows and motion |
 | [F1639](log/F1639.md) | 2026-12-21 | Replay wind motion at the displayed race time |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1585](log/F1585.md) | 2026-12-18 | Check wind response on placed scenery meshes |
 | [F1584](log/F1584.md) | 2026-12-18 | Recheck disk growth and archive closed Shibuya captures |
 | [F1583](log/F1583.md) | 2026-12-18 | Compare track cloth steps with measured wind and upload timing |
-| [F1582](log/F1582.md) | 2026-12-18 | Share lamp cover diagnostic query data |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

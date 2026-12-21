@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1642](F1642.md) | 2026-12-20 | Reduce cockpit transition cost and record Windows and Android frame-time trials |
 | [F1641](F1641.md) | 2026-12-21 | Identify duplicate spectators and pose loss in the Washington film |
 | [F1640](F1640.md) | 2026-12-21 | Trace Washington spectator lighting shadows and motion |
 | [F1639](F1639.md) | 2026-12-21 | Replay wind motion at the displayed race time |

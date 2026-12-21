@@ -742,6 +742,1158 @@ The first Istanbul control included a 133.33 ms interval near tick 1714. A nearb
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.
 
+## Windows and Android measurement notes (Q63)
+
+See the [decisions and results](GRAPHICS_PLATFORM_RESULTS.md) and the
+[separate quiet-PC repeat list](GRAPHICS_PLATFORM_RESULTS.md#repeat-on-a-quiet-pc).
+
+### Vulkan daylight and presentation
+
+**Choose the executable before the backend.** On Windows, the `dlaa`
+feature enables Bevy 0.19.1's `dlss` and `bevy_render/raw_vulkan_init`.
+`initialize_renderer` then calls `create_raw_vulkan_instance` even for
+SMAA. On `919b7033756f` with the local timing controls, a request for
+`WGPU_BACKEND=dx12` reported `backend=Vulkan` on the RTX 4070. Exclude
+that run. Use the ordinary build for DX12, and require the actual
+`renderer adapter=… backend=…` line in every run. Compare on/off within
+one executable, backend, AA mode and resolution. A request alone cannot
+identify the API.
+
+**Check car reflections independently of atmospheric lighting.** The
+backend-pinned comparisons below used the static 128-pixel sky cube for
+cars. In `car_reflections::expected_adapter`, setting `WGPU_BACKEND`
+leaves the predicted device type unknown even when the actual adapter
+is discrete. The log says `source=wgpu-environment`, `level=static`
+and `fits=false`. This is a different choice from the daylight probe
+that G473 filters. Both arms still used the same reflections.
+
+For the normal RTX 4070 workload, leave the adapter variables unset.
+Check `source=vulkan-probe`, `backend=Vulkan`, `fits=true`, the original
+256-pixel cube and the active packed receiver. Keep the same face
+schedule for shots and timing. The number of reflection cameras varies,
+so the main view can occupy several schedule positions within one
+second even without a camera cut. Require exactly one main view per
+rendered frame and check that its summed positions account for the
+preceding views. Report these comparisons separately.
+
+**Interpreting the counters.** In eight 675-tick BMW smoke runs, the
+median number of pending command buffers per frame fell from 13 to 11
+with daylight reuse in SMAA and from 14 to 12 in DLSS Quality on each
+circuit. The GPU counters reported no bad or lost samples. These runs
+verify that the render path changed. They do not measure a speedup:
+two lost focus, and external load differed substantially.
+
+The start and end of the render schedule ran on the same thread for
+355 of 3,540 measured frames. Weight `GetThreadTimes` means by that
+sample count and compare them only to the same frames' wall time. Use
+`cpu_load × avg_ms` for process CPU milliseconds per frame, including
+the worker pool. `r_submit` includes collecting pending encoders. The
+normal graph calls `pending.take()` and `queue.submit()` in
+`bevy_core_pipeline::schedule::submit_pending_command_buffers`. Time
+them there; `FlushCommands::flush` is an explicit flush, and the final
+screenshot/readback submission is separate. Collecting pending encoders
+includes waiting for workers and does not measure total worker CPU.
+
+**Automatic adapter, Vulkan 1080p, dynamic car reflections.** On the
+RTX 4070 the ordinary 256-pixel path ran in all 16 windows. All 584
+retained reports (26,644 render frames) had three near views per frame,
+one far scenery view and the normal far sky cadence. All 72 matched
+seconds also matched on mirror and reflection workload. Reuse activated
+under the loading screen in all eight enabled runs. Both arms used
+the same `919b7033756f` measurement executable as the static test below.
+
+| Daylight reuse off → on | Matched / tick-aligned seconds | FPS | Stricter load subset | Handoff p99, ms |
+| --- | ---: | ---: | ---: | ---: |
+| SMAA | 40 / 102 | 40.88 → 42.53 | 20 seconds, +4.59% | 32.97 → 32.80 |
+| DLSS Quality | 32 / 102 | 49.15 → 49.34 | 17 seconds, +0.02% | 31.98 → 31.89 |
+
+SMAA gained in both orders (+5.45% AB, +2.21% BA), but Donington
+contributed only one BA second. The seven four-run groups were all at
+Istanbul (+4.47%). DLSS changed sign with order (+1.35%, −0.13%).
+Of eight same-setting repeats only four had at least five matched
+seconds; their median absolute FPS difference was 3.84%. The p99
+direction in each mode could change on removing one second. Graphics
+and memory clocks matched across all four interval boundaries in
+12 SMAA and zero DLSS comparisons. Do not rank GPU costs on that basis.
+External CPU load differed substantially between modes and from the
+static tests. These runs do not isolate the cost of changing reflections.
+
+None of the 6,561 frames met the 10 ms budget. With reuse enabled,
+render plus extraction took a median 23.82 ms in SMAA and 20.06 ms
+in DLSS. Even subtracting all of `r_encode` and `r_submit` left
+13.70 / 12.68 ms, above budget in 68/72 seconds (34/37 strict).
+This subtraction describes the remaining measured stages, not an
+achievable speedup. Mesh preparation through specialization, resource
+preparation and bind groups together took 9.17 / 8.70 ms.
+
+Only 0.53 / 0.36 ms fell *inside* the reflection camera markers
+(medians bounded by 0.38–0.92 / 0.24–0.75 ms allowing for rounding).
+The graph start to first camera marker took 2.12 / 1.46 ms. Another
+0.03 / 0.85 ms lay between the previous camera's last marker and the
+main camera's first. These intervals include work outside the markers;
+neither is a per-camera cost. Investigate preparation and the graph
+prefix before adding more main-view command buffers.
+
+**Automatic adapter, Vulkan 1440p, dynamic car reflections.** Both
+orders ran on both circuits. The switch took effect under cover. All
+16 runs passed the simulation and focus checks; only six pairs had
+comparable seconds. No Donington BA seconds survived. Of 588 reports,
+586 had the regular reflection schedule (30,945 render frames). In the
+unmatched Donington SMAA BA trial two adjacent reports had 24 and 23
+main camera records for 23 and 24 render frames respectively. This
+failed the full per-view check. Do not shift the markers to make them
+fit. Independently reconcile only the 23 already matched seconds, all
+from runs without that discrepancy.
+
+| Reuse off → on | AB / BA seconds (strict) | FPS | Strict change | Handoff p99, ms | All four clock readings close |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| SMAA | 9 / 1 (2) | 54.46 → 55.21 | +4.54% | 26.49 → 36.63 | 10/10 |
+| DLSS Quality | 10 / 3 (5) | 51.96 → 51.68 | −1.07% | 29.90 → 29.45 | 11/13 |
+
+Neither +1.38% nor −0.54% exceeds the median absolute 1.71% variation
+in four same-setting repeats with at least five seconds. SMAA also had
+two trial handoffs over 50 ms versus none. No frame of 2,470 met
+10 ms. With reuse, render plus extraction minus encode and submit
+still exceeded 10 ms in 7/10 SMAA and 12/13 DLSS seconds. This is a
+reason to repeat on a quiet machine, not a basis for a mode change.
+
+**Vulkan 1080p, static car reflections, daylight reuse off → on.** RTX 4070, driver 621.47,
+`919b7033756f` with measurement controls, single `dlaa` executable.
+BMW from slot 12 of 12, Enhanced + Type2, AutoNoVsync, 2,400 ticks.
+Both orders on each circuit. All 16 windows retained focus and had
+valid GPU timestamps. Of 209 aligned one-second pairs, 133 met the
+load limits, 102 also met the stricter limits. The table uses total
+frames divided by total time in matching windows. Percentiles use
+CPU handoffs in the overlapping ticks of each pair.
+
+| AA | Donington FPS | Istanbul FPS | Combined FPS | Frames ≤10 ms | Handoff p99, ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| SMAA | 73.42 → 75.13 | 73.57 → 75.05 | 73.49 → 75.09 | 2/4,731 → 20/4,835 | 19.00 → 18.82 |
+| DLSS Quality | 66.17 → 66.42 | 68.13 → 68.51 | 67.17 → 67.48 | 0/4,663 → 4/4,688 | 19.90 → 19.83 |
+
+SMAA gained in all four pairs. The median `r_submit` saving was 0.44 ms,
+`acquire` was level and `r_encode` grew by 0.18 ms. The median frame
+saving was 0.315 ms. The stricter subset gave 73.70 → 75.71 FPS.
+DLSS Quality changed direction with order (65.73 → 66.74 AB;
+68.27 → 68.05 BA). No repeatable DLSS throughput improvement here.
+On the default arm, render plus extract averaged over 10 ms in each
+matched second. Neither the main-world average nor the measured graph
+span exceeded 10 ms in any of them.
+
+For an order-balanced check, require the four launches on a circuit
+(AB and BA) to cover the same part of the race. Both the start and end
+ticks must each fit in a 15-tick range across all four launches. Each
+retained second contributes one comparison in each order. SMAA kept 19
+such groups (8 Donington, 11 Istanbul): **73.44 → 75.13 FPS**, with
+handoff p99 19.24 → 19.33 ms. DLSS Quality kept 23 groups (12 and 11):
+67.77 → 68.08 FPS. This is a sensitivity check on the same runs, not
+additional trials. The 64 part and glass damage events across the eight
+pairs, including their tick numbers, agreed between arms.
+
+**Vulkan image check, daylight reuse off → on.** Separate 1080p windows
+used one tick at most per frame with interpolation off and the same
+33 requested ticks per circuit and AA mode. Compare only identical
+recorded car and camera poses at the requested tick, with alpha 1.
+All 66 DLSS Quality pairs and 65 of 66 SMAA pairs matched. At Istanbul
+tick 925, the SMAA camera positions differed by 0.001 m on X and Y.
+The same mismatch recurred on one retry. Exclude that pair.
+
+All 66 hill-sector pairs matched. Both look-back and return sequences
+also matched on each circuit. The camera descended 14.23 m from ticks
+1460 to 1700 on Donington and climbed 17.62 m from 1325 to 1620 on
+Istanbul. Unamplified comparisons of the selected hill, cockpit,
+reverse and chase views showed no apparent lighting regression.
+These stills check appearance at the sampled ticks, not motion between
+them. The four pairs of runs agreed on 6,040 common samples of pose,
+velocity and deformation. The captures do not contribute timing data.
+
+**Vulkan 1440p, first pass.** All 16 launches completed with focus and
+valid GPU timestamps. Native SMAA used 2560×1440, DLSS Quality used
+1707×960 → 2560×1440. Only 47 of 176 tick-aligned seconds matched
+external load (19 strict). All 129 rejected comparisons differed by
+more than one logical CPU. Two reverse pairs changed from roughly 5–6
+external CPUs to 15. A third had no aligned seconds. Reuse activated
+under the cover in all eight default launches.
+
+| Mode | Circuit | Matched seconds AB / BA | FPS off → on |
+| --- | --- | ---: | ---: |
+| SMAA | Donington | 5 / 0 | 69.30 → 68.62 |
+| SMAA | Istanbul | 0 / 12 | 69.76 → 63.71 |
+| DLSS Quality | Donington | 9 / 0 | 63.09 → 58.54 |
+| DLSS Quality | Istanbul | 12 / 9 | 59.03 → 62.14 |
+
+These are observations, not a 1440p speed verdict. Even Istanbul DLSS
+changed direction with order. Render plus extract exceeded 10 ms in all
+47 comparisons in both arms. With reuse, just 1 of 1,117 SMAA frames and
+0 of 1,845 DLSS frames met 10 ms. The two fewer command buffers seen at
+1080p also showed up at 1440p.
+
+**Vulkan 1440p, adjacent reverse orders.** Run each circuit and mode
+in a BAAB or ABBA block. Keep the executable, tick limits and load tests
+from the first pass. All four combinations now had both orders: 68 of
+200 seconds matched (30 strict). The table shows frame-weighted FPS,
+plus the subset where the start and end ticks agree within 15 ticks
+across all four launches. A is off, B is the existing Windows default.
+
+| Mode | Matched seconds | FPS A → B | Strict FPS A → B | Four-launch groups | Four-launch FPS A → B | Handoff p99 A → B, ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| SMAA | 33 | 65.92 → 67.45 | 67.38 → 69.37 | 5 | 67.77 → 69.40 | 22.83 → 21.27 |
+| DLSS Quality | 35 | 59.54 → 60.13 | 58.61 → 58.81 | 9 | 59.79 → 60.37 | 24.20 → 25.03 |
+
+Median `r_submit` fell by 0.34 and 0.07 ms respectively; the median
+paired change in acquire was zero. Both modes improved in both orders
+at Donington but changed sign with order at Istanbul. The small DLSS
+throughput change did not improve the handoff tail. With reuse, just
+8/2,241 SMAA and 0/2,119 DLSS frames met 10 ms. Render plus extraction
+still exceeded budget in every matched second in both arms. The graph
+alone exceeded 10 ms in nine default SMAA seconds and none with DLSS.
+
+**Where GPU timing starts matters.** `gpu_ms + g_gap` spans the graph
+markers. In Bevy 0.19.1, the environment map downsample and filtering
+systems queue commands *before* `RenderGraphSystems::Begin`. Batched
+mesh copies also enter the pending list before that marker. With DLSS
+the graph span increased in 66/69 comparisons (median +0.54 ms), but the
+game PID's 3D engine utilization fell in both orders on both circuits.
+Neither establishes the cost of the missing work. Measure from ahead
+of the pending list as well, retaining the graph marker, and record
+board clocks. Queue writes, presentation and display time remain
+separate from either span.
+
+Eight Vulkan smoke windows checked the earlier timestamp on 4,741
+GPU frames. With daylight reuse, the median number of buffers before
+the graph fell from 2 to 0–0.029 per frame. The interval before the
+graph fell from 1.65–1.67 to 0.05–0.08 ms. The two measured intervals
+summed to `gpu_ms + g_gap` within 0.011 ms in all 71 reports. This
+verifies the timing boundary; these short runs were not load-matched.
+
+**1080p repeat with clock samples.** Same executable, both orders,
+16 new windows. There were 74 load-matched seconds out of 205 (37
+strict). SMAA went from 73.46 to 76.64 FPS over 38 comparisons. Across
+the original and repeat series, SMAA was faster in all eight pairs,
+with median `r_submit` savings of 0.32–0.59 ms per pair. DLSS Quality
+went from 63.98 to 65.74 FPS in the repeat but was faster in only six
+of eight pairs overall. In the repeat, 47 of 2,933 SMAA frames and 2
+of 2,384 DLSS frames met 10 ms with reuse.
+
+Sample NVML at the start and end of each second. In 20 of the 36 DLSS
+comparisons, the board with reuse reached P3 and a 5,001 MHz memory
+clock at one or both boundaries. The control reported P0 and 10,501
+MHz at both. In those 20 comparisons the graph took a median 0.645 ms
+longer with reuse. Only five comparisons kept **all four** graphics
+clock readings within 3% and memory clocks within 1% of each other;
+the median graph time there was 0.02 ms shorter with reuse. All 38
+SMAA comparisons met both clock conditions. These are endpoint samples,
+not continuous clock traces. They show an association with clock state,
+not proof that the graph itself changed or that clocks caused the change.
+
+**Distance to 10 ms.** The 322 matched seconds from the four Vulkan
+series all had a longer render-plus-extract interval than main-world
+work in the default arm. Subtracting the *entire* `r_submit` interval
+still leaves more than 10 ms in 305 seconds (178 of 188 strict). This
+is a budget calculation with the rest of the schedule held fixed.
+It does not predict the result of moving work between threads.
+
+| Repeat, default reuse | Render + extract | Meshes + prepare + bind | Encode + submit | Render + extract minus submit |
+| --- | ---: | ---: | ---: | ---: |
+| 1080p SMAA | 13.23 | 5.25 | 5.31 | 11.48 |
+| 1080p DLSS Quality | 15.11 | 6.50 | 5.54 | 13.26 |
+| 1440p SMAA | 14.86 | 5.97 | 6.03 | 12.26 |
+| 1440p DLSS Quality | 16.17 | 6.72 | 5.88 | 14.15 |
+
+Values are medians of per-second stage sums in ms/frame. These are
+wall intervals between schedule markers. `r_meshes` includes work from
+the start of the render schedule through specialization. `r_submit`
+includes collecting pending buffers. Only 2,262 of 22,162 render frames
+started and ended on the same thread, so thread CPU samples alone
+cannot identify how much of these intervals was spent waiting.
+
+**Repeatability check.** Compare A to A and B to B within each of the
+four series, circuit and mode, using the same tick and load limits.
+Among same-setting pairs with at least five accepted seconds, median
+absolute FPS changes were 2.51% (13 SMAA pairs) and 1.46% (12 DLSS
+Quality pairs). Absolute changes in median paired `r_submit` were
+at most 0.06 ms in SMAA, below every 1080p SMAA reuse saving. DLSS
+showed up to 0.165 ms of variation, enough to cover the 0.03–0.15 ms
+submit changes in its 1080p comparisons. The same-setting pairs reuse
+the original runs and sample different seconds; these are noise checks,
+not independent replications or confidence intervals.
+
+**Vulkan presentation feedback.** Four separate 675-tick smoke runs
+on the 165 Hz display used `AutoNoVsync` (actual Vulkan mode
+`IMMEDIATE`). `VK_EXT_present_timing` exposed first pixel *out*, not
+first pixel *visible*. Join `VK_KHR_present_id2` to the extracted frame
+ID at presentation, then look up the camera and tick after log drain.
+Compare consecutive nonzero timestamps only within the same swapchain,
+stage and clock domain. The driver returned stage-local nanoseconds.
+Do not subtract a CPU timestamp from them.
+
+Across ticks 100–550 all 1,587 IDs had complete reports, but 68 stage
+times were zero. [Vulkan defines zero as unavailable](https://docs.vulkan.org/refpages/latest/refpages/source/VkPastPresentationTimingEXT.html);
+it does not establish that the image was dropped. Excluding both
+intervals beside each gap left 1,450 of 1,583 intervals. None of the
+four streams was complete. The [timing properties counter](https://docs.vulkan.org/refpages/latest/refpages/source/VkPastPresentationTimingPropertiesEXT.html)
+changed across 838 usable intervals; the time domain ID, kind and
+domain list counter stayed fixed. No display FPS or latency comparison
+is based on these partial streams.
+
+Repeating separately with FIFO (Vulkan mode 2, 165 Hz, four
+1,810-tick runs) did not resolve the gaps. During ticks 430–1760
+all 5,566 IDs returned reports, but 436 timestamps were zero.
+Only 4,702 of 5,562 adjacent intervals remained. Of 20 paired camera
+events wholly inside the range, none had uninterrupted timestamps
+in both runs. Stop the presentation comparison in both modes.
+
+### DX12 correctness controls
+
+**DX12 activation check.** Two Donington smoke windows on the ordinary
+Windows build (RTX 4070, driver 32.0.16.2147) finished 675 ticks with
+matching poses. The default arm never reported reuse. Exclude both
+windows from G473 timing. In each, warm-up reached the 900-frame cap,
+then entered Restore. The `Done` messages reported 311.8 and 455.5 s.
+Of the longest reporting intervals (261.8 and 407.4 s), 260.7 and
+406.4 s fell inside `r_prepare`. That stage includes preparation of the
+upscaling pipelines. The log shows `Rgba16Float` blit keys queued early.
+
+A separate pipeline trace still had **347 of 437 pipelines pending**
+at render frame 902, including all ten blits queued on frame 1. Of the
+five environment filters, the two downsampling pipelines had left the
+queue; copy, radiance and irradiance had not. `sky_filter::reuse` requires
+an empty queue and all five ready. This rules out reuse at that point.
+Windows recorded an application hang after the probe cameras appeared.
+The trace ended before the first race tick, so it cannot identify the
+exact blocking call or establish the queue state of the earlier runs.
+
+**Restore stack samples.** A separate bounded run loaded Windows
+`d3dcompiler_47.dll` (FXC). At frame 902, 361 of 437 pipelines were
+pending, including all ten blits. The same worker was parked in
+`prepare_view_upscaling_pipelines` → `block_on` on an asynchronous
+pipeline task in both snapshots, 1.81 and 3.32 s after the water
+probe started. Its cycle count advanced by 42,451. Eight other workers
+each advanced by 3.03–3.07 billion cycles; all eight had `D3DCompile`
+under DX12 render pipeline creation in both samples. This establishes
+the blocking path in this run. It does not identify the exact blit,
+prove a deadlock, or time the earlier unprofiled waits. A fix must
+address the compilation backlog as well as avoiding a blocking frame:
+releasing the cover with hundreds of pending pipelines cannot validate
+daylight reuse or image quality.
+
+DXGI returned statistics after every successful Present observed after
+warm-up. Submission counters were consecutive. Of 343 and 316 adjacent
+queries, respectively, only 136 and 234 advanced `PresentCount` by
+exactly one. The others repeated the same count or jumped over counts.
+`PresentRefreshCount` differences alone cannot supply a complete set
+of per-frame display times.
+
+**DX12 with the SDK compiler.** With the same non-DLAA executable,
+set `WGPU_DX12_COMPILER=Dxc` and prepend the Windows SDK 10.0.26100.0
+x64 directory to the test process's `PATH`. Verify the loaded
+`dxcompiler.dll` and `dxil.dll` in each game process. Two separate
+1,810-tick traces used DX12 on the RTX 4070. Both reported daylight
+reuse under the cover. Frame numbers below use the render trace.
+
+| Circuit | Last of 10 blits left pending | Last of 5 filters left pending | Restore | Done | Warm-up |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Donington | 239 | 234 | 360 | 421 | 34.625 s |
+| Istanbul | 220 | 245 | 387 | 438 | 32.844 s |
+
+No traced requests remained outstanding at Done. The first cockpit
+view still coincided with 9 and 10 new requests respectively, including
+interior ownership and exterior receiver depth. Another alpha-blend
+request near the first camera change stayed pending for 8 and 9 frames.
+Queue exit does not by itself establish compilation success. These
+traces identify candidates for warm-up, not the cost of a camera cut.
+
+Four shorter DXC windows with DXGI feedback finished warm-up in
+24.4–29.8 s. Median pending command buffers fell from 13 to 11 on both
+circuits with reuse. Just 1,207 of 1,773 consecutive DXGI query pairs
+advanced by one Present. Separate this diagnostic from timing, and
+keep the earlier FXC results out of the DXC comparison. Neither the
+SDK search path nor the compiler override is a shipping requirement.
+
+**DX12/DXC timing and visual rejection.** The next 16 windows ran
+2,400 ticks each with native SMAA. The 58 matched seconds passed the
+clock checks, but the image check below failed. Treat these numbers
+as diagnostics of the affected build, not a basis for a speed claim.
+
+| Resolution | Seconds AB / BA (strict) | FPS off → on | Strict change | Submit saved | Encode added | Handoff p99, ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1080p | 25 / 8 (18) | 44.92 → 45.05 | −0.31% | 0.35 ms | 0.15 ms | 36.74 → 36.47 |
+| 1440p | 18 / 7 (9) | 41.97 → 41.92 | −1.17% | 0.64 ms | 0.29 ms | 47.45 → 43.31 |
+
+Submit decreased in 57/58 seconds, with a median acquire change of
+zero at both resolutions. FPS changed sign between orders at both
+resolutions. No measured frame in either arm met the 10 ms budget.
+
+All 66 DXC screenshot pairs matched camera and car poses. Both
+arms show misplaced car parts in chase and bonnet views, dark
+geometry across the cockpit and overlapping car bodies. Of 66
+comparisons to the Vulkan SMAA reuse control, 65 also matched poses
+exactly; exclude Istanbul 925. Examples visible without amplification:
+Donington 545, 1260, 1580 and 1590; Istanbul 1700 and 1740. Turning off
+daylight reuse did not remove the defect. These separate Vulkan and
+DXC builds alone do not isolate its cause.
+Repeating the DX12/DXC reuse arm with the same executable, switches
+and settings reproduced the faults at all six examples. The poses
+matched the first run at all 66 ticks. The misplaced geometry itself
+can vary: at Istanbul 1740 different parts of a car covered the same
+chase view on the two runs.
+`GRID_PERF_TEST=no_indirect` also left visible faults in chase, bonnet
+and interior views. That switch marks the viewer camera only. Bevy
+still preprocesses meshes on the GPU and other views can still use
+indirect draws. The viewer's counted-draw policy alone therefore
+cannot yet explain the pictures.
+
+The same non-DLAA binary rendered the six examples correctly with
+Vulkan, including a separate run without binding arrays. Disabling
+parallel overlap or the bind-group cache on DX12/DXC did not remove
+the faults. Keeping car parts separate changed which parts obscured
+the view, but still left misplaced geometry on both circuits. Each
+control matched the DXC run at all 66 poses. These are isolation
+tests; in particular, disabling car batching changes the draw list.
+
+**Indirect draw contract under investigation.** In Bevy 0.19.1,
+`BinnedRenderPhase::render_batchable_meshes` excludes DX12 from counted multi-draw
+even when the device advertises `MULTI_DRAW_INDIRECT_COUNT`. On that
+backend it submits the entire allocated batch range. In contrast,
+`prepare_preprocess_pipelines` selected the compacting writer using
+the feature bit alone. `build_indirect_params.wgsl` then skips empty
+batches and packs surviving commands at the start of each set. Only
+the prefix is valid. The GPU metadata clear resets visibility counts,
+not the indirect commands; `UninitBufferVec::clear` resets the logical
+length and a sufficiently large allocation is reused. A fixed-length
+reader can therefore reach commands left from an earlier use of the
+buffer. Check the same eligibility decision at shader specialization
+and draw time before drawing conclusions about DX12 performance.
+
+An isolated GPU readback used the actual Bevy parameter shader and
+synthetic visibility for two sets of three draws and a separate draw.
+The same buffers went from six visible set members to two, then zero,
+then six. On both DX12/DXC and Vulkan, the compact writer left four
+then six old nonzero commands beyond the valid prefix. The fixed
+writer zeroed those instance counts; the counted reader would have
+consumed only the valid prefix. This held for indexed and non-indexed
+draws in frustum, early, late and main variants. This reproduces the
+contract error independently of any game image. In [F1605](../log/F1605.md)
+changing the writer alone still left visible DXC defects.
+
+**DX12 draw offsets.** Disabling parallel encoder finishing or switching
+to the stock optics path still left overlapping cars and objects across
+the cockpit on DX12/DXC. The Vulkan stock-optics control had neither.
+Look below Bevy as well as at the compact/fixed draw contract.
+
+An independent wgpu 29.0.4 test drew 16 points to an integer target on
+the same RTX 4070. It mixed direct, indirect and multi-draw calls,
+indexed and non-indexed, with nonzero base offsets. It read back four
+values per point: vertex index, a named `let` from the instance input,
+the same member read from a local struct copy, and a helper reading the
+input struct. Vulkan matched all 64 values. On DX12/DXC, with indirect
+validation enabled:
+
+- In 12 draws the vertex index was correct, the named instance was
+  twice the expected value and the copy and helper returned zero.
+  For instance 97, the result was 194 / 0 / 0. The emitted HLSL
+  confirms that Naga adds `first_instance` when creating the named
+  value **and again** when reading it, but passes the unadjusted
+  struct to the copy and helper. The vehicle overlay and linear lamp
+  shaders also name an instance member before using it.
+- The four direct draws immediately after an indirect draw with the
+  same offsets as the previous direct draw lost **both** offsets.
+  They returned the raw index 2 (indexed) or 0 (non-indexed) and
+  instance zero. The DX12 command signature writes three root
+  constants. `ExecuteIndirect` resets them, while the HAL's cache
+  still remembers the last direct offsets. A repeated direct draw
+  can therefore skip the necessary rebind.
+
+A second test uses two instances per draw and a negative indexed
+base. Its first point uses index 11, base vertex −3 and first instance
+8. The original DX12 path returned `[8, 16, 0, 0]` instead of
+`[8, 8, 8, 8]`. After the intervening indexed indirect draw, the
+next direct draw repeats both bases. Check that point separately:
+correcting only the shader would leave raw index 11 and instance 0
+if the cache still suppresses the rebind.
+
+Test applying vertex offsets once to entry arguments before any
+expression, and mirroring the reset in the special-constant cache
+only for signatures that write those constants. Cross the switches
+independently, keep compute workgroup counts intact, and compare
+the same poses with a fixed writer. The readback isolates API errors;
+it does not establish how much of the in-game defect they explain.
+
+### Additional command boundaries
+
+**Additional view splits, Vulkan SMAA 1080p.** Keep F1619 overlap
+and its early Type2 split. Compare one extra deferred encoder boundary
+before transparency, one before post-processing, then both. Each row
+has its own controls and four pairs (two circuits, both orders).
+Positive time means a saving. Combined time is the median paired
+difference of `r_encode + r_submit + acquire`, in ms/frame.
+
+| Extra boundary | Matched seconds (strict) | FPS | Strict FPS change | Combined time saved | Handoff p99, ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Transparency | 27 (6) | 72.93 → 72.61 | 0.00% | −0.070 | 21.38 → 19.64 |
+| Post-processing | 36 (13) | 75.67 → 76.23 | −0.96% | −0.025 | 18.74 → 18.21 |
+| Both | 37 (22) | 74.51 → 73.53 | −0.90% | −0.140 | 19.88 → 20.05 |
+
+Median buffer counts increased by one, one and two as expected.
+The single-boundary FPS changes reversed with order. Both boundaries
+together were slower in both orders. Transparency alone reduced the
+handoff p99 in all four pairs, even when dropping any single paired
+second from the pool. Repeats with the same setting varied by up to
+3.07 ms. The apparent 1.74 ms improvement needs independent evidence.
+These results favour retaining the current Windows schedule.
+
+**Additional view splits, Vulkan DLSS Quality 1080p.** All 24 windows
+used 1280×720 input and 1920×1080 output. Same controls and time
+convention as above. The FPS change reversed with launch order in
+all three comparisons. One Istanbul post-processing pair had no
+matched seconds.
+
+| Extra boundary | Matched seconds (strict) | FPS | Strict FPS change | Combined time saved | Handoff p99, ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Transparency | 33 (16) | 68.78 → 68.42 | +0.21% | 0.000 | 22.58 → 21.64 |
+| Post-processing | 18 (3) | 61.74 → 60.86 | +0.07% | −0.025 | 21.72 → 22.73 |
+| Both | 38 (22) | 61.74 → 62.38 | −0.02% | +0.055 | 22.94 → 22.74 |
+
+Pooling can hide a regression in the individual pairs. The
+transparency split lengthened p99 in **each** pair by 0.50–1.20 ms,
+despite the shorter pooled p99. Handoffs over 25 ms rose from 4/2,214
+to 12/2,200. With both splits, p99 improved in three pairs, but
+worsened by 0.82 ms in the strict pool. Removing one matched second
+could reverse the pooled p99 result in every row. None of the three
+changes warrants a new Vulkan default. Even removing all submission
+time would leave render plus extraction above 10 ms in every matched
+second on both sides, holding the other stages constant.
+
+**Final graph submission.** In another 24 SMAA windows, 46,933 handoff
+intervals (ticks 430–2350) each contained one submission from the graph's
+pending list. The extra splits added 1, 1 or 2 deferred encoders, without
+adding submissions there. Time saved in `pending.take() + queue.submit()
++ acquire` was −0.037, −0.048 and +0.024 ms in 16, 18 and 19 paired
+seconds respectively. With both splits the apparent saving was +0.041 ms
+in AB but −0.001 ms in BA. These numbers exclude other queue users.
+
+**Why a split can appear to add 1.3 buffers.** In the DX12/DXC
+transparency comparison, one Istanbul pair had only one matched second.
+Its mean count rose from 10.0 to 11.3. The first `no visible cover`
+fallback left 6 of 25 render frames in the control report and 5 of 27
+in the split report. Without an opaque backing the two backing and
+two optical replay boundaries can all disappear. This predicts
+`11 − 4 × 6/25 = 10.04` and `12 − 4 × 5/27 = 11.26`. Both round to
+the observations. This is a reconstruction, not per-command DX12
+telemetry. Keep the failed count check in the results.
+
+Five fixed-step Istanbul controls used the same executable and camera,
+with `GRID_LAMP_AREAS=1`. For every tick 620–680, both DX12/DXC and
+Vulkan without bindless used the stock path. Both used encoded
+replay throughout that range with `GRID_LAMP_SMALL_PX=0`. Normal
+bindless Vulkan retained replay at the default threshold. Compare
+unique ticks: a driving tick can span more than one render frame.
+This isolates the existing small-cover decision from the new split.
+It does not explain the DX12 geometry defects.
+
+Only seven seconds matched in the DX12/DXC transparency test. FPS
+changed by +3.35% overall, +2.76% without the count outlier, and
+−2.26% in the two strict seconds. Handoff p99 rose from 48.05 to
+50.72 ms overall. Do not select a DX12 schedule from these data.
+
+The other two DX12/DXC trials also failed to show a repeatable gain.
+Post-processing alone had nine matched seconds, all at Donington,
+none strict. FPS rose 15.39% in AB but fell 7.23% in BA. With both
+splits there were ten seconds, nine in AB. FPS went from 50.99 to
+50.31 (−1.33%, strict −3.69%), handoff p99 from 31.13 to 34.82 ms.
+Excluding the one second with only 1.8 extra buffers instead of two
+gave −0.90%. The pair median passed the original count check. This
+second crossed glass damage around tick 1703, not the earlier cover
+threshold. Of 20 Istanbul reports containing the **first** fallback
+in the five DXC series, 18 fit the four-boundary model alone and two
+were compatible with one additional sky refresh.
+
+### Pipeline warm-up and camera changes
+
+**First cockpit view, Vulkan SMAA 1080p.** With no saved application
+pipeline cache, trace descriptor requests in separate 1,810-tick
+windows. Compare the current warm-up with either a covered interior
+view or stock and hidden reflection specimens. Each comparison uses
+the same control on its circuit. Count a move only for a unique match
+of label and descriptor fingerprint which left the pending set before
+the cover lifted. The fingerprint does not identify shader bytecode.
+
+| Circuit | Late requests: control / interior / reflections | Of those, at first cockpit entry | Covered interior frames / ms |
+| --- | ---: | ---: | ---: |
+| Donington | 10 / 0 / 9 | 9 / 0 / 9 | 12 / 308 |
+| Istanbul | 12 / 1 / 10 | 10 / 0 / 10 | 12 / 287 |
+
+The nine and ten first-entry requests appeared at ticks 1261–1267.
+They covered the shadow prepass, interior ownership, exterior envelope
+and receiver depth. All left the pending set one render frame later.
+With the interior preview, all 19 matching descriptors appeared and
+left the pending set within the covered cockpit phase. The chase view
+returned for 25 and 23 frames respectively before driving started.
+The reflection specimens moved only alpha-blended requests outside
+that entry. The remaining late Istanbul request with the interior
+preview belonged to an opponent at tick 1703.
+
+With independent copies of the same saved Vulkan pipeline cache on
+each circuit, all six windows reported `loaded`. The same 9 and 10
+first-entry fingerprints moved under cover with the interior preview,
+and none with reflection specimens. Late request totals were 9 / 0 / 9
+and 12 / 2 / 10 respectively. The 12 preview frames took 288 and 366 ms.
+
+With DLSS Quality (1280×720 to 1920×1080) and no application cache,
+the totals were 11 / 2 / 9 and 12 / 0 / 10. The preview moved all 9
+and 10 first-entry descriptors; reflection specimens again moved none
+of them. On each track only the `pbr_prepass_pipeline` fingerprint
+differed between the sets moved with SMAA and DLSS. Preview duration
+was 366 and 319 ms, followed by 23 and 22 restored chase frames.
+
+On DX12/DXC the totals were 10 / 0 / 9 and 11 / 0 / 10. Both trials
+moved an alpha-blended request that otherwise stayed pending for nine
+frames at ticks 234 and 232 respectively. Only the interior preview
+moved all 19 first-entry requests. It took 595 and 581 ms, then the
+restored chase ran for 67 and 57 frames. No new requests appeared at
+ticks 1410–1529 in any of these 24 traces. The DXC geometry faults
+still prevent using those runs to judge visual correctness.
+
+The phase durations are not paired loading-time differences. These
+instrumented windows establish which requests moved, not the size of
+a hitch or a steady-state FPS gain.
+
+**Automatic adapter with dynamic reflections.** Repeated all three
+variants with Vulkan chosen automatically on the RTX 4070 and the
+normal 256×256 near cube. In all 324 complete driving reports, 17,920
+render frames accounted for 53,760 near views (two scheduled plus the
+view-facing extra), 17,920 far scenery views, 5,971 far sky views and
+2,820 mirror views. The four sky faces differed by at most one draw
+within each report. No working views were active.
+
+| 1080p | Late requests: control / interior / reflections | First entry | Covered interior frames / ms |
+| --- | ---: | ---: | ---: |
+| Donington SMAA | 10 / 0 / 9 | 9 / 0 / 9 | 12 / 445 |
+| Istanbul SMAA | 11 / 1 / 10 | 10 / 0 / 10 | 12 / 299 |
+| Donington DLSS Quality | 11 / 0 / 9 | 9 / 0 / 9 | 12 / 324 |
+| Istanbul DLSS Quality | 12 / 0 / 10 | 10 / 0 / 10 | 12 / 395 |
+
+The interior preview moved all 38 first-entry requests into its own
+phase; reflection specimens moved none of those 38. The sole late
+request after preview was an opponent's alpha-blended mesh at tick
+1704. No new request appeared during ticks 1410–1529. The original
+chase view ran for 20–24 frames before motion in the preview runs.
+
+**Fading glass.** In nine Vulkan SMAA traces without the reflection
+specimens, a dithered `StandardMaterial` request on the second opponent
+appeared on the first crack or one frame later and left the pending
+set after one frame. It matched an existing warm-up specimen except
+for `VISIBILITY_RANGE_DITHER` in both shader stages. The faded pane
+copy was already covered; its descriptor differed only in material
+layout. The stock optics specimens moved the exact source descriptor
+under cover in all three trials (empty and loaded caches with static
+reflections, and automatic reflections). The six DLSS Quality traces
+and three non-bindless DXC traces already had their corresponding
+source variant before driving.
+
+In 15 separate Vulkan submission traces, each of two glass changes
+coincided with two frames of reduced overlap (one instead of five).
+In 14 starts those intervals were contiguous; in one the changes were
+three render frames apart and the normal count returned in between.
+All 15 had an extra two deferred buffers on frames +1…+3 relative to
+the first change. These counters do not identify a fallback reason.
+
+An independent fixed-step comparison with automatic reflections moved
+the same descriptor from tick 1703 to warm-up frame 70. There were
+no pending requests around either crack in the trial. Yet both runs
+lost the optical replay on ticks 1703–1706 and recovered it at 1707.
+Both also went from 59 routed windows to 58 and back, with the same
+pod and cover counts. `lamp_linear_trial::redirect` needs the new
+material binding; a compiled pipeline alone cannot make that binding
+available. In all 15 submission traces the reduced overlap coincided
+with fewer routed windows at the same pod and cover population.
+This is aggregate evidence, not a per-entity fallback trace. The
+five frames spanning the loss and recovery looked alike in the paired
+views. Donington retained replay throughout ticks 1690–1720.
+
+In the DXC outlier above, the control's 62 render frames included
+only the last of the four reduced-route frames; the trial's 60
+included all four. With one full sky refresh in each interval,
+`11 + (2 − 4)/62` and `13 + (2 − 16)/60` round to the observed 11.0
+and 12.8. The rounded reports also permit other refresh counts. Keep
+the original count test; there is no per-frame DXC submission trace.
+Comparing static with dynamic reflection controls, 34/38 first-entry
+fingerprints matched exactly. The other four were prepasses differing
+only in the vertex and fragment shader asset IDs. Keep the original
+fingerprints for within-configuration matches: asset indices alone
+cannot establish shader identity across processes.
+
+**Cockpit handoffs without the preview.** In the 64 Vulkan daylight
+timing runs and 24 additional SMAA split runs above, the first interior
+frame took more than 25 ms between consecutive swap-chain handoffs in
+88/88 runs. It was the slowest handoff of the entry window in 85.
+The median was 36.22 ms, versus 16.40 ms for the median of interior
+frames 12–23 after the cut. This is a within-run diagnostic across
+configurations and load levels, not an A/B estimate.
+
+The same pause recurred when returning to the interior from look-back.
+The standard event windows overlap by ten ticks: in 75/88 runs the
+look and return windows reported the very same frame as their peak.
+Keep the original windows for comparisons, but identify each turn
+by the adjacent eye quaternions (`abs(dot) < 0.5` within 12 ticks
+of the input). In separate windows 1410–1469 and 1470–1529, the first
+reversed frame had a median interval of 20.95 ms (9/88 over 25 ms);
+the first forward frame had 36.01 ms (88/88 over 25 ms). The six
+SMAA descriptor traces above had no new requests at that return.
+Moving first-use compilation alone cannot explain both peaks.
+For each run, subtract eight times the settled median (frames +12
+through +23) from the sum of the eight handoffs after each cut. The
+median excess was 2.13 ms after entry and 15.20 ms after return.
+The first entry handoff was longer than any of the following eight
+in all 88 runs. Measure the first frame separately from those eight:
+moving work out of the latter might leave the main hitch intact.
+
+**When the mirror resumes.** Add the 24 Vulkan DLSS split windows
+to the 88 above. From the first report, accumulate `render_frames`
+and count order −1 views in each interval. Require one main view per
+frame, with exactly as many main views in position 1 as mirrors in
+position 0. Fit two contiguous mirror intervals, allowing each of
+their four boundaries to move independently by up to six frames from
+the observed entry, reversal, return and exit. This is a reconstruction
+from counts, not a per-frame camera trace.
+
+In 111 of 112 windows exactly one schedule fit every report. It starts
+at entry, stops at look-back, resumes **one frame after** the forward
+view returns and stops at exit. One Istanbul run had both turn
+boundaries in one report and admitted two schedules. In the 111 unique
+fits, the first forward handoff was longer than the second in 109.
+Medians were 36.26 ms, 24.62 ms and 17.12 ms for first, second and
+settled. All 111 first handoffs exceeded 25 ms; 47 second handoffs
+did. `place_mirror` tests glass against the viewer frustum in `Update`,
+before Bevy updates frusta in `PostUpdate`. The timing fits that
+ordering. Removing work in the live mirror alone is unlikely to remove
+the first return stall.
+
+With dynamic reflections, the mirror and main camera move between
+schedule positions. Reconstruct the four far sky faces in their
+12-frame cycle (one every third frame), with the scenery face and
+three near faces every frame. A mirror in position 5 coincides with
+a sky face; otherwise it is in position 4. Check the main counts at
+positions 4–6 independently. Each of the 12 automatic-adapter traces
+admitted one phase and one mirror schedule, again 0 / 0 / +1 / 0.
+Eight of the 12 first entries and five returns coincided with a far
+sky face. A matching average face count need not mean identical work
+on the cut frame.
+
+There is an exception to the usual three near faces. `packed_far::view_face`
+returns `None` within 0.5 m of the cube centre, leaving only the two
+priority faces. In two later Istanbul traces, the main view appeared
+once at position 3 with exactly one fewer near view, no far sky and
+no mirror on that frame. The closest recorded eye positions at tick
+1500 were approximately 0.499 and 0.498 m from the car-local point
+(0, 0.5, 0). This fits the threshold; the logged transforms are rounded.
+Keep affected reports out of phase-controlled comparisons.
+
+**Mirror isolation, Vulkan SMAA 1080p.** In four additional pairs
+with static reflections, replacing the mirror image removed all
+1,220 mirror draws. Median first entry handoffs were 34.55 → 25.54 ms
+and first returns 32.18 → 30.54 ms. The second return handoff, where
+the mirror normally resumes, was 22.67 → 17.17 ms. Only one entry
+and no returns met the full load controls. Treat these numbers as
+diagnostic: the image changed, and the large first-frame pause and
+both image-data bursts persisted without the mirror.
+
+In the original 112 static-reflection runs, 220 complete ten-report
+blocks contained 30,795 mirror views. The median of block means was
+0.480 ms GPU time per mirror view, of which 0.023 ms was shadow work
+(largest block mean 0.037 ms). All had three cascade markers. Across
+256 individual reports with a mirror every frame, CPU encoding within
+its markers took a median 0.60 ms, including 0.14 ms for prepass and
+shadows together. The interval before the first marker can include
+the preceding camera's encoder finishes and is excluded. Skipping
+empty cascades would have to help largely outside the GPU shadow
+passes to recover substantial frame time.
+
+**Where the cockpit time goes.** The mirror is the order −1 Core3d camera.
+In DLSS the 4× opaque companion also has order −1, but runs
+`OpaqueCompanionGraph`. An order-only lookup among extracted cameras
+can return either camera. With the normal High shadow configuration,
+verify the mirror's Core3d counts against frames with nine shadow views
+instead of six. This check does not apply when suppressing mirror cascades.
+
+Identify a transition by a partial mirror count and one order-0 view
+per rendered frame across its two schedule positions. Compare the
+slowest render frame in that reporting window to the slowest in the
+next full mirror window. `rworst` has no frame ID, so this locates
+work around the transition without identifying the exact frame.
+
+| Transition | Paired windows in 88 runs | Median extra `r_meshes` | `r_queue` | `r_prepare` | Higher `r_meshes` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First cockpit | 76 | 5.00 ms | 0.40 ms | 1.90 ms | 74/76 |
+| Return after look-back | 86 | 5.55 ms | 1.80 ms | 3.35 ms | 82/86 |
+
+Both resolutions and both AA modes showed the increase. None of those
+162 transition maxima recorded a regular mesh upload. `r_meshes`
+includes extraction command application, asset and mesh preparation,
+view creation and specialization. When a camera stops, Bevy drops
+its per-view material pipeline IDs and shadow phases. Count what is
+rebuilt on reactivation before choosing a retention strategy.
+
+The 24 separate Vulkan SMAA runs timed `pending.take()` and
+`queue.submit()` by frame ID. On entry and return the camera stamp
+already preceded the previous handoff in all 48 cases. The interval
+to the next handoff exceeded the median of frames +12 to +23 by at
+least 13.70 ms; the largest increase for the two calls together was
+1.68 ms. This rules out the final graph submission as the main source
+of these pauses. It does not measure asynchronous encoder work that
+finished earlier.
+
+**Bounding the slow frame.** A render frame cannot start before the
+preceding `present_done` or its own camera stamp. It reaches `Clean`
+before the `present_done` system runs in Cleanup. Therefore the
+interval from the later stamp to handoff must cover at least
+`rworst.total − rworst.cleanup`, allowing 0.102 ms for rounding.
+Accumulate report boundaries by `render_frames`, widen both ends by
+two IDs and keep only a unique candidate at least two frames inside
+the nominal report. This is an inference; test it against per-ID
+stage traces. In the 111 unique schedules above it selects 55 entries
+and 53 returns. All had higher `r_meshes`, `r_queue` and `r_prepare`
+than the other frames in their report. Median excess `r_meshes` was
+5.16 and 7.75 ms. Only two of the selected returns were on Istanbul.
+These subsets favour pronounced stalls and cannot estimate a general
+speedup.
+
+**Repeat noise at the camera cut.** Pair each setting with its own
+repeat, using the same circuit, AA mode and resolution. Across 120
+static-reflection windows (the four daylight reuse series, six split
+series and batched mesh writes), the median absolute difference in
+first handoff was 3.48 ms at entry and 5.01 ms on return. Covering
+the whole event with matched load, including the handoff crossing the
+start and the last of the 24 sampled frames, retained just 12/60 and
+6/60 comparisons. Their medians were 1.69 and 1.34 ms. Subtracting
+the median of frames +12…+23 did not consistently reduce this noise.
+Keep the raw and baseline-adjusted values. These small control sets
+do not establish a universal cutoff for a useful improvement.
+
+### Cockpit target allocation
+
+In all 136 static-reflection Vulkan timing
+windows (112 plus 24 submission traces), the image event counter had
+two large bursts around the interior sequence: one at entry and one
+on return from look-back. `resize_mask` shrinks the three attachments
+to 1×1 outside the interior. Restoring the 2048² RGBA8 cabin depth
+and full output-size R16F ownership mask with `Image::new_target_texture`
+allocates 20,434 KiB of zeros at 1080p or 23,584 KiB at 1440p. The
+corresponding report totals were 20,646–20,815 and 23,767–24,521 KiB,
+including other images. These are CPU asset events, not measured GPU
+traffic. The shell's D32 attachment already has no source data.
+
+Bevy clones dual-world image assets during extraction. On a descriptor
+change `GpuImage::prepare_asset` creates a texture with those bytes.
+Both colour passes clear their attachments, including the white
+fallback for incomplete exterior depth. Test data-free targets with
+`copy_on_resize` off from the initial placeholder onward. Keep all
+dimensions, formats, handles, visibility decisions and clears. Check
+both transitions, the first visible frame, resizing and restart.
+
+Eight instrumented Vulkan 1080p windows with automatic reflection
+selection tested exactly this allocation change. Across four control
+runs there were eight bursts of 20,755–20,806 KiB. With no source
+pixels, the largest report in the same cut windows was 413 KiB.
+All eight runs had a unique mirror schedule, confirmed against
+per-frame data. The first handoff was the slowest render in its
+report at all eight entries, but only five returns. In the other
+three the slowest render was the next frame, when the mirror resumed.
+
+| First frame minus settled median, ms | Entry, original → no data | Return, original → no data |
+| --- | ---: | ---: |
+| Extraction | 6.18 → 0.09 | 6.07 → 0.13 |
+| Start through mesh preparation | 3.87 → 1.32 | 4.39 → 1.16 |
+| CPU handoff | 13.18 → 5.45 | 16.04 → 5.26 |
+
+These are medians of four traces per arm, not an FPS comparison.
+The extraction excess on turning away, when both targets shrink,
+was small in both arms (0.29 / 0.33 ms). The return still incurs
+queueing and resource preparation on the first frame and additional
+specialization on the second. Check uninstrumented handoffs separately.
+
+The longest **handoff** need not be the longest **render** above.
+In the first nine frames the median handoff peak changed from 31.25
+to 21.93 ms at entry and from 32.83 to 22.98 ms at return. In two
+of four trial returns the mirror frame was the longest handoff.
+Even including that frame and extending the search to 24 frames,
+the peak fell in all four traced pairs at both cuts. The paired
+median drops were 9.45 and 7.22 ms. These measurements include the
+cost of tracing. Preserve the peak, the sum of the first nine
+intervals and the settled median as separate checks.
+
+**Final allocation comparison without the stage trace.** The same
+release executable selected the original or empty targets, with the
+live 512×128 mirror and automatic 256 car cube. Sixteen pairs covered
+both circuits, both orders, 1080p and 1440p, SMAA and DLSS Quality.
+All 33,744 common simulation samples passed, allowing eight matched
+glass events in overlapping presentation intervals. All 32 schedules
+had one solution: the mirror resumed on the first entry frame but the
+second return frame. The analysis covered 69,875 render frames. All
+32 original image bursts (20,674–20,796 KiB at 1080p, 23,799–23,935
+at 1440p) disappeared. The corresponding trial windows peaked at
+1,085 and 1,060 KiB. At 1440p all eight Istanbul runs still showed
+a persistent ≥200 MiB GPU commitment step near first entry, in both
+arms. There was no such step in the 16 runs at 1080p.
+
+| Cut, all 16 pairs | First handoff medians, ms | Worst of 9 medians, ms | Paired peak saving, AB / BA | Worst of 24 lower | Handoffs >33⅓ ms in 24 frames |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Entry | 34.55 → 24.67 | 34.55 → 24.72 | 5.51 / 11.64 ms | 15/16 | 13 → 5 |
+| Return | 35.60 → 24.32 | 36.38 → 26.91 | 9.52 / 10.22 ms | 16/16 | 31 → 2 |
+
+These are descriptive medians across the recorded launches. Median
+paired peak savings were 10.49 and 9.54 ms; the corresponding absolute
+same-setting differences were 3.45 and 1.57 ms. In eight trial returns
+the longest handoff moved to the second frame. No first-frame win was
+lost when including the next eight frames in the maximum. The **sum**
+of nine fell in only 9/16 entries and 12/16 returns. Entry AB lost
+19.83 ms on this sum while BA gained 8.64 ms. This is not a uniform
+improvement across the sequence.
+
+No entry passed the full load match. Four returns did (one AB, three
+BA); all four had matching clock ranges and equal reconstructed view
+counts across opening and settled sequences. Only one matched the
+exact opening order, and none had equal mirror fractions over the
+surrounding one-second reports. The four peaks fell by a paired median
+7.04 ms, versus 1.24 ms absolute variation in three matched repeats.
+Only one return passed half load tolerances (4.57 ms lower peak).
+The allocation and extraction evidence is stronger than the timing
+estimate. The same opening reports remained compatible with eight
+sky refreshes in both arms: the allocation change is independent of
+the preview experiment below.
+
+| Driving intervals | Matched seconds (strict) | FPS | Strict change | Handoff p99, ms |
+| --- | ---: | ---: | ---: | ---: |
+| 1080p SMAA | 47 (21) | 65.87 → 66.26 | +0.98% | 23.23 → 22.52 |
+| 1080p DLSS Quality | 46 (18) | 59.53 → 59.69 | −1.02% | 22.84 → 24.54 |
+| 1440p SMAA | 19 (7) | 62.43 → 61.01 | −5.69% | 25.38 → 22.46 |
+| 1440p DLSS Quality | 35 (21) | 57.98 → 57.79 | −1.00% | 24.36 → 24.19 |
+
+The 1440p SMAA decrease occurred in both orders (−0.43%, −3.18%).
+Donington contributed only BA. Same-setting repeats with at least five
+seconds varied by a median absolute 0.90% at 1080p and 3.59% at 1440p
+(six repeats each). Retest the possible 1440p regression without other
+workloads. The change only replaces allocation on size changes.
+
+**Image checks on the frozen allocation trial (`919b7033756f` base).**
+The first series matched 232/232 pairs on both tracks at 1080p with
+SMAA and DLSS Quality. The second matched 138/138 more: SMAA and DLSS
+Quality at 1440p, DLAA and DLSS Balanced, Performance and Ultra
+Performance at 1080p. The second series sampled shadows off, low,
+medium and high across those cases, not every combination. In total
+there were 740 original images and 14,860 common deformation samples
+(6,040 + 8,820). Exact matches refer to camera, car and simulation
+state, not RGB identity. The requested and rendered frame IDs agreed
+for all 40 first transitions (16 + 24), including the return from
+look-back. This matters when the same simulation tick is drawn twice.
+
+Normal-scale review of the entry, return and overview sheets showed no
+visible loss of interior coverage, mirror content or body occlusion.
+One DLSS Performance trial showed the FPS overlay. Both logs confirmed
+the prepared 960×540 input and 1920×1080 output. The other verified
+DLSS inputs were 1707×960 for Quality at 1440p and 1114×626 / 640×360
+for Balanced / Ultra Performance at 1080p. Use the prepared dimensions
+for this check: the surface size alone does not establish the DLSS mode.
+
+**Resize, damage and restart.** In separate interactive Donington
+checks with the new targets, force the left mirror off and smash the
+windscreen. Resize in head view at ticks 1280 and 1380. Both SMAA and
+DLSS Quality reported 1920×1080 → 1536×864 → 1920×1080. DLSS prepared
+1280×720 and 1024×576 inputs for the corresponding outputs. Restart
+through the pause menu and drive the second race to tick 2400.
+
+| Mode | Restart tick | Head-view frames handed off, first / second race |
+| --- | ---: | ---: |
+| SMAA | 1857 | 397 / 389 |
+| DLSS Quality | 1803 | 240 / 261 |
+
+Both second races reached head view again at 1920×1080. Both runs
+exited normally with no image extraction or copy errors, GPU validation
+errors or lost/bad samples. SMAA logged lamp replay fallbacks for
+material identity and pending or failed pipelines. These runs check
+the target lifecycle, not frame rate or lamp replay coverage.
+
+**Preview and subsequent encoder work.**
+
+The first entry handoff also precedes a burst of additional encoders.
+In all 24 submission traces, subtract six ordinary deferred encoders,
+one per extra split and one per reconstructed mirror draw.
+The first interior frame had no excess; frames +1 through +8 each
+had two extra encoders. In separate traces the pending list was
+nonempty at offsets 0, 1, 3 and 5. The sky reuse check runs before
+the render queue processes new requests. A pending list on the prior
+frame resets history, after which two full filters must complete
+before reuse. This predicts exactly the eight offsets. Encoder counts
+alone cannot identify which commands ran.
+
+Six further SMAA windows recorded pipeline requests and command counts
+together. Both the control and staged filter repeated the offsets above
+on both tracks. Previewing the cockpit under the loading cover eliminated
+all four pending markers and all eight excess pairs at entry on both
+tracks. At Istanbul a later request still led to three excess pairs at
+ticks 1704–1707 in all three variants. Outside resets, every two-buffer
+event in the staged runs was followed by a one-buffer event: 11 pairs
+at Donington and 13 at Istanbul. No such pair appeared in either
+unstaged variant. The first handoff still precedes this extra work;
+measure it separately from the next eight.
+
+As a cross-check on runs without submission tracing, use only the
+reports containing frames +1…+8. Subtract ten buffers per frame,
+one per Core3d camera draw and one per native companion draw from the
+rounded total. Enumerate all remaining two-buffer counts compatible
+with the printed tenth. The control with reuse disabled fit two extra
+buffers per frame in all 25 such reports from 24 runs. Outside these
+windows SMAA can lose optical boundaries, so this is not a general
+refresh counter. In the first four untraced SMAA comparisons the
+control bounds always admitted eight refreshes, the preview bounds
+never did, and three pairs had disjoint ranges. This does not show
+which individual frames ran the filter.
+
+Outside cuts, 289 isolated two-encoder refreshes matched expiry,
+height or travel thresholds. Against the median of offsets −8…−5
+and +5…+8, `take + submit` rose by a median 0.135 ms, but only
+188/289 increased. These nearby frames describe the shape of the
+work, not a paired comparison of staged and whole filtering.
+
+### Binding creation and mesh uploads
+
+Six separate 1,810-tick profiling
+runs exercised chase, bumper, bonnet, cockpit and look-back. The
+timers surround group creation and its argument preparation, not the
+draw or GPU execution. These are means per frame with that path active.
+
+| Backend | Circuit and AA | Optical seed/merge groups | µs/frame | Type2 groups | µs/frame |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Vulkan | Donington SMAA | 4,436 | 30.23 | 15,540 | 115.97 |
+| Vulkan | Istanbul SMAA | 4,058 | 35.96 | 17,578 | 141.50 |
+| Vulkan | Donington DLSS Quality | inactive | — | 12,516 | 116.88 |
+| Vulkan | Istanbul DLSS Quality | inactive | — | 15,300 | 139.25 |
+| DX12/DXC | Donington SMAA | 4,520 | 14.87 | 15,834 | 564.40 |
+| DX12/DXC | Istanbul SMAA | 4,352 | 13.05 | 21,947 | 641.04 |
+
+The optical counts cover the non-jittered replay path only. Four
+resource keys recurred there. Type2 used 16 keys at Donington and 20
+at Istanbul, including the alternating history views. Offline replay
+of these IDs with a two-frame lifetime and a reset after an inactive
+frame found 8,462 possible optical hits and 60,862 possible Type2 hits
+on Vulkan. On DX12/DXC the corresponding counts were 8,790 of 8,872
+and 37,745 of 37,781. Compare only within a backend: the executables
+and load conditions differed. This only models reuse. Actual lookups
+must include the complete buffer
+range and layout, keep the current dynamic offset at draw time and
+release references as the owning images change. Measure the effect on
+frame time and retained memory independently for each pass.
+
+The six traces also give a cross-check for the experimental cache
+counters. With motion blur enabled, Type2 made 14 requests per active
+frame without softening (3,135 frames) and 17 with softening (3,225).
+The optical path made four on 4,263 frames and two on 157. Sample
+before the current frame. In consecutive 120-frame intervals, count
+hits and creations together and compare with the expected number of
+requests. Report full-rate intervals separately. A shortfall might
+mean a cheaper optical path, a skipped pass, an owner reset or a
+capacity bypass. A positive cumulative hit count alone does not show
+that reuse continued after a restart.
+
+**Eligibility.** The Le Mans 24 event runs a lighting timeline. In an
+Enhanced Vulkan window with staged updates requested, the sky mix changed
+as the clock advanced from 15:00 to 16:00. Neither daylight reuse nor a
+staged publication appeared in 2,550 ticks. The `timeline_lighting apply`
+line logs only the first sample; use `drive_time_of_day` to check progress.
+
+**Batched mesh writes, Vulkan SMAA 1080p, static reflections.**
+Four pairs supplied 36 load-matched seconds, 18 strict. F943 reduced
+median queue calls per frame from 167.05 to 1.0, adding a copy encoder.
+The `r_meshes` stage shortened in 33/36 seconds, by a median 0.27 ms
+(0.31 AB, 0.22 BA). All eight seconds matched across both orders saved
+time there. Median absolute same-setting differences in this stage
+were 0.02–0.09 ms across the four repeat pairs.
+
+FPS rose from 64.38 to 65.35 (+1.51%, strict +2.68%, AB +2.86%,
+BA +0.36%, same ticks across orders +0.74%). Same-setting repeats
+showed a median absolute 1.10% FPS change. Handoff p99 was
+21.45 → 20.89 ms. Only 2/2,334 → 0/2,370 frames met 10 ms. Process
+CPU time per frame did not consistently decrease. The original graph
+timestamps exclude the copy; measure from the start of the pending list
+and check the normal reflection workload before choosing a default.
+
+PDH process GPU `Total Committed` was a paired median 245 MiB higher
+with staging. Three of the four staged runs stepped up around cockpit
+entry and one already had higher commitment before entry. The four
+paired controls did not step up, but **10 of 28** same-binary 1080p
+controls with default switches did (1/14 Donington, 9/14 Istanbul).
+Across 80 static 1080p SMAA drives including other diagnostics, all 20
+post-warm-up changes of at least 200 MiB were increases of 255.91–259.95
+MiB. Nineteen fell in the report containing the first interior render
+ID and one in the preceding report. All persisted into the final five
+reports. No such step occurred in 16 static 1440p SMAA drives.
+This is consistent with Vulkan's 128–256 MiB device allocation blocks
+under `MemoryHints::Performance`. PDH does not identify an allocation
+or measure resident VRAM. Do not attribute a whole block to the mesh
+scratch or infer that removing CPU image data removes the GPU targets.
+
+Separate the first report after warm-up (which may straddle the end
+of loading) from later changes. In the 16 automatic 1080p daylight
+tests, seven of eight SMAA runs already reported 2,650–2,682 MiB at
+that boundary. The eighth began at 2,401 MiB and stepped up 258 MiB
+at entry. None of the eight DLSS Quality runs stepped up by 200 MiB
+after the boundary. All eight static SMAA cockpit-preview comparison
+runs also stayed below that change threshold.
+
+### Mobile profile on Windows
+
+In two 900-tick BMW races per track,
+`GRID_MOBILE_PRESET=1` selected Baseline, lean v4 and Type2. Baseline
+returns from `graphics::configure` before the atmospheric environment
+light is installed. Disabling paired spectator coverage does not disable
+the spectator cards. Both tracks reported populated billboards.
+
+| Track | Billboards | Queue writes/frame, direct → F943 | Matching common tick samples |
+| --- | ---: | ---: | ---: |
+| Donington | 16,165 | 247.1 → 1.0 | 666 |
+| Istanbul Park | 29,922 | 222.8 → 1.0 | 607 |
+
+These are medians of one-second counters after dropping two initial
+driving windows. Both final poses and velocities matched. The first
+Donington control varied between 480 and 720 render rows. This checks
+which paths are active, not throughput. A single queue write still has
+GPU copies and a staging allocation. Measure sustained cost at fixed
+resolution, refresh and comparable temperatures on the phone.
+
+The fixed 1280×720 proxy repeat reported zero generated probes in all
+four launches. Both circuits streamed cards using retained capacity.
+Direct writes per frame were 246.9 and 241.6 respectively, versus 1.0
+with staging. Peak scratch capacity was **8 MiB** on both circuits.
+It reached that size during the plain loading phase: a 4 MiB buffer
+was followed by a frame with 1,412 eligible copies at Donington and
+688 at Istanbul. Later driving reports peaked at 2,896 and 2,005 KiB
+of queued vertices per frame respectively. Scratch only grows. This
+short mobile proxy cannot establish a safe smaller limit: the longer
+Enhanced desktop Vulkan drives included a frame with 8,218 KiB queued.
+Queued vertices are counted before checking for GPU allocations and
+alignment. They do not measure physical memory traffic.
+
+The [F987 phone pair](../log/F0987.md) on an earlier lean build
+found 44 FPS median in both arms on Adreno 740. The single run per
+arm and the different build limit its use here. For fresh phone
+comparisons, verify the installed APK digest and device on both sides
+of each run, fix render rows and refresh, check OS thermal status as
+well as the in-game governor and compare the same lean switches.
+The byte stream still has to reach GPU memory. Count the transfer bytes
+and copies in addition to the queue calls.
+
+On the frozen v4 build, `perf_test version=1 event=apply` prints only
+the lean switches. `frame_stats perf_test=` also includes
+`,mipskip2_1024+1_0` from texture upload. Check both fields, the actual
+render and screen sizes and an unchanged camera throughout the timed
+window. For each report reconstruct elapsed ticks from its frame count,
+mean frame time and simulation rate. Check the sequence against periodic
+`drive_sample` positions and velocities. Use both ends of each interval
+to pair the same race section (within 15 ticks, 60–65 ticks/s and 250 ms
+of corrected elapsed time). The 120-call upload and card counters have
+their own boundaries; report them over whole groups, not as if they were
+measurements of those paired seconds.
+
 ## How to decide
 
 - Build the reference and candidate with the same locked toolchain. Use a single switchable binary when practical. Keep temporary probes, captures, original data and raw logs outside Git. Record revisions, settings, power, thermal state, background load and whether GPU timing is enabled. Run timing separately from compilation and capture.
