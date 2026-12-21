@@ -2292,6 +2292,65 @@ continuous transition into the existing group pose, keeping the other
 members' timing, hand attachments and replay seeks consistent. Compare
 at normal speed on a second route before adopting a change.
 
+### Washington: doubled people and lost gestures
+
+The F1640 review also shows a different failure behind the tracked
+hands. Use the complete F1638 capture PNGs, not just the edited crops.
+A spectator can have two silhouettes at the same time. When the nearer
+representation disappears, the surviving one can be in a different pose.
+Counting unchanged frames or checking clip boundaries misses both.
+
+The installed `generic/basic` profile in `anims/crowdDefs.xml` has two
+independent ramps. After lens scaling and placement bias, card coverage
+rises from 0 to 1 over 20–30 m. Mesh coverage falls from 1 to 0 over
+30–40 m. `crowd_population/standing_lod.rs` truncates each to a byte.
+In this Enhanced DLAA capture the single-sample card mask accepts a
+fully opaque texel at byte 115 (`0.45`), while a standing mesh passes
+at 128 (`128/255`). See `crowd_billboards.rs`, `crowd_preview.wgsl`
+and `install_distance_prepass` in `crowd_preview.rs`. Thus the interior
+of a card can start passing at 24.51 m while the whole mesh still
+passes, and the mesh can go away at about 34.98 m while the card is
+fully enabled. These are **scaled distances**, not universal world
+radii. The view-facing card sways but does not follow the animated
+body's lean, hand position or turn. Depth testing only hides the parts
+of the two silhouettes that cover the same pixels.
+
+Reconstruct the last camera move from the fractional film ticks,
+interpolated car position, smooth camera keys, 52° lens and route
+placements. All four examples have zero distance offset. Times in
+column one are in the earlier **slowed review**, not race time. The
+two views at 6.42 and 10.33 s show the **same** event.
+
+| Review time | Movie frames | Regular index | Predicted card / mesh bytes | What changes in the PNGs |
+|---|---|---:|---|---|
+| 6.42 and 10.33 s | 2297 → 2298 | 5039 | 114 → 115 / 255 | An upright figure appears through the leaning man in red. |
+| 13.23 s | 2326 → 2327 | 5122 | 255 / 128 → 127 | A raised arm vanishes and a green shirt faces the camera. |
+| 13.83 s | 2332 → 2333 | 306 | 113 → 115 / 255 | An extra leg appears beside the stationary woman in shorts. |
+| 13.93 s | 2333 → 2334 | 5110 | 255 / 128 → 127 | The raised arm under the awning disappears. |
+
+These are predictions from the rendering inputs, not recorded GPU tags.
+The predicted Action or Idle is unchanged across each pair. Both
+mesh losses are visible in the fixed screen crop; following the
+foreground person can put them outside the other crop.
+
+Across the full final shot, test projected boxes around placements,
+resampled to 64 × 128. Count pixels changing by more than 18 grayscale
+codes. At 13/30 predicted card entries and 16/37 mesh exits the fraction
+jumps by more than three percentage points above the median of the
+three preceding and three following steps. Moving the tested step by
+one frame either way gives 0/30 and 1/30 for cards, 3/37 and 2/37 for
+meshes. This is a timing check, not a count of people disappearing.
+Other people and occlusion affect the boxes. At the 20 m mesh detail
+change there are also hand shape changes (5051, 2312 → 2313), but
+the aggregate test there does not isolate a spike.
+
+Check the handover in both camera directions, holding the pose, palette
+and placement fixed first, then with moving arms. Inspect colour, depth
+and motion together. Separate the ordinary single-sample path from
+paired coverage and MSAA. The source ramps do not establish which
+passes and sample masks the original used on each path. The earlier
+Milan sweep's zero held frames do not establish a clean handover.
+
 ### Continuous motion of officials and walkers
 
 In the SF08 reference, the unpropped official `ma_np` at placement 1
