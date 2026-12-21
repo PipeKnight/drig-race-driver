@@ -1492,6 +1492,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0061FD50	subscribe_terminal_damage	func	not ported	docs/SPEECH_AUDIO_RESEARCH.md:442				`TerminalDamageMessage` (helper 0x61FD50, type name at 0xCB14FC) → 0x41BC70 → 0x417C10;
 0x00620A20	rear_view_mirror_slot_visitor	func	not ported					note: scene visitor (vtable 0xCE41E0) -> 0x5F9F80 for render nodes
 0x00622360	livery_history_get_or_add	func	crates/grid-tools/src/career/carry.rs:4 grid-tools::career::carry	docs/CAREER_DAMAGE_CARRY.md:30		[D]		The original keeps a history item per livery (0x622360, 0x30 bytes). At a
+0x00628D50	load_bonus_unlocks	func	not ported	docs/BODY_IMPACT_HANDLER.md	Fnew-row-25-struck-car-body-impacts-ac33	[V]		fills the bonus ids DB2A38 from table bonus_unlock by description_string against the names at DB29FC
 0x00628EF0	licence_covers_rank	func	not ported	docs/CAREER_RESEARCH.md:798	F771	[V]		0x4D27F0 (`tier_tile_unlocked`): a tier tile is unlocked when the tile is valid and 0x628EF0
 0x00628F20	loading_fact_profile_flag	func	not ported	docs/FRONT_END_FLOW.md:292 ; docs/GARAGE_WORLD.md:37 ; docs/AI_DRIVER_PORT.md	F1680	[V]		byte [[game+0x2340]+0x2C]+0x30; while 0 in career mode 0x4037C0 takes 0.05 off the AI difficulty; writer unknown
 0x00629390	replay_timescale	func	not ported	docs/FRAME_STEPPING.md		[D]		game +0x2038 = 1.0 * replay player step 0x944430
@@ -1721,6 +1722,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006536C2		label	crates/grid-tools/src/career/ebay.rs:485 grid-tools::career::ebay (in generate)			[V]		inside 0x00653360; [V 0x6536C2..0x653710], kept.
 0x00653B10	ebay_reset	func	crates/grid-tools/src/career/ebay.rs:292 grid-tools::career::ebay::reset				new reset	Reset 0x653B10.
 0x00653B60	sell_car_achievement	func		docs/re/ACHIEVEMENTS_RE.md:39		[D]		A sale above the purchase price unlocks 0x35 (Power Seller, career).
+0x00653F90	bonus_option_lock	func	not ported	docs/BODY_IMPACT_HANDLER.md	Fnew-row-25-struck-car-body-impacts-ac33	[I]		clears career option flags while no_damage/ai_driver/speed_boost/repulsor_field has state 2
 0x00654190		func	not ported	docs/UTF8_CODEPAGE_STARTUP_CRASH.md:48				| 0x00654190 | `update_task_shutdown` | Update-task shutdown; calls the broadcaster teardown. |
 0x00654C20	assists_apply	func	crates/grid-app/src/input.rs:1363 grid-app::input::tune ; crates/grid-tools/src/source_vehicle/assists.rs:155 grid-tools::source_vehicle::assists::apply ; crates/grid-world/src/mechanical_damage.rs:11 grid-world::mechanical_damage::Damage	docs/MECHANICAL_DAMAGE.md:21 ; docs/FORCE_FEEDBACK.md:243 ; docs/PLATFORMS_AND_INPUT_RESEARCH.md:322	F598 F333 F325	[D]	Damage apply input_tune mode tune	654C20: the Advanced Controls overrides go to every binding of
 0x00655330		func	not ported	docs/FLASHBACK.md:277 ; docs/RACE_HUD.md:1106	F1083 F794	[D]		branch (`0x584AF0`) and clears only this round's result through `0x655330`.
@@ -1733,6 +1735,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00655D20		func	crates/grid-tools/src/career/rules.rs:314 grid-tools::career::rules::offer_objective_met	docs/CAREER_RESEARCH.md:420		[V]		0x655C80, 0x655D20) [V].
 0x00655F60		func	crates/grid-tools/src/career/ebay.rs:642 grid-tools::career::ebay (in ebay_after_event)	docs/CAREER_RESEARCH.md:778				0x655F60.
 0x00656100	add_money	func	crates/grid-tools/src/career/state.rs:260 grid-tools::career::state::add_money	docs/CAREER_RESEARCH.md:115 ; docs/re/ACHIEVEMENTS_RE.md:40				`initial_vehicle_id` car (0x66F640, 0x656100). Returns true when the
+0x006561F0	apply_gameplay_bonuses	func	not ported	docs/BODY_IMPACT_HANDLER.md	Fnew-row-25-struck-car-body-impacts-ac33	[V]		race reset: no_damage -> B13, ai_driver -> car+C4+440 = 0, speed_boost -> 9BA420, repulsor_field -> car+0x308 = 1 (player car)
 0x00656530	car_wash_message_handler	func	not ported	docs/CAREER_DAMAGE_CARRY.md:115		[D]		not a function entry in the master analysis; [D] `car_wash_message_handler` 0x656530 handles a message (vtable
 0x006566AE		label	not ported	docs/DRIVING_ASSISTS_RESEARCH.md:45		[D]		inside 0x006565E0; when the options are applied and at race set-up (callers 57AD79, 6566AE, 65B897) [D]:
 0x00656760		func	crates/grid-tools/src/career/state.rs:546 grid-tools::career::state::end_season	docs/CAREER_RESEARCH.md:149		[V]		Ends an ended season (0x4DBB20, 0x656760) [V]: archives it and
@@ -1741,6 +1744,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00656D40	event_open	func	crates/grid-tools/src/career/state.rs:412 grid-tools::career::state::event_open	docs/CAREER_RESEARCH.md:128 ; docs/CAREER_SCREEN.md:219		[V]	update_head_to_head	Head-to-head events made available (0x656D40 -> 0x64EA20) [V].
 0x00656EF0		func	crates/grid-tools/src/career/ebay.rs:622 grid-tools::career::ebay (in ebay_after_event)					0x656EF0: history from the garage car, then the value.
 0x00656F80	career_damage_carry_apply	func	crates/grid-app/src/career_screen.rs:3722 grid-app::career_screen::career_damage_line ; crates/grid-tools/src/source_vehicle.rs:58 grid-tools::source_vehicle ; crates/grid-app/src/main.rs:1791 grid-app::main (in scene_app)	docs/CAREER_DAMAGE_CARRY.md:67 ; docs/FIDELITY_BACKLOG.md:213	F1387	[D]		The race's starting dirt: a career car's carried level (0x656F80 →
+0x00657060	set_bonus_state	func	not ported	docs/BODY_IMPACT_HANDLER.md	Fnew-row-25-struck-car-body-impacts-ac33	[V]		stores a bonus entry's state 1/2; calls 653F90 for the four gameplay bonuses
 0x00657280	unlocked_difficulties	func	crates/grid-app/src/event_menu.rs:1761 grid-app::event_menu::unlocked_difficulties ; crates/grid-tools/src/career/state.rs:424 grid-tools::career::state::unlocked_difficulties	docs/CAREER_RESEARCH.md:271 ; docs/FIDELITY_BACKLOG.md:120 ; docs/LEFTOVER_AUDIT_2026-12-02.md:84	F1134	[V]		(`Career::unlocked_difficulties`, 0x657280 [V]): [`OFFERED_DIFFICULTIES`]
 0x006572D0	assists_none	func	crates/grid-tools/src/source_vehicle/assists.rs:137 grid-tools::source_vehicle::assists::none ; crates/grid-world/src/mechanical_damage.rs:19 grid-world::mechanical_damage	docs/DRIVING_ASSISTS_RESEARCH.md:37 ; docs/MECHANICAL_DAMAGE.md:89 ; docs/RACE_HUD.md:604	F333	[D]	none	the event disables assists (FUN_006572D0).
 0x006574F0		func	crates/grid-tools/src/tyre_smoke.rs:496 grid-tools::tyre_smoke (in parse_surface_particles)	docs/TYRE_SMOKE_RESEARCH.md:132		[V]		Per-wheel inputs (0x6574F0 reads; field meanings in TYRE_SMOKE_RESEARCH.md)
@@ -6114,6 +6118,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00DB29E8	DELAY	global	crates/grid-world/src/reset_lines.rs:12 grid-world::reset_lines::DELAY	docs/RESET_AND_RESPAWN_RESEARCH.md:75		[V]		0xDB29E8: seconds the car must stay still and tilted.
 0x00DB29EC	TILTED	global	crates/grid-world/src/reset_lines.rs:10 grid-world::reset_lines::TILTED	docs/RESET_AND_RESPAWN_RESEARCH.md:74		[V]		0xDB29EC: an up-axis Y at or below this counts as on the side or roof.
 0x00DB29F0	STILL	global	crates/grid-world/src/reset_lines.rs:8 grid-world::reset_lines::STILL	docs/RESET_AND_RESPAWN_RESEARCH.md:74		[V]		0xDB29F0: speed plus spin at or below this counts as still.
+0x00DB29FC	bonus_unlock_names	data	not ported	docs/BODY_IMPACT_HANDLER.md	Fnew-row-25-struck-car-body-impacts-ac33	[V]		15 name pointers: all_race_day, no_damage, ai_driver, speed_boost, repulsor_field, car unlocks
+0x00DB2A38	bonus_unlock_ids	global	not ported	docs/BODY_IMPACT_HANDLER.md	Fnew-row-25-struck-car-body-impacts-ac33	[V]		15 bonus ids; +0x10 (DB2A48) repulsor_field sets car+0x308
 0x00DB39CC		global	not ported	docs/DISCIPLINES.md:40	F681 F362	[V]		[D] and the format name table at 0xDB39CC [V] (index = the engine's format enum):
 0x00DB4C4C		global	not ported	docs/CAREER_RESEARCH.md:322				table 0xDB4C4C: europe 0, united_states 1, japan 2, international 3, le_mans 4) equals 4. Only tiers
 0x00DB4C60		global	not ported	docs/SPEECH_CAREER_PARAMETERS.md:123		[O]		0x62C280: its index in {rookie, pro, expert, international} (0xDB4C60) [O]. 3 = international.

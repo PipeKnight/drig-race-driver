@@ -85,8 +85,7 @@ Car 1 steering 0.6 into idle car 0 produces car-to-car contacts from tick 83 (41
 ticks) and moves car 0 by 1.97 m. Asset test
 `shared_world_is_independent_until_contact_and_pushes_on_contact`; tool `grid-multi-drive`.
 
-Scope limits (not original-verified): body events dispatch per car with no peer
-registration (car-to-car impacts use `other_registration` 0); deformation is not
+Scope limits (not original-verified): deformation is not
 enabled in the shared world (single-owner registration); slipstream stays 1 (since L30,
 2026-12-09, `grid_world::slipstream` sets it per car from the car manager's factor 0x9B2330).
 
@@ -171,5 +170,12 @@ contact tick; bulk calls [346, 364] versus [81, 75] before; no failure. Unit tes
 covers side slots, the 0.75 peer factor, +0E and the low-mass speed cap. App smoke run
 with deformation and 3 AI opponents: 900 ticks, no failure.
 
-Not yet: body-impact events to both cars (`other_registration` still 0), a native
-two-owner whole-frame comparison, mirrored head-on symmetry test.
+Body-impact events reach both cars of a car contact (since 2026-10-16): each car's
+event loop takes its side of the shared solved contacts, side 0 for the +28 car and
+side 1 (flipped normal) for the +2C car, with the other car as `other_registration`.
+The ramming test checks that the idle car gets a solved car impact and runs the
+collision damage on its own RNG (FIDELITY_BACKLOG row 25). The original's extra
+push for car+0x308 is the `repulsor_field` bonus code
+([body-impact handler](BODY_IMPACT_HANDLER.md)).
+
+Not yet: a native two-owner whole-frame comparison, mirrored head-on symmetry test.

@@ -3,9 +3,10 @@
 //! manager runs with its own controls and track queries, its wheel contacts are
 //! re-identified to its world body and car shape, and one common advance solves
 //! all bodies with track, route-prop and car-to-car body contacts together.
-//! Selected scope: body events dispatch per car with no peer registration;
-//! optional per-car deformation runs only for a car alone in its contact group
-//! (static peers); groups of touching cars solve without deformation phases.
+//! Body events dispatch to both cars of a car contact, each on its own side
+//! with the other car's registration (9EF360 via A726B0). Optional per-car
+//! deformation runs only for a car alone in its contact group (static peers);
+//! groups of touching cars solve without deformation phases.
 use super::*;
 use std::sync::Arc;
 use grid_world::{
@@ -1897,6 +1898,14 @@ mod tests {
                 let pristine = multi.cars[0].state.car.owner.vehicle[0x4880 / 4..0xc580 / 4].to_vec();
                 let mut contacts = 0;
                 let mut rammed_dent_tick = None;
+                // Row 25: the struck car gets its own body events for the car
+                // contact (9EF360 runs for both sides, A727A0/A726B0).
+                // Its damage RNG moves only above the collision-damage
+                // threshold, so the test prints it rather than requiring it.
+                let rng = |m: &MultiRuntime, i: usize| m.cars[i].state.car.owner.damage_random_state;
+                let start_rng = [rng(&multi, 0), rng(&multi, 1)];
+                let (mut rammed_impact_tick, mut rng_moved) = (None, [false; 2]);
+                let mut rammed_peak = 0f32;
                 for tick in 0..600 {
                     if rammed_dent_tick.is_none()
                         && tick < 200
@@ -1918,6 +1927,17 @@ mod tests {
                         .tick(&[first, ram])
                         .unwrap_or_else(|e| panic!("two-car tick {}: {e}", tick + 1));
                     contacts += multi.last_car_contacts;
+                    if tick < 200 {
+                        for (impact, with) in multi.contact_impacts(0) {
+                            if with == Contacted::Car(1) && impact.impact > 0. {
+                                rammed_impact_tick.get_or_insert(tick);
+                                rammed_peak = rammed_peak.max(impact.impact);
+                            }
+                        }
+                        for (i, moved) in rng_moved.iter_mut().enumerate() {
+                            *moved |= rng(&multi, i) != start_rng[i];
+                        }
+                    }
                 }
                 let calls: Vec<u64> = multi
                     .cars
@@ -1930,12 +1950,16 @@ mod tests {
                     .map(|c| c.deformation_registration.as_ref().unwrap().random_seed)
                     .collect();
                 eprintln!(
-                    "shared_world_deformation car_contacts={contacts} bulk_calls={calls:?} rammed_idle_car_dented_at={rammed_dent_tick:?} toggle={}",
+                    "shared_world_deformation car_contacts={contacts} bulk_calls={calls:?} rammed_idle_car_dented_at={rammed_dent_tick:?} rammed_car_impact_at={rammed_impact_tick:?} rammed_peak_impact={rammed_peak} damage_rng_moved={rng_moved:?} damage_flags_b13_b14={:?} toggle={}",
+                    multi.cars.iter().map(|c| [c.state.car.owner.vehicle[0xb13 / 4].to_le_bytes()[3], c.state.car.owner.vehicle[0xb14 / 4].to_le_bytes()[0]]).collect::<Vec<_>>(),
                     multi.cars[0].deformation_registration.as_ref().unwrap().owner_toggle
                 );
                 assert!(contacts > 0);
                 // The idle car is touched only by the other car before tick 200.
                 assert!(rammed_dent_tick.is_some());
+                // ... and receives a solved car-contact impact: the records
+                // its own body-event loop dispatches.
+                assert!(rammed_impact_tick.is_some());
                 assert_eq!(seeds[0], seeds[1]);
             })
             .unwrap()

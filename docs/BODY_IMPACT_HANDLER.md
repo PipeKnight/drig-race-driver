@@ -14,6 +14,27 @@ Maximum-float event40 skips the handler. Other admitted impacts clear1568/BA5, o
 
 Six scalar parameters are explicit inputs to Rust. The private analysis words were independently checked against the unchanged purchased Steam executable and all six match. These file-backed initial values are not measurements of arbitrary live global overrides. No proprietary scalar table is embedded in public Rust source.
 
+## Car byte +0x308: the `repulsor_field` bonus code
+
+The excluded branch of `9EF360` runs only when car byte +0x308 is set, a peer registration exists and the peer resolves to a car (`A6A1D0`, `996FF0`). It pushes the two bodies apart: up to 25 along the separation of their positions (+0.5 on Y) through `A69840`, plus a random angular kick from `rand()` through `A69860` [V static, row 25].
+
+Only two car writers exist (byte scan of the unpacked executable for stores to `[reg+0x308]`):
+- the car initializer `A0E880` clears it (ported, `source_vehicle.rs` setup);
+- `6561F0`, called only from `race_reset_handler` `65B2C0` at `65B8C3`, sets it to 1 on the player's car when the profile's bonus entry `DB2A48` has state 2.
+
+The bonus table `DB2A38` holds the `bonus_unlock` rows matched by `description_string` against the 15 names at `DB29FC` (loader `628D50`):
+
+| Slot | Name | Effect in `6561F0` |
+|---|---|---|
+| DB2A38 | all_race_day | (unlock) |
+| DB2A3C | no_damage | B13 = (state != 2): collision damage off |
+| DB2A40 | ai_driver | car(+0xC4)+0x440 = 0 |
+| DB2A44 | speed_boost | calls `9BA420` |
+| DB2A48 | repulsor_field | car+0x308 = 1 |
+| DB2A4C–DB2A70 | all_touring_cars, all_gt_cars, all_prototype_cars, ebay_car, all_muscle_cars, all_drift_cars, micromania_car, play_racing_car, g_tech_racing_car, foto_racing_car | (car unlocks, `bonus_vehicle_unlock` `65ABE0`) |
+
+`657060` stores a bonus's state (1 or 2) and, for the four gameplay bonuses, calls `653F90`, which turns the career's options off while any of them has state 2 [I: state 2 is "active"]. So in normal play car+0x308 is 0 and every car-to-car impact takes the ordinary damage path for both cars; the push branch belongs to an unported bonus code (FIDELITY_BACKLOG row 530).
+
 ## Verification
 
 The final comparison covers **768 cases**, with 541 reached non-sentinel handlers, 34 changed damage-level cases, 44 changed global RNG cases and 2,161 notification packets. Both debug and release Rust outputs and the second original run match the first original output byte-for-byte: **105,105,600 complete output bytes per profile**. Cases use the previously verified source-derived or authored damage descriptors, with explicitly authored handler flags, timing state, linear velocities, side graphs and notification sets. They are not captured whole live impact events.
