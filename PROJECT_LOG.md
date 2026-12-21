@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1645](log/F1645.md) | 2026-12-21 | Archive four cold items of local/ to the HSE cloud |
 | [F1644](log/F1644.md) | 2026-12-21 | Measure 1440p frame rates with static and dynamic car reflections |
 | [F1643](log/F1643.md) | 2026-12-21 | Keep automatic car reflections with Vulkan and capture the Washington crash on Ultra |
 | [F1642](log/F1642.md) | 2026-12-20 | Reduce cockpit transition cost and record Windows and Android frame-time trials |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1588](log/F1588.md) | 2026-12-18 | Identify spectator contributions in Shibuya Jarama and Istanbul |
 | [F1587](log/F1587.md) | 2026-12-18 | Ornament select skips quiet parts |
 | [F1586](log/F1586.md) | 2026-12-18 | Crowd skips far cells |
-| [F1585](log/F1585.md) | 2026-12-18 | Check wind response on placed scenery meshes |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
