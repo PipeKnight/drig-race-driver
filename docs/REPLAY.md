@@ -395,6 +395,12 @@ manager's update 0x44E860 (docs/AUDIO_RESEARCH.md §7.4):
   The recorder selects by the player runtime's direction and clears zone history on a switch,
   including a restart from the second leg. If that direction's configuration cannot be read,
   the replay offers car views only (F1622).
+  [O] All four Freestyle layouts share a looping opening rig. Its eye and aim
+  both repeat in world space, even hundreds of metres from the selected start.
+  [I] For paired time loops only, treat a zone occupied on the first recorded
+  sample as an entry at that tick. The recorded entry works for Instant, Full
+  and terminal replays. With no occupied zone the configured opening remains.
+  Finite or player-driven paths still wait for an actual zone crossing.
   While recording, each crossing of a zone by the player's car (segment between two samples against the
   oriented box with `size` as half extents [I: the racing line passes 9–11 m below the zone
   centres on every circuit, so a full-size box would never be entered; see §4]) is logged with its

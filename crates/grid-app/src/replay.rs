@@ -661,8 +661,10 @@ impl Replay {
             shots: std::mem::take(shots),
         };
         let target = snapshot.cars[0].pose.translation();
-        if let (Some(d), Some(from)) = (&self.director, self.last_target) {
-            for zone in d.crossed(from, target) {
+        if let Some(d) = &self.director {
+            if let Some(from) = self.last_target {
+                self.entries.extend(d.crossed(from, target).into_iter().map(|zone| (tick, zone)));
+            } else if let Some(zone) = d.opening_zone(target) {
                 self.entries.push((tick, zone));
             }
         }

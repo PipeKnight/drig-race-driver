@@ -211,6 +211,13 @@ pub struct Zone {
     pub terminal: Option<Activation>,
 }
 
+impl Zone {
+    fn contains(&self, point: Vec3) -> bool {
+        let local = self.rotation.inverse() * (point - self.centre);
+        local.abs().cmple(self.half).all()
+    }
+}
+
 /// The prefix of a terminal-damage camera (0x93F770).
 pub const TERMINAL: &str = "TERMINAL";
 
@@ -372,20 +379,35 @@ impl Director {
         Ok(Self::from_config(&config))
     }
 
+    /// A looping flyby with a looping aim never follows the car. When the
+    /// recording starts inside a camera zone, use its entry from sample one
+    /// instead of waiting for the car to leave and re-enter [I]. Finite
+    /// starting-grid shots and paths following the player keep their intro.
+    pub(super) fn opening_zone(&self, point: Vec3) -> Option<usize> {
+        let Activation::Track(index) = self.initial.as_ref()? else {
+            return None;
+        };
+        let camera = self.cameras.get(*index)?;
+        let repeats = |path: &CameraPath| path.looped && path.mode == PathMode::Time;
+        if camera.kind != Kind::Zoom
+            || !camera.path.as_ref().is_some_and(repeats)
+            || !camera.target_path.as_ref().is_some_and(repeats)
+        {
+            return None;
+        }
+        // Equal-time entries are applied in file order, last valid one wins.
+        self.zones.iter().rposition(|zone| zone.activation.is_some() && zone.contains(point))
+    }
+
     /// Zones the segment `a`..`b` passes through, in path order.
     pub fn crossed(&self, a: Vec3, b: Vec3) -> Vec<usize> {
         let steps = ((a.distance(b) / 0.25).ceil() as usize).clamp(1, 400);
         let mut out: Vec<(usize, usize)> = Vec::new();
         for (z, zone) in self.zones.iter().enumerate() {
-            let inverse = zone.rotation.inverse();
-            let inside = |p: Vec3| {
-                let local = inverse * (p - zone.centre);
-                local.abs().cmple(zone.half).all()
-            };
-            if inside(a) {
+            if zone.contains(a) {
                 continue;
             }
-            if let Some(k) = (1..=steps).find(|&k| inside(a.lerp(b, k as f32 / steps as f32))) {
+            if let Some(k) = (1..=steps).find(|&k| zone.contains(a.lerp(b, k as f32 / steps as f32))) {
                 out.push((k, z));
             }
         }
@@ -637,6 +659,26 @@ mod tests {
         assert!(d.crossed(Vec3::new(50., 0., 0.), Vec3::new(52., 0., 0.)).is_empty());
         // Outside the gate's width.
         assert!(d.crossed(Vec3::new(48., 0., 30.), Vec3::new(52., 0., 30.)).is_empty());
+    }
+
+    #[test]
+    fn only_a_repeating_flyby_starts_in_the_occupied_zone() {
+        let mut cfg = config();
+        cfg.initial = "pathed".into();
+        cfg.cameras[3].target_path = Some("line".into());
+        cfg.paths[0].looped = true;
+        let point = Vec3::new(50., 0., 0.);
+        // A projected path still tracks the player even when marked looped.
+        assert_eq!(Director::from_config(&cfg).opening_zone(point), None);
+        cfg.paths[0].attributes.clear();
+        let mut d = Director::from_config(&cfg);
+        assert_eq!(d.opening_zone(Vec3::ZERO), None);
+        let mut unusable = d.zones[0].clone();
+        unusable.activation = None;
+        d.zones.push(unusable);
+        assert_eq!(d.opening_zone(point), Some(0));
+        d.cameras[3].path.as_mut().unwrap().looped = false;
+        assert_eq!(d.opening_zone(point), None);
     }
 
     #[test]

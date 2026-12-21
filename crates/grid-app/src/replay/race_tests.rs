@@ -57,6 +57,30 @@ fn road_replay_openings_are_at_the_recorded_end_of_the_road() {
     }
 }
 
+#[test]
+#[ignore = "requires GRID_GAME_ROOT purchased source"]
+fn arena_replay_openings_look_at_the_occupied_grid() {
+    big_stack(|| {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let car = grid_tools::car::Car::new("cor").unwrap();
+        for layout in 3..=6 {
+            let route = Route::new(&format!("tracks/japan/yokohama_docks/route_{layout}")).unwrap();
+            let player = Runtime::load(&root, &route, &car, "slot_00", 200679).unwrap();
+            let d = director::Director::load(&root, &route).unwrap();
+            let mut replay = Replay::new(stream::Stream::new(stream::Limits::default(), None), Some(d));
+            replay.record(0, &[&player], None, |_, _| None, |_| Vec::new(), &mut Vec::new());
+            let Some(director::Activation::Track(i)) = replay.activation(player.ticks) else {
+                panic!("layout {layout}: missing opening shot");
+            };
+            let pose = replay.snapshot(0).unwrap().cars[0].pose;
+            let camera = &replay.director.as_ref().unwrap().cameras[i];
+            let (_, shot) = camera.start(&pose, Vec3::ZERO);
+            let offset = shot.rotation.inverse() * (pose.translation() - shot.eye);
+            assert!(-offset.z * (shot.fov * 0.5).tan() > offset.truncate().length(), "{layout}: {offset}");
+        }
+    });
+}
+
 /// The wreck screen's replay asks for the terminal-damage session; its
 /// director takes each zone's `TERMINAL` camera and keeps the ordinary one
 /// where a zone has none. Any other request is an ordinary replay.

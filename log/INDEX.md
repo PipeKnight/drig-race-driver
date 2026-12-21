@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1633](F1633.md) | 2026-12-21 | Start looping replay flybys in the occupied camera zone |
 | [F1632](F1632.md) | 2026-12-21 | Keep race HUD time aligned across Pause and Flashback |
 | [F1631](F1631.md) | 2026-12-21 | Accept a single replay exit during automatic reveals and loops |
 | [F1630](F1630.md) | 2026-12-21 | Trace crowd continuity across a camera cut and measure shared stance movement |
