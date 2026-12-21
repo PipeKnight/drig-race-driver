@@ -1065,6 +1065,41 @@ Use consecutive increasing positive drawable timestamps at ticks 500–5350. Thr
 
 **Next.** Trace CPU scheduling at the long intervals, including between acquisition and the first large commit. Test whether a ready prefix can be submitted without waiting for unfinished encoders. Profile the RGB10 conversion against its dependency on the MetalFX output before changing more arithmetic. Judge both missed deadlines and whole-frame cost.
 
+#### Direct depth and pane backing on macOS (G488)
+
+**Decision.** Remove redundant full-size transfers in the two-sample rail and scenery glass pass. The main depth is only read while seeding the private depth attachment. Bind its view directly when sampleable. For each glass lane, draw the same full-screen snapshot into the HDR transmission attachment and then read it in the next pass. Preserve the lane order, masks, resolve math, two samples, camera and Temporal settings. Keep COPY_DST for stock transmission. Select each fallback separately and rebuild scratch targets on extent or usage-path change. Other platforms keep the old copies.
+
+At 1512×945 the direct path avoids allocating a Depth32 and an RGBA16F snapshot (16.35 MiB of logical pixels). A frame with two glass lanes skips three copies with 27.25 MiB of payload. A rail-only frame skips the depth copy. These numbers describe resource sizes, not measured DRAM traffic. The first active draw logged 3,014 rails and 108 panes at Istanbul, 1,200 rails and zero panes at Donington. Draw counts can change during a race.
+
+**Method.** Base `93edbbbf`, locked arm64 release `c63c0b70590e` with temporary switches and the G487 driver. Apple M4 on AC, macOS 15.7.7, Xcode 26.3, Rust 1.99.0, Bevy 0.19.1, wgpu 29.0.4. Muted fullscreen Enhanced, Temporal 1512×945 → 3024×1890, latency 2, FIFO, paired pacing, F9, BMW 320si starting 12th of 12. For each 5,400-tick run cycle the camera at 180 + 360k, look back for 60 ticks at 360 + 360k. All 16 comparison runs completed 15 switches and 14 look-backs apiece. Same terminal drive record per circuit. No reported focus losses or missing drawable IDs in the measured spans.
+
+Four pairs per circuit, two orders across the series. Istanbul control first in pairs 1 and 3. Donington control first in pairs 2 and 3. The second Istanbul series also ran each copy removal alone, outside the paired means. Ticks 500–5350. Average the per-run means or percentiles, sum event counts. FPS uses consecutive positive drawable presentation times. CPU is process time per displayed frame summed over threads. GPU span measures from the start of the first buffer of the large submission through completion of the presentation buffer. It includes stalls. Marker boundaries move when copies disappear, so a shorter transparency marker alone does not establish a faster frame.
+
+| Metric | Istanbul copies → direct | Donington copies → direct |
+| --- | ---: | ---: |
+| Display FPS | 57.90 → 58.42 | 58.49 → 58.55 |
+| Cockpit FPS excluding rear view | 55.85 → 57.15 | 56.49 → 56.72 |
+| Process CPU ms/frame | 34.24 → 33.74 | 36.76 → 36.39 |
+| GPU span ms | 17.83 → 17.15 | 17.14 → 17.09 |
+| Acquire to presentation buffer completion ms | 28.13 → 26.69 | 27.13 → 26.99 |
+| Acquire to display p95 ms | 41.16 → 39.50 | 38.97 → 38.74 |
+| Display interval SD ms | 3.73 → 3.03 | 3.38 → 3.25 |
+| Within 0.2 ms of 16.67 ms | 63.47% → 76.58% | 73.42% → 74.10% |
+| Intervals over 29 ms | 88/17,976 → 65/18,138 | 51/18,160 → 44/18,177 |
+| Display p99 ms | 25 → 25 | 25 → 25 |
+
+The reduction in GPU span held in all four Istanbul pairs. In the two extra Istanbul runs per isolated change, direct pane backing averaged 17.26 ms, depth alone 17.71 ms, their matched controls 17.69 ms and both 17.15 ms. The pane path accounts for most of the Istanbul improvement. Donington CPU fell in all four pairs, but only three improved display FPS and the first pair lost 0.59 FPS. Treat its throughput as flat. The in-engine transparency marker went from 3.24 to 1.25 ms and 2.51 to 1.44 ms, while the full GPU marker sum went from 14.89 to 14.07 and 13.93 to 13.94 ms. Do not add these savings.
+
+**Long frames.** Include ticks 100–5350 for the union of −7 through +62 ticks around view changes, look-backs and returns. Worst intervals were 41.67 → 37.50 ms (Istanbul) and 70.83 → 37.50 ms (Donington). Counts over 33.34 ms went 5 → 1 and 2 → 2. The longest direct interval anywhere was 50.00 ms at Donington tick 4593, outside those windows. Its first large commit took 23.76 ms from acquisition, including 7.29 ms finishing pending encoders. On Istanbul at tick 501 the same thread used only 0.40 ms of CPU during a 6.41 ms bind-to-graph gap. The timers cannot distinguish blocking from descheduling. The direct path still misses 60 Hz deadlines.
+
+**Quality.** Separate 1,910-tick runs with the G487 list of 16 ticks, single step per frame, interpolation and F9 off, HUD on. All 32 camera and pose pairs matched. Median cropped luminance SSIM 0.99318 and 0.99166. No obvious degradation in the lowest-scoring pairs (360, 1620) or largest mean brightness shifts (420, 1645). This does not establish motion parity. The measured executable retained idle scratch allocations. The final implementation drops them when direct.
+
+**Excluded trials.** Temporary release `3e18a00081e1`, 2,250 ticks per trial on each track. Finishing the scene encoder before MetalFX and starting the interior split early reduced median acquisition-to-commit across both tracks from 8.61 to 8.31 ms, yet FPS went 58.07 → 56.67 and 57.54 → 57.23. Starting remaining encoders at view end or using float bucket arithmetic for RGB10 gave no consistent gain, including all four together. Xcode Metal System Trace, separate seven-second Istanbul capture starting around tick 680. Match active Type2 encode fragments to the nearest Temporal postprocessing end within 5 ms. For 420 of 421 encode samples with a matching end the encode began effectively at that boundary, with zero observed overlap and an average 0.796 ms of active fragment time. This does not isolate the cost of the conversion instructions.
+
+On `c63c0b70590e` the 2,300-tick interactive thread priority trial raised process CPU on both circuits without improving display throughput. Raising priority together with both direct paths and clearing the private seed attachments also failed to beat the direct paths consistently. A first Istanbul trial with both paths and seed clears had a 79.17 ms interval at tick 438. It did not recur in the four long direct runs. No forced priority, extra seed clears, shader changes, timing probes or test driver ship.
+
+**Next.** Capture thread states and waits around the long bind and submit gaps using a scheduler trace. Correlate them with command buffer completion and presentation on the same clock. For GPU work, measure rail seed bandwidth and SSAO separately with the direct paths active. Require paired camera-window and full-frame gains before changing sample coverage or pass ordering.
+
 ### 5. Acquire the drawable later only if the trace warrants it
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.

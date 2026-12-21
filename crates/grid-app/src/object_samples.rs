@@ -8,6 +8,7 @@ use bevy::{
         render_phase::SortedRenderPhase,
         render_resource::*,
         renderer::{RenderAdapter, RenderContext, RenderDevice},
+        texture::CachedTexture,
     },
     shader::ShaderDefVal,
 };
@@ -62,15 +63,31 @@ struct State {
     targets: Option<Targets>,
 }
 
+// Keep the original snapshot path for views without the required usages.
+// Each pass writes a different texture from the one it samples.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Direct {
+    depth: bool,
+    pane: bool,
+}
+
+impl Direct {
+    fn new(macos: bool, depth: TextureUsages, transmission: TextureUsages) -> Self {
+        Self {
+            depth: macos && depth.contains(TextureUsages::TEXTURE_BINDING),
+            pane: macos && transmission.contains(TextureUsages::RENDER_ATTACHMENT),
+        }
+    }
+}
+
 struct Targets {
     extent: Extent3d,
-    prior_depth: Texture,
-    prior_depth_view: TextureView,
+    direct: Direct,
+    prior_depth: Option<CachedTexture>,
     colour: TextureView,
     touched: TextureView,
     depth: TextureView,
-    lane_colour: Texture,
-    lane_view: TextureView,
+    lane_colour: Option<CachedTexture>,
 }
 
 #[derive(Clone, Copy, Hash, Eq, PartialEq)]
@@ -217,7 +234,7 @@ fn prepare(
 }
 
 impl Targets {
-    fn new(device: &RenderDevice, extent: Extent3d) -> Self {
+    fn new(device: &RenderDevice, extent: Extent3d, direct: Direct) -> Self {
         let texture = |label, format, sample_count, usage| {
             device.create_texture(&TextureDescriptor {
                 label: Some(label),
@@ -230,27 +247,33 @@ impl Targets {
                 view_formats: &[],
             })
         };
-        let prior_depth = texture(
-            "mesh samples centre depth",
-            DEPTH,
-            1,
-            TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING,
-        );
-        let lane_colour = texture(
-            "mesh samples transmission snapshot",
-            MAIN,
-            1,
-            TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
-        );
+        let snapshot = |label, format, usage| {
+            let texture = texture(label, format, 1, usage);
+            CachedTexture {
+                default_view: texture.create_view(&default()),
+                texture,
+            }
+        };
         Self {
             extent,
-            prior_depth_view: prior_depth.create_view(&default()),
-            prior_depth,
+            direct,
+            prior_depth: (!direct.depth).then(|| {
+                snapshot(
+                    "mesh samples centre depth",
+                    DEPTH,
+                    TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING,
+                )
+            }),
+            lane_colour: (!direct.pane).then(|| {
+                snapshot(
+                    "mesh samples transmission snapshot",
+                    MAIN,
+                    TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+                )
+            }),
             colour: texture("mesh samples RGB10A2", CODE, 2, TWO).create_view(&default()),
             touched: texture("mesh samples activity", TOUCHED, 2, TWO).create_view(&default()),
             depth: texture("mesh samples Depth32", DEPTH, 2, TWO).create_view(&default()),
-            lane_view: lane_colour.create_view(&default()),
-            lane_colour,
         }
     }
 }
@@ -426,17 +449,28 @@ fn draw(input: MainTransmissivePassInput, ctx: &mut RenderContext) -> bool {
         return false;
     };
     let device = ctx.render_device();
-    if state.targets.as_ref().is_none_or(|t| t.extent != extent) {
-        state.targets = Some(Targets::new(device, extent));
+    let direct = Direct::new(
+        cfg!(target_os = "macos"),
+        depth.usage(),
+        transmission.texture.usage(),
+    );
+    if state
+        .targets
+        .as_ref()
+        .is_none_or(|t| t.extent != extent || t.direct != direct)
+    {
+        state.targets = Some(Targets::new(device, extent, direct));
     }
     let targets = state.targets.as_ref().unwrap();
+    // The seed writes private 2x depth. The main depth is read-only until resolve.
+    let centre_depth = targets
+        .prior_depth
+        .as_ref()
+        .map_or(input.depth.view(), |t| &t.default_view);
     let seed_group = device.create_bind_group(
         "mesh samples seed",
         &cache.get_bind_group_layout(&p.seed_layout),
-        &BindGroupEntries::sequential((
-            input.target.main_texture_view(),
-            &targets.prior_depth_view,
-        )),
+        &BindGroupEntries::sequential((input.target.main_texture_view(), centre_depth)),
     );
     let copy_group = device.create_bind_group(
         "mesh samples lane snapshot",
@@ -448,11 +482,13 @@ fn draw(input: MainTransmissivePassInput, ctx: &mut RenderContext) -> bool {
         &cache.get_bind_group_layout(&p.resolve_layout),
         &BindGroupEntries::sequential((&targets.colour, &targets.touched, &targets.depth)),
     );
-    ctx.command_encoder().copy_texture_to_texture(
-        depth_copy(depth),
-        depth_copy(&targets.prior_depth),
-        extent,
-    );
+    if let Some(prior) = &targets.prior_depth {
+        ctx.command_encoder().copy_texture_to_texture(
+            depth_copy(depth),
+            depth_copy(&prior.texture),
+            extent,
+        );
+    }
     let lanes = [
         Some(load_colour(&targets.colour)),
         Some(load_colour(&targets.touched)),
@@ -478,20 +514,31 @@ fn draw(input: MainTransmissivePassInput, ctx: &mut RenderContext) -> bool {
             break;
         }
         {
+            // copy_lane overwrites the full view. The following pane pass samples
+            // this lane before the next lane replaces it.
+            let backing = match &targets.lane_colour {
+                Some(lane) => load_colour(&lane.default_view),
+                None => RenderPassColorAttachment {
+                    ops: Operations::default(),
+                    ..load_colour(&transmission.view)
+                },
+            };
             let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
                 label: Some("mesh samples pane backing"),
-                color_attachments: &[Some(load_colour(&targets.lane_view))],
+                color_attachments: &[Some(backing)],
                 ..default()
             });
             pass.set_render_pipeline(copy);
             pass.set_bind_group(0, &copy_group, &[]);
             pass.draw(0..3, 0..1);
         }
-        ctx.command_encoder().copy_texture_to_texture(
-            targets.lane_colour.as_image_copy(),
-            transmission.texture.as_image_copy(),
-            extent,
-        );
+        if let Some(lane) = &targets.lane_colour {
+            ctx.command_encoder().copy_texture_to_texture(
+                lane.texture.as_image_copy(),
+                transmission.texture.as_image_copy(),
+                extent,
+            );
+        }
         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("mesh samples pane with lane depth"),
             color_attachments: &lanes,
@@ -521,4 +568,26 @@ fn draw(input: MainTransmissivePassInput, ctx: &mut RenderContext) -> bool {
         );
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direct_paths_require_their_own_texture_usage() {
+        for metal in [false, true] {
+            for sampled in [false, true] {
+                for rendered in [false, true] {
+                    let mut depth = TextureUsages::COPY_SRC | TextureUsages::RENDER_ATTACHMENT;
+                    let mut pane = TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING;
+                    depth.set(TextureUsages::TEXTURE_BINDING, sampled);
+                    pane.set(TextureUsages::RENDER_ATTACHMENT, rendered);
+                    let direct = Direct::new(metal, depth, pane);
+                    assert_eq!(direct.depth, metal && sampled);
+                    assert_eq!(direct.pane, metal && rendered);
+                }
+            }
+        }
+    }
 }
