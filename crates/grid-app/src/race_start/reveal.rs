@@ -39,6 +39,7 @@ impl Intro<'_> {
 }
 
 pub(crate) struct Reveal {
+    pub(crate) wheel_locks: [Option<f32>; 2],
     pub(super) opening: osd::Event,
     approach: osd::Event,
     start: f32,
@@ -302,6 +303,11 @@ impl Reveal {
             grid_basis(root, &grid, intro)? * Mat4::from_cols_array(&scene.nodes[glyph].local)
         };
         Ok(Self {
+            wheel_locks: ["driver1_wheel_lock_value", "driver2_wheel_lock_value"].map(|key| {
+                attribute(intro, key)
+                    .and_then(|s| s.strip_suffix('f').unwrap_or(s).parse::<f32>().ok())
+                    .filter(|value| value.is_finite())
+            }),
             opening: opening.clone(),
             approach: approach.clone(),
             start,

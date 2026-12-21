@@ -337,16 +337,10 @@ impl DriftScene {
         (post.stage == Stage::DriftScene && self.playing).then(|| self.reveal.results_shot(self.clock.elapsed))
     }
 
-    /// The scene holds both cars on the pair.
-    pub(crate) fn holds_pair(&self) -> bool {
-        self.playing
-    }
-
     fn restore(&mut self, driving: &mut crate::Driving, borders: Option<&mut Borders>, sink: Option<&HudSink>) {
         self.playing = false;
         self.fading = false;
         driving.shown.stage = None;
-        driving.shown.rival_stage = None;
         if let Some(borders) = borders {
             borders.slide_off();
         }
@@ -439,8 +433,11 @@ fn advance(
             }
         }
         // The player's car stands on slot 0 again, as the intro staged it.
-        driving.shown.stage = Some(scene.player_pose);
-        driving.shown.rival_stage = scene.rival_pose;
+        driving.shown.stage = Some(drift_stage::Poses {
+            player: scene.player_pose,
+            rival: scene.rival_pose,
+            locks: scene.reveal.wheel_locks,
+        });
         // StateRaceIntroDrift enables the same overlay bars at scene entry
         // (0x5A2019); teardown takes them off again (0x59845B).
         if let Some(borders) = borders.as_deref_mut() {

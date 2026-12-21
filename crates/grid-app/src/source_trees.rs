@@ -1763,9 +1763,9 @@ fn present(
     }
     if let Some(visibility) = visibility.as_deref_mut() { visibility.finish(); }
     if trace && let Some(forest) = forest {
-        println!("tree_wind event=present frame={} segment={} elapsed={:.6} cpu_facing={} cpu_mesh={} gpu_facing={} gpu_mesh={}",
+        println!("tree_wind event=present frame={} segment={} elapsed={:.6} cpu_facing={} cpu_mesh={} gpu_facing={} gpu_mesh={} shown_elapsed={:.6}",
             frame.as_deref().map_or(0, |f| f.0), forest.segment, forest.elapsed,
-            moving[0], moving[1], moving[2], moving[3]);
+            moving[0], moving[1], moving[2], moving[3], forest.shown.unwrap_or(forest.elapsed));
     }
     census.finish(started, true);
 }

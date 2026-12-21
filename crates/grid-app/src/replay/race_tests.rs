@@ -57,6 +57,30 @@ fn road_replay_openings_are_at_the_recorded_end_of_the_road() {
     }
 }
 
+#[test]
+#[ignore = "requires GRID_GAME_ROOT purchased source"]
+fn arena_replay_openings_look_at_the_occupied_grid() {
+    big_stack(|| {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let car = grid_tools::car::Car::new("cor").unwrap();
+        for layout in 3..=6 {
+            let route = Route::new(&format!("tracks/japan/yokohama_docks/route_{layout}")).unwrap();
+            let player = Runtime::load(&root, &route, &car, "slot_00", 200679).unwrap();
+            let d = director::Director::load(&root, &route).unwrap();
+            let mut replay = Replay::new(stream::Stream::new(stream::Limits::default(), None), Some(d));
+            replay.record(0, &[&player], None, |_, _| None, |_| Vec::new(), &mut Vec::new());
+            let Some(director::Activation::Track(i)) = replay.activation(player.ticks) else {
+                panic!("layout {layout}: missing opening shot");
+            };
+            let pose = replay.snapshot(0).unwrap().cars[0].pose;
+            let camera = &replay.director.as_ref().unwrap().cameras[i];
+            let (_, shot) = camera.start(&pose, Vec3::ZERO);
+            let offset = shot.rotation.inverse() * (pose.translation() - shot.eye);
+            assert!(-offset.z * (shot.fov * 0.5).tan() > offset.truncate().length(), "{layout}: {offset}");
+        }
+    });
+}
+
 /// The wreck screen's replay asks for the terminal-damage session; its
 /// director takes each zone's `TERMINAL` camera and keeps the ordinary one
 /// where a zone has none. Any other request is an ordinary replay.
@@ -500,6 +524,60 @@ fn view_replay_plays_the_whole_race_from_the_results() {
         assert_eq!(app.world().resource::<PostRace>().stage, Stage::Results);
         assert_eq!(ticks(&app), ticks_before);
         assert_eq!(digest(&app), before);
+    });
+}
+
+#[test]
+#[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS"]
+fn one_exit_tap_during_the_finish_reveal_or_loop_returns_under_black() {
+    use crate::{post_race::Stage, transition::Fade};
+    big_stack(|| {
+        // Tap on the request, under the preparation cover, during the
+        // opening fade, or while fading out at the loop boundary.
+        for frames_before_exit in 0..=3 {
+            let mut app = with_replay(race_app_with(DONINGTON, &["lac"], 1, true), DONINGTON);
+            for _ in 0..96 {
+                frame(&mut app);
+            }
+            let tick = ticks(&app);
+            app.insert_resource(Fade::clear());
+            app.world_mut().resource_mut::<Driving>().paused = true;
+            app.world_mut().resource_mut::<PostRace>().stage = Stage::FinishReplay;
+            app.world_mut().resource_mut::<Replay>().request(Kind::Full, Origin::Results);
+            let advance = |app: &mut App, dt| app.world_mut().resource_mut::<Fade>().advance_exact(dt);
+            for _ in 0..frames_before_exit.min(2) {
+                frame(&mut app);
+            }
+            let looping = frames_before_exit == 3;
+            if looping {
+                advance(&mut app, 1.);
+                {
+                    let mut r = app.world_mut().resource_mut::<Replay>();
+                    let player = &mut r.session.as_mut().unwrap().player;
+                    player.time = player.end;
+                }
+                frame(&mut app);
+            }
+            if frames_before_exit < 2 {
+                keys(&mut app).press(KeyCode::Escape);
+                frame(&mut app);
+                keys(&mut app).release(KeyCode::Escape);
+            } else {
+                advance(&mut app, 0.375);
+                let alpha = app.world().resource::<Fade>().alpha();
+                assert!(alpha > 0. && alpha < 1.);
+                tap(&mut app, KeyCode::Escape);
+                assert_eq!(app.world().resource::<Fade>().alpha(), alpha, "no cut on Exit");
+                assert!(replay(&app).session.is_some());
+                advance(&mut app, if looping { 0.625 } else { 1. });
+                frame(&mut app);
+            }
+            assert!(app.world().resource::<Fade>().is_black());
+            assert!(replay(&app).session.is_none() && replay(&app).owns_input());
+            assert_eq!(app.world().resource::<PostRace>().stage, Stage::FinishReplay);
+            assert!(!app.world().resource::<PauseMenu>().open);
+            assert_eq!(ticks(&app), tick);
+        }
     });
 }
 

@@ -1001,7 +1001,7 @@ pub(crate) fn install(app: &mut App, variant: Variant, finish_replay: bool, resu
         )
         .add_systems(
             Update,
-            (record_history.before(crate::drive_actions), spawn, present)
+            (record_history.before(crate::drive_actions), spawn, present, show_unlocks)
                 .chain()
                 .after(crate::pause_menu::update),
         )
@@ -1508,11 +1508,67 @@ struct Panel;
 struct Inner;
 #[derive(Component)]
 enum Part {
-    Achievements,
     Title,
     Body,
     Table(usize),
     Pills,
+}
+
+/// Keep unlocks inside the space above the board title. A long list rotates
+/// independently of the cached table, so it never forces a standings redraw.
+#[derive(Component, Default)]
+struct UnlockNotice {
+    count: usize,
+    elapsed: f32,
+}
+
+fn show_unlocks(
+    post: Res<PostRace>,
+    time: Res<Time<Real>>,
+    replay: Option<Res<crate::replay::Replay>>,
+    mut notices: Query<(&mut UnlockNotice, &mut Text, &mut Node)>,
+) {
+    const PER_PAGE: usize = 3;
+    const SECONDS: f32 = 3.;
+    let earned = &post.new_achievements;
+    for (mut notice, mut text, mut node) in &mut notices {
+        if earned.is_empty() || !(post.stage == Stage::Stats || post.shows_results()) {
+            if notice.count != 0 {
+                *notice = UnlockNotice::default();
+                node.display = Display::None;
+            }
+            continue;
+        }
+        // Replay hides the parent panel. Resume on the same names.
+        if replay.as_ref().is_some_and(|r| r.owns_input()) {
+            continue;
+        }
+        let pages = earned.len().div_ceil(PER_PAGE);
+        let old_page = (notice.elapsed / SECONDS) as usize;
+        if notice.count != earned.len() {
+            notice.count = earned.len();
+            notice.elapsed = 0.;
+            node.display = Display::Flex;
+        } else {
+            if pages == 1 {
+                continue;
+            }
+            notice.elapsed = (notice.elapsed + time.delta_secs()) % (pages as f32 * SECONDS);
+            if old_page == (notice.elapsed / SECONDS) as usize {
+                continue;
+            }
+        }
+        let page = (notice.elapsed / SECONDS) as usize;
+        let names = earned[page * PER_PAGE..].iter().take(PER_PAGE)
+            .map(|a| a.title()).collect::<Vec<_>>().join(" / ");
+        text.0 = if pages > 1 {
+            format!("Unlocked ({}/{pages}): {names}", page + 1)
+        } else if earned.len() == 1 {
+            format!("Achievement unlocked: {names}")
+        } else {
+            format!("Unlocked: {names}")
+        };
+    }
 }
 
 const COLUMNS: [(&str, f32); 5] = [
@@ -1560,17 +1616,18 @@ fn spawn(
         ))
         .with_children(|screen| {
             screen.spawn((
-                Part::Achievements,
+                UnlockNotice::default(),
                 Node {
                     display: Display::None,
                     position_type: PositionType::Absolute,
-                    right: px(24.),
-                    top: px(24.),
-                    padding: UiRect::axes(px(16.), px(10.)),
+                    right: percent(2.),
+                    max_width: percent(96.),
+                    top: vmin(0.7),
+                    padding: UiRect::axes(vmin(1.5), vmin(0.55)),
                     ..default()
                 },
                 Text::new(""),
-                font(19.),
+                TextFont { font_size: FontSize::VMin(2.4), ..default() },
                 TextColor(Color::srgb(1., 0.83, 0.36)),
                 BackgroundColor(PANEL),
                 GlobalZIndex(10),
@@ -2168,17 +2225,6 @@ fn present(
     for (part, mut text, mut colour, mut node) in &mut parts {
         let drawn = |on: bool| if on && !art_on { Display::Flex } else { Display::None };
         let value = match part {
-            Part::Achievements => {
-                let show = (stats || results) && !post.new_achievements.is_empty();
-                node.display = if show { Display::Flex } else { Display::None };
-                if show {
-                    let title = if post.new_achievements.len() == 1 { "Achievement unlocked" } else { "Achievements unlocked" };
-                    let names = post.new_achievements.iter().map(|a| a.title()).collect::<Vec<_>>().join("\n");
-                    format!("{title}\n{names}")
-                } else {
-                    String::new()
-                }
-            }
             Part::Title => {
                 node.display = drawn(true);
                 view.title.clone()
@@ -2224,6 +2270,32 @@ mod tests {
         let mut nav = Nav::default();
         f(&mut nav);
         nav
+    }
+
+    #[test]
+    fn unlocks_rotate_without_a_focus_change_and_reset_on_restart() {
+        use crate::achievements::Achievement::*;
+        let mut app = App::new();
+        let id = app.world_mut().spawn((UnlockNotice::default(), Text::new(""), Node::default())).id();
+        let mut post = PostRace::new(Variant::FreeRace);
+        post.on_finish();
+        post.add_achievements(vec![FirstFinish, FirstWin, SpinWin, FirstWin, Airborne]);
+        app.insert_resource(post).init_resource::<Time<Real>>().add_systems(Update, show_unlocks);
+        app.update();
+        let line = |app: &App| app.world().get::<Text>(id).unwrap().0.clone();
+        assert_eq!(line(&app), "Unlocked (1/2): New Kid on the Block / First Win! / Spin & Win");
+        app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_secs(3));
+        app.update();
+        assert_eq!(line(&app), "Unlocked (2/2): Airborne");
+        app.world_mut().resource_mut::<PostRace>().reset(1);
+        app.update();
+        assert_eq!(app.world().get::<Node>(id).unwrap().display, Display::None);
+        let mut post = app.world_mut().resource_mut::<PostRace>();
+        post.on_retire();
+        post.add_achievements(vec![RoadBlock]);
+        app.update();
+        assert_eq!(line(&app), "Achievement unlocked: Road Block");
+        assert_eq!(app.world().get::<Node>(id).unwrap().display, Display::Flex);
     }
 
     #[test]

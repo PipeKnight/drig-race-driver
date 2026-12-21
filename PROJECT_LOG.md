@@ -204,6 +204,26 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1643](log/F1643.md) | 2026-12-21 | Keep automatic car reflections with Vulkan and capture the Washington crash on Ultra |
+| [F1642](log/F1642.md) | 2026-12-20 | Reduce cockpit transition cost and record Windows and Android frame-time trials |
+| [F1641](log/F1641.md) | 2026-12-21 | Identify duplicate spectators and pose loss in the Washington film |
+| [F1640](log/F1640.md) | 2026-12-21 | Trace Washington spectator lighting shadows and motion |
+| [F1639](log/F1639.md) | 2026-12-21 | Replay wind motion at the displayed race time |
+| [F1638](log/F1638.md) | 2026-12-21 | Refresh the Washington crowd in the README and check the extended 4K capture |
+| [F1637](log/F1637.md) | 2026-12-21 | Share spectator actions and animate wind-driven tethered props |
+| [F1636](log/F1636.md) | 2026-12-21 | Use the author's voice in the README and DLSS notes |
+| [F1635](log/F1635.md) | 2026-12-21 | Stabilize detached wheels and reshoot the Washington pileup in sunlight |
+| [F1634](log/F1634.md) | 2026-12-21 | Keep parked steering with the staged body poses |
+| [F1633](log/F1633.md) | 2026-12-21 | Start looping replay flybys in the occupied camera zone |
+| [F1632](log/F1632.md) | 2026-12-21 | Keep race HUD time aligned across Pause and Flashback |
+| [F1631](log/F1631.md) | 2026-12-21 | Accept a single replay exit during automatic reveals and loops |
+| [F1630](log/F1630.md) | 2026-12-21 | Trace crowd continuity across a camera cut and measure shared stance movement |
+| [F1629](log/F1629.md) | 2026-12-21 | Keep sunlight consistent through the Washington Viper pileup |
+| [F1628](log/F1628.md) | 2026-12-20 | Fit new unlocks above the post-race heading |
+| [F1627](log/F1627.md) | 2026-12-20 | Archive the cold OpenCode cockpit captures to the HSE cloud |
+| [F1626](log/F1626.md) | 2026-12-20 | Measure the post-overlap frame budget and native coverage cost |
+| [F1625](log/F1625.md) | 2026-12-20 | Measure hand flag presentation during moving attachments |
+| [F1624](log/F1624.md) | 2026-12-20 | Keep race overlays readable and hide them with the driving HUD |
 | [F1623](log/F1623.md) | 2026-12-20 | Verify whole-event Restart after spending Flashbacks on both grids |
 | [F1622](log/F1622.md) | 2026-12-20 | Restore replay views, Flashback timing and safe screen handoff |
 | [F1621](log/F1621.md) | 2026-12-20 | Locate free hand cloth at initial scene presentation |
@@ -244,26 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1586](log/F1586.md) | 2026-12-18 | Crowd skips far cells |
 | [F1585](log/F1585.md) | 2026-12-18 | Check wind response on placed scenery meshes |
 | [F1584](log/F1584.md) | 2026-12-18 | Recheck disk growth and archive closed Shibuya captures |
-| [F1583](log/F1583.md) | 2026-12-18 | Compare track cloth steps with measured wind and upload timing |
-| [F1582](log/F1582.md) | 2026-12-18 | Share lamp cover diagnostic query data |
-| [F1581](log/F1581.md) | 2026-12-18 | Opponent dents write positions and normals in place |
-| [F1580](log/F1580.md) | 2026-12-17 | Refresh the README gallery, DLAA and DLSS comparisons and 1440p timings |
-| [F1579](log/F1579.md) | 2026-12-17 | Measure 1440p frame lows, correct DLSS glass motion and package the Windows runtime |
-| [F1578](log/F1578.md) | 2026-12-17 | Keep aerials out of DLSS history and publish the cinematic camera before visibility |
-| [F1577](log/F1577.md) | 2026-12-18 | Choose DLAA automatically on supported desktop GPUs |
-| [F1576](log/F1576.md) | 2026-12-18 | Row 452: compute passes reuse pooled intermediate trackers |
-| [F1575](log/F1575.md) | 2026-12-18 | Vehicle step layers share one copy; collect_set reuses its stack |
-| [F1574](log/F1574.md) | 2026-12-17 | Row 446: lamp backing replay scissored to the cover spans |
-| [F1573](log/F1573.md) | 2026-12-18 | Car reflections: scenery far face every frame and composed near faces (row 440) |
-| [F1572](log/F1572.md) | 2026-12-17 | Keep vehicle contact shadows aligned with scaled main passes |
-| [F1571](log/F1571.md) | 2026-12-17 | Check night light tiles and cockpit coverage at DLSS input resolution |
-| [F1570](log/F1570.md) | 2026-12-17 | Continuous sweep shares the hull's pose bounds |
-| [F1569](log/F1569.md) | 2026-12-17 | Check Shibuya opponent contact shadows in the DLAA and DLSS benchmark |
-| [F1568](log/F1568.md) | 2026-12-17 | Backlog rows 464-472: upscalers, latency, AA choice, draw calls, first-run benchmark |
-| [F1567](log/F1567.md) | 2026-12-17 | Row 456: serial walk in the specialization checks |
-| [F1566](log/F1566.md) | 2026-12-17 | Row 450: sharded shader cache removes the lock wait, not the warm-up time (rejected) |
-| [F1565](log/F1565.md) | 2026-12-17 | Half B: the render thread limits every frame; no main-thread change (row 462) |
-| [F1564](log/F1564.md) | 2026-12-17 | Row 449: the disk pipeline cache misses late pipelines in NVIDIA's driver |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

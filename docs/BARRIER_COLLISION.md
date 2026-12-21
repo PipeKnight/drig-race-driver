@@ -85,8 +85,9 @@ the original was not launched.
     0x5C6D40), `trees_find_nearest` 0x9545B0 finds the nearest tree.
   - [O] If that tree is closer than sqrt(0.1) m, a 0x20-byte link (0x7C8070, grid insert
     0x7C4310) goes to basic +0x94. The function then returns with no body and no collision.
-  - The port builds a fixed box for every basic shape. Which shapes this affects and what the
-    link does (consumers of basic +0x94) is not traced.
+  - The port builds a fixed box for every basic shape. [The installed shape
+    census](SOURCE_VEGETATION.md#wind-inputs-on-the-installed-routes) finds
+    no candidate for this link. Consumers of basic +0x94 remain untraced.
 - F357's reading "static ornaments have no collision data" (COLLISION_GAPS_RESEARCH.md B)
   was right for the ornaments themselves; it missed that 836 of Donington's 1,985 are the
   drawn copies of basic entities. The stand-ins were the authored substitute for exactly

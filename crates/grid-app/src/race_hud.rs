@@ -397,14 +397,59 @@ impl WorldRecord {
     }
 }
 
-#[derive(Resource, Default)]
-struct HudState {
+/// Tick-owned readings. The same state advances during a Flashback rebuild;
+/// rendering a paused frame or an intermediate checkpoint never ages it.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub(crate) struct HudState {
     touge: Option<crate::touge_event::Format>,
     wrong_way: WrongWay,
     split: SplitDisplay,
-    odometer: f64,
-    last: Option<(u64, u64)>,
+    active_split: Option<usize>,
+    pub(crate) odometer: f64,
+    segment: u64,
+    tick: u64,
     lap_hold: LapHold,
+    held: Option<f64>,
+    pill: RecordPill,
+    best: crate::race_osd::BestRow,
+    best_popup: bool,
+}
+
+impl HudState {
+    fn select_segment(&mut self, segment: u64) {
+        if self.segment != segment {
+            *self = Self { segment, touge: self.touge, ..default() };
+        }
+    }
+}
+
+pub(crate) fn tick(
+    driving: Res<crate::Driving>,
+    world: Option<Res<WorldRecord>>,
+    mut state: ResMut<HudState>,
+) {
+    state.select_segment(driving.segment);
+    if state.tick == driving.runtime.ticks {
+        return;
+    }
+    state.tick = driving.runtime.ticks;
+    let dt = grid_tools::source_vehicle::DELTA;
+    let [x, y, z, _] = driving.runtime.velocity();
+    state.odometer += f64::from((x * x + y * y + z * z).sqrt() * dt);
+    state.wrong_way.update(wrong_way(&driving), dt);
+    let lap = driving.runtime.lap.as_ref();
+    let best = lap.and_then(|l| l.best_lap);
+    state.best_popup = state.best.update(best, dt);
+    (state.held, state.pill) = state.lap_hold.update(
+        lap.map(|l| l.attempts),
+        lap.and_then(|l| l.last_lap.as_ref()).map(|l| l.seconds),
+        best,
+        world.and_then(|w| w.0),
+        dt,
+    );
+    state.active_split = driving.opponents.as_ref().and_then(|o| {
+        state.split.update(&o.split_times, 0, o.standings.len(), dt)
+    });
 }
 
 #[derive(Component)]
@@ -437,7 +482,9 @@ pub(crate) fn install(app: &mut App, touge: Option<crate::touge_event::Format>) 
     let osd = app.world().contains_resource::<crate::osd_scene::Installed>();
     app.insert_resource(Active)
         .insert_resource(HudState { touge, ..default() })
-        .init_resource::<HudView>();
+        .init_resource::<HudView>()
+        .add_systems(FixedUpdate, tick.after(crate::drive_tick));
+    let frame = frame.after(crate::flashback::update).after(crate::pause_menu::update).after(crate::post_race::update);
     if osd {
         app.add_systems(Update, ((crate::speed_advice::update, frame, crate::race_osd::drive, crate::drift_osd::drive, crate::race_osd::minimap).chain(), crate::race_osd::place_help));
         app.add_systems(Update, crate::name_tag::name_tags.after(crate::race_osd::minimap).after(crate::drive_present));
@@ -687,12 +734,23 @@ pub fn lap_time(seconds: f64) -> String {
     grid_tools::race::format_time(seconds)
 }
 
+/// Presentation time stops during Pause and Replay, including the frames
+/// spent rebuilding from a checkpoint. Only live frames reach the drift OSD.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct HudClock {
+    pub segment: u64,
+    pub tick: u64,
+    pub delta: Option<f32>,
+}
+
 /// Everything the HUD shows this frame, for the plain panels or the OSD.
 #[derive(Resource, Default)]
 pub struct HudView {
+    pub(crate) clock: HudClock,
     pub lap: LapInfo,
     /// A new personal best is marked (PB) for the split time.
     pub new_best: bool,
+    pub best_popup: bool,
     /// The new best is also a world record (WR wins over PB).
     pub world_record: bool,
     pub position: Option<(usize, usize, Vec<Split>)>,
@@ -724,13 +782,30 @@ pub struct HudView {
 }
 
 /// The lap-time stacker's inputs: the event's format and, in a
-/// time-limited race, the time left on its 24-hour clock.
+/// time-limited race, the seconds left on its event clock.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LapStack {
     pub format: crate::race_osd::LapFormat,
-    /// Seconds left on the race clock: max(24 h - race time x clock scale,
-    /// 0) (0x80E5E0, the time-limited race type 3) [D].
     pub remaining: Option<f64>,
+}
+
+impl LapStack {
+    fn for_event(
+        format: crate::race_osd::LapFormat,
+        trial: Option<&grid_tools::time_trial::State>,
+        day_scale: Option<f64>,
+    ) -> Self {
+        // The trial clock starts at GO, pauses and rewinds with the scorer.
+        // Only timed endurance compresses a full day into that clock.
+        let elapsed = trial.map_or(0., |state| state.elapsed());
+        let remaining = match format {
+            crate::race_osd::LapFormat::DriftFreestyle => {
+                trial.and_then(|state| state.time_limit()).map(|limit| (limit - elapsed).max(0.))
+            }
+            _ => day_scale.map(|scale| (86400. - elapsed * scale).max(0.)),
+        };
+        Self { format, remaining }
+    }
 }
 
 /// The HUD's texts in the user's language table [D ids].
@@ -769,12 +844,22 @@ fn frame(
     touge: Option<Res<crate::touge_event::TougeEvent>>,
     drift: Option<Res<crate::drift_event::DriftEvent>>,
     le_mans: Option<Res<crate::le_mans_event::LeMansEvent>>,
-    world: Option<Res<WorldRecord>>,
     grid_presentation: Option<Res<crate::race_start::Presentation>>,
     mut state: ResMut<HudState>,
     mut view: ResMut<HudView>,
 ) {
-    let dt = time.map_or(0., |t| t.delta_secs());
+    state.select_segment(driving.segment);
+    let clock = HudClock {
+        segment: driving.segment,
+        tick: driving.runtime.ticks,
+        delta: (!driving.paused).then(|| time.map_or(0., |t| t.delta_secs())),
+    };
+    if view.clock.delta.is_none() != clock.delta.is_none() {
+        log_line!(
+            "osd_clock segment={} tick={} paused={} odometer_m={:.6}",
+            clock.segment, clock.tick, driving.paused, state.odometer
+        );
+    }
     let options = menu.as_ref().map(|m| m.values).unwrap_or_default();
     if view.labels.is_empty()
         && let Some(labels) = &labels
@@ -783,34 +868,16 @@ fn frame(
     }
     let v = driving.runtime.velocity();
     let speed = f64::from((v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt());
-    // Odometer: distance driven this event (presentation; reset on restart).
-    let now = (driving.segment, driving.runtime.ticks);
-    match state.last {
-        Some((segment, ticks)) if segment == now.0 && now.1 >= ticks => {
-            state.odometer += speed * (now.1 - ticks) as f64 * f64::from(grid_tools::source_vehicle::DELTA);
-        }
-        _ => state.odometer = 0.,
-    }
-    state.last = Some(now);
     let lap = driving.runtime.lap.as_ref();
     let mut info = lap_info(trial.as_ref().map(|t| &t.state), lap);
-    let (held, pill) = state.lap_hold.update(
-        lap.map(|l| l.attempts),
-        lap.and_then(|l| l.last_lap.as_ref()).map(|l| l.seconds),
-        info.best,
-        world.and_then(|w| w.0),
-        if driving.paused { 0. } else { dt },
-    );
-    if held.is_some() {
-        info.current = held;
+    if state.held.is_some() {
+        info.current = state.held;
     }
-    let wrong = wrong_way(&driving);
-    let wrong_way = state.wrong_way.update(wrong && !driving.paused, if driving.paused { 0. } else { dt });
     let b = &driving.runtime.state.car.owner.vehicle;
     let word = |o: usize| f32::from_bits(b[o / 4]);
     let controls = driving.last_controls.unwrap_or_default();
     let race = driving.opponents.as_ref().filter(|_| trial.is_some());
-    let split = race.and_then(|o| state.split.update(&o.split_times, 0, o.standings.len(), if driving.paused { 0. } else { dt }));
+    let split = race.and(state.active_split);
     let finished = trial.as_ref().is_some_and(|t| t.finished());
     let go = view.label("osd_GO");
     // The message box counts down only the solo time trial (AUTHORED, no
@@ -830,21 +897,24 @@ fn frame(
     );
     use crate::race_osd::LapFormat;
     use grid_tools::virtual_race::Format;
-    let stack = LapStack {
-        format: match (drift.as_ref().map(|d| d.format), state.touge) {
+    let stack = LapStack::for_event(
+        match (drift.as_ref().map(|d| d.format), state.touge) {
             (Some(Format::DriftFreestyle), _) => LapFormat::DriftFreestyle,
             (Some(_), _) => LapFormat::Drift,
             (None, Some(crate::touge_event::Format::Pro)) => LapFormat::Touge,
             (None, Some(crate::touge_event::Format::Midnight)) => LapFormat::Midnight,
             (None, None) => LapFormat::Race,
         },
-        remaining: le_mans.and_then(|l| l.scale).map(|s| (86400. - info.race.unwrap_or(0.) * s).max(0.)),
-    };
+        trial.as_ref().map(|t| &t.state),
+        le_mans.and_then(|l| l.scale),
+    );
     let labels = std::mem::take(&mut view.labels);
     *view = HudView {
+        clock,
         lap: info,
-        new_best: pill != RecordPill::Off,
-        world_record: pill == RecordPill::World,
+        new_best: state.pill != RecordPill::Off,
+        best_popup: state.best_popup,
+        world_record: state.pill == RecordPill::World,
         position: race.map(|o| position(&o.standings, &o.names, 0, &o.split_times, split)),
         splits: split.is_some(),
         speed: if options.mph { speed * 3.6 / 1.609_344 } else { speed * 3.6 },
@@ -858,8 +928,8 @@ fn frame(
         throttle: controls.throttle,
         brake: controls.brake,
         odometer: state.odometer,
-        countdown: if driving.paused || grid_presentation.is_some_and(|p| !p.lights()) { None } else { countdown },
-        wrong_way: wrong_way && !finished,
+        countdown: if grid_presentation.is_some_and(|p| !p.lights()) { None } else { countdown },
+        wrong_way: state.wrong_way.shown && !finished,
         yellow_flag: race.is_some_and(|o| o.yellow_flag),
         penalty: touge.and_then(|t| t.pill),
         show_lap: options.lap_timer,
@@ -913,7 +983,13 @@ fn update(
             }
         };
         match part {
-            Part::LapGroup => show(visibility, view.show_lap),
+            Part::LapGroup => show(visibility, !view.hidden && view.show_lap),
+            Part::LapText if view.stack.format == crate::race_osd::LapFormat::DriftFreestyle => {
+                let value = view.stack.remaining.map_or_else(String::new, |left| {
+                    format!("{}  {}", l("osd_time"), crate::race_osd::minutes_seconds(left))
+                });
+                set(text, value);
+            }
             Part::LapText if view.stack.format == crate::race_osd::LapFormat::Midnight => {
                 set(text, format!("{}  {}", l("osd_time"), lap_time(info.race.unwrap_or(0.))));
             }
@@ -939,7 +1015,7 @@ fn update(
                 ));
                 set(text, s);
             }
-            Part::PositionGroup => show(visibility, view.show_position),
+            Part::PositionGroup => show(visibility, !view.hidden && view.show_position),
             Part::PositionText => {
                 if let Some((pos, total, _)) = &view.position {
                     set(text, format!("{} {pos}/{total}", l("osd_pos")));
@@ -966,7 +1042,7 @@ fn update(
                     .unwrap_or_default();
                 set(text, s);
             }
-            Part::Dial => show(visibility, view.show_dials),
+            Part::Dial => show(visibility, !view.hidden && view.show_dials),
             Part::Speed => {
                 let unit = if view.mph { l("mph") } else { l("kph") };
                 set(text, format!("{:>3.0} {unit}", view.speed));
@@ -1006,9 +1082,15 @@ fn update(
                 };
                 set(text, format!("{d:07.2} {unit}"));
             }
-            Part::Message => set(text, view.countdown.clone().unwrap_or_default()),
-            Part::WrongWay => set(text, if view.wrong_way { l("osd_wrong_way") } else { String::new() }),
-            Part::Minimap => show(visibility, view.show_minimap),
+            Part::Message => {
+                show(visibility, !view.hidden);
+                set(text, view.countdown.clone().unwrap_or_default());
+            }
+            Part::WrongWay => {
+                show(visibility, !view.hidden);
+                set(text, if view.wrong_way { l("osd_wrong_way") } else { String::new() });
+            }
+            Part::Minimap => show(visibility, !view.hidden && view.show_minimap),
             Part::MinimapFlag => set(text, if view.yellow_flag { "YELLOW".into() } else { String::new() }),
         }
     }
@@ -1055,6 +1137,35 @@ pub(crate) fn osd_hidden(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn freestyle_uses_the_rewindable_event_clock_without_endurance_scaling() {
+        use crate::race_osd::{LapFormat, minutes_seconds};
+        use grid_tools::time_trial::State;
+        let left = |state: &State| LapStack::for_event(LapFormat::DriftFreestyle, Some(state), None).remaining;
+        let mut state = State::new(1, 0.016, 2.).unwrap();
+        assert_eq!(left(&state), None);
+        state = state.with_time_limit(90.).unwrap();
+        assert_eq!(left(&state), Some(90.));
+        for _ in 0..125 {
+            state.countdown_tick();
+        }
+        assert_eq!(left(&state), Some(90.));
+        for tick in 1..=625 {
+            state.finish_tick(tick, &[]).unwrap();
+        }
+        let saved = state.clone();
+        assert_eq!(minutes_seconds(left(&state).unwrap()), "01:20");
+        assert_eq!(LapStack::for_event(LapFormat::Race, Some(&state), None).remaining, None);
+        assert_eq!(LapStack::for_event(LapFormat::Race, Some(&state), Some(120.)).remaining, Some(85200.));
+        for tick in 626..=5625 {
+            state.finish_tick(tick, &[]).unwrap();
+        }
+        assert_eq!(left(&state), Some(0.));
+        assert_eq!(left(&saved), Some(80.));
+        state.reset();
+        assert_eq!(left(&state), Some(90.));
+    }
 
     #[test]
     fn the_osd_hides_on_every_post_race_stage() {

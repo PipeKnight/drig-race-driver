@@ -20,7 +20,7 @@
 //!
 //! An opponent whose model has a low-detail file casts its shadow with a
 //! [`ShadowBody`], the model's coarsest level, as the original does
-//! (docs/CAR_LOD.md "Shadows"); its parts and batches cast none. The body
+//! (docs/CAR_LOD.md "Shadows"); only detached wheels cast separately. The body
 //! sits on a layer only the sun takes casters from, and follows the car.
 //!
 //! Such an opponent also carries its low-detail levels 2..5 as [`LodPart`]s
@@ -78,7 +78,7 @@ pub fn install(app: &mut App) {
         .init_resource::<Demoted>()
         .add_systems(
             PostUpdate,
-            (refresh, restore, trace_drawn.run_if(|| crate::settings::diagnostics().present_trace))
+            (refresh, wheel_shadows, restore, trace_drawn.run_if(|| crate::settings::diagnostics().present_trace))
                 .chain()
                 .after(AssetEventSystems)
                 // The finish copies RenderLayers from each batch. Flush the
@@ -140,6 +140,36 @@ pub struct Batch {
 #[derive(Component)]
 pub struct ShadowBody {
     pub car: usize,
+}
+
+/// The opponent shadow body follows the chassis. Once a wheel leaves,
+/// its independently posed rim and tyre must cast at their own position.
+/// Hidden LODs stay outside the sun's render layers.
+#[derive(Component)]
+struct WheelShadow {
+    car: usize,
+    wheel: usize,
+}
+
+fn wheel_shadows(
+    mut commands: Commands,
+    wheels: Query<(Entity, &WheelShadow, Has<NotShadowCaster>)>,
+    damage: Option<Res<crate::damage_parts::DamageParts>>,
+    replay: Option<Res<crate::replay::Replay>>,
+) {
+    let session = replay.as_deref().and_then(|r| r.session.as_ref());
+    for (entity, &WheelShadow { car, wheel }, excluded) in &wheels {
+        let detached = match session {
+            Some(s) => s.shown.as_ref().and_then(|frame| frame.cars.get(car))
+                .is_some_and(|c| c.lost[wheel].is_some()),
+            None => damage.as_deref().is_some_and(|d| d.wheel_lost(car, wheel)),
+        };
+        if detached && excluded {
+            commands.entity(entity).remove::<NotShadowCaster>();
+        } else if !detached && !excluded {
+            commands.entity(entity).insert(NotShadowCaster);
+        }
+    }
 }
 
 pub fn shadow_layer() -> RenderLayers {
@@ -901,10 +931,15 @@ fn register(
         // The reflection layer and overlays do not set a part apart.
         let layers = !crate::car_reflections::default_layers(layers);
         let parent = children.is_some_and(|c| c.iter().any(|e| !overlays.contains(e)));
-        // A car with a shadow body casts no shadow from its parts.
+        // The proxy covers the attached car, including its wheels.
         let shadow_body = opponent.is_some() && shadow_cars.contains(&car);
-        if shadow_body && !shadowless {
-            commands.entity(entity).insert(NotShadowCaster);
+        if shadow_body {
+            if !shadowless {
+                commands.entity(entity).insert(NotShadowCaster);
+            }
+            if let Some(wheel) = wheel && opponent.is_some_and(|p| p.lost_with_wheel) {
+                commands.entity(entity).insert(WheelShadow { car, wheel });
+            }
         }
         // Low-detail parts arrive on our layer and without a shadow.
         let level = lod.map_or(0, |l| l.level);
@@ -1929,6 +1964,35 @@ mod tests {
         let rendered = app.world().get::<Mesh3d>(batch).unwrap();
         assert_eq!(app.world().resource::<Assets<Mesh>>()
             .get(&rendered.0).unwrap().count_vertices(), 6);
+    }
+
+    #[test]
+    fn only_a_detached_opponent_tyre_or_rim_casts_beside_the_proxy() {
+        use crate::damage_parts::DamageParts;
+        let (mut app, mesh, material) = batch_fixture();
+        app.add_systems(PostUpdate, (refresh, wheel_shadows).chain());
+        app.world_mut().spawn((ShadowBody { car: 1 }, Transform::default(), Visibility::Inherited));
+        let [rim, tyre, disc, other] = [(2, true), (2, true), (2, false), (3, true)].map(|(i, flies)| {
+            app.world_mut().spawn((
+                Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()),
+                Transform::default(), Visibility::Inherited,
+                crate::OpponentPart {
+                    car: 1, rest: Mat4::IDENTITY, wheel: Some(i), lost_with_wheel: flies,
+                },
+            )).id()
+        });
+        for detached in [false, true, false] {
+            app.insert_resource(if detached {
+                DamageParts::with_lost_wheel(1, 2)
+            } else {
+                DamageParts::default()
+            });
+            app.update();
+            for entity in [rim, tyre, disc, other] {
+                let casts = !app.world().entity(entity).contains::<NotShadowCaster>();
+                assert_eq!(casts, detached && [rim, tyre].contains(&entity));
+            }
+        }
     }
 
     /// Backlog row 184: a brake caliper turns and travels with its wheel, so

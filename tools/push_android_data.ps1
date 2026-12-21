@@ -164,8 +164,17 @@ if ($Stage) {
 }
 
 $dest = "/sdcard/Android/data/$Package/files"
-& $Adb shell mkdir -p "$dest/Grid/audio" "$dest/Grid/language" "$dest/Grid/track_sponsors/tag_heuer" "$dest/Grid/track_sponsors/bridgestone" "$dest/Grid/tracks/europe" "$dest/Grid/tracks/usa/washington" "$dest/Grid/cars" "$dest/Grid/frontend/fonts"
-if ($LASTEXITCODE -ne 0) { throw 'adb shell mkdir failed (is the phone connected and the app installed?)' }
+# adb push to a trailing slash needs an existing directory. Include parents
+# contributed only by the event traces, even on a first install.
+$parents = foreach ($item in $items) {
+    $parent = (Split-Path $item) -replace '\\', '/'
+    if ($parent) { "$dest/Grid/$parent" } else { "$dest/Grid" }
+}
+foreach ($dir in ($parents | Sort-Object -CaseSensitive -Unique)) {
+    $quoted = $dir.Replace("'", "'\''")
+    & $Adb shell "mkdir -p '$quoted'"
+    if ($LASTEXITCODE -ne 0) { throw "adb shell mkdir failed: $dir (is the phone connected and the app installed?)" }
+}
 foreach ($item in $items) {
     $parent = (Split-Path $item) -replace '\\', '/'
     $remote = if ($parent) { "$dest/Grid/$parent/" } else { "$dest/Grid/" }

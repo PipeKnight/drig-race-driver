@@ -19,7 +19,11 @@ use std::{collections::BTreeMap, path::Path};
 
 const INTACT: &str = "dynamic/intact/";
 /// An entity placement and its breakable index, if breakable.
-pub(crate) type Placement = ([f32; 16], Option<usize>);
+pub(crate) struct Placement {
+    pub entity: usize,
+    pub matrix: [f32; 16],
+    pub breakable: Option<usize>,
+}
 type JointFilter = (Without<PropPiece>, Without<IntactProp>);
 const PIECE: &str = "dynamic/piece/";
 

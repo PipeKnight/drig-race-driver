@@ -63,6 +63,8 @@ pub struct OsdMaterial {
 pub struct OsdDraw {
     pub mesh: Handle<Mesh>,
     pub material: Handle<OsdMaterial>,
+    /// Only generated glyph meshes get a contrast edge, never atlas quads or the map.
+    glyphs: bool,
     /// Local blend-sort centre of a streamed mesh (a text's current glyphs,
     /// F398; the minimap ribbon, F854); otherwise the mesh's bounds centre.
     centre: Option<Vec3>,
@@ -70,7 +72,7 @@ pub struct OsdDraw {
 
 impl OsdDraw {
     pub fn new(mesh: Handle<Mesh>, material: Handle<OsdMaterial>) -> Self {
-        OsdDraw { mesh, material, centre: None }
+        OsdDraw { mesh, material, glyphs: false, centre: None }
     }
 
     /// Sets the local blend-sort centre of a streamed, padded mesh to the
@@ -1018,7 +1020,9 @@ fn spawn(
                 None => mesh.clone(),
             };
             node_materials.insert(e.id(), r.material);
-            e.insert(OsdDraw::new(mesh, loaded.materials[r.material].handle.clone()));
+            let mut draw = OsdDraw::new(mesh, loaded.materials[r.material].handle.clone());
+            draw.glyphs = text.is_some();
+            e.insert(draw);
         }
         let id = e.id();
         entities.push(id);
@@ -1131,7 +1135,7 @@ fn set_size(osd: &mut Osd, size: UVec2, images: &mut Assets<Image>, displays: &m
 /// Advances the animations and writes node transforms and material values.
 fn animate(
     osd: Option<ResMut<Osd>>,
-    time: Option<Res<Time<Real>>>,
+    view: Option<Res<crate::race_hud::HudView>>,
     mut transforms: Query<&mut Transform>,
     mut materials: ResMut<Assets<OsdMaterial>>,
     mut bound: Query<&mut OsdDraw>,
@@ -1139,7 +1143,7 @@ fn animate(
     let Some(mut osd) = osd else {
         return;
     };
-    let dt = time.map_or(0., |t| t.delta_secs());
+    let dt = view.and_then(|v| v.clock.delta).unwrap_or_default();
     let osd = &mut *osd;
     // Offset nodes whose translation an animation wrote this frame.
     let mut moved: Vec<Entity> = Vec::new();
@@ -1615,8 +1619,7 @@ mod tests {
 /// The OSD overlay pass: draws the scene's visible mesh nodes into the OSD
 /// image at the start of the frame's render graph (before
 /// `camera_driver`), with the scene camera's view. It replaces the former
-/// OSD camera (F853) and repeats what that camera did, so the image is the
-/// same: blended draws back to front by the view-space depth of each mesh's
+/// OSD camera (F853) and retains its blend order: back to front by the view-space depth of each mesh's
 /// bounds centre (Bevy 0.19's retained `Transparent3d` order, including its
 /// tie order), 4x MSAA resolved into the sRGB image (1 sample on Android),
 /// a transparent clear, no depth test. The viewer camera's UI composites the
@@ -1663,6 +1666,7 @@ pub(crate) mod overlay {
     struct Item {
         entity: Entity,
         mesh: AssetId<Mesh>,
+        glyphs: bool,
         world_from_local: Affine3,
         centre: Option<Vec3>,
         images: [AssetId<Image>; 4],
@@ -1689,6 +1693,7 @@ pub(crate) mod overlay {
     struct DrawUniform {
         world_from_local: [Vec4; 3],
         p: Params,
+        edge: Vec2,
     }
 
     type TextureKey = ([TextureViewId; 4], [SamplerId; 4]);
@@ -1698,6 +1703,7 @@ pub(crate) mod overlay {
         offset: u32,
         textures: TextureKey,
         mesh: AssetId<Mesh>,
+        instances: u32,
     }
 
     #[derive(Resource, Default)]
@@ -1802,6 +1808,7 @@ pub(crate) mod overlay {
             frame.items.push(Item {
                 entity,
                 mesh: draw.mesh.id(),
+                glyphs: draw.glyphs,
                 world_from_local: Affine3::from(global.affine()),
                 centre: draw.centre,
                 images: [m.diffuse.id(), m.glow.id(), m.soft.id(), m.sharp.id()],
@@ -1882,12 +1889,17 @@ pub(crate) mod overlay {
             v.1 = false;
         }
         let texture_layout = cache.get_bind_group_layout(&pipeline.layouts[1]);
+        // A thin dark rim keeps the text legible against bright scenery.
+        // Offset in screen space, independent of the text's depth and tilt.
+        let size = target.size_2d().as_vec2();
+        let edge = 2. * (size.y / 900.).max(0.8) / size;
         for e in &p.order {
             let (i, [a, b, c, d], _) = ready[e];
             let item = &frame.items[i];
             let offset = p.draws.push(&DrawUniform {
                 world_from_local: item.world_from_local.to_transpose(),
                 p: item.params,
+                edge: if item.glyphs { edge } else { Vec2::ZERO },
             });
             let key = (
                 [a, b, c, d].map(|g| g.texture_view.id()),
@@ -1913,7 +1925,10 @@ pub(crate) mod overlay {
                     (group, true)
                 })
                 .1 = true;
-            p.list.push(Ready { offset, textures: key, mesh: item.mesh });
+            p.list.push(Ready {
+                offset, textures: key, mesh: item.mesh,
+                instances: if item.glyphs { 5 } else { 1 },
+            });
         }
         p.textures.retain(|_, v| v.1);
         p.draws.write_buffer(&device, &queue);
@@ -2002,7 +2017,7 @@ pub(crate) mod overlay {
             pass.set_bind_group(1, textures, &[]);
             pass.set_vertex_buffer(0, v.buffer.slice(..));
             pass.set_index_buffer(i.buffer.slice(..), index_format);
-            pass.draw_indexed(i.range.start..i.range.start + count, v.range.start as i32, 0..1);
+            pass.draw_indexed(i.range.start..i.range.start + count, v.range.start as i32, 0..r.instances);
         }
     }
 

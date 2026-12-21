@@ -409,7 +409,8 @@ capstone 5.0.6 on the hash-pinned analysis image; constants read from the image)
       (the points 0x9B8B70 converts for 0xB23E40);
     - the box is centred on that AABB in the body frame.
   - Frame order [D], 0x5F0EE0: the world step 0xAB7550, then 0x7CA8F0, the entity breaks
-    0x7D64B0, the posts 0x7C4830 and 0x7BB150. The posts run once per frame, after the
+    0x7D64B0, the posts 0x7C4830 and [rigid-body wind](TRACK_READERS.md#wind-on-rigid-bodies)
+    0x7BB150. The posts run once per frame, after the
     step and the breaks.
 - 0x7BD240 (post against one car):
   - Rejects on an AABB test first (0x7D8700).

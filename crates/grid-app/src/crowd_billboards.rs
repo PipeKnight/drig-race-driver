@@ -8,7 +8,7 @@ use super::{
     crowd_population as population,
     crowd_preview::{
         self, Batch, BillboardLight, CARD_LIGHT, CrowdMaterial, DEFAULT_LIGHT, STANDING_LIGHT,
-        Spec, Tint,
+        Tint,
     },
     effective_lighting::{EffectiveLighting, PackedLighting},
     le_mans_event::LeMansEvent,
@@ -179,6 +179,21 @@ fn shared_resource(
     }
     Ok(population::resource_path(filename)?)
 }
+#[derive(Clone)]
+struct Spec {
+    card: crowd_preview::Spec,
+    phase_degrees: f64,
+    speed_degrees: f64,
+    max_radians: f32,
+}
+
+impl Spec {
+    fn rotation(&self, seconds: f64) -> Vec2 {
+        let phase = (self.phase_degrees + self.speed_degrees * seconds).rem_euclid(360.);
+        Vec2::from_angle(self.max_radians * (phase as f32).to_radians().sin())
+    }
+}
+
 fn source_spec(template: &population::Template) -> AnyResult<Option<Spec>> {
     let variant = template.variants.first().ok_or("source variants absent")?;
     if variant.billboard_stance.is_none() {
@@ -191,9 +206,10 @@ fn variant_spec(
     variant: &population::Variant,
     [height_range, width_range]: [f32; 2],
 ) -> AnyResult<Option<Spec>> {
-    let Some(stance) = &variant.billboard_stance else {
+    let Some(entry) = &variant.billboard_stance else {
         return Ok(None);
     };
+    let stance = &entry.fields;
     let uv = [
         number(stance, "u0")?,
         number(stance, "v0")?,
@@ -208,11 +224,23 @@ fn variant_spec(
     {
         return Err("unsupported billboard rectangle/dimensions".into());
     }
+    // One CRT draw per definition/variant/stance (0x761EC0), not per
+    // placement or palette. Start a repeatable scene-local stream: earlier
+    // screens' consumption of the original process stream is unknown.
+    let mut stream = 1;
+    for _ in 0..entry.ordinal {
+        appearance::draw(&mut stream, 1);
+    }
     Ok(Some(Spec {
-        uv,
-        dimensions,
-        colours: source_colours(variant)?,
-        instance_scale: crowd_preview::source_scale_fixture(height_range, width_range),
+        card: crowd_preview::Spec {
+            uv,
+            dimensions,
+            colours: source_colours(variant)?,
+            instance_scale: crowd_preview::source_scale_fixture(height_range, width_range),
+        },
+        phase_degrees: appearance::draw(&mut stream, 1000) as f64 * 0.36,
+        speed_degrees: f64::from(number(stance, "swaySpeed")?),
+        max_radians: number(stance, "swayMax")?.to_radians(),
     }))
 }
 
@@ -593,7 +621,7 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
                         animation_bank.as_ref(),
                         alternatives.as_slice(),
                     ) {
-                        let colours = specs.last().expect("prepared card spec").colours;
+                        let colours = specs.last().expect("prepared card spec").card.colours;
                         match standing_actor(root, template, &metadata, library, bank, colours,
                                              REGULAR_FRAME_VERTEX_LIMIT - regular_vertex_count) {
                             Ok(actor) => actor,
@@ -919,9 +947,9 @@ fn spawn(
                 extension: Shared::new(
                     Tint {
                         map: m.clone(),
-                        colour0: s.colours[0],
-                        colour1: s.colours[1],
-                        colour2: s.colours[2],
+                        colour0: s.card.colours[0],
+                        colour1: s.card.colours[1],
+                        colour2: s.card.colours[2],
                         billboard_light: source_light.as_deref()
                             .map_or(BillboardLight::default(), |light| light.initial),
                         source_sample_coverage,
@@ -965,12 +993,19 @@ fn spawn(
         for &index in &rows {
             let row = &prepared.rows[index];
             let (spec, _) = card_appearance(&prepared, row, spec);
-            let scale = row.standing_scale.unwrap_or(spec.instance_scale);
-            let radius = 2. * spec.dimensions[0] * scale[0];
+            let scale = row.standing_scale.unwrap_or(spec.card.instance_scale);
+            let [width, height] = spec.card.dimensions;
+            let reach = spec.max_radians.abs().min(1.);
+            let radius = (width * 0.5 + height * reach) * scale[0];
             let xz_radius = Vec3::new(radius, 0., radius);
-            let height = Vec3::Y * spec.dimensions[1] * scale[1];
+            let height = Vec3::Y * (height + width * 0.5 * reach) * scale[1];
             let p = row.position;
-            min = min.min(p - xz_radius);
+            let below = if spec.max_radians.abs() >= std::f32::consts::FRAC_PI_2 {
+                height
+            } else {
+                Vec3::Y * width * 0.5 * reach * scale[1]
+            };
+            min = min.min(p - xz_radius - below);
             max = max.max(p + xz_radius + height);
         }
         let mut mesh = Mesh::new(
@@ -1137,7 +1172,7 @@ fn write_owner_roster(source: &Prepared, path: &Path) -> std::io::Result<()> {
     let mut out = std::io::BufWriter::new(std::fs::File::create(path)?);
     writeln!(out, "id\tgroup\tordinal\tcell\tspec\tx_bits\ty_bits\tz_bits\tuv_bits\tdimensions_bits\tscale_bits\ttint_bits")?;
     for (index, row) in source.rows.iter().enumerate() {
-        let spec = &source.specs[row.material];
+        let spec = &source.specs[row.material].card;
         let [x, y, z] = row.position.to_array().map(f32::to_bits);
         writeln!(out, "{}\t{}\t{}\t{}\t{}\t{x:08x}\t{y:08x}\t{z:08x}\t{:?}\t{:?}\t{:?}\t{:?}",
             index + 1, row.source[0], row.source[1], row.cell, row.material,
@@ -1178,15 +1213,14 @@ fn advance_clock(
     clock.segment = drive.segment;
     clock.replaying = shown.is_some();
     clock.seconds = shown.map_or_else(
-        || super::replay::seconds(drive.runtime.ticks),
+        || {
+            drive.shown.scene_tick(drive.segment, drive.runtime.ticks)
+                * f64::from(grid_tools::source_vehicle::DELTA)
+        },
         |session| session.player.time,
     );
 }
 
-// Distant impostors use a low-amplitude top-corner deformation. The bottom
-// edge stays at the saved position. The port uses elapsed game time and a
-// per-placement phase until the original sway clock and selection are known.
-const UPDATES_PER_SECOND: f64 = 15.;
 const ACTIVE_RANGE: f32 = 160.;
 const CARD_FADE_START: f32 = 210.;
 const CARD_FADE_END: f32 = 250.;
@@ -1219,7 +1253,7 @@ fn make_batch(
     rows: &[usize],
     spec: &Spec,
     eye: Vec3,
-    seconds: f32,
+    seconds: f64,
     distance_scale: Option<f32>,
     authored_coverage: &[Option<u8>],
 ) -> Result<Batch, &'static str> {
@@ -1236,7 +1270,7 @@ fn cell_indices(vertices: usize) -> Vec<u32> {
 struct CardFrame<'a> {
     source: &'a Prepared,
     eye: Vec3,
-    seconds: f32,
+    seconds: f64,
     distance_scale: Option<f32>,
     authored_coverage: &'a [Option<u8>],
 }
@@ -1274,9 +1308,10 @@ fn fill_cards(
         } else {
             eye
         };
-        let first = batch.p.len();
-        let scale = row.standing_scale.unwrap_or(spec.instance_scale);
-        crowd_preview::card_vertices(batch, position, spec, camera_point, scale)?;
+        let scale = row.standing_scale.unwrap_or(spec.card.instance_scale);
+        crowd_preview::card_vertices(
+            batch, position, &spec.card, camera_point, scale, spec.rotation(seconds),
+        )?;
         let shade = if witness {
             if index >= 100_000 || !matches!(row.sun_visibility, 0. | 1.) {
                 return Err("unsupported crowd owner marker input");
@@ -1289,15 +1324,6 @@ fn fill_cards(
         // The entire integer is exact in f32 and identical on all four
         // vertices, so coverage and palette survive interpolation separately.
         batch.light_uv.extend([[shade, ((palette << 8) | coverage_byte) as f32]; 4]);
-        let right = Vec3::new(-forward.z, 0., forward.x);
-        let movement = (seconds * 2.2 + phase(index)).sin()
-            * 0.10
-            * spec.dimensions[0]
-            * scale[0];
-        for offset in [1, 3] {
-            let vertex = &mut batch.p[first + offset];
-            *vertex = (Vec3::from_array(*vertex) + right * movement).to_array();
-        }
     }
     Ok(())
 }
@@ -1390,7 +1416,9 @@ struct NearLevel {
 #[derive(Resource, Default)]
 struct NearRuntime {
     bodies: BTreeMap<usize, Entity>,
+    actions: near::actions::Schedule,
     flags: BTreeMap<usize, flag_render::Live>,
+    flag_samples: BTreeMap<usize, (crate::replay::flag_phase::Pose, flag_render::Sample)>,
     standing: standing::Visibility,
     previous_eye: Option<(Vec3, u64, bool)>,
 }
@@ -1543,7 +1571,17 @@ fn update_actors(
                 continue;
             };
             let group = flags.group(row);
-            let choice = flag_choices.entry(group).or_insert_with(|| flags.choice(replay, group));
+            let choice = flag_choices.entry(group).or_insert_with(|| {
+                let pose = replay.crowd_flag_pose(flags.role(row), clock.seconds)?;
+                if let Some(&(last, sample)) = live.flag_samples.get(&group)
+                    && pose == last
+                {
+                    return Some(sample);
+                }
+                let sample = flags.sample(installed, group, pose, &mut meshes, stream.as_deref())?;
+                live.flag_samples.insert(group, (pose, sample));
+                Some(sample)
+            });
             let Some(pose) = (*choice).and_then(|choice| flags.pose(installed, row, choice)) else {
                 continue;
             };
@@ -1595,23 +1633,33 @@ fn update_actors(
         let Some(model) = models.0[group].as_mut().and_then(|levels| levels.get_mut(slot)) else {
             continue;
         };
-        let unit_phase = f64::from(phase(index) / std::f32::consts::TAU);
-        let response = reactions.age(&clock, group, position).and_then(|age| {
-            let actor = prepared.actors[group].as_ref()?;
-            let level = std::iter::once(&actor.body).chain(&actor.other_lods).nth(slot)?;
-            model.frames.response(level, age, index, &mut meshes, stream.as_deref(), position)
-        });
-        let handle = if let Some(handle) = &response {
-            handle
-        } else if let Some(walker) = walker {
-            // Start the selected clip at its first key. The global, rate-scaled
-            // phase rewinds with the path using the same shown race coordinate.
-            model.frames.walking_frame(
-                clock.seconds * f64::from(prepared.walkers[walker].rate),
-                unit_phase,
-            )
+        let Some(level) = prepared.actors[group].as_ref().and_then(|actor| {
+            std::iter::once(&actor.body)
+                .chain(&actor.other_lods)
+                .nth(slot)
+        }) else {
+            continue;
+        };
+        let (choice, age) = live
+            .actions
+            .current(level, group, index, position, &clock, &reactions);
+        let streamed = if let Some(age) = age {
+            model.frames.response(level, (age, choice), index, &mut meshes, stream.as_deref())
         } else {
-            model.frames.frame(clock.seconds, unit_phase)
+            choice.and_then(|choice| {
+                model.frames.action_pose(level, choice, &mut meshes, stream.as_deref())
+            })
+        };
+        let handle = if let Some(handle) = &streamed {
+            handle
+        } else {
+            let seconds = walker.map_or(clock.seconds, |w| {
+                clock.seconds * f64::from(prepared.walkers[w].rate)
+            });
+            let alternate = walker.is_some() && phase(index) >= std::f32::consts::PI;
+            model
+                .frames
+                .cycle(level, seconds, alternate, &mut meshes, stream.as_deref())
         };
         let mut transform =
             Transform::from_translation(position + yaw * model.foot_offset).with_rotation(yaw);
@@ -1679,12 +1727,12 @@ fn update_cards(
     let eye = camera.translation;
     let distance_scale = card_distance_scale(projection);
     let fade_end = distance_scale.map(|scale| CARD_FADE_END / scale);
-    let frame = (clock.seconds * UPDATES_PER_SECOND) as u64;
-    let seconds = (frame as f64 / UPDATES_PER_SECOND) as f32;
+    // Key by displayed time so a seek needs no incremental phase history.
+    let frame = clock.seconds.to_bits();
     let cards = CardFrame {
         source: &prepared,
         eye,
-        seconds,
+        seconds: clock.seconds,
         distance_scale,
         authored_coverage: &live.standing.cards,
     };
@@ -1971,9 +2019,25 @@ fn flash_draw(state: &mut u32, count: usize) -> usize {
 const FLASH_LIFETIME: f64 = f32::from_bits(0x3e19_999a) as f64;
 const FLASH_REFERENCE_ANGLE: f32 = f32::from_bits(0x3f75_be0b);
 
+fn flash_origin(position: Vec3, [x, z]: [f32; 2], hands: near::Hands, random: &mut u32) -> Vec3 {
+    // At emission, use the saved placement axes. The flash remains at
+    // this world point even if the actor changes poses or detail.
+    let local = match hands {
+        [Some(left), Some(right)] => [left, right][flash_draw(random, 2)],
+        [Some(one), None] | [None, Some(one)] => one,
+        [None, None] => Vec3::Y * 1.7,
+    };
+    position
+        + Vec3::new(
+            x * local.x - z * local.z,
+            local.y,
+            z * local.x + x * local.z,
+        )
+}
+
 fn update_flash(
-    prepared: Res<Prepared>,
-    clock: Res<CrowdClock>,
+    (prepared, clock): (Res<Prepared>, Res<CrowdClock>),
+    (mut live, reactions): (ResMut<NearRuntime>, Res<near::recoil::History>),
     mut flashes: Option<ResMut<Flashes>>,
     mut cell_indices: Local<Vec<usize>>,
     view: Single<(&Transform, &Projection), With<super::ViewerCamera>>,
@@ -2033,8 +2097,21 @@ fn update_flash(
             if !cell.eligible.is_empty() && flashes.visible_at(now).len() < 10 {
                 let index = cell.eligible[flash_draw(&mut flashes.random, cell.eligible.len())];
                 let row = &prepared.rows[index];
-                // Saved fallback homogeneous local position is (0, 1.7, 0, 1).
-                let position = row.position + Vec3::Y * 1.7;
+                let hands = prepared.actors[row.material]
+                    .as_ref()
+                    .map_or([None; 2], |model| {
+                        let (choice, age) = live.actions.current(
+                            &model.body,
+                            row.material,
+                            index,
+                            row.position,
+                            &clock,
+                            &reactions,
+                        );
+                        model.body.flash_hands(now, choice, age, index)
+                    });
+                let position =
+                    flash_origin(row.position, row.orientation, hands, &mut flashes.random);
                 if flashes.history.len() == FLASH_HISTORY_LIMIT {
                     flashes.history.pop_front();
                 }
@@ -2231,10 +2308,15 @@ mod tests {
 
     fn billboard_fixture() -> (Prepared, Spec) {
         let spec = Spec {
-            uv: [0., 0., 1., 1.],
-            dimensions: [0.6, 1.4],
-            colours: [Vec4::ONE; 3],
-            instance_scale: [1., 1.],
+            card: crowd_preview::Spec {
+                uv: [0.5, 0.25, 0.75, 0.5],
+                dimensions: [0.6, 1.4],
+                colours: [Vec4::ONE; 3],
+                instance_scale: [1., 1.],
+            },
+            phase_degrees: 0.,
+            speed_degrees: 120.,
+            max_radians: 1.375_f32.to_radians(),
         };
         let source = Prepared {
             rows: vec![Row {
@@ -2263,13 +2345,15 @@ mod tests {
             regular_runs: Vec::new(),
             far_cards: vec![None; 1],
             standing_palettes: Vec::new(),
-            appearance_cards: vec![None, Some(Spec { uv: [0.5, 0.25, 0.75, 0.5], ..spec.clone() })],
+            appearance_cards: vec![None, Some(spec.clone())],
             actors: Vec::new(),
             walkers: Vec::new(),
             skin_only: Vec::new(),
             flags: None,
         };
-        (source, spec)
+        let mut fallback = spec;
+        fallback.card.uv = [0., 0., 1., 1.];
+        (source, fallback)
     }
 
     #[test]
@@ -2297,6 +2381,33 @@ mod tests {
         assert_ne!(a.p[3], b.p[3]);
         let footing = (Vec3::from_array(b.p[0]) + Vec3::from_array(b.p[2])) * 0.5;
         assert_eq!(footing, source.rows[0].position);
+    }
+
+    #[test]
+    fn card_stance_rotates_before_scaling_and_repeats_across_placements_and_seeks() {
+        let (mut source, fallback) = billboard_fixture();
+        let mut second = source.rows[0].clone();
+        second.position += Vec3::Z * 2.;
+        second.standing_scale = Some([2., 0.5]);
+        source.rows.push(second);
+        let eye = Vec3::new(3., 5., 10.);
+        let sample = |t| make_batch(&source, &[0, 1], &fallback, eye, t, Some(1.), &[]).unwrap();
+        let peak = sample(0.75);
+        let opposite = sample(2.25);
+        assert_eq!(peak.p, sample(3.75).p);
+        assert_eq!(peak.p, sample(0.75).p);
+        for (i, [sx, sy]) in [[1., 1.], [2., 0.5]].into_iter().enumerate() {
+            let local = |batch: &Batch, corner: usize| {
+                let d = Vec3::from_array(batch.p[i * 4 + corner]) - source.rows[i].position;
+                Vec2::new(-d.x / sx, d.y / sy)
+            };
+            let a = local(&peak, 1);
+            let b = local(&peak, 3);
+            assert!((a.distance(b) - 0.6).abs() < 1e-6);
+            assert!(((b - a).to_angle().to_degrees() - 1.375).abs() < 0.0002);
+            assert!((a.x + local(&opposite, 3).x).abs() < 1e-6);
+            assert!((a.length_squared() - (1.4 * 1.4 + 0.3 * 0.3)).abs() < 3e-6);
+        }
     }
 
     #[test]
@@ -2398,6 +2509,30 @@ mod tests {
         assert_eq!(actor.pose(200.), at_turn);
         assert_eq!(actor.pose(-2.), (Vec3::X * 98., 10.));
         assert_eq!(actor.pose(0.), at_start);
+    }
+
+    #[test]
+    fn flash_uses_placement_axes_and_draws_only_for_two_available_hands() {
+        let base = Vec3::new(1., 2., 3.);
+        let mut state = 1;
+        let mut emit = |hands| flash_origin(base, [0., 1.], hands, &mut state);
+        assert_eq!(emit([None; 2]), base + Vec3::Y * 1.7);
+        assert_eq!(emit([Some(Vec3::X), None]), base + Vec3::Z);
+        assert_eq!(emit([None, Some(Vec3::Z)]), base - Vec3::X);
+        assert_eq!(state, 1);
+        let both = [Some(Vec3::X), Some(Vec3::Z)];
+        assert_eq!(
+            flash_origin(base, [0., 1.], both, &mut state),
+            base - Vec3::X
+        );
+        assert_eq!(
+            flash_origin(base, [0., 1.], both, &mut state),
+            base - Vec3::X
+        );
+        assert_eq!(
+            flash_origin(base, [0., 1.], both, &mut state),
+            base + Vec3::Z
+        );
     }
 
     #[test]
@@ -2512,6 +2647,11 @@ mod tests {
             assert_eq!(p.region, region);
             assert_eq!(p.total, total);
             assert_eq!(p.rows.len(), drawn);
+            let cards = p.appearance_cards.iter().flatten().collect::<Vec<_>>();
+            assert!(cards.len() >= 2 && cards.iter().all(|s| {
+                s.speed_degrees == 120. && s.max_radians == 1.375_f32.to_radians()
+            }));
+            assert!(cards.iter().any(|s| s.phase_degrees != cards[0].phase_degrees));
             assert!(
                 p.actors
                     .iter()
@@ -2522,25 +2662,84 @@ mod tests {
             let mut meshes = Assets::<Mesh>::default();
             let mut total = 0;
             let mut reacting = 0;
-            for model in p.actors[..p.specs.len()].iter().flatten() {
+            let mut action_banks = std::collections::BTreeSet::new();
+            let mut schedule = near::actions::Schedule::default();
+            for (group, model) in p.actors[..p.specs.len()].iter().enumerate() {
+                let Some(model) = model else { continue };
                 let active = model.body.recoil_vertices() > 0;
+                let shape = model.body.action_shape();
+                if shape.0 > 0 {
+                    action_banks.insert(shape);
+                }
                 for level in std::iter::once(&model.body).chain(&model.other_lods) {
                     total += level.frame_vertices() + level.recoil_vertices();
                     assert_eq!(level.recoil_vertices() > 0, active);
-                    if !active { continue; }
+                    assert_eq!(level.action_shape(), shape);
                     let mut poses = level.meshes(&mut meshes);
-                    let mut pose = |age| poses.response(level, age, 0, &mut meshes, None, Vec3::ZERO);
+                    if shape.0 > 0 {
+                        let at = |t, schedule: &mut near::actions::Schedule| {
+                            let expected = schedule.choose(&model.body, group, 0, t).unwrap();
+                            assert_eq!(schedule.choose(level, group, 0, t), Some(expected));
+                            expected
+                        };
+                        let mut sample = |t| {
+                            let choice = at(t, &mut schedule);
+                            let handle =
+                                poses.action_pose(level, choice, &mut meshes, None).unwrap();
+                            let pos = meshes
+                                .get(&handle)
+                                .unwrap()
+                                .attribute(Mesh::ATTRIBUTE_POSITION)
+                                .unwrap();
+                            (handle, pos.as_float3().unwrap().to_vec())
+                        };
+                        let start = sample(0.);
+                        let moving = sample(1.);
+                        assert_eq!(start.0, moving.0);
+                        assert_ne!(start.1, moving.1);
+                        assert_eq!(sample(0.), start);
+                        let idle = level.flash_hands(0., None, None, 0);
+                        let choice = at(1., &mut schedule);
+                        let posed = level.flash_hands(1., Some(choice), None, 0);
+                        assert!(
+                            idle.iter()
+                                .chain(&posed)
+                                .all(|p| p.is_some_and(|v| v.is_finite()))
+                        );
+                        assert_eq!(posed, model.body.flash_hands(1., Some(choice), None, 0));
+                        if active {
+                            assert_eq!(level.flash_hands(1., Some(choice), Some(0.), 0), posed);
+                            let incoming = poses
+                                .response(level, (0., Some(choice)), 0, &mut meshes, None)
+                                .unwrap();
+                            let pos = meshes.get(&incoming).unwrap()
+                                .attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
+                            assert_eq!(pos, moving.1);
+                            let mid = level.flash_hands(1.1, Some(choice), Some(0.1), 0);
+                            assert!(mid.iter().all(|p| p.is_some_and(|v| v.is_finite())));
+                        }
+                    }
+                    if !active { continue; }
+                    let mut pose = |age| poses.response(level, (age, None), 0, &mut meshes, None);
                     let first = pose(0.).unwrap();
                     assert_eq!(pose(0.35), Some(first.clone()));
                     assert!(pose(61.).is_none());
+                    let idle = poses.cycle(level, 0., false, &mut meshes, None).clone();
                     let pos = |handle: &Handle<Mesh>| {
                         meshes.get(handle).unwrap().attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap()
                     };
-                    assert_ne!(pos(&first), pos(poses.frame(0., 0.)));
+                    assert_ne!(pos(&first), pos(&idle));
                     reacting += 1;
                 }
             }
-            assert!(total <= REGULAR_FRAME_VERTEX_LIMIT && reacting > 0, "{region}: {total}, {reacting}");
+            assert!(
+                action_banks.contains(&(6, 13)) && action_banks.contains(&(3, 11)),
+                "{region}: missing standing variants: {action_banks:?}"
+            );
+            assert!(
+                total <= REGULAR_FRAME_VERTEX_LIMIT && reacting > 0,
+                "{region}: {total}, {reacting}"
+            );
             assert!(p.diffuse.starts_with(b"DDS "));
             assert!(p.tint.starts_with(b"DDS "));
             assert!(
@@ -2601,6 +2800,17 @@ mod tests {
             assert_eq!(control.walkers.len(), prepared.walkers.len());
             assert_eq!(control.skin_only.len(), prepared.skin_only.len());
             let (regular, role_models) = prepared.actors.split_at(prepared.specs.len());
+            if route.path() == "tracks/europe/milan/route_0" {
+                let banks = regular
+                    .iter()
+                    .flatten()
+                    .map(|m| m.body.action_shape())
+                    .collect::<std::collections::BTreeSet<_>>();
+                assert_eq!(
+                    banks,
+                    [(6, 13), (3, 11), (4, 5), (2, 5), (4, 3), (2, 2)].into()
+                );
+            }
             let actor_reserve: usize = role_models.iter().flatten().map(ActorModel::frame_vertices).sum();
             let regular_reserve: usize = regular.iter().flatten().map(ActorModel::frame_vertices).sum();
             let used: usize = bank.clips.values()
@@ -2625,9 +2835,11 @@ mod tests {
                 &mut meshes, &mut images, &mut body_materials, &mut materials,
             ).unwrap();
             assert_eq!(body_materials.len(), roles);
-            let idle = flags.choice(&replay, flags.group(0)).unwrap();
-            let idle_pose = flags.pose(&installed, 0, idle).unwrap();
-            assert_eq!((idle.phase, idle.sample), (Phase::Idle, 0));
+            let group = flags.group(0);
+            let idle = replay.crowd_flag_pose(flags.role(0), 0.).unwrap();
+            assert_eq!((idle.phase, idle.fraction), (Phase::Idle, 0.));
+            let idle_sample = flags.sample(&installed, group, idle, &mut meshes, None).unwrap();
+            let idle_pose = flags.pose(&installed, 0, idle_sample).unwrap();
             let mut world = World::new();
             let mut pair = flags.spawn(&installed, &mut world.commands(), &idle_pose, 0);
             world.flush();
@@ -2636,10 +2848,11 @@ mod tests {
             assert_eq!(world.get::<Visibility>(pair.rod), Some(&Visibility::Hidden));
             assert_eq!(world.get::<Mesh3d>(pair.body).unwrap().id(), idle_pose.mesh.id());
             assert_eq!(*world.get::<Transform>(pair.rod).unwrap(), idle_pose.hand);
-            let next = flags.pose(&installed, 0, crate::replay::flag_phase::Frame {
-                phase: Phase::Start, sample: 0,
-            }).unwrap();
-            assert_ne!(idle_pose.mesh.id(), next.mesh.id());
+            let action = crate::replay::flag_phase::Pose { phase: Phase::Start, fraction: 0.5 };
+            let next_sample = flags.sample(&installed, group, action, &mut meshes, None).unwrap();
+            let next = flags.pose(&installed, 0, next_sample).unwrap();
+            assert_eq!(idle_pose.mesh.id(), next.mesh.id());
+            assert_ne!(idle_pose.hand, next.hand);
             pair.set_duty(&mut world.commands(), &next);
             world.flush();
             assert_eq!(world.get::<Visibility>(pair.rod), Some(&Visibility::Inherited));
@@ -2653,7 +2866,7 @@ mod tests {
             assert!(bank.foot_offset.is_finite());
             assert!(bank.indices.iter().all(|&i| usize::from(i) < bank.uv.len()));
             let mut source_groups = std::collections::BTreeSet::new();
-            for group in &bank.groups {
+            for (index, group) in bank.groups.iter().enumerate() {
                 assert!(source_groups.insert(group.source_group));
                 let clips = match group.role {
                     Role::Start => [183, 107, 70, 106],
@@ -2669,6 +2882,35 @@ mod tests {
                 assert_eq!(choice.phase, Phase::Start);
                 let selected = bank.chosen_frame(group, choice).unwrap();
                 assert!(std::ptr::eq(selected, &bank.clips[&group.clips[1]].frames[0]));
+                let row = (0..flags.rows.len()).find(|&r| flags.group(r) == index).unwrap();
+                for (id, phase) in group.clips[1..].iter().zip([Phase::Start, Phase::Mid, Phase::End]) {
+                    let frames = &bank.clips[id].frames;
+                    let mut sample = |fraction| {
+                        let shown = crate::replay::flag_phase::Pose { phase, fraction };
+                        let frame = flags.sample(&installed, index, shown, &mut meshes, None).unwrap();
+                        let pose = flags.pose(&installed, row, frame).unwrap();
+                        let vertices = meshes.get(pose.mesh).unwrap().attribute(Mesh::ATTRIBUTE_POSITION)
+                            .unwrap().as_float3().unwrap().to_vec();
+                        (pose.hand, vertices)
+                    };
+                    let first = sample(0.);
+                    let half = sample(0.5 / (frames.len() - 1) as f64);
+                    let last = sample(1.);
+                    for (pose, expected) in [(first, &frames[0]), (last, frames.last().unwrap())] {
+                        let hand = rods.pose(group.role, expected.hand).unwrap();
+                        assert!(pose.0.to_matrix().abs_diff_eq(hand.to_matrix(), 1e-4));
+                        for (v, p) in pose.1.iter().zip(&expected.body.positions) {
+                            assert!(Vec3::from_array(*v).abs_diff_eq((*p).into(), 1e-5));
+                        }
+                    }
+                    for ((a, b), v) in frames[0].body.positions.iter()
+                        .zip(&frames[1].body.positions).zip(&half.1)
+                    {
+                        let mid = Vec3::from_array(*a).lerp((*b).into(), 0.5);
+                        assert!(mid.abs_diff_eq((*v).into(), 1e-5));
+                    }
+                    assert_eq!(sample(0.5 / (frames.len() - 1) as f64), half);
+                }
                 let point = &group.placements[0];
                 let [x, z] = point.orientation_pair;
                 let yaw = Quat::from_rotation_y((-z).atan2(x));
@@ -2709,6 +2951,27 @@ mod tests {
         }
     }
 
+    fn check_cycle(body: &near::Baked, alternate: bool, rate: f64) {
+        let mut meshes = Assets::default();
+        let mut poses = body.meshes(&mut meshes);
+        let mut sample = |t| {
+            let handle = poses.cycle(body, t, alternate, &mut meshes, None);
+            let pos = meshes
+                .get(handle)
+                .unwrap()
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .unwrap();
+            (handle.id(), pos.as_float3().unwrap().to_vec())
+        };
+        let at = 0.6 * rate;
+        let before = sample(at);
+        let between = sample(at + rate / 60.);
+        assert_eq!(before.0, between.0);
+        assert_ne!(before.1, between.1);
+        assert_eq!(sample(at + rate / 60.), between);
+        assert_eq!(sample(at), before);
+    }
+
     #[test]
     #[ignore = "requires purchased GRID_GAME_ROOT, CPU only"]
     fn purchased_routes_prepare_off_atlas_standing_officials() {
@@ -2727,6 +2990,7 @@ mod tests {
             );
             for row in &prepared.skin_only {
                 let body = &prepared.actors[row.material].as_ref().unwrap().body;
+                check_cycle(body, false, 1.);
                 assert!(
                     body.has_animated_idle(),
                     "{route}: missing authored marshal idle"
@@ -2782,6 +3046,9 @@ mod tests {
             );
             for actor in prepared.walkers {
                 let model = prepared.actors[actor.model].as_ref().unwrap();
+                for alternate in [false, true] {
+                    check_cycle(&model.body, alternate, f64::from(actor.rate));
+                }
                 assert!(
                     model.body.has_animated_action(),
                     "{route}: second walking clip missing"

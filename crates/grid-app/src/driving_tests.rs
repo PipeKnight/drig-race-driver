@@ -241,8 +241,39 @@ fn wheel_render_remainder_pause_reset_and_source_control() {
         .owner
         .vehicle
         .clone();
+    let front = app.world().resource::<Driving>().runtime.wheels()[2];
+    let hub = Vec3::from_array(front.anchor);
+    let [rim, brake] = [true, false].map(|spins| {
+        let mut entity = app.world_mut().spawn((
+            MovingPart { rest: Mat4::from_translation(hub), wheel: spins.then_some(2), lost_with_wheel: spins },
+            Transform::default(),
+            Mesh3d::default(),
+            Aabb::default(),
+        ));
+        if !spins {
+            entity.insert(Caliper(2));
+        }
+        entity.id()
+    });
     app.update();
     let moving = *app.world().get::<Transform>(part).unwrap();
+    let drawn = |app: &App| [rim, brake].map(|id| *app.world().get::<Transform>(id).unwrap());
+    let live = drawn(&app);
+    for lock in [-0.8, 0.9] {
+        app.world_mut().resource_mut::<Driving>().shown.stage = Some(race_start::drift_stage::Poses {
+            player: Mat4::IDENTITY, rival: None, locks: [Some(lock), None],
+        });
+        app.update();
+        let [rim, brake] = drawn(&app);
+        let axle = rim.rotation * Vec3::X;
+        assert!(axle.z * lock < 0.);
+        assert!(axle.distance(brake.rotation * Vec3::X) < 1e-5);
+        assert!(rim.translation.distance(wheel_motion(front).transform_point3(hub)) < 1e-5);
+        assert!(brake.translation.distance(rim.translation) < 1e-5);
+    }
+    app.world_mut().resource_mut::<Driving>().shown.stage = None;
+    app.update();
+    assert_eq!(drawn(&app), live);
     assert_eq!(
         app.world()
             .resource::<Driving>()

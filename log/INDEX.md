@@ -8,6 +8,26 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1643](F1643.md) | 2026-12-21 | Keep automatic car reflections with Vulkan and capture the Washington crash on Ultra |
+| [F1642](F1642.md) | 2026-12-20 | Reduce cockpit transition cost and record Windows and Android frame-time trials |
+| [F1641](F1641.md) | 2026-12-21 | Identify duplicate spectators and pose loss in the Washington film |
+| [F1640](F1640.md) | 2026-12-21 | Trace Washington spectator lighting shadows and motion |
+| [F1639](F1639.md) | 2026-12-21 | Replay wind motion at the displayed race time |
+| [F1638](F1638.md) | 2026-12-21 | Refresh the Washington crowd in the README and check the extended 4K capture |
+| [F1637](F1637.md) | 2026-12-21 | Share spectator actions and animate wind-driven tethered props |
+| [F1636](F1636.md) | 2026-12-21 | Use the author's voice in the README and DLSS notes |
+| [F1635](F1635.md) | 2026-12-21 | Stabilize detached wheels and reshoot the Washington pileup in sunlight |
+| [F1634](F1634.md) | 2026-12-21 | Keep parked steering with the staged body poses |
+| [F1633](F1633.md) | 2026-12-21 | Start looping replay flybys in the occupied camera zone |
+| [F1632](F1632.md) | 2026-12-21 | Keep race HUD time aligned across Pause and Flashback |
+| [F1631](F1631.md) | 2026-12-21 | Accept a single replay exit during automatic reveals and loops |
+| [F1630](F1630.md) | 2026-12-21 | Trace crowd continuity across a camera cut and measure shared stance movement |
+| [F1629](F1629.md) | 2026-12-21 | Keep sunlight consistent through the Washington Viper pileup |
+| [F1628](F1628.md) | 2026-12-20 | Fit new unlocks above the post-race heading |
+| [F1627](F1627.md) | 2026-12-20 | Archive the cold OpenCode cockpit captures to the HSE cloud |
+| [F1626](F1626.md) | 2026-12-20 | Measure the post-overlap frame budget and native coverage cost |
+| [F1625](F1625.md) | 2026-12-20 | Measure hand flag presentation during moving attachments |
+| [F1624](F1624.md) | 2026-12-20 | Keep race overlays readable and hide them with the driving HUD |
 | [F1623](F1623.md) | 2026-12-20 | Verify whole-event Restart after spending Flashbacks on both grids |
 | [F1622](F1622.md) | 2026-12-20 | Restore replay views, Flashback timing and safe screen handoff |
 | [F1621](F1621.md) | 2026-12-20 | Locate free hand cloth at initial scene presentation |

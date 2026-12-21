@@ -817,6 +817,16 @@ pub struct Shot {
     pub near: Option<f32>,
 }
 
+/// Preserve the horizontal coverage of a composed shot on narrow
+/// viewports. Do not zoom the shot in when there is room on both sides.
+pub(crate) fn fit_width(vertical_fov: f32, aspect: f32, reference: f32) -> f32 {
+    if aspect > 0. && aspect < reference {
+        2. * ((vertical_fov * 0.5).tan() * reference / aspect).atan()
+    } else {
+        vertical_fov
+    }
+}
+
 fn wrap(a: f32) -> f32 {
     use std::f32::consts::{PI, TAU};
     if a < -PI {

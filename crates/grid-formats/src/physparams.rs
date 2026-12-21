@@ -21,6 +21,14 @@ pub enum MassSource {
     Mass(f32),
 }
 
+/// Shape settings applied before the initial body is activated. Disabling
+/// pair generation does not remove a shape from the mass or bounds sums.
+#[derive(Clone, Copy, Debug)]
+pub struct ShapePolicy<'a> {
+    pub contacts: bool,
+    pub body_override: Option<&'a str>,
+}
+
 /// Rigid-body properties consumed by the original body descriptor (0x7B8F40).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Body {
@@ -195,6 +203,25 @@ impl Properties {
         }
     }
 
+    pub fn shape_policy(&self, uri: &[u8]) -> Result<ShapePolicy<'_>> {
+        let Some(s) = reference(uri).and_then(|id| self.shapes.get(id)) else {
+            return fail(0, "unresolved shape properties");
+        };
+        let contacts = match s.get("collisionDetection").map(String::as_str) {
+            None | Some("1") => true,
+            Some("0") => false,
+            _ => return fail(0, "invalid collision detection flag"),
+        };
+        let body_override = match s.get("bodyOverride") {
+            None => None,
+            Some(value) => Some(reference(value.as_bytes()).ok_or(Error {
+                offset: 0,
+                message: "invalid shape body override",
+            })?),
+        };
+        Ok(ShapePolicy { contacts, body_override })
+    }
+
     /// Shape material key and mass source.
     pub fn shape(&self, id: &str) -> Result<([u8; 4], MassSource)> {
         let s = self.shapes.get(id).ok_or(Error {
@@ -358,11 +385,11 @@ impl Properties {
 mod tests {
     use super::*;
 
-    const SAMPLE: &[u8] = br#"<?xml version="1.0"?>
+    const SAMPLE: &[u8] = br##"<?xml version="1.0"?>
 <PSSGFILE><PSSGDATABASE>
 <TEMPLATESHAPEPROPS id="sA" material="PLAS" massSource="d70"/>
 <TEMPLATESHAPEPROPS id="sB" material="SIGN" massSource="d+inf"/>
-<TEMPLATESHAPEPROPS id="sC" material="PLAS" massSource="1"/>
+<TEMPLATESHAPEPROPS id="sC" material="PLAS" massSource="1" bodyOverride="#rb" collisionDetection="0"/>
 <TEMPLATERIGIDBODYPROPS id="rb" sphericalise="0.0" sphericalradius="1.0" sphericalmass="1.0"
  maxAngVelX="+inf" maxAngVelY="+inf" maxAngVelZ="+inf" maxLinSpeed="+inf"
  angDamping="1.0 1.0 1.0" linDamping="1.0" forwardAirRes="0.0 0.0 0.0"
@@ -380,7 +407,7 @@ mod tests {
  twistLimitAngle="0.1" twistSpringAngle="0.0" twistSpringK="0.0" twistSpringS="0.0"
  breakLinearImpulse="+inf" breakAngularImpulse="10.0f" dontCollideWithAny="1"
  bodyOverride="physparams.xml#_rbX" bodyOverridePriority="1"/>
-</PSSGDATABASE></PSSGFILE>"#;
+</PSSGDATABASE></PSSGFILE>"##;
 
     #[test]
     fn typed_properties_and_tokens() {
@@ -389,6 +416,10 @@ mod tests {
         assert_eq!(p.shape("sA").unwrap(), (*b"PLAS", MassSource::Density(70.)));
         assert_eq!(p.shape("sB").unwrap().1, MassSource::Density(f32::INFINITY));
         assert_eq!(p.shape("sC").unwrap().1, MassSource::Mass(1.));
+        assert!(p.shape_policy(b"#sA").unwrap().contacts);
+        let policy = p.shape_policy(b"physparams.xml#sC").unwrap();
+        assert!(!policy.contacts);
+        assert_eq!(policy.body_override, Some("rb"));
         let body = p.body("rb").unwrap();
         assert_eq!(body.max_linear_speed, f32::INFINITY);
         assert_eq!(body.angular_damping, [1.; 3]);

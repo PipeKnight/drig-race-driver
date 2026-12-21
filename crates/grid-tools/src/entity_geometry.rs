@@ -4,7 +4,7 @@
 //! (cylinders, kind 5) and balloons (spheres, kind 3). Each is queried as a
 //! whole against a body hull, as the original's AE8AD0 does
 //! (`grid_world::box_contacts`, `grid_world::round_contacts`).
-//! All placements start infinite-mass in the data; breakable boxes carry a
+//! Non-colliding shapes keep their slots but start disabled. Breakable boxes carry a
 //! contact limit and are disabled when broken (`dynamic_props`,
 //! DYNAMIC_PROPS_RESEARCH.md).
 //! The basic entities of the same file (`TEMPLATEBASICENTITYINSTANCE`:
@@ -34,6 +34,8 @@ pub struct PropBox {
     /// A static (`infMass`) shape of the entity's damage state: off until
     /// the entity breaks (`dynamic_props`; the close-drift flag's base).
     pub damaged: bool,
+    /// The shape's permanent collisionDetection gate, independent of damage.
+    pub(crate) contacts: bool,
     /// The primitive: axes, centre, extents and the shape `shell` margin.
     shape: Shape,
 }
@@ -55,10 +57,10 @@ pub struct Props {
 }
 
 impl Props {
-    /// Boxes as read: every box collides except the damage states' ones.
+    /// Only contact-enabled shapes in the intact state collide initially.
     pub fn new(boxes: Vec<PropBox>) -> Self {
         Self {
-            enabled: std::sync::Arc::new(boxes.iter().map(|b| !b.damaged).collect()),
+            enabled: std::sync::Arc::new(boxes.iter().map(|b| b.contacts && !b.damaged).collect()),
             boxes: std::sync::Arc::new(boxes),
         }
     }
@@ -69,7 +71,7 @@ impl Props {
         let enabled = std::sync::Arc::make_mut(&mut self.enabled);
         for &k in boxes {
             if let (Some(on), Some(b)) = (enabled.get_mut(k), self.boxes.get(k)) {
-                *on = b.damaged;
+                *on = b.contacts && b.damaged;
             }
         }
     }
@@ -128,6 +130,7 @@ impl PropBox {
             entity: None,
             limit: f32::MAX,
             damaged: false,
+            contacts: true,
             shape: Shape::Box(BoxShape {
                 matrix,
                 half,
@@ -222,12 +225,14 @@ const MAX_BOXES: usize = 10_000;
 fn placement_boxes(
     e: &entities::Entity<'_>,
     entity: Option<usize>,
+    parameters: &grid_formats::physparams::Properties,
     boxes: &mut Vec<PropBox>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let template = String::from_utf8_lossy(e.template).into_owned();
     for r in &e.renderables {
         for s in r.shapes.iter().filter(|s| !s.phantom) {
             let mut b = entity_box(template.clone(), &e.transform, s)?;
+            b.contacts = parameters.shape_policy(s.properties)?.contacts;
             b.entity = entity;
             boxes.push(b);
         }
@@ -252,6 +257,7 @@ impl Props {
         let types = read(&route.track_file("objecttypes.pssg"))?;
         let placements = pssg::read_tree(&placements)?;
         let types = pssg::read_tree(&types)?;
+        let parameters = crate::dynamic_props::race_properties(root)?;
         let mut boxes = Vec::new();
         // Kept after every other box, so the active boxes keep their indices.
         let mut damaged = Vec::new();
@@ -259,7 +265,7 @@ impl Props {
             if !entity_in_event(route, e.id) {
                 continue;
             }
-            placement_boxes(&e, Some(index), &mut boxes)?;
+            placement_boxes(&e, Some(index), &parameters, &mut boxes)?;
             let template = String::from_utf8_lossy(e.template).into_owned();
             // The static pieces of the damage state, once per behaviour type.
             let mut types = Vec::new();
@@ -272,6 +278,7 @@ impl Props {
                 for added in behaviour.added.iter().filter(|a| a.infinite_mass) {
                     for s in added.shapes.iter().filter(|s| !s.phantom) {
                         let mut b = entity_box(template.clone(), &e.transform, s)?;
+                        b.contacts = parameters.shape_policy(s.properties)?.contacts;
                         b.entity = Some(index);
                         b.damaged = true;
                         damaged.push(b);
@@ -283,7 +290,7 @@ impl Props {
         // signs whose meshes `ornaments.bin` draws. Their shapes stay intact
         // (their damage behaviours, e.g. Le Mans armco, are not ported).
         for e in entities::read_basic(&placements, &types)? {
-            placement_boxes(&e, None, &mut boxes)?;
+            placement_boxes(&e, None, &parameters, &mut boxes)?;
         }
         boxes.extend(damaged);
         if boxes.is_empty() || boxes.len() > MAX_BOXES {
@@ -297,6 +304,9 @@ impl Props {
     pub fn deepest_overlap(&self, points: &[[f32; 3]]) -> Option<(usize, f32)> {
         let mut best: Option<(usize, f32)> = None;
         for (index, b) in self.boxes.iter().enumerate() {
+            if !self.enabled[index] {
+                continue;
+            }
             let o = b.positions[0];
             let axes = [1, 2, 4].map(|k| {
                 let p = b.positions[k];
@@ -616,6 +626,29 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn tethered_spheres_keep_their_slots_but_do_not_contact() {
+        let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+        for (path, count) in [
+            (crate::route::MILAN, 39),
+            ("tracks/usa/detroit/route_0", 10),
+        ] {
+            let route = Route::new(path).unwrap();
+            let props = Props::read_route(Path::new(&root), &route).unwrap();
+            let mut spheres = 0;
+            for (b, &on) in props.boxes.iter().zip(props.enabled.iter()) {
+                if matches!(b.shape, Shape::Round(RoundShape::Sphere(_))) {
+                    spheres += 1;
+                    assert!(!b.contacts && !on && !b.damaged);
+                } else {
+                    assert_eq!(on, !b.damaged, "{}", b.template);
+                }
+            }
+            assert_eq!(spheres, count, "{path}");
+        }
+    }
+
+    #[test]
     fn disable_copies_the_switches_and_shares_the_boxes() {
         use std::sync::Arc;
         let boxes: Vec<PropBox> = (0..6)
@@ -626,6 +659,7 @@ mod tests {
                 entity: None,
                 limit: f32::MAX,
                 damaged: k % 3 == 2,
+                contacts: true,
                 shape: Shape::Box(BoxShape {
                     matrix: [[0.; 4]; 4],
                     half: [1.; 3],
@@ -666,6 +700,7 @@ mod tests {
                     entity: None,
                     limit: f32::MAX,
                     damaged: false,
+                    contacts: true,
                     shape: Shape::Box(BoxShape {
                         matrix: [[0.; 4]; 4],
                         half: [1.; 3],

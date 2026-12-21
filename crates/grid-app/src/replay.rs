@@ -248,6 +248,7 @@ struct FlagActor {
     role: grid_tools::crowd_flags::Role,
     clips: flag_phase::Clips,
     state: flag_phase::State,
+    previous: flag_phase::State,
 }
 
 #[derive(Resource)]
@@ -380,6 +381,7 @@ impl Replay {
             .collect();
         for (actor, state) in self.flag_actors.iter_mut().zip(states) {
             actor.state = state;
+            actor.previous = state;
         }
         self.flag_tick = Some((segment, tick));
         self.flag_cues.cut(segment, tick);
@@ -448,6 +450,7 @@ impl Replay {
         self.flag_tick = None;
         for actor in &mut self.flag_actors {
             actor.state = flag_phase::State::default();
+            actor.previous = actor.state;
         }
         self.laps.clear();
         self.entries.clear();
@@ -471,6 +474,7 @@ impl Replay {
             }) {
                 for actor in &mut self.flag_actors {
                     actor.state = flag_phase::State::default();
+                    actor.previous = actor.state;
                 }
                 return;
             }
@@ -478,6 +482,7 @@ impl Replay {
             let demand = self.flag_demand.live()
                 .map_or_else(flag_demand::Demand::default, |sample| sample.demand);
             for actor in &mut self.flag_actors {
+                actor.previous = actor.state;
                 let phase = actor.state.frame(&actor.clips).phase;
                 actor.state.step(&actor.clips, actor.role, demand, &cues);
                 let next = actor.state.frame(&actor.clips).phase;
@@ -493,26 +498,48 @@ impl Replay {
         profiles: Vec<(grid_tools::crowd_flags::Role, flag_phase::Clips)>,
     ) {
         self.flag_actors = profiles.into_iter().map(|(role, clips)| FlagActor {
-            role, clips, state: flag_phase::State::default(),
+            role, clips, state: flag_phase::State::default(), previous: flag_phase::State::default(),
         }).collect();
         self.flag_tick = None;
     }
 
-    pub(crate) fn crowd_flag_frame(
+    pub(crate) fn crowd_flag_pose(
         &self,
         role: grid_tools::crowd_flags::Role,
-    ) -> Option<flag_phase::Frame> {
+        shown_seconds: f64,
+    ) -> Option<flag_phase::Pose> {
         let actor = self.flag_actors.iter().find(|actor| actor.role == role)?;
-        let state = if self.session.is_some() {
-            // An expired input prefix cannot reconstruct the active phase.
-            // The original authored idle is the display fallback in that case.
-            self.crowd_flag_replay_tick()
-                .and_then(|tick| self.flag_state_at(actor, tick))
-                .unwrap_or_default()
-        } else {
-            actor.state
-        };
-        Some(state.frame(&actor.clips))
+        // Evaluate from the preceding state; a cue arriving on the next
+        // tick must not start a flag action early. Demand for T -> T+1 is
+        // recorded on T+1, in both the forward and archived paths.
+        let fraction = |tick| (shown_seconds - seconds(tick)) / f64::from(DELTA);
+        let mut state = actor.state;
+        let mut demand = flag_demand::Demand::default();
+        let mut alpha = 0.;
+        if self.session.is_some() {
+            // An expired input prefix falls back to authored idle.
+            state = flag_phase::State::default();
+            if let Some(tick) = self.crowd_flag_replay_tick()
+                && let Some(recorded) = self.flag_state_at(actor, tick)
+            {
+                state = recorded;
+                if tick < self.stream.tick(self.stream.frames().end - 1)
+                    && let Some(next) = self.flag_demand.recorded(tick + 1)
+                {
+                    demand = next.shown.demand;
+                    alpha = fraction(tick);
+                }
+            }
+        } else if let Some((_, tick)) = self.flag_tick
+            && tick > 0 && shown_seconds < seconds(tick)
+            && let Some(next) = self.flag_demand.live()
+            && next.tick == tick
+        {
+            state = actor.previous;
+            demand = next.demand;
+            alpha = fraction(tick - 1);
+        }
+        Some(state.pose(&actor.clips, role, demand, alpha))
     }
 
     fn flag_state_at(&self, actor: &FlagActor, tick: u64) -> Option<flag_phase::State> {
@@ -661,8 +688,10 @@ impl Replay {
             shots: std::mem::take(shots),
         };
         let target = snapshot.cars[0].pose.translation();
-        if let (Some(d), Some(from)) = (&self.director, self.last_target) {
-            for zone in d.crossed(from, target) {
+        if let Some(d) = &self.director {
+            if let Some(from) = self.last_target {
+                self.entries.extend(d.crossed(from, target).into_iter().map(|zone| (tick, zone)));
+            } else if let Some(zone) = d.opening_zone(target) {
                 self.entries.push((tick, zone));
             }
         }
@@ -1213,6 +1242,7 @@ pub fn control(
     {
         replay.request(Kind::Instant, Origin::Race);
     }
+    let exit = actions.pressed(Action::ReplayExit);
     if let Some((kind, origin)) = replay.request.take() {
         let fallback = crate::camera::Views::fallback();
         let views = cameras.as_ref().map_or(&fallback, |c| &c.views);
@@ -1246,7 +1276,11 @@ pub fn control(
             replay.exited = true;
         }
         *shifts = crate::input::ShiftQueue::default();
-        return;
+        // An automatic replay can receive Exit on the frame it opens.
+        // Handle it under the cover just installed, before showing any frame.
+        if !exit || replay.session.as_ref().is_none_or(|s| s.finish_fade != Some(FinishFade::Prepare)) {
+            return;
+        }
     }
     let Some(session) = replay.session.as_mut() else {
         return;
@@ -1259,6 +1293,18 @@ pub fn control(
         return;
     }
     if let Some(fade) = fade.as_mut() {
+        // Exit is an edge, not a held key. Keep it even during the first
+        // reveal and the loop boundary. A loop is already fading to black:
+        // redirect that fade instead of restarting it or showing frame one.
+        if exit && let Some(phase) = &mut session.finish_fade {
+            match phase {
+                FinishFade::Play | FinishFade::Reveal => {
+                    fade.fade_to_black(Speed::Normal, "post_race_replay_exit");
+                }
+                FinishFade::Prepare | FinishFade::Loop | FinishFade::Exit => {}
+            }
+            *phase = FinishFade::Exit;
+        }
         match session.finish_fade {
             Some(FinishFade::Reveal) if !fade.done() => return,
             Some(FinishFade::Reveal) => {
@@ -1279,12 +1325,7 @@ pub fn control(
         session.finish_fade = None;
     }
     let preparing = session.finish_fade == Some(FinishFade::Prepare);
-    if session.finish_fade == Some(FinishFade::Exit) || (!preparing && actions.pressed(Action::ReplayExit)) {
-        if session.finish_fade == Some(FinishFade::Play) && let Some(fade) = fade.as_mut() {
-            fade.fade_to_black(Speed::Normal, "post_race_replay_exit");
-            session.finish_fade = Some(FinishFade::Exit);
-            return;
-        }
+    if session.finish_fade == Some(FinishFade::Exit) || exit {
         let origin = session.origin;
         driving.paused = session.resume_paused;
         log_line!(

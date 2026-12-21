@@ -4,7 +4,14 @@
 # --drive --route tracks/usa/washington/route_0 --car vip --opponent-cars vip
 # --opponents 3 --grid-position 4 --assists preset=none,gearbox=automatic,damage=realistic
 # --body-contacts derive --body-events derive --deformation derive --drive-ticks 240
-# --graphics enhanced --aa dlaa --resolution 2560x1440 --render local/end.png --render-fps 30
+# --graphics enhanced --aa dlaa --car-reflections ultra --grade track --motion-shutter 0.05
+# --resolution 3840x2160 --render local/end.png --render-fps 30
+# For the sunny take, copy tracks/usa/washington/lighting.xml under
+# <data-dir>/mods/sunlight/ at the same relative path. In the copy, replace
+# heightangle 154.3 with 69.00 and rotationangle 56.1 with 54.0 (same byte
+# lengths in binary XML). Leave the installation and effects.xml unchanged.
+# The README uses all 194 frames at 30 fps. Crop 3680x2070 at (80, 0) to omit the controls,
+# then scale to 768x432 for WebP. Check that the sun is restored before the first drive tick.
 # No lap countdown. The output directory must be new. For a simulation check,
 # replace the graphics and render arguments with --headless.
 start 0 -0.41430035 -0.00018647 0.9101401 0.0 0.00769746 0.9999639 0.00370858 0 -0.9101066 0.008542 -0.41428357 0.0 -80.279759 26.00691714 -532.38377505 1.0 -68.257995 0.6406497 -31.07126775 0.0 0.0 0.0 0.0 0.0
@@ -13,7 +20,10 @@ start 2 -0.41430035 -0.00018647 0.9101401 0.0 0.00769746 0.9999639 0.00370858 0 
 start 3 -0.72506453 0.003027 0.68867385 0.0 0.00769746 0.9999639 0.00370858 0 -0.6886365 0.00798985 -0.72506152 0.0 -120.2470865 26.37384817 -548.36858696 1.0 -12.7414924 0.11958794 -5.79996998 0.0 -0.00230924 -0.29998917 -0.00111257 0.0
 frames local/washington-pileup-frames
 window 8 219
-key 0 rel 7.6 2.4 4.5 -4 0.1 -1.6 0.85
+# Slow the first two ticks so Type2 adapts to daylight before the capture window.
+key 0 rel 7.6 2.4 4.5 -4 0.1 -1.6 0.011
+key 1 rel 7.6 2.4 4.5 -4 0.1 -1.6 0.011
+key 2 rel 7.55 2.41 4.53 -3.98 0.105 -1.59 0.803
 key 22.99 rel 5.2 2.9 6.1 -3.2 0.35 -1.1 0.48
 key 23 rel -5.8 2.5 5.2 -1.9 0.45 -0.5 0.42
 key 30 rel -4.5 1.65 6.5 -1.4 0.6 -0.2 0.17

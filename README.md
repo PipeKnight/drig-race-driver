@@ -45,9 +45,13 @@ DRIG supports **NVIDIA DLAA** and **DLSS Super Resolution** on GeForce RTX cards
 
 Ray tracing is on the [graphics roadmap](docs/GRAPHICS_ADVANCED_RENDERING.md).
 
-Four Dodge Vipers collide on a Washington, D.C. straight. Watch the orange car lose both front wheels, roll over and land on its rear wheels. We set the cars' starting positions and velocities for this shot. DRIG simulates the collisions, body damage and loose wheels.
+Four Dodge Vipers collide on a straight in Washington, D.C. The orange Viper loses both front wheels, rolls over and lands on its rear wheels. DRIG simulates the impacts, body damage and loose wheels.
+
+I captured the scene in 4K with DLAA, Ultra car reflections and Type2 post-processing. My [shot script](docs/assets/screenshots/washington-viper.cine) sets the starting positions, speeds and camera moves.
 
 ![Four-car pileup in Washington, D.C. The orange Viper sheds its front wheels and rolls over](docs/assets/screenshots/washington-viper.webp)
+
+[Watch the full crash on YouTube](https://youtu.be/P22SKchm0KU)
 
 ## Download and play
 
@@ -152,7 +156,7 @@ Each cell shows **average FPS** and **1% low** in parentheses. A higher 1% low m
 | Shibuya, BMW and smoke | 64.50<br>(44.30 1% low) | 81.43<br>(51.00 1% low) | 88.76<br>(61.19 1% low) | 88.34<br>(61.26 1% low) | 88.52<br>(54.74 1% low) | 87.46<br>(55.44 1% low) |
 | Shibuya, same run with shutter 0.05 | 64.18<br>(46.36 1% low) | 81.50<br>(49.25 1% low) | 88.44<br>(55.08 1% low) | 88.65<br>(61.26 1% low) | 89.01<br>(54.09 1% low) | 88.38<br>(48.05 1% low) |
 
-We ran each mode twice at 2560×1440 with the Enhanced profile, Vulkan, VSync off and frame pacing off. Both figures use the same driving intervals. We calculated 1% low from the mean frame time of the slowest 1% of frames across both runs. These lows varied more between runs than average FPS.
+I ran each mode twice at 2560×1440 with the Enhanced profile, Vulkan, VSync off and frame pacing off. Both figures use the same driving intervals. I calculated 1% low from the mean frame time of the slowest 1% of frames across both runs. These lows varied more between runs than average FPS.
 
 Tested on 17 December 2026 before the REMUS glazing fix, using an Intel Core i7-12700, GeForce RTX 4070 (12 GB), 32 GB RAM, Windows 11 Pro build 26320, NVIDIA driver 621.47 and DLSS SDK 310.5.3. [Benchmark method, repeat spread and internal resolutions](docs/GRAPHICS_DLSS_QUALITY.md#rtx-4070-at-25601440)
 
@@ -234,7 +238,7 @@ Compilation needs no original game files; playing requires your own Windows GRID
 
 ## Reporting bugs and testing
 
-Testers are welcome, on any system and any hardware. Play a few events and tell us what breaks, what feels different from the original and how fast it runs. Open an [issue](https://github.com/PipeKnight/drig-race-driver/issues) and attach:
+I welcome test reports from any system. Play a few events and tell me what breaks, what feels different from the original and how fast it runs. Open an [issue](https://github.com/PipeKnight/drig-race-driver/issues) and attach:
 
 - the run log: every start writes a new file `DRIG-data/playtest/drig-<UTC time>-<revision>.log` (the newest is the last run; the 10 newest are kept). On Android it is `Download/GRID-Reassembly/log-<UTC time>-<revision>.txt`. Builds up to v0.1.0 wrote `DRIG-data/drig.log` and `drig.previous.log` instead;
 - your GPU, CPU, graphics driver version and resolution;
@@ -344,30 +348,33 @@ membership, inputs or success criteria requires a new suite version so results r
 ## Featured in
 
 1. [AI Rebuilds](https://ai-rebuilds.com/#drig)
-2. [AppImage Catalog](https://appimage.github.io/drig-race-driver/)
-3. [Awesome Decomp Games](https://github.com/SubmitGame/awesome-decomp-games#engine-remakes--reimplementations)
-4. [Awesome Decomp Games RU](https://github.com/justxor/awesome-decomp-games-ru/blob/main/catalog/remeyki-dvizhkov.md)
-5. [Awesome Game Decompilations](https://github.com/CharlotteCross1998/awesome-game-decompilations#pc--computer)
-6. [Awesome Game Remakes](https://github.com/radek-sprta/awesome-game-remakes#racing)
-7. [Awesome Open Source Games (smshahbaj)](https://github.com/smshahbaj/awesome-open-source-games)
-8. [Awesome REA (yibie)](https://github.com/yibie/awesome-rea#static-recompilation--native-ports)
-9. [AwesomeREA.org](https://awesomerea.org/resources/drig-race-driver-grid-case/)
-10. [ByteMatch](https://bytematch.dev/PipeKnight/drig-race-driver)
-11. [decmp.dev](https://decmp.dev/PipeKnight/drig-race-driver)
-12. [decompilati.onl](https://decompilati.onl/projects/race-driver-grid-drig)
-13. [EmuNews](https://www.emunews.fr/emulators/race-driver-grid-drig-race-driver.html)
-14. [Game Decompilations](https://github.com/SamidyFR/Game-Decompilations)
-15. [Gameport](https://gameport.games/projects/github-com-pipeknight-drig-race-driver)
-16. [GameWave Ports](https://gamewave.digital/biblioteca/ports/community-drig-race-driver-grid-2008-fdefb8e1)
-17. [Greates Games Decompilations List](https://github.com/Carter54git/Greates-Games-Decompilations-List#pc--dos)
-18. [PlayPorted](https://playported.com/ports/2690-race-driver-grid/)
-19. [PortedGames](https://portedgames.com/?q=drig-race-driver) (search result)
-20. [Quiver Launcher](https://quiverlauncher.com/apps/race-driver-grid-drig-race-driver)
-21. [Recomp](https://recompsoftware.com/p/drig-race-driver/)
-22. [recomp.gg](https://recomp.gg/p/drig-race-driver)
-23. [Recompendium](https://recompendium.com/en/port/race-driver-grid-drig/)
-24. [RecompLauncher](https://recomplauncher.com/game/drig-race-driver)
-25. [rvs-everyth.ing](https://rvs-everyth.ing/projects/pipeknight-drig-race-driver/)
+2. [AndroGaming](https://androgaming.com/race-driver-grid-2008-an-open-source-engine-with-android-support/)
+3. [AppImage Catalog](https://appimage.github.io/drig-race-driver/)
+4. [Awesome Decomp Games](https://github.com/SubmitGame/awesome-decomp-games#engine-remakes--reimplementations)
+5. [Awesome Decomp Games RU](https://github.com/justxor/awesome-decomp-games-ru/blob/main/catalog/remeyki-dvizhkov.md)
+6. [Awesome Game Decompilations](https://github.com/CharlotteCross1998/awesome-game-decompilations#pc--computer)
+7. [Awesome Game Remakes](https://github.com/radek-sprta/awesome-game-remakes#racing)
+8. [Awesome Open Source Games (smshahbaj)](https://github.com/smshahbaj/awesome-open-source-games)
+9. [Awesome REA (yibie)](https://github.com/yibie/awesome-rea#static-recompilation--native-ports)
+10. [AwesomeREA.org](https://awesomerea.org/resources/drig-race-driver-grid-case/)
+11. [ByteMatch](https://bytematch.dev/PipeKnight/drig-race-driver)
+12. [decmp.dev](https://decmp.dev/PipeKnight/drig-race-driver)
+13. [decompilati.onl](https://decompilati.onl/projects/race-driver-grid-drig)
+14. [DroidPorts](https://droidports.com/games/race-driver-grid/)
+15. [EmuNews](https://www.emunews.fr/emulators/race-driver-grid-drig-race-driver.html)
+16. [Game Decompilations](https://github.com/SamidyFR/Game-Decompilations)
+17. [Gameport](https://gameport.games/projects/github-com-pipeknight-drig-race-driver)
+18. [GameWave Ports](https://gamewave.digital/biblioteca/ports/community-drig-race-driver-grid-2008-fdefb8e1)
+19. [Greates Games Decompilations List](https://github.com/Carter54git/Greates-Games-Decompilations-List#pc--dos)
+20. [OpenPortsGames](https://openportsgames.com/en/ports/drig-race-driver-grid/)
+21. [PlayPorted](https://playported.com/ports/2690-race-driver-grid/)
+22. [PortedGames](https://portedgames.com/?q=drig-race-driver) (search result)
+23. [Quiver Launcher](https://quiverlauncher.com/apps/race-driver-grid-drig-race-driver)
+24. [Recomp](https://recompsoftware.com/p/drig-race-driver/)
+25. [recomp.gg](https://recomp.gg/p/drig-race-driver)
+26. [Recompendium](https://recompendium.com/en/port/race-driver-grid-drig/)
+27. [RecompLauncher](https://recomplauncher.com/game/drig-race-driver)
+28. [rvs-everyth.ing](https://rvs-everyth.ing/projects/pipeknight-drig-race-driver/)
 
 <details>
 <summary>Pending catalog submissions</summary>
@@ -382,7 +389,8 @@ membership, inputs or success criteria requires a new suite version so results r
 - [Open Source Game Clones](https://github.com/opengaming/osgameclones/pull/5201)
 - [Open Source Games (bobeff)](https://github.com/bobeff/open-source-games/pull/164)
 - [Open Source Games List (Trilarion)](https://github.com/Trilarion/opensourcegames/issues/517)
-- [OpenPortsGames](https://github.com/Kymie131/openportsgames/issues/140)
+- [Recomp Haven](https://github.com/rikuwru/recomphaven/issues/117)
+- [recomp.board](https://github.com/neurocontrarian/recomp-board/issues/512) (Neon library only, eligibility inquiry)
 - [RemakeList](https://github.com/CharlexH/awesome-remakelist/issues/1)
 - [Reverse Engineering Atlas](https://github.com/jammyfu/reverse-engineering-atlas/pull/8)
 

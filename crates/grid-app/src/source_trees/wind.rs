@@ -1,7 +1,9 @@
 //! Near foliage (docs/SOURCE_VEGETATION.md). One spring per placement, shared
 //! across its draws. Only the colour pass receives the resulting vertex offsets.
 use super::{Attributes, quality_distances};
-use crate::{Driving, ViewerCamera, ornament_lod, replay::Replay, route_cloth_live::ActiveWind};
+use crate::{
+    Driving, ViewerCamera, ornament_lod, replay::Replay, route_cloth_live::ActiveWind, wind_history,
+};
 use bevy::prelude::*;
 use grid_formats::tree_placements::{Prototype, Trees};
 use grid_tools::tyre_smoke::{Node, read_xml};
@@ -88,13 +90,12 @@ impl Plant {
         (4. - eye.distance(corner) * 0.1).clamp(0., 1.)
     }
 
-    fn motion(&self, eye: Vec3, k: f32, mesh: bool) -> Motion {
+    fn motion(&self, eye: Vec3, k: f32, mesh: bool, displacement: Vec2) -> Motion {
         let metric = ornament_lod::metric(self.min, self.max, eye, k, self.far);
         let weight = (4. * (1. - (1. - metric) * self.far / self.near)).clamp(0., 1.);
         // The vertex stream stores unscaled prototype coordinates. Fold the
         // per-instance multipliers into the job, not the shared source buffer.
-        let bend =
-            self.spring.displacement * (self.scale * weight * (self.scale / self.height).powi(2));
+        let bend = displacement * (self.scale * weight * (self.scale / self.height).powi(2));
         let mut rustle = weight * self.style.rustle;
         if mesh {
             rustle *= self.scale * self.scale / self.radius;
@@ -114,6 +115,11 @@ pub(crate) struct Draw {
     pub(super) mesh: bool,
 }
 
+struct Sample {
+    elapsed: f64,
+    bends: Box<[(usize, Vec2)]>,
+}
+
 #[derive(Resource, Default)]
 pub(crate) struct Forest {
     pub(crate) parts: BTreeMap<String, Draw>,
@@ -126,6 +132,9 @@ pub(crate) struct Forest {
     pub(super) elapsed: f64,
     eye: Option<Vec3>,
     pub(super) waves: [f32; 16],
+    history: wind_history::History<Sample>,
+    playback: Vec<Vec2>,
+    pub(super) shown: Option<f64>,
 }
 
 impl Forest {
@@ -210,7 +219,75 @@ impl Forest {
     }
 
     pub(super) fn motion(&self, index: usize, eye: Vec3, k: f32, mesh: bool) -> Motion {
-        self.plants[index].motion(eye, k, mesh)
+        let plant = &self.plants[index];
+        let bend = self
+            .playback
+            .get(index)
+            .copied()
+            .unwrap_or(plant.spring.displacement);
+        plant.motion(eye, k, mesh, bend)
+    }
+
+    fn record(&mut self, tick: f64) {
+        self.history.record(tick, || {
+            // Outside the spring radius the response is exactly zero.
+            let bends: Box<[_]> = self
+                .plants
+                .iter()
+                .enumerate()
+                .filter_map(|(i, plant)| {
+                    let d = plant.spring.displacement;
+                    (d != Vec2::ZERO).then_some((i, d))
+                })
+                .collect();
+            let bytes = size_of_val(&*bends);
+            (
+                Sample {
+                    elapsed: self.elapsed,
+                    bends,
+                },
+                bytes,
+            )
+        });
+    }
+
+    fn show(&mut self, tick: Option<f64>) {
+        let Some(tick) = tick else {
+            if self.shown.take().is_some() {
+                self.playback.clear();
+                self.set_waves(self.elapsed);
+            }
+            return;
+        };
+        self.playback.clear();
+        self.playback.resize(self.plants.len(), Vec2::ZERO);
+        let elapsed = if let Some((a, b, u)) = self.history.at(tick) {
+            for &(i, bend) in &a.bends {
+                self.playback[i] = bend * (1. - u);
+            }
+            for &(i, bend) in &b.bends {
+                self.playback[i] += bend * u;
+            }
+            a.elapsed + (b.elapsed - a.elapsed) * f64::from(u)
+        } else {
+            0.
+        };
+        self.shown = Some(elapsed);
+        self.set_waves(elapsed);
+    }
+
+    fn set_waves(&mut self, elapsed: f64) {
+        if elapsed == 0. {
+            self.waves = [0.; 16];
+            return;
+        }
+        let turn = f64::from(std::f32::consts::TAU);
+        let phase = (elapsed * f64::from(self.frequency)).rem_euclid(turn);
+        // Four consecutive sine registers, read as the columns of a matrix.
+        self.waves = std::array::from_fn(|i| {
+            let lane = (i % 4) * 4 + i / 4;
+            (phase + lane as f64 * turn / 15.).sin() as f32
+        });
     }
 
     fn step(&mut self, segment: u64, eye: Vec3, dt: f64, sample: impl Fn(Vec3, f64) -> Vec3) {
@@ -218,6 +295,9 @@ impl Forest {
             self.segment = segment;
             self.elapsed = 0.;
             self.eye = Some(eye);
+            self.history.clear();
+            self.playback.clear();
+            self.shown = None;
             self.waves = [0.; 16];
             for plant in &mut self.plants {
                 plant.spring = Spring::default();
@@ -229,13 +309,7 @@ impl Forest {
         }
         let previous = self.eye.replace(eye).unwrap();
         self.elapsed += dt;
-        let turn = f64::from(std::f32::consts::TAU);
-        let phase = (self.elapsed * f64::from(self.frequency)).rem_euclid(turn);
-        // Four consecutive sine registers, read as the columns of a matrix.
-        self.waves = std::array::from_fn(|i| {
-            let lane = (i % 4) * 4 + i / 4;
-            (phase + lane as f64 * turn / 15.).sin() as f32
-        });
+        self.set_waves(self.elapsed);
         for plant in &mut self.plants {
             let style = plant.style;
             if style.resistance <= 0. || style.mass <= 0. || self.speed_max <= 0. {
@@ -275,16 +349,26 @@ pub(super) fn update(
 ) {
     let Ok(camera) = camera.single() else { return };
     let segment = driving.as_ref().map_or(0, |d| d.segment);
-    if segment == forest.segment
-        && (driving.is_some_and(|d| d.paused || d.failure.is_some())
-            || replay.is_some_and(|r| r.session.is_some()))
-    {
-        return;
+    if segment == forest.segment {
+        let tick = wind_history::playing(replay.as_deref());
+        forest.show(tick);
+        if tick.is_some()
+            || driving
+                .as_ref()
+                .is_some_and(|d| d.paused || d.failure.is_some())
+        {
+            return;
+        }
     }
     let dt = forest.fixed_delta.unwrap_or_else(|| time.delta_secs_f64());
     forest.step(segment, camera.translation, dt, |point, t| {
         field.foliage(point, t)
     });
+    if let Some(d) = driving
+        && replay.is_some()
+    {
+        forest.record(wind_history::live(&d));
+    }
 }
 
 /// One colour draw's values, packed in the same order for the compute pass.
@@ -370,6 +454,34 @@ mod tests {
         assert_eq!(f.waves, [0.; 16]);
         assert_eq!(f.plants[0].spring.velocity, Vec2::ZERO);
         assert_eq!(f.motion(0, near, 1., false).bend, Vec2::ZERO);
+    }
+
+    #[test]
+    fn reverse_and_exit_preserve_the_live_spring_and_recompute_leaf_phase() {
+        let mut f = forest();
+        let near = -Vec3::Z * 10.;
+        let step = |f: &mut Forest| f.step(0, near, 0.05, |_, _| Vec3::X * 5.);
+        step(&mut f);
+        step(&mut f);
+        f.record(3.);
+        let start = (f.waves, f.motion(0, near, 1., true).bend);
+        step(&mut f);
+        f.record(6.);
+        let end = (f.waves, f.motion(0, near, 1., true).bend);
+        let velocity = f.plants[0].spring.velocity;
+        f.show(Some(4.5));
+        let halfway = f.motion(0, near, 1., true).bend;
+        assert!(halfway.distance(start.1.lerp(end.1, 0.5)) < 1e-8);
+        assert_ne!(f.waves, end.0);
+        f.show(Some(3.));
+        assert_eq!((f.waves, f.motion(0, near, 1., true).bend), start);
+        f.show(None);
+        assert_eq!((f.waves, f.motion(0, near, 1., true).bend), end);
+        assert_eq!(f.plants[0].spring.velocity, velocity);
+        f.step(1, near, 0.05, |_, _| unreachable!());
+        f.show(Some(6.));
+        assert_eq!(f.waves, [0.; 16]);
+        assert_eq!(f.motion(0, near, 1., true).bend, Vec2::ZERO);
     }
 
     #[test]

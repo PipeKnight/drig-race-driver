@@ -681,6 +681,24 @@ fn mass_properties(primitive: Primitive, density: f32, shell: f32) -> (f32, [f32
     }
 }
 
+/// Shared by the contact switches, breakable catalogue and tethered bodies.
+pub fn race_properties(root: &Path) -> Result<physparams::Properties, Box<dyn std::error::Error>> {
+    let bytes = grid_formats::game_fs::read(root.join("raceload.jpk"))?;
+    if bytes.len() > 256 << 20 {
+        return Err("dynamic prop source exceeds bound".into());
+    }
+    let archive = jpk::inspect(&bytes)?;
+    let entry = archive
+        .entries
+        .iter()
+        .find(|e| e.name == b"physparams.xml")
+        .ok_or("missing physparams.xml")?;
+    if entry.uncompressed_size as usize != entry.stored_data.len() {
+        return Err("compressed physparams.xml unsupported".into());
+    }
+    Ok(physparams::Properties::read(&bytes[entry.stored_data.clone()])?)
+}
+
 impl Catalog {
     pub fn read(
         root: &Path,
@@ -694,17 +712,7 @@ impl Catalog {
             }
             Ok(bytes)
         };
-        let archive_bytes = read("raceload.jpk")?;
-        let archive = jpk::inspect(&archive_bytes)?;
-        let entry = archive
-            .entries
-            .iter()
-            .find(|e| e.name == b"physparams.xml")
-            .ok_or("missing physparams.xml")?;
-        if entry.uncompressed_size as usize != entry.stored_data.len() {
-            return Err("compressed physparams.xml unsupported".into());
-        }
-        let parameters = physparams::Properties::read(&archive_bytes[entry.stored_data.clone()])?;
+        let parameters = race_properties(root)?;
         let placements = read(&route.file("objects.ens"))?;
         let types = read(&route.track_file("objecttypes.pssg"))?;
         let placements = pssg::read_tree(&placements)?;
@@ -2331,13 +2339,13 @@ impl PropWorld {
                     return Err(Error("breakable prop box out of range"));
                 };
                 prop.limit = limit;
-                *on = !self.broken[i];
+                *on = prop.contacts && !self.broken[i];
             }
             for &k in &b.damaged {
                 let on = enabled
                     .get_mut(k)
                     .ok_or(Error("breakable prop box out of range"))?;
-                *on = self.broken[i];
+                *on = boxes[k].contacts && self.broken[i];
             }
         }
         Ok(())

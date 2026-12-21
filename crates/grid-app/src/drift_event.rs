@@ -311,7 +311,10 @@ pub(crate) fn install(
     }
     app.insert_resource(event)
         .add_systems(FixedUpdate, tick.after(crate::drive_tick))
-        .add_systems(Update, (spawn, present).chain());
+        .add_systems(
+            Update,
+            (spawn, present).chain().run_if(not(resource_exists::<crate::osd_scene::Installed>)),
+        );
     Ok(())
 }
 
@@ -554,7 +557,7 @@ impl DriftEvent {
 }
 
 #[derive(Component)]
-struct Panel;
+pub(crate) struct Panel;
 #[derive(Component)]
 struct PanelText;
 
@@ -660,28 +663,8 @@ pub(crate) fn grouped(n: i64) -> String {
 fn present(
     event: Res<DriftEvent>,
     labels: Option<Res<crate::pause_menu::Labels>>,
-    post: Option<Res<crate::post_race::PostRace>>,
-    replay: Option<Res<crate::replay::Replay>>,
-    (osd, presentation): (Option<Res<crate::osd_scene::Installed>>, Option<Res<crate::race_start::Presentation>>),
-    mut panel: Query<&mut Visibility, With<Panel>>,
     mut text: Query<&mut Text, With<PanelText>>,
 ) {
-    // Hidden behind the post-race screens, while a replay plays and when
-    // the OSD scene shows the original drift groups (drift_osd).
-    let shown = osd.is_none()
-        && !presentation.as_ref().is_some_and(|p| p.hud_hidden())
-        && !post.as_ref().is_some_and(|p| p.active())
-        && !replay.as_ref().is_some_and(|r| r.owns_input());
-    for mut visibility in &mut panel {
-        let want = if shown {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-        if *visibility != want {
-            *visibility = want;
-        }
-    }
     let fallback = crate::pause_menu::Labels(None);
     let labels = labels.as_deref().unwrap_or(&fallback);
     let value = hud_text(&event, labels);

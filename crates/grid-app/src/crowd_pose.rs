@@ -10,7 +10,7 @@ type AnyResult<T> = Result<T, Box<dyn Error>>;
 const IDENTITY: [f32; 16] = [
     1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
 ];
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct Node {
     pub(crate) name: Vec<u8>,
     pub(crate) parent: Option<usize>,
@@ -217,6 +217,44 @@ pub(crate) struct VertexBuffers {
     pub(crate) positions: Vec<[f32; 3]>,
     pub(crate) normals: Vec<[f32; 3]>,
 }
+/// Palette indices are ordered for skinning, not for walking the skeleton.
+/// A helper absent from the palette belongs to the relative transform
+/// between the two nearest represented joints.
+pub(crate) struct JointBlend {
+    order: Vec<(usize, Option<usize>)>,
+    bind: Vec<Mat4>,
+    inverse: Vec<Mat4>,
+}
+
+impl JointBlend {
+    pub(crate) fn apply(&self, from: &[[f32; 16]], to: &mut [[f32; 16]], weight: f32) {
+        if weight == 0. {
+            to.copy_from_slice(from);
+            return;
+        }
+        let world = |pose: &[[f32; 16]], i: usize| Mat4::from_cols_array(&pose[i]) * self.bind[i];
+        let mut mixed = vec![Mat4::IDENTITY; self.bind.len()];
+        for &(i, parent) in &self.order {
+            let local = |pose: &[[f32; 16]]| {
+                let m = world(pose, i);
+                let relative = parent.map_or(m, |p| world(pose, p).inverse() * m);
+                let (scale, rotation, position) = relative.to_scale_rotation_translation();
+                (scale, rotation.normalize(), position)
+            };
+            let (s, a, p) = local(from);
+            let (t, b, q) = local(to);
+            let m = Mat4::from_scale_rotation_translation(
+                s.lerp(t, weight),
+                a.slerp(b, weight),
+                p.lerp(q, weight),
+            );
+            mixed[i] = parent.map_or(m, |p| mixed[p] * m);
+        }
+        for ((target, m), inverse) in to.iter_mut().zip(mixed).zip(&self.inverse) {
+            *target = (m * *inverse).to_cols_array();
+        }
+    }
+}
 pub(crate) struct PoseChannel<'a> {
     pub(crate) target: &'a [u8],
     pub(crate) kind: anim_packet::Kind,
@@ -236,6 +274,51 @@ fn unique(tree: &pssg::Tree<'_>, kind: &[u8], id: &[u8]) -> AnyResult<usize> {
     Ok(i)
 }
 impl Source {
+    pub(crate) fn joint_blend(&self) -> JointBlend {
+        // The source reader already verified unique names, inverse binds
+        // and acyclic parent chains for every node, including helpers.
+        let mut order = Vec::new();
+        for (i, name) in self.names.iter().enumerate() {
+            let mut node = self.named_node(name).expect("validated palette");
+            let mut parent = None;
+            let mut depth = 0;
+            while let Some(p) = self.nodes[node].parent {
+                depth += 1;
+                if parent.is_none() {
+                    parent = self.names.iter().position(|n| n == &self.nodes[p].name);
+                }
+                node = p;
+            }
+            order.push((depth, i, parent));
+        }
+        order.sort_unstable();
+        let inverse: Vec<_> = self.inverse.iter().map(Mat4::from_cols_array).collect();
+        JointBlend {
+            order: order.into_iter().map(|(_, i, p)| (i, p)).collect(),
+            bind: inverse.iter().map(|m| m.inverse()).collect(),
+            inverse,
+        }
+    }
+
+    /// Two detail meshes can use one palette only with identical local
+    /// transforms, hierarchy, palette order and inverse bind transforms.
+    pub(crate) fn same_palette(&self, other: &Self) -> bool {
+        self.nodes == other.nodes && self.names == other.names && self.inverse == other.inverse
+    }
+
+    /// Recover a posed joint origin from the same skinning palette as
+    /// the drawn body. The palette alone is relative to the bind pose.
+    pub(crate) fn joint_origin(&self, palette: &[[f32; 16]], name: &[u8]) -> Option<Vec3> {
+        let index = self.names.iter().position(|joint| joint == name)?;
+        let bind = Mat4::from_cols_array(self.inverse.get(index)?);
+        if bind.determinant().abs() < 1e-8 {
+            return None;
+        }
+        let origin = Mat4::from_cols_array(palette.get(index)?)
+            .transform_point3(bind.inverse().w_axis.truncate());
+        origin.is_finite().then_some(origin)
+    }
+
     /// Caller selects ACTUAL skin and modifier instance IDs from source metadata.
     /// The instance's indices reference determines geometry; no guessed !C/defaultLOD.
     pub(crate) fn read(
@@ -568,10 +651,37 @@ mod tests {
         .unwrap()
     }
     #[test]
+    fn interrupted_gesture_turns_about_the_parent_even_across_an_unskinned_helper() {
+        let mut source = fixture();
+        source.names.push(b"root".to_vec());
+        source.inverse.push(translated(-10.));
+        let mut prior = source.saved_locals();
+        let out = source.sample_palette(&prior, &[]).unwrap();
+        prior[0] = Mat4::from_rotation_translation(
+            Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+            Vec3::X * 10.,
+        ).to_cols_array();
+        let mut incoming = source.sample_palette(&prior, &[]).unwrap();
+        source.joint_blend().apply(&out, &mut incoming, 0.5);
+        let delta = source.joint_origin(&incoming, b"jointA").unwrap() - Vec3::X * 10.;
+        assert!(delta.abs_diff_eq(Vec3::new(1., 1., 0.).normalize() * 5., 1e-5));
+    }
+
+    #[test]
     fn actual_palette_order_helpers_and_all_weight_lanes_are_retained() {
         let source = fixture();
         let mut prior = source.saved_locals();
         prior[2][12] += 4.;
+        let palette = source.sample_palette(&prior, &[]).unwrap();
+        assert_eq!(
+            source.joint_origin(&palette, b"jointA"),
+            Some(Vec3::X * 19.)
+        );
+        assert_eq!(
+            source.joint_origin(&palette, b"jointB"),
+            Some(Vec3::X * 18.)
+        );
+        assert_eq!(source.joint_origin(&palette, b"helper"), None);
         let result = source
             .sample(
                 &prior,

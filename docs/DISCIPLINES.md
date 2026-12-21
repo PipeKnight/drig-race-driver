@@ -695,8 +695,8 @@ the original's rule and stays as is.
    8-car Drift Battle runs there). F407: `discipline = drift_freestyle` in the app — the player alone
    in an arena for `time_limit` (90 s), race progress ignored ([V] the format sets drift settings
    +0x1C8 through the drift manager at 0x5F8705), no lap timing; all four arenas load and run to the
-   limit and the drift results (docs/TOUGE.md §3). Not ported: the freestyle HUD timer; a scored
-   arena run in the app is not verified.
+   limit and the drift results (docs/TOUGE.md §3). The [HUD](RACE_HUD.md) shows
+   the time remaining on the same clock that ends the run.
 5. **Touge**: Haruna point-to-point routes, two-run timing, touge.xml penalties and the alongside
    rules, midnight traffic; needs Haruna and Japanese cars, point-to-point lap timing. F407: Haruna
    drives start to finish in both directions (subroutes, open AI line, run timing; docs/TOUGE.md),
@@ -882,9 +882,12 @@ pre-results scene, or on the grid) was not traced.
     (`reveal::drift_reveal`: `shibuya_drift_intro_reveal` on `shibuya`, else
     `drift_intro_reveal`) ([F1398](../log/F1398.md)). The rival's intro cue is chosen by `rival_intro_cue` from the
     rival's driver id and logged on the stage's ready line (`race_start_drift_stage event=ready …
-    cue=…`); its sound is not located [O].
-  - After the finish, the post-race flow enters `Stage::DriftScene` before the stats
-    (`post_race/drift_scene.rs`, [F1398](../log/F1398.md)): the same pair is staged again (the player's pose on
+    cue=…`). With audio enabled, `speech_sound::install_intro` selects one of the
+    cue's variations in `audioEventSpeech.bin`. The voice reports `speech_intro`
+    play and completion; the intro waits for the voice for at most ten seconds.
+  - In Race Day an accepted finish shows Stats before `Stage::DriftScene`;
+    retirement enters the staged scene directly. The scene
+    (`post_race/drift_scene.rs`, [F1398](../log/F1398.md)) brings back the same pair (the player's pose on
     slot 0 through `ShownPoses.stage`, the rival's car shown on slot 1), and the camera plays
     `drift_results_intro` and then the loops as their cues start them (`reveal::turn`). The
     shipped `drift_results_intro` drains at once (`durationOverride` -1): it jumps to frame
@@ -897,10 +900,19 @@ pre-results scene, or on the grid) was not traced.
     plays the stingers from both panels' `show_winner_loser` `sfx` keys (`hud_sound::Message::Sample`,
     `hud_audio::Player::play_named`). Career Drift GPs stage their last field driver
     (`[drive] drift_rival_car` / `drift_rival_livery`, written by `with_competition_format`).
-  - Not ported: the world-space score panels and their winner/loser text (the counts and
-    the winner exist but are drawn nowhere yet), the drivers' info glyphs, the wheel locks,
-    the rival intro cue sounds and the Haruna clips (Midnight state). Android runs neither
-    scene (the `drift_gp_start` gate keeps its cfg until a phone check).
+  - Both the intro and the scored scene use world-space driver panels
+    (`post_race/drift_scene/panels.rs`); the latter animates the result text.
+    The Midnight reveal selection is described in [the start flow](FRONT_END_FLOW.md#race-day-first).
+    Android runs neither scene (the
+    `drift_gp_start` gate keeps its cfg until a phone check).
+  - The pair's signed `driver1_wheel_lock_value` and `driver2_wheel_lock_value`
+    travel with the displayed body poses. The scene can therefore turn both
+    front wheels without affecting steering input, the physics state or replay
+    samples. The display-only rival uses its own wheel anchors and maximum
+    steering angle. A missing lock leaves the car's steering alone. [I] The
+    renderer treats each value as a fraction of that car's full lock and uses
+    its track width and wheelbase to give both wheels a common turning centre.
+    The precise conversion in the original is unverified.
 - **Results scene: panels, counters and sounds (traced statically after F1398; counters,
   sounds and career staging ported since F1423; panels open).**
   - Panels [D 0x5A1BD0, 0x58C150, fePersistentDatabase.pssg]. The scene reuses the pre-race info
@@ -945,12 +957,9 @@ pre-results scene, or on the grid) was not traced.
     `drift_results_winner` / `drift_results_loser` and `show_winner_loser` driving their reveal
     and the stinger samples. (3) also closes a general gap: front-end animation `sample` keys
     are never played anywhere in the port (`osd::Cue` ignores the attribute).
-  - Career and Android staging [V: code]. The `drift_gp_start` gate in `main.rs` excludes both.
-    Career: `career_screen::with_competition_format` makes a Drift GP solo and drops the
-    opponents' cars and liveries, keeping only their count (`drift_rivals`) and names, so there
-    is no rival car to stage. A general fix keeps the last field driver's car, livery and name in
-    new `[drive]` keys, lets `drift_stage::prepare` take that explicit rival instead of building
-    a Race Day field, and drops `career_result.is_none()` from the gate. Android: no reason is
+  - Career and Android staging [V: code]. Desktop Career can pass the last
+    field driver's car and livery to `drift_stage::prepare` through the
+    profile. Android: no reason for the original exclusion is
     recorded in F1385 or its commit. The staging loads one more full car (the rival's NED and
     runtime) and plays the cinematic cameras; enabling it needs a phone check of memory and
     frame rate (row 85, the 40 FPS goal), not a code change beyond the gate.
@@ -964,8 +973,10 @@ pre-results scene, or on the grid) was not traced.
   1); the player's race progress comes from a one-car `Standings` on the reset line; impacts from
   `Runtime::impacts_off_track` (no flag touches in the solo world, AUTHORED); at the finish the
   player is banked and every rival estimated (skill 1.0 without the private table).
-- Results: one row per rival ("AI k", the player's car label), ordered by score; heading
-  "drift gp"; HUD without the battle multiplier.
+- Race Day: the scored scene leads to automatic Full Replay when a
+  recording exists, then the personal scoreboard. Continue returns to
+  the garage without a field table. Use `tools/race_day_window_check.py`
+  with `--drift-gp finish` or `--drift-gp retire` and `--check-audio`.
 - `settings/drift-gp.ini` and `launchers/Play GRID Drift GP.cmd`: longbeach_cl, 2 laps (career Drift GPs
   run 1–3 laps [D]).
 - `grid-opponent-race --discipline drift_grand_prix` runs one car (an AI drift driver with the
@@ -973,8 +984,6 @@ pre-results scene, or on the grid) was not traced.
 - Race Day's intro stages a car from the virtual field and draws the
   player alongside it; both poses are released before the normal solo
   start. See [the start flow](FRONT_END_FLOW.md#race-day-first).
-  The scored-pair results cinematic, intro speech and full effects are
-  separate from this start.
 
 **Cars and setups (F783) [D, static].** The free-race `drift_gp` pool holds the same seven
 drift cars as `drift_battle` (cor, imp, mop, gto, s15, rx7, soa), and `Free_Drift` the same seven;

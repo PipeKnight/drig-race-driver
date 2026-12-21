@@ -1060,7 +1060,9 @@ decision and start lights.
   cover the two-car Long Beach pool and eight-car Okutama pool, with both
   saved camera branches and a restart in each window. After the finish
   the port stages the same pair again for the `drift_results_sequence`
-  scene before the stats ([F1398](../log/F1398.md), DISCIPLINES §7).
+  scene after Stats, then opens Full Replay and the personal scoreboard.
+  Retirement skips Stats. Both paths return to the garage on Continue
+  ([discipline details](DISCIPLINES.md)).
 - **Pro Touge:** `0x57AC40` routes the first round through intro audio and
   the drift PPS chain, then the drift scene. The second runs the common
   intro audio and an immediate overlay-off, then joins the usual handoff.

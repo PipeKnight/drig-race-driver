@@ -395,6 +395,12 @@ manager's update 0x44E860 (docs/AUDIO_RESEARCH.md §7.4):
   The recorder selects by the player runtime's direction and clears zone history on a switch,
   including a restart from the second leg. If that direction's configuration cannot be read,
   the replay offers car views only (F1622).
+  [O] All four Freestyle layouts share a looping opening rig. Its eye and aim
+  both repeat in world space, even hundreds of metres from the selected start.
+  [I] For paired time loops only, treat a zone occupied on the first recorded
+  sample as an entry at that tick. The recorded entry works for Instant, Full
+  and terminal replays. With no occupied zone the configured opening remains.
+  Finite or player-driven paths still wait for an actual zone crossing.
   While recording, each crossing of a zone by the player's car (segment between two samples against the
   oriented box with `size` as half extents [I: the racing line passes 9–11 m below the zone
   centres on every circuit, so a full-size box would never be entered; see §4]) is logged with its
@@ -472,13 +478,33 @@ player's logged inputs and a re-run of the ticks up to that frame, then cuts the
 (`Replay::freeze`, `Replay::finish`). The original's jump-in rules and the 10 s rewind constants
 used by the flashback path (0xDB4FE4) are in FLASHBACK.md 2.
 
-Track flags use the scene clock. Like wind-driven scenery, they hold their
-last displayed shape during replay. The pending cloth step (positions,
-velocities and pre-step normals) stays paired with its wind time. Exiting
-replay publishes that step when driving resumes. A Flashback to an earlier
-tick uses the returned car and camera for the next visibility test. Only a
-race restart resets the folds. This is presentation continuity; the replay
-stream does not contain a history of cloth particles.
+### Wind presentation in replay
+
+The live solvers pause while the director shows an earlier lap. Previously
+this also froze the picture: extending the recording changed the position
+of a flag in a shot taken **before** the extension. The renderer now looks
+up the state seen during the drive at the replay player's fractional tick.
+The history is local to the scene and separate from the car stream. This
+is a port design, not an identified record format in the original game.
+
+- Foliage keeps wind time and nonzero spring displacements. The current
+  camera still determines orientation and detail. CPU and GPU draws use
+  the same leaf phase, evaluated from the interpolated time.
+- Weighted scenery keeps the ripple direction, strength and phase. A phase
+  that wraps through zero still advances forward between consecutive samples.
+- Track flags keep the positions and shading normals last published to both
+  sides. Parked flags share the last upload. The pending cloth step and its
+  velocities stay paired with the live wind time. Exiting to a paused menu
+  restores the live picture; driving resumes with the pending step.
+
+The history samples at most once per 1/30 s interval. Foliage and ripples
+keep 512 recent samples and up to 8,192 older ones thinned to eight ticks,
+with an 8 MiB limit on variable payloads per history. Cloth keeps up to
+8,192 samples, charging 32 MiB for frame references and new panels. At
+the eviction boundary one older shared pose per actor can remain in use.
+Before the retained window the renderer shows rest. Flashback cuts the
+discarded future on resumption, keeping the live solver and using the
+returned focus for cloth visibility. A race restart clears the histories.
 
 ## 6. Open items
 

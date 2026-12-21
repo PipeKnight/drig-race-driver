@@ -108,7 +108,7 @@ impl Bank {
     }
 }
 
-fn draw(state: &mut u32, count: usize) -> usize {
+pub(super) fn draw(state: &mut u32, count: usize) -> usize {
     *state = state.wrapping_mul(214_013).wrapping_add(2_531_011);
     ((*state >> 16) & 0x7fff) as usize % count
 }

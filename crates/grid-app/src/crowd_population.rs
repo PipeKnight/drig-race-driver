@@ -142,10 +142,16 @@ pub struct ColourSet {
 )]
 pub struct Variant {
     pub fields: Fields,
-    /// Selected stance's attributes only; absence is explicit, not a guessed card.
-    pub billboard_stance: Option<Fields>,
+    pub billboard_stance: Option<BillboardStance>,
     pub skin_fields: Option<Fields>,
     pub colour_sets: Vec<ColourSet>,
+}
+#[derive(Clone, Debug)]
+pub struct BillboardStance {
+    pub fields: Fields,
+    /// Index among the selected definitions' billboard stances, including
+    /// unused variants. Maps and colour sets can refer to the same entry.
+    pub ordinal: usize,
 }
 #[derive(Clone, Debug)]
 #[allow(
@@ -365,6 +371,19 @@ struct Context<'d, 'a, 'r> {
     billboard: ResourceRef,
     resources: &'r BTreeMap<String, ResourceRef>,
 }
+
+fn billboard_ordinal(c: &Context<'_, '_, '_>, element: usize) -> Option<usize> {
+    let d = c.doc;
+    [c.fallback, c.primary.filter(|set| Some(*set) != c.fallback)]
+        .into_iter()
+        .flatten()
+        .flat_map(|set| children(d, set, "crowdDef"))
+        .flat_map(|(def, _)| children(d, def, "textureVariant"))
+        .flat_map(|(variant, _)| children(d, variant, "billboardData"))
+        .flat_map(|(data, _)| children(d, data, "stance"))
+        .position(|(index, _)| index == element)
+}
+
 fn template(c: &Context<'_, '_, '_>, map_name: &str) -> Result<Template, Error> {
     let d = c.doc;
     let (_, map) = one(d, c.maps, "instanceMap", Some(map_name))?;
@@ -393,7 +412,10 @@ fn template(c: &Context<'_, '_, '_>, map_name: &str) -> Result<Template, Error> 
     let mut variants = Vec::new();
     for (vi, v) in children(d, def_i, "textureVariant") {
         let billboard_stance = if let Some((bi, _)) = optional(d, vi, "billboardData", None)? {
-            optional(d, bi, "stance", Some(stance_name))?.map(|(_, s)| fields(s))
+            optional(d, bi, "stance", Some(stance_name))?.map(|(index, s)| BillboardStance {
+                fields: fields(s),
+                ordinal: billboard_ordinal(c, index).expect("stance belongs to the selected set"),
+            })
         } else {
             None
         };
@@ -741,6 +763,7 @@ mod tests {
                 .billboard_stance
                 .as_ref()
                 .unwrap()
+                .fields
                 .contains(&("opaque".into(), "retained".into()))
         );
         assert_eq!(t.variants[0].colour_sets[0].fields[0].1, "different-colour");

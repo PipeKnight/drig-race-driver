@@ -27,6 +27,7 @@ pub(crate) const MATERIAL_PREFIX: &str = "cloth/";
 pub(crate) struct Loaded {
     pub(crate) motion: Option<Prepared>,
     pub(crate) colour_materials: ColourMaterials,
+    pub(crate) tethers: Option<crate::tethered::Scene>,
 }
 
 /// Exact route-cloth material names admitted by the authored shader group.
@@ -264,13 +265,6 @@ pub(crate) fn append(
         .filter(|&(i, _)| types.name(i) == b"TEMPLATECLOTH")
         .map(|(i, _)| Ok((types.string(i, b"id")?, i)))
         .collect::<Result<BTreeMap<_, _>>>()?;
-    let bodies = types
-        .nodes
-        .iter()
-        .enumerate()
-        .filter(|&(i, _)| types.name(i) == b"TEMPLATERIGIDBODY")
-        .filter_map(|(i, _)| types.string(i, b"id").ok().map(|name| (name, i)))
-        .collect();
     let materials = material::read_texture_bindings(objects)?;
     let mut native_uv_shaders = BTreeMap::new();
     for i in 0..objects.nodes.len() {
@@ -348,7 +342,6 @@ pub(crate) fn append(
                     &shape.links,
                     &shape.quads,
                     types,
-                    &bodies,
                     Placed {
                         entity,
                         component: id,
@@ -516,6 +509,7 @@ pub(crate) fn append(
     Ok(Loaded {
         motion: (!prepared.actors().is_empty()).then_some(prepared),
         colour_materials,
+        tethers: None,
     })
 }
 

@@ -196,12 +196,14 @@ when something touches it, as any asleep body).
 **Out-of-range test B106E0** [D]: d = point − *(body+0x334) (the body position +0x1C0) over four
 lanes, squared length summed in the same shuffle order as `impact_frame::dot`; out of range iff
 (scale·scale)·|d|² > +0x3FC (comiss/jbe: equal or NaN counts as in range). Prop pieces have
-radius 50 → +0x3FC = 2500 (descriptor +0xEC squared by B11F40, already ported); cars and lost
-wheels have FLT_MAX and never park.
+radius 50 → +0x3FC = 2500 (descriptor +0xEC squared by B11F40, already ported).
+An entity template with indexed rope ends [overrides the radius to 100](TRACK_READERS.md#finite-initial-bodies);
+cars and lost wheels have FLT_MAX and never park.
 
-**Status 2 in B7B850** [D]: with parking enabled, the test runs only when the island has a contact
-whose byte +0xC is set or whose second body (+8) is 0 (a static or one-body contact; a pile resting
-on the road always has one). Per body, in island order: B0FE60 (asleep count), then B106E0 (outside
+**Status 2 in B7B850** [D]: with parking enabled, the test runs only when the island has an item
+whose byte +0xC is set or whose second body (+8) is 0. This precedes the contact/joint split:
+a pile resting on the road and an island tethered to the world both qualify.
+Per body, in island order: B0FE60 (asleep count), then B106E0 (outside
 count). After the loop: all asleep → status 1; else all outside → status 2; else solve. Over-capacity
 islands take a second branch (skipping contacts with +0xD and bodies with +0x414, marked by the
 focus freeze B24EF0, section 9) that the port does not have: it pauses beyond island capacity as

@@ -5,6 +5,28 @@ use bevy::prelude::*;
 use grid_formats::{binxml, car_collision, game_fs::read, grid, pssg};
 use grid_tools::{route::Route, series, source_vehicle::Runtime};
 
+/// Slot 1 may be a display model instead of a simulated opponent.
+pub(crate) struct Poses {
+    pub(crate) player: Mat4,
+    pub(crate) rival: Option<Mat4>,
+    pub(crate) locks: [Option<f32>; 2],
+}
+
+impl Poses {
+    pub(crate) fn pose(&self, slot: usize) -> Option<Mat4> {
+        match slot {
+            0 => Some(self.player),
+            1 => self.rival,
+            _ => None,
+        }
+    }
+
+    pub(crate) fn lock(&self, slot: usize) -> Option<f32> {
+        self.pose(slot)?;
+        self.locks[slot]
+    }
+}
+
 /// Render and camera inputs for the staged pair. The two poses are constructed
 /// from the same grid records as the dolly anchor; neither changes the live
 /// player runtime or becomes an opponent in the driving world.
@@ -14,6 +36,8 @@ pub(crate) struct Stage {
     pub(crate) player_pose: Mat4,
     pub(crate) rival_pose: Mat4,
     pub(crate) rival_model: usize,
+    rival_wheels: [grid_tools::source_vehicle::WheelPose; 4],
+    rival_maximum_steering_angle: f32,
     pub(crate) rival_driver: Option<i32>,
     pub(crate) rival_livery: String,
 }
@@ -102,7 +126,7 @@ pub(crate) fn prepare(
     let livery = rival.car.livery(rival.livery);
     crate::append_car(
         root, lod, scene,
-        rival_pose * crate::model_offset(&rival_runtime),
+        crate::model_offset(&rival_runtime),
         &rival.car, rival_model, Some(&livery),
     )?;
     // Register the package for visual material/texture setup, but don't add
@@ -116,17 +140,39 @@ pub(crate) fn prepare(
     );
     Ok(Some(Stage {
         markers, player_pose, rival_pose, rival_model, rival_driver: rival.driver,
+        rival_wheels: rival_runtime.wheels(),
+        rival_maximum_steering_angle: rival_runtime.maximum_steering_angle(),
         rival_livery: format!("{}_{:02}", rival.car.stem(), rival.livery),
     }))
 }
 
-/// The rival stands on its slot while the intro or the results scene
-/// (post_race/drift_scene.rs) holds the pair.
+/// Model-space bind frame of a parked wheel, disc or caliper.
+#[derive(Component)]
+pub(crate) struct RivalWheel {
+    pub(crate) index: usize,
+    pub(crate) rest: Mat4,
+}
+
 pub(crate) fn show_rival(
-    presentation: Res<super::Presentation>,
-    results: Option<Res<crate::post_race::drift_scene::DriftScene>>,
+    driving: Res<crate::Driving>,
+    stage: Res<Stage>,
     mut rival: Single<&mut Visibility, With<Rival>>,
+    mut parts: Query<(&RivalWheel, &mut Transform)>,
 ) {
-    let held = presentation.uses_drift_stage() || results.is_some_and(|scene| scene.holds_pair());
-    **rival = if held { Visibility::Inherited } else { Visibility::Hidden };
+    let Some(poses) = &driving.shown.stage else {
+        **rival = Visibility::Hidden;
+        return;
+    };
+    **rival = Visibility::Inherited;
+    let motion = if let Some(lock) = poses.locks[1] {
+        let mut wheels = stage.rival_wheels;
+        crate::wheel_presentation::stage_steering(&mut wheels, stage.rival_maximum_steering_angle, lock);
+        // The entire parked assembly turns about its hub without spinning.
+        wheels.map(crate::caliper_motion)
+    } else {
+        [Mat4::IDENTITY; 4]
+    };
+    for (part, mut transform) in &mut parts {
+        *transform = Transform::from_matrix(motion[part.index] * part.rest);
+    }
 }

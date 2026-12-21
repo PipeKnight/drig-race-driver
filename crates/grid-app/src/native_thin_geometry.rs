@@ -422,6 +422,20 @@ fn draw_scratch(
     let (Some(opaque), Some(masks)) = (opaque.get(&active.key), masks.get(&active.key)) else {
         return;
     };
+    let clear = optical::transmission_clear(world, active.key, frame.stamp.view, &optical);
+    if !clear {
+        // Keep the old recording cost available for same-executable comparisons.
+        // Either way close_scratch returns the bins, and an incomplete frame
+        // leaves all geometry in the native draw.
+        static SKIP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *SKIP.get_or_init(|| {
+            let skip = crate::dev::var("GRID_NATIVE_THIN_PREFLIGHT").as_deref() != Ok("0");
+            println!("native_thin_transmission skip_scratch={skip}");
+            skip
+        }) {
+            return;
+        }
+    }
     let scene_depth_ready = {
         let mut pass = context.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("opaque scene depth for thin geometry"),
@@ -444,6 +458,7 @@ fn draw_scratch(
         &mut context,
     )
     .is_ok()
+        && clear
         && optical::shade(
             world,
             entity,

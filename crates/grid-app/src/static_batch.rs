@@ -10,8 +10,8 @@
 //! Their original entities stay (without a mesh) and keep the visibility that
 //! `dynamic_props::present` and the replay set; a batch drops a prop's
 //! triangles while it is hidden (broken) and restores them when it shows
-//! again (a restart). Foliage that faces the camera, car parts and pieces keep
-//! their own entities. Common build; `GRID_STATIC_BATCH=0` keeps every part
+//! again (a restart). Camera-facing foliage, tethered scenery, car parts and
+//! pieces keep their own entities. Common build; `GRID_STATIC_BATCH=0` keeps every part
 //! separate (comparisons).
 use crate::car_reflection_overlay::paint_normal::{HIGH_AXIS, LOW_AXIS};
 use crate::track_surface::{SOURCE_BINORMAL, SOURCE_TANGENT, SourcePart, SurfaceMaterial};
@@ -85,6 +85,7 @@ type Plain = (
     With<SourcePart>,
     Without<crate::source_trees::Facing>,
     Without<crate::scenery_ripple::Surface>,
+    Without<crate::tethered::Binding>,
     Without<crate::MovingPart>,
     Without<crate::OpponentPart>,
     Without<ChildOf>,
@@ -548,7 +549,16 @@ mod tests {
                 }
             }
         }
+        // Same cell, material and tag as the first walls. A moving source
+        // needs its own mesh and transform after the startup merge.
+        let moving = world.spawn((
+            Name::new("moving"), SourcePart("wall".into()), Mesh3d(mesh.clone()),
+            MeshMaterial3d(material.clone()), MeshTag(1),
+            Transform::from_xyz(0.25 * size, 0., 0.),
+            crate::tethered::Binding::default(),
+        )).id();
         world.run_system_once(merge::<StandardMaterial>).unwrap();
+        assert_eq!(world.get::<Mesh3d>(moving).unwrap().0, mesh);
         let mut groups = world.query::<(&Batch, &MeshTag, Has<bevy::pbr::ReverseDirectionalShadowCulling>)>()
             .iter(&world)
             .map(|(batch, tag, reverse)| (tag.0, reverse, batch.indices.len()))

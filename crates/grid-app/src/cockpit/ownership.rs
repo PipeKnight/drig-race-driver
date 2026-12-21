@@ -63,6 +63,19 @@ fn shell_target(width: u32) -> Image {
     image
 }
 
+// Both passes clear their output before drawing, including the fallback
+// clears. Like the shell depth attachment, these targets have no source
+// pixels. Resizing must not copy the previous view into the new target.
+fn colour_target(width: u32, height: u32, format: TextureFormat) -> Image {
+    let mut image = Image::new_uninit(
+        Extent3d { width, height, depth_or_array_layers: 1 },
+        TextureDimension::D2, format, RenderAssetUsages::default(),
+    );
+    image.texture_descriptor.usage =
+        TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST | TextureUsages::RENDER_ATTACHMENT;
+    image
+}
+
 #[derive(Asset, AsBindGroup, Clone, TypePath)]
 #[bind_group_data(StockCabinKey)]
 pub(crate) struct StockCabin {
@@ -143,11 +156,11 @@ pub(crate) fn install(app: &mut App) -> Result<(), bevy::asset::InvalidGeneratio
         shaders.insert(id.id(), Shader::from_wgsl(source, name))?;
     }
     app.world_mut().resource_mut::<Assets<Image>>().insert(
-        MASK.id(), Image::new_target_texture(1, 1, FORMAT, None),
+        MASK.id(), colour_target(1, 1, FORMAT),
     )?;
     app.world_mut().resource_mut::<Assets<Image>>().insert(SHELL_DEPTH.id(), shell_target(1))?;
     app.world_mut().resource_mut::<Assets<Image>>().insert(
-        CABIN_DEPTH.id(), Image::new_target_texture(1, 1, TextureFormat::Rgba8Unorm, None),
+        CABIN_DEPTH.id(), colour_target(1, 1, TextureFormat::Rgba8Unorm),
     )?;
     app.add_plugins(MaterialPlugin::<StockMaterial>::default())
         .add_systems(PostUpdate, resize_mask.after(CameraUpdateSystems));
@@ -194,12 +207,12 @@ fn resize_mask(
     if images.get(&CABIN_DEPTH).is_some_and(|image| image.width() != width)
         && let Some(mut image) = images.get_mut(&CABIN_DEPTH)
     {
-        *image = Image::new_target_texture(width, width, TextureFormat::Rgba8Unorm, None);
+        *image = colour_target(width, width, TextureFormat::Rgba8Unorm);
     }
     if images.get(&MASK).is_some_and(|mask| mask.size() != size)
         && let Some(mut mask) = images.get_mut(&MASK)
     {
-        *mask = Image::new_target_texture(size.x, size.y, FORMAT, None);
+        *mask = colour_target(size.x, size.y, FORMAT);
     }
 }
 

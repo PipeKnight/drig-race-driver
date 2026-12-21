@@ -75,6 +75,9 @@ pub(crate) fn install_drivers_and_cloth(
             }
         });
         route_cloth_live::install(app, root, route, inspection, fixed_view_delta);
+        if let Some(scene) = route_cloth.tethers {
+            tethered::install(app, scene, fixed_view_delta);
+        }
     }
     Ok(())
 }
