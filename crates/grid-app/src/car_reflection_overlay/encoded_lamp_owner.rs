@@ -1058,6 +1058,8 @@ fn plan(
     let mut start = 0;
     let mut counts = Counts::default();
     let (mut hoisted, mut small) = (0, 0);
+    let mut have_cover = false;
+    let mut item_rects = Vec::new();
     while start < items.len() {
         let (_, leader) = items.get_index(start).ok_or("phase index")?;
         let count = leader.batch_range.len();
@@ -1089,11 +1091,13 @@ fn plan(
         if count > 0 {
             pipelines.get_render_pipeline(leader.pipeline).ok_or("stock pipeline pending or failed")?;
         }
-        let item_rects: Vec<IRect> = if bounds.merge || bounds.small > 0 {
-            batch.iter().map(|(_, item)| bounds.rect(item.main_entity())).collect()
-        } else {
-            Vec::new()
-        };
+        // Stock rectangles only block a later cover from joining an earlier
+        // one. Nothing can move ahead of the leading stock span. Still
+        // project every candidate cover before testing the small-cover rule.
+        item_rects.clear();
+        if (kind.is_some() || have_cover) && (bounds.merge || bounds.small > 0) {
+            item_rects.extend(batch.iter().map(|(_, item)| bounds.rect(item.main_entity())));
+        }
         let rect = item_rects.iter().fold(IRect::EMPTY, |rect, r| join(rect, *r));
         // A cover only a few pixels across (a distant car) looks the same blended linearly;
         // the encoded replay would cost a span of full passes for it.
@@ -1104,6 +1108,7 @@ fn plan(
             small += 1;
         }
         if let Some(kind) = kind {
+            have_cover = true;
             let id = get_encoded_pipeline(pipelines, variants, leader.pipeline, kind, 1)?;
             let decal = kind == Kind::Decal;
             let lens = kind == Kind::Optics
@@ -1165,9 +1170,12 @@ fn plan(
                 Some(last) if last.end == start => last.end = end,
                 _ => ranges.push(start..end),
             }
-            rects.extend(item_rects);
+            rects.extend_from_slice(&item_rects);
         } else {
-            spans.push(Span::Stock { ranges: std::iter::once(start..end).collect(), rects: item_rects });
+            spans.push(Span::Stock {
+                ranges: std::iter::once(start..end).collect(),
+                rects: std::mem::take(&mut item_rects),
+            });
         }
         start = end;
     }
@@ -1939,6 +1947,23 @@ mod scissor_tests {
         let a = IRect::new(-8, 201, 60, 350);
         let b = IRect::new(850, 300, 1031, 960);
         assert_eq!(transfer_rect(&[a, IRect::EMPTY, b], full), Some(IRect::new(0, 201, 1031, 945)));
+    }
+
+    #[test]
+    fn only_intervening_stock_can_block_a_cover_merge() {
+        let left = IRect::new(0, 0, 12, 12);
+        let right = IRect::new(48, 0, 60, 12);
+        let stock = |rects| Span::Stock { ranges: Vec::new(), rects };
+        for leading in [vec![right], Vec::new()] {
+            let mut spans = vec![stock(leading)];
+            let target = |s: &[Span]| Span::cover_target(s, right, true, false, false);
+            assert_eq!(target(&spans), None);
+            spans.push(Span::Cover { decal: false, centre: default(), lanes: None, rects: vec![left] });
+            spans.push(stock(vec![left]));
+            assert_eq!(target(&spans), Some(1));
+            spans.push(stock(vec![right]));
+            assert_eq!(target(&spans), None);
+        }
     }
 
     #[test]
