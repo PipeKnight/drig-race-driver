@@ -214,6 +214,19 @@ pub struct WindowSurfaces {
 }
 
 impl WindowSurfaces {
+    /// DRIG: update only the primary window's existing Metal surface.
+    #[cfg(target_os = "macos")]
+    pub fn set_paired_presentation(&self, window: Entity, enabled: bool) {
+        let Some(data) = self.surfaces.get(&window) else {
+            return;
+        };
+        // SAFETY: the guard stays alive for the call. No native handles
+        // escape and the surface is neither configured nor destroyed here.
+        if let Some(surface) = unsafe { data.surface.as_hal::<wgpu::hal::api::Metal>() } {
+            surface.set_paired_presentation(enabled && data.configuration.desired_maximum_frame_latency == 2);
+        }
+    }
+
     fn remove(&mut self, window: &Entity) {
         self.surfaces.remove(window);
         self.configured_windows.remove(window);

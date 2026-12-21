@@ -19,6 +19,8 @@ end of the VS buffer table.
 // TODO: Eventually all deprecated features should be abstracted and use new api when available.
 #[allow(deprecated)]
 mod adapter;
+#[cfg(target_os = "macos")]
+mod cadence;
 mod command;
 mod conv;
 mod device;
@@ -503,6 +505,8 @@ pub struct Device {
 }
 
 pub struct Surface {
+    #[cfg(target_os = "macos")]
+    cadence: Mutex<Option<Arc<Mutex<cadence::History>>>>,
     render_layer: Mutex<Retained<CAMetalLayer>>,
     swapchain_format: RwLock<Option<wgt::TextureFormat>>,
     extent: RwLock<wgt::Extent3d>,
@@ -613,6 +617,29 @@ impl crate::Queue for Queue {
 
             // https://developer.apple.com/documentation/quartzcore/cametallayer/1478157-presentswithtransaction?language=objc
             if !texture.present_with_transaction {
+                #[cfg(target_os = "macos")]
+                let deadline = _surface.cadence.lock().clone().and_then(|history| {
+                    let id = texture.drawable.drawableID();
+                    let callback = history.clone();
+                    let block = block2::RcBlock::new(move |drawable: NonNull<ProtocolObject<dyn MTLDrawable>>| {
+                        // SAFETY: Metal passes the live drawable to this handler.
+                        let time = unsafe { drawable.as_ref() }.presentedTime();
+                        callback.lock().record(id, time);
+                    });
+                    // SAFETY: Metal copies the typed block, which owns its
+                    // history and captures no borrowed or thread-local data.
+                    unsafe { texture.drawable.addPresentedHandler(block2::RcBlock::as_ptr(&block)) };
+                    let now = objc2_quartz_core::CACurrentMediaTime();
+                    let times = history.lock();
+                    times.deadline(id, now)
+                });
+                #[cfg(target_os = "macos")]
+                if let Some(time) = deadline {
+                    command_buffer.presentDrawable_atTime(&texture.drawable, time);
+                } else {
+                    command_buffer.presentDrawable(&texture.drawable);
+                }
+                #[cfg(not(target_os = "macos"))]
                 command_buffer.presentDrawable(&texture.drawable);
             }
 

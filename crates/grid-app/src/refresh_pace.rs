@@ -426,6 +426,12 @@ impl RefreshPace {
             .reduce(f32::min)
     }
 
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn paired_clock(&self) -> bool {
+        self.enabled && self.pacer.n == 2 && self.refresh_hz == Some(120.)
+            && self.target_hz() == Some(60.)
+    }
+
     /// The paced rate, `None` at plain vsync.
     pub fn pace_hz(&self) -> Option<f32> {
         let n = self.pacer.n;
@@ -864,6 +870,26 @@ mod tests {
         let r = |hz: f32| below_refresh(hz);
         assert_eq!(r(60.), 59.);
         assert!((r(144.) - 138.24).abs() < 0.01 && (r(165.) - 157.44).abs() < 0.01 && r(240.) == 224.);
+    }
+
+    #[test]
+    fn paired_clock_follows_the_existing_half_refresh_pace() {
+        let mut p = RefreshPace::new(Mode::On, None, Limit::Off);
+        assert!(!p.paired_clock());
+        p.refresh_hz = Some(120.);
+        p.pacer.n = 2;
+        assert!(p.paired_clock());
+        p.pacer.n = 1;
+        assert!(!p.paired_clock());
+        p.pacer.n = 2;
+        p.refresh_hz = Some(144.);
+        assert!(!p.paired_clock());
+        p.refresh_hz = Some(120.);
+        p.set_limit(Limit::Hz(50));
+        assert!(!p.paired_clock());
+        p.set_limit(Limit::Off);
+        p.set_mode(Mode::Off);
+        assert!(!p.paired_clock());
     }
 
     /// The limit holds frames on a display with no pacing (the desktop

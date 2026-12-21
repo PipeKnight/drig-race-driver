@@ -17,9 +17,21 @@ use super::OsFeatures;
 impl super::Surface {
     pub fn new(layer: Retained<CAMetalLayer>) -> Self {
         Self {
+            #[cfg(target_os = "macos")]
+            cadence: Mutex::new(None),
             render_layer: Mutex::new(layer),
             swapchain_format: RwLock::new(None),
             extent: RwLock::new(wgt::Extent3d::default()),
+        }
+    }
+
+    /// DRIG: opt in only for a 60 Hz pace on a 120 Hz FIFO surface.
+    /// A new history isolates callbacks from a previous configuration.
+    #[cfg(target_os = "macos")]
+    pub fn set_paired_presentation(&self, enabled: bool) {
+        let mut history = self.cadence.lock();
+        if enabled != history.is_some() {
+            *history = enabled.then(Default::default);
         }
     }
 
@@ -64,6 +76,8 @@ impl crate::Surface for super::Surface {
         config: &crate::SurfaceConfiguration,
     ) -> Result<(), crate::SurfaceError> {
         log::debug!("build swapchain {config:?}");
+        #[cfg(target_os = "macos")]
+        self.set_paired_presentation(false);
 
         let caps = &device.shared.private_texture_format_caps;
         *self.swapchain_format.write() = Some(config.format);

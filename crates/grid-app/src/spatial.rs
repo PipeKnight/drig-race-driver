@@ -511,6 +511,23 @@ fn encode(
     }
 }
 
+// Match the existing automatic half-refresh pace. Never impose a new cap.
+fn paired_presentation(
+    windows: bevy::render::Extract<Query<(Entity, &Window), With<bevy::window::PrimaryWindow>>>,
+    cameras: bevy::render::Extract<Query<&Spatial>>,
+    pace: bevy::render::Extract<Option<Res<crate::refresh_pace::RefreshPace>>>,
+    surfaces: Option<Res<bevy::render::view::window::WindowSurfaces>>,
+) {
+    let (Ok((entity, window)), Some(surfaces)) = (windows.single(), surfaces) else {
+        return;
+    };
+    let active = window.focused
+        && matches!(window.present_mode, bevy::window::PresentMode::AutoVsync | bevy::window::PresentMode::Fifo)
+        && cameras.single().is_ok_and(|fx| fx.temporal && fx.ready.load(Ordering::Acquire) && !fx.temporal_failed())
+        && pace.as_ref().is_some_and(|p| p.paired_clock());
+    surfaces.set_paired_presentation(entity, active);
+}
+
 pub(crate) fn install(app: &mut App) {
     app.add_plugins((
         ExtractComponentPlugin::<Spatial>::default(),
@@ -519,6 +536,9 @@ pub(crate) fn install(app: &mut App) {
     app.insert_resource(configured());
     app.add_systems(PostUpdate, select_aerial.after(prepare_camera));
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
+        if crate::dev::var("GRID_METAL_PAIRED_PRESENT").as_deref() != Ok("0") {
+            render.add_systems(bevy::render::ExtractSchedule, paired_presentation);
+        }
         render
             .init_resource::<Early>()
             .add_systems(Core3d, encode.after(upscaling));

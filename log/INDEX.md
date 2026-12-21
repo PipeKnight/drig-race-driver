@@ -1522,6 +1522,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G487](G0487.md) | 2026-12-21 | Stabilize paired Metal presentation in the Temporal race view |
 | [G486](G0486.md) | 2026-12-21 | Trace the Metal frame tail and isolate display cadence from sky stalls |
 | [G485](G0485.md) | 2026-12-21 | Share Metal command buffers across direct render passes and recycle compute trackers |
 | [G484](G0484.md) | 2026-12-21 | Skip leading stock projections in transparent replay planning |
