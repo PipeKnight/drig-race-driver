@@ -118,50 +118,50 @@ information about real-time performance.
 
 ### RTX 4070 at 2560×1440
 
-On 17 December 2026 I tested the release renderer with the antenna correction
-from `43518338b` (executable SHA256 prefix `97ae21554958`) on an Intel Core
-i7-12700 and GeForce RTX 4070 with 32 GB of system RAM, Windows 11 Pro build
-26320, Vulkan driver 621.47 and DLSS SDK 310.5.3. The app presented at
-2560×1440 with the Enhanced profile, VSync and frame pacing off, and no
-frame capture. Each scenario ran once in table order and once in reverse
-order. The final pose and velocity matched across all 12 runs of each
-scenario. Each cell gives average FPS with the 1% low in parentheses.
+On 21 December 2026 I tested release build `f8ccf2c31` (executable SHA256 prefix
+`3f44e2d492ad`, features `dlaa,paint-specular`) on an Intel Core i7-12700 and
+GeForce RTX 4070 with 32 GB of system RAM, Windows 11 Pro build 26320,
+NVIDIA driver 621.47 and DLSS SDK 310.5.3. I used a 2560×1440 window,
+Enhanced graphics and Vulkan with VSync, frame pacing, audio and frame capture off.
 
-| Scenario | SMAA | DLAA | Quality | Balanced | Performance | Ultra Performance |
+I set `--car-reflections static` or `--car-reflections original` explicitly
+and checked the selected level in every log. Static captures the sky at load
+time at 128×128 per face. Original uses a dynamic environment map at 256×256
+per face. See [car reflections](CAR_REFLECTIONS.md#4-the-port-f670).
+SMAA and DLAA rendered at 2560×1440. NGX reported 1707×960 for DLSS Quality.
+
+| Scenario | SMAA<br>Static | SMAA<br>Original | DLAA<br>Static | DLAA<br>Original | DLSS Quality<br>Static | DLSS Quality<br>Original |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Donington Park, two turns | 68.45<br>(44.41 1% low) | 75.40<br>(55.83 1% low) | 79.33<br>(57.80 1% low) | 82.78<br>(59.57 1% low) | 83.44<br>(60.66 1% low) | 84.46<br>(63.00 1% low) |
-| Detroit, fence and smoke | 64.20<br>(50.24 1% low) | 106.89<br>(64.93 1% low) | 117.12<br>(83.21 1% low) | 117.47<br>(77.73 1% low) | 118.56<br>(68.68 1% low) | 118.77<br>(80.90 1% low) |
-| Shibuya, BMW and smoke | 64.50<br>(44.30 1% low) | 81.43<br>(51.00 1% low) | 88.76<br>(61.19 1% low) | 88.34<br>(61.26 1% low) | 88.52<br>(54.74 1% low) | 87.46<br>(55.44 1% low) |
-| Shibuya, same run with shutter 0.05 | 64.18<br>(46.36 1% low) | 81.50<br>(49.25 1% low) | 88.44<br>(55.08 1% low) | 88.65<br>(61.26 1% low) | 89.01<br>(54.09 1% low) | 88.38<br>(48.05 1% low) |
+| Donington Park, two turns | 96.62<br>(72.08 1% low) | 87.80<br>(69.18 1% low) | 85.35<br>(65.35 1% low) | 77.93<br>(54.46 1% low) | 88.84<br>(68.64 1% low) | 78.55<br>(61.65 1% low) |
+| Detroit, fence and smoke | 79.79<br>(56.42 1% low) | 77.17<br>(44.61 1% low) | 120.87<br>(72.12 1% low) | 103.85<br>(77.96 1% low) | 126.05<br>(89.43 1% low) | 104.78<br>(75.97 1% low) |
+| Shibuya, BMW and smoke | 86.16<br>(60.44 1% low) | 74.50<br>(49.12 1% low) | 87.06<br>(59.77 1% low) | 73.15<br>(52.37 1% low) | 87.08<br>(52.61 1% low) | 73.83<br>(51.90 1% low) |
+| Shibuya, BMW and smoke (repeat) | 85.80<br>(62.02 1% low) | 73.78<br>(47.40 1% low) | 86.29<br>(59.17 1% low) | 72.74<br>(53.17 1% low) | 87.01<br>(61.51 1% low) | 73.35<br>(50.61 1% low) |
 
-SMAA and DLAA rendered at 2560×1440. NGX reported 1707×960 for Quality,
-1485×835 for Balanced, 1280×720 for Performance and 853×480 for Ultra
-Performance. Both Shibuya scenarios used the damaged BMW, smoke and Type2.
-The first used the default blur settings. The second explicitly requested
-`--grade track --motion-shutter 0.05`.
+Each cell shows average FPS and 1% low. I ran the six combinations in column
+order, then in reverse, for each row. All 12 runs per row ended with identical
+car position, orientation and velocity. Both Shibuya rows use the same BMW,
+smoke, camera and controls. The second explicitly requests
+`--grade track --motion-shutter 0.05`. The first uses the defaults, which
+also selected Type2 and 0.05. The last row is a repeat of the same workload.
 
-The app logged `present_frame` for every frame with `GRID_PRESENT_TRACE=1`.
-I dropped the first two driving intervals and intervals where the window
-lost focus. For each scenario I kept only the ticks shared by all 12 runs.
-Each mode pools the frames ending in those ticks from
-both runs. The table covers 60,388 frames in total. In the first Shibuya test, the
-window height changed to 1369 pixels on run 8. I kept the first seven
-valid runs and used runs 8–12 of the repeat at the requested size.
+I logged every `present_frame` interval with `GRID_PRESENT_TRACE=1`. I dropped
+the first two one-second driving samples and excluded samples where the
+window lost focus. I kept only ticks shared by all 12 runs per row and pooled
+the matching frames from both runs in each cell. The 48 runs contributed
+61,293 frames. In table order the tick ranges were 128–1758, 113–688, 129–880
+and 113–864.
 
 * Average FPS is 1,000 divided by the mean frame time in milliseconds.
-* For 1% low, sort the same frame times from longest to shortest, keep the
-  first 1% (round the count up) and use the same formula on that subset.
-  These are application frame intervals measured by Bevy's real-time
-  clock. They include tracing overhead and do not measure display latency.
+* For 1% low, I applied the same formula to the slowest 1% of those frames,
+  rounding the frame count up. These application intervals include tracing
+  overhead and do not measure display latency.
 
-The runs used ticks 129–1760, 113–688, 113–864 and 129–864 respectively.
 The largest gap between repeats (higher value divided by lower value,
-minus one) was 5.06% for average FPS and 38.78% for 1% low. With two runs
-per cell, small differences in lows are inconclusive. The benchmark predates
-the reduced-resolution glazing fix.
-See the [capture and timing log](../log/new-keep-aerials-out-of-dlss-history-a1c1.md)
-for the run records. The [earlier measurements](../log/new-refresh-the-readme-gallery-dlaa-0f08.md)
-predate the antenna correction and used one-second aggregates.
+minus one) was 1.06% for average FPS and 29.27% for 1% low.
+Small differences in the lows are inconclusive with two runs per cell.
+The [previous benchmark](../log/F1579.md) used static reflections throughout.
+The [Vulkan selection fix](../log/F1643.md) restored automatic dynamic
+reflections on this GPU.
 
 ## Initial diagnostic results
 
