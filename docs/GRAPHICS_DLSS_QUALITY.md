@@ -14,7 +14,7 @@ Initial source audit at cb6651c8. Bevy 0.19.1, wgpu/Naga 29.0.4, dlss_wgpu 4.0.0
 
 The existing SDK includes 4.5 presets M and L. NVIDIA recommends K in Quality and supports overriding to M or L for a controlled comparison. The first DRIG implementation uses the SDK's default profile for Quality and records the exact runtime. This does not identify the effective model reported by the driver. To compare M and K, record the effective preset in a verified runtime and hold the build, inputs and selected SDK constant. [NVIDIA SDK releases](https://github.com/NVIDIA/DLSS/releases) · [NVIDIA preset guidance](https://www.nvidia.com/en-eu/geforce/news/nvidia-app-dlss-4-5-dynamic-multi-frame-generation-available-now/)
 
-NVIDIA describes DLSS 5 Neural Rendering as an additional in-engine appearance stage for RTX 50 Series. The Assetto Corsa community example routes CSP's real DLSS inputs through ReShade and a D3D12 bridge. It is an architecture reference. The current RTX 4070 runs SR qualification with the signed release. Native Neural Rendering requires hardware, public developer support for our backend or a supported integration path, and independent visual/performance decisions. [NVIDIA research](https://research.nvidia.com/labs/adlr/DLSS5/) · [Assetto Corsa community implementation](https://github.com/MaximeRocher/dlss5-assetto-corsa)
+NVIDIA describes DLSS 5 Neural Rendering as an additional in-engine appearance stage for RTX 50 Series. The Assetto Corsa community example routes CSP's real DLSS inputs through ReShade and a D3D12 bridge. It is an architecture reference. The current RTX 4070 runs SR qualification with the signed release. Native Neural Rendering requires hardware, public developer support for DRIG's graphics backend or a supported integration path, and independent visual/performance decisions. [NVIDIA research](https://research.nvidia.com/labs/adlr/DLSS5/) · [Assetto Corsa community implementation](https://github.com/MaximeRocher/dlss5-assetto-corsa)
 
 ## Mode and dependency
 
@@ -118,7 +118,7 @@ information about real-time performance.
 
 ### RTX 4070 at 2560×1440
 
-On 17 December 2026 we tested the release renderer with the antenna correction
+On 17 December 2026 I tested the release renderer with the antenna correction
 from `43518338b` (executable SHA256 prefix `97ae21554958`) on an Intel Core
 i7-12700 and GeForce RTX 4070 with 32 GB of system RAM, Windows 11 Pro build
 26320, Vulkan driver 621.47 and DLSS SDK 310.5.3. The app presented at
@@ -141,11 +141,11 @@ The first used the default blur settings. The second explicitly requested
 `--grade track --motion-shutter 0.05`.
 
 The app logged `present_frame` for every frame with `GRID_PRESENT_TRACE=1`.
-We dropped the first two driving intervals and intervals where the window
-lost focus. Within each scenario we intersected the remaining tick ranges
-across all 12 runs. Each mode pools the frames ending in those ticks from
+I dropped the first two driving intervals and intervals where the window
+lost focus. For each scenario I kept only the ticks shared by all 12 runs.
+Each mode pools the frames ending in those ticks from
 both runs. The table covers 60,388 frames in total. In the first Shibuya test, the
-window height changed to 1369 pixels on run 8. We kept the first seven
+window height changed to 1369 pixels on run 8. I kept the first seven
 valid runs and used runs 8–12 of the repeat at the requested size.
 
 * Average FPS is 1,000 divided by the mean frame time in milliseconds.
@@ -256,7 +256,7 @@ Measured on Windows/Vulkan with the same `ed3146ccb2f7` native release and
 signed SDK 310.5.3 used for the motion comparisons. The full integration gate
 ran separately on `89be657afeb1`. Each scenario used two runs per mode in
 DLAA, Quality, Quality, DLAA order at the same output size, with VSync and frame
-pacing off and no frame recording. We discarded the first two driving samples
+pacing off and no frame recording. I discarded the first two driving samples
 and retained focused windows. Frame counts and their real elapsed time determine
 FPS. The 16 runs retained 22,290 frames and ended at matching scripted ticks and
 poses within each scenario.

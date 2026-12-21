@@ -47,7 +47,7 @@ Ray tracing is on the [graphics roadmap](docs/GRAPHICS_ADVANCED_RENDERING.md).
 
 Four Dodge Vipers collide on a straight in Washington, D.C. The orange Viper loses both front wheels, rolls over and lands on its rear wheels. DRIG simulates the impacts, body damage and loose wheels.
 
-We captured the scene in 4K with DLAA and Type2 post-processing. The [shot script](docs/assets/screenshots/washington-viper.cine) sets the starting positions and speeds of the cars and controls the camera. We raised the sun to light the street between the buildings.
+I captured the scene in 4K with DLAA and Type2 post-processing. My [shot script](docs/assets/screenshots/washington-viper.cine) sets the starting positions, speeds and camera moves.
 
 ![Four-car pileup in Washington, D.C. The orange Viper sheds its front wheels and rolls over](docs/assets/screenshots/washington-viper.webp)
 
@@ -154,7 +154,7 @@ Each cell shows **average FPS** and **1% low** in parentheses. A higher 1% low m
 | Shibuya, BMW and smoke | 64.50<br>(44.30 1% low) | 81.43<br>(51.00 1% low) | 88.76<br>(61.19 1% low) | 88.34<br>(61.26 1% low) | 88.52<br>(54.74 1% low) | 87.46<br>(55.44 1% low) |
 | Shibuya, same run with shutter 0.05 | 64.18<br>(46.36 1% low) | 81.50<br>(49.25 1% low) | 88.44<br>(55.08 1% low) | 88.65<br>(61.26 1% low) | 89.01<br>(54.09 1% low) | 88.38<br>(48.05 1% low) |
 
-We ran each mode twice at 2560×1440 with the Enhanced profile, Vulkan, VSync off and frame pacing off. Both figures use the same driving intervals. We calculated 1% low from the mean frame time of the slowest 1% of frames across both runs. These lows varied more between runs than average FPS.
+I ran each mode twice at 2560×1440 with the Enhanced profile, Vulkan, VSync off and frame pacing off. Both figures use the same driving intervals. I calculated 1% low from the mean frame time of the slowest 1% of frames across both runs. These lows varied more between runs than average FPS.
 
 Tested on 17 December 2026 before the REMUS glazing fix, using an Intel Core i7-12700, GeForce RTX 4070 (12 GB), 32 GB RAM, Windows 11 Pro build 26320, NVIDIA driver 621.47 and DLSS SDK 310.5.3. [Benchmark method, repeat spread and internal resolutions](docs/GRAPHICS_DLSS_QUALITY.md#rtx-4070-at-25601440)
 
@@ -236,7 +236,7 @@ Compilation needs no original game files; playing requires your own Windows GRID
 
 ## Reporting bugs and testing
 
-Testers are welcome, on any system and any hardware. Play a few events and tell us what breaks, what feels different from the original and how fast it runs. Open an [issue](https://github.com/PipeKnight/drig-race-driver/issues) and attach:
+I welcome test reports from any system. Play a few events and tell me what breaks, what feels different from the original and how fast it runs. Open an [issue](https://github.com/PipeKnight/drig-race-driver/issues) and attach:
 
 - the run log: every start writes a new file `DRIG-data/playtest/drig-<UTC time>-<revision>.log` (the newest is the last run; the 10 newest are kept). On Android it is `Download/GRID-Reassembly/log-<UTC time>-<revision>.txt`. Builds up to v0.1.0 wrote `DRIG-data/drig.log` and `drig.previous.log` instead;
 - your GPU, CPU, graphics driver version and resolution;

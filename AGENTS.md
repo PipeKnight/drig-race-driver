@@ -19,6 +19,7 @@ On 6 October 2026 the owner requested that all progress and findings be tracked 
 ## Documentation language
 
 Write repository documentation, READMEs, instructions, and new project log entries in English.
+Use first-person singular when speaking for the author in the README and other public project text. PipeKnight is the sole developer.
 For a dedicated Russian-language document, add the suffix `_RU` immediately before the file
 extension, as in `docs/GRAPHICS_ROADMAP_RU.md`. Keep shared indexes and their descriptions in
 English, including entries that link to Russian-language documents.
