@@ -3081,7 +3081,17 @@ mod tests {
         let one = geometry
             .contacts(&enabled.track, &enabled.surfaces, &[lowered], 1)
             .unwrap();
-        assert_eq!(one, full[..1]);
+        // The first contact is the same except its depth: a later clipped
+        // point within 0.01 m of it raises its penetration (AE2FA0 merge), so
+        // with room for 64 the first contact may come out a few ulps deeper.
+        // With the 0.02 shape margins (row 13) this happens here.
+        let mut masked = [one[0], full[0]];
+        for c in &mut masked {
+            c[0x38 / 4] = 0;
+        }
+        assert_eq!(one.len(), 1);
+        assert_eq!(masked[0], masked[1]);
+        assert!(f32::from_bits(full[0][0x38 / 4]) >= f32::from_bits(one[0][0x38 / 4]));
         assert!(
             geometry
                 .contacts(&enabled.track, &enabled.surfaces, &[lowered], 0)

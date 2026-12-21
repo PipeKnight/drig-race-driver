@@ -781,7 +781,7 @@ impl MultiRuntime {
         }
         let placed = self.geometry[i].placed(&bodies[i])?;
         for j in (0..self.cars.len()).filter(|&j| j != i) {
-            let hull = crate::body_geometry::WorldHull::new(&self.geometry[j].hull_world_triangles(&bodies[j])?);
+            let hull = crate::body_geometry::WorldHull::car(&self.geometry[j].hull_world_triangles(&bodies[j])?);
             if !self.geometry[i].car_contacts_hull_at(&placed, &hull, 1)?.is_empty() {
                 return Ok(true);
             }
@@ -1162,7 +1162,7 @@ impl MultiRuntime {
                 (j > 0 && contact_failed[j].is_none()).then(|| {
                     geometry[j]
                         .hull_world_triangles(&bodies[j])
-                        .map(|triangles| crate::body_geometry::WorldHull::new(&triangles))
+                        .map(|triangles| crate::body_geometry::WorldHull::car(&triangles))
                 })
             });
             let rows = {
@@ -2571,9 +2571,8 @@ mod tests {
     /// tyrestack_white 2276 the owner's phone hit, then braked to a stop,
     /// leaves the broken set unchanged while it stands. Since row 10 the car
     /// stops dead at the stack and the held brake reverses it into another
-    /// one, so the test waits until it has stood for two seconds (the speed also
-    /// passes zero when the car turns from forward to reverse) and then holds
-    /// it with the handbrake. Before,
+    /// one, so the test releases the brake once the car is slow, holds it with
+    /// the handbrake and checks that it stays in place. Before,
     /// pieces resting against the neighbouring stacks broke them at the
     /// 50 N threshold, 83 pieces became 207 with the car at rest.
     #[test]
@@ -2611,36 +2610,41 @@ mod tests {
                 let mut stop = [Controls::default(); 2];
                 stop[0].brake = 1.;
                 let broken = |multi: &MultiRuntime| multi.dynamic_props().unwrap().broken.clone();
-                for tick in 0..600 {
-                    multi.tick(if tick < 300 { &go } else { &stop }).unwrap();
-                }
+                // The held brake selects reverse near rest (keyboard
+                // preference), so the brake is released once the car is slow
+                // and the handbrake holds it. With the 0.02 shape margins
+                // (row 13) the held brake otherwise backed the car away at
+                // 16 m/s for the rest of the run.
+                let mut hold = [Controls::default(); 2];
+                hold[0].handbrake = true;
                 let speed = |multi: &MultiRuntime| {
                     (0..3)
                         .map(|k| f32::from_bits(multi.bodies()[0][0x220 / 4 + k]).powi(2))
                         .sum::<f32>()
                         .sqrt()
                 };
-                let mut still = 0;
-                for _ in 0..1200 {
-                    still = if speed(&multi) < 0.5 { still + 1 } else { 0 };
-                    if still > 125 {
+                for _ in 0..300 {
+                    multi.tick(&go).unwrap();
+                }
+                for _ in 0..900 {
+                    if speed(&multi) < 1. {
                         break;
                     }
                     multi.tick(&stop).unwrap();
                 }
-                let speed = speed(&multi);
+                for _ in 0..300 {
+                    multi.tick(&hold).unwrap();
+                }
+                let held = speed(&multi);
                 let stopped = broken(&multi);
                 let count = stopped.iter().filter(|b| **b).count();
-                eprintln!("car speed {speed:.3} broken {count}");
-                assert!(still > 125, "{speed}");
+                eprintln!("car speed {held:.3} broken {count}");
+                assert!(held < 0.5, "{held}");
                 assert!(stopped[stack] && count >= 2, "{count}");
-                // The handbrake holds the car; a held brake would drive it off
-                // in reverse, into further stacks.
+                // The handbrake keeps the car in place.
                 let at = |multi: &MultiRuntime| -> [f32; 3] {
                     std::array::from_fn(|k| f32::from_bits(multi.bodies()[0][0x1d0 / 4 + 12 + k]))
                 };
-                let mut hold = [Controls::default(); 2];
-                hold[0].handbrake = true;
                 let rest = at(&multi);
                 for _ in 0..1200 {
                     multi.tick(&hold).unwrap();

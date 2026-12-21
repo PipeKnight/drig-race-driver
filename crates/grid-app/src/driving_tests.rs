@@ -2538,7 +2538,9 @@ fn cockpit_side_glass_dents_with_its_wing_mirror() {
         eprintln!("{name}: housing moved up to {:.4} m, glass-housing gap up to {:.4} m", housing_moved[k], gap[k]);
         // Undented, the glass would stand off its housing by the housing's
         // whole shift; dented with it, it stays within a few millimetres.
-        assert!(housing_moved[k] > 0.015, "{name}: the crash must dent the housing");
+        // 1 cm: with the 0.02 shape margins (row 13) the left housing dents
+        // 0.0127 m in this drive (0.0418 m without them).
+        assert!(housing_moved[k] > 0.01, "{name}: the crash must dent the housing");
         assert!(gap[k] < 0.25 * housing_moved[k], "{name}");
     }
 }

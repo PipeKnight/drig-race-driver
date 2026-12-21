@@ -27,8 +27,8 @@ not executed; **[inference]** = reasoned, not proven.
 | A2 | With `--deformation` (both launchers), the ported pre-solver deformation contact limit caps the contact impulse in proportion to penetration. | At about 18 m/s into a wall the response takes 2 to 4 ticks; the deformed hull overlaps the sheet by 0.35 to 0.65 m. | [verified] in prototype |
 | A3 | Fixed 16 ms world step, where the original world steps at the frame delta (about 6 ms on the owner's 165 Hz PC). | Bigger first-tick overlap and a softer effective cap (the cap is per step). | [verified] prototype; [static]+live delta for original |
 | A4 | Solver/material parameters are authored, not the original's: threshold 0.125 m, restitution 0.3, soft K/S. | Residual 5 to 12 cm rest penetration, and a bounce. Little effect on peak sink. | [verified] differences; [static] original defaults |
-| A5 | Each tick builds a cold contact context per pair. Some deep overlaps of the 100 m-tall sheet triangles return no witnesses. | The occasional tick with zero contacts at 0.4 to 0.5 m overlap. | [verified] |
-| A6 | Car shape margin is 0. Original shapes use 0.02 (spawn shape descriptor, all entity shells). | Small effect. | [static]/[verified] small |
+| A5 | Each tick builds a cold contact context per pair. Some deep overlaps of the 100 m-tall sheet triangles return no witnesses. | The occasional tick with zero contacts at 0.4 to 0.5 m overlap. | [verified]; the original's sheet callback is cold per call too (row 13, see A5) |
+| A6 | Car and boundary-sheet shape margins were 0. Original: 0.02 for both (the car hull's contact surface; the sheet's descriptor default). | Small effect. | [static]; ported 0.02 in row 13 (A6) |
 
 Render alignment is **not** a cause. The visible Lacetti and the collision hull agree
 within 3 cm at the front, rear and corners. Body offset `0x1564` is 0, so the visual
@@ -152,9 +152,52 @@ original's runtime use; [verified] for the data]
   [verified]
 - **Shape margins.** The car placement shape built in `612C90` passes descriptor
   `+0x68` (→ shape `+0x220` margin) = `DAT_00CB0934` = **0.02**. All 1,021 Donington
-  entity shapes have `shell = 0.02`. The main car shape path (`9B8A50` → `A72EF0`,
-  descriptor from its caller) was not resolved. [static] The prototype uses margin 0
-  (`body_geometry.rs` `BodyGeometry::read`).
+  entity shapes have `shell = 0.02`. The main car shape and the boundary sheet were
+  resolved for backlog row 13 (22 December 2026); see "Car hull and boundary-sheet
+  margins" below. The port now uses 0.02 for both.
+
+### Car hull and boundary-sheet margins (backlog row 13, 22 December 2026)
+
+Static reading of the shared master project. [static]
+
+- **Car hull.** The caller of `9B8A50` is the car factory `A01960` (`car_box`). It
+  chooses between two hull variants with one flag: `bVar4 = byte car+0x20FB4 != 0 &&
+  car+0x20FB0 != 0`.
+  - `car+0x20FB0` is a pool of 0xFA50 bytes (records of stride 0x1BD0), allocated
+    when `car+0x1554 == 0`.
+  - `car+0x20FB4` is a proximity flag. `A03030`, called from `publish` (`A03220`),
+    clears it when another car is within 8 m (squared distance 64.0, `D159FC`) and sets
+    it beyond 10 m (100.0, `CAFBDC`), with hysteresis. It is 0 while `car+0x1554 != 0`,
+    and the constructor `A0E880` starts it at 0. A change of the flag, or of `+0xBA0`,
+    rebuilds the hull through `A01960`.
+  - Flag set: the hull pieces come from the pool, built by `9E0240(0.125, 0.02)`, and
+    the shape margin is **0.125** (`0x3E000000`).
+  - Flag clear: the pieces are the in-body records at `+0xF990`, built by
+    `9E0240(0.02, 0.02)`, and the margin is **0.02** (`0x3CA3D70A`). A third
+    `9E0240(0.02, 0.02)` call builds `car+0x1F3E0` when byte `+0x20FA8` is 0.
+  - `9E0240` moves each plane by `+param_2` and each outer face (one that does not face
+    a neighbouring slab) back by `-param_1`. Outer faces therefore move by
+    `0.02 - margin`, and with the margin on top the contact surface lies **0.02 m**
+    outside the pieces in both variants. The 0.125 variant only rounds the corners
+    (convex radius 0.125 instead of 0.02).
+  - The port keeps one convex hull of `collision_main` (floor-lifted, F406) with the
+    proximity flag fixed to 1 (`source_vehicle.rs`) and no pieces (F409/F410 in
+    `docs/SERIES.md`). Its equivalent of the original's contact surface is the hull
+    with margin **0.02**: `body_geometry::HULL_MARGIN`, used for the body's own
+    queries (`ContactSettings.margin`, `ShapeSettings.scalar220`) and for car-to-car
+    pairs (`WorldHull::car`, with the bounds widened by the margin as `B212D0` does).
+    Detached panels keep margin 0 (`WorldHull::new`): their margin is not established.
+  - The unported slab pieces and the proximity-selected 0.125 corner radius are
+    backlog row 531.
+- **Boundary sheet.** `boundarylines.cqtc` (string at VA `0xCE18A0`, pushed at
+  `5CFF72` in `5CFB30` → `7BB4F0` → callback `5BB0A0`) gets its shape from
+  `A73DC0` (mesh shape create, static body via `A74190` at `+0x724`). `A73DC0` reads the
+  margin from descriptor `+0x68`, the layout `A72EF0` uses. The descriptor comes from
+  `469A80`, which leaves `+0x68` at its default `DAT_00CB0934` = **0.02**, and
+  `5BB0A0` does not override it. The port now gives the sheet query
+  `track::BOUNDARY_MARGIN` = 0.02 and widens the body bounds by it.
+- **Measured effect.** See the row 13 log entry: identity hashes of the four
+  `tools/identity.tsv` runs and `grid-soak quick` with margins 0 and 0.02.
 
 ### A5. Cold contact queries
 
@@ -162,9 +205,18 @@ At d400 tick 1375 the deformed hull overlaps CQTC triangles 48 and 49 by 0.41 m.
 accepted candidates, yet `convex_distance::Context::contact` from a cold context returns
 direction 0 and no witnesses. The tick therefore has zero body contacts (also tick 1385).
 Seeding the query with the face normal recovers witnesses in some of these cases but not
-all. The original retains per-pair state (triangle collision caches; see
-`RETAINED_TRIANGLE_MESH_DISTANCE.md`). `Track::body_contacts` creates a fresh context per
-pair per tick. [verified prototype; inference about original frequency]
+all. `Track::body_contacts` creates a fresh context per pair per tick. [verified prototype]
+
+The original does the same (backlog row 13, 22 December 2026) [static]. The sheet's
+ordinary contact callback `AE95B0` (entry (shape, 10) of `B18E70`) keeps its support state
+in a stack local, `local_f0`. `B41F80` initialises that local once at the start of every
+call, and the call's triangle queries then share it (the retained sequence of
+`RETAINED_TRIANGLE_MESH_DISTANCE.md`). Nothing carries over between ticks. The port's
+`packed_contacts::calculate_owned` matches this: one context per call, shared by the
+call's accepted triangles. Retaining contexts across ticks (former item 5) would
+therefore depart from the original. The remaining causes of the zero-witness ticks lie
+with the query shape and the overlap depth: the original queries the smaller slab pieces
+(row 531), not one hull 0.4 m deep in the sheet (A2, A3).
 
 ## B. Missing props
 
@@ -256,13 +308,10 @@ Each item lists files/functions for the implementer and the check that proves it
      overrides them.
    - Measured effect: residual rest overlap falls (threshold 0.125 → 0.001) and there is
      no rebound. Peak sink is unchanged.
-5. **Retained per-pair contact contexts** (A5). Keep a `convex_distance::Context` per
-   (shape, triangle) across ticks in `Track::body_contacts` /
-   `packed_contacts::calculate_owned`, using the already-verified retained-query
-   behaviour. This removes zero-contact ticks at deep sheet overlaps.
-6. **Car shape margin 0.02** (A6). Change `BodyGeometry::read` `ContactSettings.margin`
-   and `ShapeSettings.scalar220` only after resolving the caller of `9B8A50` that fills
-   descriptor `+0x68`. The measured effect is small.
+5. ~~Retained per-pair contact contexts~~ (A5). Withdrawn (row 13): the original's
+   `AE95B0` starts its support state cold on every call, as the port does.
+6. **Car and boundary-sheet margin 0.02** (A6). Done in row 13: the caller of `9B8A50` is
+   `A01960`, and the sheet's descriptor default is 0.02. The slab pieces remain (row 531).
 7. **Dynamic props** (phase 2 of B). Trace the behaviour/uproot consumer (component state
    switch at impulse threshold) and add dynamic rigid bodies. Inputs are box mass from
    `massSource` density × volume and `rbDefault` damping. This builds on the multi-body
