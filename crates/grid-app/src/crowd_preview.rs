@@ -831,7 +831,7 @@ pub(crate) struct Batch {
     pub(crate) indices: Vec<u32>,
 }
 fn card(batch: &mut Batch, row: &Row, s: &Spec, eye: Vec3) -> Result<(), &'static str> {
-    card_vertices(batch, row.position, s, eye, s.instance_scale)?;
+    card_vertices(batch, row.position, s, eye, s.instance_scale, Vec2::X)?;
     let first = (batch.p.len() - 4) as u32;
     batch.indices.extend(card_indices(first));
     Ok(())
@@ -848,6 +848,7 @@ pub(crate) fn card_vertices(
     s: &Spec,
     eye: Vec3,
     instance_scale: [f32; 2],
+    top_rotation: Vec2,
 ) -> Result<(), &'static str> {
     let d = eye - position;
     let len = d.x.hypot(d.z);
@@ -871,7 +872,8 @@ pub(crate) fn card_vertices(
     if !right.is_finite() || !forward.is_finite() {
         return Err("nonfinite static crowd card axes");
     }
-    // Source table: dimension-bearing unswayed corners, u1 at negative local X.
+    // The upper pair rotates about the foot centre in unscaled card space.
+    // UVs and the lower corners stay fixed.
     let first = u32::try_from(batch.p.len()).map_err(|_| "crowd vertex index overflow")?;
     first.checked_add(3).ok_or("crowd vertex index overflow")?;
     let half_width = s.dimensions[0] * 0.5;
@@ -887,8 +889,11 @@ pub(crate) fn card_vertices(
     .into_iter()
     .enumerate()
     {
-        let position =
-            position + right * x * instance_scale[0] + Vec3::Y * y * instance_scale[1];
+        let corner = Vec2::new(x, y);
+        let corner = if y == 0. { corner } else { top_rotation.rotate(corner) };
+        let position = position
+            + right * corner.x * instance_scale[0]
+            + Vec3::Y * corner.y * instance_scale[1];
         // Authored curved-normal approximation, not source backlight/fog.
         let normal = (forward + right * (4. * x.signum())).normalize();
         // Finite basis alone does not prevent scaled corner/addition overflow.

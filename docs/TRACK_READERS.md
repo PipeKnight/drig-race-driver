@@ -178,24 +178,205 @@ constraint props; `local/r254/template-check-survey.txt`) [O]:
 
 - checks 2-6 never fail: every props reference resolves;
 - check 1 fails once: Okutama `armco_02_end_right.max` (section 3.8);
-- check 7 fails for 5 templates with 11 bodies: Milan
+- check 7 **passes** for the five finite-mass templates with 11 bodies: Milan
   `gg_misc_balloons_01_a/b/c.max` and Detroit `gg_ad_inf_01_a/b.max`. Their
   initial behaviour adds three (balloons) or two (inflatables) subentities whose
   bodies have `infMass = 0` and `props = physparams.xml#rbDefault`, which has no
-  `defaultAlwaysAllowed`. The only props with `defaultAlwaysAllowed="1"` is
-  `_rbBalloon` (with gravityScale -0.1 and windResistance 0.02), and no shipped
-  rigid body references it. Placed: one of each balloon on Milan routes 0, 1,
-  3, 4 (routes 2 and 5 lack `_b`), both inflatables on each Detroit route 0-7
-  (`objects.ens`).
+  `defaultAlwaysAllowed`. That is the **default** at +0x44, not the
+  **active** props at +0x48. The original survey missed a shape override.
 
-[I, strong; not checked in the running game] In the original those balloons and
-inflatables are therefore placed with no renderable, body or shape: invisible
-and without collision. The port draws them and makes their spheres static
-route collision (section 3.3; BOX_CONTACTS.md), because `entities::read` does
-not run check 7. Checks 2-6 are not ported either: a missing props reference
+#### Finite initial bodies
+
+[D, O] At `0x7D7B00`, `0x7B85A0` runs **before** `0x7C0F20`. The latter
+reads +0x48, then byte +0xA4. See [body overrides](JOINTS_RESEARCH.md).
+All eleven sphere templates use `sBalloon`, which specifies
+`bodyOverride="#_rbBalloon"`, `collisionDetection="0"` and mass source 1.
+`_rbBalloon` sets `defaultAlwaysAllowed="1"`, `gravityScale="-0.1"`,
+`windResistance="0.02"` and `turnOffTime="+inf"`. Thus the finite-mass
+exception is used even though no body names those properties directly.
+There are 60 Milan placements over six routes and 57 Detroit placements
+over eight. The earlier count conflated template references with instances.
+
+[O] Milan route 0, original race, 505 consecutive presentation intervals:
+match the unique (vertex span, triangle count) pairs of the component
+meshes to the object bank, then the submitted world transforms to the
+13 placements of the matching type. Each placement has **three** component
+draws per pass per interval. Colour and shadow registers 0–3 and velocity
+registers 68–71 agree for all 19,695 component samples. All three parts
+move for four placements, with up to 5.82 m translation from the first
+sample. The other nine keep constant matrices. This proves submission and
+selective motion; it does not prove pixel visibility, collision response,
+the activation rule or the behaviour of Detroit in a live race.
+
+[O] The four moving sets change on precisely the same 444 of 504
+successive intervals. With eyes recovered on 481 frames, their placement
+origins stay within 88.27 m of the eye, and the nine stationary ones
+remain at least 191.39 m away. A submitted car passes within 9.38 m of
+a stationary placement; another moving placement never gets closer than
+47.93 m to a submitted car. Thus a simple current nearest-drawn-car
+radius cannot explain the split. These views cannot distinguish a
+player-centred volume from a camera-centred one or an initial decision.
+
+The tethers are measurable without guessing from the movement of a mesh
+origin. Join each `TEMPLATETRANSFORMABLE.sid` to the parent of the
+component draw and remove its authored draw transform from the submitted
+matrix. All 39 recovered component matrices then start within 0.001 per
+element of their placement. Transform each `TEMPLATELINKPOINT` by its
+own component. Segment zero goes from the placement origin to `ropeend0`;
+subsequent segments go from `ropestartN` on one body to `ropeendN` on
+the next (ignore the exporter suffix after `_link`). Across the four
+moving sets the ratio to the authored length ranges from 0.99990 to
+1.01500, median of the twelve segment medians 1.00042. The largest
+**sphere centre** displacement is 3.69 m. Detroit supplies one end per
+template versus five link points for each three-part Milan template.
+These distances support a tether constraint, not a prescribed animation
+of the mesh origin or any particular force law.
+
+[D] `0x7B8380` counts nonnegative `ropeend%d` link indices for the
+template at +0x60. During behaviour application `0x7D5180` calls
+`0x7BDA30` after component creation. This searches **other active bodies
+on the entity** for a matching `ropestart%d`, caching parsed indices at
+link +0x78 (start) and +0x7C (end). Any unmatched end goes to the world
+at the placement translation (+0x70); index zero is not a special case.
+It sets the point flag (+0x170) on a fresh joint request and passes the
+two points to `0xA74670`. This is the one-row tension-only point branch
+already covered in [the joint study](JOINTS_RESEARCH.md). The optional
+render side is separate: `0x7BAFF0` uses the manager at +0xBCA4,
+`0x826790` resolves the rope root and shader, and `0x80C210` prepares
+the index source. Rendering a cord would not itself supply its forces.
+
+[D] The **rope count** also controls the parking radius. `0x7C1DD0`
+first copies active properties (`0x7B8F40`: radius 50). `defaultAlwaysAllowed`
+sets request +0x134 even for an initial body. Independently, if body
++0x3C → component +0x3C → template +0x60 is positive, `0x7C1E22`
+overwrites request +0xE8 with **100** (`0xCAFBDC`). `0xA742E0` maps
+these fields to constructor +0x131 and +0xEC; `0xB11F40` links an
+initially active body and squares the radius into +0x3FC.
+
+The world end supplies a one-body item: `0x7BDA30` sets the second
+body to null and the fixed flag to one. In `0xB7B850` the check for
+item +0x0C set **or** +8 null precedes the contact/joint split at
++0x0F. It enables [parking](BODY_SLEEPING.md) for the island even
+without collisions. If all physical centres are farther than the radius
+from the **player body**, status 2 parks the island (`0xB24DF0`, zero
+linear and angular velocities). Any centre back in range wakes it
+(`0xAD6480`, `0xB106E0`); equality is in range. The port's later
+settle-first policy for falling debris is unsuitable for buoyant bodies
+with infinite turn-off time.
+
+[O, I] On all 481 Milan frames with an eye, consider every submitted
+car centre within 12 m of that eye as a possible chase target (1,301
+samples, including duplicates). Using the nearest initial sphere of each
+island gives at most 95.30 m for the four moving placements and at least
+179.48 m for the other nine. This supports the code path without
+identifying the physical player position from a draw. This sequence
+contains no observed crossing of the boundary.
+
+[O] A placement references an ENS alias, not the template name directly.
+Resolving those aliases and applying the initial component changes across
+the installed banks finds three templates with a repeated renderable.
+Each has three bodies sharing one root, with one render stream under
+each distinct `sid`. Reading the entire subtree for every component gives
+nine draws per placement instead of three. Across Milan's six layouts
+this counts 540 rather than 180 placed draws, independent of visibility.
+
+[D] `collisionDetection="0"` disables contact, **not** inertia. Only
+`sBalloon` specifies this among the 18 shape property records in the
+race bank. `0x7B9433` tests props +0x30, writing the boolean at +0x84
+in the common request. For a sphere `0x7C6A98` passes this subrecord
+16 bytes into the outer request. `0xA73588` tests outer +0x94 and
+`0xA735B0` writes descriptor byte +0x79. `0xA75960` constructs a
+kind-3 sphere (`0xB4A560`, radius at +0x240), despite the tentative
+FixedJoint label in the objdiff pilot. The constructor passes the
+descriptor at +0x10 to `0xABC7D0`: common +0x69 becomes shape +0x15
+at `0xABC96F`. Both shapes need this byte set for a contact
+([pair gates](JOINTS_RESEARCH.md)). The sphere still supplies mass
+and bounds, unlike a missing shape.
+
+The port's fixed spheres (section 3.3; BOX_CONTACTS.md) therefore need
+the contact flag applied separately from drawing and simulation.
+Dropping initial components would contradict these draws. Checks 2-6
+are not ported either: a missing props reference
 makes the reader or the dynamic-props catalogue return an error instead of
 placing the entity without components. No shipped file trips them.
 FIDELITY_BACKLOG rows 362 (check 7) and 363 (checks 2-6).
+
+#### Wind on rigid bodies
+
+[D] The job after the post update in [frame order](JOINTS_RESEARCH.md)
+is `0x7BB150`. It needs a wind provider and a positive step count
+(`0xA71BD0`). It traverses the selected physics body's list
+(`0xA71D70`, `0xA692B0`), checks that the live entity component owns
+that body and tests `windResistance` on the **active** properties.
+Only `_rbBalloon` specifies this attribute in the race physics file.
+
+- `0xA69B30` wraps `0xB147E0`. Merge the shapes' body-space bounds
+  (`0xAD37D0`, `0xAD35C0`). From the centre take a quarter of the
+  **full** span in either direction on each local axis, six points
+  in total. Transform each by the body's published matrix. Neither
+  a single query at the mesh origin nor six corners give these points.
+- At each point request [wind](SOURCE_VEGETATION.md#vehicle-wake-exposure)
+  in nonzero mode with scale **0.3**. In `0x7E0EA0` this scales the
+  directed ambient term, leaves the vortex alone and scales the local
+  contribution by **sqrt(0.3)**. Below one, the exponent passed to
+  `pow` at `0x7E0FB4` is the double 0.5 at `0xCBC4F8`; at or above one
+  the local multiplier is one. This distinction was immaterial to trees
+  (1) and cloth (1.5).
+- Subtract the body's **point** velocity (`0xA697C0`). For relative speed
+  `s > 0.0001`, apply force along the relative flow with magnitude
+  `min(windResistance * s², mass * s / (6 * dt))`. The second term uses
+  `0xA69370` and the input delta, not the adjusted substep. `0xA695F0`
+  forwards to `0xB0FC30`: accumulate the force and the torque of its
+  lever arm about the physical centre. This is post-step work, not an
+  extra position displacement during rendering.
+
+[O, I] Test the combined angular momentum of all three parts about the
+world tether. Ideal internal tensions cancel, and the world tether has
+no moment about its fixed end. This permits testing the external forces
+without estimating any tension. Use successive recovered sphere centres
+and rotation axes, mass 1 per shape, solid-sphere inertia with the shell,
+and upwards gravity of 0.981 m/s². Use only adjacent moving intervals
+with clock samples, rejecting the stationary stretch and gaps. Compare
+the observed change minus the gravity contribution with the integrated
+predicted torque over 15 steps. No fitted coefficient or phase. The
+414 windows per placement overlap; they are not independent trials.
+
+| Milan placement | RMS without drag | Six forces sampled at centre | Six distinct points | With vehicle wakes |
+|---|---:|---:|---:|---:|
+| a02 | 2.484 | 0.234 | 0.055 | 0.055 |
+| b01 | 1.041 | 0.428 | 0.417 | 0.071 |
+| c03 | 2.666 | 0.342 | 0.055 | 0.055 |
+| c05 | 2.295 | 0.337 | 0.054 | 0.054 |
+
+Units are kg m²/s. The six-point estimate beats zero drag in all
+1,656 windows. Only b01 has predicted wake exposure. Reconstructing
+trajectories from successive submitted cars, including shadow-only
+submissions, reduces error on all 28 exposed windows (end frames
+4194–4221): RMS 1.602 without wakes, 0.983 scaling them by 0.3,
+**0.261** with the square root and 1.774 at unit gain. Hidden cars,
+the exact wake history and numerical differentiation remain sources of
+error. This checks a force law with observed poses, not a forward
+simulation or the initial activation rule. In particular, do not infer
+a universal activation radius from the four moving placements.
+
+**Forward check [I].** Start with authored placements, local centres,
+radii, link points and zero velocities. Integrate translation and rotation
+with buoyancy, six-point wind and a projected impulse solve at each taut
+link. The experiment uses a 0.2 error reduction and 15 solver iterations;
+these are test settings. Use the 444 moving steps (19.262 s) as a common
+clock, retaining state across the stationary interval. Compare to the
+recovered centres only after integration. Over all twelve spheres the
+position RMS is 1.632 m static, 1.203 m with buoyancy and tethers,
+0.092 m adding wind and **0.030 m** also adding vehicle wakes from the
+previous sample. Sampling the next instant gives 0.034 m, one solver
+pass gives 0.057 m. The wake case's 90th percentile rotation error is
+still 18.5°, so centre agreement is not full orientation parity.
+
+Separate stability exercise: all 117 placements on 14 layouts reduce to
+13 distinct template/transform pairs in Milan and 11 in Detroit.
+Twenty seconds at 16 ms, ten iterations, no cars, all active: maximum
+length/rest 1.00776 and 1.00001 respectively. These Detroit numbers
+are predictions only.
 
 ## 4. Survey after
 

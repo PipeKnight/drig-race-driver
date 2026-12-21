@@ -1955,3 +1955,243 @@ where the original leaves one open.
 The shared Vulkan material selects the measured coverage order for 2× and 4×
 MSAA and uses one alpha coverage calculation. Single-sample mode still applies
 the regular material cutout. The measurements and runtime checks are in [G437](../log/G0437.md).
+
+### A camera turn and a distance cut
+
+Both SF08 hand panels are outside a common clip plane on frames 3800–3825
+and return on 3826. Free cloth moves on all 27 steps from the last visible
+sample through return. Pinned edges move less than 0.22 mm. Reconstruct
+the normal from the preceding uploaded surface, the last surface before
+the cut or the current surface. The two panels' p90 angular errors are
+0.019°/0.019°, 74.88°/67.94° and 10.10°/9.55°, respectively. Return alone
+gives medians below 0.01° for the preceding surface and over 51° for a
+frozen one. These stationary attachments test cloth, not a hidden wave.
+
+Three Jarama runs replayed identical driving inputs with the same car
+poses and a Danger cue at tick 959. Looking backwards in place for
+frames 15–40 of 89 gives the same Start → Mid tick (1076) as keeping
+the official in sight. On all 48 return frames the red-panel mask
+differs by at most ten pixels in the fixed comparison area. Moving the
+camera 225 m away instead removes the nearby pair. It reappears at tick
+1052; Mid starts on 1131, 55 ticks later than the control. This is the
+port's role-demand hold. It does not show that the original resets cloth
+or advances an undemanded pose on a long distance cut.
+
+### Shared stance motion
+
+`0x00761EC0` enumerates definitions, texture variants and their billboard
+stances. It saves the variant's base index and initializes one phase
+per stance with `(rand() % 1000) * 0.001 * 360`. `0x00759B10` loads
+`swaySpeed` in degrees per time unit and converts `swayMax` to radians.
+`0x00639EA0` passes the plugin delta via `+0xA4` to `0x00764FE0`, then
+`0x007595B0` advances the table. `0x00773400` rotates the two upper
+corners about the lower midpoint. The angle is `swayMax * sin(phase)`
+with both in radians. Horizontal and vertical instance scales apply
+after rotation. The lower corners stay fixed. `0x00751970` uses the
+selected table row for each expanded quad.
+
+Follow the active billboard shader, offset and vertex range back to the
+buffer lock and copy. Group unscaled packed corners by the four UV pairs
+within each draw. There were no conflicting corner sets for a UV key in
+any draw. All 52 installed stances specify 120°/s and 1.375° peak. Use
+the independently unwrapped foliage clock, infer only an initial phase
+from at most the first third (at most 55 observations) per key, then
+predict both top corners without refitting. Each sequence contained 16 UV
+keys. The old translation gets its own fitted initial phase per key, a
+more favourable condition than its actual per-placement phase.
+
+| Sequence | Draws / submitted cards | Held-out stance samples | RMS mm: translation | Rotation at 15 Hz | Rotation at shown time |
+|---|---:|---:|---:|---:|---:|
+| SF08 | 360 / 1,162,726 | 3,512 | 31.15 | 2.65 | 0.68 |
+| Milan07 | 481 / 920,752 | 6,768 | 41.94 | 1.97 | 0.67 |
+| SF12 | 303 / 962,310 | 2,824 | 33.09 | 2.52 | 0.62 |
+
+Three Milan draws lacked an independent clock sample. SF12 is the
+modified-tree diagnostic, not another layout. The renderer evaluates the
+stance at displayed race/replay time, including on re-entry. It uses
+the XML speed and limit and a repeatable scene-local CRT sequence.
+Pre-scene RNG consumption, ordering across definition sets and absolute
+start phase are unknown. No fitted phases or captures are used in play.
+
+### Spectator slot selection
+
+`0x00639EA0` supplies a second input to `0x00764FE0`. When plugin `+0xF4`
+is non-null and its `+0x10` float is nonpositive it supplies the length
+of all four floats at plugin `+0x110` and clears the override. Otherwise
+the override sets manager `+0x4174` to 1. With the override clear,
+`0x0075C3F0` interpolates the rate from the five `excitementBehaviour`
+fields, integrates with the absolute delta and clamps to [0,1]. Shipped
+rates rise from zero at speed 1 to 0.1/s at 10 and never decrease.
+`0x005FD4C0` calls `0x0062DD70` with `this = plugin + 0xF0`.
+The member at `this + 4` is therefore the same object as plugin `+0xF4`.
+With the manager, car and body available, `0x009EE380(0)` selects the
+first local human car; from car `+0x24` and then `+0xDB0`, the linear
+velocity getter `0x00A69800` writes to `this + 0x20`, i.e. plugin
+`+0x110`. `0x00A69630` writes the pose separately at `this + 0x30`.
+The speed input is the player's body velocity, not camera motion or
+the nearest opponent.
+
+`0x0064B860` allocates the member's 20-byte state with `+0x0C = 8.0`
+and `+0x10 = 0`, and registers the `BroadcastMessage_CrowdState`
+receiver `0x0062DCE0`. Its seven-way table at `0x0062DD40` sends
+code 0 to `0x0062DCA0`: reset group actions (`0x007571D0` with 1),
+copy the eight seconds into the timer and enable its decrement.
+Code 1 instead enters `0x0062DC80` for `startFlag`. A green flag alone
+is not evidence for the override. The race reset handler `0x0065B2C0`
+posts code 0 directly with the same `0x00CE789C` message table that
+`0x00680600` uses to copy the six flag edges from `0x0064BA60`.
+
+Crucially, the manager initializer `0x00770570` already stores 1.0 at
+`+0x4174` (`0x00770679`, from `0x00CAF888`). In the range
+`0x740000..0x780000`, the only other literal displacement `0x4174`
+is the address taken in `0x00764FE0`. With the installed zero lowering
+rate, speed cannot reduce that initial value. The race reset override
+reinforces it for eight seconds. Thus a stationary player by itself
+does **not** justify a neutral crowd or a fixed waiting time between
+actions. This static chain does not exclude indirect writes or a
+mode forcing Base Idle separately.
+
+`0x00759B10` makes each `excitementSet` cumulative before sorting;
+`0x00751F90` clamps to the endpoint rows or interpolates all five fields
+between knots. In `0x00763A30` a populated random slot uses the first
+placement's definition and a draw `(rand() % 10000) * 0.0001`. The first
+inclusive threshold hit selects performance 6, 4 or 5; above all three
+selects 3. A separate mode forces 2. A threshold of zero still admits
+the zero draw. These are writes to the slot's performance input, not
+proof that a new clip starts on every draw.
+
+Placement `+0x32` low six bits remember a candidate slot; `+0x2D` is the
+assigned one. On completion the placement chooses again from the group's
+random range. A candidate at a boundary or within 0.1 s of the starting
+endpoint can take it immediately; otherwise it returns to base slot
+zero while waiting. Reverse motion uses the other endpoint. Unused random
+slots at least 0.1 s into the clip reset to the starting endpoint. These
+rules are distinct from the contact-driven recoil bank and the clock for
+distant cards.
+
+The job calls `0x0076CB90` at `0x0076D455` with the actor and job delta
+before advancing the timer with that same delta. While the remaining time
+exceeds the step, ordinary performances return without selecting another
+clip. Performance 1 (Danger) can interrupt once, latched at actor `+0x15C`.
+At a boundary a nonzero `+0x168` gates normal reselection. With that gate
+clear, a queued transition can precede a fresh category lookup. The live
+distribution of occupied slots and pending transitions remains open.
+`0x007521A0` handles the separate speed-keyed `lodSet` tables, not these
+performance weights. Its rows have 21 fields, including five quotas
+truncated to integers after interpolation.
+
+The LOD input has a different owner. `0x0075DE80` reads the view
+position at its first argument `+0x110` and supplies W=1. `0x00757760`
+differences it against manager `+0x4150`, dividing by the absolute step
+above 0.0001. First use and tiny steps give zero. A separate override
+passes −999. The current position becomes the next baseline. Sharing
+an offset with the plugin's excitement input does not imply the same
+object or value.
+
+`0x00608940` passes false for modes 0 and 7 and true otherwise to
+`0x0062DAB0`, which writes the LOD override at manager `+0x4169`.
+Other scene calls are independent: `0x0062D860` dispatches to manager
+`+0x3D00` before the velocity update and `0x0062D990` forwards a spatial
+query after it. `0x005FCC30` submits a render request for the named
+plugin. `0x006005A0` and `0x00600620` walk cars except kind 3; their
+helpers `0x00760750` and `0x00760770` pass the contact listener to the
+car body. These paths do not feed a per-vehicle speed into excitement.
+
+The `OrganismPlugin` string at `0x00CE1430` identifies the static plugin
+at `0x00DB8090` with table `0x00CF2A20`; its `+0x18` update entry is
+`0x00639EA0`. Adjacent callbacks check manager availability (`0x0062D770`),
+clear frame inputs (`0x0062D970`) and release the manager (`0x0064AD50`).
+`0x0062D780` forwards registration data to the manager if present;
+`0x0062D790` performs a gated update using the view and a direction
+from the provider at `+0x1B0`, defaulting to downward. Neither supplies
+the four floats for excitement.
+
+### How many poses reach a draw
+
+For SF08 and Milan07 join each indexed `crowd_skin_skin` draw to both
+vertex buffers through their latest locks, offsets, strides, draw range
+and stream frequency. Require both copies to be in the same display
+interval as the draw. In the first 155 submitted frames of each capture,
+all 49,134 and 53,867 stream-one XYZ records matched saved placements
+exactly. Compare the deformed local XYZ arrays of stream zero by placement
+group and vertex count. No spectator ID repeated for one detail in one
+frame. These are submitted instances; they need not all pass depth.
+
+| Group | Random slots in map | Peak simultaneous distinct shapes SF08 / Milan07 | Largest group sharing one shape SF08 / Milan07 |
+|---|---:|---:|---:|
+| Men standing | 6 | 7 / 7 | 53 / 37 |
+| Women standing | 3 | 4 / 4 | 29 / 25 |
+| Men seated | 4 | — / 5 | — / 30 |
+| Women seated | 2 | — / 3 | — / 26 |
+| Men leaning | 4 | 3 / — | 7 / — |
+| Women leaning | 2 | 3 / — | 3 / — |
+
+Use draw membership rather than buffer addresses to test persistence.
+Of pairs sharing a draw and still submitted at that detail next frame,
+98.25–99.83% stay together on the most populated detail of each group.
+That is compatible with a base slot plus shared actions; the observations
+do not label a particular draw as the base or discriminate identical
+poses in different slots. Men leaning reach four simultaneous draws but
+only three distinct vertex arrays. In standing groups the largest vertex
+displacement exceeds 5 mm on 30,963 of 45,342 consecutive same-detail
+actor steps in SF08 and 27,575 of 32,986 in Milan07. These figures
+include clip changes; they are not a clip selection probability. In
+particular, assigning every placement an independent phase and adding an
+eight-second idle interval to every action does not describe the draws.
+
+There are 337 changes in vertex count for a spectator still submitted in
+the next frame. No spectator was submitted at two details simultaneously.
+For each pair sharing a draw and changing together to the same new detail,
+879 of 879 pair observations still share a draw. When only one changes and
+returns within 12 frames, 182 of 187 comparable pairs are together again.
+The pairs are correlated (many belong to one draw). This is evidence for
+keeping the assignment above the mesh-detail selection, not for a separate
+random phase per detail or for a particular clip name.
+
+The six ordinary spectator Action selections contain 39 source clips:
+13/11 standing, 5/5 seated, 3/2 leaning (men/women). The ordinary L4/S4
+target and semantic sets match the corresponding Base Idle in all 39:
+31 channels each. Every time is on the 30 Hz bank grid to within 0.000016
+of a sample, with durations of 70 to 292 intervals. Three clips also
+reference B1 packets; those name `MATTS CAMERA` or `Point01` component
+axes. A complete skeleton does not establish that these extra channels
+control the separately emitted camera flashes.
+
+### Flash origins and lifetime
+
+The three trace windows contain 953 successful flash draws with 1,362
+quads (Milan07 290, SF08 634, SF12 438). All use a vertex upload from
+the current interval. Average the four corners to recover the origin;
+the side length equals twice the opacity to within 0.062 mm. Of 384
+new pulses with opacity one, **none** originate at the fixed 1.7 m
+fallback. The nearest fallback is over 11 cm away. Matching subsequent
+quads by centre rather than a guessed actor resolves a collision between
+two nearest-actor labels in SF08. Two pulses already active when sampling
+starts have no predecessor. The remaining 976 continuations retain their
+world centre to within 0.01 mm. On the 964 steps with the independent
+race clock and valid neighbours, the largest absolute error predicting
+opacity with `previous - delta / 0.30` is below 0.000003. Using either
+adjacent delta raises the median error by over two orders of magnitude.
+
+To test the emitter, transform the observed origin into each nearby
+placement's local axes. Search the line segments between consecutive
+joint positions of the matching authored Base Idle and Action clips,
+without fitting the trajectory to any pulse. For each landmark keep
+the smallest distance across those candidates. At a 5 mm tolerance:
+
+| Window | Starts | Left hand | Right hand | Finger 11 | Head | Hand shifted 10 cm |
+|---|---:|---:|---:|---:|---:|---:|
+| Milan07 | 74 | 33 | 27 | 3 | 0 | 3 |
+| SF08 | 164 | 58 | 64 | 5 | 0 | 3 |
+| SF12 | 146 | 62 | 51 | 10 | 0 | 4 |
+
+No pulse matched both sides at that tolerance. Median nearest hand
+distances were 0.88, 1.14 and 0.54 mm. A candidate search does not
+identify the live actor, clip, phase or exact pointer. Both hand origins
+coincide with their prop helpers to within 0.001 mm in all seven inspected
+male and female rigs. This cannot distinguish a hand from its helper.
+`0x007528A0` uses the only available attachment, or one random low bit
+when both exist (`+0x520`, `+0x524`), otherwise the local fallback.
+The placement rotation and translation apply once, without the card's
+random scale. There is no need to infer a camera from a B1 helper name
+or to move the flash along with a hand after birth.

@@ -8,7 +8,7 @@ use super::{
     crowd_population as population,
     crowd_preview::{
         self, Batch, BillboardLight, CARD_LIGHT, CrowdMaterial, DEFAULT_LIGHT, STANDING_LIGHT,
-        Spec, Tint,
+        Tint,
     },
     effective_lighting::{EffectiveLighting, PackedLighting},
     le_mans_event::LeMansEvent,
@@ -179,6 +179,21 @@ fn shared_resource(
     }
     Ok(population::resource_path(filename)?)
 }
+#[derive(Clone)]
+struct Spec {
+    card: crowd_preview::Spec,
+    phase_degrees: f64,
+    speed_degrees: f64,
+    max_radians: f32,
+}
+
+impl Spec {
+    fn rotation(&self, seconds: f64) -> Vec2 {
+        let phase = (self.phase_degrees + self.speed_degrees * seconds).rem_euclid(360.);
+        Vec2::from_angle(self.max_radians * (phase as f32).to_radians().sin())
+    }
+}
+
 fn source_spec(template: &population::Template) -> AnyResult<Option<Spec>> {
     let variant = template.variants.first().ok_or("source variants absent")?;
     if variant.billboard_stance.is_none() {
@@ -191,9 +206,10 @@ fn variant_spec(
     variant: &population::Variant,
     [height_range, width_range]: [f32; 2],
 ) -> AnyResult<Option<Spec>> {
-    let Some(stance) = &variant.billboard_stance else {
+    let Some(entry) = &variant.billboard_stance else {
         return Ok(None);
     };
+    let stance = &entry.fields;
     let uv = [
         number(stance, "u0")?,
         number(stance, "v0")?,
@@ -208,11 +224,23 @@ fn variant_spec(
     {
         return Err("unsupported billboard rectangle/dimensions".into());
     }
+    // One CRT draw per definition/variant/stance (0x761EC0), not per
+    // placement or palette. Start a repeatable scene-local stream: earlier
+    // screens' consumption of the original process stream is unknown.
+    let mut stream = 1;
+    for _ in 0..entry.ordinal {
+        appearance::draw(&mut stream, 1);
+    }
     Ok(Some(Spec {
-        uv,
-        dimensions,
-        colours: source_colours(variant)?,
-        instance_scale: crowd_preview::source_scale_fixture(height_range, width_range),
+        card: crowd_preview::Spec {
+            uv,
+            dimensions,
+            colours: source_colours(variant)?,
+            instance_scale: crowd_preview::source_scale_fixture(height_range, width_range),
+        },
+        phase_degrees: appearance::draw(&mut stream, 1000) as f64 * 0.36,
+        speed_degrees: f64::from(number(stance, "swaySpeed")?),
+        max_radians: number(stance, "swayMax")?.to_radians(),
     }))
 }
 
@@ -593,7 +621,7 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
                         animation_bank.as_ref(),
                         alternatives.as_slice(),
                     ) {
-                        let colours = specs.last().expect("prepared card spec").colours;
+                        let colours = specs.last().expect("prepared card spec").card.colours;
                         match standing_actor(root, template, &metadata, library, bank, colours,
                                              REGULAR_FRAME_VERTEX_LIMIT - regular_vertex_count) {
                             Ok(actor) => actor,
@@ -919,9 +947,9 @@ fn spawn(
                 extension: Shared::new(
                     Tint {
                         map: m.clone(),
-                        colour0: s.colours[0],
-                        colour1: s.colours[1],
-                        colour2: s.colours[2],
+                        colour0: s.card.colours[0],
+                        colour1: s.card.colours[1],
+                        colour2: s.card.colours[2],
                         billboard_light: source_light.as_deref()
                             .map_or(BillboardLight::default(), |light| light.initial),
                         source_sample_coverage,
@@ -965,12 +993,19 @@ fn spawn(
         for &index in &rows {
             let row = &prepared.rows[index];
             let (spec, _) = card_appearance(&prepared, row, spec);
-            let scale = row.standing_scale.unwrap_or(spec.instance_scale);
-            let radius = 2. * spec.dimensions[0] * scale[0];
+            let scale = row.standing_scale.unwrap_or(spec.card.instance_scale);
+            let [width, height] = spec.card.dimensions;
+            let reach = spec.max_radians.abs().min(1.);
+            let radius = (width * 0.5 + height * reach) * scale[0];
             let xz_radius = Vec3::new(radius, 0., radius);
-            let height = Vec3::Y * spec.dimensions[1] * scale[1];
+            let height = Vec3::Y * (height + width * 0.5 * reach) * scale[1];
             let p = row.position;
-            min = min.min(p - xz_radius);
+            let below = if spec.max_radians.abs() >= std::f32::consts::FRAC_PI_2 {
+                height
+            } else {
+                Vec3::Y * width * 0.5 * reach * scale[1]
+            };
+            min = min.min(p - xz_radius - below);
             max = max.max(p + xz_radius + height);
         }
         let mut mesh = Mesh::new(
@@ -1137,7 +1172,7 @@ fn write_owner_roster(source: &Prepared, path: &Path) -> std::io::Result<()> {
     let mut out = std::io::BufWriter::new(std::fs::File::create(path)?);
     writeln!(out, "id\tgroup\tordinal\tcell\tspec\tx_bits\ty_bits\tz_bits\tuv_bits\tdimensions_bits\tscale_bits\ttint_bits")?;
     for (index, row) in source.rows.iter().enumerate() {
-        let spec = &source.specs[row.material];
+        let spec = &source.specs[row.material].card;
         let [x, y, z] = row.position.to_array().map(f32::to_bits);
         writeln!(out, "{}\t{}\t{}\t{}\t{}\t{x:08x}\t{y:08x}\t{z:08x}\t{:?}\t{:?}\t{:?}\t{:?}",
             index + 1, row.source[0], row.source[1], row.cell, row.material,
@@ -1183,10 +1218,6 @@ fn advance_clock(
     );
 }
 
-// Distant impostors use a low-amplitude top-corner deformation. The bottom
-// edge stays at the saved position. The port uses elapsed game time and a
-// per-placement phase until the original sway clock and selection are known.
-const UPDATES_PER_SECOND: f64 = 15.;
 const ACTIVE_RANGE: f32 = 160.;
 const CARD_FADE_START: f32 = 210.;
 const CARD_FADE_END: f32 = 250.;
@@ -1219,7 +1250,7 @@ fn make_batch(
     rows: &[usize],
     spec: &Spec,
     eye: Vec3,
-    seconds: f32,
+    seconds: f64,
     distance_scale: Option<f32>,
     authored_coverage: &[Option<u8>],
 ) -> Result<Batch, &'static str> {
@@ -1236,7 +1267,7 @@ fn cell_indices(vertices: usize) -> Vec<u32> {
 struct CardFrame<'a> {
     source: &'a Prepared,
     eye: Vec3,
-    seconds: f32,
+    seconds: f64,
     distance_scale: Option<f32>,
     authored_coverage: &'a [Option<u8>],
 }
@@ -1274,9 +1305,10 @@ fn fill_cards(
         } else {
             eye
         };
-        let first = batch.p.len();
-        let scale = row.standing_scale.unwrap_or(spec.instance_scale);
-        crowd_preview::card_vertices(batch, position, spec, camera_point, scale)?;
+        let scale = row.standing_scale.unwrap_or(spec.card.instance_scale);
+        crowd_preview::card_vertices(
+            batch, position, &spec.card, camera_point, scale, spec.rotation(seconds),
+        )?;
         let shade = if witness {
             if index >= 100_000 || !matches!(row.sun_visibility, 0. | 1.) {
                 return Err("unsupported crowd owner marker input");
@@ -1289,15 +1321,6 @@ fn fill_cards(
         // The entire integer is exact in f32 and identical on all four
         // vertices, so coverage and palette survive interpolation separately.
         batch.light_uv.extend([[shade, ((palette << 8) | coverage_byte) as f32]; 4]);
-        let right = Vec3::new(-forward.z, 0., forward.x);
-        let movement = (seconds * 2.2 + phase(index)).sin()
-            * 0.10
-            * spec.dimensions[0]
-            * scale[0];
-        for offset in [1, 3] {
-            let vertex = &mut batch.p[first + offset];
-            *vertex = (Vec3::from_array(*vertex) + right * movement).to_array();
-        }
     }
     Ok(())
 }
@@ -1679,12 +1702,12 @@ fn update_cards(
     let eye = camera.translation;
     let distance_scale = card_distance_scale(projection);
     let fade_end = distance_scale.map(|scale| CARD_FADE_END / scale);
-    let frame = (clock.seconds * UPDATES_PER_SECOND) as u64;
-    let seconds = (frame as f64 / UPDATES_PER_SECOND) as f32;
+    // Key by displayed time so a seek needs no incremental phase history.
+    let frame = clock.seconds.to_bits();
     let cards = CardFrame {
         source: &prepared,
         eye,
-        seconds,
+        seconds: clock.seconds,
         distance_scale,
         authored_coverage: &live.standing.cards,
     };
@@ -2231,10 +2254,15 @@ mod tests {
 
     fn billboard_fixture() -> (Prepared, Spec) {
         let spec = Spec {
-            uv: [0., 0., 1., 1.],
-            dimensions: [0.6, 1.4],
-            colours: [Vec4::ONE; 3],
-            instance_scale: [1., 1.],
+            card: crowd_preview::Spec {
+                uv: [0.5, 0.25, 0.75, 0.5],
+                dimensions: [0.6, 1.4],
+                colours: [Vec4::ONE; 3],
+                instance_scale: [1., 1.],
+            },
+            phase_degrees: 0.,
+            speed_degrees: 120.,
+            max_radians: 1.375_f32.to_radians(),
         };
         let source = Prepared {
             rows: vec![Row {
@@ -2263,13 +2291,15 @@ mod tests {
             regular_runs: Vec::new(),
             far_cards: vec![None; 1],
             standing_palettes: Vec::new(),
-            appearance_cards: vec![None, Some(Spec { uv: [0.5, 0.25, 0.75, 0.5], ..spec.clone() })],
+            appearance_cards: vec![None, Some(spec.clone())],
             actors: Vec::new(),
             walkers: Vec::new(),
             skin_only: Vec::new(),
             flags: None,
         };
-        (source, spec)
+        let mut fallback = spec;
+        fallback.card.uv = [0., 0., 1., 1.];
+        (source, fallback)
     }
 
     #[test]
@@ -2297,6 +2327,33 @@ mod tests {
         assert_ne!(a.p[3], b.p[3]);
         let footing = (Vec3::from_array(b.p[0]) + Vec3::from_array(b.p[2])) * 0.5;
         assert_eq!(footing, source.rows[0].position);
+    }
+
+    #[test]
+    fn card_stance_rotates_before_scaling_and_repeats_across_placements_and_seeks() {
+        let (mut source, fallback) = billboard_fixture();
+        let mut second = source.rows[0].clone();
+        second.position += Vec3::Z * 2.;
+        second.standing_scale = Some([2., 0.5]);
+        source.rows.push(second);
+        let eye = Vec3::new(3., 5., 10.);
+        let sample = |t| make_batch(&source, &[0, 1], &fallback, eye, t, Some(1.), &[]).unwrap();
+        let peak = sample(0.75);
+        let opposite = sample(2.25);
+        assert_eq!(peak.p, sample(3.75).p);
+        assert_eq!(peak.p, sample(0.75).p);
+        for (i, [sx, sy]) in [[1., 1.], [2., 0.5]].into_iter().enumerate() {
+            let local = |batch: &Batch, corner: usize| {
+                let d = Vec3::from_array(batch.p[i * 4 + corner]) - source.rows[i].position;
+                Vec2::new(-d.x / sx, d.y / sy)
+            };
+            let a = local(&peak, 1);
+            let b = local(&peak, 3);
+            assert!((a.distance(b) - 0.6).abs() < 1e-6);
+            assert!(((b - a).to_angle().to_degrees() - 1.375).abs() < 0.0002);
+            assert!((a.x + local(&opposite, 3).x).abs() < 1e-6);
+            assert!((a.length_squared() - (1.4 * 1.4 + 0.3 * 0.3)).abs() < 3e-6);
+        }
     }
 
     #[test]
@@ -2512,6 +2569,11 @@ mod tests {
             assert_eq!(p.region, region);
             assert_eq!(p.total, total);
             assert_eq!(p.rows.len(), drawn);
+            let cards = p.appearance_cards.iter().flatten().collect::<Vec<_>>();
+            assert!(cards.len() >= 2 && cards.iter().all(|s| {
+                s.speed_degrees == 120. && s.max_radians == 1.375_f32.to_radians()
+            }));
+            assert!(cards.iter().any(|s| s.phase_degrees != cards[0].phase_degrees));
             assert!(
                 p.actors
                     .iter()

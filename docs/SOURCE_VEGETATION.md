@@ -952,6 +952,78 @@ No contiguous case-insensitive ASCII `LOCALWINDBOX` in the 1,252
 installed track XML and BIN files screened. That result says nothing
 about map presence or packed data.
 
+### Wind inputs on the installed routes
+
+The regular load manifest is `track_loader.xml` **inside** `raceload.jpk`.
+Its two WindPlugin inputs are the track's `basewind.xml` (`w`) and shared
+`windNoise.per` (`perlin`). `0x8F1810` dispatches `w` to the name and
+buffer setters `0x7DC830` / `0x7DC850`, `lw` to `0x7DC880`, `perlin` to
+`0x7DC8B0` and the remaining binary case to `0x7DC8D0`. Neither `lw` nor
+the last case is supplied here. The 192 route JPAK directories contain
+26,061 `.vcqtc` and 1,089 `.rm` entries only, all with equal stored and
+unpacked lengths. They do not supply a separate named attenuation asset.
+
+`WindPlugin::finalise` (`0x8F18F0`) also gives a useful negative control.
+At `0x7E5AF0` the base buffer `+0xA58` is either null on entry or cleared
+at `0x7E5B53` after consumption. Both subsequent paths require this
+**same pointer** to be non-null: `0x7E5B66` before reading the `+0xA68`
+boxes, `0x7E5BD8` before installing the `+0xA78` map. In ordinary sequential
+execution with no intervening republish, neither branch installs data.
+There is a second box parser call in `0x7E5270`, with no direct references
+found. This explains why porting the sampler alone would not demonstrate
+wind shelter. It does not exclude other producers or modified datasets.
+
+**Coverage, not visibility.** Across 18 tree banks, 97 layouts, 610
+prototype records and 56,035 placements, join the full `_x0` draws
+using `facing_foliage` or `foliage`, authored positive `d0` and matching
+style. 43,120 placements have nonzero resistance and 938 have rustle
+only. Of the rest, 1,816 have zero gains, 46 have no near range, 10,084
+lack a matching full draw and 31 have no route attribute file (`garage_02`).
+Among the 10,084, 1,608 have style 1 but use tree sheets. A style alone
+is insufficient to animate them. These are counts across layouts, not
+unique physical trees or a count of visible moving trees in any frame.
+
+**Tree sheets with a nonzero style.** The 1,608 placements are 210 on
+each of two Le Mans layouts (`d0 = 1`) and 16 + 182 on each of six Milan
+layouts (`d0 = 30`). The 31 unbound birches are in a garage containing
+`trees.bin` and the mesh and texture banks but no `tree_attributes.xml`.
+The loader uses default draw distances for absent attributes, not the
+style of a similarly named species on another route.
+
+The instance buffer alone is misleading. In Milan route 0, all 609
+sampled sheet records (42 draws) match a unique authored position and
+colour. Fifteen have positive near weight and six of those also carry
+nonzero XZ bend. The latter all belong to one placement. Compare shader
+**semantics** rather than register numbers: the sheet colour and
+velocity/depth programs (including the shadowed variants) read only X
+of `TANGENT5` (scale) and do not declare `TANGENT6`. All 42 draws also
+bind a stream declaration ending at the half4 at byte 40, so the two
+bend values at byte 48 are not even inputs despite a 56-byte stride.
+By contrast the facing control reads `TANGENT5` Y and `TANGENT6` XY.
+The existing separation between sheet expansion and near wind is correct.
+
+**Contact is a separate mechanism.** The EntityManager dataset loads
+`tracks/vegetationdeform.xml` (path in `0x5C6E70`, record reader
+`0x7C3E20`). See [basic bodies](BARRIER_COLLISION.md) for the soft
+material gate. Of 18 shape property definitions in `raceload.jpk`'s
+`physparams.xml`, three select VEGS, VEGM or VEGL. All 4,405 shape nodes
+in the track `objecttypes.pssg` libraries (3,292 boxes, 1,102 cylinders,
+11 spheres) resolve a property and **zero** reference those three.
+The two garage XML stubs contain no entities. No additional shape nodes
+or soft-property names were found in the patchup libraries or the 97
+`objects.ens` banks. Thus there is no installed shape candidate for
+this link even before the nearest-tree test.
+
+**Other motion candidates.** The 97 ENS files contain 148,504 full
+and basic instance records. In the 18 `objects.pssg` banks the two
+named animated shader families are ripple (58 shader instances) and
+emissive (15); see [object materials](STATIC_OBJECT_MATERIALS.md).
+The ENS census counts **instances**, not unique template references:
+60 balloon records across six layouts and 57 inflatable records across
+eight. For example Milan route 0 has three balloon references and
+13 placements. [Live matrices](TRACK_READERS.md#finite-initial-bodies)
+confirm that all 13 are submitted, four with moving parts.
+
 ### Near foliage in the renderer
 
 `source_trees/wind.rs` joins each route's `fx_id` to `effects/tree_fx.xml`

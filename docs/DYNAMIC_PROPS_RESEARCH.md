@@ -53,10 +53,11 @@ density x volume (below).
   for %s has a non infinite mass default state"); shape behaviours must reference valid
   properties. Check 7 exempts a body whose props set `defaultAlwaysAllowed` (+0xA4). A
   template that fails any check keeps no initial behaviour and is placed without
-  components (TRACK_READERS.md section 3.9). So every initial state that is placed is
-  static, but not every template passes: the Milan balloons and Detroit inflatables add
-  finite-mass bodies with `rbDefault` props and fail check 7 [O, survey; their fate in
-  the running game is inferred, FIDELITY_BACKLOG row 362].
+  components. The Milan balloons and Detroit inflatables add finite-mass bodies:
+  the initial `rbDefault` is overridden by `sBalloon` **before** check 7, so
+  they pass. [Finite initial bodies](TRACK_READERS.md#finite-initial-bodies)
+  documents the original Milan motion and the distinction between default
+  and active props (FIDELITY_BACKLOG row 362).
 - [D] Property schema (`.data` 0xE4D2xx-0xE4D7xx: name, attribute id, type):
   behaviour props `impulse` (+0x2C) and `explosion` (+0x30) (`0x7B9C40`); shape props
   `massSource` (+0x2C, +0x58 = "d" density flag, `d+inf` = FLT_MAX), `collisionDetection`
