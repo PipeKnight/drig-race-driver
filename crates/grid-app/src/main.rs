@@ -88,6 +88,7 @@ mod route_cloth_cache;
 #[allow(dead_code, reason = "cloth preparation and meshes precede the live tick owner")]
 mod route_cloth_motion;
 mod route_cloth_live;
+mod wind_history;
 mod scenery_ripple;
 mod tethered;
 mod player_view_visibility;

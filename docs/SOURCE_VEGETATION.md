@@ -1030,8 +1030,9 @@ confirm that all 13 are submitted, four with moving parts.
 and prepares one spring per eligible placement, shared across its leaf draws.
 The installed styles need only rustle and horizontal bend; bluster, lift
 and compression have zero gain. The activity lane is not an input to either
-active term. The presentation clock holds on pause and replay, continues
-after Flashback and resets on a new race segment. The state taper uses
+active term. The live clock holds on pause and replay, continues after
+Flashback and resets on a new race segment. [Replay](REPLAY.md#wind-presentation-in-replay)
+reads the earlier wind time and bends without stepping the springs. The state taper uses
 the preceding eye; the draw weight uses the current camera and lens. Low
 and medium tree quality have d0 zero and allocate no wind jobs. Broken or
 absent style metadata leaves the affected foliage at rest.

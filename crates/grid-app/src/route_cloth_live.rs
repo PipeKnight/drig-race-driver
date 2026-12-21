@@ -1,9 +1,11 @@
 //! Advance prepared route cloth on the scene clock before mesh extraction.
 
+mod playback;
+
 use crate::{
     Driving, ViewerCamera,
     route_cloth_cache::Prepared,
-    route_cloth_motion::{Clock, Particles, Scratch, View, wind},
+    route_cloth_motion::{Clock, Particles, Scratch, View, wind}, wind_history,
 };
 use bevy::prelude::*;
 use grid_tools::route::Route;
@@ -362,6 +364,7 @@ struct Actor {
     dirty: Dirty,
     drawn: bool,
     usable: bool,
+    display: playback::Display,
 }
 
 #[derive(Resource)]
@@ -377,6 +380,7 @@ struct Live {
     published: bool,
     actors: Vec<Actor>,
     scratch: Scratch,
+    playback: playback::Playback,
 }
 
 impl Live {
@@ -412,14 +416,18 @@ impl Live {
                     dirty: Dirty::None,
                     drawn: false,
                     usable: true,
+                    display: default(),
                 })
                 .collect(),
             scratch: Scratch::new(vertices, links),
+            playback: playback::Playback::new(),
         }
     }
 
     fn rewind_to_rest(&mut self, prepared: &Prepared) {
+        self.playback = playback::Playback::new();
         for (actor, source) in self.actors.iter_mut().zip(prepared.actors()) {
+            actor.display = default();
             actor.pose.position.copy_from_slice(&source.startup);
             actor.pose.velocity.fill(Vec3::ZERO);
             actor.dirty = if actor.drawn && actor.usable {
@@ -490,7 +498,7 @@ impl Live {
         Some((active, step.wind_elapsed))
     }
 
-    fn flush(&mut self, prepared: &mut Prepared, world: &mut World) -> usize {
+    fn flush(&mut self, prepared: &mut Prepared, world: &mut World, record: Option<f64>) -> usize {
         let mut written = 0;
         for (index, actor) in self.actors.iter_mut().enumerate() {
             let result = match actor.dirty {
@@ -503,6 +511,9 @@ impl Live {
             match result {
                 Ok(()) => {
                     actor.drawn = actor.dirty == Dirty::Pose;
+                    if actor.drawn && record.is_some() {
+                        actor.display.save(self.scene_step, &actor.pose.position, &actor.render_normals);
+                    }
                     written += 1;
                 }
                 Err(reason) => {
@@ -520,6 +531,9 @@ impl Live {
             }
             actor.dirty = Dirty::None;
         }
+        if let Some(tick) = record {
+            self.playback.record(&self.actors, tick);
+        }
         written
     }
 }
@@ -535,16 +549,21 @@ fn present(world: &mut World) {
     let delta = world.resource::<Time>().delta_secs_f64();
     let tick = drive.map_or(0, |drive| drive.tick);
     let paused = drive.is_some_and(|drive| drive.paused || drive.failed || drive.replay);
+    let replay = world.get_resource::<crate::replay::Replay>();
+    let playing = wind_history::playing(replay);
+    let record = replay.and_then(|_| world.get_resource::<Driving>()).map(wind_history::live);
     world.resource_scope(|world, mut live: Mut<Live>| {
+        let live = &mut *live;
         world.resource_scope(|world, mut prepared: Mut<Prepared>| {
             let restarted = drive.is_some_and(|drive| live.sync_segment(&prepared, drive));
             let hold_rest = std::mem::take(&mut live.first_frame) || restarted;
-            // The mesh upload reads the last completed group, before this
-            // frame's solve. Replay has no historical cloth channel. Hold the
-            // displayed mesh AND the pending solve, just like a pause. Only a
-            // new race segment discards the folds and their velocities.
+            // Keep the pending solve separate from what was actually drawn.
+            // Restore the last live upload on exit, even into a paused menu.
+            if !restarted {
+                live.playback.show(&mut live.actors, playing, &mut prepared, world);
+            }
             if !paused || restarted {
-                let written = live.flush(&mut prepared, world);
+                let written = live.flush(&mut prepared, world, record);
                 if written != 0 && (restarted || !live.published) {
                     println!(
                         "cloth_live event=publish segment={} tick={tick} scene_step={} actors={written} cached={}",

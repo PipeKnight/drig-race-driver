@@ -1,7 +1,7 @@
 //! Wind-driven model-space deformation for weighted scenery, distinct from
 //! simulated route cloth. See docs/STATIC_OBJECT_MATERIALS.md, Scenery ripple motion.
 
-use crate::{Driving, mesh_stream, replay::Replay, route_cloth_motion::wind::Field};
+use crate::{Driving, mesh_stream, replay::Replay, route_cloth_motion::wind::Field, wind_history};
 use bevy::{
     camera::{primitives::Aabb, visibility::NoAutoAabb},
     ecs::system::EntityCommands,
@@ -117,7 +117,7 @@ pub(crate) struct Surface {
     centre: Vec3,
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Controls {
     phase: f32,
     strength: f32,
@@ -125,6 +125,17 @@ struct Controls {
 }
 
 impl Controls {
+    fn between(&self, next: &Self, u: f32) -> Self {
+        // The oscillator always advances even when the wind reverses.
+        let period = std::f32::consts::TAU;
+        Self {
+            phase: (self.phase + (next.phase - self.phase).rem_euclid(period) * u)
+                .rem_euclid(period),
+            strength: self.strength + (next.strength - self.strength) * u,
+            direction: self.direction.lerp(next.direction, u),
+        }
+    }
+
     fn advance(&mut self, velocity: Vec3, dt: f32) {
         let speed = velocity.length();
         self.direction = if speed >= 0.0001 {
@@ -171,6 +182,8 @@ struct Breeze {
     elapsed: f64,
     first: bool,
     controls: Controls,
+    history: wind_history::History<Controls>,
+    playback: Option<f64>,
 }
 
 pub(crate) fn activate(world: &mut World, field: &Arc<Field>, fixed_delta: Option<f64>) {
@@ -186,6 +199,8 @@ pub(crate) fn activate(world: &mut World, field: &Arc<Field>, fixed_delta: Optio
         elapsed: 0.,
         first: true,
         controls: Controls::default(),
+        history: default(),
+        playback: None,
     });
 }
 
@@ -209,30 +224,54 @@ fn animate(
     stream: Option<Res<mesh_stream::MeshStream>>,
 ) {
     let segment = driving.as_ref().map_or(0, |d| d.segment);
+    let playing = wind_history::playing(replay.as_deref());
     let controls = if segment != breeze.segment {
         breeze.segment = segment;
         breeze.elapsed = 0.;
         breeze.controls = Controls::default();
+        breeze.history.clear();
+        breeze.playback = None;
         None
+    } else if let Some(tick) = playing {
+        if breeze.playback.replace(tick) == Some(tick) {
+            return;
+        }
+        breeze.history.at(tick).map(|(a, b, u)| a.between(b, u))
     } else {
+        let restore = breeze.playback.take().is_some();
         let dt = breeze.fixed_delta.unwrap_or_else(|| time.delta_secs_f64());
         if std::mem::take(&mut breeze.first)
-            || driving.is_some_and(|d| d.paused || d.failure.is_some())
-            || replay.is_some_and(|r| r.session.is_some())
+            || driving
+                .as_ref()
+                .is_some_and(|d| d.paused || d.failure.is_some())
             || !dt.is_finite()
             || dt <= 0.
         {
-            return;
+            if !restore {
+                return;
+            }
+            (breeze.elapsed > 0.).then_some(breeze.controls)
+        } else {
+            // Like route cloth, sample the field at the previous completed time.
+            // Scenery can run even in worlds without a cloth solver.
+            let velocity = breeze.field.sample(Vec3::ZERO, breeze.elapsed);
+            breeze.controls.advance(velocity, dt as f32);
+            if breeze.elapsed == 0. {
+                println!(
+                    "scenery_ripple event=start segment={segment} delta={dt:.6} velocity={velocity:?}"
+                );
+            }
+            breeze.elapsed += dt;
+            let controls = breeze.controls;
+            if let Some(d) = driving
+                && replay.is_some()
+            {
+                breeze
+                    .history
+                    .record(wind_history::live(&d), || (controls, 0));
+            }
+            Some(controls)
         }
-        // Like route cloth, sample the field at the previous completed time.
-        // Scenery can run even in worlds without a cloth solver.
-        let velocity = breeze.field.sample(Vec3::ZERO, breeze.elapsed);
-        breeze.controls.advance(velocity, dt as f32);
-        if breeze.elapsed == 0. {
-            println!("scenery_ripple event=start segment={segment} delta={dt:.6} velocity={velocity:?}");
-        }
-        breeze.elapsed += dt;
-        Some(&breeze.controls)
     };
     for (surface, mesh) in &surfaces {
         mesh_stream::edit_span(
@@ -241,7 +280,7 @@ fn animate(
             0..surface.vertices.len(),
             stream.as_deref(),
             surface.centre,
-            |asset| surface.deform(asset, controls),
+            |asset| surface.deform(asset, controls.as_ref()),
         );
     }
 }
@@ -250,6 +289,24 @@ fn animate(
 mod tests {
     use super::*;
     use bevy::{asset::RenderAssetUsages, mesh::PrimitiveTopology};
+
+    #[test]
+    fn playback_crosses_a_phase_wrap_in_the_forward_direction() {
+        let a = Controls {
+            phase: std::f32::consts::TAU - 0.1,
+            direction: Vec3::Z,
+            strength: 0.5,
+        };
+        let b = Controls {
+            phase: 0.3,
+            direction: Vec3::NEG_Z,
+            strength: 1.,
+        };
+        let c = a.between(&b, 0.5);
+        assert!((c.phase - 0.1).abs() < 1e-5);
+        assert_eq!(c.direction, Vec3::ZERO);
+        assert_eq!(c.strength, 0.75);
+    }
 
     #[test]
     fn wind_response_uses_speed_limits_and_reverses_direction_without_winding_back() {

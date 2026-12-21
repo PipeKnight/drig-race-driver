@@ -740,8 +740,9 @@ identifies the deformation, not emission. Of the Milan submissions
 3,925 are instanced. None of the three traces uses the identified
 animated-emissive atlas or laser vertex programs in a successful draw.
 These captures therefore cannot establish a sign timer during a pause
-or replay. The port's atlas still reads render time, whereas the ripple
-clock holds during both.
+or replay. The port's atlas still reads render time. The live ripple
+clock holds during both; [replay](REPLAY.md#wind-presentation-in-replay)
+shows the earlier ripple controls at the displayed race time.
 
 The installed `object_animated_ripple`, `object_emissive_ripple` and
 `object_ripple_no_specular` groups share the same vertex programs at each
