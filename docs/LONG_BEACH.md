@@ -210,6 +210,30 @@ Solo AI with the re-indexing (`finish-*.txt`, 1 car, 24000 ticks):
 
 These routes are not in grid-soak or the launchers yet; they can be selected with `--route`.
 
+### 6.1 Every shipped layout (F1655, 2026-12-22)
+
+The game ships 92 `progress_track.xml` files. Every circuit has one `forwards` route with one
+finish split, so `start_at_finish` covers all of them. Only the point-to-point Haruna route 0 has
+several splits of one kind ([TOUGE.md](TOUGE.md) "Port").
+
+- **Timing test** [V]: `lap_progress::tests::every_shipped_layout_times_its_laps` (asset) drives a
+  point through every gate of every layout and direction. 99 runs start, pass each sector and
+  finish (two laps on circuits, one run on Haruna). Three are refused: Yokohama 3, 4 and 6, whose
+  progress file is a 3-gate placeholder. They are freestyle arenas, which do not use lap progress.
+- **Driving survey** [V]: one AI Lacetti per layout and direction (`grid-opponent-race`, 40000
+  ticks, main at 011241880). 94 of 101 runs finish both laps, or the single run on Haruna.
+  The other seven:
+
+| Layout | Result | Obstacle |
+|---|---|---|
+| le_mans 0, 1 | wheel lost at tick 14103 / 13439, 0.988 lap | AI driving, backlog row 41 |
+| spa_francorchamps 2 | wheel lost at tick 2375, 0.246 lap | AI driving, backlog row 41 |
+| yokohama_docks 3, 4, 6 | progress refused | placeholder arena, no lap to time |
+| yokohama_docks 5 | `AI waypoint absent` | arena without an AI line; its progress loads |
+
+The three wrecks are gone since main at 65b81168d (row 41): Spa 2 by a fix of zero-length track links,
+Le Mans 0 and 1 with the race manager's grip factor, which this survey ran without.
+
 ## 7. Open
 
 - ~~Tyre-stack falls under cars~~: fixed in F357 (section 5.1); seeds 17..20 are in the default quick set.

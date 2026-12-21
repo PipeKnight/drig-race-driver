@@ -437,7 +437,23 @@ with a Lacetti (`grid-opponent-race --route R … 1 14000 ai`, rebuilt binary on
 
 `series::route_supported` (CIRCUITS, surveyed tracks, surveyed routes) is now the one rule
 used by `Series::supported_layouts`, the event menu and the career screen. Every circuit series
-now offers 61 of its 76 layouts.
+then offered 61 of its 76 layouts.
+
+**Eight more layouts (F1655, 2026-12-22).** Detroit 0 and 2, San Francisco 2 and
+Washington 2, 3, 5, 7 and 8 now lap cleanly with the solo Lacetti (table: finished cars and
+the winner of a 12-car, 2-lap race on main at 011241880). They join `SURVEYED_ROUTES`, so a
+circuit series offers all 76 of its layouts [V: `series_cars_and_pools_come_from_the_database`].
+
+| Layout | Solo laps (s) | 12 cars finished | Winner | Retired |
+|---|---|---|---|---|
+| detroit 0 | 106.417 / 104.214 | 11 | 3:36.672 | 1 lost wheel |
+| detroit 2 | 61.413 / 59.252 | 12 | 2:02.800 | 0 |
+| san_fran 2 | 68.626 / 66.886 | 11 | 2:20.368 | 1 lost wheel |
+| washington 2 | 91.532 / 89.279 | 12 | 3:03.120 | 0 |
+| washington 3 | 74.196 / 72.002 | 12 | 2:29.232 | 0 |
+| washington 5 | 110.269 / 107.247 | 12 | 3:38.608 | 0 |
+| washington 7 | 92.449 / 89.855 | 9 | 3:07.216 | 3 lost wheels |
+| washington 8 | 74.012 / 71.897 | 12 | 2:28.320 | 0 |
 
 **Mustang Boss.** [O] The mesh builder 0xB44E80 tests the squared face length against 0: for a
 zero-area face it forces the length to 0, so the factor is −1/0 = −∞ and the plane normal is

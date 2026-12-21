@@ -95,7 +95,7 @@ Forward grids stand 3.6 m past their start gate; reverse grids stand 9.3 m behin
   - AUTHORED: a car that starts past gate 0 (Haruna's forward grids) starts its run on its first forward movement. The original's standing-start timer was not traced. In the app this is the moment after GO (`start when=5.168` after the 5 s countdown).
 - `grid_tools::route::Route::with_subroute(0|1)` and `ai_track()` (`default`/`reverse` [I]); `HARUNA` = route 1 (`haruna_ill_mid_bot`, 5.86 km).
 - `lap_progress::load_route` builds the subroute's run (`run`):
-  - the start becomes gate 0 and the first finish in the run's direction the last gate (AUTHORED where there are two finishes);
+  - the start becomes gate 0 and the first finish in the run's direction the last gate. Where a run has several (route 0) this is the original's rule [D]: 0x9148F0 raises one event for each crossed split and 0x913BE0 handles it by kind. The first start crossed starts the timer (0x90D6A0, only once) and any finish crossed after that counts the lap (0x912170). The original measures the run's length over the last start and the last finish of the file (0x912E70), so on route 0 its progress fraction runs over gates 4 to 238 while the run ends at 90; the port measures it over the run;
   - gates and points are put in travel order and measured from the start;
   - time splits become sectors.
   - Route 1: 149 gates, 5859.21 m, sectors at 56/119 (forwards) and 29/92 (reverse).

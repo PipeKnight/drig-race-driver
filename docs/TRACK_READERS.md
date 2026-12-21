@@ -453,8 +453,7 @@ only affects the breakable catalog):
 |---|---|---|
 | donington 0-3, nurburgring 0-3, istanbul_park 0-3, long_beach 0-5, jarama 0-1 | yes | the 22 output files (laps, state hashes, contacts) byte-identical to the survey before |
 | **yokohama_docks** 0, 1, 7, 8, 9 | yes | 2 valid (route 0: 72.320 / 71.185 s); route 2 one valid |
-| yokohama_docks 3 | progress: `unknown progress split kind` (`start`) | — |
-| yokohama_docks 4-6 | progress: `only circuit progress supported` (`point_to_point`) | — |
+| yokohama_docks 3-6 | progress: 3-gate placeholders of the freestyle arenas, not timed | — |
 | shibuya 0-7 | yes | 2 valid on every route |
 | milan 0, 2, 4, 5 | yes | 2 valid (route 0: 122.747 / 120.058 s); route 1 DNF after 1 lap; route 3 progress `start` split |
 | **usa/detroit** 1-7 | yes | 2 valid (route 1: 91.590 / 89.295 s) |
@@ -466,6 +465,9 @@ only affects the breakable catalog):
 | le_mans 0-1, jarama 0 | yes | wrecked, 0 laps (as before) |
 | haruna 0-9 | no | `grids.pssg` `expected unique grid marker`; progress `point_to_point`; AI `links do not form one loop`; `tracksplit.pssg` NaN UVs now read |
 | okutama 0-5 | yes (F663, §3.8) | every route finishes 2 laps solo (routes 2 and 5 count 1 valid lap of 2 on F653) and runs a 12-car race to a winner |
+
+The table is the state of this reader work. The current survey of every layout
+(2026-12-22, 94 of 101 runs finish) is in [LONG_BEACH.md](LONG_BEACH.md) §6.
 
 12-car AI races, 2 laps, DF01 and the characteristics [V]
 (`local/track-readers/detroit{1,8}-12car.txt`):

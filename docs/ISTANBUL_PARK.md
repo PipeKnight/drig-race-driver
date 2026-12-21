@@ -140,9 +140,10 @@ comparable tick for tick.
 ## 6. Open
 
 - Turn 8 off-track recoveries of the solo AI (above): live comparison.
-- Spa (VCQTC count limits), Jarama (late brake-line pair), Long Beach as the
+- ~~Spa (VCQTC count limits), Jarama (late brake-line pair), Long Beach as the
   first street circuit; Donington/Nürburgring/Jarama/Le Mans routes refused by
-  lap timing (more than one route or a finish gate other than 0).
+  lap timing.~~ All load and time their laps; the solo survey of every shipped
+  layout is in [LONG_BEACH.md](LONG_BEACH.md) §6.
 - The 50 unresolved track batch draws (flat grey road) and the entity preview
   fallbacks are the same F304 renderer gaps as on Nürburgring.
 - Enhanced graphics stay Donington-only; time-trial personal bests are kept only

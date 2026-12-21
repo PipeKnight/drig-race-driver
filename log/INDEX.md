@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1655](F1655.md) | 2026-12-22 | Lap timing every layout |
 | [F1654](F1654.md) | 2026-12-22 | Mapped ornaments share bindless material slabs |
 | [F1653](F1653.md) | 2026-12-22 | Build seed refreshed: a new worktree compiles only our crates |
 | [F1652](F1652.md) | 2026-12-22 | Zero-length track links and the solo AI loss survey |

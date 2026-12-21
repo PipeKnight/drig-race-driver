@@ -81,14 +81,15 @@ pub fn is_le_mans_24(name: &str) -> bool {
 /// Lacetti, F463 survey in docs/SERIES.md "More layouts"): the other
 /// layouts of San Francisco, Detroit, Washington, Milan, Spa, Le Mans
 /// (classic), Yokohama and Shibuya; Okutama since its entity reader fix
-/// (F663). Washington routes 2/5/7 and the routes where the solo car
-/// wrecks (Detroit 0/2, Washington 3/8, San Francisco 2) stay out. The career's head-to-head
+/// (F663). Detroit 0/2, San Francisco 2 and Washington 2/3/5/7/8, left out
+/// by F463, now lap cleanly alone and race to a winner with 12 cars
+/// (F1655). The career's head-to-head
 /// layouts were raced with their event cars (docs/CAREER_LOCATIONS.md):
-/// Washington route 0 (Viper; the Lacetti wrecks 1 km in) and Haruna
+/// Washington route 0 (Viper) and Haruna
 /// routes 4 (787B) and 9 (350Z). Haruna route 0 (one way) and routes
 /// 5/6/7 were raced with two cars for the career's touge and drift events
 /// (F1370).
-pub const SURVEYED_ROUTES: [&str; 48] = [
+pub const SURVEYED_ROUTES: [&str; 56] = [
     "tracks/usa/washington/route_0",
     "tracks/japan/haruna/route_4",
     "tracks/japan/haruna/route_9",
@@ -97,18 +98,26 @@ pub const SURVEYED_ROUTES: [&str; 48] = [
     "tracks/japan/haruna/route_6",
     "tracks/japan/haruna/route_7",
     "tracks/usa/san_fran/route_1",
+    "tracks/usa/san_fran/route_2",
     "tracks/usa/san_fran/route_4",
     "tracks/usa/san_fran/route_5",
     "tracks/usa/san_fran/route_6",
+    "tracks/usa/detroit/route_0",
     "tracks/usa/detroit/route_1",
+    "tracks/usa/detroit/route_2",
     "tracks/usa/detroit/route_3",
     "tracks/usa/detroit/route_4",
     "tracks/usa/detroit/route_5",
     "tracks/usa/detroit/route_6",
     "tracks/usa/detroit/route_7",
     "tracks/usa/washington/route_1",
+    "tracks/usa/washington/route_2",
+    "tracks/usa/washington/route_3",
     "tracks/usa/washington/route_4",
+    "tracks/usa/washington/route_5",
     "tracks/usa/washington/route_6",
+    "tracks/usa/washington/route_7",
+    "tracks/usa/washington/route_8",
     "tracks/usa/washington/route_9",
     "tracks/europe/milan/route_1",
     "tracks/europe/milan/route_2",
@@ -897,6 +906,8 @@ mod tests {
         // the Haruna roads, which are in no circuit pool.
         let haruna = SURVEYED_ROUTES.iter().filter(|r| r.starts_with("tracks/japan/haruna/")).count();
         assert_eq!(supported.len(), 26 + SURVEYED_ROUTES.len() - haruna);
+        // That is every circuit layout the game ships.
+        assert_eq!(supported.len(), pro.layouts.len());
         for name in [
             "yoko_v1",
             "spa_gp",
