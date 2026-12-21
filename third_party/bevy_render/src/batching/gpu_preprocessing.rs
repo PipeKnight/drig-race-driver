@@ -1131,6 +1131,10 @@ pub struct BinUnpackingBuffers {
     pub bin_unpacking_metadata: RawBufferVec<GpuBinUnpackingMetadata>,
     /// Per-view-phase buffers for the bin unpacking shader.
     pub view_phase_buffers: HashMap<BinUnpackingBuffersKey, ViewPhaseBinUnpackingBuffers>,
+    // DRIG G492. One immutable [0] table per render device, dropped with
+    // this GPU resource on device loss.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    single_bin_offset: Option<Buffer>,
 }
 
 impl Default for BinUnpackingBuffers {
@@ -1140,6 +1144,8 @@ impl Default for BinUnpackingBuffers {
         BinUnpackingBuffers {
             bin_unpacking_metadata,
             view_phase_buffers: HashMap::default(),
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            single_bin_offset: None,
         }
     }
 }
@@ -2553,44 +2559,46 @@ pub fn write_binned_instance_buffers<BPI, GFBD>(
             // DRIG patch (F875): only when Bevy changed them (or they have no GPU
             // buffer yet). The GPU buffers keep their contents between frames.
             let gpu_buffers = &mut batch_set.gpu_buffers;
+            let entries = &mut gpu_buffers.render_binned_mesh_instance_buffer;
+            let offsets = &mut gpu_buffers.bin_index_to_indirect_parameters_offset_buffer;
+            let always = drig_always_upload();
+
+            // DRIG G492. Many new mirror batches have exactly one bin.
+            // unpack_bins only reads the offsets. Match the complete table:
+            // a single *live* bin can still have holes after swap removal.
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            let shared = (!always && offsets.values().as_slice() == [0]).then(|| {
+                &*bin_unpacking_buffers.single_bin_offset.get_or_insert_with(|| {
+                    render_device.create_buffer_with_data(&wgpu::util::BufferInitDescriptor {
+                        label: Some("single bin offset"),
+                        contents: &[0; 4],
+                        usage: BufferUsages::STORAGE,
+                    })
+                })
+            });
+            #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+            let shared: Option<&Buffer> = None;
+
             if gpu_buffers.needs_upload
-                || drig_always_upload()
-                || gpu_buffers.render_binned_mesh_instance_buffer.buffer().is_none()
-                || gpu_buffers
-                    .bin_index_to_indirect_parameters_offset_buffer
-                    .buffer()
-                    .is_none()
+                || always
+                || entries.buffer().is_none()
+                || (shared.is_none() && offsets.buffer().is_none())
             {
-                gpu_buffers
-                    .render_binned_mesh_instance_buffer
-                    .write_buffer(&render_device, &render_queue);
-                gpu_buffers
-                    .bin_index_to_indirect_parameters_offset_buffer
-                    .write_buffer(&render_device, &render_queue);
+                entries.write_buffer(&render_device, &render_queue);
+                if shared.is_none() {
+                    offsets.write_buffer(&render_device, &render_queue);
+                }
                 gpu_buffers.needs_upload = false;
             }
 
             let (
                 Some(render_bin_entry_buffer),
                 Some(bin_index_to_indirect_parameters_offset_buffer),
-            ) = (
-                batch_set
-                    .gpu_buffers
-                    .render_binned_mesh_instance_buffer
-                    .buffer(),
-                batch_set
-                    .gpu_buffers
-                    .bin_index_to_indirect_parameters_offset_buffer
-                    .buffer(),
-            )
-            else {
+            ) = (entries.buffer(), shared.or_else(|| offsets.buffer())) else {
                 continue;
             };
 
-            let binned_mesh_instance_count = batch_set
-                .gpu_buffers
-                .render_binned_mesh_instance_buffer
-                .len() as u32;
+            let binned_mesh_instance_count = entries.len() as u32;
 
             // Build up the `GpuBinUnpackingMetadata` for this batch set.
             let gpu_bin_unpacking_metadata_index = bin_unpacking_buffers

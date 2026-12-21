@@ -2,6 +2,10 @@
 //! Run on macOS with and without GRID_METAL_JOIN_RENDER=0 and
 //! GRID_WGPU_COMPUTE_TRACKER_POOL=0 to exercise both paths.
 
+// Exercise the presentation clock on CI without a Metal device.
+#[path = "../../../third_party/wgpu-hal/src/metal/cadence.rs"]
+mod cadence;
+
 use bevy::tasks::block_on;
 
 fn device_and_queue() -> (wgpu::Device, wgpu::Queue) {

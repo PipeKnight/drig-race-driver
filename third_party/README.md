@@ -17,6 +17,11 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
 
 ## bevy_render 0.19.1
 
+- G492. In `src/batching/gpu_preprocessing.rs`, Apple silicon Macs reuse a
+  read-only zero offset for exact single-bin tables. Check the full mapping
+  after removals. Keep private tables for holes and multiple offsets.
+  `bin_buffer_upload.rs` exercises growth, removal and slot reuse.
+
 - G491. On Apple silicon Macs, `src/render_resource/sparse_buffer_vec.rs`
   uploads dirty pages directly in at most eight writes. See
   `metal_upload_ranges.rs` for the range planner. All targets retain a
@@ -368,6 +373,12 @@ before dropping any of these changes.
   last pass); otherwise copy the new releases here and re-apply the marked changes
   (`grep -rn "DRIG patch (F927)" third_party`). After any change here, the coordinator refreshes the
   shared build seed (`tools/build_seed.ps1`).
+
+### wgpu-hal paired Metal presentation
+
+- G492. In `src/metal/cadence.rs`, keep the normal two-period deadline after
+  a single 120 Hz catch-up interval. See the [paired drives](../docs/GRAPHICS_ARCHITECTURE.md#cockpit-allocations-and-metal-catch-up-intervals-g492)
+  and the clock tests included by `crates/grid-app/tests/metal_passes.rs`.
 
 ### wgpu-hal: Vulkan acquisition timeouts
 

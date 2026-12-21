@@ -1522,6 +1522,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G492](G0492.md) | 2026-12-21 | Reduce cockpit allocations and break long Metal presentation cycles |
 | [G491](G0491.md) | 2026-12-21 | Upload changed mesh pages directly on Apple silicon Macs |
 | [G490](G0490.md) | 2026-12-21 | Overlap MetalFX Temporal prepass encoding on Apple Silicon |
 | [G489](G0489.md) | 2026-12-21 | Skip fully replaced lighting on Metal rail draws |

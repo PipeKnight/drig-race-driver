@@ -1215,6 +1215,46 @@ Average run means over ticks 500–5350. Display FPS uses successive Metal prese
 
 **Verification.** The new [range tests](../crates/grid-app/tests/metal_upload_ranges.rs) exercise 65,536 dirty masks, fragmentation, growth across a 64-page word and partial final pages. The Apple silicon readback test compares every tag after changes, an idle frame, reallocation, truncation and regrowth. The release measurements used local instrumentation. The final patch also corrects partial dirty-word tracking and removes all measurement hooks.
 
+#### Cockpit allocations and Metal catch-up intervals (G492)
+
+**Two different delays.** In G491 the Donington tail got worse despite faster uploads. Repeated G491 controls here also show long intervals, with a different mix of automatic pacing and plain vsync. Compare within this series. We did not reproduce the exact 50 ms G491 stall or establish that the upload patch caused it.
+
+- **Entering the cockpit.** Enabling the mirror creates many small buffers. In the first Donington screening frame, 62 of 180 resource creations were four-byte offset tables. The bin unpacking shader reads this mapping without writing it. On Apple silicon Macs reuse one immutable storage buffer when the complete CPU table is exactly `[0]`. Keep per-batch instance data and use private offsets for growth, holes, permutations and `GRID_WBIB_ALWAYS_UPLOAD=1`. The table belongs to Bevy's GPU resource lifetime. Removing a bin can leave holes even in a batch with one live bin.
+- **Uneven display.** The paired clock runs only when Temporal is using the existing 60 Hz target on a 120 Hz display. For drawable k the previous feedback interval ends at k−2. When that interval was one refresh and k−1 took two, the old +2 ms correction minus 0.7 ms allowance requested k about 17.97 ms after k−1. This missed the 16.67 ms boundary. A recurring Donington sequence was 33.33, 8.33, 8.33, 16.67 ms, sometimes with only 14–16 ms GPU time and over 20 ms between GPU completion and display. For a positive interval up to 9 ms, keep the ordinary two-period target and allowance without the positive correction. Keep the missing, late and stale callback fallbacks. No extra queued frames or change to the frame cap.
+- **Worker scheduling.** At the nine baseline cockpit entries per circuit, the mean time from entering the mesh scope to the last worker starting was 0.127 / 0.110 ms (Donington / Istanbul). Mesh collection took 0.289 / 0.255 ms wall time and 0.742 / 0.607 ms summed worker CPU. The batched instance write scope took 0.283 / 0.256 ms. Per-entry maximum worker wall time minus same-thread CPU in the upload tasks averaged 0.013 / 0.021 ms. These measurements do not support increasing worker priority for normal entries. They do not measure every scheduler wait.
+
+**Screening.** Use temporary release probes to record thread CPU, monotonic time, task starts and ends, device creations through RenderDevice, large commits and Metal drawable IDs, requests and presentation callbacks. Count buffer, initialized buffer and texture creation calls, not driver allocations. Short Donington runs were 1,820 ticks. Inline small writes with a parallel current buffer, inline all writes, raising render thread QoS, retaining mirror pipeline IDs with dirty-entity invalidation, initializing new bin storage directly, and combinations did not reliably remove the spike. The initial thread hook only affected render threads. After checking thread IDs and QoS, the explicit compute pool test raised four workers as well. Its combination with mirror caching and shared offsets had 60 camera intervals above 29 ms in one short drive. Keep the normal scheduler. Retaining mirror IDs alone reduced specialization work items from 253 to 154 on the first entry but saved about 0.07 ms. Direct initialization did not reduce creation counts. In separate long runs sharing offsets alone still produced the short/normal/long sequence. Skipping the deadline entirely after a short interval also interrupted it on Donington. Prefer retaining the ordinary deadline.
+
+**Confirmation.** Base `d0e53f5c`, one instrumented release `e18e5333ba92`, Apple M4 on AC, macOS 15.7.7, Rust 1.99.0, Bevy 0.19.1, wgpu 29.0.4. G491 setup, muted fullscreen Enhanced, Temporal 1512×945 → 3024×1890, F9, FIFO latency 2, automatic pacing, BMW 320si under autopilot in slot 12 of 12. A is G491, B combines the shared offset and the catch-up rule. Donington A/B, B/A, A/B. Istanbul B/A, A/B, B/A. All 12 drives reached tick 5,400, matched terminal pose and velocity per track, changed view 15 times at 180 + 360k ticks and looked back 14 times at 360 + 360k for 60 ticks before the end. No reported focus losses, missing samples in the comparison or invalid GPU intervals. Two separate offset-only trials at 3024×1844 were excluded and the comparison repeated at 3024×1890.
+
+Average run means over ticks 500–5350. Display intervals use consecutive actual presentation timestamps. Pool camera intervals at ticks 100–5350 from −7 through +62 ticks around switches, rear views and returns. Entry rows use the first rendered frame at or after each logged head-cam switch, nine per arm per circuit. Preparation spans Prepare to Bind. Submission time starts at render start and excludes drawable acquisition. GPU span includes stalls.
+
+| Metric | Donington A → B | Istanbul Park A → B |
+| --- | ---: | ---: |
+| Display FPS | 59.54 → 59.60 | 59.82 → 59.78 |
+| Drawable wait ms | 6.85 → 6.86 | 6.74 → 6.61 |
+| CPU to large commit ms | 7.17 → 7.15 | 7.08 → 7.06 |
+| GPU span ms | 16.93 → 16.95 | 17.14 → 17.01 |
+| Acquire to display ms | 34.03 → 33.93 | 34.10 → 34.01 |
+| Entry resource creations | 166.3 → 117.6 | 215.1 → 141.3 |
+| Entry preparation ms | 2.17 → 1.67 | 2.64 → 1.90 |
+| Entry mesh stage ms | 4.75 → 5.15 | 4.77 → 4.56 |
+| Entry CPU to large commit ms | 14.06 → 14.25 | 13.66 → 12.75 |
+| Entry display interval ms | 20.37 → 19.44 | 18.52 → 21.30 |
+| Camera preparation p99 ms | 1.52 → 1.49 | 1.67 → 1.61 |
+| Camera display p99 ms | 25 → 25 | 25 → 25 |
+| Camera intervals above 29 ms | 69/8,170 → 9/8,163 | 38/8,226 → 11/8,209 |
+| Of those, preceded by ≤9 ms then 16–17 ms | 61 → 0 | 20 → 0 |
+| Camera intervals above 33.34 ms | 0 → 0 | 1 → 0 |
+| Worst camera interval ms | 33.33 → 33.33 | 120.83 → 33.33 |
+
+**Limits.** Entry preparation and counts above 29 ms improved in all six pairs. Donington counts were 21/15/33 → 3/1/5 and Istanbul 10/16/12 → 5/1/5. Mean FPS was essentially unchanged. The narrower preparation improvement did not consistently shorten the entire entry frame. Two additional issues remain:
+
+1. On Istanbul A3 at tick 1164 the 120.83 ms interval included 91.38 ms in the mesh stage. Its collecting thread spent about 0.4 ms of CPU during a 33.38 ms scope. On B2 outside camera windows at tick 702, a 120.83 ms interval included 96.89 ms from extraction start to render start. Tick 708 took 50 ms. The candidate did not eliminate these rare pauses. Record OS thread states around extraction and the render hand-off to distinguish blocking from preemption.
+2. On Donington, profile the remaining mesh stage during the cut. In one candidate capture a 29.17 ms interval had a 31.03 ms GPU span. The new rule only addresses repeated presentation feedback. Stable 60 FPS remains open.
+
+**Images.** Separate 1,910-tick runs at the 16 G487 ticks per track, one tick per frame, interpolation and F9 off. Matched tick, alpha, view and car and eye poses in 32 pairs. Median 8×8 luminance SSIM over rows 400–1887 was 0.98846 / 0.99070. Compared entry frames and the lowest-scoring pairs (tick 1620 on both). No obvious missing mirror content, track geometry or car details. These samples do not establish parity throughout motion.
+
 ### 5. Acquire the drawable later only if the trace warrants it
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.

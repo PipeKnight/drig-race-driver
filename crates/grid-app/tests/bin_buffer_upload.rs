@@ -291,7 +291,16 @@ fn bin_buffers_follow_scene_changes() {
     s2.iter_mut().for_each(|it| it.visible = true);
     s2.iter_mut().find(|it| it.slot == 5).unwrap().mesh = 3;
     // Then the shadow views go and come back (shadow-view count changes).
+    // A [0] offset table can be shared. Growing the same material to
+    // two bins must allocate a private table. Removing the first bin
+    // leaves a hole, and reusing that slot changes the offset again.
+    let one_bin = vec![item(0, 0, 0), item(1, 0, 0)];
+    let two_bins = vec![item(0, 0, 0), item(1, 0, 0), item(2, 1, 0)];
     let states = [
+        ("one bin", one_bin, true),
+        ("grow offsets", two_bins.clone(), true),
+        ("remove first bin", vec![item(2, 1, 0)], true),
+        ("reuse offset slot", two_bins, true),
         ("s0", s0.clone(), true),
         ("spawn into an existing bin", spawn_only, true),
         ("s1", s1, true),
