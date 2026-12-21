@@ -423,6 +423,8 @@ Renders and logs are private, under `local/visual-damage/` in the main checkout.
 - Whether +3C carries the same magnitude in the port and the original during heavy impacts. The
   thresholds are mass × level × 4 per tick, compared with summed solved +3C values, and need a live
   comparison.
+  The formula and its consumers are verified ports; only the inputs and the rear-hit coupling
+  remain (DAMAGE_BEHAVIOUR_CHECK.md "Static check of backlog row 26", CAPTURE_BACKLOG row 20).
 - The 9AA960 hinge semantics and the original loose-part dynamics. Whether the original's detached
   panels also rock on the road and how its thin shell keeps them off their edges (F565 settles
   them with an AUTHORED rule).
