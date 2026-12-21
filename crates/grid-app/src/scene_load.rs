@@ -981,7 +981,7 @@ pub(crate) fn append_entities(
     let type_bytes = read(&root.join(route.track_file("objecttypes.pssg")))?;
     let type_tree = pssg::read_tree(&type_bytes)?;
     let entities = entities::read(&placement_tree, &type_tree)?;
-    let route_cloth = route_cloth_cache::append(root, route, car, &type_tree, objects, &entities)
+    let mut route_cloth = route_cloth_cache::append(root, route, car, &type_tree, objects, &entities)
         .inspect_err(|error| eprintln!("route cloth unavailable: {error}"))
         .unwrap_or_default();
     // Breakable entities draw their intact state as their own parts.
@@ -999,14 +999,24 @@ pub(crate) fn append_entities(
     for (index, entity) in entities.iter().enumerate() {
         cloth += entity.cloth.len();
         links += entity.links;
+        let mut placed = std::collections::BTreeSet::new();
         for renderable in &entity.renderables {
             if renderable.container != b"objects.pssg" {
                 return Err("unsupported entity renderable container".into());
             }
-            placements
-                .entry(renderable.node)
-                .or_default()
-                .push((entity.transform, breakables.get(&index).copied()));
+            // A component names a body inside a renderable. The intact draw
+            // below already visits the whole subtree, even when several
+            // bodies on this entity share it. Each still owns its shapes.
+            if placed.insert(renderable.node) {
+                placements
+                    .entry(renderable.node)
+                    .or_default()
+                    .push(dynamic_props::Placement {
+                        entity: index,
+                        matrix: entity.transform,
+                        breakable: breakables.get(&index).copied(),
+                    });
+            }
             for shape in &renderable.shapes {
                 match shape.primitive {
                     entities::Primitive::Box { .. } => boxes += 1,
@@ -1016,6 +1026,9 @@ pub(crate) fn append_entities(
             }
         }
     }
+    route_cloth.tethers = tethered::prepare(root, objects, sources, &entities, &placements)
+        .inspect_err(|error| eprintln!("tethered props unavailable: {error}"))
+        .unwrap_or_default();
     let mut draw_count = 0;
     let mut triangles = 0;
     let closest_lod = scene::read_object_draws(objects, sources)?;
@@ -1098,16 +1111,16 @@ pub(crate) fn append_entities(
             if let Some(emissive) = car.object_emissive_materials.get(&material) {
                 emissive.prepare_mesh(source, &mut mesh);
             }
-            for (placement, breakable) in placements {
-                if let Some(b) = breakable {
+            for placement in placements {
+                if let Some(b) = placement.breakable {
                     draw_count += 1;
                     car.parts.push(Part {
-                        name: dynamic_props::intact_name(*b, node, draw.id),
+                        name: dynamic_props::intact_name(b, node, draw.id),
                         material: material.clone(),
                         mesh: mesh.clone(),
                         matrices: vec![Mat4::from_cols_array(&scene::compose(
                             &draw.transform,
-                            placement,
+                            &placement.matrix,
                         ))],
                         wheel: None,
                         joint: String::new(),
@@ -1116,9 +1129,9 @@ pub(crate) fn append_entities(
             }
             let matrices = placements
                 .iter()
-                .filter(|(_, breakable)| breakable.is_none())
-                .map(|(placement, _)| {
-                    Mat4::from_cols_array(&scene::compose(&draw.transform, placement))
+                .filter(|p| p.breakable.is_none())
+                .map(|placement| {
+                    Mat4::from_cols_array(&scene::compose(&draw.transform, &placement.matrix))
                 })
                 .collect::<Vec<_>>();
             if matrices.is_empty() {
@@ -1126,11 +1139,7 @@ pub(crate) fn append_entities(
             }
             draw_count += matrices.len();
             car.parts.push(Part {
-                name: format!(
-                    "entity/{}/{}",
-                    String::from_utf8_lossy(node),
-                    String::from_utf8_lossy(draw.id)
-                ),
+                name: entity_part(node, draw.id),
                 joint: String::new(),
                 material,
                 mesh,
@@ -1149,7 +1158,7 @@ pub(crate) fn append_entities(
         println!("entities omitted_unbound_material_draws={omitted_unbound}");
     }
     if spheres > 0 {
-        // Static spheres (Milan and Detroit balloons) are route collision.
+        // Shape count, including contact-disabled bodies.
         println!("entities collision_spheres={spheres}");
     }
     if omitted_empty > 0 {
@@ -1160,6 +1169,14 @@ pub(crate) fn append_entities(
     }
     car.ornament_lods.collect_external(objects, &entities, &breakables, library);
     Ok(route_cloth)
+}
+
+pub(crate) fn entity_part(node: &[u8], draw: &[u8]) -> String {
+    format!(
+        "entity/{}/{}",
+        String::from_utf8_lossy(node),
+        String::from_utf8_lossy(draw)
+    )
 }
 
 pub(crate) fn load_collision(root: &Path, route: &Route) -> Result<Car, Box<dyn std::error::Error>> {

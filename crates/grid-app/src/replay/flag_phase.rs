@@ -50,6 +50,14 @@ pub(crate) struct Frame {
     pub sample: usize,
 }
 
+/// Display position within one clip. The state machine still consumes
+/// cues, demand changes and phase boundaries only on complete ticks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Pose {
+    pub phase: Phase,
+    pub fraction: f64,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct State {
     phase: Phase,
@@ -59,6 +67,16 @@ pub(crate) struct State {
 }
 
 impl State {
+    pub(super) fn pose(self, clips: &Clips, role: Role, demand: Demand, alpha: f64) -> Pose {
+        let advancing = demand.roles().is_some_and(|mask| mask & (1 << (role as u8 - 1)) != 0);
+        let time = self.elapsed as f64 + if advancing { alpha.clamp(0., 1.) } else { 0. };
+        let clip = clips.stage[self.phase as usize];
+        Pose {
+            phase: self.phase,
+            fraction: (time * clips.fixed_delta / clip.duration).min(1.),
+        }
+    }
+
     pub(crate) fn frame(self, clips: &Clips) -> Frame {
         let clip = clips.stage[self.phase as usize];
         let fraction = self.elapsed as f64 * clips.fixed_delta / clip.duration;
@@ -234,6 +252,24 @@ mod tests {
 
     fn seen(mask: u8) -> Demand {
         Demand::observed(mask).unwrap()
+    }
+
+    #[test]
+    fn fractional_display_advances_only_demanded_intervals_and_stops_at_the_endpoint() {
+        let role = Role::Danger;
+        let clips = clips();
+        let mut state = State::default();
+        state.step(&clips, role, seen(2), &[Cue::Begin(role)]);
+        state.step(&clips, role, seen(2), &[]);
+        let held = state.pose(&clips, role, seen(1), 0.5);
+        assert_eq!(held.fraction, 1. / 3.);
+        assert_eq!(held, state.pose(&clips, role, Demand::default(), 0.9));
+        assert_eq!(state.pose(&clips, role, seen(2), 0.5).fraction, 0.5);
+        state.step(&clips, role, seen(2), &[]);
+        let end = state.pose(&clips, role, seen(2), 1.);
+        assert_eq!(end, Pose { phase: Phase::Start, fraction: 1. });
+        state.step(&clips, role, seen(2), &[]);
+        assert_eq!(state.pose(&clips, role, seen(2), 0.), Pose { phase: Phase::Mid, fraction: 0. });
     }
 
     #[test]

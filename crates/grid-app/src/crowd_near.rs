@@ -1,4 +1,4 @@
-//! Baked ordinary source clip poses for nearby spectators.
+//! Shared pose banks for nearby spectators and officials.
 use crate::{
     crowd_population::{Prepared as Metadata, Template},
     crowd_pose::{PoseChannel, PosePolicy, Source, VertexBuffers},
@@ -12,8 +12,10 @@ use bevy::{
 };
 use grid_formats::{mesh, pssg, scene, texture};
 use grid_tools::crowd_selection::Library;
-use std::{error::Error, path::Path};
+use std::{error::Error, path::Path, sync::Arc};
 
+#[path = "crowd_near/actions.rs"]
+pub(super) mod actions;
 #[path = "crowd_near/budget.rs"]
 mod budget;
 #[path = "crowd_near/recoil.rs"]
@@ -29,8 +31,16 @@ const MAX_VARIANTS: usize = 24;
 
 struct Clip {
     frames: Vec<VertexBuffers>,
+    hands: Vec<Hands>,
     duration: f32,
     raw_ordinal: usize,
+    channels: crowd_selected_clip::BodyChannels,
+}
+
+pub(super) type Hands = [Option<Vec3>; 2];
+
+fn hands(rig: &Source, palette: &[[f32; 16]]) -> Hands {
+    [b"Bip_01 L Hand", b"Bip_01 R Hand"].map(|name| rig.joint_origin(palette, name))
 }
 
 pub(super) enum Motion {
@@ -41,7 +51,9 @@ pub(super) enum Motion {
 
 pub(super) struct Baked {
     idle: Clip,
-    action: Option<Clip>,
+    alternate_walk: Option<Clip>,
+    rig: Option<Source>,
+    actions: Option<Arc<actions::Bank>>,
     recoil: Option<recoil::Bank>,
     pub(super) diffuse: Vec<u8>,
     pub(super) tint: Vec<u8>,
@@ -51,49 +63,70 @@ pub(super) struct Baked {
 }
 
 pub(super) struct PoseMeshes {
-    idle: Vec<Handle<Mesh>>,
-    idle_duration: f64,
-    action: Vec<Handle<Mesh>>,
-    action_duration: f64,
+    idle: Cycle,
+    alternate_walk: Option<Cycle>,
+    actions: Vec<actions::Slot>,
     recoil: Vec<recoil::Slot>,
 }
 
-impl PoseMeshes {
-    /// Stagger authored cheers. The cycle starts at an idle-loop boundary so
-    /// the baked pose blend lands on the same idle timeline before and after.
-    pub(super) fn frame(&self, seconds: f64, actor_phase: f64) -> &Handle<Mesh> {
-        let interval = ((self.action_duration + 8.0) / self.idle_duration)
-            .ceil()
-            .max(1.0)
-            * self.idle_duration;
-        let phase = (seconds + interval * actor_phase).rem_euclid(interval);
-        let (frames, duration, coord) = if !self.action.is_empty() && phase < self.action_duration {
-            (&self.action, self.action_duration, phase)
-        } else {
-            (
-                &self.idle,
-                self.idle_duration,
-                phase.rem_euclid(self.idle_duration),
-            )
-        };
-        let frame = (coord / duration * frames.len() as f64) as usize;
-        &frames[frame.min(frames.len() - 1)]
-    }
+struct Cycle {
+    meshes: Vec<Handle<Mesh>>,
+    shown: Option<f64>,
+}
 
-    pub(super) fn walking_frame(&self, seconds: f64, actor_phase: f64) -> &Handle<Mesh> {
-        let (frames, duration) = if actor_phase >= 0.5 && !self.action.is_empty() {
-            (&self.action, self.action_duration)
-        } else {
-            (&self.idle, self.idle_duration)
-        };
-        let frame = (seconds.rem_euclid(duration) / duration * frames.len() as f64) as usize;
-        &frames[frame.min(frames.len() - 1)]
+impl Cycle {
+    fn show(
+        &mut self,
+        clip: &Clip,
+        seconds: f64,
+        assets: &mut Assets<Mesh>,
+        stream: Option<&crate::mesh_stream::MeshStream>,
+    ) -> &Handle<Mesh> {
+        let duration = f64::from(clip.duration);
+        let count = clip.frames.len();
+        let t = seconds.rem_euclid(duration) / duration * count as f64;
+        let i = (t as usize).min(count - 1);
+        if self.meshes.len() == count {
+            return &self.meshes[i];
+        }
+        // All actors of one walk variant share its clock. A long idle
+        // or a slowed path must not hold one of the 48 samples for 0.2 s.
+        if self.shown != Some(t) {
+            let a = &clip.frames[i];
+            let b = &clip.frames[(i + 1) % count];
+            publish_blend(assets, &self.meshes[0], a, b, (t - i as f64) as f32, stream);
+            self.shown = Some(t);
+        }
+        &self.meshes[0]
+    }
+}
+
+impl PoseMeshes {
+    pub(super) fn cycle(
+        &mut self,
+        body: &Baked,
+        seconds: f64,
+        alternate: bool,
+        assets: &mut Assets<Mesh>,
+        stream: Option<&crate::mesh_stream::MeshStream>,
+    ) -> &Handle<Mesh> {
+        if alternate
+            && let (Some(walk), Some(clip)) = (&mut self.alternate_walk, &body.alternate_walk)
+        {
+            return walk.show(clip, seconds, assets, stream);
+        }
+        self.idle.show(&body.idle, seconds, assets, stream)
     }
 }
 
 impl Baked {
     pub(super) fn frame_vertices(&self) -> usize {
-        (self.idle.frames.len() + self.action.as_ref().map_or(0, |clip| clip.frames.len()))
+        (self.idle.frames.len()
+            + self.action_count()
+            + self
+                .alternate_walk
+                .as_ref()
+                .map_or(0, |clip| clip.frames.len()))
             * self.uv.len()
     }
 
@@ -107,28 +140,35 @@ impl Baked {
 
     #[cfg(test)]
     pub(super) fn has_animated_action(&self) -> bool {
-        self.action.as_ref().is_some_and(|clip| {
-            clip.frames
-                .windows(2)
-                .any(|pair| pair[0].positions != pair[1].positions)
-        })
+        self.actions.as_ref().is_some_and(|bank| bank.animated())
+            || self.alternate_walk.as_ref().is_some_and(|clip| {
+                clip.frames
+                    .windows(2)
+                    .any(|pair| pair[0].positions != pair[1].positions)
+            })
     }
 
     pub(super) fn meshes(&self, assets: &mut Assets<Mesh>) -> PoseMeshes {
-        let mut meshes = |frames: &[VertexBuffers]| {
-            upload_frames(frames.iter(), &self.uv, &self.indices, assets)
+        let mut cycle = |clip: &Clip| {
+            // Keep the tiny Base Idle stills as static handles. Animated
+            // cycles retain the bounded CPU samples and stream one mesh.
+            let frames = if clip.frames.len() <= 2 {
+                &clip.frames[..]
+            } else {
+                &clip.frames[..1]
+            };
+            Cycle {
+                meshes: upload_frames(frames.iter(), &self.uv, &self.indices, assets),
+                shown: None,
+            }
         };
-        let idle = meshes(&self.idle.frames);
-        let (action, action_duration) = self.action.as_ref().map_or_else(
-            || (Vec::new(), 0.),
-            |clip| (meshes(&clip.frames), f64::from(clip.duration)),
-        );
+        let idle = cycle(&self.idle);
+        let alternate_walk = self.alternate_walk.as_ref().map(cycle);
         PoseMeshes {
+            actions: self.action_slots(assets),
             recoil: self.slots(assets),
             idle,
-            idle_duration: f64::from(self.idle.duration),
-            action,
-            action_duration,
+            alternate_walk,
         }
     }
 }
@@ -149,6 +189,44 @@ pub(super) fn upload_frames<'a>(
             assets.add(mesh)
         })
         .collect()
+}
+
+pub(super) fn publish_blend(
+    assets: &mut Assets<Mesh>,
+    mesh: &Handle<Mesh>,
+    a: &VertexBuffers,
+    b: &VertexBuffers,
+    weight: f32,
+    stream: Option<&crate::mesh_stream::MeshStream>,
+) {
+    let mut frame = VertexBuffers {
+        positions: b.positions.clone(),
+        normals: b.normals.clone(),
+    };
+    mix_frame(&mut frame, a, weight);
+    publish_frame(assets, mesh, frame, stream);
+}
+
+fn publish_frame(
+    assets: &mut Assets<Mesh>,
+    mesh: &Handle<Mesh>,
+    frame: VertexBuffers,
+    stream: Option<&crate::mesh_stream::MeshStream>,
+) {
+    // Every actor that shares the mesh applies its own world transform.
+    // The sort centre must stay in the local coordinates of the pose.
+    let (min, max) = frame.positions.iter().fold(
+        (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
+        |(lo, hi), &p| (lo.min(p.into()), hi.max(p.into())),
+    );
+    crate::mesh_stream::replace_vertices(
+        assets,
+        mesh,
+        frame.positions,
+        frame.normals,
+        stream,
+        (min + max) * 0.5,
+    );
 }
 
 pub(super) fn bake(
@@ -218,9 +296,26 @@ fn bake_modifiers(
     }
     let mut bakes = Vec::with_capacity(rigs.len());
     for rig in rigs {
-        let Some(bake) = bake_rig(&geometry, rig, metadata, template, library, bank, &motion, foot_offset)? else {
+        let Some(bake) = bake_rig(
+            &geometry,
+            rig,
+            metadata,
+            template,
+            library,
+            bank,
+            &motion,
+            foot_offset,
+            bakes.first(),
+        )?
+        else {
             return Ok(Vec::new());
         };
+        if let Some(first) = bakes.first()
+            && !bake.same_actions(first)
+        {
+            // The caller can still use the single-detail fallback.
+            return Ok(Vec::new());
+        }
         bakes.push(bake);
     }
     Ok(bakes)
@@ -236,6 +331,7 @@ fn bake_rig(
     bank: &pssg::Tree<'_>,
     motion: &Motion,
     foot_offset: Vec3,
+    previous: Option<&Baked>,
 ) -> AnyResult<Option<Baked>> {
     let prior = rig.saved_locals();
 
@@ -260,30 +356,28 @@ fn bake_rig(
     let Some(idle) = sample(2, matches!(motion, Motion::Walking), None) else {
         return Ok(None);
     };
-    let action = match motion {
-        Motion::Standing => sample(3, true, None).map(|mut clip| {
-            blend_action_with_idle(&mut clip, &idle);
-            clip
-        }),
-        // A no-action skin has its authored idle without a cheer fallback.
-        Motion::StandingIdle => None,
-        // Walkers declare two uniform Base Idle leaves. Keep the choices so
-        // placements can select a stable variant across replay and restart.
-        Motion::Walking => sample(2, true, Some(idle.raw_ordinal)),
+    let (actions, alternate_walk) = match motion {
+        Motion::Standing => (pose_source.actions(previous, &idle.channels), None),
+        Motion::StandingIdle => (None, None),
+        Motion::Walking => (None, sample(2, true, Some(idle.raw_ordinal))),
     };
     let clips = pose_source.reactions(motion, idle.raw_ordinal);
-    let mut body = Baked {
-        recoil: None,
+    let keep_rig = actions.is_some() || !clips.is_empty();
+    let mut rig = rig;
+    let uv = std::mem::take(&mut rig.uv);
+    let indices = std::mem::take(&mut rig.indices);
+    Ok(Some(Baked {
+        recoil: recoil::Bank::new(clips, &rig),
+        rig: keep_rig.then_some(rig),
         idle,
-        action,
+        alternate_walk,
+        actions,
         diffuse,
         tint,
         foot_offset,
-        uv: rig.uv.clone(),
-        indices: rig.indices.clone(),
-    };
-    recoil::attach(&mut body, rig, clips);
-    Ok(Some(body))
+        uv,
+        indices,
+    }))
 }
 
 fn foot_offset(neutral: &VertexBuffers) -> AnyResult<Vec3> {
@@ -340,16 +434,15 @@ impl PoseSource<'_, '_, '_, '_, '_, '_, '_, '_> {
         exclude: Option<usize>,
     ) -> Option<Clip> {
         let mut result = None;
-        self.visit_clips(performance, exclude, |ordinal, name, clip, left, duration, count| {
+        self.visit_clips(performance, exclude, None, |ordinal, name, clip, left, duration, count| {
+            let mut origins = Vec::with_capacity(count);
             let frames = (0..count)
                 .map(|i| -> AnyResult<VertexBuffers> {
                     let coordinate = left + duration * i as f32 / count as f32;
                     sample_clip_frame(clip, coordinate, |channels| {
-                        self.rig.sample(
-                            self.prior,
-                            channels,
-                            PosePolicy::AbsoluteLocalChannelsIgnoringSourceDelta { mirrored: false },
-                        )
+                        let palette = self.rig.sample_palette(self.prior, channels)?;
+                        origins.push(hands(self.rig, &palette));
+                        self.rig.deform_palette(&palette)
                     })
                 })
                 .collect::<AnyResult<Vec<_>>>();
@@ -367,8 +460,10 @@ impl PoseSource<'_, '_, '_, '_, '_, '_, '_, '_> {
                 );
                 result = Some(Clip {
                     frames,
+                    hands: origins,
                     duration,
                     raw_ordinal: ordinal,
+                    channels: clip.body_channels(),
                 });
             }
             result.is_some()
@@ -382,6 +477,7 @@ impl PoseSource<'_, '_, '_, '_, '_, '_, '_, '_> {
         &self,
         performance: u32,
         exclude: Option<usize>,
+        body: Option<&crowd_selected_clip::BodyChannels>,
         mut visit: impl FnMut(usize, &str, &BoundClip<'_>, f32, f32, usize) -> bool,
     ) {
         let mut random = 1u32;
@@ -390,13 +486,22 @@ impl PoseSource<'_, '_, '_, '_, '_, '_, '_, '_> {
             (random >> 16) & 0x7fff
         };
         let mut attempted = std::collections::BTreeSet::new();
-        for _ in 0..MAX_VARIANTS {
+        for variant in 0..MAX_VARIANTS {
+            // The ordinary Action branch has one uniform choice. Enumerate
+            // its children in file order; repeated random draws miss clips.
+            let mut select = || {
+                if body.is_some() {
+                    variant as u32
+                } else {
+                    draw()
+                }
+            };
             let Ok(Some(selected)) = crowd_selected_clip::select_template(
                 self.metadata,
                 self.template,
                 self.library,
                 Some(performance),
-                &mut draw,
+                &mut select,
             ) else {
                 continue;
             };
@@ -410,7 +515,7 @@ impl PoseSource<'_, '_, '_, '_, '_, '_, '_, '_> {
                 raw_ordinal: selected.raw_ordinal,
                 clip_id: selected.candidate.raw_name.as_bytes(),
             };
-            let Ok(clip) = BoundClip::read(&selected, bind, self.bank) else {
+            let Ok(clip) = BoundClip::read_channels(&selected, bind, self.bank, body) else {
                 continue;
             };
             let Ok((left, right)) = clip.key_range() else {
@@ -427,23 +532,31 @@ impl PoseSource<'_, '_, '_, '_, '_, '_, '_, '_> {
     }
 }
 
-fn blend_action_with_idle(action: &mut Clip, idle: &Clip) {
-    let count = action.frames.len();
-    for (i, frame) in action.frames.iter_mut().enumerate() {
-        blend_frame(frame, idle, action.duration, i, count);
-    }
+fn interpolate(palettes: &[Vec<[f32; 16]>], phase: f64) -> Vec<[f32; 16]> {
+    let last = palettes.len() - 1;
+    let t = phase * last as f64;
+    let i = (t as usize).min(last - 1);
+    let weight = (t - i as f64) as f32;
+    palettes[i]
+        .iter()
+        .zip(&palettes[i + 1])
+        .map(|(a, b)| std::array::from_fn(|j| a[j] + weight * (b[j] - a[j])))
+        .collect()
 }
 
-fn blend_frame(frame: &mut VertexBuffers, idle: &Clip, duration: f32, index: usize, count: usize) {
-    let blend_duration = 0.2f32.min(duration * 0.25);
-    let seconds = duration * index as f32 / count as f32;
+const ENTRY_SECONDS: f32 = 0.2;
+
+fn blend_sample(idle: &Clip, duration: f32, seconds: f32) -> (usize, f32) {
+    let blend_duration = ENTRY_SECONDS.min(duration * 0.25);
     let weight = (seconds.min(duration - seconds) / blend_duration).min(1.);
-    if weight >= 1. {
-        return;
-    }
     let coordinate = seconds.rem_euclid(idle.duration) / idle.duration;
-    let base = &idle.frames
-        [((coordinate * idle.frames.len() as f32) as usize).min(idle.frames.len() - 1)];
+    (
+        ((coordinate * idle.frames.len() as f32) as usize).min(idle.frames.len() - 1),
+        weight,
+    )
+}
+
+fn mix_frame(frame: &mut VertexBuffers, base: &VertexBuffers, weight: f32) {
     for (action, idle) in frame.positions.iter_mut().zip(&base.positions) {
         *action = Vec3::from_array(*idle)
             .lerp(Vec3::from_array(*action), weight)

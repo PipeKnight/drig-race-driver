@@ -89,6 +89,7 @@ mod route_cloth_cache;
 mod route_cloth_motion;
 mod route_cloth_live;
 mod scenery_ripple;
+mod tethered;
 mod player_view_visibility;
 mod cockpit;
 mod ambience_sound;

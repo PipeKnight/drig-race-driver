@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1637](log/F1637.md) | 2026-12-21 | Share spectator actions and animate wind-driven tethered props |
 | [F1636](log/F1636.md) | 2026-12-21 | Use the author's voice in the README and DLSS notes |
 | [F1635](log/F1635.md) | 2026-12-21 | Stabilize detached wheels and reshoot the Washington pileup in sunlight |
 | [F1634](log/F1634.md) | 2026-12-21 | Keep parked steering with the staged body poses |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1580](log/F1580.md) | 2026-12-17 | Refresh the README gallery, DLAA and DLSS comparisons and 1440p timings |
 | [F1579](log/F1579.md) | 2026-12-17 | Measure 1440p frame lows, correct DLSS glass motion and package the Windows runtime |
 | [F1578](log/F1578.md) | 2026-12-17 | Keep aerials out of DLSS history and publish the cinematic camera before visibility |
-| [F1577](log/F1577.md) | 2026-12-18 | Choose DLAA automatically on supported desktop GPUs |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

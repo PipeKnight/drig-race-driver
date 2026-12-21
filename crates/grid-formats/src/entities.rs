@@ -38,7 +38,35 @@ pub struct Renderable<'a> {
     pub body_properties: &'a [u8],
     pub infinite_mass: bool,
     pub shapes: Vec<Shape<'a>>,
+    pub link_points: Vec<LinkPoint<'a>>,
 }
+
+/// A point in the same authored frame as the body's shape transforms.
+#[derive(Debug)]
+pub struct LinkPoint<'a> {
+    pub id: &'a [u8],
+    pub position: [f32; 3],
+}
+
+impl<'a> LinkPoint<'a> {
+    /// The exporter appends `!N` to repeated node names, not to the
+    /// attachment index (`ropeend0_link!1` still describes rope zero).
+    pub fn key(&self) -> Option<(&'a [u8], u32)> {
+        let name = self
+            .id
+            .split(|&v| v == b'!')
+            .next()?
+            .strip_suffix(b"_link")?;
+        link_key(name)
+    }
+}
+
+pub fn link_key(name: &[u8]) -> Option<(&[u8], u32)> {
+    let start = name.iter().rposition(|b| !b.is_ascii_digit())? + 1;
+    let suffix = std::str::from_utf8(&name[start..]).ok()?.parse().ok()?;
+    Some((&name[..start], suffix))
+}
+
 #[derive(Debug)]
 pub struct Shape<'a> {
     pub id: &'a [u8],
@@ -412,9 +440,15 @@ fn subentity<'a>(
         body_properties: types.string(body, b"props")?,
         infinite_mass: boolean(types, body, b"infMass")?,
         shapes: Vec::new(),
+        link_points: Vec::new(),
     };
     for &child in &types.nodes[body].children {
         if types.name(child) == b"TEMPLATELINKPOINT" {
+            let m = transform(types, child)?;
+            result.link_points.push(LinkPoint {
+                id: types.string(child, b"id")?,
+                position: [m[12], m[13], m[14]],
+            });
             continue;
         }
         if types.name(child) != b"TEMPLATERIGIDBODYSHAPE" {

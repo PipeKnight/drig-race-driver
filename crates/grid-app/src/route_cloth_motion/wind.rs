@@ -157,7 +157,7 @@ impl Field {
         self.velocity(point, elapsed, 1.)
     }
 
-    fn velocity(&self, point: Vec3, elapsed: f64, ambient: f32) -> Vec3 {
+    pub(crate) fn velocity(&self, point: Vec3, elapsed: f64, ambient: f32) -> Vec3 {
         let config = &self.config;
         let span = config.vortex_cell_size * config.vortex_side as f32;
         let direction = config.direction;

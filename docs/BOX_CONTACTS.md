@@ -330,6 +330,12 @@ poles, drift flags, Yokohama's barrels and pipes) and spheres (kind 3: the Milan
 balloons) were not route collision; cars drove through them. Pseudocode in this
 worktree's private `local/robust/decomp/r20a..r20m`.
 
+**Correction for balloon spheres.** The count below includes the
+shapes, but the installed `sBalloon` property disables contact
+generation. `Props::new`, `disable` and `PropWorld::arm` combine this
+permanent switch with each damage state. The geometry and array indices
+are retained. See [the shape gate and initial body override](TRACK_READERS.md#finite-initial-bodies).
+
 ### The original [D]
 
 - Construction: 0x7B96D0 fills the cylinder descriptor with the template radius

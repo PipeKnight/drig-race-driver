@@ -15,7 +15,6 @@ use bevy::{
     prelude::*,
 };
 use grid_tools::crowd_flags::Role;
-use std::collections::BTreeMap;
 
 pub(super) struct Placement {
     group: usize,
@@ -26,7 +25,6 @@ pub(super) struct Placement {
 pub(super) struct Prepared {
     bank: near::flag_bank::Prepared,
     pub(super) rods: near::flag_rod::Rods,
-    local_rod: Vec<[Vec<Transform>; 4]>,
     pub(super) rows: Vec<Placement>,
 }
 
@@ -36,13 +34,11 @@ impl Prepared {
         rods: near::flag_rod::Rods,
     ) -> AnyResult<Self> {
         let mut rows = Vec::new();
-        let mut local_rod = Vec::new();
         for (index, group) in bank.groups.iter().enumerate() {
             bank.phase_clips(group)
                 .ok_or("invalid source marshal flag clock")?;
-            let mut phases = [const { Vec::new() }; 4];
-            for (phase, slot) in phases.iter_mut().enumerate() {
-                let clip = &bank.clips[&group.clips[phase]];
+            for id in group.clips {
+                let clip = &bank.clips[&id];
                 if !clip.first.is_finite() {
                     return Err("invalid source flag bank coordinate".into());
                 }
@@ -58,10 +54,8 @@ impl Prepared {
                         return Err("invalid prepared flag body pose".into());
                     }
                     rods.check_pose(group.role, frame.hand, Transform::IDENTITY)?;
-                    slot.push(rods.pose(group.role, frame.hand)?);
                 }
             }
-            local_rod.push(phases);
             for point in &group.placements {
                 let position = Vec3::from_array(point.position);
                 let [x, z] = point.orientation_pair;
@@ -81,7 +75,6 @@ impl Prepared {
         Ok(Self {
             bank,
             rods,
-            local_rod,
             rows,
         })
     }
@@ -99,7 +92,7 @@ impl Prepared {
         self.bank.groups.iter().map(|group| group.source_group)
     }
 
-    fn role(&self, row: usize) -> Role {
+    pub(super) fn role(&self, row: usize) -> Role {
         self.bank.groups[self.rows[row].group].role
     }
 
@@ -179,20 +172,14 @@ impl Prepared {
                 })
             })
             .collect();
-        let meshes = self
-            .bank
-            .clips
-            .iter()
-            .map(|(&id, clip)| {
-                let handles = near::upload_frames(
-                    clip.frames.iter().map(|frame| &frame.body),
-                    &self.bank.uv,
-                    &self.bank.indices,
-                    meshes,
-                );
-                (id, handles)
-            })
-            .collect();
+        // All placements of one group share the role clock. Keep separate
+        // streams even when two groups reference the same source clip.
+        let meshes = near::upload_frames(
+            self.bank.groups.iter().map(|group| &self.bank.clips[&group.clips[0]].frames[0].body),
+            &self.bank.uv,
+            &self.bank.indices,
+            meshes,
+        );
         replay.install_crowd_flag_profiles(profiles);
         println!(
             "crowd_flag_bank groups={} placements={} modifier={:?} total_vertices={}",
@@ -208,8 +195,35 @@ impl Prepared {
         })
     }
 
-    pub(super) fn choice(&self, replay: &Replay, group: usize) -> Option<flag_phase::Frame> {
-        replay.crowd_flag_frame(self.bank.groups[group].role)
+    pub(super) fn sample(
+        &self,
+        installed: &Installed,
+        index: usize,
+        choice: flag_phase::Pose,
+        meshes: &mut Assets<Mesh>,
+        stream: Option<&crate::mesh_stream::MeshStream>,
+    ) -> Option<Sample> {
+        let group = self.bank.groups.get(index)?;
+        let ordinal = group.clips[choice.phase as usize];
+        let clip = self.bank.clips.get(&ordinal)?;
+        let last = clip.frames.len() - 1;
+        let t = choice.fraction * last as f64;
+        let i = (t as usize).min(last - 1);
+        let w = (t - i as f64) as f32;
+        let a = &clip.frames[i];
+        let b = &clip.frames[i + 1];
+        // Rotate about the hand helper, then apply the rigid attachment.
+        // Interpolating the rod's world translation would shorten its arc.
+        let from = Transform::from_matrix(Mat4::from_cols_array(&a.hand));
+        let to = Transform::from_matrix(Mat4::from_cols_array(&b.hand));
+        let hand = Transform {
+            translation: from.translation.lerp(to.translation, w),
+            rotation: from.rotation.slerp(to.rotation, w),
+            scale: from.scale.lerp(to.scale, w),
+        };
+        let rod = self.rods.pose(group.role, hand.to_matrix().to_cols_array()).ok()?;
+        near::publish_blend(meshes, &installed.meshes[index], &a.body, &b.body, w, stream);
+        Some(Sample { phase: choice.phase, rod })
     }
 
     pub(super) fn group(&self, row: usize) -> usize {
@@ -220,7 +234,7 @@ impl Prepared {
         &'a self,
         installed: &'a Installed,
         row: usize,
-        choice: flag_phase::Frame,
+        choice: Sample,
     ) -> Option<Presented<'a>> {
         let placement = self.rows.get(row)?;
         let group = self.bank.groups.get(placement.group)?;
@@ -231,13 +245,9 @@ impl Prepared {
             // Idle resolves to the common single-frame spectator pose. Its
             // resting hand is not a flag action and can be behind the body.
             on_duty: choice.phase != flag_phase::Phase::Idle,
-            mesh: installed.meshes.get(&ordinal)?.get(choice.sample)?,
+            mesh: installed.meshes.get(placement.group)?,
             material: installed.materials.get(placement.group)?,
-            hand: *self
-                .local_rod
-                .get(placement.group)?
-                .get(phase)?
-                .get(choice.sample)?,
+            hand: choice.rod,
             role: group.role,
             group: group.source_group,
             clip: self.bank.clips.get(&ordinal)?.id.as_str(),
@@ -279,9 +289,15 @@ impl Prepared {
 
 #[derive(Resource)]
 pub(super) struct Installed {
-    meshes: BTreeMap<usize, Vec<Handle<Mesh>>>,
+    meshes: Vec<Handle<Mesh>>,
     materials: Vec<Handle<CrowdMaterial>>,
     rods: near::flag_rod::Draws,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Sample {
+    phase: flag_phase::Phase,
+    rod: Transform,
 }
 
 pub(super) struct Presented<'a> {

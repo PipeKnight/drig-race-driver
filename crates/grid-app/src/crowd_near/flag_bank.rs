@@ -90,8 +90,6 @@ impl Prepared {
             .frames
             .get(frame.sample)
     }
-
-
 }
 
 struct Selected<'a> {
@@ -303,7 +301,9 @@ pub(in crate::crowd_billboards) fn prepare(
     for clip in clips.into_values() {
         let frames: Vec<_> = (0..clip.samples)
             .map(|i| -> AnyResult<Frame> {
-                let coordinate = clip.first + clip.duration * i as f32 / clip.samples as f32;
+                // Include the authored end. Transitions do not wrap back
+                // to the first pose, unlike walking cycles.
+                let coordinate = clip.first + clip.duration * i as f32 / (clip.samples - 1) as f32;
                 let (body, hand) = sample_clip_frame(&clip.bound, coordinate, |channels| {
                     rig.sample_with_node(&prior, channels, policy(), hand)
                 })?;

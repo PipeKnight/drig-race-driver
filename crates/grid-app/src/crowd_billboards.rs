@@ -1213,7 +1213,10 @@ fn advance_clock(
     clock.segment = drive.segment;
     clock.replaying = shown.is_some();
     clock.seconds = shown.map_or_else(
-        || super::replay::seconds(drive.runtime.ticks),
+        || {
+            drive.shown.scene_tick(drive.segment, drive.runtime.ticks)
+                * f64::from(grid_tools::source_vehicle::DELTA)
+        },
         |session| session.player.time,
     );
 }
@@ -1413,7 +1416,9 @@ struct NearLevel {
 #[derive(Resource, Default)]
 struct NearRuntime {
     bodies: BTreeMap<usize, Entity>,
+    actions: near::actions::Schedule,
     flags: BTreeMap<usize, flag_render::Live>,
+    flag_samples: BTreeMap<usize, (crate::replay::flag_phase::Pose, flag_render::Sample)>,
     standing: standing::Visibility,
     previous_eye: Option<(Vec3, u64, bool)>,
 }
@@ -1566,7 +1571,17 @@ fn update_actors(
                 continue;
             };
             let group = flags.group(row);
-            let choice = flag_choices.entry(group).or_insert_with(|| flags.choice(replay, group));
+            let choice = flag_choices.entry(group).or_insert_with(|| {
+                let pose = replay.crowd_flag_pose(flags.role(row), clock.seconds)?;
+                if let Some(&(last, sample)) = live.flag_samples.get(&group)
+                    && pose == last
+                {
+                    return Some(sample);
+                }
+                let sample = flags.sample(installed, group, pose, &mut meshes, stream.as_deref())?;
+                live.flag_samples.insert(group, (pose, sample));
+                Some(sample)
+            });
             let Some(pose) = (*choice).and_then(|choice| flags.pose(installed, row, choice)) else {
                 continue;
             };
@@ -1618,23 +1633,33 @@ fn update_actors(
         let Some(model) = models.0[group].as_mut().and_then(|levels| levels.get_mut(slot)) else {
             continue;
         };
-        let unit_phase = f64::from(phase(index) / std::f32::consts::TAU);
-        let response = reactions.age(&clock, group, position).and_then(|age| {
-            let actor = prepared.actors[group].as_ref()?;
-            let level = std::iter::once(&actor.body).chain(&actor.other_lods).nth(slot)?;
-            model.frames.response(level, age, index, &mut meshes, stream.as_deref(), position)
-        });
-        let handle = if let Some(handle) = &response {
-            handle
-        } else if let Some(walker) = walker {
-            // Start the selected clip at its first key. The global, rate-scaled
-            // phase rewinds with the path using the same shown race coordinate.
-            model.frames.walking_frame(
-                clock.seconds * f64::from(prepared.walkers[walker].rate),
-                unit_phase,
-            )
+        let Some(level) = prepared.actors[group].as_ref().and_then(|actor| {
+            std::iter::once(&actor.body)
+                .chain(&actor.other_lods)
+                .nth(slot)
+        }) else {
+            continue;
+        };
+        let (choice, age) = live
+            .actions
+            .current(level, group, index, position, &clock, &reactions);
+        let streamed = if let Some(age) = age {
+            model.frames.response(level, (age, choice), index, &mut meshes, stream.as_deref())
         } else {
-            model.frames.frame(clock.seconds, unit_phase)
+            choice.and_then(|choice| {
+                model.frames.action_pose(level, choice, &mut meshes, stream.as_deref())
+            })
+        };
+        let handle = if let Some(handle) = &streamed {
+            handle
+        } else {
+            let seconds = walker.map_or(clock.seconds, |w| {
+                clock.seconds * f64::from(prepared.walkers[w].rate)
+            });
+            let alternate = walker.is_some() && phase(index) >= std::f32::consts::PI;
+            model
+                .frames
+                .cycle(level, seconds, alternate, &mut meshes, stream.as_deref())
         };
         let mut transform =
             Transform::from_translation(position + yaw * model.foot_offset).with_rotation(yaw);
@@ -1994,9 +2019,27 @@ fn flash_draw(state: &mut u32, count: usize) -> usize {
 const FLASH_LIFETIME: f64 = f32::from_bits(0x3e19_999a) as f64;
 const FLASH_REFERENCE_ANGLE: f32 = f32::from_bits(0x3f75_be0b);
 
+fn flash_origin(position: Vec3, [x, z]: [f32; 2], hands: near::Hands, random: &mut u32) -> Vec3 {
+    // At emission, use the saved placement axes. The flash remains at
+    // this world point even if the actor changes poses or detail.
+    let local = match hands {
+        [Some(left), Some(right)] => [left, right][flash_draw(random, 2)],
+        [Some(one), None] | [None, Some(one)] => one,
+        [None, None] => Vec3::Y * 1.7,
+    };
+    position
+        + Vec3::new(
+            x * local.x - z * local.z,
+            local.y,
+            z * local.x + x * local.z,
+        )
+}
+
 fn update_flash(
     prepared: Res<Prepared>,
     clock: Res<CrowdClock>,
+    mut live: ResMut<NearRuntime>,
+    reactions: Res<near::recoil::History>,
     mut flashes: Option<ResMut<Flashes>>,
     mut cell_indices: Local<Vec<usize>>,
     view: Single<(&Transform, &Projection), With<super::ViewerCamera>>,
@@ -2056,8 +2099,21 @@ fn update_flash(
             if !cell.eligible.is_empty() && flashes.visible_at(now).len() < 10 {
                 let index = cell.eligible[flash_draw(&mut flashes.random, cell.eligible.len())];
                 let row = &prepared.rows[index];
-                // Saved fallback homogeneous local position is (0, 1.7, 0, 1).
-                let position = row.position + Vec3::Y * 1.7;
+                let hands = prepared.actors[row.material]
+                    .as_ref()
+                    .map_or([None; 2], |model| {
+                        let (choice, age) = live.actions.current(
+                            &model.body,
+                            row.material,
+                            index,
+                            row.position,
+                            &clock,
+                            &reactions,
+                        );
+                        model.body.flash_hands(now, choice, age, index)
+                    });
+                let position =
+                    flash_origin(row.position, row.orientation, hands, &mut flashes.random);
                 if flashes.history.len() == FLASH_HISTORY_LIMIT {
                     flashes.history.pop_front();
                 }
@@ -2458,6 +2514,30 @@ mod tests {
     }
 
     #[test]
+    fn flash_uses_placement_axes_and_draws_only_for_two_available_hands() {
+        let base = Vec3::new(1., 2., 3.);
+        let mut state = 1;
+        let mut emit = |hands| flash_origin(base, [0., 1.], hands, &mut state);
+        assert_eq!(emit([None; 2]), base + Vec3::Y * 1.7);
+        assert_eq!(emit([Some(Vec3::X), None]), base + Vec3::Z);
+        assert_eq!(emit([None, Some(Vec3::Z)]), base - Vec3::X);
+        assert_eq!(state, 1);
+        let both = [Some(Vec3::X), Some(Vec3::Z)];
+        assert_eq!(
+            flash_origin(base, [0., 1.], both, &mut state),
+            base - Vec3::X
+        );
+        assert_eq!(
+            flash_origin(base, [0., 1.], both, &mut state),
+            base - Vec3::X
+        );
+        assert_eq!(
+            flash_origin(base, [0., 1.], both, &mut state),
+            base + Vec3::Z
+        );
+    }
+
+    #[test]
     fn replay_flashes_seek_both_directions_and_flashback_drops_the_future() {
         let event = |born| FlashEvent {
             born,
@@ -2584,25 +2664,84 @@ mod tests {
             let mut meshes = Assets::<Mesh>::default();
             let mut total = 0;
             let mut reacting = 0;
-            for model in p.actors[..p.specs.len()].iter().flatten() {
+            let mut action_banks = std::collections::BTreeSet::new();
+            let mut schedule = near::actions::Schedule::default();
+            for (group, model) in p.actors[..p.specs.len()].iter().enumerate() {
+                let Some(model) = model else { continue };
                 let active = model.body.recoil_vertices() > 0;
+                let shape = model.body.action_shape();
+                if shape.0 > 0 {
+                    action_banks.insert(shape);
+                }
                 for level in std::iter::once(&model.body).chain(&model.other_lods) {
                     total += level.frame_vertices() + level.recoil_vertices();
                     assert_eq!(level.recoil_vertices() > 0, active);
-                    if !active { continue; }
+                    assert_eq!(level.action_shape(), shape);
                     let mut poses = level.meshes(&mut meshes);
-                    let mut pose = |age| poses.response(level, age, 0, &mut meshes, None, Vec3::ZERO);
+                    if shape.0 > 0 {
+                        let at = |t, schedule: &mut near::actions::Schedule| {
+                            let expected = schedule.choose(&model.body, group, 0, t).unwrap();
+                            assert_eq!(schedule.choose(level, group, 0, t), Some(expected));
+                            expected
+                        };
+                        let mut sample = |t| {
+                            let choice = at(t, &mut schedule);
+                            let handle =
+                                poses.action_pose(level, choice, &mut meshes, None).unwrap();
+                            let pos = meshes
+                                .get(&handle)
+                                .unwrap()
+                                .attribute(Mesh::ATTRIBUTE_POSITION)
+                                .unwrap();
+                            (handle, pos.as_float3().unwrap().to_vec())
+                        };
+                        let start = sample(0.);
+                        let moving = sample(1.);
+                        assert_eq!(start.0, moving.0);
+                        assert_ne!(start.1, moving.1);
+                        assert_eq!(sample(0.), start);
+                        let idle = level.flash_hands(0., None, None, 0);
+                        let choice = at(1., &mut schedule);
+                        let posed = level.flash_hands(1., Some(choice), None, 0);
+                        assert!(
+                            idle.iter()
+                                .chain(&posed)
+                                .all(|p| p.is_some_and(|v| v.is_finite()))
+                        );
+                        assert_eq!(posed, model.body.flash_hands(1., Some(choice), None, 0));
+                        if active {
+                            assert_eq!(level.flash_hands(1., Some(choice), Some(0.), 0), posed);
+                            let incoming = poses
+                                .response(level, (0., Some(choice)), 0, &mut meshes, None)
+                                .unwrap();
+                            let pos = meshes.get(&incoming).unwrap()
+                                .attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
+                            assert_eq!(pos, moving.1);
+                            let mid = level.flash_hands(1.1, Some(choice), Some(0.1), 0);
+                            assert!(mid.iter().all(|p| p.is_some_and(|v| v.is_finite())));
+                        }
+                    }
+                    if !active { continue; }
+                    let mut pose = |age| poses.response(level, (age, None), 0, &mut meshes, None);
                     let first = pose(0.).unwrap();
                     assert_eq!(pose(0.35), Some(first.clone()));
                     assert!(pose(61.).is_none());
+                    let idle = poses.cycle(level, 0., false, &mut meshes, None).clone();
                     let pos = |handle: &Handle<Mesh>| {
                         meshes.get(handle).unwrap().attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap()
                     };
-                    assert_ne!(pos(&first), pos(poses.frame(0., 0.)));
+                    assert_ne!(pos(&first), pos(&idle));
                     reacting += 1;
                 }
             }
-            assert!(total <= REGULAR_FRAME_VERTEX_LIMIT && reacting > 0, "{region}: {total}, {reacting}");
+            assert!(
+                action_banks.contains(&(6, 13)) && action_banks.contains(&(3, 11)),
+                "{region}: missing standing variants: {action_banks:?}"
+            );
+            assert!(
+                total <= REGULAR_FRAME_VERTEX_LIMIT && reacting > 0,
+                "{region}: {total}, {reacting}"
+            );
             assert!(p.diffuse.starts_with(b"DDS "));
             assert!(p.tint.starts_with(b"DDS "));
             assert!(
@@ -2663,6 +2802,17 @@ mod tests {
             assert_eq!(control.walkers.len(), prepared.walkers.len());
             assert_eq!(control.skin_only.len(), prepared.skin_only.len());
             let (regular, role_models) = prepared.actors.split_at(prepared.specs.len());
+            if route.path() == "tracks/europe/milan/route_0" {
+                let banks = regular
+                    .iter()
+                    .flatten()
+                    .map(|m| m.body.action_shape())
+                    .collect::<std::collections::BTreeSet<_>>();
+                assert_eq!(
+                    banks,
+                    [(6, 13), (3, 11), (4, 5), (2, 5), (4, 3), (2, 2)].into()
+                );
+            }
             let actor_reserve: usize = role_models.iter().flatten().map(ActorModel::frame_vertices).sum();
             let regular_reserve: usize = regular.iter().flatten().map(ActorModel::frame_vertices).sum();
             let used: usize = bank.clips.values()
@@ -2687,9 +2837,11 @@ mod tests {
                 &mut meshes, &mut images, &mut body_materials, &mut materials,
             ).unwrap();
             assert_eq!(body_materials.len(), roles);
-            let idle = flags.choice(&replay, flags.group(0)).unwrap();
-            let idle_pose = flags.pose(&installed, 0, idle).unwrap();
-            assert_eq!((idle.phase, idle.sample), (Phase::Idle, 0));
+            let group = flags.group(0);
+            let idle = replay.crowd_flag_pose(flags.role(0), 0.).unwrap();
+            assert_eq!((idle.phase, idle.fraction), (Phase::Idle, 0.));
+            let idle_sample = flags.sample(&installed, group, idle, &mut meshes, None).unwrap();
+            let idle_pose = flags.pose(&installed, 0, idle_sample).unwrap();
             let mut world = World::new();
             let mut pair = flags.spawn(&installed, &mut world.commands(), &idle_pose, 0);
             world.flush();
@@ -2698,10 +2850,11 @@ mod tests {
             assert_eq!(world.get::<Visibility>(pair.rod), Some(&Visibility::Hidden));
             assert_eq!(world.get::<Mesh3d>(pair.body).unwrap().id(), idle_pose.mesh.id());
             assert_eq!(*world.get::<Transform>(pair.rod).unwrap(), idle_pose.hand);
-            let next = flags.pose(&installed, 0, crate::replay::flag_phase::Frame {
-                phase: Phase::Start, sample: 0,
-            }).unwrap();
-            assert_ne!(idle_pose.mesh.id(), next.mesh.id());
+            let action = crate::replay::flag_phase::Pose { phase: Phase::Start, fraction: 0.5 };
+            let next_sample = flags.sample(&installed, group, action, &mut meshes, None).unwrap();
+            let next = flags.pose(&installed, 0, next_sample).unwrap();
+            assert_eq!(idle_pose.mesh.id(), next.mesh.id());
+            assert_ne!(idle_pose.hand, next.hand);
             pair.set_duty(&mut world.commands(), &next);
             world.flush();
             assert_eq!(world.get::<Visibility>(pair.rod), Some(&Visibility::Inherited));
@@ -2715,7 +2868,7 @@ mod tests {
             assert!(bank.foot_offset.is_finite());
             assert!(bank.indices.iter().all(|&i| usize::from(i) < bank.uv.len()));
             let mut source_groups = std::collections::BTreeSet::new();
-            for group in &bank.groups {
+            for (index, group) in bank.groups.iter().enumerate() {
                 assert!(source_groups.insert(group.source_group));
                 let clips = match group.role {
                     Role::Start => [183, 107, 70, 106],
@@ -2731,6 +2884,35 @@ mod tests {
                 assert_eq!(choice.phase, Phase::Start);
                 let selected = bank.chosen_frame(group, choice).unwrap();
                 assert!(std::ptr::eq(selected, &bank.clips[&group.clips[1]].frames[0]));
+                let row = (0..flags.rows.len()).find(|&r| flags.group(r) == index).unwrap();
+                for (id, phase) in group.clips[1..].iter().zip([Phase::Start, Phase::Mid, Phase::End]) {
+                    let frames = &bank.clips[id].frames;
+                    let mut sample = |fraction| {
+                        let shown = crate::replay::flag_phase::Pose { phase, fraction };
+                        let frame = flags.sample(&installed, index, shown, &mut meshes, None).unwrap();
+                        let pose = flags.pose(&installed, row, frame).unwrap();
+                        let vertices = meshes.get(pose.mesh).unwrap().attribute(Mesh::ATTRIBUTE_POSITION)
+                            .unwrap().as_float3().unwrap().to_vec();
+                        (pose.hand, vertices)
+                    };
+                    let first = sample(0.);
+                    let half = sample(0.5 / (frames.len() - 1) as f64);
+                    let last = sample(1.);
+                    for (pose, expected) in [(first, &frames[0]), (last, frames.last().unwrap())] {
+                        let hand = rods.pose(group.role, expected.hand).unwrap();
+                        assert!(pose.0.to_matrix().abs_diff_eq(hand.to_matrix(), 1e-4));
+                        for (v, p) in pose.1.iter().zip(&expected.body.positions) {
+                            assert!(Vec3::from_array(*v).abs_diff_eq((*p).into(), 1e-5));
+                        }
+                    }
+                    for ((a, b), v) in frames[0].body.positions.iter()
+                        .zip(&frames[1].body.positions).zip(&half.1)
+                    {
+                        let mid = Vec3::from_array(*a).lerp((*b).into(), 0.5);
+                        assert!(mid.abs_diff_eq((*v).into(), 1e-5));
+                    }
+                    assert_eq!(sample(0.5 / (frames.len() - 1) as f64), half);
+                }
                 let point = &group.placements[0];
                 let [x, z] = point.orientation_pair;
                 let yaw = Quat::from_rotation_y((-z).atan2(x));
@@ -2771,6 +2953,27 @@ mod tests {
         }
     }
 
+    fn check_cycle(body: &near::Baked, alternate: bool, rate: f64) {
+        let mut meshes = Assets::default();
+        let mut poses = body.meshes(&mut meshes);
+        let mut sample = |t| {
+            let handle = poses.cycle(body, t, alternate, &mut meshes, None);
+            let pos = meshes
+                .get(handle)
+                .unwrap()
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .unwrap();
+            (handle.id(), pos.as_float3().unwrap().to_vec())
+        };
+        let at = 0.6 * rate;
+        let before = sample(at);
+        let between = sample(at + rate / 60.);
+        assert_eq!(before.0, between.0);
+        assert_ne!(before.1, between.1);
+        assert_eq!(sample(at + rate / 60.), between);
+        assert_eq!(sample(at), before);
+    }
+
     #[test]
     #[ignore = "requires purchased GRID_GAME_ROOT, CPU only"]
     fn purchased_routes_prepare_off_atlas_standing_officials() {
@@ -2789,6 +2992,7 @@ mod tests {
             );
             for row in &prepared.skin_only {
                 let body = &prepared.actors[row.material].as_ref().unwrap().body;
+                check_cycle(body, false, 1.);
                 assert!(
                     body.has_animated_idle(),
                     "{route}: missing authored marshal idle"
@@ -2844,6 +3048,9 @@ mod tests {
             );
             for actor in prepared.walkers {
                 let model = prepared.actors[actor.model].as_ref().unwrap();
+                for alternate in [false, true] {
+                    check_cycle(&model.body, alternate, f64::from(actor.rate));
+                }
                 assert!(
                     model.body.has_animated_action(),
                     "{route}: second walking clip missing"

@@ -1,11 +1,11 @@
 //! Close standing actors share one streamed pose per rig, detail and
 //! reaction variant. Keep joint palettes, not a second full bank of meshes.
-use super::{Baked, Motion, PoseSource, Source, sample_clip_frame};
+use super::{Baked, Motion, PoseSource, actions::Choice, sample_clip_frame};
 use crate::{
     crowd_billboards::{ActorModel, CrowdClock, Prepared},
     crowd_recoil::Feed,
     crowd_selected_clip,
-    mesh_stream::{self, MeshStream},
+    mesh_stream::MeshStream,
     replay,
 };
 use bevy::prelude::*;
@@ -22,8 +22,8 @@ pub(super) struct MotionClip {
 }
 
 pub(super) struct Bank {
-    rig: Source,
     clips: Vec<MotionClip>,
+    joints: crate::crowd_pose::JointBlend,
 }
 
 impl PoseSource<'_, '_, '_, '_, '_, '_, '_, '_> {
@@ -47,10 +47,13 @@ impl PoseSource<'_, '_, '_, '_, '_, '_, '_, '_> {
         self.visit_clips(
             performance,
             Some(idle),
+            None,
             |ordinal, name, clip, first, duration, samples| {
                 let palettes = (0..samples)
                     .map(|i| {
-                        let coordinate = first + duration * i as f32 / samples as f32;
+                        // Bounded like the other poses, with the final key
+                        // included for interpolation through the release.
+                        let coordinate = first + duration * i as f32 / (samples - 1) as f32;
                         sample_clip_frame(clip, coordinate, |channels| {
                             self.rig.sample_palette(self.prior, channels)
                         })
@@ -76,9 +79,12 @@ impl PoseSource<'_, '_, '_, '_, '_, '_, '_, '_> {
     }
 }
 
-pub(super) fn attach(body: &mut Baked, rig: Source, clips: Vec<MotionClip>) {
-    if !clips.is_empty() {
-        body.recoil = Some(Bank { rig, clips });
+impl Bank {
+    pub(super) fn new(clips: Vec<MotionClip>, rig: &crate::crowd_pose::Source) -> Option<Self> {
+        (!clips.is_empty()).then(|| Self {
+            clips,
+            joints: rig.joint_blend(),
+        })
     }
 }
 
@@ -102,7 +108,10 @@ pub(in crate::crowd_billboards) fn reserve<'a>(
         };
         let first = ordinals(levels[0]);
         let matching = levels.iter().all(|l| ordinals(l) == first);
-        let width: usize = levels.iter().map(|l| l.uv.len()).sum();
+        let width: usize = levels
+            .iter()
+            .map(|l| l.response_stride() * l.uv.len())
+            .sum();
         groups.push((levels, width, if matching { first.len() } else { 0 }, 0));
     }
     let mut used = 0;
@@ -118,6 +127,9 @@ pub(in crate::crowd_billboards) fn reserve<'a>(
         for level in levels {
             if count == 0 {
                 level.recoil = None;
+                if level.actions.is_none() {
+                    level.rig = None;
+                }
             } else if let Some(bank) = &mut level.recoil {
                 bank.clips.truncate(count);
             }
@@ -173,12 +185,7 @@ impl History {
         true
     }
 
-    pub(in crate::crowd_billboards) fn age(
-        &self,
-        clock: &CrowdClock,
-        group: usize,
-        position: Vec3,
-    ) -> Option<f64> {
+    pub(super) fn start(&self, clock: &CrowdClock, group: usize, position: Vec3) -> Option<f64> {
         if self.segment != clock.segment {
             return None;
         }
@@ -186,7 +193,45 @@ impl History {
         let index = waves.partition_point(|w| w.start <= clock.seconds);
         let wave = waves.get(index.checked_sub(1)?)?;
         let age = clock.seconds - wave.start;
-        (age < wave.duration && in_range(&wave.points, position)).then_some(age)
+        (age < wave.duration && in_range(&wave.points, position)).then_some(wave.start)
+    }
+
+    /// Only waves overlapping this particular run can keep a returning
+    /// actor in Base Idle. Query the shown clock, also after a replay seek.
+    pub(in crate::crowd_billboards) fn interrupted(
+        &self,
+        clock: &CrowdClock,
+        group: usize,
+        position: Vec3,
+        actor: usize,
+        body: &Baked,
+        choice: super::actions::Choice,
+    ) -> bool {
+        let Some(bank) = &body.recoil else {
+            return false;
+        };
+        let duration = bank.clips[actor % bank.clips.len()].duration;
+        self.missed_join(clock, group, position, duration, choice.join_deadline())
+    }
+
+    fn missed_join(
+        &self,
+        clock: &CrowdClock,
+        group: usize,
+        position: Vec3,
+        duration: f64,
+        deadline: f64,
+    ) -> bool {
+        let Some(waves) = self.groups.get(&group) else {
+            return false;
+        };
+        let until = waves.partition_point(|wave| wave.start <= clock.seconds);
+        self.segment == clock.segment
+            && waves
+                .range(..until)
+                .rev()
+                .take_while(|wave| wave.start + duration >= deadline)
+                .any(|wave| in_range(&wave.points, position))
     }
 }
 
@@ -239,12 +284,73 @@ pub(in crate::crowd_billboards) fn record(
 
 pub(super) struct Slot {
     handle: Handle<Mesh>,
-    sample: Option<usize>,
+    sample: Option<(f64, Option<Choice>)>,
 }
 
 impl Baked {
+    // Each variant needs a shared mesh plus one entry per interrupted
+    // action lane. After the crossfade only the shared mesh is updated.
+    fn response_stride(&self) -> usize {
+        1 + self.action_count()
+    }
+
+    pub(super) fn reacting(&self, age: f64, actor: usize) -> bool {
+        self.recoil_sample(age, actor).is_some()
+    }
+
+    fn recoil_sample(&self, age: f64, actor: usize) -> Option<(usize, &MotionClip)> {
+        let bank = self.recoil.as_ref()?;
+        let choice = actor % bank.clips.len();
+        let clip = &bank.clips[choice];
+        if !(0.0..clip.duration).contains(&age) {
+            return None;
+        }
+        Some((choice, clip))
+    }
+
+    fn response_palette(
+        &self,
+        clip: &MotionClip,
+        age: f64,
+        outgoing: Option<Choice>,
+    ) -> (Vec<[f32; 16]>, usize, f32) {
+        let mut palette = super::interpolate(&clip.palettes, age / clip.duration);
+        let (base, weight) = super::blend_sample(&self.idle, clip.duration as f32, age as f32);
+        if weight < 1.
+            && age < clip.duration * 0.5
+            && let Some(from) = outgoing.and_then(|choice| self.action_palette(choice))
+            && let Some(bank) = &self.recoil
+        {
+            // Rotating each limb about its parent avoids collapsing a raised
+            // arm onto the torso part way through a vertex-space blend.
+            bank.joints.apply(&from, &mut palette, weight);
+            return (palette, base, 1.);
+        }
+        (palette, base, weight)
+    }
+
+    pub(super) fn recoil_hands(
+        &self,
+        age: f64,
+        actor: usize,
+        outgoing: Option<Choice>,
+    ) -> Option<super::Hands> {
+        let (_, clip) = self.recoil_sample(age, actor)?;
+        let (palette, base, weight) = self.response_palette(clip, age, outgoing);
+        let posed = super::hands(self.rig.as_ref()?, &palette);
+        if weight == 1. {
+            return Some(posed);
+        }
+        Some(std::array::from_fn(|i| {
+            Some(self.idle.hands[base][i]?.lerp(posed[i]?, weight))
+        }))
+    }
+
     pub(super) fn slots(&self, meshes: &mut Assets<Mesh>) -> Vec<Slot> {
-        let n = self.recoil.as_ref().map_or(0, |b| b.clips.len());
+        let n = self
+            .recoil
+            .as_ref()
+            .map_or(0, |b| b.clips.len() * self.response_stride());
         super::upload_frames(
             std::iter::repeat_n(&self.idle.frames[0], n),
             &self.uv,
@@ -261,9 +367,9 @@ impl Baked {
 
     #[cfg(test)]
     pub(in crate::crowd_billboards) fn recoil_vertices(&self) -> usize {
-        self.recoil
-            .as_ref()
-            .map_or(0, |b| b.clips.len() * self.uv.len())
+        self.recoil.as_ref().map_or(0, |b| {
+            b.clips.len() * self.response_stride() * self.uv.len()
+        })
     }
 }
 
@@ -271,38 +377,22 @@ impl super::PoseMeshes {
     pub(in crate::crowd_billboards) fn response(
         &mut self,
         body: &Baked,
-        age: f64,
+        (age, outgoing): (f64, Option<Choice>),
         actor: usize,
         meshes: &mut Assets<Mesh>,
         stream: Option<&MeshStream>,
-        position: Vec3,
     ) -> Option<Handle<Mesh>> {
-        let bank = body.recoil.as_ref()?;
-        let choice = actor % bank.clips.len();
-        let clip = &bank.clips[choice];
-        if !(0.0..clip.duration).contains(&age) {
-            return None;
-        }
-        let index = (age / clip.duration * clip.palettes.len() as f64) as usize;
-        let slot = self.recoil.get_mut(choice)?;
-        if slot.sample != Some(index) {
-            let mut frame = bank.rig.deform_palette(clip.palettes.get(index)?).ok()?;
-            super::blend_frame(
-                &mut frame,
-                &body.idle,
-                clip.duration as f32,
-                index,
-                clip.palettes.len(),
-            );
-            mesh_stream::replace_vertices(
-                meshes,
-                &slot.handle,
-                frame.positions,
-                frame.normals,
-                stream,
-                position,
-            );
-            slot.sample = Some(index);
+        let (choice, clip) = body.recoil_sample(age, actor)?;
+        let key = choice * body.response_stride() + outgoing.map_or(0, |c| 1 + c.lane());
+        let slot = self.recoil.get_mut(key)?;
+        if slot.sample != Some((age, outgoing)) {
+            let (palette, base, weight) = body.response_palette(clip, age, outgoing);
+            let mut frame = body.rig.as_ref()?.deform_palette(&palette).ok()?;
+            if weight < 1. {
+                super::mix_frame(&mut frame, &body.idle.frames[base], weight);
+            }
+            super::publish_frame(meshes, &slot.handle, frame, stream);
+            slot.sample = Some((age, outgoing));
         }
         Some(slot.handle.clone())
     }
@@ -311,6 +401,38 @@ impl super::PoseMeshes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recoil_release_uses_the_actor_clip_and_the_shown_run_on_rewind() {
+        let mut history = History::default();
+        history.advance(3, 500);
+        for (start, centre) in [(1., Vec3::ZERO), (4., Vec3::X * 40.)] {
+            assert!(history.admit(
+                2,
+                Wave {
+                    start,
+                    duration: 2.,
+                    points: vec![centre]
+                }
+            ));
+        }
+        let missed = |seconds, segment, position, duration, deadline| {
+            let clock = CrowdClock {
+                seconds,
+                segment,
+                replaying: true,
+                ..default()
+            };
+            history.missed_join(&clock, 2, position, duration, deadline)
+        };
+        // The group is occupied until 3, but these actors finish at 2 and 2.5.
+        assert!(!missed(2.6, 3, Vec3::ZERO, 1., 2.5));
+        assert!(missed(2.6, 3, Vec3::ZERO, 1.5, 2.5));
+        assert!(!missed(5., 3, Vec3::ZERO, 1.5, 4.1));
+        assert!(!missed(0.9, 3, Vec3::ZERO, 1.5, 0.1));
+        assert!(!missed(2.6, 4, Vec3::ZERO, 1.5, 2.5));
+        assert!(missed(2.6, 3, Vec3::ZERO, 1.5, 2.5));
+    }
 
     #[test]
     fn previous_impact_has_local_reach_and_a_bounded_slot_on_the_shown_clock() {
@@ -332,18 +454,24 @@ mod tests {
             replaying: true,
             ..default()
         };
-        assert_eq!(history.age(&clock, 2, Vec3::X * 4.99), Some(0.));
-        assert_eq!(history.age(&clock, 2, Vec3::X * 20.), Some(0.));
-        assert_eq!(history.age(&clock, 2, Vec3::Y * 5.), None);
-        assert_eq!(history.age(&clock, 3, Vec3::ZERO), None);
+        assert_eq!(
+            history.start(&clock, 2, Vec3::X * 4.99),
+            Some(clock.seconds)
+        );
+        assert_eq!(history.start(&clock, 2, Vec3::X * 20.), Some(clock.seconds));
+        assert_eq!(history.start(&clock, 2, Vec3::Y * 5.), None);
+        assert_eq!(history.start(&clock, 3, Vec3::ZERO), None);
         clock.seconds += 1.01;
-        assert_eq!(history.age(&clock, 2, Vec3::ZERO), None);
+        assert_eq!(history.start(&clock, 2, Vec3::ZERO), None);
         clock.seconds = replay::seconds(91);
-        assert!(history.age(&clock, 2, Vec3::ZERO).is_some());
+        assert_eq!(
+            history.start(&clock, 2, Vec3::ZERO),
+            Some(replay::seconds(90))
+        );
         history.advance(5, 24);
-        assert_eq!(history.age(&clock, 2, Vec3::ZERO), None);
+        assert_eq!(history.start(&clock, 2, Vec3::ZERO), None);
         history.advance(6, 0);
         clock.seconds = replay::seconds(10);
-        assert_eq!(history.age(&clock, 2, Vec3::ZERO), None);
+        assert_eq!(history.start(&clock, 2, Vec3::ZERO), None);
     }
 }

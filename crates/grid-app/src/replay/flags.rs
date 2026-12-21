@@ -250,6 +250,62 @@ mod tests {
     }
 
     #[test]
+    fn crowd_flag_matches_live_subticks_on_reverse_seek_and_after_a_cut() {
+        use crate::replay::{
+            Kind, Origin, Replay,
+            flag_demand::Demand,
+            flag_phase::{Clip, Clips, Phase},
+            frame, seconds,
+            stream::Stream,
+        };
+        use grid_tools::crowd_flags::Role;
+
+        let role = Role::Danger;
+        let clip = Clip {
+            duration: seconds(4),
+            samples: 3,
+        };
+        let mut replay = Replay::new(Stream::new(Default::default(), None), None);
+        replay.install_crowd_flag_profiles(vec![(role, Clips::new([clip; 4], seconds(1)).unwrap())]);
+        let (active, _) = active_zones();
+        let mut live = Vec::new();
+        for tick in 0..=10 {
+            // Car frames are sparser than the recorded demand and cue inputs.
+            if tick % 2 == 0 {
+                let bytes = replay.encoder.encode(&frame::tests::snapshot(tick), (tick / 2) as u32);
+                assert!(replay.stream.push(tick, &bytes));
+            }
+            let zone = if tick < 2 { InZone::default() } else { active };
+            replay.record_flag_cues(0, tick, zone);
+            let demand = Demand::observed(if tick == 4 { 0 } else { 2 }).unwrap();
+            replay.publish_crowd_flag_demand(0, tick, demand);
+            if tick > 0 {
+                let t = seconds(tick) - seconds(1) * 0.5;
+                live.push((t, replay.crowd_flag_pose(role, t).unwrap()));
+            }
+        }
+        assert_eq!(live[1].1.phase, Phase::Idle);
+        assert_eq!(live[2].1.phase, Phase::Start);
+        assert_eq!(live[2].1.fraction, 0.125);
+        assert_eq!(live[4].1.fraction, 0.5);
+        assert_eq!(live[6].1.fraction, 0.875);
+        assert_eq!(live[7].1.phase, Phase::Mid);
+        assert!(replay.start(Kind::Instant, Origin::Race, false, &crate::camera::Views(vec![])));
+        for &(t, pose) in live.iter().rev() {
+            replay.session.as_mut().unwrap().player.time = t;
+            assert_eq!(replay.crowd_flag_pose(role, t), Some(pose));
+        }
+        assert!(replay.cut(0, 4));
+        replay.finish();
+        // The abandoned branch withheld demand at tick four; this branch advances.
+        replay.publish_crowd_flag_demand(0, 4, Demand::observed(2).unwrap());
+        replay.record_flag_cues(0, 5, active);
+        let shown = replay.crowd_flag_pose(role, live[4].0).unwrap();
+        assert_eq!(shown.phase, Phase::Start);
+        assert_eq!(shown.fraction, 0.625);
+    }
+
+    #[test]
     fn intervening_ticks_and_historical_cut_preserve_native_order() {
         let (all, no_danger) = active_zones();
         let outside = InZone::default();

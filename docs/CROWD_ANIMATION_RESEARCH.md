@@ -2195,3 +2195,138 @@ when both exist (`+0x520`, `+0x524`), otherwise the local fallback.
 The placement rotation and translation apply once, without the card's
 random scale. There is no need to infer a camera from a B1 helper name
 or to move the flash along with a hand after birth.
+
+### Shared near actions in the renderer
+
+The regular actor bank uses `instanceMap.numRandomAnims` as its number
+of concurrent action slots. The single uniform Action branch is visited
+in catalogue order. Repeated draws from seed one missed two of thirteen
+male standing clips and one of eleven female clips in a 24-attempt
+search. Enumeration is for loading only. At run time, one random stream
+per group selects a clip at each slot boundary in chronological order,
+breaking ties by slot number.
+
+The skeleton sampler requires exactly the Base Idle set of ordinary
+channel names **and** channel kinds. For Action only it skips separately
+framed Bezier helper packets when that check succeeds. Helpers do not
+set the duration, provide joint transforms or trigger camera flashes.
+Neither the explicit diagnostic binding nor the flag path opts in.
+The bank keeps joint transforms on the authored 30 Hz grid, including
+both endpoints. Linear interpolation of matrix elements between keys
+is an approximation. Only occupied slots deform vertices. Each has one
+streamed mesh per detail, with a pose-local sort centre. Details can
+share the bank only if the hierarchy, saved locals, palette order
+and inverse binds agree.
+
+An actor leaving a clip draws one candidate from its own stream. If
+the join window has closed, it waits in Base Idle until that candidate
+restarts. A local recoil takes precedence. An actor released too late
+also waits in Base Idle. Rewinding reuses the group timeline and
+reconstructs individual membership when needed. Neither the order of
+visible actors nor their current mesh detail determines the draws.
+
+This is a deterministic approximation. Empty slots keep their clock
+here, whereas the original can reset unused slots. The first random
+state, exact eligibility and B1 prop behaviour are unknown. Adjacent
+seeds for separate slots correlated opening choices: over eight group
+seeds the four male leaning slots averaged 1.75 distinct opening clips,
+versus 2.5 using one sequence for the group. In a separate duration
+model (128 actors per group for 120 s) all six banks visited every
+variant in each of eight runs. This checks the selection model, not
+the identity or visibility of any particular spectator.
+
+Check the hand positions on both sides of an action change separately
+from the interpolation inside a clip. On the European spectator rigs,
+all 353 ordered pairs within the six banks have endpoint gaps at most
+10.58 mm. The largest distance to Base Idle is 14.79 mm for seated men;
+direct joins in that group are within 2.03 mm. These are endpoint
+distances. A late join can start part-way through the first 0.1 s, and
+a Danger cue can interrupt a moving pose. Neither is an endpoint test.
+
+The first implementation entered Danger through Base Idle. In matched
+Milan and Yokohama impacts this put raised arms down in one frame,
+before the recoil began. At the cue the renderer now looks up the
+outgoing slot just before the recorded time, including on a replay seek
+or a return from cards. During the existing 0.2 s entry interval it
+blends relative joint rotations along the shortest arc, then reapplies
+the bind transforms. A helper missing from the skinning palette is part
+of the transform between the nearest represented parent and child.
+This keeps a rotating arm from folding into the torso during the blend.
+The hand query uses the same palette. Each admitted recoil variant
+reserves a mesh per outgoing slot and one shared mesh for the rest
+of the response, within the ordinary vertex budget. The transition
+policy is a presentation choice; the exact original blend is unknown.
+
+### Continuous motion of officials and walkers
+
+In the SF08 reference, the unpropped official `ma_np` at placement 1
+used the 62-vertex detail during frames 3881–4035. The largest vertex
+displacement exceeded 3 mm on all 154 adjacent steps (median 19.23 mm).
+Previously the 48-sample limit held `mar_np_s1_int_04` for about 97 ms
+per sample. With a path rate of 0.33, `mar_np_s1_wlk_02` held for 194 ms.
+
+Compare held and interpolated positions of the head, hands and feet
+against continuous evaluation of the source channels. At 60 Hz, offset
+7 ms from the first key, interpolation reduced RMS for all 20 clip/rig
+pairs, including `mar_np_s1_int_04` from 25.64 to 2.90 mm. Unchanged
+steps fell from 4,800 to zero out of 5,587. This is a joint resampling
+check, not a count of rendered frames. The renderer blends positions
+and renormalises normals between cached samples, wrapping the last to
+the first. Recoil clips instead interpolate up to their final key.
+
+The interactive clock takes the fraction of the last fixed interval
+used to draw the cars. It spans only consecutive ticks in one segment:
+holds, restarts and cuts use the current tick. Replay uses its own
+displayed time. Simulation and event recording remain on whole ticks.
+
+### Flag helper cadence
+
+In the original SF08 and Milan07 panel streams, take the contiguous
+interval from the first to last pin motion above 5 mm. The largest of
+the six pin displacements exceeds 0.01 mm on 72/72 and 194/194 steps
+respectively, at median intervals of 44.4 and 43.5 ms. The two traces
+establish moving anchors at their own cadence, not a 60 Hz render rate.
+
+An independent 60 Hz resampling of the eleven Start, Danger and Finish
+action and transition clips compares the `RH_Prop_Helper` transform
+against the continuous joint hierarchy. Holding the previous one of
+at most 48 samples gives 1,254 stationary steps out of 1,713. Using
+the same number of samples **including the end key** and interpolating
+between them gives zero. Position and orientation RMS both improve
+on all eleven. For `mar_dan_tran_to_act_01`, position RMS falls from
+43.4 to 2.6 mm. Wrapping that transition back to its first pose for
+the last interpolation instead gives 123.2 mm. The diagnostic projects
+the blended rotation onto an orthogonal basis; the figures are for
+the helper, not the free cloth corners or final pixels.
+
+For display the renderer keeps one body mesh per role group. It blends
+the vertices and normals at the same clip fraction as the right-hand
+helper. The helper's rotation follows the shortest arc **before** the
+rigid attachment transform is applied. The cloth still integrates with
+the previous pins, then aligns the displayed edge with the rod. Mixing
+the rod translations directly would cut across the arc of the hand.
+
+The fraction between ticks T and T+1 starts from the state at T and
+uses the recorded demand at T+1. A new cue at T+1 does not take effect
+early. Missing demand holds the pose. A reverse seek reconstructs the
+earlier state from the cue and demand lanes; it does not play the
+transition backwards from a future state. At the end of the recording
+there is no following interval to interpolate.
+
+Across all five held-action variants the source helper position agrees
+within 0.002 mm at each of the 15 joins: entry to action, action to
+itself, and action to exit. There is no need to blend a transition
+back to its own first key to keep the attachment continuous.
+
+### Flash placement on the shown pose
+
+The emitter uses the same slot and displayed time as the body even
+when the camera sees only a card. It applies the skinning palette to
+the joint's bind origin: palette translation alone is a displacement.
+Idle poses cache both origins. Recoil uses the same interpolated
+palette and idle blend as the mesh. Only a new event needs a hand
+query; it never uploads a second body. A single hand costs no draw
+from the random stream, two cost one. The order of the two attachment
+pointers is unknown; the port associates the even draw with the left
+hand. The fixed local fallback covers absent bodies or hands. Replay
+and Flashback use the saved world point until that event expires.

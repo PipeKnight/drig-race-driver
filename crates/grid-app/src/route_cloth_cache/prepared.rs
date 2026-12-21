@@ -200,16 +200,9 @@ impl<'a> Rest<'a> {
     }
 }
 
-fn link_key(name: &[u8]) -> Option<(&[u8], u32)> {
-    let start = name.iter().rposition(|b| !b.is_ascii_digit())? + 1;
-    let suffix = std::str::from_utf8(&name[start..]).ok()?.parse().ok()?;
-    Some((&name[..start], suffix))
-}
-
 fn resolve_pins(
     rest: &Rest<'_>,
     types: &pssg::Tree<'_>,
-    bodies: &BTreeMap<&[u8], usize>,
     entity: &entities::Entity<'_>,
     cloth: usize,
 ) -> Checked<Vec<Option<Vec3>>> {
@@ -229,32 +222,9 @@ fn resolve_pins(
         .collect::<Checked<BTreeSet<_>>>()?;
     let mut active = BTreeMap::new();
     for body in entity.renderables.iter().filter(|body| body.infinite_mass) {
-        let Some(&node) = bodies.get(body.body) else {
-            continue;
-        };
-        for &point in &types.nodes[node].children {
-            if types.name(point) != b"TEMPLATELINKPOINT" {
-                continue;
-            }
-            let name = types
-                .string(point, b"id")
-                .map_err(|_| "invalid rigid link name")?;
-            let name = name.split(|&byte| byte == b'!').next().unwrap_or_default();
-            let Some(key) = name.strip_suffix(b"_link").and_then(link_key) else {
-                continue;
-            };
-            let transform = types.nodes[point]
-                .children
-                .iter()
-                .copied()
-                .find(|&node| types.name(node) == b"TEMPLATETRANSFORM")
-                .ok_or("missing rigid link transform")?;
-            let node = &types.nodes[transform];
-            let matrix =
-                scene::decode_matrix(node.data.ok_or("missing rigid link matrix")?, node.offset)
-                    .map_err(|_| "invalid rigid link matrix")?;
-            let point = matrix[12..15].try_into().expect("three translation lanes");
-            let world = Vec3::from_array(scene::transform_point(&entity.transform, point));
+        for point in &body.link_points {
+            let Some(key) = point.key() else { continue };
+            let world = Vec3::from_array(scene::transform_point(&entity.transform, point.position));
             if !world.is_finite() {
                 return Err("nonfinite rigid link point");
             }
@@ -267,7 +237,7 @@ fn resolve_pins(
     let mut pins = vec![None; rest.points.len()];
     for &(slot, name) in &rest.pins {
         let name = name.as_bytes();
-        let key = link_key(name).ok_or("unrecognised named pin")?;
+        let key = entities::link_key(name).ok_or("unrecognised named pin")?;
         let target = active
             .get(&key)
             .copied()
@@ -374,7 +344,6 @@ impl Prepared {
         endpoints: &[[usize; 2]],
         quads: &[[usize; 4]],
         types: &pssg::Tree<'_>,
-        bodies: &BTreeMap<&[u8], usize>,
         placed: Placed<'_>,
     ) -> Checked<usize> {
         if self.actors.len() >= MAX_ACTORS
@@ -385,7 +354,7 @@ impl Prepared {
         if types.integer(placed.component, b"collisionDetection").ok() != Some(0) {
             return Err("unsupported cloth collision group");
         }
-        let pins = resolve_pins(rest, types, bodies, placed.entity, placed.component)?;
+        let pins = resolve_pins(rest, types, placed.entity, placed.component)?;
         let shape = rest.placed_shape(endpoints, quads, pins, placed.matrix)?;
         let startup: Box<[Vec3]> = placed
             .state

@@ -35,6 +35,13 @@ impl ActiveWind {
         self.field.foliage(point, elapsed) + self.local(point, elapsed, false)
     }
 
+    /// Rigid-body drag uses the previous completed wake. The directed
+    /// ambient and the local wake have different gains; vortex stays full.
+    pub(crate) fn rigid(&self, point: Vec3, elapsed: f64) -> Vec3 {
+        const GAIN: f32 = 0.3;
+        self.field.velocity(point, elapsed, GAIN) + GAIN.sqrt() * self.local(point, elapsed, true)
+    }
+
     pub(crate) fn cloth(&self, point: Vec3, elapsed: f64) -> Vec3 {
         self.field.sample(point, elapsed) + self.local(point, elapsed, true)
     }

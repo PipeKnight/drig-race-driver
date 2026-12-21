@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1637](F1637.md) | 2026-12-21 | Share spectator actions and animate wind-driven tethered props |
 | [F1636](F1636.md) | 2026-12-21 | Use the author's voice in the README and DLSS notes |
 | [F1635](F1635.md) | 2026-12-21 | Stabilize detached wheels and reshoot the Washington pileup in sunlight |
 | [F1634](F1634.md) | 2026-12-21 | Keep parked steering with the staged body poses |

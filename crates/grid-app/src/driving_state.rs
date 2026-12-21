@@ -12,6 +12,8 @@ use super::*;
 /// simulation. `[diagnostics] tick_interpolation = off` (`GRID_TICK_INTERPOLATION=0`)
 /// draws the last tick, for comparisons.
 pub(crate) struct ShownPoses {
+    /// Race coordinate paired with `previous`, including steps which held time.
+    pub(crate) previous_tick: Option<(u64, u64)>,
     /// Per car (0 the player), the pose before its latest tick.
     pub(crate) previous: Vec<[f32; 16]>,
     /// Stepwise contact state held over the same interval as `previous`.
@@ -99,6 +101,7 @@ impl Default for ShownPoses {
     /// is drawn.
     fn default() -> Self {
         Self {
+            previous_tick: None,
             previous: Vec::new(),
             previous_wheel_fade: Vec::new(),
             alpha: 1.,
@@ -144,6 +147,18 @@ fn interpolated_pose(previous: Mat4, now: Mat4, alpha: f32) -> Option<Mat4> {
 }
 
 impl ShownPoses {
+    /// Continuous scene motion follows the interval used by the cars. A
+    /// pause, restart or jump cannot interpolate with an unrelated tick.
+    pub(crate) fn scene_tick(&self, segment: u64, tick: u64) -> f64 {
+        if let Some((s, before)) = self.previous_tick
+            && s == segment
+            && tick.checked_sub(before) == Some(1)
+        {
+            return before as f64 + f64::from(self.alpha);
+        }
+        tick as f64
+    }
+
     /// Apply presentation offsets before deciding whether a cut skips the
     /// previous pose. Continuous and stepwise state must use the same interval.
     pub(crate) fn sample(&self, slot: usize, current: Mat4, rows: u32) -> (Mat4, u32) {
@@ -319,6 +334,7 @@ impl Driving {
     /// drawn pose stays still).
     pub(crate) fn keep_previous_poses(&mut self) {
         self.settle_corrections();
+        self.shown.previous_tick = Some((self.segment, self.runtime.ticks));
         let cars = self.opponents.as_ref().map_or(1, |o| o.multi.cars.len().max(1));
         self.shown.previous = (0..cars).filter_map(|car| self.pose_of(car)).collect();
         self.shown.previous_wheel_fade.clear();
@@ -775,6 +791,22 @@ mod correction_tests {
     use bevy::math::Vec3;
 
     const DT: f32 = grid_tools::source_vehicle::DELTA;
+
+    #[test]
+    fn crowd_and_scenery_follow_the_drawn_interval_but_never_blend_across_a_cut() {
+        let mut shown = super::ShownPoses::default();
+        assert_eq!(shown.scene_tick(3, 0), 0.);
+        shown.previous_tick = Some((3, 99));
+        assert_eq!(shown.scene_tick(3, 100), 100.);
+        for alpha in [0., 0.25, 0.5, 0.75] {
+            shown.alpha = alpha;
+            assert_eq!(shown.scene_tick(3, 100), 99. + f64::from(alpha));
+            assert_eq!(shown.scene_tick(3, 99), 99.);
+            assert_eq!(shown.scene_tick(3, 72), 72.);
+            assert_eq!(shown.scene_tick(3, 200), 200.);
+            assert_eq!(shown.scene_tick(4, 100), 100.);
+        }
+    }
 
     /// The row 290 tick (Le Mans 24, tick 4242): 1.16 m back and aside at
     /// 93 m/s. The drawn path stays within a few centimetres of a straight

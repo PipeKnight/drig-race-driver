@@ -72,10 +72,10 @@ stride) store normals as four halves. The reader takes x, y, z. Tangent/Binormal
 
 `TEMPLATESHAPESPHERE` with `radius`, `shell` 0.02, `props physparams.xml#sBalloon`
 (Milan 9 nodes: `col_sphere_low/med/top_shape`, radius 0.36-0.91; Detroit 2,
-radius 1.64 and 2.24). `entities::Primitive::Sphere { radius }`. Static spheres
-and cylinders are route collision since row 20 (F462, BOX_CONTACTS.md "Cylinders
-and spheres"); the app logs `entities collision_spheres=N`. A sphere as a breakable
-piece leaves the template unported.
+radius 1.64 and 2.24). `entities::Primitive::Sphere { radius }`. The collision
+catalogue retains both spheres and cylinders (F462, BOX_CONTACTS.md "Cylinders
+and spheres"). `entities collision_spheres=N` counts shapes, not enabled
+contacts; see [finite initial bodies](#finite-initial-bodies).
 
 ### 3.4 Sixteen VCQTC materials; sheet mask is a dword [V]
 
@@ -180,7 +180,7 @@ constraint props; `local/r254/template-check-survey.txt`) [O]:
 - check 1 fails once: Okutama `armco_02_end_right.max` (section 3.8);
 - check 7 **passes** for the five finite-mass templates with 11 bodies: Milan
   `gg_misc_balloons_01_a/b/c.max` and Detroit `gg_ad_inf_01_a/b.max`. Their
-  initial behaviour adds three (balloons) or two (inflatables) subentities whose
+  initial behaviour adds three (balloons) or one (inflatables) subentities whose
   bodies have `infMass = 0` and `props = physparams.xml#rbDefault`, which has no
   `defaultAlwaysAllowed`. That is the **default** at +0x44, not the
   **active** props at +0x48. The original survey missed a shape override.
@@ -293,8 +293,7 @@ at `0xABC96F`. Both shapes need this byte set for a contact
 ([pair gates](JOINTS_RESEARCH.md)). The sphere still supplies mass
 and bounds, unlike a missing shape.
 
-The port's fixed spheres (section 3.3; BOX_CONTACTS.md) therefore need
-the contact flag applied separately from drawing and simulation.
+The port applies this flag independently of drawing and simulation.
 Dropping initial components would contradict these draws. Checks 2-6
 are not ported either: a missing props reference
 makes the reader or the dynamic-props catalogue return an error instead of
@@ -377,6 +376,73 @@ Separate stability exercise: all 117 placements on 14 layouts reduce to
 Twenty seconds at 16 ms, ten iterations, no cars, all active: maximum
 length/rest 1.00776 and 1.00001 respectively. These Detroit numbers
 are predictions only.
+
+#### Tethered scenery in the renderer
+
+An entity contributes one instance of each intact renderable root,
+even when multiple rigid components refer to that root. Each component
+still contributes its own shapes and link points. The active shape
+properties control contact generation independently of the damage
+switch: turning off contacts keeps the index, mass and bounds. Of 15
+installed rigid body records only `_rbBalloon` has positive wind
+resistance. `sBalloon` is the only one of 18 shape records to request
+both a body override and disabled contacts.
+
+All 4,405 shape nodes in the installed object libraries resolve to
+13 distinct property references. Eleven of those nodes request
+`sBalloon`: nine in Milan and two in Detroit. These are counts of
+template shapes, before placing instances on a layout.
+
+`grid-app/src/tethered` accepts connected, world-anchored assemblies
+of non-contact single-sphere bodies with indexed ends. It matches
+starts and ends by index, using the placement as the fixed end when
+there is no matching start. Rest length is measured between the
+transformed points, not between sphere centres. Each body controls
+its own draw subtree, including its reflection. The transform subtracts
+the local sphere centre before applying the moving centre and attitude.
+The physical positions are placement-relative for precision.
+
+Keep the binding on a separate draw even when its material, vertex
+layout and spatial cell match a static batch. The startup merge bakes
+the initial transform into vertices and removes the source entity.
+This can leave the entire simulation running with no visible motion:
+the first Milan and Detroit tests passed the solver and placement
+checks but both tracked surfaces held still for all 199 frame pairs.
+Disabling the merge on the same binary restored motion in all 398
+pairs. The shared batch filter excludes bound parts at both cell sizes.
+
+The offset is visible. Projecting the surface of the upper coloured
+balloon in one Milan assembly at rest puts its centre near (902, 233)
+in a 1280 × 800 view. Its sphere centre projects to (903, 179).
+In a Detroit view the corresponding projections are (644, 444) and
+(643, 351). The difference follows from the model-space bounds and
+shape transform, not a screen correction. A screen-space motion check
+must rotate this offset with the body.
+
+The scene solves translation and rotation at 16 ms driving ticks.
+It uses the six-point forces above, previous completed wake, 15
+projected impulse iterations, 0.2 error reduction and the 100 m
+player-centred island rule. The iteration settings are approximations.
+For multi-tick frames the focus and wake are frame samples. A large
+time jump runs at most the last 32 steps at that focus. The viewer
+has no physical player and advances all islands.
+
+Presentation interpolates the last two live states or reads the replay
+time without advancing the simulation. Each body retains 16,384 recent
+samples with momentum and at most 8,192 older samples (one per eight
+ticks plus gap boundaries). Long parked spans require only endpoints.
+Time before the retained window shows the authored rest pose. A cut
+discards the future. Only the dense window guarantees exact momentum;
+an interpolated older pose has no saved velocity. Restart clears both.
+
+**Rope visibility [O].** Across the complete Milan07, SF08 and SF12
+captures, each trace created 797 vertex shader objects. Exactly one
+matched the rope program in each, with identical bytecode across all
+three. None of the 1,501,371 shader binds or 4,829,024 draws used it.
+This includes the later shader creations missing from the initial
+loading-screen inventory. It supports enforcing lengths without
+adding visible lines. It does not rule out a different program or
+an unobserved view rendering a line.
 
 ## 4. Survey after
 

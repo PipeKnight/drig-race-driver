@@ -46,6 +46,7 @@ pub(crate) struct RouteMeshes<'w> {
     planar: Option<ResMut<'w, track_surface::PlanarInputs>>,
     meshes: ResMut<'w, Assets<Mesh>>,
     cloth: Option<ResMut<'w, route_cloth_cache::Prepared>>,
+    tethers: Option<Res<'w, tethered::Scene>>,
     cloth_colour: Res<'w, route_cloth_cache::ColourMaterials>,
     cockpit: Option<Res<'w, cockpit::Cockpit>>,
     cockpit_light: Option<Res<'w, cockpit::surface::Scene>>,
@@ -88,6 +89,7 @@ pub(crate) fn setup(
         planar,
         mut meshes,
         mut cloth,
+        tethers,
         cloth_colour,
         cockpit,
         cockpit_light,
@@ -544,7 +546,9 @@ pub(crate) fn setup(
             Some(meshes.add(part.mesh))
         };
         let ornament = ornament_levels.parts.get(&part.name);
+        let tether_parts = tethers.as_ref().and_then(|scene| scene.parts.get(&part.name));
         for (index, matrix) in part.matrices.into_iter().enumerate() {
+            let tether = tether_parts.and_then(|parts| parts.get(&index));
             let mesh = shared
                 .clone()
                 .unwrap_or_else(|| meshes.add(original.as_ref().unwrap().clone()));
@@ -625,6 +629,9 @@ pub(crate) fn setup(
             }
             if let Some(entity) = &mut entity {
                 dynamic_props::tag(entity, &part.name, &Transform::from_matrix(transform));
+                if let Some(tether) = tether {
+                    entity.insert(*tether);
+                }
             }
             if let Some(entity) = &mut entity {
                 if let Some(pane) = &windscreen {
@@ -726,6 +733,9 @@ pub(crate) fn setup(
                         probe.insert(MeshMaterial3d(atlas.clone()));
                     } else {
                         probe.insert(MeshMaterial3d(material.clone()));
+                    }
+                    if let Some(tether) = tether {
+                        probe.insert(*tether);
                     }
                     route_probe_draws += 1;
                 }

@@ -250,11 +250,37 @@ pub(crate) struct BoundClip<'a> {
     packets: Vec<anim_packet::Packet<'a>>,
 }
 
+pub(crate) type BodyChannels = BTreeSet<(u8, String)>;
+
 impl<'a> BoundClip<'a> {
+    pub(crate) fn body_channels(&self) -> BodyChannels {
+        self.packets
+            .iter()
+            .flat_map(|packet| {
+                let rotation = u8::from(packet.kind == anim_packet::Kind::S4);
+                packet
+                    .channels
+                    .iter()
+                    .map(move |c| (rotation, c.target.to_owned()))
+            })
+            .collect()
+    }
+
     pub(crate) fn read(
         selected: &Selected<'_>,
         binding: ExplicitClipBinding<'_>,
         bank: &pssg::Tree<'a>,
+    ) -> AnyResult<Self> {
+        Self::read_channels(selected, binding, bank, None)
+    }
+
+    /// Spectator actions may also carry Bezier helper tracks. Only omit
+    /// those when the ordinary packets supply the complete Base Idle rig.
+    pub(crate) fn read_channels(
+        selected: &Selected<'_>,
+        binding: ExplicitClipBinding<'_>,
+        bank: &pssg::Tree<'a>,
+        body: Option<&BodyChannels>,
     ) -> AnyResult<Self> {
         if selected.raw_ordinal != binding.raw_ordinal {
             return Err("explicit binding mismatch".into());
@@ -293,8 +319,7 @@ impl<'a> BoundClip<'a> {
                 return Err("duplicate packet reference".into());
             }
             let mut parents = (0..bank.nodes.len()).filter(|&i| {
-                matches!(bank.name(i), b"NeAnimPacket_S4" | b"NeAnimPacket_L4")
-                    && bank.string(i, b"id").ok() == Some(id)
+                bank.name(i).starts_with(b"NeAnimPacket_") && bank.string(i, b"id").ok() == Some(id)
             });
             let parent = parents
                 .next()
@@ -302,10 +327,11 @@ impl<'a> BoundClip<'a> {
             if parents.next().is_some() {
                 return Err("ordinary packet reference ambiguous".into());
             }
-            let (parent_type, leaf_type) = if bank.name(parent) == b"NeAnimPacket_S4" {
-                ("NeAnimPacket_S4", "NeAnimPacketData_S4")
-            } else {
-                ("NeAnimPacket_L4", "NeAnimPacketData_L4")
+            let (parent_type, leaf_type) = match bank.name(parent) {
+                b"NeAnimPacket_S4" => ("NeAnimPacket_S4", "NeAnimPacketData_S4"),
+                b"NeAnimPacket_L4" => ("NeAnimPacket_L4", "NeAnimPacketData_L4"),
+                b"NeAnimPacket_B1" if body.is_some() => ("NeAnimPacket_B1", "NeAnimPacketData_B1"),
+                _ => return Err("unsupported animation packet".into()),
             };
             let [leaf] = bank.nodes[parent].children.as_slice() else {
                 return Err("ordinary packet requires exact direct leaf".into());
@@ -318,8 +344,24 @@ impl<'a> BoundClip<'a> {
             {
                 return Err("ordinary packet leaf shape unsupported".into());
             }
+            let data = node.data.ok_or("ordinary packet payload absent")?;
+            if parent_type == "NeAnimPacket_B1" {
+                // Opaque to the body sampler. Check the envelope, but never
+                // feed a helper's keys or time range to the skeleton.
+                let size = bank.integer(parent, b"size")?;
+                if bank.integer(parent, b"alignment")? != 16
+                    || size == 0
+                    || !size.is_multiple_of(16)
+                    || data.len() <= 8
+                    || data[..4] == [0; 4]
+                    || data[4..8] != 16u32.to_be_bytes()
+                {
+                    return Err("missing auxiliary packet envelope".into());
+                }
+                continue;
+            }
             let packet = anim_packet::read(
-                node.data.ok_or("ordinary packet payload absent")?,
+                data,
                 anim_packet::Envelope {
                     parent_type,
                     leaf_type,
@@ -338,7 +380,12 @@ impl<'a> BoundClip<'a> {
             }
             packets.push(packet);
         }
-        Ok(Self { packets })
+        let clip = Self { packets };
+        if clip.packets.is_empty() || body.is_some_and(|expected| clip.body_channels() != *expected)
+        {
+            return Err("action does not cover the Base Idle channels".into());
+        }
+        Ok(clip)
     }
 
     pub(crate) fn key_range(&self) -> AnyResult<(f32, f32)> {

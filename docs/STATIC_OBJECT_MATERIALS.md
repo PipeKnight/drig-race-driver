@@ -732,6 +732,17 @@ unresolved inputs.
 
 ## Scenery ripple motion
 
+The Milan07, SF08 and SF12 captures contain 11,228, 28,621 and 21,239
+draws using the ripple vertex programs across all passes. Each active
+program aliases `object_animated_ripple`, `object_emissive_ripple` and
+`object_ripple_no_specular` (or their instanced counterparts). This
+identifies the deformation, not emission. Of the Milan submissions
+3,925 are instanced. None of the three traces uses the identified
+animated-emissive atlas or laser vertex programs in a successful draw.
+These captures therefore cannot establish a sign timer during a pause
+or replay. The port's atlas still reads render time, whereas the ripple
+clock holds during both.
+
 The installed `object_animated_ripple`, `object_emissive_ripple` and
 `object_ripple_no_specular` groups share the same vertex programs at each
 matching rigid or instanced colour, velocity/depth and shadow entry.

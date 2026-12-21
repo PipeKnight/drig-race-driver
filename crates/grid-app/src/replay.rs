@@ -248,6 +248,7 @@ struct FlagActor {
     role: grid_tools::crowd_flags::Role,
     clips: flag_phase::Clips,
     state: flag_phase::State,
+    previous: flag_phase::State,
 }
 
 #[derive(Resource)]
@@ -380,6 +381,7 @@ impl Replay {
             .collect();
         for (actor, state) in self.flag_actors.iter_mut().zip(states) {
             actor.state = state;
+            actor.previous = state;
         }
         self.flag_tick = Some((segment, tick));
         self.flag_cues.cut(segment, tick);
@@ -448,6 +450,7 @@ impl Replay {
         self.flag_tick = None;
         for actor in &mut self.flag_actors {
             actor.state = flag_phase::State::default();
+            actor.previous = actor.state;
         }
         self.laps.clear();
         self.entries.clear();
@@ -471,6 +474,7 @@ impl Replay {
             }) {
                 for actor in &mut self.flag_actors {
                     actor.state = flag_phase::State::default();
+                    actor.previous = actor.state;
                 }
                 return;
             }
@@ -478,6 +482,7 @@ impl Replay {
             let demand = self.flag_demand.live()
                 .map_or_else(flag_demand::Demand::default, |sample| sample.demand);
             for actor in &mut self.flag_actors {
+                actor.previous = actor.state;
                 let phase = actor.state.frame(&actor.clips).phase;
                 actor.state.step(&actor.clips, actor.role, demand, &cues);
                 let next = actor.state.frame(&actor.clips).phase;
@@ -493,26 +498,48 @@ impl Replay {
         profiles: Vec<(grid_tools::crowd_flags::Role, flag_phase::Clips)>,
     ) {
         self.flag_actors = profiles.into_iter().map(|(role, clips)| FlagActor {
-            role, clips, state: flag_phase::State::default(),
+            role, clips, state: flag_phase::State::default(), previous: flag_phase::State::default(),
         }).collect();
         self.flag_tick = None;
     }
 
-    pub(crate) fn crowd_flag_frame(
+    pub(crate) fn crowd_flag_pose(
         &self,
         role: grid_tools::crowd_flags::Role,
-    ) -> Option<flag_phase::Frame> {
+        shown_seconds: f64,
+    ) -> Option<flag_phase::Pose> {
         let actor = self.flag_actors.iter().find(|actor| actor.role == role)?;
-        let state = if self.session.is_some() {
-            // An expired input prefix cannot reconstruct the active phase.
-            // The original authored idle is the display fallback in that case.
-            self.crowd_flag_replay_tick()
-                .and_then(|tick| self.flag_state_at(actor, tick))
-                .unwrap_or_default()
-        } else {
-            actor.state
-        };
-        Some(state.frame(&actor.clips))
+        // Evaluate from the preceding state; a cue arriving on the next
+        // tick must not start a flag action early. Demand for T -> T+1 is
+        // recorded on T+1, in both the forward and archived paths.
+        let fraction = |tick| (shown_seconds - seconds(tick)) / f64::from(DELTA);
+        let mut state = actor.state;
+        let mut demand = flag_demand::Demand::default();
+        let mut alpha = 0.;
+        if self.session.is_some() {
+            // An expired input prefix falls back to authored idle.
+            state = flag_phase::State::default();
+            if let Some(tick) = self.crowd_flag_replay_tick()
+                && let Some(recorded) = self.flag_state_at(actor, tick)
+            {
+                state = recorded;
+                if tick < self.stream.tick(self.stream.frames().end - 1)
+                    && let Some(next) = self.flag_demand.recorded(tick + 1)
+                {
+                    demand = next.shown.demand;
+                    alpha = fraction(tick);
+                }
+            }
+        } else if let Some((_, tick)) = self.flag_tick
+            && tick > 0 && shown_seconds < seconds(tick)
+            && let Some(next) = self.flag_demand.live()
+            && next.tick == tick
+        {
+            state = actor.previous;
+            demand = next.demand;
+            alpha = fraction(tick - 1);
+        }
+        Some(state.pose(&actor.clips, role, demand, alpha))
     }
 
     fn flag_state_at(&self, actor: &FlagActor, tick: u64) -> Option<flag_phase::State> {
