@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1661](F1661.md) | 2026-12-22 | Batch opponents' car parts under the phone preset and measure what its look costs |
 | [F1660](F1660.md) | 2026-12-22 | Exclusive measurements queue for the gpu before they take the build slots |
 | [F1659](F1659.md) | 2026-12-22 | Cloud archive of Shibuya lighting-integration and render-plan evidence |
 | [F1658](F1658.md) | 2026-12-22 | Player builds name the failing system in a panic |

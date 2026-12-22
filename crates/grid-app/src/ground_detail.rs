@@ -75,14 +75,17 @@ impl MaterialExtension for CoverFacing {
     }
 }
 
-/// Coverage requires multisampling. Native DLAA shares the existing single-sample
-/// soft/mask choices without changing the ordinary baseline coverage path.
+/// Coverage requires multisampling. Native DLAA and the mobile preset (no MSAA:
+/// coverage would cut the sprites at 0.5 into black clumps, row 503) share the
+/// existing single-sample soft/mask choices without changing the ordinary
+/// baseline coverage path.
 fn cover_material(
     image: Handle<Image>,
     fade_start: f32,
     graphics: &super::graphics::Settings,
+    mobile: bool,
 ) -> CoverMaterial {
-    let no_msaa = graphics.enhanced() || graphics.uses_native_reconstruction();
+    let no_msaa = graphics.enhanced() || graphics.uses_native_reconstruction() || mobile;
     let alpha_mode = if no_msaa && graphics.grass_soft_alpha {
         AlphaMode::Blend
     } else if no_msaa {
@@ -550,7 +553,12 @@ fn start(
         buckets.entry(key).or_default().push(i as u32);
     }
     let mesh = meshes.add(cover_mesh(&[], 1));
-    let material = cover_material(image, loaded.distances.fade_start, &graphics);
+    let material = cover_material(
+        image,
+        loaded.distances.fade_start,
+        &graphics,
+        super::mobile::enabled(),
+    );
     let alpha_mode = material.base.alpha_mode;
     let material = materials.add(material);
     let entity = commands
@@ -1005,7 +1013,7 @@ mod tests {
     }
 
     #[test]
-    fn actual_cover_material_uses_soft_alpha_for_native_dlaa_only() {
+    fn actual_cover_material_uses_soft_alpha_without_msaa_only() {
         let texture: Handle<Image> = uuid_handle!("8529d0c6-6f05-492a-97af-3c1659e8fd53");
         for enhanced in [false, true] {
             for aa in 0..=3 {
@@ -1020,7 +1028,10 @@ mod tests {
                         grass_soft_alpha: soft,
                         ..default()
                     };
-                    let material = cover_material(texture.clone(), 0.7, &graphics);
+                    let phone = cover_material(texture.clone(), 0.7, &graphics, true);
+                    let single = if soft { AlphaMode::Blend } else { AlphaMode::Mask(0.5) };
+                    assert_eq!(phone.base.alpha_mode, single);
+                    let material = cover_material(texture.clone(), 0.7, &graphics, false);
                     let expected = match (enhanced, aa, soft) {
                         (false, 0..=2, _) => AlphaMode::AlphaToCoverage,
                         (_, _, true) => AlphaMode::Blend,

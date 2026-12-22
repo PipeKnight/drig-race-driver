@@ -90,7 +90,7 @@ Not mapped, with the reason:
 - The presets' resolution, gamma and aspect lines: the port has its own `[video]` settings.
 - Particle counts and collisions: the port has no particle cap.
 
-Each option keeps one port default (`Spec::port_default`), which is what the port drew before row 92: multisampling 2x (SMAA), shadows high, particles high, crowd, cloth, motion blur and skid marks on, ground cover high, drivers medium, vehicle LOD medium, trees high.
+Each option keeps one port default (`Spec::port_default`), which is what the port drew before row 92: multisampling 2x (SMAA), shadows high, particles high, crowd, cloth, motion blur and skid marks on, ground cover high, drivers medium, vehicle LOD medium, trees high. One exception: on the phone, ground cover is off without a key or a preset (owner, 2026-12-22, Q66 and row 503).
 
 ## 4. Settings, menu and logs
 

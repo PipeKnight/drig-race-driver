@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1661](log/F1661.md) | 2026-12-22 | Batch opponents' car parts under the phone preset and measure what its look costs |
 | [F1660](log/F1660.md) | 2026-12-22 | Exclusive measurements queue for the gpu before they take the build slots |
 | [F1659](log/F1659.md) | 2026-12-22 | Cloud archive of Shibuya lighting-integration and render-plan evidence |
 | [F1658](log/F1658.md) | 2026-12-22 | Player builds name the failing system in a panic |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1604](log/F1604.md) | 2026-12-19 | Split the SMAA lamp replay and bound marking transfers |
 | [F1603](log/F1603.md) | 2026-12-19 | Resume scene wind and track cloth after Instant Replay |
 | [F1602](log/F1602.md) | 2026-12-18 | Restore independent start signal stages on race gantries |
-| [F1601](log/F1601.md) | 2026-12-19 | Check near foliage eligibility and respect tree detail in scene LOD |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -12,7 +12,8 @@ struct RaceEffect {
     frame: vec4<f32>,        // scale xy, offset xy
     rotation: vec4<f32>,     // cos, sin, transition, timeline luminance scale
     tone_threshold: vec4<f32>, // luminance threshold, prepared scale, enabled, no blur
-    motion: vec4<f32>,       // alpha partition, extent in pixels, shutter, reserved
+    motion: vec4<f32>,       // alpha partition, extent in pixels, shutter, depth motion
+    clip_previous: mat4x4<f32>, // previous clip from current clip, static world
 }
 @group(0) @binding(0) var src: texture_2d<f32>;
 @group(0) @binding(1) var extra: texture_2d<f32>;
@@ -306,6 +307,33 @@ fn swig_thin(input: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let exposure = textureLoad(adapted_luminance, vec2<i32>(0), 0).y;
     return vec4(rgb10_codes(expose_scene(colour, exposure)), 1.0);
 }
+
+#ifdef SWIG_DEPTH
+// Only this entry point uses the main pass's depth in place of extra.
+@group(0) @binding(1) var scene_depth: texture_depth_2d;
+
+// The static world's motion from depth and the previous camera. The world
+// partition (scene alpha near zero, as swig_tap compares it) moves with the
+// camera; everything else stays sharp.
+@fragment
+fn swig_depth(input: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    let size = vec2<f32>(textureDimensions(src));
+    let at = vec2<i32>(input.position.xy);
+    var extent = vec2<f32>(0.0);
+    if textureLoad(src, at, 0).a * fx.motion.x <= 0.2 {
+        let uv = input.position.xy / size;
+        let ndc = vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, textureLoad(scene_depth, at, 0), 1.0);
+        let previous = fx.clip_previous * ndc;
+        // Behind the previous camera there is no earlier picture position.
+        if previous.w > 0.0 {
+            let earlier = previous.xy / previous.w;
+            let velocity = (ndc.xy - earlier) * vec2(0.5, -0.5) * size * fx.motion.z;
+            extent = velocity * (fx.motion.y / max(1.0, length(velocity))) / size;
+        }
+    }
+    return swig_colour(input.uv, extent);
+}
+#endif
 
 #ifdef SWIG_MS
 // Only this entry point uses the multisampled binding in place of extra.

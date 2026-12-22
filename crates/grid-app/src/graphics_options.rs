@@ -261,10 +261,19 @@ impl Choice {
 
     /// The level in effect: own key, else the preset's, else the port's.
     pub fn level(&self, opt: Opt) -> u8 {
+        self.level_on(opt, crate::mobile::enabled())
+    }
+
+    fn level_on(&self, opt: Opt, mobile: bool) -> u8 {
         let s = spec(opt);
         self.levels[index(opt)]
             .or(self.detail.map(|d| s.presets[d as usize]))
-            .unwrap_or(s.port_default)
+            .unwrap_or(match opt {
+                // Owner, 2026-12-22 (Q66, row 503): the phone draws no grass
+                // sprites unless the player asks for them.
+                Opt::GroundCover if mobile => 0,
+                _ => s.port_default,
+            })
     }
 
     /// The preset every option's level matches, if any ("Custom" otherwise).
@@ -431,6 +440,22 @@ mod tests {
         let before = (g.ambient_occlusion, g.anti_aliasing);
         k.apply(&mut g);
         assert_eq!((g.ambient_occlusion, g.anti_aliasing), before);
+    }
+
+    #[test]
+    fn the_phone_draws_no_ground_cover_unless_asked() {
+        let mut c = Choice::default();
+        for s in &SPECS {
+            let phone = if s.opt == Opt::GroundCover { 0 } else { s.port_default };
+            assert_eq!(c.level_on(s.opt, true), phone, "{}", s.key);
+            assert_eq!(c.level_on(s.opt, false), s.port_default, "{}", s.key);
+        }
+        c.set("detail", "high").unwrap();
+        assert_eq!(c.level_on(Opt::GroundCover, true), 3);
+        c.set("ground_cover", "off").unwrap();
+        assert_eq!(c.level_on(Opt::GroundCover, true), 0);
+        c.set("ground_cover", "low").unwrap();
+        assert_eq!(c.level_on(Opt::GroundCover, true), 1);
     }
 
     #[test]

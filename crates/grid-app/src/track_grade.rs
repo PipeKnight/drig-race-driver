@@ -10,7 +10,9 @@ use bevy::{
     asset::uuid_handle,
     camera::MainPassResolutionOverride,
     core_pipeline::{
-        Core3dSystems, FullscreenShader, prepass::ViewPrepassTextures, schedule::Core3d,
+        Core3dSystems, FullscreenShader,
+        prepass::{PreviousViewData, ViewPrepassTextures},
+        schedule::Core3d,
         tonemapping::tonemapping,
     },
     diagnostic::FrameCount,
@@ -24,11 +26,13 @@ use bevy::{
             UniformComponentPlugin,
         },
         render_resource::{
-            binding_types::{sampler, texture_2d, texture_2d_multisampled, uniform_buffer},
+            binding_types::{
+                sampler, texture_2d, texture_2d_multisampled, texture_depth_2d, uniform_buffer,
+            },
             *,
         },
         renderer::{RenderContext, RenderDevice, ViewQuery},
-        view::{ExtractedView, ViewTarget},
+        view::{ExtractedView, ViewDepthTexture, ViewTarget},
     },
 };
 use grid_formats::race_postprocess::{self, RaceEffect, RaceEffects};
@@ -64,6 +68,45 @@ pub(crate) fn clear_main_colour_alpha(key: MeshPipelineKey, fragment: &mut Fragm
             operation: BlendOperation::Add,
         };
         target.blend = Some(blend);
+    }
+}
+
+/// Type2 motion blur without a motion-vector prepass (F1661, row 495). The
+/// prepass draws the whole scene a second time, which the phone cannot pay.
+/// Swig then takes the motion of the static world from the main pass's depth
+/// and the camera's previous view. Whatever is not in the world partition of
+/// the scene alpha (cars, glass, smoke) gets no blur: exact for the player's
+/// car, which moves with the camera, and an approximation for opponents.
+/// The mobile preset's default; `GRID_MOTION_DEPTH=1|0` overrides it.
+pub(crate) fn depth_motion() -> bool {
+    static DEPTH: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *DEPTH.get_or_init(|| match crate::dev::var("GRID_MOTION_DEPTH").as_deref() {
+        Ok("1") => true,
+        Ok("0") => false,
+        _ => crate::mobile::enabled(),
+    })
+}
+
+/// Whether a stock material belongs to placed scenery drawn as a cutout
+/// (leaves, trunks, fences), which stands still. Car materials carry a
+/// `carN/` prefix.
+pub(crate) fn scenery_cutout(name: &str) -> bool {
+    name.starts_with("trees/") || name.starts_with("objects/")
+}
+
+/// Previous clip position of a static point from its current one. The two
+/// world transforms cancel, so the product is taken in f64.
+fn previous_from_current_clip(clip_from_view: Mat4, world_from_view: Mat4, previous: Mat4) -> Mat4 {
+    (previous.as_dmat4() * world_from_view.as_dmat4() * clip_from_view.as_dmat4().inverse()).as_mat4()
+}
+
+/// Lets Swig read the main depth of the views that take their motion from it.
+fn sampleable_depth(mut cameras: Query<&mut Camera3d, With<TrackGrade>>) {
+    for mut camera in &mut cameras {
+        let usage = TextureUsages::from(camera.depth_texture_usages);
+        if !usage.contains(TextureUsages::TEXTURE_BINDING) {
+            camera.depth_texture_usages = (usage | TextureUsages::TEXTURE_BINDING).into();
+        }
     }
 }
 
@@ -142,7 +185,10 @@ struct EffectUniform {
     frame: Vec4,
     rotation: Vec4,
     tone_threshold: Vec4,
+    /// Alpha partition, blur length in pixels, shutter scale, 1 with depth motion.
     motion: Vec4,
+    /// `previous_from_current_clip` with depth motion, otherwise the identity.
+    clip_previous: Mat4,
 }
 
 impl EffectUniform {
@@ -197,6 +243,7 @@ impl From<RaceEffect> for EffectUniform {
                 0.,
             ),
             motion: Vec4::new(effect.motion_partition, effect.motion_blur_length, 0., 0.),
+            clip_previous: Mat4::IDENTITY,
         }
     }
 }
@@ -289,7 +336,12 @@ pub(super) struct StaticTimeline {
 #[expect(clippy::too_many_arguments)] // Separate camera, adaptation and image resources.
 fn set_effect(
     mut commands: Commands,
-    views: Query<(Entity, &TrackGrade, Option<&EffectUniform>)>,
+    views: Query<(
+        Entity,
+        &TrackGrade,
+        Option<&EffectUniform>,
+        Option<(&Camera, &GlobalTransform, &PreviousViewData)>,
+    )>,
     cameras: Option<Res<crate::camera::Cameras>>,
     replay: Option<Res<crate::replay::Replay>>,
     history: Option<Res<history::History>>,
@@ -330,7 +382,7 @@ fn set_effect(
                 .as_deref()
                 .map(|sample| (&sample.timeline, sample.day_fraction))
         });
-    for (view, effects, current) in &views {
+    for (view, effects, current, motion_view) in &views {
         if history.is_some() {
             commands.entity(view).insert(history::GradeRoute {
                 inside,
@@ -358,6 +410,16 @@ fn set_effect(
         value.rotation.w = scale;
         value.tone_threshold.w = f32::from(effects.swig_motion_scale.is_none());
         value.motion.z = effects.swig_motion_scale.unwrap_or(0.);
+        if value.motion.z > 0. && depth_motion() {
+            value.motion.w = 1.;
+            if let Some((camera, transform, previous)) = motion_view {
+                value.clip_previous = previous_from_current_clip(
+                    camera.clip_from_view(),
+                    transform.to_matrix(),
+                    previous.clip_from_world,
+                );
+            }
+        }
         if current != Some(&value) {
             commands.entity(view).insert(value);
         }
@@ -383,6 +445,9 @@ pub fn install(app: &mut App) {
         UniformComponentPlugin::<EffectUniform>::default(),
         ExtractComponentPlugin::<MainPassZeroAlphaMaterial>::default(),
     ));
+    if depth_motion() {
+        app.add_systems(PostUpdate, sampleable_depth);
+    }
     history::install(app);
     // Offscreen views install Type2 without the window scaler.
     #[cfg(target_os = "macos")]
@@ -497,6 +562,7 @@ struct Pipeline {
     sampler: Sampler,
     ids: [CachedRenderPipelineId; STAGES.len()],
     motion_ms: Option<(BindGroupLayoutDescriptor, CachedRenderPipelineId)>,
+    motion_depth: Option<(BindGroupLayoutDescriptor, CachedRenderPipelineId)>,
     #[cfg(target_os = "macos")]
     motion_thin: Option<CachedRenderPipelineId>,
     #[cfg(target_os = "macos")]
@@ -510,17 +576,13 @@ fn initialize(
     cache: Res<PipelineCache>,
 ) {
     let image = || texture_2d(TextureSampleType::Float { filterable: true });
-    let make_layout = |multisampled: bool| BindGroupLayoutDescriptor::new(
+    let make_layout = |motion: BindGroupLayoutEntryBuilder| BindGroupLayoutDescriptor::new(
         "Type2 race postprocess",
         &BindGroupLayoutEntries::sequential(
             ShaderStages::FRAGMENT,
             (
                 image(),
-                if multisampled {
-                    texture_2d_multisampled(TextureSampleType::Float { filterable: false })
-                } else {
-                    image()
-                },
+                motion,
                 image(),
                 sampler(SamplerBindingType::Filtering),
                 uniform_buffer::<EffectUniform>(true),
@@ -539,6 +601,7 @@ fn initialize(
                 entry_point: Some(stage.name.into()),
                 shader_defs: match (stage.name, stage.format) {
                     ("swig_ms", _) => vec!["SWIG_MS".into()],
+                    ("swig_depth", _) => vec!["SWIG_DEPTH".into()],
                     ("cheap_final_merge", TextureFormat::Rgba8Unorm) => vec!["PACKED_GRADE".into()],
                     _ => vec![],
                 },
@@ -551,15 +614,21 @@ fn initialize(
             ..default()
         })
     };
-    let layout = make_layout(false);
+    let layout = make_layout(image());
     let ids = STAGES.map(|stage| queue(stage, &layout));
     let motion_ms = cfg!(target_os = "macos").then(|| {
-        let layout = make_layout(true);
+        let layout = make_layout(texture_2d_multisampled(TextureSampleType::Float { filterable: false }));
         let id = queue(Stage { name: "swig_ms", format: SCENE_CODE_FORMAT }, &layout);
+        (layout, id)
+    });
+    let motion_depth = depth_motion().then(|| {
+        let layout = make_layout(texture_depth_2d());
+        let id = queue(Stage { name: "swig_depth", format: SCENE_CODE_FORMAT }, &layout);
         (layout, id)
     });
     commands.insert_resource(Pipeline {
         motion_ms,
+        motion_depth,
         #[cfg(target_os = "macos")]
         packed: crate::spatial::packed_grade().then(|| {
             queue(Stage { name: "cheap_final_merge", format: TextureFormat::Rgba8Unorm }, &layout)
@@ -832,7 +901,13 @@ fn prepare_scene(
 
 #[expect(clippy::too_many_arguments)] // Keep the pipeline and render-target borrows separate.
 fn draw(
-    view: ViewQuery<(RenderView, Option<&ViewPrepassTextures>, &Msaa, Option<&MainPassResolutionOverride>)>,
+    view: ViewQuery<(
+        RenderView,
+        Option<&ViewPrepassTextures>,
+        &Msaa,
+        Option<&MainPassResolutionOverride>,
+        Option<&ViewDepthTexture>,
+    )>,
     pipeline: Res<Pipeline>,
     cache: Res<PipelineCache>,
     uniforms: Res<ComponentUniforms<EffectUniform>>,
@@ -845,7 +920,7 @@ fn draw(
     mut ctx: RenderContext,
     mut scratch: ResMut<Scratch>,
 ) {
-    let ((view, target, effect, index), prepass, msaa, resolution) = view.into_inner();
+    let ((view, target, effect, index), prepass, msaa, resolution, depth) = view.into_inner();
     if target.main_texture_format() != TextureFormat::Rgba16Float {
         return;
     }
@@ -880,10 +955,19 @@ fn draw(
     let motion = prepass
         .filter(|_| multisampled || effect.swig_accepts_live_vectors(msaa))
         .and_then(ViewPrepassTextures::motion_vectors_view);
+    // Without a prepass, the main depth gives the motion of the static world.
+    let depth_motion = pipeline.motion_depth.as_ref().zip(depth).filter(|(_, depth)| {
+        motion.is_none()
+            && effect.motion.w > 0.
+            && effect.swig_accepts_live_vectors(msaa)
+            && depth.texture.usage().contains(TextureUsages::TEXTURE_BINDING)
+    });
     let swig = if no_blur {
         None
     } else {
-        let shader = if motion.is_none() {
+        let shader = if let Some(((_, id), _)) = depth_motion {
+            cache.get_render_pipeline(*id)
+        } else if motion.is_none() {
             swig_still
         } else if multisampled {
             pipeline.motion_ms.as_ref().and_then(|(_, id)| cache.get_render_pipeline(*id))
@@ -952,6 +1036,8 @@ fn draw(
         if swig.is_some() {
             let vectors = if motion.is_some() {
                 "live"
+            } else if depth_motion.is_some() {
+                "depth"
             } else if effect.motion.z == 0. {
                 "zero"
             } else {
@@ -1090,10 +1176,16 @@ fn draw(
         if multisampled && motion.is_some() && let Some((layout, _)) = &pipeline.motion_ms {
             swig_bindings.layout = cache.get_bind_group_layout(layout);
         }
+        let vectors = if let Some(((layout, _), depth)) = depth_motion {
+            swig_bindings.layout = cache.get_bind_group_layout(layout);
+            depth.view()
+        } else {
+            motion.unwrap_or(&codes.unexposed)
+        };
         swig_bindings.draw(
             &mut ctx,
             shader,
-            [&codes.unexposed, motion.unwrap_or(&codes.unexposed), coverage, &images.luminance[cur]],
+            [&codes.unexposed, vectors, coverage, &images.luminance[cur]],
             &codes.exposed,
         );
         &codes.exposed
@@ -1302,6 +1394,45 @@ mod motion_mode_tests {
         assert!(!settings.track_grade);
         settings.select_grade(Some(true), true);
         assert!(settings.track_grade);
+    }
+
+    #[test]
+    fn only_placed_scenery_counts_as_still_cutouts() {
+        assert!(scenery_cutout("trees/leaf/maple"));
+        assert!(scenery_cutout("objects/fence_01!0"));
+        for name in ["car0/Window Glass", "car3/Car Body Paint", "Wheel", "interior/alpha/belt", "collision/GRAS"] {
+            assert!(!scenery_cutout(name), "{name}");
+        }
+    }
+
+    /// The matrix `swig_depth` applies gives the same signed UV motion as the
+    /// prepass (`calculate_motion_vector`), also far from the world origin.
+    #[test]
+    fn depth_motion_matches_the_projected_motion_of_a_static_point() {
+        let clip = Mat4::perspective_infinite_reverse_rh(1.0, 1067. / 480., 0.1);
+        let eye = Vec3::new(3120., 41., -2875.);
+        let view = |eye: Vec3, yaw: f32| {
+            Mat4::from_rotation_translation(Quat::from_rotation_y(yaw), eye)
+        };
+        let (now, before) = (view(eye, 0.31), view(eye - Vec3::new(0.4, 0.02, 1.6), 0.29));
+        let to_previous = previous_from_current_clip(clip, now, clip * before.inverse());
+        let uv = |c: Vec4| c.truncate().truncate() / c.w * Vec2::new(0.5, -0.5) + 0.5;
+        for local in [Vec3::new(1.5, -1., -6.), Vec3::new(-20., 4., -90.), Vec3::new(300., 30., -900.)] {
+            // The reference works relative to the eye, without large f32 terms.
+            let current = clip * local.extend(1.);
+            let relative = Mat4::from_translation(-eye) * now;
+            let world = relative.transform_point3(local) + Vec3::new(0.4, 0.02, 1.6);
+            let expected = clip * Quat::from_rotation_y(-0.29).mul_vec3(world).extend(1.);
+            let ndc = current / current.w;
+            let got = to_previous * ndc;
+            let error = (uv(got) - uv(expected)).abs().max_element();
+            assert!(error < 2e-5, "{local} error {error}");
+            assert!((uv(current) - uv(got)).length() > 1e-4);
+        }
+        // The sky: depth zero is a point at infinity, moved by the rotation only.
+        let turned = previous_from_current_clip(clip, now, clip * view(eye, 0.29).inverse());
+        let far = to_previous * Vec4::new(0.2, 0.3, 0., 1.);
+        assert!((uv(far) - uv(turned * Vec4::new(0.2, 0.3, 0., 1.))).length() < 1e-5);
     }
 
     #[test]

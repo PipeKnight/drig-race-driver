@@ -1258,18 +1258,23 @@ pub(crate) fn setup(
         ))
         .id();
     graphics::configure(&mut commands, camera, &graphics, &mut scattering_media);
-    if graphics.type2_motion_scale().is_some() && !cloth_colour.0.is_empty() {
-        let cloth_ids: Vec<_> = cloth_colour
-            .0
+    if graphics.type2_motion_scale().is_some() {
+        // Without the motion prepass only a cleared alpha marks a pixel as the
+        // still world, so the stock cutouts of the scenery need it as well.
+        let scenery = track_grade::depth_motion();
+        let world_ids: Vec<_> = material_handles
             .iter()
-            .filter_map(|name| material_handles.get(name))
-            .map(Handle::id)
+            .filter(|(name, _)| cloth_colour.0.contains(*name) || (scenery && track_grade::scenery_cutout(name)))
+            .map(|(_, handle)| handle.id())
             .collect();
-        commands.entity(camera).queue(move |mut view: EntityWorldMut| {
-            if let Some(mut policy) = view.get_mut::<bevy::pbr::MainPassZeroAlphaMaterial>() {
-                policy.include_standard_materials(cloth_ids);
-            }
-        });
+        if !world_ids.is_empty() {
+            println!("swig_world stock_materials={} scenery={scenery}", world_ids.len());
+            commands.entity(camera).queue(move |mut view: EntityWorldMut| {
+                if let Some(mut policy) = view.get_mut::<bevy::pbr::MainPassZeroAlphaMaterial>() {
+                    policy.include_standard_materials(world_ids);
+                }
+            });
+        }
     }
     if paint_masks.scenery_environment.is_some() && mapped_ornament::main_view_encoded_filter() {
         commands.entity(camera).insert(bevy::pbr::MainPassEncodedEnvironmentFilter::new::<

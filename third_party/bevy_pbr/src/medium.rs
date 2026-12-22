@@ -16,6 +16,7 @@ use bevy_render::{
         TextureViewDescriptor,
     },
     renderer::{RenderDevice, RenderQueue},
+    settings::WgpuFeatures,
     RenderApp, RenderStartup,
 };
 use smallvec::SmallVec;
@@ -130,6 +131,15 @@ impl RenderAsset for GpuScatteringMedium {
             }),
         );
 
+        // DRIG patch (row 506): these LUTs are sampled with a linear sampler, and
+        // Adreno cannot filter 32-bit floats.
+        let half = half_float_luts(render_device);
+        let format = if half {
+            TextureFormat::Rgba16Float
+        } else {
+            TextureFormat::Rgba32Float
+        };
+
         let density_lut = render_device.create_texture_with_data(
             render_queue,
             &TextureDescriptor {
@@ -147,12 +157,12 @@ impl RenderAsset for GpuScatteringMedium {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: TextureDimension::D2,
-                format: TextureFormat::Rgba32Float,
+                format,
                 usage: TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             },
             TextureDataOrder::LayerMajor,
-            bytemuck::cast_slice(density.as_slice()),
+            &lut_bytes(&density, half),
         );
 
         let density_lut_view = density_lut.create_view(&TextureViewDescriptor {
@@ -182,12 +192,12 @@ impl RenderAsset for GpuScatteringMedium {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: TextureDimension::D2,
-                format: TextureFormat::Rgba32Float,
+                format,
                 usage: TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             },
             TextureDataOrder::LayerMajor,
-            bytemuck::cast_slice(scattering.as_slice()),
+            &lut_bytes(&scattering, half),
         );
 
         let scattering_lut_view = scattering_lut.create_view(&TextureViewDescriptor {
@@ -212,6 +222,47 @@ impl RenderAsset for GpuScatteringMedium {
     }
 }
 
+/// DRIG patch (row 506): the LUTs hold their values times this power of two and
+/// `atmosphere/functions.wgsl` (`MEDIUM_LUT_SCALE`) divides it out. Densities are
+/// around 1e-6 per metre, where a half float keeps only a few bits; a power of
+/// two leaves the 32-bit LUT's values exact.
+const MEDIUM_LUT_SCALE: f32 = 65536.0;
+
+/// Whether the LUTs use half floats: the device cannot filter 32-bit floats, or
+/// `GRID_BEVY_ATMOSPHERE_HALF=1` asks for it (to compare the two on one device).
+fn half_float_luts(render_device: &RenderDevice) -> bool {
+    !render_device
+        .features()
+        .contains(WgpuFeatures::FLOAT32_FILTERABLE)
+        || std::env::var("GRID_BEVY_ATMOSPHERE_HALF").is_ok_and(|value| value.trim() == "1")
+}
+
+/// The scaled texels as `Rgba16Float` (`half`) or `Rgba32Float` bytes.
+fn lut_bytes(texels: &[Vec4], half: bool) -> Vec<u8> {
+    let values = texels
+        .iter()
+        .flat_map(|texel| (*texel * MEDIUM_LUT_SCALE).to_array());
+    if half {
+        values.flat_map(|v| half_bits(v).to_ne_bytes()).collect()
+    } else {
+        values.flat_map(f32::to_ne_bytes).collect()
+    }
+}
+
+/// `value` as IEEE half-float bits, rounded to nearest even and clamped to the
+/// largest finite half.
+fn half_bits(value: f32) -> u16 {
+    let sign = ((value.to_bits() >> 16) & 0x8000) as u16;
+    let magnitude = value.abs().min(65504.0);
+    if magnitude < 1.0 / 16384.0 {
+        // Subnormal: a count of 2^-24 steps.
+        return sign | (magnitude * 16_777_216.0).round_ties_even() as u16;
+    }
+    let bits = magnitude.to_bits();
+    let rounded = bits + 0x0fff + ((bits >> 13) & 1);
+    sign | ((rounded - (112 << 23)) >> 13) as u16
+}
+
 /// The default sampler for all scattering media LUTs.
 ///
 /// Just a bilinear clamp-to-edge sampler, nothing fancy.
@@ -233,4 +284,37 @@ fn init_scattering_medium_sampler(mut commands: Commands, render_device: Res<Ren
     });
 
     commands.insert_resource(ScatteringMediumSampler(sampler));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn half_floats_round_to_nearest_and_clamp() {
+        for (value, bits) in [
+            (0.0, 0),
+            (1.0, 0x3c00),
+            (-2.0, 0xc000),
+            (65504.0, 0x7bff),
+            (1e9, 0x7bff),
+            (1.0 / 16384.0, 0x0400),
+            (1.0 / 16_777_216.0, 0x0001),
+            (1.0 + 1.0 / 2048.0, 0x3c00),
+            (1.0 + 3.0 / 2048.0, 0x3c02),
+        ] {
+            assert_eq!(half_bits(value), bits, "{value}");
+        }
+    }
+
+    #[test]
+    fn earth_densities_keep_their_precision_as_half_floats() {
+        // Rayleigh, Mie and ozone coefficients per metre, and 1 % of each.
+        for v in [5.802e-6, 33.1e-6, 3.996e-6, 0.650e-6, 5.802e-8, 0.650e-8_f32] {
+            let bytes = lut_bytes(&[Vec4::splat(v)], true);
+            let bits = u32::from(u16::from_ne_bytes([bytes[0], bytes[1]]));
+            let stored = f32::from_bits((bits << 13) + (112 << 23)) / MEDIUM_LUT_SCALE;
+            assert!((stored / v - 1.0).abs() < 1.0 / 2048.0, "{v} -> {stored}");
+        }
+    }
 }

@@ -747,6 +747,18 @@ struct Restore {
     tonemap: HashMap<Entity, (Tonemapping, Option<DebandDither>)>,
 }
 
+/// Marks a mesh of a car, the player's or an opponent's: its own part, a
+/// merged batch or a shadow body. The static-prop cuts of [`apply`] leave
+/// these alone: `car_batch` refuses a part with a range or a removed shadow
+/// that it did not set itself, and then no car is batched or shows its
+/// low-detail levels (backlog row 355).
+type CarMesh = Or<(
+    With<crate::MovingPart>,
+    With<crate::OpponentPart>,
+    With<crate::car_batch::Batch>,
+    With<crate::car_batch::ShadowBody>,
+)>;
+
 /// The view settings the mobile-cost switches change.
 #[derive(bevy::ecs::system::SystemParam)]
 #[allow(clippy::type_complexity)]
@@ -793,12 +805,12 @@ fn apply(
             Entity,
             Option<&Aabb>,
             &GlobalTransform,
-            Has<crate::MovingPart>,
             Has<NotShadowCaster>,
             Has<VisibilityRange>,
         ),
         (With<Mesh3d>, Without<RenderLayers>),
     >,
+    cars: Query<(), CarMesh>,
     mut view: View,
     osd: Option<ResMut<crate::osd_scene::Osd>>,
     mut visible: Query<&mut Visibility>,
@@ -824,7 +836,8 @@ fn apply(
     // `VisibilityRange`. Only what was added here is removed again.
     let r = &mut *restore;
     let mut small_count = 0;
-    for (entity, aabb, transform, car, no_cast, ranged) in &all_meshes {
+    for (entity, aabb, transform, no_cast, ranged) in &all_meshes {
+        let car = cars.contains(entity);
         let is_small = !car && aabb.is_some_and(|a| crate::mobile::small(a, transform));
         small_count += usize::from(is_small);
         let want_no_cast = s.shadows || (s.small_casters && is_small);
@@ -1183,6 +1196,48 @@ mod tests {
         assert!(w.get::<ShadowFilteringMethod>(camera).is_none());
         assert_eq!(w.get::<EnvironmentMapLight>(camera).unwrap().intensity, 7.);
         assert_eq!(*w.get::<Visibility>(lamp).unwrap(), Visibility::Inherited);
+    }
+
+    /// `far_props`, `no_small_casters` and the size cull cut a small static
+    /// prop and leave every car mesh alone: a range or a removed shadow keeps
+    /// a part out of its car's batches (backlog row 355).
+    #[test]
+    fn prop_cuts_leave_every_car_alone() {
+        use crate::car_batch::{Batch, ShadowBody};
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<PerfTest>()
+            .add_systems(Update, apply);
+        let mesh = || {
+            (Mesh3d::default(), GlobalTransform::IDENTITY, Aabb::from_min_max(Vec3::splat(-0.5), Vec3::splat(0.5)))
+        };
+        let w = app.world_mut();
+        let prop = w.spawn(mesh()).id();
+        let cars = [
+            w.spawn((mesh(), crate::MovingPart { rest: Mat4::IDENTITY, wheel: None, lost_with_wheel: false })).id(),
+            w.spawn((
+                mesh(),
+                crate::OpponentPart { car: 1, rest: Mat4::IDENTITY, wheel: None, lost_with_wheel: false },
+            ))
+            .id(),
+            w.spawn((mesh(), Batch { car: 1, level: 0 })).id(),
+            w.spawn((mesh(), ShadowBody { car: 1 })).id(),
+        ];
+        let cut = |app: &App, e| {
+            let w = app.world();
+            (w.get::<VisibilityRange>(e).is_some(), w.get::<NotShadowCaster>(e).is_some())
+        };
+        for switches in [Switches::MOBILE, Switches { cull_factor: 100, ..Switches::MOBILE }] {
+            app.world_mut().resource_mut::<PerfTest>().switches = switches;
+            app.update();
+            assert_eq!(cut(&app, prop), (true, true));
+            for car in cars {
+                assert_eq!(cut(&app, car), (false, false));
+            }
+        }
+        app.world_mut().resource_mut::<PerfTest>().switches = Switches::NORMAL;
+        app.update();
+        assert_eq!(cut(&app, prop), (false, false));
     }
 
     /// `no_reflections` turns off every cube draw and sample, and nothing else.
