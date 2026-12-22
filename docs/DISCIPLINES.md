@@ -493,8 +493,11 @@ outputs `local/drift-est/decomp/g1..g10`), Capstone 5.0.6 dumps through `local/d
 - 0x6850F0: result 0 unless the car is in the race and +0xAB9 is set; else s = 0x67D6C0(car) and
   0x680B20(+0x20 base, s).
 - 0x67D6C0: s = U(clamp(1 − (skill + var/2), 0, 1), clamp(1 − (skill − var/2), 0, 1)) with the
-  global generator 0xA683B0 (a + u·(b − a), u = 32 bits × 2^−32; seeded with the clock × 1000 in
-  the constructor, 0xA68440).
+  object's own generator at +0xEC (`add ecx, 0xec` at 0x67D759, draw 0xA683B0: a + u·(b − a),
+  u = 32 bits × 2^−32). The constructor seeds it with the clock × 1000 through the Knuth seeder
+  0xA68440 (0x67D614..0x67D621). The race set-up builds one such object per race (0x679997 → race
+  +0x23F4); the two other constructor calls (0x66B421, 0x66B741) are stack temporaries with their
+  own generators, so no other system shares the stream (row 454).
 - 0x680B20 with +0xAB8 = 0 (score formats; `time_based` is 0 for all drift formats [D]): result =
   (1 − s) · clamp(base/top_time_factor − base/base_time_factor, 0, DBL_MAX) + base/base_time_factor,
   in seconds, back to microseconds. The time branch (+0xAB8 = 1: base × a factor between 1 +
@@ -523,8 +526,8 @@ speed, laps), race, performance)` replaces a zero score and sets `estimated`. Th
 mark a `*`. grid-app and `grid-opponent-race` build the virtual race from the route's free-race pool
 row of the event's format and the career rank 2 row of the AI difficulty's star level.
 AUTHORED / [I]: the free-race pool (not the career event's 100,000) because the port's launch
-options are free-race style; career rank 2 (the rank `flashback::AI_RATIOS` uses); a seeded LCG
-(seed 0x5EED) in place of the clock-seeded global generator; the skill is the characteristics
+options are free-race style; career rank 2 (the rank `flashback::AI_RATIOS` uses); the seed
+0x5EED in place of the clock for the race's own MT19937 (`series::Mt`); the skill is the characteristics
 table's `virtual_performance` when the private table is set, else 1.0 (0x62B170 without a driver
 row), and the player 1.0. Routes without a pool row (Donington GP) estimate 0, as the original
 without base results.

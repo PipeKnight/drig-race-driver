@@ -152,7 +152,7 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
   (F418), touch/tilt/pad controls (P11, F404), per-system profiling (F395); docs/ANDROID.md.
 - Open: lean default 33–38 FPS on a cool phone, throttled after 2 min to about 25 (cap 30: 28.6, 1.2 % frames ≥50 ms), dips are heavy views rounded to 50 ms (F933);
   MIUI votes the app to 60 Hz above its setFrameRate hint, only the phone's settings lift it; no sustained mode or Game Mode on MIUI (F933); Game Turbo game-list membership adds about 3.4 heavy GPU ms and ADPF opens no session (F948);
-  pad rumble and phone vibration are not felt on the phone yet (row 22); dents cost nothing steady but opponents' dents spike to 17–32 ms in one frame (F1374); the bundled profile APK of 4f0f9559 (2026-12-11) measures about 50 GPU ms and 18–25 FPS against 22 ms and 32 FPS on 1a741c53 (2026-11-25), `g_transp` 32 against 1.4 ms: a regression or a build difference, not bisected (F1374);
+  pad rumble and phone vibration are not felt on the phone yet (row 22); dents cost nothing steady but opponents' dents spike to 17–32 ms in one frame (F1374); the bundled profile APK of 4f0f9559 (2026-12-11) measures about 50 GPU ms and 18–25 FPS against 22 ms and 32 FPS on 1a741c53 (2026-11-25), `g_transp` 32 against 1.4 ms: explained by the crowd edge pass replaying the scene, which the mobile preset now skips; about 5 ms of the Type2 grade remain (F1389, docs/ANDROID_GPU.md section 11; ranked leads in [docs/ANDROID_OPTIMIZATION_LEADS.md](docs/ANDROID_OPTIMIZATION_LEADS.md));
   `check_visibility` and light visibility run every frame (PERFORMANCE.md); the PostUpdate holder is unnamed (F891) and about 11 ms per frame of Render/PostUpdate exclusive time is outside any system span (F912).
 - Phone proxy (F919): `tools/phone_proxy.ps1 -Rev A -Compare B` predicts the Xiaomi frame delta from a
   desktop run in about 8 minutes (noise about 2 ms with 3 runs); scene-work gains are an upper bound.
@@ -204,6 +204,15 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1652](log/F1652.md) | 2026-12-22 | Zero-length track links and the solo AI loss survey |
+| [F1651](log/F1651.md) | 2026-12-22 | Phone picture check: black grass and the owner's look and speed goals |
+| [F1650](log/F1650.md) | 2026-12-22 | New worktrees rebuilt Bevy because patched crates looked newer than the seed |
+| [F1649](log/F1649.md) | 2026-12-22 | Android leads from the owner's other porting notes |
+| [F1648](log/F1648.md) | 2026-12-22 | Android performance resumes; Mali race-start crash gets its own row |
+| [F1647](log/F1647.md) | 2026-12-22 | Move the DLAA thin-coverage CPU cost to the Claude performance session |
+| [F1646](log/F1646.md) | 2026-12-22 | Virtual race generator |
+| [F1645](log/F1645.md) | 2026-12-21 | Archive four cold items of local/ to the HSE cloud |
+| [F1644](log/F1644.md) | 2026-12-21 | Measure 1440p frame rates with static and dynamic car reflections |
 | [F1643](log/F1643.md) | 2026-12-21 | Keep automatic car reflections with Vulkan and capture the Washington crash on Ultra |
 | [F1642](log/F1642.md) | 2026-12-20 | Reduce cockpit transition cost and record Windows and Android frame-time trials |
 | [F1641](log/F1641.md) | 2026-12-21 | Identify duplicate spectators and pose loss in the Washington film |
@@ -255,15 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1595](log/F1595.md) | 2026-12-18 | Row 469: wgpu command census per pass label |
 | [F1594](log/F1594.md) | 2026-12-18 | Simulate hand-held marshal flags on the animated rod |
 | [F1593](log/F1593.md) | 2026-12-18 | Row 420 measured: SMAA against DLAA stage split, handed to Codex |
-| [F1592](log/F1592.md) | 2026-12-18 | Reassess desktop Race Day from a clean main snapshot |
-| [F1591](log/F1591.md) | 2026-12-18 | Check the desktop Race Day cycle from Main in one window |
-| [F1590](log/F1590.md) | 2026-12-18 | Locate unlit grandstand rows separately from roadside spectators |
-| [F1589](log/F1589.md) | 2026-12-18 | Compare time-matched Jarama flag lighting |
-| [F1588](log/F1588.md) | 2026-12-18 | Identify spectator contributions in Shibuya Jarama and Istanbul |
-| [F1587](log/F1587.md) | 2026-12-18 | Ornament select skips quiet parts |
-| [F1586](log/F1586.md) | 2026-12-18 | Crowd skips far cells |
-| [F1585](log/F1585.md) | 2026-12-18 | Check wind response on placed scenery meshes |
-| [F1584](log/F1584.md) | 2026-12-18 | Recheck disk growth and archive closed Shibuya captures |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

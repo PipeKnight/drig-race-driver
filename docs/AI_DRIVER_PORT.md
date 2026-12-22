@@ -677,6 +677,8 @@ grid-soak uses the default settings, like the app. Replays of app logs made with
 
 Headless (`grid-opponent-race`):
 - `GRID_REFERENCE_CAR=k`: car k stands in for the player; it is AI-driven and never paced;
+  a solo survey needs `GRID_REFERENCE_CAR=0` too, or the car misses the grip factor (0x404C90)
+  that every AI car of the original has (`tools/ai_loss_matrix.py` sets it);
 - `GRID_AI_SETTINGS=SPEC`;
 - `GRID_RACE_LAPS=n`;
 - `GRID_PACING_TRACE=local/X.tsv`;

@@ -216,7 +216,7 @@ pub fn seconds(micros: i64) -> f64 {
 }
 
 /// The virtual race of a drift event (score branch).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone)]
 pub struct VirtualRace {
     /// Sum of the `base_result_list` values in microseconds (+0x20).
     pub base: i64,
@@ -227,9 +227,24 @@ pub struct VirtualRace {
     pub performance_variance: f32,
     /// The base results were found (+0xAB9).
     pub loaded: bool,
-    /// AUTHORED: the original draws from its global generator seeded with
-    /// the clock (0x67D590 → 0xA68440); the port uses a seeded LCG.
-    rng: u32,
+    /// The object's own generator (+0xEC): MT19937 with the Knuth seeder
+    /// 0xA68440, called by the constructor at 0x67D621; 0x67D6C0 draws from
+    /// it through 0xA683B0. One object per race (0x679997 -> race +0x23F4),
+    /// so no other system shares the stream. AUTHORED: seeded by the caller;
+    /// the original seeds it from the clock x 1000.
+    rng: Mt,
+}
+
+impl std::fmt::Debug for VirtualRace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VirtualRace")
+            .field("base", &self.base)
+            .field("base_time_factor", &self.base_time_factor)
+            .field("top_time_factor", &self.top_time_factor)
+            .field("performance_variance", &self.performance_variance)
+            .field("loaded", &self.loaded)
+            .finish_non_exhaustive()
+    }
 }
 
 impl VirtualRace {
@@ -244,15 +259,8 @@ impl VirtualRace {
             top_time_factor: difficulty.top_time_factor,
             performance_variance: difficulty.performance_variance,
             loaded: pool.is_some(),
-            rng: seed,
+            rng: Mt::new(seed),
         }
-    }
-
-    /// 0xA683B0: U(a, b) = a + u·(b − a), u = 32 random bits / 2^32.
-    fn uniform(&mut self, a: f32, b: f32) -> f32 {
-        self.rng = self.rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        let u = f64::from(self.rng) * f64::from(2f32.powi(-32));
-        (u * (f64::from(b) - f64::from(a)) + f64::from(a)) as f32
     }
 
     /// 0x67D6C0: a random draw of 1 − skill within half the variance.
@@ -260,7 +268,7 @@ impl VirtualRace {
         let half = self.performance_variance * 0.5;
         let upper = (1. - (skill - half)).clamp(0., 1.);
         let lower = (1. - (half + skill)).clamp(0., 1.);
-        self.uniform(lower, upper)
+        self.rng.float(lower, upper)
     }
 
     /// 0x6850F0 with 0x680B20 (`time_based` = 0): the result of a competitor
@@ -645,6 +653,24 @@ mod tests {
         let score = VirtualRace::new(pool, d, 1).drift_score(1., 2);
         let one = seconds(VirtualRace::new(pool, d, 1).result(1.));
         assert_eq!(score, (one * 2.) as f32);
+    }
+
+    /// The draws come from MT19937 behind the Knuth seeder 0xA68440, in
+    /// call order. The words of seed 0x5eed are the independent model's of
+    /// `ai_pacing::choreographer_draws_follow_the_original_seeder`.
+    #[test]
+    fn draws_follow_the_original_generator() {
+        let pool = drift_pool(Format::DriftBattle, "tracks/usa/long_beach/route_1");
+        let d = difficulty(2, 1);
+        let mut race = VirtualRace::new(pool, d, 0x5eed);
+        for word in [0x5efa_beb4_u32, 0xda6b_2cf6, 0x5ea1_9019, 0x05d6_873e] {
+            // Skill 0.5: U(0.5 - v/2, 0.5 + v/2) without clamping.
+            let u = f64::from(word) / 4_294_967_296.;
+            let v = f64::from(d.performance_variance);
+            let expected = 0.5 - v / 2. + u * v;
+            let s = f64::from(race.draw(0.5));
+            assert!((s - expected).abs() < 1e-6, "{s} {expected}");
+        }
     }
 
     #[test]

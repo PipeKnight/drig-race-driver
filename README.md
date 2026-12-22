@@ -145,20 +145,20 @@ Watch the grandstand railings and the roof antenna as the Lacetti turns into Red
 
 ## Anti-aliasing and DLSS performance at 1440p
 
-With the antenna correction enabled, **DLSS Quality averaged 5–10% more FPS than DLAA** and 16–82% more than SMAA on this RTX 4070. At Donington, Ultra Performance gained another 5.13 FPS over Quality. In the other three tests the gain was under 2 FPS.
+**Original** updates reflections on the cars as they move. It is the default on this RTX 4070. **Static** captures the sky once when the track loads. Switching from Static to Original reduced average FPS by **3–17%** across these tests. With Original, DLAA and DLSS Quality averaged within 1 FPS of each other in every test.
 
-Each cell shows **average FPS** and **1% low** in parentheses. A higher 1% low means the slowest frames took less time to render.
+Each cell shows **average FPS** and **1% low** in parentheses. Higher is better for both.
 
-| Scenario | SMAA | DLAA | DLSS Quality | DLSS Balanced | DLSS Performance | DLSS Ultra Performance |
+| Scenario | SMAA<br>Static | SMAA<br>Original | DLAA<br>Static | DLAA<br>Original | DLSS Quality<br>Static | DLSS Quality<br>Original |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Donington Park, two turns | 68.45<br>(44.41 1% low) | 75.40<br>(55.83 1% low) | 79.33<br>(57.80 1% low) | 82.78<br>(59.57 1% low) | 83.44<br>(60.66 1% low) | 84.46<br>(63.00 1% low) |
-| Detroit, fence and smoke | 64.20<br>(50.24 1% low) | 106.89<br>(64.93 1% low) | 117.12<br>(83.21 1% low) | 117.47<br>(77.73 1% low) | 118.56<br>(68.68 1% low) | 118.77<br>(80.90 1% low) |
-| Shibuya, BMW and smoke | 64.50<br>(44.30 1% low) | 81.43<br>(51.00 1% low) | 88.76<br>(61.19 1% low) | 88.34<br>(61.26 1% low) | 88.52<br>(54.74 1% low) | 87.46<br>(55.44 1% low) |
-| Shibuya, same run with shutter 0.05 | 64.18<br>(46.36 1% low) | 81.50<br>(49.25 1% low) | 88.44<br>(55.08 1% low) | 88.65<br>(61.26 1% low) | 89.01<br>(54.09 1% low) | 88.38<br>(48.05 1% low) |
+| Donington Park, two turns | 96.62<br>(72.08 1% low) | 87.80<br>(69.18 1% low) | 85.35<br>(65.35 1% low) | 77.93<br>(54.46 1% low) | 88.84<br>(68.64 1% low) | 78.55<br>(61.65 1% low) |
+| Detroit, fence and smoke | 79.79<br>(56.42 1% low) | 77.17<br>(44.61 1% low) | 120.87<br>(72.12 1% low) | 103.85<br>(77.96 1% low) | 126.05<br>(89.43 1% low) | 104.78<br>(75.97 1% low) |
+| Shibuya, BMW and smoke | 86.16<br>(60.44 1% low) | 74.50<br>(49.12 1% low) | 87.06<br>(59.77 1% low) | 73.15<br>(52.37 1% low) | 87.08<br>(52.61 1% low) | 73.83<br>(51.90 1% low) |
+| Shibuya, BMW and smoke (repeat) | 85.80<br>(62.02 1% low) | 73.78<br>(47.40 1% low) | 86.29<br>(59.17 1% low) | 72.74<br>(53.17 1% low) | 87.01<br>(61.51 1% low) | 73.35<br>(50.61 1% low) |
 
-I ran each mode twice at 2560×1440 with the Enhanced profile, Vulkan, VSync off and frame pacing off. Both figures use the same driving intervals. I calculated 1% low from the mean frame time of the slowest 1% of frames across both runs. These lows varied more between runs than average FPS.
+I ran each combination twice at 2560×1440 with the Enhanced profile, Vulkan, VSync off and frame pacing off. I compared the same driving intervals and calculated 1% low from the mean frame time of the slowest 1% of frames. Both sets of Shibuya runs used the same motion blur settings.
 
-Tested on 17 December 2026 before the REMUS glazing fix, using an Intel Core i7-12700, GeForce RTX 4070 (12 GB), 32 GB RAM, Windows 11 Pro build 26320, NVIDIA driver 621.47 and DLSS SDK 310.5.3. [Benchmark method, repeat spread and internal resolutions](docs/GRAPHICS_DLSS_QUALITY.md#rtx-4070-at-25601440)
+Tested on 21 December 2026 with an Intel Core i7-12700, GeForce RTX 4070 (12 GB), 32 GB RAM, Windows 11 Pro build 26320, NVIDIA driver 621.47 and DLSS SDK 310.5.3. [Benchmark method, repeat spread and internal resolutions](docs/GRAPHICS_DLSS_QUALITY.md#rtx-4070-at-25601440)
 
 ## What you need
 
