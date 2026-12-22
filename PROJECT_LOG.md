@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1685](log/F1685.md) | 2026-12-22 | Merge queue no longer rewrites the log references of the commit before it |
 | [F1684](log/F1684.md) | 2026-12-22 | Check both Washington review panes for simultaneous spectator changes |
 | [F1683](log/F1683.md) | 2026-12-22 | Batched push rewrote another entry's references |
 | [F1682](log/F1682.md) | 2026-12-22 | Race-start mix recorded; race tests stop when the race stops (rows 216, 543) |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1628](log/F1628.md) | 2026-12-20 | Fit new unlocks above the post-race heading |
 | [F1627](log/F1627.md) | 2026-12-20 | Archive the cold OpenCode cockpit captures to the HSE cloud |
 | [F1626](log/F1626.md) | 2026-12-20 | Measure the post-overlap frame budget and native coverage cost |
-| [F1625](log/F1625.md) | 2026-12-20 | Measure hand flag presentation during moving attachments |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

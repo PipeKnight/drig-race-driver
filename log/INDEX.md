@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1685](F1685.md) | 2026-12-22 | Merge queue no longer rewrites the log references of the commit before it |
 | [F1684](F1684.md) | 2026-12-22 | Check both Washington review panes for simultaneous spectator changes |
 | [F1683](F1683.md) | 2026-12-22 | Batched push rewrote another entry's references |
 | [F1682](F1682.md) | 2026-12-22 | Race-start mix recorded; race tests stop when the race stops (rows 216, 543) |

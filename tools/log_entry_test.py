@@ -17,6 +17,9 @@ log_entry.py, then checks:
                this change added to docs/a.md, link included (CRLF kept) and stages it, and leaves docs/b.md
                alone; the check after `rebase --continue` passes. Earlier renumberings only
                printed notes, so docs kept the first number (F1351).
+  batch        the merge queue: a commit that also numbered its entry F4 is cherry-picked onto this
+               one before either is on origin/main. `check --fix` moves the picked entry to F5 and
+               its own mention with it; the first commit's F4 in docs/a.md stays (row 556).
   untracked    an untracked draft log/new-<slug>.md (a session's next entry, placeholder bullet
                still in it) sits in the working tree during that push: `check --fix` passes with
                a "not tracked" note, leaves the draft as it was and does not stage it, and the
@@ -212,6 +215,28 @@ def main():
                 failures.append("renumber: " + "; ".join(problems))
             else:
                 done.append("renumber")
+        if "renumber" in done:
+            # batch: b's queued commit took F4 too; it is picked onto a's unpushed F4
+            (b / "log" / "F0004.md").write_text("F4 Queued from b (2026-11-04, test).\n- four\n", encoding="utf-8")
+            (b / "docs" / "b.md").write_bytes(b"# B\r\n\r\nSee F3.\r\nThen F4.\r\n")
+            tool(b, "index", check=True)
+            git(b, "add", "-A")
+            git(b, "commit", "-qm", "b: F4")
+            git(a, "fetch", "-q", str(b), "HEAD")
+            mine = (a / "docs" / "a.md").read_bytes()
+            git(a, "cherry-pick", "FETCH_HEAD", check=False)
+            r = tool(a, "check", "--fix", "--no-fetch")
+            problems = []
+            if "renumbered F4 -> F5: log/F0005.md" not in r.stdout:
+                problems.append("check --fix: %s" % r.stdout[-400:])
+            if (a / "docs" / "a.md").read_bytes() != mine or b"See F4 " not in mine:
+                problems.append("the first commit's mention changed: %r" % (a / "docs" / "a.md").read_bytes())
+            if (a / "docs" / "b.md").read_bytes() != b"# B\r\n\r\nSee F3.\r\nThen F5.\r\n":
+                problems.append("docs/b.md %r" % (a / "docs" / "b.md").read_bytes())
+            if problems:
+                failures.append("batch: " + "; ".join(problems))
+            else:
+                done.append("batch")
     except RuntimeError as e:
         if str(e) != "stop":
             failures.append(str(e))
@@ -220,7 +245,7 @@ def main():
     if failures:
         print("log_entry_test: FAIL " + " | ".join(failures))
         return 1
-    print("log_entry_test: PASS %d/5: %s" % (len(done), ", ".join(done)))
+    print("log_entry_test: PASS %d/6: %s" % (len(done), ", ".join(done)))
     return 0
 
 
