@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1647](F1647.md) | 2026-12-22 | Move the DLAA thin-coverage CPU cost to the Claude performance session |
 | [F1646](F1646.md) | 2026-12-22 | Virtual race generator |
 | [F1645](F1645.md) | 2026-12-21 | Archive four cold items of local/ to the HSE cloud |
 | [F1644](F1644.md) | 2026-12-21 | Measure 1440p frame rates with static and dynamic car reflections |

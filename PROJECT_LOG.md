@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1647](log/F1647.md) | 2026-12-22 | Move the DLAA thin-coverage CPU cost to the Claude performance session |
 | [F1646](log/F1646.md) | 2026-12-22 | Virtual race generator |
 | [F1645](log/F1645.md) | 2026-12-21 | Archive four cold items of local/ to the HSE cloud |
 | [F1644](log/F1644.md) | 2026-12-21 | Measure 1440p frame rates with static and dynamic car reflections |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1590](log/F1590.md) | 2026-12-18 | Locate unlit grandstand rows separately from roadside spectators |
 | [F1589](log/F1589.md) | 2026-12-18 | Compare time-matched Jarama flag lighting |
 | [F1588](log/F1588.md) | 2026-12-18 | Identify spectator contributions in Shibuya Jarama and Istanbul |
-| [F1587](log/F1587.md) | 2026-12-18 | Ornament select skips quiet parts |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
