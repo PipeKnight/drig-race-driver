@@ -2547,7 +2547,9 @@ mod tests {
     /// tyrestack_white 2276 the owner's phone hit, then braked to a stop,
     /// leaves the broken set unchanged while it stands. Since row 10 the car
     /// stops dead at the stack and the held brake reverses it into another
-    /// one, so the test waits until it is at rest. Before,
+    /// one, so the test waits until it has stood for two seconds (the speed also
+    /// passes zero when the car turns from forward to reverse) and then holds
+    /// it with the handbrake. Before,
     /// pieces resting against the neighbouring stacks broke them at the
     /// 50 N threshold, 83 pieces became 207 with the car at rest.
     #[test]
@@ -2594,8 +2596,10 @@ mod tests {
                         .sum::<f32>()
                         .sqrt()
                 };
-                for _ in 0..600 {
-                    if speed(&multi) < 0.5 {
+                let mut still = 0;
+                for _ in 0..1200 {
+                    still = if speed(&multi) < 0.5 { still + 1 } else { 0 };
+                    if still > 125 {
                         break;
                     }
                     multi.tick(&stop).unwrap();
@@ -2604,11 +2608,22 @@ mod tests {
                 let stopped = broken(&multi);
                 let count = stopped.iter().filter(|b| **b).count();
                 eprintln!("car speed {speed:.3} broken {count}");
-                assert!(speed < 0.5, "{speed}");
+                assert!(still > 125, "{speed}");
                 assert!(stopped[stack] && count >= 2, "{count}");
+                // The handbrake holds the car; a held brake would drive it off
+                // in reverse, into further stacks.
+                let at = |multi: &MultiRuntime| -> [f32; 3] {
+                    std::array::from_fn(|k| f32::from_bits(multi.bodies()[0][0x1d0 / 4 + 12 + k]))
+                };
+                let mut hold = [Controls::default(); 2];
+                hold[0].handbrake = true;
+                let rest = at(&multi);
                 for _ in 0..1200 {
-                    multi.tick(&stop).unwrap();
+                    multi.tick(&hold).unwrap();
                 }
+                let end = at(&multi);
+                let moved = (0..3).map(|k| (end[k] - rest[k]).powi(2)).sum::<f32>().sqrt();
+                assert!(moved < 0.5, "the car left its place by {moved} m");
                 let later = broken(&multi);
                 let more: Vec<usize> = (0..later.len()).filter(|&i| later[i] && !stopped[i]).collect();
                 assert!(more.is_empty(), "broken with the car at rest: {more:?}");

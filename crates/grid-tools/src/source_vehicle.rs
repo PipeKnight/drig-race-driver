@@ -555,6 +555,8 @@ impl Runtime {
         // The default car setup's downforce and drag (F414).
         standard_car::apply_default_downforce_setup(&mut owner);
         standard_car::apply_default_wheel_setup(&mut owner);
+        let shape = car_collision::read(&ned)?;
+        standard_car::cap_suspension_travel(&mut owner, shape.bounds.min[1])?;
         // Running engine on the grid. The native no-input stationary reference
         // (F275 stationary-idle01) holds 232.6573..232.6873, the idle governor
         // target idle*1.01 that the reconstructed post-force stage maintains
@@ -592,7 +594,6 @@ impl Runtime {
         let grid_bytes = read(root, &route.file("grids.pssg"), 256 * 1024 * 1024)?;
         let markers = pssg::read_tree(&grid_bytes)?;
         let marker = grid::read_slot(&markers, slot.as_bytes(), route.subroute())?;
-        let shape = car_collision::read(&ned)?;
         let front_extent = shape.bounds.max[2] + f32::from_bits(owner[0x1638 / 4]);
         let mut cache = rectangle_cull::Cache::default();
         let lateral = formation.lateral(&marker, shape.bounds.max[0])?;
@@ -3736,6 +3737,18 @@ mod default_setup_tests {
                 assert_eq!(words("lac", "slot_09", 2), [0xbac4_9c00, 0xbc8b_4390, 0x3e0f_5c29]);
                 assert_eq!(words("lc7", "slot_00", 0), [0x3c23_d6e0, 0, 0x3e0f_5c29]);
                 assert_eq!(words("lc7", "slot_00", 2), [0, 0, 0x3e0f_5c29]);
+                // +0x4C, capped at the hull bottom plus 0.05 (A0E880).
+                let travel = |stem: &str| -> [f32; 4] {
+                    let car = crate::car::Car::new(stem).unwrap();
+                    let rt =
+                        super::Runtime::load(&root, &crate::route::Route::default(), &car, "slot_00", 200679)
+                            .unwrap();
+                    std::array::from_fn(|i| {
+                        f32::from_bits(rt.state.car.owner.vehicle[(0x1990 + i * 0x150 + 0x4c) / 4])
+                    })
+                };
+                assert_eq!(travel("lac").map(f32::to_bits), [0x3e1d_1d8a; 4]);
+                assert!(travel("lc7").iter().all(|v| (v - 0.0970).abs() < 1e-4), "{:?}", travel("lc7"));
             })
             .unwrap()
             .join()

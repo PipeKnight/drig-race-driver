@@ -362,10 +362,12 @@ the 12-car identity race still classifies all 12 cars. Both identity hashes chan
 F447).
 
 **Open**:
-- Wheel +0x4C (the suspension travel clip): constructed 0.3 in both the original (saved copy
-  +0x2254) and the port, but 0.1534 (Lacetti) and 0.0970 (LC70) on the original's grid. Setup
-  value 12 is 0, so the 0x9C32F0 ride-height loop leaves it alone. No writer was found on the
-  setup path, and the port keeps 0.3 after 300 ticks at rest.
+- Closed: wheel +0x4C (the suspension travel clip), 0.1534 (Lacetti) and 0.0970 (LC70) on the
+  original's grid against the constructed 0.3. The writer is the end of the outer constructor
+  0xA0E880 (0xA0F69D-0xA0F6FB): `min(travel, body +0xED68 + 0.05)` for all four wheels, where
+  +0xED68 is the lowest Y of the `collision_main` hull. The saved copy +0x2254 (0x98EE60,
+  restored by 0x9AD5B0) is taken inside 0xA0C9F0, before the cap, so it stays 0.3. Ported as
+  `standard_car::cap_suspension_travel`; it lowers the travel of all 44 shipped cars.
 - Car +0x1568: 13.37 / 6.35 in the original, 0 in the port, with no 0x9C32F0 write.
 - Wheel +0xBC and +0x140 are non-zero on the original's grid and 0 in the port after 300 ticks.
 - The remaining differences are pointers and runtime loads, which agree within about 1 % after

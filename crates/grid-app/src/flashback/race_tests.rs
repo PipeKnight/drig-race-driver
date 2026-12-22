@@ -63,6 +63,15 @@ fn drive_frame(app: &mut App) {
     frame(app);
 }
 
+/// [`drive_frame`] in a loop that needs the race to go on. A race that ended
+/// (a wrecked player, F1675) never ticks again: fail instead of waiting.
+fn drive_on(app: &mut App, idle: &mut u32) {
+    let before = ticks(app);
+    drive_frame(app);
+    *idle = if ticks(app) > before { 0 } else { *idle + 1 };
+    assert!(*idle < 600, "the race stopped at tick {before}");
+}
+
 fn state(app: &App) -> (Vec<u64>, String) {
     let (cars, mut rest) = digest(app);
     rest.push_str(&format!(" hud={:?}", app.world().resource::<crate::race_hud::HudState>()));
@@ -164,13 +173,14 @@ fn app_for(case: &Case) -> App {
 
 /// Drives `app` to tick `end` with [`keys_for`], doing the case's menu reset.
 fn run(app: &mut App, case: &Case, end: u64, mut each: impl FnMut(&App)) {
+    let mut idle = 0;
     while ticks(app) < end {
         if case.reset_at == Some(ticks(app)) {
             // The confirming frame resets, then ticks.
             menu_reset(app);
             each(app);
         }
-        drive_frame(app);
+        drive_on(app, &mut idle);
         each(app);
     }
 }
@@ -180,7 +190,8 @@ fn check(case: &Case) {
     // restarted car has reached rolling contact and accumulated dirt.
     let checks_dirt = case.route == DONINGTON;
     let now = if checks_dirt { 1700 } else { 900 };
-    let end = now + 400;
+    // The scripted keys wreck the car at Donington near tick 2013.
+    let end = now + if checks_dirt { 200 } else { 400 };
     // Reference: the same inputs, never flashed back.
     let mut reference = app_for(case);
     let mut expected: Vec<Option<(Vec<u64>, String)>> = vec![None; end as usize + 1];
@@ -246,8 +257,9 @@ fn check(case: &Case) {
     assert!(ticks(&app) <= target + 1);
     assert_eq!(Some(state(&app)), expected[ticks(&app) as usize]);
     // The same inputs again: every tick equals the race that never flashed back.
+    let mut idle = 0;
     while ticks(&app) < end {
-        drive_frame(&mut app);
+        drive_on(&mut app, &mut idle);
         let t = ticks(&app);
         assert_eq!(Some(state(&app)), expected[t as usize], "tick {t} after the jump-in to {target}");
     }
