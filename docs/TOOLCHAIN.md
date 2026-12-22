@@ -1046,6 +1046,10 @@ How prepush uses it (`tools/prepush.ps1` header "Test runner"):
 - The step status reads nextest's `Summary [...] N tests run: N passed` line (`(N passed,
   M failed, nextest)`); the pass cache keys on the converted command, so the first gate after the
   switch reruns a step once.
+- `slow-timeout` in the default profile (60 s, 10 periods): a test that hangs is stopped after
+  10 minutes and named in the step status (`[N stopped at the per-test limit: ...]`), and the
+  other tests finish (F1669). Before that one hung test cost a
+  gate its whole 45-minute step limit.
 - The deadline report (`Get-BuildLockHangReport` in build_lock.ps1) also quotes nextest's
   `SLOW [> 60.000s]` lines, which name a hung test as libtest's "has been running for over 60
   seconds" lines do.

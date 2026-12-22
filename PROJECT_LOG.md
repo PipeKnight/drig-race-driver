@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1669](log/F1669.md) | 2026-12-22 | A hanging test is stopped after ten minutes by nextest |
 | [F1668](log/F1668.md) | 2026-12-22 | Builds and tests ran on the efficiency cores: full-speed watcher, quiet mode, gpu yield |
 | [F1667](log/F1667.md) | 2026-12-22 | Race progress follows the route's gates |
 | [F1666](log/F1666.md) | 2026-12-22 | push_main numbers backlog rows, merges symbols.tsv and keeps the queue place |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1612](log/F1612.md) | 2026-12-19 | Drive local wind from passing cars and check a live wake in San Francisco |
 | [F1611](log/F1611.md) | 2026-12-19 | Reduce the GPU cost of sampled transparent replay |
 | [F1610](log/F1610.md) | 2026-12-19 | Keep separate leg results and close paired events once |
-| [F1609](log/F1609.md) | 2026-12-19 | Correct nested foliage transforms and test vehicle wake exposure |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
