@@ -39,6 +39,11 @@ next to two night builds would exceed the memory guard's assumptions.
 .PARAMETER Checkout
 A clean checkout of the revision to seed from (a temporary worktree of main).
 
+.PARAMETER Reuse
+Start from a copy of the live seed, so that only what changed since then compiles
+(a cold seed takes hours). Units no longer used stay in the copy; build without
+-Reuse when seed.json's size has grown too much or the toolchain changed.
+
 .PARAMETER NoAndroid
 Skip steps 4-6.
 
@@ -49,6 +54,7 @@ param(
     [Parameter(Mandatory)] [string]$Checkout,
     [string]$Out = 'C:\cargo-build\seed-next',
     [string]$Live = 'C:\cargo-build\seed',
+    [switch]$Reuse,
     [switch]$NoAndroid,
     [switch]$AndroidOnly,
     [switch]$Swap
@@ -58,11 +64,31 @@ $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
 $Checkout = (Resolve-Path -LiteralPath $Checkout).Path
 if (@(& git -C $Checkout status --porcelain).Count -ne 0) { throw "$Checkout has local changes; seed from a clean checkout" }
 $revision = (& git -C $Checkout rev-parse HEAD).Trim()
+# The third_party crates get fixed file times (tools/vendor_times.ps1), so cargo
+# cannot see that they changed since an earlier revision built into the same -Out.
+$marker = Join-Path $Out 'seed-revision.txt'
 if ((Test-Path -LiteralPath $Out) -and (Get-ChildItem -LiteralPath $Out -Force | Select-Object -First 1)) {
+    $before = if (Test-Path -LiteralPath $marker) { (Get-Content -Raw -LiteralPath $marker).Trim() } else { 'an unknown revision' }
+    if ($before -ne $revision) { throw "build_seed: $Out holds $before, not $revision; delete it first" }
     Write-Output "build_seed: $Out exists; continuing into it (cargo reuses what is there)."
 }
-New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $env:CARGO_BUILD_BUILD_DIR = $Out
+if ($Reuse -and -not (Test-Path -LiteralPath $marker)) {
+    # Leaves out our own crates and the third_party crates that changed.
+    $copy = Join-Path $PSScriptRoot 'seed_build_dir.ps1'
+    Push-Location $Checkout
+    try {
+        & $copy -Source $Live
+        if (-not $NoAndroid) { & $copy -Source $Live -Android }
+    } finally { Pop-Location }
+}
+New-Item -ItemType Directory -Force -Path $Out | Out-Null
+Set-Content -Encoding ascii -LiteralPath $marker -Value $revision
+. (Join-Path $PSScriptRoot 'vendor_times.ps1')
+foreach ($crate in Get-VendorCrates $Checkout $revision) {
+    if (-not $crate.Same) { throw "build_seed: $($crate.Path) holds ignored files; seed from a clean checkout" }
+    Set-VendorTimes $crate.Path
+}
 
 $steps = New-Object System.Collections.Generic.List[object]
 function Step([string]$name, [scriptblock]$body) {
@@ -126,6 +152,7 @@ $bytes = (Get-ChildItem -LiteralPath $Out -Recurse -File -Force | Measure-Object
     rustc = (& rustc --version)
     cargo = (& cargo --version)
     android = (-not $NoAndroid)
+    vendor_times = $true
     steps = $steps
     bytes = $bytes
 } | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 -LiteralPath (Join-Path $Out 'seed.json')

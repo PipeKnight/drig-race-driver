@@ -662,9 +662,11 @@ description is the first header found. Rows with a single file are validators wi
 | test_crash_repro | Run one libtest binary N times in parallel mode and print a crash verdict (F922: the grid-app test process killed by an access violation in a GPU driver). | [test_crash_repro.ps1](test_crash_repro.ps1) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | test_hooks | Self-test of the git hooks (tools/hooks/check_commit.py through .githooks/): real commits in a scratch repository, one per rule, each expected to pass or be refused. | [hooks/test_hooks.py](hooks/test_hooks.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | test_present_jerk | A smooth pass on uneven hand-offs, independent of the Bevy frame counter. | [tests/test_present_jerk.py](tests/test_present_jerk.py) |  |
+| test_seed_build_dir | A seeded build dir keeps unchanged path crates Fresh and never keeps old code. | [tests/test_seed_build_dir.py](tests/test_seed_build_dir.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | test_temporal_audit | Synthetic reverse-Z visibility controls for analyze_temporal_audit history classification. | [test_temporal_audit.py](test_temporal_audit.py) | [TEMPORAL_COLOUR_AUDIT](../docs/TEMPORAL_COLOUR_AUDIT.md) |
 | trace_bundle_files | Lists the GRID files grid-app reads for one bundled Android event (F608, docs/ANDROID.md "Bundle file list"): a desktop run of the event menu and the race, set up as the … | [trace_bundle_files.ps1](trace_bundle_files.ps1) | [ANDROID](../docs/ANDROID.md) |
 | trace_compare | Compare frame-trace logs (frame_stats windows) side by side: FPS, frame-time percentiles, dips by cause, refresh pacing, dynamic resolution, countdown, loading stalls … | [trace_compare.py](trace_compare.py) | [CAR_REFLECTIONS](../docs/CAR_REFLECTIONS.md) |
+| vendor_times | Shared functions: which third_party crates match the build-dir seed, and fixed file times for them. | [vendor_times.ps1](vendor_times.ps1) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | window_check | Interactive window check of the replay and Flashback: records a race, plays it back with the replayed effects, jumps in and races on (F-entry of the replay effects). | [replay_window_check.py](replay_window_check.py) | [REPLAY](../docs/REPLAY.md) |
 
 ## Candidates to retire

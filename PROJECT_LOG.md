@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1650](log/F1650.md) | 2026-12-22 | New worktrees rebuilt Bevy because patched crates looked newer than the seed |
 | [F1649](log/F1649.md) | 2026-12-22 | Android leads from the owner's other porting notes |
 | [F1648](log/F1648.md) | 2026-12-22 | Android performance resumes; Mali race-start crash gets its own row |
 | [F1647](log/F1647.md) | 2026-12-22 | Move the DLAA thin-coverage CPU cost to the Claude performance session |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1593](log/F1593.md) | 2026-12-18 | Row 420 measured: SMAA against DLAA stage split, handed to Codex |
 | [F1592](log/F1592.md) | 2026-12-18 | Reassess desktop Race Day from a clean main snapshot |
 | [F1591](log/F1591.md) | 2026-12-18 | Check the desktop Race Day cycle from Main in one window |
-| [F1590](log/F1590.md) | 2026-12-18 | Locate unlit grandstand rows separately from roadside spectators |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

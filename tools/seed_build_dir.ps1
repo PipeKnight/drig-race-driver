@@ -9,6 +9,9 @@ Every worktree has its own build dir, C:/cargo-build/{workspace-path-hash}
 dependencies do not depend on the build dir or the workspace path, so a copy of
 another checkout's build dir makes those dependencies Fresh. Only our own
 workspace crates (and dependencies whose features or versions differ) rebuild.
+The patched crates in third_party are path crates, which cargo judges by file
+times: those with the seed's content get the seed's fixed times and stay Fresh,
+changed ones are not copied, so they rebuild (tools/vendor_times.ps1).
 See docs/TOOLCHAIN.md, "Build and test cost".
 
 Run it once in a new worktree before the first cargo command:
@@ -86,8 +89,23 @@ if ((Resolve-Path -LiteralPath $Source).Path -eq (Resolve-Path -LiteralPath $dst
 # Never copy our own crates' fingerprints: they match in every worktree, and
 # then only file times decide, so edits older than the seed would be ignored
 # (tools/build_seed.ps1 strips them; this also covers older seeds).
+$seedInfo = $null
+$seedJson = Join-Path $Source 'seed.json'
+if (Test-Path -LiteralPath $seedJson) { $seedInfo = Get-Content -Raw -LiteralPath $seedJson | ConvertFrom-Json }
+. (Join-Path $PSScriptRoot 'vendor_times.ps1')
+$vendor = @(Get-VendorCrates $here $(if ($seedInfo) { $seedInfo.revision }))
+$changed = @($vendor | Where-Object { -not $_.Same } | ForEach-Object { $_.Name })
 $rc = @('/E', '/COPY:DAT', '/DCOPY:T', '/MT:8', '/R:1', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS', '/NP',
-    '/XF', 'seed.json', '/XD', 'incremental', 'grid-formats-*', 'grid-world-*', 'grid-tools-*', 'grid-app-*', 'grid-probes-*')
+    '/XF', 'seed.json', 'seed-revision.txt', '/XD', 'incremental', 'grid-formats-*', 'grid-world-*', 'grid-tools-*', 'grid-app-*', 'grid-probes-*')
+# The same for third_party crates whose content is not the seed's: a checkout
+# older than the seed has older file times, and cargo would keep the seed's code.
+$rc += @($changed | ForEach-Object { "$_-*" })
+if ($changed) { Write-Output "seed_build_dir: third_party crates that differ from the seed and rebuild: $($changed -join ', ')" }
+# Fixed times only with a seed built that way, and never under existing content:
+# artifacts already there recorded the current times.
+if (-not $hasContent -and $seedInfo -and $seedInfo.vendor_times) {
+    foreach ($crate in $vendor | Where-Object { $_.Same }) { Set-VendorTimes $crate.Path }
+}
 if ($Android) {
     $from = Join-Path $Source 'aarch64-linux-android'
     if (-not (Test-Path -LiteralPath $from)) {
