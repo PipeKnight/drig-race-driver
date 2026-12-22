@@ -203,7 +203,7 @@ try {
             if ($LASTEXITCODE -ne 0) { throw "the staged data ($checkStage) failed its desktop run of $checked (trace_bundle_files.ps1 -Stage, log above): regenerate android/events/*.files with tools\trace_bundle_files.ps1, add the file to push_android_data.ps1 (and make_import_manifest.ps1 for the public APK), or find the lookup that missed an unread file" }
         }
     }
-    $features = @(if ($Profile) { '--features', 'profile' } elseif ($Player) { '--no-default-features' })
+    $features = @(if ($Profile) { '--features', 'profile' } elseif ($Player) { '--no-default-features', '--features', 'names' })
     if ($Clippy) {
         & cargo ndk -t arm64-v8a -P 31 clippy --release --lib -p grid-app @features -- -D warnings
         if ($LASTEXITCODE -ne 0) { throw 'cargo ndk clippy failed' }

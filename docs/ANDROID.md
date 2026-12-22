@@ -126,7 +126,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\package_android.ps1
 ```
 
 1. `tools\build_android.ps1 -Player` builds it:
-   - `cargo ndk … build --release --lib -p grid-app --no-default-features`: the player feature set, like the Windows exe (no `dev-tools`, no `profile`);
+   - `cargo ndk … build --release --lib -p grid-app --no-default-features --features names`: the player feature set, like the Windows exe (no `dev-tools`, no `profile`; `names` keeps system names for panic messages, row 514);
    - `gradle assembleRelease` with `versionName` = the workspace version and `versionCode` = X·10000 + Y·100 + Z (0.1.0 → 100), so a newer release installs over an older one;
    - output: the unsigned `local/android/apk/grid-<rev>-player-unsigned.apk` with its `.json`.
 

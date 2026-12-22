@@ -19,7 +19,7 @@ Steps, each skippable:
   prototype  tools\update_prototype.ps1 (source driving + app tests, release build;
              target\release\grid-app.exe, local\playtest\current-build.json).      -NoPrototype
   player     tools\package_desktop.ps1 -OutDir local\release\<time>\player: the player build
-             (--no-default-features --features dlaa unless -WithoutPlayerDlss, target\player\release\grid-app.exe) beside the developer
+             (--no-default-features --features names,dlaa; no dlaa with -WithoutPlayerDlss, target\player\release\grid-app.exe) beside the developer
              prototype, with its notices, zip and SHA256SUMS for checking; never the published
              local\release\vVERSION folder (backlog row 132).                   -NoPlayer
   gate       tools\build_gate.ps1 after building grid-soak (18-24 min); off unless -Gate.

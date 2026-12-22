@@ -94,7 +94,8 @@ tools/package_linux.sh --version 0.1.1 --out OUT --tools TOOLCACHE
 ```
 
 The script builds the player build, `cargo build --release --locked -p grid-app
---no-default-features` (no developer tooling, row 132; `--cargo-args` replaces the feature
+--no-default-features --features names` (no developer tooling, row 132; system names in panic
+messages, row 514; `--cargo-args` replaces the feature
 arguments), with `GRID_BUILD_REVISION` set so `drig --version` prints
 `DRIG <ver> (revision <12 hex>)`, plus `-dirty` for a test package from a changed checkout. It fetches the pinned
 appimagetool 1.9.1 and AppImage type2-runtime 20251108 from their official GitHub releases into

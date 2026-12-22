@@ -35,7 +35,7 @@ python3 -I tools/rebuild_macos.py --keep-cache
 
 `--dry-run` fetches and checks the current main/toolchain/resources/free space
 without compiling. `--code-only` builds the player executable with
-`--no-default-features` and omits original game data. For a coordinated release,
+`--no-default-features --features names` and omits original game data. For a coordinated release,
 `--release-tag vX.Y.Z` fetches and builds that tag, checks the player version,
 and names the image `DRIG-vX.Y.Z-macos-<arch>.dmg`. Use the same tag as the
 other platforms. `--keep-cache` retains

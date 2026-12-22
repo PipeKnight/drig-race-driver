@@ -8,7 +8,7 @@ DRIG-vVERSION-LICENSES.txt (every licence notice in one file), the RecompLaunche
     powershell -NoProfile -ExecutionPolicy Bypass -File tools\package_desktop.ps1 -NoBuild
 
 Builds `cargo build --release --locked -p grid-app --bin grid-app --no-default-features
---features dlaa --target-dir target\player` under the machine-wide build lock (its own target dir, so the player exe
+--features names,dlaa --target-dir target\player` under the machine-wide build lock (its own target dir, so the player exe
 target\player\release\grid-app.exe never replaces the developer build target\release\grid-app.exe;
 backlog row 132) with GRID_BUILD_REVISION set to the checkout's revision (12 hex digits,
 "-dirty" when the work tree has changes), then writes the release files into the MAIN checkout's
@@ -61,7 +61,8 @@ if ($dirty) { $revision += '-dirty' }
 
 . (Join-Path $PSScriptRoot 'desktop_dlaa.ps1')
 $runtime = $null
-$features = @()
+# `names`: a player's panic log names the failing system and resource (row 514).
+$features = @('--features', 'names')
 if ($WithoutDlss) {
     if ($DesktopDlaaConfig) { Fail 'choose -WithoutDlss or -DesktopDlaaConfig' }
 } else {
@@ -72,7 +73,7 @@ if ($WithoutDlss) {
         Fail 'provide -DesktopDlaaConfig or local/dlaa/desktop-dlaa.json, or use -WithoutDlss for an SDK-free package'
     }
     $runtime = Get-DrigDesktopRuntime $DesktopDlaaConfig
-    $features = @('--features', 'dlaa')
+    $features = @('--features', 'names,dlaa')
 }
 
 # The player build has its own final folder; intermediates stay in the shared build-dir.

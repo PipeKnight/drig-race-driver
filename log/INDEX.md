@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1658](F1658.md) | 2026-12-22 | Player builds name the failing system in a panic |
 | [F1657](F1657.md) | 2026-12-22 | Race-start crash on Mali-G68: render systems without GPU preprocessing |
 | [F1656](F1656.md) | 2026-12-22 | Track prop hit, break and uproot sounds (row 384) |
 | [F1655](F1655.md) | 2026-12-22 | Lap timing every layout |
