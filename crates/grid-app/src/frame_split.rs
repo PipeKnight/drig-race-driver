@@ -1473,9 +1473,18 @@ fn view_marker<const K: u8>(
         && camera.order == 0
         && let Some(shared) = &shared
         && let Ok(spatial) = scaled.get(entity)
-        && spatial.split_commands(K == K_C3_TRANSPARENT)
     {
-        shared.split_for_parallel_finish();
+        // G497. Finish the opaque draws while recording transparency.
+        // Reuse the cockpit boundary and keep its deferred fallback.
+        let started = cfg!(target_arch = "aarch64")
+            && K == K_C3_TRANSPARENT
+            && type2
+            && spatial.overlap_opaque()
+            && overlap_enabled(true)
+            && ctx.split_view_encoder_with_overlap(true);
+        if !started && spatial.split_commands(K == K_C3_TRANSPARENT) {
+            shared.split_for_parallel_finish();
+        }
     }
     {
         let mut e = ENC.lock().unwrap_or_else(|e| e.into_inner());

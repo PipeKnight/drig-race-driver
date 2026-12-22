@@ -2724,6 +2724,32 @@ pub fn write_indirect_parameters_buffers(
     let render_queue = &*render_queue;
     ComputeTaskPool::get().scope(|scope| {
         for phase_indirect_parameters_buffers in indirect_parameters_buffers.values_mut() {
+            // DRIG G497. On Apple silicon the eight writes are often
+            // capacity checks or short copies. Parallelize across phases
+            // and keep both mesh classes of one phase on the same worker.
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            {
+                static GROUP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                if *GROUP.get_or_init(|| {
+                    std::env::var_os("GRID_METAL_GROUP_INDIRECT").is_none_or(|v| v != "0")
+                }) {
+                    scope.spawn(async move {
+                        #[cfg(feature = "trace")]
+                        let _span = bevy_log::info_span!("indirect_phase").entered();
+                        let indexed = &mut phase_indirect_parameters_buffers.indexed;
+                        let plain = &mut phase_indirect_parameters_buffers.non_indexed;
+                        indexed.indirect_draw_parameters.write_buffer(render_device);
+                        plain.indirect_draw_parameters.write_buffer(render_device);
+                        indexed.cpu_metadata.write_buffer(render_device, render_queue);
+                        plain.cpu_metadata.write_buffer(render_device, render_queue);
+                        plain.gpu_metadata.write_buffer(render_device);
+                        indexed.gpu_metadata.write_buffer(render_device);
+                        indexed.batch_sets.write_buffer(render_device, render_queue);
+                        plain.batch_sets.write_buffer(render_device, render_queue);
+                    });
+                    continue;
+                }
+            }
             scope.spawn(async {
                 #[cfg(feature = "trace")]
                 let _span = bevy_log::info_span!("indexed_data").entered();

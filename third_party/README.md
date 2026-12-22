@@ -170,6 +170,13 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
 supplies its layout entry. Its count is always scalar. Reapply with the corresponding
 `bevy_pbr` allocator change below until upstream supports one shared buffer per slab.
 
+### Indirect parameters by render phase (G497)
+
+In `bevy_render/src/batching/gpu_preprocessing.rs`, group the eight independent buffer
+writes of one phase on Apple silicon Macs. Keep the existing scope and its completion
+barrier. Recheck all eight writes on upgrade and compare against
+`GRID_METAL_GROUP_INDIRECT=0` with the GPU test in `crates/grid-app/tests/bin_buffer_upload.rs`.
+
 ## wgpu-core 29.0.4
 
 - Upstream: crates.io `wgpu-core` 29.0.4, crate sha256
@@ -429,6 +436,9 @@ before dropping any of these changes.
 
 ### wgpu-hal paired Metal presentation
 
+- G497. Detect one then three 120 Hz refreshes in contiguous presentation callbacks.
+  Allow the next pair to finish one refresh earlier. Keep the usual bounds when
+  feedback is stale or incomplete. See [measurements and limitations](../docs/GRAPHICS_ARCHITECTURE.md#metal-worker-waits-and-display-cadence-g497).
 - G492. In `src/metal/cadence.rs`, keep the normal two-period deadline after
   a single 120 Hz catch-up interval. See the [paired drives](../docs/GRAPHICS_ARCHITECTURE.md#cockpit-allocations-and-metal-catch-up-intervals-g492)
   and the clock tests included by `crates/grid-app/tests/metal_passes.rs`.

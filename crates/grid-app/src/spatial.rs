@@ -204,10 +204,17 @@ impl Spatial {
         }
     }
 
-    pub(crate) fn split_commands(&self, before_transparent: bool) -> bool {
+    fn split_setting() -> Option<&'static str> {
         static SETTING: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-        let setting = SETTING.get_or_init(|| crate::dev::var("GRID_METAL_SPLIT").ok());
-        self.split_at(before_transparent, setting.as_deref())
+        SETTING.get_or_init(|| crate::dev::var("GRID_METAL_SPLIT").ok()).as_deref()
+    }
+
+    pub(crate) fn split_commands(&self, before_transparent: bool) -> bool {
+        self.split_at(before_transparent, Self::split_setting())
+    }
+
+    pub(crate) fn overlap_opaque(&self) -> bool {
+        self.overlap_prepass() && Self::split_setting() != Some("0")
     }
 
     pub(crate) fn temporal_failed(&self) -> bool {
@@ -880,7 +887,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_supported_packed_temporal_interior_splits_by_default() {
+    fn only_a_supported_packed_temporal_interior_defers_a_split_by_default() {
         let mut images = Assets::<Image>::default();
         let size = UVec2::splat(32);
         let mut fx = Spatial::new(default(), size, &mut images, None, true);

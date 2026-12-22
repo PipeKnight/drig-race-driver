@@ -1384,6 +1384,53 @@ Run Donington AB, BA, BA, AB and Istanbul BA, AB, AB, BA. Follow with AB, BA on 
 
 **Visual checks.** Separate 1,910-tick runs using the G494 capture protocol. Each of the 29 pairs per circuit matched the tick, interpolation, view and logged vehicle and camera poses. Median 8×8 luminance SSIM over rows 400–1887 was 0.98808 on Donington and 0.98757 on Istanbul. The rear view showed some brightness differences in the sky and bodywork on Istanbul at tick 1441. Both mirrors showed scenery at tick 1500. No missing track textures were apparent in the inspected frames. This does not establish exact parity in motion or on other platforms. Check Vulkan, DX12 and mobile GPU limits separately.
 
+#### Metal worker waits and display cadence (G497)
+
+**Trace.** Initial screening on `bec3c436`, arm64 release on M4, AC power, macOS 15.7.7, Rust 1.99.0, Bevy 0.19.1, wgpu 29.0.4. Correlate each view with its simulation tick at extract, each encoder finish with its worker's wall and thread CPU clocks, the main queue commit with the corresponding GPU completion, and each drawable with its actual presentation callback. Measure the join from entering the pending buffer collection to its return. A negative start offset means the last job to finish had already started. Do not add concurrent worker durations to frame time.
+
+In the first Istanbul control (`d9f71035dd85`), the join averaged 1.775 ms. The last job started 0.002 ms after entry on average, took 1.756 ms including 1.694 ms on CPU, and left 0.017 ms until return. The common cost was finishing commands. Raising thread priority would not remove that work. At tick 2619, however, the display interval reached 37.5 ms with a 1.20 ms join. The mesh stage alone took 22.56 ms. At tick 2683 resource preparation took 17.76 ms and the join took 1.97 ms.
+
+**Changes under test.**
+
+- Start finishing opaque draws on the compute pool before recording transparency in the primary packed Temporal view on Apple silicon. Keep the existing command order, single submission and cockpit fallback. Respect `GRID_VIEW_OVERLAP=0`, `GRID_METAL_SPLIT=0`, parallel finish and the scaler's live fallback state.
+- Group eight indirect buffer writes per phase into one worker task on Apple silicon Macs. Keep separate phases parallel. `GRID_METAL_GROUP_INDIRECT=0` restores the per-buffer path.
+- In the paired Metal clock, detect a single 120 Hz refresh followed by three in the two latest measured intervals ending at k−2. If k−1 takes one refresh again, the old deadline can force k to take three. Allow k one refresh earlier only for that sequence. Use the existing 0.7 ms allowance and the same validity and deadline bounds. Keep G492 for a lone catch-up. Test the clock with `cargo test --release -p grid-app --test metal_passes cadence`.
+
+**Screening.** Starting work before transparency shortened the join but by itself increased the share of intervals above 16.67 ms on Istanbul from 21.2% to 26.2%. Disabling paired presentation reached 60.22 FPS with 31% over budget. Reject that trade. Also omit earlier finish at view end, changing which job the joining thread runs, a cut before postprocessing and grouping per-view instance uploads. Short individual trials guide selection only.
+
+**After merging main.** Use `dde346ff` (includes `9cc0a46d`) and one temporary instrumented release `7b2b26c23c9a` with run-time selection. The new crowd, damage and detail changes are present in every arm. Follow G495 with BMW 320si, 11 opponents, seed `0x5eed`, muted fullscreen Enhanced, Temporal 1512×945 to 3024×1890, FIFO depth two, automatic pacing, 120 Hz, F9. Each drive runs 5,400 simulation ticks on autopilot. Change camera at 180 and every 360 ticks thereafter, look back for 60 ticks every 360 starting at 360. Use display intervals at ticks 100–5350. Count from seven ticks before to 62 after each change, look and return. Pool stage samples over ticks 500–5350. Average the seven per-drive display FPS values. GPU span includes presentation and CPU to commit excludes acquisition. Extra probes and the camera script run in both arms and are absent from the shipped code.
+
+A is the merged baseline, B combines all three changes, C omits early opaque finish from B and U disables mapped material batching in B. Run Donington ABU, AB, BA, UBA, BCA, CAB, ABC and Istanbul UBA, BA, AB, ABU, ACB, BAC, CBA. All 38 completed drives had matching terminal states per track, 15 camera changes and 14 rear views each, no reported focus loss, and valid GPU and display records in the measured window. Two interrupted Istanbul C attempts lost focus and were rerun. Keep every completed pair including the slowest. A repeated pair below means four consecutive intervals of 8.33, 25, 8.33 and 25 ms rounded to the nearest 1/240 s. Overlapping occurrences count.
+
+| Metric, A → B | Donington | Istanbul Park |
+| --- | ---: | ---: |
+| Mean display FPS | 58.74 → 58.13 | 58.66 → 58.73 |
+| Median drive FPS | 58.75 → 58.86 | 58.53 → 58.68 |
+| CPU to commit mean ms | 8.58 → 8.39 | 8.42 → 8.16 |
+| CPU to commit pooled p99 ms | 14.54 → 18.75 | 13.96 → 14.57 |
+| Indirect parameter writes mean ms | 0.219 → 0.155 | 0.237 → 0.150 |
+| Join mean ms | 1.721 → 1.329 | 1.617 → 1.237 |
+| Join p99 ms | 3.475 → 2.921 | 3.264 → 2.600 |
+| Sum of encoder CPU times mean ms | 4.61 → 4.78 | 4.39 → 4.65 |
+| GPU span mean ms | 17.51 → 17.41 | 17.57 → 17.36 |
+| GPU span p99 ms | 22.52 → 22.28 | 22.47 → 22.39 |
+| Acquire to display p95 ms | 40.81 → 40.56 | 40.81 → 39.20 |
+| Repeated short/long pairs | 1,650 → 91 | 1,110 → 24 |
+| Intervals over 16.67 ms | 7,664/34,520 → 6,181/34,205 | 7,909/34,307 → 6,348/34,352 |
+| Intervals over 29 ms | 115 → 233 | 161 → 94 |
+| Over 29 ms around switches | 37/6,915 → 42/6,867 | 18/6,878 → 20/6,865 |
+| Over 29 ms around look and return | 19/11,993 → 64/11,873 | 58/11,934 → 24/11,944 |
+| Worst camera interval ms | 37.50 → 37.50 | 70.83 → 41.67 |
+| Camera GPU spans over 25 ms | 30 → 26 | 30 → 20 |
+
+**Decision and regressions.** Keep B for the shorter join in all 14 pairs, lower mean CPU to commit in 12, and fewer missed 60 Hz intervals overall on both circuits. It spends more total worker CPU to overlap work. The FPS and long-frame results depend on the run. Donington had 16/8/14/14/56/2/5 → 171/7/7/29/3/5/11 intervals over 29 ms. In B's first drive the mesh stage exceeded 5 ms 110 times and preparation did so 52 times. This coincided with 53.37 FPS. Background load varied, with no external process samples for this drive, so attribution remains open. Istanbul had 9/10/6/8/79/40/9 → 18/6/18/16/0/29/7. Its median drive actually had more such intervals (9 → 16). The aggregate improvement mainly came from two severe baseline runs. Neither result establishes stable 60 FPS.
+
+**Controls.** In the last three rounds, C → B changed mean CPU to commit from 8.53 → 7.91 ms on Donington and 8.43 → 7.80 on Istanbul. Join time fell from 1.73 → 1.28 and 1.64 → 1.21 ms. C → B had 59 → 19 and 26 → 36 intervals over 29 ms. In rounds one and four only, U → B had 20 → 200 on Donington and 130 → 34 on Istanbul. Both comparisons include severe slowdowns. No consistent case for reversing G496 or for a circuit-specific switch. Keep row 512 open for cross-platform checks.
+
+**Remaining stalls.** Only one of Istanbul B's 94 long intervals coincided with a join over 5 ms. In 39 the gap between main commits exceeded 25 ms. At tick 3096 a 41.67 ms interval had 14.60 ms in the mesh stage, 0.60 ms at join and a 46.5 ms commit gap. In other frames the GPU was ready in time. In the first Istanbul A of the three-way comparison, 55 of 79 long intervals had GPU completion within 16.67 ms of the previous presentation. Next, time individual mesh and instance upload workers, record off-CPU intervals and compare under matched external load. Separate late commits from drawable delays after GPU completion. Retest the bumper-to-bonnet transition and rear returns before claiming a tail fix.
+
+**Images.** Separate 1,910-tick runs following G494. Check 29 matched ticks per track including camera changes, rear views and returns. Compare the logged poses and interpolation and require a positive presentation interval at each sampled tick. The first Istanbul B lost presentation records after tick 1757 and produced five black captures. Cause unknown. Both repeat drives produced all 29 valid samples. Median 8×8 luminance SSIM over rows 400–1887 was 0.98706 on Donington and 0.98831 and 0.98844 in the Istanbul repeats. Slight brightness differences were visible in the rear view at Istanbul tick 1440. Spoiler and track geometry remained visible there and the smoke was present at tick 1860. These samples cannot rule out intermittent faults.
+
 ### 5. Acquire the drawable later only if the trace warrants it
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.

@@ -24,19 +24,29 @@ impl History {
         if !(interval > 0.0 && interval < 0.028 && last <= now && now - last < 0.032) {
             return None;
         }
-        // Dampen the alternating short/long pattern. Move the pair by at
-        // most 2 ms and allow 0.7 ms for rounding to the display boundary.
         const PERIOD: f64 = 1.0 / 60.0;
+        const SLACK: f64 = 0.0007;
+        // DRIG G497. After one refresh then three at 120 Hz, k-1 can
+        // already be catching up in one refresh. A four-refresh pair
+        // would force k to take three again. Permit it after two instead.
+        // Require both intervals. A lone late frame keeps bounded feedback.
+        let alternating = (interval - 1.5 * PERIOD).abs() < SLACK
+            && id
+                .checked_sub(4)
+                .and_then(|i| self.timestamp(i))
+                .is_some_and(|earlier| (before - earlier - 0.5 * PERIOD).abs() < SLACK);
         // DRIG G492. A catch-up frame can occupy just one 120 Hz refresh.
         // Adding 2 ms then puts the next pair past its intended boundary,
         // repeating a long frame followed by two short ones. Keep the
         // normal pair target for a single refresh (with timestamp jitter).
-        let correction = if interval <= 0.009 {
+        let correction = if alternating {
+            -0.5 * PERIOD
+        } else if interval <= 0.009 {
             0.0
         } else {
             ((PERIOD - interval) * 0.45).clamp(-0.002, 0.002)
         };
-        let target = last + 2.0 * PERIOD - 0.0007 + correction;
+        let target = last + 2.0 * PERIOD - SLACK + correction;
         (target > now && target < now + 0.026).then_some(target)
     }
 }
@@ -73,6 +83,35 @@ mod tests {
             let target = h.deadline(13, 1.013).unwrap();
             assert!((target - (1.0 + 2.0 * period - 0.0007)).abs() < 1e-10);
             assert_eq!(h.deadline(13, target), None);
+        }
+    }
+
+    #[test]
+    fn one_then_three_refreshes_break_the_repeating_pair() {
+        for (short, long) in [(1.0 / 120.0, 0.025), (0.0088, 0.0246)] {
+            let mut h = History::default();
+            h.record(10, 1.0 - long - short);
+            h.record(11, 1.0 - long);
+            h.record(12, 1.0);
+            let target = h.deadline(14, 1.010).unwrap();
+            assert!((target - 1.0243).abs() < 1e-10);
+            assert_eq!(h.deadline(14, target), None);
+        }
+    }
+
+    #[test]
+    fn longer_cadence_or_a_stale_slot_keeps_normal_feedback() {
+        for (id, short, long) in [
+            (10, 1.0 / 60.0, 0.025),
+            (10, 1.0 / 120.0, 0.022),
+            (6, 1.0 / 120.0, 0.025),
+        ] {
+            let mut h = History::default();
+            h.record(id, 1.0 - long - short);
+            h.record(11, 1.0 - long);
+            h.record(12, 1.0);
+            let target = h.deadline(14, 1.010).unwrap();
+            assert!((target - (1.0 + 2.0 / 60.0 - 0.0007 - 0.002)).abs() < 1e-10);
         }
     }
 

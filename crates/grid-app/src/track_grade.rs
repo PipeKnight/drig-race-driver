@@ -333,15 +333,17 @@ pub(super) struct StaticTimeline {
     pub day_fraction: f64,
 }
 
+type EffectView<'w> = (
+    Entity,
+    &'w TrackGrade,
+    Option<&'w EffectUniform>,
+    Option<(&'w Camera, &'w GlobalTransform, &'w PreviousViewData)>,
+);
+
 #[expect(clippy::too_many_arguments)] // Separate camera, adaptation and image resources.
 fn set_effect(
     mut commands: Commands,
-    views: Query<(
-        Entity,
-        &TrackGrade,
-        Option<&EffectUniform>,
-        Option<(&Camera, &GlobalTransform, &PreviousViewData)>,
-    )>,
+    views: Query<EffectView>,
     cameras: Option<Res<crate::camera::Cameras>>,
     replay: Option<Res<crate::replay::Replay>>,
     history: Option<Res<history::History>>,
@@ -899,15 +901,17 @@ fn prepare_scene(
     images.prepared_frame = Some(frame.0);
 }
 
+type DrawView<'w> = (
+    RenderView<'w>,
+    Option<&'w ViewPrepassTextures>,
+    &'w Msaa,
+    Option<&'w MainPassResolutionOverride>,
+    Option<&'w ViewDepthTexture>,
+);
+
 #[expect(clippy::too_many_arguments)] // Keep the pipeline and render-target borrows separate.
 fn draw(
-    view: ViewQuery<(
-        RenderView,
-        Option<&ViewPrepassTextures>,
-        &Msaa,
-        Option<&MainPassResolutionOverride>,
-        Option<&ViewDepthTexture>,
-    )>,
+    view: ViewQuery<DrawView>,
     pipeline: Res<Pipeline>,
     cache: Res<PipelineCache>,
     uniforms: Res<ComponentUniforms<EffectUniform>>,
