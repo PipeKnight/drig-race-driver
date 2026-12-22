@@ -234,7 +234,9 @@ In a developer build any other flag selects the developer command line (`--menu`
 
 The `dev-tools` Cargo feature of grid-app is on by default. The owner's builds, the launchers, the APK scripts and `tools\prepush.ps1` therefore keep all tools. The Windows player build disables developer tools and enables NVIDIA reconstruction:
 
-    cargo build --release --locked -p grid-app --bin grid-app --no-default-features --features dlaa
+    cargo build --release --locked -p grid-app --bin grid-app --no-default-features --features names,dlaa
+
+Every player build (Windows, Linux, macOS, the player APK) also enables `names`, so a panic in a player's log names the system and the resource that failed (row 514).
 
 Video → Anti-aliasing saves manual choices, including SMAA, for the next race. Auto removes the key. Older versions also omitted the key for SMAA, so those profiles now use Auto. Select SMAA again to keep it on RTX. Controlled captures and diagnostic runs retain their existing defaults.
 

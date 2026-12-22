@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1658](log/F1658.md) | 2026-12-22 | Player builds name the failing system in a panic |
 | [F1657](log/F1657.md) | 2026-12-22 | Race-start crash on Mali-G68: render systems without GPU preprocessing |
 | [F1656](log/F1656.md) | 2026-12-22 | Track prop hit, break and uproot sounds (row 384) |
 | [F1655](log/F1655.md) | 2026-12-22 | Lap timing every layout |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1601](log/F1601.md) | 2026-12-19 | Check near foliage eligibility and respect tree detail in scene LOD |
 | [F1600](log/F1600.md) | 2026-12-19 | Remove pause and quota notes from the owner queue; platform orders stay out of the repository |
 | [F1599](log/F1599.md) | 2026-12-19 | Withdraw owner queue Q60: the weekly-limit pause covers Claude sessions only |
-| [F1598](log/F1598.md) | 2026-12-19 | Stream local crowd reactions to vehicle impacts |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

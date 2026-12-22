@@ -61,7 +61,7 @@ jobs:
           test "$(uname -m)" = arm64
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
           export GRID_BUILD_REVISION=$(git rev-parse --short=12 HEAD)
-          cargo build --release --locked -p grid-app --bin grid-app --no-default-features
+          cargo build --release --locked -p grid-app --bin grid-app --no-default-features --features names
           target=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
           "$target/release/grid-app" --version | grep -Fx "DRIG $version (revision $GRID_BUILD_REVISION)"
           python3 -I tools/build_macos.py --no-build --binary "$target/release/grid-app" \

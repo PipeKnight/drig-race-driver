@@ -6188,7 +6188,7 @@ schedules itself, the same way, to time each. Every window of frames it prints:
   frame, and `main_mesh_source window=N rank= modified= entities= name=`: the meshes modified
   most often, with the entities showing them and the first one's name path.
 
-Release builds carry no system names. `cargo build --release -p grid-app --features names`
+Developer release builds carry no system names (player builds do since row 514). `cargo build --release -p grid-app --features names`
 (Bevy's `debug` feature only) of the same revision, run with `GRID_MAIN_SYSTEM_NAMES=1` and the
 same settings and environment (`GRID_PERF_TIMING` adds systems), prints
 `main_system_name <schedule>/#<index> <path>` and exits.

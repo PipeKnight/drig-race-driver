@@ -25,7 +25,7 @@ RUNTIME_URL=https://github.com/AppImage/type2-runtime/releases/download/20251108
 RUNTIME_SHA256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
 
 # Player build by default (row 132): without the dev-tools feature, as tools/package_desktop.ps1.
-version=""; out=""; tools=""; build=1; allow_dirty=0; cargo_args="--no-default-features"
+version=""; out=""; tools=""; build=1; allow_dirty=0; cargo_args="--no-default-features --features names"
 while [ $# -gt 0 ]; do
     case "$1" in
         --version) version=$2; shift 2 ;;

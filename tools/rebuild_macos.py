@@ -157,7 +157,7 @@ def build(args, runner):
             compile_cmd = [*cargo, "build", "--locked", "--release", "--target", host,
                            "-p", "grid-app", "--bin", "grid-app"]
             if args.code_only:
-                compile_cmd.append("--no-default-features")
+                compile_cmd += ["--no-default-features", "--features", "names"]
             job.run(compile_cmd, cwd=source, env=env)
             binary = target / host / "release/grid-app"
             job.run([binary, "--help"], cwd=source, env=env)
