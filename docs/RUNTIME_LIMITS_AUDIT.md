@@ -201,7 +201,7 @@ Score = likelihood (H 3, M 2, L 1) × impact. Impact: race freeze or crash 3, wr
 | R21 | **[Resolved by F434: engines and tyres stay audible until the race is frozen]** **All engine audio is muted after the player finishes,** including AI cars still racing. | D28 | H | audio | 3 | n/a | yes |
 | R22 | **Debris pool full: the newest particles are dropped.** Debris and smoke keep two separate 12 000 pools, sized from a config value the exe never reads. | D23 | M | cosmetic | 2 | 80 systems, new ones refused | yes |
 | R23 | **Tyre smoke uses 80 system slots:** exactly full at 20 cars × 4 wheels. Whether the original's debris systems share this pool is not established. | C42, D25 | L (20 cars) | cosmetic | 1 | 80, refuse [V] | 20 |
-| R24 | **Race progress uses a global nearest-point projection,** so a car far off the line can jump in progress and an AI can be marked finished early. | C28 | L | wrong result | 2 | — | yes |
+| R24 | **Fixed (F1667): gate tracker as the original, docs/RESET_AND_RESPAWN_RESEARCH.md 3.2.1.** Was: **race progress uses a global nearest-point projection,** so a car far off the line can jump in progress and an AI can be marked finished early. | C28 | L | wrong result | 2 | — | yes |
 | R25 | **[Resolved by F435: 0x73F330 ported, see D24]** **Skid-strip stealing takes the farthest finished strip;** the original takes the farthest active one. | D24 | — | cosmetic divergence | 1 | 73E430 [V] | — |
 | Latent | **Unsupported original states** that would freeze at once when ported: respawn, nitro, manual clutch, handling notification receivers, pending deformation rebuild or observers. | B10, B11, B13, B25, B29, B30 | None today; H when ported | freeze | — | supported by the original | — |
 
@@ -348,7 +348,7 @@ IDs match the per-area work tables. Rows were grouped when several guards share 
 | C25 | `ai_driver.rs:111-131` | 0 links → index panic; non-loop | panic / startup Err | no | point-to-point routes | data sanity |
 | C26 | `ai_driver.rs:213-236` | hinted projection searches ±8 segments | silent | yes | L | authored |
 | C27 | `ai_driver.rs` `retire_test`, `main.rs` opponent loop | ~~latched Retire only brakes; standings never retire it~~ closed (F620, F755): the removal request retires it (AUTHORED timing) | — | yes | None | original retire timer 0x77E3B0 ported |
-| C28 | `race.rs:87-89,175-188` | global nearest-point progress | silent wrong order or finish | yes | L | authored |
+| C28 | `race.rs:87-89,175-188` | global nearest-point progress (fixed, F1667) | silent wrong order or finish | yes | L | authored |
 | C29–C30 | `race.rs:214-259` | index and `zip` invariants | panic/silent | — | None | invariant |
 | C31–C34 | `source_vehicle.rs:444,843`, `multi.rs:276,329` | pool reservation, `checked_sub`, ignored reset Err, wheel pool exhausted | startup Err/pause | — | None | authored |
 | C35 | `multi.rs`/`apply` shape pushes | shapes > 513 | pause | yes | None on Donington; route | port (513 adapter) |
@@ -514,7 +514,7 @@ The original plan for this group follows.
 ### S6. Race layer and field size (R08, R13, R23, R24)
 
 - Retire latched-Retire AI cars in the standings (C27), using the original retire-timer semantics at 0x77E3B0.
-- Compute opponent progress from the AI driver's hinted segment instead of a global nearest point (C28).
+- Done (F1667): race progress follows the route's gates as the original (C28).
 - Allow up to 20 cars (original race manager and car manager capacity): raise the `MultiRuntime` and `--opponents` caps only after S1 and S2. Then check the tyre smoke 80-system budget (exactly full at 20) and whether the original's debris systems share that pool, and fix livery cycling (D14).
 
 ### S7. App input, audio and effects (R12, R20, R21, R22, R25)

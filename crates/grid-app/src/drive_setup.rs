@@ -267,6 +267,11 @@ pub(crate) fn start_driving(
                     }
                 }
             };
+            // The race distances come from the route's progress line.
+            let standings = match grid_tools::race::track_line(root, route, &progress)? {
+                Some(track) => standings.with_track(&ai.line, &track, &positions),
+                None => standings,
+            };
             // Lap races run the marshals' rules (race_start, serious_incident,
             // end_race); point-to-point runs have no flags [I].
             let flags = match run_finish {

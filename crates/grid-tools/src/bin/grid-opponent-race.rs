@@ -294,6 +294,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 demolition,
             )?)
     };
+    if let Some(track) = grid_tools::race::track_line(root, &route, &progress)? {
+        standings = standings.with_track(&data.line, &track, &positions_of(&multi));
+    }
     let race_laps = if open { 1 } else { race_laps };
     // Marshal flags of a lap race (grid_tools::race_flags): every raised flag
     // is printed; the race starts at tick 0 here.

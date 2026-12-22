@@ -135,8 +135,8 @@ The target trackpos (0x5EC0E0) [V]:
   reset at its own current trackpos.
 
 The tracker line [V]: the route is the `progress_track.xml` route, **not the AI racing
-line**. 0x915100 updates the record each frame: rec+0x20 = the vehicle position
-(0x90CA00). 0x912980 places a trackpos: rec+0x30 = the lerp of the neighbouring points'
+line**. 0x914CF0 (from the manager update 0x9171B0) updates the record each tick (3.2.1);
+0x915100 is its initialisation. 0x912980 places a trackpos: rec+0x30 = the lerp of the neighbouring points'
 positions (point +0x10, distance +0x34); rec+0x40 = the lerp of their horizontal unit
 directions to the next point (point +0x20, 0x909C00), negated on a reversed route.
 
@@ -144,6 +144,25 @@ No time penalty is applied anywhere on this path [V], and wrong way (0x5F7880) o
 the `osd_wrong_way` warning; it never requests a reset. The still-and-tilted detector
 (3.1) is the only automatic trigger: being off the track, below a kill plane or stuck
 upright does not reset the player.
+
+#### 3.2.1 How the trackpos follows the car [D] (F1667)
+
+- Every tick 0x914A00 stores the position and the previous trackpos, then steps the record's
+  pair of gates, last passed (+0x04) and next (+0x08), in 0x914430. If the car is past the next
+  gate the pair moves on by one. If it is then behind the last gate the pair moves back by one.
+  So it moves at most one gate each way per tick.
+- "Past" (0x9131B0) is the side of the gate's vertical plane in the travel direction, 0 or more.
+  The gate's width is not tested. The next and previous gate (0x90C7E0, 0x90C780) wrap only on a
+  closed track; beyond an open track's ends there is none.
+- 0x913DD0 interpolates the trackpos between the two gates by t = d1 / (d1 + d2), the horizontal
+  distances to their planes. Without a last gate it is the next gate's trackpos, without a next
+  gate the last one's.
+- The whole track is searched only when a car is created, restarted, gridded or placed
+  (0x9150B0, 0x915100 -> 0x914B00): the nearest progress **point**, then the gates around it
+  (0x912730), then one step as above.
+
+So a car next to another stretch of the track keeps its own distance, however far off its line
+it is. The race order (0x908CF0) uses this distance.
 
 ### 3.3 Placement 0x9145D0 [V]
 
@@ -166,6 +185,21 @@ The call is `0x9145D0(this = race+0x1040 trackers, vehicle, &trackpos, 1, 1, spe
      uses 10000);
    - pose set again, then velocity = speed × forward = 0;
    - every wheel's spin = speed / radius = 0, and the gear chosen again for that speed.
+
+Around step 4 the car leaves the world and comes back [D] (F1667):
+
+- before it, 0x9DE090(1) moves the body to (100000, −100000, 0) with zero velocities and marks
+  the vehicle as taken out (+0x2E68);
+- after it, 0x9AD330 moves the car's part bodies along (0x9A7770), sets +0x156C = 1 and
+  +0x8C = 0xF, and calls **0x9983E0**: the suspension context (+0x3D0) forgets the floor height
+  (+0x68/+0x6C) and bump (+0x7C/+0x80) of each wheel, +0x150 and its valid byte +0x5D0.
+  While that byte is set, the next suspension step moves the wheel travel (+0x40), its speed
+  (+0x3C) and the last floor by the change of pose since the last step, so a placement
+  without the clear turns the way from the old spot to the new one into suspension travel.
+
+The grid placement 0x915270 has the same bracket. The reset job also calls the car reset
+0xA09CE0(1) first (engine, gears, wheel histories, the suspension context 0x9C10B0); damage
+and deformation stay.
 
 ### 3.4 Collision during and after a reset
 
@@ -208,7 +242,7 @@ Outputs are in `local/reset-respawn/`. The command was `grid-opponent-race ROOT 
 Code:
 - `grid_world::reset_lines`: the detector, the limit, the drivetrain tail, `TrackerLine`
   (the 0x912980 points and directions), `Tracker`, `target` (0x5EC0E0) and `Job`
-  (0x5EBDA0 / 0x612C90, kind 0).
+  (0x5EBDA0 / 0x612C90, kind 0). The drivetrain tail also runs 0x9983E0 (3.3).
 - `spawn::align_below`, `Runtime::place_at_rest`, `MultiRuntime::place_at_rest`,
   `MultiRuntime::set_ghost` / `overlaps_other_car`.
 - `source_vehicle::player_reset`: `ResetLine` (the route's progress line), `PlayerReset`
@@ -245,10 +279,10 @@ What the port does (row 43):
   (Haruna downhill) keeps `reverse`, so the directions are negated as in the original.
   `lap_progress::run` now keeps the route's `reverse` flag (it was forced to false; the
   gates and points were already in travel order, and no other reader used the flag).
-- **Tracker.** AUTHORED: the car's trackpos is a nearest-point projection on the line,
-  searched from 2 segments behind to 6 ahead of the last one, and on the whole line at
-  first or when that window is more than 30 m away. The original's own tracker update
-  (0x915100) is not ported (7).
+- **Tracker.** `reset_lines::Tracker` follows the gates as the original does (3.2.1, F1667).
+  AUTHORED: it searches the whole line again when the car moved more than 20 m in one tick,
+  where the original calls its initialisation explicitly. A line without gates keeps the
+  earlier nearest-point window (2 segments behind to 6 ahead).
 - **Target.** `reset_lines::target` as 0x5EC0E0. The clock is the race clock (grid-app:
   the trial's race time; without a race trial and in the soak, AUTHORED, the segment's
   ticks × 0.016).
@@ -256,7 +290,7 @@ What the port does (row 43):
   any driver (keyboard, pad, wheel, autopilot). The placement comes at the job tick that
   passes 0.5 s, on the line point with the heading of 3.3, through `place_at_rest`
   (limit cast, `align_below`, both velocities zero, the drivetrain tail; damage,
-  deformation, suspension, lap state and body links kept). In a shared world the car is
+  deformation, lap state and body links kept). In a shared world the car is
   placed in slot 0 and tried again 1 m back while it overlaps another car's bodies, at
   most 20 tries. From the placement the car is a ghost: the shared world's pair loop skips
   every pair of it with another car (layer 0xE). After the 5 s tail the job ends at the
@@ -283,7 +317,10 @@ Route kinds: circuits and point-to-point runs use their progress lines. The Yoko
 freestyle arenas (routes 3–6) have only placeholder progress (2–3 gates); [I] it is the
 only line the original's tracker has there, so the port uses it. Their gates are not valid
 lap gates, so for a route that ignores progress `ResetLine::load` reads the file as it is
-(`lap_progress::read_route`) instead of the lap preparation, which rejects it. The Detroit derby stadium
+(`lap_progress::read_route`) instead of the lap preparation, which rejects it. Route 5 has
+only a start and a finish gate, facing opposite ways across the arena. By the original's
+rule (3.2.1) a car near the start is already past the finish, so its reset goes to the
+finish end [D, not compared with the original game]. The Detroit derby stadium
 (route_8/9) disqualifies. Drift battles on circuits use the circuit line.
 
 Checks (2026-11-09, release, the Lacetti from `slot_00`, flipped on its roof on the grid):
@@ -307,8 +344,7 @@ Checks (2026-11-09, release, the Lacetti from `slot_00`, flipped on its roof on 
 
 ## 7. Not ported and open
 
-1. The original tracker update 0x915100 (how the trackpos follows the car, its search
-   window, shortcuts); the port projects on the nearest segment.
+1. Closed (F1667): how the trackpos follows the car (3.2.1).
 2. The readers of vehicle +0x88/+0x89/+0x8C and the 0x5F9AE0 / 0x5F18C0 messages sent
    at the fade's start and end: whether they drive a screen fade, a camera cut or a car
    visibility fade. The port's black fade and camera cut are [I].
@@ -326,6 +362,8 @@ Checks (2026-11-09, release, the Lacetti from `slot_00`, flipped on its roof on 
    Their meaning stays open.
 7. The original's overlap test uses the car's phantom (car+0xDCC/+0xDD0); the port tests
    the car's world bodies against the other cars' bodies (`overlaps_other_car`) [I].
+8. The rest of 0xA09CE0(1) before the placement (3.3): brake temperature, tyre histories
+   and engine state are kept (backlog row 3).
 
 ## 8. A car wedged against tyre stacks (Washington, F620)
 

@@ -157,8 +157,8 @@ Free race flow `f_post` in `system/flow.bin`; screens in `system/states.bin` [D]
   - Pos, Name, Time, Vehicle (each car's model), Team ("--": the prototype has no teams).
   - An extra best-lap column, AUTHORED, because the task asks for best laps; the original shows only
     the player's fastest lap, on the stats screen.
-  - Time: the winner's race time, then "+gap" to the winner [I: the original's cell format was
-    not traced]. A `*` marks estimated times. Cars out show Retired, Wrecked or DNF with their
+  - Time: the winner's race time, then "+gap" to the winner [D 0x4C8280: blank for zero,
+    `+%02u.%02u` below a minute, else `+%02u:%02u.%02u`, truncated hundredths]. A `*` marks estimated times. Cars out show Retired, Wrecked or DNF with their
     completed laps.
   - The player's row is highlighted.
 - Pills:

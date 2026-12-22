@@ -393,8 +393,12 @@ pub(crate) fn tick(
                 && let Some(line) = &driving.reset_line
             {
                 let start = [p[12], p[13], p[14]];
+                let standings = grid_tools::race::Standings::new(line, event.laps, start, &[start]);
                 event.solo = Some(Solo {
-                    standings: grid_tools::race::Standings::new(line, event.laps, start, &[start]),
+                    standings: match &driving.reset_tracker {
+                        Some(track) => standings.with_track(line, track, &[start]),
+                        None => standings,
+                    },
                     line: line.clone(),
                     start,
                 });
