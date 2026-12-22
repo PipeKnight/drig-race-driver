@@ -1324,6 +1324,38 @@ Mean per-run FPS and pooled stage statistics at ticks 500–5350. Pool counts fr
 
 **Images.** Separate 1,910-tick runs with one step per frame, interpolation and F9 off. Matched tick, alpha, camera, car and eye poses in 29 pairs per circuit including both sides of the rear-view transition. Median 8×8 luminance SSIM over rows 400–1887 was 0.98781 / 0.99166. Inspected both minima at tick 1440, cockpit returns at 1500 and Donington 1501. No obvious missing lighting, geometry or mirror content in those frames. These samples do not establish parity throughout motion.
 
+#### Prepare mirror work items directly on Apple silicon (G495)
+
+**Problem.** When a cockpit mirror becomes active, Bevy allocates bin inputs and prepares bind groups for the new view. The CPU already has both the packed mesh instances and the mapping from live bin slots to indirect command offsets. The shader normally reads these arrays to populate a list of work items.
+
+**Change.** On Apple silicon Macs [cockpit.rs](../crates/grid-app/src/cockpit.rs) marks the mirror camera with `CpuUnpackBins`. For this view only, [Bevy's batch builder](../third_party/bevy_render/src/batching/gpu_preprocessing.rs) fills the existing contiguous upload in the same order as `unpack_bins.wgsl`. Map every instance through the offset table, including reused slots after a removal. Keep indexed and non-indexed counts, GPU culling, draws, the mirror resolution and update interval. Other views keep their GPU jobs. In a developer build use `GRID_CPU_UNPACK_BINS=0` for the control. `GRID_WBIB_ALWAYS_UPLOAD=1` also forces the original GPU path. [The GPU test](../crates/grid-app/tests/bin_buffer_upload.rs) compares the marked view against fresh unmarked renders through changes of mesh, index class, material, visibility and shadow views.
+
+**Rejected experiments.** Moving all views to CPU unpacking (two pairs per circuit, release `1c5bb22e4cca`) saved entry work but increased the share of display intervals above 16.67 ms from 18.3% to 21.7% on Donington and 16.6% to 18.2% on Istanbul. In `660db4bd67c1` also tried advancing a late Metal deadline after alternating 25/8.33 ms or 20.83/12.5 ms intervals. One screening control stalled for 137.5 ms at tick 5121 on Donington, including 88.64 ms encoding. Exclude that entire screening series from the decision. In three independent pairs per circuit the combined variant reduced Istanbul's share above 16.67 ms from 19.1% to 17.0% but increased Donington's from 17.9% to 22.1%, including a 62.5 ms interval. Background load varied and free space stopped the series before pair four. Keep G492 timing unchanged.
+
+**Mirror-only comparison.** Base `96493e3c`, instrumented arm64 release `0382ef9dceb3`, Rust 1.99.0, Bevy 0.19.1, wgpu 29.0.4. M4 on AC, macOS 15.7.7. Same muted fullscreen 12-car BMW races, seed, Enhanced Temporal 1512×945 → 3024×1890, F9, 120 Hz FIFO latency 2, automatic pacing and timing windows as G494. A disables the marker and B enables it. Donington A/B, B/A, B/A, A/B. Istanbul B/A, A/B, A/B, B/A. All 16 drives reached tick 5,400 with matching terminal pose and velocity per circuit, five views, 15 switches and 14 look-backs per drive, no reported focus losses or missing presentation samples in the measured range.
+
+Mean per-run display FPS and pooled stage p99 at ticks 500–5350. Count actual display intervals at ticks 100–5350. Use −7 to +62 ticks around switches, rear views and returns, counting overlaps once. The cockpit subset covers three switches per drive. Entry costs are means for the first frame at each logged cockpit switch, 12 per arm per circuit. Count buffer, initialized buffer and texture creation calls through RenderDevice, not driver allocations. CPU time to commit is elapsed render time excluding drawable acquisition.
+
+| Metric | Donington A → B | Istanbul Park A → B |
+| --- | ---: | ---: |
+| Entry resource creations | 118.5 → 18.0 | 142.2 → 18.3 |
+| Entry bind group creations | 166.8 → 91.9 | 193.8 → 94.9 |
+| Entry resource preparation ms | 1.97 → 1.15 | 2.10 → 1.24 |
+| Entry CPU to commit ms | 12.89 → 11.01 | 11.97 → 11.12 |
+| CPU to commit p99 ms | 14.80 → 14.37 | 14.87 → 13.79 |
+| GPU span p99 ms | 22.37 → 22.16 | 22.12 → 22.30 |
+| Display FPS | 58.70 → 58.67 | 58.75 → 58.71 |
+| Display intervals above 16.67 ms | 4,141/19,729 → 3,581/19,713 | 3,876/19,658 → 3,697/19,655 |
+| Display intervals above 29 ms | 53 → 23 | 38 → 23 |
+| Above 29 ms around switches | 14/3,944 → 2/3,965 | 12/3,915 → 4/3,929 |
+| Of those, around cockpit entry | 10/753 → 0/778 | 4/779 → 1/787 |
+| Above 29 ms around rear views and returns | 9/6,847 → 4/6,840 | 10/6,850 → 7/6,825 |
+| Worst rear interval ms | 33.33 → 41.67 | 33.33 → 33.33 |
+
+**Limits.** Mean entry preparation fell in all eight pairs. The first entry display interval itself averaged 16.32 → 17.71 ms on Donington and 18.75 → 17.71 ms on Istanbul. Long camera-window intervals per run were 4/7/4/8 → 1/3/0/2 and 1/8/7/6 → 5/1/2/3. Mean FPS was essentially flat. At tick 425 of the second Donington B run, the 41.67 ms interval had 34.37 ms to commit excluding acquire, including 15.92 ms encoding, and a 16.72 ms GPU span. This was outside the cockpit. Investigate render thread waits during command recording separately. No sustained 60 FPS claim.
+
+**Images.** Separate 1,910-tick runs using the G494 capture protocol. All 29 pairs per circuit matched the logged tick, interpolation, view and poses. Median 8×8 luminance SSIM over rows 400–1887 was 0.98768 / 0.98874. Both mirrors showed the expected scene after the return at tick 1500 in both comparisons. These sampled frames do not establish parity throughout motion.
+
 ### 5. Acquire the drawable later only if the trace warrants it
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.

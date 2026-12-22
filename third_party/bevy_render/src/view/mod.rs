@@ -173,6 +173,8 @@ impl Plugin for ViewPlugin {
         app
             // NOTE: windows.is_changed() handles cases where a window was resized
             .add_plugins((
+                // DRIG G495. Copy the per-camera bin policy with the view.
+                ExtractComponentPlugin::<CpuUnpackBins>::default(),
                 ExtractComponentPlugin::<Msaa>::default(),
                 ExtractComponentPlugin::<OcclusionCulling>::default(),
                 RenderVisibilityRangePlugin,
@@ -807,6 +809,11 @@ impl From<ColorGrading> for ColorGradingUniform {
         }
     }
 }
+
+/// DRIG G495. Build indirect preprocessing work items on the CPU for
+/// this view. Set at camera creation. GPU culling and drawing are unchanged.
+#[derive(Component, Clone, Copy, ExtractComponent)]
+pub struct CpuUnpackBins;
 
 /// Add this component to a camera to disable *indirect mode*.
 ///

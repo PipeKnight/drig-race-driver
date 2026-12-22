@@ -17,6 +17,14 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
 
 ## bevy_render 0.19.1
 
+- [G495](../docs/GRAPHICS_ARCHITECTURE.md#prepare-mirror-work-items-directly-on-apple-silicon-g495).
+  `src/view/mod.rs` extracts the opt-in `CpuUnpackBins` camera marker.
+  `src/batching/gpu_preprocessing.rs` reads the instance slot exposed in
+  `src/render_phase/mod.rs` to populate the work item list directly. DRIG
+  marks only the cockpit mirror on Apple silicon. Use `GRID_CPU_UNPACK_BINS=0`
+  in developer builds to compare. Run `bin_buffer_upload.rs` with and
+  without `GRID_WBIB_ALWAYS_UPLOAD=1` to check the original GPU fallback.
+
 - G492. In `src/batching/gpu_preprocessing.rs`, Apple silicon Macs reuse a
   read-only zero offset for exact single-bin tables. Check the full mapping
   after removals. Keep private tables for holes and multiple offsets.

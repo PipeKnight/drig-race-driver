@@ -1808,6 +1808,8 @@ pub fn batch_and_prepare_binned_render_phase<BPI, GFBD>(
             &ExtractedView,
             Has<NoIndirectDrawing>,
             Has<OcclusionCulling>,
+            // DRIG G495. Opt in per view, never per batch.
+            Has<crate::view::CpuUnpackBins>,
         ),
         With<ExtractedView>,
     >,
@@ -1827,7 +1829,8 @@ pub fn batch_and_prepare_binned_render_phase<BPI, GFBD>(
         ref mut late_non_indexed_indirect_parameters_buffer,
     } = phase_batched_instance_buffers.buffers;
 
-    for (extracted_view, no_indirect_drawing, gpu_occlusion_culling) in &mut views {
+    for (extracted_view, no_indirect_drawing, gpu_occlusion_culling, cpu_bins) in &mut views {
+        let cpu_unpack = cpu_bins && !drig_always_upload();
         let Some(phase) = binned_render_phases.get_mut(&extracted_view.retained_view_entity) else {
             continue;
         };
@@ -1853,7 +1856,8 @@ pub fn batch_and_prepare_binned_render_phase<BPI, GFBD>(
         //
         // 1. The `PreprocessWorkItem`s are stored in a `PartialBufferVec`.
         // 2. `PreprocessWorkItem`s corresponding to multidrawable mesh
-        // instances are built on GPU via the `unpack_bins` shader.
+        // instances are normally built on GPU via the `unpack_bins` shader.
+        // DRIG G495 can instead initialize the entire list on the CPU.
         // 3. `PreprocessWorkItem`s corresponding to unbatchable and
         // batchable-but-not-multidrawable mesh instances are currently built on
         // the CPU.
@@ -2098,6 +2102,7 @@ pub fn batch_and_prepare_binned_render_phase<BPI, GFBD>(
                 if batch_set_key.indexed() {
                     indexed_preparer.prepare_multidrawable_binned_batch_set(
                         bins,
+                        cpu_unpack,
                         data_buffer,
                         indexed_work_item_buffer,
                         &mut phase_indirect_parameters_buffers.buffers.indexed,
@@ -2106,6 +2111,7 @@ pub fn batch_and_prepare_binned_render_phase<BPI, GFBD>(
                 } else {
                     non_indexed_preparer.prepare_multidrawable_binned_batch_set(
                         bins,
+                        cpu_unpack,
                         data_buffer,
                         non_indexed_work_item_buffer,
                         &mut phase_indirect_parameters_buffers.buffers.non_indexed,
@@ -2172,6 +2178,7 @@ where
     fn prepare_multidrawable_binned_batch_set<IP>(
         &mut self,
         batch_set: &RenderMultidrawableBatchSet<BPI>,
+        cpu_unpack: bool,
         data_buffer: &mut UninitBufferVec<GFBD::BufferData>,
         work_item_buffer: &mut PartialBufferVec<PreprocessWorkItem>,
         mesh_class_buffers: &mut MeshClassIndirectParametersBuffers<IP>,
@@ -2238,9 +2245,27 @@ where
             // item buffer and data buffer. Also, advance the output index and
             // work item count.
             let bin_entity_count = bin.entity_to_binned_mesh_instance_index.len();
-            work_item_buffer.push_multiple_uninit(bin_entity_count);
+            // DRIG G495. Only GPU unpacking reserves an uninitialized tail.
+            if !cpu_unpack {
+                work_item_buffer.push_multiple_uninit(bin_entity_count);
+            }
             data_buffer.add_multiple(bin_entity_count);
             self.work_item_count += bin_entity_count;
+        }
+
+        // DRIG G495. Mirror unpack_bins.wgsl in the existing contiguous CPU
+        // upload. The packed instance order can differ from bin traversal
+        // after swap removal. Resolve each live index through the offset table.
+        if cpu_unpack {
+            let buffers = &batch_set.gpu_buffers;
+            let offsets = buffers.bin_index_to_indirect_parameters_offset_buffer.values();
+            for entry in buffers.render_binned_mesh_instance_buffer.values() {
+                work_item_buffer.push_init(PreprocessWorkItem {
+                    input_index: entry.input_uniform_index,
+                    output_or_indirect_parameters_index: indirect_parameters_base
+                        + offsets[entry.bin_index as usize],
+                });
+            }
         }
 
         // Reserve space for the bins in this batch set in the GPU buffers.
@@ -2453,7 +2478,7 @@ fn drig_always_upload() -> bool {
 /// The bin data consists of the IDs of the mesh instances, as well as the
 /// metadata needed for the `unpack_bins` shader to unpack them.
 pub fn write_binned_instance_buffers<BPI, GFBD>(
-    mut views: Query<&ExtractedView>,
+    mut views: Query<(&ExtractedView, Has<crate::view::CpuUnpackBins>)>,
     mut view_binned_render_phases: ResMut<ViewBinnedRenderPhases<BPI>>,
     bin_unpacking_buffers: ResMut<BinUnpackingBuffers>,
     render_device: Res<RenderDevice>,
@@ -2470,7 +2495,7 @@ pub fn write_binned_instance_buffers<BPI, GFBD>(
     // delete buffers corresponding to views that went away.
     let mut all_seen_view_entities = HashSet::new();
 
-    for extracted_view in &mut views {
+    for (extracted_view, cpu_bins) in &mut views {
         all_seen_view_entities.insert(extracted_view.retained_view_entity);
 
         let Some(view_binned_render_phase) =
@@ -2504,6 +2529,12 @@ pub fn write_binned_instance_buffers<BPI, GFBD>(
         view_phase_bin_unpacking_buffers
             .non_indexed_unpacking_jobs
             .clear();
+
+        // DRIG G495. The marked view already has a complete work item
+        // list. Clear old jobs above before skipping its per-bin uploads.
+        if cpu_bins && !drig_always_upload() {
+            continue;
+        }
 
         // Our goal is to extract the output work item location and indirect
         // parameters info from the flat `batch_sets` list and to use it to
