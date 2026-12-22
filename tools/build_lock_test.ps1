@@ -73,10 +73,12 @@ time) and the commit headroom (GRID_BUILD_LOCK_TEST_HEADROOM_GIB, 100 GiB unless
   gpu-yield        a push gate's reservation: a gpu run with a limit above 10 min lets that gate go
                    first, a short run passes, a second gate does not hold the same run again, and
                    reservations of dead processes and expired ones count for nothing.
+  exclusive-drain  an exclusive run that is first for the gpu waits for a running build: a short gpu
+                   run queued after it passes, a long one does not, and the exclusive run is next.
   quiet            -Quiet on: 1 build slot in the night window, long and exclusive gpu runs wait and
                    say why, a short one runs; -Quiet off lets them go on; it expires by itself.
 
-About 5 min in one piece. -Part limits (cases 1-10) and -Part slots (cases 11-21) are independent
+About 5 min in one piece. -Part limits (cases 1-10) and -Part slots (cases 11-22) are independent
 and can run at the same time, each with its own root. Exit code 0 when every case passed.
 
     powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_lock_test.ps1 [-Part all|limits|slots] [-Root DIR]
@@ -143,14 +145,14 @@ if ($Mode -eq 'nested') {
     Start-Sleep -Seconds 25
     Exit-BuildLock $lock
 } elseif ($Mode -eq 'oldclient') {
-    # Build lock first, then the gpu once somebody queues for it, as -Exclusive did before 22 December 2026.
+    # Build lock first, then the gpu once somebody queues for it, as -Exclusive did before 22 December 2026. Its 12 minutes keep it from passing as a short run.
     $lock = Enter-BuildLock -Purpose "test oldclient $Tag" -HoldMinutes 2
     [IO.File]::WriteAllText($Result, 'held')
     $gq = Join-Path $env:GRID_BUILD_LOCK_ROOT 'gpu\queue'
     for ($i = 0; $i -lt 240 -and -not @(Get-ChildItem -LiteralPath $gq -Filter '*.json' -ErrorAction SilentlyContinue).Count; $i++) { Start-Sleep -Milliseconds 250 }
     Start-Sleep -Seconds 4
     try {
-        $g = Enter-BuildLock -Kind gpu -Purpose "test oldclient gpu $Tag" -HoldMinutes 2 -TimeoutMinutes 1
+        $g = Enter-BuildLock -Kind gpu -Purpose "test oldclient gpu $Tag" -HoldMinutes 12 -TimeoutMinutes 1
         Add-Content -LiteralPath "$Result.order" -Value old
         Exit-BuildLock $g
     } catch { Add-Content -LiteralPath "$Result.order" -Value "old-failed" }
@@ -759,6 +761,26 @@ try {
     if ($got -ne 'free,short,gate,long') { $p += "order $got" }
     Remove-Item -LiteralPath (Join-Path $reserve "$PID.json") -Force -ErrorAction SilentlyContinue
     Add-Result 'gpu-yield' $p ''
+
+    # 22. exclusive-drain: while an exclusive run waits for a build to end, short gpu runs pass it
+    $p = @()
+    $env:GRID_BUILD_LOCK_TEST_NOW = $dayClock
+    $order = Join-Path $Root 'drain.order'; $mark = Join-Path $Root 'drain.held'; $go = Join-Path $Root 'drain.go'
+    $b = Start-Wrapper @('-HoldMinutes', '4', $ps, '-NoProfile', '-Command', "Set-Content -LiteralPath '$mark' -Value x; for (`$i = 0; `$i -lt 720 -and -not (Test-Path -LiteralPath '$go'); `$i++) { Start-Sleep -Milliseconds 250 }; Add-Content -LiteralPath '$order' -Value build")
+    for ($i = 0; $i -lt 240 -and -not (Test-Path -LiteralPath $mark); $i++) { Start-Sleep -Milliseconds 250 }
+    if (-not (Test-Path -LiteralPath $mark)) { $p += 'the build holder never ran' }
+    $x = Start-Wrapper (@('-Gpu', '-Exclusive') + (Gpu-Args '1' 'exclusive')[1..9])
+    if (-not (Wait-Text $x.Out 'build_lock: waiting for')) { $p += 'exclusive did not wait for the build slots' }
+    $long = Start-Wrapper (Gpu-Args '12' 'long')
+    if (-not (Wait-Text $long.Out 'gpu_lock: waiting for')) { $p += 'the long run did not wait' }
+    $r1 = Invoke-Wrapper (Gpu-Args '2' 'short')
+    Set-Content -LiteralPath $go -Value x
+    $r2 = Wait-Wrapper $b 60; $r3 = Wait-Wrapper $x 90; $r4 = Wait-Wrapper $long 60
+    if ($r1.Code -ne 0 -or $r2.Code -ne 0 -or $r3.Code -ne 0 -or $r4.Code -ne 0) { $p += "exit $($r1.Code)/$($r2.Code)/$($r3.Code)/$($r4.Code)" }
+    $got = @(Get-Content -LiteralPath $order -ErrorAction SilentlyContinue) -join ','
+    if ($got -ne 'short,build,exclusive,long') { $p += "order $got" }
+    if (-not (Test-Free)) { $p += 'lock not free' }
+    Add-Result 'exclusive-drain' $p ''
 
     # 21. quiet: one build slot at night, no long or exclusive gpu run, short ones pass, off frees
     $p = @()

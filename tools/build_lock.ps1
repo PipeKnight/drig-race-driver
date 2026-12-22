@@ -1000,8 +1000,9 @@ function Get-BuildLockGpuYield($Record, $Reservations) {
 # $null when it may: it is first in the gpu queue and nobody holds the gpu. Text is for the wait
 # line. Behind is the entry of a waiter behind it that keeps a build slot while it waits for the gpu
 # (an older copy of this script, or a run nested in a build hold): the request must go behind it,
-# or each would wait for what the other has.
-function Get-BuildLockGpuObstacle([string]$GpuEntry) {
+# or each would wait for what the other has. With -Draining (it waits for the build slots already) a
+# short run that passed it is no obstacle for its first 10 minutes.
+function Get-BuildLockGpuObstacle([string]$GpuEntry, [switch]$Draining) {
     $res = @(Get-BuildLockGpuReservations)
     $q = @(Get-BuildLockQueue 'gpu')
     $own = @($q | Where-Object { $_.File -eq $GpuEntry }) | Select-Object -First 1
@@ -1012,7 +1013,8 @@ function Get-BuildLockGpuObstacle([string]$GpuEntry) {
     for ($i = 0; $i -lt $q.Count; $i++) { if ($q[$i].File -eq $GpuEntry) { $at = $i; break } }
     if ($at -ne 0) { return [pscustomobject]@{ Text = "no longer first in the gpu queue"; Behind = $null } }
     $h = @(Get-BuildLockHolders 'gpu')
-    if ($h.Count) { return [pscustomobject]@{ Text = "the gpu is held by $(Format-BuildLockHolder $h[0].Record)"; Behind = $null } }
+    $passing = $Draining -and $h.Count -and $h[0].Record.short -and (Get-BuildLockSecondsSince $h[0].Record.started_utc) -lt 60 * $script:BuildLockYieldMinutes
+    if ($h.Count -and -not $passing) { return [pscustomobject]@{ Text = "the gpu is held by $(Format-BuildLockHolder $h[0].Record)"; Behind = $null } }
     $behind = @($q | Select-Object -Skip 1 | Where-Object { $_.Record.pid })
     if (-not $behind.Count) { return $null }
     $holders = @(Get-BuildLockHolders 'build' | ForEach-Object { [int]$_.Record.pid } | Sort-Object -Unique)
@@ -1068,6 +1070,8 @@ function Enter-BuildLock {
         # Build lock only: wait until no build slot is held and take every slot (a measurement
         # that needs a machine without compiles: -Gpu -Exclusive, build_gate's perf phase).
         [switch]$AllSlots,
+        # gpu: the tests of a push gate or precheck. They count as short whatever their limit is.
+        [switch]$GateTests,
         # The next three belong to Enter-BuildLockExclusive. gpu: at the head of the queue, with the
         # gpu free, take every build slot before the gpu (the handle's BuildLock).
         [switch]$WithAllBuildSlots,
@@ -1122,6 +1126,10 @@ function Enter-BuildLock {
         # gpu: a long or exclusive run lets a push gate with a reservation go first, once.
         yields = ($Kind -eq 'gpu' -and -not $Priority -and ($WithAllBuildSlots -or $HoldMinutes -gt $script:BuildLockYieldMinutes) -and -not (Test-BuildLockHeldByAncestor 'build'))
         yielded_to = $null
+        # gpu: a short run passes an exclusive one that is first but still waits for running builds
+        # to end (draining).
+        short = ($Kind -eq 'gpu' -and -not $WithAllBuildSlots -and ($GateTests -or $Priority -or $HoldMinutes -le $script:BuildLockYieldMinutes))
+        draining = $false
     }
     $mayYield = $me.yields
     $ticks = if ($QueueTicks -gt 0) { $QueueTicks } else { $rawTicks }
@@ -1184,10 +1192,13 @@ function Enter-BuildLock {
                     Write-BuildLockEntry $entry ($me | ConvertTo-Json -Compress)
                 }
                 $queue = @($queue | Where-Object { $_.File -eq $entry -or -not (Get-BuildLockGpuYield $_.Record $res) })
+                # An exclusive run at the head that waits for builds to end: short runs pass it and
+                # the long ones queued behind it, in their own order.
+                if ($me.short -and $queue[0].Record.draining) { $queue = @($queue | Where-Object { $_.File -eq $entry -or $_.Record.short }) }
                 for ($i = 0; $i -lt $queue.Count; $i++) { if ($queue[$i].File -eq $entry) { $pos = $i; break } }
             }
             if ($WhileGpuHead) {
-                $ob = Get-BuildLockGpuObstacle $WhileGpuHead
+                $ob = Get-BuildLockGpuObstacle $WhileGpuHead -Draining
                 if ($ob) {
                     Write-Host "${label}: $Purpose stops waiting for the build slots: $($ob.Text)"
                     $null = Remove-BuildLockFile $entry
@@ -1212,14 +1223,15 @@ function Enter-BuildLock {
                 if (-not $ob) {
                     $left = 0.0
                     if ($TimeoutMinutes -gt 0) { $left = [Math]::Max(0.05, $TimeoutMinutes - ((Get-Date) - $began).TotalMinutes) }
+                    $me.draining = $true
+                    Write-BuildLockEntry $entry ($me | ConvertTo-Json -Compress)
                     $buildHandle = Enter-BuildLock -Purpose $Purpose -TimeoutMinutes $left -ReportSeconds $ReportSeconds -HoldMinutes $HoldMinutes -GraceSeconds $GraceSeconds -Priority:$Priority -AllSlots -WhileGpuHead $entry -QueueTicks $rawTicks
                     # The queue may have changed during that wait: look again, now with the slots.
-                    if ($buildHandle) {
-                        # With the slots in hand it no longer yields: nobody could compile meanwhile.
-                        $me.yields = $false
-                        Write-BuildLockEntry $entry ($me | ConvertTo-Json -Compress)
-                        continue
-                    }
+                    $me.draining = $false
+                    # With the slots in hand it no longer yields: nobody could compile meanwhile.
+                    if ($buildHandle) { $me.yields = $false }
+                    Write-BuildLockEntry $entry ($me | ConvertTo-Json -Compress)
+                    if ($buildHandle) { continue }
                 }
             }
             if ($Kind -ne 'build') {

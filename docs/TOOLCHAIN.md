@@ -566,6 +566,11 @@ reservation exists; it says which gate it waits for. It gives way once per wait,
 gates cannot starve it. Short runs start as before, a running measurement is never interrupted,
 and a reservation of a dead process counts for nothing. `-Status` lists reservations.
 
+**Short gpu runs pass a draining exclusive run (F1670).** An exclusive run
+that is first for the gpu waits until the running builds end. Meanwhile runs with a hold limit up to
+10 minutes, push gates and prechecks pass it; longer ones stay behind it. It keeps its place in both
+queues and takes the gpu next once it has the build slots.
+
 **Full speed (F1668).** Windows may move background processes to
 the efficiency cores and leave the performance cores idle (EcoQoS power throttling). On
 22 December 2026 this made builds and tests 5-15 times slower for hours; it comes and goes. A process can opt out, but its

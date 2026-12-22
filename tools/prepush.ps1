@@ -837,7 +837,7 @@ foreach ($s in $steps) {
         $names = @($steps | Where-Object { $_.Lock -eq $s.Lock -and -not $covered.ContainsKey($_.Name) } | ForEach-Object { $_.Name }) -join ', '
         # Quiet mode leaves only the efficiency cores: everything gets twice the time.
         $slow = if (Get-BuildLockQuiet) { 2 } else { 1 }
-        $gateLock = Enter-BuildLock -Kind $s.Lock -Priority:$Priority -Purpose "prepush $runLabel ($names)" -HoldMinutes ($HoldMinutes * $slow)
+        $gateLock = Enter-BuildLock -Kind $s.Lock -Priority:$Priority -GateTests:($s.Lock -eq 'gpu') -Purpose "prepush $runLabel ($names)" -HoldMinutes ($HoldMinutes * $slow)
         $waited = [int]($gateLock.Acquired - $t0).TotalSeconds
         # A push gate that compiles now and needs the gpu next: long gpu runs that have not started
         # yet let it go first (New-BuildLockGpuReservation), instead of holding main up.
