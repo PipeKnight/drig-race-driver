@@ -1431,6 +1431,43 @@ A is the merged baseline, B combines all three changes, C omits early opaque fin
 
 **Images.** Separate 1,910-tick runs following G494. Check 29 matched ticks per track including camera changes, rear views and returns. Compare the logged poses and interpolation and require a positive presentation interval at each sampled tick. The first Istanbul B lost presentation records after tick 1757 and produced five black captures. Cause unknown. Both repeat drives produced all 29 valid samples. Median 8×8 luminance SSIM over rows 400–1887 was 0.98706 on Donington and 0.98831 and 0.98844 in the Istanbul repeats. Slight brightness differences were visible in the rear view at Istanbul tick 1440. Spoiler and track geometry remained visible there and the smoke was present at tick 1860. These samples cannot rule out intermittent faults.
 
+#### Metal mesh preparation, instance uploads and presentation (G498)
+
+**Donington investigation.** Compare G497 on `c6718049` with its three changes disabled together in a temporary arm64 release (`a6daa78fa532`). Four pairs alternating order under heavy background load (roughly 4.4–5.9 other CPU cores sampled) gave 57.15 → 57.02 display FPS, 27.4% → 30.7% above 16.67 ms and 81 → 85 intervals over 29 ms, including 36 → 36 near camera actions. G497 reduced CPU to commit from 8.69 to 8.17 ms and encoder join from 1.67 to 1.21 ms. Of those 85 long intervals, 35 had resource preparation above 2 ms. Only two had mesh collection above 2 ms and two had instance uploads above 2 ms. The GPU had not completed the separate presentation command buffer within 16.67 ms of the previous display in any of the 85.
+
+A short G497 control reproduced 53.07 FPS and 61 intervals over 29 ms, with 44 overlapping preparation above 2 ms. Moving small mesh queues or the first producer onto the caller, moving current input uploads there, skipping repeat dirty-bit atomics and disabling early finish in combination gave no reliable case for adoption. Two starts that lost focus were excluded. The short trials varied widely in external load. The original 171-interval outlier lacks process samples and remains unattributed.
+
+**Changes retained on Apple silicon Macs.** The current input buffer finished last in 4,586 of 4,751 sampled upload scopes in one Donington drive. Reduce the dirty unit for instance inputs from 256 to 32 elements and leave the culling page size alone. Under fragmentation, bridge the cheapest gap instead of copying the whole buffer on the ninth range. Preserve the eight-write cap, merge one-page gaps as before and still upload everything after reallocation. Avoid dispatching empty work item uploads. Keep the output allocation check on the caller for empty late pairs and retain late work for occlusion culling. No geometry, shader, resolution or draw order changes.
+
+**Control series.** M4 on AC, macOS 15.7.7, Rust 1.99.0, Bevy 0.19.1, wgpu 29.0.4. Use the G497 protocol above with 5,400 ticks, 15 camera switches and 14 looks and returns per drive. All 26 timed drives in one instrumented release (`2ef208d344f8`) kept focus, agreed on terminal state per circuit and reported no lost or invalid GPU samples. A is G497, B adds the upload changes, C adds an experimental presentation deadline to B. Donington order ABC, BCA, CAB, AB, BA. Istanbul Park CBA, ACB, BAC, BA, AB. Use actual drawable presentation intervals at ticks 100–5350 and the G497 camera windows. Use ticks 500–5350 for stage means, percentiles and the mean of per-drive display FPS. CPU to commit excludes drawable acquisition. GPU spans extend through the presentation command buffer. Upload bytes cover dirty range writes of inputs and bounds, not all GPU traffic.
+
+| Five pairs, A → B | Donington | Istanbul Park |
+| --- | ---: | ---: |
+| Display FPS, mean | 58.22 → 59.04 | 59.05 → 58.77 |
+| Display FPS, median | 58.94 → 59.06 | 59.31 → 59.30 |
+| Intervals over 16.67 ms | 3,745/24,479 → 3,286/24,800 | 4,205/24,662 → 3,863/24,534 |
+| Intervals over 29 ms per drive | 77/3/6/3/3 → 10/1/2/2/3 | 55/12/6/1/4 → 73/8/9/4/4 |
+| Over 29 ms around switches | 20 → 1 | 12 → 12 |
+| Over 29 ms around looks and returns | 18 → 8 | 29 → 37 |
+| Worst camera interval, ms | 33.33 → 33.33 | 50.00 → 54.17 |
+| Mesh stage, ms | 1.607 → 1.460 | 1.470 → 1.475 |
+| Resource preparation, ms | 1.151 → 1.022 | 1.100 → 1.055 |
+| Instance write scope, mean / p99 ms | 0.373 / 0.926 → 0.320 / 0.688 | 0.363 / 0.897 → 0.316 / 0.754 |
+| Spawned upload jobs per frame | 20.72 → 11.50 | 20.73 → 11.50 |
+| Range writes, KiB per frame | 1,363 → 1,135 | 1,230 → 872 |
+| CPU to commit, mean / p99 ms | 8.315 / 17.455 → 7.519 / 11.939 | 7.750 / 15.846 → 7.789 / 16.451 |
+| GPU span, mean / p99 ms | 17.254 / 22.409 → 17.184 / 22.158 | 17.166 / 22.190 → 16.985 / 22.335 |
+
+**Load sensitivity.** Sum other processes' CPU percentages sampled every five seconds including startup. Round one averaged 333% → 184% on Donington and 357% → 405% on Istanbul, versus 120–167% in rounds two through five. This is a rough indicator of contention. In the four lighter pairs the write scope still fell from 0.346 to 0.325 ms and 0.339 to 0.304 ms. FPS was essentially flat (59.01 → 59.04 and 59.56 → 59.45). Intervals above 29 ms fell from 15 to 8 and rose from 23 to 25 respectively. Around camera actions they fell from 8 to 4 and 8 to 6. The share over 16.67 ms changed from 11.9% to 12.2% and 13.9% to 12.3%. Retain B for less data movement and cheaper preparation. The large Donington tail difference in the full sample cannot be assigned to B alone. Istanbul still has occasional stalls under load.
+
+**Display timing.** Separate the end of the main submission from the end of the presentation command buffer. On Donington A, 61 of 92 intervals above 29 ms had finished the main submission by the 16.67 ms budget, but none had finished presentation work by then. CPU to commit exceeded 12 ms in 89 of 92, mesh stage exceeded 4 ms in 29 and instance uploads exceeded 2 ms in two. In B, 2,810 of 3,286 Donington misses and 2,807 of 3,863 Istanbul misses finished presentation work by the budget, but none of the 18 and 98 intervals above 29 ms did. These timings overlap and a completion just before the deadline does not guarantee scanout.
+
+In B, compare intervals up to 16.67 ms with those above 29 ms. Median CPU to commit grew from 7.46 to 18.95 ms on Donington and 7.14 to 18.60 ms on Istanbul. The median gap between main and presentation GPU end timestamps rose from 4.69 to 5.16 ms and 4.66 to 5.21 ms respectively. Its p95 grew from 5.84 to 10.52 ms and 5.91 to 10.49 ms. This gap can include work between submissions, scheduling and waiting on the timed present. It is not a measurement of copy cost. In smaller misses, 409 Donington frames and 341 Istanbul frames had at least 4 ms to spare after presentation GPU completion. Distinguish the requested Metal deadline from when the frame actually appeared.
+
+C advanced the paired deadline correction from −1.875 ms to −4.167 ms after a 12.50 / 20.83 ms sequence. Across rounds one through three B → C raised the share above 16.67 ms from 13.4% to 22.2% and 16.8% to 28.4%. The p99 from final GPU completion to display increased from 11.75 to 12.54 ms and 11.42 to 12.71 ms. Long intervals with the final GPU work complete by budget rose from zero to 13 and zero to nine. Reject C. Next trace the gap between main and presentation submissions, including intervening copies and CPU scheduling. Separate this from smaller misses where the drawable is ready several milliseconds early. Repeat under matched load before changing deadlines.
+
+**Image checks.** Separate muted runs with interpolation off and at most one tick per frame. Matched 29 image pairs on each circuit by tick, drawn tick, alpha and logged vehicle and camera state. All had display callbacks. Median / minimum 8×8 block luminance SSIM at 3024×1890 over rows 400–1887 was 0.9893 / 0.9579 on Donington and 0.9901 / 0.9738 on Istanbul. Visual checks at Donington tick 1620 and Istanbul ticks 360 and 1080 showed no obvious missing objects. These samples do not establish pixel identity or rule out transient defects.
+
 ### 5. Acquire the drawable later only if the trace warrants it
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.

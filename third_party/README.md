@@ -177,6 +177,19 @@ writes of one phase on Apple silicon Macs. Keep the existing scope and its compl
 barrier. Recheck all eight writes on upgrade and compare against
 `GRID_METAL_GROUP_INDIRECT=0` with the GPU test in `crates/grid-app/tests/bin_buffer_upload.rs`.
 
+### Instance input uploads (G498)
+
+On Apple silicon Macs, `bevy_render/src/batching/gpu_preprocessing.rs` uses 32-element
+dirty pages for current instance inputs. It handles output allocation checks inline
+when both late parameter buffers are empty and skips empty work item uploads unless
+the occlusion path is active. On upgrade, recheck the empty-write behavior of
+`RawBufferVec` and `PartialBufferVec`, including late buffer growth.
+
+`bevy_render/src/render_resource/metal_upload_ranges.rs` bridges the smallest
+remaining gap at the eight-write cap. The direct path owns the complete CPU data
+and still needs a full upload after allocation. Run the range tests and the ignored
+Metal readback in `crates/grid-app/tests/metal_upload_ranges.rs` after changes.
+
 ## wgpu-core 29.0.4
 
 - Upstream: crates.io `wgpu-core` 29.0.4, crate sha256

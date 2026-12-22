@@ -307,7 +307,13 @@ where
         InstanceInputUniformBuffer {
             buffer: AtomicSparseBufferVec::new(
                 BufferUsages::STORAGE,
-                8,
+                // DRIG G498. The Apple silicon direct upload path tracks
+                // 32 inputs per dirty bit. Keep compute scatter pages unchanged.
+                if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+                    5
+                } else {
+                    8
+                },
                 Arc::from("instance input uniform buffer"),
             ),
             free_uniform_indices: vec![],
@@ -2416,16 +2422,46 @@ pub fn write_batched_instance_buffers<GFBD>(
                 ref mut late_non_indexed_indirect_parameters_buffer,
             } = *phase_instance_buffers;
 
-            scope.spawn(async {
-                #[cfg(feature = "trace")]
-                let _span = bevy_log::info_span!("write_phase_instance_buffers").entered();
+            // DRIG G498. An empty late pair leaves only an allocation
+            // check on the GPU output buffer. Still handle growth inline.
+            if cfg!(all(target_os = "macos", target_arch = "aarch64"))
+                && late_indexed_indirect_parameters_buffer.is_empty()
+                && late_non_indexed_indirect_parameters_buffer.is_empty()
+            {
                 data_buffer.write_buffer(render_device);
-                late_indexed_indirect_parameters_buffer.write_buffer(render_device, render_queue);
-                late_non_indexed_indirect_parameters_buffer
-                    .write_buffer(render_device, render_queue);
-            });
+            } else {
+                scope.spawn(async {
+                    #[cfg(feature = "trace")]
+                    let _span = bevy_log::info_span!("write_phase_instance_buffers").entered();
+                    data_buffer.write_buffer(render_device);
+                    late_indexed_indirect_parameters_buffer
+                        .write_buffer(render_device, render_queue);
+                    late_non_indexed_indirect_parameters_buffer
+                        .write_buffer(render_device, render_queue);
+                });
+            }
 
             for phase_work_item_buffers in work_item_buffers.values_mut() {
+                // Empty uploads are no-ops. Retain the occlusion path
+                // even with no early items as late buffers can still grow.
+                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                {
+                    let empty = match &*phase_work_item_buffers {
+                        PreprocessWorkItemBuffers::Direct(items) => items.is_empty(),
+                        PreprocessWorkItemBuffers::Indirect {
+                            indexed,
+                            non_indexed,
+                            gpu_occlusion_culling,
+                        } => {
+                            indexed.is_empty()
+                                && non_indexed.is_empty()
+                                && gpu_occlusion_culling.is_none()
+                        }
+                    };
+                    if empty {
+                        continue;
+                    }
+                }
                 scope.spawn(async {
                     #[cfg(feature = "trace")]
                     let _span = bevy_log::info_span!("write_work_item_buffers").entered();

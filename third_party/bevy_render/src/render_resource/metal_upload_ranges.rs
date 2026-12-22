@@ -25,8 +25,25 @@ pub(super) fn upload_ranges(
             if count > 0 && start <= runs[count - 1].end + page_size {
                 runs[count - 1].end = end;
             } else if count == MAX_WRITES {
-                runs[0] = 0..len;
-                return &runs[..1];
+                // A new run would exceed the write budget. Bridge the
+                // cheapest gap, including the one before this page.
+                let last = MAX_WRITES - 1;
+                let mut gap = start - runs[last].end;
+                let mut join = last;
+                for i in 0..last {
+                    let distance = runs[i + 1].start - runs[i].end;
+                    if distance < gap {
+                        gap = distance;
+                        join = i;
+                    }
+                }
+                if join == last {
+                    runs[last].end = end;
+                } else {
+                    runs[join].end = runs[join + 1].end;
+                    runs[join + 1..].rotate_left(1);
+                    runs[last] = start..end;
+                }
             } else {
                 runs[count] = start..end;
                 count += 1;
@@ -54,10 +71,52 @@ mod tests {
     }
 
     #[test]
-    fn fragmented_changes_fall_back_to_one_complete_upload() {
-        let mask = (0..MAX_WRITES).fold(0, |mask, i| mask | (1 << (3 * i)));
-        assert_eq!(ranges(256, &[mask]).len(), MAX_WRITES);
-        assert_eq!(ranges(256, &[mask | (1 << (3 * MAX_WRITES))]), vec![0..256]);
+    fn fragmentation_bridges_the_cheapest_gap_including_the_last() {
+        let mask = |pages: &[usize]| pages.iter().fold(0u64, |bits, &page| bits | (1 << page));
+        for near in [0, 3, 7] {
+            let mut pages = [0, 5, 10, 15, 20, 25, 30, 35, 40];
+            pages[near + 1] = pages[near] + 3;
+            let runs = ranges(205, &[mask(&pages)]);
+            assert_eq!(runs.len(), MAX_WRITES);
+            assert_eq!(runs[near], pages[near] * 4..(pages[near + 1] + 1) * 4);
+            assert_eq!(runs.iter().map(|r| r.len()).sum::<usize>(), 44);
+        }
+    }
+
+    #[test]
+    fn fragmented_updates_keep_the_largest_seven_gaps() {
+        // Use an independent sorted gap calculation as a reference.
+        for seed in 1..=128u64 {
+            let mut state = seed;
+            let mut next = || {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                state
+            };
+            let words = [next() & next(), next() & next(), next() & next()];
+            let len = 4 * 157 + 1;
+            let pages = (0..158)
+                .filter(|&p| words[p / 64] >> (p % 64) & 1 != 0)
+                .collect::<Vec<_>>();
+            if pages.is_empty() {
+                continue;
+            }
+            let mut gaps = pages
+                .windows(2)
+                .map(|pair| pair[1] - pair[0] - 1)
+                .filter(|&gap| gap > 1)
+                .collect::<Vec<_>>();
+            gaps.sort_unstable_by(|a, b| b.cmp(a));
+            let saved = gaps.iter().take(MAX_WRITES - 1).sum::<usize>() * 4;
+            let span = len.min((*pages.last().unwrap() + 1) * 4) - pages[0] * 4;
+            let runs = ranges(len, &words);
+            assert!(runs.len() <= MAX_WRITES);
+            assert!(runs.windows(2).all(|p| p[0].end < p[1].start));
+            assert_eq!(runs.iter().map(|r| r.len()).sum::<usize>(), span - saved);
+            for p in pages {
+                let end = len.min((p + 1) * 4);
+                assert!(runs.iter().any(|r| r.start <= p * 4 && r.end >= end));
+            }
+        }
     }
 
     #[test]

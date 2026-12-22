@@ -1565,6 +1565,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G498](G0498.md) | 2026-12-22 | Reduce Metal instance upload traffic and avoid empty worker jobs |
 | [G497](G0497.md) | 2026-12-22 | Overlap opaque encoding, group indirect writes and break repeated short and long Metal frames |
 | [G496](G0496.md) | 2026-12-22 | Share mapped lighting across a material slab on Apple silicon |
 | [G495](G0495.md) | 2026-12-22 | Prepare mirror work items directly on Apple silicon |
