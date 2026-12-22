@@ -510,7 +510,8 @@ Drive 0x79C6E0:
 - +0xC or the latch: req+0xA5 force brake, req+0xA6 no-steer; below `rtStoppedSpeed`
   (cfg+0x4F0, 0.5 m/s) req+0x38 = 1;
 - else +0xD or the count: 0x79A090, the drive to a retire point. Its +0x60 is set while a
-  retire point is found (0x79A144, cleared at 0x79A14E); req+0x60 = the point. Below
+  retire point is held (0x79A144, cleared at 0x79A14E; the point is the position of the track's
+  next `retire_line`, AI_RULES_RE_2026_12.md §3.3); req+0x60 = the point. Below
   stoppedSpeed +0x40 = 1 and req+0x38 = req+0x39 = 1; with +0x40 set it forces the brake.
 
 Activate 0x77D570 clears +0x30, +0x31, +0x38, +0x3C, +0x40 and +0x60 and stores

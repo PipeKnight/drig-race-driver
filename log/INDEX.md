@@ -8,6 +8,11 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1697](F1697.md) | 2026-12-22 | AI retire lines and the pull-over side |
+| [F1696](F1696.md) | 2026-12-22 | AI cars steer unassisted, as in the original |
+| [F1695](F1695.md) | 2026-12-22 | How a retired car leaves the race: classification chain and class places |
+| [F1694](F1694.md) | 2026-12-22 | Grid revs and race manager while the grid is held (rows 302, 303, 304) |
+| [F1693](F1693.md) | 2026-12-22 | AI track view: progress at the car's front, link by link, and the race offset |
 | [F1692](F1692.md) | 2026-12-23 | Phone rows start at half the screen, and what grass, reflections and car batches cost |
 | [F1691](F1691.md) | 2026-12-23 | Fill the background of the car liveries at load |
 | [F1690](F1690.md) | 2026-12-22 | Row 317: Long Beach pieces through the road narrowed; capture row 43 |

@@ -265,7 +265,7 @@ fn beyond_track_angle(forward: [f32; 3], t: [f32; 3], max: f32) -> bool {
    unnormalized xz part of the unit 3D forward vector.
 2. **Use the original's `t`.** That is `(−n.z, 0, n.x)` of the from-gate normal `n` of the
    target's link (`Line::lateral[i]` for the segment holding `r_arc`, not interpolated).
-   - The port currently uses the negated interpolated line direction. Gate normals deviate from
+   - The port used the negated interpolated line direction before F1693. Gate normals deviate from
      the line by up to 0.25 rad (unit test note), so the 5·10⁻⁴ rad alignment would happen at
      different places.
    - The original looks up the nearest containing link in its own 32-link view window.
@@ -289,8 +289,9 @@ fn beyond_track_angle(forward: [f32; 3], t: [f32; 3], max: f32) -> bool {
 **Owner decision (16 October 2026): not adopted.** Race results must not depend on the CPU.
 The port keeps the documented rule: a clamped, exact cosine, so the acos-NaN leak never fires.
 Behaviour should stay close to the original but without such bugs and leaks. A deterministic
-fidelity step remains open: item 2 (the from-gate normal `t` instead of the interpolated line
-direction) can be adopted with exact arithmetic, without the rsqrt estimate.
+fidelity step was open: item 2, the from-gate normal `t` instead of the interpolated line
+direction. F1693 adopted it with exact arithmetic (`Line::gate_travel_at`), on the original's window
+link; a target that no window link holds is not racing normally, as in 0x79A530 (0x79A63D).
 
 ### Open
 

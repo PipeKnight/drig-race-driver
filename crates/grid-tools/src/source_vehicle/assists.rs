@@ -146,12 +146,12 @@ impl Assists {
         }
     }
 
-    /// The aids of an AI-driven car: every aid on and the assisted
-    /// (keyboard-class) steering. The standard constructor A0C9F0 leaves the
-    /// three aid bytes clear, and only the local player's car ever gets the
-    /// options (FUN_00654C20) or the assists-off override (FUN_006572D0); AI
-    /// controllers set +E6C = 1 (6E2A90). The gearbox follows the AI packet
-    /// (mode 3), not `transmission`. `damage` is the event's option.
+    /// The aids of an AI-driven car: every aid on. The standard constructor
+    /// A0C9F0 leaves the three aid bytes clear, and only the local player's
+    /// car ever gets the options (FUN_00654C20) or the assists-off override
+    /// (FUN_006572D0). The steering class and the gearbox follow the AI packet
+    /// (unassisted, mode 3; `Runtime::stage_driver`), not `input` and
+    /// `transmission`. `damage` is the event's option.
     pub fn ai(damage: Damage) -> Self {
         Self { damage, ..Self::default() }
     }
@@ -423,7 +423,8 @@ impl Runtime {
     }
 
     /// AI control packet for the next tick: the reverse byte +0x1E that the
-    /// AI publishes with gearbox mode 3 (docs/AI_AVOID_RECOVERY_RESEARCH.md §5).
+    /// AI publishes with gearbox mode 3 (docs/AI_AVOID_RECOVERY_RESEARCH.md §5)
+    /// and unassisted steering (docs/AI_STEERING_CLASS.md).
     pub fn set_ai_packet(&mut self, reverse: bool) {
         self.ai_packet = Some((self.ticks, reverse));
     }
@@ -456,6 +457,11 @@ impl Runtime {
             self.assists.gearbox_mode()
         };
         let [automatic, clutch, reverse] = gearbox_bytes(mode);
+        // The same copy writes the packet's steering class (+0x1F) to +E6C
+        // (0x828AEA): the AI stores 0 (0x794432), so its cars steer
+        // unassisted, without the speed-dependent lock reduction of keyboards
+        // and pads.
+        let assisted = ai.is_none() && self.assists.input == Input::Keyboard;
         for b in [
             &mut staged.owner.vehicle[..],
             &mut staged.frame.body[..],
@@ -477,14 +483,16 @@ impl Runtime {
             byte(b, 0x1970, automatic);
             byte(b, 0x1971, clutch);
             byte(b, 0x1972, reverse);
+            byte(b, 0xe6c, u8::from(assisted));
         }
+        // Only a human's wheel is shaped (0x8288A9..0x8288D7).
         match self.assists.input {
-            Input::Keyboard => steering,
-            Input::Wheel => wheel_command(
+            Input::Wheel if ai.is_none() => wheel_command(
                 &staged.owner.vehicle,
                 steering,
                 self.assists.wheel_response,
             ),
+            _ => steering,
         }
     }
 }
@@ -547,12 +555,11 @@ mod tests {
         assert_eq!(b[0xe6c / 4] & 255, 0);
         assert_eq!(b[0x1558 / 4], 0x0001_0101);
         assert_eq!(Assists::parse("preset=none").unwrap(), Assists::none());
-        // AI cars: every aid byte clear and assisted steering, whatever the
-        // player chose; only the damage option carries over.
+        // AI cars: every aid byte clear, whatever the player chose; only the
+        // damage option carries over. The packet sets the steering class.
         let mut ai = vec![u32::MAX; 0x2000];
         Assists::ai(Damage::Off).apply(&mut ai);
         assert_eq!(ai[0x1558 / 4] & 0x00ff_ffff, 0);
-        assert_eq!(ai[0xe6c / 4] & 255, 1);
         assert_eq!(Assists::ai(Damage::Off).damage, Damage::Off);
         for bad in ["tcs", "tcs=maybe", "gearbox=cvt", "linearity=2", "turbo=on"] {
             assert!(Assists::parse(bad).is_err(), "{bad}");
@@ -684,6 +691,8 @@ mod tests {
                     assert_eq!(r.gear(), 1);
                 }
                 assert_eq!(r.state.car.owner.vehicle[0x1970 / 4] & 0xff_ffff, 0x0101);
+                // The packet's steering class is unassisted.
+                assert_eq!(r.state.car.owner.vehicle[0xe6c / 4] & 255, 0);
                 // The reverse byte selects reverse; the throttle drives backwards.
                 for _ in 0..120 {
                     r.set_ai_packet(true);
@@ -706,6 +715,40 @@ mod tests {
                 assert_eq!(r.gear(), 1);
                 r.tick(pedal(0., 0.)).unwrap();
                 assert_eq!(r.state.car.owner.vehicle[0x1970 / 4] & 0xff_ffff, 0x01_0101);
+                // The player's keyboard is assisted again.
+                assert_eq!(r.state.car.owner.vehicle[0xe6c / 4] & 255, 1);
+                // At speed the same command turns an AI car harder: the
+                // player's lock is cut to +E70 / speed.
+                let lateral = |ai: bool| {
+                    let mut r = Runtime::lacetti(root, "slot_00", 200679).unwrap();
+                    for _ in 0..500 {
+                        if ai {
+                            r.set_ai_packet(false);
+                        }
+                        r.tick(pedal(1., 0.)).unwrap();
+                    }
+                    let v = speed(&r);
+                    for _ in 0..40 {
+                        if ai {
+                            r.set_ai_packet(false);
+                        }
+                        r.tick(Controls {
+                            throttle: 1.,
+                            steering: 0.2,
+                            ..Default::default()
+                        })
+                        .unwrap();
+                    }
+                    let b = &r.state.car.owner.vehicle;
+                    let up: f32 = (0..3)
+                        .map(|i| f32_at(&r, 0x15d0 + i * 4) * f32_at(&r, 0x15f0 + i * 4))
+                        .sum();
+                    eprintln!("ai={ai} v={v} yaw={up} class={}", b[0xe6c / 4] & 255);
+                    (v, up.abs())
+                };
+                let (player, ai) = (lateral(false), lateral(true));
+                assert!(player.0 > 20., "{player:?}");
+                assert!(ai.1 > 1.5 * player.1, "{ai:?} {player:?}");
             })
             .unwrap()
             .join()

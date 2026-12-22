@@ -223,12 +223,12 @@ before 0x406F50 runs. Every reader of +0xFC in 0x770000–0x7B0000 [V, field sca
 | 0x77B7D0 yield | == 0 | player only | F1273 |
 | 0x789700 follow setup | == 0 | player only | F1273 |
 | 0x78F6F0 pass check | == 0 | player only | F1273 |
-| 0x78B560 path scan @0x78B8F3 | == 0 | same-heading point: player front +0xD0, else rear +0xE0 | `backwards()` with the polarity inverted |
-| 0x77E3B0 retire stuck @0x77E4D2 | == 0 | "player within rtPlayerDistance" blocks the retire | `!backwards()` (any car) |
-| 0x79A530 avoid exclusion @0x79A54E | == 2 | traffic is never "racing" | `!backwards()` |
-| 0x77DB90 attempt_overtake @0x77DED6 | == 2 | oncoming-traffic target (§7.1) | missing |
+| 0x78B560 path scan @0x78B8F3 | == 0 | same-heading point: player front +0xD0, else rear +0xE0 | F1363 (record state) |
+| 0x77E3B0 retire stuck @0x77E4D2 | == 0 | "player within rtPlayerDistance" blocks the retire | F1363 (record state) |
+| 0x79A530 avoid exclusion @0x79A54E | == 2 | traffic is never "racing" | F1363 (`Other::traffic`) |
+| 0x77DB90 attempt_overtake @0x77DED6 | == 2 | oncoming-traffic target (§7.1) | nothing to act on: the port has no traffic participants |
 
-The motion-derived `Other::backwards()` has no counterpart in the original.
+The former motion-derived `Other::backwards()` had no counterpart in the original (removed, F1363).
 
 Headings [V, 0x402D20 @0x40324B–0x403263]: car state +0xB0 = velocity +0xA0 / |velocity|
 (rcpps + one Newton step) when the speed +0xD0 > 0.0 (constant 0xD85A50), else the forward
@@ -442,7 +442,9 @@ Merge **+0x9C = asOffsetMergeFactor (4)**. `cur = view+0xE0`. Mapped minSpace = 
   look-ahead line minus the left gap and plus the right gap [V structure]; 0 if a car record
   cannot be resolved.
 - If `map[23] alongside_yield_distance > 0` → yield 0x78EC90/0x789780.
-- asOffsetMultiplier (cfg+0x450) has no driver-config consumer in the traced code (open).
+- asOffsetMultiplier (cfg+0x450) is not read here. Its only reader in the AI code is the drift
+  approach drive 0x77D5A0 (at 0x77D5D3), as the offset merge factor req+0x9C; the other two
+  references write it (constructor 0x781AB0 and loader 0x785660) [V, F1693].
 
 ### 8.3 Yield 0x789780 [V]
 
@@ -533,8 +535,8 @@ Related Race-behaviour functions read for the same check [V]:
 - 0x789950 contact reaction, which nudges through 0x77BCB0 (±5). It is not part of the
   start.
 
-The port does not yet defer Race offset generation while the cornering test fires, and it
-lacks the let-pass ±1000 offset. Neither shows up on the opening straight.
+Since F1693 the port defers the Race offset generation while the cornering test fires and has the
+let-pass ±1000 offset. Neither shows up on the opening straight.
 
 ## 9. Avoid, block, others (brief)
 
@@ -640,7 +642,8 @@ the owner permits one.
    midnight-touge traffic [I]. (+0xB2 is the full-brake flag, §8.3.)
 4. Signs: right vector orientation of the car state (+0x50) relative to offset sign — the side
    rules are self-consistent but should be confirmed with a live sample.
-5. asOffsetMultiplier consumer; avoid side selection details (0x799B30/0x799DE0).
+5. Answered: the asOffsetMultiplier consumer is in §8.2 (F1693); the avoid side selection is
+   AI_AVOID_RECOVERY_RESEARCH §2.3 (F345, F476).
 6. Live behaviour: no runtime trace of an original overtake yet.
 
 ## 13. Evidence (private)

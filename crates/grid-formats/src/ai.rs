@@ -45,6 +45,17 @@ pub struct Track {
     /// `(from_gate, to_gate)` in declared order.
     pub links: Vec<(usize, usize)>,
     pub brake_lines: Vec<BrakeLine>,
+    /// Empty when the track ships none.
+    pub retire_lines: Vec<RetireLine>,
+}
+
+/// A `retire_line` record (parser 0x785180): where a retiring car stops.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RetireLine {
+    pub gate: usize,
+    /// `side` is not `right` (record +0x18 = 1 only for `right`).
+    pub left: bool,
+    pub position: [f32; 3],
 }
 
 fn element<'a>(doc: &'a Document<'a>, index: usize) -> Result<&'a Element<'a>> {
@@ -205,6 +216,7 @@ pub fn track_named(doc: &Document<'_>, name: &str, wanted: &str) -> Result<Track
         gates: Vec::new(),
         links: Vec::new(),
         brake_lines: Vec::new(),
+        retire_lines: Vec::new(),
     };
     for gate in records(doc, only(doc, track, "gates")?, "num_gates", "gate")? {
         let mut lengths = BTreeMap::new();
@@ -297,6 +309,33 @@ pub fn track_named(doc: &Document<'_>, name: &str, wanted: &str) -> Result<Track
             gate,
             data: brake_data(&doc.elements[only(doc, line, "brake_data")?])?,
         });
+    }
+    out.retire_lines = retire_lines(doc, track, out.gates.len())?;
+    Ok(out)
+}
+
+/// The optional `retire_lines` of a track (loader 0x79BEE0).
+fn retire_lines(doc: &Document<'_>, track: usize, gates: usize) -> Result<Vec<RetireLine>> {
+    let list = match named(doc, track, "retire_lines")?[..] {
+        [] => return Ok(Vec::new()),
+        [one] => one,
+        _ => return fail(track, "expected one AI child element"),
+    };
+    let mut out = Vec::new();
+    for line in named(doc, list, "retire_line")? {
+        let e = &doc.elements[line];
+        let gate = integer(e, "gate_id")?;
+        if gate >= gates {
+            return fail(line, "AI retire line gate out of bounds");
+        }
+        out.push(RetireLine {
+            gate,
+            left: attr(e, "side")? != "right",
+            position: vector(doc, only(doc, line, "position")?)?,
+        });
+    }
+    if out.len() != integer(element(doc, list)?, "num_retire_lines")? {
+        return fail(list, "AI record count mismatch");
     }
     Ok(out)
 }
@@ -1010,5 +1049,52 @@ mod tests {
                 .is_none()
         );
         assert!(class_brake_lines(&sparse_class("0"), "drift").is_err());
+    }
+
+    #[test]
+    fn retire_lines_are_optional_and_keep_side_and_point() {
+        let build = |gate: &'static str| {
+            let element = |name, value, attributes, children| Element {
+                name,
+                value,
+                attributes,
+                children,
+                parent: None,
+            };
+            Document {
+                strings: vec![],
+                string_padding: &[],
+                elements: vec![
+                    element("track", None, vec![], 1..2),
+                    element("retire_lines", None, vec![("num_retire_lines", "2")], 2..4),
+                    element(
+                        "retire_line",
+                        None,
+                        vec![("id", "0"), ("gate_id", "3"), ("side", "left")],
+                        4..5,
+                    ),
+                    element(
+                        "retire_line",
+                        None,
+                        vec![("id", "1"), ("gate_id", gate), ("side", "right")],
+                        5..6,
+                    ),
+                    element("position", Some("1 2 3"), vec![("format", "float3")], 6..6),
+                    element("position", Some("4 5 6"), vec![("format", "float3")], 6..6),
+                ],
+            }
+        };
+        let lines = retire_lines(&build("7"), 0, 8).unwrap();
+        let expected = [(3, true, [1., 2., 3.]), (7, false, [4., 5., 6.])];
+        assert_eq!(
+            lines
+                .iter()
+                .map(|l| (l.gate, l.left, l.position))
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert!(retire_lines(&build("8"), 0, 8).is_err());
+        // A track without the element has none.
+        assert!(retire_lines(&build("7"), 4, 8).unwrap().is_empty());
     }
 }

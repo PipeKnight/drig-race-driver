@@ -77,17 +77,41 @@ The AI throttle (traction control 0x77A3C0 dip to ≈ 0.5 at 0.1–0.2 s, back t
 missing race-start factors. Milan with pacing: 14.0–17.1 m/s at 1 s (original 14.7–17.6),
 34.5–36.6 at 3 s (35.9–37.4), no contacts.
 
+## Track-view progress and the race offset (F1693, row 265)
+
+The original measures an AI car's place on the line at its **front** point, link by link. The port
+projected the car's centre on the racing line. These parts now follow the original [V]:
+
+- Progress (0x79C360 → 0x793F60, 0x77FFE0): the view keeps the link that holds the front point and
+  the fraction `d0 / (d0 + d1)` from the distances to the link's two gate lines, clamped to 0..1.
+  At most one link step per tick.
+- Look-ahead (0x788410) and brake distance (0x7923F0) walk whole links with the link length at the
+  car's lateral offset, `L0 + L1 · offset`. The brake distance starts with the remaining part of
+  the car's own link.
+- Speed factor for the offset (0x7A3B30, 0x792C80): the larger of the requested offset and the
+  front's distance from the line point.
+- Race offset (0x78A4D0): activation sets offset 0 and an expired timer (0x7766D0). Below slowSpeed
+  the offset is the front's own lateral and the merge is instant (0x78A610, FLT_MAX). While the car
+  lets another pass (0x77C2C0) the offset is ±1000, away from the passing car, so the limit clamp
+  decides. No new random offset starts while the cornering test fires.
+- The first tick starts at the front's own lateral for every behaviour (0x7978D0, 0x797B50).
+
+[AUTHORED] Past the ends of an open road, and beyond the link window, the walk continues along the
+line. Not ported: the fixed speed factor cfg +0x3C4 (view +0x100 set), the gate-element case of
+0x78DEA0 that forces the factor to 1 [I], and the original's empty view after a reseek that finds
+no link (the port keeps the old link).
+
 ## Authored or not yet recovered
 
 - Corner-speed scale A/B (A=1, B=0 used). (The yaw term sign is settled [V] in F391,
   below.)
 - race_start activates on the AI's first update: the port's runners hold the grid without
-  updating the AI, so the original's wait_for_start phase and its launch delay (0 with the
-  shipped data) are not run [I]. The line progress still projects the car centre; the
-  original projects the front (0x79C360 → 0x793F60 with car +0xF0).
-- Followed-car choice (nearest car ahead within ±2.2 m of our heading) and follow-brake
-  amount (closing speed / thFollowSpeedMedium); the recovered follow throttle uses the
-  shipped thFollow* bands.
+  updating the AI, so the original's wait_for_start phase does not run. It has no effect after
+  the go (F1693): the drive 0x78A740 counts its timeout only at slowSpeed or faster, a held car
+  keeps its own lateral, and the launch delay is 0 with the shipped data [V].
+- ~~The line progress projects the car centre.~~ Replaced in F1693: see "Track-view progress".
+- ~~Followed-car choice and follow-brake amount.~~ Replaced: the follow brake 0x77A1E0 matches
+  (F444) and the followed car comes from the request's follow fields.
 - ~~Stuck recovery (slow 2 s under throttle -> brake/reverse with opposite lock 1.5 s).~~
   Replaced in F301 by the recovered avoid, recovery, recover_tbone and retire-stuck paths
   (see "Avoid and recovery").
@@ -678,8 +702,10 @@ Mechanics:
     offset in ±clamp(3 − 3(v − 40)/(v_rt − 40), 0, 3) m every 1 s, merge factor FLT_MAX,
     and the first failed wheel's grip at 0.1 (0x776AB0).
 - Retire failure branch (10): failures, or gated damage above damage_retirement_ratio.
-  - It drives to the nearer track limit at 15 m/s, stops there and requests removal; the
-    race then retires the car (`Out::Wrecked`).
+  - It drives along a track limit at 15 m/s to the track's next `retire_line`, steers to that
+    line's point beyond the limit, stops there and requests removal; the race then retires the
+    car (`Out::Wrecked`). The side is chosen once by the rules of
+    AI_RULES_RE_2026_12.md §3.2 (F1697).
 - race_damaged (9): gated damage ≥ 0.5; 50 m/s, throttle cap 0.6, near a track limit.
 - controlled_stop (20): force brake and hold the offset on an external request. Its original
   triggers (view invalid, AI state names) are not resolved; nothing requests it yet.
@@ -690,7 +716,6 @@ AUTHORED where not recovered (most items are now recovered statically; see
 docs/AI_MISTAKES_PACING_RESEARCH.md §2.9 and its port plan §7.7. The port still runs the
 authored versions listed here):
 - crash PID, spin/flip angles and the inertia factor +0x21C0 (normal steering, no flip);
-- the retire point (the nearer track limit);
 - blow_tyre does not deflate the vehicle's wheel (car+0x22E0+w); the failure acts through
   the lost_control grip cut only;
 - engine and radiator damage only drive the AI gate; they do not change the engine. The

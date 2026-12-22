@@ -723,8 +723,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
-        // Race manager before the AI update (0x4095C0).
-        if let Some(field) = &mut field {
+        // Race manager before the AI update (0x4095C0). It waits for the go:
+        // 0x4093B0 returns while the race time is 0.
+        let held = grid_hold.is_some_and(|(idle, full)| multi.ticks < idle + full);
+        if let Some(field) = field.as_mut().filter(|_| !held) {
             if let Some((car, _, wheel)) = blow_tyre.filter(|b| b.1 == multi.ticks) {
                 field.blow_tyre(car, wheel);
                 println!(
@@ -1354,8 +1356,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
-        // A car stopped by its retire drive is out (AUTHORED: the original
-        // keeps the entry racing until the race is finalised). Terminal
+        // A car stopped by its retire drive is out: its removal request sets
+        // the vehicle's race state 3 (0x4047E0), which 0x90E870 copies into
+        // the race entry; clock and progress stop there [V]. Terminal
         // damage stops an AI car on the spot first (0x79C6E0); a pursuit
         // car has no retire drive and is out at once.
         for (i, (driver, car)) in drivers.iter().zip(&multi.cars).enumerate() {
