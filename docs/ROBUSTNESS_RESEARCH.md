@@ -563,6 +563,17 @@ contact points at y 2.15–2.18 above the road at y 1.52); the correction moves 
 one tick, below the road. This is the row 19 family
 (a piece spawned inside a neighbour); it has its own row (317), with the trace.
 
+**After row 13 (22 December 2026) [V]** (Fnew-row-317-long-beach-pieces-throug-a77b). With the hull and boundary-sheet margins
+of row 13 the Long Beach seeds 1–120 (`--chaos prop --ticks 8000`) lose 3 runs, seeds 3, 37 and
+67, all one event: the wall events above no longer occur because the runs diverge, which is not
+proof that they are fixed. Piece 433 rests among its neighbours at (−368.0, 1.66, 43.1) from
+tick 7504 (neighbours at y 1.61–1.82). The car rolls onto it (153 contacts, up vector tilted to
+(−0.27, 0.96, −0.09)), and at tick 7515 the piece moves 0.25 m down at only −1.08 m/s: a
+position-correction step, not velocity. It then has no contact and falls freely (the velocity
+grows by 0.141 m/s a tick) until the out-of-bounds check at tick 7685, y −34. Same mechanism as
+the wall events, with the car as the presser. The open question is the original's depth, not the
+chain; it needs a capture (CAPTURE_BACKLOG row 43). Trace: `GRID_SOAK_TRACE_BODY=0,433:7440`.
+
 ## 9. Quick seeds 17 and 23 after F444
 
 F444 (AI traction control and ABS cap) changed the AI's trajectories, so different props are hit.
@@ -678,8 +689,9 @@ retired car 5 at tick 2419. Replay: main checkout `local/lemans/soak/quick-37-40
 - The 16 ms step against the original's per-frame step (F320; seeds 22 and 59, the pile-up depth).
 - Continuous collision (section 7): all four kinds are swept since row 10 (route props since the
   AE34B0 port, cars since row 83, the boundary sheet and body pairs since row 10). Left: pieces
-  that spawn deep inside a neighbour and leave through the road in one correction pass (backlog
-  row 317 family, section 7 "Boundary sheet and body pairs").
+  that spawn deep inside a neighbour, or that the car presses down, and leave through the road in
+  one correction pass (backlog row 317 family, section 7 "Boundary sheet and body pairs"; needs
+  CAPTURE_BACKLOG row 43).
 - Kind-5 cylinders and `cylinderFacets` (10) against the port's 12-sided prisms.
   F462: static route cylinders use the round kind-5 support and features; the
   contact path never reads `cylinderFacets` (BOX_CONTACTS.md "Cylinders and
