@@ -280,8 +280,7 @@ fn start(mut commands: Commands, mut pending: ResMut<PendingSource>, mut assets:
 /// (42D580 → 0x68A580).
 pub(crate) fn tick(
     mut sound: ResMut<CollisionSound>,
-    mut glass: ResMut<GlassBreaks>,
-    mut separations: ResMut<PartSeparations>,
+    (mut glass, mut separations): (ResMut<GlassBreaks>, ResMut<PartSeparations>),
     driving: Res<super::Driving>,
     listening: super::engine_sound::Listening,
     mut pending: Option<ResMut<super::replay::PendingShots>>,
