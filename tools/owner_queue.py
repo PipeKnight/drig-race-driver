@@ -59,6 +59,8 @@ def table(markdown, columns):
 def backlog_rows():
     out = {}
     for _, row in table(BACKLOG.read_text(encoding="utf-8"), COLUMNS):
+        if row[0].startswith("new-"):  # numbered at push time (tools/backlog_merge.py)
+            continue
         discrepancy = re.sub(r"^~~.*?~~\s*", "", row[2], count=1)
         closed = bool(CLOSED.match(discrepancy) or CLOSED.fullmatch(row[-1]))
         out[int(row[0])] = (closed, row)

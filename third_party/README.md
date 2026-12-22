@@ -327,6 +327,13 @@ supplies its layout entry. Its count is always scalar. Reapply with the correspo
     `changed` may differ, which nothing reads). Summed thread time 1.3-1.8 ms to 0.04-0.20 ms a
     frame, PostUpdate 0.17-0.29 ms shorter (docs/PERFORMANCE.md). `GRID_SPEC_CHECK_PAR=1`
     restores the parallel walk for A/B timing and image checks.
+  - `src/medium.rs` and `src/atmosphere/functions.wgsl` (row 506): the scattering medium's two
+    lookup tables use `Rgba16Float` on a GPU without `FLOAT32_FILTERABLE` (Adreno 740; upstream's
+    `Rgba32Float` tables with a filtering sampler fail validation there and the game quits). The
+    stored values are multiplied by `MEDIUM_LUT_SCALE` (65536, in both files) and divided again
+    in the shader, so half floats keep their precision at coefficients near 1e-6 per metre. GPUs
+    with the feature keep 32-bit tables. `GRID_BEVY_ATMOSPHERE_HALF=1` forces the half floats for
+    picture checks on a desktop. Tests: `medium::tests`.
 - Why: Bevy recreated about 160-260 of these bind groups per frame (F873). Each creation and drop
   goes through wgpu's device and hub locks, the Vulkan descriptor-allocator mutex and the
   pending-writes path, which other render systems take at the same time (F886 profile: create_bind_group

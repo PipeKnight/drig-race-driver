@@ -1038,6 +1038,8 @@ fn spawn(
                 last_scale: distance_scale,
                 omitted: Vec::new(),
                 standing_coverage: Vec::new(),
+                bytes: Vec::new(),
+                pending: false,
             },
         ));
     }
@@ -1193,6 +1195,10 @@ struct CardCell {
     last_scale: Option<f32>,
     omitted: Vec<usize>,
     standing_coverage: Vec<Option<u8>>,
+    /// The cards packed on the compute pool this frame, which `update_cards`
+    /// streams after (row 483).
+    bytes: Vec<u8>,
+    pending: bool,
 }
 
 #[derive(Default, Resource)]
@@ -1712,122 +1718,272 @@ fn update_actors(
     }
 }
 
-#[expect(clippy::too_many_arguments)] // System-local storage stays separate from the shared mesh resources.
+/// `GRID_CROWD_CARD_WRITE`: `batch` refreshes the moving cells one by one
+/// on the main thread; `parallel` (the default) packs the streamed cells on
+/// the compute pool and streams them after; `check` also packs every such
+/// cell from a fresh batch and counts cells whose bytes differ (row 483).
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum CardWrite {
+    Batch,
+    Parallel,
+    Check,
+}
+
+fn card_write() -> CardWrite {
+    static MODE: std::sync::OnceLock<CardWrite> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| {
+        let mode = match crate::dev::var("GRID_CROWD_CARD_WRITE").as_deref() {
+            Ok("batch") => CardWrite::Batch,
+            Ok("check") => CardWrite::Check,
+            _ => CardWrite::Parallel,
+        };
+        if mode != CardWrite::Parallel {
+            println!("crowd_card_write mode={mode:?}");
+        }
+        mode
+    })
+}
+
+#[expect(clippy::too_many_arguments)] // Disjoint scene inputs and the stream.
 fn update_cards(
     prepared: Res<Prepared>,
     clock: Res<CrowdClock>,
     live: Res<NearRuntime>,
     view: Single<(&Transform, &Projection), With<super::ViewerCamera>>,
     mut scratch: Local<Batch>,
-    mut cells: Query<(&Mesh3d, &mut CardCell, &mut Visibility)>,
+    scratches: Local<bevy::utils::Parallel<Batch>>,
+    mut deferred: Local<bevy::utils::Parallel<Vec<Entity>>>,
+    mut cells: Query<(Entity, &Mesh3d, &mut CardCell, &mut Visibility)>,
     mut meshes: ResMut<Assets<Mesh>>,
     stream: Option<Res<super::mesh_stream::MeshStream>>,
 ) {
     let (camera, projection) = *view;
-    let eye = camera.translation;
     let distance_scale = card_distance_scale(projection);
-    let fade_end = distance_scale.map(|scale| CARD_FADE_END / scale);
-    // Key by displayed time so a seek needs no incremental phase history.
-    let frame = clock.seconds.to_bits();
-    let cards = CardFrame {
-        source: &prepared,
-        eye,
-        seconds: clock.seconds,
-        distance_scale,
-        authored_coverage: &live.standing.cards,
+    let f = CellFrame {
+        cards: CardFrame {
+            source: &prepared,
+            eye: camera.translation,
+            // Key by displayed time so a seek needs no incremental phase history.
+            seconds: clock.seconds,
+            distance_scale,
+            authored_coverage: &live.standing.cards,
+        },
+        live: &live,
+        fade_end: distance_scale.map(|scale| CARD_FADE_END / scale),
+        frame: clock.seconds.to_bits(),
     };
-    for (mesh, mut cell, mut visibility) in &mut cells {
-        let distance = eye.distance_squared(eye.clamp(cell.min, cell.max));
-        if fade_end.is_some_and(|end| distance >= end * end) {
-            if *visibility != Visibility::Hidden {
-                *visibility = Visibility::Hidden;
-                cell.last_frame = u64::MAX;
+    let stream = stream.as_deref();
+    let mode = card_write();
+    if let (CardWrite::Parallel | CardWrite::Check, Some(stream)) = (mode, stream) {
+        // Cells whose asset already holds one card per row pack their bytes
+        // on the compute pool; the rest wait for the main thread below.
+        let check = mode == CardWrite::Check;
+        let shared = &*meshes;
+        let refresh = |(entity, mesh, mut cell, mut visibility): (Entity, &Mesh3d, Mut<CardCell>, Mut<Visibility>)| {
+            let done = scratches.scope(|batch| {
+                refresh_cell(&f, mesh, &mut cell, &mut visibility, CardOut::Pack { meshes: shared, batch, check })
+            });
+            if !done {
+                deferred.scope(|list| list.push(entity));
             }
-            continue;
-        }
-        if fade_end.is_none()
-            && cell.last_scale == distance_scale
-            && cell.last_frame != u64::MAX
-            && distance > ACTIVE_RANGE * ACTIVE_RANGE
-            && cell.omitted.is_empty()
-        {
-            continue;
-        }
-        let coverage = |row: usize| live.standing.cards.get(row).copied().flatten();
-        let authored = cell.rows.iter().map(|&row| coverage(row));
-        let coverage_changed = authored.clone().ne(cell.standing_coverage.iter().copied());
-        let omitted: Vec<_> =
-            if distance <= NEAR_DISTANCE * NEAR_DISTANCE || !cell.omitted.is_empty() {
-                cell.rows
-                    .iter()
-                    .copied()
-                    .filter(|&row| coverage(row).is_none() && live.bodies.contains_key(&row))
-                    .collect()
-            } else {
-                Vec::new()
-            };
-        let topology_changed = omitted != cell.omitted;
-        if !topology_changed && !coverage_changed
-            && cell.last_scale == distance_scale
-            && cell.last_frame == frame
-            && eye.distance_squared(cell.last_eye) < 0.25
-        {
-            continue;
-        }
-        let mut visible = cell
-            .rows
-            .iter()
-            .copied()
-            .filter(|&row| coverage(row).is_some() || !live.bodies.contains_key(&row))
-            .peekable();
-        if visible.peek().is_none() {
-            *visibility = Visibility::Hidden;
+        };
+        if check {
+            cells.iter_mut().for_each(refresh);
         } else {
-            let batch = &mut *scratch;
-            if fill_cards(batch, visible, &prepared.specs[cell.material], &cards).is_err() {
-                continue;
+            cells.par_iter_mut().for_each(refresh);
+        }
+        for (_, mesh, mut cell, _) in &mut cells {
+            if cell.pending {
+                stream.write(mesh.0.id(), |bytes| bytes.extend_from_slice(&cell.bytes));
+                cell.pending = false;
             }
-            // Cards a live body replaces become zero-area padding, so the
-            // asset keeps one card per row and its vertices are streamed:
-            // a replaced or modified asset makes Bevy revisit every mesh
-            // entity that frame (F854).
-            *visibility = if batch.p.is_empty() { Visibility::Hidden } else { Visibility::Inherited };
-            pad_cards(batch, cell.rows.len());
-            // The cards face the camera, so their corners change with every
-            // move of the eye. Same cards: their bytes go over the mesh's GPU
-            // allocation (mesh_stream), as replacing the asset would upload
-            // and repack the whole mesh every frame.
-            let same = meshes
-                .get(&mesh.0)
-                .is_some_and(|m| m.count_vertices() == batch.p.len());
-            match (same, stream.as_deref()) {
-                (true, Some(stream)) => {
-                    let layout = meshes.get(&mesh.0).map(super::mesh_stream::VertexLayout::of);
-                    if let Some(layout) = layout {
-                        stream.write(mesh.0.id(), |bytes| pack_cards(batch, &layout, bytes));
-                    }
+        }
+        let mut late: Vec<Entity> = deferred.drain().collect();
+        late.sort_unstable();
+        for entity in late {
+            if let Ok((_, mesh, mut cell, mut visibility)) = cells.get_mut(entity) {
+                let out = CardOut::Write { meshes: &mut meshes, stream: Some(stream), batch: &mut scratch };
+                refresh_cell(&f, mesh, &mut cell, &mut visibility, out);
+            }
+        }
+        return;
+    }
+    for (_, mesh, mut cell, mut visibility) in &mut cells {
+        let out = CardOut::Write { meshes: &mut meshes, stream, batch: &mut scratch };
+        refresh_cell(&f, mesh, &mut cell, &mut visibility, out);
+    }
+}
+
+/// What every cell of one frame shares.
+struct CellFrame<'a> {
+    cards: CardFrame<'a>,
+    live: &'a NearRuntime,
+    fade_end: Option<f32>,
+    frame: u64,
+}
+
+/// Where a moving cell's new cards go.
+enum CardOut<'a> {
+    /// Packed into the cell's own bytes, which `update_cards` streams after;
+    /// a cell whose asset does not hold one card per row is left unchanged.
+    /// `check` also packs the cards from a fresh batch and compares.
+    Pack { meshes: &'a Assets<Mesh>, batch: &'a mut Batch, check: bool },
+    /// Streamed over the asset's vertices, or put into the asset.
+    Write {
+        meshes: &'a mut Assets<Mesh>,
+        stream: Option<&'a super::mesh_stream::MeshStream>,
+        batch: &'a mut Batch,
+    },
+}
+
+/// Refreshes one cell's cards; false when `CardOut::Pack` left it to the
+/// main thread.
+fn refresh_cell(
+    f: &CellFrame,
+    mesh: &Mesh3d,
+    cell: &mut CardCell,
+    visibility: &mut Visibility,
+    out: CardOut,
+) -> bool {
+    let (eye, distance_scale, frame) = (f.cards.eye, f.cards.distance_scale, f.frame);
+    let distance = eye.distance_squared(eye.clamp(cell.min, cell.max));
+    if f.fade_end.is_some_and(|end| distance >= end * end) {
+        if *visibility != Visibility::Hidden {
+            *visibility = Visibility::Hidden;
+            cell.last_frame = u64::MAX;
+        }
+        return true;
+    }
+    if f.fade_end.is_none()
+        && cell.last_scale == distance_scale
+        && cell.last_frame != u64::MAX
+        && distance > ACTIVE_RANGE * ACTIVE_RANGE
+        && cell.omitted.is_empty()
+    {
+        return true;
+    }
+    let live = f.live;
+    let coverage = |row: usize| live.standing.cards.get(row).copied().flatten();
+    let authored = cell.rows.iter().map(|&row| coverage(row));
+    let coverage_changed = authored.clone().ne(cell.standing_coverage.iter().copied());
+    let omitted: Vec<_> =
+        if distance <= NEAR_DISTANCE * NEAR_DISTANCE || !cell.omitted.is_empty() {
+            cell.rows
+                .iter()
+                .copied()
+                .filter(|&row| coverage(row).is_none() && live.bodies.contains_key(&row))
+                .collect()
+        } else {
+            Vec::new()
+        };
+    let topology_changed = omitted != cell.omitted;
+    if !topology_changed && !coverage_changed
+        && cell.last_scale == distance_scale
+        && cell.last_frame == frame
+        && eye.distance_squared(cell.last_eye) < 0.25
+    {
+        return true;
+    }
+    let keep = |row: usize| coverage(row).is_some() || !live.bodies.contains_key(&row);
+    let mut visible = cell.rows.iter().copied().filter(|&row| keep(row)).peekable();
+    let spec = &f.cards.source.specs[cell.material];
+    if visible.peek().is_none() {
+        *visibility = Visibility::Hidden;
+    } else {
+        match out {
+            CardOut::Pack { meshes, batch, check } => {
+                let cards = cell.rows.len() * 4;
+                let Some(asset) = meshes.get(&mesh.0).filter(|m| m.count_vertices() == cards) else {
+                    return false;
+                };
+                if fill_cards(batch, visible, spec, &f.cards).is_err() {
+                    return true;
                 }
-                _ => {
-                    if let Some(mut mesh) = meshes.get_mut(&mesh.0) {
-                        let batch = std::mem::take(batch);
-                        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, batch.p);
-                        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, batch.n);
-                        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, batch.uv);
-                        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, batch.light_uv);
-                        if !same {
-                            mesh.insert_indices(Indices::U32(cell_indices(cell.rows.len() * 4)));
+                let drawn = batch.p.len();
+                pad_cards(batch, cell.rows.len());
+                if batch.p.len() != cards {
+                    return false;
+                }
+                *visibility = if drawn == 0 { Visibility::Hidden } else { Visibility::Inherited };
+                let layout = super::mesh_stream::VertexLayout::of(asset);
+                cell.bytes.clear();
+                pack_cards(batch, &layout, &mut cell.bytes);
+                cell.pending = true;
+                if check {
+                    let rows: Vec<_> = cell.rows.iter().copied().filter(|&row| keep(row)).collect();
+                    let c = &f.cards;
+                    let same = make_batch(c.source, &rows, spec, c.eye, c.seconds, c.distance_scale, c.authored_coverage)
+                        .is_ok_and(|mut fresh| {
+                            pad_cards(&mut fresh, cell.rows.len());
+                            let mut bytes = Vec::new();
+                            pack_cards(&fresh, &layout, &mut bytes);
+                            bytes == cell.bytes
+                        });
+                    count_card_check(same);
+                }
+            }
+            CardOut::Write { meshes, stream, batch } => {
+                if fill_cards(batch, visible, spec, &f.cards).is_err() {
+                    return true;
+                }
+                // Cards a live body replaces become zero-area padding, so the
+                // asset keeps one card per row and its vertices are streamed:
+                // a replaced or modified asset makes Bevy revisit every mesh
+                // entity that frame (F854).
+                *visibility = if batch.p.is_empty() { Visibility::Hidden } else { Visibility::Inherited };
+                pad_cards(batch, cell.rows.len());
+                // The cards face the camera, so their corners change with every
+                // move of the eye. Same cards: their bytes go over the mesh's GPU
+                // allocation (mesh_stream), as replacing the asset would upload
+                // and repack the whole mesh every frame.
+                let same = meshes
+                    .get(&mesh.0)
+                    .is_some_and(|m| m.count_vertices() == batch.p.len());
+                match (same, stream) {
+                    (true, Some(stream)) => {
+                        let layout = meshes.get(&mesh.0).map(super::mesh_stream::VertexLayout::of);
+                        if let Some(layout) = layout {
+                            stream.write(mesh.0.id(), |bytes| pack_cards(batch, &layout, bytes));
+                        }
+                    }
+                    _ => {
+                        if let Some(mut mesh) = meshes.get_mut(&mesh.0) {
+                            let batch = std::mem::take(batch);
+                            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, batch.p);
+                            mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, batch.n);
+                            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, batch.uv);
+                            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, batch.light_uv);
+                            if !same {
+                                mesh.insert_indices(Indices::U32(cell_indices(cell.rows.len() * 4)));
+                            }
                         }
                     }
                 }
             }
         }
-        cell.omitted = omitted;
-        if coverage_changed {
-            cell.standing_coverage = cell.rows.iter().map(|&row| coverage(row)).collect();
-        }
-        cell.last_frame = frame;
-        cell.last_eye = eye;
-        cell.last_scale = distance_scale;
+    }
+    cell.omitted = omitted;
+    if coverage_changed {
+        cell.standing_coverage = cell.rows.iter().map(|&row| coverage(row)).collect();
+    }
+    cell.last_frame = frame;
+    cell.last_eye = eye;
+    cell.last_scale = distance_scale;
+    true
+}
+
+/// Counts the cells whose packed bytes differ from a fresh batch's and
+/// prints the tally every 3000 cells (`GRID_CROWD_CARD_WRITE=check`).
+fn count_card_check(same: bool) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static CELLS: AtomicU64 = AtomicU64::new(0);
+    static DIFFERENT: AtomicU64 = AtomicU64::new(0);
+    if !same {
+        DIFFERENT.fetch_add(1, Ordering::Relaxed);
+    }
+    let cells = CELLS.fetch_add(1, Ordering::Relaxed) + 1;
+    if cells.is_multiple_of(3000) {
+        println!("crowd_card_write_check cells={cells} different={}", DIFFERENT.load(Ordering::Relaxed));
     }
 }
 

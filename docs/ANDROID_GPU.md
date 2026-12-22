@@ -197,6 +197,14 @@ The phone has no shell environment. `-SetEnv NAME=VALUE` (repeatable) writes `en
 stays an ordinary argument. `-PerfTest none` writes no `perf_test` key, so the run uses the app's own default (lean
 on the phone since F928).
 
+`-Ini 'graphics.motion_blur=off;video.look=baseline'` adds settings keys to `bench.ini`, and `-GameArgs '--graphics enhanced'` adds game
+arguments. While the race runs the bench samples `scaling_max_freq` of each CPU policy and the thermal status into `limits.txt`. Its
+`cpu_limits:` line gives the lowest limits and says `changed=…` when one moved, so that run should not be compared with the others. The
+`spread:` line gives p95, p99 and the slowest 100 frames in a row.
+
+Exit codes: 0 pass; 1 no log; 2 set-up fault; 3 too warm at the start; 4 stopped at the temperature limit; 5 presses without the
+window focus; 6 the game quit or never raced, with the first error from the log.
+
 Thermal soaks: `-Sustained` writes `[diagnostics] sustained_performance = on`. At start-up the app then calls
 `Window.setSustainedPerformanceMode(true)` and, on Android 13+, `GameManager.setGameState` with gameplay
 (`MainActivity.sustainedPerformance`); the log line `android_sustained_performance on supported=… game_mode=…
@@ -294,13 +302,9 @@ From `git log --since=2026-10-22 -- '*.wgsl'`. Bisect them once the rows show wh
 
 ## 9. Plan
 
-1. Profile APK with the rows above, and one owner run (this entry).
-2. wgpu pre-rotation behind a switch, as an A/B.
-3. Pacing for 40 FPS at 120 Hz.
-4. Later:
-   - no MSAA or depth store and load between the passes (discard, don't-care, or merged passes where Bevy allows);
-   - fp16 in our own shaders;
-   - a fix for any regressed shader the bisection finds, with no visible desktop change.
+The working plan, with its measured runs and order of steps, is [ANDROID_PLAN.md](ANDROID_PLAN.md). The November plan that stood here is
+done or dropped: the per-part test rows exist (section 7), pre-rotation and 120 Hz pacing brought nothing (sections 4 and 10, row 153),
+and the store and load work is row 498.
 
 ## 10. Toward 20 ms GPU: switch candidates (2026-11-26)
 

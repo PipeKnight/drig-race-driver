@@ -6685,6 +6685,32 @@ The crowd skip saves about 0.21–0.23 ms per frame on both tracks. The ornament
 CPU every frame while the camera moves (row 483), and `ornament_lod` still costs 0.45–0.8 ms
 (row 484).
 
+### Crowd cards, ornament parts and player dents (rows 483, 484, 481)
+
+Follow-up to the table above, on main 011241880, same setup (base, new, new, base, then `check`).
+Mean ms per frame, or per update for the dents:
+
+| track | cost | base | new |
+|---|---|---|---|
+| Milan | `crowd_billboards` | 1.205 / 1.123 | 0.966 / 0.942 |
+| Milan | `ornament_lod` | 0.471 / 0.495 | 0.315 / 0.316 |
+| Milan | player dent update | 1.390 / 1.159 | 1.005 / 0.934 |
+| Le Mans | `crowd_billboards` | 0.611 / 0.505 | 0.427 / 0.423 |
+| Le Mans | `ornament_lod` | 0.835 / 0.895 | 0.431 / 0.443 |
+| Le Mans | player dent update | 1.273 / 1.248 | 0.993 / 1.015 |
+
+- Crowd (F1663): each moving cell packs its cards into its own buffer on the compute pool, the
+  main thread streams them in cell order. `GRID_CROWD_CARD_WRITE=batch` is the old path, `check`
+  compares the bytes (`different=0` over 852,000 cells).
+- Ornaments (F1662): `select` visits the parts in parallel (`GRID_ORNAMENT_PARTS=serial` is the old
+  loop) and `shadow_proxies` skips quiet parts by a flag per entity index
+  (`GRID_ORNAMENT_PROXY_SKIP=0` / `check`, `unmarked=0`). `GRID_ORNAMENT_SECTIONS=1` prints the
+  loop times. The instance loop stays serial: two rewrites of it were slower.
+- Player dents (F1664): the opponents' in-place path (F1581), switch `GRID_DENT_IN_PLACE=0`.
+- Mean `main_ms`: crowd runs −0.14 (Milan) and +0.29 ms (Le Mans, noisy), ornament runs −0.04 and
+  −0.52 ms. Only the per-system numbers are claimed.
+- Left: rows 540 (cards in the vertex shader), 541 (`update_actors`), 542 (`scenery_ripple`).
+
 ## Anti-aliasing cost, SMAA against DLAA (row 420, F1593)
 
 The per-pass GPU and CPU split and the exclusive frame timing of SMAA Ultra, High and Low, FXAA, TAA, DLAA

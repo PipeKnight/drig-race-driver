@@ -4,7 +4,7 @@ Self-test of the build lock's hold limit (tools\build_lock.ps1) against a privat
 
 .DESCRIPTION
 Sets GRID_BUILD_LOCK_ROOT to a new folder (-Root, default a new folder in %TEMP%), so the real
-lock in C:\cargo-build\build-lock and its holders are never touched, and runs seventeen cases with
+lock in C:\cargo-build\build-lock and its holders are never touched, and runs nineteen cases with
 dummy PowerShell processes that carry a unique tag in their command line (the survivor check and
 the final cleanup look only at those):
 
@@ -65,12 +65,18 @@ time) and the commit headroom (GRID_BUILD_LOCK_TEST_HEADROOM_GIB, 100 GiB unless
                    (no entry) and runs once the twin is gone; a -Priority waiter of the same
                    checkout queues and runs at once; Get-BuildLockCheckout finds a .git folder
                    or file upward and nothing outside a checkout.
+  exclusive-gpu-busy  while another run holds the gpu, -Gpu -Exclusive waits in the gpu queue and
+                   an ordinary build queued after it runs at once; the exclusive run then takes
+                   the build slots and the gpu within 10 s of each other.
+  exclusive-old-client  a process that keeps the build lock while it waits for the gpu behind an
+                   exclusive request (an older copy of the script) passes it; both finish.
 
-About 4 min. Exit code 0 when every case passed.
+About 5 min in one piece. -Part limits (cases 1-10) and -Part slots (cases 11-19) are independent
+and can run at the same time, each with its own root. Exit code 0 when every case passed.
 
-    powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_lock_test.ps1 [-Root DIR]
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_lock_test.ps1 [-Part all|limits|slots] [-Root DIR]
 #>
-param([string]$Root)
+param([string]$Root, [ValidateSet('all', 'limits', 'slots')][string]$Part = 'all')
 $ErrorActionPreference = 'Stop'
 if (-not $Root) { $Root = Join-Path ([IO.Path]::GetTempPath()) ('build-lock-test-{0}-{1}' -f (Get-Date -Format 'yyyyMMdd-HHmmss'), $PID) }
 $Root = [IO.Path]::GetFullPath($Root)
@@ -130,6 +136,19 @@ if ($Mode -eq 'nested') {
     $lock = Enter-BuildLock -Purpose "test hold $Tag" -HoldMinutes 1
     [IO.File]::WriteAllText($Result, 'held')
     Start-Sleep -Seconds 25
+    Exit-BuildLock $lock
+} elseif ($Mode -eq 'oldclient') {
+    # Build lock first, then the gpu once somebody queues for it, as -Exclusive did before 22 December 2026.
+    $lock = Enter-BuildLock -Purpose "test oldclient $Tag" -HoldMinutes 2
+    [IO.File]::WriteAllText($Result, 'held')
+    $gq = Join-Path $env:GRID_BUILD_LOCK_ROOT 'gpu\queue'
+    for ($i = 0; $i -lt 240 -and -not @(Get-ChildItem -LiteralPath $gq -Filter '*.json' -ErrorAction SilentlyContinue).Count; $i++) { Start-Sleep -Milliseconds 250 }
+    Start-Sleep -Seconds 4
+    try {
+        $g = Enter-BuildLock -Kind gpu -Purpose "test oldclient gpu $Tag" -HoldMinutes 2 -TimeoutMinutes 1
+        Add-Content -LiteralPath "$Result.order" -Value old
+        Exit-BuildLock $g
+    } catch { Add-Content -LiteralPath "$Result.order" -Value "old-failed" }
     Exit-BuildLock $lock
 } elseif ($Mode -eq 'order') {
     $lock = Enter-BuildLock -Kind gpu -Purpose "test order $Tag" -HoldMinutes 1
@@ -292,6 +311,7 @@ function Add-Result([string]$Name, [string[]]$Problems, [string]$Note) {
 $childScript = Join-Path $work 'child.ps1'
 
 try {
+    if ($Part -ne 'slots') {
     # 1. wrapper-timeout
     $p = @()
     $r = Invoke-Wrapper @('-HoldMinutes', '0.2', $ps, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $childScript, $tag)
@@ -467,6 +487,8 @@ try {
     Add-Result 'history' $p $boardNote
 
     # ---- build slots (night mode). The clock and the commit headroom are injected. ----
+    }
+    if ($Part -ne 'limits') {
     # 11. slots: one build holder by day, two at night; the third waits for a slot
     $p = @(); $note = ''
     $env:GRID_BUILD_LOCK_TEST_NOW = $dayClock
@@ -648,6 +670,50 @@ try {
     Remove-Item -LiteralPath $twin -Force -ErrorAction SilentlyContinue
     if (-not (Test-Free)) { $p += 'lock not free' }
     Add-Result 'checkout-cap' $p ''
+
+    # 18. exclusive-gpu-busy: waiting for a busy gpu, -Gpu -Exclusive leaves the build slots alone
+    $p = @()
+    $env:GRID_BUILD_LOCK_TEST_NOW = $dayClock
+    $order = Join-Path $Root 'order-gpubusy.txt'; $mark = Join-Path $Root 'gpubusy.held'; $go = Join-Path $Root 'gpubusy.go'
+    # Keeps the gpu until the ordinary build has run (or 60 s).
+    $w = Start-Wrapper @('-Gpu', '-HoldMinutes', '2', $ps, '-NoProfile', '-Command', "Set-Content -LiteralPath '$mark' -Value x; for (`$i = 0; `$i -lt 240 -and -not (Test-Path -LiteralPath '$go'); `$i++) { Start-Sleep -Milliseconds 250 }; Add-Content -LiteralPath '$order' -Value gpu")
+    for ($i = 0; $i -lt 240 -and -not (Test-Path -LiteralPath $mark); $i++) { Start-Sleep -Milliseconds 250 }
+    if (-not (Test-Path -LiteralPath $mark)) { $p += 'the gpu holder never ran' }
+    $probe = "try { [IO.File]::Open('$(Join-Path $Root 'lock')', 'Open', 'ReadWrite', 'Read').Close(); Write-Output 'lock1 free' } catch { Write-Output 'lock1 busy' }; Add-Content -LiteralPath '$order' -Value exclusive"
+    $x = Start-Wrapper @('-Gpu', '-Exclusive', '-HoldMinutes', '1', $ps, '-NoProfile', '-Command', $probe)
+    $waits = $false
+    for ($i = 0; $i -lt 240 -and -not $waits; $i++) { Start-Sleep -Milliseconds 250; $waits = (@(Get-Content -LiteralPath $x.Out -ErrorAction SilentlyContinue) -join "`n") -match 'build slots stay free meanwhile' }
+    if (-not $waits) { $p += 'exclusive did not report that it waits for the gpu' }
+    $ry = Invoke-Wrapper @('-HoldMinutes', '1', $ps, '-NoProfile', '-Command', "Add-Content -LiteralPath '$order' -Value ordinary")
+    Set-Content -LiteralPath $go -Value x
+    $rw = Wait-Wrapper $w; $rx = Wait-Wrapper $x
+    if ($rw.Code -ne 0 -or $rx.Code -ne 0 -or $ry.Code -ne 0) { $p += "exit $($rw.Code)/$($rx.Code)/$($ry.Code)" }
+    $got = @(Get-Content -LiteralPath $order -ErrorAction SilentlyContinue) -join ','
+    if ($got -ne 'ordinary,gpu,exclusive') { $p += "order $got" }
+    if ($rx.Out -notmatch 'lock1 busy') { $p += 'exclusive ran without the build slot' }
+    $taken = @(foreach ($f in 'history.jsonl', 'gpu\history.jsonl') {
+        Get-Content -LiteralPath (Join-Path $Root $f) -ErrorAction SilentlyContinue | ForEach-Object { try { $_ | ConvertFrom-Json } catch {} } |
+            Where-Object { $_.pid -eq $x.P.Id -and $_.event -eq 'acquired' } | ForEach-Object { [DateTime]::Parse("$($_.started_utc)").ToUniversalTime() } })
+    if ($taken.Count -ne 2) { $p += "$($taken.Count) acquired events, expected 2" }
+    elseif ([Math]::Abs(($taken[1] - $taken[0]).TotalSeconds) -gt 10) { $p += "build and gpu taken $([int]($taken[1] - $taken[0]).TotalSeconds) s apart" }
+    if (-not (Test-Free)) { $p += 'lock not free' }
+    Add-Result 'exclusive-gpu-busy' $p ''
+
+    # 19. exclusive-old-client: a build holder that waits for the gpu passes the exclusive request
+    $p = @()
+    $mark = Join-Path $Root 'oldclient.held'; $order = "$mark.order"
+    $h = Start-Process -FilePath $ps -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $work 'holder.ps1')`"", "`"$lockScript`"", 'oldclient', $tag, "`"$mark`"")
+    for ($i = 0; $i -lt 240 -and -not (Test-Path -LiteralPath $mark); $i++) { Start-Sleep -Milliseconds 250 }
+    if (-not (Test-Path -LiteralPath $mark)) { $p += 'the old client never took the build lock' }
+    $rx = Invoke-Wrapper @('-Gpu', '-Exclusive', '-HoldMinutes', '1', $ps, '-NoProfile', '-Command', "Add-Content -LiteralPath '$order' -Value exclusive")
+    if (-not $h.WaitForExit(60000)) { $p += 'the old client did not finish'; Stop-Process -Id $h.Id -Force -ErrorAction SilentlyContinue }
+    if ($rx.Code -ne 0) { $p += "exclusive exit $($rx.Code)" }
+    $got = @(Get-Content -LiteralPath $order -ErrorAction SilentlyContinue) -join ','
+    if ($got -ne 'old,exclusive') { $p += "order $got" }
+    if ($rx.Out -notmatch 'lets a waiter pass') { $p += 'exclusive did not say that it lets the waiter pass' }
+    if (-not (Test-Free)) { $p += 'lock not free' }
+    Add-Result 'exclusive-old-client' $p ''
+    }
 } finally {
     # Only processes this test started (tagged), and only the watchdogs of its own root.
     foreach ($x in @(Get-Tagged) + @(Get-TestWatchdogs)) { Stop-Process -Id $x.ProcessId -Force -ErrorAction SilentlyContinue }

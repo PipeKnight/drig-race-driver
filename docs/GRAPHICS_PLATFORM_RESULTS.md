@@ -128,7 +128,7 @@ sectors. No four-run match. The old graph timer omitted the filter.
 The earlier timestamp was verified in smoke runs only; do not conclude
 that spreading a refresh reduced a full frame.
 
-**Mesh streaming (F943): leave `GRID_MESH_STREAM_COPY=1` opt-in.**
+**Mesh streaming (F943): leave `GRID_MESH_STREAM_COPY=1` opt-in on Windows** (the phone has it on by default, [ANDROID_CPU.md](ANDROID_CPU.md)).
 Pack aligned eligible ranges into a growing GPU scratch buffer and
 record copies, retaining direct writes on misses. Static SMAA 1080p:
 167 → 1 writes/frame, 64.38 → 65.35 FPS (36 s), +2.86% AB but +0.36%

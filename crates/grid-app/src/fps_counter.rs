@@ -36,10 +36,11 @@ pub struct Stats {
 }
 
 /// Lower bucket edges of `Stats::hist` (ms): half-millisecond steps around the 100 and
-/// 60 fps marks, coarser above.
-pub const HIST_EDGES_MS: [f64; 35] = [
+/// 60 fps marks; above 20 ms the steps a phone needs around 30 and 40 fps.
+pub const HIST_EDGES_MS: [f64; 41] = [
     0., 5., 5.5, 6., 6.5, 7., 7.5, 8., 8.5, 9., 9.5, 10., 10.5, 11., 11.5, 12., 12.5, 13., 13.5,
-    14., 14.5, 15., 15.5, 16., 16.5, 17., 17.5, 18., 18.5, 19., 19.5, 20., 25., 33.3, 50.,
+    14., 14.5, 15., 15.5, 16., 16.5, 17., 17.5, 18., 18.5, 19., 19.5, 20., 22., 25.,
+    28.6, 33.3, 36., 40., 50., 66.7, 100.,
 ];
 
 fn histogram(times_ms: &[f64]) -> String {
@@ -386,7 +387,7 @@ mod tests {
         // Nearest rank 99 of 100: below the 30 ms frame, a 12 ms one.
         assert!((s.p99_ms - 12.).abs() < 1e-9);
         assert_eq!((s.over10, s.over16), (4, 1));
-        assert_eq!(s.hist, "9.5:96,12:3,25:1");
+        assert_eq!(s.hist, "9.5:96,12:3,28.6:1");
         assert_eq!(w, Window::default());
     }
 

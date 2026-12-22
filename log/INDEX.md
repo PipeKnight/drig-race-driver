@@ -8,6 +8,14 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1666](F1666.md) | 2026-12-22 | push_main numbers backlog rows, merges symbols.tsv and keeps the queue place |
+| [F1665](F1665.md) | 2026-12-22 | Reused car copies give no gain in the staged step and contact force |
+| [F1664](F1664.md) | 2026-12-22 | Player dents write positions and normals in place |
+| [F1663](F1663.md) | 2026-12-22 | Pack crowd cards per cell in parallel |
+| [F1662](F1662.md) | 2026-12-22 | Ornament levels visit parts in parallel and skip proxy lookups |
+| [F1661](F1661.md) | 2026-12-22 | Batch opponents' car parts under the phone preset and measure what its look costs |
+| [F1660](F1660.md) | 2026-12-22 | Exclusive measurements queue for the gpu before they take the build slots |
+| [F1659](F1659.md) | 2026-12-22 | Cloud archive of Shibuya lighting-integration and render-plan evidence |
 | [F1658](F1658.md) | 2026-12-22 | Player builds name the failing system in a panic |
 | [F1657](F1657.md) | 2026-12-22 | Race-start crash on Mali-G68: render systems without GPU preprocessing |
 | [F1656](F1656.md) | 2026-12-22 | Track prop hit, break and uproot sounds (row 384) |

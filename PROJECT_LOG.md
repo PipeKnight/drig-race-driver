@@ -204,6 +204,14 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1666](log/F1666.md) | 2026-12-22 | push_main numbers backlog rows, merges symbols.tsv and keeps the queue place |
+| [F1665](log/F1665.md) | 2026-12-22 | Reused car copies give no gain in the staged step and contact force |
+| [F1664](log/F1664.md) | 2026-12-22 | Player dents write positions and normals in place |
+| [F1663](log/F1663.md) | 2026-12-22 | Pack crowd cards per cell in parallel |
+| [F1662](log/F1662.md) | 2026-12-22 | Ornament levels visit parts in parallel and skip proxy lookups |
+| [F1661](log/F1661.md) | 2026-12-22 | Batch opponents' car parts under the phone preset and measure what its look costs |
+| [F1660](log/F1660.md) | 2026-12-22 | Exclusive measurements queue for the gpu before they take the build slots |
+| [F1659](log/F1659.md) | 2026-12-22 | Cloud archive of Shibuya lighting-integration and render-plan evidence |
 | [F1658](log/F1658.md) | 2026-12-22 | Player builds name the failing system in a panic |
 | [F1657](log/F1657.md) | 2026-12-22 | Race-start crash on Mali-G68: render systems without GPU preprocessing |
 | [F1656](log/F1656.md) | 2026-12-22 | Track prop hit, break and uproot sounds (row 384) |
@@ -256,14 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1609](log/F1609.md) | 2026-12-19 | Correct nested foliage transforms and test vehicle wake exposure |
 | [F1608](log/F1608.md) | 2026-12-19 | Check projected garage controls and focused row lighting |
 | [F1607](log/F1607.md) | 2026-12-19 | Animate nearby foliage from the active scene wind |
-| [F1606](log/F1606.md) | 2026-12-19 | Measure near foliage motion in Milan and San Francisco races |
-| [F1605](log/F1605.md) | 2026-12-18 | Check Race Day fields, personal records and repeated starts |
-| [F1604](log/F1604.md) | 2026-12-19 | Split the SMAA lamp replay and bound marking transfers |
-| [F1603](log/F1603.md) | 2026-12-19 | Resume scene wind and track cloth after Instant Replay |
-| [F1602](log/F1602.md) | 2026-12-18 | Restore independent start signal stages on race gantries |
-| [F1601](log/F1601.md) | 2026-12-19 | Check near foliage eligibility and respect tree detail in scene LOD |
-| [F1600](log/F1600.md) | 2026-12-19 | Remove pause and quota notes from the owner queue; platform orders stay out of the repository |
-| [F1599](log/F1599.md) | 2026-12-19 | Withdraw owner queue Q60: the weekly-limit pause covers Claude sessions only |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

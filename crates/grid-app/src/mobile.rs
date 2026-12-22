@@ -22,7 +22,14 @@
 //!   base (`perf_test::Switches::MOBILE`, `base_for`); the setting word
 //!   `full` (`[diagnostics] perf_test = full`) turns it off, `main_multi` and
 //!   `render_multi` only the executor part.
-//!   Car parts, damage and detachment are untouched.
+//!   Car parts, damage and detachment are untouched;
+//! - no ground cover (grass sprites) unless a player asks for it
+//!   (`graphics_options.rs`; owner, 2026-12-22);
+//! - the source motion blur takes the motion of the still world from the
+//!   depth of the main pass instead of drawing the scene again
+//!   (`track_grade::depth_motion`; `GRID_MOTION_DEPTH=0` is the old way);
+//! - one staging copy for all mesh updates of a frame
+//!   (`mesh_stream::batch_uploads`).
 //!
 //! F549 also cut the shadows, small-prop shadows and draw distance and the
 //! grass distance. The owner (2026-10-22, after testing 9ac27f9a958a) found the

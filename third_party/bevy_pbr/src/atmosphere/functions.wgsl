@@ -183,6 +183,9 @@ fn sample_aerial_view_lut(uv: vec2<f32>, t: f32) -> vec3<f32> {
 
 // ATMOSPHERE SAMPLING
 
+// DRIG patch (row 506): the scale of both medium LUTs (`MEDIUM_LUT_SCALE` in medium.rs).
+const MEDIUM_LUT_SCALE: f32 = 65536.0;
+
 const ABSORPTION_DENSITY: f32 = 0.0;
 const SCATTERING_DENSITY: f32 = 1.0;
 
@@ -194,7 +197,7 @@ fn sample_density_lut(r: f32, component: f32) -> vec3<f32> {
     // sampler clamps to [0, 1] anyways, no need to clamp the altitude
     let normalized_altitude = (r - atmosphere.inner_radius) / (atmosphere.outer_radius - atmosphere.inner_radius);
     let uv = vec2(1.0 - normalized_altitude, component);
-    return textureSampleLevel(medium_density_lut, medium_sampler, uv, 0.0).xyz;
+    return textureSampleLevel(medium_density_lut, medium_sampler, uv, 0.0).xyz / MEDIUM_LUT_SCALE;
 }
 
 // samples from the atmosphere scattering LUT. `neg_LdotV` is the dot product
@@ -205,7 +208,7 @@ fn sample_scattering_lut(r: f32, neg_LdotV: f32) -> vec3<f32> {
     let normalized_altitude = (r - atmosphere.inner_radius) / (atmosphere.outer_radius - atmosphere.inner_radius);
     let phase_uv = 0.5 + 0.5 * sign(neg_LdotV) * (1.0 - pow(1.0 - abs(neg_LdotV), PHASE_MAPPING_N));
     let uv = vec2(1.0 - normalized_altitude, phase_uv);
-    return textureSampleLevel(medium_scattering_lut, medium_sampler, uv, 0.0).xyz;
+    return textureSampleLevel(medium_scattering_lut, medium_sampler, uv, 0.0).xyz / MEDIUM_LUT_SCALE;
 }
 
 /// evaluates L_scat, equation 3 in the paper, which gives the total single-order scattering towards the view at a single point

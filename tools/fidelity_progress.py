@@ -31,7 +31,8 @@ def backlog_counts(markdown):
             raise ValueError(f"line {number}: expected {len(COLUMNS)} table columns")
         if not rows and all(re.fullmatch(r":?-+:?", part) for part in row):
             continue
-        if not re.fullmatch(r"[1-9][0-9]*", row[0]):
+        # `new-<slug>`: a row that tools/backlog_merge.py numbers when the change is pushed.
+        if not re.fullmatch(r"[1-9][0-9]*|new-[a-z0-9-]+", row[0]):
             raise ValueError(f"line {number}: expected a positive backlog item number")
         if row[0] in rows:
             raise ValueError(f"line {number}: duplicate backlog item {row[0]}")

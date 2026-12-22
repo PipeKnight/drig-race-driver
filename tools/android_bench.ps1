@@ -8,6 +8,7 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\android_bench.ps1
 #   ... -Apk local\android\apk\X.apk -Seconds 450 -Ticks 30000 -NoInstall -PerfTest auto
 #   ... -NoInstall -PerfTest '' -Seconds 200 -PreRotation   (normal frames, Vulkan pre-rotation on)
+#   ... -GameArgs '--graphics enhanced --grass-shadows off' -Ini 'graphics.motion_blur=off;video.look=baseline'
 #   ... -GpuLogcat   (also keeps our process's and the GPU driver's logcat lines, logcat-gpu.txt; L25)
 #
 # adb use is limited to: install -r (keeps the app data), push of two small files into the
@@ -17,7 +18,10 @@
 # LOOK touch zones while our package has the focus, pull of the new Download/GRID-Reassembly
 # log, rm of its own two files, and read-only cat of the Adreno clock files under
 # /sys/class/kgsl/kgsl-3d0 once a second during the run (gpu-clock.txt, docs/ANDROID_GPU.md
-# section 10: is the GPU clock low under the vsync-paced load?). It records only whether our game had the focus, never
+# section 10: is the GPU clock low under the vsync-paced load?). At the start, at every camera press
+# and at the end it reads the CPU clock limits (cpufreq policy*/scaling_max_freq against
+# cpuinfo_max_freq) and Android's thermal status into limits.txt: a phone can hold its fast cores
+# far below their maximum while the thermal status stays 0 (row 497). It records only whether our game had the focus, never
 # which other app had it. It never uninstalls, never changes phone settings and never deletes
 # anything else: the app's data folder holds the owner's GRID copy and settings.ini.
 #
@@ -27,6 +31,7 @@
 # feedback off (no vibration: the phone lies on a table), autopilot and the Auto cycle. A run
 # starts only at or below -MaxTempC (battery) and records the temperature before and after; it
 # stops above -AbortTempC, and a run whose presses found the game without focus is not counted.
+# A run whose game quit by itself, reported a rendering error or never raced fails (row 505).
 param(
     [string]$Apk = '',
     [string]$Adb = 'C:\Users\debros\Tools\android-sdk\platform-tools\adb.exe',
@@ -74,6 +79,10 @@ param(
     [string]$RefreshHz = '',
     # Free text for run.txt, such as the phone's case (owner, 2026-11-25: runs before 18:50 were in the case).
     [string]$Note = '',
+    # More command-line words for the game, separated by spaces, such as '--graphics enhanced'.
+    [string]$GameArgs = '',
+    # More bench.ini values, 'section.key=value' separated by ';'. They come last, so they win.
+    [string]$Ini = '',
     [string]$Out = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -117,6 +126,51 @@ function Get-GpuClockSummary([string]$path) {
         $clk.Count, (& $q 0.1), (& $q 0.5), (& $q 0.9), $busyMean, $pwrMax, $head, $path
 }
 
+# 'policy3=2592000/2803200 ... thermal=0': each readable CPU cluster's current and hardware maximum in kHz.
+# No double quotes in it: Windows PowerShell 5.1 strips them on the way to adb.
+$limitScript = 'for p in /sys/devices/system/cpu/cpufreq/policy*; do echo ${p##*/}=$(cat $p/scaling_max_freq 2>/dev/null)/$(cat $p/cpuinfo_max_freq 2>/dev/null); done; dumpsys thermalservice 2>/dev/null | grep -m1 Thermal.Status'
+function Add-Limits([string]$at) {
+    # A failed sample is a gap in limits.txt, never the end of the run.
+    try {
+        $ErrorActionPreference = 'Continue'
+        $text = (& $Adb shell $limitScript 2>$null | Out-String) -replace 'Thermal Status:\s*', 'thermal=' -replace '\s+', ' '
+        Add-Content -Path $limits -Value "$at $($text.Trim()) battery_c=$(Get-TempC)"
+    } catch { Add-Content -Path $limits -Value "$at no sample: $_" }
+}
+
+# The verdict line: each cluster's lowest limit of the run as MHz and share of its maximum, highest thermal status.
+function Get-LimitSummary([string]$path) {
+    $low = [ordered]@{}; $high = @{}; $thermal = -1
+    foreach ($l in @(Get-Content $path -ErrorAction SilentlyContinue)) {
+        foreach ($m in [regex]::Matches($l, '(policy\d+)=(\d+)/(\d+)')) {
+            $k = $m.Groups[1].Value; $v = [double]$m.Groups[2].Value; $max = [double]$m.Groups[3].Value
+            if (-not $low.Contains($k) -or $v -lt $low[$k][0]) { $low[$k] = @($v, $max) }
+            if (-not $high.ContainsKey($k) -or $v -gt $high[$k]) { $high[$k] = $v }
+        }
+        if ($l -match 'thermal=(\d+)') { $thermal = [math]::Max($thermal, [int]$Matches[1]) }
+    }
+    if ($low.Count -eq 0) { return "cpu_limits: unreadable, thermal_max=$thermal ($path)" }
+    $parts = $low.GetEnumerator() | ForEach-Object { '{0}={1:F0}/{2:F0}MHz({3:P0})' -f $_.Key, ($_.Value[0] / 1000), ($_.Value[1] / 1000), ($_.Value[0] / $_.Value[1]) }
+    $moved = @($low.Keys | Where-Object { $high[$_] -ne $low[$_][0] })
+    $note = if ($moved.Count) { "changed=$($moved -join ',') (do not compare this run)" } else { 'changed=no' }
+    "cpu_limits: lowest $($parts -join ' ') $note thermal_max=$thermal ($path)"
+}
+
+# Why a log does not count, or '' (row 505): the game quit, a rendering error, or no race.
+function Get-RunFault([string]$log, [bool]$alive, [int]$ticks) {
+    $error1 = Select-String -Path $log -Pattern 'Caught rendering error|panicked at' -Context 0, 5 | Select-Object -First 1
+    $detail = if ($error1) { ((@($error1.Line) + $error1.Context.PostContext | ForEach-Object { ($_ -replace "$([char]27)\[[0-9;]*m", '' -replace '^\[[^\]]*\]\s*', '').Trim() }) -join ' | ') } else { '' }
+    if ($detail.Length -gt 500) { $detail = $detail.Substring(0, 500) }
+    $quit = Select-String -Path $log -Pattern 'Quitting the application|front end ended with exit code [1-9]' | Select-Object -First 1
+    if ($quit) { return "the game quit by itself: $detail" }
+    $last = Select-String -Path $log -Pattern 'drive_input version=1 .*\btick=(\d+)' | Select-Object -Last 1
+    if (-not $last) { return "no race tick in the log $detail" }
+    $tick = [int]$last.Matches[0].Groups[1].Value
+    if (-not $alive -and $tick -lt $ticks - 60) { return "the game was gone before the end (last race tick $tick) $detail" }
+    if ($error1) { return "rendering error or panic: $detail" }
+    ''
+}
+
 function Get-TempC {
     $line = (& $Adb shell dumpsys battery) -match 'temperature:' | Select-Object -First 1
     if ($line -match '(\d+)') { [double]$Matches[1] / 10 } else { -1 }
@@ -129,6 +183,13 @@ if (@($devices).Count -ne 1) {
     exit 2
 }
 $installed = (Invoke-Adb @('shell', 'pm', 'list', 'packages', $Package)) -match "package:$Package\b"
+# An unexpected error still stops the game and takes the bench's own two files off the phone.
+trap {
+    $ErrorActionPreference = 'Continue'
+    & $Adb shell am force-stop $Package 2>$null | Out-Null
+    & $Adb shell rm -f "$files/bench-args.txt" "$files/bench.ini" 2>$null | Out-Null
+    Write-Output "VERDICT fail: bench error: $_"; exit 2
+}
 # A locked or dark phone stops the game at once (onStop) and the run records nothing. The game
 # keeps the screen on while it runs, but adb may not wake or unlock the phone: the owner does.
 $awake = (Invoke-Adb @('shell', 'dumpsys', 'power')) -match 'mWakefulness=Awake'
@@ -168,7 +229,9 @@ if (-not ((Invoke-Adb @('shell', "test -d $files && echo yes || true")).Trim() -
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 if (-not $Out) { $Out = Join-Path $root "local\android-bench\$stamp" }
 New-Item -ItemType Directory -Force $Out | Out-Null
-$ini = Join-Path $Out 'bench.ini'
+$limits = Join-Path $Out 'limits.txt'
+Set-Content -Path $limits -Value '# when, cpufreq limit/maximum in kHz per cluster, Android thermal status, battery temperature'
+$iniFile = Join-Path $Out 'bench.ini'
 $argsFile = Join-Path $Out 'bench-args.txt'
 $benchIni = @(
     '# tools/android_bench.ps1: the owner''s Donington race, unattended.',
@@ -186,10 +249,15 @@ if ($RenderHeight) { $video += @("render_height = $RenderHeight", 'render_height
 if ($RefreshHz) { $video += @("refresh_hz = $RefreshHz", 'refresh_hz_version = 1') }
 if ($Shadows) { $video += "shadows = $Shadows" }
 if ($video) { $benchIni += @('[video]') + $video }
-[IO.File]::WriteAllText($ini, ($benchIni -join "`n") + "`n")
+foreach ($entry in ($Ini -split ';' | Where-Object { $_.Trim() })) {
+    if ($entry -notmatch '^\s*(\w+)\.(\w+)\s*=\s*(.*?)\s*$') { Write-Output "VERDICT fail: -Ini '$entry' is not section.key=value"; exit 2 }
+    $benchIni += @("[$($Matches[1])]", "$($Matches[2]) = $($Matches[3])")
+}
+[IO.File]::WriteAllText($iniFile, ($benchIni -join "`n") + "`n")
 $envLines = ($SetEnv | Where-Object { $_ } | ForEach-Object { "env $_`n" }) -join ''  # developer switches, e.g. GRID_PERF_TIMING=1
-[IO.File]::WriteAllText($argsFile, "--settings`n$files/bench.ini`n--drive-ticks`n$Ticks`n$envLines")
-Invoke-Adb @('push', $ini, "$files/bench.ini") | Out-Null
+$words = ($GameArgs -split '\s+' | Where-Object { $_ } | ForEach-Object { "$_`n" }) -join ''
+[IO.File]::WriteAllText($argsFile, "--settings`n$files/bench.ini`n--drive-ticks`n$Ticks`n$words$envLines")
+Invoke-Adb @('push', $iniFile, "$files/bench.ini") | Out-Null
 Invoke-Adb @('push', $argsFile, "$files/bench-args.txt") | Out-Null
 
 # 4. Cool down, note the newest log, start, wait, stop.
@@ -206,6 +274,7 @@ if ($temp -gt $MaxTempC) {
 $tempStart = $temp
 $before = (Invoke-Adb @('shell', "ls -t $logs 2>/dev/null | head -1")).Trim()
 Invoke-Adb @('shell', 'am', 'force-stop', $Package) | Out-Null
+Add-Limits 'start'
 Invoke-Adb @('logcat', '-c') | Out-Null
 Invoke-Adb @('shell', 'am', 'start', '-n', "$Package/.LauncherActivity") | Out-Null
 Write-Output "started at $(Get-Date -Format HH:mm:ss), battery $tempStart C; waiting $Seconds s"
@@ -256,6 +325,7 @@ if ($PressSeconds -gt 0) {
             Add-Content -Path $presses -Value "$at abort battery_c=$now"
             Write-Output "VERDICT fail: battery $now C above $AbortTempC C at $at s; run stopped, not counted"; exit 4
         }
+        Add-Limits $at
         if ($GpuLogcat) { (Invoke-Adb @('shell', "pidof $Package || true")).Trim() -split '\s+' | Where-Object { $_ -match '^\d+$' } | ForEach-Object { $gamePids[$_] = $true } }
         $focus = (Invoke-Adb @('shell', 'dumpsys', 'window')) -split "`n" | Where-Object { $_ -match 'mCurrentFocus=' } | Select-Object -First 1
         if ($focus -notmatch [regex]::Escape($Package)) {
@@ -269,6 +339,8 @@ if ($PressSeconds -gt 0) {
 }
 $rest = $Seconds - $clock.Elapsed.TotalSeconds
 if ($rest -gt 0) { Start-Sleep -Milliseconds ([int]($rest * 1000)) }
+$alive = [bool](Invoke-Adb @('shell', "pidof $Package || true")).Trim()
+Add-Limits 'end'
 Invoke-Adb @('shell', 'am', 'force-stop', $Package) | Out-Null
 $tempEnd = Get-TempC
 if ($gpuJob) {
@@ -298,13 +370,14 @@ if (-not $after -or $after -eq $before) {
 $log = Join-Path $Out $after
 Invoke-Adb @('pull', "$logs/$after", $log) | Out-Null
 Set-Content -Path (Join-Path $Out 'run.txt') -Value @(
-    "apk=$Apk", "seconds=$Seconds", "ticks=$Ticks", "perf_test=$PerfTest", "pre_rotation=$PreRotation", "sustained=$Sustained", "render_height=$RenderHeight", "shadows=$Shadows", "refresh_hz=$RefreshHz", "set_env=$($SetEnv -join ' ')",
+    "apk=$Apk", "seconds=$Seconds", "ticks=$Ticks", "perf_test=$PerfTest", "pre_rotation=$PreRotation", "sustained=$Sustained", "render_height=$RenderHeight", "shadows=$Shadows", "refresh_hz=$RefreshHz", "set_env=$($SetEnv -join ' ')", "game_args=$GameArgs", "ini=$Ini",
     "temp_start_c=$tempStart", "temp_end_c=$tempEnd", "note=$Note", "log=$after")
-$seen = Select-String -Path $log -Pattern 'android_bench args|drive_autopilot enabled|drive_force_feedback|drive_opponents|render_pre_rotation|android_sustained_performance|android_frame_cap|android_frame_rate|android_display_hz|android_display_mode |mobile_preset|adpf version=1 event=open|event=step step=1 ' |
+$seen = Select-String -Path $log -Pattern 'android_bench args|drive_autopilot enabled|drive_force_feedback|drive_opponents|render_pre_rotation|android_sustained_performance|android_frame_cap|android_frame_rate|android_display_hz|android_display_mode |mobile_preset|graphics_preset|adpf version=1 event=open|event=step step=1 ' |
     Select-Object -First 16 | ForEach-Object { $_.Line }
 $seen | ForEach-Object { Write-Output "  $_" }
 Write-Output "battery: start $tempStart C, end $tempEnd C"
 Write-Output (Get-GpuClockSummary $gpuFile)
+Write-Output (Get-LimitSummary $limits)
 $pressLines = @(Get-Content $presses | Where-Object { $_ -notmatch '^#' })
 Write-Output "camera presses: $(@($pressLines | Where-Object { $_ -match ' sent' }).Count) sent, $(@($pressLines | Where-Object { $_ -match 'skipped' }).Count) skipped ($presses)"
 & py -I (Join-Path $PSScriptRoot 'phone_profile_summary.py') --table $log --presses $presses
@@ -314,5 +387,7 @@ if ($RefreshHz -match '^\d+$' -and -not ($seen -match "android_frame_cap hz=Some
 if ($PreRotation -and -not ($seen -match 'render_pre_rotation on')) { Write-Output "VERDICT fail: pre-rotation was not switched on ($log)"; exit 1 }
 if ($Sustained -and -not ($seen -match 'android_sustained_performance on supported=')) { Write-Output "VERDICT fail: sustained performance was not requested ($log)"; exit 1 }
 $skipped = @($pressLines | Where-Object { $_ -match 'skipped' }).Count
+$fault = Get-RunFault $log $alive $Ticks
+if ($fault) { Write-Output "VERDICT fail: $fault ($log)"; exit 6 }
 if ($skipped -gt 1) { Write-Output "VERDICT fail: $skipped presses found the game without focus (phone taken or locked?); not counted ($presses)"; exit 5 }
 Write-Output "VERDICT pass: battery $tempStart -> $tempEnd C, log $log"

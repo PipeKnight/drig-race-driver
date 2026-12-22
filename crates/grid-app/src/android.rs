@@ -86,7 +86,8 @@ fn start_log_writer(mut file: File) -> Option<std::sync::mpsc::Sender<String>> {
 }
 
 /// Opens the log file, redirects stdout and stderr into a pipe read line by
-/// line into [`log`], and installs the panic hook.
+/// line into [`log`], installs the panic hook, and sets a developer bench's
+/// switches.
 pub fn init() {
     STARTED.get_or_init(Instant::now);
     match with_activity(|env, activity| env.call_method(activity, "openLogFile", "()I", &[])?.i()) {
@@ -134,6 +135,7 @@ pub fn init() {
         })
         .map(drop)
         .unwrap_or_else(|_| log(true, "stdout redirect: thread failed"));
+    crate::event_menu::android_bench_env();
 }
 
 /// Logs a panic directly (the default hook's stderr text goes through the

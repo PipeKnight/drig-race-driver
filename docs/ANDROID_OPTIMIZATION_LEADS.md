@@ -15,7 +15,7 @@ Note sources are named by file inside the private notes folder: `android/` is th
 
 | Rank | Lead | Expected gain on the phone | Confidence | Effort | Row |
 |---|---|---|---|---|---|
-| 1 | Opponents' car parts are treated as small roadside props, so batching and low-detail levels never start | about 2 ms on the render thread, fewer triangles | cause high, gain medium | S | 355 |
+| 1 | Opponents' car parts are treated as small roadside props, so batching and low-detail levels never start | about 2 ms on the render thread, fewer triangles | cause confirmed on the desktop proxy, which showed no gain in frame time; phone run open | S | 355 |
 | 2 | Source motion blur needs an extra geometry pass | up to about 5 ms GPU | medium | none to test; owner decides | 495 |
 | 3 | The 110 m prop limit fades by dithering, which puts `discard` into opaque shaders | 0.5–2 ms GPU (guess) | low to medium | S | 496 |
 | 4 | Bench cannot see CPU clock limits or repeat one frame | none itself; makes the other results trustworthy | high | S–M | 497 |
@@ -46,7 +46,10 @@ Two facts from DRIG's own measurements shaped the ranking:
 
 ### 1. Opponents' parts are treated as roadside props (row 355)
 
-**What I found in DRIG.** This is the cause of row 355, found by reading the code; no run has confirmed it.
+**What I found in DRIG.** This is the cause of row 355, found by reading the code and confirmed on the desktop proxy (F1665): with the parts
+treated as cars, all 1,378–1,385 of them batch into 226–233 batches, against none before. Visible parts fell by about a fifth, but
+the predicted phone frame did not move beyond the noise (68.0 → 69.4 ms, limit 5.3 ms, three runs each). The phone gain is not
+measured yet. The text below describes the code before the fix.
 
 - The mobile preset turns on `small_casters` and `far_props`. `perf_test::apply`
   (`crates/grid-app/src/perf_test.rs:785-858`) applies them to every mesh with a radius below 4 m unless it has

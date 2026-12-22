@@ -1808,6 +1808,22 @@ pub(crate) fn experimental(dir: &Path) -> bool {
         && grid_tools::series::is_experimental(&saved(&s.event).key)
 }
 
+/// Android developer bench: sets the bench file's `env` lines (row 504). Called
+/// at the start of `main`, before anything reads and keeps a switch such as
+/// `GRID_MOBILE_PRESET` or `GRID_COMPUTE_THREADS`; [`android_args`] reads the
+/// arguments and consumes the file later, once the game data is ready.
+#[cfg(target_os = "android")]
+pub fn android_bench_env() {
+    let bench = crate::settings::default_data_dir().join(BENCH_ARGS);
+    if crate::dev::ENABLED && let Ok(text) = grid_formats::game_fs::read_to_string(&bench) {
+        for (name, value) in bench_split(bench_args(&text)).1 {
+            // SAFETY: the developer bench start, before the app is built: no
+            // thread of ours reads the environment yet.
+            unsafe { std::env::set_var(name, value) };
+        }
+    }
+}
+
 /// Android: the arguments of this start: the menu (its races run in the same
 /// host, front_end_host.rs), unless `[front_end] event_menu = off`, which
 /// keeps the old direct start, or a developer bench.
@@ -1821,13 +1837,8 @@ pub fn android_args() -> Vec<String> {
     if crate::dev::ENABLED && let Ok(text) = grid_formats::game_fs::read_to_string(&bench) {
         let _ = std::fs::remove_file(&bench);
         let (args, env) = bench_split(bench_args(&text));
-        for (name, value) in &env {
-            // SAFETY: the developer bench start, before the app is built:
-            // no thread of ours reads the environment yet (the compute pool
-            // is idle), and the switches are read later, at their first use.
-            unsafe { std::env::set_var(name, value) };
-        }
-        println!("android_bench args={args:?} env={env:?}");
+        // [`android_bench_env`] has set the switches already.
+        println!("android_bench args={args:?} env={env:?} mobile_preset={}", crate::mobile::enabled());
         return args;
     }
     // The menu now starts its races in the same activity (front_end_host.rs);

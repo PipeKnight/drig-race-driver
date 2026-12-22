@@ -76,7 +76,7 @@ minor lever there. APK 50f84fe0 render breakdown (ms per frame): `r_encode` 9.78
   init is recorded. Test: `crates/grid-app/tests/lazy_transit.rs` (zero-init of a buffer and a texture, a copy
   chain across command buffers, a render-pass clear read by the next buffer, two rounds).
 - **Coalesced mesh-stream upload.** `mesh_stream_writes` on the proxy is about 90 `write_buffer` calls per frame
-  (23–150), each with its own staging buffer. Switch: `GRID_MESH_STREAM_COPY=1` writes the frame's aligned
+  (23–150), each with its own staging buffer. Switch: `GRID_MESH_STREAM_COPY=1` (default under the mobile preset; `0` turns it off) writes the frame's aligned
   ranges into one scratch buffer (one `write_buffer`) and copies them into the slabs with one command buffer
   pushed to Bevy's `PendingCommandBuffers`. Queue writes run before the command buffers of the same submit, so
   Bevy's own writes to those slabs this frame still land first; unaligned ranges keep `write_buffer`.
@@ -141,7 +141,7 @@ Filled from the phone's A/B pairs (section 6); rank = measured phone gain.
 | – | Bind-group cache (F893) | default on; `GRID_BEVY_BIND_GROUP_CACHE=0` turns it off | 38/33 → 40/32 (median/p10, off → on); render 22.8 → 21.4 ms | not measured | measured (pair 7): both on-runs at or above both off-runs; stays on |
 | – | Compute pool threads | `GRID_COMPUTE_THREADS=4`, `=8` | 39/33.5 → 39/33.5 (4), 40/34.5 (8) | not measured | measured (pair 8): neutral, the `=8` edge is one run; no change |
 | – | Lazy Transit command buffer (F943) | `GRID_WGPU_LAZY_TRANSIT=1` | 44/40 → 45/40; avg 23.0 → 22.6 ms | not measured | measured (b1, F987, one run per arm): within the same-arm spread. Off |
-| – | Coalesced mesh-stream upload (F943) | `GRID_MESH_STREAM_COPY=1` | 44/40 → 44/41 | not measured | measured (b2, F987, one run per arm): within the spread, no catch-up spiral; frames ≥ 50 ms 0.13 → 0.21 %. Off |
+| – | Coalesced mesh-stream upload (F943) | `GRID_MESH_STREAM_COPY=1` | 44/40 → 44/41 | not measured | measured (b2, F987, one run per arm): within the spread, no catch-up spiral; frames ≥ 50 ms 0.13 → 0.21 %. Measured again on 2026-12-22 in the heavier 12-car default profile (F1665, three runs per arm): frame 38.1/40.3/38.5 → 37.3/35.8/36.6 ms. On under the mobile preset; memory cost on the phone not measured |
 | – | Static driver figures (F943, owner decision) | `GRID_STATIC_DRIVERS` (on under the mobile preset by the owner's decision of 2026-11-27, overriding F944) | 43/40 → 44/40 | not measured | measured (b3, F987, one run per arm): within the spread. On for the phone by decision, not for speed; the head-cam figure stays dynamic |
 
 Ranks in brackets are expectations before phone numbers (interpretation, not measurement).

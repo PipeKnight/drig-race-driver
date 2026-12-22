@@ -142,29 +142,38 @@ pub(crate) fn drive_present(
             presentation.0 = Some(key);
             let start = Instant::now();
             let _lap = frame_split::Lap::new(frame_split::lap::OWN_DENTS);
-            let mut sources: Vec<(&Handle<Mesh>, &DeformingPart)> = Vec::new();
-            for (source, handle, ..) in &deforming {
-                if meshes.get(&handle.0).is_none() || sources.iter().any(|(h, _)| *h == &handle.0) {
+            let mut sources: Vec<(&Handle<Mesh>, &DeformingPart, Entity, bool)> = Vec::new();
+            for (source, handle, _, entity, layers) in &deforming {
+                if meshes.get(&handle.0).is_none() || sources.iter().any(|(h, ..)| *h == &handle.0) {
                     return Err("body damage mesh ownership differs");
                 }
-                sources.push((&handle.0, source));
+                sources.push((&handle.0, source, entity, car_batch::hidden(layers)));
             }
             // The parts are projected on the compute pool, as the
             // opponents' are: the same bits as one by one, without holding
             // this thread for the whole car (about 4 ms in a derby contact).
             // A part keeps where its points sample the lattice (F864), so a
             // field samples only the current nodes; its projection is none
-            // when its mesh already shows it.
+            // when its mesh already shows it. Fast: a part whose mesh
+            // already holds the rest of its projection gets only new
+            // positions and normals, written in place, as an opponent's
+            // (F1581; `GRID_DENT_IN_PLACE=0` writes whole meshes).
             let drawn: &Assets<Mesh> = &meshes;
-            let project = |&(handle, source): &(&Handle<Mesh>, &DeformingPart)| {
+            let in_place = fast && dents_in_place();
+            let project = |&(handle, source, ..): &(&Handle<Mesh>, &DeformingPart, Entity, bool)| {
+                if in_place {
+                    return source.dents.edit(&source.source, source.raw_bind, &field, drawn.get(handle));
+                }
                 if fast {
-                    return source.dents.project(&source.source, source.raw_bind, &field, drawn.get(handle));
+                    return source.dents.project(&source.source, source.raw_bind, &field, drawn.get(handle)).map(|p| {
+                        body_damage::Edit { change: p.mesh.map(body_damage::Change::Mesh), bounds: p.bounds, moved: p.moved }
+                    });
                 }
                 let mesh = body_damage::project(&source.source, source.raw_bind, &field)?;
                 let moved = mesh.attribute(Mesh::ATTRIBUTE_POSITION) != source.source.attribute(Mesh::ATTRIBUTE_POSITION);
                 let bounds = mesh.compute_aabb().ok_or("invalid projected body bounds")?;
                 let mesh = (!drawn.get(handle).is_some_and(|m| body_damage::same_shape(m, &mesh))).then_some(mesh);
-                Ok::<_, &'static str>(body_damage::Projection { mesh, bounds, moved })
+                Ok::<_, &'static str>(body_damage::Edit { change: mesh.map(body_damage::Change::Mesh), bounds, moved })
             };
             let projected = if fast {
                 on_compute_pool(&sources, project)
@@ -172,34 +181,47 @@ pub(crate) fn drive_present(
                 sources.iter().map(project).collect()
             };
             // The first refusal in part order refuses the field.
-            let mut staged: Vec<(Handle<Mesh>, Option<Mesh>, Aabb)> = Vec::with_capacity(sources.len());
+            let mut staged = Vec::with_capacity(sources.len());
             let mut changed = 0;
-            for ((handle, _), result) in sources.iter().zip(projected) {
-                let body_damage::Projection { mesh, bounds, moved } = result?;
-                changed += usize::from(moved);
-                staged.push(((*handle).clone(), mesh, bounds));
+            for (source, result) in sources.iter().zip(projected) {
+                let edit = result?;
+                changed += usize::from(edit.moved);
+                staged.push((source, edit));
             }
             let count = staged.len();
-            let mut owners = Vec::with_capacity(count);
-            for (_, handle, mut bounds, entity, layers) in &mut deforming {
-                if let Some((_, _, next)) = staged.iter().find(|(h, _, _)| h == &handle.0) {
-                    *bounds = *next;
-                    owners.push((handle.0.id(), entity, car_batch::hidden(layers)));
-                }
-            }
             // A part the change left as drawn keeps its mesh: rewriting it
             // would upload it again.
-            for (handle, mesh, next) in staged {
-                let Some(mesh) = mesh else {
-                    continue;
-                };
-                let Some(&(_, entity, hidden)) = owners.iter().find(|(id, ..)| *id == handle.id()) else {
-                    continue;
-                };
-                write_dent(&mut meshes, &handle, mesh, entity, hidden, demoted.as_deref_mut(), stream.as_deref(), next, fast);
+            let mut bounds_of = Vec::with_capacity(count);
+            let writes = Instant::now();
+            for (&(handle, source, entity, hidden), body_damage::Edit { change, bounds: next, moved }) in staged {
+                bounds_of.push((handle.id(), next));
+                match change {
+                    None => {}
+                    Some(body_damage::Change::Mesh(mesh)) => {
+                        write_dent(&mut meshes, handle, mesh, entity, hidden, demoted.as_deref_mut(), stream.as_deref(), next, fast);
+                    }
+                    Some(body_damage::Change::Vertices(p, n)) => write_dent_vertices(
+                        &mut meshes,
+                        handle,
+                        (p, n),
+                        (&source.source, moved),
+                        entity,
+                        hidden,
+                        demoted.as_deref_mut(),
+                        stream.as_deref(),
+                        next,
+                    ),
+                }
             }
+            drop(sources);
+            for (_, handle, mut bounds, ..) in &mut deforming {
+                if let Some(&(_, next)) = bounds_of.iter().find(|(id, _)| *id == handle.0.id()) {
+                    *bounds = next;
+                }
+            }
+            let write_ms = writes.elapsed().as_secs_f64() * 1e3;
             log_line!(
-                "drive_body_projection event=update tick={} meshes={count} changed_meshes={changed} policy=independent-current-minus-rest ms={:.3}",
+                "drive_body_projection event=update tick={} meshes={count} changed_meshes={changed} policy=independent-current-minus-rest ms={:.3} write_ms={write_ms:.3}",
                 driving.runtime.ticks,
                 start.elapsed().as_secs_f64() * 1e3
             );

@@ -16,6 +16,8 @@ SETTLE windows of each step are skipped. Each window gets the camera it showed: 
 `drive_camera event=change view=` lines (the first change names the starting view), or `back` while a Look Back
 press of --presses TXT was held (android_bench.ps1 presses.txt: seconds since start, action, `sent hold_ms=`). When
 the camera changed during the run it adds the same medians per step and camera, dropping the window of each change.
+Below the steps a `spread` line gives the whole run's p95 and p99 frame time (upper edge of the ft_hist bucket)
+and the slowest stretch of at least 100 consecutive frames (whole 1 s windows, mean frame time).
 --baseline LOG (with --table) adds the same race ticks from a normal run of the same scripted race (android_bench
 -PerfTest ''): the autopilot drives a lap of about 85 s, so each 20 s step sees another part of the track, and only a
 run that reaches the same place at the same tick separates a switch from the scenery. Columns: the baseline's median
@@ -131,6 +133,43 @@ def label_cameras(race, views, presses):
         w['camera'] = cam
 
 
+def frame_hist(race):
+    """Frame counts per ft_hist bucket (lower edge in ms) over the windows."""
+    hist = collections.Counter()
+    for w in race:
+        for part in w.get('ft_hist', '').split(','):
+            if ':' in part:
+                edge, count = part.split(':')
+                hist[float(edge)] += int(count)
+    return hist
+
+
+def spread(race, frames=100):
+    """(p95 text, p99 text, worst stretch ms, its first window's log time) of a run, or None without frames.
+    A percentile is the upper edge of its bucket; the open last bucket reads as `>edge`."""
+    hist = sorted(frame_hist(race).items())
+    total = sum(c for _, c in hist)
+    if not total:
+        return None
+
+    def at(share):
+        seen = 0
+        for i, (edge, count) in enumerate(hist):
+            seen += count
+            if seen >= share * total:
+                return f'<={hist[i + 1][0]:g}' if i + 1 < len(hist) else f'>{edge:g}'
+    worst = (0.0, None)
+    for i in range(len(race)):
+        n = ms = 0
+        for w in race[i:]:
+            count = num(w.get('frames')) or 0
+            n, ms = n + count, ms + count * (num(w.get('avg_ms')) or 0)
+            if n >= frames:
+                worst = max(worst, (ms / n, race[i].get('_t')), key=lambda x: x[0])
+                break
+    return at(0.95), at(0.99), worst[0], worst[1]
+
+
 def report(label, race, rp, rg, top):
     print(f'== {label}')
     if not race:
@@ -138,12 +177,7 @@ def report(label, race, rp, rg, top):
         print('VERDICT no-race-data')
         return
     sizes = collections.Counter(w.get('render', '?') for w in race)
-    hist = collections.Counter()
-    for w in race:
-        for part in w.get('ft_hist', '').split(','):
-            if ':' in part:
-                edge, count = part.split(':')
-                hist[float(edge)] += int(count)
+    hist = frame_hist(race)
     fps = sorted(num(w['fps']) for w in race)
     p10 = fps[max(0, int(len(fps) * 0.1) - 1)]
     print(f'   race windows {len(race)}: 1s FPS min {fps[0]:.1f} p10 {p10:.1f} median {statistics.median(fps):.1f} '
@@ -258,6 +292,10 @@ def table(path, baseline=None, presses=None):
         g1 = statistics.median(num(w.get('gpu_ms')) or 0 for w in normals[-1][1])
         print(f'   drift (first vs last normal): fps {normals[0][0]:.1f} -> {normals[-1][0]:.1f}, '
               f'gpu {g0:.2f} -> {g1:.2f} ms')
+    tail = spread(race[SETTLE:] if len(race) > SETTLE + 2 else race)
+    if tail:
+        print(f'   spread: p95 {tail[0]} ms, p99 {tail[1]} ms, worst 100 frames {tail[2]:.1f} ms each '
+              f'from {tail[3] or 0:.0f} s')
     cams = camera_table(steps)
     print(f'VERDICT steps={len(steps)} normal_fps={base if base is not None else 0:.1f} '
           f'drift_fps={(normals[-1][0] - normals[0][0]) if len(normals) >= 2 else 0:+.1f}{cams}')

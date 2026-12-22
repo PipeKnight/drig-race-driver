@@ -234,19 +234,26 @@ fn extract(main: Extract<Option<Res<MeshStream>>>, mut render: ResMut<RenderWrit
     std::mem::swap(&mut *writes, &mut render.0);
 }
 
-/// F943. Batch the many small mesh writes on macOS. Leave the existing
-/// per-mesh path available as a developer control and on other platforms.
-fn batch_uploads(macos: bool, setting: Option<&str>) -> bool {
+/// F943. Batch the many small mesh writes on macOS and under the mobile preset
+/// (F1665: 1.9 ms of frame time on the
+/// phone in three pairs). The per-mesh path stays as a developer control and
+/// on other platforms.
+fn batch_uploads(default: bool, setting: Option<&str>) -> bool {
     match setting {
         Some("0") => false,
         Some("1") => true,
-        _ => macos,
+        _ => default,
     }
 }
 
 fn coalesce() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| batch_uploads(cfg!(target_os = "macos"), crate::dev::var("GRID_MESH_STREAM_COPY").ok().as_deref()))
+    *ON.get_or_init(|| {
+        batch_uploads(
+            cfg!(target_os = "macos") || crate::mobile::enabled(),
+            crate::dev::var("GRID_MESH_STREAM_COPY").ok().as_deref(),
+        )
+    })
 }
 
 /// The render-side staging buffer of the coalesced upload; it only grows.

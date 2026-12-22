@@ -6,9 +6,10 @@
 //! N.L lifted by `InvFoliageDensity`.
 use bevy::{
     asset::{RenderAssetUsages, uuid_handle},
-    pbr::{ExtendedMaterial, MaterialExtension},
+    mesh::MeshVertexBufferLayoutRef,
+    pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline},
     prelude::*,
-    render::render_resource::AsBindGroup,
+    render::render_resource::{AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError},
     shader::ShaderRef,
 };
 use std::collections::BTreeMap;
@@ -33,6 +34,18 @@ impl MaterialExtension for CardLight {
     // The depth and motion prepasses test the same blended alpha.
     fn prepass_fragment_shader() -> ShaderRef {
         SHADER.into()
+    }
+    // Only a view that lists `CardMaterial` as world partition sets the key bit.
+    fn specialize(
+        _: &MaterialExtensionPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _: &MeshVertexBufferLayoutRef,
+        key: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        if let Some(fragment) = &mut descriptor.fragment {
+            crate::track_grade::clear_main_colour_alpha(key.mesh_key, fragment);
+        }
+        Ok(())
     }
 }
 

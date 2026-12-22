@@ -64,6 +64,43 @@ impl MaterialExtension for ShadowFade {
 struct ShadowProxies {
     proxies: HashMap<Entity, (Entity, bool)>,
     materials: HashMap<AssetId<StandardMaterial>, Option<Handle<ShadowMaterial>>>,
+    /// By entity index: a part with this index was given a proxy and not
+    /// yet released. A part whose index is unmarked has no proxy, so a part
+    /// that casts no proxy this frame needs no map lookup (row 484). An
+    /// index stays marked past a despawned part; that costs only a lookup.
+    marked: Vec<bool>,
+}
+
+impl ShadowProxies {
+    fn marked(&self, part: Entity) -> bool {
+        self.marked.get(part.index_u32() as usize).copied().unwrap_or(false)
+    }
+
+    fn mark(&mut self, part: Entity, on: bool) {
+        let i = part.index_u32() as usize;
+        if self.marked.len() <= i {
+            self.marked.resize(i + 1, false);
+        }
+        self.marked[i] = on;
+    }
+}
+
+/// `GRID_ORNAMENT_PROXY_SKIP`: `0` looks every part up in the proxy map as
+/// before row 484; `check` looks every part up and counts the parts with a
+/// proxy whose index was unmarked (must stay 0).
+fn proxy_skip() -> Skip {
+    static MODE: std::sync::OnceLock<Skip> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| {
+        let mode = match crate::dev::var("GRID_ORNAMENT_PROXY_SKIP").as_deref() {
+            Ok("0") => Skip::Off,
+            Ok("check") => Skip::Check,
+            _ => Skip::On,
+        };
+        if mode != Skip::On {
+            println!("ornament_proxy_skip mode={}", if mode == Skip::Off { "0" } else { "check" });
+        }
+        mode
+    })
 }
 
 /// Reference FOV of the distances: 55 degrees (0x979430, tan(0.47996554)).
@@ -473,13 +510,23 @@ fn shadow_proxies(
     let state = &mut *state;
     // Pipeline warm-up: every shadow-level part casts through a step-0 proxy.
     let warming = warm.is_some_and(|w| w.proxies());
+    let skip = proxy_skip();
+    let mut unmarked = 0;
     for (part, level, mesh, material, mapped_base, transform, aabb, shadowless, twin, tag, reverse_cull) in &parts {
         let fade = lods.fades[level.instance as usize];
-        let casts = !shadowless || state.proxies.contains_key(&part);
-        let step = match fade.presence() {
-            Some((appearing, step)) if (appearing || step > 0) && casts => {
-                Some(step.min(31) as u32 | if appearing { 32 } else { 0 })
+        let presence = fade.presence().filter(|&(appearing, step)| appearing || step > 0);
+        // Without a presence step or the warm-up the part casts no proxy, so
+        // only a part that holds one has anything to do.
+        if presence.is_none() && !warming && skip != Skip::Off && !state.marked(part) {
+            if skip == Skip::On {
+                continue;
             }
+            unmarked += u64::from(state.proxies.contains_key(&part));
+            continue;
+        }
+        let casts = !shadowless || state.proxies.contains_key(&part);
+        let step = match presence {
+            Some((appearing, step)) if casts => Some(step.min(31) as u32 | if appearing { 32 } else { 0 }),
             _ if warming && casts => Some(0),
             _ => None,
         };
@@ -531,6 +578,7 @@ fn shadow_proxies(
                 let proxy = proxy.id();
                 commands.entity(part).insert(NotShadowCaster);
                 state.proxies.insert(part, (proxy, shadowless));
+                state.mark(part, true);
             }
             (None, Some((proxy, was_shadowless))) => {
                 commands.entity(proxy).despawn();
@@ -538,8 +586,19 @@ fn shadow_proxies(
                     commands.entity(part).remove::<NotShadowCaster>();
                 }
                 state.proxies.remove(&part);
+                state.mark(part, false);
             }
             (None, None) => {}
+        }
+    }
+    if skip == Skip::Check {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static FRAMES: AtomicU64 = AtomicU64::new(0);
+        static UNMARKED: AtomicU64 = AtomicU64::new(0);
+        let frames = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
+        let unmarked = UNMARKED.fetch_add(unmarked, Ordering::Relaxed) + unmarked;
+        if frames.is_multiple_of(300) {
+            println!("ornament_proxy_skip_check frames={frames} unmarked={unmarked} proxies={}", state.proxies.len());
         }
     }
 }
@@ -635,6 +694,51 @@ pub fn range(kind: &Type, i: u8) -> [f32; 3] {
     }
 }
 
+/// `GRID_ORNAMENT_SECTIONS=1`: every 300 frames, the mean wall time per
+/// frame of `select`'s instance loop and part loop (diagnostic, row 484).
+fn sections_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::dev::var("GRID_ORNAMENT_SECTIONS").is_ok_and(|v| v == "1"))
+}
+
+#[derive(Default)]
+pub(crate) struct Sections {
+    frames: u64,
+    instances: std::time::Duration,
+    parts: std::time::Duration,
+}
+
+impl Sections {
+    fn add(&mut self, instances: std::time::Duration, parts: std::time::Duration) {
+        self.frames += 1;
+        self.instances += instances;
+        self.parts += parts;
+        if self.frames.is_multiple_of(300) {
+            let us = |d: std::time::Duration| d.as_secs_f64() * 1e6 / self.frames as f64;
+            println!(
+                "ornament_sections frames={} instances_us={:.1} parts_us={:.1}",
+                self.frames,
+                us(self.instances),
+                us(self.parts)
+            );
+        }
+    }
+}
+
+/// `GRID_ORNAMENT_PARTS=serial`: visit the parts on one thread as before
+/// row 484; by default they are visited with `par_iter_mut` (only while
+/// quiet parts are skipped: `GRID_ORNAMENT_SKIP=0` and `check` stay serial).
+fn parts_parallel() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let serial = crate::dev::var("GRID_ORNAMENT_PARTS").is_ok_and(|v| v == "serial");
+        if serial {
+            println!("ornament_parts mode=serial");
+        }
+        !serial
+    })
+}
+
 /// The colour level of an instance at `v`, `NONE` beyond D. In a scenery
 /// overlap the finer level stays while its fade weight is at least one half.
 pub fn level(kind: &Type, v: f32) -> u8 {
@@ -709,9 +813,10 @@ pub(crate) fn select(
     )>,
     mut removed_ranges: RemovedComponents<VisibilityRange>,
     mut removed_layers: RemovedComponents<RenderLayers>,
-    mut commands: Commands,
+    commands: bevy::ecs::system::ParallelCommands,
     time: Option<Res<Time>>,
     mut frame: Local<u64>,
+    mut sections: Local<Sections>,
     warm: Option<Res<crate::pipeline_warmup::Warmup>>,
 ) {
     let Some((view, projection @ Projection::Perspective(lens))) = camera.iter().next() else {
@@ -725,6 +830,8 @@ pub(crate) fn select(
     let step = time.map_or(0., |t| t.delta_secs()) / FADE_SECONDS;
     *frame += 1;
     let trace = trace_enabled().then(|| projection.get_clip_from_view() * view.to_matrix().inverse());
+    let timing = sections_enabled();
+    let started = timing.then(std::time::Instant::now);
     let instances = lods.instances.iter().zip(&mut lods.shown).zip(&mut lods.fades).zip(&mut lods.faded);
     for (((instance, shown), fade), faded) in instances {
         let kind = &lods.types[instance.kind as usize];
@@ -741,6 +848,7 @@ pub(crate) fn select(
         fade.advance(new, step, cut);
         *faded = *fade != before;
     }
+    let instances_took = started.map(|t| t.elapsed());
     let caster = RenderLayers::layer(0);
     let shadow_only = crate::car_batch::shadow_layer();
     // Pipeline warm-up (behind a cover): every level is drawn and casts; the
@@ -751,27 +859,52 @@ pub(crate) fn select(
     lods.warming = Some(warming);
     let removed: std::collections::HashSet<Entity> =
         removed_ranges.read().chain(removed_layers.read()).collect();
-    let (mut quiet_parts, mut wrong) = (0, 0);
-    for (entity, part, mut visibility, mut layers, mut range) in &mut parts {
-        let quiet = !all
+    let quiet = |entity: Entity, part: &Ref<OrnamentLevel>, visibility: &Mut<Visibility>, layers: &Option<Mut<RenderLayers>>, range: &Option<Mut<VisibilityRange>>| {
+        !all
             && !lods.faded[part.instance as usize]
             && !part.is_changed()
             && !visibility.is_changed()
             && !layers.as_ref().is_some_and(|layers| layers.is_changed())
             && !range.as_ref().is_some_and(|range| range.is_changed())
-            && !removed.contains(&entity);
-        if quiet && mode == Skip::On {
-            continue;
-        }
-        let wrote = write_part(
-            entity, &part, lods, warming, &caster, &shadow_only,
-            &mut visibility, layers.as_mut(), range.as_mut(), &mut commands,
-        );
-        quiet_parts += u64::from(quiet);
-        wrong += u64::from(quiet && wrote);
+            && !removed.contains(&entity)
+    };
+    let (mut quiet_parts, mut wrong) = (0, 0);
+    if mode == Skip::On && parts_parallel() {
+        // Parts are independent and each gets at most one command, so the
+        // order the threads queue them in does not change the result.
+        let lods = &*lods;
+        parts.par_iter_mut().for_each(|(entity, part, mut visibility, mut layers, mut range)| {
+            if quiet(entity, &part, &visibility, &layers, &range) {
+                return;
+            }
+            commands.command_scope(|mut commands| {
+                write_part(
+                    entity, &part, lods, warming, &caster, &shadow_only,
+                    &mut visibility, layers.as_mut(), range.as_mut(), &mut commands,
+                );
+            });
+        });
+    } else {
+        commands.command_scope(|mut commands| {
+            for (entity, part, mut visibility, mut layers, mut range) in &mut parts {
+                let quiet = quiet(entity, &part, &visibility, &layers, &range);
+                if quiet && mode == Skip::On {
+                    continue;
+                }
+                let wrote = write_part(
+                    entity, &part, lods, warming, &caster, &shadow_only,
+                    &mut visibility, layers.as_mut(), range.as_mut(), &mut commands,
+                );
+                quiet_parts += u64::from(quiet);
+                wrong += u64::from(quiet && wrote);
+            }
+        });
     }
     if mode == Skip::Check {
         check_skip(*frame, quiet_parts, wrong);
+    }
+    if let (Some(started), Some(instances)) = (started, instances_took) {
+        sections.add(instances, started.elapsed() - instances);
     }
 }
 

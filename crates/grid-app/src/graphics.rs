@@ -549,6 +549,12 @@ impl Settings {
         );
     }
 
+    /// Something besides Type2 needs the motion-vector prepass: TAA, native
+    /// reconstruction or a deferred reflection mode.
+    fn reads_motion_prepass(&self) -> bool {
+        matches!(self.anti_aliasing, 0 | 3) || matches!(self.reflection_mode, 1 | 2)
+    }
+
     pub fn type2_motion_scale(&self) -> Option<f32> {
         self.saved_grade?;
         if self.type2_zero_motion {
@@ -820,7 +826,7 @@ pub fn configure(
             ));
             println!("graphics_aa mode={} hdr=true msaa=off depth_prepass=true motion_prepass=true scope=main-view baseline_display=preserved", settings.anti_aliasing);
         }
-        configure_type2(commands, camera, settings);
+        configure_type2(commands, camera, settings, super::track_grade::depth_motion());
         configure_display(commands, camera, settings);
         return;
     }
@@ -948,11 +954,11 @@ pub fn configure(
             settings.ssr_thickness
         );
     }
-    configure_type2(commands, camera, settings);
+    configure_type2(commands, camera, settings, super::track_grade::depth_motion());
     configure_display(commands, camera, settings);
 }
 
-fn configure_type2(commands: &mut Commands, camera: Entity, settings: &Settings) {
+fn configure_type2(commands: &mut Commands, camera: Entity, settings: &Settings, depth_motion: bool) {
     if let Some(grade) = settings.saved_grade {
         let type2_motion_scale = settings.type2_motion_scale();
         commands
@@ -964,17 +970,28 @@ fn configure_type2(commands: &mut Commands, camera: Entity, settings: &Settings)
                 super::track_grade::TrackGrade::new(grade, type2_motion_scale, settings.postprocess),
             ));
         use bevy::pbr::MainPassZeroAlphaMaterial;
+        if depth_motion && settings.enhanced() && !settings.reads_motion_prepass() {
+            // `configure` adds it for every authored camera.
+            commands
+                .entity(camera)
+                .remove::<bevy::core_pipeline::prepass::MotionVectorPrepass>();
+        }
         if type2_motion_scale.is_some() {
             // Swig reads the main view's signed, single-sample motion buffer.
-            commands.entity(camera).insert((
-                Msaa::Off,
-                bevy::core_pipeline::prepass::MotionVectorPrepass,
-                MainPassZeroAlphaMaterial::new::<super::sky::SkyMaterial>()
-                    .with::<super::track_surface::SurfaceMaterial>()
-                    .with::<super::mapped_ornament::MappedMaterial>()
-                    .with::<super::track_decals::source_light::DecalMaterial>()
-                    .with::<super::crowd_preview::CrowdMaterial>(),
-            ));
+            let mut world = MainPassZeroAlphaMaterial::new::<super::sky::SkyMaterial>()
+                .with::<super::track_surface::SurfaceMaterial>()
+                .with::<super::mapped_ornament::MappedMaterial>()
+                .with::<super::track_decals::source_light::DecalMaterial>()
+                .with::<super::crowd_preview::CrowdMaterial>();
+            if depth_motion {
+                // Only the alpha tells the static world from the cars here.
+                world = world.with::<super::tree_cards::CardMaterial>();
+            } else {
+                commands
+                    .entity(camera)
+                    .insert(bevy::core_pipeline::prepass::MotionVectorPrepass);
+            }
+            commands.entity(camera).insert((Msaa::Off, world));
         } else if std::env::var("GRID_DIAGNOSTIC_ROAD_ALPHA").as_deref() == Ok("clear")
             && settings.layered_track
             && matches!(settings.anti_aliasing, 1 | 2)
