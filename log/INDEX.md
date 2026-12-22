@@ -1575,6 +1575,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G500](G0500.md) | 2026-12-22 | Complete the Metal control series and bound CPU work during mesh and graph stalls |
 | [G499](G0499.md) | 2026-12-22 | Separate Metal buffer completion from display delay and measure render scheduling |
 | [G498](G0498.md) | 2026-12-22 | Reduce Metal instance upload traffic and avoid empty worker jobs |
 | [G497](G0497.md) | 2026-12-22 | Overlap opaque encoding, group indirect writes and break repeated short and long Metal frames |

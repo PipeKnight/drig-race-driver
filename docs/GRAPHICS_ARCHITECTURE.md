@@ -1510,6 +1510,38 @@ Four arms in each complete block. Donington ran A, K+E, W, E. Istanbul Park ran 
 
 **Next investigation.** In the second Istanbul A run at tick 5246, the 66.67 ms interval included 62.93 ms from render start to commit excluding acquisition, 16.24 ms in the mesh stage and 35.33 ms from the graph marker to the encoder join. The join took 2.11 ms. In Istanbul E at tick 3772, a 112.50 ms interval included 85.84 ms in the mesh stage with just 0.82 ms at join and 3.17 ms from presentation buffer end to display. No simultaneous system trace identifies the reason for either stall. Instrument individual systems between ExtractCommands and Specialize and the recording of each view, including their thread CPU and wall times. Keep early-ready display misses separate from these stalls. Repeat on stable power before re-evaluating the trade.
 
+#### Geometry and command recording stalls on Metal (G500)
+
+**Completed G499 series.** Added the other 18 drives in the same instrumented arm64 binary `752cc1485672` on `5cbe20b4`, before the merge with main. Keep the G499 settings, timing windows and arm definitions. The four orders were A/KE/W/E, KE/E/A/W, E/W/KE/A and W/A/E/KE on Donington and E/W/KE/A, W/A/E/KE, A/KE/W/E and KE/E/A/W on Istanbul Park. This includes the previously unpaired Donington drives. Power changed across the series and the battery was discharging throughout the last 18. Other processes sampled roughly 1.0–3.3 CPU cores per drive. Treat the results as screening, especially block two on Donington which spans the break.
+
+All 32 drives reached 5,400 ticks with matching terminal state per circuit, no focus loss and no reported bad or lost GPU intervals. The 480 camera changes were within two ticks of schedule. All 448 looks and returns were within three ticks. Matched 79,755 / 79,566 display intervals to all render starts in the measurement range. Count actual display intervals above 29 ms over ticks 100–5350. The camera column includes switches, looks and returns using the G497 windows. CPU is render start to commit excluding acquisition. Display delay is from presentation buffer GPU end to actual presentation. The last three columns and per-drive FPS use ticks 500–5350.
+
+| Circuit | Arm | Mean FPS | Over 16.67 ms | Over 29 ms | Near camera actions | Mean CPU ms | Mean display delay ms | p99 display delay ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Donington | A | 59.38 | 9.03% | 18 | 13 | 6.64 | 6.95 | 12.18 |
+| Donington | E | 59.24 | 12.00% | 13 | 12 | 6.88 | 6.99 | 12.47 |
+| Donington | KE | 59.28 | 8.96% | 12 | 5 | 7.36 | 6.91 | 12.22 |
+| Donington | W | 59.37 | 8.29% | 9 | 4 | 6.56 | 9.32 | 15.78 |
+| Istanbul Park | A | 59.50 | 10.74% | 15 | 13 | 6.57 | 7.27 | 12.59 |
+| Istanbul Park | E | 59.35 | 9.89% | 15 | 4 | 6.61 | 7.24 | 12.56 |
+| Istanbul Park | KE | 59.25 | 11.77% | 14 | 4 | 6.98 | 7.12 | 12.88 |
+| Istanbul Park | W | 59.40 | 8.42% | 16 | 10 | 6.56 | 9.23 | 15.43 |
+
+**Decision.** KE cut involuntary context switches by 22% / 25% and had fewer long intervals near camera actions. It took longer to commit in every pair on each track. W traded fewer misses for higher display latency on both tracks. E had mixed effects on slow frames. In just the last two blocks A averaged 59.76 / 59.88 FPS. E had five versus three long intervals on Donington and zero versus six on Istanbul. Keep the existing defaults.
+
+**Where to investigate.** Across all arms, the presentation buffer had finished within one frame budget of the previous display in only 2/52 and 1/60 intervals over 29 ms. The mesh stage exceeded 5 ms in 13 / 20 of the long intervals, the graph marker to encoder join exceeded 5 ms in 23 / 33 and both occurred in 7 / 11. Join itself exceeded 5 ms in only 3 / 6. The mesh window includes applying extracted commands through specialization. The graph window includes scheduling and recording work before waiting for encoder completion. Neither measures one function.
+
+For each of the main thread, four workers and render thread, bracket the stage with the closest earlier and later timestamps on that same thread. Sum the differences of thread CPU clocks across those six threads. This intentionally includes work outside the stage. It estimates an upper bound on the CPU used by these threads, excluding any unobserved threads. Do not subtract CPU timestamps from different workers.
+
+| Circuit and arm | Tick | Display interval ms | Stage | Wall ms | Bracketing CPU sum ms |
+| --- | ---: | ---: | --- | ---: | ---: |
+| Donington E, fourth block | 3988 | 91.67 | Mesh | 47.06 | 8.96 |
+| Istanbul E, second block | 3772 | 112.50 | Mesh | 85.84 | 16.38 |
+| Istanbul A, second block | 5246 | 66.67 | Mesh | 16.24 | 7.31 |
+| Istanbul A, second block | 5246 | 66.67 | Graph | 35.33 | 12.50 |
+
+The bracketing sum was below wall time in 8 of 26 mesh and 3 of 21 graph spans over 10 ms. Those stalls cannot be explained solely by computation on the six threads. The other spans are inconclusive. The three worst mesh examples above also reported zero freshly prepared mesh assets in the corresponding worst render frame. Streamed vertex updates continued. Distinguish blocked dependencies from runnable threads awaiting CPU time with per-system wall and CPU clocks and an overlapping scheduler trace before changing worker counts or submission order.
+
 ### 5. Acquire the drawable later only if the trace warrants it
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.
