@@ -164,6 +164,12 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
     otherwise re-apply it and check that no render system inside a camera schedule pushes to
     `PendingCommandBuffers` directly (such a buffer would jump ahead of the view's commands).
 
+### Scalar storage in a bindless slab (G496)
+
+`bevy_render/src/render_resource/bindless.rs` adds `SharedBuffer`. Like `Buffer`, the material
+supplies its layout entry. Its count is always scalar. Reapply with the corresponding
+`bevy_pbr` allocator change below until upstream supports one shared buffer per slab.
+
 ## wgpu-core 29.0.4
 
 - Upstream: crates.io `wgpu-core` 29.0.4, crate sha256
@@ -356,9 +362,16 @@ Upstream `ExtendedMaterial` builds its layout and bind group in bindless form wh
 have a bindless slot count, even when `bindless_supported` of one half is false on the device. The
 allocator and the shader then use the per-material form and the layout no longer matches. The DRIG
 patch in `bevy_pbr/src/extended_material.rs` also falls back when `bindless_supported` is false, so
-mapped ornaments (`crates/grid-app/src/mapped_ornament.rs`, bindless only with storage-buffer
-binding arrays) keep their per-material bind groups on DX12 and Metal. On upgrade, drop the patch
-if upstream checks `bindless_supported` in `unprepared_bind_group` and `bind_group_layout_entries`.
+mapped ornaments fall back on devices without the required texture arrays or indexing support.
+On upgrade, drop the patch if upstream checks `bindless_supported` in `unprepared_bind_group`
+and `bind_group_layout_entries`.
+
+### Shared storage binding in material slabs (G496)
+
+`bevy_pbr/src/material_bind_groups.rs` reuses buffer identity and reference counting for the
+`SharedBuffer` type above. Reject a distinct buffer at the same index while the slot is live.
+Bind slot zero as one buffer even when other arrays require padding. On upgrade run the
+`grid-app` test `shared_buffer` with `--ignored` on a GPU and check both mapped paths in a race.
 
 ### Pre-upscale lighting and cockpit visibility
 

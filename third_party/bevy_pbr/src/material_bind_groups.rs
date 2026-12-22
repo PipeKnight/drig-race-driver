@@ -246,6 +246,8 @@ enum BindingResourceId {
 /// Thus we need to create intermediate vectors of bindless resources in order
 /// to satisfy `wgpu`'s lifetime requirements.
 enum BindingResourceArray<'a> {
+    /// DRIG patch (G496). A single binding even on fully padded backends.
+    SharedBuffer(&'a Buffer),
     /// A list of bindings.
     Buffers(Vec<BufferBinding<'a>>),
     /// A list of texture views.
@@ -999,6 +1001,13 @@ impl MaterialBindlessSlab {
                                 .pre_existing_resources
                                 .insert(bindless_index, slot);
                         }
+                        // DRIG patch (G496). Reuse slot zero for the same buffer.
+                        // A different buffer must get its own slab.
+                        None if binding_array.resource_type == BindlessResourceType::SharedBuffer
+                            && binding_array.len != 0 =>
+                        {
+                            return None;
+                        }
                         None => allocation_candidate.needed_free_slots += 1,
                     }
                 }
@@ -1168,7 +1177,8 @@ impl MaterialBindlessSlab {
             // consequently we need to decrement it.
             let decrement_allocated_resource_count = match *bindless_resource_type {
                 BindlessResourceType::None => false,
-                BindlessResourceType::Buffer => self
+                // DRIG patch (G496). Share the ordinary buffer lifetime bookkeeping.
+                BindlessResourceType::Buffer | BindlessResourceType::SharedBuffer => self
                     .buffers
                     .get_mut(&bindless_index)
                     .expect("Buffer should exist with that bindless index")
@@ -1299,6 +1309,7 @@ impl MaterialBindlessSlab {
             bind_group_entries.push(BindGroupEntry {
                 binding,
                 resource: match *binding_resource_array {
+                    BindingResourceArray::SharedBuffer(buffer) => buffer.as_entire_binding(),
                     BindingResourceArray::Buffers(ref buffer_bindings) => {
                         BindingResource::BufferArray(&buffer_bindings[..])
                     }
@@ -1548,6 +1559,20 @@ impl MaterialBindlessSlab {
                 .get(&bindless_buffer_descriptor.bindless_index)
                 .expect("Fallback buffer should exist");
 
+            // DRIG patch (G496). Never build or pad a buffer array for a scalar.
+            if buffer_bindless_binding_array.resource_type == BindlessResourceType::SharedBuffer {
+                let buffer = buffer_bindless_binding_array
+                    .bindings
+                    .first()
+                    .and_then(Option::as_ref)
+                    .map_or(fallback_buffer, |slot| &slot.resource);
+                binding_resource_arrays.push((
+                    &*buffer_bindless_binding_array.binding_number,
+                    BindingResourceArray::SharedBuffer(buffer),
+                ));
+                continue;
+            }
+
             let mut buffer_bindings: Vec<_> = buffer_bindless_binding_array
                 .bindings
                 .iter()
@@ -1739,7 +1764,8 @@ impl MaterialBindlessSlab {
             let bindless_index = BindlessIndex(bindless_index as u32);
             match *bindless_resource_type {
                 BindlessResourceType::None => {}
-                BindlessResourceType::Buffer => {
+                // DRIG patch (G496). Share the ordinary buffer lifetime bookkeeping.
+                BindlessResourceType::Buffer | BindlessResourceType::SharedBuffer => {
                     let binding_number = bindless_descriptor
                         .buffers
                         .iter()

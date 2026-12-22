@@ -113,13 +113,8 @@ struct TimelineLight {
     extra: vec4<f32>,
     flags: vec4<f32>,
 }
-#ifdef BINDLESS
-// Every material indexes the same shared buffer.
-@group(#{MATERIAL_BIND_GROUP}) @binding(122) var<storage, read> mapped_timeline: binding_array<TimelineLight>;
-var<private> timeline: TimelineLight;
-#else
+// One shared lighting buffer for every material in this group.
 @group(#{MATERIAL_BIND_GROUP}) @binding(113) var<storage, read> timeline: TimelineLight;
-#endif
 #endif
 
 #ifdef GRID_SHARED_TIMELINE
@@ -368,9 +363,6 @@ fn fragment(
 ) -> MappedOutput {
 #ifdef BINDLESS
     mapped_slot = mesh[input.instance_index].material_and_lightmap_bind_group_slot & 0xffffu;
-#ifdef GRID_SHARED_TIMELINE
-    timeline = mapped_timeline[mapped_indices[mapped_slot].timeline];
-#endif
 #endif
 #ifdef GRID_STATIC_SCENERY_CHEAP
 #ifdef BINDLESS

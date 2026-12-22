@@ -1356,6 +1356,34 @@ Mean per-run display FPS and pooled stage p99 at ticks 500–5350. Count actual 
 
 **Images.** Separate 1,910-tick runs using the G494 capture protocol. All 29 pairs per circuit matched the logged tick, interpolation, view and poses. Median 8×8 luminance SSIM over rows 400–1887 was 0.98768 / 0.98874. Both mirrors showed the expected scene after the return at tick 1500 in both comparisons. These sampled frames do not establish parity throughout motion.
 
+#### Share the mapped lighting buffer on Apple silicon (G496)
+
+[Row 512](FIDELITY_BACKLOG.md) follows [F1654](../log/F1654.md). The renderer already supplies the same `TIMELINE_LIGHT` buffer to every mapped ornament. An array of storage buffers forced Metal to create a bind group per material. Bind that one buffer directly at 113. Keep the texture arrays, material data, index stride and original lighting calculations. The slab allocator counts references and puts a different buffer in a separate slab. Dropping the last reference allows slot zero to be reused. See [the allocator test](../crates/grid-app/tests/shared_buffer.rs). Devices previously eligible for mapped bindless rendering also use the scalar binding. Only Apple silicon Macs newly qualify. The base material, texture array and non-uniform indexing checks still apply.
+
+**Protocol.** Base `b7f92e54`, temporary arm64 release `e223759a9546`, M4 on AC, macOS 15.7.7, Rust 1.99.0, Bevy 0.19.1, wgpu 29.0.4. Use the G495 drive and timing protocol above. A sets `GRID_MAPPED_BINDLESS=0`, B uses the new default. In a separate 1,820-tick Donington census with `GRID_MATERIAL_CENSUS=1` and `GRID_WGPU_CMD_STATS=1`, the samples with 203 visible mapped assets used 203 groups in A and 21 in B. Sampling is by frame count and visibility can differ. The Mac slab limit remains 64 resources.
+
+Run Donington AB, BA, BA, AB and Istanbul BA, AB, AB, BA. Follow with AB, BA on Istanbul to investigate its extra long frames. All 20 drives completed 5,400 ticks with matched terminal poses and velocities, 15 switches and 14 rear views per drive, no reported focus losses, missing display samples in the measurement window or invalid GPU samples. Use actual presentation times for FPS and display intervals. GPU span includes the separate presentation command buffer. CPU to commit excludes time acquiring the drawable. Pool stage samples over ticks 500–5350. Count intervals over ticks 100–5350.
+
+| Metric | Donington A → B | Istanbul Park A → B |
+| --- | ---: | ---: |
+| Mean display FPS | 58.24 → 58.37 | 58.68 → 58.59 |
+| CPU to commit mean ms | 9.31 → 9.02 | 8.78 → 8.66 |
+| CPU to commit p99 ms | 16.72 → 14.59 | 13.76 → 13.66 |
+| GPU span mean ms | 17.71 → 17.46 | 17.46 → 17.52 |
+| GPU span p99 ms | 22.58 → 22.61 | 22.41 → 22.39 |
+| Intervals above 16.67 ms | 4,464/19,544 → 3,316/19,602 | 5,252/29,449 → 5,423/29,393 |
+| Intervals above 29 ms | 65 → 34 | 45 → 57 |
+| Above 29 ms around switches | 14/3,921 → 6/3,925 | 11/5,894 → 8/5,882 |
+| Above 29 ms around rear views and returns | 21/6,794 → 7/6,811 | 19/10,227 → 22/10,222 |
+| Worst camera interval ms | 37.50 → 29.17 | 58.33 → 50.00 |
+| Camera GPU spans above 25 ms | 23 → 17 | 20 → 18 |
+
+**Interpretation.** CPU time to commit fell in eight of ten pairs. The clearest benefit is on Donington. Counts above 29 ms in camera windows by run were 3/6/19/7 → 3/3/5/2. Even excluding the third pair they were 16 → 8. On Istanbul they were 5/5/6/7/4/3 → 3/6/7/8/3/3. Istanbul's all-frame tail is a risk. Its first four pairs had 35 → 46 intervals above 29 ms and the follow-up had 10 → 11. Keep every pair. In pair four alone the counts were 11 → 20. B spent 20.67 ms preparing resources at tick 3725 with only 0.62 ms of CPU on the measured thread. A also stalled, e.g. 28.66 ms in submission with 0.02 ms of thread CPU at tick 5105 of pair one. This can include waiting on workers or scheduling delays. It does not identify a driver stall. Capture those workers and the main thread together next. Average FPS stayed close to baseline on both tracks and delivery still misses the 60 Hz budget.
+
+**Rejected combination.** Release `deac99773df9`, two more reversed pairs per circuit. Both arms grouped indirect Metal resources by identical usage and stage flags at bind group creation. The control still declared them one at a time with mapped bindless off. The candidate combined mapped bindless with bulk `useResources` calls. FPS changed from 57.52 to 58.55 on Donington and 60.32 to 58.42 on Istanbul. Worst camera intervals rose from 29.17 to 50.00 ms and 33.33 to 50.00 ms respectively. Background CPU load varied. This comparison cannot isolate the cost of the bulk API. Omit the Metal backend experiment.
+
+**Visual checks.** Separate 1,910-tick runs using the G494 capture protocol. Each of the 29 pairs per circuit matched the tick, interpolation, view and logged vehicle and camera poses. Median 8×8 luminance SSIM over rows 400–1887 was 0.98808 on Donington and 0.98757 on Istanbul. The rear view showed some brightness differences in the sky and bodywork on Istanbul at tick 1441. Both mirrors showed scenery at tick 1500. No missing track textures were apparent in the inspected frames. This does not establish exact parity in motion or on other platforms. Check Vulkan, DX12 and mobile GPU limits separately.
+
 ### 5. Acquire the drawable later only if the trace warrants it
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.

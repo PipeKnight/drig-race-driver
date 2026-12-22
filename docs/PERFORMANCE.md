@@ -6455,7 +6455,11 @@ difference beyond the run-to-run noise (CPU bookkeeping only).
   wgpu-core `drig_cmd_stats.rs`) counts commands per pass label. At 1080p SMAA, MappedLight (lit
   track ornaments, `mapped_ornament.rs`) owned 95–341 of the 222–476 visible material bind groups:
   one bind group, one batch set and one multi-draw call per material asset in every opaque replay.
-- **Fix [V].** MappedLight is bindless. Its three uniforms became one `#[data(100, MappedUniform,
+- **G496 update.** [The shared lighting buffer](GRAPHICS_ARCHITECTURE.md#share-the-mapped-lighting-buffer-on-apple-silicon-g496)
+  now uses scalar binding 113 on both paths. Compatible Apple silicon Macs can batch mapped
+  materials. Keep `GRID_MAPPED_BINDLESS=0` for comparisons. The numbers and array layout
+  below describe the earlier F1654 measurements.
+- **F1654 implementation [V].** MappedLight is bindless. Its three uniforms became one `#[data(100, MappedUniform,
   binding_array(121))]` struct, the textures share the StandardMaterial bindless arrays, and the
   shared light timeline is a storage buffer binding array (122). The shader reads everything through
   `mesh[instance_index].material_and_lightmap_bind_group_slot`; the `#else` path keeps the old

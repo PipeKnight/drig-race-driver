@@ -1556,6 +1556,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G496](G0496.md) | 2026-12-22 | Share mapped lighting across a material slab on Apple silicon |
 | [G495](G0495.md) | 2026-12-22 | Prepare mirror work items directly on Apple silicon |
 | [G494](G0494.md) | 2026-12-22 | Spread sky filtering across four frames on Apple silicon |
 | [G493](G0493.md) | 2026-12-22 | Reduce extraction stalls in Apple silicon races |
