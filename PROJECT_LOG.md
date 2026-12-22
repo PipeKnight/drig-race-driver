@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1648](log/F1648.md) | 2026-12-22 | Android performance resumes; Mali race-start crash gets its own row |
 | [F1647](log/F1647.md) | 2026-12-22 | Move the DLAA thin-coverage CPU cost to the Claude performance session |
 | [F1646](log/F1646.md) | 2026-12-22 | Virtual race generator |
 | [F1645](log/F1645.md) | 2026-12-21 | Archive four cold items of local/ to the HSE cloud |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1591](log/F1591.md) | 2026-12-18 | Check the desktop Race Day cycle from Main in one window |
 | [F1590](log/F1590.md) | 2026-12-18 | Locate unlit grandstand rows separately from roadside spectators |
 | [F1589](log/F1589.md) | 2026-12-18 | Compare time-matched Jarama flag lighting |
-| [F1588](log/F1588.md) | 2026-12-18 | Identify spectator contributions in Shibuya Jarama and Istanbul |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
