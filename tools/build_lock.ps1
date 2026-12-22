@@ -487,6 +487,15 @@ function Get-BuildLockCheckoutEntries($Queue, [string]$Checkout, [string]$OwnEnt
     return $out
 }
 
+# The gate of $Checkout that an ordinary build there would disturb, or $null: its push_main holds
+# the push lock, or its gate or precheck tests hold the gpu or wait for it. A build in between
+# replaces the test programs, so the gate would test other code or compile again under the gpu lock.
+function Get-BuildLockOwnGate([string]$Checkout) {
+    if (-not $Checkout) { return $null }
+    $c = @(Get-BuildLockHolders 'push') + @(@(Get-BuildLockHolders 'gpu') + @(Get-BuildLockQueue 'gpu') | Where-Object { $_.Record.gate_tests })
+    return @(Get-BuildLockCheckoutEntries $c $Checkout '') | Select-Object -First 1
+}
+
 # A queue record written by a copy of build_lock.ps1 from before the build slots (F1244): it has
 # neither lock_format nor all_slots. Such a waiter only ever takes slot 1. An unreadable record
 # counts as new (it may be one being written).
@@ -1130,6 +1139,7 @@ function Enter-BuildLock {
         # to end (draining).
         short = ($Kind -eq 'gpu' -and -not $WithAllBuildSlots -and ($GateTests -or $Priority -or $HoldMinutes -le $script:BuildLockYieldMinutes))
         draining = $false
+        gate_tests = [bool]$GateTests
     }
     $mayYield = $me.yields
     $ticks = if ($QueueTicks -gt 0) { $QueueTicks } else { $rawTicks }
@@ -1138,6 +1148,7 @@ function Enter-BuildLock {
     # One queue entry per checkout: an ordinary build waiter queues only when no other entry of
     # its checkout is in the queue (push gates and all-slots requests are exempt).
     $capCheckout = if ($Kind -eq 'build' -and -not $Priority -and -not $AllSlots) { $me.checkout } else { $null }
+    $gateCheckout = if ($capCheckout -and -not (Test-BuildLockHeldByAncestor 'push')) { $capCheckout } else { $null }
     $began = Get-Date
     $lastLine = ''; $lastReport = [DateTime]::MinValue
     $queued = $false
@@ -1166,6 +1177,19 @@ function Enter-BuildLock {
             $null = Remove-BuildLockFile $entry
         }
         while ($true) {
+            $own = if ($gateCheckout) { Get-BuildLockOwnGate $gateCheckout } else { $null }
+            if ($own) {
+                # Out of the queue meanwhile, so nobody waits behind it; back under the old name later.
+                $null = Remove-BuildLockFile $entry
+                while ($own) {
+                    $line = "${label}: waiting for $Purpose outside the queue: a gate of this checkout is running (pid $($own.Record.pid) [$($own.Record.purpose)]); a build now would replace its test programs"
+                    if ($line -ne $lastLine -or ((Get-Date) - $lastReport).TotalSeconds -ge $ReportSeconds) { Write-Host $line; $lastLine = $line; $lastReport = Get-Date }
+                    if ($TimeoutMinutes -gt 0 -and ((Get-Date) - $began).TotalMinutes -ge $TimeoutMinutes) { throw "${label}: gave up after $TimeoutMinutes min waiting for $Purpose" }
+                    Start-Sleep -Seconds 3
+                    $own = Get-BuildLockOwnGate $gateCheckout
+                }
+                Write-BuildLockEntry $entry ($me | ConvertTo-Json -Compress)
+            }
             $queue = @(Get-BuildLockQueue $Kind)
             $pos = 0
             for ($i = 0; $i -lt $queue.Count; $i++) { if ($queue[$i].File -eq $entry) { $pos = $i; break } }

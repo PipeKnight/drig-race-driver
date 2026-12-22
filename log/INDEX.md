@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1671](F1671.md) | 2026-12-22 | A build waits while a gate of its own checkout runs |
 | [F1670](F1670.md) | 2026-12-22 | Short gpu runs pass an exclusive run that waits for builds |
 | [F1669](F1669.md) | 2026-12-22 | A hanging test is stopped after ten minutes by nextest |
 | [F1668](F1668.md) | 2026-12-22 | Builds and tests ran on the efficiency cores: full-speed watcher, quiet mode, gpu yield |

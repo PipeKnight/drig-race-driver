@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1671](log/F1671.md) | 2026-12-22 | A build waits while a gate of its own checkout runs |
 | [F1670](log/F1670.md) | 2026-12-22 | Short gpu runs pass an exclusive run that waits for builds |
 | [F1669](log/F1669.md) | 2026-12-22 | A hanging test is stopped after ten minutes by nextest |
 | [F1668](log/F1668.md) | 2026-12-22 | Builds and tests ran on the efficiency cores: full-speed watcher, quiet mode, gpu yield |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1614](log/F1614.md) | 2026-12-20 | Compare SMAA CPU timings under measured desktop load |
 | [F1613](log/F1613.md) | 2026-12-19 | Freeze race classification at disqualification and solo retirement |
 | [F1612](log/F1612.md) | 2026-12-19 | Drive local wind from passing cars and check a live wake in San Francisco |
-| [F1611](log/F1611.md) | 2026-12-19 | Reduce the GPU cost of sampled transparent replay |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

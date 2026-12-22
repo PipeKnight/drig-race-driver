@@ -603,6 +603,13 @@ two valid samples or on a machine with multiple processor groups. Avoid comparin
 FPS across substantially different background loads. `py -I tools/frame_dips.py LOG`
 shows both fields for the slowest windows. See [the matched CPU comparison](GRAPHICS_AA_COST.md#checking-the-apparent-cpu-slowdown-q62).
 
+**A build waits for the gate of its own checkout (F1671).** While push_main of a checkout
+holds the push lock, or its gate or precheck tests hold the gpu or wait for it, an ordinary build
+from the same checkout waits outside the queue. It would replace the gate's test programs. Work on
+the next change in the meantime, or build it in another checkout.
+An outer limit around push_main (`timeout N`) also counts its wait in the queue: use 43200 s or
+more. The gate steps and the push lock have their own limits.
+
 **One queue entry per checkout (owner, 15 December 2026).** On 15 December the build queue
 held 17 waiters, several from one checkout that compiled every experiment variant as its own
 build; over the previous day one external agent made 69 holds of about 6 minutes each. AGENTS.md

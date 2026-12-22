@@ -73,12 +73,14 @@ time) and the commit headroom (GRID_BUILD_LOCK_TEST_HEADROOM_GIB, 100 GiB unless
   gpu-yield        a push gate's reservation: a gpu run with a limit above 10 min lets that gate go
                    first, a short run passes, a second gate does not hold the same run again, and
                    reservations of dead processes and expired ones count for nothing.
+  own-gate         a build waits outside the queue while push_main of its own checkout runs; a
+                   -Priority build there and a build of another checkout run at once.
   exclusive-drain  an exclusive run that is first for the gpu waits for a running build: a short gpu
                    run queued after it passes, a long one does not, and the exclusive run is next.
   quiet            -Quiet on: 1 build slot in the night window, long and exclusive gpu runs wait and
                    say why, a short one runs; -Quiet off lets them go on; it expires by itself.
 
-About 5 min in one piece. -Part limits (cases 1-10) and -Part slots (cases 11-22) are independent
+About 5 min in one piece. -Part limits (cases 1-10) and -Part slots (cases 11-23) are independent
 and can run at the same time, each with its own root. Exit code 0 when every case passed.
 
     powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_lock_test.ps1 [-Part all|limits|slots] [-Root DIR]
@@ -684,6 +686,31 @@ try {
     Remove-Item -LiteralPath $twin -Force -ErrorAction SilentlyContinue
     if (-not (Test-Free)) { $p += 'lock not free' }
     Add-Result 'checkout-cap' $p ''
+
+    # 23. own-gate: a build waits outside the queue while the push lock is held from its checkout;
+    # a -Priority one (the gate's own) and one of another checkout run at once.
+    $p = @()
+    $pushDir = Join-Path $Root 'push'; New-Item -ItemType Directory -Force -Path $pushDir | Out-Null
+    $sl = Start-Process -FilePath $ps -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $work 'sleeper.ps1')`"", $tag)
+    [IO.File]::WriteAllText((Join-Path $pushDir 'lock'), (@{ id = "push-$($sl.Id)-1"; pid = $sl.Id; purpose = "own gate $tag"; kind = 'push'; lock_format = 2; worktree = $co; checkout = $co } | ConvertTo-Json -Compress))
+    Set-Location -LiteralPath (Join-Path $co 'sub')
+    try {
+        $b = Start-Wrapper @('-HoldMinutes', '1', $ps, '-NoProfile', '-Command', "Write-Output 'gateb $tag'")
+        $rp = Invoke-Wrapper @('-Priority', '-HoldMinutes', '1', $ps, '-NoProfile', '-Command', "Write-Output 'gatep $tag'")
+        Set-Location -LiteralPath $co2
+        $ro = Invoke-Wrapper @('-HoldMinutes', '1', $ps, '-NoProfile', '-Command', "Write-Output 'gateo $tag'")
+    } finally { Set-Location -LiteralPath $Root }
+    if ($rp.Out -notmatch "(?m)^gatep $tag" -or $ro.Out -notmatch "(?m)^gateo $tag") { $p += "priority or foreign build did not run (exit $($rp.Code)/$($ro.Code))" }
+    $outside = $false
+    for ($i = 0; $i -lt 120 -and -not $outside; $i++) { Start-Sleep -Milliseconds 250; $outside = (@(Get-Content -LiteralPath $b.Out -ErrorAction SilentlyContinue) -join "`n") -match 'a gate of this checkout is running' }
+    if (-not $outside) { $p += 'the build did not wait for the gate of its checkout' }
+    if ($b.P.HasExited) { $p += 'the build ran beside the gate' }
+    Stop-Process -Id $sl.Id -Force -ErrorAction SilentlyContinue; $null = $sl.WaitForExit(10000)
+    $rb = Wait-Wrapper $b 60
+    if ($rb.Code -ne 0 -or $rb.Out -notmatch "(?m)^gateb $tag") { $p += "after the gate ended, the build did not run (exit $($rb.Code))" }
+    Remove-Item -LiteralPath (Join-Path $pushDir 'lock') -Force -ErrorAction SilentlyContinue
+    if (-not (Test-Free)) { $p += 'lock not free' }
+    Add-Result 'own-gate' $p ''
 
     # 18. exclusive-gpu-busy: waiting for a busy gpu, -Gpu -Exclusive leaves the build slots alone
     $p = @()
