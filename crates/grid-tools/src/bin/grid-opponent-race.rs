@@ -515,10 +515,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .collect::<Result<Vec<_>, _>>()?;
             let mut t = std::io::BufWriter::new(std::fs::File::create(path)?);
             writeln!(t, "tick\tcar\tkind\tvariety\tvolume_db\tpitch\tgroup\tcontacts\tspeed")?;
-            Some((t, grid_tools::collision_audio::Listener::new(bank), heights))
+            let table = grid_tools::prop_audio::Table::load(root)?;
+            Some((t, grid_tools::collision_audio::Listener::new(bank), heights, table))
         }
         Err(_) => None,
     };
+    let mut prop_sound_time = std::time::Duration::ZERO;
     // GRID_RETIRE_CAR=car:tick: that car's controls fail at that tick, so the
     // shared world retires and holds it (F323) in front of the field.
     let retire_car = match std::env::var("GRID_RETIRE_CAR") {
@@ -1179,7 +1181,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             writeln!(t, "\t{pairs:?}")?;
         }
-        if let Some((t, listener, heights)) = &mut collision_trace {
+        if let Some((t, listener, heights, table)) = &mut collision_trace {
             listener.tick(grid_tools::source_vehicle::DELTA);
             for (k, runtime) in multi.cars.iter().enumerate() {
                 let impacts = multi.contact_impacts(k);
@@ -1220,6 +1222,25 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         v.pitch,
                         v.group,
                         impacts.len()
+                    )?;
+                }
+            }
+            // The track props' sounds, after the cars' as in grid-app.
+            if let Some(props) = multi.dynamic_props() {
+                let mut plays = Vec::new();
+                let clock = std::time::Instant::now();
+                grid_tools::prop_audio::step(table, listener, props, multi.cars[0].track().props(), multi.bodies(), &mut plays);
+                prop_sound_time += clock.elapsed();
+                for (k, p) in plays {
+                    writeln!(
+                        t,
+                        "{}\t{k}\tprop\t{}\t{:.2}\t{:.3}\t{}\t{}\t0.00",
+                        multi.ticks,
+                        p.variety,
+                        p.volume_db,
+                        p.pitch,
+                        p.group,
+                        props.hits.len()
                     )?;
                 }
             }
@@ -1586,6 +1607,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         "contact_pool peak={} ticks_grown={} islands_over_limit={}",
         multi.pool.peak, multi.pool.ticks_grown, multi.pool.islands_over_limit
     );
+    if collision_trace.is_some() {
+        println!("prop_sounds mean_us={:.3}", prop_sound_time.as_secs_f64() * 1e6 / multi.ticks.max(1) as f64);
+    }
     if let Some(props) = multi.dynamic_props() {
         println!(
             "dynamic_props breaks={} pieces={} events={:?}",

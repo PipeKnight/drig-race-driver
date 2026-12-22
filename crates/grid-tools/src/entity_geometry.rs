@@ -85,7 +85,7 @@ fn transform(m: &[f32; 16], p: [f32; 3]) -> [f32; 3] {
 impl PropBox {
     /// Eight world corners indexed by bits (x, y, z) of the local box, and
     /// the shape margin; `bounds` include the margin.
-    fn new(
+    pub(crate) fn new(
         template: String,
         positions: Vec<[f32; 3]>,
         margin: f32,
