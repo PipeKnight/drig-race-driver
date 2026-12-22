@@ -71,7 +71,7 @@ pub(crate) fn clear_main_colour_alpha(key: MeshPipelineKey, fragment: &mut Fragm
     }
 }
 
-/// Type2 motion blur without a motion-vector prepass (F1661, row 495). The
+/// Type2 motion blur without a motion-vector prepass (F1665, row 495). The
 /// prepass draws the whole scene a second time, which the phone cannot pay.
 /// Swig then takes the motion of the static world from the main pass's depth
 /// and the camera's previous view. Whatever is not in the world partition of
