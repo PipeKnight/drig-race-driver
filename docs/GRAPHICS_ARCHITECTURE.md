@@ -1577,6 +1577,23 @@ In pair order, M minus A display FPS was −0.52, +0.35, +1.35, −1.17 on Donin
 
 **Images.** Separate 1,910-tick runs, 29 pairs per circuit with matching tick, interpolation, vehicle and camera poses. Median 8×8 luminance SSIM over rows 400–1887 was 0.98900 / 0.98865. The rear wing and fencing remained visible in the reviewed rear views at Donington tick 720 and Istanbul tick 1440. Slight brightness differences were visible. These samples do not establish parity throughout motion.
 
+**Repeatability check.** Add two pairs per circuit on AC in the same binary and configuration, MA then AM on Donington and AM then MA on Istanbul Park. All eight finished with matching terminal states, 15 switches and 14 looks with returns each, no focus losses or reported GPU sample errors. External load sampled 1.7–2.8 other cores. In these extra pairs alone M had 17 versus 17 long intervals near camera actions on Donington and 3 versus 6 on Istanbul Park. The 100 ms stall did not recur. Keep the original pairs in the final totals below.
+
+| All six pairs per circuit, A → M | Donington | Istanbul Park |
+| --- | ---: | ---: |
+| Mean display FPS | 58.33 → 58.06 | 58.66 → 58.82 |
+| Mean mesh stage, ms | 1.658 → 1.576 | 1.647 → 1.468 |
+| p99 mesh stage, ms | 3.691 → 3.466 | 3.326 → 2.850 |
+| CPU to commit excluding acquisition, ms | 8.450 → 8.409 | 8.502 → 8.056 |
+| Graph to join, ms | 2.926 → 2.954 | 2.985 → 2.891 |
+| Encoder join, ms | 1.406 → 1.380 | 1.438 → 1.384 |
+| GPU span through presentation, ms | 17.714 → 17.880 | 17.896 → 17.728 |
+| Display intervals over 16.67 ms | 5,244/29,404 → 6,284/29,275 | 4,532/29,447 → 4,909/29,530 |
+| Over 29 ms near camera actions | 30 → 36 | 21 → 23 |
+| Over 35 ms anywhere | 1 → 6 | 4 → 8 |
+
+Mean mesh time fell in eleven of twelve pairs. The CPU benefit on Istanbul Park survived the repeats. Display intervals above budget became more frequent in aggregate on both circuits, so the results still do not support enabling the pool.
+
 **Decision.** Leave the runtime unchanged. The local pool implementation passed the isolated Metal readback test covering all slots in flight, reuse, growth and failure eviction. This does not resolve the slow-frame risk. Check overlapping scheduler states and when submitted remaps complete before considering a default change. Preserve the existing upload for large frames and never wait for a mapped slot.
 
 ### 5. Acquire the drawable later only if the trace warrants it
