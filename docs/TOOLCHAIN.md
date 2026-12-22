@@ -142,6 +142,10 @@ filling the 10 GB repository cache limit. Actions are pinned to commit hashes (c
 `3d3c42e5`, rust-cache v2.9.3 `d1527c8f`, read with `git ls-remote` on 2026-11-24). A pull
 request's run is cancelled by a newer push to it; pushes to main always finish.
 
+The Linux job runs its tests even when Clippy failed (`if: !cancelled()` and the toolchain
+installed). Before F1668, one lint on main skipped the tests of
+every later push. The job is still red then.
+
 `.github/workflows/objdiff-report.yml` (since F1155)
 re-uploads the committed objdiff report (`docs/re/objdiff_pilot/report.json` and
 `report-info.json`) as the artifact `GRID_PC_report` on every push to main, for decomp
@@ -555,6 +559,45 @@ interrupted, and old clients sort priority entries first too. `-Status` prints a
 `tools/build_lock_test.ps1` covers the gpu lock, priority order and the lock order. Its two
 halves (`-Part limits`, `-Part slots`) can run at the same time.
 
+**Long gpu runs let a push gate go first (F1668).** A priority
+gate that will need the gpu leaves a reservation in the gpu lock folder while it still compiles.
+A gpu run with a hold limit above 10 minutes, or an exclusive one, does not start while a live
+reservation exists; it says which gate it waits for. It gives way once per wait, so a row of
+gates cannot starve it. Short runs start as before, a running measurement is never interrupted,
+and a reservation of a dead process counts for nothing. `-Status` lists reservations.
+
+**Precheck tests go before ordinary gpu runs (F1676).** The gpu step of a precheck queues with
+priority, like a push gate's: it takes minutes (median 3.2, p90 10.5 over two days), and a
+finished change waits for it before it can enter the push queue.
+
+**Short gpu runs pass a draining exclusive run (F1670).** An exclusive run
+that is first for the gpu waits until the running builds end. Meanwhile runs with a hold limit up to
+10 minutes, push gates and prechecks pass it; longer ones stay behind it. It keeps its place in both
+queues and takes the gpu next once it has the build slots.
+
+**Full speed (F1668).** Windows may move background processes to
+the efficiency cores and leave the performance cores idle (EcoQoS power throttling). On
+22 December 2026 this made builds and tests 5-15 times slower for hours; it comes and goes. A process can opt out, but its
+children do not inherit that, so `tools/full_speed.ps1` runs once per machine, started by the
+first lock request, and opts out every process whose executable lies in a DRIG checkout, the
+build dir, cargo, rustup or the Android NDK. It changes no Windows setting and ends after
+30 minutes without such a process. `GRID_FULL_SPEED=0` keeps a lock request from starting it;
+`tools\full_speed.ps1 -Status` shows its state.
+
+**Quiet mode (F1668).** For using the PC for something else, such as
+a game, while work goes on:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_lock.ps1 -Quiet on
+```
+
+It lasts 6 hours (`-Hours N` changes that) or until `-Quiet off`. The same watcher then keeps
+DRIG's builds and tests on the efficiency cores, the build lock admits one build, and no long or
+exclusive gpu run starts. The short gpu tests of a push gate still run, and a gpu run that had
+already started goes on. Work is much slower meanwhile, so prepush doubles its time limits. The
+slot and gpu rules hold only in checkouts that have this version of the script; the efficiency
+cores apply to all.
+
 An exclusive measurement excludes other cooperating jobs, not CPU work elsewhere on
 the machine. On Windows compare `cpu_other` across driving windows as well as `cpu_load`
 and focus. Both are CPU seconds per wall second: `cpu_load=3 cpu_other=12` means about
@@ -563,6 +606,13 @@ system work; it neither identifies programs nor measures GPU use. It is absent w
 two valid samples or on a machine with multiple processor groups. Avoid comparing
 FPS across substantially different background loads. `py -I tools/frame_dips.py LOG`
 shows both fields for the slowest windows. See [the matched CPU comparison](GRAPHICS_AA_COST.md#checking-the-apparent-cpu-slowdown-q62).
+
+**A build waits for the gate of its own checkout (F1671).** While push_main of a checkout
+holds the push lock, or its gate or precheck tests hold the gpu or wait for it, an ordinary build
+from the same checkout waits outside the queue. It would replace the gate's test programs. Work on
+the next change in the meantime, or build it in another checkout.
+An outer limit around push_main (`timeout N`) also counts its wait in the queue: use 43200 s or
+more. The gate steps and the push lock have their own limits.
 
 **One queue entry per checkout (owner, 15 December 2026).** On 15 December the build queue
 held 17 waiters, several from one checkout that compiled every experiment variant as its own
@@ -1012,6 +1062,10 @@ How prepush uses it (`tools/prepush.ps1` header "Test runner"):
 - The step status reads nextest's `Summary [...] N tests run: N passed` line (`(N passed,
   M failed, nextest)`); the pass cache keys on the converted command, so the first gate after the
   switch reruns a step once.
+- `slow-timeout` in the default profile (60 s, 10 periods): a test that hangs is stopped after
+  10 minutes and named in the step status (`[N stopped at the per-test limit: ...]`), and the
+  other tests finish (F1669). Before that one hung test cost a
+  gate its whole 45-minute step limit.
 - The deadline report (`Get-BuildLockHangReport` in build_lock.ps1) also quotes nextest's
   `SLOW [> 60.000s]` lines, which name a hung test as libtest's "has been running for over 60
   seconds" lines do.

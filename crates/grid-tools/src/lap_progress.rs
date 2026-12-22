@@ -161,7 +161,7 @@ fn run(
 /// nothing (0x913BE0 type 0, 0x90D6A0), and any finish crossed after that
 /// completes the lap (type 1, 0x912170). So the first start in travel order
 /// and the first finish beyond it bound the run.
-fn run_ends(
+pub(crate) fn run_ends(
     starts: &[usize],
     finishes: &[usize],
     reverse: bool,
@@ -210,6 +210,41 @@ fn start_at_finish(progress: &mut progress::Progress, finish: usize) {
         split.gate = (split.gate + n - finish) % n;
     }
     progress.routes[0].splits.sort_by_key(|s| s.gate);
+}
+
+/// Every run of every shipped layout with a progress file (asset tests).
+#[cfg(test)]
+pub(crate) fn shipped_routes(root: &Path) -> Vec<Route> {
+    let list = |dir: std::path::PathBuf| -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|e| e.unwrap().file_name().into_string().ok())
+            .collect();
+        names.sort();
+        names
+    };
+    let mut routes = Vec::new();
+    for region in list(root.join("tracks")) {
+        if !root.join("tracks").join(&region).is_dir() {
+            continue;
+        }
+        for track in list(root.join("tracks").join(&region)) {
+            let folder = root.join("tracks").join(&region).join(&track);
+            if !folder.is_dir() {
+                continue;
+            }
+            for name in list(folder).iter().filter(|n| n.starts_with("route_")) {
+                let path = format!("tracks/{region}/{track}/{name}");
+                let Ok(route) = Route::new(&path) else { continue };
+                if !root.join(route.file("progress_track.xml")).is_file() {
+                    continue;
+                }
+                let runs = read_route(root, &route).unwrap().routes.len() as u8;
+                routes.extend((0..runs).map(|run| route.clone().with_subroute(run).unwrap()));
+            }
+        }
+    }
+    routes
 }
 
 #[cfg(test)]
@@ -320,44 +355,18 @@ mod tests {
     fn every_shipped_layout_times_its_laps() {
         let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
         let root = Path::new(&root);
-        let list = |dir: std::path::PathBuf| -> Vec<String> {
-            let mut names: Vec<String> = std::fs::read_dir(dir)
-                .unwrap()
-                .filter_map(|e| e.unwrap().file_name().into_string().ok())
-                .collect();
-            names.sort();
-            names
-        };
         let (mut timed, mut refused) = (0, Vec::new());
-        for region in list(root.join("tracks")) {
-            if !root.join("tracks").join(&region).is_dir() {
-                continue;
-            }
-            for track in list(root.join("tracks").join(&region)) {
-                let folder = root.join("tracks").join(&region).join(&track);
-                if !folder.is_dir() {
-                    continue;
+        for route in shipped_routes(root) {
+            let name = format!("{} subroute {}", route.path(), route.subroute());
+            match load_route(root, &route) {
+                Ok(prepared) => {
+                    drive_gates(&prepared, &name);
+                    timed += 1;
                 }
-                for name in list(folder).iter().filter(|n| n.starts_with("route_")) {
-                    let path = format!("tracks/{region}/{track}/{name}");
-                    let Ok(route) = Route::new(&path) else { continue };
-                    if !root.join(route.file("progress_track.xml")).is_file() {
-                        continue;
-                    }
-                    let raw = read_route(root, &route).unwrap();
-                    for subroute in 0..raw.routes.len() as u8 {
-                        let route = route.clone().with_subroute(subroute).unwrap();
-                        match load_route(root, &route) {
-                            Ok(prepared) => {
-                                drive_gates(&prepared, &format!("{path} subroute {subroute}"));
-                                timed += 1;
-                            }
-                            Err(e) => {
-                                assert!(raw.gates.len() <= 3, "{path} {subroute}: {e}");
-                                refused.push(path.clone());
-                            }
-                        }
-                    }
+                Err(e) => {
+                    let gates = read_route(root, &route).unwrap().gates.len();
+                    assert!(gates <= 3, "{name}: {e}");
+                    refused.push(name);
                 }
             }
         }

@@ -534,3 +534,62 @@ fn a_refused_solo_tick_is_recovered_on_the_reset_line() {
         assert!(derby.recover(&mut car, Some(&line), now).is_err());
     });
 }
+
+/// 0x9983E0 at a placement: a car that stood elsewhere is put down all along
+/// the line and stays on its wheels. The controls keep one part of the old
+/// suspension state: the valid byte alone throws the car.
+#[test]
+#[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS"]
+fn a_placed_car_does_not_carry_its_old_suspension_step() {
+    const VALID: usize = 0x9a0 / 4;
+    let floors = || (0..4).flat_map(|i| [0x68, 0x6c].map(|f| (0x3d0 + i * 0x170 + f) / 4));
+    run(move || {
+        let (root, table) = assets();
+        let mut thrown = [0; 3];
+        for route in crate::route::CIRCUITS.iter().take(3) {
+            let route = Route::new(route).unwrap();
+            let mut car = Runtime::lacetti_on(&root, &route, "slot_00", 200679).unwrap();
+            let geometry = car.prepare_body_geometry(&root, &table).unwrap();
+            let line = ResetLine::load(&root, &route).unwrap().expect("a reset line").line;
+            for _ in 0..60 {
+                car.tick_with_body_geometry(HOLD, &geometry).unwrap();
+            }
+            let old = car.state.car.owner.vehicle.clone();
+            assert_ne!(old[VALID] & 255, 0, "a car that ran has a valid suspension step");
+            for step in 0..12 {
+                let (point, heading) = line.point_at(line.length() * (step as f32 + 0.5) / 12.);
+                for (case, lifted) in thrown.iter_mut().enumerate() {
+                    let mut car = car.clone();
+                    car.place_at_rest(point, heading).unwrap();
+                    let state = &mut car.state.car;
+                    let mut keep = |w: usize| {
+                        state.owner.vehicle[w] = old[w];
+                        state.frame.body[w] = old[w];
+                    };
+                    match case {
+                        1 => keep(VALID),
+                        2 => floors().for_each(&mut keep),
+                        _ => {}
+                    }
+                    let up = car.pose()[5];
+                    let (mut speed, mut tilt) = (0f32, 0f32);
+                    for _ in 0..60 {
+                        if car.tick_with_body_geometry(HOLD, &geometry).is_err() {
+                            speed = f32::INFINITY;
+                            break;
+                        }
+                        speed = speed.max(car.velocity()[1]);
+                        tilt = tilt.max(up - car.pose()[5]);
+                    }
+                    let flew = speed > 0.5 || tilt > 0.05;
+                    if case == 0 {
+                        assert!(!flew, "{} {step}: rises at {speed} m/s, tilts {tilt}", route.path());
+                    }
+                    *lifted += usize::from(flew);
+                }
+            }
+        }
+        println!("thrown of 36: placed {}, valid byte kept {}, floors kept {}", thrown[0], thrown[1], thrown[2]);
+        assert!(thrown[1] > 0, "the control shows the defect");
+    });
+}

@@ -80,6 +80,22 @@ impl Input {
             speed: velocity.iter().map(|v| v * v).sum::<f32>().sqrt(),
         }
     }
+
+    /// The input `t` (0..1) of the way to `to`: a replay that crossed several
+    /// vehicle ticks in one frame steps the sounds through them, so the
+    /// suspension's change per tick stays that of the race. The damage levels
+    /// and the contacts are `to`'s.
+    pub fn toward(&self, to: &Self, t: f32) -> Self {
+        let l = |a: f32, b: f32| a + (b - a) * t;
+        Self {
+            brake: l(self.brake, to.brake),
+            steering: l(self.steering, to.steering),
+            revs: l(self.revs, to.revs),
+            travel: std::array::from_fn(|i| l(self.travel[i], to.travel[i])),
+            speed: l(self.speed, to.speed),
+            ..*to
+        }
+    }
 }
 
 /// A loop this tick: it starts on its first tick, then level and pitch follow.
@@ -160,6 +176,13 @@ fn length(bank: &Bank, variety: &str) -> f32 {
 }
 
 impl Damage {
+    /// No voice playing and the wheels already at `input`'s travel: a replay
+    /// starting or jumping inside a race, where the first tick must not take
+    /// the whole travel for one bump.
+    pub fn starting(input: &Input) -> Self {
+        Self { travel: input.travel, ..Self::default() }
+    }
+
     /// 457BE0's player calls in order (4560E0, 44DF60, 453A70, 4562F0) for one
     /// tick of `dt` seconds. The suspension one-shots go through `listener`'s
     /// 435EA0 cooldowns.

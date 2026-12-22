@@ -1001,8 +1001,8 @@ branch passes its `+0xB0/+0xCC30` sub-blocks; the repair and re-attach paths
 also use them (see [MECHANICAL_DAMAGE.md](MECHANICAL_DAMAGE.md)).
 Both constructor branches clear the [tyre warm-up grip enable byte](WHEEL_HISTORY.md#ordinary-races-versus-drift).
 No drift-mode override was found. The port applies the downforce part of the shared setup
-(`standard_car::apply_default_downforce_setup`, F420), and the other 29 values are still open
-there, for all cars alike.
+(`standard_car::apply_default_downforce_setup`, F420) and the wheel records
+(`apply_default_wheel_setup`, F447), for all cars alike.
 
 **Checks.** Unit test `a_drift_gp_estimates_its_virtual_rivals_and_ranks_them`; headless runs
 `local/drift-est/runs/gp-*` (longbeach_cl stand-in 1 point against the rival's 262,259; istanbul_int

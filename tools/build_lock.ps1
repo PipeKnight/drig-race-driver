@@ -32,6 +32,17 @@ headroom (Get-BuildLockAdmission, the memory guard); the first slot is never gat
 all; every waiter behind it waits. The gpu and push locks always have one holder.
       powershell -NoProfile -File tools\build_lock.ps1 -Night on
       powershell -NoProfile -File tools\build_lock.ps1 -Night off
+A push gate that compiles now and will test on the gpu next leaves a reservation
+(New-BuildLockGpuReservation, prepush -Priority): a run with a limit above
+$BuildLockYieldMinutes min that has not started yet lets that gate go first, once.
+Quiet mode, for playing a game while DRIG builds: `-Quiet on [-Hours N]` (default 6 h) keeps every
+DRIG build and test on the efficiency cores (tools\full_speed.ps1), allows one build at a time and
+starts no long gpu run and no -Gpu -Exclusive measurement; a push gate's own short gpu tests still
+run. `-Quiet off` ends it at once. Running holders go on (on the efficiency cores).
+      powershell -NoProfile -File tools\build_lock.ps1 -Quiet on
+      powershell -NoProfile -File tools\build_lock.ps1 -Quiet off
+Every lock request also starts tools\full_speed.ps1 when it does not run: it keeps Windows from
+throttling DRIG's builds and tests to the efficiency cores (GRID_FULL_SPEED=0 turns that off).
 Lock order is push -> build -> gpu: a holder of a later lock that asks for an earlier one is
 refused, so no two holders wait for each other. -Priority (push gates: prepush -Priority, which
 push_main passes) queues before every ordinary waiter; a holder is never interrupted. Old
@@ -61,8 +72,9 @@ variable GRID_BUILD_LOCK_ROOT moves it, for tests such as tools\build_lock_test.
   process start time, worktree, purpose, start time, hold limit, deadline, watchdog pid) is for
   the waiters and -Status to print; a leftover file from a dead pid is reported as stale and
   taken over.
-- `slots.json` (optional settings) and `night.json` (the -Night override with its expiry) in the
-  build root: see Get-BuildLockSlotConfig and Set-BuildLockNight. `single\<pid>.json`: a live
+- `slots.json` (optional settings), `night.json` (the -Night override with its expiry) and
+  `quiet.json` (quiet mode with its expiry) in the build root: see Get-BuildLockSlotConfig,
+  Set-BuildLockNight and Set-BuildLockQuiet. `single\<pid>.json`: a live
   build outside the lock (build_seed.ps1) that holds the build lock at 1 slot.
 - `queue\<ticks>-<pid>.json`: one entry per waiter, first come first served. Entries of dead
   pids (or of a pid reused by another process: start time differs) are deleted by whoever
@@ -314,9 +326,10 @@ function Test-BuildLockInWindow([datetime]$Now, [string]$Start, [string]$End) {
 }
 
 <#
-How many build slots there are now: Slots, Mode (day, night-auto, night-manual), Until (local
+How many build slots there are now: Slots, Mode (day, quiet, night-auto, night-manual), Until (local
 time the mode ends, $null for day without an override), Note, Config. In order:
 - a live build_seed (single\<pid>.json, Enter-BuildLockSingle): 1 slot, mode day;
+- quiet.json (build_lock.ps1 -Quiet on): 1 slot until its expiry;
 - night.json (build_lock.ps1 -Night on|off): "on" gives its slots until its expiry (night-manual);
   "off" keeps 1 slot and suppresses the automatic window until its expiry;
 - the automatic window (slots.json night_start..night_end, default 00:00-12:00): night_slots;
@@ -336,6 +349,8 @@ function Get-BuildLockSlots {
             }
         }
     }
+    $quiet = Get-BuildLockQuiet
+    if ($quiet) { return [pscustomobject]@{ Slots = 1; Mode = 'quiet'; Until = $quiet.Until; Note = "build_lock.ps1 -Quiet on at $($quiet.Set)"; Config = $cfg } }
     $ov = Read-BuildLockFile (Join-Path $root 'night.json')
     if ($ov -and $ov.until_utc) {
         $until = $null
@@ -383,6 +398,32 @@ function Set-BuildLockNight([string]$State, [double]$Hours = 0, [int]$Slots = 0)
     Move-Item -LiteralPath "$f.tmp" -Destination $f -Force
     Write-BuildLockHistory $script:BuildLockRoot ([ordered]@{ event = "night-$State"; kind = 'build'; pid = $PID; slots = $n; until_utc = $rec.until_utc; worktree = $rec.worktree })
     return [pscustomobject]$rec
+}
+
+# Quiet mode (build_lock.ps1 -Quiet on|off): quiet.json with its expiry, or no file. Get returns
+# $null when it is off or expired. The full_speed.ps1 watcher reads the same file.
+function Get-BuildLockQuiet {
+    $r = Read-BuildLockFile (Join-Path $script:BuildLockRoot 'quiet.json')
+    if (-not $r -or -not $r.until_utc) { return $null }
+    try { $until = [DateTime]::Parse($r.until_utc, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime() } catch { return $null }
+    if ((Get-BuildLockNow) -ge $until) { return $null }
+    return [pscustomobject]@{ Until = $until; Set = $r.set_local }
+}
+
+function Set-BuildLockQuiet([string]$State, [double]$Hours = 0) {
+    $f = Join-Path $script:BuildLockRoot 'quiet.json'
+    $until = $null
+    if ($State -eq 'on') {
+        $now = Get-BuildLockNow
+        $until = $now.AddHours($(if ($Hours -gt 0) { $Hours } else { $script:BuildLockQuietHours }))
+        New-Item -ItemType Directory -Force -Path $script:BuildLockRoot | Out-Null
+        $rec = [ordered]@{ until_utc = $until.ToUniversalTime().ToString('o'); until_local = $until.ToString('yyyy-MM-dd HH:mm'); set_local = $now.ToString('yyyy-MM-dd HH:mm'); set_by_pid = $PID }
+        [IO.File]::WriteAllText("$f.tmp", ($rec | ConvertTo-Json -Compress))
+        Move-Item -LiteralPath "$f.tmp" -Destination $f -Force
+        Start-FullSpeedWatcher -Always
+    } else { $null = Remove-BuildLockFile $f }
+    Write-BuildLockHistory $script:BuildLockRoot ([ordered]@{ event = "quiet-$State"; kind = 'build'; pid = $PID; until_utc = $(if ($until) { $until.ToUniversalTime().ToString('o') } else { $null }); worktree = (Get-Location).Path })
+    return $until
 }
 
 # A process that builds outside the lock and must not overlap night slots (build_seed.ps1, a
@@ -444,6 +485,15 @@ function Get-BuildLockCheckoutEntries($Queue, [string]$Checkout, [string]$OwnEnt
         if ($c -and $c -ieq $Checkout) { $out += $q }
     }
     return $out
+}
+
+# The gate of $Checkout that an ordinary build there would disturb, or $null: its push_main holds
+# the push lock, or its gate or precheck tests hold the gpu or wait for it. A build in between
+# replaces the test programs, so the gate would test other code or compile again under the gpu lock.
+function Get-BuildLockOwnGate([string]$Checkout) {
+    if (-not $Checkout) { return $null }
+    $c = @(Get-BuildLockHolders 'push') + @(@(Get-BuildLockHolders 'gpu') + @(Get-BuildLockQueue 'gpu') | Where-Object { $_.Record.gate_tests })
+    return @(Get-BuildLockCheckoutEntries $c $Checkout '') | Select-Object -First 1
 }
 
 # A queue record written by a copy of build_lock.ps1 from before the build slots (F1244): it has
@@ -878,18 +928,102 @@ function Start-BuildDirCap {
     } catch {}
 }
 
+# One watcher per machine opts DRIG's build and test processes out of Windows' background power
+# throttling (tools\full_speed.ps1 has the reason), or in quiet mode into it. A lock request starts it, and the watchdog of
+# a hold starts it again if it ended meanwhile. Its working directory is not this checkout, which
+# would then not be removable. Off under a test lock root and, without -Always, with GRID_FULL_SPEED=0.
+function Start-FullSpeedWatcher([switch]$Always) {
+    if ($env:GRID_BUILD_LOCK_ROOT -or ($env:GRID_FULL_SPEED -eq '0' -and -not $Always)) { return }
+    try {
+        $m = $null
+        if ([Threading.Mutex]::TryOpenExisting('Global\drig-full-speed', [ref]$m)) { $m.Dispose(); return }
+        $watcher = Join-Path $PSScriptRoot 'full_speed.ps1'
+        if (-not (Test-Path -LiteralPath $watcher)) { return }
+        Start-Process -FilePath $script:BuildLockPowerShell -WindowStyle Hidden -WorkingDirectory $env:SystemRoot -ArgumentList @(
+            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$watcher`"") | Out-Null
+    } catch {}
+}
+
+# ---- gpu reservations of push gates ------------------------------------------------------------
+# A push gate compiles for minutes under the build lock and then needs the gpu, while main waits
+# for it. On 22 December 2026 a 45-minute measurement took the free gpu during the compile and the
+# gate, with the push lock in hand, waited 41 minutes. So the gate leaves `reserve\<pid>.json` in
+# the gpu root while it compiles, and a long run that has not started lets it go first:
+# - only a run without -Priority that is exclusive or has a hold limit above $BuildLockYieldMinutes
+#   yields (its queue record says yields), and not one that already holds build slots;
+# - at the head of the queue it yields to one gate (yielded_to) and then takes its turn, so a row
+#   of pushes cannot keep it waiting; short runs behind it pass meanwhile;
+# - a reservation ends with its process, with the gate's gpu lock or at its own time limit.
+# Quiet mode uses the same way: it counts as a reservation that never lets such a run (or any
+# -Gpu -Exclusive one) go first, however often it yielded, until quiet mode ends.
+$script:BuildLockYieldMinutes = 10
+$script:BuildLockQuietHours = 6
+function New-BuildLockGpuReservation([string]$Purpose, [double]$Minutes = 60) {
+    $dir = Join-Path (Get-BuildLockRoot 'gpu') 'reserve'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $now = (Get-Date).ToUniversalTime()
+    $r = [ordered]@{ id = "reserve-$PID-$($now.Ticks)"; pid = $PID; pid_start = Get-BuildLockProcessStart $PID; purpose = $Purpose
+        worktree = (Get-Location).Path; created_utc = $now.ToString('o'); expires_utc = $now.AddMinutes($Minutes).ToString('o') }
+    $file = Join-Path $dir "$PID.json"
+    Write-BuildLockEntry $file ($r | ConvertTo-Json -Compress)
+    return $file
+}
+function Remove-BuildLockGpuReservation([string]$File) { if ($File) { $null = Remove-BuildLockFile $File } }
+
+# The live reservations, oldest first, before them quiet mode (id quiet, pid 0) when it is on.
+# Those of dead processes and expired ones are deleted.
+function Get-BuildLockGpuReservations {
+    $dir = Join-Path (Get-BuildLockRoot 'gpu') 'reserve'
+    $live = @()
+    $quiet = Get-BuildLockQuiet
+    if ($quiet) { $live += [pscustomobject]@{ id = 'quiet'; pid = 0; purpose = "quiet mode until $($quiet.Until.ToString('HH:mm'))"; created_utc = '' } }
+    if (-not (Test-Path -LiteralPath $dir)) { return $live }
+    foreach ($f in @(Get-ChildItem -LiteralPath $dir -Filter '*.json' -File)) {
+        $r = Read-BuildLockFile $f.FullName
+        if (-not $r) { continue }
+        $left = $null
+        try { $left = ([DateTime]::Parse($r.expires_utc).ToUniversalTime() - [DateTime]::UtcNow).TotalSeconds } catch {}
+        if ($null -eq $left -or $left -le 0 -or (Test-BuildLockRecordDead $r)) { $null = Remove-BuildLockFile $f.FullName; continue }
+        $live += $r
+    }
+    return @($live | Sort-Object created_utc)
+}
+
+function Format-BuildLockGpuYield($Reservation) {
+    if ($Reservation.id -eq 'quiet') { return 'quiet mode is on (build_lock.ps1 -Quiet off ends it)' }
+    return "the push gate pid $($Reservation.pid) will need the gpu and goes first"
+}
+
+# The reservation the gpu waiter with this record lets go first, or $null.
+function Get-BuildLockGpuYield($Record, $Reservations) {
+    if (-not $Record -or -not $Record.yields) { return $null }
+    foreach ($r in @($Reservations)) {
+        if (-not $r -or "$($r.pid)" -eq "$($Record.pid)") { continue }
+        if ($r.id -eq 'quiet') { return $r }
+        if (-not $Record.yielded_to -or $Record.yielded_to -eq $r.id) { return $r }
+    }
+    return $null
+}
+
 # Why the exclusive request whose gpu queue entry is $GpuEntry must not wait for build slots now, or
 # $null when it may: it is first in the gpu queue and nobody holds the gpu. Text is for the wait
 # line. Behind is the entry of a waiter behind it that keeps a build slot while it waits for the gpu
 # (an older copy of this script, or a run nested in a build hold): the request must go behind it,
-# or each would wait for what the other has.
-function Get-BuildLockGpuObstacle([string]$GpuEntry) {
+# or each would wait for what the other has. With -Draining (it waits for the build slots already) a
+# short run that passed it is no obstacle for its first 10 minutes.
+function Get-BuildLockGpuObstacle([string]$GpuEntry, [switch]$Draining) {
+    $res = @(Get-BuildLockGpuReservations)
     $q = @(Get-BuildLockQueue 'gpu')
+    $own = @($q | Where-Object { $_.File -eq $GpuEntry }) | Select-Object -First 1
+    $gate = if ($own) { Get-BuildLockGpuYield $own.Record $res } else { $null }
+    if ($gate) { return [pscustomobject]@{ Text = (Format-BuildLockGpuYield $gate); Behind = $null } }
+    $q = @($q | Where-Object { $_.File -eq $GpuEntry -or -not (Get-BuildLockGpuYield $_.Record $res) })
     $at = -1
     for ($i = 0; $i -lt $q.Count; $i++) { if ($q[$i].File -eq $GpuEntry) { $at = $i; break } }
     if ($at -ne 0) { return [pscustomobject]@{ Text = "no longer first in the gpu queue"; Behind = $null } }
     $h = @(Get-BuildLockHolders 'gpu')
-    if ($h.Count) { return [pscustomobject]@{ Text = "the gpu is held by $(Format-BuildLockHolder $h[0].Record)"; Behind = $null } }
+    $passing = $Draining -and $h.Count -and $h[0].Record.short -and (Get-BuildLockSecondsSince $h[0].Record.started_utc) -lt 60 * $script:BuildLockYieldMinutes
+    if ($h.Count -and -not $passing) { return [pscustomobject]@{ Text = "the gpu is held by $(Format-BuildLockHolder $h[0].Record)"; Behind = $null } }
     $behind = @($q | Select-Object -Skip 1 | Where-Object { $_.Record.pid })
     if (-not $behind.Count) { return $null }
     $holders = @(Get-BuildLockHolders 'build' | ForEach-Object { [int]$_.Record.pid } | Sort-Object -Unique)
@@ -945,6 +1079,8 @@ function Enter-BuildLock {
         # Build lock only: wait until no build slot is held and take every slot (a measurement
         # that needs a machine without compiles: -Gpu -Exclusive, build_gate's perf phase).
         [switch]$AllSlots,
+        # gpu: the tests of a push gate or precheck. They count as short whatever their limit is.
+        [switch]$GateTests,
         # The next three belong to Enter-BuildLockExclusive. gpu: at the head of the queue, with the
         # gpu free, take every build slot before the gpu (the handle's BuildLock).
         [switch]$WithAllBuildSlots,
@@ -971,6 +1107,7 @@ function Enter-BuildLock {
         }
     }
     if (-not ($HoldMinutes -gt 0)) { throw "${label}: -HoldMinutes must be > 0 (got $HoldMinutes); pass a larger explicit limit for a long job, never none" }
+    Start-FullSpeedWatcher
     $haveJobType = Initialize-BuildLockJobType
     $queueDir = Join-Path $root 'queue'
     New-Item -ItemType Directory -Force -Path $queueDir | Out-Null
@@ -995,13 +1132,23 @@ function Enter-BuildLock {
         # 2 = knows the build slots (Test-BuildLockOldClient); entries without it are old clients.
         lock_format = 2
         slot = $null
+        # gpu: a long or exclusive run lets a push gate with a reservation go first, once.
+        yields = ($Kind -eq 'gpu' -and -not $Priority -and ($WithAllBuildSlots -or $HoldMinutes -gt $script:BuildLockYieldMinutes) -and -not (Test-BuildLockHeldByAncestor 'build'))
+        yielded_to = $null
+        # gpu: a short run passes an exclusive one that is first but still waits for running builds
+        # to end (draining).
+        short = ($Kind -eq 'gpu' -and -not $WithAllBuildSlots -and ($GateTests -or $Priority -or $HoldMinutes -le $script:BuildLockYieldMinutes))
+        draining = $false
+        gate_tests = [bool]$GateTests
     }
+    $mayYield = $me.yields
     $ticks = if ($QueueTicks -gt 0) { $QueueTicks } else { $rawTicks }
     if ($Priority) { $ticks -= $script:BuildLockPriorityOffset }
     $entry = Join-Path $queueDir ('{0:D19}-{1}.json' -f $ticks, $PID)
     # One queue entry per checkout: an ordinary build waiter queues only when no other entry of
     # its checkout is in the queue (push gates and all-slots requests are exempt).
     $capCheckout = if ($Kind -eq 'build' -and -not $Priority -and -not $AllSlots) { $me.checkout } else { $null }
+    $gateCheckout = if ($capCheckout -and -not (Test-BuildLockHeldByAncestor 'push')) { $capCheckout } else { $null }
     $began = Get-Date
     $lastLine = ''; $lastReport = [DateTime]::MinValue
     $queued = $false
@@ -1030,6 +1177,19 @@ function Enter-BuildLock {
             $null = Remove-BuildLockFile $entry
         }
         while ($true) {
+            $own = if ($gateCheckout) { Get-BuildLockOwnGate $gateCheckout } else { $null }
+            if ($own) {
+                # Out of the queue meanwhile, so nobody waits behind it; back under the old name later.
+                $null = Remove-BuildLockFile $entry
+                while ($own) {
+                    $line = "${label}: waiting for $Purpose outside the queue: a gate of this checkout is running (pid $($own.Record.pid) [$($own.Record.purpose)]); a build now would replace its test programs"
+                    if ($line -ne $lastLine -or ((Get-Date) - $lastReport).TotalSeconds -ge $ReportSeconds) { Write-Host $line; $lastLine = $line; $lastReport = Get-Date }
+                    if ($TimeoutMinutes -gt 0 -and ((Get-Date) - $began).TotalMinutes -ge $TimeoutMinutes) { throw "${label}: gave up after $TimeoutMinutes min waiting for $Purpose" }
+                    Start-Sleep -Seconds 3
+                    $own = Get-BuildLockOwnGate $gateCheckout
+                }
+                Write-BuildLockEntry $entry ($me | ConvertTo-Json -Compress)
+            }
             $queue = @(Get-BuildLockQueue $Kind)
             $pos = 0
             for ($i = 0; $i -lt $queue.Count; $i++) { if ($queue[$i].File -eq $entry) { $pos = $i; break } }
@@ -1045,9 +1205,24 @@ function Enter-BuildLock {
             # The build lock (Get-BuildLockAdmission): the head tries slots 1..S in order; a
             # later waiter tries S..2, so it never takes `lock` from an older copy of this
             # script waiting at the head for it (that copy knows no other slot).
-            $tryFiles = @(); $adm = $null
+            $tryFiles = @(); $adm = $null; $gate = $null
+            if ($Kind -eq 'gpu') {
+                # Long runs that let a push gate pass do not count as ahead of anyone.
+                $res = @(Get-BuildLockGpuReservations)
+                $gate = Get-BuildLockGpuYield $me $res
+                if ($gate -and $gate.id -ne 'quiet' -and $pos -eq 0 -and -not $me.yielded_to) {
+                    Write-Host "${label}: $Purpose lets the push gate pid $($gate.pid) [$($gate.purpose)] use the gpu first"
+                    $me.yielded_to = $gate.id
+                    Write-BuildLockEntry $entry ($me | ConvertTo-Json -Compress)
+                }
+                $queue = @($queue | Where-Object { $_.File -eq $entry -or -not (Get-BuildLockGpuYield $_.Record $res) })
+                # An exclusive run at the head that waits for builds to end: short runs pass it and
+                # the long ones queued behind it, in their own order.
+                if ($me.short -and $queue[0].Record.draining) { $queue = @($queue | Where-Object { $_.File -eq $entry -or $_.Record.short }) }
+                for ($i = 0; $i -lt $queue.Count; $i++) { if ($queue[$i].File -eq $entry) { $pos = $i; break } }
+            }
             if ($WhileGpuHead) {
-                $ob = Get-BuildLockGpuObstacle $WhileGpuHead
+                $ob = Get-BuildLockGpuObstacle $WhileGpuHead -Draining
                 if ($ob) {
                     Write-Host "${label}: $Purpose stops waiting for the build slots: $($ob.Text)"
                     $null = Remove-BuildLockFile $entry
@@ -1057,7 +1232,7 @@ function Enter-BuildLock {
                     return $null
                 }
             }
-            if ($WithAllBuildSlots -and $pos -eq 0 -and -not $buildHandle) {
+            if ($WithAllBuildSlots -and $pos -eq 0 -and -not $buildHandle -and -not $gate) {
                 $ob = Get-BuildLockGpuObstacle $entry
                 if ($ob -and $ob.Behind) {
                     # Go right behind that waiter: write the new entry first, so our place is never empty.
@@ -1072,13 +1247,19 @@ function Enter-BuildLock {
                 if (-not $ob) {
                     $left = 0.0
                     if ($TimeoutMinutes -gt 0) { $left = [Math]::Max(0.05, $TimeoutMinutes - ((Get-Date) - $began).TotalMinutes) }
+                    $me.draining = $true
+                    Write-BuildLockEntry $entry ($me | ConvertTo-Json -Compress)
                     $buildHandle = Enter-BuildLock -Purpose $Purpose -TimeoutMinutes $left -ReportSeconds $ReportSeconds -HoldMinutes $HoldMinutes -GraceSeconds $GraceSeconds -Priority:$Priority -AllSlots -WhileGpuHead $entry -QueueTicks $rawTicks
                     # The queue may have changed during that wait: look again, now with the slots.
+                    $me.draining = $false
+                    # With the slots in hand it no longer yields: nobody could compile meanwhile.
+                    if ($buildHandle) { $me.yields = $false }
+                    Write-BuildLockEntry $entry ($me | ConvertTo-Json -Compress)
                     if ($buildHandle) { continue }
                 }
             }
             if ($Kind -ne 'build') {
-                if ($pos -eq 0 -and (-not $WithAllBuildSlots -or $buildHandle)) { $tryFiles = @($lockPath) }
+                if ($pos -eq 0 -and -not $gate -and (-not $WithAllBuildSlots -or $buildHandle)) { $tryFiles = @($lockPath) }
             } else {
                 $adm = Get-BuildLockAdmission $queue $pos -AllSlots:$AllSlots
                 if ($adm.Admit) {
@@ -1140,6 +1321,7 @@ function Enter-BuildLock {
                     } catch { Write-Host "${label}: WARNING could not start the watchdog: $($_.Exception.Message)" }
                     # Before this process joins the job: the cap run must not be a member (killed with it).
                     Start-BuildDirCap
+                    Start-FullSpeedWatcher
                     $joined = $false
                     if ($job -ne [IntPtr]::Zero) { $joined = [GridBuildLockJob]::Assign($job, $PID) }
                     if ($job -ne [IntPtr]::Zero -and -not $joined) { Write-Host "${label}: note: could not join the job object; orphaned children are found by descendant records and paths instead" }
@@ -1174,6 +1356,8 @@ function Enter-BuildLock {
                 Write-Host "${label}: another run took the gpu first; giving the build slots back"
                 Exit-BuildLock $buildHandle
                 $buildHandle = $null
+                $me.yields = $mayYield
+                Write-BuildLockEntry $entry ($me | ConvertTo-Json -Compress)
             }
             if ($Kind -eq 'build') {
                 $hs = @(Get-BuildLockHolders 'build')
@@ -1183,6 +1367,7 @@ function Enter-BuildLock {
             } else {
                 $holder = Read-BuildLockFile $lockPath
                 $line = "${label}: waiting for $Purpose, queue position $($pos + 1) of $($queue.Count); lock held by $(Format-BuildLockHolder $holder)"
+                if ($gate) { $line += "; $(Format-BuildLockGpuYield $gate)" }
                 if ($WithAllBuildSlots) { $line += '; build slots stay free meanwhile' }
             }
             if ($line -ne $lastLine -or ((Get-Date) - $lastReport).TotalSeconds -ge $ReportSeconds) {
@@ -1273,7 +1458,7 @@ function Show-BuildLockStatus {
         $nSlots = if ($kind -eq 'build') { $script:BuildLockMaxSlots } else { 1 }
         $sl = $null
         if ($kind -eq 'build') {
-            # Mode line: day / night-auto / night-manual, slot count, until when, memory guard.
+            # Mode line: day / quiet / night-auto / night-manual, slot count, until when, memory guard.
             $sl = Get-BuildLockSlots
             $until = if ($sl.Until) { " until $($sl.Until.ToString('yyyy-MM-dd HH:mm'))" } else { '' }
             $mem = ''
@@ -1305,6 +1490,9 @@ function Show-BuildLockStatus {
         }
         if ($heldSlots -eq 0) { Write-Output "${label}: free" }
         elseif ($sl -and $heldSlots -lt $sl.Slots) { Write-Output ("${label}: {0} of {1} slot(s) free" -f ($sl.Slots - $heldSlots), $sl.Slots) }
+        if ($kind -eq 'gpu') {
+            foreach ($r in @(Get-BuildLockGpuReservations)) { if ($r.id -eq 'quiet') { Write-Output 'gpu_lock: quiet mode, no long or exclusive run starts'; continue }; Write-Output "gpu_lock: reserved by the push gate pid $($r.pid) [$($r.purpose)] in $($r.worktree) since $($r.created_utc)" }
+        }
         $holder = $primary; $free = ($heldSlots -eq 0)
         $i = 0
         foreach ($q in @(Get-BuildLockQueue $kind)) {
@@ -1345,6 +1533,7 @@ function Invoke-BuildLockWatchdog([string]$Spec) {
         if ($left -le 0) { break }
         if ($holder.WaitForExit([int][Math]::Min(10000, $left))) { return }
         if (-not (& $sameHold)) { return }
+        Start-FullSpeedWatcher
         # Without a job, record the descendants so orphans stay known.
         if ($job -eq [IntPtr]::Zero) { Update-BuildLockTracked @([int]$s.pid) $tracked }
     }
@@ -1425,6 +1614,19 @@ if ($MyInvocation.InvocationName -ne '.') {
         Write-Output ("build_lock: mode {0}, {1} slot(s)" -f $sl.Mode, $sl.Slots)
         exit 0
     }
+    if ($rest.Count -ge 1 -and $rest[0] -eq '-Quiet') {
+        # -Quiet on [-Hours N] | -Quiet off (no command).
+        $state = "$($rest[1])".ToLowerInvariant(); $qh = 0.0
+        $okArgs = ($state -eq 'off' -and $rest.Count -eq 2) -or ($state -eq 'on' -and $rest.Count -eq 2) -or ($state -eq 'on' -and $rest.Count -eq 4 -and $rest[2] -eq '-Hours' -and
+            [double]::TryParse("$($rest[3])", [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$qh) -and $qh -gt 0)
+        if (-not $okArgs) { Write-Error 'usage: build_lock.ps1 -Quiet on [-Hours N] | -Quiet off'; exit 2 }
+        $until = Set-BuildLockQuiet $state $qh
+        if ($state -eq 'on') {
+            Write-Output "build_lock: quiet mode on until $($until.ToString('yyyy-MM-dd HH:mm')): builds and tests on the efficiency cores, 1 build at a time, no new long gpu run"
+            foreach ($h in @(Get-BuildLockHolders 'gpu')) { Write-Output "build_lock: the gpu is still used by $(Format-BuildLockHolder $h.Record)" }
+        } else { $sl = Get-BuildLockSlots; Write-Output ("build_lock: quiet mode off; mode {0}, {1} slot(s)" -f $sl.Mode, $sl.Slots) }
+        exit 0
+    }
     $hold = $script:BuildLockDefaultHoldMinutes
     $grace = $script:BuildLockDefaultGraceSeconds
     $gpu = $false; $exclusive = $false; $priority = $false; $allSlots = $false
@@ -1445,7 +1647,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     if ($rest.Count -gt 0 -and $rest[0] -eq '--') { $rest = @($rest | Select-Object -Skip 1) }
     if ($allSlots -and $gpu -and -not $exclusive) { Write-Error 'build_lock: -AllSlots is a build-lock option; with -Gpu use -Exclusive'; exit 2 }
     if ($exclusive) { $allSlots = $true }
-    if ($rest.Count -eq 0) { Write-Error 'usage: build_lock.ps1 [-Status] | -Night on [-Hours N] [-Slots N] | -Night off | [-Gpu [-Exclusive]] [-AllSlots] [-Priority] [-HoldMinutes N] [-GraceSeconds N] COMMAND [ARGS...]'; exit 2 }
+    if ($rest.Count -eq 0) { Write-Error 'usage: build_lock.ps1 [-Status] | -Night on [-Hours N] [-Slots N] | -Night off | -Quiet on [-Hours N] | -Quiet off | [-Gpu [-Exclusive]] [-AllSlots] [-Priority] [-HoldMinutes N] [-GraceSeconds N] COMMAND [ARGS...]'; exit 2 }
     if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH" }
     $command = $rest[0]
     $commandArgs = @($rest | Select-Object -Skip 1)

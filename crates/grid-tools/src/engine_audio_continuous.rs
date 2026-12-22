@@ -199,6 +199,9 @@ pub struct Mixer {
     /// sets +0x310 for it alone) and the turbo (+0xA4D8), and its backfire
     /// plays at x = 1 (+0x334 clear, the focused car); other cars' at x = 0.
     pub player: bool,
+    /// Controller +0x30C, added to the pitch of every engine voice (415500): 0 for the
+    /// player's car, [`ai_detune`] for the others.
+    pub detune: f32,
     /// Their group levels and emitter distances.
     pub mech_levels: mech_audio::Levels,
     /// 451260 and 44D840 state of the player.
@@ -235,6 +238,19 @@ pub const ALL_VOICES: u16 = 0xFFF;
 pub const MASK_FADE: f32 = 1. / 240.;
 /// Normal/Chase/PC levels of the Engine and Exhaust groups.
 pub const CHASE_BUS_DB: [f32; 2] = [-14., -7.];
+/// The pitch offset of an AI car's engine, drawn once when the car loads: 4223D0 stores
+/// `(rand() % 200) * 0.001 - 0.1` in the engine object's +0x30C (0 for the player's car), so
+/// the same engine on several cars of the grid never runs in step. `car` is the car's index
+/// in the field; its draw is the `car`-th of the C runtime's `rand` from seed 1 [I: the
+/// original's position in the sequence is not known].
+pub fn ai_detune(car: usize) -> f32 {
+    let mut state = 1u32;
+    for _ in 0..=car {
+        state = state.wrapping_mul(214_013).wrapping_add(2_531_011);
+    }
+    ((state >> 16 & 0x7fff) % 200) as f32 * 0.001 - 0.1
+}
+
 impl Mixer {
     pub fn new(bank: Arc<Bank>) -> Self {
         let mut result = Self {
@@ -251,6 +267,7 @@ impl Mixer {
             failure: None,
             mech: None,
             player: true,
+            detune: 0.,
             mech_levels: mech_audio::Levels::SILENT,
             backfire: Backfire::new(0x5eed),
             turbo: Turbo::new(Turbo::SPIDLE, Turbo::HISS),
@@ -431,6 +448,7 @@ impl Mixer {
         if self.generation != Some(control.generation) {
             self.reset();
             self.generation = Some(control.generation);
+            put(&mut self.controller, 0x30c, self.detune);
         }
         let target = if control.audible && self.failure.is_none() {
             1.
@@ -541,6 +559,73 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert!(a.failure.is_none());
+    }
+
+    /// 4223D0: each AI car's engine has its own pitch offset; it survives a restart, and the
+    /// player's car has none.
+    #[test]
+    fn ai_engines_get_their_own_pitch_offset() {
+        let offsets: Vec<f32> = (1..24).map(ai_detune).collect();
+        assert!(offsets.iter().all(|d| (-0.1..0.1).contains(d)), "{offsets:?}");
+        let mut distinct = offsets.clone();
+        distinct.sort_by(f32::total_cmp);
+        distinct.dedup();
+        assert!(distinct.len() > 18, "{offsets:?}");
+        let c = Control { normalized_rpm: 0.5, throttle: 0.5, audible: true, generation: 1, gear: 0 };
+        let mut player = Mixer::new(bank());
+        let mut other = Mixer::new(bank());
+        other.detune = 0.05;
+        for generation in 1..3 {
+            // Two seconds: the engine speed settles and no pitch sits at the 0.5 limit.
+            for _ in 0..96_000 {
+                player.sample(Control { generation, ..c });
+                other.sample(Control { generation, ..c });
+            }
+            // 415500 writes the pitch of every voice to +0x1A4, by slot.
+            let apart: Vec<f32> = (0x1a4..0x1d4)
+                .step_by(4)
+                .map(|at| f(&other.controller, at) - f(&player.controller, at))
+                .filter(|d| *d != 0.)
+                .collect();
+            assert!(apart.len() == 12 && apart.iter().all(|d| (d - 0.05).abs() < 1e-6), "{apart:?}");
+        }
+        assert!(player.failure.is_none() && other.failure.is_none());
+    }
+
+    /// Row 216: eleven cars with one engine idling on the grid. In step they add up to
+    /// 10 log10(11) = 10.4 dB over their energy sum; with 4223D0's offsets they do not.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn a_grid_of_one_engine_idles_out_of_step() {
+        let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+        let bank = Bank::lacetti(std::path::Path::new(&root)).unwrap();
+        let idle = bank.idle / bank.maximum;
+        let excess = |detuned: bool| {
+            let mut field: Vec<Mixer> = (1..12)
+                .map(|car| {
+                    let mut m = Mixer::new(bank.clone());
+                    m.player = false;
+                    m.detune = if detuned { ai_detune(car) } else { 0. };
+                    m
+                })
+                .collect();
+            let c = Control { normalized_rpm: idle, throttle: 0., audible: true, generation: 1, gear: 1 };
+            let (mut sum, mut each) = (0f64, 0f64);
+            for n in 0..48_000 * 5 {
+                let mut total = 0f64;
+                for m in &mut field {
+                    let v = f64::from(m.sample(c));
+                    assert!(m.failure.is_none(), "{:?}", m.failure);
+                    total += v;
+                    each += if n >= 4800 { v * v } else { 0. };
+                }
+                sum += if n >= 4800 { total * total } else { 0. };
+            }
+            10. * (sum / each).log10()
+        };
+        let (before, after) = (excess(false), excess(true));
+        println!("engine_grid lacetti cars=11 idle={idle:.3} in_step_db={before:.2} offset_db={after:.2}");
+        assert!(before > 10. && after < 1.5, "{before} {after}");
     }
 
     /// A voice that loses its pool channel fades out over 240 samples and

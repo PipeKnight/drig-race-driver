@@ -300,6 +300,21 @@ pub fn apply_default_wheel_setup(owner: &mut [u32]) {
     }
 }
 
+/// The last step of the outer constructor (A0E880 at 0xA0F69D-0xA0F6FB): the
+/// suspension travel +0x4C of every wheel is at most the height of the
+/// `collision_main` bottom (body +0xED68, raw model value) plus 0.05 m, so a
+/// spring reaches its bump stop before the hull reaches the road. The saved
+/// constructor copy (+0x2254) keeps the uncapped value, as in the original.
+pub fn cap_suspension_travel(owner: &mut [u32], hull_bottom: f32) -> Result<(), Error> {
+    let at = |i: usize| (0x1990 + i * 0x150 + 0x4c) / 4;
+    let travel = std::array::from_fn(|i| f32::from_bits(owner[at(i)]));
+    let capped = grid_world::setup::cap_denominators(travel, hull_bottom)?;
+    for (i, v) in capped.into_iter().enumerate() {
+        owner[at(i)] = v.to_bits();
+    }
+    Ok(())
+}
+
 pub fn initialize(
     properties: &Properties,
     geometry: WheelGeometry,

@@ -294,6 +294,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 demolition,
             )?)
     };
+    if let Some(track) = grid_tools::race::track_line(root, &route, &progress)? {
+        standings = standings.with_track(&data.line, &track, &positions_of(&multi));
+    }
     let race_laps = if open { 1 } else { race_laps };
     // Marshal flags of a lap race (grid_tools::race_flags): every raised flag
     // is printed; the race starts at tick 0 here.
@@ -1230,11 +1233,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let mut plays = Vec::new();
                 let clock = std::time::Instant::now();
                 grid_tools::prop_audio::step(table, listener, props, multi.cars[0].track().props(), multi.bodies(), &mut plays);
+                let own = plays.len();
+                grid_tools::prop_audio::landings(table, listener, props, multi.bodies(), &mut plays);
                 prop_sound_time += clock.elapsed();
-                for (k, p) in plays {
+                for (n, (k, p)) in plays.into_iter().enumerate() {
+                    let kind = if n < own { "prop" } else { "land" };
                     writeln!(
                         t,
-                        "{}\t{k}\tprop\t{}\t{:.2}\t{:.3}\t{}\t{}\t0.00",
+                        "{}\t{k}\t{kind}\t{}\t{:.2}\t{:.3}\t{}\t{}\t0.00",
                         multi.ticks,
                         p.variety,
                         p.volume_db,

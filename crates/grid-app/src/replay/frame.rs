@@ -141,6 +141,27 @@ pub struct Effects {
     /// the gear change timer (`+1974`) and the drivetrain throttle (`+185C`).
     pub shift_time: f32,
     pub drive_throttle: f32,
+    /// What the player's damage loops read (zero for the opponents, which
+    /// have none).
+    pub damage: DamageEffects,
+}
+
+/// The vehicle words of the player's damage sounds
+/// (`grid_tools::damage_audio::Input`) that nothing else records. The
+/// original's vehicle channel holds them too: the damage levels in 0x91D4B0's
+/// block and the pedals and steering in 0x91DE40's (docs/REPLAY.md 2.7).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DamageEffects {
+    /// Engine temperature level (`+CDFC`).
+    pub engine: f32,
+    /// Brake (`+E20`) and steering (`+E30`).
+    pub brake: f32,
+    pub steering: f32,
+    /// Per wheel: wheel (`+CE08`), suspension (`+CE18`) and brake (`+CE28`)
+    /// damage levels.
+    pub wheels: [f32; 4],
+    pub suspension: [f32; 4],
+    pub brakes: [f32; 4],
 }
 
 impl Effects {
@@ -155,6 +176,11 @@ impl Effects {
             throttle: l(self.throttle, other.throttle),
             shift_time: l(self.shift_time, other.shift_time),
             drive_throttle: l(self.drive_throttle, other.drive_throttle),
+            damage: DamageEffects {
+                brake: l(self.damage.brake, other.damage.brake),
+                steering: l(self.damage.steering, other.damage.steering),
+                ..self.damage
+            },
             wheels: std::array::from_fn(|k| {
                 let (a, b) = (&self.wheels[k], &other.wheels[k]);
                 WheelEffects {
@@ -290,10 +316,12 @@ pub struct FrameProps {
 /// (20), the effect inputs' angular velocity (3), speed, mass, rear
 /// coefficient, flag bits, and per wheel surface token, radius, width, load,
 /// excess, rear term, omega and steer pair (36), then the engine speed and
-/// throttle (2), the whine's gear change timer and drivetrain throttle (2).
+/// throttle (2), the whine's gear change timer and drivetrain throttle (2),
+/// the skid normals (12) and the damage sounds' inputs (15).
 /// The flag bits carry the gear in bits 6..10 and wheel exclusions in 10..18.
 const CONTACT_NORMAL_WORD: usize = 82;
-const WORDS: usize = CONTACT_NORMAL_WORD + 4 * 3;
+const DAMAGE_WORD: usize = CONTACT_NORMAL_WORD + 4 * 3;
+const WORDS: usize = DAMAGE_WORD + 15;
 type Words = [u32; WORDS];
 const MASK: usize = WORDS.div_ceil(8);
 /// The mask a key frame leaves: no delta mask can equal it.
@@ -356,7 +384,14 @@ fn words(car: &Car) -> Words {
     // Append the skid normals without moving the existing effect words or
     // changing the wheel-spin predictor. This is the process-local codec.
     let normals = e.wheels.iter().flat_map(|w| w.contact_normal.map(f32::to_bits));
-    for v in floats.chain([bits]).chain(wheels).chain(engine).chain(normals) {
+    let d = &e.damage;
+    let damage = [d.engine, d.brake, d.steering]
+        .into_iter()
+        .chain(d.wheels)
+        .chain(d.suspension)
+        .chain(d.brakes)
+        .map(f32::to_bits);
+    for v in floats.chain([bits]).chain(wheels).chain(engine).chain(normals).chain(damage) {
         out[n] = v;
         n += 1;
     }
@@ -379,6 +414,14 @@ fn from_words(w: &Words) -> (Pose, Vec3, [Wheel; 4], Effects) {
         throttle: f(79),
         shift_time: f(80),
         drive_throttle: f(81),
+        damage: DamageEffects {
+            engine: f(DAMAGE_WORD),
+            brake: f(DAMAGE_WORD + 1),
+            steering: f(DAMAGE_WORD + 2),
+            wheels: std::array::from_fn(|k| f(DAMAGE_WORD + 3 + k)),
+            suspension: std::array::from_fn(|k| f(DAMAGE_WORD + 7 + k)),
+            brakes: std::array::from_fn(|k| f(DAMAGE_WORD + 11 + k)),
+        },
         gear: ((bits >> 6) & 15) as u8,
         wheel_exclusions: (bits >> 10) as u8,
         wheels: std::array::from_fn(|k| {
@@ -1271,6 +1314,14 @@ pub(crate) mod tests {
                 wheel_exclusions: 0,
                 shift_time: 0.5 + x,
                 drive_throttle: 0.6,
+                damage: DamageEffects {
+                    engine: 0.4,
+                    brake: 0.01 * x,
+                    steering: -0.02 * x,
+                    wheels: [0., 0.1, 0.2, 0.3],
+                    suspension: [0.4, 0.5, 0.6, 0.7],
+                    brakes: [0.8, 0.9, 1., 0.05],
+                },
                 wheels: std::array::from_fn(|k| WheelEffects {
                     token: 0x7461_6d00 + k as u32,
                     contact_normal: [0., 1., -0.],

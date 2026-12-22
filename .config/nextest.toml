@@ -16,6 +16,14 @@
 [test-groups]
 gpu = { max-threads = 1 }
 
+# A test that hangs is stopped after 10 minutes and named TIMEOUT in the log and in prepush's step
+# status; the other tests go on. Before this limit one hung test held a push gate until the step's
+# own 45-minute limit killed the whole run. The slowest passing test on record took 502 s, on a
+# machine that ran 5-15 times too slow; normally the longest take 20-65 s. A test that needs more
+# gets its own override here with the reason.
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 10 }
+
 [[profile.default.overrides]]
 # Every integration test of grid-app opens a device; the in-binary ones run through in_own_process.
 filter = 'package(grid-app) & (kind(test) | test(=frame_split::tests::readback_slot_is_reused_after_a_timed_out_or_failed_map) | test(=frame_split::tests::split_view_queues_only_nonempty_encoders_in_draw_order) | test(=pane_slab::tests::copies_run_only_where_standard_material_is_bindless) | test(=gpu_loss::tests::a_destroyed_device_reports_the_loss) | test(=gpu_loss::tests::a_removed_dx12_device_reports_the_driver_reason))'

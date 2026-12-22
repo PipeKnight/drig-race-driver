@@ -169,7 +169,7 @@ stereo/positional while the port mixes mono.
 | 3D position/panning | OpenAL positional sources (stereo) | mono | mono |
 | Direction term | A23B70 per-group shapes | none | none |
 | Crowd, ambience | env_crowd, loc_*, autoplaybanks | none | none |
-| Track props | env_trackprops/audioProps (§53: hit, break, uproot, loose pieces) | none | hit, break, uproot; loose pieces: row 385 |
+| Track props | env_trackprops/audioProps (§53: hit, break, uproot, loose pieces) | none | hit, break, uproot, loose pieces and car parts (§53.7) |
 | UI / HUD | fe_fx, audiohud (countdown, lights, drift, results) | none | none; F452: lights, drift, flashback (§7.6) |
 | Spotter / team radio | speech banks, eventSpeech | none | none |
 | Music | WIM/WIO/WIA streams; Race Music/Music groups | none | none |
@@ -1012,9 +1012,16 @@ every write or `lea` with a displacement in +0x9700..+0xA2B8 (121 hits), and eve
   the never-stopped voice is silent at rest. Below `QUIETEST` (−42 dB) the port holds no pool
   channel [I]. Per tick, not per frame [I]. Tests: `a_tumbling_car_raises_its_loop_and_the_ground_lowers_it`;
   `shipped_collision_data_and_listener` checks the curve. Not heard.
-- [O, port] A replay plays only the recorded collision one-shots; the scrape, tumble and
-  player damage loops run only in the live tick. Whether the original re-derives them in a
-  replay is not traced (row 348).
+- **The loops in a replay (row 348) [D].** The original runs 457BE0 in a replay too: the audio
+  manager's task has scheduler mask 0x3F, and the replayed vehicle carries every input it reads
+  (REPLAY.md §2.7). So every replayed car tumbles and lands, and the player's suspension,
+  engine, brake and steering damage sounds play. Only the scrape is silent: its envelope is
+  written by the contact callbacks, and the physics tasks have mask 2 (race), so a replay makes
+  no contacts. Port: `collision_sound::ReplayLoops` steps the same `Listener::tumble` and
+  `damage_audio::Damage` on the recorded cars, once per crossed vehicle tick, from its own state
+  (the paused race keeps its own); several ticks crossed in one frame step through interpolated
+  inputs (`damage_audio::Input::toward`). The levels follow the replay level every frame. The
+  landing keeps coming from the recorded one-shots. A jump of the replay starts the loops again.
 - Not ported: dangling and slam (row 312); row 209 keeps the headlight check.
 
 ### 17.1 The 42D580 queue is network replication (F505)
@@ -3292,10 +3299,14 @@ voice log so that a recording can say which voice made which sound.
   stereo. The limiter now catches it: at the start it turns the whole mix down by up to 5.5 dB
   (stereo chase, input peak 1.67) and 3.8 dB (stereo standing), for 5 s out of the first 10,
   and nothing reaches full scale. It hides the overs, not the stacking: the stacked idle still
-  sits 9–10 dB above the energy sum, and the rest of the mix ducks with it while it lasts. The
-  original's sources have no propagation delay either, so it probably shares the stacking [I].
-  Queued: per-car decorrelation (propagation delay or a start offset), checked by recording;
-  the owner's listen-test-2 says whether the ducked start is audible.
+  sits 9–10 dB above the energy sum, and the rest of the mix ducks with it while it lasts.
+- **The original detunes the opponents (row 216) [D].** The engine constructor 0x4223D0 gives
+  every AI car's engine a constant pitch offset, `(rand() % 200)·0.001 − 0.1`, at engine +0x30C
+  (four stores, one per voice setup), and the player's engine 0. The voice update 0x415500 adds
+  it to the pitch of all four voices (idle, on, off, rev) before the clamp to 0.5–2.0. So two
+  AI cars of one model at one RPM differ by up to ±10 % in pitch and their loops drift apart
+  within a fraction of a second. The offset is drawn once per car at load; no random start
+  position of a loop was found, and the sources have no propagation delay either.
 - **Standing still [O].** After the start (30 s on), the standing runs hear only the crowd
   (−25 to −34 dB), the player's idle (−27 to −32 dB) and the reverb return. No opponent voice
   has energy, and there are no hits. The bursts in the owner's standing segment are not
@@ -3686,8 +3697,9 @@ shipped game never plays a prop rolling sound and the port should not add one.
   `collision_audio`. The hits come from the solved car contacts (`PropWorld::hits`), the drift
   sentinel from the swept posts, the break speed from the body that broke the prop
   (`BreakEvent::speed`). `Bank::load` adds the `env_trackprops` samples that the varieties name.
-- Row 385: the per-frame debris pass (Δv = impulse/mass per body per physics step) with the
-  `impactVariety` band choice for car parts.
+- Row 385: ported in F1674. `prop_audio::landings` runs after each physics step over the loose
+  pieces and the parts and wheels that cars lost, with `x` = impulse/mass, the material rows of
+  §53.5 and the `impactVariety` band choice.
 - Row 387: `Curve::at` is wrong for a CollisionInfo whose maxVel is below its minVel. The
   original's curve treats that case as fully on (t = 1) once `x` passes the gate; the port's
   `clamp((x − min)/(max − min))` gives t = 0. The `temp` preset (3.0 > 1.0) is used by 101 infos,

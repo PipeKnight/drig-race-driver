@@ -11,12 +11,13 @@ reference: it gets the race-start and off-line grips of every AI car, but no cat
     py -I tools/ai_loss_matrix.py --before OLD.tsv ...         also prints the change against OLD.tsv
 
 A car is lost when it retired, was disqualified, or stalled (above 10 m/s, then below 3 m/s) before
-its flag. The totals also give the cars out of the race (retired or disqualified): a stall alone can
-be a bump the car drives away from. The reference car counts too.
+its flag. The totals also give the cars out of the race: retired, disqualified or, in a field, below
+half the median distance ("behind", the rule of the F1419-F1492 matrices). A stall alone can be a
+bump the car drives away from. The reference car counts too.
 One TSV row per run goes to --out (under local/); traces are deleted unless --keep.
 Runs longer than a minute take the gpu lock: tools/build_lock.ps1 -Gpu -HoldMinutes N py -I ...
 """
-import argparse, concurrent.futures as cf, fnmatch, os, re, subprocess, sys, time
+import argparse, concurrent.futures as cf, fnmatch, os, re, statistics, subprocess, sys, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -108,6 +109,11 @@ def run(job, a, private):
             r["lost"][int(i)] = "%s@%s" % (why, tick) + ("(%s)" % r["lost"][int(i)] if int(i) in r["lost"] else "")
         for i in re.findall(r"^disqualified tick=\d+ car(\d+)", out, re.M):
             r["lost"].setdefault(int(i), "disqualified")
+        cov = {int(i): float(v) for i, v in re.findall(r"^car(\d+) valid_laps=.*? laps_covered=(\S+)", out, re.M)}
+        half = statistics.median(cov.values()) / 2 if len(cov) > 1 else 0
+        for i, v in cov.items():
+            if v < half and (r["lost"].get(i, "stall@").startswith("stall@")):
+                r["lost"][i] = "behind(%s)" % r["lost"].get(i, "")
         laps = re.search(r"^car0 valid_laps=(\d+).*?lap_times=\[(.*?)\]", out, re.M)
         if laps:
             r["laps"] = "%s laps %s" % (laps[1], "/".join("%.2f" % float(x) for x in laps[2].split(",") if x.strip()))
@@ -171,8 +177,9 @@ def main():
                   " ".join("car%d:%s" % kv for kv in sorted(r["lost"].items())), "; ".join(rec[:4]) if r["cars"] == 1 else "", r["error"]))
     lost, bad = sum(len(r["lost"]) for r in rows), sum(bool(r["error"]) for r in rows)
     gone = sum(not v.startswith("stall@") for r in rows for v in r["lost"].values())
-    print("total: %d runs, %d cars lost (%d out of the race) in %d runs, %d errors, %d contacts, %.0f s; %s" % (
-        len(rows), lost, gone, sum(bool(r["lost"]) for r in rows), bad, sum(r["contacts"] for r in rows), time.time() - t, out))
+    others = sum(not v.startswith("stall@") and i != r["cars"] - 1 for r in rows for i, v in r["lost"].items())
+    print("total: %d runs, %d cars lost (%d out of the race, %d without the reference car) in %d runs, %d errors, %d contacts, %.0f s; %s" % (
+        len(rows), lost, gone, others, sum(bool(r["lost"]) for r in rows), bad, sum(r["contacts"] for r in rows), time.time() - t, out))
     if before:
         print("before: %d cars lost in the same runs" % sum(before.get(r["name"], 0) for r in rows))
     return 1 if bad else 0

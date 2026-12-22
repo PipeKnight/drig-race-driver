@@ -58,7 +58,7 @@ How to use:
 - Redgate AI part-pedal braking: live captures F469 and F471, resolved and ported in F476 (cruise tables). The raw brake matches at 0.012 RMS.
 - AI launch speed gap (row 35's "13.9 against 15.4–17.1 m/s"): the F450 captures plus the race manager's race-start factors (F460) put the port within 0.3 m/s. Row 35's text is stale on this point.
 - LMP1 grounding and downforce: LC70 capture (F417), ported in F420.
-- The 29 default-setup values: live car dumps, wheel records matched in F447. The +0x4C travel-clip writer that is still open is a static search.
+- The 29 default-setup values: live car dumps, wheel records matched in F447. The +0x4C travel-clip writer was found statically (end of 0xA0E880) and is ported.
 - Braking coupling-state question of F403: F417 run 5 showed the state identical. The cause was the missing engine reset.
 - World scheduler maxfps/minfps/maxTimesToRun (COLLISION_GAPS item 2): read live in F285.
 - Chase and bonnet camera against the original: F470 live comparison, frame by frame.

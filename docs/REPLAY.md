@@ -67,8 +67,8 @@ The original stores **state snapshots** and interpolates them; it does not re-si
 
 ### 2.3 What is recorded
 
-- Cars: through their entity components [D: per-component serialisation]. Which fields the
-  vehicle component writes was not traced [I: body pose, wheels, damage].
+- Cars: through their entity components [D: per-component serialisation]. The vehicle
+  component's fields are in §2.7 (row 348).
 - Props and loose parts: the physics world's rigid bodies [D: `rigid_body`, `loose_part`
   strings next to the recordable code], so detached wheels (F355) are bodies like props [I].
 - Particle effects: `pfx_recordable` [D].
@@ -202,9 +202,22 @@ manager's update 0x44E860 (docs/AUDIO_RESEARCH.md §7.4):
   previous S is kept at +0x378), cue (0x33, 0x24) when it rises to ≥ 0.9 from ≤ 0.2; not in
   mode 0xB.
 - So the car and world groups 0..7 sound at full level while a replay plays at normal speed
-  and fade to −48 dB when it is slowed or paused [D]. They must then be produced from the
-  replayed vehicles [I: no recorded sound channel other than collisions]. Bank 0x33's file and
-  the cues' samples were not identified [I].
+  and fade to −48 dB when it is slowed or paused [D]. They are produced from the replayed
+  vehicles, below. Bank 0x33's file and the cues' samples were not identified [I].
+- **What runs in a replay (row 348) [D].** The task scheduler 0x89E7A0 calls a task only when its
+  mask has the current state's bit; 0x8684E0 sets the state: 2 in the race, 8 in a replay. The
+  audio manager (game +0x21E4, vtable 0xCB7A38, frame 0x4549F0) is registered at order 0x19
+  with mask 0x3F, so it runs in both. The physics sub-scheduler (game +0x1050, filled by
+  0x632B10) has mask 2, so a replay solves no contacts.
+- **The vehicle's own record (row 348) [D].** The "vehicle" recordable (game +0x220C, vtable
+  0xD0FA88) writes 0x926E90 → 0x926A20 → 0x925ED0 and reads 0x946210 → 0x933130 → 0x930CF0. Its
+  0xA4-byte record holds the pose, the engine speed (+0x1894), the linear and angular velocity
+  and per wheel the steer, displacement, load, spin and contact material (+0xC0). Flags at
+  record +0xA0 add blocks for the damage levels (0x91D4B0, read 0x91D620), the deformation and
+  the inputs (0x91DE40, read 0x91DF40: throttle, brake, handbrake). Playback puts all of it back
+  into the vehicle and its body (0xA69840, 0xA69860).
+- So the per-car audio update 457BE0 finds in a replay what it reads in a race, except contacts:
+  tumble, landing and the player's damage and suspension sounds play, the scrape stays silent.
 - The mix mode around a replay is the flow's (AUDIO_RESEARCH §33): a replay from the pause menu
   is inside Paused (all groups −48 except Global Ambience and HUD), a replay from the results is
   Normal, the terminal-damage replay changes nothing [D].
@@ -227,8 +240,8 @@ manager's update 0x44E860 (docs/AUDIO_RESEARCH.md §7.4):
   traced, so whether recorded collisions are heard on playback in the original (role 1 then)
   is capture-only.
 - Tyre sound and the gear whine have no recorded channel [D: none among the registered
-  recordables]; with the car groups at full level in a playing replay they can only come from
-  the replayed vehicles [I].
+  recordables]; with the car groups at full level in a playing replay they come from the
+  replayed vehicles, which the audio manager keeps updating from [D].
 
 ## 3. The port
 
@@ -372,8 +385,10 @@ manager's update 0x44E860 (docs/AUDIO_RESEARCH.md §7.4):
   (`audio_mix::backend_gain`, the mode's group level, the distance curve, the pan), heard from
   the replayed player car for its own and from the camera for the others, with the replay level
   added; a Crashed one sets the Crashed mix. [I] deviations: the original records at most 15
-  per race and only for role 0 (§2.7); the port records them all and plays them. The damage
-  audio's shots and the scrape loops have no recorded channel and stay silent in a replay [I].
+  per race and only for role 0 (§2.7); the port records them all and plays them. The tumble
+  loops and the player's damage and suspension sounds are regenerated from the recorded cars,
+  whose player record holds the damage levels, brake and steering for it; the scrape stays
+  silent, as in the original (row 348, §2.7).
 - Tyre sound and gear whine (F803): the replay keeps a copy of each car's live vehicle and
   physical words taken when it starts (`ReplayedWords`) and writes the replayed state over it
   every frame: pose, velocity, mass, gear, time since the shift, drivetrain throttle, and per
@@ -508,14 +523,12 @@ returned focus for cloth visibility. A race restart clears the histories.
 
 ## 6. Open items
 
-- The vehicle component's own replay fields were not traced; the highlight monitors'
+- The highlight monitors'
   structure is traced (REPLAY_DIRECTOR_RESEARCH.md §2.7) but not their parameter data; the
   terminal-damage replay's start position needs a capture (below).
 - Replay sound (§2.7): engine sound (F797), tyre sound, the gear whine and collision sound
-  (F803) are replayed; the shuttle cues, replay music, backfires and the scrape and damage loops
-  are not; bank 0x33 is not identified. Whether the original regenerates engine, tyre and whine
-  sound from replayed cars (rather than a recorded channel) is [I]: only collisions have a
-  recorded channel. Capture-only: whether the role is 1 on playback (recorded collisions
+  (F803), the tumble loops and the player's damage sounds (row 348) are replayed; the shuttle
+  cues, replay music and backfires are not; bank 0x33 is not identified. Capture-only: whether the role is 1 on playback (recorded collisions
   audible), how the cap of 15 recorded messages shows in a long race, and whether a replayed
   Crashed message sets the Crashed mix.
 - Not replayed: the port has no collision sparks; tyre smoke, skid marks and wheel debris are

@@ -58,7 +58,8 @@ impl ResetLine {
             .iter()
             .map(|p| (p.position, p.distance))
             .collect();
-        let line = TrackerLine::new(&points, closed, reversed, progress.total_distance)?;
+        let gates: Vec<_> = progress.gates.iter().map(|g| (g.left, g.right, g.distance)).collect();
+        let line = TrackerLine::new(&points, closed, reversed, progress.total_distance)?.with_gates(&gates);
         let finish = (!closed).then_some(progress.total_distance);
         Some(Self { line, finish })
     }

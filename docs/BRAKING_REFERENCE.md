@@ -136,8 +136,9 @@ Speed and distance from onset, every 0.25 s (BA on):
 setup ranges (properties +0x40..+0x130). Their suspension subset is the setup consumer
 `9C32F0` that F077 already ported and verified exactly against 24 live cars
 (`grid_world::setup::prepare`, `cap_denominators`; docs/VEHICLE_UPDATE.md "Suspension setup
-ranges and constructor cap"). The runtime never calls it: the port builds the car with the
-verified constructor and stops there. The cap operand, body +0xED68, is the collision hull's
+ranges and constructor cap"). At the time the runtime never called it: the port built the car with the
+verified constructor and stopped there. Both parts are wired now, the wheel records since F447
+and the cap as `standard_car::cap_suspension_travel`. The cap operand, body +0xED68, is the collision hull's
 lowest Y (0.103433; live block at body +0xED64 read 0.0042, 0.10343, 2.24166 = max Z, 0.91328
 = max X, …, −2.23788 = min Z) [V].
 

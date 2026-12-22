@@ -423,6 +423,9 @@ pub fn run_pro_touge(
             centre(progress.gates.last().unwrap()),
             &positions(&multi),
         );
+        if let Some(track) = crate::race::track_line(e.root, &route, &progress)? {
+            standings = standings.with_track(line, &track, &positions(&multi));
+        }
         for p in &mut penalties {
             p.reset_window();
         }

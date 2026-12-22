@@ -93,6 +93,29 @@ pub struct Standings {
     /// Point-to-point Results use the progress track's signed fraction and
     /// pass no previous lap or clamp flag (0x63C830).
     run_estimate: Option<RunEstimate>,
+    /// The route's progress line and each car's tracker on it: the race
+    /// distances (0x908CF0 ranks by them). `None` measures along the AI
+    /// racing line instead.
+    track: Option<Track>,
+}
+
+#[derive(Clone, Debug)]
+struct Track {
+    line: grid_world::reset_lines::TrackerLine,
+    cars: Vec<grid_world::reset_lines::Tracker>,
+}
+
+impl Track {
+    fn place(&mut self, positions: &[[f32; 3]]) {
+        self.cars.clear();
+        self.cars.resize_with(positions.len(), Default::default);
+        self.advance(positions);
+    }
+    fn advance(&mut self, positions: &[[f32; 3]]) {
+        for (car, &p) in self.cars.iter_mut().zip(positions) {
+            car.update(&self.line, p);
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -135,18 +158,39 @@ pub fn run_estimate_line(
 
     let progress = crate::lap_progress::read_route(root, route)?;
     let run = progress.routes.get(usize::from(route.subroute())).ok_or("run estimator subroute missing")?;
-    let start = run.splits.iter().find(|split| split.kind == SplitKind::Start).ok_or("run estimator start split missing")?;
-    let origin = progress.gates[start.gate].distance;
+    let gates_of = |kind| -> Vec<usize> { run.splits.iter().filter(|s| s.kind == kind).map(|s| s.gate).collect() };
+    let (start, _) = crate::lap_progress::run_ends(&gates_of(SplitKind::Start), &gates_of(SplitKind::Finish), run.reverse)?;
+    let origin = progress.gates[start].distance;
     let sign = if run.reverse { -1. } else { 1. };
     let mut points: Vec<_> = progress.points.iter().map(|point| {
         (point.position, (point.distance - origin) * sign)
     }).collect();
+    let mut gates: Vec<_> = progress.gates.iter().map(|gate| {
+        (gate.left, gate.right, (gate.distance - origin) * sign)
+    }).collect();
     if run.reverse {
         points.reverse();
+        gates.reverse();
     }
     Ok(TrackerLine::new(&points, false, run.reverse, finish).map(|line| {
+        let line = line.with_gates(&gates);
         crate::source_vehicle::player_reset::ResetLine { line, finish: Some(finish) }
     }))
+}
+
+/// The line a race on `route` is measured on ([`Standings::with_track`]):
+/// the circuit's progress line from its finish, or a point-to-point run's
+/// signed line, on which cars gridded behind the start gate still differ.
+pub fn track_line(
+    root: &std::path::Path,
+    route: &crate::route::Route,
+    progress: &grid_formats::progress::Progress,
+) -> Result<Option<crate::source_vehicle::player_reset::ResetLine>, Box<dyn std::error::Error>> {
+    if progress.kind == grid_formats::progress::TrackKind::PointToPoint {
+        run_estimate_line(root, route, progress.total_distance)
+    } else {
+        Ok(crate::source_vehicle::player_reset::ResetLine::from_progress(progress))
+    }
 }
 
 /// `m:ss.mmm`.
@@ -285,6 +329,7 @@ impl Standings {
             limit: None,
             estimator: None,
             run_estimate: None,
+            track: None,
         };
         standings.reset(line, positions);
         standings
@@ -306,6 +351,7 @@ impl Standings {
             limit: None,
             estimator: None,
             run_estimate: None,
+            track: None,
         };
         standings.reset(line, positions);
         standings
@@ -321,12 +367,16 @@ impl Standings {
                 entry.tracker.update(&run.line, position);
             }
         }
-        self.cars = positions
-            .iter()
-            .map(|&p| {
-                let arc = f64::from(line.arc(p));
+        if let Some(track) = &mut self.track {
+            track.place(positions);
+        }
+        let origin = if self.track.is_some() { 0. } else { self.start_arc };
+        self.cars = self
+            .arcs(line, positions)
+            .into_iter()
+            .map(|arc| {
                 Car {
-                    distance: wrap(arc - self.start_arc, self.length),
+                    distance: wrap(arc - origin, self.length),
                     last_arc: arc,
                     finish: None,
                     status: Status::Racing,
@@ -334,6 +384,36 @@ impl Standings {
                 }
             })
             .collect();
+    }
+
+    /// Measure the race on the route's progress line, as the original does:
+    /// a circuit from its finish around the lap, a point-to-point run from
+    /// its start gate to `finish`. Each car keeps its own place on the line
+    /// from tick to tick ([`grid_world::reset_lines::Tracker`]). A line
+    /// without gates changes nothing.
+    pub fn with_track(
+        mut self,
+        line: &Line,
+        track: &crate::source_vehicle::player_reset::ResetLine,
+        positions: &[[f32; 3]],
+    ) -> Self {
+        // The finish gate can be the open line's last one, where the
+        // trackpos stops: a millimetre keeps rounding from holding it short.
+        let length = track.finish.map_or(track.line.length(), |finish| finish - 1e-3);
+        if track.line.gate_count() >= 2 && length > 0. {
+            self.length = f64::from(length);
+            self.track = Some(Track { line: track.line.clone(), cars: Vec::new() });
+            self.reset(line, positions);
+        }
+        self
+    }
+
+    /// Where each car is on the line the race is measured on.
+    fn arcs(&self, line: &Line, positions: &[[f32; 3]]) -> Vec<f64> {
+        match &self.track {
+            Some(track) => track.cars.iter().map(|car| f64::from(car.distance)).collect(),
+            None => positions.iter().map(|&p| f64::from(line.arc(p))).collect(),
+        }
     }
 
     /// Standings on an abstract loop of `length` m with the cars at the given
@@ -358,6 +438,7 @@ impl Standings {
             limit: None,
             estimator: None,
             run_estimate: None,
+            track: None,
         }
     }
 
@@ -440,7 +521,10 @@ impl Standings {
                 }
             }
         }
-        let arcs: Vec<f64> = positions.iter().map(|&p| f64::from(line.arc(p))).collect();
+        if let Some(track) = &mut self.track {
+            track.advance(positions);
+        }
+        let arcs = self.arcs(line, positions);
         self.step(&arcs, time, external);
     }
 
@@ -877,6 +961,7 @@ mod tests {
             limit: None,
             estimator: None,
             run_estimate: None,
+            track: None,
         }
     }
 
@@ -891,7 +976,14 @@ mod tests {
                 let progress = crate::lap_progress::load_route(&root, &route).unwrap().progress;
                 let line = Line::load_route(&root, &route).unwrap();
                 let source = run_estimate_line(&root, &route, progress.total_distance).unwrap().unwrap();
-                let quarter = source.line.point_at(progress.total_distance * 0.25).0;
+                // At a gate's centre the tracked distance is the gate's own;
+                // between two gates it is interpolated by their planes.
+                let gate = progress.gates.iter().min_by(|a, b| {
+                    let off = |g: &grid_formats::progress::Gate| (g.distance - progress.total_distance * 0.25).abs();
+                    off(a).total_cmp(&off(b))
+                }).unwrap();
+                let quarter: [f32; 3] = std::array::from_fn(|k| (gate.left[k] + gate.right[k]) * 0.5);
+                let expected = 56. * f64::from(progress.total_distance) / f64::from(gate.distance);
                 let grid = [source.line.point_at(0.).0, source.line.point_at(-5.).0];
                 let finish = source.line.point_at(progress.total_distance).0;
                 let estimator = crate::virtual_race::free_run_estimator(&root, route.path(), "legal_touge", 0.606)
@@ -905,7 +997,7 @@ mod tests {
                 race.finish(0, 120.);
                 assert_eq!(race.out_run_time(0), None);
                 let scene = race.out_run_time(1).unwrap();
-                assert!((scene - 224.).abs() < 0.001, "route {number} leg {leg}: {scene}");
+                assert!((scene - expected).abs() < 0.001, "route {number} leg {leg}: {scene} for {expected}");
                 assert_eq!(race.out_run_time(1), Some(scene));
                 assert_eq!(race.status(1), Status::Out(Out::Wrecked));
                 assert_eq!(race.finished(1), None);
@@ -921,6 +1013,101 @@ mod tests {
                 assert!(race.lap_times(1).is_empty());
             }
         }
+    }
+
+    /// One lap or run of every shipped layout, on the racing line and to
+    /// either side of it: the tracked distance follows the car all the way.
+    /// The whole-line projection it replaces is counted beside it.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT purchased source"]
+    fn tracked_distance_follows_a_car_around_every_layout() {
+        const STEP: f32 = 2.;
+        const JUMP: f64 = 60.;
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let routes = crate::lap_progress::shipped_routes(&root);
+        let results: Vec<(String, f64, f64, usize, usize)> = std::thread::scope(|scope| {
+            let chunk = routes.len().div_ceil(4).max(1);
+            let workers: Vec<_> = routes.chunks(chunk).map(|routes| {
+                let root = &root;
+                scope.spawn(move || {
+                    let mut out = Vec::new();
+                    for route in routes {
+                        let Ok(prepared) = crate::lap_progress::load_route(root, route) else { continue };
+                        // A freestyle arena whose placeholder run has no gate between
+                        // its start and finish: nothing to follow, never timed.
+                        if prepared.progress.gates.len() < 3 {
+                            continue;
+                        }
+                        let line = Line::load_route(root, route).unwrap();
+                        let progress = prepared.progress;
+                        let track = track_line(root, route, &progress).unwrap().unwrap();
+                        assert!(track.line.gate_count() >= 2, "{route:?}");
+                        let length = f64::from(progress.total_distance);
+                        for side in [-6_f32, 0., 6.] {
+                            let at = |d: f32| {
+                                let (p, h) = track.line.point_at(d);
+                                [p[0] - h[2] * side, p[1], p[2] + h[0] * side]
+                            };
+                            let mut tracker = grid_world::reset_lines::Tracker::default();
+                            tracker.update(&track.line, at(0.));
+                            let (mut last, mut arc) = (f64::from(tracker.distance), f64::from(line.arc(at(0.))));
+                            let (mut covered, mut worst, mut jumps, mut old) = (0_f64, 0_f64, 0, 0);
+                            for k in 1..=(progress.total_distance / STEP) as usize {
+                                let p = at(k as f32 * STEP);
+                                tracker.update(&track.line, p);
+                                let now = f64::from(tracker.distance);
+                                let step = wrap(now - last, length);
+                                covered += step;
+                                jumps += usize::from(step.abs() > JUMP);
+                                worst = worst.max((covered - k as f64 * f64::from(STEP)).abs());
+                                last = now;
+                                let a = f64::from(line.arc(p));
+                                old += usize::from(wrap(a - arc, f64::from(line.length)).abs() > JUMP);
+                                arc = a;
+                            }
+                            out.push((format!("{} leg {} side {side}", route.path(), route.subroute()), covered / length, worst, jumps, old));
+                        }
+                    }
+                    out
+                })
+            }).collect();
+            workers.into_iter().flat_map(|w| w.join().unwrap()).collect()
+        });
+        let mut wrong = 0;
+        for (name, covered, worst, jumps, old) in &results {
+            let bad = *jumps > 0 || (covered - 1.).abs() > 0.01;
+            wrong += usize::from(bad);
+            if bad || *old > 0 {
+                println!("{} {name}: covered {covered:.4} worst {worst:.1} m jumps {jumps} nearest-point jumps {old}", if bad { "BAD" } else { "ok" });
+            }
+        }
+        let worst = results.iter().map(|r| r.2).fold(0., f64::max);
+        println!("{} runs, {wrong} wrong, worst offset {worst:.1} m, {} with nearest-point jumps", results.len(), results.iter().filter(|r| r.4 > 0).count());
+        assert!(results.len() >= 3 * 98, "{} runs", results.len());
+        assert_eq!(wrong, 0);
+    }
+
+    #[test]
+    fn a_tracked_run_ranks_the_grid_behind_its_start_and_finishes_at_its_end() {
+        use grid_world::reset_lines::TrackerLine;
+        let points: Vec<_> = (-2..=10).map(|i| ([i as f32 * 100., 0., 0.], i as f32 * 100.)).collect();
+        let gates: Vec<_> = points.iter().map(|&(p, d)| ([p[0], 0., -8.], [p[0], 0., 8.], d)).collect();
+        let track = crate::source_vehicle::player_reset::ResetLine {
+            line: TrackerLine::new(&points, false, false, 1000.).unwrap().with_gates(&gates),
+            finish: Some(1000.),
+        };
+        let line = Line::test_polyline(vec![[0., 0., 0.], [500., 0., 0.], [1000., 0., 0.]], true);
+        let grid = [[-10., 0., 0.], [-20., 0., 0.]];
+        let mut race = Standings::new_run(&line, [0.; 3], [1000., 0., 0.], &grid).with_track(&line, &track, &grid);
+        assert_eq!(race.order(), [0, 1]);
+        assert!((race.cars[1].distance + 20.).abs() < 1e-3);
+        for k in 0..=205 {
+            let x = k as f32 * 5.;
+            race.update(&line, &[[x - 10., 0., 0.], [x - 20., 0., 0.]], f64::from(k), &[]);
+        }
+        assert_eq!((race.finished(0), race.finished(1)), (Some(202.), Some(204.)));
+        race.reset(&line, &grid);
+        assert!((race.cars[0].distance + 10.).abs() < 1e-3);
     }
 
     #[test]

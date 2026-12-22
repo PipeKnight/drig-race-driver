@@ -139,6 +139,23 @@ pub fn stop_drivetrain(words: &mut [u32]) {
     if gear == 0 {
         words[0x196c / 4] = 1;
     }
+    clear_suspension_history(words);
+}
+
+/// 0x9983E0, which 0x9145D0 runs when it puts the placed car back into the
+/// world (0x9AD330, right after the pose setter): the suspension context at
+/// +0x3D0 forgets the floors and bumps of the last step (+0x68/+0x6C,
+/// +0x7C/+0x80, +0x150 of each wheel) and its valid byte +0x5D0. With the
+/// byte kept, `suspension_prepare` takes the whole way from the old spot to
+/// the new one for suspension travel and throws the car into the air.
+fn clear_suspension_history(words: &mut [u32]) {
+    const CONTEXT: usize = 0x3d0;
+    words[(CONTEXT + 0x5d0) / 4] &= !0xff;
+    for i in 0..4 {
+        for field in [0x68, 0x6c, 0x7c, 0x80, 0x150] {
+            words[(CONTEXT + i * 0x170 + field) / 4] = 0;
+        }
+    }
 }
 
 /// 0x5EBDA0 / 0x612C90 (kind 0, the player): seconds of the fade; the job
@@ -171,6 +188,24 @@ pub struct TrackerLine {
     directions: Vec<[f32; 3]>,
     closed: bool,
     length: f32,
+    /// The route's gates in travel order; empty on a line without them.
+    gates: Vec<TrackGate>,
+}
+
+/// A gate's vertical plane across the track, facing the travel direction.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TrackGate {
+    center: [f32; 3],
+    normal: [f32; 2],
+    distance: f32,
+}
+
+impl TrackGate {
+    /// Signed horizontal distance of `p` past the plane. 0x9131B0 takes a
+    /// car at 0 or more as past the gate, without looking at its width.
+    fn side(&self, p: [f32; 3]) -> f32 {
+        self.normal[0] * (p[0] - self.center[0]) + self.normal[1] * (p[2] - self.center[2])
+    }
 }
 
 /// Horizontal unit vector from `a` toward `b` (0x909C00), zero when level.
@@ -225,7 +260,108 @@ impl TrackerLine {
             directions,
             closed,
             length: if closed { length } else { points[n - 1].1 },
+            gates: Vec::new(),
         })
+    }
+
+    /// The route's gates as (left end, right end, distance) in travel order
+    /// with rising distances on this line's scale. A gate without a width
+    /// leaves the line without gates.
+    pub fn with_gates(mut self, gates: &[([f32; 3], [f32; 3], f32)]) -> Self {
+        let n = gates.len();
+        self.gates.clear();
+        if n < 2
+            || gates.windows(2).any(|w| w[1].2 <= w[0].2)
+            || (self.closed && self.length <= gates[n - 1].2 - gates[0].2)
+        {
+            return self;
+        }
+        let mut planes = Vec::with_capacity(n);
+        for &(l, r, distance) in gates {
+            let edge = [r[0] - l[0], r[2] - l[2]];
+            let width = (edge[0] * edge[0] + edge[1] * edge[1]).sqrt();
+            if !width.is_finite() || width <= 0. {
+                return self;
+            }
+            planes.push(TrackGate {
+                center: std::array::from_fn(|k| (l[k] + r[k]) * 0.5),
+                normal: [edge[1] / width, -edge[0] / width],
+                distance,
+            });
+        }
+        // Left and right keep one handedness along the route, so one sign
+        // turns every plane to the travel direction. A single gate cannot
+        // tell: in a hairpin the next one may lie behind its plane.
+        let ahead: f32 = planes.windows(2).map(|w| w[0].side(w[1].center).signum()).sum();
+        if ahead == 0. {
+            return self;
+        }
+        for plane in &mut planes {
+            plane.normal = plane.normal.map(|v| v * ahead.signum());
+        }
+        self.gates = planes;
+        self
+    }
+
+    pub fn gate_count(&self) -> usize {
+        self.gates.len()
+    }
+
+    /// 0x90C7E0 and 0x90C780: the gate after or before `i`, wrapping only on
+    /// a closed line.
+    fn gate_after(&self, i: usize) -> Option<usize> {
+        if i + 1 < self.gates.len() { Some(i + 1) } else { self.closed.then_some(0) }
+    }
+    fn gate_before(&self, i: usize) -> Option<usize> {
+        i.checked_sub(1).or_else(|| self.closed.then(|| self.gates.len() - 1))
+    }
+
+    /// 0x914B00 and 0x912730: the gates around the progress point nearest to
+    /// `p`, as (last passed, next).
+    fn pair_near(&self, p: [f32; 3]) -> (Option<usize>, Option<usize>) {
+        let square = |q: &[f32; 3]| (0..3).map(|k| (q[k] - p[k]) * (q[k] - p[k])).sum::<f32>();
+        let nearest = (0..self.points.len())
+            .min_by(|&a, &b| square(&self.points[a]).total_cmp(&square(&self.points[b])))
+            .unwrap_or(0);
+        let d = self.distances[nearest];
+        let next = self.gates.partition_point(|g| g.distance <= d);
+        if next == 0 {
+            (self.closed.then(|| self.gates.len() - 1), Some(0))
+        } else {
+            (Some(next - 1), self.gate_after(next - 1))
+        }
+    }
+
+    /// 0x914430: past the next gate the pair moves on by one, then behind
+    /// the last one it moves back by one.
+    fn step_pair(&self, pair: (Option<usize>, Option<usize>), p: [f32; 3]) -> (Option<usize>, Option<usize>) {
+        let (mut last, mut next) = pair;
+        if let Some(n) = next.filter(|&n| self.gates[n].side(p) >= 0.) {
+            (last, next) = (Some(n), self.gate_after(n));
+        }
+        if let Some(l) = last.filter(|&l| self.gates[l].side(p) < 0.) {
+            (last, next) = (self.gate_before(l), Some(l));
+        }
+        (last, next)
+    }
+
+    /// 0x913DD0: the distance of `p` between the two gates, by its distances
+    /// from their planes; beyond an open line's ends the end gate's.
+    fn between(&self, pair: (Option<usize>, Option<usize>), p: [f32; 3]) -> f32 {
+        match pair {
+            (Some(l), Some(n)) => {
+                let (last, next) = (&self.gates[l], &self.gates[n]);
+                let (a, b) = (last.side(p).abs(), next.side(p).abs());
+                let t = if a + b > 0. { (a / (a + b)).clamp(0., 1.) } else { 0. };
+                let mut spacing = next.distance - last.distance;
+                if self.closed && spacing <= 0. {
+                    spacing += self.length;
+                }
+                self.normalise(last.distance + spacing * t)
+            }
+            (Some(i), None) | (None, Some(i)) => self.normalise(self.gates[i].distance),
+            (None, None) => self.distances[0],
+        }
     }
 
     pub fn closed(&self) -> bool {
@@ -313,26 +449,50 @@ impl TrackerLine {
     }
 }
 
-/// [`Tracker`] window: segments searched around the last one.
+/// [`Tracker`] window on a line without gates: segments searched around the
+/// last one.
 const WINDOW_BACK: usize = 2;
 const WINDOW_AHEAD: usize = 6;
 /// [`Tracker`]: a windowed match farther than this (squared metres) falls
 /// back to the whole line.
 const WINDOW_LOST: f32 = 30. * 30.;
+/// [`Tracker`]: a car that moved farther than this (squared metres) in one
+/// update was placed, not driven (20 m in a tick is over 1200 m/s).
+/// AUTHORED: the original calls its initialisation (0x9150B0, 0x915100)
+/// where it places a car.
+const PLACED: f32 = 20. * 20.;
 
 /// The car's track tracker: its trackpos on a [`TrackerLine`] (record
-/// +0x74/+0x78, updated each frame by 0x915100 from the car's position).
-/// AUTHORED: the update is a nearest-point projection searched around the
-/// last segment (the whole line at first and when the car is far from that
-/// window); the original's own tracker update is not ported (research 7).
+/// +0x74/+0x78). [D] The original finds the car on the whole line only when
+/// it creates, restarts or places it (0x914B00: nearest progress point, then
+/// the pair of gates around it). Every tick after that (0x914CF0 ->
+/// 0x914A00) it steps that pair by at most one gate each way (0x914430) and
+/// interpolates between the two gate planes (0x913DD0), so a car near
+/// another stretch of the track keeps its own distance.
+/// AUTHORED: a line without gates uses the nearest point of the segments
+/// around the last one.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Tracker {
     pub segment: Option<usize>,
     pub distance: f32,
+    /// The last gate passed (+0x04) and the next one (+0x08); `None` beyond
+    /// an open line's ends. Outer `None` before the first update.
+    pair: Option<(Option<usize>, Option<usize>)>,
+    position: [f32; 3],
 }
 
 impl Tracker {
     pub fn update(&mut self, line: &TrackerLine, p: [f32; 3]) {
+        if line.gates.len() >= 2 && p.iter().all(|v| v.is_finite()) {
+            let d = [p[0] - self.position[0], p[1] - self.position[1], p[2] - self.position[2]];
+            let placed = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > PLACED;
+            let pair = self.pair.filter(|_| !placed).unwrap_or_else(|| line.pair_near(p));
+            let pair = line.step_pair(pair, p);
+            self.pair = Some(pair);
+            self.position = p;
+            self.distance = line.between(pair, p);
+            return;
+        }
         let n = line.segments();
         let windowed = self.segment.filter(|&h| h < n).and_then(|h| {
             let candidates: Vec<usize> = if line.closed {
@@ -524,7 +684,20 @@ mod tests {
         }
         words[0x196c / 4] = 4;
         set(&mut words, 0x1894, 600.);
+        // 0x9983E0: the suspension history of the old spot goes too.
+        words[0x9a0 / 4] = 0x101;
+        for i in 0..4 {
+            for field in [0x68, 0x6c, 0x7c, 0x80, 0x150] {
+                set(&mut words, 0x3d0 + i * 0x170 + field, -0.3);
+            }
+        }
         stop_drivetrain(&mut words);
+        assert_eq!(words[0x9a0 / 4], 0x100);
+        for i in 0..4 {
+            for field in [0x68, 0x6c, 0x7c, 0x80, 0x150] {
+                assert_eq!(get(&words, 0x3d0 + i * 0x170 + field), 0.);
+            }
+        }
         for i in 0..4 {
             assert_eq!(get(&words, 0x1990 + i * 0x150 + 0x104), 0.);
         }
@@ -594,6 +767,62 @@ mod tests {
             assert_eq!(t.segment, Some(segment));
             assert!((t.distance - distance).abs() < 1e-3, "{} != {distance}", t.distance);
         }
+    }
+
+    /// Out along z = 0 and back along z = 20: two stretches closer to each
+    /// other than a car may be to its own line.
+    fn hairpin(closed: bool) -> TrackerLine {
+        let points = [([0., 0., 0.], 0.), ([100., 0., 0.], 100.), ([200., 0., 0.], 200.), ([200., 0., 20.], 220.), ([100., 0., 20.], 320.), ([0., 0., 20.], 420.)];
+        // Left and right swap with the travel direction.
+        let gate = |x: f32, half: f32, d: f32| {
+            let z = if half > 0. { 0. } else { 20. };
+            ([x, 0., z - half], [x, 0., z + half], d)
+        };
+        TrackerLine::new(&points, closed, false, 440.).unwrap().with_gates(&[
+            gate(0., 8., 0.),
+            gate(100., 8., 100.),
+            gate(190., 8., 190.),
+            gate(190., -8., 230.),
+            gate(100., -8., 320.),
+            gate(10., -8., 410.),
+        ])
+    }
+
+    #[test]
+    fn tracker_keeps_its_stretch_beside_another_one() {
+        for closed in [true, false] {
+            let line = hairpin(closed);
+            assert_eq!(line.gate_count(), 6);
+            let mut t = Tracker::default();
+            // Wide of the outbound stretch, nearer to the return one.
+            for x in 1..=180 {
+                let z = if (60..=140).contains(&x) { 14. } else { 0. };
+                t.update(&line, [x as f32, 0., z]);
+                assert!((t.distance - x as f32).abs() < 1e-3, "x {x}: {}", t.distance);
+            }
+            assert!((line.nearest([100., 0., 14.], 0..line.segments()).unwrap().1 - 320.).abs() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn tracker_steps_back_wraps_and_finds_a_placed_car() {
+        let line = hairpin(true);
+        let mut t = Tracker::default();
+        t.update(&line, [105., 0., 0.]);
+        assert!((t.distance - 105.).abs() < 1e-3);
+        t.update(&line, [95., 0., 0.]);
+        assert!((t.distance - 95.).abs() < 1e-3, "{}", t.distance);
+        // Placed on the return stretch: found again on the whole line.
+        t.update(&line, [60., 0., 20.]);
+        assert!((t.distance - 360.).abs() < 1e-3, "{}", t.distance);
+        // Behind the first gate a closed line is on its last gap, an open
+        // one stays at its first gate.
+        let behind = [-5., 0., 0.];
+        let mut open = Tracker::default();
+        open.update(&hairpin(false), behind);
+        assert_eq!(open.distance, 0.);
+        t.update(&line, behind);
+        assert!(t.distance > 410., "{}", t.distance);
     }
 
     #[test]
