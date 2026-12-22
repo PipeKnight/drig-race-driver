@@ -564,8 +564,8 @@ fewer (the first ones). The player's grid slot is the `grid_position` option (ro
 the Race Options screen's menu index maps to the slot option by 0x503670 [V] (menu 0 → 0 front,
 1 → 2 middle, 2 → 1 back, 3 → 3 random, else 4), the port's `GridOption::MENU` and `code()`. The race
 HUD names the drivers of the event's roster (`DriverRoster`, the `driver` table's first and surname
-strings, a profile alias kept) since F1338. Not ported: the drivers' skills by driver id (the
-private skill table).
+strings, a profile alias kept) since F1338. Each driver races with its own `ai_driver` skills since [F1679](../log/F1679.md)
+(AI_DRIVER_PORT.md, "Per-driver characteristics").
 
 **free_race_teams (F1338).** The list at M+0x228 has a builder 0x65FE40, a constructor
 0x65FCF0, a destructor 0x65CF20 and the vtable 0xCEA080; a scan of the image for other readers of

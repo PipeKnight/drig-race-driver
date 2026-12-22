@@ -371,8 +371,9 @@ exceeds the throttle by 0.05, and selects 1 again when the throttle exceeds the 
 - Characteristic name table 0xCF6F38: aggression 1, control 2,
   reaction_speed 3, speed_in 4, speed_out 5. XML also uses `variance`,
   `reaction` and `mistakes`; how unmatched names are resolved is **[I]**.
-- Source of difficulty 0.606 and per-driver characteristics (likely
-  database/driver profiles) not traced.
+- Source [D] ([F1679](../log/F1679.md)): `difficulty.ai_ratio` through 0x4037C0, and the
+  `ai_driver` row of each driver through 0x407450 (AI_DRIVER_PORT.md,
+  "Per-driver characteristics").
 - Randomness: random lateral offsets (above), start reaction/stall timers
   (0x775BF0 uses RNG 0xA683B0), choreographer mistakes/failures
   (ai_choreographer.xml triggers; mistake types feed brake factors).

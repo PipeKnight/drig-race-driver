@@ -8,6 +8,9 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1680](F1680.md) | 2026-12-22 | Every rival races at the difficulty the original gives it |
+| [F1679](F1679.md) | 2026-12-22 | Rivals drive with their own skills |
+| [F1678](F1678.md) | 2026-12-22 | Drift handbrake hint |
 | [F1677](F1677.md) | 2026-12-22 | Row 485: native thin companion skips sun cascades |
 | [F1676](F1676.md) | 2026-12-22 | Precheck tests go before ordinary gpu runs |
 | [F1675](F1675.md) | 2026-12-22 | Suspension travel cap |

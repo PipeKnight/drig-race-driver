@@ -14,6 +14,7 @@ pub(crate) fn install_race_events(
     (drift_format, rivals): (Option<grid_tools::virtual_race::Format>, &drift_event::Rivals),
     trial_laps: Option<u32>,
     ai_characteristics: &Option<PathBuf>,
+    opponent_drivers: &[Option<i32>],
     ai_settings: &grid_tools::ai_pacing::Settings,
     car_classes: &mut Vec<String>,
     race_points: &Option<Vec<i32>>,
@@ -27,20 +28,11 @@ pub(crate) fn install_race_events(
     if let Some(format) = drift_format {
         let cars = driving.opponents.as_ref().map_or(1, |o| o.multi.cars.len());
         // The virtual race's driver skill: the player 1.0 (0x62B170 without a
-        // driver row), opponent k its characteristics row's virtual_performance.
-        let characteristics = match &ai_characteristics {
-            Some(path) => grid_tools::ai_driver::read_characteristics(&grid_formats::game_fs::read_to_string(path)?)?,
-            None => Vec::new(),
-        };
+        // driver row), opponent k its driver's virtual_performance.
+        let skills = grid_tools::ai_skills::Field::load(root, opponent_drivers, ai_characteristics.as_deref())?;
         // Up to 20 cars: a career field as virtual rivals.
         let performances: Vec<f32> = (0..20)
-            .map(|k| {
-                characteristics
-                    .get(k % characteristics.len().max(1))
-                    .filter(|_| k > 0)
-                    .and_then(|r| r.get("virtual_performance").copied())
-                    .unwrap_or(1.)
-            })
+            .map(|k| if k == 0 { 1. } else { skills.value(k, "virtual_performance") })
             .collect();
         drift_event::install(
             app,

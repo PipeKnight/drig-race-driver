@@ -2,7 +2,7 @@
 
 Usage: py -I tools/hud_window_check.py EXE SETTINGS OUT_DIR [--data-dir local] [--resize-at S]
        [--size WxH] [--shots S,S,...] [--expect-stale] [--expect-splits]
-       [--expect-penalty [--contact-at S]] [--expect-brake] [--expect-drift]
+       [--expect-penalty [--contact-at S]] [--expect-brake] [--expect-drift] [--expect-drift-hint]
        [--expect-tag [--teammate K] [--rival R]] [--expect-stack G,G,...] [--expect-opaque]
 
 Starts EXE silently (GRID_AUDIO=off) with the autopilot (`--drive-ticks`, GRID_AUTOPILOT=1) in a
@@ -37,6 +37,9 @@ required, since the autopilot need not overspeed. Use a circuit whose route ship
 --expect-drift also requires the drift OSD groups (drift_osd.rs): an `osd_drift open=true` line (a
 combo opened, printed on each combo change) after the resize, with the multiplier's digit scroll
 (`scroll=` units of the double, units and tens of the treble). Use a drift settings file.
+
+--expect-drift-hint also requires the drift start hint: exactly one `osd_drift_hint` line
+(race_osd.rs, printed when the hint appears) in the run, after the loading screen's `fade_to_clear`. Use a drift settings file.
 
 --expect-tag also requires the team-mate's name tag (name_tag.rs) up after the resize: shown before it and not yet hidden, or an `osd_tag ... event=shown`
 line after it (printed on each show and hide, within 60 m). The check runs a copy of the
@@ -163,6 +166,7 @@ def main():
     ap.add_argument('--contact-at', type=float, default=30.)
     ap.add_argument('--expect-brake', action='store_true')
     ap.add_argument('--expect-drift', action='store_true')
+    ap.add_argument('--expect-drift-hint', action='store_true')
     ap.add_argument('--expect-tag', action='store_true')
     ap.add_argument('--teammate', type=int, default=1)
     ap.add_argument('--rival')
@@ -278,6 +282,15 @@ def main():
             verdict = 'FAIL: no drift combo opened after the resize'
         else:
             verdict += f'; {len(opened)} drift combo updates'
+    hints = re.findall(r'^osd_drift_hint (.*)$', text, re.M)
+    print(f'osd_drift_hint: {len(hints)} lines {hints[:2]}')
+    if args.expect_drift_hint and verdict.startswith('PASS'):
+        if len(hints) != 1:
+            verdict = f'FAIL: the drift start hint appeared {len(hints)} times, not once'
+        elif not 0 <= text.find('event=fade_to_clear') < text.find('osd_drift_hint '):
+            verdict = 'FAIL: the drift start hint began under the loading screen'
+        else:
+            verdict += '; drift start hint shown once'
     mate = re.findall(r'^osd_tag version=1 event=team_mate (.*)$', text, re.M)
     rival = re.findall(r'^osd_tag version=1 event=rival (.*)$', text, re.M)
     for who, label, wanted in [('team_mate', 'team-mate', True), ('rival', 'rival', bool(args.rival))]:

@@ -30,12 +30,13 @@ Grammar:
 | | `series` | `pro_tuned`, `touring`, `gt1`, `gt2`, `le_mans_series`: the free-race series; the route must be in its pool, the opponents are its original free-race field (docs/SERIES.md; GRID_SERIES_SEED fixes the draw) | `--series` |
 | | `series_seed` | the seed of the series' field and grid (career Le Mans races, F507); `GRID_SERIES_SEED` overrides it, else the clock | – |
 | | `teammate` | the hired team mate's opponent number, `0` for none (written by the career, F771); shows the team mate's name tag | – |
+| | `career_event` | the career race's `event.id`, written by the career; its format, discipline and head-to-head flag set the AI difficulty ([AI_DRIVER_PORT.md](AI_DRIVER_PORT.md)) | – |
 | | `rival` | `leader` (the race leader, or second place when the player leads; more than two cars) or opponent number K (the career standings leader); `0` or no key: no rival tag ([RACE_HUD.md](RACE_HUD.md), driver name tags) | – |
 | `[drive]` | `enabled` | `on`/`off` | `--drive` |
 | | `laps` | `0` (free practice) or 1..99 | `--time-trial-laps` |
 | | `opponents` | `0` or 1..11 | `--opponents` |
 | | `grid_position` | `front`, `middle`, `back` or `random` (the original's Race Options choice, docs/SCREEN_FLOW.md §3), `0` (pole, default) or 1..opponents+1 | `--grid-position` |
-| | `ai_characteristics` | private TSV; **used only when the file exists** | `--ai-characteristics` (must exist) |
+| | `ai_characteristics` | skills for opponents without a database driver (a named driver uses the installed game's own row); local TSV, **used only when the file exists** | `--ai-characteristics` (must exist) |
 | | `discipline` | `race` (default), `drift_battle`, `drift_grand_prix`, `drift_freestyle`, `demolition_derby`, `pro_touge` or `midnight_touge` ([disciplines](DISCIPLINES.md), [Touge](TOUGE.md)) | `--discipline` |
 | | `drift_rivals` | a Drift GP or freestyle's virtual rivals, 1..20 (written by the career, row 182; default: the route's free-race pool) | – |
 | | `drift_base_result` | the base result of those rivals' estimates, > 0 (the career race's `base_results` sum; default: the pool's) | – |

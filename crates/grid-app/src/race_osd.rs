@@ -88,6 +88,8 @@ pub struct Driver {
     pills: [bool; 4],
     /// The penalty pill last shown (`PenaltyPill::serial`).
     penalty: Option<u32>,
+    /// The drift start hint.
+    hint: DriftHint,
     /// The brake light's flash timer (s).
     brake_flash: f32,
     /// The brake light is flashing (severity above `startflashSeverity`).
@@ -103,6 +105,7 @@ pub fn drive(
     osd: Option<ResMut<Osd>>,
     mobile: Option<Res<crate::touch_controls::Mobile>>,
     advice: Option<Res<crate::speed_advice::SpeedAdvice>>,
+    fade: Option<Res<crate::transition::Fade>>,
     mut driver: Local<Driver>,
 ) {
     let Some(mut osd) = osd else {
@@ -146,7 +149,6 @@ pub fn drive(
     // Unported groups stay off.
     for node in [
         "object/pc_chat_whole=pc_chat",
-        "object/drift_message=drift_message",
         "offers_group",
         "object/boost=boost",
     ] {
@@ -159,6 +161,9 @@ pub fn drive(
     }
     lap_group(&view, &mut osd, &mut driver);
     penalty_pill(&view, &mut osd, &mut driver);
+    // The loading screen covers the HUD's first frames.
+    let shown = !view.hidden && !fade.is_some_and(|f| f.loading);
+    drift_message(&view, &mut osd, &mut driver.hint, shown, dt);
     position_group(&view, &mut osd, &mut driver);
     dial(&view, &mut osd, &mut driver, dt);
     brake_light(advice.map_or(0., |a| a.severity), &mut osd, &mut driver, dt);
@@ -198,6 +203,66 @@ fn brake_light(severity: f32, osd: &mut Osd, driver: &mut Driver, dt: f32) {
         println!("osd_brake flashing=true severity={severity:.2}");
     }
     driver.brake_flashing = flashing;
+}
+
+const DRIFT_MESSAGE: &str = "object/drift_message=drift_message";
+
+/// The drift start hint's clock.
+#[derive(Default)]
+struct DriftHint {
+    /// The attempt whose start was handled (`HudClock::segment`).
+    segment: Option<u64>,
+    /// Seconds since the hint appeared, while it is up.
+    age: Option<f32>,
+}
+
+impl DriftHint {
+    /// The seconds it stays fully shown (0x6B6DA0's argument at 0x6BD480).
+    const HOLD: f32 = 5.;
+
+    /// One live frame. The hint starts with the first shown HUD frame of an
+    /// attempt, if no drift has scored yet. Returns whether it starts now.
+    fn advance(&mut self, segment: u64, shown: bool, undrifted: bool, dt: f32) -> bool {
+        if shown && self.segment != Some(segment) {
+            self.segment = Some(segment);
+            self.age = undrifted.then_some(0.);
+            return undrifted;
+        }
+        self.age = self.age.map(|age| age + dt).filter(|&age| age < Self::HOLD + 2.);
+        false
+    }
+
+    /// One second in, the hold, one second out (0x6A8470, rate 1 per s).
+    fn alpha(&self) -> f32 {
+        self.age.map_or(0., |age| age.min(Self::HOLD + 2. - age).clamp(0., 1.))
+    }
+}
+
+/// The handbrake hint at the start of a drift event (0x6BD480 posts it with
+/// the HUD's start in the drift formats while the player has no drift [D]).
+/// 0x6A87E0 sets the text, stretches the pill to it by seeking the
+/// element's animation to the text's share of its box, and 0x6A8470 fades
+/// the text and the three pill pieces [D].
+fn drift_message(view: &HudView, osd: &mut Osd, hint: &mut DriftHint, shown: bool, dt: f32) {
+    if hint.advance(view.clock.segment, shown, view.undrifted, dt)
+        && let Some(id) = osd.find(DRIFT_MESSAGE, "message_text")
+    {
+        let text = view.label("osd_drift_handbrake");
+        osd.set_text(&id, &text);
+        let fill = osd.text_fill(&id).unwrap_or(1.);
+        osd.seek(DRIFT_MESSAGE, fill * osd.duration(DRIFT_MESSAGE));
+        // Reported for the interactive window check (hud_window_check.py).
+        println!("osd_drift_hint segment={} fill={fill:.3} text={text}", view.clock.segment);
+    }
+    let alpha = hint.alpha();
+    osd.show(DRIFT_MESSAGE, hint.age.is_some());
+    for piece in ["message_text", "message_pill_middle", "message_pill_left", "message_pill_right"] {
+        if hint.age.is_some()
+            && let Some(id) = osd.find(DRIFT_MESSAGE, piece)
+        {
+            osd.fade(&id, alpha);
+        }
+    }
 }
 
 const PENALTY: &str = "object/penalty_pill=penalty";
@@ -942,6 +1007,30 @@ pub fn place_help(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_drift_hint_shows_once_per_attempt_before_the_first_drift() {
+        let mut hint = DriftHint::default();
+        // Hidden under the intro: nothing starts and no time runs.
+        for _ in 0..100 {
+            assert!(!hint.advance(0, false, true, 0.1));
+        }
+        assert!(hint.advance(0, true, true, 0.1) && hint.alpha() == 0.);
+        let mut alphas = Vec::new();
+        for _ in 0..14 {
+            assert!(!hint.advance(0, true, true, 0.5));
+            alphas.push(hint.alpha());
+        }
+        assert_eq!(alphas, [0.5, 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 0.5, 0.]);
+        assert_eq!(hint.age, None);
+        // Not again in the same attempt; a restart shows it again.
+        assert!(!hint.advance(0, true, true, 0.5));
+        assert!(hint.advance(1, true, true, 0.5));
+        // A drift scored during the hint does not take it down, a restart
+        // of any other event does.
+        assert!(!hint.advance(1, true, false, 0.5) && hint.age.is_some());
+        assert!(!hint.advance(2, true, false, 0.5) && hint.age.is_none());
+    }
 
     #[test]
     fn penalty_text_truncates_the_seconds() {

@@ -579,8 +579,8 @@ Driver name tags [D: bind 0x6B0540, update 0x6BF070]:
   leads, more than two cars); K is opponent K, the career's standings leader (`RivalRule`;
   `RivalRule::for_event_race` is the career-side rule). The rival's flag comes from its driver id
   (one database read at race start). Both tags share the placement, fade and flag code; logs
-  `osd_tag ... tag=rival`. The career writer (`career_screen.rs`, career-ui's file) is requested,
-  not part of this change; until it lands, a race has a rival only when its settings name one.
+  `osd_tag ... tag=rival`. The career writes the line for the player's own events
+  (`career_screen::rival_line`, F786); any other race has a rival only when its settings name one.
 
 Boost [D: bind 0x8EFA60, dial start 0x8EFD50]: the only reader copies the player vehicle's +0xDE4
 block into a flag and shows or hides the `boost` animation (0x6C1030, 0x6C0050, 0x8CFE00); no value
@@ -639,8 +639,10 @@ scale, 0). Elements:
 The layouts, top down: F 0/1 with a time limit: remaining time in `race_group`, best (popup) in
 `lap_group`; F 0/1 without: lap counter, race time, lap time, best (popup); F 2/3: lap counter;
 F 4: remaining time (minutes:seconds) with a time limit, else nothing; F 5: lap counter, race
-time; F 6: race time. Byte [+0x7C8]+0x655 drops the lap and best rows; its meaning was not traced
-and the port takes it as 0 [I].
+time; F 6: race time. Byte [+0x7C8]+0x655 drops the lap and best rows and the drift start hint. It is
+the online lobby's flag [D]: the constructor clears it, and its only setter 0x536150 is a
+method (vtable 0xCC5E60) of `ScreenNetBase` (class factory 0x55D780), a base of the online screens
+(`ScreenNetVoteEvent`). Offline it stays 0 [I: no offline screen seen with this base], as in the port.
 
 Ported (F814): `race_osd::lap_layout` (the table above), `race_osd::reflow` (build and append on
 the rest y read from dial2 by `Osd::children`/`Osd::rest`), `hours_minutes`/`minutes_seconds`
@@ -710,14 +712,23 @@ order (`drift_osd::DriftOsd::update`).
   a new roll from the shown value; the resets 0x6B8C10 and 0x6B8CE0 roll back to 0. Port:
   `drift_osd` `roll`, one second per roll.
 - `drift_message` [V, F1338]: the element class (constructor 0x6A83D0,
-  size 0x1B0) binds in 0x6A8620 `drift_message_text.rd4text` (+0x170) and the pills
+  size 0x1B0) binds in 0x6A8620 `drift_message_text.rd4text` (+0x170; sceneconfig.xml's alias of the node `message_text`) and the pills
   `message_pill_middle/left/right.tag` (+0x174, +0x178, +0x17C). The OSD manager binds
   `object/drift_message=drift_message.driftMessage` (0xCECD10) in 0x6B0540 into its +0x228. The only
   feeder found is the race start/reset 0x6BD480, which calls 0x6B6DA0(5.0): when the format
   (+0x268→+0x5C) is 2, 3 or 4 (a drift format), the car's drift counters (+0x264→+0x22F0, +0x104 +
   +0x108 + +0x10C) are all zero and +0x2AC→+0x655 is clear, it shows `osd_drift_handbrake`
   (0xCED4F4) for 5 s through 0x6BF830; otherwise it hides the element (0x6C1380). So the element is
-  a 5 s start hint in drift events before the first drift. Not ported (a hint text, no rule).
+  a 5 s start hint in drift events before the first drift.
+  Timing [D]: the HUD start 0x6B6EC0 (called by the pan to the vehicle, 0x582340, at the HUD cue)
+  sets the manager's active flag +0x2A8 through 0x6B6CE0; the manager's update 0x6BF070 then calls
+  0x6BD480 once per pending reset (bit 0 of +0x218). The element's show handler 0x6A87E0 sets the
+  text, seeks the element's animation to text width / box width (so the pill stretches to the text)
+  and starts the update 0x6A8470: 1 s fade in, 5 s hold, 1 s fade out, applied to the
+  `alphaScaler` of the text and the three pill pieces, then hidden.
+  Port (F1678): `race_osd::drift_message`. The hint starts with the first HUD frame of
+  each attempt that no loading screen covers [I: same moment as the original's HUD start] when the player has no scored drift.
+  Window check: `hud_window_check.py --expect-drift-hint` with a drift settings file.
 - Battle position multiplier: no writer or text was found beyond the scorer's battle flag
   (format 2, DISCIPLINES.md §7); the port's combo panel shows the combo multiplier only.
 

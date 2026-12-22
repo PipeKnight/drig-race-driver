@@ -204,6 +204,9 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1680](log/F1680.md) | 2026-12-22 | Every rival races at the difficulty the original gives it |
+| [F1679](log/F1679.md) | 2026-12-22 | Rivals drive with their own skills |
+| [F1678](log/F1678.md) | 2026-12-22 | Drift handbrake hint |
 | [F1677](log/F1677.md) | 2026-12-22 | Row 485: native thin companion skips sun cascades |
 | [F1676](log/F1676.md) | 2026-12-22 | Precheck tests go before ordinary gpu runs |
 | [F1675](log/F1675.md) | 2026-12-22 | Suspension travel cap |
@@ -261,9 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1623](log/F1623.md) | 2026-12-20 | Verify whole-event Restart after spending Flashbacks on both grids |
 | [F1622](log/F1622.md) | 2026-12-20 | Restore replay views, Flashback timing and safe screen handoff |
 | [F1621](log/F1621.md) | 2026-12-20 | Locate free hand cloth at initial scene presentation |
-| [F1620](log/F1620.md) | 2026-12-20 | Test cloth response against matched vehicle passages |
-| [F1619](log/F1619.md) | 2026-12-20 | Measure overlap between camera recording and command encoder finish |
-| [F1618](log/F1618.md) | 2026-12-20 | Check rewind across pause restart and results replay |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

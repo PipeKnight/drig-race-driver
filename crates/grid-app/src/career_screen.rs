@@ -3771,7 +3771,7 @@ fn write_next_profile(dir: &Path, cat: &Catalogue, labels: &Labels, career: &Car
     let livery = team_livery_line(cat, career, e);
     let dirt = career_dirt_line(cat, career, e);
     let damage = career_damage_line(cat, career, e);
-    profile = profile.replacen("[game]\n", &format!("[game]\n{reveal}{results}results_team = {team}\n{speech}{rival}{livery}{dirt}{damage}"), 1);
+    profile = profile.replacen("[game]\n", &format!("[game]\ncareer_event = {}\n{reveal}{results}results_team = {team}\n{speech}{rival}{livery}{dirt}{damage}", e.event_id), 1);
     crate::settings::write_replacing(&dir.join(PROFILE), profile).map_err(|err| err.to_string())?;
     log_line!(
         "drive_career version=1 event=go event_id={} race={} route={} laps={} grid={}",

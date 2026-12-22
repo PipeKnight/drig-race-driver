@@ -18,6 +18,9 @@ pub(crate) fn start_driving(
     mut driver_aids: grid_tools::source_vehicle::assists::Assists,
     ai_settings: &grid_tools::ai_pacing::Settings,
     ai_characteristics: &Option<PathBuf>,
+    opponent_drivers: &[Option<i32>],
+    teammate: Option<usize>,
+    career_event: Option<i32>,
     ai_format: Option<&str>,
     body_events: &Option<settings::Private>,
     contacts: &Option<Vec<u8>>,
@@ -78,6 +81,7 @@ pub(crate) fn start_driving(
         200679,
     )?;
     println!("drive_car car={player_car} label={:?}", player_car.label());
+    let player_aids = driver_aids;
     // The autopilot is an AI driver: it drives with the AI's aids, not the player's.
     let driver_aids = if drive_ticks.is_some() && crate::settings::diagnostics().autopilot {
         grid_tools::source_vehicle::assists::Assists::ai(driver_aids.damage)
@@ -172,14 +176,32 @@ pub(crate) fn start_driving(
             }
             let ai = by_model[player_car].clone();
             let car_ai: Vec<AiData> = field[1..].iter().map(|m| by_model[m].clone()).collect();
-            let difficulty = ai_settings.difficulty;
+            // The event's and each car's difficulty; the virtual results below
+            // take only the star level of the plain ratio (docs/AI_DRIVER_PORT.md).
+            let ratio = ai_settings.difficulty;
+            let cars: Vec<&str> = field.iter().map(|m| m.stem()).collect();
+            let difficulties = grid_tools::ai_difficulty::Field::load(
+                root,
+                grid_tools::ai_difficulty::Race {
+                    event: career_event,
+                    format: ai_format.unwrap_or("single_race"),
+                },
+                ratio,
+                &cars,
+                &player_aids,
+                opponent_drivers,
+                teammate,
+            )?;
+            let difficulty = difficulties.event;
+            println!("{difficulties}");
             let parameters = Parameters::new(&ai, difficulty, |_| 1.)?;
-            let characteristics = match &ai_characteristics {
-                Some(path) => grid_tools::ai_driver::read_characteristics(
-                    &grid_formats::game_fs::read_to_string(path)?,
-                )?,
-                None => Vec::new(),
-            };
+            // Each opponent's own driver in the game's database, else row k of
+            // the characteristics file (docs/AI_DRIVER_PORT.md).
+            let skills = grid_tools::ai_skills::Field::load(
+                root,
+                opponent_drivers,
+                ai_characteristics.as_deref(),
+            )?;
             // A fresh base every race; fixed in a scripted run or by the
             // override (crate::ai_seed, docs/START_FORMATION.md §4).
             let ai_seed = crate::ai_seed::RaceSeed::choose(
@@ -188,29 +210,15 @@ pub(crate) fn start_driving(
                 crate::ai_seed::fresh,
             );
             ai_seed.log("race");
-            // Opponent k uses driver row k (row 0 is the player's slot).
             let drivers = (0..n)
                 .map(|i| -> Result<AiDriver, String> {
-                    let row = characteristics.get((i + 1) % characteristics.len().max(1));
-                    let p = Parameters::new(&car_ai[i], difficulty, |name| {
-                        row.and_then(|r| r.get(name).copied()).unwrap_or(1.)
-                    })?;
+                    let p = Parameters::new(&car_ai[i], difficulties.car(i + 1), |name| skills.value(i + 1, name))?;
                     Ok(AiDriver::new(p, ai_seed.driver(i)))
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            let mistakes = (0..=n)
-                .map(|k| {
-                    characteristics
-                        .get(k % characteristics.len().max(1))
-                        .and_then(|r| r.get("mistakes").copied())
-                        .unwrap_or(1.)
-                })
-                .collect();
-            if !characteristics.is_empty() {
-                println!(
-                    "drive_ai_characteristics drivers={} source=private-table",
-                    characteristics.len()
-                );
+            let mistakes = (0..=n).map(|k| skills.value(k, "mistakes")).collect();
+            if let Some(line) = skills.log_line(n) {
+                println!("{line}");
             }
             println!(
                 "drive_opponents enabled=true count={n} world=shared car_contacts=two-body driver=original-ai-port difficulty={difficulty} deformation={}",
@@ -239,7 +247,7 @@ pub(crate) fn start_driving(
                     let standings = grid_tools::race::Standings::new_run(&ai.line, start, finish, &positions);
                     if let Some(format) = touge
                         && let Some(estimator) = grid_tools::virtual_race::free_run_estimator(
-                            root, route.path(), format.pool(), difficulty,
+                            root, route.path(), format.pool(), ratio,
                         )?
                         && let Some(line) = grid_tools::race::run_estimate_line(root, route, progress.total_distance)?
                     {
@@ -258,7 +266,7 @@ pub(crate) fn start_driving(
                     .with_estimator(grid_tools::virtual_race::circuit_estimator(
                         root,
                         route.path(),
-                        difficulty,
+                        ratio,
                         demolition,
                     )?);
                     match race_limit {

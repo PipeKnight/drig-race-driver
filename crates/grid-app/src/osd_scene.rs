@@ -266,13 +266,13 @@ pub(crate) fn font(f: osd::Font) -> Font {
 /// Advance for a character the font lacks (em, AUTHORED).
 const MISSING: f32 = 0.35;
 
-/// Glyph meshes of `text` in a text node's box (local x0..x1, y0..y1) with
-/// the font's metrics: the box spans the font's descender to ascender [I],
-/// glyphs sit on the baseline by their bearings with kerning [D metrics],
-/// aligned left, right or centre by where the box sits around its origin [I].
-fn layout(font: &Font, text: &str, x0: f32, x1: f32, y0: f32, y1: f32) -> osd::Mesh {
-    let em = (y1 - y0).max(1e-3) / (font.ascender - font.descender).max(0.1);
-    let chars: Vec<char> = text.chars().collect();
+/// The em size of a text box whose height spans the font's metrics.
+fn em(font: &Font, y0: f32, y1: f32) -> f32 {
+    (y1 - y0).max(1e-3) / (font.ascender - font.descender).max(0.1)
+}
+
+/// The summed advances and kerning of a line (em).
+fn advance(font: &Font, chars: &[char]) -> f32 {
     let step = |i: usize| -> f32 {
         let Some(g) = font.glyphs.get(&chars[i]) else {
             return MISSING;
@@ -280,7 +280,24 @@ fn layout(font: &Font, text: &str, x0: f32, x1: f32, y0: f32, y1: f32) -> osd::M
         let kern = chars.get(i + 1).and_then(|n| g.kerning.get(n)).copied().unwrap_or(0.);
         g.advance + kern
     };
-    let width: f32 = (0..chars.len()).map(step).sum::<f32>() * em;
+    (0..chars.len()).map(step).sum()
+}
+
+/// How much of a text box's width `text` takes, at most 1 (0x6A87E0 divides
+/// the laid-out width by the box's).
+fn fill(font: &Font, text: &str, [x0, x1, y0, y1]: [f32; 4]) -> f32 {
+    let chars: Vec<char> = text.chars().collect();
+    (advance(font, &chars) * em(font, y0, y1) / (x1 - x0).max(1e-3)).clamp(0., 1.)
+}
+
+/// Glyph meshes of `text` in a text node's box (local x0..x1, y0..y1) with
+/// the font's metrics: the box spans the font's descender to ascender [I],
+/// glyphs sit on the baseline by their bearings with kerning [D metrics],
+/// aligned left, right or centre by where the box sits around its origin [I].
+fn layout(font: &Font, text: &str, x0: f32, x1: f32, y0: f32, y1: f32) -> osd::Mesh {
+    let em = em(font, y0, y1);
+    let chars: Vec<char> = text.chars().collect();
+    let width = advance(font, &chars) * em;
     let eps = 1e-2 * (x1 - x0).abs().max(1.);
     let pen = if x0.abs() < eps {
         x0
@@ -672,6 +689,11 @@ impl Osd {
         {
             t.want = text.to_owned();
         }
+    }
+    /// How much of its box's width a text node's text takes (0 to 1).
+    pub fn text_fill(&self, node: &str) -> Option<f32> {
+        let t = self.texts.get(node)?;
+        Some(fill(&self.fonts[t.font], &t.want, t.bounds))
     }
     /// Moves a node by `offset` on top of its animated (or rest) translation.
     pub fn offset(&mut self, node: &str, offset: Vec3) {
@@ -1585,6 +1607,44 @@ mod tests {
         assert_eq!(from, "frontend/b_persistent.pssg");
         let (_, from) = cubes(&read, &[("frontend/b_garage_01.pssg", ["ref_garage_soft.dds", "ref_garage_sharp.dds"]), osd]).unwrap();
         assert_eq!(from, "frontend/b_garage_01.pssg");
+    }
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT purchased source"]
+    fn the_drift_hint_fits_its_box_and_stretches_the_pill() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let read = |p: &str| grid_formats::game_fs::read(root.join(p)).unwrap();
+        let bytes = read("Osd/dial2.pssg");
+        let tree = grid_formats::pssg::read_tree(&bytes).unwrap();
+        let loaded = osd::read_scene(&tree).unwrap();
+        let text_fonts = osd::text_fonts(&read("Osd/sceneconfig.xml")).unwrap();
+        let owner = loaded.nodes.iter().position(|n| n.id == "object/drift_message=drift_message").unwrap();
+        let under = |mut i: usize| loop {
+            match loaded.nodes[i].parent {
+                Some(p) if p == owner => break true,
+                Some(p) => i = p,
+                None => break false,
+            }
+        };
+        let piece = |name: &str| (0..loaded.nodes.len()).find(|&i| loaded.nodes[i].name() == name && under(i)).unwrap();
+        for name in ["message_pill_middle", "message_pill_left", "message_pill_right"] {
+            assert!(loaded.nodes[piece(name)].render.is_some(), "{name}");
+        }
+        let node = &loaded.nodes[piece("message_text")];
+        let mut b = [f32::MAX, f32::MIN, f32::MAX, f32::MIN];
+        for p in &node.render.as_ref().unwrap().mesh.positions {
+            b = [b[0].min(p[0]), b[1].max(p[0]), b[2].min(p[1]), b[3].max(p[1])];
+        }
+        let labels = crate::pause_menu::Labels::load(&root);
+        let text = labels.get("osd_drift_handbrake");
+        assert_ne!(text, "osd_drift_handbrake");
+        let face = read(&format!("frontend/fonts/{}", FONTS[text_fonts[node.name()] as usize]));
+        let face = font(osd::read_font(&grid_formats::pssg::read_tree(&face).unwrap()).unwrap());
+        let share = fill(&face, text, b);
+        let anim = loaded.animations.iter().find(|a| a.owner() == "object/drift_message=drift_message").unwrap();
+        println!("drift hint: {} characters fill {share:.3} of {b:?}; {} s, ranges {:?}", text.chars().count(), anim.duration(), anim.ranges);
+        assert!(share > 0.1 && share < 1., "{share}");
+        assert!(anim.duration() > 0. && !anim.channels.is_empty());
     }
 
     #[test]

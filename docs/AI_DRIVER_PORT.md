@@ -91,8 +91,8 @@ missing race-start factors. Milan with pacing: 14.0–17.1 m/s at 1 s (original 
 - ~~Stuck recovery (slow 2 s under throttle -> brake/reverse with opposite lock 1.5 s).~~
   Replaced in F301 by the recovered avoid, recovery, recover_tbone and retire-stuck paths
   (see "Avoid and recovery").
-- Random offsets draw from the per-driver MT19937 with an authored seed (row 356 c); characteristic values are 1.0 for every car
-  (the live player-slot set); difficulty is the live Normal 0.606. The braking-table grip is the
+- Random offsets draw from the per-driver MT19937 with an authored seed (row 356 c); characteristic values are 1.0 for a car
+  without a driver (the live player-slot set; see "Per-driver characteristics"); difficulty is the live Normal 0.606. The braking-table grip is the
   vehicle's 0x9AD500 every update since [F1433](../log/F1433.md) (it was a constant 2.0).
 - Not ported: alongside, overtake, block, avoidance (traction control and the AI ABS cap: F444),
   start-light reaction, choreographed mistakes, catch-up, drafting.
@@ -374,10 +374,20 @@ Read-only capture from the running original (PID 7208, the existing bounded VM_R
   Virtual_Performance.
 - Driver 0 (the player slot) is all 1.0. The other 11 drivers vary between 0 and 1 (e.g.
   driver 01: 0.7, 0.8, 0.8, 0.9, 0.5, 0.9, 0.8, 0.8).
-- The table is kept **private** in `local/ai-driver-characteristics.tsv` (game database values).
-  `grid-app --ai-characteristics PATH` (passed by the launcher when the file exists) and
-  `GRID_AI_CHARACTERISTICS` for `grid-opponent-race` feed them into the bilinear mappings.
-  Opponent k uses driver row k.
+- **Source** [D] ([F1679](../log/F1679.md)): `driver.ai_driver_id` (0x8347D0 in 0x409600) names a row of the
+  `ai_driver` table in the game's own `database.bin`; 0x407450 reads the eight columns by the names
+  at 0xDA83E8 and gives a human car 1.0 for all of them. 74 rows (Expert, Average, Reckless,
+  Technical...) serve all 703 drivers. The 11 captured opponents equal rows of that table exactly, so
+  the port needs no capture. The values stay in the player's installation: they are read at run time and
+  are not kept in this repository.
+- **Port:** `grid_tools::ai_skills` reads the row of each opponent's `driver.id` from the installed
+  game (series, Race Day series and career races name their drivers). It drives the bilinear
+  mappings, the mistakes choreographer and the drift estimates. The app prints
+  `drive_ai_characteristics drivers=N source=database ids=...`, and `grid-soak replay-log` reads the
+  ids back.
+- A car without a driver (a plain `opponents = N` race, demolition and both Touge menu races) uses
+  row k of `ai-driver-characteristics.tsv` when that local file exists (`--ai-characteristics PATH`,
+  `GRID_AI_CHARACTERISTICS` for the tools), else 1.0.
 
 Effect (headless, 2 laps):
 - 4 cars: flying laps 86.98 / 88.08 / 88.60 / 88.47 s; classification gaps +1.776 / +3.520 /
@@ -385,6 +395,31 @@ Effect (headless, 2 laps):
 - 8 cars: gaps to +8.000 s; 243 contact records.
 
 Without the table every car uses 1.0 as before.
+
+### Difficulty of the event and of each car (F1680)
+
+[D], read from 0x4037C0 (event) and 0x409600 (car); port `grid_tools::ai_difficulty`:
+
+- Event: base = `competition_format.ai_base_difficulty` (0.75 for `head_to_head`, `pro_touge` and
+  `midnight_touge`, 0 for the others); difficulty = base + (1 - base) x `difficulty.ai_ratio`. The
+  Touge formats at Normal therefore run at 0.9015 and not at 0.606. A head-to-head event uses the
+  `head_to_head` row whatever its own format is.
+- `pro_touge_champ` (event 45): ai_ratio x 0.75 when the player drives a "bos" vehicle and no other
+  entrant does.
+- The player's aids: Braking Assist off -0.025, Traction Control off -0.025, Stability Control off
+  -0.05. The arguments come from the profile options that 0x4CF0E0 copies (+0x3C `driveraid_brake`,
+  +0x34 `driveraid_traction`, +0x40 `driveraid_steering`; zero is off, as in `bonus_factor`
+  0x64A3F0). AUTHORED: the port's graded 25 % and 50 % aids count as on.
+- Not ported: a fourth deduction of 0.05 in career mode while the flag read by 0x628F20 is 0. Who
+  clears it is unknown (backlog row 555).
+- Car: the team-mate (type 1) gets +0.25 when the event's discipline is the driver's
+  `favourite_discipline_id`; a driver of a `primary_key` team (Ravenwest: drivers 489 and 490) gets
+  +0.5, except head-to-head. The result is clamped to 0..1.
+- Flashback stars, catch-up configs, the virtual results and prize money keep the plain ratio.
+- The app prints `drive_ai_difficulty version=1 ratio=.. event=.. cars=..` and `grid-soak replay-log`
+  reads it back. `[game] career_event` in the career's race profile names the event. The headless
+  tools `grid-opponent-race`, `grid-pro-touge` and the soak scenarios still run every car at Normal,
+  0.606.
 
 ## Race start (F298)
 

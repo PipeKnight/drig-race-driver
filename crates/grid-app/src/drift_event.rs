@@ -214,14 +214,9 @@ impl FreeRaceField {
         };
         let event = grid_tools::series::Event::prepare(root, series, route, Some(player), None, true, seed)?;
         let db = grid_tools::read_database(root)?;
-        let drivers = db.table("driver");
-        let ai_drivers = db.table("ai_driver");
         // 0x62B170: no AI driver record means the maximum performance (1).
         let performances = event.opponents.iter().map(|opponent| {
-            let id = opponent.driver?;
-            let driver = drivers?.rows().find(|r| r.int("id") == Some(id))?;
-            let ai_id = driver.int("ai_driver_id")?;
-            ai_drivers?.rows().find(|r| r.int("id") == Some(ai_id))?.float("Virtual_Performance")
+            grid_tools::ai_skills::of_driver(&db, opponent.driver?)?.get("virtual_performance").copied()
         }).map(|performance| performance.unwrap_or(1.)).collect();
         Ok(Self { opponents: event.opponents, performances })
     }
@@ -503,6 +498,11 @@ pub(crate) struct Board {
 }
 
 impl DriftEvent {
+    /// The player has not scored a drift yet (the start hint's condition).
+    pub fn undrifted(&self) -> bool {
+        self.entries.first().is_some_and(|e| e.scorer.ratings.iter().all(|r| r.count == 0))
+    }
+
     pub fn board(&self) -> Option<Board> {
         let e = self.entries.first()?;
         let s = &e.scorer;

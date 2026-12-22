@@ -768,6 +768,8 @@ pub struct HudView {
     pub yellow_flag: bool,
     /// The player's latest touge penalty (the penalty pill).
     pub penalty: Option<crate::touge_event::PenaltyPill>,
+    /// A drift event whose player has not scored a drift yet (0x6BD480).
+    pub undrifted: bool,
     pub show_lap: bool,
     pub show_position: bool,
     pub show_dials: bool,
@@ -809,8 +811,9 @@ impl LapStack {
 }
 
 /// The HUD's texts in the user's language table [D ids].
-const LABELS: [&str; 14] = [
+const LABELS: [&str; 15] = [
     "osd_lap", "osd_race", "osd_time", "osd_laptime", "osd_best", "osd_pb", "osd_wr", "osd_pos", "osd_GO", "osd_wrong_way", "kph", "mph", "osd_minor", "osd_major",
+    "osd_drift_handbrake",
 ];
 
 impl HudView {
@@ -932,6 +935,7 @@ fn frame(
         wrong_way: state.wrong_way.shown && !finished,
         yellow_flag: race.is_some_and(|o| o.yellow_flag),
         penalty: touge.and_then(|t| t.pill),
+        undrifted: drift.is_some_and(|d| d.undrifted()),
         show_lap: options.lap_timer,
         show_position: options.position && race.is_some(),
         show_dials: options.dials,

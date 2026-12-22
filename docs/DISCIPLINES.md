@@ -527,9 +527,10 @@ mark a `*`. grid-app and `grid-opponent-race` build the virtual race from the ro
 row of the event's format and the career rank 2 row of the AI difficulty's star level.
 AUTHORED / [I]: the free-race pool (not the career event's 100,000) because the port's launch
 options are free-race style; career rank 2 (the rank `flashback::AI_RATIOS` uses); the seed
-0x5EED in place of the clock for the race's own MT19937 (`series::Mt`); the skill is the characteristics
-table's `virtual_performance` when the private table is set, else 1.0 (0x62B170 without a driver
-row), and the player 1.0. Routes without a pool row (Donington GP) estimate 0, as the original
+0x5EED in place of the clock for the race's own MT19937 (`series::Mt`); the skill is the driver's own
+`Virtual_Performance` from the installed database (`grid_tools::ai_skills`), a car without a driver
+takes the local characteristics file's row or 1.0 (0x62B170 without a driver row), and the player
+1.0. Routes without a pool row (Donington GP) estimate 0, as the original
 without base results.
 
 ### 4.3 Flag touches and the collision filter (F367)
@@ -966,7 +967,7 @@ pre-results scene, or on the grid) was not traced.
     recorded in F1385 or its commit. The staging loads one more full car (the rival's NED and
     runtime) and plays the cinematic cameras; enabling it needs a phone check of memory and
     frame rate (row 85, the 40 FPS goal), not a code change beyond the gate.
-- [V] `drift_message` is the 5 s handbrake hint of drift formats 2–4 (docs/RACE_HUD.md); the
+- [V] `drift_message` is the 5 s handbrake hint of drift formats 2–4 (docs/RACE_HUD.md; ported, F1678); the
   battle position multiplier of format 2 has no writer found outside the scorer.
 
 **Port.**
@@ -975,7 +976,7 @@ pre-results scene, or on the grid) was not traced.
   `DriftEvent` of one car on the track plus the pool's other cars as virtual rivals (Long Beach:
   1); the player's race progress comes from a one-car `Standings` on the reset line; impacts from
   `Runtime::impacts_off_track` (no flag touches in the solo world, AUTHORED); at the finish the
-  player is banked and every rival estimated (skill 1.0 without the private table).
+  player is banked and every rival estimated (with its driver's own skill, 1.0 without a driver).
 - Race Day: the scored scene leads to automatic Full Replay when a
   recording exists, then the personal scoreboard. Continue returns to
   the garage without a field table. Use `tools/race_day_window_check.py`
