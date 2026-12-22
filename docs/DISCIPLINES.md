@@ -827,8 +827,11 @@ pre-results scene, or on the grid) was not traced.
   Another branch plays `TougeIntro` or `DemoDerbyHighlight`. Each goes to 0x47B0A0 on the
   object at game +0x50 [I: the cue player]. [D database.bin] The four drivers (Imamura,
   Kumakubo, Tanaka, Hara) start in career Drift GPs 12, 37, 46 and 59 only, so the named intros
-  belong to the career GP of row 182. [O] No file of the installation other than grid.exe holds
-  the cue names as text (packed or hashed), so the sounds are not located. Where the parked
+  belong to the career GP of row 182. [V] The cues are speech events in
+  `audio/audioEventSpeech.bin`, category `01_grd_highlights`: four recordings for `DriftGPIntro`, one
+  for each named cue, five for `TougeIntro`, four for `DemoDerbyHighlight`. 0x47B0A0 asks the speech
+  system for them (0x445220). Port: `speech_sound::IntroVoice` plays the Drift GP and Touge ones
+  since a137ee25d; the demolition line has no scene yet. Where the parked
   rival cars stand was not traced.
 - **Car placement traced (F1370) [D static].** StateDriftGPPreResults
   (name 0xCDE28C, type 0xE5CCC8 registered at 0xC752F0, vtable 0xCD9A10, factory 0x5AA560) has

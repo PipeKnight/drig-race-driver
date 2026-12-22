@@ -1582,6 +1582,20 @@ fn ambience_windows(root: &Path) -> Vec<String> {
             failures.push(format!("{name}: ambience or crowd does not return: rms {back:?}"));
         }
     }
+    // Backlog row 274: the race's end stops the cars, not the place and its stands. The
+    // results' EndOfRace mode takes the ambience and leaves the crowd.
+    app.world_mut().resource_mut::<time_trial::Trial>().solo_retired = true;
+    let over = window(&mut app, "race_over", 4, 0.);
+    if over.iter().any(|&v| v < 1e-4) {
+        failures.push(format!("race over: ambience or crowd is silent: rms {over:?}"));
+    }
+    let mut post = post_race::PostRace::new(pause_menu::Variant::TestDrive);
+    post.stage = post_race::Stage::Results;
+    app.insert_resource(post);
+    let [ambience, crowd] = window(&mut app, "results", 6, 0.);
+    if ambience > over[0] * 0.05 || crowd < 1e-4 {
+        failures.push(format!("results: ambience {ambience:.5}, crowd {crowd:.5}"));
+    }
     failures
 }
 

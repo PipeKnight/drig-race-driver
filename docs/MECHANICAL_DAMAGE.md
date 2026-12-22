@@ -118,7 +118,8 @@ Components use 0.05 / 0.4 / 0.75 (CAFE60, CB22A4, CAFE64); wheels use the global
 FUN_0050A200 is a related per-component "health" getter, 1 − round(level × 100)/100, for eight types
 (engine temperature, gearbox, driveshaft, exhaust, radiator, suspension mean, wheels+brakes mean, turbo);
 no reference to it was found. The other level readers are car presentation: engine steam and smoke
-(453C50, engine ≥ threshold), gear-damage clunk on shifts (43BED0), turbo misfire (44D840), brake
+(453C50, engine ≥ threshold), gear-damage clunk on shifts (43BED0), turbo misfire (44D840; ported,
+AUDIO_RESEARCH.md §54), brake
 glow (453A70), a total-damage percentage (424650) and the network sync packer (91D4B0).
 
 Port: `mechanical_damage::indicators` (unit-tested) and grid-app `damage_hud`. AUTHORED presentation:

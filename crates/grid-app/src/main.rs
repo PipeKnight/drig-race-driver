@@ -141,6 +141,7 @@ mod camera_noise;
 mod camera_spring;
 mod fe_world;
 mod garage_menu;
+mod garage_sound;
 mod garage_world;
 mod race_start;
 mod fe3d;

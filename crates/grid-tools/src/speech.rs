@@ -3525,6 +3525,25 @@ mod tests {
 
     #[test]
     #[ignore = "requires the purchased GRID installation (GRID_GAME_ROOT)"]
+    fn the_scripted_intro_cues_have_shipped_recordings() {
+        let root = std::path::PathBuf::from(std::env::var("GRID_GAME_ROOT").unwrap());
+        let bank = Bank::parse(&std::fs::read(root.join("audio/audioEventSpeech.bin")).unwrap()).unwrap();
+        for cue in [
+            "DriftGPIntro", "DriftGPIntro_Youichi", "DriftGPIntro_Madoka",
+            "DriftGPIntro_Nobushige", "DriftGPIntro_Kazuhiro", "TougeIntro",
+        ] {
+            let speech = bank.speeches.iter().find(|s| s.name == cue).expect(cue);
+            assert!(!speech.variations.is_empty(), "{cue}");
+            for file in &speech.variations {
+                let line = Line { message: cue.into(), folder: speech.folder.clone(), file: file.clone(), pa: false };
+                let path = line.path(&root, "en");
+                assert!(path.metadata().is_ok_and(|m| m.len() > 2), "{}", path.display());
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the purchased GRID installation (GRID_GAME_ROOT)"]
     fn purchased_rules_play_the_lapping_lines() {
         // 0.07 laps ahead on the track: `dontWorryCarAhead`.
         let played = lapping_lines(|_| 0.07, 60.);

@@ -1075,6 +1075,9 @@ fn advance(world: &mut World) {
     if let Some(mut parts) = world.get_resource_mut::<crate::collision_sound::PartSeparations>() {
         parts.0.clear();
     }
+    if let Some(mut parts) = world.get_resource_mut::<crate::collision_sound::LooseParts>() {
+        *parts = default();
+    }
     let reached = world.resource::<crate::Driving>().runtime.ticks;
     if result.is_ok() && reached < pending.target {
         return;

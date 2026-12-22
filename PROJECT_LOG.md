@@ -206,6 +206,12 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1703](log/F1703.md) | 2026-12-22 | Crowd and ambience go on behind the wreck and results screens |
+| [F1702](log/F1702.md) | 2026-12-22 | The loading screen, garage and results sounds |
+| [F1701](log/F1701.md) | 2026-12-22 | The port's side of the whole-mix comparison is prepared |
+| [F1700](log/F1700.md) | 2026-12-22 | The garage has its ambience |
+| [F1699](log/F1699.md) | 2026-12-22 | Stalling, the starter and turbo misfires |
+| [F1698](log/F1698.md) | 2026-12-22 | Loose parts rattle and slam, and the rival intro lines were already there |
 | [F1697](log/F1697.md) | 2026-12-22 | AI retire lines and the pull-over side |
 | [F1696](log/F1696.md) | 2026-12-22 | AI cars steer unassisted, as in the original |
 | [F1695](log/F1695.md) | 2026-12-22 | How a retired car leaves the race: classification chain and class places |
@@ -260,12 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1646](log/F1646.md) | 2026-12-22 | Virtual race generator |
 | [F1645](log/F1645.md) | 2026-12-21 | Archive four cold items of local/ to the HSE cloud |
 | [F1644](log/F1644.md) | 2026-12-21 | Measure 1440p frame rates with static and dynamic car reflections |
-| [F1643](log/F1643.md) | 2026-12-21 | Keep automatic car reflections with Vulkan and capture the Washington crash on Ultra |
-| [F1642](log/F1642.md) | 2026-12-20 | Reduce cockpit transition cost and record Windows and Android frame-time trials |
-| [F1641](log/F1641.md) | 2026-12-21 | Identify duplicate spectators and pose loss in the Washington film |
-| [F1640](log/F1640.md) | 2026-12-21 | Trace Washington spectator lighting shadows and motion |
-| [F1639](log/F1639.md) | 2026-12-21 | Replay wind motion at the displayed race time |
-| [F1638](log/F1638.md) | 2026-12-21 | Refresh the Washington crowd in the README and check the extended 4K capture |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -9,7 +9,7 @@
 //! the A23B70 distance law. Presentation only.
 use crate::{
     collision_audio::{Curve, read_infos},
-    hud_audio::{Sound, wip_sound},
+    hud_audio::{Sound, bank_sound},
     route::Route,
     speaker_pan::{Gains, MAX_CHANNELS},
 };
@@ -98,9 +98,18 @@ impl AutoPlay {
         let audio = root.join("audio");
         let banks = read(&audio.join("autoplaybanks.bin"))?;
         let Some(bank) = Self::bank_of(&banks, name)? else { return Ok(None) };
-        let data = read(&audio.join(format!("{bank}.WIP")))?;
+        let dictionary = read(&audio.join("CMSamples.dic"))?;
+        // The garages' banks are ADPCM (WIA), the tracks' PCM (WIP).
+        let extension = audio_dictionary::read(&dictionary)
+            .map_err(|e| format!("{e:?}"))?
+            .banks
+            .iter()
+            .find(|b| b.name.eq_ignore_ascii_case(&bank))
+            .map_or("WIP", |b| b.extension)
+            .to_owned();
+        let data = read(&audio.join(format!("{bank}.{extension}")))?;
         Self::parse(
-            &read(&audio.join("CMSamples.dic"))?,
+            &dictionary,
             &banks,
             &read(&audio.join("CollisionInfos.bin"))?,
             name,
@@ -119,7 +128,7 @@ impl AutoPlay {
             .map(str::to_owned))
     }
 
-    /// `data`: the AutoPlay's WIP bank.
+    /// `data`: the AutoPlay's bank file.
     pub fn parse(dictionary: &[u8], banks: &[u8], infos: &[u8], name: &str, data: &[u8]) -> Result<Option<Self>, String> {
         let dictionary = audio_dictionary::read(dictionary).map_err(|e| format!("{e:?}"))?;
         let mut sounds = Vec::new();
@@ -179,7 +188,7 @@ impl AutoPlay {
             let sound = index.and_then(|i| match decoded.get(&i) {
                 Some(&k) => Some(k),
                 None => {
-                    let s = wip_sound(bank, i, data).ok()?;
+                    let s = bank_sound(bank, i, data).ok()?;
                     sounds.push(s);
                     decoded.insert(i, sounds.len() - 1);
                     Some(sounds.len() - 1)

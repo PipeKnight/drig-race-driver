@@ -8,6 +8,12 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1703](F1703.md) | 2026-12-22 | Crowd and ambience go on behind the wreck and results screens |
+| [F1702](F1702.md) | 2026-12-22 | The loading screen, garage and results sounds |
+| [F1701](F1701.md) | 2026-12-22 | The port's side of the whole-mix comparison is prepared |
+| [F1700](F1700.md) | 2026-12-22 | The garage has its ambience |
+| [F1699](F1699.md) | 2026-12-22 | Stalling, the starter and turbo misfires |
+| [F1698](F1698.md) | 2026-12-22 | Loose parts rattle and slam, and the rival intro lines were already there |
 | [F1697](F1697.md) | 2026-12-22 | AI retire lines and the pull-over side |
 | [F1696](F1696.md) | 2026-12-22 | AI cars steer unassisted, as in the original |
 | [F1695](F1695.md) | 2026-12-22 | How a retired car leaves the race: classification chain and class places |

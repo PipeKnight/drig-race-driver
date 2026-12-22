@@ -96,7 +96,7 @@ Contents: [Process: log, indexes, pre-push, release, builds and disk](#process-l
 | [read_reference_vehicle_state.ps1](read_reference_vehicle_state.ps1) | Bounded read-only indexed render-component survey. | [VEHICLE_STATE](../docs/VEHICLE_STATE.md) |
 | [restart_grid_reference.ps1](restart_grid_reference.ps1) | (no header comment) | [AUTOSAVE_INPUT](../docs/AUTOSAVE_INPUT.md) |
 | [resume_reference_suspended_thread.ps1](resume_reference_suspended_thread.ps1) | One guarded recovery of an observed suspended thread in the owned private game. | [LIVE_SPAWN_CAPTURE](../docs/LIVE_SPAWN_CAPTURE.md) |
-| [run_grid_macro.ps1](run_grid_macro.ps1) | (no header comment) | [MACRO_SETUP](../docs/MACRO_SETUP.md) |
+| [run_grid_macro.ps1](run_grid_macro.ps1) | (no header comment) | [CAPTURE_BACKLOG](../docs/CAPTURE_BACKLOG.md) |
 | [start_race_capture.ps1](start_race_capture.ps1) | (no header comment) | [REFERENCE_RACE](../docs/REFERENCE_RACE.md) |
 | [summarize_deformation_capture.py](summarize_deformation_capture.py) | Summarize bounded private deformation captures and paired byte stability. |  |
 | [summarize_live_impact.py](summarize_live_impact.py) | Summarize bounded debugger entry/return evidence without printing raw captures. | [DEFORMATION_GRID](../docs/DEFORMATION_GRID.md) |
@@ -258,6 +258,7 @@ Contents: [Process: log, indexes, pre-push, release, builds and disk](#process-l
 
 | File | What it does | Doc |
 |---|---|---|
+| [audio_band_compare.py](audio_band_compare.py) | Compare the tone of two recorded mixes band by band, segment by segment (row 217). | [AUDIO_RESEARCH](../docs/AUDIO_RESEARCH.md) |
 | [audio_health_check.py](audio_health_check.py) | Check a recorded mix for overs, DC, clicks and dropouts; prints a verdict per file. | [AUDIO_RESEARCH](../docs/AUDIO_RESEARCH.md) |
 | [audio_spatial_check.py](audio_spatial_check.py) | Check a GRID_AUDIO_RECORD capture: placement of opponents and impacts, and choppiness. | [AUDIO_RESEARCH](../docs/AUDIO_RESEARCH.md) |
 | [audio_voice_check.py](audio_voice_check.py) | Match a grid-app recording's energy to the voices it logged; prints a verdict per recording. | [AUDIO_RESEARCH](../docs/AUDIO_RESEARCH.md) |
@@ -615,7 +616,7 @@ description is the first header found. Rows with a single file are validators wi
 | graphics_audit_all | Runs `grid-app --graphics-audit` (docs/GRAPHICS_AUDIT.md) over every route folder with a track.jpk, or the routes given after OUT: one folder per route (materials.tsv, … | [graphics_audit_all.sh](graphics_audit_all.sh) | [GRAPHICS_AUDIT](../docs/GRAPHICS_AUDIT.md) |
 | ground_placement | Conditional original numeric placement versus Rust using controlled plane queries. | [build_ground_placement_probe.cmd](build_ground_placement_probe.cmd), [probe_ground_placement.c](probe_ground_placement.c), [validate_ground_placement.py](validate_ground_placement.py) | [GROUND_PLACEMENT](../docs/GROUND_PLACEMENT.md) |
 | ground_queries | Independent plane/projected-barycentric checks against original VCQTC bytes. | [validate_ground_queries.py](validate_ground_queries.py) | [GROUND_QUERIES](../docs/GROUND_QUERIES.md) |
-| hud_window_check | Interactive window check of the race OSD after a window resize mid-race (F737, F742): the OSD and the smoke's reduced depth must follow the new size. | [hud_window_check.py](hud_window_check.py) | [FIDELITY_BACKLOG](../docs/FIDELITY_BACKLOG.md) |
+| hud_window_check | Interactive window check of the race OSD after a window resize mid-race (F737, F742): the OSD and the smoke's reduced depth must follow the new size. | [hud_window_check.py](hud_window_check.py) | [RACE_HUD](../docs/RACE_HUD.md) |
 | image_ab_compare | Matched image A/B of two capture folders (flag-NNN.png or frame-NNN.png, paired by index; usage -Off DIR -On DIR -Out DIR): per frame, the fraction of pixels whose max … | [image_ab_compare.ps1](image_ab_compare.ps1) | [NIGHT_LIGHTS](../docs/NIGHT_LIGHTS.md) |
 | install | Install the repository's git hooks once per clone (docs/TOOLCHAIN.md "Git hooks"). | [hooks/install.py](hooks/install.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | keep_awake | Temporarily prevent automatic system sleep with a renewable, expiring Windows power request. | [keep_awake.ps1](keep_awake.ps1) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |

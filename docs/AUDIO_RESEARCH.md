@@ -41,7 +41,8 @@ Banks (`CMSamples.dic`, 124 banks / 2,858 samples) **[O]**:
 | Ambience | `loc_{europe,japan,milan,usa,yoko}.WIP`, `autoplaybanks.bin` | ambience/race-ambience/wind/insect loops, one-shot birds, planes, distant |
 | HUD | `audiohud.WIP`, `fe_fx.WIP`, `FEMappings.bin` | countdown, race lights, drift combo/score, flashback, results screens; front-end UI |
 | Speech | `speech/<lang>/`, `eventSpeech.bin`, `audioEventSpeech.bin` | team radio / spotter events |
-| Music | `Music/music01–08.WIM`, `raceend.WIM`, `replay1–2.WIM`, `femusic*.WIO`, `gar_level1–5.WIA` | race, race end, replay, front end, garage |
+| Music | `Music/music01–08.WIM`, `raceend.WIM`, `replay1–2.WIM`, `femusic*.WIO` | race, race end, replay, front end |
+| Garage ambience | `gar_level1–5.WIA` | garage bed and one-shots (§56) |
 | Mix | `GroupModeVolumes.bin`, `effects.bin` | group levels per mode and camera (§2); effects presets (not decoded here) |
 
 ## 2. The group mix [O]
@@ -635,7 +636,7 @@ characteristics), before → after:
 - side/front/back one-shots 18 → 21;
 - at most 3 one-shots per tick, none roof.
 
-**Request cap [O, not ported].** 42D580 queues a one-shot only while manager +0x5B4C is
+**Request cap [O, not ported; §17.1].** 42D580 queues a one-shot only while manager +0x5B4C is
 below 15, and increments it. No reset or decrement was found by displacement search (only
 the constructor zeroes it), so its lifetime is open. It is not ported; per-variety cooldowns
 keep the port well below 15 at a time.
@@ -818,7 +819,8 @@ launched.
   mode is StartLine: a restart from the results fades back over 1.5 + 1.5 s.
 - Port: `mix_mode` sets EndOfRace while the app's post-race stage is Results or a
   confirmation over it; the stats screen, drift scoreboard and wreck screen stay in the
-  previous mode [I: their flow nodes lie outside the EndOfRace state]. Test: the EndOfRace
+  previous mode [I: their flow nodes lie outside the EndOfRace state]. Crowd and ambience
+  go on at a race freeze since §57. Test: the EndOfRace
   part of `crashed_ducks_the_engine_and_returns`. Not heard.
 
 ## 14. Kick-ups (F498)
@@ -925,9 +927,10 @@ called at 458C84 for the player only), A69820; Yaw/Pitch curves in worktree `loc
   logs an error with the part index. The table's writer is 410350 (§17.3, row 209; the
   earlier "no static writer" came from scans for the table base only).
 - [O] 43BF50(pos): slot 9 of the car's ImpactVariety table (+24) at x = |car velocity|
-  (+A480), no cooldown, group slot +18 (Wheels). Its caller and the slot's variety were not
-  traced.
-- Port: the separation sounds (§17.3, row 312); dangling and slam are not ported.
+  (+A480), no cooldown, group slot +18 (Wheels). The slot's variety is FlappingWheels (manager
+  +0x94). Its only caller is 448BC0, which has no caller and no pointer in the image: dead code in
+  the shipped game [D static], so there is nothing to port (row 219).
+- Port: the separation, dangling and slam sounds (§17.3, row 312).
 
 ### 17.3 Part separation, dangling and slam tables; the glass slots (row 209)
 
@@ -999,11 +1002,24 @@ every write or `lea` with a displacement in +0x9700..+0xA2B8 (121 hits), and eve
   and the mirrors have none, as in the original. [I] The place is the part's bounds centre (the
   car's origin for a part without bounds), not record +0x30. Tests: `a_part_that_comes_off_plays_its_separation_info_once_per_cooldown`, and
   `shipped_collision_data_and_listener` checks that every table info exists.
-- [O] The dangling gate: 9FF4F0 calls +7C04 (44E0E0 → 44D9D0, the call at 9FFE64) for every
-  part whose state is not 4 or 5 (`seta` at 9FFBF9), attached parts included. 44E0E0 checks only
-  the car-audio object, and 44D9D0 reads the part's body (record +0x64) through A69630
-  (`[ecx+8]`, no null check). So either an attached part holds a body there, or something not
-  seen statically keeps body-less parts away. Not traced; it decides which parts rattle.
+- The dangling gate [D static]: 9FF4F0 walks the part records (stride 0x2E0 from +0x8F0: id +0x24C,
+  state +0x58, body +0x64) and calls +7C04 (44E0E0 → 44D9D0) for each one not in state 4 or 5.
+  An attached part has no record: 9DC270 takes a free record (id 0xEA) or adds one (+0x888) only
+  when a part leaves state 0, and gives it back when the part returns to state 0. A hinged part
+  (state 2) has a body from 9DB0E0. So exactly the hinged parts rattle, every update.
+- Slam [D static unless marked]: 44D9D0 also registers the part's joint once (4490A0, flag
+  +A4D9 + part: A69320 finds the body's joint, A7E200 stores the callback 43D870). 43D870 passes the
+  event's impulse (+0x18) to 43C0C0 when its byte +0x10 is set, and 43C0C0 plays the +9F0C info at
+  impulse / mass (A69370) from the info's minVel (+0x54) on, cooldown on. Which joint event sets the
+  byte was not found; [I] the hinge reaching its stop.
+- Port (row 312, F1698): both, for every car. `damage_parts` queues each hanging part's
+  centre and each hit of its swing against a stop in `collision_sound::LooseParts`; the next
+  collision tick plays them through `Listener::dangling` (x from `Listener::shaken`) and
+  `Listener::slam`. The swing itself is authored, so the slam speed is the speed its stop takes from
+  the part's centre, not a joint impulse [I]. Per tick, not per frame [I]. Exhausts 0x1F and 0x22 and
+  wing 0x57 have no dangling info, as in the original; the port has no spoiler part. Tests:
+  `loose_parts_rattle_when_the_car_is_shaken_and_slam_at_their_stop`,
+  `a_swinging_part_reports_the_speed_its_stop_takes`. Not heard.
 - Port (row 347, F1454): the tumble loop, every car. `Listener::tumble` keeps each car's level
   (454560's steps in the air, 457BE0's −0.05 on the ground, held otherwise), and
   `collision_sound::tick` loops `TUMBLE` (ParticulateGlass) at the carsetup Cockpit offset on
@@ -1022,7 +1038,7 @@ every write or `lea` with a displacement in +0x9700..+0xA2B8 (121 hits), and eve
   (the paused race keeps its own); several ticks crossed in one frame step through interpolated
   inputs (`damage_audio::Input::toward`). The levels follow the replay level every frame. The
   landing keeps coming from the recorded one-shots. A jump of the replay starts the loops again.
-- Not ported: dangling and slam (row 312); row 209 keeps the headlight check.
+- Row 209 keeps the headlight check.
 
 ### 17.1 The 42D580 queue is network replication (F505)
 
@@ -1477,9 +1493,8 @@ the focused car plays at x = 1 (−11 dB, pitch 1.1) and the others at x = 0 (�
 - `mech_audio::Backfire` (451260) and `mech_audio::Turbo` (416BC0 and the rest of 44D840) in the
   player's mixer; `Voices` gained loops (the sample's loop flag), caller-set level and pitch
   (435690/444280) and stop (A23350). `Levels` carries four groups.
-- Not ported: the exhaust flames (+0x21DC), the misfire (no engine damage reaches the audio),
-  vehicle +0x1860, opponents' backfires (they have no mechanical voices). 422CA0 and 414C70
-  followed in §54.
+- Not ported: opponents' backfires (they have no mechanical voices). 422CA0 and 414C70 followed in
+  §54, the misfire and vehicle +0x1860 too. +0x21DC is the exhaust flame, a visual effect.
 
 ## 24. The gear whine ported (F578)
 
@@ -1775,7 +1790,7 @@ wheels' damage [I: wheel order]), s = 9961D0(6).
   - a new segment resets the state and stops the loops.
 - [I] Two simplifications:
   - 453DA0's playing one-shot is updated by 44F160 in the original. The port instead blocks a new one for the variety's longest sample length.
-  - [+0xA494] +0xD8, which silences the engine loop, is not traced and stays clear.
+  - [+0xA494] +0xD8, which silences the engine loop, is the stall latch of 436640 (§54). The port reads the same comparison from the vehicle; a replay takes it from a stopped engine.
 - Not ported: the per-frame rates (the original runs these per rendered frame; the port per 16 ms tick); opponents (the original has none).
 
 **Shipped thresholds [O]** (asset test `shipped_damage_sounds_load`). SuspensionUp Soft/Med/Hard:
@@ -1862,6 +1877,9 @@ combo timer, and the port does not show that group.
   medium; the full spotter is several pushes. The rule engine and parameters: docs/SPEECH_AUDIO_RESEARCH.md (F594).
 
 ## 29. Loops held after the race end, a wreck or a pause (backlog row 95)
+
+Since 2026-12-22 the crowd and the ambience are no longer silenced by a race freeze (§57); the car
+voices still are.
 
 30 October 2026, Claude Code (car-series; owner report F639: after critical damage and the race
 end, the sound can freeze in its last state and loop until exit). Static and offline; GRID was
@@ -3318,6 +3336,23 @@ voice log so that a recording can say which voice made which sound.
   louder, with relatively 5–6 dB more low bass and 4–10 dB less treble. The car, driving and
   camera differ, so this is a lead, not a finding. Queued: a car- and camera-matched band
   comparison.
+- **Bands with the car, the field and the camera matched [O] (row 217, 2026-12-22).** The port as a
+  Lacetti at Donington Park, start 12 of 12, chase camera, stereo, effects 100, speech 0, 39 s of
+  autopilot racing, against the loud parts of the original's c2 (13-26.5 s), c3 (34-43 s) and c6
+  (18-29 s, all +40 dB). "Tone" is the band's difference after the difference of the full level.
+
+  | Band | Original (c2 / c3 / c6) | Port, 12-51 s | Tone |
+  |---|---|---|---|
+  | full | -14.6 / -14.5 / -14.8 | -13.2 | |
+  | 40-150 Hz | -27.6 / -28.1 / -28.0 | -25.7 | about +1 dB |
+  | 150 Hz-1 kHz | -16.0 / -15.9 / -16.1 | -13.8 | about +1 dB |
+  | 1-6 kHz | -21.3 / -21.2 / -21.7 | -25.5 | -5 to -6 dB |
+  | above 6 kHz | -38.5 / -38.8 / -39.0 | -40.8 | -3 to -4 dB |
+
+  **Limit [I].** The original played its music at 100 and the port had none, so the missing 1-6 kHz
+  may be the music. The driving differs too. The low-bass difference of 5-6 dB in the bullet above
+  is mostly gone with the camera matched. CAPTURE_BACKLOG row 44 describes the run that settles
+  it: the original without music, in separate parts. `tools/audio_band_compare.py` prints the table.
 - **The spatial check judged HRTF on the wrong band [O] (row 177, 2026-12-10).** A head-related
   filter gives little level difference between the ears below about 1.5 kHz, where most of the
   engine energy sits; it places those sources by time difference, which a level correlation
@@ -3490,9 +3525,10 @@ passes its second argument through, and `play_ui_sample` (0x470A60) passes its t
   `raceintro_cam_move_slow` (0x597E30). All of these pass flag 1. The `left_right_slow`,
   `right_left_slow`, `left_feint` and `right_feint` names the walker sends for three- and
   four-slot steps go to the camera, [I] as animation events, not samples.
-- Port: none of the flagged sounds is ported (backlog rows 214, 224), so nothing in the port
-  needs the flag yet. A port of the intro samples sets it and stops the flagged voices on those
-  two events through the shared `hud_audio::Player`.
+  The nomination `race_intro_choose_speech_queue` always sets the queue length to 1 (0x6AEB66) and
+  the walker acts only for 0 < i < length, so its shot steps, and their 1shot and fast plays for
+  later cars, never run in the released game.
+- Port: `hud_audio::Player` keeps the flag; the race intro does not send its samples yet (§55).
 
 **Data [V: FEMappings, CMSamples bank `audiohud`, 40 kHz].**
 
@@ -3780,6 +3816,15 @@ the same physics trace both times; RMS level with the port minus the level witho
 | Lift at the end of the pull | +6.6 to +7.3 dB | +5.9 dB | +5.6 dB |
 | Downshifts 5-4 to 2-1 while braking | +2.8 to +8.6 dB | +5.1 to +6.9 dB | +4.9 to +5.9 dB |
 
+Against full throttle just before the lift, the same renders give (RMS, engine voice alone):
+
+| After the lift | Without the port | With it |
+| --- | --- | --- |
+| 0.02-0.24 s | -10.6 dB | -3.7 dB |
+| 1.2-1.5 s | -11.9 dB | -6.3 dB |
+
+So the engine gets quieter on a lift, but by about half as many decibels as before.
+
 The louder idle comes from the first frames: the constructor (0x4223D0 with 0x422470) starts the
 displayed RPM +0x4C and the lift +0x330 at 0, the RPM jumps to idle, and the jump counts as load. The
 port starts from the same zeros, also after a restart or a Flashback [I: the original builds the
@@ -3788,5 +3833,138 @@ controller anew there]. The lift is gone after about 7 s of idling.
 The downshift figures contain the overrun lift that is still fading from the end of the pull. No
 clipped samples or failed blocks. Nobody has listened to it.
 
-**Still open** (row 210): 0x436640 (the stall and start samples), the misfire of a damaged engine,
-the exhaust flames +0x21DC and vehicle +0x1860. The port has no state for any of the four.
+**Stall, starter and misfire [D static].** Ported on 2026-12-22 (rows 210, 219).
+- 0x436640 runs on the engine controller (car audio +0x8F10, called at 0x4586CF through 0x451770). When
+  the engine speed (+0x1894) falls below the running minimum (+0x17A8) it plays `stall` once and sets
+  the latch +0xD8. While the latch is set and the starter turns (+0x1860), `start` loops. Both come
+  from the car's own mechanical bank, at 0 dB and pitch 1. The latch also silences the damaged-engine
+  loop of §17.
+- 0x44D840: while the starter turns, the turbo's inputs are 0. A damaged turbo (component 1, vehicle
+  +0xCDF4) drops its boost demand in `rand % 1000 < 100 · damage²` of the frames.
+- Port: `engine_audio_continuous::Mixer`. The loops of a stopped engine now fade out over 10 ms while
+  the car's other sounds go on; before, a stopped engine muted the whole car voice. The latch starts
+  set, so a car placed with its engine at rest does not stall [I]. The original mutes `start` in a car
+  rotating at 5 rad/s or more; the port does not.
+- When it can be heard: the simulation holds an idling engine above its minimum, so a stall needs a
+  hard stop or spin in gear, or a car that is out. Collisions do no turbo damage with the shipped
+  `standard.hdm` (`damageScale` 0, MECHANICAL_DAMAGE.md), so the misfire is probably never heard.
+- A replay has neither the starter nor the turbo damage; it infers the starter from the throttle [I]
+  (backlog row 572).
+
+**The exhaust flame +0x21DC is not a sound.** 0x451260 and 0x414970 write an event there when a
+backfire starts or the limiter cuts, and another at its end. The assets name exhaust emitters
+(`V_Exhaust` in `effects/vehiclepfxconfig.xml`). The reader was not found (backlog row 571).
+
+## 55. Race intro, loading screen, garage and results sounds (2026-12-22, row 214)
+
+Static reading of the unpacked executable and the shipped front-end files; the original was not
+recorded. 0x470A60 plays a named sample (flag: §51), 0x470AC0 stops one by name with a fade in
+seconds.
+
+**Race intro [D static].**
+- setup_race_intro 0x59DC10 plays `raceintro_intro_whack` at its end (0x59E0D7).
+- The reveal's end cue (0x59BE60) stops the slow sweep with the fade and the fast one at once, plays
+  `raceintro_cam_move_fast` and restarts `raceintro_cam_move_1shot`. The look trigger (0x597E30) stops
+  the fast sweep with the fade and restarts `raceintro_cam_move_slow`. The hand-over (0x58BAF0) stops
+  both with the fade, then every flagged voice (0x470EA0). The fade is `audio_woosh_fade_time`
+  (0.1 s), which exists only on `StateRaceIntro`.
+- All of them pass the flag, so the hand-over and `BeginStartLightSequence` cut them.
+- The scripted Drift GP and Touge openings get only `raceintro_cam_move_1shot`, 2.4 s in, from the
+  opening animation's `sfx` key; it is played without the flag [I: data path 0x486E85].
+
+**Results [D static].** 0x507B70, the enter function of the post-race results screens, plays
+`raceoutro_leaderboard_app` unless the screen is entered instantly. Leaving (0x507BA0) is silent.
+A leave sound, `raceoutro_leaderboard_dis`, exists on two kinds of screen the port does not have:
+- the online results (`ScreenNetRaceResults` vtable 0xCCE700, `ScreenNetEventResults` 0xCCE798; enter
+  0x506310, leave 0x506340);
+- the pause menu's Race Positions table (`ScreenPauseRacePositions` vtable 0xCCF018; enter 0x507790,
+  leave 0x5077C0, both unconditional).
+
+**Animation `sfx` keys.** An event of a front-end animation names a sample and a time. The survey of
+the shipped files, by panel:
+
+| Panel | Samples | Port |
+| --- | --- | --- |
+| `loading_stats` | `loading_text_in`, `loading_text_out` | played |
+| `drift_intro_reveal` and its track variants | `raceintro_cam_move_1shot` | open, with the race intro |
+| `garage_01`-`03`, every zone move | `left_current_screen`, `arrived_at_screen` | played |
+| `prerace_info_*` `show_winner_loser` | the two stingers | played (F1423) |
+| `dd_intro_reveal` | `raceintro_cam_move_1shot` | no such scene |
+| `list_items`, `bank_account_list_items` | fly-ins, `postrace_bank_whooshes` | open |
+| `comp_tree_name`, `new_sponsors`, `sponsor_objective`, `race_licence` | arrows, offers, whacks | open |
+| `car_select`, `options_*`, `driver_offers`, `career_podium`, event slates | screen moves | open |
+| `Osd` `drift_countdown_1` | eight ticks of the combo dial | the dial is not shown |
+
+`arrived_at_screen` is mapped to a dummy sample at -48.4 dB, so nobody hears it. The OSD
+`countdown_timer` and its "go" box belong to the online 30 s timer (§28). A single-player start uses
+the start lights, whose sounds the port already plays.
+
+**Port.** `hud_sound::Message::Sample` drives `hud_audio::Player`: the garage sends it from the zone
+move. The results screen plays its cue when it opens. The loading screen is a separate short app and
+opens its own sink. `Player` also keeps the stop flag and the fade per voice for the race intro.
+Nobody has listened to it.
+
+**Open.** The race intro's samples (backlog row 214): they join the intro camera after its rework in
+rows 380-381. The panels marked open and the pause menu's Race Positions table (backlog row
+560), the side-toggle and
+dolly-restart shots of 0x5977B0 (row 224), and the list hover sounds `leaderboard_ud_hover`
+(0x5003C0, 0x507CB0, 0x474AF4) and `v_scroll` (0x474920): the port's results have no list cursor.
+
+## 56. Garage ambience (2026-12-22, row 218)
+
+Static reading of the unpacked executable and of the shipped banks; the original was not recorded.
+
+**When [D static].** Entering the garage (0x58EB60) calls 0x470C00 with 1, leaving it (0x59FAB0) with 0.
+That sets the audio manager's +0xA45 through 0x434390. Clearing it stops every voice at once
+(0x4200F0). While it is set, 0x44E6C0 runs 0x44A9D0 every frame.
+
+**What [D static, data].** 0x44A9D0 plays the AutoPlay entry of the bank `gar_level` + level, 1 to 5;
+the port takes the garage's phase as the level [I].
+- **Bed:** the entry's first sample, a stereo loop, without position, on the Sense Of Speed group at
+  0 dB (`fe_amb_loop`, minVol).
+- **One-shots:** five slots, visited in turn, one per frame. If a uniform draw is below the entry's
+  density (0.09, 0.09, 0.2, 0.5, 0.5) and the slot is free, 0x444670 draws a sample uniformly and
+  plays it if (`rand` mod 10)/10 does not exceed the sample's probability (0.1 or 0.01).
+- **Place:** per axis a radius between the spawn distances, then a coordinate within it, around the
+  world origin. The Ambience group, the sample's maxVol (-3 or -10 dB) and the usual distance law
+  apply. The listener is the camera.
+
+**WIA [D from data].** The Xbox layout of IMA ADPCM. A four-byte prefix, as in WIP, then 36-byte blocks
+per channel. A block starts with four bytes per channel: the predictor (i16), the step index and 0.
+Groups of four bytes per channel follow, the low nibble first. A block holds 64 samples: the
+predictor and 63 nibbles. The step index at the end of each block equals the next block's header in
+all five banks (test `garage_banks_are_continuous_adpcm`).
+
+**Port.** `garage_audio::Garage` decides, `garage_sound` plays, for the hosted garage behind the career
+and Race Day pages. The bank is read on its own thread. The original draws per rendered frame; the
+port draws 60 times a second, so the density does not depend on the frame rate [I]. The voices stop
+when the screen fades out. Android shows no hosted garage and stays silent. Nobody has listened to it.
+
+## 57. The place behind the wreck and results screens (2026-12-22, row 274)
+
+Static; GRID was not launched.
+
+**The original [O static].** Nothing about the world stops at a race's end:
+- The cars and the audio manager keep updating after a finish and a wreck (§29).
+- 0x4430C0, the replay level, touches groups 0 to 7 only. Crowd is group 11 and Ambience 12.
+- The crowd's own update has a branch for the EndOfRace mode (0x4499A0): target excitement 1.3,
+  smoothing 0.4, 30 reserved slots, cells behind the car kept, and the gasp held. That code has
+  no use unless the stands sound behind the results.
+- The EndOfRace row (§13.2) lowers Crowd by 3 dB and Ambience by 48 dB. So the birds and the
+  wind go when the results appear and the stands stay. A wreck screen keeps the race's mode, so
+  both stay there.
+
+**The port.** `Listening::race_over` is the race freeze alone: no script end, start hold, pause or
+failure (a replay pauses the race it shows, and that pause does not count). `crowd_sound::tick` and `ambience_sound::tick` go on while it holds, around the player's
+standing car. The ambience also follows the car a replay shows, as the crowd did already; a replay
+opened from the pause menu keeps the Paused mode's −48 dB. Both run on the fixed tick, as in the race.
+The mix mode does the rest. Before this both fell silent with the cars.
+
+**Test.** `location_ambience_plays_fades_and_pauses` (ignored, purchased data) goes on into a race
+freeze and into the results: ambience and crowd sound at the freeze; in the results the ambience is
+at most 5 % of that and the crowd still sounds; a pause and a failure stay silent.
+
+**Open.** The cars. In the original they go on simulating, so their engines should idle behind
+these screens. The port stops the vehicle ticks, and holding an engine at its last RPM would be
+wrong. Whether the original's idle is heard there needs CAPTURE_BACKLOG row 41 (row 274). Nobody
+has listened to the port's result.

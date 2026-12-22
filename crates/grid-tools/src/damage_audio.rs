@@ -47,6 +47,10 @@ pub struct Input {
     pub steering: f32,
     /// Vehicle +0x1894 / +0x17A4: the engine speed over its maximum.
     pub revs: f32,
+    /// The engine controller's stall latch (car-audio +0x8F10, flag +0xD8):
+    /// the engine speed (vehicle +0x1894) is below the running minimum
+    /// (+0x17A8).
+    pub stalled: bool,
     /// 99A540(i): the wheels' damage levels (vehicle +0xCE08).
     pub wheel_damage: [f32; 4],
     /// 99A580(i): the suspension damage levels (vehicle +0xCE18).
@@ -72,6 +76,7 @@ impl Input {
             brake: f(0xe20),
             steering: -f(0xe30),
             revs: if limit != 0. { f(0x1894) / limit } else { 0. },
+            stalled: f(0x1894) < f(0x17a8),
             wheel_damage: std::array::from_fn(|i| f(0xce08 + 4 * i)),
             suspension_damage: std::array::from_fn(|i| f(0xce18 + 4 * i)),
             brake_damage: std::array::from_fn(|i| f(0xce28 + 4 * i)),
@@ -214,12 +219,12 @@ impl Damage {
             self.stop(ENGINE_SLOT, out);
             return;
         }
-        let (volume_db, pitch) = if self.start(ENGINE_SLOT) {
+        // A stalled engine silences the loop, which keeps running.
+        let (volume_db, pitch) = if self.start(ENGINE_SLOT) || input.stalled {
             (-48., 1.)
         } else {
             let r = input.revs;
             let v = if r >= 0.3 { (1. - (r - 0.3)).powi(2) } else { 1. };
-            // [+0xA494] +0xD8 silences it [I: a flag not traced; never set here].
             clamped(lin2db(v.min(level).max(0.)), (r - 0.3) * 0.5 + 0.5)
         };
         out.loops.push(Loop {
@@ -420,6 +425,12 @@ mod tests {
         let l = &next.loops[0];
         assert_eq!((l.slot, l.place, l.group), (ENGINE_SLOT, Place::EngineBay, ENGINE));
         assert!((l.volume_db - 20. * 0.5f32.log10()).abs() < 1e-4 && (l.pitch - 0.6).abs() < 1e-6);
+        // A stalled engine is silent; the loop runs on.
+        input.stalled = true;
+        let out = damage.frame(&bank, &mut listener, &input, 0.016);
+        assert_eq!((out.loops[0].volume_db, out.stops.len()), (-48., 0));
+        input.stalled = false;
+        assert!(damage.frame(&bank, &mut listener, &input, 0.016).loops[0].volume_db > -7.);
         input.engine = 0.05;
         assert_eq!(damage.frame(&bank, &mut listener, &input, 0.016).stops, vec![ENGINE_SLOT]);
     }

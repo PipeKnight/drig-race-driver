@@ -35,6 +35,10 @@ fn whine_sample_name(slot: usize) -> String {
 /// 0 dB and pitch 1, from the `car_genmec` bank.
 pub const HANDBRAKE_ON: &str = "hbrakeon";
 pub const HANDBRAKE_OFF: &str = "hbrakeoff";
+/// 436640's samples, by name in the car's own mec bank: the one-shot when the
+/// engine falls below its idle speed, and the starter's loop.
+pub const STALL: &str = "stall";
+pub const START: &str = "start";
 const GENMEC: &str = "car_genmec";
 
 /// One CollisionInfo with its variety's samples (indices into `Bank::sounds`)
@@ -59,6 +63,19 @@ fn attr<'a>(e: &binxml::Element<'a>, name: &str) -> Option<&'a str> {
 }
 fn read(path: &Path) -> Result<Vec<u8>, String> {
     grid_formats::game_fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// 0 dB at pitch 1 for a sound without a CollisionInfo.
+fn flat(variety: &str) -> Curve {
+    Curve {
+        variety: variety.to_owned(),
+        min_vel: 0.,
+        max_vel: 1.,
+        min_vol: 0.,
+        max_vol: 0.,
+        min_pitch: 1.,
+        max_pitch: 1.,
+    }
 }
 
 impl Bank {
@@ -159,6 +176,22 @@ impl Bank {
             samples.push(sounds.len() - 1);
         }
         out.insert(WHINE.to_owned(), Info { curve, samples, min_distance, max_distance });
+        // 436640 plays both at 0 dB and pitch 1 through 435690, without a
+        // CollisionInfo; the distances are the engine bay one-shots' [I].
+        let (min_distance, max_distance) = {
+            let bay = &out["TurboDump"];
+            (bay.min_distance, bay.max_distance)
+        };
+        for info in [STALL, START] {
+            let i = bank
+                .samples
+                .iter()
+                .position(|b| b.name == info)
+                .ok_or_else(|| format!("{name}: sample {info} absent"))?;
+            sounds.push(wip_sound(bank, i, data)?);
+            let samples = vec![sounds.len() - 1];
+            out.insert(info.to_owned(), Info { curve: flat(info), samples, min_distance, max_distance });
+        }
         let general = dictionary
             .banks
             .iter()
@@ -187,16 +220,7 @@ impl Bank {
             let (min_distance, max_distance) = attr(variety, "preset")
                 .and_then(|p| presets.get(p).copied())
                 .ok_or_else(|| format!("{info} preset absent"))?;
-            let curve = Curve {
-                variety: info.to_owned(),
-                min_vel: 0.,
-                max_vel: 1.,
-                min_vol: 0.,
-                max_vol: 0.,
-                min_pitch: 1.,
-                max_pitch: 1.,
-            };
-            out.insert(info.to_owned(), Info { curve, samples, min_distance, max_distance });
+            out.insert(info.to_owned(), Info { curve: flat(info), samples, min_distance, max_distance });
         }
         Ok(Self { name: name.to_owned(), sounds, infos: out })
     }
@@ -246,7 +270,7 @@ fn route(info: &str) -> (usize, usize) {
     match info {
         "GearClucks" | WHINE => (GEARBOX, GEARBOX_EMITTER),
         "Detonations" => (EXHAUST, EXHAUST_EMITTER),
-        "TurboDump" | "TurboPip" => (ENGINE, BAY_EMITTER),
+        "TurboDump" | "TurboPip" | STALL | START => (ENGINE, BAY_EMITTER),
         HANDBRAKE_ON | HANDBRAKE_OFF => (OTHER_MECH, COCKPIT_EMITTER),
         _ => (TURBO, BAY_EMITTER),
     }
@@ -617,11 +641,21 @@ impl Turbo {
         blow
     }
 
+    /// 44D840 after 416BC0: a damaged engine loses its boost demand (+0x830)
+    /// in `rand % 1000 < 100 · damage²` of the frames. `damage` is component
+    /// level 1 (vehicle +0xCDF4), `random` a 15-bit draw of the C runtime.
+    pub fn misfire(&mut self, damage: f32, random: u32) -> bool {
+        let misfire = ((random % 1000) as f32) < damage * damage * 100.;
+        if misfire {
+            self.demand = 0.;
+        }
+        misfire
+    }
+
     /// The rest of 44D840: TurboDump and TurboPip one-shots at x = 1 (Engine
     /// group), then the Spindle (44D560) and Hiss (44D6D0) loops at
     /// lin2db(level) + the CollisionInfo's maximum volume (+0x60) and pitch
-    /// +4 and +0x10 (Turbo group). Engine damage misfires (+0x830) are not
-    /// fed [I: no engine damage in the port's audio].
+    /// +4 and +0x10 (Turbo group).
     pub fn play(&self, blow: Blow, voices: &mut Voices) {
         if blow.dump {
             voices.start("TurboDump", 1.);
@@ -664,6 +698,17 @@ mod tests {
         assert_eq!(lift, Blow { dump: true, pip: false });
         // A downshift dumps only with boost demand above 0.5.
         assert_eq!(t.frame(dt, 0.8, 0., 2), Blow::default());
+    }
+
+    /// A damaged turbo loses its boost in `damage`/10 of the frames.
+    #[test]
+    fn a_damaged_engine_loses_its_boost_in_a_share_of_the_frames() {
+        let count = |damage: f32| (0..1000).filter(|r| Turbo::new(Turbo::SPIDLE, Turbo::HISS).misfire(damage, *r)).count();
+        assert_eq!((count(0.), count(0.5), count(1.)), (0, 25, 100));
+        let mut t = Turbo::new(Turbo::SPIDLE, Turbo::HISS);
+        t.demand = 0.8;
+        assert!(!t.misfire(1., 100) && t.demand == 0.8);
+        assert!(t.misfire(1., 99) && t.demand == 0.);
     }
 
     /// 451260 on the Lacetti's bank: a lift above 0.25 RPM starts the
@@ -742,6 +787,11 @@ mod tests {
         assert_eq!(dbr.infos["Detonations"].curve.at(1.), (-11., 1.1));
         let whine = &dbr.infos[WHINE];
         assert_eq!((whine.samples.len(), whine.min_distance, whine.max_distance), (8, 6., 10.));
+        for name in &names {
+            let bank = Bank::load(&root, name).unwrap();
+            let [stall, start] = [STALL, START].map(|i| &bank.sounds[bank.infos[i].samples[0]]);
+            assert!(!stall.looped && start.looped, "{name}: stall ends, the starter loops");
+        }
         for info in [HANDBRAKE_ON, HANDBRAKE_OFF] {
             let h = &dbr.infos[info];
             assert_eq!((h.samples.len(), h.min_distance, h.max_distance, h.curve.at(1.)), (2, 4., 8.5, (0., 1.)));

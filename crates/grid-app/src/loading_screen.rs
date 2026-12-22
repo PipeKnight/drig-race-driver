@@ -184,10 +184,17 @@ pub(crate) fn app(args: &[String], career: Option<CareerLoad>) -> Result<App, Bo
         exit_condition: bevy::window::ExitCondition::DontExit,
         ..default()
     }), false);
-    app.add_plugins(
-        crate::front_end_host::hosted(crate::texture_upload::ui_device(plugins), crate::front_end_host::Gpu::Ui)
-            .disable::<bevy::audio::AudioPlugin>(),
-    );
+    // GRID_AUDIO=off: no audio device (silent research runs).
+    let plugins = if crate::frame_pacing::audio_off() {
+        plugins.disable::<bevy::audio::AudioPlugin>()
+    } else {
+        plugins
+    };
+    app.add_plugins(crate::front_end_host::hosted(
+        crate::texture_upload::ui_device(plugins),
+        crate::front_end_host::Gpu::Ui,
+    ));
+    crate::hud_sound::install_loading_screen(&mut app, &root, crate::pause_menu::initial_options(&profile, None).effects);
     crate::ui_font::install(&mut app);
     app.insert_resource(ClearColor(Color::srgb(0.055, 0.07, 0.095)))
         .insert_resource(Text2Show(text))
