@@ -995,7 +995,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00531720	sponsor_designer_root_parse	func	not ported		F808	[V]		Task (coordinator, after F799): step 2 of the livery series, second half: the sponsor designer. Static analysis only (`tools/re/grid_re.py dis`/`decompile`, ...
 0x005317C0	sponsor_designer_root_update	func	not ported		F808	[V]		not a function entry in the master analysis; Task (coordinator, after F799): step 2 of the livery series, second half: the sponsor designer. Static analysis only (`tools/re/grid_re.py dis`/`decompile`, ...
 0x005317E0	sponsor_designer_swap_slots	func	crates/grid-tools/src/career/state.rs:874 grid-tools::career::state::swap_sponsor_slots	docs/CAREER_SCREEN.md:241	F808	[V]	swap_sponsor_slots	not a function entry in the master analysis; (0x5317E0: two 0x4E6EE0 calls) [V static].
-0x00536150	net_screen_flag_set	func	not ported	docs/RACE_HUD.md	F1682	[D]		ScreenNetBase method; only setter of HUD byte +0x655 (online lobby flag)
+0x00536150	net_screen_flag_set	func	not ported	docs/RACE_HUD.md	F1678	[D]		ScreenNetBase method; only setter of HUD byte +0x655 (online lobby flag)
 0x00537170	post_race_stats_set_camera_state	func	not ported	docs/RACE_HUD.md:960	F826			0x51D940 (vtable slot 34), camera state 0x537170.
 0x00537270	post_race_stats_fill_position	func	crates/grid-app/src/post_race.rs:1214 grid-app::post_race::StatKind	docs/RACE_HUD.md:965	F826	[D]		dispatches on the stat id: 1 position 0x537270, 6 fastest lap 0x51E0D0,
 0x0053D460	results_art_line	func	crates/grid-app/src/post_race.rs:1213 grid-app::post_race::StatKind ; crates/grid-app/src/results_art.rs:351 grid-app::results_art::line	docs/RACE_HUD.md:964	F1094 F826	[D]	StatKind line	A statistic the stats screen pages through (the presenter 0x53D460
@@ -1989,10 +1989,10 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006A7AC0	scroll	func	crates/grid-app/src/osd_scene.rs:155 grid-app::osd_scene::Scroll ; crates/grid-app/src/drift_osd.rs:71 grid-app::drift_osd::scroll	docs/RACE_HUD.md:675			Scroll	not a function entry in the master analysis; combodigit attach 0x6A7AC0, the name tag 0x6A80A0). The copy follows the
 0x006A7AF0	combodigit_create	func	not ported	docs/RACE_HUD.md:674				create 0x6A7AF0, parameter names `scrollX`, `scrollY` bound by 0x69FF10) sets the node's own
 0x006A80A0	name_tag_fade	func	crates/grid-app/src/name_tag.rs:15 grid-app::name_tag::PARTS ; crates/grid-app/src/osd_scene.rs:155 grid-app::osd_scene::Scroll	docs/RACE_HUD.md:547	F782 F770	[V]	PARTS fade	combodigit attach 0x6A7AC0, the name tag 0x6A80A0). The copy follows the
-0x006A83D0	drift_message_ctor	func	crates/grid-app/src/race_osd.rs grid-app::race_osd::drift_message	docs/RACE_HUD.md	F1682	[D]		constructor of the drift start hint element (size 0x1B0)
-0x006A8470	drift_message_update	func	crates/grid-app/src/race_osd.rs grid-app::race_osd::drift_message	docs/RACE_HUD.md	F1682	[D]		1 s fade in, 5 s hold, 1 s fade out, then hidden
+0x006A83D0	drift_message_ctor	func	crates/grid-app/src/race_osd.rs grid-app::race_osd::drift_message	docs/RACE_HUD.md	F1678	[D]		constructor of the drift start hint element (size 0x1B0)
+0x006A8470	drift_message_update	func	crates/grid-app/src/race_osd.rs grid-app::race_osd::drift_message	docs/RACE_HUD.md	F1678	[D]		1 s fade in, 5 s hold, 1 s fade out, then hidden
 0x006A8620	drift_message_bind	func	not ported	docs/RACE_HUD.md:698	F777	[V]	drift_message	size 0x1B0) binds in 0x6A8620 `drift_message_text.rd4text` (+0x170) and the pills
-0x006A87E0	drift_message_show	func	crates/grid-app/src/race_osd.rs grid-app::race_osd::drift_message	docs/RACE_HUD.md	F1682	[D]		sets the text and seeks the animation to text width / box width
+0x006A87E0	drift_message_show	func	crates/grid-app/src/race_osd.rs grid-app::race_osd::drift_message	docs/RACE_HUD.md	F1678	[D]		sets the text and seeks the animation to text width / box width
 0x006AA200	flashback_manager_publish	func	crates/grid-app/src/flashback.rs:411 grid-app::flashback ; crates/grid-tools/src/flashback.rs:10 grid-tools::flashback	docs/FLASHBACK.md:56	F794 F366	[D]		0x6AA200, from 0x6AF7C0 and `StateNextRace` 0x58ABC0) and the race
 0x006AA260	flashback_manager_reload	func	crates/grid-app/src/flashback.rs:412 grid-app::flashback ; crates/grid-app/src/flashback/race_tests.rs:351 grid-app::flashback::race_tests (in four_flashbacks_at_normal_then_none)	docs/FLASHBACK.md:56	F794	[D]		reset 0x65B2C0 reads it back (0x6AA260) [D].
 0x006AAB90		func	not ported	docs/RACE_HUD.md:529				`driver_id_team` shows the team-mate (0x6AAB90). A rival who is the team-mate is dropped; no
@@ -2059,9 +2059,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006B6120		func	not ported	docs/FRONT_END_FLOW.md:502	F1066	[D]		`0x6B6120` searches the grid in slot order and skips already nominated cars;
 0x006B6250	replay_terminal_intro_tutorial	func	not ported	docs/REPLAY.md:489	F794	[D]		runs 0x6B6250, the terminal-intro tutorial, then the ordinary input 0x6AEF30, which moves time
 0x006B6B20		func	not ported	docs/AUDIO_RESEARCH.md:1709		[O]		[[race +0xC0] +4] (0x6B0540, 0x6B6B20, 0x6B8FB0) or passed to the `playerspositioninterface`
-0x006B6CE0	osd_start	func	not ported	docs/AUDIO_RESEARCH.md:1706 ; docs/RACE_HUD.md	F1682	[D]		sets the HUD manager active flag +0x2A8; only caller 0x6B6EC0
-0x006B6DA0	drift_message_request	func	crates/grid-app/src/race_osd.rs grid-app::race_osd::drift_message	docs/RACE_HUD.md	F1682	[D]		posts the hint in formats 2-4 while the drift counters sum 0, else a hide event
-0x006B6EC0	osd_load_and_start	func	not ported	docs/RACE_HUD.md	F1682	[D]		called by the pan to the vehicle 0x582340 at the HUD cue
+0x006B6CE0	osd_start	func	not ported	docs/AUDIO_RESEARCH.md:1706 ; docs/RACE_HUD.md	F1678	[D]		sets the HUD manager active flag +0x2A8; only caller 0x6B6EC0
+0x006B6DA0	drift_message_request	func	crates/grid-app/src/race_osd.rs grid-app::race_osd::drift_message	docs/RACE_HUD.md	F1678	[D]		posts the hint in formats 2-4 while the drift counters sum 0, else a hide event
+0x006B6EC0	osd_load_and_start	func	not ported	docs/RACE_HUD.md	F1678	[D]		called by the pan to the vehicle 0x582340 at the HUD cue
 0x006B7800	lap_stacker_bind	func	not ported	docs/RACE_HUD.md:588				not a function entry in the master analysis; (+0xB0C, bound by 0x6B7800) is laid out once (0x6BC3E0 → 0x6BB0C0) by F:
 0x006B7A90		func	crates/grid-app/src/race_hud.rs:287 grid-app::race_hud::LAP_HOLD ; crates/grid-app/src/race_osd.rs:447 grid-app::race_osd (in lap_group)	docs/RACE_HUD.md:463				clears it when the count drops; 0x6B7A90 shows the pill, 0x6B2D00 hides
 0x006B7BF0	lap_stacker_layout_drift	func	crates/grid-app/src/race_osd.rs:285 grid-app::race_osd::lap_layout	docs/RACE_HUD.md:592	F770	[V]		F 2/3 (0x6B7BF0): the lap counter; F 4 the remaining time
@@ -2096,7 +2096,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006BC3E0	osd_layout_once	func	crates/grid-app/src/race_osd.rs:280 grid-app::race_osd::lap_layout	docs/RACE_HUD.md:588		[D]		offline race) [D]. The layout (0x6BC3E0 -> 0x6BB0C0, once) hides every
 0x006BCE60	race_osd_rival_lookup	func	crates/grid-app/src/career_screen.rs:1130 grid-app::career_screen::rival_line ; crates/grid-app/src/name_tag.rs:53 grid-app::name_tag::RivalRule	docs/RACE_HUD.md:535 ; docs/CAREER_SCREEN.md:136	F785 F777	[D]	RivalRule rival_line	([D 0x6BCE60, 0x6BD0B0]; `name_tag::RivalRule`): only in the player's
 0x006BD0B0	race_osd_driver_tags_update	func	crates/grid-app/src/name_tag.rs:181 grid-app::name_tag::tag_cars ; crates/grid-app/src/career_screen.rs:1130 grid-app::career_screen::rival_line	docs/RACE_HUD.md:528 ; docs/CAREER_SCREEN.md:136	F785	[D]	tag_cars	([D 0x6BCE60, 0x6BD0B0]; `name_tag::RivalRule`): only in the player's
-0x006BD480	drift_message_at_start	func	crates/grid-app/src/race_osd.rs grid-app::race_osd::drift_message	docs/RACE_HUD.md	F1682	[D]		calls 0x6B6DA0(5.0) once per pending HUD reset
+0x006BD480	drift_message_at_start	func	crates/grid-app/src/race_osd.rs grid-app::race_osd::drift_message	docs/RACE_HUD.md	F1678	[D]		calls 0x6B6DA0(5.0) once per pending HUD reset
 0x006BD6B0		func	not ported	docs/RACE_HUD.md:542				T 2 with a driver offer of objective type 2 (0x6BD480, 0x6BD6B0): up to seven cars of the named
 0x006BD900		func	not ported	docs/RACE_HUD.md:544		[I]		T 3 (0x6BD900; probably online, it also drives the chat box [I]): the two nearest cars on one
 0x006BF070		func	crates/grid-app/src/name_tag.rs:4 grid-app::name_tag	docs/AUDIO_RESEARCH.md:1707 ; docs/RACE_HUD.md:526	F770	[V]		[D: update 0x6BF070, team path 0x6BD0B0, rival lookup 0x6BCE60, limits 0x6A80A0, anchor
