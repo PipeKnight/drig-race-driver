@@ -871,12 +871,14 @@ fn sync(
     }
 }
 
+/// `reextract` is missing on a device without GPU preprocessing: there the
+/// mesh extraction, which runs next, reads every instance each frame.
 fn point(
     entity: MainEntity,
     asset_id: UntypedAssetId,
     instances: &mut RenderMaterialInstances,
     dirty: &mut DirtySpecializations,
-    reextract: &mut MeshesToReextractNextFrame,
+    reextract: Option<&mut MeshesToReextractNextFrame>,
 ) -> bool {
     let Some(instance) = instances.instances.get_mut(&entity) else {
         return false;
@@ -884,7 +886,9 @@ fn point(
     if instance.asset_id != asset_id {
         instance.asset_id = asset_id;
         dirty.changed_renderables.insert(entity);
-        reextract.insert(entity);
+        if let Some(reextract) = reextract {
+            reextract.insert(entity);
+        }
     }
     true
 }
@@ -903,7 +907,7 @@ fn redirect(
     bindings: Res<RenderMaterialBindings>,
     mut instances: ResMut<RenderMaterialInstances>,
     mut dirty: ResMut<DirtySpecializations>,
-    mut reextract: ResMut<MeshesToReextractNextFrame>,
+    mut reextract: Option<ResMut<MeshesToReextractNextFrame>>,
     mut previous: Local<Routed>,
     mut current: Local<Routed>,
     mut reported: Local<Option<(usize, usize, usize, usize, usize)>>,
@@ -919,7 +923,7 @@ fn redirect(
                 id,
                 &mut instances,
                 &mut dirty,
-                &mut reextract,
+                reextract.as_deref_mut(),
             )
         {
             current.parents.insert(entity.into(), id);
@@ -935,7 +939,9 @@ fn redirect(
                 // rather than relying on a skipped draw command on an old batch.
                 if instances.instances.remove(&child).is_some() {
                     dirty.changed_renderables.insert(child);
-                    reextract.insert(child);
+                    if let Some(reextract) = reextract.as_mut() {
+                        reextract.insert(child);
+                    }
                 }
                 current.overlays.insert(child);
             }
@@ -951,7 +957,7 @@ fn redirect(
                 source.id().untyped(),
                 &mut instances,
                 &mut dirty,
-                &mut reextract,
+                reextract.as_deref_mut(),
             );
         }
     }
@@ -968,7 +974,9 @@ fn redirect(
                 },
             );
             dirty.changed_renderables.insert(entity);
-            reextract.insert(entity);
+            if let Some(reextract) = reextract.as_mut() {
+                reextract.insert(entity);
+            }
         }
     }
     let counts = (pods, covers, windows, current.overlays.len(), cabins);
@@ -986,6 +994,44 @@ fn redirect(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A device without GPU preprocessing (Mali drivers below 48, Adreno 730
+    /// and older) has no `MeshesToReextractNextFrame`. Its mesh extraction
+    /// reads the material instance every frame, after the redirect, so the
+    /// authored glass still draws there (row 494, GitHub issue 102).
+    #[test]
+    fn redirect_routes_the_authored_glass_when_meshes_are_built_on_the_cpu() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut main = World::new();
+        let source = Handle::<StandardMaterial>::default();
+        let authored = Handle::<Material>::Uuid(bevy::asset::uuid::Uuid::from_u128(1), std::marker::PhantomData);
+        let stock = Handle::<Overlay>::default();
+        let overlay = main.spawn((MeshMaterial3d(stock.clone()), ViewVisibility::HIDDEN)).id();
+        let window = main
+            .spawn((
+                Draw { kind: DrawKind::Window, source: source.id(), material: authored.clone() },
+                HasOverlay(overlay),
+                MeshMaterial3d(source.clone()),
+            ))
+            .id();
+        let mut render = World::new();
+        render.insert_resource(bevy::render::MainWorld::default());
+        **render.resource_mut::<bevy::render::MainWorld>() = main;
+        render.init_resource::<RenderMaterialBindings>();
+        render.init_resource::<DirtySpecializations>();
+        render.resource_mut::<RenderMaterialBindings>().insert(authored.id().untyped(), default());
+        let mut instances = RenderMaterialInstances::default();
+        for (entity, asset_id) in [(window, source.id().untyped()), (overlay, stock.id().untyped())] {
+            instances
+                .instances
+                .insert(entity.into(), RenderMaterialInstance { asset_id, last_change_tick: default() });
+        }
+        render.insert_resource(instances);
+        render.run_system_once(redirect).expect("the redirect runs without GPU preprocessing");
+        let instances = &render.resource::<RenderMaterialInstances>().instances;
+        assert_eq!(instances[&MainEntity::from(window)].asset_id, authored.id().untyped());
+        assert!(!instances.contains_key(&MainEntity::from(overlay)));
+    }
 
     fn word(bytes: &[u8], i: usize) -> f32 {
         f32::from_le_bytes(bytes[4 * i..4 * i + 4].try_into().unwrap())

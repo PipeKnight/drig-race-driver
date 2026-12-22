@@ -80,6 +80,10 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
   `OnceLock` (`drig_note_render_adapter`, `drig_render_adapter`), filled by
   `RenderResources::unpack_into` in `src/settings.rs`, so that decisions whose callers pass only
   the device limits (bevy_pbr `skins_use_uniform_buffers`) can apply Bevy's Adreno model check.
+- Patched again (row 494): `src/batching/gpu_preprocessing.rs` has `DrigGpuPreprocessingCap`, an
+  optional render-world resource that lowers the mode `GpuPreprocessingSupport::from_world`
+  chooses. Only the diagnostic `device_profile` (docs/SETTINGS.md) inserts it, so a desktop GPU
+  can run the path of a phone without GPU preprocessing; without the resource nothing changes.
 - Patched again (F935): `GRID_BEVY_PARALLEL_FINISH=1` defers every render
   system's `CommandEncoder::finish` to the submit and runs them in parallel on the compute pool.
   - `src/renderer/render_context.rs`: `PendingCommandBuffers` keeps finished buffers and
