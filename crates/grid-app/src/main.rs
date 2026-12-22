@@ -224,6 +224,7 @@ mod race_osd;
 mod drift_osd;
 mod render_scale;
 mod aa_probe;
+mod material_census;
 #[cfg(target_os = "macos")]
 mod spatial;
 #[cfg(any(target_os = "macos", target_os = "windows"))]

@@ -967,6 +967,8 @@ pub(super) fn copy_buffer_to_buffer(
     destination_offset: BufferAddress,
     size: Option<BufferAddress>,
 ) -> Result<(), CommandEncoderError> {
+    #[cfg(feature = "std")]
+    crate::drig_cmd_stats::record_copy(); // DRIG patch (row 469)
     if src_buffer.is_equal(dst_buffer) {
         return Err(TransferError::SameSourceDestinationBuffer.into());
     }
@@ -1123,6 +1125,8 @@ pub(super) fn copy_buffer_to_texture(
     destination: &wgt::TexelCopyTextureInfo<Arc<Texture>>,
     copy_size: &Extent3d,
 ) -> Result<(), CommandEncoderError> {
+    #[cfg(feature = "std")]
+    crate::drig_cmd_stats::record_copy(); // DRIG patch (row 469)
     let dst_texture = &destination.texture;
     let src_buffer = &source.buffer;
 
@@ -1241,6 +1245,8 @@ pub(super) fn copy_texture_to_buffer(
     destination: &wgt::TexelCopyBufferInfo<Arc<Buffer>>,
     copy_size: &Extent3d,
 ) -> Result<(), CommandEncoderError> {
+    #[cfg(feature = "std")]
+    crate::drig_cmd_stats::record_copy(); // DRIG patch (row 469)
     let src_texture = &source.texture;
     let dst_buffer = &destination.buffer;
 
@@ -1366,6 +1372,8 @@ pub(super) fn copy_texture_to_texture(
     destination: &TexelCopyTextureInfo,
     copy_size: &Extent3d,
 ) -> Result<(), CommandEncoderError> {
+    #[cfg(feature = "std")]
+    crate::drig_cmd_stats::record_copy(); // DRIG patch (row 469)
     let src_texture = &source.texture;
     let dst_texture = &destination.texture;
 

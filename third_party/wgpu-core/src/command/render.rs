@@ -1963,7 +1963,30 @@ pub(super) fn encode_render_pass(
             active_pipeline_statistics_query: None,
         };
 
+        // DRIG patch (row 469): command census, `GRID_WGPU_CMD_STATS=1`.
+        #[cfg(feature = "std")]
+        let census_on = crate::drig_cmd_stats::on();
+        #[cfg(feature = "std")]
+        let mut census = crate::drig_cmd_stats::PassCounts { passes: 1, ..Default::default() };
         for command in base.commands.drain(..) {
+            #[cfg(feature = "std")]
+            if census_on {
+                match &command {
+                    ArcRenderCommand::SetBindGroup { .. } => census.bind_groups += 1,
+                    ArcRenderCommand::SetPipeline(_) => census.pipelines += 1,
+                    ArcRenderCommand::SetIndexBuffer { .. } | ArcRenderCommand::SetVertexBuffer { .. } => census.buffers += 1,
+                    ArcRenderCommand::Draw { .. } | ArcRenderCommand::DrawIndexed { .. } | ArcRenderCommand::DrawMeshTasks { .. } => census.draws += 1,
+                    ArcRenderCommand::DrawIndirect { count, .. } => {
+                        census.indirect_calls += 1;
+                        census.indirect_max_draws += u64::from(*count);
+                    }
+                    ArcRenderCommand::MultiDrawIndirectCount { max_count, .. } => {
+                        census.indirect_calls += 1;
+                        census.indirect_max_draws += u64::from(*max_count);
+                    }
+                    _ => {}
+                }
+            }
             match command {
                 ArcRenderCommand::SetBindGroup {
                     index,
@@ -2240,6 +2263,10 @@ pub(super) fn encode_render_pass(
                     .map_pass_err(scope)?;
                 }
             }
+        }
+        #[cfg(feature = "std")]
+        if census_on {
+            crate::drig_cmd_stats::record_pass(false, base.label.as_deref(), &census);
         }
 
         if *state.pass.base.debug_scope_depth > 0 {

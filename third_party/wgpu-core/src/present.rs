@@ -275,6 +275,8 @@ impl Surface {
 
     pub fn present(&self) -> Result<Status, SurfaceError> {
         profiling::scope!("Surface::present");
+        #[cfg(feature = "std")]
+        crate::drig_cmd_stats::on_present(); // DRIG patch (row 469)
 
         let mut presentation = self.presentation.lock();
         let present = match presentation.as_mut() {

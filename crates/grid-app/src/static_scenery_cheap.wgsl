@@ -1,6 +1,10 @@
 #define_import_path grid::static_scenery_cheap
 #import bevy_pbr::{forward_io::FragmentOutput, pbr_bindings}
 #import bevy_render::color_operations::srgb_to_linear
+#ifdef BINDLESS
+#import bevy_pbr::pbr_bindings::material_indices
+#import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_2d}
+#endif
 
 struct LoadingLight {
     sun: vec4f,       // c50.rgb and objectao_scale (c49.z)
@@ -9,9 +13,17 @@ struct LoadingLight {
     back: vec4f,      // c51.rgb
 }
 
+#ifdef BINDLESS
+fn cheap_diffuse_bindless(uv: vec2f, slot: u32) -> vec4f {
+    let indices = material_indices[slot];
+    return textureSample(bindless_textures_2d[indices.base_color_texture],
+        bindless_samplers_filtering[indices.base_color_sampler], uv);
+}
+#else
 fn cheap_diffuse(uv: vec2f) -> vec4f {
     return textureSample(pbr_bindings::base_color_texture, pbr_bindings::base_color_sampler, uv);
 }
+#endif
 
 fn cheap_irradiance(light: LoadingLight, normal: vec3f) -> mat2x3<f32> {
     let angle = dot(normal, light.direction.xyz);

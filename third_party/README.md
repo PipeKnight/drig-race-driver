@@ -218,6 +218,15 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
     vectors to the device's highest buffer index, so each pass allocates, zeroes and frees memory in
     proportion to every buffer the device ever made (about a fifth of `CommandEncoder::finish` on
     Milan after row 448).
+- Command census (row 469, diagnostic, off unless `GRID_WGPU_CMD_STATS=1`):
+  - `src/drig_cmd_stats.rs`: per pass label (digits folded to `#`) it counts passes, direct draws,
+    indirect calls and their maximum draw counts, pipeline, bind-group and buffer binds, dispatches,
+    and copies. Every `GRID_WGPU_CMD_STATS_FRAMES` presents (default 600) it prints one
+    `wgpu_cmd_stats` line of per-frame totals and the 40 busiest `wgpu_cmd_stats_pass` lines to
+    stderr, then resets. `src/command/render.rs`, `src/command/compute.rs`: count commands in the
+    encode loop; `src/command/transfer.rs`: copies; `src/present.rs`: the report hook.
+  - Why: row 469 needs to know which objects still get individual draws each frame. With the
+    switch off the cost is one cached atomic load per pass.
 - Upgrading wgpu: drop the patch if upstream stops re-merging and re-registering a bind group already
   used in the pass; otherwise copy the new release here and re-apply the marked changes
   (`grep -rn "DRIG patch" third_party/wgpu-core`). After any change here, the coordinator refreshes
@@ -307,6 +316,16 @@ frusta before enabling directional shadow maps. Keep the sun and the
 main camera's cascades. When upgrading, check for both the per-view
 flag and the later shadow pass that reads the frusta.
 [Camera checks](../docs/GRAPHICS_ARCHITECTURE.md#mirror-cascades-and-opponent-reflection-warm-up-on-macos)
+
+### Bindless fallback of extended materials
+
+Upstream `ExtendedMaterial` builds its layout and bind group in bindless form whenever both halves
+have a bindless slot count, even when `bindless_supported` of one half is false on the device. The
+allocator and the shader then use the per-material form and the layout no longer matches. The DRIG
+patch in `bevy_pbr/src/extended_material.rs` also falls back when `bindless_supported` is false, so
+mapped ornaments (`crates/grid-app/src/mapped_ornament.rs`, bindless only with storage-buffer
+binding arrays) keep their per-material bind groups on DX12 and Metal. On upgrade, drop the patch
+if upstream checks `bindless_supported` in `unprepared_bind_group` and `bind_group_layout_entries`.
 
 ### Pre-upscale lighting and cockpit visibility
 

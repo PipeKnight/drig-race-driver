@@ -13,7 +13,8 @@ use bevy::{
     prelude::*,
     render::{
         render_resource::{
-            AsBindGroup, AsBindGroupError, BindGroupLayout, BindGroupLayoutEntry, ColorWrites,
+            AsBindGroup, AsBindGroupError, BindGroupLayout, BindGroupLayoutEntry,
+            BindlessDescriptor, BindlessSlabResourceLimit, ColorWrites,
             CompareFunction, Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
             TextureFormat, UnpreparedBindGroup,
         },
@@ -529,11 +530,34 @@ pub(crate) fn specialize_cheap(
     true
 }
 
+/// The per-material constants: one uniform without bindless, one element of
+/// a storage array shared by the slab with it (`mapped_ornament.wgsl`).
+#[derive(Clone, Debug, ShaderType)]
+pub(crate) struct MappedUniform {
+    light: Terms,
+    loading: LoadingLight,
+    ambient_addend: Vec4,
+}
+
+impl From<&MappedLight> for MappedUniform {
+    fn from(material: &MappedLight) -> Self {
+        Self {
+            light: material.light.clone(),
+            loading: material.loading,
+            ambient_addend: material.ambient_addend,
+        }
+    }
+}
+
+// Bindless (row 469): every mapped material shares one bind group per slab,
+// so the opaque phase keeps them in one batch set instead of one multi-draw
+// per material. Bindless indices 111 and 112 are unused.
 #[derive(AsBindGroup, Clone, Debug)]
 #[cfg_attr(test, derive(Default))]
 #[bind_group_data(CheapProgram)]
+#[data(100, MappedUniform, binding_array(121))]
+#[bindless(index_table(range(100..114), binding(120)))]
 pub(crate) struct MappedLight {
-    #[uniform(100, visibility(fragment))]
     light: Terms,
     glass: bool,
     #[texture(101, visibility(fragment))]
@@ -555,13 +579,12 @@ pub(crate) struct MappedLight {
     encoded_diffuse: Option<Handle<Image>>,
     scene_pair: bool,
     cheap_program: CheapProgram,
-    #[uniform(111, visibility(fragment))]
     loading: LoadingLight,
-    #[uniform(112, visibility(fragment))]
     ambient_addend: Vec4,
     // Binding equals TIMELINE_BINDING; stripped where the device lacks
-    // fragment storage buffers.
-    #[storage(113, read_only, visibility(fragment))]
+    // fragment storage buffers. Bindless keeps the one shared buffer in a
+    // buffer binding array, so every material reads the same element.
+    #[storage(113, read_only, binding_array(122), visibility(fragment))]
     timeline: Handle<ShaderBuffer>,
 }
 
@@ -584,11 +607,38 @@ fn timeline_limits_supported(limits: &bevy::render::settings::WgpuLimits) -> boo
         && limits.max_storage_buffers_per_shader_stage >= 8
 }
 
+/// Bindless needs storage-buffer arrays for the shared timeline (Vulkan;
+/// wgpu's DX12 and Metal backends keep one bind group per material as
+/// before). `GRID_MAPPED_BINDLESS=0` keeps the per-material path for A/B.
+fn mapped_bindless_supported(device: &RenderDevice) -> bool {
+    use bevy::render::settings::WgpuFeatures;
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| crate::dev::var("GRID_MAPPED_BINDLESS").as_deref() != Ok("0"))
+        && MappedLight::bindless_supported(device)
+        && device.features().contains(
+            WgpuFeatures::STORAGE_RESOURCE_BINDING_ARRAY
+                | WgpuFeatures::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING,
+        )
+        && timeline_layout_supported(device)
+}
+
 impl AsBindGroup for MappedExtension {
     type Data = (CheapProgram, bool);
     type Param = <MappedLight as AsBindGroup>::Param;
 
     fn label() -> &'static str { "MappedLight" }
+
+    fn bindless_slot_count() -> Option<BindlessSlabResourceLimit> {
+        MappedLight::bindless_slot_count()
+    }
+
+    fn bindless_supported(device: &RenderDevice) -> bool {
+        mapped_bindless_supported(device)
+    }
+
+    fn bindless_descriptor() -> Option<BindlessDescriptor> {
+        MappedLight::bindless_descriptor()
+    }
 
     fn bind_group_data(&self) -> Self::Data {
         (self.light.bind_group_data(), self.shared_timeline)
@@ -601,7 +651,11 @@ impl AsBindGroup for MappedExtension {
         param: &mut SystemParamItem<'_, '_, Self::Param>,
         force_no_bindless: bool,
     ) -> Result<UnpreparedBindGroup, AsBindGroupError> {
-        let mut bindings = self.light.unprepared_bind_group(layout, device, param, force_no_bindless)?;
+        let bindless = !force_no_bindless && mapped_bindless_supported(device);
+        let mut bindings = self.light.unprepared_bind_group(layout, device, param, !bindless)?;
+        if bindless {
+            return Ok(bindings);
+        }
         // Normal-mapped ornaments do not use environment reflections (read_maps).
         // Keep the sampler from the texture this material actually uses, in one
         // fragment slot. The two separate slots exceeded Metal's 16-sampler limit.
@@ -625,7 +679,11 @@ impl AsBindGroup for MappedExtension {
         device: &RenderDevice,
         force_no_bindless: bool,
     ) -> Vec<BindGroupLayoutEntry> {
-        let mut entries = MappedLight::bind_group_layout_entries(device, force_no_bindless);
+        let bindless = !force_no_bindless && mapped_bindless_supported(device);
+        let mut entries = MappedLight::bind_group_layout_entries(device, !bindless);
+        if bindless {
+            return entries;
+        }
         let timeline = timeline_layout_supported(device);
         entries.retain(|entry| {
             entry.binding != ENVIRONMENT_SAMPLER_BINDING

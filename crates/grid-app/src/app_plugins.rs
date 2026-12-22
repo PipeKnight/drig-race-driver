@@ -209,6 +209,7 @@ pub(crate) fn add_run_plugins(
         // GRID_AA_PROBE: the main view's SMAA Ultra swapped for another
         // technique, to time each one on one executable (rows 420 and 466).
         aa_probe::install(app);
+        material_census::install(app);
         // [video] refresh_pacing: frames paced to an even share of the
         // display's refresh, under Android's fixed cap (refresh_pace.rs).
         refresh_pace::install(app, profile.video_refresh_pacing(), android_cap(profile), profile.video_fps_limit());

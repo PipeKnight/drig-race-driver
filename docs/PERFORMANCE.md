@@ -6448,6 +6448,50 @@ exclusive timing (gpu lock `-Exclusive`), two runs per cell in ABBA order (`loca
 In every cell, render-thread time falls by 0.09–0.32 ms and FPS rises. Tick-matched shots show no
 difference beyond the run-to-run noise (CPU bookkeeping only).
 
+### Row 469: mapped ornaments share bindless material slabs ([F1654](../log/F1654.md)) [V]
+
+- **Census [O].** `GRID_MATERIAL_CENSUS=1` (grid-app `material_census.rs`) counts visible
+  entities, assets and distinct bind groups per material type; `GRID_WGPU_CMD_STATS=1` (vendored
+  wgpu-core `drig_cmd_stats.rs`) counts commands per pass label. At 1080p SMAA, MappedLight (lit
+  track ornaments, `mapped_ornament.rs`) owned 95–341 of the 222–476 visible material bind groups:
+  one bind group, one batch set and one multi-draw call per material asset in every opaque replay.
+- **Fix [V].** MappedLight is bindless. Its three uniforms became one `#[data(100, MappedUniform,
+  binding_array(121))]` struct, the textures share the StandardMaterial bindless arrays, and the
+  shared light timeline is a storage buffer binding array (122). The shader reads everything through
+  `mesh[instance_index].material_and_lightmap_bind_group_slot`; the `#else` path keeps the old
+  bindings. Bindless needs `STORAGE_RESOURCE_BINDING_ARRAY`, non-uniform storage indexing and
+  `BUFFER_BINDING_ARRAY` (Vulkan); DX12, Metal, Android without those features, and
+  `GRID_MAPPED_BINDLESS=0` keep one bind group per material.
+- **Upstream bug fixed on the way.** `ExtendedMaterial` built a bindless layout whenever the base
+  was bindless, even when the extension reported `bindless_supported = false`; the allocator and
+  shader then disagreed. The vendored bevy_pbr now falls back when either half lacks support
+  (third_party/README.md, "Bindless fallback of extended materials").
+
+Census, per frame, fallback (`GRID_MAPPED_BINDLESS=0`) → bindless (`local/row469/c-{nobl,bl}~*`):
+
+| Track | material bind groups | indirect calls | bind group changes | dispatches |
+|---|---|---|---|---|
+| Donington | 222 → 95 | 1244 → 790 | 1942 → 1238 | 641 → 395 |
+| Shibuya | 256 → 162 | 1485 → 960 | 2239 → 1485 | 607 → 396 |
+| Milan | 476 → 133 | 2436 → 1100 | 3734 → 1588 | 1237 → 473 |
+
+Timing, one exe (cfedb5f0c275), 1920x1080 windowed SMAA Enhanced no vsync, seed 1001, 2400 ticks,
+gpu lock `-Exclusive`, order bl, nobl, nobl, bl (`local/row469/ab-bl.ps1`, `abstat.py`); medians
+per run, mean of two runs; `cpu_other` matched within 0.24 ms:
+
+| Track | FPS | render_ms | r_bind | r_encode | r_prepare | r_submit |
+|---|---|---|---|---|---|---|
+| Donington | 81.1 → 95.0 | 11.39 → 9.61 | 1.73 → 0.87 | 3.52 → 2.62 | 1.40 → 1.26 | 1.83 → 1.86 |
+| Shibuya | 71.2 → 83.4 | 13.02 → 10.98 | 1.89 → 0.99 | 4.53 → 3.20 | 1.20 → 1.08 | 1.77 → 2.11 |
+| Milan | 57.0 → 77.7 | 16.50 → 11.86 | 3.46 → 1.12 | 4.98 → 2.89 | 1.62 → 1.34 | 2.60 → 2.65 |
+
+`main_ms` and `gpu_ms` stay within run noise. Tick-locked window shots (tick 1500, both variants)
+differ only in the FPS overlay text and in a few hundred crowd pixels at the same pose; crops look
+the same by eye (`local/row469/ab/crop-*.png`).
+
+The remaining non-bindless types with the most bind groups: Surface (32–56), WriterBindings
+(Shibuya 50), PackedAo (8–43), SourceColour (Milan 44), Tint and RawPass (9–11). Rows 507–513.
+
 ### Half B after F1563: which thread limits the frame [O]
 
 The same F1563 runs (`local/mainsys/r-xon-*`, 1080p windowed, Enhanced, no vsync, seed 1001, one
