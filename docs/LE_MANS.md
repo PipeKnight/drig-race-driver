@@ -51,7 +51,7 @@ not re-measured since).
 | solo Lacetti, 2 laps | 236.938 / 238.615 s, no contact |
 | 12 Lacettis, 2 laps (32000 ticks) | 10/12 finish (winner 7:44.080, lap 229.885 s); car 8 wrecked at tick 2384 (first corners), car 1 at 14390 |
 | 12 GT/LMP cars (dbr, c6r, sal, c5r, lam, spk, esp, 911, c65, cre, b05, dbr), 26000 ticks | C65 and B05 (LMP2) and a DBR9 finish 2 laps (best 189.3 s); four cars lose a wheel or wreck before tick 13500; the C6R stops before the end of lap 1 (cause not traced) |
-| route 1 (`le_mans_classic`) solo | wrecked at tick 13582; not raced yet |
+| route 1 (`le_mans_classic`) solo | wrecked at tick 13582 (2026-12-22: a wheel lost at tick 13439, 0.988 lap; route 0 the same at 14103) |
 
 `grid-soak quick --seeds 53..56` (2, 12, 9, 4 cars on route 0, 5000 ticks; the
 seeds were 33..36, then 37..40, until the Demolition Derby and Spa took those). They stay

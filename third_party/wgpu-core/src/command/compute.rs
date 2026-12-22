@@ -633,7 +633,21 @@ pub(super) fn encode_compute_pass(
         state.pass.base.raw_encoder.begin_compute_pass(&hal_desc);
     }
 
+    // DRIG patch (row 469): command census, `GRID_WGPU_CMD_STATS=1`.
+    #[cfg(feature = "std")]
+    let census_on = crate::drig_cmd_stats::on();
+    #[cfg(feature = "std")]
+    let mut census = crate::drig_cmd_stats::PassCounts { passes: 1, ..Default::default() };
     for command in base.commands.drain(..) {
+        #[cfg(feature = "std")]
+        if census_on {
+            match &command {
+                ArcComputeCommand::SetBindGroup { .. } => census.bind_groups += 1,
+                ArcComputeCommand::SetPipeline(_) => census.pipelines += 1,
+                ArcComputeCommand::Dispatch(_) | ArcComputeCommand::DispatchIndirect { .. } => census.dispatches += 1,
+                _ => {}
+            }
+        }
         match command {
             ArcComputeCommand::SetBindGroup {
                 index,
@@ -733,6 +747,10 @@ pub(super) fn encode_compute_pass(
                     .map_pass_err(scope)?;
             }
         }
+    }
+    #[cfg(feature = "std")]
+    if census_on {
+        crate::drig_cmd_stats::record_pass(true, base.label.as_deref(), &census);
     }
 
     if *state.pass.base.debug_scope_depth > 0 {

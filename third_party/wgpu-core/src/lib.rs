@@ -69,6 +69,9 @@ mod as_hal;
 pub mod binding_model;
 pub mod command;
 mod conv;
+// DRIG patch (row 469): per-frame command census, `GRID_WGPU_CMD_STATS=1`.
+#[cfg(feature = "std")]
+pub(crate) mod drig_cmd_stats;
 pub mod device;
 pub mod error;
 pub mod global;

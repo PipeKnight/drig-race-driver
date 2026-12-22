@@ -68,7 +68,6 @@ pub fn read_route(
 /// [V] Haruna ships per folder a `forwards` route (start, two time splits,
 /// one or two finishes) and a `reverse` route with start and finish
 /// swapped; the Yokohama arenas one route with a start and a finish.
-/// AUTHORED: of two finishes (Haruna route 0) the first reached ends the run.
 fn run(
     mut progress: progress::Progress,
     subroute: u8,
@@ -86,16 +85,8 @@ fn run(
             .map(|s| s.gate)
             .collect()
     };
-    let [start] = gates_of(Start)[..] else {
-        return Err("point-to-point run needs one start gate".into());
-    };
     let reverse = route.reverse;
-    let ahead = |g: usize| if reverse { g < start } else { g > start };
-    let finish = gates_of(Finish)
-        .into_iter()
-        .filter(|&g| ahead(g))
-        .min_by_key(|&g| g.abs_diff(start))
-        .ok_or("point-to-point run has no finish ahead of its start")?;
+    let (start, finish) = run_ends(&gates_of(Start), &gates_of(Finish), reverse)?;
     let order: Vec<usize> = if reverse {
         (finish..=start).rev().collect()
     } else {
@@ -161,6 +152,28 @@ fn run(
         .collect();
     let course = Course::open(&endpoints, &sectors, Policy::default())?.with_required(&required)?;
     Ok(Prepared { course, progress })
+}
+
+/// The start and finish gate of a run whose route names several of either
+/// (Haruna route 0 finishes at gates 90 and 238; its `reverse` starts there).
+/// [D] The original raises one event per crossed split (0x9148F0), not per
+/// route end: the first start crossed runs the timer and later ones change
+/// nothing (0x913BE0 type 0, 0x90D6A0), and any finish crossed after that
+/// completes the lap (type 1, 0x912170). So the first start in travel order
+/// and the first finish beyond it bound the run.
+fn run_ends(
+    starts: &[usize],
+    finishes: &[usize],
+    reverse: bool,
+) -> Result<(usize, usize), &'static str> {
+    let first = |gates: &mut dyn Iterator<Item = usize>| {
+        if reverse { gates.max() } else { gates.min() }
+    };
+    let start = first(&mut starts.iter().copied()).ok_or("point-to-point run has no start gate")?;
+    let ahead = |g: &usize| if reverse { *g < start } else { *g > start };
+    let finish = first(&mut finishes.iter().copied().filter(ahead))
+        .ok_or("point-to-point run has no finish ahead of its start")?;
+    Ok((start, finish))
 }
 
 /// Re-index a circuit so its finish gate is gate 0: gates, points and their
@@ -285,6 +298,127 @@ mod tests {
         start_at_finish(&mut q, 0);
         assert_eq!(q.gates[0].left[0], 0.);
         assert_eq!(q.routes[0].splits[0].gate, 1);
+    }
+
+    #[test]
+    fn a_run_goes_from_its_first_start_to_the_first_finish_beyond_it() {
+        // Haruna route 0, both ways.
+        assert_eq!(run_ends(&[4], &[90, 238], false), Ok((4, 90)));
+        assert_eq!(run_ends(&[90, 238], &[4], true), Ok((238, 4)));
+        // A finish behind the start does not count.
+        assert_eq!(run_ends(&[10], &[2, 40], false), Ok((10, 40)));
+        assert!(run_ends(&[2], &[0], false).is_err());
+        assert!(run_ends(&[], &[5], false).is_err());
+    }
+
+    /// Every shipped layout, each way it can run: a point carried through its
+    /// gate midpoints completes a valid lap (circuits two) with every sector.
+    /// Only the placeholder arenas (two or three gates, raced as Freestyle,
+    /// which ignores progress) may refuse.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT"]
+    fn every_shipped_layout_times_its_laps() {
+        let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+        let root = Path::new(&root);
+        let list = |dir: std::path::PathBuf| -> Vec<String> {
+            let mut names: Vec<String> = std::fs::read_dir(dir)
+                .unwrap()
+                .filter_map(|e| e.unwrap().file_name().into_string().ok())
+                .collect();
+            names.sort();
+            names
+        };
+        let (mut timed, mut refused) = (0, Vec::new());
+        for region in list(root.join("tracks")) {
+            if !root.join("tracks").join(&region).is_dir() {
+                continue;
+            }
+            for track in list(root.join("tracks").join(&region)) {
+                let folder = root.join("tracks").join(&region).join(&track);
+                if !folder.is_dir() {
+                    continue;
+                }
+                for name in list(folder).iter().filter(|n| n.starts_with("route_")) {
+                    let path = format!("tracks/{region}/{track}/{name}");
+                    let Ok(route) = Route::new(&path) else { continue };
+                    if !root.join(route.file("progress_track.xml")).is_file() {
+                        continue;
+                    }
+                    let raw = read_route(root, &route).unwrap();
+                    for subroute in 0..raw.routes.len() as u8 {
+                        let route = route.clone().with_subroute(subroute).unwrap();
+                        match load_route(root, &route) {
+                            Ok(prepared) => {
+                                drive_gates(&prepared, &format!("{path} subroute {subroute}"));
+                                timed += 1;
+                            }
+                            Err(e) => {
+                                assert!(raw.gates.len() <= 3, "{path} {subroute}: {e}");
+                                refused.push(path.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        println!("{timed} runs timed; placeholders refused: {refused:?}");
+        assert!(timed >= 99, "{timed}");
+    }
+
+    fn drive_gates(prepared: &Prepared, what: &str) {
+        let course = &prepared.course;
+        let n = course.gate_count();
+        // Each required gate is crossed along its own normal, 1 m either side;
+        // between gates the point is carried in steps under the jump limit.
+        let near = |g: usize, side: f64| -> [f64; 3] {
+            let (c, normal) = course.gate_frame(g).unwrap();
+            [c[0] + side * normal[0], c[1], c[2] + side * normal[1]]
+        };
+        let single = |p: [f64; 3]| p.map(|v| v as f32);
+        let mut at = near(0, -1.);
+        let mut state = grid_world::lap_timing::State::new(course, single(at)).unwrap();
+        let mut tick = 0u32;
+        let mut finished = Vec::new();
+        let mut go = |to: [f64; 3]| {
+            let length = (0..3).map(|i| (to[i] - at[i]).powi(2)).sum::<f64>().sqrt();
+            let steps = (length / 20.).ceil().max(1.);
+            let from = at;
+            for k in 1..=steps as u32 {
+                let t = f64::from(k) / steps;
+                at = std::array::from_fn(|i| from[i] + t * (to[i] - from[i]));
+                tick += 1;
+                let out = state
+                    .advance(course, single(at), f64::from(tick) * 0.016)
+                    .unwrap();
+                state = out.state;
+                finished.extend(out.events.into_iter().filter_map(|e| match e {
+                    Event::Finished(lap) => Some(lap),
+                    _ => None,
+                }));
+            }
+        };
+        let laps = if course.is_open() { 1 } else { 2 };
+        for _ in 0..laps {
+            for gate in 0..n {
+                go(near(gate, -1.));
+                go(near(gate, 1.));
+            }
+        }
+        if !course.is_open() {
+            go(near(0, -1.));
+            go(near(0, 1.));
+        }
+        let sectors = prepared.progress.routes[0]
+            .splits
+            .iter()
+            .filter(|s| s.kind == SplitKind::Time)
+            .count();
+        assert_eq!(finished.len(), laps, "{what}: {finished:?}");
+        for lap in &finished {
+            assert!(lap.valid, "{what}: {lap:?}");
+            assert_eq!(lap.sectors.len(), sectors + 1, "{what}");
+            assert!(lap.sectors.iter().all(Option::is_some), "{what}: {lap:?}");
+        }
     }
 
     #[test]

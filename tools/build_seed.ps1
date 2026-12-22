@@ -42,7 +42,9 @@ A clean checkout of the revision to seed from (a temporary worktree of main).
 .PARAMETER Reuse
 Start from a copy of the live seed, so that only what changed since then compiles
 (a cold seed takes hours). Units no longer used stay in the copy; build without
--Reuse when seed.json's size has grown too much or the toolchain changed.
+-Reuse when seed.json's size has grown too much or the toolchain changed. With
+-NoAndroid the copy keeps the Android artifacts that are still valid, and the job
+is an ordinary build: run it through tools\build_lock.ps1 -HoldMinutes 100.
 
 .PARAMETER NoAndroid
 Skip steps 4-6.
@@ -79,7 +81,7 @@ if ($Reuse -and -not (Test-Path -LiteralPath $marker)) {
     Push-Location $Checkout
     try {
         & $copy -Source $Live
-        if (-not $NoAndroid) { & $copy -Source $Live -Android }
+        if (Test-Path -LiteralPath (Join-Path $Live 'aarch64-linux-android')) { & $copy -Source $Live -Android }
     } finally { Pop-Location }
 }
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
@@ -99,7 +101,7 @@ function Step([string]$name, [scriptblock]$body) {
 }
 
 . (Join-Path $PSScriptRoot 'build_lock.ps1')
-$single = Enter-BuildLockSingle 'build_seed'
+$single = if (-not ($Reuse -and $NoAndroid)) { Enter-BuildLockSingle 'build_seed' }
 Push-Location $Checkout
 try {
     if (-not $AndroidOnly) {
@@ -151,7 +153,8 @@ $bytes = (Get-ChildItem -LiteralPath $Out -Recurse -File -Force | Measure-Object
     built_utc = [DateTime]::UtcNow.ToString('o')
     rustc = (& rustc --version)
     cargo = (& cargo --version)
-    android = (-not $NoAndroid)
+    android = (Test-Path -LiteralPath (Join-Path $Out 'aarch64-linux-android'))
+    android_built = (-not $NoAndroid)
     vendor_times = $true
     steps = $steps
     bytes = $bytes

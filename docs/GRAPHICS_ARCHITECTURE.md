@@ -787,7 +787,7 @@ Across **all eight pairs**, fixed wall time and single-tick p99 improved in eigh
 
 Clean release `302d733e84a9` completed 1,810 ticks on each track with `GRID_CAMERA_PRESSES=2,0.75`. Both logged four serial fixed schedules, active Temporal, three cockpit panes and the same final pose as the timing build. Those wall-clock camera events are smoke checks only.
 
-#### Windows and Android follow-up for row 507
+#### Windows and Android follow-up for row 514
 
 Start with the G477 Windows protocol above. Keep the existing parallel finish enabled in both arms. Run native DX12 and Vulkan separately, then repeat with DLSS on supported hardware. Check an uncapped CPU-limited case and a GPU-limited case with identical presentation settings within each pair. Record `cpu_other` alongside `cpu_load` on Windows (F1614) and compare samples with similar background load. Use actual display intervals (for example PresentMon on Windows), camera-event tails, thread CPU and wall times, GPU durations, memory and matched frames. Reverse the order. Do not equate time moved from submit into acquire with work saved.
 

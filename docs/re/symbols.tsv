@@ -3387,6 +3387,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00909340	along	func	crates/grid-tools/src/ai_driver.rs:481 grid-tools::ai_driver::along	docs/SPEECH_AUDIO_RESEARCH.md:783				Signed distance along the line from arc `from` to arc `to` (0x909340):
 0x009094F0	trackpos_signed_distance	func	not ported	docs/REPLAY_DIRECTOR_RESEARCH.md:109 ; docs/AI_RULES_RE_2026_12.md	F1435			| `targetSpeedRelative` | 53 | A clock taken from the target entity (`+0xC` object `+0x2E70`, 0x9094F0), never decreasing |
 0x00909C00	progress_point_direction	func	crates/grid-world/src/reset_lines.rs:176 grid-world::reset_lines::horizontal	docs/RESET_AND_RESPAWN_RESEARCH.md:138	F762		horizontal	positions and their horizontal directions (0x909C00); the direction is
+0x00909E10	progress_split_kind_parse	func	not ported	docs/TOUGE.md	F1655	[D]		split kind text to number (table 0xD0E3A0), stored at split+8
 0x00909EF0	progress_track_parse_track	func	not ported	docs/PROGRESS_AND_SPAWN.md:16 ; docs/AI_RULES_RE_2026_12.md	F1435			`0x009176e0` checks `progress_track_data` and exporter version `2.0.0`, then calls track/routes/gates/points parser candidates. `0x00909ef0` references circu...
 0x00909F70	Tracker_angleToLine	func	crates/grid-tools/src/race_flags.rs:216 grid-tools::race_flags	docs/RACE_RULES_RESEARCH.md:221				(0x909F70), 0..π.
 0x0090A000		label	crates/grid-tools/src/ai_pacing.rs:3 grid-tools::ai_pacing	docs/AI_CHOREOGRAPHER_PORT.md:68				inside 0x00909F70; catch-up (`ai/catchup.xml`, 0x90A000-0x917000): per AI car a corner-speed
@@ -3412,6 +3413,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0090D0F0		func	not ported	docs/AUDIO_RESEARCH.md:2540				0x9193E0 `TriggerInstances_Parse`, 0x917CB0 `TriggerInstance_Parse`, 0x90D430 `TriggerMgr_AddAmbienceReverb`, 0x90D0F0 `AmbienceReverbTrigger_ctor`.
 0x0090D430		func	not ported	docs/AUDIO_RESEARCH.md:2498		[I]		lookup ignores case [I]). Parsing: 9193E0 → 917CB0 → 90D430/90D0F0.
 0x0090D5A0	day_fraction	func	crates/grid-tools/src/time_of_day.rs:77 grid-tools::time_of_day::day_fraction	docs/LE_MANS.md:173 ; docs/ORIGINAL_POSTPROCESS.md:370	F430 G130	[V]		time-limited race the clock stays at 15:00 [V 0x669700, 0x90D5A0,
+0x0090D6A0	race_timer_start	func	crates/grid-tools/src/lap_progress.rs run_ends	docs/TOUGE.md	F1655	[D]		sets the started flag (+4) once
 0x0090D6E0		func	not ported	docs/RACE_RULES_RESEARCH.md:50		[V]		| vf 18 (0x90D6E0) | int laps + float +0x70 | race progress: laps plus lap fraction [V] |
 0x0090D730	entry_lap_fraction	func	not ported	docs/SPEECH_AUDIO_RESEARCH.md		[O]		race entry vf 19: lap fraction (+0x70, XOR-obfuscated)
 0x0090D820	tracker_record_of_vehicle	func	not ported	docs/RESET_AND_RESPAWN_RESEARCH.md:150 ; docs/AI_RULES_RE_2026_12.md	F1435			1. Tracker record = 0x90D820: the entry of the list +0xAC..+0xB0 whose +0xA0 is the
@@ -3430,6 +3432,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0090EEA4		func	crates/grid-formats/src/replay_cameras.rs:3 grid-formats::replay_cameras					not a function entry in the master analysis; (`ReplayCameraConfiguration`, strings at 0x90EEA4/0x90EEC0 of the unpacked
 0x0090EED0	race_entry_class_position	func	crates/grid-tools/src/ai_pacing.rs grid-tools::ai_pacing::class_places	docs/AI_RULES_RE_2026_12.md	F1435	[V]		vf+0x10: entry+0x10 ^ [0xE5AF88], 0-based place within the class; read by the conveyor 0x403E20
 0x0090EF10		func	not ported	docs/RACE_RULES_RESEARCH.md:48		[V]		not a function entry in the master analysis; | vf 5 (0x90EF10) | +0x18 | laps completed [V] |
+0x0090F0E0	race_lap_add	func	not ported	docs/TOUGE.md	F1655	[D]		adds the completed lap, from 0x912170
 0x0090F750		func	not ported	docs/RACE_RULES_RESEARCH.md:51		[V]		not a function entry in the master analysis; | vf 20 (0x90F750) | +0x74 | status: 0 racing, 1 finished [V]; 3 is excluded from gate processing by 0x913BE0 [V], meaning not traced |
 0x0090F790	race_entry_set_lap_fraction	func	not ported	docs/AI_RULES_RE_2026_12.md	F1435	[V]		vf+0x58; skipped when status 3
 0x0090F7E0	race_entry_set_position	func	not ported	docs/AI_RULES_RE_2026_12.md	F1435	[V]		vf+0x54: +0xC = old +8, +8 = new
@@ -3448,6 +3451,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00911DC3		label	crates/grid-tools/src/time_of_day.rs:11 grid-tools::time_of_day	docs/LE_MANS.md:172	F430 G130	[V]		inside 0x00911C90; 0x911DC3]. The clock is the race clock (from GO, stops with the race).
 0x00911F30	finalize_timed	func	crates/grid-tools/src/race.rs:440 grid-tools::race::finalize_timed	docs/RACE_RULES_RESEARCH.md:63 ; docs/LE_MANS.md:97 ; docs/RESET_AND_RESPAWN_RESEARCH.md:465	F308	[V]		and an unfinished human are retired [V 0x90fcd0, 0x911f30];
 0x00912170	line_crossing	func	crates/grid-tools/src/race.rs:372 grid-tools::race::line_crossing ; crates/grid-app/src/drive_tick.rs:421 grid-app::drive_tick (in drive_tick) ; crates/grid-tools/src/bin/grid-opponent-race.rs:282 grid-tools::bin::grid-opponent-race (in run)	docs/RACE_RULES_RESEARCH.md:55 ; docs/LE_MANS.md:94	F671 F429 F308	[V]		timing on its own line crossing (0x912170).
+0x00912380	race_sector_crossed	func	not ported	docs/TOUGE.md	F1655	[D]		time and finish splits, forwards
 0x00912570	tracker_record_new	func	not ported	docs/AI_RULES_RE_2026_12.md	F1435	[V]		rec+0x80 = first route
 0x00912670	vehicle_tracker_route	func	not ported	docs/RESET_AND_RESPAWN_RESEARCH.md:123	F762			The record's route is rec+0x80 (0x912670 from vehicle+0x2E54); route+0x18 is the
 0x00912730		func	not ported	docs/RESET_AND_RESPAWN_RESEARCH.md:151				vehicle. 0x913CB0 moves it to the stored track position (0x912730 recomputes its line
@@ -3457,11 +3461,14 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00913630	select_grid_group_for_field	func	not ported	docs/FRONT_END_FLOW.md:914	F1367	[D]		Matches kind and optional subroute, then selects the least positive size excess or the largest group.
 0x009139C0	track	func	crates/grid-app/src/reverb_sound.rs:153 grid-app::reverb_sound::track ; crates/grid-tools/src/reverb.rs:7 grid-tools::reverb	docs/AUDIO_RESEARCH.md:2500				Every frame: the player's car against the boxes (0x9139C0, 0x908A20), then the camera's
 0x00913AF0		func	not ported	docs/RACE_RULES_RESEARCH.md:62		[V]		Race over [V]** (0x90E1B0, called every frame from the manager update 0x913AF0; when it returns true,
-0x00913BE0		func	not ported	docs/RACE_RULES_RESEARCH.md:51		[V]		| vf 20 (0x90F750) | +0x74 | status: 0 racing, 1 finished [V]; 3 is excluded from gate processing by 0x913BE0 [V], meaning not traced |
+0x00913BE0	race_split_event	func	crates/grid-tools/src/lap_progress.rs run_ends	docs/RACE_RULES_RESEARCH.md:51 ; docs/TOUGE.md	F1655	[V]		| vf 20 (0x90F750) | +0x74 | status: 0 racing, 1 finished [V]; 3 is excluded from gate processing by 0x913BE0 [V], meaning not traced |
 0x00913CB0		func	not ported	docs/RESET_AND_RESPAWN_RESEARCH.md:151				vehicle. 0x913CB0 moves it to the stored track position (0x912730 recomputes its line
+0x00914430	tracker_gate_step	func	not ported	docs/TOUGE.md	F1655	[D]		next gate (+8) passed: crossed (+0x88) = it and the pair moves on; then previous gate (+4) not passed: the pair moves back. At most one gate each way per update
 0x00914560	select_race_grid_group	func	not ported	docs/RACE_HUD.md:1059 ; docs/START_FORMATION.md	F1072	[D]		path sets the group at 0x633482; `0x914560` falls back to type 1 with any subroute when its; writes group +0x240, speed +0x244, flag +0x248 (0x9145B0..BE)
 0x009145D0	place_at_rest	func	crates/grid-tools/src/source_vehicle.rs:1216 grid-tools::source_vehicle::place_at_rest ; crates/grid-world/src/reset_lines.rs:59 grid-world::reset_lines::placement_limit ; crates/grid-world/src/spawn.rs:189 grid-world::spawn::align_below	docs/RESET_AND_RESPAWN_RESEARCH.md:112	F341 F332	[V]	placement_limit	Mid-race re-placement at rest, the original reset placement 0x9145D0
+0x009148F0	tracker_split_events	func	crates/grid-tools/src/lap_progress.rs run_ends	docs/TOUGE.md	F1655	[D]		one event per crossed split: kinds 2/3/4/5 give types 0/1/2/3, direction 0 forward, 1 back; sent to 0x913BE0
 0x00914D80		func	not ported	docs/PROGRESS_AND_SPAWN.md:23				Follow-up establishes that `0x0090ab50` accepts slot IDs and constructs three world points from the marker's bounding box and transform. Its output is a rect...
+0x00914F90	tracker_tick	func	not ported	docs/TOUGE.md	F1655	[D]		vtable slot 0xD0EB80; calls 0x9148F0 for the crossed gate
 0x00915100	tracker_update	func	crates/grid-world/src/reset_lines.rs:324 grid-world::reset_lines::Tracker	docs/RESET_AND_RESPAWN_RESEARCH.md:135 ; docs/FIDELITY_BACKLOG.md:103	F762	[I]	Tracker	+0x74/+0x78, updated each frame by 0x915100 from the car's position).
 0x00915170	grid_start_speed	func	not ported	docs/RACE_HUD.md:407 ; docs/START_FORMATION.md	F1407	[V]		pair value if its flag is set, else value x route speed (20 m/s fallback) | spawn speed 0x915170 (20 m/s without a table).
 0x00915270	grid_pose_in_slot	func	crates/grid-tools/src/source_vehicle.rs grid-tools::source_vehicle::Formation ; crates/grid-world/src/spawn.rs grid-world::spawn::reference_lateral_slack	docs/LIVE_SPAWN_CAPTURE.md:37 ; docs/PROGRESS_AND_SPAWN.md:29 ; docs/VEHICLE_STATE.md:36 ; docs/START_FORMATION.md	F1407	[V]		mode 1: front on the slot front edge plus a lateral offset float(-slack, slack) on the grid Mt when slack = |B-A|/2 - hull max X > 0 (call 0x9155AC) | `tools/probe_grid_alignment.c` independently isolates original routine `0x00915270` in the existing hash-guarded private PE mapper. It runs no entry point, i...
@@ -3482,6 +3489,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x009176E0		func	not ported	docs/PROGRESS_AND_SPAWN.md:16				`0x009176e0` checks `progress_track_data` and exporter version `2.0.0`, then calls track/routes/gates/points parser candidates. `0x00909ef0` references circu...
 0x00917CB0		func	crates/grid-tools/src/reverb.rs:121 grid-tools::reverb	docs/AUDIO_RESEARCH.md:2498		[I]		SIZE [I: full extents about the transform's origin; 0x917CB0 stores it as the
 0x009193E0		func	not ported	docs/AUDIO_RESEARCH.md:2498	F1092	[O]		lookup ignores case [I]). Parsing: 9193E0 → 917CB0 → 90D430/90D0F0.
+0x00919C20	race_timer_started	func	not ported	docs/TOUGE.md	F1655	[D]		reads the started flag; a finish split counts only when set
 0x0091B240	track_order_sort	func	crates/grid-tools/src/speech.rs:1808 grid-tools::speech	docs/SPEECH_AUDIO_RESEARCH.md:785	F622	[O]		ascending, kept from frame to frame (insertion sort 0x91B240).
 0x0091BA70		func	not ported	docs/SPEECH_AUDIO_RESEARCH.md:785	F622	[O]		`track_order_sort` (0x91B240, through 0x91BA70) is an insertion sort, ascending by the key (the
 0x0091BCB0	track_order_add	func	not ported	docs/SPEECH_AUDIO_RESEARCH.md:787		[O]		`track_order_add` (0x91BCB0) adds an entry; `track_order_find` (0x46E8D0) finds an entry's node.
@@ -5916,6 +5924,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00D0DE88		global	not ported	docs/TRACK_LOD.md:54				`LOD%d_` string 0xD0DE88 belongs to the car loaders 0x8FF0A0/0x900560, docs/CAR_LOD.md.)
 0x00D0DEA0		vtable	not ported	docs/VEHICLE_STATE.md:19				The resulting bounded snapshot confirms twelve populated indexed components, consistent with the observed twelve-car race. All 56 requested blocks were reada...
 0x00D0E390		global	not ported	docs/DISCIPLINES.md:477				microseconds (0x908450: × 1e6 in 0xD0E390, truncated by 0xBF7786) into +0x28 + 8·i, summed into
+0x00D0E3A0	progress_split_kinds	global	crates/grid-formats/src/progress.rs	docs/TOUGE.md	F1655	[D]		1 normal, 2 start, 3 finish, 4 time, 5 speed
 0x00D0E3E0	grid_group_types	global	not ported	docs/RACE_HUD.md:1174		[D]		at 0xD0E3E0 pairs (type, name): 1 `start_standing`, 2 `start_rolling`, 3 `start_test_drive`, 4 `start_midnight_touge`, 5 `drift_intro`, then 1 `start`.
 0x00D0E77C		vtable	not ported	docs/SPEECH_AUDIO_RESEARCH.md:441				`RaceResults` (helper 0x46CCE0, vtable 0xD0E77C) → 0x41BC60, which only returns 1;
 0x00D0E898		vtable	not ported	docs/RACE_RULES_RESEARCH.md:42 ; docs/SPEECH_AUDIO_RESEARCH.md:209	F308	[V]		Race entry getters are those of docs/RACE_RULES_RESEARCH.md §1 (vtable 0xD0E898).

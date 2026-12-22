@@ -223,7 +223,12 @@ impl<B: Material, E: MaterialExtension> AsBindGroup for ExtendedMaterial<B, E> {
         (base_param, extended_param): &mut SystemParamItem<'_, '_, Self::Param>,
         mut force_non_bindless: bool,
     ) -> Result<UnpreparedBindGroup, AsBindGroupError> {
-        force_non_bindless = force_non_bindless || Self::bindless_slot_count().is_none();
+        // DRIG patch (F1654): also fall
+        // back when either half lacks device support, so the base and the
+        // extension never disagree on the mode.
+        force_non_bindless = force_non_bindless
+            || Self::bindless_slot_count().is_none()
+            || !Self::bindless_supported(render_device);
 
         // add together the bindings of the base material and the extension
         let UnpreparedBindGroup { mut bindings } = B::unprepared_bind_group(
@@ -255,7 +260,10 @@ impl<B: Material, E: MaterialExtension> AsBindGroup for ExtendedMaterial<B, E> {
     where
         Self: Sized,
     {
-        force_non_bindless = force_non_bindless || Self::bindless_slot_count().is_none();
+        // DRIG patch (F1654): see `unprepared_bind_group`.
+        force_non_bindless = force_non_bindless
+            || Self::bindless_slot_count().is_none()
+            || !Self::bindless_supported(render_device);
 
         // Add together the bindings of the standard material and the user
         // material, skipping duplicate bindings. Duplicate bindings will occur

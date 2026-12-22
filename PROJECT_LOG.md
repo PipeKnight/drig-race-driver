@@ -204,6 +204,9 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1655](log/F1655.md) | 2026-12-22 | Lap timing every layout |
+| [F1654](log/F1654.md) | 2026-12-22 | Mapped ornaments share bindless material slabs |
+| [F1653](log/F1653.md) | 2026-12-22 | Build seed refreshed: a new worktree compiles only our crates |
 | [F1652](log/F1652.md) | 2026-12-22 | Zero-length track links and the solo AI loss survey |
 | [F1651](log/F1651.md) | 2026-12-22 | Phone picture check: black grass and the owner's look and speed goals |
 | [F1650](log/F1650.md) | 2026-12-22 | New worktrees rebuilt Bevy because patched crates looked newer than the seed |
@@ -261,9 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1598](log/F1598.md) | 2026-12-19 | Stream local crowd reactions to vehicle impacts |
 | [F1597](log/F1597.md) | 2026-12-18 | Input-to-display latency trace and matrix |
 | [F1596](log/F1596.md) | 2026-12-18 | Smooth near reflections: view face every frame and two near faces (row 474) |
-| [F1595](log/F1595.md) | 2026-12-18 | Row 469: wgpu command census per pass label |
-| [F1594](log/F1594.md) | 2026-12-18 | Simulate hand-held marshal flags on the animated rod |
-| [F1593](log/F1593.md) | 2026-12-18 | Row 420 measured: SMAA against DLAA stage split, handed to Codex |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

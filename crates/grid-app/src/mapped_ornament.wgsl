@@ -1,8 +1,18 @@
 #ifdef GRID_PROJECTED_RECEIVER
 #import grid::night_lights_vehicle::projected_rgb
 #endif
+#import grid::static_scenery_cheap::LoadingLight
 #ifdef GRID_STATIC_SCENERY_CHEAP
-#import grid::static_scenery_cheap::{LoadingLight, cheap_diffuse, cheap_irradiance, cheap_output}
+#ifdef BINDLESS
+#import grid::static_scenery_cheap::{cheap_diffuse_bindless, cheap_irradiance, cheap_output}
+#else
+#import grid::static_scenery_cheap::{cheap_diffuse, cheap_irradiance, cheap_output}
+#endif
+#endif
+#ifdef BINDLESS
+#import bevy_pbr::mesh_bindings::mesh
+#import bevy_pbr::pbr_bindings::material_indices
+#import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_2d, bindless_textures_cube}
 #endif
 
 #import bevy_pbr::{
@@ -49,11 +59,43 @@ struct Terms {
     night: vec4<f32>,
 }
 
+// mapped_ornament.rs MappedUniform.
+struct MappedUniform {
+    light: Terms,
+    loading: LoadingLight,
+    ambient_addend: vec4<f32>,
+}
+
 #ifdef GRID_ANIMATED_ATLAS
 // Binding 100 is the animated vertex program's frame controls.
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var<uniform> light: Terms;
+fn material_terms() -> Terms { return light; }
+#else ifdef BINDLESS
+// One index per bindless index 100..113 of MappedLight (111 and 112 unused).
+struct MappedIndices {
+    data: u32,
+    normal: u32,
+    normal_sampler: u32,
+    ao: u32,
+    ao_sampler: u32,
+    specular: u32,
+    specular_sampler: u32,
+    cube: u32,
+    cube_sampler: u32,
+    emission: u32,
+    emission_sampler: u32,
+    unused_111: u32,
+    unused_112: u32,
+    timeline: u32,
+}
+@group(#{MATERIAL_BIND_GROUP}) @binding(120) var<storage> mapped_indices: array<MappedIndices>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(121) var<storage> mapped_data: array<MappedUniform>;
+// The mesh's material slot, set first in the fragment.
+var<private> mapped_slot: u32;
+fn material_terms() -> Terms { return mapped_data[mapped_indices[mapped_slot].data].light; }
 #else
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> light: Terms;
+@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> mapped: MappedUniform;
+fn material_terms() -> Terms { return mapped.light; }
 #endif
 
 #ifdef GRID_SHARED_TIMELINE
@@ -71,7 +113,13 @@ struct TimelineLight {
     extra: vec4<f32>,
     flags: vec4<f32>,
 }
+#ifdef BINDLESS
+// Every material indexes the same shared buffer.
+@group(#{MATERIAL_BIND_GROUP}) @binding(122) var<storage, read> mapped_timeline: binding_array<TimelineLight>;
+var<private> timeline: TimelineLight;
+#else
 @group(#{MATERIAL_BIND_GROUP}) @binding(113) var<storage, read> timeline: TimelineLight;
+#endif
 #endif
 
 #ifdef GRID_SHARED_TIMELINE
@@ -79,13 +127,25 @@ struct TimelineLight {
 // factor; the shared scale (extra.z) rebuilds Bevy's emissive in the order
 // the CPU wrote it, (colour * scale) * map, so the copy never changes.
 fn night_emissive(input: VertexOutput) -> vec4<f32> {
-    let base = pbr_bindings::material.emissive;
+#ifdef BINDLESS
+    let indices = material_indices[mapped_slot];
+    let standard = pbr_bindings::material_array[indices.material];
+#else
+    let standard = pbr_bindings::material;
+#endif
+    let base = standard.emissive;
     var emissive = vec4(base.rgb * timeline.extra.z, base.a);
 #ifdef VERTEX_UVS_A
-    if (pbr_bindings::material.flags & STANDARD_MATERIAL_FLAGS_EMISSIVE_TEXTURE_BIT) != 0u {
-        let uv = (pbr_bindings::material.uv_transform * vec3(input.uv, 1.0)).xy;
-        emissive = vec4(emissive.rgb * textureSampleBias(pbr_bindings::emissive_texture,
-            pbr_bindings::emissive_sampler, uv, view.mip_bias).rgb, emissive.a);
+    if (standard.flags & STANDARD_MATERIAL_FLAGS_EMISSIVE_TEXTURE_BIT) != 0u {
+        let uv = (standard.uv_transform * vec3(input.uv, 1.0)).xy;
+#ifdef BINDLESS
+        let map = textureSampleBias(bindless_textures_2d[indices.emissive_texture],
+            bindless_samplers_filtering[indices.emissive_sampler], uv, view.mip_bias);
+#else
+        let map = textureSampleBias(pbr_bindings::emissive_texture,
+            pbr_bindings::emissive_sampler, uv, view.mip_bias);
+#endif
+        emissive = vec4(emissive.rgb * map.rgb, emissive.a);
     }
 #endif
     return emissive;
@@ -95,7 +155,7 @@ fn night_emissive(input: VertexOutput) -> vec4<f32> {
 // The per-material terms with the shared timeline sample applied, exactly
 // as Terms::apply_timeline would write them into the material.
 fn timeline_terms() -> Terms {
-    var terms = light;
+    var terms = material_terms();
 #ifdef GRID_SHARED_TIMELINE
     if timeline.flags.x > 0.5 {
         terms.night.y = timeline.extra.y;
@@ -115,6 +175,36 @@ fn timeline_terms() -> Terms {
 #endif
     return terms;
 }
+#ifdef BINDLESS
+fn sample_normal(uv: vec2f) -> vec4f {
+    let i = mapped_slot;
+    return textureSample(bindless_textures_2d[mapped_indices[i].normal],
+        bindless_samplers_filtering[mapped_indices[i].normal_sampler], uv);
+}
+fn sample_ao(uv: vec2f) -> vec4f {
+    let i = mapped_slot;
+    return textureSample(bindless_textures_2d[mapped_indices[i].ao],
+        bindless_samplers_filtering[mapped_indices[i].ao_sampler], uv);
+}
+fn sample_specular(uv: vec2f) -> vec4f {
+    let i = mapped_slot;
+    return textureSample(bindless_textures_2d[mapped_indices[i].specular],
+        bindless_samplers_filtering[mapped_indices[i].specular_sampler], uv);
+}
+fn sample_emission(uv: vec2f, bias: f32) -> vec4f {
+    let i = mapped_slot;
+    return textureSampleBias(bindless_textures_2d[mapped_indices[i].emission],
+        bindless_samplers_filtering[mapped_indices[i].emission_sampler], uv, bias);
+}
+fn sample_cube(direction: vec3f) -> vec4f {
+    let i = mapped_slot;
+    return textureSampleLevel(bindless_textures_cube[mapped_indices[i].cube],
+        bindless_samplers_filtering[mapped_indices[i].cube_sampler], direction, 0.);
+}
+fn cube_size() -> vec2f {
+    return vec2f(textureDimensions(bindless_textures_cube[mapped_indices[mapped_slot].cube], 0));
+}
+#else
 #ifndef GRID_ANIMATED_ATLAS
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var normal_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var normal_or_environment_sampler: sampler;
@@ -127,6 +217,26 @@ fn timeline_terms() -> Terms {
 @group(#{MATERIAL_BIND_GROUP}) @binding(107) var environment_map: texture_cube<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(109) var emission_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(110) var emission_sampler: sampler;
+fn sample_normal(uv: vec2f) -> vec4f {
+    return textureSample(normal_map, normal_or_environment_sampler, uv);
+}
+fn sample_ao(uv: vec2f) -> vec4f {
+    return textureSample(ao_map, ao_sampler, uv);
+}
+fn sample_emission(uv: vec2f, bias: f32) -> vec4f {
+    return textureSampleBias(emission_map, emission_sampler, uv, bias);
+}
+// Reflective materials bind the cube's sampler in the normal slot.
+fn sample_cube(direction: vec3f) -> vec4f {
+    return textureSampleLevel(environment_map, normal_or_environment_sampler, direction, 0.);
+}
+fn cube_size() -> vec2f {
+    return vec2f(textureDimensions(environment_map, 0));
+}
+#endif
+fn sample_specular(uv: vec2f) -> vec4f {
+    return textureSample(specular_map, specular_sampler, uv);
+}
 #endif
 
 fn to_display(rgb: vec3<f32>) -> vec3<f32> {
@@ -154,11 +264,11 @@ fn compose_colour(input: VertexOutput, foreground: vec4<f32>, opacity: f32) -> v
 // Reproduce interpolation of stored display codes on taps within one cube face.
 // The same LOD0 hardware cube remains in use; the seam keeps native hardware filtering.
 fn source_cube_rgb(direction: vec3f) -> vec3f {
-    let ordinary = to_display(textureSampleLevel(environment_map, normal_or_environment_sampler, direction, 0.).rgb);
+    let ordinary = to_display(sample_cube(direction).rgb);
 #ifndef GRID_MAIN_PASS_ENCODED_ENV_FILTER
     return ordinary;
 #else
-    if light.night.z >= 0. {
+    if material_terms().night.z >= 0. {
         return ordinary;
     }
     let magnitude = abs(direction);
@@ -177,7 +287,7 @@ fn source_cube_rgb(direction: vec3f) -> vec3f {
         u = vec3f(1., 0., 0.);
         v = vec3f(0., 0., face.y);
     }
-    let size = vec2f(textureDimensions(environment_map, 0));
+    let size = cube_size();
     let position = (vec2f(dot(direction, u), dot(direction, v)) / peak * 0.5 + 0.5) * size - 0.5;
     let low = floor(position);
     if any(low < vec2f(0.)) || any(low + 1. >= size) {
@@ -185,10 +295,10 @@ fn source_cube_rgb(direction: vec3f) -> vec3f {
     }
     let uv0 = (low + 0.5) * (2. / size) - 1.;
     let uv1 = uv0 + 2. / size;
-    let a = to_display(textureSampleLevel(environment_map, normal_or_environment_sampler, face + u * uv0.x + v * uv0.y, 0.).rgb);
-    let b = to_display(textureSampleLevel(environment_map, normal_or_environment_sampler, face + u * uv1.x + v * uv0.y, 0.).rgb);
-    let c = to_display(textureSampleLevel(environment_map, normal_or_environment_sampler, face + u * uv0.x + v * uv1.y, 0.).rgb);
-    let d = to_display(textureSampleLevel(environment_map, normal_or_environment_sampler, face + u * uv1.x + v * uv1.y, 0.).rgb);
+    let a = to_display(sample_cube(face + u * uv0.x + v * uv0.y).rgb);
+    let b = to_display(sample_cube(face + u * uv1.x + v * uv0.y).rgb);
+    let c = to_display(sample_cube(face + u * uv0.x + v * uv1.y).rgb);
+    let d = to_display(sample_cube(face + u * uv1.x + v * uv1.y).rgb);
     let t = fract(position);
     return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
 #endif
@@ -234,11 +344,6 @@ fn source_screen_light(receiver: PbrInput) -> vec4f {
 }
 #endif
 
-#ifdef GRID_STATIC_SCENERY_CHEAP
-@group(#{MATERIAL_BIND_GROUP}) @binding(111) var<uniform> loading: LoadingLight;
-@group(#{MATERIAL_BIND_GROUP}) @binding(112) var<uniform> ambient_addend: vec4f;
-#endif
-
 #ifdef GRID_OBJECT_SAMPLE_PANE
 #import grid::object_samples::{ObjectSampleOutput, object_sample_output}
 alias MappedOutput = ObjectSampleOutput;
@@ -261,14 +366,28 @@ fn fragment(
     @location(11) binormal: vec3<f32>,
 #endif
 ) -> MappedOutput {
+#ifdef BINDLESS
+    mapped_slot = mesh[input.instance_index].material_and_lightmap_bind_group_slot & 0xffffu;
+#ifdef GRID_SHARED_TIMELINE
+    timeline = mapped_timeline[mapped_indices[mapped_slot].timeline];
+#endif
+#endif
 #ifdef GRID_STATIC_SCENERY_CHEAP
+#ifdef BINDLESS
+    let constants = mapped_data[mapped_indices[mapped_slot].data];
+    let diffuse = cheap_diffuse_bindless(input.uv, mapped_slot);
+#else
+    let constants = mapped;
     let diffuse = cheap_diffuse(input.uv);
+#endif
+    let loading = constants.loading;
+    let ambient_addend = constants.ambient_addend;
 #ifdef GRID_SCENERY_CHEAP_AMBIENT
     return cheap_output(to_display(diffuse.rgb) + ambient_addend.rgb, diffuse.a);
 #else
     let lobe = cheap_irradiance(loading, input.world_normal);
 #ifdef GRID_SCENERY_CHEAP_AO
-    let ao = textureSample(ao_map, ao_sampler, input.uv_b).g;
+    let ao = sample_ao(input.uv_b).g;
     let rgb = (lobe[0] + lobe[1]) * mix(1.0, ao, loading.sun.w);
 #else
     let rgb = lobe[0] + lobe[1] * loading.ambient.w;
@@ -282,7 +401,7 @@ fn fragment(
     let terms = timeline_terms();
     var receiver = pbr_input_from_standard_material(input, front);
 #ifdef GRID_SHARED_TIMELINE
-    if light.night.w > 1.5 && timeline.flags.w > 0.5 {
+    if terms.night.w > 1.5 && timeline.flags.w > 0.5 {
         receiver.material.emissive = night_emissive(input);
     }
 #endif
@@ -323,7 +442,7 @@ fn fragment(
     }
 #endif
 #ifdef GRID_MAPPED_ORNAMENT_BASIS
-    let xy = textureSample(normal_map, normal_or_environment_sampler, input.uv).ag * 2. - 1.;
+    let xy = sample_normal(input.uv).ag * 2. - 1.;
     let z = sqrt(max(1. - dot(xy, xy), 0.));
     let transform = get_world_from_local(input.instance_index);
     let local_basis = xy.x * tangent + xy.y * binormal;
@@ -362,13 +481,13 @@ fn fragment(
 #else
     var ao = 1.;
 #ifdef VERTEX_UVS_B
-    ao = textureSample(ao_map, ao_sampler, input.uv_b).g;
+    ao = sample_ao(input.uv_b).g;
 #endif
     var emission = vec3(0.);
     if static_emissive {
-        emission = textureSampleBias(emission_map, emission_sampler, input.uv, view.mip_bias).rgb;
+        emission = sample_emission(input.uv, view.mip_bias).rgb;
     } else if terms.night.w > 0.5 && terms.night.y > 0.0 {
-        emission = textureSampleBias(emission_map, emission_sampler, input.uv, view.mip_bias).rgb
+        emission = sample_emission(input.uv, view.mip_bias).rgb
                    * (terms.night.x * terms.night.y / 3.0);
     }
     let has_ao = terms.controls.w > 0.5;
@@ -384,7 +503,7 @@ fn fragment(
     }
     let diffuse = select(to_display(receiver.material.base_color.rgb), receiver.material.base_color.rgb, barrier || fixed_reflector);
 #endif
-    let mask = textureSample(specular_map, specular_sampler, input.uv).g * terms.lobe.w;
+    let mask = sample_specular(input.uv).g * terms.lobe.w;
     let reflected = reflect(-receiver.V, normal);
     let highlight = terms.specular.rgb * terms.lobe.z * mask * visibility
         * pow(saturate(dot(reflected, terms.specular_direction.xyz)), mix(terms.lobe.x, terms.lobe.y, mask));
