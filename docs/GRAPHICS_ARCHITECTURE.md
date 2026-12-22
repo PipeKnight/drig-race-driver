@@ -1542,6 +1542,43 @@ For each of the main thread, four workers and render thread, bracket the stage w
 
 The bracketing sum was below wall time in 8 of 26 mesh and 3 of 21 graph spans over 10 ms. Those stalls cannot be explained solely by computation on the six threads. The other spans are inconclusive. The three worst mesh examples above also reported zero freshly prepared mesh assets in the corresponding worst render frame. Streamed vertex updates continued. Distinguish blocked dependencies from runnable threads awaiting CPU time with per-system wall and CPU clocks and an overlapping scheduler trace before changing worker counts or submission order.
 
+#### Mesh streaming and render system clocks on Metal (G501)
+
+**Per-system diagnosis.** On `89e29c23` (same runtime as `0ef4a30e`), use a temporary arm64 build `b693f1cb35e0` with Bevy system names. Sample monotonic and thread CPU clocks around individual scheduled systems and keep spans of at least 140 µs. Run Istanbul then Donington with the G499 camera protocol. Systems can overlap or nest. The times below describe individual occurrences in two diagnostic drives. Do not compare FPS with the release controls.
+
+- In the 50 ms interval at tick 3525 on Donington, the mesh stage took 20.02 ms. Stream upload took 7.78 ms with 0.52 ms of calling-thread CPU. Shader buffer preparation took 6.34 / 0.13 ms and visible entity collection 5.62 / 0.32 ms. At tick 4318 the camera driver took 11.33 / 4.46 ms including early prepass at 4.95 / 1.50 ms.
+- On Istanbul at tick 1230 mesh collection took 7.63 / 0.59 ms. At tick 3260 the 50 ms interval included 5.15 / 0.07 ms in GPU-culled mesh collection and 3.91 / 0.17 ms in track grading inside the camera driver. Calling-thread time excludes work on other threads. These delays span unrelated systems. There is no evidence for attributing all stalls to copying vertices or finalizing encoders.
+
+**Screening.** One switchable arm64 release `dbd52269d5c2` without the per-system clocks. M4 on AC, macOS 15.7.7, Rust 1.99.0, Bevy 0.19.1, wgpu 29.0.4. Use the G499 settings, BMW, 11 opponents, Enhanced Temporal at 1512×945 to 3024×1890, F9, fullscreen FIFO depth two, automatic pacing, 120 Hz, muted autopilot with seed `0x5eed`. Six 2,310-tick runs per circuit, A, M, B, MB, Q, MBQ on Donington and reverse order on Istanbul Park.
+
+- M replaces the scratch queue write with a pool of up to four CPU-mapped copy sources, each capped at 4 MiB. Copy the same prefix at offset zero, unmap, preserve all per-mesh copies and request a remap on submission. Reuse only after a successful callback. Keep the queue path for oversized or unavailable slots. This can add up to 16 MiB alongside the scratch allocation.
+- B defers finishing the stream encoder to the ordered parallel join. Neither B alone nor MB consistently beat M in CPU time to commit. Q polls explicitly at graph start only if the next timestamp slot is still occupied. Q shortened mean graph time by 0.16 / 0.20 ms but raised mean CPU time after commit by 0.12 / 0.25 ms. MBQ had high external load and 12 / 5 intervals over 29 ms against 1 / 1 for A. Do not promote B or Q from this screen.
+
+**Long pairs.** Four A/M pairs per circuit, Donington AM, MA, MA, AM and Istanbul MA, AM, AM, MA. Each drive completed 5,400 ticks with 15 changes of view, 14 rear views with returns, matching terminal state per circuit, no focus losses or reported invalid or lost GPU samples. Exclude two interrupted attempts on Donington. Use the same camera windows, display bounds and stage statistics as G500. Other processes sampled approximately 1.3–2.4 CPU cores. Compare only within this build.
+
+| A → M | Donington | Istanbul Park |
+| --- | ---: | ---: |
+| Mean display FPS | 58.469 → 58.474 | 58.742 → 58.889 |
+| Mean mesh stage, ms | 1.577 → 1.461 | 1.604 → 1.426 |
+| p99 mesh stage, ms | 3.534 → 3.215 | 3.258 → 2.819 |
+| CPU to commit excluding acquisition, ms | 8.131 → 7.797 | 8.398 → 7.905 |
+| Graph to join, ms | 2.807 → 2.732 | 2.968 → 2.842 |
+| Encoder join, ms | 1.364 → 1.277 | 1.409 → 1.350 |
+| GPU span through presentation, ms | 17.600 → 17.753 | 17.837 → 17.600 |
+| Display intervals over 16.67 ms | 3,064/19,656 → 3,729/19,650 | 3,063/19,660 → 3,129/19,708 |
+| Over 29 ms | 25 → 33 | 31 → 34 |
+| Over 29 ms near camera actions | 13 → 19 | 15 → 20 |
+| Over 35 ms | 0 → 4 | 1 → 8 |
+| p95 acquisition end to display, ms | 39.66 → 41.21 | 38.51 → 37.22 |
+
+In pair order, M minus A display FPS was −0.52, +0.35, +1.35, −1.17 on Donington and +0.09, −0.03, +0.86, −0.33 on Istanbul (rounded per run). Mean mesh time fell in all eight pairs. Queue writes per render frame for mesh streaming dropped from 1.00 to approximately 0.04 / 0.00. The same bytes still need to reach their final buffers. CPU savings did not give a reliable display improvement. Long intervals near camera actions increased overall. The worst Istanbul cluster alone accounted for much of the difference.
+
+**Outliers.** On Istanbul M in pair four at tick 5242, a 100 ms display interval included 12.41 ms in meshes, 14.63 ms in preparation and 32.44 ms before the encoder join. The G500 thread brackets summed to 16.41 ms of CPU during that graph span. The join took 13.36 ms with 10.88 ms off CPU for the last worker. On Donington M in pair four the 108.33 ms interval at tick 104 was outside camera windows. The mesh stage took just 1.93 ms. Queue and sort took 33.95 and 35.75 ms. These cases do not isolate the mapped buffer path as the cause. Retain them in the comparison.
+
+**Images.** Separate 1,910-tick runs, 29 pairs per circuit with matching tick, interpolation, vehicle and camera poses. Median 8×8 luminance SSIM over rows 400–1887 was 0.98900 / 0.98865. The rear wing and fencing remained visible in the reviewed rear views at Donington tick 720 and Istanbul tick 1440. Slight brightness differences were visible. These samples do not establish parity throughout motion.
+
+**Decision.** Leave the runtime unchanged. The local pool implementation passed the isolated Metal readback test covering all slots in flight, reuse, growth and failure eviction. This does not resolve the slow-frame risk. Check overlapping scheduler states and when submitted remaps complete before considering a default change. Preserve the existing upload for large frames and never wait for a mapped slot.
+
 ### 5. Acquire the drawable later only if the trace warrants it
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.
