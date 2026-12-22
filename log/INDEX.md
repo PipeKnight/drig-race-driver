@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1676](F1676.md) | 2026-12-22 | Precheck tests go before ordinary gpu runs |
 | [F1675](F1675.md) | 2026-12-22 | Suspension travel cap |
 | [F1674](F1674.md) | 2026-12-22 | Loose prop pieces and detached car parts make landing sounds (row 385) |
 | [F1673](F1673.md) | 2026-12-22 | AI engines get the original's constant pitch offset (row 216) |

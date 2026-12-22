@@ -566,6 +566,10 @@ reservation exists; it says which gate it waits for. It gives way once per wait,
 gates cannot starve it. Short runs start as before, a running measurement is never interrupted,
 and a reservation of a dead process counts for nothing. `-Status` lists reservations.
 
+**Precheck tests go before ordinary gpu runs (F1676).** The gpu step of a precheck queues with
+priority, like a push gate's: it takes minutes (median 3.2, p90 10.5 over two days), and a
+finished change waits for it before it can enter the push queue.
+
 **Short gpu runs pass a draining exclusive run (F1670).** An exclusive run
 that is first for the gpu waits until the running builds end. Meanwhile runs with a hold limit up to
 10 minutes, push gates and prechecks pass it; longer ones stay behind it. It keeps its place in both

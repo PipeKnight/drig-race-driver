@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1676](log/F1676.md) | 2026-12-22 | Precheck tests go before ordinary gpu runs |
 | [F1675](log/F1675.md) | 2026-12-22 | Suspension travel cap |
 | [F1674](log/F1674.md) | 2026-12-22 | Loose prop pieces and detached car parts make landing sounds (row 385) |
 | [F1673](log/F1673.md) | 2026-12-22 | AI engines get the original's constant pitch offset (row 216) |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1619](log/F1619.md) | 2026-12-20 | Measure overlap between camera recording and command encoder finish |
 | [F1618](log/F1618.md) | 2026-12-20 | Check rewind across pause restart and results replay |
 | [F1617](log/F1617.md) | 2026-12-19 | Archive the perf session's finished studies to the HSE cloud |
-| [F1616](log/F1616.md) | 2026-12-20 | Hold cinematic time until scene shadows return |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
