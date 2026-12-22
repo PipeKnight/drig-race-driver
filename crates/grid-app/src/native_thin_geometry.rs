@@ -24,9 +24,8 @@ use bevy::{
     diagnostic::FrameCount,
     material::OpaqueRendererMethod,
     pbr::{
-        EARLY_SHADOW_PASS, LATE_SHADOW_PASS, MeshViewBindGroup, PreprocessPipelines,
-        RenderMaterialInstances, RenderMeshInstances, early_gpu_preprocess, per_view_shadow_pass,
-        unpack_bins,
+        MeshViewBindGroup, PreprocessPipelines, RenderMaterialInstances, RenderMeshInstances,
+        early_gpu_preprocess, unpack_bins,
     },
     prelude::*,
     render::{
@@ -118,8 +117,6 @@ pub(super) fn install(app: &mut App) {
             (
                 unpack_bins.run_if(resource_exists::<PreprocessPipelines>),
                 early_gpu_preprocess.run_if(resource_exists::<PreprocessPipelines>),
-                per_view_shadow_pass::<EARLY_SHADOW_PASS>,
-                per_view_shadow_pass::<LATE_SHADOW_PASS>,
                 open_scratch,
                 draw_scratch,
                 close_scratch,

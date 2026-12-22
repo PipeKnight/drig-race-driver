@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1677](F1677.md) | 2026-12-22 | Row 485: native thin companion skips sun cascades |
 | [F1676](F1676.md) | 2026-12-22 | Precheck tests go before ordinary gpu runs |
 | [F1675](F1675.md) | 2026-12-22 | Suspension travel cap |
 | [F1674](F1674.md) | 2026-12-22 | Loose prop pieces and detached car parts make landing sounds (row 385) |

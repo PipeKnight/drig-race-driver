@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1677](log/F1677.md) | 2026-12-22 | Row 485: native thin companion skips sun cascades |
 | [F1676](log/F1676.md) | 2026-12-22 | Precheck tests go before ordinary gpu runs |
 | [F1675](log/F1675.md) | 2026-12-22 | Suspension travel cap |
 | [F1674](log/F1674.md) | 2026-12-22 | Loose prop pieces and detached car parts make landing sounds (row 385) |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1620](log/F1620.md) | 2026-12-20 | Test cloth response against matched vehicle passages |
 | [F1619](log/F1619.md) | 2026-12-20 | Measure overlap between camera recording and command encoder finish |
 | [F1618](log/F1618.md) | 2026-12-20 | Check rewind across pause restart and results replay |
-| [F1617](log/F1617.md) | 2026-12-19 | Archive the perf session's finished studies to the HSE cloud |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
