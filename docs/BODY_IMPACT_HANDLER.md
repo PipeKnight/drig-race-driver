@@ -28,7 +28,7 @@ The bonus table `DB2A38` holds the `bonus_unlock` rows matched by `description_s
 |---|---|---|
 | DB2A38 | all_race_day | (unlock) |
 | DB2A3C | no_damage | B13 = (state != 2): collision damage off |
-| DB2A40 | ai_driver | car(+0xC4)+0x440 = 0 |
+| DB2A40 | ai_driver | bonus manager's object (+0xC4) +0x440 = 0, not the car ([BONUS_CODES](BONUS_CODES.md)) |
 | DB2A44 | speed_boost | calls `9BA420` |
 | DB2A48 | repulsor_field | car+0x308 = 1 |
 | DB2A4C–DB2A70 | all_touring_cars, all_gt_cars, all_prototype_cars, ebay_car, all_muscle_cars, all_drift_cars, micromania_car, play_racing_car, g_tech_racing_car, foto_racing_car | (car unlocks, `bonus_vehicle_unlock` `65ABE0`) |

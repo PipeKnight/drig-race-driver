@@ -563,7 +563,7 @@ contact points at y 2.15–2.18 above the road at y 1.52); the correction moves 
 one tick, below the road. This is the row 19 family
 (a piece spawned inside a neighbour); it has its own row (317), with the trace.
 
-**After row 13 (22 December 2026) [V]** (Fnew-row-317-long-beach-pieces-throug-a77b). With the hull and boundary-sheet margins
+**After row 13 (22 December 2026) [V]** (F1690). With the hull and boundary-sheet margins
 of row 13 the Long Beach seeds 1–120 (`--chaos prop --ticks 8000`) lose 3 runs, seeds 3, 37 and
 67, all one event: the wall events above no longer occur because the runs diverge, which is not
 proof that they are fixed. Piece 433 rests among its neighbours at (−368.0, 1.66, 43.1) from

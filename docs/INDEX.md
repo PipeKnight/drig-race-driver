@@ -934,6 +934,7 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [assets/screenshots/washington-viper.cine](assets/screenshots/washington-viper.cine) washington-viper.cine — Washington, D.C. four-car pileup.
 - [assets/screenshots/washington-viper.webp](assets/screenshots/washington-viper.webp) washington-viper.webp — data file
 - [assets/screenshots/yokohama.jpg](assets/screenshots/yokohama.jpg) yokohama.jpg — data file
+- [BONUS_CODES.md](BONUS_CODES.md) Bonus codes — The original has 15 bonuses that a code typed into the front end unlocks.
 - [CAR_LOD.md](CAR_LOD.md) Car LOD selection and car shadow casters — How the original picks a level of detail for each car and which cars draw into the shadow maps.
 - [CAR_REFLECTION_COMPARISON.md](CAR_REFLECTION_COMPARISON.md) Car reflection comparison — owner report, 19 October 2026 — Owner supplied a stationary damaged Lacetti near tyres/gravel and reports flat pink paint, no recognizable …
 - [COCKPIT.md](COCKPIT.md) Cockpit: mirror, steering wheel, gauges and driver (camera session, 27 October 2026) — The head-cam draws the car's interior file `int_<stem>.pssg` (F618, [CAMERA_VIEWS.md](CAMERA_VIEWS.md) "Own car per …

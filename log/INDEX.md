@@ -8,6 +8,11 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1690](F1690.md) | 2026-12-22 | Row 317: Long Beach pieces through the road narrowed; capture row 43 |
+| [F1689](F1689.md) | 2026-12-22 | Row 26: impact magnitude static check |
+| [F1688](F1688.md) | 2026-12-22 | Row 25: struck-car body impacts |
+| [F1687](F1687.md) | 2026-12-22 | Row 13: hull and boundary margins |
+| [F1686](F1686.md) | 2026-12-22 | Row 530: bonus codes traced statically |
 | [F1685](F1685.md) | 2026-12-22 | Merge queue no longer rewrites the log references of the commit before it |
 | [F1684](F1684.md) | 2026-12-22 | Check both Washington review panes for simultaneous spectator changes |
 | [F1683](F1683.md) | 2026-12-22 | Batched push rewrote another entry's references |

@@ -584,7 +584,7 @@ Driver name tags [D: bind 0x6B0540, update 0x6BF070]:
 
 Boost [D: bind 0x8EFA60, dial start 0x8EFD50]: the only reader copies the player vehicle's +0xDE4
 block into a flag and shows or hides the `boost` animation (0x6C1030, 0x6C0050, 0x8CFE00); no value
-is displayed. Vehicle+0xDE4 is a per-car feature loaded from properties byte 0x4D7, tuning CSV
+is displayed. Vehicle+0xDE4 is a per-car feature (the `speed_boost` bonus switches it on too, [BONUS_CODES](BONUS_CODES.md)) loaded from properties byte 0x4D7, tuning CSV
 column 153 (`vehicle_properties.rs`), which is 0 in all 45 car CSVs of the install [V], so the
 indicator never shows with stock data. The port keeps it hidden (and vehicle preparation rejects a
 nonzero value).

@@ -359,7 +359,8 @@ Checks (2026-11-09, release, the Lacetti from `slot_00`, flipped on its roof on 
    held car never retires [I]. Not changed without evidence.
 6. The car-side bytes +0xDE4/+0xDFC that vehicle_driver_prepare rejects (labelled
    "respawn" in docs/RUNTIME_LIMITS_AUDIT.md). The reset path above does not write them.
-   Their meaning stays open.
+   Their meaning stays open. The `speed_boost` bonus writes +0xDE4 to +0xDF8 at race reset
+   (9BA420, [BONUS_CODES](BONUS_CODES.md)); +0xDE4 is the HUD's Boost (RACE_HUD.md).
 7. The original's overlap test uses the car's phantom (car+0xDCC/+0xDD0); the port tests
    the car's world bodies against the other cars' bodies (`overlaps_other_car`) [I].
 8. The rest of 0xA09CE0(1) before the placement (3.3): brake temperature, tyre histories

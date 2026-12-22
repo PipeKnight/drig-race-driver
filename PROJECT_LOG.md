@@ -204,6 +204,11 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1690](log/F1690.md) | 2026-12-22 | Row 317: Long Beach pieces through the road narrowed; capture row 43 |
+| [F1689](log/F1689.md) | 2026-12-22 | Row 26: impact magnitude static check |
+| [F1688](log/F1688.md) | 2026-12-22 | Row 25: struck-car body impacts |
+| [F1687](log/F1687.md) | 2026-12-22 | Row 13: hull and boundary margins |
+| [F1686](log/F1686.md) | 2026-12-22 | Row 530: bonus codes traced statically |
 | [F1685](log/F1685.md) | 2026-12-22 | Merge queue no longer rewrites the log references of the commit before it |
 | [F1684](log/F1684.md) | 2026-12-22 | Check both Washington review panes for simultaneous spectator changes |
 | [F1683](log/F1683.md) | 2026-12-22 | Batched push rewrote another entry's references |
@@ -259,11 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1633](log/F1633.md) | 2026-12-21 | Start looping replay flybys in the occupied camera zone |
 | [F1632](log/F1632.md) | 2026-12-21 | Keep race HUD time aligned across Pause and Flashback |
 | [F1631](log/F1631.md) | 2026-12-21 | Accept a single replay exit during automatic reveals and loops |
-| [F1630](log/F1630.md) | 2026-12-21 | Trace crowd continuity across a camera cut and measure shared stance movement |
-| [F1629](log/F1629.md) | 2026-12-21 | Keep sunlight consistent through the Washington Viper pileup |
-| [F1628](log/F1628.md) | 2026-12-20 | Fit new unlocks above the post-race heading |
-| [F1627](log/F1627.md) | 2026-12-20 | Archive the cold OpenCode cockpit captures to the HSE cloud |
-| [F1626](log/F1626.md) | 2026-12-20 | Measure the post-overlap frame budget and native coverage cost |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
