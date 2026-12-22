@@ -33,6 +33,10 @@ class FidelityProgressTests(unittest.TestCase):
         self.assertEqual((report["total"], report["open"], report["closed"]), (8, 4, 4))
         self.assertNotIn("percent", report)
 
+    def test_counts_rows_that_wait_for_their_number(self):
+        text = HEADER + SEPARATOR + row(1, "One") + row("new-door-gap-3f2a", "Two")
+        self.assertEqual(backlog_counts(text)["open"], 2)
+
     def test_rejects_duplicate_item(self):
         with self.assertRaisesRegex(ValueError, "duplicate backlog item 1"):
             backlog_counts(HEADER + SEPARATOR + row(1, "One") + row(1, "Two"))

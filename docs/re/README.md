@@ -19,7 +19,8 @@ the same function twice. Started in F533 (21 October 2026).
 
 4. Add or update rows in `docs/re/symbols.tsv` **in the same commit as your doc**, or re-run
    `py -I tools/re/mine_symbols.py` after writing the doc (it refreshes port/doc/entry/confidence
-   for every address, adds new ones and never replaces a name that is already there).
+   for every address, adds new ones and never replaces a name that is already there). When two
+   sessions change the table, push_main merges the rows with `tools/symbols_merge.py`.
 5. If you renamed things in a Ghidra copy, export and merge them (below).
 
 ## Files

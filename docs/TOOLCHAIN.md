@@ -389,15 +389,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\push_main.ps1 -NoBatch
    without queue time. It does nothing for the docs and crate tiers (the gate is the same work)
    or when a recorded pass covers it; `-NoPrecheck` skips it.
 1. fetch, rebase onto origin/main; a stop on `log/` or `PROJECT_LOG.md` is resolved with
-   `log_entry.py check --fix`, a stop on `docs/FIDELITY_BACKLOG.md` with `backlog_merge.py`
-   when both sides only appended numbered rows (below); any other conflict aborts the rebase
-   and fails. `check --fix` then
-   numbers the new entries (`log/new-<slug>.md`, below) and renumbers taken ones; the result is
-   amended into HEAD as the owner, and `Fnew-<slug>` or the old number in the commit message is
-   replaced.
+   `log_entry.py check --fix`, one on `docs/FIDELITY_BACKLOG.md` or `docs/re/symbols.tsv` row by
+   row with `backlog_merge.py` or `symbols_merge.py` (below); any other conflict aborts the rebase
+   and fails. Then new backlog rows and new entries (`log/new-<slug>.md`) get their numbers, and
+   taken numbers are replaced (below); the result is amended into HEAD as the owner, and the
+   placeholders or old numbers in the commit message are replaced.
 2. `prepush -Plan`; when cargo steps will run (tier crate and up, no cached pass) it takes the
    push lock (twice the tier limit + 60 min) with priority and goes back to 1. While it waits,
-   its commit is listed in the merge queue.
+   its commit is listed in the merge queue. When step 1 then stops because main changed the same
+   documentation, the lock goes to the next session at once and this checkout keeps its place in
+   the queue (below).
 3. Merge queue (item 7): the holder cherry-picks up to `-BatchMax` (3) queued commits of other
    sessions onto its own (their entries numbered as in 1) and runs one gate for all of them.
 4. `prepush -NoFetch -Priority`: the build lock while compiling, the gpu lock while testing,
@@ -431,26 +432,44 @@ checks a two-commit batch (one gate, both pushed, the waiter reports the batched
 fallback (a batch with a failing commit: three gates, the good commit pushed alone, the bad one
 fails its own gate).
 
-**Backlog row conflicts (rows 351, 352).** Sessions append rows to the end of the numbered table
-in `docs/FIDELITY_BACKLOG.md`, so two pushes that each add a row conflict on the same lines; one
-push once needed eleven attempts. When a rebase or a batch cherry-pick stops on that file,
-push_main runs `py -I tools/backlog_merge.py resolve`. It reads the three index stages, merges
-them again with `git merge-file --diff3` and resolves a conflict hunk only when it lies in the
-numbered table (header `| # | area | discrepancy | … |`) and every line on all three sides is a
-numbered row. The hunk is merged by row number: a base row that one side edits and the other
-keeps unchanged is taken edited (row 352: a session marks the last row closed while another
-appends the next one); rows whose numbers the base table lacks are added from both sides (an
-identical row on both counts once); the result is ordered by number and the whole table must
-then hold each number once. The result is staged and checked out (line endings by the checkout's
-settings) and the rebase continues. Anything else (both sides editing the same row differently;
-a removal of an existing row; a duplicate number; a conflict in another table or in prose) prints
-`backlog_merge: REFUSED: <reason>`, and push_main aborts the rebase and stops with `conflict in
-docs/FIDELITY_BACKLOG.md that backlog_merge.py cannot resolve: <reason>`: rebase by hand,
-renumbering a duplicate row. Self-tests: `py -I tools/backlog_merge_test.py` (add-only, edit on
-either side, duplicate, edits on both sides, removal, other table; a few seconds) and the
-`backlog` case of `tools\push_main_test.ps1` (two sessions append rows and push in turn; a
-duplicate row 4 stops the second push; a one-sided close of row 4 beside an appended row 5 goes
-through).
+**Backlog numbers at push time.** Nobody picks the number of a new row in
+`docs/FIDELITY_BACKLOG.md`. `py -I tools/backlog_merge.py new "Title"` prints a placeholder
+(`new-<slug>` with 4 random hex digits); write it into the first cell of the row and mention the
+row as `row new-<slug>` in the log entry, docs and commit message. After the rebase push_main runs
+`backlog_merge.py number`: each placeholder row gets the next free number (from 550 up; lower
+numbers were handed out by hand before) and moves to the end of the table, and the placeholder is
+replaced in every file the change touches and in the commit message. A number that main took
+meanwhile is replaced the same way: main's row keeps it, the row of the change gets the next free
+one, and "row N" is rewritten only in lines the change added. A mention inside a range
+("rows N-M") cannot be rewritten safely and stops the push. `prepush -Priority` fails while a
+placeholder row is left in the table. Rebase before using placeholders for the first time: a
+push_main older than this section does not number them.
+
+**Row conflicts in tables (rows 351, 352).** Two pushes that each append a row to the backlog
+conflict on the same lines; one push once needed eleven attempts. When a rebase or a batch
+cherry-pick stops on that file, push_main runs `py -I tools/backlog_merge.py resolve`. It reads
+the three index stages, merges them again with `git merge-file --diff3` and resolves a conflict
+hunk only when it lies in the numbered table (header `| # | area | discrepancy | … |`) and every
+line on all three sides is a table row. The hunk is merged by row number: a row that one side
+edits is taken edited, and rows the base lacks are added from both sides. Different rows under one
+number are kept too, the change's row under a new number (above). Refused: both sides edit one row
+differently, a removed row, a conflict in another table or in prose. `docs/re/symbols.tsv` works
+the same way with `symbols_merge.py`: rows are matched by address and merged by column, and the
+lists in port, doc, entry and conflicts keep both sides' additions; refused is a row whose name,
+kind, confidence or comment both sides changed differently. A refusal prints
+`<tool>: REFUSED: <reason>`, and push_main aborts the rebase and stops with `conflict in <file>
+that <tool>.py cannot resolve: <reason>`: rebase by hand.
+
+**Kept queue place.** A push that waited for the push lock and then stopped on a conflict in
+documentation (only `docs/`, `log/` or `*.md` files) writes
+`C:\cargo-build\push-lock\tickets\<checkout hash>.json` with its arrival time and gives the lock
+back. Resolve the conflict, commit and run push_main in the same checkout within 60 minutes: it
+queues with the first arrival time, so it goes before every session that came later. A ticket works
+once. A conflict in code writes none, because the new commit needs its precheck again.
+
+Self-tests: `py -I tools/backlog_merge_test.py`, `py -I tools/symbols_merge_test.py` (a few
+seconds each) and the `batch`, `backlog` and `ticket` cases of `tools\push_main_test.ps1` (its four
+cases run at the same time, about a minute).
 
 **Log numbers at push time (item 4).** `py -I tools/log_entry.py new "Title"` writes
 `log/new-<slug>.md` (slug: the title's words, at most 32 characters, plus 4 random hex digits)

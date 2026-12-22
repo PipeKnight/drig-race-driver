@@ -736,6 +736,10 @@ function Invoke-Sanity([string]$Log) {
             $notes.Add("fidelity_progress.py: exit $code")
             if ($code -ne 0) { $problems.Add("docs/FIDELITY_BACKLOG.md table check failed: $(($msg | Select-Object -Last 3) -join ' | ')") }
         }
+        # push_main runs the final gate with -Priority, after it numbered the new rows.
+        if ($Priority -and (Select-String -LiteralPath (Join-Path $repo 'docs\FIDELITY_BACKLOG.md') -Pattern '^\|\s*new-[a-z0-9-]+\s*\|' -Quiet)) {
+            $problems.Add('docs/FIDELITY_BACKLOG.md still holds a row without a number: run tools/push_main.ps1 again (this run started with a version that does not number rows)')
+        }
     }
     # The owner queue links backlog rows; an open item whose rows were all closed must be
     # updated in the same commit (docs/OWNER_QUEUE.md, F1042).

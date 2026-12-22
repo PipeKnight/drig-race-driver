@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1666](log/F1666.md) | 2026-12-22 | push_main numbers backlog rows, merges symbols.tsv and keeps the queue place |
 | [F1665](log/F1665.md) | 2026-12-22 | Reused car copies give no gain in the staged step and contact force |
 | [F1664](log/F1664.md) | 2026-12-22 | Player dents write positions and normals in place |
 | [F1663](log/F1663.md) | 2026-12-22 | Pack crowd cards per cell in parallel |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1609](log/F1609.md) | 2026-12-19 | Correct nested foliage transforms and test vehicle wake exposure |
 | [F1608](log/F1608.md) | 2026-12-19 | Check projected garage controls and focused row lighting |
 | [F1607](log/F1607.md) | 2026-12-19 | Animate nearby foliage from the active scene wind |
-| [F1606](log/F1606.md) | 2026-12-19 | Measure near foliage motion in Milan and San Francisco races |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

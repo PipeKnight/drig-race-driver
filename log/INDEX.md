@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1666](F1666.md) | 2026-12-22 | push_main numbers backlog rows, merges symbols.tsv and keeps the queue place |
 | [F1665](F1665.md) | 2026-12-22 | Reused car copies give no gain in the staged step and contact force |
 | [F1664](F1664.md) | 2026-12-22 | Player dents write positions and normals in place |
 | [F1663](F1663.md) | 2026-12-22 | Pack crowd cards per cell in parallel |

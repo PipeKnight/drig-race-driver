@@ -34,11 +34,13 @@ One round:
      It does nothing when the gate's tier is docs or crate or a recorded pass covers it. A failure
      stops here: the gate would have failed too, and no queue time was spent.
   1. git fetch; rebase HEAD onto origin/main. A stop on log/ or PROJECT_LOG.md is resolved with
-     tools/log_entry.py check --fix and the rebase continues. A stop on docs/FIDELITY_BACKLOG.md
-     is resolved with tools/backlog_merge.py when both sides only appended numbered rows
-     (row 351); an edit of an existing row, a duplicate number or any other conflict aborts the
-     rebase and fails. Then check --fix again: it numbers new entries (log/new-<slug>.md, item 4)
-     and renumbers taken ones; the result is committed with --amend, and Fnew-<slug> or the old
+     tools/log_entry.py check --fix and the rebase continues. A stop on docs/FIDELITY_BACKLOG.md or
+     docs/re/symbols.tsv is merged row by row with tools/backlog_merge.py and symbols_merge.py;
+     both sides changing one row differently, or any other conflict, aborts the rebase and fails.
+     When that happens after the wait for the lock and only documentation conflicts, the checkout
+     keeps its queue place for 60 minutes (<push root>\tickets). Then backlog rows without a
+     number (`new-<slug>`) or with one that main took get the next free numbers. Then check --fix
+     again: it numbers new entries (log/new-<slug>.md, item 4) and renumbers taken ones; the result is committed with --amend, and Fnew-<slug> or the old
      number in HEAD's commit message is replaced by the new number (other mentions in files this
      change touches are rewritten by check --fix; the rest are printed as notes for the author).
      A commit that main already holds (the rebase dropped it) ends here: nothing to push.
@@ -82,6 +84,12 @@ $prepush = Join-Path $PSScriptRoot 'prepush.ps1'
 $Owner = @('-c', 'user.name=Evgeniy Lupashin', '-c', 'user.email=34810566+PipeKnight@users.noreply.github.com')
 $pendingDir = Join-Path (Get-BuildLockRoot 'push') 'pending'
 $BacklogPath = 'docs/FIDELITY_BACKLOG.md'
+$SymbolsPath = 'docs/re/symbols.tsv'
+# A run that waited for the push lock and then stopped on a documentation conflict leaves a ticket
+# with its arrival time; the next run of the same checkout takes that place in the queue again.
+$TicketMinutes = 60
+$ticketFile = Join-Path (Join-Path (Get-BuildLockRoot 'push') 'tickets') ("{0:x8}.json" -f ([uint32]([BitConverter]::ToUInt32([Security.Cryptography.MD5]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($repo.ToLowerInvariant())), 0))))
+$script:docsConflict = $false
 
 function Invoke-GitRaw {
     # Runs git, returns @{ Code; Out } without throwing.
@@ -116,33 +124,49 @@ function Invoke-LogFix {
     }
     return [pscustomobject]@{ Code = $code; Out = $o }
 }
-function Invoke-BacklogMerge {
-    # tools/backlog_merge.py resolve: add-only row conflicts in docs/FIDELITY_BACKLOG.md (row 351).
+function Invoke-TableMerge([string]$Tool, [string]$Path) {
+    # tools/<Tool>.py resolve: conflicts between rows of the backlog or the symbol table.
     $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    try { $o = @(& py -I tools/backlog_merge.py resolve --path $BacklogPath 2>&1 | ForEach-Object { "$_" }); $code = $LASTEXITCODE } finally { $ErrorActionPreference = $saved }
-    $o | Where-Object { $_ -like 'backlog_merge:*' } | ForEach-Object { Write-Host "push_main: $_" }
+    try { $o = @(& py -I "tools/$Tool.py" resolve --path $Path 2>&1 | ForEach-Object { "$_" }); $code = $LASTEXITCODE } finally { $ErrorActionPreference = $saved }
+    $o | Where-Object { $_ -like "${Tool}:*" } | ForEach-Object { Write-Host "push_main: $_" }
     return [pscustomobject]@{ Code = $code; Out = $o }
+}
+function Save-Ticket([long]$Arrival) {
+    $null = New-Item -ItemType Directory -Force -Path (Split-Path $ticketFile)
+    Write-JsonFile $ticketFile ([ordered]@{ repo = $repo; arrival_ticks = $Arrival; expires_utc = [DateTime]::UtcNow.AddMinutes($TicketMinutes).ToString('o') })
+}
+function Use-Ticket {
+    # The arrival time to queue with: the ticket's when it is still valid, else now. One use only.
+    $now = [DateTime]::UtcNow
+    if (-not (Test-Path -LiteralPath $ticketFile)) { return $now.Ticks }
+    $t = Read-JsonFile $ticketFile
+    Remove-Item -LiteralPath $ticketFile -Force -ErrorAction SilentlyContinue
+    if (-not $t -or $t.repo -ne $repo -or [long]$t.arrival_ticks -gt $now.Ticks -or ([DateTimeOffset]$t.expires_utc).UtcDateTime -lt $now) { return $now.Ticks }
+    Write-Host "push_main: taking the queue place of $((New-Object DateTime ([long]$t.arrival_ticks), ([DateTimeKind]::Utc)).ToString('HH:mm:ss')) UTC again (the last run stopped on a documentation conflict)"
+    return [long]$t.arrival_ticks
 }
 function Invoke-WithLogResolve([string]$Op, [string[]]$Start) {
     # git rebase/cherry-pick <Start>; stops on log/ and PROJECT_LOG.md are resolved with check --fix,
-    # add-only row conflicts in docs/FIDELITY_BACKLOG.md with tools/backlog_merge.py.
+    # row conflicts in docs/FIDELITY_BACKLOG.md and docs/re/symbols.tsv with their merge tools.
     # Returns $null when it finished, else the reason (the operation is aborted).
     $env:GIT_EDITOR = 'true'
     try {
         $r = Invoke-GitRaw @Owner $Op @Start
         for ($i = 0; (Test-InProgress $Op) -and $i -lt 50; $i++) {
             $unmerged = @(Invoke-Git diff --name-only --diff-filter=U)
-            $foreign = @($unmerged | Where-Object { $_ -notlike 'log/*' -and $_ -ne 'PROJECT_LOG.md' -and $_ -ne $BacklogPath })
+            $foreign = @($unmerged | Where-Object { $_ -notlike 'log/*' -and $_ -ne 'PROJECT_LOG.md' -and $_ -ne $BacklogPath -and $_ -ne $SymbolsPath })
+            $script:docsConflict = $unmerged.Count -gt 0 -and -not @($unmerged | Where-Object { $_ -notlike 'log/*' -and $_ -notlike 'docs/*' -and $_ -notlike '*.md' }).Count
             if ($foreign.Count) { $null = Invoke-GitRaw $Op --abort; return "conflict outside log/ in $($foreign -join ', ')" }
             if (-not $unmerged.Count -and $r.Code -ne 0) {
                 $null = Invoke-GitRaw $Op --abort; return "$Op stopped without a log conflict: $(($r.Out | Select-Object -Last 2) -join ' | ')" }
-            if ($unmerged -contains $BacklogPath) {
-                $bm = Invoke-BacklogMerge
-                if ($bm.Code -ne 0) {
+            foreach ($table in @(@('backlog_merge', $BacklogPath), @('symbols_merge', $SymbolsPath))) {
+                if ($unmerged -notcontains $table[1]) { continue }
+                $m = Invoke-TableMerge $table[0] $table[1]
+                if ($m.Code -ne 0) {
                     $null = Invoke-GitRaw $Op --abort
-                    return "conflict in $BacklogPath that backlog_merge.py cannot resolve: $(($bm.Out | Where-Object { $_ -like 'backlog_merge:*' } | Select-Object -Last 1) -replace '^backlog_merge: (REFUSED: )?', '')" }
+                    return "conflict in $($table[1]) that $($table[0]).py cannot resolve: $(($m.Out | Where-Object { $_ -like "$($table[0]):*" } | Select-Object -Last 1) -replace '^\w+: (REFUSED: )?', '')" }
             }
-            if (@($unmerged | Where-Object { $_ -ne $BacklogPath }).Count) {
+            if (@($unmerged | Where-Object { $_ -ne $BacklogPath -and $_ -ne $SymbolsPath }).Count) {
                 $null = Invoke-LogFix
                 $left = @(Invoke-Git diff --name-only --diff-filter=U)
                 if ($left.Count) { $null = Invoke-GitRaw $Op --abort; return "log_entry.py check --fix left $($left -join ', ') unmerged" }
@@ -154,12 +178,32 @@ function Invoke-WithLogResolve([string]$Op, [string[]]$Start) {
         return $null
     } finally { Remove-Item Env:\GIT_EDITOR -ErrorAction SilentlyContinue }
 }
-function Complete-LogFix([string]$What) {
-    # check --fix on HEAD's commit and amend it (numbers, renumberings, indexes, message).
+function Set-BacklogNumbers([string]$Base, [string]$What) {
+    # Placeholder backlog rows (`new-<slug>`) and rows under a number that main took meanwhile get
+    # the next free numbers (tools/backlog_merge.py number). Returns $null or the failure reason;
+    # the message patterns go to $script:renumbered and Complete-LogFix amends the commit.
+    $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { $o = @(& py -I tools/backlog_merge.py number --base $Base --path $BacklogPath 2>&1 | ForEach-Object { "$_" }); $code = $LASTEXITCODE } finally { $ErrorActionPreference = $saved }
+    $o | Where-Object { $_ -like 'backlog_merge:*' } | ForEach-Object { Write-Host "push_main: $_" }
+    if ($code -ne 0) { $script:docsConflict = $true; return "tools/backlog_merge.py number failed on ${What}: $(($o | Select-Object -Last 1) -replace '^backlog_merge: (REFUSED: )?', '')" }
+    foreach ($line in $o) {
+        if ($line -notmatch '^backlog_merge: numbered row (\S+) -> (\d+)$') { continue }
+        $old = $Matches[1]; $new = $Matches[2]
+        $pattern = if ($old -match '^\d+$') { "(?<=\b[Rr]ows?\s+(?:\d+\s*(?:,|and\b|/|&)\s*(?:and\s+)?)*)$old(?!\d|\.\d|\s+rows?\b)" }
+                   else { "(?<![A-Za-z0-9-])$([regex]::Escape($old))(?![A-Za-z0-9-])" }
+        $script:renumbered.Add([pscustomobject]@{ Pattern = $pattern; New = $new })
+    }
+    return $null
+}
+
+function Complete-LogFix([string]$What, [string]$Base) {
+    # Backlog numbers (against $Base) and check --fix on HEAD's commit, then amend it (numbers, renumberings, indexes, message).
     # Returns $null or the failure reason. $script:renumbered collects since the caller reset it.
     # Untracked files under log/ that were there before (a session's draft entry for its next
     # item) are not part of the pushed commit: log_entry.py leaves them unnumbered and they are
     # never staged here (F1118).
+    $why = Set-BacklogNumbers $Base $What
+    if ($why) { return $why }
     $before = @(Invoke-Git ls-files --others --exclude-standard -- log PROJECT_LOG.md)
     $fix = Invoke-LogFix
     if ($fix.Code -ne 0) { return "tools/log_entry.py check --fix failed on ${What}: $(($fix.Out | Where-Object { $_ -like 'FAIL*' }) -join ' | ')" }
@@ -188,13 +232,14 @@ function Sync-Main {
     $dirty = @(Invoke-Git status --porcelain --untracked-files=no)
     if ($dirty.Count) { throw "push_main: uncommitted changes to tracked files ($($dirty.Count)); commit or drop them first" }
     $script:renumbered = New-Object System.Collections.Generic.List[object]
+    $script:docsConflict = $false
     if ((Invoke-GitRaw merge-base --is-ancestor $base HEAD).Code -ne 0) {
         Write-Host "push_main: rebasing onto origin/main $($base.Substring(0, 12))"
         $why = Invoke-WithLogResolve 'rebase' @($base)
         if ($why) { throw "push_main: rebase: $why; rebase by hand, then run again" }
         if ((Get-Rev HEAD) -eq $base) { return $null }
     }
-    $why = Complete-LogFix 'HEAD'
+    $why = Complete-LogFix 'HEAD' $base
     if ($why) { throw "push_main: $why" }
     return $base
 }
@@ -263,7 +308,7 @@ function Add-Batch([string]$OwnHead) {
         $why = $null; $new = @()
         foreach ($c in $commits) {
             $why = Invoke-WithLogResolve 'cherry-pick' @('--allow-empty', $c)
-            if (-not $why) { $why = Complete-LogFix "pid $($e.pid)'s $($c.Substring(0, 12))" }
+            if (-not $why) { $why = Complete-LogFix "pid $($e.pid)'s $($c.Substring(0, 12))" 'HEAD^' }
             if ($why) { break }
             $new += Get-Rev HEAD
         }
@@ -340,7 +385,14 @@ try {
     }
     for ($round = 1; $round -le $MaxRounds -and $result -eq 'FAILED'; $round++) {
         $own = $null
-        $base = Sync-Main
+        try { $base = Sync-Main }
+        catch {
+            if ($lock -and $script:docsConflict) {
+                Save-Ticket $arrival
+                Write-Host "push_main: documentation conflict after the wait; this checkout keeps its queue place for $TicketMinutes min: resolve, commit and run push_main again"
+            }
+            throw
+        }
         if (-not $base) { $result = 'ALREADY ON MAIN: origin/main holds this change; nothing to push'; break }
         $own = Get-Rev HEAD
         $plan = Invoke-Prepush @('-Plan')
@@ -357,7 +409,8 @@ try {
             # Listed in the merge queue only while waiting: the entry names the commits as they are
             # now, and a holder cannot take it once this run holds the lock.
             if (-not $DryRun -and -not $NoBatch) { $pending = Register-Pending $base $tier }
-            $lock = Enter-BuildLock -Kind push -Priority -Purpose "push_main: prepush $tier, rebase to push" -HoldMinutes $hold
+            $arrival = if ($DryRun) { [DateTime]::UtcNow.Ticks } else { Use-Ticket }
+            $lock = Enter-BuildLock -Kind push -Priority -QueueTicks $arrival -Purpose "push_main: prepush $tier, rebase to push" -HoldMinutes $hold
             if ($pending) {
                 $done = Test-PushedByBatch $pending
                 Remove-Pending $pending; $pending = $null

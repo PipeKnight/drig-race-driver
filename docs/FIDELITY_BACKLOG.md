@@ -18,6 +18,10 @@ Columns:
   android = the Android sessions; graphics = the graphics owner; audio and coordinator = unassigned
   (the audio and track-readers sessions are archived, F423).
 
+New rows: put the placeholder that `py -I tools/backlog_merge.py new "Title"` prints into the `#`
+cell; `tools\push_main.ps1` replaces it with the next free number
+([TOOLCHAIN.md](TOOLCHAIN.md), "Backlog numbers at push time").
+
 ## Progress reporting
 
 The [Fidelity backlog items workflow](https://github.com/PipeKnight/drig-race-driver/actions/workflows/fidelity-progress.yml)
