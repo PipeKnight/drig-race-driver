@@ -232,6 +232,22 @@ pub struct BreakEvent {
     pub template: String,
     pub tick: u64,
     pub force: f32,
+    /// |v·n| of the body that broke it, before the explosion factor (the
+    /// break message's vector, 0x7D5180); 0 for a break passed on by a link.
+    pub speed: f32,
+}
+
+/// A solved contact of a car with a route prop box, for the sounds
+/// (`prop_audio`); the physics never reads it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PropHit {
+    /// The car's world body.
+    pub car: usize,
+    /// The route prop box.
+    pub prop: usize,
+    pub point: [f32; 3],
+    /// Solved contact +0x3C, as `body_impacts::Impact::impact`.
+    pub impact: f32,
 }
 
 /// [`PropWorld::road_depths`]: one body's hull bottom against the road.
@@ -268,7 +284,8 @@ pub struct PropWorld {
     /// The cars the last post update reported, once per touched post.
     pub post_touches: Vec<usize>,
     pub events: Vec<BreakEvent>,
-    pending: Vec<(usize, [f32; 4], f32)>,
+    /// Breakable, explosion vector, force and |v·n| ([`BreakEvent::speed`]).
+    pending: Vec<(usize, [f32; 4], f32, f32)>,
     base_slots: Option<usize>,
     /// Held kinematics of lost bodies, by world body index. Not by position
     /// among the pieces and wheels: a break appends pieces before the
@@ -279,6 +296,13 @@ pub struct PropWorld {
     pub wheels: Vec<LooseWheel>,
     /// Road casts of asleep pieces, shared by the world's copies.
     depth_memo: std::sync::Arc<std::sync::Mutex<DepthMemo>>,
+    /// The last step's car hits, the breakable and pole body of each post a
+    /// car touched (with the car), the (breakable, body) of each joint that
+    /// broke, and where the step's breaks start in `events`: for the sounds.
+    pub hits: Vec<PropHit>,
+    pub post_hits: Vec<(usize, usize, usize)>,
+    pub uproots: Vec<(usize, usize)>,
+    first_break: usize,
 }
 
 /// A piece's road cast (`PropWorld::depths`) is a function of its collider,
@@ -2052,6 +2076,18 @@ pub struct CarHull<'a> {
     pub token: u32,
 }
 
+/// A solved contact as a hit, without the placeholders the handler ignores
+/// (`body_impacts::collect`).
+fn hit(c: &contact_groups::Contact, car: usize, prop: usize) -> Option<PropHit> {
+    let impact = f(c, 0x3c);
+    (impact.is_finite() && impact != f32::MAX).then(|| PropHit {
+        car,
+        prop,
+        point: std::array::from_fn(|k| f(c, 0x50 + 4 * k)),
+        impact,
+    })
+}
+
 impl PropWorld {
     pub fn new(catalog: Catalog) -> Self {
         let mut by_box = BTreeMap::new();
@@ -2075,6 +2111,10 @@ impl PropWorld {
             lost: BTreeMap::new(),
             wheels: Vec::new(),
             depth_memo: Default::default(),
+            hits: Vec::new(),
+            post_hits: Vec::new(),
+            uproots: Vec::new(),
+            first_break: 0,
         }
     }
 
@@ -2085,6 +2125,11 @@ impl PropWorld {
             depth_memo: Default::default(),
             ..self.clone()
         }
+    }
+
+    /// The breaks of the last step.
+    pub fn new_breaks(&self) -> &[BreakEvent] {
+        self.events.get(self.first_break..).unwrap_or_default()
     }
 
     /// Whether any dynamic body (piece or wheel) is live.
@@ -2820,6 +2865,10 @@ impl PropWorld {
         recorded: &[(usize, PropContact)],
         bodies: &[contact_groups::Body],
     ) {
+        self.hits.clear();
+        self.post_hits.clear();
+        self.uproots.clear();
+        self.first_break = self.events.len();
         for (index, record) in recorded {
             let Some(c) = solved.get(*index).filter(|c| {
                 c[0x50 / 4..0x70 / 4] == record.contact[0x50 / 4..0x70 / 4]
@@ -2827,6 +2876,7 @@ impl PropWorld {
             }) else {
                 continue;
             };
+            self.hits.extend(hit(c, record.body, record.prop));
             let Some(&breakable) = self.by_box.get(&record.prop) else {
                 continue;
             };
@@ -2854,7 +2904,7 @@ impl PropWorld {
                 .unwrap_or_default();
             let along = dot3(velocity, normal);
             let explosion = normal.map(|n| explosion * along * n);
-            self.pending.push((breakable, explosion, force));
+            self.pending.push((breakable, explosion, force, along.abs()));
         }
     }
 
@@ -2866,7 +2916,7 @@ impl PropWorld {
     #[cfg(test)]
     pub(crate) fn queue_break(&mut self, breakable: usize) {
         let threshold = self.catalog.breakables[breakable].threshold;
-        self.pending.push((breakable, [0.; 4], threshold));
+        self.pending.push((breakable, [0.; 4], threshold, 0.));
     }
 
     /// Apply queued breaks after the step: append the pieces as dynamic bodies
@@ -2879,11 +2929,13 @@ impl PropWorld {
         tick: u64,
     ) -> Result<Vec<usize>, Error> {
         for j in &mut self.joints {
-            j.broken = world
-                .groups
-                .joints
-                .get(j.world)
-                .is_none_or(|w| w.joint.byte(0x48) != 0);
+            let was = j.broken;
+            let joint = world.groups.joints.get(j.world);
+            j.broken = joint.is_none_or(|w| w.joint.byte(0x48) != 0);
+            // 0x7C465C: the constraint-break message, for its body A.
+            if j.broken && !was && joint.is_some() {
+                self.uproots.push((j.breakable, j.a));
+            }
         }
         if self.pending.is_empty() {
             return Ok(Vec::new());
@@ -2892,7 +2944,7 @@ impl PropWorld {
         let mut disabled = Vec::new();
         // 0x7D64B0: each queued entity breaks (0x7D5180), then its ENS links
         // are followed with propagation (0x7D5540).
-        for (breakable, explosion, force) in std::mem::take(&mut self.pending) {
+        for (breakable, explosion, force, speed) in std::mem::take(&mut self.pending) {
             if self.broken[breakable] {
                 continue;
             }
@@ -2902,7 +2954,7 @@ impl PropWorld {
                 tick,
                 disabled: &mut disabled,
             };
-            if self.break_entity(&mut make, breakable, explosion, force)? {
+            if self.break_entity(&mut make, breakable, explosion, force, speed)? {
                 self.follow_links(&mut make, breakable, true)?;
             }
         }
@@ -2948,6 +3000,7 @@ impl PropWorld {
         breakable: usize,
         explosion: [f32; 4],
         force: f32,
+        speed: f32,
     ) -> Result<bool, Error> {
         let entry = self.catalog.clone();
         let entry = &entry.breakables[breakable];
@@ -2976,6 +3029,7 @@ impl PropWorld {
             template: entry.template.clone(),
             tick: make.tick,
             force,
+            speed,
         });
         Ok(true)
     }
@@ -3113,6 +3167,7 @@ impl PropWorld {
                 }
                 refresh(world, p, w);
                 touched.push(i);
+                self.post_hits.push((i, p.breakable, p.body));
             }
         }
         Ok(touched)
@@ -3197,7 +3252,7 @@ impl PropWorld {
                             self.remove_joint(make.world, j);
                             self.make_joint(make, h, k)?;
                         }
-                    } else if propagate && self.break_entity(make, h, [0.; 4], 0.)? {
+                    } else if propagate && self.break_entity(make, h, [0.; 4], 0., 0.)? {
                         self.follow_links(make, h, false)?;
                     }
                 }
@@ -3207,7 +3262,7 @@ impl PropWorld {
             for link in catalog.breakables[x].links.iter().rev() {
                 let p = link.primary;
                 let used = (catalog.breakables[x].joints.iter()).any(|j| j.link == Some(link.index));
-                if used && !self.broken[p] && self.break_entity(make, p, [0.; 4], 0.)? {
+                if used && !self.broken[p] && self.break_entity(make, p, [0.; 4], 0., 0.)? {
                     self.follow_links(make, p, false)?;
                 }
             }
@@ -3362,6 +3417,10 @@ impl PropWorld {
         self.post_touches.clear();
         self.wheels.clear();
         self.events.clear();
+        self.first_break = 0;
+        self.hits.clear();
+        self.post_hits.clear();
+        self.uproots.clear();
         self.pending.clear();
         self.base_slots = None;
         self.lost.clear();
@@ -3538,6 +3597,29 @@ impl PropPursuit {
             steering: (1.5 * x.atan2(z)).clamp(-1., 1.) as f32,
             ..Default::default()
         }
+    }
+}
+
+/// A breakable of one intact box (index 0) at (1, 2, 3), threshold 50 (tests).
+#[cfg(test)]
+pub(crate) fn breakable(template: &str) -> Breakable {
+    let mut placement = [0.; 16];
+    placement[12..].copy_from_slice(&[1., 2., 3., 1.]);
+    Breakable {
+        entity: 0,
+        template: template.into(),
+        placement,
+        intact: vec![0],
+        limits: vec![(50., 0.)],
+        threshold: 50.,
+        explosion: 0.,
+        damaged: Vec::new(),
+        pieces: Vec::new(),
+        bodies: Vec::new(),
+        static_pieces: Vec::new(),
+        joints: Vec::new(),
+        links: Vec::new(),
+        posts: Vec::new(),
     }
 }
 
@@ -4481,6 +4563,34 @@ mod tests {
         assert_eq!(f(&bodies[1], 0x224), 0.);
         world.reset(&mut []).unwrap();
         assert!(!world.is_lost(1));
+    }
+
+    #[test]
+    fn detect_reports_the_hits_and_the_break_speed_for_the_sounds() {
+        let mut world = PropWorld::new(Catalog {
+            breakables: vec![breakable("cone_a.max")],
+            unported: BTreeMap::new(),
+        });
+        let mut contact = [0u32; 0x80 / 4];
+        contact[0x28 / 4] = 1;
+        contact[0x2c / 4] = 9;
+        set(&mut contact, 0x3c, 80.);
+        set(&mut contact, 0x50, 4.);
+        set(&mut contact, 0x60, 1.);
+        let mut body = [0u32; 0x424 / 4];
+        set(&mut body, 0x220, -12.);
+        let record = |prop| (0, PropContact { contact, prop, body: 0 });
+        // Box 3 belongs to no breakable: a hit, no break.
+        world.detect(&[contact], &[record(3)], &[body]);
+        assert_eq!(world.hits, [PropHit { car: 0, prop: 3, point: [4., 0., 0.], impact: 80. }]);
+        assert!(!world.has_pending());
+        // Box 0 is the cone's: the break waits with the closing speed.
+        world.detect(&[contact], &[record(0)], &[body]);
+        assert_eq!(world.hits.len(), 1);
+        assert_eq!(world.pending, [(0, [0.; 4], 80., 12.)]);
+        // A record the pool did not keep is no hit.
+        world.detect(&[], &[record(0)], &[body]);
+        assert!(world.hits.is_empty());
     }
 
     #[test]

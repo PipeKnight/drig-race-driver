@@ -12,7 +12,7 @@ use bevy::{
 };
 use grid_tools::{
     audio_mix::{self, Table},
-    collision_audio::{AI, Bank, Car, Heights, LOOP_SLOTS, Listener, Mixer, PANEL_COLL, TUMBLE, TUMBLE_SLOTS, contacts_of},
+    collision_audio::{AI, Bank, Car, Heights, LOOP_SLOTS, Listener, Mixer, PANEL_COLL, TUMBLE, TUMBLE_SLOTS, WORLD_COLL, contacts_of},
     damage_audio::{self, Damage, Place},
     source_vehicle::{DELTA, Runtime, multi::Contacted},
     voice_pool::{IMPORTANT, UNIMPORTANT, VITAL, full_level_db},
@@ -58,6 +58,10 @@ pub(crate) struct CollisionSound {
     waiting: Vec<(u64, Start)>,
     shots: u64,
 }
+
+/// The track props' sounds (`audioProps.bin`).
+#[derive(Resource)]
+pub(crate) struct PropSounds(pub(crate) grid_tools::prop_audio::Table);
 
 /// Every pooled collision sound's full level: volume + group + distance, the
 /// floor beyond the variety's maximum distance (A23B70).
@@ -282,6 +286,7 @@ pub(crate) fn tick(
     listening: super::engine_sound::Listening,
     mut pending: Option<ResMut<super::replay::PendingShots>>,
     mut pool: ResMut<VoicePool>,
+    prop_sounds: Option<Res<PropSounds>>,
 ) {
     let now = (driving.segment, driving.runtime.ticks);
     if sound.last.is_some_and(|(segment, _)| segment != now.0) {
@@ -327,8 +332,7 @@ pub(crate) fn tick(
         let listener = if k == 0 { car_ear } else { camera_ear };
         let mut plays = Vec::new();
         // Each play's pool priority (docs/AUDIO_RESEARCH.md §45): car contacts
-        // and crash impacts Vital (group 5) [I: the original's world hits are
-        // Important], the landing Important, the displacement Unimportant,
+        // and crash impacts Vital, the landing Important, the displacement Unimportant,
         // the glass the car's +0xA3C4 (player Important, AI Unimportant).
         let mut priorities: Vec<u8> = Vec::new();
         let car_priority = if k == 0 { IMPORTANT } else { UNIMPORTANT };
@@ -503,6 +507,42 @@ pub(crate) fn tick(
     }
     glass.0.clear();
     separations.0.clear();
+    // §53: the props hit, broken and uprooted this tick: World Coll, heard
+    // from the camera, Important.
+    let Some(prop_sounds) = prop_sounds else { return };
+    let (world, bodies, track) = match &driving.opponents {
+        Some(o) => (o.multi.dynamic_props(), o.multi.bodies(), driving.runtime.track()),
+        None => (driving.runtime.dynamic_props(), driving.runtime.bodies(), driving.runtime.track()),
+    };
+    let Some(world) = world else { return };
+    let mut plays = Vec::new();
+    grid_tools::prop_audio::step(&prop_sounds.0, &mut sound.listener, world, track.props(), bodies, &mut plays);
+    for (k, play) in plays {
+        if let Some(pending) = pending.as_mut() {
+            pending.push(super::replay::frame::Shot {
+                car: u8::try_from(k).unwrap_or(u8::MAX),
+                variety: play.variety.clone(),
+                volume_db: play.volume_db,
+                pitch: play.pitch,
+                position: play.position,
+                group: u8::try_from(play.group).unwrap_or(0).min(127),
+                crashed: false,
+            });
+        }
+        let Some(variety) = sound.bank.varieties.get(&play.variety) else { continue };
+        let at = Vec3::from_array(play.position);
+        let distance_db =
+            audio_mix::distance_db(at.distance(camera_ear.position), variety.min_distance, variety.max_distance);
+        let group = group_db(sound, play.group);
+        let gain = audio_mix::backend_gain(play.volume_db, group, distance_db);
+        if gain > 0. {
+            let pan = camera_ear.gains(at);
+            camera_ear.note("prop", at, gain);
+            let level = level_db(play.volume_db, group, distance_db);
+            let start = Start::Shot(play.variety, play.pitch, gain, pan);
+            sound.shot(&mut pool, k, IMPORTANT, play.group, level, start);
+        }
+    }
 }
 
 /// A replay's collision one-shots: those of the frames crossed forward this
@@ -529,7 +569,9 @@ fn replayed(
     let (trim, camera, modes) = (listening.trim() + replay_db, listening.camera(), listening.modes());
     for shot in &session.heard {
         let Some(variety) = sound.bank.varieties.get(&shot.variety) else { continue };
-        let listener = if shot.car == 0 { car_ear } else { camera_ear };
+        // A prop's sound (World Coll) is the camera's whichever car hit it.
+        let own = shot.car == 0 && usize::from(shot.group) != WORLD_COLL;
+        let listener = if own { car_ear } else { camera_ear };
         let at = Vec3::from_array(shot.position);
         let group = sound.table.as_ref().map_or(-9., |t| modes.group_db(t, camera, usize::from(shot.group), trim));
         let distance_db =

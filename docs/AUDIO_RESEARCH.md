@@ -169,7 +169,7 @@ stereo/positional while the port mixes mono.
 | 3D position/panning | OpenAL positional sources (stereo) | mono | mono |
 | Direction term | A23B70 per-group shapes | none | none |
 | Crowd, ambience | env_crowd, loc_*, autoplaybanks | none | none |
-| Track props | env_trackprops/audioProps (§53: hit, break, uproot, loose pieces) | none | none (rows 384, 385) |
+| Track props | env_trackprops/audioProps (§53: hit, break, uproot, loose pieces) | none | hit, break, uproot; loose pieces: row 385 |
 | UI / HUD | fe_fx, audiohud (countdown, lights, drift, results) | none | none; F452: lights, drift, flashback (§7.6) |
 | Spotter / team radio | speech banks, eventSpeech | none | none |
 | Music | WIM/WIO/WIA streams; Race Music/Music groups | none | none |
@@ -3581,8 +3581,10 @@ rows 384, 385 and 387.
   branches `prop3` (the same numbers), loose tyres `prop5` (3.0 to 5.175 m/s, −7 to +1 dB), and the
   uproot infos use preset `prop`, whose maxVel (1.0) is below its minVel (1.79). The car-part bands
   `partSoftCol`/`partMedCol`/`partHardCol` cover 0.5–8.9, 8.9–22.35 and 22.35–35 m/s.
-- [I] The info varieties (`imp_*`, `obj_*`, `brk_*`) are sample sets of the `env_trackprops`
-  bank, as the car infos are of `car_collisions`; the bank lookup itself was not traced.
+- The presets use 84 distinct CollisionInfos, all present in `CollisionInfos.bin`. Their varieties
+  belong to `env_trackprops` (75), `car_collisions` (7, the `part_*` infos), `audiohud` (1) and
+  `env_swooshzing` (1, the silent `Dummy`) [D, from the decoded files]. Loading `env_trackprops`
+  beside `car_collisions` therefore covers every prop sound.
 
 ### 53.2 Loading and lookup [D]
 
@@ -3594,48 +3596,79 @@ rows 384, 385 and 387.
   vector at manager +0x4F60, and appends one record per row: the file name, the preset pointer
   (NULL when the name is unknown, so indices stay aligned) and the `impactVariety` pointer or 0.
   There is no track filter: all tracks' rows are loaded for every race.
-- 0x4362A0 returns the index of the first record whose name matches (case-insensitive), or −1.
-  Its only caller is 0x4440A0, reached from the track-object registration in 0x464C40; the index
-  is stored as a 16-bit value at +0x2A of the prop instance. 0x436250 goes back from an instance
-  to its record (through the manager's +0x3C instance table, then +0x2A).
+- Props: 0x431450 → 0x42D4F0 walks the world's template list (world +0xBBF4), drops the last four
+  characters of each template's file name (`.max`, 0xA675A0) and stores the record that 0x42D450
+  finds, ignoring case, at the template node +0x54. No name in the table has an extension, and the
+  first match wins. The file name first goes through a 32-byte buffer (0xA66940 with size 0x20), so
+  only its first 31 characters count and at most 27 are looked up. The table is written for that:
+  73 rows are cut at 27 characters (`armco_square_grey_main_sect` for
+  `armco_square_grey_main_section.max`, `gg_brake_marker_01_i_right_`), and the five longer rows
+  can match no prop. A lookup of the whole name misses all long-named props.
+- Materials: 0x4362A0 returns the index of the first record of a name, or −1. Its only caller
+  0x4440A0 does this for every physical material record (manager +0x3C) by the material's `AUDIO`
+  name and keeps the index as an i16 at record +0x2A. The table's eight `CAR_*` rows are the
+  `AUDIO` names of `car_materials.xml` (`BONN` → `CAR_BONNET`, `TYRE` → `CAR_TYRE`, …), so a car
+  part finds its row through the material of its box (§53.5), not through a file name. The plain
+  `CAR_` of the car's own hull has no row.
 
 ### 53.3 Hit [D]
 
 - The car contact listener 0x4563F0 (§7.3) passes every solved contact with a world body to
   0x448600 with the car's intensity `x = 10·impact/mass` (the same `x` as the car's own
-  collision sound; with the drift sentinel, `x = 10·|v|`). 0x448600 follows the other body's
-  user data to its prop record (or, for a car-owned part, through the car's part data).
+  collision sound; with the drift sentinel, `x = 10·|v|`). 0x448600 looks at the touched
+  primitive's user data:
+  - an intact prop (the entity's own body): its template's record, always;
+  - a piece of a broken prop: only when the piece is fixed (byte +0x16 of the piece data), or with
+    the drift sentinel. A loose piece therefore makes no hit sound in an ordinary contact; its
+    knock is the impulse of the per-frame pass (§53.5);
+  - a detached car part has neither and plays nothing here.
 - 0x43BE90 then plays the preset's `impactCollisionInfo` at the contact point when
   `minVel ≤ x`: one one-shot through collision_audio_at, priority 1, mix group 5 (World Coll),
   with the same curve as the car sounds. One car contact can therefore make both the car's sound
   (§7.3) and the prop's hit sound.
+- 0x43BE90 passes the flags (1, 0, 1). 0x435EA0 checks the per-variety cooldown
+  ((rand % 3 + 1) · 0.1 s) only when the first and the third flag are both set, so hits have the
+  cooldown.
 
 ### 53.4 Break and uproot [D]
 
 - The Audio Collisions Queue (built by 0x449190, which the audio-manager constructor 0x466BA0
   calls) subscribes to two engine messages.
 - Break (`NeBehaviourBroadcastMessage`, handler 0x43DDD0): the preset's `breakCollisionInfo`
-  at `x` = the length of the velocity carried in the message, at the message's position.
+  at `x` = the length of the velocity carried in the message, at the message's position. The
+  sender is `break_entity` 0x7D5180 (message vtable 0xCB1444): the position is the entity's world
+  translation, and the velocity is the recorded (v·n)n of the body that broke it, before the
+  explosion factor. A break passed on over a link carries a zero vector and stays below the
+  minVel gate. The flags are (0, 0, 1): no cooldown.
 - Uproot (`NeConstraintBreakMessage`, handler 0x43DF60): the preset's `uprootCollisionInfo` at
-  a fixed `x = 1.0`, at the body's position, priority 1, group 5. collision_audio_at itself
+  a fixed `x = 1.0`, at the body's position, priority 1, group 5, flags (0, 0, 0), so no
+  cooldown (message vtable 0xCB1470, sent from 0x7C465C). collision_audio_at itself
   returns without a sound when `x` is below the info's minVel, and every uproot info uses preset
   `prop` (minVel 1.79), so with the shipped data an uproot is silent [D]. The port should keep
   the path (data-driven) and will be silent for the same reason.
 
 ### 53.5 Loose pieces and car parts: the per-frame pass [D]
 
-- The queue's per-frame update 0x454620 calls 0x44E100 while the queue is active. 0x44E100 walks
-  every body of the physics world:
-  - a body with no user data is a prop instance: when its record exists and has no
-    `impactVariety`, 0x43DFC0 plays the preset's `childImpactCollisionInfo`; with an
-    `impactVariety`, 0x4493A0 picks one of its three infos;
-  - a body with user data (a detached car part) plays its record's `childImpactCollisionInfo`.
-- 0x43DFC0 plays only when the body collected an impulse in this physics step. Its `x` is the
-  impulse length divided by the body's mass, a velocity change in m/s. It plays when
-  `minVel ≤ x`, at the body's position, priority 1, group 5.
-- 0x4493A0 uses the same `x` and picks the first of the variety's three infos whose
-  [minVel, maxVel] holds `x`, otherwise the third; nothing plays below the first info's minVel.
-  With the `part*Col` bands this is the soft/medium/hard choice for car parts.
+- The queue's per-frame update 0x454620 (slot 4 of vtable 0xCB2B18, once per audio-manager frame)
+  calls 0x44E100 while the queue is active. 0x44E100 walks every body of the physics world and
+  looks for a record:
+  - a body with user data is a piece of a prop: the record of its template, and always its
+    preset's `childImpactCollisionInfo` (0x43DFC0);
+  - a body without user data (a detached car part, a lost wheel, a car): the material of its first
+    primitive (0xA69350, 0xA6A240) and that material's record (+0x2A, §53.2). With an
+    `impactVariety` 0x4493A0 picks one of its three infos, otherwise 0x43DFC0 plays the preset's
+    `childImpactCollisionInfo`. No record, no sound: the mirrors and calipers, whose box has the
+    plain material `CAR_`, and the cars themselves.
+- Both play only when the body collected an impulse in the last physics step (body +0x40C). Their
+  `x` is the impulse length (+0x240) divided by the body's mass, a velocity change in m/s, at the
+  body's position, priority 1, group 5, flags (1, 0, 1), so with the cooldown. 0x43DFC0 plays when
+  `minVel ≤ x`.
+- 0x4493A0 picks soft when `x` is in its [minVel, maxVel], else med when it is in that range, else
+  hard; nothing plays below soft's minVel. With the `part*Col` bands this is the
+  soft/medium/hard choice for car parts. `CAR_TYRE` has no `impactVariety`: a lost wheel plays the
+  child info of preset `car_tyre`.
+- The part's material is 9D9F80's choice by part id (docs/VISUAL_DAMAGE_PARTS_RESEARCH.md): bonnet,
+  boot, bumpers, doors, exhausts, spoilers and wings have their own, everything else `CAR_`.
 
 ### 53.6 Rolling loop: present but unreachable [D/I]
 
@@ -3648,9 +3681,11 @@ shipped game never plays a prop rolling sound and the port should not add one.
 
 ### 53.7 What the port needs
 
-- Row 384: load `audioProps.bin` (presets, then records in file order, first name wins), key the
-  port's prop templates by file name, and play hits (from the existing car-contact `x`), breaks
-  (`BreakEvent`) and uproots on World Coll through the existing `collision_audio` curves.
+- Row 384: ported in F1656. `prop_audio::Table` holds the rows (first name wins, the 27-character
+  lookup of §53.2) and `prop_audio::step` plays hits, breaks and uproots on World Coll through
+  `collision_audio`. The hits come from the solved car contacts (`PropWorld::hits`), the drift
+  sentinel from the swept posts, the break speed from the body that broke the prop
+  (`BreakEvent::speed`). `Bank::load` adds the `env_trackprops` samples that the varieties name.
 - Row 385: the per-frame debris pass (Δv = impulse/mass per body per physics step) with the
   `impactVariety` band choice for car parts.
 - Row 387: `Curve::at` is wrong for a CollisionInfo whose maxVel is below its minVel. The

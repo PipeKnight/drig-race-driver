@@ -56,6 +56,12 @@ pub(crate) fn install_race_audio(
                     })
                     .collect();
                 collision_sound::install(app, bank, mix.clone(), heights, emitters, field.car_model.clone());
+                match grid_tools::prop_audio::Table::load(root) {
+                    Ok(props) => {
+                        app.insert_resource(collision_sound::PropSounds(props));
+                    }
+                    Err(error) => warn!("Track prop sounds unavailable: {error}"),
+                }
             }
             Err(error) => warn!("Collision audio unavailable; driving continues: {error}"),
         }

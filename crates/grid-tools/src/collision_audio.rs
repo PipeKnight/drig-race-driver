@@ -16,6 +16,8 @@ use std::{collections::HashMap, path::Path, sync::Arc};
 /// Mix groups (41F570): the player's collisions on Panel Coll, AI cars on AI.
 pub const PANEL_COLL: usize = 4;
 pub const AI: usize = 17;
+/// World Coll: the track props (`prop_audio`), heard from the camera.
+pub const WORLD_COLL: usize = 5;
 /// The player's yaw/pitch displacement one-shots (43B1F0).
 pub const DISPLACEMENT: usize = 8;
 /// 435B20 skips a one-shot quieter than this.
@@ -83,13 +85,13 @@ pub struct Bank {
     pub car_scrape: HashMap<String, String>,
 }
 
-fn attr<'a>(e: &binxml::Element<'a>, name: &str) -> Option<&'a str> {
+pub(crate) fn attr<'a>(e: &binxml::Element<'a>, name: &str) -> Option<&'a str> {
     e.attributes.iter().find(|(k, _)| *k == name).map(|(_, v)| *v)
 }
 fn number(e: &binxml::Element, name: &str) -> Option<f32> {
     attr(e, name).and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite())
 }
-fn read(path: &Path) -> Result<Vec<u8>, String> {
+pub(crate) fn read(path: &Path) -> Result<Vec<u8>, String> {
     grid_formats::game_fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 fn children<'d, 'a>(doc: &'d binxml::Document<'a>, i: usize) -> impl Iterator<Item = &'d binxml::Element<'a>> {
@@ -176,6 +178,8 @@ impl Bank {
                 ("car_collisions", &read(&audio.join("car_collisions.WIP"))?),
                 // The player's damage sounds (`damage_audio`).
                 ("car_genmec", &read(&audio.join("car_genmec.WIP"))?),
+                // The track props (`prop_audio`).
+                ("env_trackprops", &read(&audio.join("env_trackprops.WIP"))?),
             ],
             &read(&audio.join("audioVarieties.bin"))?,
             &read(&audio.join("CollisionInfos.bin"))?,
@@ -632,6 +636,11 @@ impl Listener {
         let mut out = Vec::new();
         self.one_shot(info, x, [0.; 3], group, true, &mut out);
         out.pop()
+    }
+
+    /// A track prop's one-shot on World Coll (`prop_audio`).
+    pub fn world(&mut self, info: &str, x: f32, position: [f32; 3], cooldown: bool, out: &mut Vec<Play>) {
+        self.one_shot(info, x, position, WORLD_COLL, cooldown, out);
     }
 
     /// 435EA0: nothing below the info's minVel (its first test returns
@@ -1427,8 +1436,10 @@ mod tests {
     fn shipped_collision_data_and_listener() {
         let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
         let bank = Bank::load(Path::new(&root)).unwrap();
-        // 307 collision samples and the 19 car_genmec samples the varieties name.
-        assert_eq!(bank.sounds.len(), 326);
+        // 307 collision samples, and the car_genmec (19) and env_trackprops
+        // (241) samples the varieties name.
+        eprintln!("{} samples, {:.1} MB decoded", bank.sounds.len(), bank.sounds.iter().map(|s| s.pcm.len() * 4).sum::<usize>() as f64 / 1e6);
+        assert_eq!(bank.sounds.len(), 567);
         assert_eq!(
             bank.impacts["PrimaryFrontBack"],
             ["carFBSoft".to_string(), "carFBMed".into(), "carFBHard".into()]
