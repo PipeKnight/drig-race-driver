@@ -73,15 +73,14 @@ $results = New-Object System.Collections.Generic.List[object]
 # ---- 1. perf ----------------------------------------------------------------------------
 if (-not $SkipPerf) {
     $phase = Get-Date
-    # Perf holds the build lock and the gpu lock (tools/build_lock.ps1, -Exclusive), so builds
+    # Perf holds every build slot and the gpu lock (tools/build_lock.ps1, -Exclusive), so builds
     # and other measurements that use them wait until perf ends; builds started outside it are
     # waited for below. After -PerfWaitMinutes perf runs without the locks and a case over
     # budget is "noisy".
     $perfLock = $null; $perfGpu = $null
     try {
-        # -AllSlots: at night the build lock has up to 3 slots; perf waits for all of them.
-        $perfLock = Enter-BuildLock -Purpose 'build_gate perf' -TimeoutMinutes $PerfWaitMinutes -HoldMinutes 15 -AllSlots  # hold limit 2 x 437 s, the longest perf phase
-        $perfGpu = Enter-BuildLock -Kind gpu -Purpose 'build_gate perf' -TimeoutMinutes $PerfWaitMinutes -HoldMinutes 15
+        # It queues for the gpu first and takes the build slots only when the gpu is free.
+        $perfLock, $perfGpu = @(Enter-BuildLockExclusive -Purpose 'build_gate perf' -TimeoutMinutes $PerfWaitMinutes -HoldMinutes 15)  # hold limit 2 x 437 s, the longest perf phase
     } catch { Write-Host "gate_perf_wait $($_.Exception.Message); perf runs without the locks" }
     $waitUntil = (Get-Date).AddMinutes($PerfWaitMinutes)
     while ((Get-GateCompilers) -and (Get-Date) -lt $waitUntil) {

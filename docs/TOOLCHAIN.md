@@ -525,11 +525,16 @@ holds.log): `build` (`C:\cargo-build\build-lock`; compiling: build, check, clipp
 a holder of a later lock that asks for an earlier one is refused, so no two holders wait for
 each other. prepush compiles each test step with `cargo test … --no-run` under the build lock and
 runs it under the gpu lock, so another session compiles while a gate's tests run. A measurement
-that must not overlap a compile adds `-Exclusive` (build lock, then gpu lock); otherwise the
+that must not overlap a compile adds `-Exclusive`: it waits for its turn in the gpu queue holding
+nothing, and takes every build slot and then the gpu lock only when it is first there and the gpu
+is free (`Enter-BuildLockExclusive`). Before 22 December 2026 it took the build slots first and
+kept them idle while another run used the gpu. While it waits for running builds to end, gpu
+waiters behind it wait too. Without `-Exclusive` the
 release line and the gpu `holds.log` say how many seconds of the hold overlapped a build-lock
 hold. `-Priority` (push gates) queues before every ordinary waiter; a holder is never
 interrupted, and old clients sort priority entries first too. `-Status` prints all three.
-`tools/build_lock_test.ps1` covers the gpu lock, priority order and the lock order.
+`tools/build_lock_test.ps1` covers the gpu lock, priority order and the lock order. Its two
+halves (`-Part limits`, `-Part slots`) can run at the same time.
 
 An exclusive measurement excludes other cooperating jobs, not CPU work elsewhere on
 the machine. On Windows compare `cpu_other` across driving windows as well as `cpu_load`
@@ -635,8 +640,8 @@ with neither `lock_format` nor `all_slots`, written by a copy of the script from
 slots) can only ever take `lock`, so a waiter may pass old-version waiters ahead of it, never a
 new-version one, into slots 2..N: it needs held slots 2..N + new-version waiters ahead < N - 1,
 and the memory guard still counts every waiter ahead. Before this (2026-12-10 morning) one Codex
-waiter at the front kept slot 2 empty all night while four new waiters queued behind it. `-AllSlots` (and `-Gpu -Exclusive`,
-and build_gate's perf phase) waits at the head until no slot is held, then opens every slot file
+waiter at the front kept slot 2 empty all night while four new waiters queued behind it. `-AllSlots` (and, once first for the gpu,
+`-Gpu -Exclusive` and build_gate's perf phase) waits at the head until no slot is held, then opens every slot file
 at once; every waiter behind it waits (`behind an all-slots request`), so a measurement still
 runs on a machine without compiles. The gpu lock and the push lock stay single.
 

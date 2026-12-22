@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1660](log/F1660.md) | 2026-12-22 | Exclusive measurements queue for the gpu before they take the build slots |
 | [F1659](log/F1659.md) | 2026-12-22 | Cloud archive of Shibuya lighting-integration and render-plan evidence |
 | [F1658](log/F1658.md) | 2026-12-22 | Player builds name the failing system in a panic |
 | [F1657](log/F1657.md) | 2026-12-22 | Race-start crash on Mali-G68: render systems without GPU preprocessing |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1603](log/F1603.md) | 2026-12-19 | Resume scene wind and track cloth after Instant Replay |
 | [F1602](log/F1602.md) | 2026-12-18 | Restore independent start signal stages on race gantries |
 | [F1601](log/F1601.md) | 2026-12-19 | Check near foliage eligibility and respect tree detail in scene LOD |
-| [F1600](log/F1600.md) | 2026-12-19 | Remove pause and quota notes from the owner queue; platform orders stay out of the repository |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
