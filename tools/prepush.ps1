@@ -816,6 +816,7 @@ $cargo = (Get-Command cargo).Source
 $failedAny = $false
 $n = 0
 $gateLock = $null
+$gpuPlace = $null
 $stepsDone = $false
 $timeoutReport = $null
 $coveredRun = @($cargoSteps | Where-Object { $covered.ContainsKey($_.Name) })
@@ -834,15 +835,24 @@ foreach ($s in $steps) {
     if ($gateLock -and $gateLock.Kind -ne $s.Lock) { Exit-BuildLock $gateLock -Outcome $(if ($failedAny) { 'failed' } else { 'ok' }); $gateLock = $null }
     if ($s.Lock -and -not $gateLock) {
         $names = @($steps | Where-Object { $_.Lock -eq $s.Lock -and -not $covered.ContainsKey($_.Name) } | ForEach-Object { $_.Name }) -join ', '
-        $gateLock = Enter-BuildLock -Kind $s.Lock -Priority:$Priority -Purpose "prepush $runLabel ($names)" -HoldMinutes $HoldMinutes
+        # Quiet mode leaves only the efficiency cores: everything gets twice the time.
+        $slow = if (Get-BuildLockQuiet) { 2 } else { 1 }
+        $gateLock = Enter-BuildLock -Kind $s.Lock -Priority:$Priority -Purpose "prepush $runLabel ($names)" -HoldMinutes ($HoldMinutes * $slow)
         $waited = [int]($gateLock.Acquired - $t0).TotalSeconds
+        # A push gate that compiles now and needs the gpu next: long gpu runs that have not started
+        # yet let it go first (New-BuildLockGpuReservation), instead of holding main up.
+        if ($s.Lock -eq 'gpu') { Remove-BuildLockGpuReservation $gpuPlace; $gpuPlace = $null }
+        elseif ($Priority -and $s.Lock -eq 'build' -and -not $gpuPlace -and @($steps | Select-Object -Skip $n | Where-Object { $_.Lock -eq 'gpu' -and -not $covered.ContainsKey($_.Name) }).Count) {
+            $gpuPlace = New-BuildLockGpuReservation "prepush $runLabel" ($HoldMinutes + 10)
+        }
     }
     # The step's clock starts after the lock wait; a locked step ends by its hold's deadline.
     $stepTimedOut = $false; $stepKilled = @()
-    $stepDeadline = if ($s.Minutes -gt 0) { (Get-Date).AddMinutes($s.Minutes) } else { $null }
-    $limitNote = "step limit $($s.Minutes) min"
+    $slow = if (Get-BuildLockQuiet) { 2 } else { 1 }
+    $stepDeadline = if ($s.Minutes -gt 0) { (Get-Date).AddMinutes($s.Minutes * $slow) } else { $null }
+    $limitNote = "step limit $($s.Minutes * $slow) min"
     if ($s.Lock -and $gateLock -and $gateLock.Deadline -and $stepDeadline -and $gateLock.Deadline -lt $stepDeadline) {
-        $stepDeadline = $gateLock.Deadline; $limitNote = "the $($s.Lock) lock's hold limit of $HoldMinutes min"
+        $stepDeadline = $gateLock.Deadline; $limitNote = "the $($s.Lock) lock's hold limit of $([int]$gateLock.HoldMinutes) min"
     }
     Write-Host "prepush: $($s.Name) ..."
     switch ($s.Kind) {
@@ -889,8 +899,14 @@ foreach ($s in $steps) {
             # A GPU test that passed only on a retry (.config/nextest.toml) is named, never silent.
             $flaky = @(Get-Content -LiteralPath $log | Where-Object { $_ -match '^\s*FLAKY ' } | ForEach-Object { ($_ -replace '^\s*FLAKY\s+(\S+)\s+\[[^\]]*\]\s+(\([^)]*\)\s+)?', 'retry $1: ').Trim() } | Sort-Object -Unique)
             if ($nx -match '(\d+) flaky' -or $flaky.Count) {
-                $n = if ($nx -match '(\d+) flaky') { [int]$Matches[1] } else { $flaky.Count }
-                $status += " [$n flaky, passed on a retry: $($flaky -join '; ')]"
+                $nFlaky = if ($nx -match '(\d+) flaky') { [int]$Matches[1] } else { $flaky.Count }
+                $status += " [$nFlaky flaky, passed on a retry: $($flaky -join '; ')]"
+            }
+            # A test stopped at its own limit (slow-timeout in .config/nextest.toml) is named too.
+            if ($nx -match '(\d+) timed out') {
+                $late = @(Get-Content -LiteralPath $log | Where-Object { $_ -match '^\s*(TRY \d+ )?(TIMEOUT|TMT) ' } | ForEach-Object { ($_ -replace '^\s*(TRY \d+ )?(TIMEOUT|TMT)\s+\[[^\]]*\]\s+(\([^)]*\)\s+)?', '').Trim() } | Sort-Object -Unique)
+                $null = $nx -match '(\d+) timed out'
+                $status += " [$($Matches[1]) stopped at the per-test limit: $($late -join '; ')]"
             }
         } elseif ($summary.Count) {
             $passed = 0; $fails = 0
@@ -905,10 +921,11 @@ foreach ($s in $steps) {
     $results.Add([pscustomobject]@{ Name = $s.Name; Command = $s.Command; Status = $status; Seconds = $secs; Waited = $waited; Lock = $s.Lock })
     Write-Host ("prepush: {0} {1} in {2} s{3}" -f $s.Name, $status, $secs, $(if ($waited) { " ($waited s waiting for the $($s.Lock) lock)" } else { '' }))
     # A failed gate gives the lock back at once (the remaining steps are skipped).
+    if ($failedAny -and -not $KeepGoing) { Remove-BuildLockGpuReservation $gpuPlace; $gpuPlace = $null }
     if ($failedAny -and -not $KeepGoing -and $gateLock) { Exit-BuildLock $gateLock -Outcome failed; $gateLock = $null }
 }
 $stepsDone = $true
-} finally { if ($gateLock) { Exit-BuildLock $gateLock -Outcome $(if ($failedAny) { 'failed' } elseif ($stepsDone) { 'ok' } else { 'error' }); $gateLock = $null } }
+} finally { Remove-BuildLockGpuReservation $gpuPlace; if ($gateLock) { Exit-BuildLock $gateLock -Outcome $(if ($failedAny) { 'failed' } elseif ($stepsDone) { 'ok' } else { 'error' }); $gateLock = $null } }
 $total = [int]((Get-Date) - $started).TotalSeconds
 if ($cachedNote) { Write-Host "prepush: cargo steps skipped, $cachedNote" }
 # Record the pass, unless files changed while the checks ran (the key is taken again).

@@ -4,11 +4,11 @@ Self-test of the build lock's hold limit (tools\build_lock.ps1) against a privat
 
 .DESCRIPTION
 Sets GRID_BUILD_LOCK_ROOT to a new folder (-Root, default a new folder in %TEMP%), so the real
-lock in C:\cargo-build\build-lock and its holders are never touched, and runs nineteen cases with
+lock in C:\cargo-build\build-lock and its holders are never touched, and runs twenty-one cases with
 dummy PowerShell processes that carry a unique tag in their command line (the survivor check and
 the final cleanup look only at those):
 
-  wrapper-timeout  build_lock.ps1 -HoldMinutes 0.2 with a child that starts a grandchild through
+  wrapper-timeout  build_lock.ps1 -HoldMinutes 0.5 with a child that starts a grandchild through
                    an intermediate process that exits at once (an orphan, like a cargo test
                    binary) and then sleeps: exit 124, a "wrapper:" line in timeouts.log, no
                    survivor (child, orphan, watchdog), lock free.
@@ -70,8 +70,13 @@ time) and the commit headroom (GRID_BUILD_LOCK_TEST_HEADROOM_GIB, 100 GiB unless
                    the build slots and the gpu within 10 s of each other.
   exclusive-old-client  a process that keeps the build lock while it waits for the gpu behind an
                    exclusive request (an older copy of the script) passes it; both finish.
+  gpu-yield        a push gate's reservation: a gpu run with a limit above 10 min lets that gate go
+                   first, a short run passes, a second gate does not hold the same run again, and
+                   reservations of dead processes and expired ones count for nothing.
+  quiet            -Quiet on: 1 build slot in the night window, long and exclusive gpu runs wait and
+                   say why, a short one runs; -Quiet off lets them go on; it expires by itself.
 
-About 5 min in one piece. -Part limits (cases 1-10) and -Part slots (cases 11-19) are independent
+About 5 min in one piece. -Part limits (cases 1-10) and -Part slots (cases 11-21) are independent
 and can run at the same time, each with its own root. Exit code 0 when every case passed.
 
     powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_lock_test.ps1 [-Part all|limits|slots] [-Root DIR]
@@ -233,7 +238,7 @@ param([string]$LockScript, [string]$Tag, [string]$Result)
 . $LockScript
 $lock = Enter-BuildLock -Purpose "test step-timeout $Tag" -HoldMinutes 2
 $log = Join-Path (Split-Path $Result) 'step.log'
-$r = Invoke-BuildLockCmdLine "`"$PSHOME\powershell.exe`" -NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\faketest.ps1`" $Tag > `"$log`" 2>&1" (Get-Date).AddSeconds(10)
+$r = Invoke-BuildLockCmdLine "`"$PSHOME\powershell.exe`" -NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\faketest.ps1`" $Tag > `"$log`" 2>&1" (Get-Date).AddSeconds(30)
 $report = @(Get-BuildLockHangReport $log)
 Exit-BuildLock $lock
 [IO.File]::WriteAllText($Result, (@{ code = $r.ExitCode; timed_out = $r.TimedOut; killed = @($r.Killed); report = $report; seconds = $r.Seconds } | ConvertTo-Json -Compress))
@@ -314,11 +319,12 @@ try {
     if ($Part -ne 'slots') {
     # 1. wrapper-timeout
     $p = @()
-    $r = Invoke-Wrapper @('-HoldMinutes', '0.2', $ps, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $childScript, $tag)
+    # 30 s: on a loaded machine the child's PowerShell needed more than 12 s before its first line.
+    $r = Invoke-Wrapper @('-HoldMinutes', '0.5', $ps, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $childScript, $tag)
     if ($r.Code -ne 124) { $p += "exit $($r.Code), expected 124" }
     if ($r.Out -notmatch 'TIMEOUT') { $p += 'no TIMEOUT verdict' }
     if ($r.Out -notmatch "child $tag started its orphan") { $p += "the child's output did not pass through" }
-    if ($r.Seconds -lt 10 -or $r.Seconds -gt 60) { $p += "took $($r.Seconds) s for a 12 s limit" }
+    if ($r.Seconds -lt 28 -or $r.Seconds -gt 80) { $p += "took $($r.Seconds) s for a 30 s limit" }
     if (-not @(Get-LogLines 'timeouts.log' | Where-Object { $_ -match 'wrapper: .*reached its limit' }).Count) { $p += 'no wrapper line in timeouts.log' }
     $sv = @(Get-Survivors); if ($sv.Count) { $p += "survivors: $($sv -join ', ')" }
     if (-not (Test-Free)) { $p += 'lock not free' }
@@ -361,7 +367,7 @@ try {
     $t0 = Get-Date
     $h = Start-Process -FilePath $ps -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $work 'holder.ps1')`"", "`"$lockScript`"", 'ignore', $tag, 'none')
     $held = $false
-    for ($i = 0; $i -lt 40 -and -not $held; $i++) {
+    for ($i = 0; $i -lt 120 -and -not $held; $i++) {
         Start-Sleep -Milliseconds 500
         $rec = $null; try { $rec = Get-Content -Raw -LiteralPath (Join-Path $Root 'lock') -ErrorAction Stop | ConvertFrom-Json } catch {}
         $held = ($rec -and $rec.pid -eq $h.Id -and $rec.deadline_utc)
@@ -376,8 +382,12 @@ try {
     }
     if (-not $h.WaitForExit(60000)) { $p += 'watchdog did not kill the holder within 60 s'; Stop-Process -Id $h.Id -Force -ErrorAction SilentlyContinue }
     $wdSeconds = [int]((Get-Date) - $t0).TotalSeconds
-    Start-Sleep -Seconds 3
-    $line = @(Get-LogLines 'timeouts.log' | Where-Object { $_ -match "watchdog: pid $($h.Id) " })
+    # The watchdog writes its line and event after the kill: 3 s were too short on a loaded machine.
+    for ($i = 0; $i -lt 60; $i++) {
+        Start-Sleep -Milliseconds 500
+        $line = @(Get-LogLines 'timeouts.log' | Where-Object { $_ -match "watchdog: pid $($h.Id) " })
+        if ($line.Count -and @(Get-History | Where-Object { $_.event -eq 'killed-at-limit' -and $_.pid -eq $h.Id }).Count) { break }
+    }
     if (-not $line.Count) { $p += 'no watchdog line in timeouts.log' } elseif ($line[-1] -notmatch 'lock free') { $p += "watchdog line: $($line[-1])" }
     if (-not @(Get-History | Where-Object { $_.event -eq 'killed-at-limit' -and $_.pid -eq $h.Id }).Count) { $p += 'history has no killed-at-limit event' }
     $sv = @(Get-Survivors); if ($sv.Count) { $p += "survivors: $($sv -join ', ')" }
@@ -388,7 +398,7 @@ try {
     $p = @()
     $res = Join-Path $Root 'step.json'
     $h = Start-Process -FilePath $ps -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $work 'harness.ps1')`"", "`"$lockScript`"", $tag, "`"$res`"")
-    if (-not $h.WaitForExit(90000)) { $p += 'harness did not finish in 90 s'; Stop-Process -Id $h.Id -Force -ErrorAction SilentlyContinue }
+    if (-not $h.WaitForExit(120000)) { $p += 'harness did not finish in 120 s'; Stop-Process -Id $h.Id -Force -ErrorAction SilentlyContinue }
     if (Test-Path -LiteralPath $res) {
         $j = Get-Content -Raw -LiteralPath $res | ConvertFrom-Json
         if ($j.code -ne 124 -or -not $j.timed_out) { $p += "exit $($j.code), timed out $($j.timed_out)" }
@@ -408,7 +418,8 @@ try {
         $r = Invoke-Wrapper @('-Gpu', '-HoldMinutes', '1', $ps, '-NoProfile', '-Command', "Start-Sleep -Seconds 3; Write-Output 'gpu $tag'")
         if ($r.Code -ne 0) { $p += "exit $($r.Code)" }
         if ($r.Out -notmatch "gpu $tag") { $p += 'output did not pass through' }
-        if ($r.Seconds -gt 10) { $p += "took $($r.Seconds) s: it waited for the build lock" }
+        # That it did not wait shows below (the build lock was held during its run), not in the time:
+        # on a loaded machine this 3 s command took 14 s.
         $m = [regex]::Match($r.Out, 'build lock was held by others for (\d+) s')
         if (-not $m.Success) { $p += 'no overlap note' } elseif ([int]$m.Groups[1].Value -lt 2) { $p += "overlap $($m.Groups[1].Value) s, expected >= 2" }
         $gl = @(Get-LogLines 'gpu\holds.log')
@@ -506,7 +517,8 @@ try {
     $both = [int]((Get-Date) - $t0).TotalSeconds
     if (-not $h1 -or -not $h2) { $p += 'two night holders did not both get a slot' }
     else {
-        if ($both -gt 20) { $p += "second night holder waited: both held after $both s" }
+        # -Status must list both at once: a second holder that had waited would be alone here. The
+        # time says nothing (25 s without any wait on a loaded machine).
         $st = Get-Status
         if ($st -notmatch 'build_lock: mode night-auto, 2 slot') { $p += "-Status mode: $(($st -split "`n")[0].Trim())" }
         if (@([regex]::Matches($st, 'build_lock: held by')).Count -ne 2 -or $st -notmatch '\[slot 2\]') { $p += "-Status does not list two holders: $($st.Trim() -replace '\s+', ' ')" }
@@ -523,7 +535,7 @@ try {
     $p = @()
     $env:GRID_BUILD_LOCK_TEST_HEADROOM_GIB = '5'
     $r = Invoke-Wrapper @('-HoldMinutes', '1', $ps, '-NoProfile', '-Command', "Write-Output 'first $tag'")
-    if ($r.Code -ne 0 -or $r.Seconds -gt 10) { $p += "first slot was gated: exit $($r.Code) after $($r.Seconds) s" }
+    if ($r.Code -ne 0 -or $r.Seconds -gt 25) { $p += "first slot was gated: exit $($r.Code) after $($r.Seconds) s" }
     $h = Start-BuildHolder 'mem-a'
     if (-not $h) { $p += 'holder never took the build lock' }
     else {
@@ -602,7 +614,7 @@ try {
         $dead = 999999; while (Get-Process -Id $dead -ErrorAction SilentlyContinue) { $dead++ }
         [IO.File]::WriteAllText((Join-Path $Root 'lock.2'), (@{ id = "build-$dead-1"; pid = $dead; pid_start = '2026-12-01T00:00:00.0000000Z'; purpose = "dead slot $tag"; started_utc = [DateTime]::UtcNow.AddMinutes(-5).ToString('o') } | ConvertTo-Json -Compress))
         $r = Invoke-Wrapper @('-HoldMinutes', '1', $ps, '-NoProfile', '-Command', "Write-Output 'reclaim $tag'")
-        if ($r.Code -ne 0 -or $r.Seconds -gt 10) { $p += "exit $($r.Code) after $($r.Seconds) s" }
+        if ($r.Code -ne 0 -or $r.Seconds -gt 25) { $p += "exit $($r.Code) after $($r.Seconds) s" }
         if ($r.Out -notmatch "previous holder pid $dead .* of lock\.2 is gone" -or $r.Out -notmatch 'slot 2 of 2') { $p += 'did not take over lock.2' }
         if (-not @(Get-History | Where-Object { $_.event -eq 'dead-holder-cleared' -and $_.file -eq 'lock.2' -and "$($_.pid)" -eq "$dead" }).Count) { $p += 'no dead-holder-cleared event for lock.2' }
         if (-not $h.WaitForExit(60000)) { $p += 'holder did not finish'; Stop-Process -Id $h.Id -Force -ErrorAction SilentlyContinue }
@@ -621,7 +633,7 @@ try {
         [IO.File]::WriteAllText($oldEntry, (@{ id = "build-$($sl.Id)-1"; pid = $sl.Id; purpose = "old client $tag"; kind = 'build'; priority = $false; queued_utc = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json -Compress))
         $r = Invoke-Wrapper @('-HoldMinutes', '1', $ps, '-NoProfile', '-Command', "Write-Output 'passed $tag'")
         if ($r.Code -ne 0 -or $r.Out -notmatch "passed $tag") { $p += "exit $($r.Code)" }
-        if ($r.Seconds -gt 10) { $p += "waited $($r.Seconds) s behind the old-version waiter" }
+        if ($r.Seconds -gt 25) { $p += "waited $($r.Seconds) s behind the old-version waiter" }
         if ($r.Out -notmatch 'slot 2 of 2 .*past 1 old-version waiter') { $p += "did not take slot 2 past the old waiter: $(($r.Out -split "`n" | Select-String 'acquired') -join ' ')" }
         if (-not (Test-Path -LiteralPath $oldEntry)) { $p += 'the old waiter lost its queue entry' }
         if (-not $h.WaitForExit(60000)) { $p += 'holder did not finish'; Stop-Process -Id $h.Id -Force -ErrorAction SilentlyContinue }
@@ -713,6 +725,67 @@ try {
     if ($rx.Out -notmatch 'lets a waiter pass') { $p += 'exclusive did not say that it lets the waiter pass' }
     if (-not (Test-Free)) { $p += 'lock not free' }
     Add-Result 'exclusive-old-client' $p ''
+
+    # 20. gpu-yield: a push gate's reservation goes before a long gpu run, once; a short run passes
+    $p = @()
+    $order = Join-Path $Root 'yield.order'; $reserve = Join-Path $Root 'gpu\reserve'
+    New-Item -ItemType Directory -Force -Path $reserve | Out-Null
+    $me = [Diagnostics.Process]::GetCurrentProcess()
+    function Set-Reservation([string]$Id, [int]$ProcId, [double]$Minutes) {
+        $rec = [ordered]@{ id = $Id; pid = $ProcId; pid_start = $(if ($ProcId -eq $PID) { $me.StartTime.ToUniversalTime().ToString('o') } else { '2020-01-01T00:00:00.0000000Z' }); purpose = "test gate $Id"
+            worktree = $Root; created_utc = (Get-Date).ToUniversalTime().ToString('o'); expires_utc = (Get-Date).AddMinutes($Minutes).ToUniversalTime().ToString('o') }
+        [IO.File]::WriteAllText((Join-Path $reserve "$ProcId.json"), ($rec | ConvertTo-Json -Compress))
+    }
+    function Wait-Text([string]$File, [string]$Pattern) {
+        for ($i = 0; $i -lt 160; $i++) { if ((@(Get-Content -LiteralPath $File -ErrorAction SilentlyContinue) -join "`n") -match $Pattern) { return $true }; Start-Sleep -Milliseconds 250 }
+        return $false
+    }
+    function Gpu-Args([string]$Minutes, [string]$Word) { return @('-Gpu', '-HoldMinutes', $Minutes, $ps, '-NoProfile', '-Command', "Add-Content -LiteralPath '$order' -Value $Word") }
+    Set-Reservation 'dead' 999999 30
+    Set-Reservation 'expired' $PID -1
+    $r0 = Invoke-Wrapper (Gpu-Args '12' 'free')
+    if ($r0.Out -match 'push gate') { $p += 'a dead or expired reservation held a long run back' }
+    Set-Reservation 'one' $PID 30
+    $long = Start-Wrapper (Gpu-Args '12' 'long')
+    if (-not (Wait-Text $long.Out 'lets the push gate')) { $p += 'the long run did not say that it yields' }
+    if ((Get-Status) -notmatch 'gpu_lock: reserved by the push gate') { $p += '-Status does not show the reservation' }
+    $r1 = Invoke-Wrapper (Gpu-Args '2' 'short')
+    # The gate itself has priority and passes too; then a second gate must not hold the run again.
+    $r2 = Invoke-Wrapper (@('-Priority') + (Gpu-Args '30' 'gate'))
+    Set-Reservation 'two' $PID 30
+    $r3 = Wait-Wrapper $long 60
+    if ($r0.Code -ne 0 -or $r1.Code -ne 0 -or $r2.Code -ne 0 -or $r3.Code -ne 0) { $p += "exit $($r0.Code)/$($r1.Code)/$($r2.Code)/$($r3.Code)" }
+    $got = @(Get-Content -LiteralPath $order -ErrorAction SilentlyContinue) -join ','
+    if ($got -ne 'free,short,gate,long') { $p += "order $got" }
+    Remove-Item -LiteralPath (Join-Path $reserve "$PID.json") -Force -ErrorAction SilentlyContinue
+    Add-Result 'gpu-yield' $p ''
+
+    # 21. quiet: one build slot at night, no long or exclusive gpu run, short ones pass, off frees
+    $p = @()
+    $env:GRID_BUILD_LOCK_TEST_NOW = $nightClock
+    Remove-Item -LiteralPath $order -Force -ErrorAction SilentlyContinue
+    $on = Invoke-Wrapper @('-Quiet', 'on', '-Hours', '2')
+    if ($on.Code -ne 0 -or $on.Out -notmatch 'quiet mode on until 2026-12-11 05:00') { $p += "on: $($on.Code) $($on.Out)" }
+    if ((Get-Status) -notmatch 'mode quiet') { $p += '-Status does not show the mode' }
+    $long = Start-Wrapper (Gpu-Args '12' 'long')
+    $ex = Start-Wrapper (@('-Gpu', '-Exclusive') + (Gpu-Args '2' 'exclusive' | Select-Object -Skip 1))
+    if (-not (Wait-Text $long.Out 'quiet mode is on')) { $p += 'the long run does not name quiet mode' }
+    if (-not (Wait-Text $ex.Out 'quiet mode is on')) { $p += 'the exclusive run does not name quiet mode' }
+    $r1 = Invoke-Wrapper (Gpu-Args '2' 'short')
+    $off = Invoke-Wrapper @('-Quiet', 'off')
+    if ($off.Out -notmatch 'mode night-auto, 2 slot') { $p += "off: $($off.Out)" }
+    $r2 = Wait-Wrapper $long 60; $r3 = Wait-Wrapper $ex 60
+    if ($r1.Code -ne 0 -or $r2.Code -ne 0 -or $r3.Code -ne 0) { $p += "exit $($r1.Code)/$($r2.Code)/$($r3.Code)" }
+    $got = @(Get-Content -LiteralPath $order -ErrorAction SilentlyContinue)
+    if ($got.Count -ne 3 -or $got[0] -ne 'short') { $p += "order $($got -join ',')" }
+    $null = Invoke-Wrapper @('-Quiet', 'on', '-Hours', '2')
+    $env:GRID_BUILD_LOCK_TEST_NOW = '2026-12-11T05:01:00'
+    if ((Get-Status) -match 'mode quiet') { $p += 'quiet mode did not expire' }
+    $r = Invoke-Wrapper @('-Quiet', 'maybe')
+    if ($r.Code -eq 0 -or $r.Out -notmatch 'usage: build_lock.ps1 -Quiet') { $p += "a wrong argument was accepted (exit $($r.Code))" }
+    $env:GRID_BUILD_LOCK_TEST_NOW = $dayClock
+    if (-not (Test-Free)) { $p += 'lock not free' }
+    Add-Result 'quiet' $p ''
     }
 } finally {
     # Only processes this test started (tagged), and only the watchdogs of its own root.

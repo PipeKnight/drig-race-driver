@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1668](F1668.md) | 2026-12-22 | Builds and tests ran on the efficiency cores: full-speed watcher, quiet mode, gpu yield |
 | [F1667](F1667.md) | 2026-12-22 | Race progress follows the route's gates |
 | [F1666](F1666.md) | 2026-12-22 | push_main numbers backlog rows, merges symbols.tsv and keeps the queue place |
 | [F1665](F1665.md) | 2026-12-22 | Reused car copies give no gain in the staged step and contact force |
