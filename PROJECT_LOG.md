@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1652](log/F1652.md) | 2026-12-22 | Zero-length track links and the solo AI loss survey |
 | [F1651](log/F1651.md) | 2026-12-22 | Phone picture check: black grass and the owner's look and speed goals |
 | [F1650](log/F1650.md) | 2026-12-22 | New worktrees rebuilt Bevy because patched crates looked newer than the seed |
 | [F1649](log/F1649.md) | 2026-12-22 | Android leads from the owner's other porting notes |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1595](log/F1595.md) | 2026-12-18 | Row 469: wgpu command census per pass label |
 | [F1594](log/F1594.md) | 2026-12-18 | Simulate hand-held marshal flags on the animated rod |
 | [F1593](log/F1593.md) | 2026-12-18 | Row 420 measured: SMAA against DLAA stage split, handed to Codex |
-| [F1592](log/F1592.md) | 2026-12-18 | Reassess desktop Race Day from a clean main snapshot |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

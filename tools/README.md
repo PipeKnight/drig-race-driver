@@ -583,6 +583,7 @@ description is the first header found. Rows with a single file are validators wi
 |---|---|---|---|
 | aa_cost_ab | Anti-aliasing cost A/B: every AA technique on one dlaa-feature grid-app, as stage split, timing or shots (docs/GRAPHICS_AA_COST.md). | [aa_cost_ab.ps1](aa_cost_ab.ps1) | [GRAPHICS_AA_COST](../docs/GRAPHICS_AA_COST.md) |
 | aa_cost_summary | Summarise tools/aa_cost_ab.ps1 runs: per-pass GPU/CPU ms for stage-split runs, frame timing per cell otherwise. | [aa_cost_summary.py](aa_cost_summary.py) | [GRAPHICS_AA_COST](../docs/GRAPHICS_AA_COST.md) |
+| ai_loss_matrix | AI loss matrix: headless races over routes x cars x seeds in parallel, with every loss, stall and Recovery episode (rows 30, 31, 41). | [ai_loss_matrix.py](ai_loss_matrix.py) | [AI_DRIVER_PORT](../docs/AI_DRIVER_PORT.md) |
 | alongside_capture | Alongside squeeze capture for the original (FIRST_CORNER_LIVE section 13, rows 30/31). | [alongside_capture.py](alongside_capture.py) | [FIRST_CORNER_LIVE](../docs/FIRST_CORNER_LIVE.md) |
 | analyse_openal_backend_probe | Analyses a tools/probe_openal_backend.cpp run (capture.wav, schedule.tsv, passby_*.csv): EFX low-pass response per GAINHF with design fits vs the port's shelf, AL_PITCH … | [analyse_openal_backend_probe.py](analyse_openal_backend_probe.py) | [AUDIO_RESEARCH](../docs/AUDIO_RESEARCH.md) |
 | appimage_smoke | Start the built AppImage offline on clean Ubuntu 22.04 without GRID files or host XKB-X11 (docs/LINUX.md). | [appimage_smoke.sh](appimage_smoke.sh) |  |

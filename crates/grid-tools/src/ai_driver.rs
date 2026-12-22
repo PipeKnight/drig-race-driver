@@ -517,12 +517,21 @@ impl Line {
         ))
     }
 
-    /// Whether link `i -> j` holds `p`: `p` between the gate lines of its two
-    /// gates (0x778D00, side test 0x778B40).
+    /// The side test 0x778B40 of `p` against the line of gate `i`: true when
+    /// `p` is on the line or past it. [I] The side sign: ahead along the
+    /// travel `(n_z, -n_x)` of the gate normal `n = (-t_z, t_x)` (0x7787A0).
+    fn past_gate(&self, i: usize, p: [f32; 3]) -> bool {
+        let normal = self.lateral[i];
+        let d = sub(p, self.points[i]);
+        d[0] * normal[2] - d[2] * normal[0] >= 0.
+    }
+
+    /// Whether link `i -> j` holds `p` (0x778D00 and the head of 0x798920):
+    /// `p` is on or past the line of gate `i` and not yet on that of gate `j`
+    /// [V]. So a link between two copies of one gate, which eight shipped
+    /// routes have, holds no point.
     fn link_holds(&self, i: usize, j: usize, p: [f32; 3]) -> bool {
-        let (a, b) = (self.points[i], self.points[j]);
-        let (na, nb) = (self.lateral[i], self.lateral[j]);
-        side_of(a, na, p) * side_of(a, na, b) >= 0. && side_of(b, nb, p) * side_of(b, nb, a) >= 0.
+        self.past_gate(i, p) && !self.past_gate(j, p)
     }
 
     /// The link distance of 0x798920: `None` when link `i -> j` does not
@@ -664,18 +673,12 @@ impl Line {
     /// span), else steps back when `p` is behind the line of its start gate
     /// (view +0x24); at most one link per tick, and an open line stays on its
     /// links [V structure]. The gate lines are the gates' own, so every
-    /// racing-line kind shares them. [I] The side sign: ahead along the
-    /// travel `(n_z, -n_x)` of the gate normal `n = (-t_z, t_x)` (0x7787A0).
+    /// racing-line kind shares them.
     pub(crate) fn gate_link(&self, link: usize, p: [f32; 3]) -> usize {
         let n = self.points.len();
-        let ahead = |i: usize| {
-            let normal = self.lateral[i];
-            let d = sub(p, self.points[i]);
-            d[0] * normal[2] - d[2] * normal[0]
-        };
         let last = if self.open { n.saturating_sub(2) } else { n - 1 };
         let end = (link + 1) % n;
-        if ahead(end) >= 0. {
+        if self.past_gate(end, p) {
             if link < last {
                 link + 1
             } else if self.open {
@@ -683,7 +686,7 @@ impl Line {
             } else {
                 0
             }
-        } else if ahead(link) < 0. {
+        } else if !self.past_gate(link, p) {
             if link > 0 {
                 link - 1
             } else if self.open {
@@ -5883,6 +5886,38 @@ mod tests {
         }
         assert!(links > 100, "{links}");
         assert!(failed.is_empty(), "{} of {links} links: {failed:?}", failed.len());
+    }
+
+    /// Eight routes ship links between two copies of one gate. Such a link
+    /// holds no point (0x798920), so the seek never lands on it; it used to
+    /// hold every point at distance 0 and win the tie as a later link.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT"]
+    fn zero_length_links_never_win_the_seek() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        for route in [
+            "europe/spa_francorchamps/route_2",
+            "europe/spa_francorchamps/route_3",
+            "japan/yokohama_docks/route_7",
+            "usa/long_beach/route_1",
+            "usa/long_beach/route_2",
+            "usa/long_beach/route_3",
+            "usa/long_beach/route_4",
+            "usa/long_beach/route_5",
+        ] {
+            let line = Line::load(&root, &format!("tracks/{route}")).unwrap();
+            let n = line.points.len();
+            let links = n - usize::from(line.open);
+            let empty = |i: usize| line.edges[i] == line.edges[(i + 1) % n];
+            assert!((0..links).any(empty), "{route} has no zero-length link");
+            for i in (0..links).filter(|&i| !empty(i)) {
+                let j = (i + 1) % n;
+                let p = lerp3(line.points[i], line.points[j], 0.5);
+                let link = line.seek_link(p).unwrap();
+                assert!(!empty(link), "{route} link {i}: seek gives {link}");
+                assert_eq!(line.link_metric(link, (link + 1) % n, p), Some(0.), "{route} link {i}");
+            }
+        }
     }
 
     #[test]

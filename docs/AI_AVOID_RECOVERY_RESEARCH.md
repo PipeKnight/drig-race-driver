@@ -228,7 +228,9 @@ through the slewed pedals is small [I]. The offset and merge persist.
 4. Locate P: 0x798C00 (all links **of the track view's 32-link window**, from one link
    behind the car's own; nearest by 0x798920) or, when +0x3C is set, 0x78DCD0 (first window
    link containing P) [V, F476]. A link "contains" P when P lies between the gate lines of its
-   two gates (0x778D00: 2D side test 0x778B40 against gate position → position + gate span);
+   two gates (0x778D00: 2D side test 0x778B40 against gate position → position + gate span):
+   on or past the start gate and not yet on the end gate, so a link between two copies of
+   one gate contains nothing (§3.4.1);
    0x798920 gives 0 inside the link's track-limit quad, else the distance to the nearer
    limit segment (0x796B30), and ties go to the later link.
    - `lat` = 0x798D00(gateA, gateB, racing-line waypoint type 0, P) =
@@ -417,6 +419,15 @@ Static analysis (decompile and xrefs on the master project); grid.exe was not ru
   span must hold the point, the distance is 0 inside the limit quad, else the distance to
   the nearer limit segment. When no link holds the point, the window stays empty and the
   gates are not cleared.
+- [V] The gate span is half open. The head of 0x798920 and 0x778D00 take the point when
+  0x778B40 is true for the start gate and false for the end gate, and 0x778B40 counts a point
+  on the line as past it. A **zero-length link** (two copies of one gate) therefore never holds
+  a point. Eight shipped routes have such links [O]: Spa 2 (36, 44, 101) and 3 (22, 30, 71,
+  83), Yokohama Docks 7 (141), Long Beach 1 (49), 2 (24), 3 (58), 4 (164) and 5 (51). The port
+  tested each side relative to the other gate, which a zero-length link always passes. Its
+  distance could then tie at 0 and win as the later link, and on Spa 2 the seek at the start
+  chose a link far down the track, so the car began the race in Recovery. Fixed in
+  `Line::past_gate`/`link_holds` (ai_driver.rs, test `zero_length_links_never_win_the_seek`).
 - [V] The seek is called from only three places:
   1. 0x79EF70, on race start or restart and on AI init. The chain is 0x65B2C0 or 0x598180 →
      0x408960 → 0x79F550 → 0x79F0E0.
