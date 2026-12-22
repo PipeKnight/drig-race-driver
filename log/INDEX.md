@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1649](F1649.md) | 2026-12-22 | Android leads from the owner's other porting notes |
 | [F1648](F1648.md) | 2026-12-22 | Android performance resumes; Mali race-start crash gets its own row |
 | [F1647](F1647.md) | 2026-12-22 | Move the DLAA thin-coverage CPU cost to the Claude performance session |
 | [F1646](F1646.md) | 2026-12-22 | Virtual race generator |

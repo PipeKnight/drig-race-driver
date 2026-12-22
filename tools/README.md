@@ -581,7 +581,7 @@ description is the first header found. Rows with a single file are validators wi
 
 | Topic | What it checks | Files | Doc |
 |---|---|---|---|
-| aa_cost_ab | Anti-aliasing cost A/B: every AA technique on one dlaa-feature grid-app, as stage split, timing or shots (docs/GRAPHICS_AA_COST.md). | [aa_cost_ab.ps1](aa_cost_ab.ps1) | [FIDELITY_BACKLOG](../docs/FIDELITY_BACKLOG.md) |
+| aa_cost_ab | Anti-aliasing cost A/B: every AA technique on one dlaa-feature grid-app, as stage split, timing or shots (docs/GRAPHICS_AA_COST.md). | [aa_cost_ab.ps1](aa_cost_ab.ps1) | [GRAPHICS_AA_COST](../docs/GRAPHICS_AA_COST.md) |
 | aa_cost_summary | Summarise tools/aa_cost_ab.ps1 runs: per-pass GPU/CPU ms for stage-split runs, frame timing per cell otherwise. | [aa_cost_summary.py](aa_cost_summary.py) | [GRAPHICS_AA_COST](../docs/GRAPHICS_AA_COST.md) |
 | alongside_capture | Alongside squeeze capture for the original (FIRST_CORNER_LIVE section 13, rows 30/31). | [alongside_capture.py](alongside_capture.py) | [FIRST_CORNER_LIVE](../docs/FIRST_CORNER_LIVE.md) |
 | analyse_openal_backend_probe | Analyses a tools/probe_openal_backend.cpp run (capture.wav, schedule.tsv, passby_*.csv): EFX low-pass response per GAINHF with design fits vs the port's shelf, AL_PITCH … | [analyse_openal_backend_probe.py](analyse_openal_backend_probe.py) | [AUDIO_RESEARCH](../docs/AUDIO_RESEARCH.md) |
@@ -622,7 +622,7 @@ description is the first header found. Rows with a single file are validators wi
 | linux_clippy | Runs the GitHub Linux CI job's Clippy (`cargo clippy --release --all-targets -- -D warnings`) on this checkout's working tree in WSL2, so code that only Windows compiles … | [linux_clippy.ps1](linux_clippy.ps1) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | lock_board | Read-only board of the build, gpu and push locks: holders, queues and the history of holds. | [lock_board.py](lock_board.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | lock_board_test | Self-test of tools/lock_board.py, the read-only board of the build, gpu and push locks. | [lock_board_test.py](lock_board_test.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
-| lock_front | Keep Codex/OpenCode jobs at the front of the build and gpu lock queues (owner, 2026-12-01). | [lock_front.py](lock_front.py) | [OWNER_QUEUE](../docs/OWNER_QUEUE.md) |
+| lock_front | Keep Codex/OpenCode jobs at the front of the build and gpu lock queues (owner, 2026-12-01). | [lock_front.py](lock_front.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | log_entry_test | Self-test of tools/log_entry.py numbering at push time (F994 item 4). | [log_entry_test.py](log_entry_test.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | menu_loop_smoke | Interactive menu-loop smoke: a launcher race, its results, back to the event menu, a menu race, and quit (docs/SCREEN_FLOW.md). | [menu_loop_smoke.ps1](menu_loop_smoke.ps1) | [SCREEN_FLOW](../docs/SCREEN_FLOW.md) |
 | night_lights_ab | Night-light A/B and driving smoke (docs/NIGHT_LIGHTS.md): renders each route with GRID_NIGHT_LIGHTS=off and on at hour 0, from the same 12 audit cameras and as a … | [night_lights_ab.sh](night_lights_ab.sh) | [NIGHT_LIGHTS](../docs/NIGHT_LIGHTS.md) |
@@ -646,7 +646,7 @@ description is the first header found. Rows with a single file are validators wi
 | public_apk | Prove that a public DRIG APK holds code only, no original GRID file (docs/ANDROID.md "Public APK"). | [check_public_apk.py](check_public_apk.py) | [ANDROID](../docs/ANDROID.md) |
 | push_main_test | Self-test of tools\push_main.ps1: push lock, log numbering at push and the merge queue. | [push_main_test.ps1](push_main_test.ps1) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | py_imports | Parse Python tool scripts and check that sibling imports work under `py -I`. | [check_py_imports.py](check_py_imports.py) |  |
-| race_day_window_check | Windows Race Day smoke from Main through setup, race, Results and back (docs/FRONT_END_FLOW.md). | [race_day_window_check.py](race_day_window_check.py) |  |
+| race_day_window_check | Windows Race Day smoke from Main through setup, race, Results and back (docs/FRONT_END_FLOW.md). | [race_day_window_check.py](race_day_window_check.py) | [DISCIPLINES](../docs/DISCIPLINES.md) |
 | readme_screenshots | Capture the README screenshot gallery from the interactive grid-app window (docs/assets/screenshots/). | [readme_screenshots.py](readme_screenshots.py) |  |
 | restore_archive_zip | Restore files from HSE archive ZIPs and check every file against the ZIP's embedded inventory. | [restore_archive_zip.py](restore_archive_zip.py) | [DISK_USAGE](../docs/DISK_USAGE.md) |
 | results_window_check | Interactive window check of the post-race results screen in the front-end art (row 69, docs/RACE_HUD.md section 6.7). | [results_window_check.py](results_window_check.py) | [RACE_HUD](../docs/RACE_HUD.md) |

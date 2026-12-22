@@ -581,7 +581,9 @@ grade gives the main view HDR and a `MotionVectorPrepass` for the source motion 
 - `main_transmissive_pass_3d`: a new 0.2.
 
 This is an owner-accepted look feature, not a defect. Not measured: the phone without motion blur (no motion
-prepass) or without Type2. That needs a perf word first, because the grade is chosen at start.
+prepass) or without Type2. The first needs no new word: `[graphics] motion_blur = off` removes the prepass and
+keeps the grade (row 495). Only a run without the whole grade needs a perf word, because the grade is chosen at
+start. Ranked next steps: [ANDROID_OPTIMIZATION_LEADS.md](ANDROID_OPTIMIZATION_LEADS.md).
 
 Bench words, fixed by F1395. From 2026-11-30 (F1023) every Android race,
 the bench's included, and a desktop launcher race (`--settings`) build in the one-window host. The loading
