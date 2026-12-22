@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1651](F1651.md) | 2026-12-22 | Phone picture check: black grass and the owner's look and speed goals |
 | [F1650](F1650.md) | 2026-12-22 | New worktrees rebuilt Bevy because patched crates looked newer than the seed |
 | [F1649](F1649.md) | 2026-12-22 | Android leads from the owner's other porting notes |
 | [F1648](F1648.md) | 2026-12-22 | Android performance resumes; Mali race-start crash gets its own row |
