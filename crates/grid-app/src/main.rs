@@ -326,6 +326,7 @@ mod mem_report;
 #[global_allocator]
 static ALLOCATOR: mem_report::Tagged = mem_report::Tagged;
 mod car_load;
+mod livery_borders;
 use car_load::*;
 mod ai_seed;
 mod driving_state;
@@ -2451,7 +2452,7 @@ fn scene_app(
     // Either road or marking materials can install the live planar producer.
     // Only then are the player's low tier and reflected cabin inputs needed.
     let planar = app.world().contains_resource::<track_surface::PlanarInputs>();
-    let reflection_masks = if car_reflections_level != car_reflections::Level::Off || planar {
+    let mut reflection_masks = if car_reflections_level != car_reflections::Level::Off || planar {
         car_reflection_overlay::Masks::prepare(&root, &car, &field, &livery_origins, planar)
     } else {
         car_reflection_overlay::Masks::default()
@@ -2520,6 +2521,8 @@ fn scene_app(
         interactive,
         graphics.options.cloth,
     )?;
+    // After the last use of the liveries' shipped bytes (the masks compare them).
+    livery_borders::apply(&mut car, reflection_masks.low_liveries_mut());
     app.insert_resource(body_occlusion)
         .insert_resource(reflection_masks)
         .insert_resource(field)
