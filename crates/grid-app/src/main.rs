@@ -26,6 +26,7 @@ macro_rules! log_line {
 }
 mod log_out;
 mod dev;
+mod device_profile;
 // The player command line is desktop only (`main` reads it outside Android);
 // the Android library keeps just the quick-start parts.
 #[cfg_attr(target_os = "android", allow(dead_code))]

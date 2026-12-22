@@ -134,6 +134,7 @@ pub(crate) fn setup(
         adapter.driver_info,
         device.features()
     );
+    println!("renderer limits={:?}", device.limits());
     #[cfg(feature = "dlaa")]
     let native_glazing = paint_masks.glazing.is_some();
     // One grouped SystemParam preserves setup's existing argument count.

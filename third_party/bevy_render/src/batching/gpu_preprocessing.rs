@@ -1319,6 +1319,12 @@ where
     }
 }
 
+// DRIG patch (row 494): a diagnostic cap on the mode chosen below, so a
+// desktop GPU can run the path of a device without GPU preprocessing. Insert
+// it into the render world before the plugins finish.
+#[derive(Clone, Copy, Resource)]
+pub struct DrigGpuPreprocessingCap(pub GpuPreprocessingMode);
+
 impl FromWorld for GpuPreprocessingSupport {
     fn from_world(world: &mut World) -> Self {
         let adapter = world.resource::<RenderAdapter>();
@@ -1376,7 +1382,12 @@ impl FromWorld for GpuPreprocessingSupport {
             GpuPreprocessingMode::Culling
         };
 
-        GpuPreprocessingSupport { max_supported_mode }
+        let support = GpuPreprocessingSupport { max_supported_mode };
+        // DRIG patch (row 494): see `DrigGpuPreprocessingCap`.
+        match world.get_resource::<DrigGpuPreprocessingCap>() {
+            Some(cap) => GpuPreprocessingSupport { max_supported_mode: support.min(cap.0) },
+            None => support,
+        }
     }
 }
 

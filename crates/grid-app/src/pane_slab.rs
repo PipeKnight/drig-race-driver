@@ -247,7 +247,8 @@ fn follow(
 
 /// Point each pane's material instance at its prepared copy, and a former
 /// pane back at its own material. Only the GPU mesh building path resolves
-/// the binding after extraction; the CPU path keeps the source material.
+/// the binding after extraction; the CPU path keeps the source material, and
+/// there Bevy does not create `MeshesToReextractNextFrame` (row 494).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn redirect(
     drawn: Extract<Query<(Entity, &PaneDraw, Option<&AuthoredOptics>)>>,
@@ -256,10 +257,11 @@ pub(crate) fn redirect(
     bindings: Res<RenderMaterialBindings>,
     mut instances: ResMut<RenderMaterialInstances>,
     mut dirty: ResMut<DirtySpecializations>,
-    mut reextract: ResMut<MeshesToReextractNextFrame>,
+    reextract: Option<ResMut<MeshesToReextractNextFrame>>,
     mut redirected: Local<MainEntityHashSet>,
     mut now: Local<MainEntityHashSet>,
 ) {
+    let Some(mut reextract) = reextract else { return };
     if !matches!(*meshes, RenderMeshInstances::GpuBuilding(_)) {
         return;
     }
@@ -297,6 +299,36 @@ pub(crate) fn redirect(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A device without GPU preprocessing (Mali drivers below 48, Adreno 730
+    /// and older) has no `MeshesToReextractNextFrame`: the redirect must do
+    /// nothing there, not stop the race (row 494, GitHub issue 102).
+    #[test]
+    fn redirect_is_idle_when_meshes_are_built_on_the_cpu() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut main = World::new();
+        let source = Handle::<StandardMaterial>::default();
+        let copy = Handle::<Pane>::Uuid(bevy::asset::uuid::Uuid::from_u128(1), std::marker::PhantomData);
+        let pane = main.spawn((PaneDraw(copy.clone()), MeshMaterial3d(source.clone()))).id();
+        let mut render = World::new();
+        render.insert_resource(bevy::render::MainWorld::default());
+        **render.resource_mut::<bevy::render::MainWorld>() = main;
+        render.insert_resource(RenderMeshInstances::CpuBuilding(default()));
+        render.init_resource::<RenderMaterialBindings>();
+        render.init_resource::<DirtySpecializations>();
+        render.resource_mut::<RenderMaterialBindings>().insert(copy.id().untyped(), default());
+        let mut instances = RenderMaterialInstances::default();
+        instances.instances.insert(
+            pane.into(),
+            bevy::pbr::RenderMaterialInstance { asset_id: source.id().untyped(), last_change_tick: default() },
+        );
+        render.insert_resource(instances);
+        render.run_system_once(redirect).expect("the redirect runs without GPU preprocessing");
+        assert_eq!(
+            render.resource::<RenderMaterialInstances>().instances[&MainEntity::from(pane)].asset_id,
+            source.id().untyped()
+        );
+    }
 
     /// A real device of the first adapter of `backends`, with `drop` removed
     /// from the adapter's features; None when there is no such adapter.

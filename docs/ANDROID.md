@@ -221,6 +221,26 @@ frame_stats fps=59.1 avg_ms=16.92 max_ms=18.49 frames=60 sim_ticks_per_s=63.1
 
 Desktop check without a phone: `[diagnostics] texture_fallback = etc2` or `rgba8` now also leaves BC off the device (`texture_upload::render_creation`), so a desktop GPU fails exactly like the Mali when a BC texture slips through. Before the fix that run ended with the same 48 errors and `renderer exited with an error`.
 
+### GPUs without GPU preprocessing
+
+Bevy normally builds each mesh's per-frame data with a compute pass. On some GPUs it builds that data on the CPU instead (`GpuPreprocessingMode::None`). In Bevy 0.19.1 that is every Adreno 730 or older except the 720, every Mali with a driver older than r48, OpenGL, and any device without compute shaders. In this mode several render resources never exist, among them `MeshesToReextractNextFrame`. A system that asks for one of them with a plain `Res` or `ResMut` stops the game.
+
+**The race-start crash (GitHub issue 102, backlog row 494).** The Mali-G68 of the report has driver r32, so it is in this mode. Two of our render systems, `pane_slab::redirect` and `lamp_linear_trial::redirect`, required `MeshesToReextractNextFrame`. They run only in a race, so the menu and the loading screen worked. The owner's Adreno 740 and the desktop GPU used for the checks take the compute path, so the checks did not reach this mode.
+
+Now both take the resource as an `Option`:
+
+- `pane_slab::redirect` does nothing in this mode. It only saves draw calls; the glass is drawn the ordinary way.
+- `lamp_linear_trial::redirect` still routes the lamps and the authored glass. Bevy's CPU path reads the material table again every frame, so it needs no re-extract mark.
+
+**Rule for render systems.** Take every resource that `MeshRenderPlugin::finish` inserts only for GPU preprocessing (`MeshesToReextractNextFrame`, `BatchedInstanceBuffers`, `RenderMeshInstanceGpuQueues`) as an `Option`, and decide what the system does without it.
+
+**Desktop check without a phone.** `[diagnostics] device_profile` (or `GRID_DEVICE_PROFILE`) cuts the desktop GPU down before the device is made:
+
+- `mali-g68-r32`: the features in the player's log, the limits from a public Vulkan report of the same GPU and driver generation, and mesh data built on the CPU.
+- `cpu-mesh`: only the mesh data on the CPU; everything else stays.
+
+The log then shows `device_profile name=...` and `gpu_preprocessing mode=none`. `tools/build_gate.ps1` runs one race this way (`tools/build_gate/graphics-weak-gpu.ini`). The profile copies what the phone reports, not its driver: it cannot show Mali driver bugs, speed or memory use.
+
 **What limits the frame rate in the current build** [V code, Bevy 0.19.1 / wgpu defaults; nothing measured on the phone yet]:
 
 - **Present mode:** the window keeps Bevy 0.19's default `PresentMode::Fifo` (the enum's `#[default]`; a desktop run logs `frame_setup present_mode=Fifo`). Strict vsync: at most one frame per display refresh, and a frame that misses a refresh waits for the next. (F374 said AutoVsync; corrected in F375.)

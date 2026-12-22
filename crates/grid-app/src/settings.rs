@@ -87,6 +87,8 @@ pub struct Diagnostics {
     /// Forced texture path for P8 checks: `rgba8` (CPU BC decode) or `etc2`
     /// (private ETC2 cache); `None` picks BC, ETC2, RGBA8 by GPU support.
     pub texture_fallback: Option<String>,
+    /// The weaker GPU whose device this run imitates (`device_profile`).
+    pub device_profile: Option<String>,
     /// Seconds: once a scripted drive ends, play an Instant Replay and delay
     /// the offscreen capture until it has run this long (docs/REPLAY.md).
     pub replay_capture: Option<f64>,
@@ -196,6 +198,7 @@ impl Default for Diagnostics {
             damage_force: None,
             lose_wheel: None,
             texture_fallback: None,
+            device_profile: None,
             replay_capture: None,
             flashback_capture: None,
             replay_slow: false,
@@ -246,6 +249,8 @@ impl Diagnostics {
             lose_wheel: text("GRID_LOSE_WHEEL"),
             texture_fallback: text("GRID_TEXTURE_FALLBACK")
                 .and_then(|v| texture_path("GRID_TEXTURE_FALLBACK", &v).ok().flatten()),
+            device_profile: text("GRID_DEVICE_PROFILE")
+                .and_then(|v| device_profile("GRID_DEVICE_PROFILE", &v).ok().flatten()),
             replay_capture: text("GRID_REPLAY_CAPTURE").and_then(|v| v.parse().ok()),
             flashback_capture: text("GRID_FLASHBACK_CAPTURE").and_then(|v| v.parse().ok()),
             replay_slow: text("GRID_REPLAY_SLOW").is_some_and(|v| v == "1"),
@@ -292,6 +297,7 @@ impl Diagnostics {
             "damage_force" => self.damage_force = text(),
             "lose_wheel" => self.lose_wheel = text(),
             "texture_fallback" => self.texture_fallback = texture_path(key, value)?,
+            "device_profile" => self.device_profile = device_profile(key, value)?,
             "replay_capture" => {
                 self.replay_capture = Some(value.parse().map_err(|_| number(key))?)
             }
@@ -817,6 +823,18 @@ fn texture_path(key: &str, value: &str) -> Result<Option<String>, String> {
         _ => on(key, value)
             .map(|on| on.then(|| "rgba8".into()))
             .map_err(|_| format!("setting `{key}` needs etc2, rgba8, on or off")),
+    }
+}
+
+/// A name from `device_profile::NAMES`, or off.
+fn device_profile(key: &str, value: &str) -> Result<Option<String>, String> {
+    let value = value.to_ascii_lowercase();
+    if crate::device_profile::NAMES.contains(&value.as_str()) {
+        return Ok(Some(value));
+    }
+    match on(key, &value) {
+        Ok(false) => Ok(None),
+        _ => Err(format!("setting `{key}` needs {} or off", crate::device_profile::NAMES.join(", "))),
     }
 }
 

@@ -107,6 +107,7 @@ pub(crate) fn render_creation() -> bevy::render::settings::RenderCreation {
         disabled_features: (!disabled.is_empty()).then_some(disabled),
         ..default()
     };
+    crate::device_profile::restrict(&mut settings);
     device_policy(&mut settings);
     if let Some(dir) = pipeline_cache_dir(crate::dev::var("GRID_PIPELINE_CACHE").ok().as_deref()) {
         bevy::render::render_resource::drig_set_pipeline_cache_dir(dir);
@@ -252,6 +253,7 @@ pub(crate) struct UploadPlugin;
 
 impl Plugin for UploadPlugin {
     fn build(&self, app: &mut App) {
+        crate::device_profile::install(app);
         app.add_systems(PreStartup, configure)
             .add_systems(Last, convert_added);
     }
@@ -285,11 +287,14 @@ fn configure(world: &mut World) {
 /// device lost in the menu or on the loading screen is reported with DRED and
 /// the next start avoids its backend here too (row 198). A forced
 /// `texture_fallback` leaves BC off this device too, so a desktop run fails
-/// like a phone without BC wherever a BC texture reaches any device. A hosted
+/// like a phone without BC wherever a BC texture reaches any device; a
+/// `device_profile` restricts this device as well. A hosted
 /// app that reuses a kept device (`front_end_host::hosted`, applied after
 /// this) keeps that one.
 pub(crate) fn ui_device(plugins: bevy::app::PluginGroupBuilder) -> bevy::app::PluginGroupBuilder {
-    let render_creation = if crate::settings::diagnostics().texture_fallback.is_some() {
+    let render_creation = if crate::settings::diagnostics().texture_fallback.is_some()
+        || crate::device_profile::is_active()
+    {
         render_creation()
     } else {
         let mut settings = bevy::render::settings::WgpuSettings::default();
