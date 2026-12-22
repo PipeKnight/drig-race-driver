@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1692](F1692.md) | 2026-12-23 | Phone rows start at half the screen, and what grass, reflections and car batches cost |
+| [F1691](F1691.md) | 2026-12-23 | Fill the background of the car liveries at load |
 | [F1690](F1690.md) | 2026-12-22 | Row 317: Long Beach pieces through the road narrowed; capture row 43 |
 | [F1689](F1689.md) | 2026-12-22 | Row 26: impact magnitude static check |
 | [F1688](F1688.md) | 2026-12-22 | Row 25: struck-car body impacts |

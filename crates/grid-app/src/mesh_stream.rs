@@ -235,7 +235,7 @@ fn extract(main: Extract<Option<Res<MeshStream>>>, mut render: ResMut<RenderWrit
 }
 
 /// F943. Batch the many small mesh writes on macOS and under the mobile preset
-/// (F1665: 1.9 ms of frame time on the
+/// (F1661: 1.9 ms of frame time on the
 /// phone in three pairs). The per-mesh path stays as a developer control and
 /// on other platforms.
 fn batch_uploads(default: bool, setting: Option<&str>) -> bool {

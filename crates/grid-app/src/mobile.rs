@@ -2,8 +2,9 @@
 //! Android default. It is off on the desktop unless `GRID_MOBILE_PRESET=1`
 //! is set (for checks on the PC). It changes only:
 //! - the render resolution: `[video] render_height = auto` by default (F559):
-//!   the 3D view renders between [`DYNAMIC_FLOOR_ROWS`] and [`RENDER_ROWS`]
-//!   rows, lower when frames run late (`render_scale::Dynamic`), and is
+//!   the 3D view renders between half the screen's rows and [`RENDER_ROWS`]
+//!   rows, lower when frames fall below [`TARGET_FPS`]
+//!   (`render_scale::Dynamic`, `render_scale::mobile_range`), and is
 //!   stretched over the screen. A row count is a fixed height, `native`
 //!   turns the scaling off. Heights saved before F559 are read as `auto`
 //!   (`settings::RENDER_HEIGHT_VERSION`);
@@ -41,9 +42,13 @@ use bevy::camera::visibility::VisibilityRange;
 use bevy::prelude::*;
 use std::sync::OnceLock;
 
+/// Highest dynamic render height (owner, 2026-10-22). The lowest is half the
+/// screen's rows (`render_scale::mobile_range`; owner, 2026-12-22).
 pub const RENDER_ROWS: u32 = 720;
-/// Lowest dynamic render height (owner, 2026-10-22: 480 to 720 rows).
-pub const DYNAMIC_FLOOR_ROWS: u32 = 480;
+/// The rate the dynamic height holds: inside the owner's 30-40 FPS goal for
+/// the phone (2026-12-22). At 60, which the phone does not reach in a race,
+/// the height always sat at its floor.
+pub const TARGET_FPS: f32 = 35.;
 /// Draw distance of small meshes with the Performance test's `far_props`.
 pub const FAR_PROPS_METRES: f32 = 110.;
 /// Bounding radius in metres below which a static mesh counts as small.

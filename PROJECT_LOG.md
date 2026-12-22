@@ -204,6 +204,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1692](log/F1692.md) | 2026-12-23 | Phone rows start at half the screen, and what grass, reflections and car batches cost |
+| [F1691](log/F1691.md) | 2026-12-23 | Fill the background of the car liveries at load |
 | [F1690](log/F1690.md) | 2026-12-22 | Row 317: Long Beach pieces through the road narrowed; capture row 43 |
 | [F1689](log/F1689.md) | 2026-12-22 | Row 26: impact magnitude static check |
 | [F1688](log/F1688.md) | 2026-12-22 | Row 25: struck-car body impacts |
@@ -262,8 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1635](log/F1635.md) | 2026-12-21 | Stabilize detached wheels and reshoot the Washington pileup in sunlight |
 | [F1634](log/F1634.md) | 2026-12-21 | Keep parked steering with the staged body poses |
 | [F1633](log/F1633.md) | 2026-12-21 | Start looping replay flybys in the occupied camera zone |
-| [F1632](log/F1632.md) | 2026-12-21 | Keep race HUD time aligned across Pause and Flashback |
-| [F1631](log/F1631.md) | 2026-12-21 | Accept a single replay exit during automatic reveals and loops |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

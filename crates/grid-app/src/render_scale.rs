@@ -3,13 +3,15 @@
 //! stretches it over the window. Independently authored; GRID's PC renderer
 //! always renders at the window size. On a phone, above Full HD costs GPU
 //! time without a visible gain (owner, 2026-10-18); the mobile preset (Android
-//! default, `mobile.rs`) renders 720 rows (owner, 2026-10-22: a PS3-era
-//! picture on the phone is fine for a steady 60 FPS). The window
-//! camera draws the HUD at display resolution.
+//! default, `mobile.rs`) renders between half the screen's rows and 720 rows
+//! (owner, 2026-12-22: as on the Mac, not below half the screen). The window
+//! camera draws the HUD at display resolution. How the image is stretched is
+//! [`Upscaler`].
 use bevy::asset::uuid_handle;
 use bevy::camera::RenderTarget;
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, TextureFormat};
+use bevy::render::renderer::RenderAdapter;
 use bevy::shader::ShaderRef;
 use bevy::ui_render::prelude::{MaterialNode, UiMaterial, UiMaterialKey, UiMaterialPlugin};
 use bevy::window::PrimaryWindow;
@@ -25,7 +27,7 @@ pub enum RenderHeight {
     /// A fixed row count.
     Rows(u32),
     /// Dynamic, driven by the frame time ([`Dynamic`], F556/F559): with the
-    /// mobile preset between `mobile::DYNAMIC_FLOOR_ROWS` and
+    /// mobile preset between half the screen's rows and
     /// `mobile::RENDER_ROWS`, on the desktop between half the window height
     /// and native (F573, [`auto_range`]).
     Auto,
@@ -125,8 +127,10 @@ pub fn scaled_size(physical: UVec2, height: RenderHeight) -> Option<UVec2> {
 }
 
 /// Dynamic render height (`render_height = auto`, F556/F559): between `floor`
-/// and the ceiling `mobile::RENDER_ROWS`, driven by the frame time against
-/// 60 FPS. Lowered at most every [`DOWN_SECONDS`] while frames run late and
+/// and the ceiling, driven by the frame time against
+/// 60 FPS, or against [`Self::with_target`]'s rate (the mobile preset's
+/// `mobile::TARGET_FPS`): the late, on-time, near and simulation limits below
+/// are for 60 FPS and scale with the target. Lowered at most every [`DOWN_SECONDS`] while frames run late and
 /// the simulation is not the reason, by the rows a pixel-bound frame would need
 /// to be on time, at least [`DOWN_ROWS`] and at most [`MAX_DOWN_SHARE`] of the
 /// height (F642: 48-row steps were 2.5 % of the pixels at 1890 rows, lost in
@@ -148,6 +152,10 @@ pub fn scaled_size(physical: UVec2, height: RenderHeight) -> Option<UVec2> {
 /// it holds runs late and slower than the probed height by more than the
 /// probe's whole pixel gain, the rows do matter after all; the height returns
 /// to the probed one, the held height is blocked and probing resumes (F885).
+/// A hold also ends when the held height runs late but faster than the
+/// probe's start by more than [`GPU_SHARE`] of its expected gain: the scene
+/// changed, so the probe says nothing about it (a phone's race start at 72 ms
+/// held 720 rows for a minute of 38 ms frames, 26 FPS where 540 rows gave 30).
 /// A frame that got slower by more than the expected gain says the scene
 /// changed, not that the pixels do not matter (F642: −46 ms against 2 ms as
 /// smoke thickened): the probe is inconclusive and the lower height stays.
@@ -165,6 +173,8 @@ pub struct Dynamic {
     /// The highest height ([`Self::set_range`]); 0 until the window is known.
     pub ceiling: u32,
     pub rows: u32,
+    /// The frame time to hold, ms ([`TARGET_MS`] unless [`Self::with_target`]).
+    pub target_ms: f32,
     /// Smoothed frame time and fixed-step simulation time, ms.
     pub frame_ms: f32,
     /// Frame time smoothed over a few frames, for judging a probe.
@@ -185,9 +195,8 @@ pub struct Dynamic {
     /// Seconds left at the probe's start height after a step that did not
     /// help.
     held: f32,
-    /// During a hold: the probed height, its recent frame time and the
-    /// probe's expected gain, ms (F885).
-    verify: Option<(u32, f32, f32)>,
+    /// During a hold: the probe it follows (F885).
+    verify: Option<FailedProbe>,
     /// Consecutive late frames (the smoothed time has settled).
     late_frames: u32,
     /// The last probe's gain and the gain of a pixel-bound frame, ms (log).
@@ -199,6 +208,16 @@ pub struct Dynamic {
     busy: [f32; WINDOW],
     filled: usize,
     at: usize,
+}
+
+/// A step down that did not help: the frame time it started from, the probed
+/// height, its frame time and the expected gain, ms.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct FailedProbe {
+    before_ms: f32,
+    rows: u32,
+    ms: f32,
+    expected: f32,
 }
 
 pub const TARGET_MS: f32 = 1000. / 60.;
@@ -266,6 +285,7 @@ impl Dynamic {
             floor: floor.min(ceiling),
             ceiling,
             rows: ceiling,
+            target_ms: TARGET_MS,
             frame_ms: TARGET_MS,
             recent_ms: TARGET_MS,
             work_ms: 0.,
@@ -287,6 +307,16 @@ impl Dynamic {
         }
     }
 
+    /// The same controller for frames of `target_ms` instead of 60 FPS.
+    pub fn with_target(self, target_ms: f32) -> Self {
+        Self { target_ms, frame_ms: target_ms, recent_ms: target_ms, busy_ms: target_ms, ..self }
+    }
+
+    /// A limit given for 60 FPS, at this target.
+    fn at_target(&self, limit_ms: f32) -> f32 {
+        limit_ms * (self.target_ms / TARGET_MS)
+    }
+
     /// A new range (the desktop window changed size): start again at the
     /// ceiling. Returns whether it changed.
     pub fn set_range(&mut self, floor: u32, ceiling: u32) -> bool {
@@ -294,6 +324,7 @@ impl Dynamic {
             return false;
         }
         *self = Self {
+            target_ms: self.target_ms,
             warm: self.warm,
             frame_ms: self.frame_ms,
             recent_ms: self.recent_ms,
@@ -309,7 +340,7 @@ impl Dynamic {
     #[cfg(target_os = "macos")]
     fn start_window(&mut self, height: u32, factor: f32) {
         let (floor, ceiling) = auto_range(height, factor);
-        *self = Self::new(floor, ceiling);
+        *self = Self::new(floor, ceiling).with_target(self.target_ms);
         if factor > 1. {
             self.rows = height.div_ceil(2).clamp(floor, ceiling);
         }
@@ -329,9 +360,9 @@ impl Dynamic {
     }
 
     /// The height for the next step down: where a pixel-bound frame would
-    /// take [`TARGET_MS`], in whole [`UP_ROWS`], within the step limits.
+    /// take the target, in whole [`UP_ROWS`], within the step limits.
     fn step_down(&self) -> u32 {
-        let wanted = self.rows as f32 * (TARGET_MS / self.frame_ms).sqrt();
+        let wanted = self.rows as f32 * (self.target_ms / self.frame_ms).sqrt();
         let step = (self.rows as f32 - wanted).min(self.rows as f32 * MAX_DOWN_SHARE);
         let step = (step as u32 / UP_ROWS * UP_ROWS).max(DOWN_ROWS);
         self.rows.saturating_sub(step).max(self.floor)
@@ -354,6 +385,8 @@ impl Dynamic {
             return None;
         }
         let dt = frame_ms / 1000.;
+        let (late_ms, on_time_ms) = (self.at_target(LATE_MS), self.at_target(ON_TIME_MS));
+        let (near_ms, cpu_ms) = (self.at_target(NEAR_MS), self.at_target(CPU_MS));
         self.frame_ms += (frame_ms - self.frame_ms) * SMOOTHING;
         self.recent_ms += (frame_ms - self.recent_ms) * PROBE_SMOOTHING;
         self.work_ms += (work_ms - self.work_ms) * SMOOTHING;
@@ -387,19 +420,24 @@ impl Dynamic {
             let pixels = (to as f32 / from as f32).powi(2);
             // A synchronised display shows no frame below its period: the
             // step can gain at most how late the frame was.
-            let expected = (before * (1. - pixels)).min((before - TARGET_MS).max(0.));
+            let expected = (before * (1. - pixels)).min((before - self.target_ms).max(0.));
             self.gain = (before - self.recent_ms, expected);
             // Slower by more than the step could gain: inconclusive, it stays.
             // So does a faster step from frames just above the refresh period:
             // their mean counts missed refreshes, not the work (F885).
             let inconclusive = self.gain.0 < -self.gain.1
-                || (before <= NEAR_MS && self.gain.0 >= NEAR_SHARE * self.gain.1);
-            let on_time = self.recent_ms <= LATE_MS;
+                || (before <= near_ms && self.gain.0 >= NEAR_SHARE * self.gain.1);
+            let on_time = self.recent_ms <= late_ms;
             if !inconclusive && !on_time && self.gain.0 < GPU_SHARE * self.gain.1 {
                 self.rows = from.min(ceiling);
                 self.blocked = None;
                 self.held = HOLD_SECONDS;
-                self.verify = Some((to, self.recent_ms, expected));
+                self.verify = Some(FailedProbe {
+                    before_ms: before,
+                    rows: to,
+                    ms: self.recent_ms,
+                    expected,
+                });
                 self.since_change = 0.;
                 self.good_for = 0.;
                 return Some("ineffective");
@@ -408,16 +446,26 @@ impl Dynamic {
         if self.held == 0. {
             self.verify = None;
         }
-        if let Some((to, to_ms, expected)) = self.verify
+        if let Some(failed) = self.verify
             && self.since_change >= PROBE_SECONDS
-            && self.recent_ms > LATE_MS
-            && self.recent_ms - to_ms > expected
-            && to < self.rows
+            && self.recent_ms > late_ms
+            && failed.before_ms - self.recent_ms > GPU_SHARE * failed.expected
+        {
+            // The held height is this much faster than when it was probed:
+            // another scene, so probe again.
+            self.held = 0.;
+            self.verify = None;
+        }
+        if let Some(failed) = self.verify
+            && self.since_change >= PROBE_SECONDS
+            && self.recent_ms > late_ms
+            && self.recent_ms - failed.ms > failed.expected
+            && failed.rows < self.rows
         {
             // The held height runs later than the probed one by more than the
             // probe's whole pixel gain: the rows matter, so do not hold here.
             self.blocked = Some((self.rows, BLOCK_SECONDS));
-            self.rows = to;
+            self.rows = failed.rows;
             self.held = 0.;
             self.verify = None;
             self.since_change = 0.;
@@ -428,11 +476,11 @@ impl Dynamic {
         // swap-chain wait: the frames waited for the display, not late.
         // Read over the last frames without their isolated hitches.
         let (frame, busy) = self.window_ms();
-        let display_bound = frame <= NEAR_MS && busy <= ON_TIME_MS;
-        let late = frame > LATE_MS && !display_bound;
+        let display_bound = frame <= near_ms && busy <= on_time_ms;
+        let late = frame > late_ms && !display_bound;
         self.late_frames = if late { self.late_frames + 1 } else { 0 };
-        let cpu_bound = self.work_ms > CPU_SHARE * self.frame_ms || self.work_ms > CPU_MS;
-        self.good_for = if frame < ON_TIME_MS { self.good_for + dt } else { 0. };
+        let cpu_bound = self.work_ms > CPU_SHARE * self.frame_ms || self.work_ms > cpu_ms;
+        self.good_for = if frame < on_time_ms { self.good_for + dt } else { 0. };
         if self.late_frames >= LATE_FRAMES
             && !cpu_bound
             && self.held == 0.
@@ -489,6 +537,8 @@ pub struct RenderScale {
     metalfx: Option<crate::settings::MetalFx>,
     image: Option<Handle<Image>>,
     display: Option<Entity>,
+    /// `GRID_UPSCALER`.
+    upscaler: Upscaler,
 }
 
 impl RenderScale {
@@ -517,14 +567,14 @@ impl RenderScale {
 }
 
 /// The `Auto` range for a window `rows` high at `scale_factor`: with the
-/// mobile preset 480-720 rows (owner, 2026-10-22); on the desktop native
+/// mobile preset [`mobile_range`]; on the desktop native
 /// down to half of it, rounded up to [`UP_ROWS`] (owner, 2026-10-26), with
 /// the ceiling at most [`HIDPI_CEILING_ROWS`] on a high-DPI window (F642).
 /// Native is the default on other desktops; `Auto` is chosen on the Video
 /// screen.
 pub fn auto_range(rows: u32, scale_factor: f32) -> (u32, u32) {
     if crate::mobile::enabled() {
-        (crate::mobile::DYNAMIC_FLOOR_ROWS, crate::mobile::RENDER_ROWS)
+        mobile_range(rows)
     } else {
         let ceiling = if scale_factor > 1. { rows.min(HIDPI_CEILING_ROWS) } else { rows };
         let floor = (ceiling / 2).div_ceil(UP_ROWS) * UP_ROWS;
@@ -538,12 +588,28 @@ pub fn auto_range(rows: u32, scale_factor: f32) -> (u32, u32) {
     }
 }
 
+/// The mobile preset's range on a screen of `rows`: from half of them (owner,
+/// 2026-12-22: 480 of 1080 rows looks too soft) to [`crate::mobile::RENDER_ROWS`],
+/// or the screen if it has fewer. A 1440-row phone gets one height, 720. The
+/// ceiling alone before the screen is known (`rows` 0).
+fn mobile_range(rows: u32) -> (u32, u32) {
+    let ceiling = crate::mobile::RENDER_ROWS;
+    if rows == 0 {
+        return (ceiling, ceiling);
+    }
+    let ceiling = ceiling.min(rows);
+    (rows.div_ceil(2).min(ceiling), ceiling)
+}
+
 /// The dynamic height for `Auto`, unless `GRID_DYNAMIC_RES=0`.
 fn auto_dynamic(height: RenderHeight) -> Option<Dynamic> {
     let off = crate::dev::var("GRID_DYNAMIC_RES").is_ok_and(|v| v == "0");
     // The desktop range waits for the window size (`adjust_height`).
     let (floor, ceiling) = if crate::mobile::enabled() { auto_range(0, 1.) } else { (0, 0) };
-    (height == RenderHeight::Auto && !off).then(|| Dynamic::new(floor, ceiling))
+    let target_ms =
+        if crate::mobile::enabled() { 1000. / crate::mobile::TARGET_FPS } else { TARGET_MS };
+    (height == RenderHeight::Auto && !off)
+        .then(|| Dynamic::new(floor, ceiling).with_target(target_ms))
 }
 
 /// Window camera that shows the scaled image.
@@ -553,7 +619,78 @@ struct DisplayCamera;
 #[derive(Component)]
 struct DisplayImage;
 
+/// How the scaled image is stretched over the window (`GRID_UPSCALER`,
+/// default bilinear).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Upscaler {
+    #[default]
+    Bilinear,
+    /// Snapdragon Game Super Resolution 1: one pass that also sharpens. It
+    /// needs no motion vectors, only `textureGather` ([`Self::on_device`]).
+    Gsr,
+}
+
+impl Upscaler {
+    fn parse(value: &str) -> Result<Self, String> {
+        match value.to_ascii_lowercase().as_str() {
+            "bilinear" => Ok(Self::Bilinear),
+            "gsr" => Ok(Self::Gsr),
+            _ => Err(format!("GRID_UPSCALER needs bilinear or gsr, not {value:?}")),
+        }
+    }
+
+    fn from_env() -> Self {
+        match crate::dev::var("GRID_UPSCALER").map(|v| Self::parse(&v)) {
+            Ok(Ok(upscaler)) => upscaler,
+            Ok(Err(e)) => {
+                eprintln!("{e}; using bilinear");
+                Self::Bilinear
+            }
+            Err(_) => Self::Bilinear,
+        }
+    }
+
+    /// Bilinear where the device cannot gather one colour channel, which
+    /// takes shader model 5 (GSR 1 reads green that way).
+    fn on_device(self, model: wgpu::ShaderModel) -> Self {
+        if self == Self::Gsr && model != wgpu::ShaderModel::Sm5 {
+            println!("render_scale upscaler=Gsr unsupported shader_model={model:?} using=Bilinear");
+            return Self::Bilinear;
+        }
+        self
+    }
+
+    /// The filter of the pass that draws to the window.
+    fn window_filter(self) -> Filter {
+        match self {
+            Self::Bilinear => Filter::Bilinear,
+            Self::Gsr => Filter::Gsr,
+        }
+    }
+}
+
 const DISPLAY_SHADER: Handle<Shader> = uuid_handle!("5b0f7e2c-8d4a-4c61-9a3e-71f2c0d84b19");
+const UPSCALE_SHADER: Handle<Shader> = uuid_handle!("0c6f1a52-7be3-4d0e-8f27-c41d95a6e3b8");
+
+/// The filter of one [`SceneDisplay`] pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Filter {
+    Bilinear,
+    /// Bilinear with a bounded high-pass, after a temporal upscaler (macOS).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    TemporalSharpen,
+    Gsr,
+}
+
+impl Filter {
+    /// The definition that selects it in `scene_upscale.wgsl`.
+    fn upscale_def(self) -> Option<&'static str> {
+        match self {
+            Self::Bilinear | Self::TemporalSharpen => None,
+            Self::Gsr => Some("DRIG_UPSCALE_GSR"),
+        }
+    }
+}
 
 /// The scaled 3D image shown opaque (F835): its colour replaces the
 /// window, and its alpha is ignored. Scene passes may leave any alpha in the
@@ -562,17 +699,17 @@ const DISPLAY_SHADER: Handle<Shader> = uuid_handle!("5b0f7e2c-8d4a-4c61-9a3e-71f
 /// presents its back buffer without blending, so an alpha-blended display
 /// let the window clear colour through those pixels, also through smoke.
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
-#[bind_group_data(bool)]
+#[bind_group_data(Filter)]
 pub struct SceneDisplay {
     #[texture(0)]
     #[sampler(1)]
     image: Handle<Image>,
-    sharpen: bool,
+    filter: Filter,
 }
 
-impl From<&SceneDisplay> for bool {
+impl From<&SceneDisplay> for Filter {
     fn from(display: &SceneDisplay) -> Self {
-        display.sharpen
+        display.filter
     }
 }
 
@@ -581,7 +718,15 @@ impl UiMaterial for SceneDisplay {
         DISPLAY_SHADER.into()
     }
     fn specialize(descriptor: &mut RenderPipelineDescriptor, key: UiMaterialKey<Self>) {
-        if key.bind_group_data && let Some(fragment) = &mut descriptor.fragment {
+        if let Some(def) = key.bind_group_data.upscale_def()
+            && let Some(fragment) = &mut descriptor.fragment
+        {
+            fragment.shader = UPSCALE_SHADER;
+            fragment.shader_defs.push(def.into());
+        }
+        if key.bind_group_data == Filter::TemporalSharpen
+            && let Some(fragment) = &mut descriptor.fragment
+        {
             fragment.shader_defs.push("DRIG_TEMPORAL_SHARPEN".into());
             if crate::dev::var("GRID_METALFX_SHARPEN").as_deref() != Ok("1") {
                 fragment.shader_defs.push("DRIG_TEMPORAL_SOFT".into());
@@ -680,12 +825,13 @@ fn apply(
     } else {
         commands.entity(camera).remove::<crate::spatial::Spatial>();
     }
+    let filter = scale.upscaler.window_filter();
     match scale.display {
         Some(_) => {
             for node in &shown {
                 if let Some(mut display) = displays.get_mut(&node.0) {
                     display.image = image.clone();
-                    display.sharpen = false;
+                    display.filter = filter;
                 }
             }
         }
@@ -711,7 +857,7 @@ fn apply(
                     height: percent(100.),
                     ..default()
                 },
-                MaterialNode(displays.add(SceneDisplay { image: image.clone(), sharpen: false })),
+                MaterialNode(displays.add(SceneDisplay { image: image.clone(), filter })),
                 GlobalZIndex(i32::MIN),
                 UiTargetCamera(display),
             ));
@@ -725,9 +871,17 @@ fn apply(
         ui_scale.0 = 1.;
     }
     println!(
-        "render_scale height={:?} render={}x{} screen={}x{} mode=upscaled-image hud=window",
-        scale.effective(), size.x, size.y, screen.x, screen.y
+        "render_scale height={:?} render={}x{} screen={}x{} mode=upscaled-image hud=window upscaler={:?}",
+        scale.effective(), size.x, size.y, screen.x, screen.y, scale.upscaler
     );
+}
+
+/// Falls back to bilinear before the first frame on a device without GSR's needs.
+fn check_upscaler(mut scale: ResMut<RenderScale>, adapter: Option<Res<RenderAdapter>>) {
+    if let Some(adapter) = adapter {
+        scale.upscaler =
+            scale.upscaler.on_device(adapter.get_downlevel_capabilities().shader_model);
+    }
 }
 
 /// Marks UI roots moved from the 3D camera to the window camera.
@@ -824,12 +978,13 @@ fn present_spatial(
 ) {
     let Ok(spatial) = viewer.single() else { return };
     let (image, sharpen) = spatial.presentation();
+    let filter = if sharpen { Filter::TemporalSharpen } else { Filter::Bilinear };
     for node in &shown {
-        if displays.get(&node.0).is_some_and(|d| &d.image != image || d.sharpen != sharpen)
+        if displays.get(&node.0).is_some_and(|d| &d.image != image || d.filter != filter)
             && let Some(mut display) = displays.get_mut(&node.0)
         {
             display.image = image.clone();
-            display.sharpen = sharpen;
+            display.filter = filter;
         }
     }
 }
@@ -854,13 +1009,24 @@ pub fn install(app: &mut App, profile: &crate::settings::Settings) {
     let dynamic = auto_dynamic(height);
     if let Some(d) = &dynamic {
         println!(
-            "render_dynamic version=5 event=install floor={} ceiling={} target_ms={TARGET_MS:.2} late_ms={LATE_MS} on_time_ms={ON_TIME_MS} down_rows={DOWN_ROWS}..{MAX_DOWN_SHARE}/{DOWN_SECONDS}s hidpi_ceiling={HIDPI_CEILING_ROWS} hitch_ms={HITCH_MS} up_rows={UP_ROWS}/{UP_SECONDS}s block_s={BLOCK_SECONDS} cpu_share={CPU_SHARE} cpu_ms={CPU_MS} probe_s={PROBE_SECONDS} gpu_share={GPU_SHARE} near_ms={NEAR_MS:.1}..{NEAR_SHARE} hold_s={HOLD_SECONDS} display_bound=near_ms+on_time_ms",
-            d.floor, d.rows
+            "render_dynamic version=5 event=install floor={} ceiling={} target_ms={:.2} late_ms={:.1} on_time_ms={:.1} down_rows={DOWN_ROWS}..{MAX_DOWN_SHARE}/{DOWN_SECONDS}s hidpi_ceiling={HIDPI_CEILING_ROWS} hitch_ms={HITCH_MS} up_rows={UP_ROWS}/{UP_SECONDS}s block_s={BLOCK_SECONDS} cpu_share={CPU_SHARE} cpu_ms={:.1} probe_s={PROBE_SECONDS} gpu_share={GPU_SHARE} near_ms={:.1}..{NEAR_SHARE} hold_s={HOLD_SECONDS} display_bound=near_ms+on_time_ms",
+            d.floor, d.rows, d.target_ms, d.at_target(LATE_MS), d.at_target(ON_TIME_MS),
+            d.at_target(CPU_MS), d.at_target(NEAR_MS)
         );
     }
     app.add_plugins(UiMaterialPlugin::<SceneDisplay>::default());
     let shader = Shader::from_wgsl(include_str!("scene_display.wgsl"), "grid_scene_display.wgsl");
     let _ = app.world_mut().resource_mut::<Assets<Shader>>().insert(DISPLAY_SHADER.id(), shader);
+    let shader = Shader::from_wgsl(include_str!("scene_upscale.wgsl"), "grid_scene_upscale.wgsl");
+    let _ = app.world_mut().resource_mut::<Assets<Shader>>().insert(UPSCALE_SHADER.id(), shader);
+    let upscaler = Upscaler::from_env();
+    // MetalFX already returns a window-sized image.
+    #[cfg(target_os = "macos")]
+    let upscaler = if profile.metalfx == Some(crate::settings::MetalFx::Off) {
+        upscaler
+    } else {
+        Upscaler::Bilinear
+    };
     app.insert_resource(RenderScale {
         height,
         screen: UVec2::ZERO,
@@ -873,8 +1039,10 @@ pub fn install(app: &mut App, profile: &crate::settings::Settings) {
         metalfx: profile.metalfx,
         image: None,
         display: None,
+        upscaler,
     })
     .init_resource::<Work>()
+    .add_systems(Startup, check_upscaler)
     .add_systems(
         RunFixedMainLoop,
         (
@@ -968,6 +1136,98 @@ mod tests {
     /// A frame bound by the pixel count: `ms` at 720 rows.
     fn pixel_bound(ms: f32) -> impl Fn(u32) -> f32 {
         move |rows| ms * (rows as f32 / 720.).powi(2)
+    }
+
+    #[test]
+    fn mobile_floor_is_half_the_screen() {
+        assert_eq!(mobile_range(1080), (540, 720));
+        assert_eq!(mobile_range(1200), (600, 720));
+        assert_eq!(mobile_range(1440), (720, 720));
+        assert_eq!(mobile_range(720), (360, 720));
+        assert_eq!(mobile_range(600), (300, 600));
+        assert_eq!(mobile_range(0), (720, 720));
+    }
+
+    #[test]
+    fn a_lower_target_holds_the_height_at_a_reachable_rate() {
+        let target = 1000. / crate::mobile::TARGET_FPS;
+        // The target outlives a new range.
+        let mut d = Dynamic::new(720, 720).with_target(target);
+        assert!(d.set_range(540, 720));
+        assert_eq!(d.target_ms, target);
+        // On target: late for 60 FPS, not for the phone.
+        let mut d = Dynamic::new(540, 720).with_target(1000. / crate::mobile::TARGET_FPS);
+        run(&mut d, 20., target, 5.);
+        assert_eq!(d.rows, 720);
+        let mut d = Dynamic::new(540, 720);
+        run_with(&mut d, 20., pixel_bound(target), 5.);
+        assert!(d.rows < 600, "{}", d.rows);
+        // Pixel bound and 25 % late at 720 rows: lower, but not to the floor.
+        let mut d = Dynamic::new(540, 720).with_target(1000. / crate::mobile::TARGET_FPS);
+        run_with(&mut d, 20., pixel_bound(target * 1.25), 5.);
+        assert!((600..720).contains(&d.rows), "{}", d.rows);
+        // Never below the floor.
+        let mut d = Dynamic::new(540, 720).with_target(1000. / crate::mobile::TARGET_FPS);
+        run_with(&mut d, 60., pixel_bound(target * 3.), 5.);
+        assert_eq!(d.rows, 540);
+    }
+
+    /// A probe that starts in the race's slow first second says nothing about
+    /// the race after it: the hold ends and the height reaches what the GPU
+    /// can hold (phone, Washington, `s12-02-V`).
+    #[test]
+    fn a_hold_from_the_start_spike_ends_when_the_scene_calms() {
+        let mut d = Dynamic::new(540, 720).with_target(1000. / crate::mobile::TARGET_FPS);
+        let mut seconds = 0.;
+        let mut held = false;
+        while seconds < 30. {
+            let gpu = 38. * (d.rows as f32 / 720.).powi(2) + 4.;
+            // 72 ms at the start; the first probe falls into its tail.
+            let ms = if seconds < 4.5 { 72. } else if seconds < 6. { 62. } else { gpu };
+            held |= d.update(ms, 6., 0., 720) == Some("ineffective");
+            seconds += ms / 1000.;
+        }
+        assert!(held, "the start must reproduce the failed probe");
+        assert!(d.rows <= 600, "{}", d.rows);
+    }
+
+    #[test]
+    fn upscaler_parses() {
+        assert_eq!(Upscaler::parse("GSR"), Ok(Upscaler::Gsr));
+        assert_eq!(Upscaler::Gsr.on_device(wgpu::ShaderModel::Sm5), Upscaler::Gsr);
+        assert_eq!(Upscaler::Gsr.on_device(wgpu::ShaderModel::Sm4), Upscaler::Bilinear);
+        assert_eq!(Upscaler::parse("bilinear"), Ok(Upscaler::default()));
+        assert!(Upscaler::parse("on").is_err());
+    }
+
+    /// Each variant of the upscale shader is valid WGSL (the import and the
+    /// definitions resolved by hand).
+    #[test]
+    fn upscale_shader_variants_validate() {
+        let source = include_str!("scene_upscale.wgsl");
+        for filter in [Filter::Gsr] {
+            let def = filter.upscale_def().unwrap();
+            let mut keep = true;
+            let mut text = String::from("struct UiVertexOutput { @location(0) uv: vec2f }\n");
+            for line in source.lines() {
+                if let Some(name) = line.strip_prefix("#ifdef ") {
+                    keep = name.trim() == def;
+                } else if line.starts_with("#endif") {
+                    keep = true;
+                } else if keep && !line.starts_with("#import") {
+                    text.push_str(line);
+                    text.push('\n');
+                }
+            }
+            let module = naga::front::wgsl::parse_str(&text)
+                .unwrap_or_else(|e| panic!("{def}: {}", e.emit_to_string(&text)));
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::empty(),
+            )
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{def}: {e:?}"));
+        }
     }
 
     #[test]
@@ -1212,7 +1472,7 @@ mod tests {
         d.recent_ms = 17.5;
         d.frame_ms = 17.5;
         d.held = HOLD_SECONDS;
-        d.verify = Some((984, 17.5, 2.61));
+        d.verify = Some(FailedProbe { before_ms: 19.8, rows: 984, ms: 17.5, expected: 2.61 });
         d.since_change = 0.;
         let (seen, late_at_top) = run_mac(&mut d, 60.);
         assert_eq!(seen.first(), Some(&("verify_late", 984)), "{seen:?}");
