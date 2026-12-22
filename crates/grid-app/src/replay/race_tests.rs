@@ -2,7 +2,7 @@
 //! field and the race manager, on the pause menu's race harness.
 use super::*;
 use crate::pause_menu::race_tests::{
-    big_stack, digest, drive_to, keys, race_app_with, tap, ticks,
+    big_stack, digest, drive_to, keys, race_app_with, run_to, tap, ticks,
 };
 use crate::{Driving, pause_menu::PauseMenu, post_race::PostRace};
 use grid_tools::route::{DONINGTON, ISTANBUL_PARK, LONG_BEACH, NURBURGRING, Route};
@@ -318,14 +318,14 @@ fn check(app: &mut App, lives: &[Live]) {
 fn run(app: &mut App, end: u64) -> Vec<Live> {
     let mut lives = Vec::new();
     let mut last = None;
-    while ticks(app) < end {
+    run_to(app, end, |app| {
         frame(app);
         let t = ticks(app);
         if sample_due(last, t) {
             lives.push(live(app));
             last = Some(t);
         }
-    }
+    });
     lives
 }
 
@@ -483,9 +483,7 @@ fn view_replay_plays_the_whole_race_from_the_results() {
     big_stack(|| {
         let mut app = with_replay(race_app_with(NURBURGRING, &["bmw", "lac"], 2, false), NURBURGRING);
         keys(&mut app).press(KeyCode::KeyW);
-        while ticks(&app) < 700 {
-            frame(&mut app);
-        }
+        run_to(&mut app, 700, frame);
         keys(&mut app).release(KeyCode::KeyW);
         // Retire from Race, then the results' View Replay pill.
         tap(&mut app, KeyCode::Escape);

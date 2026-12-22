@@ -204,6 +204,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1682](log/F1682.md) | 2026-12-22 | Race-start mix recorded; race tests stop when the race stops (rows 216, 543) |
+| [F1681](log/F1681.md) | 2026-12-22 | Engine load, downshift blip and displayed RPM (row 210) |
 | [F1680](log/F1680.md) | 2026-12-22 | Every rival races at the difficulty the original gives it |
 | [F1679](log/F1679.md) | 2026-12-22 | Rivals drive with their own skills |
 | [F1678](log/F1678.md) | 2026-12-22 | Drift handbrake hint |
@@ -262,8 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1625](log/F1625.md) | 2026-12-20 | Measure hand flag presentation during moving attachments |
 | [F1624](log/F1624.md) | 2026-12-20 | Keep race overlays readable and hide them with the driving HUD |
 | [F1623](log/F1623.md) | 2026-12-20 | Verify whole-event Restart after spending Flashbacks on both grids |
-| [F1622](log/F1622.md) | 2026-12-20 | Restore replay views, Flashback timing and safe screen handoff |
-| [F1621](log/F1621.md) | 2026-12-20 | Locate free hand cloth at initial scene presentation |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

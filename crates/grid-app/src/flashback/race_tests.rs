@@ -2,7 +2,7 @@
 //! the race with the same inputs equals, tick for tick, the race that never
 //! flashed back; the count and the rules of the original.
 use super::*;
-use crate::pause_menu::race_tests::{big_stack, digest, keys, race_app_on, race_app_with, tap, ticks};
+use crate::pause_menu::race_tests::{big_stack, digest, keys, race_app_on, race_app_with, run_to, tap, ticks};
 use crate::replay::race_tests::{frame, replay, with_replay};
 use crate::replay::seconds;
 use crate::{Driving, pause_menu::PauseMenu};
@@ -332,9 +332,7 @@ fn four_flashbacks_at_normal_then_none() {
         let mut app = with_flashback(race_app_with(DONINGTON, &["lac", "bmw"], 2, false), DONINGTON);
         assert_eq!(flashback(&app).manager.maximum, 4);
         let to = |app: &mut App, end: u64| {
-            while ticks(app) < end {
-                drive_frame(app);
-            }
+            run_to(app, end, drive_frame);
             release(app);
         };
         to(&mut app, 800);

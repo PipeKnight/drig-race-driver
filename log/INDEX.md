@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1682](F1682.md) | 2026-12-22 | Race-start mix recorded; race tests stop when the race stops (rows 216, 543) |
+| [F1681](F1681.md) | 2026-12-22 | Engine load, downshift blip and displayed RPM (row 210) |
 | [F1680](F1680.md) | 2026-12-22 | Every rival races at the difficulty the original gives it |
 | [F1679](F1679.md) | 2026-12-22 | Rivals drive with their own skills |
 | [F1678](F1678.md) | 2026-12-22 | Drift handbrake hint |

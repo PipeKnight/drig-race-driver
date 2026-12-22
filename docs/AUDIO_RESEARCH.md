@@ -1220,11 +1220,11 @@ GearUpMixTime) is written and never read. GearUpWobbleLevel only seeds +0x314.
 
 **Not ported.**
 - the upshift-mix envelope +0xB8 (it caps 414C70's load +0x44, which the port does not compute);
-- the downshift throttle blip in +0xB0 (4148A0/422CA0; the port keeps +0xB0 at 1);
 - the rev limiter (414970, +0xB4);
-- the throttle smoothing and +0x330 of 422CA0;
 - the clunk (4511E0) and the backfire (451260);
-- all of 414C70, 436640 and 422F60.
+- 436640. 422F60 needs no port: nothing reads its outputs +0x2FC and +0x300 [D].
+
+422CA0, 414C70 and the RPM blend of 451580 are ported since §54.
 
 **Render [O, port].** Test `an_upshift_changes_the_lacetti_only_from_the_shift`: Lacetti, full
 throttle, second gear at 0.7 of maximum RPM for 1 s, then third at 0.55, against a held second.
@@ -1478,8 +1478,8 @@ the focused car plays at x = 1 (−11 dB, pitch 1.1) and the others at x = 0 (�
   player's mixer; `Voices` gained loops (the sample's loop flag), caller-set level and pitch
   (435690/444280) and stop (A23350). `Levels` carries four groups.
 - Not ported: the exhaust flames (+0x21DC), the misfire (no engine damage reaches the audio),
-  vehicle +0x1860, opponents' backfires (they have no mechanical voices), 422CA0's throttle
-  smoothing and downshift blip, 414C70.
+  vehicle +0x1860, opponents' backfires (they have no mechanical voices). 422CA0 and 414C70
+  followed in §54.
 
 ## 24. The gear whine ported (F578)
 
@@ -3385,6 +3385,21 @@ race and results, pause attenuation, and hush after exit and after
 discarding future frames. Terminal replay keeps the existing behavior.
 This check exercises the real decoder up to PCM.
 
+- **The race start after row 216 (F1682, 2026-12-22) [O].** Milan route_0, stereo, chase camera, 11
+  opponents, the player standing, muted output, `GRID_AUDIO_RECORD`; one run with the build before
+  the AI pitch offsets and one with them. Times from the first engine sound:
+
+  | | Before | After |
+  |---|---|---|
+  | Master input peak, first half second | 1.29 | 0.54 |
+  | Limiter gain, first half second / at 0.5 s / at 1 s | −3.23 / −2.80 / −2.07 dB | 0 / 0 / 0 dB |
+  | Windows with engines in phase (`audio_voice_check.py`, coherent) | 3 | 0 |
+  | Half seconds of 46 with more than 0.1 dB of reduction | 14 | 11 |
+  | Deepest gain once the rivals pass and touch the car | −3.04 dB | −2.68 dB |
+
+  The rivals drive off at once in this launch, so a long idle on the grid is not covered, and the
+  two races are not equal moment by moment after the start. Nobody has listened to the recordings.
+
 ## 50. Replay audio heard from the live camera (2026-12-12, F1378)
 
 **Symptom.** The Instant Replay went silent for about 1.25 s at every loop (build 3ddafa83d).
@@ -3719,3 +3734,59 @@ shipped game never plays a prop rolling sound and the port should not add one.
   `x` in either [D].
 - The spatial-audio work on the sfx path (row 214) is not touched here; these rows describe the
   rules only.
+
+## 54. Engine load: the lift-off crossfade, the downshift blip and the displayed RPM (2026-12-22, row 210)
+
+Static reading of the unpacked executable; the original was not recorded. All functions run inside
+0x451770, once per frame, after 0x414970 (the rev limiter). [D] unless marked.
+
+**0x451580, the RPM blend.** +0xC8, which sets the pitch, is copied from +0x48 before this point, so
+the blend never changes the pitch. While a shift is younger than fGearUpShiftTime (up) or
+fGearDownShiftTime (down), +0x48 = (1 − q) · (+0x58) + q · (+0x48), with q = (t/T)² for an upshift
+and t/T for a downshift. Otherwise +0x58 = +0x48.
+
+**0x422CA0, the load.** In order:
+- *Downshift blip.* For fGearDownEffectTime after a downshift the throttle level +0xB0 is at least
+  fGearDownMinThrottle: 0.25 for 0.309 s in all 45 shipped engine inis. Two factors +0xA4 and +0xA8
+  would fade it in and out. They have no ini key, and no writer was found in the constructor
+  0x4223D0 or among the absolute offsets of the loader 0x423BB0 [I: zero, so no fade].
+- *Load target.* 1 above an applied throttle of 0.12, else the throttle. In neutral
+  −(+0x3C + 0.04) · 12.5. While the limiter cuts, 0. If the target is below 0.1 or the limiter cuts,
+  and the displayed RPM rises (+0x3C < 0), the target is −100 · (+0x3C), limited to ±1.
+- *Crossfade +0xCC.* Moves half of the way to a higher target and a quarter to a lower one, each
+  frame. 0x42DE60 turns it into the phase between the on-load and off-load recordings.
+- *Overrun lift +0x330.* While +0xCC > 0.01 it sinks by 0.15 a frame to −6; otherwise it rises by
+  0.01 a frame to 0. 0x42DE60 subtracts it from the off-load level, so after a pull of 40 frames the
+  off-load recording starts 6 dB louder and settles over 600 frames.
+
+**0x414C70, the end part.** Below 0.6 the RPM +0x48 may fall only at a limited rate while vehicle
++0x1971 is set [I: treated as set]. Then +0x20 = +0x48, +0x4C is that RPM on the physical scale (the
+idle remap of 0x422A40 undone) and +0x3C is its fall since the last frame. +0x44, computed from the
+upshift mix, has no reader.
+
+**Port.** `engine_audio_shift::Shift::{blend, blip}`, `engine_audio_load::{load, displayed}`, called
+from the continuous mixer for every car. Before this the crossfade jumped to the applied throttle at
+once, the overrun lift was missing and a downshift had no blip. The rates are per 16 ms block, as for
+the rest of the controller (the original runs them per rendered frame).
+
+**Measured** (2026-12-22, `grid-engine-continuous`, one scripted Lacetti drive, engine voice alone,
+the same physics trace both times; RMS level with the port minus the level without it):
+
+| Moment | First 0.2 s | 0.3-0.6 s | 0.6-1.3 s |
+| --- | --- | --- | --- |
+| Idle after the engine sound starts | +5.6 dB | +4.7 dB | +4 dB, then 0.01 dB less per frame |
+| Pull from idle | -0.1 to 0.0 dB | 0.0 dB | -0.1 dB |
+| Upshifts 1-2 to 3-4 | +2.1 to +2.8 dB | -0.2 to +0.2 dB | 0.0 dB |
+| Lift at the end of the pull | +6.6 to +7.3 dB | +5.9 dB | +5.6 dB |
+| Downshifts 5-4 to 2-1 while braking | +2.8 to +8.6 dB | +5.1 to +6.9 dB | +4.9 to +5.9 dB |
+
+The louder idle comes from the first frames: the constructor (0x4223D0 with 0x422470) starts the
+displayed RPM +0x4C and the lift +0x330 at 0, the RPM jumps to idle, and the jump counts as load. The
+port starts from the same zeros, also after a restart or a Flashback [I: the original builds the
+controller anew there]. The lift is gone after about 7 s of idling.
+
+The downshift figures contain the overrun lift that is still fading from the end of the pull. No
+clipped samples or failed blocks. Nobody has listened to it.
+
+**Still open** (row 210): 0x436640 (the stall and start samples), the misfire of a damaged engine,
+the exhaust flames +0x21DC and vehicle +0x1860. The port has no state for any of the four.

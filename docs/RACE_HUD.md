@@ -726,7 +726,7 @@ order (`drift_osd::DriftOsd::update`).
   text, seeks the element's animation to text width / box width (so the pill stretches to the text)
   and starts the update 0x6A8470: 1 s fade in, 5 s hold, 1 s fade out, applied to the
   `alphaScaler` of the text and the three pill pieces, then hidden.
-  Port (F1678): `race_osd::drift_message`. The hint starts with the first HUD frame of
+  Port (F1682): `race_osd::drift_message`. The hint starts with the first HUD frame of
   each attempt that no loading screen covers [I: same moment as the original's HUD start] when the player has no scored drift.
   Window check: `hud_window_check.py --expect-drift-hint` with a drift settings file.
 - Battle position multiplier: no writer or text was found beyond the scorer's battle flag

@@ -29,6 +29,10 @@ pub struct Settings {
     /// fWobbleRandomDown, fWobbleRandomUp (percent): +0x7D48, +0x7D4C.
     pub wobble_random_down: f32,
     pub wobble_random_up: f32,
+    /// fGearDownEffectTime, fGearDownMinThrottle: controller +0x98, +0xA0, the
+    /// throttle blip of a downshift (422CA0).
+    pub blip_time: f32,
+    pub blip_throttle: f32,
 }
 
 impl Settings {
@@ -46,6 +50,8 @@ impl Settings {
         down_wobble_delay: 0.,
         wobble_random_down: 0.,
         wobble_random_up: 0.,
+        blip_time: 0.,
+        blip_throttle: 0.,
     };
     pub fn read(ini: &str) -> Result<Self, &'static str> {
         let value = |key: &str| -> Result<f32, &'static str> {
@@ -83,6 +89,8 @@ impl Settings {
             down_wobble_delay: value("fDownWobbleStartDelay")?,
             wobble_random_down: value("fWobbleRandomDown")?,
             wobble_random_up: value("fWobbleRandomUp")?,
+            blip_time: value("fGearDownEffectTime")?,
+            blip_throttle: value("fGearDownMinThrottle")?,
         })
     }
 }
@@ -114,6 +122,8 @@ pub struct Shift {
     /// +0x310: a counted change not yet ended by the clunk (414750 sets it
     /// for the player only; 451580 clears it).
     clunk: bool,
+    /// +0x58: the audible RPM when the last shift effect ended.
+    held: f32,
     random: u32,
 }
 
@@ -143,6 +153,7 @@ impl Shift {
             loudness: settings.up_wobble_level,
             load: 0.,
             clunk: false,
+            held: 0.,
             random: seed | 1,
         }
     }
@@ -151,6 +162,31 @@ impl Shift {
     /// the frame of the change).
     pub fn since(&self) -> (bool, f32) {
         (self.up, self.elapsed)
+    }
+
+    /// 451580 on the audible RPM +0x48, after [`Shift::frame`]: during a shift
+    /// it leaves the RPM held from before it (+0x58), along a square for an
+    /// upshift and a line for a downshift.
+    pub fn blend(&mut self, rpm: f32) -> f32 {
+        let time = if self.up { self.settings.up_shift_time } else { self.settings.down_shift_time };
+        if self.elapsed < time {
+            let q = self.elapsed / time;
+            let q = if self.up { q * q } else { q };
+            return (1. - q) * self.held + rpm * q;
+        }
+        self.held = rpm;
+        rpm
+    }
+
+    /// 422CA0's first part: the throttle +0xB0 is at least
+    /// fGearDownMinThrottle for fGearDownEffectTime after a downshift. Its
+    /// fades (+0xA4, +0xA8) have no ini key and no writer [I: zero, no fade].
+    pub fn blip(&self, throttle: f32) -> f32 {
+        if !self.up && self.elapsed < self.settings.blip_time {
+            throttle.max(self.settings.blip_throttle)
+        } else {
+            throttle
+        }
     }
 
     fn next_random(&mut self) -> u32 {
@@ -236,7 +272,8 @@ mod tests {
         GearUpWobbleFadeOutTime=0.25\nGearUpWobbleLevel=0.07\nGearUpWobbleRate=5.00\n\
         fGearDownShiftTime=0.100000\nfGearupShiftTime=0.13\nfGearDownWobbleLoudness=0.150000\n\
         fGearDownWobbleRate=15.000000\nfGearDownWobbleLength=0.300000\nfWobbleRandomDown=75.000000\n\
-        fWobbleRandomUp=75.000000\nfUpWobbleStartDelay=0.18\nfDownWobbleStartDelay=0.000000\n[Idle]\n";
+        fWobbleRandomUp=75.000000\nfUpWobbleStartDelay=0.18\nfDownWobbleStartDelay=0.000000\n\
+        fGearDownEffectTime=0.309000\nfGearDownMinThrottle=0.250000\n[Idle]\n";
 
     fn lacetti() -> Settings {
         Settings::read(LACETTI).unwrap()
@@ -282,6 +319,34 @@ mod tests {
         // Done after 0.18 + 0.25 s.
         let late: Vec<_> = (0..20).map(|_| shift.frame(2, dt)).collect();
         assert!(late.iter().all(|f| f.pitch == 1.));
+    }
+
+    #[test]
+    fn a_shift_blends_the_audible_rpm_and_a_downshift_blips_the_throttle() {
+        let mut shift = Shift::new(lacetti(), 7);
+        for gear in [1, 2, 3] {
+            for _ in 0..60 {
+                shift.frame(gear, 0.016);
+                assert!(gear == 1 || shift.elapsed < 0.13 || shift.blend(0.9) == 0.9);
+            }
+        }
+        // Settled in third at 0.9: no blip, then a downshift with 0.95 below it.
+        assert_eq!(shift.blip(0.), 0.);
+        shift.frame(2, 0.016);
+        assert_eq!((shift.blend(0.95), shift.blip(0.), shift.blip(0.6)), (0.9, 0.25, 0.6));
+        shift.frame(2, 0.05);
+        assert!((shift.blend(0.95) - 0.925).abs() < 1e-6);
+        shift.frame(2, 0.05);
+        assert_eq!(shift.blend(0.95), 0.95);
+        shift.frame(2, 0.2);
+        assert_eq!(shift.blip(0.), 0.25);
+        shift.frame(2, 0.05);
+        assert_eq!(shift.blip(0.), 0.);
+        // An upshift leaves the held RPM along a square, without a blip.
+        shift.frame(3, 0.016);
+        assert_eq!((shift.blend(0.75), shift.blip(0.)), (0.95, 0.));
+        shift.frame(3, 0.065);
+        assert!((shift.blend(0.75) - 0.9).abs() < 1e-6);
     }
 
     #[test]

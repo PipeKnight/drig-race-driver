@@ -967,7 +967,7 @@ pre-results scene, or on the grid) was not traced.
     recorded in F1385 or its commit. The staging loads one more full car (the rival's NED and
     runtime) and plays the cinematic cameras; enabling it needs a phone check of memory and
     frame rate (row 85, the 40 FPS goal), not a code change beyond the gate.
-- [V] `drift_message` is the 5 s handbrake hint of drift formats 2–4 (docs/RACE_HUD.md; ported, F1678); the
+- [V] `drift_message` is the 5 s handbrake hint of drift formats 2–4 (docs/RACE_HUD.md; ported, F1682); the
   battle position multiplier of format 2 has no writer found outside the scorer.
 
 **Port.**

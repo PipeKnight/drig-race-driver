@@ -333,7 +333,7 @@ impl Mixer {
         };
         engine_audio_control::update(&mut self.controller, engine, &self.bank.curves)?;
         // 451770 after 422A40: the gear-shift effects (414750, 451580,
-        // 4150D0). The rest of its load effects are not reconstructed.
+        // 4150D0).
         let dt = engine.delta as f32;
         let phase = f(&self.controller, 0x2c) + dt;
         put(&mut self.controller, 0x2c, phase);
@@ -344,14 +344,22 @@ impl Mixer {
         // 4148A0 and 414970 with the applied throttle (`Control::throttle`).
         engine_audio_load::throttle(&mut self.controller, control.throttle, dt);
         engine_audio_load::limiter(&mut self.controller, control.gear, dt);
+        // 451580's RPM blend, 422CA0 and 414C70 (docs/AUDIO_RESEARCH.md §54).
+        // The pitch keeps the RPM before the blend (+0xC8).
+        let c = &mut self.controller;
+        let rpm = self.shift.blend(f(c, 0x48));
+        put(c, 0x48, rpm);
+        let throttle = self.shift.blip(f(c, 0xb0));
+        put(c, 0xb0, throttle);
+        engine_audio_load::load(c, control.throttle, control.gear);
+        engine_audio_load::displayed(c, engine.speed / engine.idle, dt);
         if let Some(mech) = &mut self.mech {
             // 451580 → 4511E0: GearClucks at x = 1 (0 dB, pitch 1).
             if shift.clunk && self.player {
                 mech.start("GearClucks", 1.);
             }
             let (up, since_shift) = self.shift.since();
-            // 451260; +0x20 is +0x48 after 414C70 [I: its fall limit and
-            // 451580's RPM blend are not ported]. x = 1: the focused car.
+            // 451260; +0x20 is +0x48 after 414C70. x = 1: the focused car.
             let exhaust = Exhaust {
                 change: f(&self.controller, 0x304),
                 rpm: f(&self.controller, 0x48),
@@ -391,7 +399,6 @@ impl Mixer {
             }
             mech.frame(self.mech_levels);
         }
-        put(&mut self.controller, 0xcc, control.throttle);
         let environment = Environment {
             motion_210: [0.; 4],
             motion_220: [0.; 4],
