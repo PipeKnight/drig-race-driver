@@ -216,10 +216,11 @@ fn check_staged_faces(app: &mut App, camera: Entity) {
         })
         .expect("complete diffuse map after pipeline compilation");
 
-    let mut next = ProbeStep::Stage;
+    use ProbeStep::*;
+    // Run the paired path first, with no older partial cube to mask a missing face.
+    let mut steps = [FirstPair, SecondPair, LastPair, PublishPairs, Stage, Publish].into_iter();
     let request = move |mut groups: Query<&mut GeneratorBindGroups>| {
-        groups.single_mut().unwrap().step = next;
-        next = ProbeStep::Publish;
+        groups.single_mut().unwrap().step = steps.next().unwrap();
     };
     app.sub_app_mut(RenderApp).add_systems(
         Render,
@@ -227,15 +228,16 @@ fn check_staged_faces(app: &mut App, camera: Entity) {
             .after(RenderSystems::PrepareBindGroups)
             .before(downsampling_system),
     );
-    app.update();
-    let (id, staged) = read(app, false).unwrap();
-    assert_eq!(id, expected.0);
-    assert!(staged.iter().all(|&b| b == 0), "Stage exposed a partial map");
-    app.update();
-    let (id, published) = read(app, false).unwrap();
-    assert_eq!(id, expected.0);
-    assert!(
-        published == expected.1,
-        "Publish must match all six faces byte for byte"
-    );
+    for private_frames in [3, 1] {
+        for _ in 0..private_frames {
+            app.update();
+            let (id, staged) = read(app, false).unwrap();
+            assert_eq!(id, expected.0);
+            assert!(staged.iter().all(|&b| b == 0), "partial diffuse map was visible");
+        }
+        app.update();
+        let (id, published) = read(app, private_frames == 3).unwrap();
+        assert_eq!(id, expected.0);
+        assert!(published == expected.1, "all six faces must match the full filter byte for byte");
+    }
 }

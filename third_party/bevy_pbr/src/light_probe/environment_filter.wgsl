@@ -153,12 +153,19 @@ fn generate_irradiance_map(
     let size = textureDimensions(output_texture).xy;
     let invSize = 1.0 / vec2f(size);
     
-    let coords = vec2u(global_id.xy);
-    // DRIG patch (G482): a full update dispatches six faces. On a
-    // split update Stage writes 0..3, then Publish finishes 4 and 5.
 #ifdef DRIG_SPLIT_FACES
-    let face = global_id.z + select(0u, 4u, groups.z == 2u);
+    // G494. Two 32x32 faces side by side (0,1) or stacked (2,3).
+    // Restore the original face and local coordinates before seeding the RNG.
+    // The final pair (4,5) uses the same dispatch as G482's Publish.
+    var coords = global_id.xy;
+    var face = global_id.z + select(0u, 4u, groups.z == 2u);
+    if groups.z == 1u {
+        let tile = coords / size;
+        face = select(tile.x, 2u + tile.y, groups.y == 8u);
+        coords = coords % size;
+    }
 #else
+    let coords = global_id.xy;
     let face = global_id.z;
 #endif
     

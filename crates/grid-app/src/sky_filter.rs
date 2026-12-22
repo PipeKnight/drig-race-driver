@@ -45,6 +45,14 @@ pub(super) fn install(app: &mut App) {
 #[derive(Resource, Default)]
 struct StaticRace(Option<Entity>);
 
+#[derive(Clone, Copy)]
+enum Pending {
+    Publish,
+    SecondPair,
+    LastPair,
+    PublishPairs,
+}
+
 fn eligible(backend: wgpu::Backend, mac: bool, driving: bool, timeline: bool) -> bool {
     driving
         && !timeline
@@ -89,7 +97,7 @@ struct History<K, I = BindGroupId> {
     previous: Vec3,
     filtered: Option<Vec3>,
     skipped: u32,
-    staged: Option<(I, Vec3)>,
+    staged: Option<(I, Vec3, Pending)>,
 }
 
 fn near(a: Vec3, b: Vec3) -> bool {
@@ -99,7 +107,7 @@ fn near(a: Vec3, b: Vec3) -> bool {
 impl<K: PartialEq, I: PartialEq> History<K, I> {
     // None skips the generator. Whole is also the safe fallback if the
     // lighting, texture pool or camera changes while a refresh is pending.
-    fn plan(slot: &mut Option<Self>, key: K, eye: Vec3, group: Option<I>) -> Option<ProbeStep> {
+    fn plan(slot: &mut Option<Self>, key: K, eye: Vec3, group: Option<I>, pairs: bool) -> Option<ProbeStep> {
         let Some(h) = slot.as_mut().filter(|h| h.key == key) else {
             *slot = Some(Self {
                 key,
@@ -116,14 +124,34 @@ impl<K: PartialEq, I: PartialEq> History<K, I> {
         // position and a world axis, never camera orientation. Temporal
         // still rejects its own image history independently at a cut.
         // Refresh after at most 2 s at 60 FPS even at rest.
-        if let Some((id, staged)) = h.staged.take()
-            && group.as_ref() == Some(&id)
-            && near(staged, source)
-        {
-            // The input is already one frame old. Count that frame toward expiry.
-            h.filtered = Some(staged);
-            h.skipped = 1;
-            return Some(ProbeStep::Publish);
+        if let Some((id, staged, pending)) = h.staged.take() {
+            if group.as_ref() == Some(&id) && near(staged, source) {
+                match pending {
+                    Pending::Publish | Pending::PublishPairs => {
+                        // Charge every frame spent filtering to the source age.
+                        h.filtered = Some(staged);
+                        let pairs = matches!(pending, Pending::PublishPairs);
+                        h.skipped = if pairs { 3 } else { 1 };
+                        return Some(if pairs { ProbeStep::PublishPairs } else { ProbeStep::Publish });
+                    }
+                    // The old visible map must remain valid while working on a pair.
+                    _ if h.skipped < 119 && h.filtered.is_some_and(|origin| near(origin, source)) => {
+                        h.skipped += 1;
+                        let (step, next) = if matches!(pending, Pending::SecondPair) {
+                            (ProbeStep::SecondPair, Pending::LastPair)
+                        } else {
+                            (ProbeStep::LastPair, Pending::PublishPairs)
+                        };
+                        h.staged = Some((id, staged, next));
+                        return Some(step);
+                    }
+                    _ => {}
+                }
+            }
+            // A cut, expired source or replaced binding invalidates partial work.
+            h.filtered = Some(source);
+            h.skipped = 0;
+            return Some(ProbeStep::Whole);
         }
         if h.skipped < 119
             && let Some(origin) = h.filtered
@@ -134,11 +162,20 @@ impl<K: PartialEq, I: PartialEq> History<K, I> {
             // source would leave the reuse bounds on the next frame, start a
             // split refresh now. A jump beyond one full radius needs both
             // filters together, since the staged result could not be published.
-            if let Some(id) = group
-                && (h.skipped == 119 || (!near(origin, eye) && near(source, eye)))
-            {
-                h.staged = Some((id, source));
-                return Some(ProbeStep::Stage);
+            if let Some(id) = group {
+                // Start two frames earlier on Apple silicon. The distance margins
+                // anticipate gradual motion. They never relax the hard reuse limits.
+                if pairs && h.skipped <= 117 && near(origin, eye) && near(source, eye)
+                    && (h.skipped == 117 || (origin.y - eye.y).abs() > 3.5
+                        || origin.distance_squared(eye) > 122.0 * 122.0)
+                {
+                    h.staged = Some((id, source, Pending::SecondPair));
+                    return Some(ProbeStep::FirstPair);
+                }
+                if h.skipped == 119 || (!near(origin, eye) && near(source, eye)) {
+                    h.staged = Some((id, source, Pending::Publish));
+                    return Some(ProbeStep::Stage);
+                }
             }
             return None;
         }
@@ -215,9 +252,14 @@ fn reuse(
         ),
     };
     let eye = view.world_from_view.translation();
-    if let Some(step) = History::plan(&mut history, key, eye, groups.staging_id()) {
+    static PAIRS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let pairs = *PAIRS.get_or_init(|| {
+        cfg!(all(target_os = "macos", target_arch = "aarch64"))
+            && crate::dev::var("GRID_METAL_SKY_PAIRS").as_deref() != Ok("0")
+    });
+    if let Some(step) = History::plan(&mut history, key, eye, groups.staging_id(), pairs) {
         groups.step = step;
-        if step == ProbeStep::Publish && !*published {
+        if matches!(step, ProbeStep::Publish | ProbeStep::PublishPairs) && !*published {
             println!("metal_sky_cache staged=true");
             *published = true;
         }
@@ -253,7 +295,76 @@ mod tests {
     }
 
     fn can_reuse<K: PartialEq>(history: &mut Option<History<K>>, key: K, eye: Vec3) -> bool {
-        History::plan(history, key, eye, None).is_none()
+        History::plan(history, key, eye, None, false).is_none()
+    }
+
+    #[test]
+    fn pairs_start_early_and_count_the_age_of_the_frozen_source() {
+        use ProbeStep::*;
+        let mut slot = None;
+        for frame in 0..239 {
+            let at = Vec3::X * (frame as f32 * 0.1);
+            let step = History::plan(&mut slot, (), at, Some(1), true);
+            let expected = match frame {
+                0 | 1 => Some(Whole),
+                118 | 235 => Some(FirstPair),
+                119 | 236 => Some(SecondPair),
+                120 | 237 => Some(LastPair),
+                121 | 238 => Some(PublishPairs),
+                _ => None,
+            };
+            assert!(step == expected, "frame {frame}");
+            if frame == 121 {
+                let h = slot.as_ref().unwrap();
+                assert_eq!(h.filtered, Some(Vec3::X * (117.0 * 0.1)));
+                assert_eq!(h.skipped, 3);
+            }
+        }
+    }
+
+    #[test]
+    fn unfinished_pairs_cannot_survive_a_binding_change_or_jump() {
+        use ProbeStep::*;
+        for completed in 1..=3 {
+            for (key, group, jump) in [
+                (1, Some(1), Vec3::ZERO),
+                (0, Some(2), Vec3::ZERO),
+                (0, None, Vec3::ZERO),
+                (0, Some(1), Vec3::Y * 4.1),
+                (0, Some(1), Vec3::X * 129.),
+            ] {
+                let mut slot = None;
+                for _ in 0..2 {
+                    assert!(History::plan(&mut slot, 0, Vec3::ZERO, Some(1), true) == Some(Whole));
+                }
+                // A jump while starting the first pair is already rejected by
+                // the distance check. Test jumps after the first or second pair.
+                if completed == 1 && jump != Vec3::ZERO {
+                    assert!(History::plan(&mut slot, 0, jump, Some(1), true).is_none());
+                } else {
+                    for i in 0..completed {
+                        let eye = if i + 1 == completed && jump != Vec3::ZERO { jump } else { Vec3::Y * 3.6 };
+                        let step = History::plan(&mut slot, 0, eye, Some(1), true);
+                        assert!(step == Some([FirstPair, SecondPair, LastPair][i]));
+                    }
+                }
+                assert!(History::plan(&mut slot, key, jump, group, true) == Some(Whole));
+                assert!(slot.unwrap().staged.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn paired_work_must_not_extend_the_old_maps_reuse_limit() {
+        use ProbeStep::*;
+        let mut slot = None;
+        let mut step = |y| History::plan(&mut slot, (), Vec3::Y * y, Some(1), true);
+        assert!(step(0.) == Some(Whole));
+        assert!(step(2.) == Some(Whole));
+        assert!(step(3.6) == Some(FirstPair));
+        assert!(step(4.1) == Some(SecondPair));
+        // Source 4.1 is still near the staged position 2, but the live map is from 0.
+        assert!(step(4.2) == Some(Whole));
     }
 
     #[test]
@@ -269,15 +380,15 @@ mod tests {
         ] {
             let mut slot = None;
             for frame in 0..120 {
-                let step = History::plan(&mut slot, 0, Vec3::ZERO, Some(1));
+                let step = History::plan(&mut slot, 0, Vec3::ZERO, Some(1), false);
                 assert!(if frame < 2 {
                     step == Some(Whole)
                 } else {
                     step.is_none()
                 });
             }
-            assert!(History::plan(&mut slot, 0, moved, Some(1)) == Some(Stage));
-            let next = History::plan(&mut slot, key, moved, group);
+            assert!(History::plan(&mut slot, 0, moved, Some(1), false) == Some(Stage));
+            let next = History::plan(&mut slot, key, moved, group, false);
             assert!(next == Some(if publish { Publish } else { Whole }));
             assert!(slot.as_ref().unwrap().staged.is_none());
             if publish {
@@ -293,7 +404,7 @@ mod tests {
         for (axis, radius) in [(Vec3::Y, 4.), (-Vec3::Y, 4.), (Vec3::X, 128.)] {
             for group in [None, Some(1)] {
                 let mut history = None;
-                let mut step = |at: f32| History::plan(&mut history, (), axis * at, group);
+                let mut step = |at: f32| History::plan(&mut history, (), axis * at, group, false);
                 assert!(step(0.) == Some(Whole));
                 assert!(step(0.) == Some(Whole));
                 // The raw cube still belongs to the preceding position.
@@ -314,7 +425,7 @@ mod tests {
     fn do_not_stage_an_unpublishable_jump() {
         use ProbeStep::*;
         let mut history = None;
-        let mut step = |y| History::plan(&mut history, (), Vec3::Y * y, Some(1));
+        let mut step = |y| History::plan(&mut history, (), Vec3::Y * y, Some(1), false);
         assert!(step(0.) == Some(Whole));
         assert!(step(0.) == Some(Whole));
         assert!(step(5.).is_none());

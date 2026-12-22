@@ -263,9 +263,11 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
     The private diffuse map and the frozen mip chain share the binding lifetime.
     [G482](../docs/GRAPHICS_ARCHITECTURE.md#mac-sky-refresh-and-opponent-placement)
     splits the six diffuse faces between two dispatches in `environment_filter.wgsl`.
-    The publish pass finishes the last two faces, filters specular light and copies the
-    complete diffuse map. Run the ignored `environment_map_switch` test on Metal to check
-    that Stage keeps the public map intact and Publish matches a whole update.
+    [G494](../docs/GRAPHICS_ARCHITECTURE.md#spread-sky-filtering-across-four-frames-on-apple-silicon-g494)
+    adds a four-frame path on Apple silicon. Filter two faces at a time into the private map,
+    then compute specular lighting and publish the complete diffuse map. The two-frame fallback
+    still finishes the last two faces at publication. Run the ignored `environment_map_switch`
+    test on Metal to check that both paths keep partial updates private and match a whole update.
     [Controls and measurements](../docs/GRAPHICS_ARCHITECTURE.md#desktop-sky-cache-and-split-lighting-updates).
   - `src/render/mod.rs`: declares the module. `Cargo.toml`: `wgpu` dependency (the key holds wgpu
     handles).

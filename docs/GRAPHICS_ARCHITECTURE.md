@@ -1292,6 +1292,38 @@ Average per-run display FPS and stage means over ticks 500–5350. Pool percenti
 
 **Images.** Separate 1,910-tick runs at the 16 G487 ticks per track with one tick per frame, interpolation and F9 off. Matched tick, alpha, view and car and eye poses in 32 pairs. Median 8×8 luminance SSIM over rows 400–1887 was 0.99027 / 0.98999. Inspected both cockpit entries and the lowest scores (Donington tick 1500, Istanbul tick 360). No obvious missing track, cars or mirror content in those samples. This does not test all motion.
 
+#### Spread sky filtering across four frames on Apple silicon (G494)
+
+**Diagnosis.** The 25 ms threshold in G493 was elapsed GPU time from the start of the first command buffer of the main submission to completion of the presentation buffer. It includes waits and can overlap adjacent frames. It does not time one pass. Join the per-frame marker ring and sky work to native Metal command buffers and actual presentation callbacks by render frame, submission and drawable ID. Use the same timestamp layout for both arms. Never sum the overlapping pass times. Across the two initial drives, 32 of 33 camera-window spans above 25 ms coincided with sky updates. In the final controls this held for 163 of 166. The initial four-face step was especially expensive. Its mean GPU span was 25.88 / 25.35 ms (Donington / Istanbul), compared with 20.84 / 20.48 ms on publication. Even the preceding frame's presentation can overlap the next submission. Camera windows also include periodic updates unrelated to the change of view.
+
+**Change.** On Apple silicon Macs [sky_filter.rs](../crates/grid-app/src/sky_filter.rs) starts a static daylight update at age 117 or on approach to the displacement bounds (122 m or 3.5 m vertical). [Bevy's generator](../third_party/bevy_pbr/src/light_probe/generate.rs) takes the same frozen mip chain, filters two diffuse faces per frame for three frames, then filters specular light and publishes both maps together. The [shader](../third_party/bevy_pbr/src/light_probe/environment_filter.wgsl) restores the face and local coordinates before seeding the same 1,024 samples per texel. Keep the 32×32×6 private texture. No additional frame queue, map or history blending. The source can be two frames older at publication. Count all three elapsed frames against expiry. Recheck the visible map while filtering and reject interrupted work on a binding, light or source change outside the existing limits. Retain the 4 m / 128 m hard bounds and the two-frame or full refresh on sudden movement. This changes neither the car reflection mode nor Temporal settings. Set `GRID_METAL_SKY_PAIRS=0` in a developer build for the G493 control.
+
+**Screening.** Tested three-frame splits of 2+2+2 and 3+1+2 with specular filtering in the last frame. Both still showed long intervals before publication. Separating diffuse and specular work after a 4+2 split helped, but the four-frame path reduced camera GPU spans above 25 ms further (7 → 3 and 4 → 1 in the first screens). Inserting an idle frame after four faces moved long spans to the gap on Donington. Exclude one Istanbul idle-frame trial that lost focus. The initial four-frame implementation reduced camera GPU spans above 25 ms from 60 to 9 and 66 to 8 across three runs per arm and circuit. Use the independent final comparison below for the decision.
+
+**Final comparison.** Base `46d10454`, same instrumented arm64 release `35e9ea344058` in both arms. M4 on AC, macOS 15.7.7, Rust 1.99.0, Bevy 0.19.1, wgpu 29.0.4. Muted fullscreen BMW 320si under autopilot with 11 rivals, seed 0x5eed, Enhanced, Temporal 1512×945 → 3024×1890, F9, 120 Hz FIFO latency 2 and automatic pacing. A uses G493 and B enables the four-frame path. Donington A/B, B/A, B/A, A/B. Istanbul B/A, A/B, A/B, B/A. All 16 drives reached tick 5,400 with matching terminal pose and velocity per circuit, all five views, no focus losses, missing presentation samples or reported invalid GPU intervals.
+
+Mean per-run FPS and pooled stage statistics at ticks 500–5350. Pool counts from ticks 100–5350. A switch window runs from −7 through +62 ticks around each of 15 view changes at 180 + 360k. Rear windows cover the same range around 14 look-backs starting at 360 + 360k and the returns 60 ticks later. Count overlaps once. Display intervals use consecutive actual presentation timestamps.
+
+| Metric | Donington A → B | Istanbul Park A → B |
+| --- | ---: | ---: |
+| Display FPS | 58.11 → 58.40 | 58.83 → 58.55 |
+| GPU mean ms | 17.60 → 17.50 | 17.45 → 17.54 |
+| GPU p99 ms | 24.18 → 22.35 | 24.31 → 22.33 |
+| Acquire to display p95 ms | 40.77 → 40.49 | 40.09 → 39.94 |
+| Display p99 ms | 25 → 25 | 25 → 25 |
+| GPU spans above 25 ms, rear windows | 63 → 8 | 55 → 9 |
+| GPU spans above 25 ms, switches | 17 → 3 | 31 → 2 |
+| Display intervals above 29 ms, rear windows | 30/6,774 → 15/6,816 | 18/6,830 → 8/6,807 |
+| Of those, while looking back | 6 → 5 | 8 → 2 |
+| Of those, 0 to 62 ticks after return | 22 → 7 | 10 → 6 |
+| Display intervals above 29 ms, switches | 14/3,911 → 10/3,931 | 5/3,939 → 3/3,910 |
+| Worst display interval in rear windows ms | 50 → 33.33 | 33.33 → 29.17 |
+| Display intervals above 29 ms, all measured ticks | 90 → 52 | 49 → 25 |
+
+**Limits.** Rear-window GPU counts improved in every pair. Donington display counts varied (3/5/5/17 → 10/0/2/3). Removing the fourth pair leaves 13 → 12. The first candidate included a 33.33 ms frame at tick 731 with 25.87 ms from render start to commit excluding acquire and a 17.36 ms GPU span. At tick 783, CPU resource preparation took 21.48 ms. Investigate these CPU stalls separately. Istanbul rear-window counts were 5/4/4/5 → 1/3/1/3. Mean FPS fell slightly there. Neither circuit sustained 60 FPS.
+
+**Images.** Separate 1,910-tick runs with one step per frame, interpolation and F9 off. Matched tick, alpha, camera, car and eye poses in 29 pairs per circuit including both sides of the rear-view transition. Median 8×8 luminance SSIM over rows 400–1887 was 0.98781 / 0.99166. Inspected both minima at tick 1440, cockpit returns at 1500 and Donington 1501. No obvious missing lighting, geometry or mirror content in those frames. These samples do not establish parity throughout motion.
+
 ### 5. Acquire the drawable later only if the trace warrants it
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.
