@@ -1468,6 +1468,48 @@ C advanced the paired deadline correction from −1.875 ms to −4.167 ms after 
 
 **Image checks.** Separate muted runs with interpolation off and at most one tick per frame. Matched 29 image pairs on each circuit by tick, drawn tick, alpha and logged vehicle and camera state. All had display callbacks. Median / minimum 8×8 block luminance SSIM at 3024×1890 over rows 400–1887 was 0.9893 / 0.9579 on Donington and 0.9901 / 0.9738 on Istanbul. Visual checks at Donington tick 1620 and Istanbul ticks 360 and 1080 showed no obvious missing objects. These samples do not establish pixel identity or rule out transient defects.
 
+#### CPU scheduling and Metal presentation timestamps (G499)
+
+**Correction to G498.** The last command buffer in a submission need not have the latest GPU end timestamp. The 4–10 ms gap in G498 starts at the end of the last submitted buffer. It includes other GPU work still in flight. Use the maximum of the individual Metal command buffers' `GPUEndTime` values before comparing with the presentation command buffer and `MTLDrawable.presentedTime`. The latter remains the display metric. Durations overlap.
+
+**Per-buffer check.** On `5cbe20b4`, temporary arm64 release `97ee54ec7f3b`, M4 on AC, macOS 15.7.7, Rust 1.99.0, Bevy 0.19.1, wgpu 29.0.4. Separate 2,200-tick BMW drives on each circuit with a completion handler on every buffer. Use ticks 500–2150 and submissions of at most 100 buffers to keep the temporary start and end event types disjoint. Excluded 48 of 1,509 Donington samples and 44 of 1,431 Istanbul samples for that limit. The remaining submissions had complete callbacks. The penultimate buffer finished latest in 1,420 of 1,461 and 1,348 of 1,387 respectively. The final buffer finished latest in all other cases.
+
+| Mean interval in milliseconds | Donington | Istanbul Park |
+| --- | ---: | ---: |
+| Last submitted buffer end to presentation buffer end | 4.897 | 5.353 |
+| Last submitted buffer end to latest GPU end | 4.884 | 5.339 |
+| Latest GPU end to presentation buffer end | 0.013 | 0.015 |
+| Presentation buffer end to actual display | 6.04 | 4.35 |
+
+The last row includes display cadence and compositor timing. The extra callbacks and background load in these two diagnostic runs preclude a throughput comparison. In the later runs sample just the final two end times and take their maximum as an estimate. Use actual presentation timestamps for interval counts.
+
+**Scheduling.** Record System Trace with `xcrun xctrace record --template "System Trace" --attach <pid> --time-limit 8s` during two separate drives. Export the thread-state table. The trace start metadata included several seconds before usable scheduling records. Align the first half by matching the thread IDs and running intervals of the encoder jobs that finished last with their monotonic timestamps. Check the fit against per-thread CPU clocks on held-out jobs. Mean absolute error was under 0.006 ms in both samples. Do not mix these runs into timed comparisons.
+
+In 289 Donington and 280 Istanbul frames (4.84 and 4.69 seconds), the last worker ran for 1.47 of 1.59 ms and 1.06 of 1.08 ms on average. Its work could start before the join. The render caller spent 0.50 / 0.49 ms runnable and 0.21 / 0.15 ms preempted before the main commit. From render start through the presentation commit it entered the runnable state about 65 / 62 times per frame, including about 19 times during resource preparation. The trace windows were short and missed the worst stalls. They motivate testing fewer scheduler handoffs, without assuming worker priority is the cause.
+
+**Screening.** E skips the separate final submission when no screenshot or GPU readback is requested. S uses wgpu's optional no-shared-event path. J bypasses tasks for already finished buffers and R reverses enqueue order while restoring submission order. Also try three and five compute threads instead of four. Eighteen 2,310-tick runs on both tracks including E+S did not show a reliable overall benefit from these changes alone. The sampled CPU use of other processes varied from roughly 1 to 6 cores across the session. Do not interpret differences in single drives as causal.
+
+In a second temporary build (`752cc1485672`), K runs the outer Render schedule on the render thread only for one already configured window. Leave surface creation, resizing and present mode changes on the original executor. Keep parallel queries, nested scopes and command encoder jobs. W clamps valid paired deadlines 26–30 ms ahead to just under 26 ms. Y accepts them as given. Sixteen 2,430-tick runs screened A (unchanged), K, K+E, K+W, K+Y and Y. K lowered the process context switch count but took longer to reach the main commit. Check the trade in longer runs.
+
+**Long control runs.** Use the G498 settings and windows on the same `5cbe20b4` base. Muted fullscreen BMW 320si with 11 opponents, Enhanced Temporal 1512×945 to 3024×1890, FIFO depth two, 120 Hz display, automatic pacing, F9 and seed `0x5eed`. Each 5,400-tick drive had 15 switches and 14 looks with returns, all 28 look transitions within three ticks of their intended time. Terminal pose and velocity matched per track. Count actual display intervals at ticks 100–5350. Average the per-drive FPS from ticks 500–5350 and pool timings in that range. Process CPU and context switch counts use one-second game counters after warm-up.
+
+Four arms in each complete block. Donington ran A, K+E, W, E. Istanbul Park ran E, W, K+E, A then W, A, E, K+E. Two other complete Donington runs (K+E, E) lack the matching controls and are excluded from this table. Exclude two interrupted drives with lost focus. The Mac started on AC and later switched to battery. The exact transition is unknown. Use these as screening results, particularly the single complete Donington block.
+
+| Track | Arm | Display FPS | Over 16.67 ms | Over 29 ms (camera) | CPU to commit, ms | CPU cores | Switches per reporting window | GPU end to display p99, ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Donington | A | 58.28 | 15.75% | 5 (4) | 7.66 | 2.07 | 53,168 | 11.08 |
+| Donington | K+E | 58.56 | 13.61% | 8 (4) | 8.14 | 2.01 | 41,732 | 11.70 |
+| Donington | W | 58.55 | 14.08% | 4 (3) | 7.66 | 2.11 | 53,460 | 14.06 |
+| Donington | E | 58.51 | 17.68% | 7 (6) | 7.74 | 2.09 | 53,260 | 11.72 |
+| Istanbul Park | A | 59.13 | 16.07% | 9 (8) | 7.35 | 1.92 | 50,644 | 11.59 |
+| Istanbul Park | K+E | 58.59 | 16.85% | 12 (4) | 7.82 | 1.83 | 38,822 | 11.31 |
+| Istanbul Park | W | 58.88 | 13.52% | 15 (10) | 7.34 | 1.94 | 52,074 | 14.41 |
+| Istanbul Park | E | 58.77 | 15.17% | 15 (4) | 7.56 | 1.93 | 50,648 | 11.33 |
+
+**Decision.** K+E reduced context switches and total CPU use but increased elapsed CPU time to commit by about 0.48 ms on both tracks and raised long interval counts overall. W reduced the fraction over budget but increased p99 delay after GPU completion by about 2.9 ms on both circuits. In 142 of the 154 Donington W intervals that missed with at least 4 ms of GPU headroom and a requested deadline beyond budget, the sequence was 12.50 / 20.83 / 12.50 / 20.83 ms. E alone removed an empty submission but did not consistently improve the critical path. Keep the existing defaults. No encoder reordering, event removal, new scheduling policy or clock adjustment shipped.
+
+**Next investigation.** In the second Istanbul A run at tick 5246, the 66.67 ms interval included 62.93 ms from render start to commit excluding acquisition, 16.24 ms in the mesh stage and 35.33 ms from the graph marker to the encoder join. The join took 2.11 ms. In Istanbul E at tick 3772, a 112.50 ms interval included 85.84 ms in the mesh stage with just 0.82 ms at join and 3.17 ms from presentation buffer end to display. No simultaneous system trace identifies the reason for either stall. Instrument individual systems between ExtractCommands and Specialize and the recording of each view, including their thread CPU and wall times. Keep early-ready display misses separate from these stalls. Repeat on stable power before re-evaluating the trade.
+
 ### 5. Acquire the drawable later only if the trace warrants it
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.
