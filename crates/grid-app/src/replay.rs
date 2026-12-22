@@ -682,7 +682,14 @@ impl Replay {
             cars: runtimes
                 .iter()
                 .enumerate()
-                .map(|(i, r)| car(r, |w| lost(i, w), parts(i)))
+                .map(|(i, r)| {
+                    let mut car = car(r, |w| lost(i, w), parts(i));
+                    if i > 0 {
+                        // Only the player has damage loops (457BE0).
+                        car.effects.damage = frame::DamageEffects::default();
+                    }
+                    car
+                })
                 .collect(),
             props,
             shots: std::mem::take(shots),
@@ -1024,6 +1031,14 @@ pub fn effects(runtime: &Runtime) -> frame::Effects {
         }),
         shift_time: f(0x1974),
         drive_throttle: f(0x185c),
+        damage: frame::DamageEffects {
+            engine: f(0xcdfc),
+            brake: f(0xe20),
+            steering: f(0xe30),
+            wheels: std::array::from_fn(|i| f(0xce08 + 4 * i)),
+            suspension: std::array::from_fn(|i| f(0xce18 + 4 * i)),
+            brakes: std::array::from_fn(|i| f(0xce28 + 4 * i)),
+        },
         wheels: std::array::from_fn(|i| {
             let o = 0x1990 + i * 0x150;
             frame::WheelEffects {

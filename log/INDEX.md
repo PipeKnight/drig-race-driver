@@ -8,6 +8,9 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1674](F1674.md) | 2026-12-22 | Loose prop pieces and detached car parts make landing sounds (row 385) |
+| [F1673](F1673.md) | 2026-12-22 | AI engines get the original's constant pitch offset (row 216) |
+| [F1672](F1672.md) | 2026-12-22 | Replays run the tumble and damage loops, the scrape stays silent (row 348) |
 | [F1671](F1671.md) | 2026-12-22 | A build waits while a gate of its own checkout runs |
 | [F1670](F1670.md) | 2026-12-22 | Short gpu runs pass an exclusive run that waits for builds |
 | [F1669](F1669.md) | 2026-12-22 | A hanging test is stopped after ten minutes by nextest |

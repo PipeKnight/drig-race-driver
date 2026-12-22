@@ -333,7 +333,7 @@ pub(super) struct StaticTimeline {
     pub day_fraction: f64,
 }
 
-#[expect(clippy::too_many_arguments)] // Separate camera, adaptation and image resources.
+#[expect(clippy::too_many_arguments, clippy::type_complexity)] // Separate camera, adaptation and image resources.
 fn set_effect(
     mut commands: Commands,
     views: Query<(
@@ -899,7 +899,7 @@ fn prepare_scene(
     images.prepared_frame = Some(frame.0);
 }
 
-#[expect(clippy::too_many_arguments)] // Keep the pipeline and render-target borrows separate.
+#[expect(clippy::too_many_arguments, clippy::type_complexity)] // Keep the pipeline and render-target borrows separate.
 fn draw(
     view: ViewQuery<(
         RenderView,

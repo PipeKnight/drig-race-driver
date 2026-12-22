@@ -156,6 +156,73 @@ pub fn step(
     }
 }
 
+/// The physical material's audio name of a part a car lost (9D9F80 gives the
+/// box a material by part id, `car_materials.xml` its `AUDIO` name). Mirrors
+/// and calipers have the plain `CAR_`, which has no row.
+fn part_material(panel: Option<&str>, caliper: bool) -> Option<&'static str> {
+    let Some(panel) = panel else {
+        return (!caliper).then_some("CAR_TYRE");
+    };
+    [
+        ("bonnet", "CAR_BONNET"),
+        ("boot", "CAR_BOOT"),
+        ("bumper", "CAR_BUMPER"),
+        ("door", "CAR_DOOR"),
+        ("exhaust", "CAR_EXHAUST"),
+        ("wing_mirror", "CAR_"),
+        ("wing", "CAR_WING"),
+    ]
+    .iter()
+    .find(|(prefix, _)| panel.starts_with(prefix))
+    .map(|&(_, material)| material)
+}
+
+/// One loose body of [`landings`] with its row.
+fn land(sound: Option<&PropSound>, listener: &mut Listener, body: Option<&Body>, out: &mut Vec<Play>) {
+    let Some(sound) = sound else { return };
+    let Some(body) = body.filter(|b| b[0x40c / 4] & 0xff != 0) else {
+        return;
+    };
+    let mass = f32::from_bits(body[0x3f0 / 4]);
+    let x = three(body, 0x240).iter().map(|v| v * v).sum::<f32>().sqrt() / mass;
+    if !x.is_finite() || x <= 0. {
+        return;
+    }
+    let at = three(body, 0x1c0);
+    if let Some(variety) = &sound.impacts {
+        listener.world_impact(variety, x, at, out);
+    } else if let Some(info) = &sound.child {
+        listener.world(info, x, at, true, out);
+    }
+}
+
+/// 0x44E100: every loose body that took an impulse in the last step, at
+/// x = |impulse|/mass and its own place, with the cooldown. A prop's piece
+/// plays the child info of its template; a car's part plays the row of its
+/// material, by impact range where the row has an ImpactVariety (0x4493A0).
+/// Each play comes with the car that lost the part (0 for a prop).
+pub fn landings(
+    table: &Table,
+    listener: &mut Listener,
+    world: &PropWorld,
+    bodies: &[Body],
+    out: &mut Vec<(usize, Play)>,
+) {
+    let mut plays = Vec::new();
+    for piece in &world.pieces {
+        if let Some(entity) = world.catalog.breakables.get(piece.breakable) {
+            land(table.get(&entity.template), listener, bodies.get(piece.body), &mut plays);
+        }
+    }
+    out.extend(plays.drain(..).map(|p| (0, p)));
+    for part in &world.wheels {
+        if let Some(material) = part_material(part.panel, part.caliper) {
+            land(table.material(material), listener, bodies.get(part.body), &mut plays);
+            out.extend(plays.drain(..).map(|p| (part.car, p)));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -281,6 +348,67 @@ mod tests {
         assert!(out.is_empty());
     }
 
+    #[test]
+    fn loose_bodies_sound_by_their_impulse_and_their_material() {
+        let info = |name: &str, min_vel: f32, max_vel: f32| {
+            let curve = Curve {
+                variety: name.to_uppercase(),
+                min_vel,
+                max_vel,
+                min_vol: -10.,
+                max_vol: 0.,
+                min_pitch: 1.,
+                max_pitch: 1.,
+            };
+            (name.to_owned(), curve)
+        };
+        let bank = Arc::new(Bank {
+            sounds: Vec::new(),
+            varieties: HashMap::new(),
+            infos: HashMap::from([info("child", 1., 11.), info("soft", 1., 3.), info("med", 3., 6.), info("hard", 6., 9.)]),
+            impacts: HashMap::from([("CDoorImpact".to_owned(), ["soft", "med", "hard"].map(str::to_owned))]),
+            car_scrape: HashMap::new(),
+        });
+        let mut world = PropWorld::new(Catalog { breakables: vec![breakable("cone_a.max")], ..Default::default() });
+        world.pieces.push(crate::dynamic_props::Piece { breakable: 0, spec: 0, body: 0, token: 9 });
+        let body = |impulse: f32, active: u32| {
+            let mut b = [0u32; 0x424 / 4];
+            b[0x3f0 / 4] = 4f32.to_bits();
+            b[0x240 / 4 + 1] = impulse.to_bits();
+            b[0x1c0 / 4] = 7f32.to_bits();
+            b[0x40c / 4] = active;
+            b
+        };
+        let table = table();
+        // 24 kg·m/s on 4 kg: 6 m/s, half way up the child curve, at the body.
+        let pieces = |body: Body| {
+            let mut out = Vec::new();
+            landings(&table, &mut Listener::new(bank.clone()), &world, &[body], &mut out);
+            out
+        };
+        let out = pieces(body(24., 1));
+        assert_eq!(out.len(), 1);
+        assert_eq!((out[0].1.variety.as_str(), out[0].1.volume_db, out[0].1.position, out[0].1.group), ("CHILD", -5., [7., 0., 0.], WORLD_COLL));
+        // Not in this step (a neighbour flag byte is no impulse), or a rest.
+        assert!(pieces(body(24., 0x100)).is_empty());
+        assert!(pieces(body(2., 1)).is_empty());
+        // A door by range; past the hard range it stays hard.
+        for (speed, want) in [(0.5, None), (2., Some("SOFT")), (5., Some("MED")), (7., Some("HARD")), (40., Some("HARD"))] {
+            let mut out = Vec::new();
+            land(table.material("CAR_DOOR"), &mut Listener::new(bank.clone()), Some(&body(4. * speed, 1)), &mut out);
+            assert_eq!(out.first().map(|p| p.variety.as_str()), want, "{speed}");
+        }
+        // Every part that comes off has a material; mirrors and calipers are
+        // the plain one.
+        for part in crate::loose_parts::PARTS {
+            let material = part_material(Some(part), false).unwrap();
+            assert_eq!(material == "CAR_", part.starts_with("wing_mirror"), "{part}");
+        }
+        assert_eq!(part_material(Some("door_fl"), false), Some("CAR_DOOR"));
+        assert_eq!(part_material(None, false), Some("CAR_TYRE"));
+        assert_eq!(part_material(None, true), None);
+    }
+
     /// Every sound the shipped table names, and how many of the routes' prop
     /// boxes have a row.
     #[test]
@@ -303,6 +431,11 @@ mod tests {
             }
             assert!(row.impacts.as_ref().is_none_or(|v| bank.impacts.contains_key(v)), "{name}");
         }
+        for part in crate::loose_parts::PARTS {
+            let material = part_material(Some(part), false).unwrap();
+            assert_eq!(table.material(material).is_some_and(|r| r.impacts.is_some()), material != "CAR_", "{part}");
+        }
+        assert!(table.material("CAR_TYRE").is_some_and(|r| r.child.is_some() && r.impacts.is_none()));
         eprintln!("infos without samples: {silent:?}");
         assert!(silent.len() <= 1, "{silent:?}");
         for route in ["donington/route_0", "jarama/route_0", "milan/route_0"] {

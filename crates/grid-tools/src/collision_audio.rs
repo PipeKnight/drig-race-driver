@@ -74,6 +74,7 @@ pub struct Variety {
     pub max_distance: f32,
 }
 
+#[derive(Default)]
 pub struct Bank {
     pub sounds: Vec<Sound>,
     pub varieties: HashMap<String, Variety>,
@@ -641,6 +642,11 @@ impl Listener {
     /// A track prop's one-shot on World Coll (`prop_audio`).
     pub fn world(&mut self, info: &str, x: f32, position: [f32; 3], cooldown: bool, out: &mut Vec<Play>) {
         self.one_shot(info, x, position, WORLD_COLL, cooldown, out);
+    }
+
+    /// 0x4493A0: an ImpactVariety's info by range, on World Coll.
+    pub fn world_impact(&mut self, variety: &str, x: f32, position: [f32; 3], out: &mut Vec<Play>) {
+        self.impact(variety, x, position, WORLD_COLL, false, &mut || false, out);
     }
 
     /// 435EA0: nothing below the info's minVel (its first test returns

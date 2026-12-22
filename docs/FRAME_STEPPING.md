@@ -86,8 +86,9 @@ Frame delta and task scheduling (F1216; static analysis only, the live check bel
     decays by a factor of 0.95 per frame. A 2 s hitch after 16.7 ms frames gives
     0.0167 + 0.05 × 1.98 = 0.116, which is clamped to 0.08.
 - Open [I]:
-  - `944430` sets the timescale when game `+0x2200` is set (replay or slow motion?) and is not
-    decompiled. A timescale above 1 would allow a step over 0.04 s.
+  - `629390` sets the timescale (game `+0x2038`) to 1.0 times the step of the replay player,
+    `944430`, while game `+0x2200` is set. The replay's own speeds are in REPLAY.md; whether
+    any of them exceeds 1 (a step over 0.04 s) while the physics tasks run was not checked.
   - Which game states restart the timer is not identified.
   - No code seen writes the clock fields after init.
 - Live check, not run (gpu lock, working copy of the game):

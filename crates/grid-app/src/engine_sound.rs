@@ -212,6 +212,8 @@ pub(crate) struct EngineSource {
     mech: Option<MechBus>,
     /// The player's car (`Mixer::player`): clunk, turbo, focused backfire.
     player: bool,
+    /// Its engine's pitch offset (`Mixer::detune`).
+    detune: f32,
     /// Its engine voices' AL_LOWPASS_GAINHF (f32 bits; `audio_mix::treble_gain_hf`).
     treble: Arc<AtomicU32>,
     /// Its twelve voices in the shared voice pool.
@@ -355,6 +357,7 @@ impl TestVoice {
             doppler: None,
             mech: None,
             player: false,
+            detune: 0.,
             treble: unfiltered(),
             pool: PoolLink::new(),
         };
@@ -395,6 +398,7 @@ impl Decodable for EngineSource {
                 mixer: {
                     let mut mixer = Mixer::new(self.bank.clone());
                     mixer.player = self.player;
+                    mixer.detune = self.detune;
                     mixer.mask_fade = voice_pool::mask_fade();
                     if self.mech.is_some() {
                         mixer.mech = self.bank.mech.clone().map(|m| mech_audio::Voices::new(m, RATE));
@@ -672,6 +676,7 @@ fn start(
             doppler: None,
             mech: Some(sound.mech.clone()),
             player: true,
+            detune: 0.,
             treble: unfiltered(),
             pool: sound.pool.clone(),
         });
@@ -709,6 +714,7 @@ fn start(
             pan: pan.clone(),
             doppler: Some(doppler.clone()),
             player: false,
+            detune: grid_tools::engine_audio_continuous::ai_detune(car),
             treble: treble.clone(),
             pool: pool.clone(),
         });
@@ -1371,6 +1377,7 @@ mod tests {
                 doppler: None,
                 mech: None,
                 player: true,
+                detune: 0.,
                 treble: unfiltered(),
                 pool: PoolLink::new(),
             }
@@ -1417,6 +1424,7 @@ mod tests {
                 doppler: None,
                 mech: None,
                 player: false,
+                detune: 0.,
                 treble: unfiltered(),
                 pool: PoolLink::new(),
             };
@@ -1540,7 +1548,7 @@ mod tests {
             let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
             let root = std::path::Path::new(&root);
             let bank = EngineBank::lacetti(root).unwrap();
-            let mut decoder = EngineSource { bank: bank.clone(), mailbox: mailbox(), bus: Arc::new(AtomicU64::new(pack_bus(CHASE_BUS_DB))), failure: Arc::new(AtomicU32::new(0)), pan: Pan::centre(), doppler: None, mech: None, player: true, treble: unfiltered(), pool: PoolLink::new() }.decoder().inner;
+            let mut decoder = EngineSource { bank: bank.clone(), mailbox: mailbox(), bus: Arc::new(AtomicU64::new(pack_bus(CHASE_BUS_DB))), failure: Arc::new(AtomicU32::new(0)), pan: Pan::centre(), doppler: None, mech: None, player: true, detune: 0., treble: unfiltered(), pool: PoolLink::new() }.decoder().inner;
             let sound = EngineSound::new(bank);
             decoder.mailbox = sound.mailbox.clone();
             decoder.bus = sound.bus.clone();

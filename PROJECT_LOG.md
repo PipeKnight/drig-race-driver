@@ -204,6 +204,9 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1674](log/F1674.md) | 2026-12-22 | Loose prop pieces and detached car parts make landing sounds (row 385) |
+| [F1673](log/F1673.md) | 2026-12-22 | AI engines get the original's constant pitch offset (row 216) |
+| [F1672](log/F1672.md) | 2026-12-22 | Replays run the tumble and damage loops, the scrape stays silent (row 348) |
 | [F1671](log/F1671.md) | 2026-12-22 | A build waits while a gate of its own checkout runs |
 | [F1670](log/F1670.md) | 2026-12-22 | Short gpu runs pass an exclusive run that waits for builds |
 | [F1669](log/F1669.md) | 2026-12-22 | A hanging test is stopped after ten minutes by nextest |
@@ -261,9 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1617](log/F1617.md) | 2026-12-19 | Archive the perf session's finished studies to the HSE cloud |
 | [F1616](log/F1616.md) | 2026-12-20 | Hold cinematic time until scene shadows return |
 | [F1615](log/F1615.md) | 2026-12-20 | Check timed endurance finishes and both directions of single-run races |
-| [F1614](log/F1614.md) | 2026-12-20 | Compare SMAA CPU timings under measured desktop load |
-| [F1613](log/F1613.md) | 2026-12-19 | Freeze race classification at disqualification and solo retirement |
-| [F1612](log/F1612.md) | 2026-12-19 | Drive local wind from passing cars and check a live wake in San Francisco |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
