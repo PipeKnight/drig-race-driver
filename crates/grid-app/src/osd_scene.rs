@@ -1910,7 +1910,12 @@ pub(crate) mod overlay {
                     sample_count: SAMPLES,
                     dimension: TextureDimension::D2,
                     format: FORMAT,
-                    usage: TextureUsages::RENDER_ATTACHMENT,
+                    // The private MSAA attachment only lives until resolve.
+                    usage: if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+                        TextureUsages::RENDER_ATTACHMENT | TextureUsages::TRANSIENT
+                    } else {
+                        TextureUsages::RENDER_ATTACHMENT
+                    },
                     view_formats: &[],
                 },
             ));
@@ -2050,7 +2055,16 @@ pub(crate) mod overlay {
                 view,
                 depth_slice: None,
                 resolve_target,
-                ops: Operations { load: LoadOp::Clear(LinearRgba::NONE.into()), store: StoreOp::Store },
+                ops: Operations {
+                    load: LoadOp::Clear(LinearRgba::NONE.into()),
+                    // Keep the resolved image, including a transparent clear on
+                    // empty frames. A single-sample pass writes that image directly.
+                    store: if cfg!(all(target_os = "macos", target_arch = "aarch64")) && resolve_target.is_some() {
+                        StoreOp::Discard
+                    } else {
+                        StoreOp::Store
+                    },
+                },
             })],
             depth_stencil_attachment: None,
             timestamp_writes: None,

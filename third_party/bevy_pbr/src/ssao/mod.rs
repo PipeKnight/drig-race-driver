@@ -468,6 +468,14 @@ impl SpecializedComputePipeline for SsaoPipelines {
         if key.multisampled {
             shader_defs.push("MULTISAMPLED".into());
         }
+        // DRIG: preserve the depth edge mask but avoid horizon sampling
+        // over empty sky in the single-sample Temporal path on Apple silicon.
+        if cfg!(all(target_os = "macos", target_arch = "aarch64"))
+            && key.temporal_jitter
+            && !key.multisampled
+        {
+            shader_defs.push("GRID_SKIP_EMPTY".into());
+        }
         if key.temporal_jitter {
             shader_defs.push("TEMPORAL_JITTER".into());
         }

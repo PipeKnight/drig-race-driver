@@ -1833,6 +1833,46 @@ In the G504 rear-view windows A → L over-budget shares were 14.07 → 12.88% a
 
 Automatic pacing switched to plain FIFO during parts of three drives. Restricting the comparison to windows entirely paced at 60 Hz in all four drives (five ticks of margin) leaves eight windows on Donington and ten on Istanbul Park. Recovery misses still fall from 31/32 to 9/39 and 51/61 to 15/73. Mean absolute error in this subset rises from 0.91 to 1.07 ms and 1.36 to 1.47 ms. Only the specific recovery effect is consistent. Next isolate first misses with under 2 ms of GPU lead and use a rolling trace triggered on a long interval with ample lead. Avoid attributing it to the compositor without matching the actual swap.
 
+#### Scheduling early Metal frames in Game Mode (G507)
+
+**Setup.** Base `eb24d753`, M4 on AC, macOS 15.7.7, Xcode 26.3, Rust 1.99.0, Bevy 0.19.1, wgpu 29.0.4. Use the G506 muted BMW race with 11 rivals, F9, seed `0x5eed`, fullscreen Enhanced, Temporal 1512×945 → 3024×1890, ProMotion 120 Hz, FIFO latency two and automatic pacing. Change camera at 180 + 360n ticks and hold look-back from 360 + 360n through the next 60 ticks. Use actual Metal drawable presentation intervals at ticks 100 through N−50 inclusive, including the grid start. For comparison with earlier work calculate steady FPS and latency from tick 500. Use G504 event windows.
+
+**Launch matters.** A release executable run directly from Cargo's output directory lacks the package's game category. For Game Mode tests use the macOS package metadata from `tools/build_macos.py`. The local harness put a hard link to the same executable in a temporary Contents/MacOS directory with a distinct bundle ID and the game category and keys. Pass the original game root separately. Check the game process, category and enable/disable events in `gamepolicyd`. Do not attribute a change in launch conditions to renderer work. No system settings or installed game files need changing.
+
+**Diagnosis.** With automatic pacing off, 2,160 ticks on Donington / Istanbul Park gave 60.79 / 60.15 steady FPS but 30.14% / 31.08% of all displayed intervals exceeded 20 ms. With FIFO retained, removing CPU sleeps, extending the lead alone with forced pairing, using a constant pair period and calling present from a scheduled handler did not beat the Donington control in initial screening. Those trials ran outside a game bundle.
+
+For a separate five-second Metal System Trace on Donington, attach after tick 1130. Export `metal-gpu-intervals` and `time-info`, use the G506 time conversion, group the game's active intervals by frame, require UI and match the last GPU interval end to the nearest presentation-buffer GPU end within 1 ms. Over 286 matches at ticks 1378–1712 the GPU finished on average 16.95 ms after the preceding display on the 110 slow intervals versus 11.87 ms on the others. Mean active spans included 5.15 ms for MetalFX, 2.26 ms for ambient occlusion including preparation and denoising, 1.87 ms for Type2 and 0.70 ms for the OSD overlay. They overlap. Measure each separately. Instruments warned of backdated signposts. Only active GPU intervals were used and this drive is excluded from all timing comparisons.
+
+**Changes.** A is the existing G506 path. T keeps the 60 Hz target when a fast frame submits more than 26 ms early. Limit the lead to 34 ms and keep the recent-history and stall guards. If k−1 is already visible, target one period after it. Otherwise keep a full pair after a 12.5 ms interval and allow up to a quarter period of recovery after 20.83 or 25 ms. Preserve small jitter feedback and the one/three-refresh case. Keep CPU pacing, the two-frame FIFO and the focused 120 Hz Temporal gate. For example, 2,581 and 3,662 timed requests in the first long combined runs had more than 26 ms lead. Losing a target can cause a short frame followed by a late one even when the GPU finishes early.
+
+O marks the OSD's temporary 4× MSAA attachment transient and discards it at resolve on Apple silicon. The overlay still stores its single-sample sRGB texture, including empty clears. S keeps the SSAO edge write, then writes full visibility and skips the 18-sample horizon search at reversed depth zero. Limit this to jittered single-sample views on Apple silicon. All occupied pixels retain the original kernel. The underlying scene resolution, postprocessing, visible sky, HUD samples and rival count are unchanged.
+
+**Screening.** In two 2,430-tick Game Mode drives per variant, one per circuit, OS alone had 4.98% / 5.17% above 20 ms, OST had 1.51% / 1.05%. Also deferring raw sky generation during reuse gave 1.23% / 2.11%. Exclude the sky change. In separate short runs without Game Mode the O change alone was mixed. The combined result does not establish a standalone FPS gain for each shader or attachment change.
+
+**Long control.** One instrumented binary `b353deb47d27`. Run 5,400 ticks per drive. Order Donington A, OST, Istanbul OST, A, T, Donington T. Each finished focused, with 15 changes of view, 14 rear views and returns, identical final simulation state per circuit and no invalid or missing GPU timing samples. No capture or build during measurements. Background load averaged 1.00–1.43 cores per drive. Replay the timed requests against the shipping calculation, resetting history when the swapchain restarts. All 10,029 OST targets agree within 4 ns. Neither initial long OST run exercised the special one/three-refresh branch. It retains its dedicated test.
+
+| Circuit | Variant | Steady FPS | Display p95 / p99 ms | >20 ms | >20 ms on switches | >20 ms on rear views | GPU span ms | Acquire to display mean / p99 ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Donington | A | 59.74 | 20.83 / 25.00 | 7.67% | 9.50% | 7.14% | 16.10 | 29.84 / 37.25 |
+| Donington | T | 59.88 | 16.67 / 20.83 | 1.53% | 2.19% | 1.98% | 15.75 | 32.86 / 37.14 |
+| Donington | OST | 59.96 | 16.67 / 16.67 | 0.46% | 0.60% | 0.57% | 15.21 | 32.34 / 33.11 |
+| Istanbul Park | A | 59.85 | 20.83 / 25.00 | 7.25% | 6.38% | 7.72% | 15.98 | 29.38 / 37.30 |
+| Istanbul Park | T | 59.90 | 16.67 / 20.83 | 1.41% | 0.80% | 1.93% | 15.87 | 32.85 / 36.74 |
+| Istanbul Park | OST | 59.98 | 16.67 / 16.67 | 0.36% | 0.20% | 0.45% | 15.26 | 32.97 / 33.10 |
+
+**Trade-off.** Earlier GPU completion and retaining presentation targets increase mean GPU-end-to-display time from 7.69 to 11.61 ms on Donington and 7.56 to 12.40 ms on Istanbul Park. The mean acquisition-to-display interval also grows, while its p99 improves. This does not measure input-to-photon latency. A frame can still take 25 ms. Averages near the cap do not establish perfect pacing on other systems or with background load.
+
+**Reverse-order repeat.** Repeat OST on Istanbul Park and then Donington for 5,400 ticks each. All 15 switches and 14 rear views per drive, same final states, no focus losses, no bad or lost GPU samples. The system log contains matching Game Mode enable and disable records for all 22 launches from the temporary package, including image checks.
+
+| Track | Repeat p95 / p99 ms | >20 ms, first → repeat | Pooled steady FPS | Pooled p95 / p99 ms | Pooled >20 ms | Switches >20 ms | Rear views >20 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Donington | 16.67 / 16.67 | 23/5039 → 50/5037 | 59.95 | 16.67 / 16.67 | 0.72% | 0.74% | 1.10% |
+| Istanbul Park | 16.67 / 20.83 | 18/5038 → 229/5034 | 59.97 | 16.67 / 20.83 | 2.45% | 1.44% | 2.60% |
+
+Pool the intervals, never the percentiles. Both p95 values stayed below 20 ms in both long runs. Istanbul p99 did not. Of 229 slow intervals on the repeat, 162 followed 20.83 / 12.5 ms, 190 had a GPU completion by 14.67 ms and only three had a requested time beyond 16.68 ms. These counts overlap. Investigate panel cadence during these clusters before moving requests earlier again. Replaying all four long OST drives matched all 20,056 timed requests within 4 ns. The untimed fallback remains available.
+
+**Image check.** Separate 2,020-tick A and OST drives on both circuits with F9 off, `GRID_TICK_INTERPOLATION=0 GRID_MAX_TICKS_PER_FRAME=1 GRID_WINDOW_SHOT_TICKS=172,228,389,468,638,750,971,1140,1263,1350,1470,1530,1625,1695,1835,1965`. Every shot landed on its requested tick at alpha 1.0. Same camera switches and final simulation state per circuit. Exclude these drives from timing. Median non-overlapping 8×8 luminance SSIM over complete blocks was 0.9931 / 0.9935. Median absolute luma error averaged over pixels was 0.45 / 0.50 levels on a 0–255 scale. The largest mean brightness difference was 2.05 levels at Istanbul tick 1625, five ticks after leaving the cockpit, falling to 0.009 at 1695. No obvious missing overlay or edge change in inspected views. These samples do not establish pixel identity or rule out transient changes elsewhere.
+
 ### 5. Acquire the drawable later only if the trace warrants it
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.

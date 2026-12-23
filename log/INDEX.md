@@ -1620,6 +1620,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G507](G0507.md) | 2026-12-23 | Keep early Metal frames on cadence and reduce HUD and SSAO work |
 | [G506](G0506.md) | 2026-12-23 | Trace Metal presentation through Core Animation and display swaps |
 | [G505](G0505.md) | 2026-12-23 | Trace rear-view stalls on Metal and evaluate mesh scheduling |
 | [G504](G0504.md) | 2026-12-23 | Keep early Metal targets after short display intervals |

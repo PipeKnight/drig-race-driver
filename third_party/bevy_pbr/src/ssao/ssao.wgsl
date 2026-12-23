@@ -154,6 +154,14 @@ fn ssao(@builtin(global_invocation_id) global_id: vec3<u32>) {
     let uv = (vec2<f32>(pixel_coordinates) + 0.5) / view.viewport.zw;
 
     var pixel_depth = calculate_neighboring_depth_differences(pixel_coordinates);
+#ifdef GRID_SKIP_EMPTY
+    // Reverse-Z clear. Keep the denoiser edge write above and initialize
+    // visibility even when no receiver needs a horizon search.
+    if pixel_depth == 0.0 {
+        textureStore(ambient_occlusion, pixel_coordinates, vec4<f32>(1.0, 0.0, 0.0, 0.0));
+        return;
+    }
+#endif
     pixel_depth += 0.00001; // Avoid depth precision issues
 
     let pixel_position = reconstruct_view_space_position(pixel_depth, uv);
