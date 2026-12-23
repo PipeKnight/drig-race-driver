@@ -175,7 +175,8 @@ Decompilations of 9D9F80, 9A8BB0, 9DC270, 7E9D60, 9B9A90 and 9BA2B6 (entry 9B9DA
   the shape a twelve-sided prism like every port cylinder), `PropWorld::add_wheel`, `wheels`,
   `wheel_poses`. The wheel is a body of the same world as the route pieces, so the existing contact paths
   give it the road (packed triangles, margin 0.02), prop boxes, pieces and every car, the wheel's own car
-  included.
+  included. A detached panel or caliper ignores the cars until it has been clear of them for 1 s
+  (collision layers below, row 309).
 - `Runtime::add_loose_wheels` (solo, after `detach_wheels`) and `MultiRuntime::add_loose_wheels` (each
   car in the shared world). The prop world is created on demand, so a race without dynamic props still
   simulates the wheel. Without body geometry (`prepare_body_geometry` not run) no body is made.
@@ -207,6 +208,42 @@ Decompilations of 9D9F80, 9A8BB0, 9DC270, 7E9D60, 9B9A90 and 9BA2B6 (entry 9B9DA
   shakes. The port draws no wobble (backlog row 354).
 - Log line `drive_wheel_detached car= tick= wheel= impact_strength=`; the HUD says
   "Lost the front-left wheel; controls disabled; R resets".
+
+### Collision layers of the debris (row 309) [D]
+
+Every collision shape carries a layer byte and a group byte (shape +0x19 and +0x1A, copied by the shape
+base constructor ABC7D0 from descriptor +0x70/+0x71; A72CF0 fills them from its own descriptor). The
+collision world keeps two 32 × 32 bit tables, both all ones at creation (B18E70): a layer-by-layer matrix
+at world +0x974, which the broadphase pair test reads (B15750; set by B154A0 through A72500), and a
+group-by-layer table at world +0x9F4, which the narrow test B15540 reads (set by B154F0 through A72510).
+B15540 rejects a pair when the group row of either shape lacks the other's layer. The game configures
+both tables once, in 7B5200; `local/row309/matrix.py` replays it on the private decompile. What matters
+for the debris:
+
+- A body part that leaves the car (9DC270 state 4) gets a rounded box (9A87B0) on layer 2 (0xE with the
+  optional core shape) and group 0x12. A brake caliper (nodes 0x33 to 0x36) takes the same default case.
+- A lost wheel or tyre (nodes 0x2A to 0x31) gets a cylinder (9A8BB0) on layer 2 and keeps the default
+  group 0, whose row excludes nothing.
+- A part left hanging on the car (state 2) is a box on layer 0x12 with no group.
+- Layer 2 collides with layer 2, so the debris bodies collide with each other: a caliper and its own
+  wheel included. B38D80 does not exclude them either (separate bodies, no joint, no filter callback).
+  The port's caliper–wheel collision therefore matches the original's filters.
+- Group 0x12 removes the car layers (5, 0x14, 0x16, 0x17, 0x18): a fresh box part ignores every car,
+  its own included. The car's scene update (9ED8E0, called from 9EE3E0) walks the car's detached parts:
+  for a part whose group is not yet 0x20 it gathers the part's broadphase overlaps (A71DF0 flag 2,
+  B390E0, B38F00: every non-excluded dynamic pair, static shapes skipped). An overlap with a car layer
+  (5, 0x13, 0x14, 0x16 to 0x18) restarts the part's clear time; otherwise the time grows by the step,
+  and at 1.0 s the group becomes 0x20 (none, A6A2D0), so the part collides with the cars from then on.
+  Whether 9EE3E0 runs once per simulation step or once per frame is not traced [I]; the port uses the
+  step.
+- The lost wheel's cylinder has no group and collides with the cars at once, as the port's does.
+
+Port (`PropWorld::release_from_cars`, `LooseWheel::car_clear`): `add_panel` and `add_caliper` start the
+clear time at 0; after each committed step (solo and shared world) the part shapes' bounds, widened by
+the shell, are tested against each car hull's bounds (`BodyGeometry::placed`, which carry the hull
+margin). The prop contact pass skips the car pairs of a part that still ignores the cars. The car's
+wheels and its other shapes are not separate bounds in the port; the hull's bounds stand for the
+original's car layers [I].
 
 ## 6. Port
 
@@ -296,8 +333,9 @@ Release, cargo/rustc 1.99.0. Outputs in this worktree's private `local/wheel-bod
 - 7E9D60's per-wheel record (+6C) consumer, and 9B9A90's caller 9BA2B6 (decompiled in
   `local/soak-residuals/decomp/w1/`, not analysed further).
 - Replays draw a detached caliper at the hub (row 308).
-- The caliper body starts inside its wheel's cylinder and the port lets the two collide, so the wheel is
-  pushed out; whether the original filters that pair is not traced (row 309).
+- The caliper body starts inside its wheel's cylinder and both bodies collide, so the wheel is pushed
+  out. The original's filters let that pair collide too (collision layers, section 5); whether its
+  caliper also starts inside the wheel is not checked against the running game (row 309).
 - No comparison with the running game, also for the wheel body's flight. Two AI cars in twelve lose a wheel in a two-lap Donington race
   (section 4); whether the original loses wheels as often is not checked.
 - Ride height of the bare corner (section 4 [I]) against the original.

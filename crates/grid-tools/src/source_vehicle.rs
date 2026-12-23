@@ -1030,6 +1030,12 @@ impl Runtime {
         let mut recorded = Vec::new();
         let mut rebuilt_geometry = None;
         let mut next_registration = None;
+        // The car hull the prop contacts used (`fresh_contacts`), for the
+        // debris release after the step; a callback geometry has none.
+        let source_geometry = match &geometry {
+            Some(Geometry::Source(geometry)) => Some(*geometry),
+            _ => None,
+        };
         // Updated by every contact collection of this tick; kept on success.
         let directions = std::cell::RefCell::new(self.pair_directions.clone());
         let output = match geometry {
@@ -1191,6 +1197,17 @@ impl Runtime {
                 &state.world.groups.bodies,
             );
             next.hold_lost(&mut state.world.groups.bodies, self.track.bounds()[1]);
+            if let Some(geometry) = (rebuilt_geometry.as_ref().map(|(_, g)| g)).or(source_geometry) {
+                next.release_from_cars(
+                    &state.world.groups.bodies,
+                    &[crate::dynamic_props::CarHull {
+                        geometry,
+                        body: 0,
+                        token: 1,
+                    }],
+                    DELTA,
+                )?;
+            }
             next.lift_sunk(&self.track, &mut state.world.groups.bodies, true)?;
             let disabled = next.apply(&mut state.world, &mut state.shapes, self.ticks + 1)?;
             // Appending links the car body (chain tail) to the first piece.

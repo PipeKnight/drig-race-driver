@@ -1322,6 +1322,14 @@ impl MultiRuntime {
             drop(clone_timer);
             let detect_timer = crate::perf::Timer::start(crate::perf::Stage::PropDetect);
             next.hold_lost(&mut world.groups.bodies, self.cars[0].track.bounds()[1]);
+            let hulls: Vec<_> = (geometry.iter().zip(&tokens).enumerate())
+                .map(|(i, (geometry, &token))| crate::dynamic_props::CarHull {
+                    geometry,
+                    body: i,
+                    token,
+                })
+                .collect();
+            next.release_from_cars(&world.groups.bodies, &hulls, DELTA)?;
             drop(detect_timer);
             let lift_timer = crate::perf::Timer::start(crate::perf::Stage::LiftSunk);
             next.lift_sunk(&self.cars[0].track, &mut world.groups.bodies, self.parallel)?;
