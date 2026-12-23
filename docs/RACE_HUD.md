@@ -25,7 +25,7 @@ Private evidence is in the main checkout under `local/pause-menu/` (`states.xml`
   - the rpm `needle` with two blur images.
 - `object/boost=boost`.
 - `object/position_main=position`:
-  - a stacker of four split pills (`player1..4`, each with name, position and split time);
+  - a stacker of four name pills, player1 on top (y 238.6, then 24 lower each [V]; `player1..4`, each with name, position and split time);
   - `position_group` with `pos_number / pos_total`.
 
 **`osd_left`**
@@ -87,7 +87,7 @@ are the same for both.
 | Group | Port | Rule |
 |---|---|---|
 | Lap group (left) | LAP n/total, RACE time, LAP time, BEST (mm:ss.hh, section 6.4); after each lap the LAP time shows that lap for 5 s, with the PB pill when it is a new best (section 6.4) | The event's completed laps + 1, capped at the total. Free practice: the lap timer's lap number, no total [I]. |
-| Position (right top) | POS n/total. Split pills: the leader and the three cars around the player, with name, position and split time | Shown when the player passes a split point (sector end or lap end), for `maxduration` 10 s, at least `minduration` 5 s after a late car's time arrives; the first row with a time shows the race clock, the others the signed difference to it (section 6.4) [D]. |
+| Position (right top) | POS n/total. Name pills: the leader and the three cars around the player, with name and position, up for the whole race ([O], recordings of 22 and 23 December 2026 with 2 and 12 cars; before, the port showed them only with the split times). Split pills beside them: the split time | Split times: shown when the player passes a split point (sector end or lap end), for `maxduration` 10 s, at least `minduration` 5 s after a late car's time arrives; the first row with a time shows the race clock, the others the signed difference to it (section 6.4) [D]. |
 | Dial (right bottom) | Speed (km/h or mph), gear (N, R, 1…), rpm bar with red zone, GEAR and REV lights, throttle and brake bars, odometer | rpm = engine word +0x1894 × 60/2π against the limit +0x17A4 (rad/s [I]). Scale: the smallest range ≥ the limit [I]; red zone: its last 2000 rpm [I]. GEAR at 0.90 and REV at 0.95 of the limit [D values, I meaning]. The odometer is the distance driven this event [I]. |
 | Damage icons | the F333 panel, moved beside the dial | `dial_damage` is part of `dial_main` [D]. |
 | Message box (centre) | solo time trial only: countdown number, then GO for 1 s | AUTHORED timing for GO. Races show no box (F590): the original single-player session never starts it (AUDIO_RESEARCH §28). |
@@ -291,7 +291,7 @@ the repository. Private evidence: worktree `local/race-hud-look/` (`dial2-tree.t
   240 degree sweep; the red zone from the red line (`RED_LINE` 2000 rpm before the face's top);
   pedals over `start`.
 - Shown: lap group (LAP n / total, RACE, LAP, BEST, PB pill after a new best), position number,
-  slash and total, the split pills (player1 lowest; `player` and `first` colour states), dial with
+  slash and total, the name and split pills (player1 on top, rows in place order; `first` for the leader, also when it is the player [O], else `player` or `normal`), dial with
   speed, gear, needle, red zone, gear and rev lights, km/h or mph, odometer, pedal gauges, damage
   icon panel, countdown box, wrong-way pill, minimap frame with the flag, which plays `in` while the
   player is inside an active yellow flag's zone, as 0x6BA460 (F759; before, it played for the

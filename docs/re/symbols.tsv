@@ -1010,7 +1010,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0051E2C0		func	not ported	docs/DISCIPLINES.md:238 ; docs/RACE_HUD.md:966				6 fastest lap 0x51E0D0, 7 0x51E2C0, 8 0x51E660, 9 drift total 0x51E4A0, 10 0x51E7E0), then
 0x0051E4A0	post_race_stats_fill_drift_total	func	crates/grid-app/src/post_race.rs:1215 grid-app::post_race::StatKind	docs/RACE_HUD.md:966	F1094 F826	[D]		9 drift total 0x51E4A0 [D]).
 0x0051E660		func	not ported	docs/RACE_HUD.md:966				6 fastest lap 0x51E0D0, 7 0x51E2C0, 8 0x51E660, 9 drift total 0x51E4A0, 10 0x51E7E0), then
-0x0051E7E0		func	not ported	docs/RACE_HUD.md:966				6 fastest lap 0x51E0D0, 7 0x51E2C0, 8 0x51E660, 9 drift total 0x51E4A0, 10 0x51E7E0), then
+0x0051E7E0	stats_fill_touge_difference	func	crates/grid-app/src/post_race.rs grid-app::post_race::StatKind::TougeDifference	docs/RACE_HUD.md:966 ; docs/TOUGE.md				6 fastest lap 0x51E0D0, 7 0x51E2C0, 8 0x51E660, 9 drift total 0x51E4A0, 10 0x51E7E0), then
 0x0051EB72		label	not ported	docs/RACE_HUD.md:488				inside 0x0051E7E0; 0x54225A; the Touge stats' difference 0x51EB72 uses it too). Port: `post_race::time_text` writes
 0x0051FB90		func	not ported	docs/FLASHBACK.md:200	F794	[D]		its callers are 0x66DB80 and 0x51FB90 (vtable 0xCCF460). 0x6A2290 only returns `max_award`
 0x005222F0	sponsor_designer_available_menu_update	func	not ported		F808	[V]		not a function entry in the master analysis; Task (coordinator, after F799): step 2 of the livery series, second half: the sponsor designer. Static analysis only (`tools/re/grid_re.py dis`/`decompile`, ...
@@ -1656,7 +1656,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0063C370	drift_bank	func	crates/grid-tools/src/drift.rs:871 grid-tools::drift::bank	docs/DISCIPLINES.md:216			bank	0x643BC0, end of a drift 0x630560, combo bank 0x63C370, combo fail
 0x0063C552		label	crates/grid-tools/src/drift.rs:875 grid-tools::drift (in bank) ; crates/grid-tools/src/hud_audio.rs:220 grid-tools::hud_audio	docs/AUDIO_RESEARCH.md:255				inside 0x0063C370; 0x63C552: silent when the race end banks the combo.
 0x0063C580	drift_combo_timer_fraction	func	not ported	docs/RACE_HUD.md:680				ring (0x6B99D0, 0x6B5EF0): f = combo timer / wait (0x63C580). Full while drifting; below 1 one
-0x0063C6D0	advance_pro_touge_round	func	not ported	docs/TOUGE.md:73	F1366	[D]		From StateEndRace: advances round index 0 to 1, otherwise to 4, and clears open penalty windows.
+0x0063C6D0	advance_pro_touge_round	func	not ported	docs/TOUGE.md:73	F1366	[D]		From StateEndRace: advances round index 0 to 1, otherwise to 4, and clears open penalty windows. [O] The index changes when the first board is left and when the combined scene ends.
 0x0063C710	reset_touge_event	func	not ported	docs/TOUGE.md:73	F1366	[D]		Full restart resets the Pro round index and both runs' penalty counters.
 0x0063C830	seconds	func	crates/grid-tools/src/touge.rs:129 grid-tools::touge::seconds	docs/DISCIPLINES.md:497 ; docs/TOUGE.md:231	F412 G130	[V]		majorPenaltyTimePenalty (0x63C830).
 0x0063C940	touge_alongside_gate	func	crates/grid-tools/src/touge.rs:74 grid-tools::touge::Frame	docs/TOUGE.md:227			Frame gate	and 0x63C940 ([`fault`]); each car's contact listener runs it from its

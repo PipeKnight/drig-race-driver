@@ -855,12 +855,10 @@ def check_paired_rewind(text, restart=False):
         between = section[first.end():second.start()]
         before, jump, after = between.partition(f"event=jump_in segment={leg} ")
         signed = r"^osd_splits shown=2 rows=1:(\d+:\d+\.\d+,2:[+-]\d+:\d+\.\d+)$"
-        original = re.search(signed, before, re.M)
-        repeated = re.search(signed, section[second.end():], re.M)
+        # A Pro Touge shows no split times, only a penalty beside a name [O].
         if (not jump or f"event=resume segment={leg} " not in after
-                or "osd_splits shown=0 " not in after or "osd_splits shown=2 " in after
-                or not original or not repeated or original[1] != repeated[1]):
-            raise RuntimeError(f"Stale or changed split across Flashback on leg {leg+1}")
+                or re.search(signed, section, re.M)):
+            raise RuntimeError(f"No Flashback, or a split time shown, on leg {leg+1}")
 
 
 def check_replay_controls(text):

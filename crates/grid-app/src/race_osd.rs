@@ -86,6 +86,8 @@ pub struct Driver {
     blur: f32,
     /// Split pills flipped in (`playerN`), kept up while they flip out.
     pills: [bool; 4],
+    /// The split pills beside them on show.
+    tags: [bool; 4],
     /// The penalty pill last shown (`PenaltyPill::serial`).
     penalty: Option<u32>,
     /// The drift start hint.
@@ -478,10 +480,11 @@ fn lap_group(view: &HudView, osd: &mut Osd, driver: &mut Driver) {
         let (title, value) = (format!("{slot}_title"), format!("{slot}_time"));
         let on = match element {
             Element::Laps => {
-                osd.set_text("big_lap_title", &up("osd_lap"));
-                osd.set_text("big_lap_number", &info.lap.to_string());
-                osd.set_text("big_lap_slash", if info.total.is_some() { "/" } else { "" });
-                osd.set_text("big_lap_total", &info.total.map_or(String::new(), |t| t.to_string()));
+                let (title, number, total) = main_counter(info, view.run);
+                osd.set_text("big_lap_title", &up(title));
+                osd.set_text("big_lap_number", &number.to_string());
+                osd.set_text("big_lap_slash", if total.is_some() { "/" } else { "" });
+                osd.set_text("big_lap_total", &total.map_or(String::new(), |t| t.to_string()));
                 true
             }
             Element::RaceTime => {
@@ -524,28 +527,39 @@ fn lap_group(view: &HudView, osd: &mut Osd, driver: &mut Driver) {
     }
 }
 
+/// The main group's title, number and total: the lap, or a Pro Touge's run
+/// (`osd_run`, "RUN 1/2" [O, the recorded Pro Touge of docs/TOUGE.md]).
+pub(crate) fn main_counter(info: &crate::race_hud::LapInfo, run: Option<usize>) -> (&'static str, u32, Option<u32>) {
+    match run {
+        Some(run) => ("osd_run", run as u32 + 1, Some(2)),
+        None => ("osd_lap", info.lap, info.total),
+    }
+}
+
 fn position_group(view: &HudView, osd: &mut Osd, driver: &mut Driver) {
     let Some((pos, total, rows)) = &view.position else {
         return;
     };
     // `osd_splits` reports each change of the shown pills (the interactive
     // window check, tools/hud_window_check.py).
-    let report = if view.splits {
+    let report = if rows.iter().any(|r| row_tag(view.splits, r)) {
         rows.iter().map(|r| format!("{}:{}", r.position, r.time)).collect::<Vec<_>>().join(",")
     } else {
         String::new()
     };
     if driver.splits != report {
-        println!("osd_splits shown={} rows={report}", if view.splits { rows.len() } else { 0 });
+        println!("osd_splits shown={} rows={report}", if report.is_empty() { 0 } else { rows.len() });
         driver.splits = report;
     }
     osd.set_text("pos_number", &pos.to_string());
     osd.set_text("pos_slash", "/");
     osd.set_text("pos_total", &total.to_string());
-    // Split pills: player1 is the lowest pill; rows run top down [I].
-    let shown = if view.splits { rows.len() } else { 0 };
+    // Name pills: player1 is the top pill (its node stands highest in dial2
+    // [V]) and the rows fill them in place order (0x6A6970 [D]). They stay up
+    // for the whole race [O, docs/RACE_HUD.md]; only the time beside them
+    // comes and goes.
     for pill in 1..=4usize {
-        let row = rows.len().checked_sub(pill).and_then(|i| rows.get(i)).filter(|_| pill <= shown);
+        let row = rows.get(pill - 1);
         let player = format!("player{pill}");
         // `playerN` `in` turns the pill from -90 to 0 to +90 degrees about X;
         // the original's rest pose is the range's middle (0x6A7180 selects
@@ -564,13 +578,22 @@ fn position_group(view: &HudView, osd: &mut Osd, driver: &mut Driver) {
         osd.show(&player, true);
         driver.pills[pill - 1] = true;
         osd.play_part_once(&player, "in", 0., 0.5);
-        osd.play_once(&format!("splittime{pill}"), "in");
         // Both pills colour themselves through their attach animation's ranges (0x69F4E0,
         // 0x69F560). The split pill's ranges fade its alpha in from 0 (0.55 normal, 0.9 player,
         // 0.8 leader), so it plays its range and rests at the end [I].
-        let state = if r.player { "player" } else if r.position == 1 { "first" } else { "normal" };
+        let state = pill_state(r);
         osd.hold(&format!("object/position_pill={pill}"), state);
-        osd.play_once(&format!("object/position_split={pill}"), state);
+        let tag = format!("object/position_split={pill}");
+        let timed = row_tag(view.splits, r);
+        osd.show(&tag, timed);
+        if timed && !driver.tags[pill - 1] {
+            // Again from the ranges' starts: they are the fade in.
+            osd.play(&format!("splittime{pill}"), "in");
+            osd.play(&tag, state);
+        } else if timed {
+            osd.play_once(&tag, state);
+        }
+        driver.tags[pill - 1] = timed;
         let owner = format!("object/position_pill={pill}");
         if let Some(id) = osd.find(&owner, "name") {
             osd.set_text(&id, &r.name);
@@ -578,10 +601,26 @@ fn position_group(view: &HudView, osd: &mut Osd, driver: &mut Driver) {
         if let Some(id) = osd.find(&owner, "position") {
             osd.set_text(&id, &r.position.to_string());
         }
-        if let Some(id) = osd.find(&format!("object/position_split={pill}"), "split") {
+        if let Some(id) = osd.find(&tag, "split") {
             osd.set_text(&id, &r.time);
         }
     }
+}
+
+/// The colour range of a row's pills. The leader's colour wins for a leading
+/// player [O].
+fn pill_state(row: &crate::race_hud::Split) -> &'static str {
+    match (row.position, row.player) {
+        (1, _) => "first",
+        (_, true) => "player",
+        _ => "normal",
+    }
+}
+
+/// Whether a row's split pill shows: during the split display, and beside a
+/// touge car with a penalty.
+fn row_tag(splits: bool, row: &crate::race_hud::Split) -> bool {
+    splits || !row.time.is_empty()
 }
 
 fn dial(view: &HudView, osd: &mut Osd, driver: &mut Driver, dt: f32) {
@@ -1154,6 +1193,29 @@ mod tests {
         assert_eq!(lap_layout(LapFormat::DriftFreestyle, true), [("race_group", Element::Remaining { minutes: true })]);
         assert_eq!(names(LapFormat::Touge, false), ["main_group", "race_group"]);
         assert_eq!(lap_layout(LapFormat::Midnight, false), [("race_group", Element::RaceTime)]);
+    }
+
+    #[test]
+    fn a_pro_touge_counts_runs_instead_of_laps() {
+        let info = crate::race_hud::LapInfo { lap: 1, total: Some(1), ..Default::default() };
+        assert_eq!(main_counter(&info, None), ("osd_lap", 1, Some(1)));
+        assert_eq!(main_counter(&info, Some(0)), ("osd_run", 1, Some(2)));
+        assert_eq!(main_counter(&info, Some(1)), ("osd_run", 2, Some(2)));
+    }
+
+    #[test]
+    fn the_tag_beside_a_name_needs_a_split_or_a_penalty() {
+        let mut row = crate::race_hud::Split { position: 2, name: "Rival".into(), time: String::new(), player: false };
+        assert!(!row_tag(false, &row) && row_tag(true, &row));
+        assert_eq!(pill_state(&row), "normal");
+        row.player = true;
+        assert_eq!(pill_state(&row), "player");
+        row.position = 1;
+        assert_eq!(pill_state(&row), "first");
+        row.time = crate::race_hud::penalty_tag(2.);
+        assert_eq!(row.time, "+00:02");
+        assert!(row_tag(false, &row));
+        assert_eq!((crate::race_hud::penalty_tag(0.), crate::race_hud::penalty_tag(72.)), (String::new(), "+01:12".into()));
     }
 
     #[test]

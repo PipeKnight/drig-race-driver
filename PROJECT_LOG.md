@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1728](log/F1728.md) | 2026-12-23 | Career Pro Touge leg results |
 | [F1727](log/F1727.md) | 2026-12-23 | The original's tyre stacks at Long Beach: no piece sinks (capture row 43) |
 | [F1726](log/F1726.md) | 2026-12-23 | Car hulls are not convex: contacts no longer missed (rows 576, 577) |
 | [F1725](log/F1725.md) | 2026-12-23 | A loose piece driven through the road in one step is lifted |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1671](log/F1671.md) | 2026-12-22 | A build waits while a gate of its own checkout runs |
 | [F1670](log/F1670.md) | 2026-12-22 | Short gpu runs pass an exclusive run that waits for builds |
 | [F1669](log/F1669.md) | 2026-12-22 | A hanging test is stopped after ten minutes by nextest |
-| [F1668](log/F1668.md) | 2026-12-22 | Builds and tests ran on the efficiency cores: full-speed watcher, quiet mode, gpu yield |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
