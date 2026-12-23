@@ -509,7 +509,19 @@ pub struct Effects {
     pub terminal: Balance,
 }
 
+/// The effects as the file has them; [`Effects`] has the player's tint and
+/// vignette switches applied (picture.rs changes them live).
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct Unfiltered(pub Effects);
+
 impl Effects {
+    pub fn filtered(mut self, postprocess: crate::graphics::PostprocessOptions) -> Self {
+        postprocess.filter_balance(&mut self.whiteout);
+        postprocess.filter_balance(&mut self.flashback);
+        postprocess.filter_balance(&mut self.terminal);
+        self
+    }
+
     pub fn read(bytes: &[u8]) -> grid_formats::Result<Self> {
         use grid_formats::graphics_grade::read_balance;
         Ok(Self {
@@ -582,17 +594,15 @@ pub fn install(
         .map_err(|e| e.to_string())
         .and_then(|b| Effects::read(&b).map_err(|e| format!("{e:?}")))
     {
-        Ok(mut effects) => {
-            postprocess.filter_balance(&mut effects.whiteout);
-            postprocess.filter_balance(&mut effects.flashback);
-            postprocess.filter_balance(&mut effects.terminal);
+        Ok(raw) => {
+            let effects = raw.filtered(postprocess);
             log_line!(
                 "drive_flashback version=1 event=effects source=postprocess/effects.xml whiteout={:?} flashback={:?} terminal={:?}",
                 effects.whiteout,
                 effects.flashback,
                 effects.terminal
             );
-            app.insert_resource(effects);
+            app.insert_resource(effects).insert_resource(Unfiltered(raw));
             crate::balance_pass::install(app);
         }
         Err(e) => {

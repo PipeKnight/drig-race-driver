@@ -1,23 +1,31 @@
-//! PC Settings hub (backlog row 423; owner-endorsed PC Settings guidance of
-//! 2026-12-15, OWNER_QUEUE Q54): one entry in Options that lists the
-//! settings by category ([research](../../../docs/OPTIONS_MENUS.md)).
+//! PC Settings (backlog row 423; owner-endorsed PC Settings guidance of
+//! 2026-12-15, OWNER_QUEUE Q54): one entry in Options that lists every
+//! player setting by category ([research](../../../docs/OPTIONS_MENUS.md)).
 //!
 //! - AUTHORED: the original has no such hub. Its Options are six buttons
 //!   (Profile, Driving, OSD, Graphics, Sound, Bonus) on the title screen and
 //!   a shorter list in the pause menu (docs/OPTIONS_MENUS.md section 1). The
-//!   hub is reached from both, as one more row of the Options list.
-//! - Seven categories in the guidance's order. A category whose page is
-//!   not built yet is greyed, as the original greys an item with nothing to
-//!   choose (`disable_on_one_option`), and its help line says where its
-//!   settings are now.
-//! - Display works: the window, render height, present mode, refresh-rate
-//!   hint and frame latency rows of the Video screen, with the same values,
-//!   help lines and saving (`[video]` keys of settings.ini). A row that does
-//!   nothing on this platform is greyed: the window rows on phones, the
-//!   refresh-rate hint on the desktop.
-//! - The page look (row 424) stays the pause menu's panel until the
-//!   original page layout is agreed with Codex.
-use crate::front_end::VideoRow;
+//!   hub is reached from both, as one more row of the Options list, and from
+//!   Race Options.
+//! - Seven categories in the guidance's order. Each page is a list of
+//!   [`Entry`]s: section headers and [`Setting`]s. A setting reads and
+//!   writes [`Values`], so Undo, reset to default and saving are the same
+//!   for all of them.
+//! - A setting that does nothing here, or not with another setting's value,
+//!   is greyed and its help says why, as the original greys an item with
+//!   nothing to choose (`disable_on_one_option`).
+//! - A setting that does not take effect at once carries a mark
+//!   ([`Applies`]).
+use crate::bindings::{self, Class};
+use crate::front_end::{Aid, Video, VideoRow};
+use crate::graphics_options::Opt;
+use crate::input::Action;
+use crate::menu_panel::{Key, Kind, Line, Page, Prompt};
+use crate::pause_menu::{Field, Labels, Options};
+use grid_tools::source_vehicle::assists::Assists;
+
+/// The hub's name: "PC" says nothing on a phone.
+pub const TITLE: &str = if cfg!(target_os = "android") { "Settings" } else { "PC Settings" };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Category {
@@ -33,102 +41,648 @@ pub enum Category {
 /// (category, label, help line). The labels are the port's own (no
 /// language string exists for them; translations are row 432).
 pub const CATEGORIES: [(Category, &str, &str); 7] = [
-    (
-        Category::Display,
-        "Display",
-        "Window, full screen, render height, vsync, refresh rate and frame latency.",
-    ),
-    (
-        Category::Graphics,
-        "Graphics",
-        "Not here yet: anti-aliasing, Picture, field of view, detail and Advanced Settings are in Options > Video.",
-    ),
-    (
-        Category::Performance,
-        "Performance",
-        "Not here yet: the FPS counter, frame rate limit and refresh pacing are in Options > Video.",
-    ),
-    (
-        Category::Audio,
-        "Audio",
-        "Not here yet: volumes, speakers and headphones are in Options > Sound.",
-    ),
-    (
-        Category::Controls,
-        "Controls",
-        "Not here yet: steering and pedal response are in Options > Advanced with a wheel; driver aids are in Race Options.",
-    ),
-    (
-        Category::Keys,
-        "Buttons and keys",
-        "Not here yet: keys and buttons are changed in settings.ini.",
-    ),
-    (Category::System, "System", "Not here yet."),
+    (Category::Display, "Display", "Window, full screen, render height, vsync, refresh rate and frame latency."),
+    (Category::Graphics, "Graphics", "Anti-aliasing, detail, the picture's colours and effects, and the field of view."),
+    (Category::Performance, "Performance", "The FPS counter, the frame rate limit and refresh pacing."),
+    (Category::Audio, "Audio", "Volumes, speakers and headphones."),
+    (Category::Controls, "Controls", "Driver aids, the input device, force feedback and dead zones."),
+    (Category::Keys, "Buttons and keys", "Your own keys and buttons for driving, for each device."),
+    (Category::System, "System", "What the race shows, the units, the game version, and reset to default."),
 ];
-
-/// A category with a working page.
-pub fn built(category: Category) -> bool {
-    category == Category::Display
-}
-
-/// The Display page's rows, in the Video screen's order.
-pub const DISPLAY_ROWS: [VideoRow; 6] = [
-    VideoRow::DisplayMode,
-    VideoRow::WindowSize,
-    VideoRow::RenderHeight,
-    VideoRow::PresentMode,
-    VideoRow::Refresh,
-    VideoRow::Latency,
-];
-
-/// Whether a Display row does anything on this platform: the window rows
-/// only on the desktop, the refresh-rate hint only on Android.
-pub fn applies(row: VideoRow) -> bool {
-    let phone = cfg!(target_os = "android");
-    match row {
-        VideoRow::DisplayMode | VideoRow::WindowSize => !phone,
-        VideoRow::Refresh => phone,
-        _ => true,
-    }
-}
 
 /// The hub row of a category.
 pub fn index(category: Category) -> usize {
     CATEGORIES.iter().position(|c| c.0 == category).unwrap_or(0)
 }
 
+/// Every value the pages set.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Values {
+    pub video: Video,
+    pub options: Options,
+    pub aids: Assists,
+    pub input: crate::input::Settings,
+}
+
+impl Values {
+    /// What a fresh install has.
+    pub fn defaults() -> Self {
+        let s = crate::settings::Settings::default();
+        Self {
+            video: Video::from_settings(&s),
+            options: Options::default(),
+            aids: s.assists().unwrap_or_default(),
+            input: Default::default(),
+        }
+    }
+}
+
+/// What the pages need to know besides the values.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Context {
+    /// The race that these pages belong to has not started: driver aids
+    /// still reach it.
+    pub before_race: bool,
+    /// The dynamic height rendered now, shown beside Auto.
+    pub auto_rows: Option<u32>,
+    /// What the running race draws.
+    pub picture: crate::picture::Running,
+    /// It has force feedback.
+    pub feedback: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setting {
+    Video(VideoRow),
+    Detail(Opt),
+    Picture(crate::picture::Row),
+    Option(Field),
+    Aid(Aid),
+    Input(crate::input_options::Row),
+    /// A driving action's key or button on one kind of device.
+    Bind(Class, Action),
+    Version,
+    File,
+    ResetPage,
+    ResetAll,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Entry {
+    Header(&'static str),
+    Row(Setting),
+}
+
+/// When a change takes effect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Applies {
+    Now,
+    NextRace,
+    Restart,
+}
+
+impl Applies {
+    /// The row's mark and the sentence its help ends with.
+    pub fn text(self) -> (&'static str, &'static str) {
+        match self {
+            Applies::Now => ("", ""),
+            Applies::NextRace => ("next race", "Applies at the next race."),
+            Applies::Restart => ("restart", "Applies when the game is started again."),
+        }
+    }
+}
+
+/// A category's page, in order.
+pub fn entries(category: Category) -> Vec<Entry> {
+    use Entry::{Header, Row};
+    use Setting as S;
+    use VideoRow as V;
+    let video = |rows: &[VideoRow]| rows.iter().map(|r| Row(S::Video(*r))).collect::<Vec<_>>();
+    let fields = |rows: &[(&str, Field)]| rows.iter().map(|r| Row(S::Option(r.1))).collect::<Vec<_>>();
+    let mut page = match category {
+        Category::Display => [
+            vec![Header("Window")],
+            video(&[V::DisplayMode, V::WindowSize]),
+            vec![Header("Picture on the screen")],
+            video(&[V::RenderHeight, V::PresentMode, V::Refresh, V::Latency]),
+        ]
+        .concat(),
+        Category::Graphics => [
+            vec![Header("Quality")],
+            video(&[V::AntiAliasing, V::Detail]),
+            crate::graphics_options::SPECS.iter().map(|s| Row(S::Detail(s.opt))).collect(),
+            vec![Header("Colours and effects")],
+            crate::picture::ROWS.iter().map(|r| Row(S::Picture(r.0))).collect(),
+            vec![Header("Field of view")],
+            video(&[V::CockpitFov, V::BonnetFov, V::ChaseFov]),
+        ]
+        .concat(),
+        Category::Performance => video(&[V::Fps, V::FpsLimit, V::Pacing]),
+        Category::Audio => [
+            vec![Header("Volume")],
+            fields(&crate::pause_menu::SOUND),
+            vec![Header("Output"), Row(S::Option(Field::Speakers)), Row(S::Option(Field::Hrtf))],
+        ]
+        .concat(),
+        Category::Controls => {
+            let mut page = vec![Header("Driver aids")];
+            page.extend(crate::front_end::AIDS.iter().map(|a| Row(S::Aid(a.0))));
+            for (section, name) in [
+                ("device", "Input device"),
+                ("phone", "Touch and tilt"),
+                ("feedback", "Force feedback"),
+                ("tunes", "Dead zones"),
+            ] {
+                let rows = crate::input_options::section(section);
+                if !rows.is_empty() {
+                    page.push(Header(name));
+                    page.extend(rows.into_iter().map(|r| Row(S::Input(r))));
+                }
+            }
+            page
+        }
+        Category::Keys => {
+            let mut page = Vec::new();
+            for class in bindings::CLASSES.into_iter().filter(|c| c.here()) {
+                page.push(Header(class.names().0));
+                page.extend(bindings::ACTIONS.iter().map(|a| Row(S::Bind(class, a.0))));
+            }
+            page
+        }
+        Category::System => [
+            vec![Header("Shown in the race")],
+            fields(&crate::pause_menu::SCREEN),
+            vec![Header("This game"), Row(S::Version), Row(S::File)],
+        ]
+        .concat(),
+    };
+    page.push(Header("Default values"));
+    page.push(Row(S::ResetPage));
+    if category == Category::System {
+        page.push(Row(S::ResetAll));
+    }
+    page
+}
+
+/// The next line the cursor can stand on.
+pub fn step_row(page: &[Entry], from: usize, up: bool) -> usize {
+    let n = page.len();
+    let mut at = from;
+    for _ in 0..n {
+        at = if up { (at + n - 1) % n } else { (at + 1) % n };
+        if matches!(page[at], Entry::Row(_)) {
+            break;
+        }
+    }
+    at
+}
+
+/// The first line the cursor can stand on.
+pub fn first_row(page: &[Entry]) -> usize {
+    page.iter().position(|e| matches!(e, Entry::Row(_))).unwrap_or(0)
+}
+
+/// Sets every setting of `page` in `to` to its value in `from`.
+pub fn copy(page: &[Entry], from: &Values, to: &mut Values) {
+    for entry in page {
+        if let Entry::Row(setting) = entry {
+            setting.copy(from, to);
+        }
+    }
+}
+
+/// Sets every setting of every page to its default.
+pub fn reset_all(values: &mut Values) {
+    let defaults = Values::defaults();
+    for (category, ..) in CATEGORIES {
+        copy(&entries(category), &defaults, values);
+    }
+}
+
+impl Setting {
+    fn copy(self, from: &Values, to: &mut Values) {
+        match self {
+            Setting::Video(row) => to.video.copy(row, &from.video),
+            // The preset and its options are one choice.
+            Setting::Detail(_) => to.video.graphics = from.video.graphics,
+            Setting::Picture(row) => to.video.picture.copy(row, &from.video.picture),
+            Setting::Option(field) => crate::pause_menu::copy(&mut to.options, field, &from.options),
+            Setting::Aid(aid) => aid.copy(&from.aids, &mut to.aids),
+            Setting::Input(row) => row.copy((&from.input, &from.options), (&mut to.input, &mut to.options)),
+            Setting::Bind(class, action) => to.input.bindings.copy(class, action, &from.input.bindings),
+            Setting::Version | Setting::File | Setting::ResetPage | Setting::ResetAll => {}
+        }
+    }
+
+    /// Left or right (`up`) on the row.
+    pub fn step(self, values: &mut Values, up: bool) {
+        match self {
+            Setting::Video(row) => values.video.change(row, up),
+            Setting::Detail(opt) => values.video.graphics.step(opt, up),
+            Setting::Picture(row) => values.video.picture.change(row, up),
+            Setting::Option(field) => crate::pause_menu::change(&mut values.options, field, up),
+            Setting::Aid(aid) => aid.step(&mut values.aids, up),
+            Setting::Input(row) => row.step(&mut values.input, &mut values.options, up),
+            Setting::Bind(..)
+            | Setting::Version
+            | Setting::File
+            | Setting::ResetPage
+            | Setting::ResetAll => {}
+        }
+    }
+
+    /// The place on the row's slider, 0..1; `None` for a row without one.
+    pub fn slider(self, values: &Values) -> Option<f32> {
+        match self {
+            Setting::Video(row) => values.video.slider(row),
+            Setting::Option(field) => crate::pause_menu::slider(&values.options, field),
+            Setting::Input(row) => row.slider(&values.input, &values.options),
+            _ => None,
+        }
+    }
+
+    /// Puts the slider at `at` (0..1), on its nearest step.
+    pub fn slide(self, values: &mut Values, at: f32) {
+        match self {
+            Setting::Video(row) => values.video.slide(row, at),
+            Setting::Option(field) => crate::pause_menu::slide(&mut values.options, field, at),
+            Setting::Input(row) => row.slide(&mut values.input, &mut values.options, at),
+            _ => {}
+        }
+    }
+
+    /// Why the row does nothing now, if so.
+    pub fn off(self, values: &Values) -> Option<&'static str> {
+        const DEVICE: &str = "Not used on this device.";
+        use crate::picture::Row as P;
+        let phone = cfg!(target_os = "android");
+        let grade_off = values.video.picture.track_grade == Some(false);
+        match self {
+            Setting::Video(VideoRow::DisplayMode | VideoRow::WindowSize) if phone => Some(DEVICE),
+            Setting::Video(VideoRow::Refresh) if !phone => Some(DEVICE),
+            Setting::Video(VideoRow::WindowSize)
+                if values.video.window == Some(crate::settings::WindowMode::Fullscreen) =>
+            {
+                Some("Full screen takes the display's size.")
+            }
+            Setting::Video(VideoRow::AntiAliasing) if values.video.graphics.knobs().anti_aliasing_off => {
+                Some("Needs Multisampling on.")
+            }
+            Setting::Picture(P::Look) if crate::mobile::enabled() => Some("Phones always use Base."),
+            Setting::Picture(P::ToneMap | P::Saturation) if !grade_off => Some("Needs the track colour grade off."),
+            Setting::Picture(P::Tint) if grade_off => Some("Needs the track colour grade on."),
+            Setting::Option(Field::Hrtf) if values.options.speakers == crate::voice_out::Speakers::Mono => {
+                Some("Not with mono speakers.")
+            }
+            Setting::Input(row) => row.off(&values.input),
+            _ => None,
+        }
+    }
+
+    pub fn applies(self, context: Context) -> Applies {
+        match self {
+            Setting::Video(VideoRow::Latency) => Applies::Restart,
+            Setting::Picture(row) if context.picture.live(row) => Applies::Now,
+            Setting::Video(VideoRow::AntiAliasing | VideoRow::Detail)
+            | Setting::Detail(_)
+            | Setting::Picture(_)
+            | Setting::Option(Field::Speakers | Field::Hrtf) => Applies::NextRace,
+            Setting::Aid(_) if !context.before_race => Applies::NextRace,
+            Setting::Input(row) if !row.live(context.feedback) => Applies::NextRace,
+            _ => Applies::Now,
+        }
+    }
+
+    fn label(self, labels: &Labels) -> String {
+        let id = match self {
+            Setting::Video(row) => crate::front_end::video_row(row).1,
+            Setting::Detail(opt) => crate::graphics_options::spec(opt).title,
+            Setting::Picture(row) => crate::picture::row(row).1,
+            Setting::Option(field) => crate::pause_menu::label(field),
+            Setting::Aid(aid) => aid.row().1,
+            Setting::Input(row) => crate::input_options::row(row).1,
+            Setting::Bind(_, action) => bindings::label(action).0,
+            Setting::Version => "Version",
+            Setting::File => "Settings file",
+            Setting::ResetPage => "Reset this page",
+            Setting::ResetAll => "Reset all settings",
+        };
+        labels.get(id).to_owned()
+    }
+
+    fn value(self, values: &Values, context: Context, labels: &Labels) -> String {
+        match self {
+            // [`FrontEnd::page`] fills it in from the bindings in use.
+            Setting::Bind(..) => String::new(),
+            // The Overall Detail value is a language id.
+            Setting::Video(row) => labels.get(&values.video.value(row, context.auto_rows)).to_owned(),
+            Setting::Detail(opt) => {
+                let level = values.video.graphics.level(opt) as usize;
+                labels.get(crate::graphics_options::spec(opt).levels[level].1).to_owned()
+            }
+            Setting::Picture(row) => values.video.picture.value(row),
+            Setting::Option(field) => crate::pause_menu::value(&values.options, field, labels),
+            Setting::Aid(aid) => aid.value(&values.aids, labels),
+            Setting::Input(row) => labels.get(&row.value(&values.input, &values.options)).to_owned(),
+            Setting::Version => env!("CARGO_PKG_VERSION").into(),
+            Setting::File => "settings.ini".into(),
+            Setting::ResetPage | Setting::ResetAll => String::new(),
+        }
+    }
+
+    fn help(self, labels: &Labels) -> String {
+        match self {
+            Setting::Video(row) => crate::front_end::video_row(row).2.into(),
+            Setting::Detail(_) => crate::front_end::ADVANCED_HELP.into(),
+            Setting::Picture(row) => crate::picture::row(row).2.into(),
+            Setting::Option(field) => crate::pause_menu::help(field).into(),
+            Setting::Aid(aid) => match aid.row().2 {
+                "" => String::new(),
+                id => labels.get(id).to_owned(),
+            },
+            Setting::Input(row) => crate::input_options::row(row).2.into(),
+            Setting::Bind(..) => "Choose the row, then press the new key or button. It leaves the action it was on; menus keep their own keys.".into(),
+            Setting::Version => "The DRIG version you are running.".into(),
+            Setting::File => format!(
+                "Every setting is kept in this file: {}",
+                crate::settings::data_dir().join("settings.ini").display()
+            ),
+            Setting::ResetPage => "Sets everything on this page to its default value.".into(),
+            Setting::ResetAll => {
+                "Sets everything in all the categories to its default value. Careers and records stay.".into()
+            }
+        }
+    }
+
+    fn line(self, values: &Values, context: Context, labels: &Labels, selected: bool) -> Line {
+        let kind = match self {
+            Setting::ResetPage | Setting::ResetAll | Setting::Bind(..) => Kind::Button,
+            Setting::Version | Setting::File => Kind::Info,
+            _ => self.slider(values).map_or(Kind::Choice, Kind::Slider),
+        };
+        Line {
+            label: self.label(labels),
+            value: self.value(values, context, labels),
+            note: self.applies(context).text().0,
+            kind,
+            enabled: self.off(values).is_none(),
+            selected,
+            selectable: true,
+        }
+    }
+}
+
+/// The hub's page with the cursor on `row`.
+pub fn hub(row: usize, labels: &Labels) -> Page {
+    Page {
+        title: TITLE.into(),
+        help: CATEGORIES[row].2.into(),
+        lines: CATEGORIES
+            .iter()
+            .enumerate()
+            .map(|(i, (_, name, _))| Line {
+                label: (*name).into(),
+                value: String::new(),
+                note: "",
+                kind: Kind::Button,
+                enabled: true,
+                selected: i == row,
+                selectable: true,
+            })
+            .collect(),
+        prompts: vec![
+            Prompt::new(Key::Select, labels.get("default_buttontext_select")),
+            Prompt::new(Key::Back, labels.get("default_buttontext_back")),
+        ],
+        wide: true,
+        ..Default::default()
+    }
+}
+
+/// A category's page with the cursor on line `row`.
+pub fn page(category: Category, row: usize, values: &Values, context: Context, labels: &Labels) -> Page {
+    let entries = entries(category);
+    let help = match entries.get(row) {
+        Some(Entry::Row(setting)) => {
+            let parts = [
+                setting.off(values).unwrap_or_default().to_owned(),
+                setting.help(labels),
+                setting.applies(context).text().1.to_owned(),
+            ];
+            parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" ")
+        }
+        _ => String::new(),
+    };
+    Page {
+        title: CATEGORIES[index(category)].1.into(),
+        help,
+        lines: entries
+            .iter()
+            .enumerate()
+            .map(|(i, entry)| match entry {
+                Entry::Header(name) => Line::header(name),
+                Entry::Row(setting) => setting.line(values, context, labels, i == row),
+            })
+            .collect(),
+        prompts: vec![
+            match category {
+                Category::Keys => Prompt::new(Key::Select, labels.get("default_buttontext_select")),
+                _ => Prompt::new(Key::Change, "Change"),
+            },
+            Prompt::new(Key::Back, labels.get("default_buttontext_back")),
+            Prompt::new(Key::Button3, labels.get("default_buttontext_undo")),
+            Prompt::new(Key::Button4, "Reset"),
+        ],
+        wide: true,
+        ..Default::default()
+    }
+}
+
+/// The question before a reset (the original's button4 asks first); `answer`
+/// 1 is Yes.
+pub fn reset_question(category: Option<Category>, answer: usize, labels: &Labels) -> Page {
+    let what = category.map_or("Reset all settings", |c| CATEGORIES[index(c)].1);
+    Page {
+        title: what.into(),
+        question: match category {
+            Some(_) => "Set everything on this page to its default value?".into(),
+            None => "Set everything in all the categories to its default value?".into(),
+        },
+        lines: ["overlay_popup_generic_decline", "overlay_popup_generic_accept"]
+            .iter()
+            .enumerate()
+            .map(|(i, id)| Line {
+                label: labels.get(id).to_owned(),
+                value: String::new(),
+                note: "",
+                kind: Kind::Button,
+                enabled: true,
+                selected: i == answer,
+                selectable: true,
+            })
+            .collect(),
+        prompts: vec![
+            Prompt::new(Key::Select, labels.get("default_buttontext_select")),
+            Prompt::new(Key::Back, labels.get("default_buttontext_back")),
+        ],
+        ..Default::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn seven_categories_in_the_guidance_order_and_only_display_is_built() {
-        let labels: Vec<_> = CATEGORIES.iter().map(|c| c.1).collect();
-        assert_eq!(
-            labels,
-            [
-                "Display",
-                "Graphics",
-                "Performance",
-                "Audio",
-                "Controls",
-                "Buttons and keys",
-                "System"
-            ]
-        );
-        assert_eq!(CATEGORIES.iter().filter(|c| built(c.0)).count(), 1);
-        assert_eq!(index(Category::Display), 0);
-        assert_eq!(index(Category::System), 6);
+    fn rows() -> impl Iterator<Item = Setting> {
+        CATEGORIES.iter().flat_map(|c| entries(c.0)).filter_map(|e| match e {
+            Entry::Row(setting) => Some(setting),
+            Entry::Header(_) => None,
+        })
     }
 
     #[test]
-    fn display_rows_grey_by_platform() {
+    fn seven_categories_in_the_guidance_order() {
+        let labels: Vec<_> = CATEGORIES.iter().map(|c| c.1).collect();
+        assert_eq!(
+            labels,
+            ["Display", "Graphics", "Performance", "Audio", "Controls", "Buttons and keys", "System"]
+        );
+        for (category, ..) in CATEGORIES {
+            assert!(!entries(category).is_empty(), "{category:?}");
+        }
+        assert_eq!((index(Category::Display), index(Category::System)), (0, 6));
+    }
+
+    /// Every option of the old Video, Picture, Advanced, Sound, Screen and
+    /// Driver Assists screens is on exactly one page.
+    #[test]
+    fn every_option_is_on_one_page() {
+        let all: Vec<Setting> = rows().filter(|r| *r != Setting::ResetPage).collect();
+        for (i, row) in all.iter().enumerate() {
+            assert!(!all[..i].contains(row), "{row:?} twice");
+        }
+        for (row, ..) in crate::front_end::VIDEO_ROWS {
+            assert!(all.contains(&Setting::Video(row)), "{row:?}");
+        }
+        for spec in &crate::graphics_options::SPECS {
+            assert!(all.contains(&Setting::Detail(spec.opt)), "{:?}", spec.opt);
+        }
+        for (row, ..) in crate::picture::ROWS {
+            assert!(all.contains(&Setting::Picture(row)), "{row:?}");
+        }
+        for (_, field) in crate::pause_menu::SOUND.iter().chain(&crate::pause_menu::SCREEN) {
+            assert!(all.contains(&Setting::Option(*field)), "{field:?}");
+        }
+        for (aid, ..) in crate::front_end::AIDS {
+            assert!(all.contains(&Setting::Aid(aid)), "{aid:?}");
+        }
+        use crate::input_options::Row as I;
+        for (row, ..) in crate::input_options::ROWS {
+            let phone = matches!(row, I::Touch | I::Tilt | I::TiltAngle | I::TiltNeutral | I::TiltSmoothing);
+            let here = cfg!(target_os = "android") || !phone;
+            assert_eq!(all.contains(&Setting::Input(row)), here, "{row:?}");
+        }
+    }
+
+    /// Row 429: each setting that can change goes back to its default by the
+    /// page's reset and by the reset of everything, and no other changes.
+    #[test]
+    fn a_changed_setting_resets_alone_and_with_all() {
+        let defaults = Values::defaults();
+        for (category, ..) in CATEGORIES {
+            let page = entries(category);
+            for entry in &page {
+                let Entry::Row(setting) = entry else { continue };
+                let mut changed = defaults;
+                setting.step(&mut changed, false);
+                if changed == defaults {
+                    setting.step(&mut changed, true);
+                }
+                let fixed = matches!(
+                    setting,
+                    Setting::Bind(..) | Setting::Version | Setting::File | Setting::ResetPage | Setting::ResetAll
+                ) || (cfg!(target_os = "android")
+                    && matches!(setting, Setting::Video(VideoRow::DisplayMode | VideoRow::WindowSize)));
+                assert_eq!(changed == defaults, fixed, "{setting:?}");
+                let mut all = changed;
+                reset_all(&mut all);
+                assert_eq!(all, defaults, "{setting:?} with all");
+                // Another page's reset leaves it.
+                for (other, ..) in CATEGORIES.iter().filter(|c| c.0 != category) {
+                    let mut values = changed;
+                    copy(&entries(*other), &defaults, &mut values);
+                    assert_eq!(values, changed, "{setting:?} by {other:?}");
+                }
+                copy(&page, &defaults, &mut changed);
+                assert_eq!(changed, defaults, "{setting:?}");
+            }
+        }
+    }
+
+    /// Row 427: a slider steps to its ends without wrapping, and any place
+    /// under the pointer is one of its steps.
+    #[test]
+    fn sliders_stop_at_their_ends_and_take_the_pointer() {
+        // A dead zone ends below its saturation, not at the slider's end.
+        let pair = |r: &Setting| matches!(r, Setting::Input(crate::input_options::Row::Tune(..)));
+        let sliders: Vec<Setting> =
+            rows().filter(|r| r.slider(&Values::defaults()).is_some() && !pair(r)).collect();
+        assert!(sliders.len() >= 9, "volumes, fields of view and feedback strengths: {sliders:?}");
+        for row in sliders {
+            let mut values = Values::defaults();
+            let mut places = vec![];
+            for _ in 0..60 {
+                row.step(&mut values, false);
+            }
+            assert_eq!(row.slider(&values), Some(0.), "{row:?}");
+            loop {
+                let at = row.slider(&values).unwrap();
+                if places.last() == Some(&at) {
+                    break;
+                }
+                places.push(at);
+                row.step(&mut values, true);
+            }
+            assert_eq!(places.last(), Some(&1.), "{row:?}");
+            for at in [0., 0.13, 0.5, 0.77, 1.] {
+                row.slide(&mut values, at);
+                let got = row.slider(&values).unwrap();
+                assert!(places.contains(&got), "{row:?} {at} -> {got}");
+                assert!((got - at).abs() <= 0.5 / (places.len() - 1) as f32 + 1e-5, "{row:?} {at} -> {got}");
+            }
+        }
+    }
+
+    #[test]
+    fn rows_grey_by_platform_and_by_other_settings() {
+        use crate::picture::Row as P;
         let phone = cfg!(target_os = "android");
-        assert_eq!(applies(VideoRow::DisplayMode), !phone);
-        assert_eq!(applies(VideoRow::WindowSize), !phone);
-        assert_eq!(applies(VideoRow::Refresh), phone);
-        assert!(applies(VideoRow::RenderHeight));
-        assert!(applies(VideoRow::PresentMode));
-        assert!(applies(VideoRow::Latency));
+        let mut values = Values::defaults();
+        let off = |values: &Values, setting: Setting| setting.off(values).is_some();
+        assert_eq!(off(&values, Setting::Video(VideoRow::DisplayMode)), phone);
+        assert_eq!(off(&values, Setting::Video(VideoRow::Refresh)), !phone);
+        assert!(!off(&values, Setting::Video(VideoRow::RenderHeight)));
+        assert!(off(&values, Setting::Picture(P::ToneMap)));
+        assert!(!off(&values, Setting::Picture(P::Tint)));
+        values.video.picture.track_grade = Some(false);
+        assert!(!off(&values, Setting::Picture(P::ToneMap)));
+        assert!(off(&values, Setting::Picture(P::Tint)));
+        values.video.window = Some(crate::settings::WindowMode::Fullscreen);
+        assert!(off(&values, Setting::Video(VideoRow::WindowSize)));
+        values.options.speakers = crate::voice_out::Speakers::Mono;
+        assert!(off(&values, Setting::Option(Field::Hrtf)));
+    }
+
+    /// Row 430's marker: rows that wait say so in the same place, and the
+    /// help ends with the same sentence.
+    #[test]
+    fn rows_that_wait_are_marked_alike() {
+        let labels = Labels::default();
+        let values = Values::defaults();
+        let context = Context::default();
+        let graphics = entries(Category::Graphics);
+        let at = graphics.iter().position(|e| *e == Entry::Row(Setting::Video(VideoRow::AntiAliasing))).unwrap();
+        let shown = page(Category::Graphics, at, &values, context, &labels);
+        assert_eq!(shown.lines[at].note, "next race");
+        assert!(shown.help.ends_with("Applies at the next race."), "{}", shown.help);
+        let latency = Setting::Video(VideoRow::Latency).line(&values, context, &labels, false);
+        assert_eq!(latency.note, "restart");
+        let aid = Setting::Aid(Aid::Traction);
+        assert_eq!(aid.applies(context), Applies::NextRace);
+        assert_eq!(aid.applies(Context { before_race: true, ..context }), Applies::Now);
+        for row in rows() {
+            let help = row.help(&labels);
+            assert!(!help.contains("Applies at"), "{row:?} says it twice: {help}");
+        }
+    }
+
+    #[test]
+    fn the_cursor_skips_headers_and_wraps() {
+        let page = entries(Category::Audio);
+        assert_eq!(first_row(&page), 1);
+        assert_eq!(step_row(&page, 3, false), 5, "over Output");
+        assert_eq!(step_row(&page, 5, true), 3);
+        assert_eq!(step_row(&page, 1, true), page.len() - 1);
+        assert_eq!(step_row(&page, page.len() - 1, false), 1);
     }
 }

@@ -1483,6 +1483,7 @@ impl Menu {
                     subtitle: crate::update::QUESTION.into(),
                     rows,
                     help: "Select: choose    Back: ask next time".into(),
+                    ..View::default()
                 };
             }
             return View {
@@ -1490,10 +1491,13 @@ impl Menu {
                 subtitle: l("pc_exit_prompt_subtitle", "Are you sure you wish to exit the game?"),
                 rows,
                 help: "Select: choose    Back: return to the menu".into(),
+                ..View::default()
             };
         }
         if self.page == Page::DriverAids {
-            return self.aids.view(labels);
+            let mut view = self.aids.view(labels);
+            view.help = crate::menu_panel::prompt_line(&view.prompts);
+            return view;
         }
         let rows = self
             .rows()
@@ -1592,6 +1596,7 @@ impl Menu {
             subtitle: format!("{} - {}", t.label, self.layout().venue),
             rows,
             help,
+            ..View::default()
         }
     }
 }

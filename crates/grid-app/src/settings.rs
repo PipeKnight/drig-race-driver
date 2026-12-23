@@ -339,7 +339,7 @@ impl Diagnostics {
             "menu_presses" => {
                 self.menu_presses = text();
                 if self.menu_presses.as_deref().is_some_and(|v| !crate::input::menu_presses_valid(v)) {
-                    return Err(format!("{key}: START,STEP,KEYS with KEYS of u d l r s b x p ."));
+                    return Err(format!("{key}: START,STEP,KEYS with KEYS of u d l r s b x y p ."));
                 }
             }
             "perf_test" => self.perf_test = text(),
@@ -1497,6 +1497,7 @@ pub fn with_items(text: &str, section: &str, owned: &[&str], line: String) -> St
         }
     }
     match end {
+        _ if line.is_empty() => {}
         Some(at) => out.insert(at, line),
         None => {
             out.push(format!("[{section}]"));
@@ -1677,6 +1678,68 @@ const TUNE_KEYS: [&str; 6] = [
     "brake_deadzone",
     "brake_saturation",
 ];
+
+/// The `[input]` keys of [`crate::input::Settings`].
+const INPUT_KEYS: [&str; 33] = [
+    "device",
+    "device_type",
+    "steering_deadzone",
+    "steering_saturation",
+    "accelerate_deadzone",
+    "accelerate_saturation",
+    "brake_deadzone",
+    "brake_saturation",
+    "touch",
+    "tilt",
+    "tilt_max_angle",
+    "tilt_neutral",
+    "tilt_smoothing",
+    "force_feedback",
+    "feedback_force",
+    "feedback_friction",
+    "feedback_effects",
+    "wheel_accelerate",
+    "wheel_brake",
+    "wheel_pedals",
+    "wheel_gear_up",
+    "wheel_gear_down",
+    "wheel_handbrake",
+    "wheel_view",
+    "wheel_gear1",
+    "wheel_gear2",
+    "wheel_gear3",
+    "wheel_gear4",
+    "wheel_gear5",
+    "wheel_gear6",
+    "wheel_gear_reverse",
+    "wheel_handbrake_axis",
+    "wheel_trace",
+];
+
+/// Saves the `[input]` settings in the settings file `path` (PC Settings >
+/// Controls, input_options.rs); a default leaves no key.
+pub fn save_input(path: &Path, input: &crate::input::Settings) -> Result<(), String> {
+    let old = match grid_formats::game_fs::read_to_string(path) {
+        Ok(text) => text.trim_start_matches('\u{feff}').to_owned(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let text = input.to_string();
+    let items: Vec<&str> = text.split(',').filter(|i| *i != "device=auto").collect();
+    let bindings = crate::bindings::Bindings::keys();
+    let owned: Vec<&str> = INPUT_KEYS.into_iter().chain(bindings.iter().map(String::as_str)).collect();
+    let new = with_items(&old, "input", &owned, items.join(" "));
+    // The result must still be a valid settings file with these settings.
+    let mut check = Settings::new();
+    check.apply(&new, path.parent().unwrap_or(Path::new(".")))?;
+    if check.input()? != *input {
+        return Err("saved input settings do not read back".into());
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    write_replacing(path, new).map_err(|e| format!("{}: {e}", path.display()))
+}
 
 /// Saves the pause menu's options in the settings file `path`
 /// (`<data dir>/settings.ini`), as the original autosaves its profile when
@@ -2015,6 +2078,34 @@ impl GridOption {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// PC Settings > Controls: only `[input]` changes, comments and the other
+    /// sections stay, and the defaults leave no key.
+    #[test]
+    fn input_settings_save_and_read_back() {
+        let dir = std::env::temp_dir().join(format!("drig-input-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.ini");
+        std::fs::write(&path, "[input]\ndevice=pad steering_deadzone=0.3 # mine\n[video]\nfps_limit = 60\n").unwrap();
+        let mut input = crate::input::Settings::parse("device=keyboard,feedback_force=7,force_feedback=off,bind_key_brake=T").unwrap();
+        save_input(&path, &input).unwrap();
+        let read = || {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let mut s = Settings::new();
+            s.apply(&text, &dir).unwrap();
+            (s.input().unwrap(), text)
+        };
+        let (back, text) = read();
+        assert_eq!(back, input);
+        assert!(text.contains("# mine") && text.contains("fps_limit = 60") && !text.contains("0.3"), "{text}");
+        input = Default::default();
+        save_input(&path, &input).unwrap();
+        let (back, text) = read();
+        assert_eq!(back, input);
+        assert!(!text.contains("device=") && !text.contains("feedback") && !text.contains("bind_"), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn write_replacing_swaps_the_file_and_leaves_no_temp() {

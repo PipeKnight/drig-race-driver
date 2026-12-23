@@ -243,6 +243,8 @@ const VIEW_CENTRE_Y: f32 = 307.908;
 const VIEW_HALF_HEIGHT: f32 = 475.861;
 /// `border_off` plays to this frame; `border_on` to 0 (0.3 s each).
 const BARS_OFF: f32 = 0.6667;
+/// The bars' place, under the settings pages, the warm-up cover and the fade.
+pub(crate) const BARS_Z: i32 = i32::MAX - 3;
 pub(crate) const BORDER_SECONDS: f32 = 0.3;
 
 /// A value keyed over time: linear between the keys, held outside them.
@@ -618,7 +620,7 @@ fn spawn(
                     height: percent(100.),
                     ..default()
                 },
-                GlobalZIndex(i32::MAX - 2),
+                GlobalZIndex(BARS_Z),
                 UiTargetCamera(camera),
                 Pickable::IGNORE,
             ))

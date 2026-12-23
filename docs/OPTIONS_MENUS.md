@@ -104,8 +104,9 @@ duplicates) is in the executable only: ActionMap save, assign and load at 0xADAA
   hidden, help line, sliding list, and the `info_item` prompts including button4 = reset to
   defaults.
 - Changes that need a restart follow `pc_restart_prompt`: say so on screen.
-- The original page look (glyph layouts in the front-end `.pssg` files) is row 424 and waits for
-  Codex.
+- The original page look is row 424: since the owner's decision of 2026-12-23 (Q69) the pages use
+  the original's fonts and row colours (menu_panel.rs `Look::Original`); the glyph layouts of the
+  front-end `.pssg` files are not drawn yet.
 
 ## Open questions
 

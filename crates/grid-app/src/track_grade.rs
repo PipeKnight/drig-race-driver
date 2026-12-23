@@ -172,6 +172,11 @@ impl TrackGrade {
             postprocess,
         }
     }
+
+    /// The player's tint, bloom and vignette switches (picture.rs).
+    pub fn set_postprocess(&mut self, postprocess: crate::graphics::PostprocessOptions) {
+        self.postprocess = postprocess;
+    }
 }
 
 #[derive(Component, Clone, Copy, PartialEq, ExtractComponent, ShaderType)]

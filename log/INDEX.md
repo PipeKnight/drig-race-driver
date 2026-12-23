@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1724](F1724.md) | 2026-12-23 | PC Settings pages |
+| [F1723](F1723.md) | 2026-12-23 | Controls and own keys in PC Settings |
 | [F1722](F1722.md) | 2026-12-23 | Rivals stay in the race at San Francisco and Spa; the avoid leak does not explain close driving |
 | [F1721](F1721.md) | 2026-12-23 | The race manager draws anew every race; Milan compared with ten races of the original |
 | [F1720](F1720.md) | 2026-12-22 | The AI field's start pace matches the original, row 258 |

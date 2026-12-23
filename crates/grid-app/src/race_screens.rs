@@ -87,6 +87,7 @@ pub(crate) fn install_player_screens(
     if windowed {
         transition::install(app, labels.get("loading"), transition::Start::Race);
     }
+    front_font::install(app, root);
     pause_menu::install(app, menu, labels);
     if let Err(error) = race_start::install_intro_panels(app, root, profile, driving) {
         warn!("Staged intro panels unavailable for {}: {error}", route.path());
@@ -114,6 +115,7 @@ pub(crate) fn install_player_screens(
             front_end::Video::from_settings(profile),
             from_menu && career_result.is_none(),
         );
+        input_options::install(app, root, input_settings, drive_touch.is_some());
     }
     // The original HUD and post-race screens (docs/RACE_HUD.md): the
     // OSD scene from the install when it loads, else plain panels.

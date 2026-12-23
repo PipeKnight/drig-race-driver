@@ -293,6 +293,11 @@ Differences from the original:
 
 ### 7.1 Settings (`[input]`)
 
+PC Settings > Controls sets `force_feedback` and the three strengths in the game, live while a race
+has force feedback running; a race started with it off gets it at the next race. PC Settings >
+Buttons and keys binds a wheel's axes and buttons (`bind_wheel_*`, [SETTINGS.md](SETTINGS.md)
+"PC Settings pages"); such a binding wins over the generic preset's keys below.
+
 | Key | Values | Original |
 |---|---|---|
 | `force_feedback` | `on` (default) / `off` | profile `forcefeedback` |

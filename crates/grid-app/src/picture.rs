@@ -5,10 +5,16 @@
 //! `--no-bloom`, `--no-vignette`, `--tone-map` and `--post-saturation`; the
 //! `[video]` keys here keep the same defaults (docs/SETTINGS.md). Like
 //! `tone_map`, they apply only to an ordinary race, never to captures, tools
-//! or probes, and a command-line flag wins. They apply at the next race.
+//! or probes, and a command-line flag wins. The look and the track grade
+//! apply at the next race, the others live where the running race has the
+//! part ([`Running`], row 430).
 
 use crate::front_end::cycle;
 use crate::graphics::Preset;
+use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::post_process::bloom::Bloom;
+use bevy::prelude::*;
+use bevy::render::view::ColorGrading;
 
 /// `[video] tone_map`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,40 +85,45 @@ pub enum Row {
 pub const ROWS: [(Row, &str, &str); 7] = [
     (
         Row::Look,
-        "Graphics",
-        "Enhanced: DRIG's fuller lighting, reflections and effects. Base: closer to the original's look and faster. Auto: Enhanced on the desktop, Base on phones (phones always use Base). Applies at the next race.",
+        "Graphics look",
+        "Enhanced: DRIG's fuller lighting, reflections and effects. Base: closer to the original's look and faster. Auto: Enhanced on the desktop, Base on phones (phones always use Base).",
     ),
     (
         Row::TrackGrade,
         "Track colour grade",
-        "On: each track's own colour grading from the original (Type2). Off: DRIG's plain grade, which allows the Tone mapping and Saturation below. Auto: on. Applies at the next race.",
+        "On: each track's own colour grading from the original (Type2). Off: DRIG's plain grade, which allows the Tone mapping and Saturation below. Auto: on.",
     ),
     (
         Row::Tint,
         "Colour tint",
-        "The warm tint of the track colour grade. Applies at the next race.",
+        "The warm tint of the track colour grade.",
     ),
     (
         Row::Bloom,
         "Bloom",
-        "The glow around bright lights and sky. Applies at the next race.",
+        "The glow around bright lights and sky.",
     ),
     (
         Row::Vignette,
         "Vignette",
-        "The darker corners of the picture. Applies at the next race.",
+        "The darker corners of the picture.",
     ),
     (
         Row::ToneMap,
         "Tone mapping",
-        "How bright light is fitted to the screen: AgX keeps colour in highlights, Reinhard is softer. Default: the graphics look's own. Only with the track colour grade off. Applies at the next race.",
+        "How bright light is fitted to the screen: AgX keeps colour in highlights, Reinhard is softer. Default: the graphics look's own.",
     ),
     (
         Row::Saturation,
         "Saturation",
-        "Colour strength after tone mapping; 1.0 leaves it unchanged. Only with the track colour grade off. Applies at the next race.",
+        "Colour strength after tone mapping; 1.0 leaves it unchanged.",
     ),
 ];
+
+/// A row's (row, label, help line).
+pub fn row(row: Row) -> &'static (Row, &'static str, &'static str) {
+    ROWS.iter().find(|r| r.0 == row).expect("every Picture row is listed")
+}
 
 const LOOKS: [Option<Preset>; 3] = [None, Some(Preset::Enhanced), Some(Preset::Baseline)];
 const GRADES: [Option<bool>; 3] = [None, Some(true), Some(false)];
@@ -167,6 +178,19 @@ impl Picture {
         ]
     }
 
+    /// Takes `row`'s value from `from` (Undo and reset to default).
+    pub fn copy(&mut self, row: Row, from: &Self) {
+        match row {
+            Row::Look => self.look = from.look,
+            Row::TrackGrade => self.track_grade = from.track_grade,
+            Row::Tint => self.tint = from.tint,
+            Row::Bloom => self.bloom = from.bloom,
+            Row::Vignette => self.vignette = from.vignette,
+            Row::ToneMap => self.tone_map = from.tone_map,
+            Row::Saturation => self.saturation = from.saturation,
+        }
+    }
+
     pub fn change(&mut self, row: Row, up: bool) {
         match row {
             Row::Look => self.look = cycle(&LOOKS, self.look, up),
@@ -180,13 +204,6 @@ impl Picture {
     }
 
     pub fn value(&self, row: Row) -> String {
-        let grade_only = |text: String| {
-            if self.track_grade == Some(false) {
-                text
-            } else {
-                format!("{text} (grade on)")
-            }
-        };
         match row {
             Row::Look if crate::mobile::enabled() => "Base (phone)".into(),
             Row::Look => match self.look {
@@ -201,13 +218,13 @@ impl Picture {
             Row::Tint => on_off(self.tint).into(),
             Row::Bloom => on_off(self.bloom).into(),
             Row::Vignette => on_off(self.vignette).into(),
-            Row::ToneMap => grade_only(match self.tone_map {
+            Row::ToneMap => match self.tone_map {
                 None => "Default".into(),
                 Some(ToneMap::AgX) => "AgX".into(),
                 Some(ToneMap::Reinhard) => "Reinhard".into(),
-            }),
+            },
             Row::Saturation => {
-                grade_only(self.saturation.map_or("Default".into(), |v| format!("{v:.1}")))
+                self.saturation.map_or("Default".into(), |v| format!("{v:.1}"))
             }
         }
     }
@@ -249,6 +266,110 @@ impl Picture {
     }
 }
 
+/// How the running race draws its picture, for the rows that change it live
+/// (row 430).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Running {
+    /// No race here, or a Base race without the track grade, whose camera has
+    /// none of the parts.
+    #[default]
+    Fixed,
+    /// The track colour grade (Type2).
+    Graded,
+    /// DRIG's own grade of the Enhanced look.
+    Authored,
+}
+
+impl Running {
+    pub fn live(self, row: Row) -> bool {
+        match row {
+            Row::Look | Row::TrackGrade => false,
+            Row::Tint | Row::Bloom => self != Self::Fixed,
+            Row::Vignette => self == Self::Graded,
+            Row::ToneMap | Row::Saturation => self == Self::Authored,
+        }
+    }
+}
+
+/// An ordinary race takes the picture rows live; the command line's own
+/// choices stay.
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct Live {
+    pub flags: crate::graphics::PostprocessOptions,
+    pub tone_flag: bool,
+    pub saturation_flag: bool,
+}
+
+/// The parts of a race that [`apply`] writes.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct Parts<'w, 's> {
+    commands: Commands<'w, 's>,
+    grades: Query<'w, 's, &'static mut crate::track_grade::TrackGrade>,
+    cameras: Query<
+        'w,
+        's,
+        (Entity, &'static mut ColorGrading, &'static mut Tonemapping),
+        With<crate::ViewerCamera>,
+    >,
+    flashback: Option<ResMut<'w, crate::flashback::Effects>>,
+    unfiltered: Option<Res<'w, crate::flashback::Unfiltered>>,
+}
+
+/// Applies the tint, bloom, vignette, tone mapping and saturation to the
+/// running race when they change.
+pub fn apply(
+    mut front: ResMut<crate::front_end::FrontEnd>,
+    live: Option<Res<Live>>,
+    settings: Option<Res<crate::graphics::Settings>>,
+    mut applied: Local<Option<Picture>>,
+    parts: Parts,
+) {
+    let (Some(live), Some(settings)) = (live, settings) else {
+        return;
+    };
+    let running = match (settings.saved_grade.is_some(), settings.enhanced()) {
+        (true, _) => Running::Graded,
+        (false, true) => Running::Authored,
+        (false, false) => Running::Fixed,
+    };
+    if front.picture_running != running {
+        front.picture_running = running;
+    }
+    let picture = front.video.picture;
+    if applied.replace(picture).is_none_or(|before| before == picture) || running == Running::Fixed {
+        return;
+    }
+    let Parts { mut commands, mut grades, mut cameras, flashback, unfiltered } = parts;
+    let mut options = live.flags;
+    picture.apply_postprocess(true, &mut options);
+    if let (Some(mut effects), Some(raw)) = (flashback, unfiltered) {
+        *effects = raw.0.filtered(options);
+    }
+    for mut grade in &mut grades {
+        grade.set_postprocess(options);
+    }
+    if running == Running::Authored {
+        for (camera, mut grading, mut tone) in &mut cameras {
+            (grading.global.temperature, grading.global.tint) = crate::graphics::authored_tint(options.no_tint);
+            if !live.saturation_flag {
+                grading.global.post_saturation = picture.saturation.unwrap_or(crate::graphics::AUTHORED_SATURATION);
+            }
+            if !live.tone_flag {
+                *tone = match picture.tone_map {
+                    Some(ToneMap::Reinhard) => Tonemapping::Reinhard,
+                    _ => Tonemapping::AgX,
+                };
+            }
+            if options.no_bloom {
+                commands.entity(camera).remove::<Bloom>();
+            } else {
+                commands.entity(camera).insert(crate::graphics::authored_bloom());
+            }
+        }
+    }
+    println!("{} event=live running={running:?}", picture.log_line(true));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -281,7 +402,7 @@ mod tests {
         assert_eq!((p.look, p.track_grade), (Some(Preset::Baseline), Some(false)));
         assert_eq!(p.value(Row::ToneMap), "AgX");
         assert_eq!(p.value(Row::Saturation), "0.6");
-        assert_eq!(Picture::default().value(Row::ToneMap), "Default (grade on)");
+        assert_eq!(Picture::default().value(Row::ToneMap), "Default");
 
         let text = crate::settings::with_keys("", "video", &p.keys());
         let mut s = crate::settings::Settings::new();

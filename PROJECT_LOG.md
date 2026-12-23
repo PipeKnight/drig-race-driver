@@ -206,6 +206,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1724](log/F1724.md) | 2026-12-23 | PC Settings pages |
+| [F1723](log/F1723.md) | 2026-12-23 | Controls and own keys in PC Settings |
 | [F1722](log/F1722.md) | 2026-12-23 | Rivals stay in the race at San Francisco and Spa; the avoid leak does not explain close driving |
 | [F1721](log/F1721.md) | 2026-12-23 | The race manager draws anew every race; Milan compared with ten races of the original |
 | [F1720](log/F1720.md) | 2026-12-22 | The AI field's start pace matches the original, row 258 |
@@ -264,8 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1667](log/F1667.md) | 2026-12-22 | Race progress follows the route's gates |
 | [F1666](log/F1666.md) | 2026-12-22 | push_main numbers backlog rows, merges symbols.tsv and keeps the queue place |
 | [F1665](log/F1665.md) | 2026-12-22 | Reused car copies give no gain in the staged step and contact force |
-| [F1664](log/F1664.md) | 2026-12-22 | Player dents write positions and normals in place |
-| [F1663](log/F1663.md) | 2026-12-22 | Pack crowd cards per cell in parallel |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

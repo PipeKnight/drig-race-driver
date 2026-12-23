@@ -63,6 +63,7 @@ pub enum Action {
     MenuSelect,
     MenuBack,
     MenuButton3,
+    MenuButton4,
     ReplayRewind,
     ReplayFastForward,
     ReplayPause,
@@ -85,7 +86,7 @@ pub enum Action {
     FeViewTweakDown,
 }
 
-pub const ACTIONS: usize = 46;
+pub const ACTIONS: usize = 47;
 
 const ALL: [Action; ACTIONS] = {
     use Action::*;
@@ -120,6 +121,7 @@ const ALL: [Action; ACTIONS] = {
         MenuSelect,
         MenuBack,
         MenuButton3,
+        MenuButton4,
         ReplayRewind,
         ReplayFastForward,
         ReplayPause,
@@ -171,6 +173,7 @@ const NAMES: [&str; ACTIONS] = [
     "Menu Select",
     "Menu Back",
     "Menu Button3",
+    "Menu Button4",
     "Replay Rewind",
     "Replay Fast Forward",
     "Replay Pause",
@@ -320,9 +323,13 @@ impl ActionMap {
         });
     }
 
-    #[cfg(test)]
-    pub fn bindings(&self, action: Action) -> &[Binding] {
+    /// `action`'s bindings (bindings.rs).
+    pub fn of(&self, action: Action) -> &[Binding] {
         &self.bindings[action as usize]
+    }
+
+    pub fn of_mut(&mut self, action: Action) -> &mut Vec<Binding> {
+        &mut self.bindings[action as usize]
     }
 
     /// The prototype's keyboard keys with the calibrations of the original
@@ -332,7 +339,7 @@ impl ActionMap {
     /// the original (F349; C looked back before); Delete and PageDown look left
     /// and right (preset 0). Pause is Escape as in the
     /// original, with P kept as before. The menu keys are preset 0's: arrows
-    /// and numpad 4/6/8/2, Enter, Escape, Ctrl (Button3). The phone's
+    /// and numpad 4/6/8/2, Enter, Escape, Ctrl (Button3), Shift (Button4). The phone's
     /// system Back key ([`ANDROID_BACK`]) is a second Escape: Pause, Menu
     /// Back and Replay Exit, so every screen's one-step-back works by it.
     pub fn keyboard() -> Self {
@@ -382,6 +389,7 @@ impl ActionMap {
                 &[KeyCode::ControlLeft, KeyCode::ControlRight],
                 button,
             ),
+            (MenuButton4, &[KeyCode::ShiftLeft, KeyCode::ShiftRight], button),
         ] {
             for key in keys {
                 map.bind(action, Source::Key(*key), calibration);
@@ -619,7 +627,7 @@ fn wheel_axis(name: &str) -> Option<u8> {
 
 /// A wheel source's raw value from the device state; `None` for an axis the device lacks.
 #[cfg(windows)]
-fn wheel_raw(state: &crate::force_feedback::windows::WheelState, source: Source) -> Option<f32> {
+pub fn wheel_raw(state: &crate::force_feedback::windows::WheelState, source: Source) -> Option<f32> {
     match source {
         Source::WheelAxis(i) => state.axes.get(usize::from(i)).copied().flatten(),
         Source::WheelButton(b) => Some(f32::from(u8::from(state.buttons >> b & 1 != 0))),
@@ -698,7 +706,7 @@ pub struct Actions {
     /// Which connected gamepads may drive.
     pads: Pads,
     state: [State; ACTIONS],
-    menu_down: [u8; 2],
+    menu_down: [u8; 3],
     menu_device: MenuDevice,
     /// A DirectInput wheel is bound (its sources read the device thread's state).
     wheel: bool,
@@ -718,6 +726,8 @@ pub(crate) enum MenuDevice {
     #[default]
     Keyboard,
     Gamepad,
+    Mouse,
+    Touch,
 }
 
 impl Actions {
@@ -726,7 +736,7 @@ impl Actions {
             map,
             pads,
             state: [State::default(); ACTIONS],
-            menu_down: [0; 2],
+            menu_down: [0; 3],
             menu_device: MenuDevice::Keyboard,
             wheel: false,
             wheel_armed: false,
@@ -753,8 +763,8 @@ impl Actions {
     /// nothing: value 0, not down, no edge), so a lost or not yet neutral wheel reads released
     /// instead of B7C120's idle raw, which is full for an inverted pedal.
     fn update_with(&mut self, raw: impl Fn(Source) -> Option<f32>, wheel: bool) {
-        let mut menu_down = [0; 2];
-        let menu = Action::MenuLeft as usize..=Action::MenuBack as usize;
+        let mut menu_down = [0; 3];
+        let menu = Action::MenuLeft as usize..=Action::MenuButton4 as usize;
         for (index, (bindings, state)) in self.map.bindings.iter().zip(&mut self.state).enumerate() {
             let mut value = 0f32;
             let mut down = false;
@@ -767,6 +777,7 @@ impl Actions {
                     let device = match binding.source {
                         Source::Key(_) => Some(0),
                         Source::PadButton(_) | Source::PadAxis(_) => Some(1),
+                        Source::Touch(_) => Some(2),
                         _ => None,
                     };
                     if let Some(device) = device {
@@ -785,9 +796,11 @@ impl Actions {
         }
         // Compare per-device edges before merging bindings. A held key
         // must not mask a newly pressed pad button for the same action.
-        match (menu_down[0] & !self.menu_down[0] != 0, menu_down[1] & !self.menu_down[1] != 0) {
-            (true, false) => self.menu_device = MenuDevice::Keyboard,
-            (false, true) => self.menu_device = MenuDevice::Gamepad,
+        let new: [bool; 3] = std::array::from_fn(|i| menu_down[i] & !self.menu_down[i] != 0);
+        match new {
+            [true, false, false] => self.menu_device = MenuDevice::Keyboard,
+            [false, true, false] => self.menu_device = MenuDevice::Gamepad,
+            [false, false, true] => self.menu_device = MenuDevice::Touch,
             _ => {}
         }
         self.menu_down = menu_down;
@@ -795,6 +808,12 @@ impl Actions {
 
     pub(crate) fn menu_device(&self) -> MenuDevice {
         self.menu_device
+    }
+
+    /// The pointer used a menu (menu_panel.rs); a key or pad button takes
+    /// the prompts back.
+    pub(crate) fn point_menu(&mut self, device: MenuDevice) {
+        self.menu_device = device;
     }
 
     /// AUTHORED wheel loss handling (the original keeps reading a lost device's last state): with
@@ -870,6 +889,19 @@ impl Actions {
         self.map.bindings[action as usize]
             .first()
             .map(|b| b.calibration)
+    }
+
+    pub fn map(&self) -> &ActionMap {
+        &self.map
+    }
+
+    /// Takes `new`'s bindings; what is held stays held, so the press that
+    /// changed a setting is not a new one.
+    pub fn rebind(&mut self, new: Self) {
+        self.map = new.map;
+        self.pads = new.pads;
+        self.wheel = new.wheel;
+        self.trace = new.trace;
     }
 
     /// [`ActionMap::calibrate`] on the live map (the pause menu's Advanced).
@@ -1175,6 +1207,7 @@ fn menu_press(t: f32, script: &str) -> Option<Action> {
         's' => Some(MenuSelect),
         'b' => Some(MenuBack),
         'x' => Some(MenuButton3),
+        'y' => Some(MenuButton4),
         'p' => Some(Pause),
         _ => None,
     }
@@ -1190,7 +1223,7 @@ fn menu_script(script: &str) -> Option<(f32, f32, &str)> {
 
 /// A `menu_presses` value [`menu_press`] can run.
 pub(crate) fn menu_presses_valid(script: &str) -> bool {
-    menu_script(script).is_some_and(|(_, _, keys)| keys.chars().all(|c| "udlrsbxp.".contains(c)))
+    menu_script(script).is_some_and(|(_, _, keys)| keys.chars().all(|c| "udlrsbxyp.".contains(c)))
 }
 
 /// Bevy's default stick dead zone (+-0.05), change threshold (0.01) and
@@ -1294,6 +1327,8 @@ pub struct Settings {
     pub feedback: [Option<u8>; 3],
     /// The AUTHORED generic wheel preset's axes and buttons.
     pub wheel: WheelKeys,
+    /// The player's own keys and buttons (`bind_*`, bindings.rs).
+    pub bindings: crate::bindings::Bindings,
 }
 
 /// `[input]` keys of the AUTHORED generic wheel preset ([`ActionMap::generic_wheel`]); `None`
@@ -1477,7 +1512,10 @@ impl Settings {
                         }
                     }
                 }
-                _ => return Err(format!("unknown input setting `{key}`")),
+                _ => match settings.bindings.parse_item(&key, &value) {
+                    Some(result) => result?,
+                    None => return Err(format!("unknown input setting `{key}`")),
+                },
             }
         }
         Ok(settings)
@@ -1635,6 +1673,9 @@ impl std::fmt::Display for Settings {
         if let Some(v) = w.trace {
             write!(f, ",wheel_trace={}", on(v))?;
         }
+        for item in self.bindings.items() {
+            write!(f, ",{item}")?;
+        }
         Ok(())
     }
 }
@@ -1672,6 +1713,7 @@ pub fn load(
         Some(w) => format!("{pad} wheel={w}"),
         None => pad,
     };
+    settings.bindings.apply(&mut map);
     settings.tune(&mut map)?;
     let mut actions = Actions::new(map, settings.pads());
     actions.wheel = wheel.is_some();
@@ -1817,7 +1859,7 @@ mod tests {
     fn digital_keys_give_exact_zero_and_one_for_every_keyboard_calibration() {
         let map = ActionMap::keyboard();
         for action in ALL {
-            for b in map.bindings(action) {
+            for b in map.of(action) {
                 assert_eq!(b.calibration.value(0.).to_bits(), 0f32.to_bits());
                 assert_eq!(b.calibration.value(1.).to_bits(), 1f32.to_bits());
             }
@@ -2047,12 +2089,12 @@ mod tests {
         let (map, unknown) = ActionMap::pad(&preset);
         assert_eq!(unknown, ["win_con_xi_buttonTurbo"]);
         assert_eq!(
-            map.bindings(Action::Accelerate)[0].source,
+            map.of(Action::Accelerate)[0].source,
             Source::PadButton(GamepadButton::RightTrigger2)
         );
-        assert_eq!(map.bindings(Action::Gear1)[0].source, Source::Unmapped);
-        assert!(map.bindings(Action::Pause).is_empty());
-        let steer = map.bindings(Action::SteerRight)[0].calibration;
+        assert_eq!(map.of(Action::Gear1)[0].source, Source::Unmapped);
+        assert!(map.of(Action::Pause).is_empty());
+        let steer = map.of(Action::SteerRight)[0].calibration;
         assert_eq!(
             (steer.kind, steer.dead_zone, steer.saturation),
             (BiUpper, 0.2, 1.)
@@ -2077,7 +2119,7 @@ mod tests {
         let settings = Settings::parse("steering_deadzone=0").unwrap();
         let mut tuned = map.clone();
         settings.tune(&mut tuned).unwrap();
-        let steer = tuned.bindings(Action::SteerRight)[0].calibration;
+        let steer = tuned.of(Action::SteerRight)[0].calibration;
         assert_eq!((steer.dead_zone, steer.saturation), (0., 1.));
         let mut actions = Actions::new(tuned, Pads::Any);
         actions.update(pad(0.6));
@@ -2119,7 +2161,7 @@ mod tests {
         assert!(x > 0.99 && y > 0.99, "{x} {y}");
         // The keyboard preset leaves them unmapped.
         let keys = ActionMap::keyboard();
-        assert!(keys.bindings(Action::FeViewTweakLeft).is_empty());
+        assert!(keys.of(Action::FeViewTweakLeft).is_empty());
     }
 
     #[test]
@@ -2241,7 +2283,7 @@ mod tests {
         // Without tilt there are no steering bindings.
         assert!(
             ActionMap::touch(false)
-                .bindings(Action::SteerLeft)
+                .of(Action::SteerLeft)
                 .is_empty()
         );
     }
@@ -2281,7 +2323,7 @@ mod tests {
             load(std::path::Path::new(&root), &Settings::default(), false).unwrap();
         assert_eq!(actions.pads, Pads::Recognised);
         assert_eq!(pad, "actionMapPreset4");
-        let left = actions.map.bindings(Action::SteerLeft);
+        let left = actions.map.of(Action::SteerLeft);
         // Keyboard Left/A, then the pad's left stick and D-pad.
         assert_eq!(left.len(), 4);
         assert_eq!(left[2].source, Source::PadAxis(GamepadAxis::LeftStickX));
@@ -2290,15 +2332,15 @@ mod tests {
             (BiLower, 0.2)
         );
         assert_eq!(
-            actions.map.bindings(Action::Accelerate)[2].source,
+            actions.map.of(Action::Accelerate)[2].source,
             Source::PadButton(GamepadButton::RightTrigger2)
         );
         assert_eq!(
-            actions.map.bindings(Action::Handbrake)[1].source,
+            actions.map.of(Action::Handbrake)[1].source,
             Source::PadButton(GamepadButton::East)
         );
         assert_eq!(
-            actions.map.bindings(Action::GearUp)[1].source,
+            actions.map.of(Action::GearUp)[1].source,
             Source::PadButton(GamepadButton::South)
         );
         let (keyboard, off) = load(
@@ -2430,8 +2472,8 @@ mod tests {
         assert_eq!(missing, ["axisSlider0"]);
         // Defaults bind no gear buttons and no handbrake axis.
         let (map, _) = ActionMap::generic_wheel(&WheelKeys::default(), |_| true);
-        assert!(map.bindings(Action::Gear1).is_empty() && map.bindings(Action::GearReverse).is_empty());
-        assert_eq!(map.bindings(Action::Handbrake).len(), 1);
+        assert!(map.of(Action::Gear1).is_empty() && map.of(Action::GearReverse).is_empty());
+        assert_eq!(map.of(Action::Handbrake).len(), 1);
     }
 
     #[test]

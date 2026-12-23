@@ -425,7 +425,7 @@ The port adds a setting as an AUTHORED deviation, like the mouse look:
   - bonnet: the other Mounted views (bonnet, bumper, their reverses);
   - chase: the Chase views.
 - Defaults (`camera::Fov::DEFAULT`): the cockpit +10° (`COCKPIT_FOV`): 58° instead of 48° on most cars, about 83° horizontally at 16:10 instead of 71° (16:9: 89° instead of 77°); the bonnet and chase groups keep the original's values (offset 0 returns the file value bit for bit).
-- The Video screen has three rows (Cockpit view FOV, Bonnet and bumper FOV, Chase view FOV) in steps of 5° from −10 to +30; they apply at once and are saved with the screen.
+- PC Settings > Graphics has three sliders (Cockpit view FOV, Bonnet and bumper FOV, Chase view FOV) in steps of 5° from −10 to +30; they apply at once and are saved when the settings are left.
 - `Cameras::frame` applies the offset to each view's shot, so Change View blends between the set FOVs; the replay's in-car views use the same offset (`replay.rs`), its director cameras keep theirs. The result is kept within 10°..150°.
 - Everything that scales with the FOV (the car and driver level of detail, the ornament cut) follows the drawn FOV, as in the original.
 

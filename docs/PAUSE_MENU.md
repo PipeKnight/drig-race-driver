@@ -227,7 +227,7 @@ Restart darkening (2026-11-10, `pause_menu.rs` `RESTART_DARKEN`, `restart_veil`)
 `*_st_*_optionsscreen` has a link to an `*_st_*_autosave` state [D]. The port does the same.
 Leaving Sound Setup, Screen Setup or Advanced (Back) returns `Command::Save`, and the app writes
 the options to `<data dir>/settings.ini` (`settings::save_options`), the same file the Driver Aids
-and Video screens use:
+and PC Settings pages use:
 - `[sound] effects`;
 - `[osd] lap_timer / position / minimap / dials / speed_units`;
 - after Advanced only, the six `[input]` `*_deadzone` / `*_saturation` items.

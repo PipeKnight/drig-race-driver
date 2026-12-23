@@ -18,7 +18,9 @@
 //! - The race is held while the front end is open; keys and pad, and on a
 //!   phone the touch menu zones, navigate it (P11).
 use crate::input::Actions;
-use crate::pause_menu::{Labels, Nav, Repeat, View};
+use crate::menu_panel::{Key, Kind, Line, Look, Owner, Page, Painter, Pointer, Prompt};
+use crate::pause_menu::{Labels, Nav, Options, Repeat, View};
+use crate::pc_settings::{self, Category, Context, Entry, Setting, Values};
 use crate::refresh_pace::{Limit, Mode};
 use crate::render_scale::RenderHeight;
 use bevy::prelude::*;
@@ -29,17 +31,14 @@ use grid_tools::source_vehicle::assists::{Assists, Level, Transmission};
 pub enum Screen {
     RaceOptions,
     DriverAids,
-    Video,
     PerfTest,
-    /// The original's PC "Advanced Settings" graphics screen (row 92).
-    AdvancedGraphics,
-    /// The look, colour grade and post-process options (picture.rs, rows
-    /// 400-402).
-    Picture,
     /// The PC Settings hub (pc_settings.rs, row 423).
     PcSettings,
-    /// PC Settings > Display.
-    Display,
+    /// One of its categories.
+    Settings(Category),
+    /// The question before a reset to default: the category's, or of
+    /// everything (row 429).
+    Reset(Option<Category>),
 }
 
 /// Race Options items [D `event_options` itemflow, the ported subset].
@@ -47,10 +46,10 @@ pub enum Screen {
 pub enum Item {
     PerfTest,
     DriverAids,
-    Video,
+    Settings,
     Race,
 }
-/// Video is AUTHORED (F390); its strings are not in the game's language file,
+/// PC Settings is AUTHORED; its strings are not in the game's language file,
 /// so the labels fall back to the plain English ids. Performance test (AUTHORED
 /// diagnostics, `perf_test`) comes first, so Go To Race stays the default and
 /// last item.
@@ -66,9 +65,9 @@ const ITEMS: [(Item, &str, &str); 4] = [
         "help_info_event_options_driver_aids_button",
     ),
     (
-        Item::Video,
-        "Video",
-        "Frame-rate counter, render resolution, vsync and refresh rate (this port's options).",
+        Item::Settings,
+        pc_settings::TITLE,
+        "Display, graphics, performance, sound and the other options of this port.",
     ),
     (
         Item::Race,
@@ -85,7 +84,7 @@ pub enum Aid {
     Brake,
     Steering,
 }
-const AIDS: [(Aid, &str, &str); 4] = [
+pub(crate) const AIDS: [(Aid, &str, &str); 4] = [
     (
         Aid::Traction,
         "driver_aids_traction_control_toggle_title",
@@ -107,6 +106,53 @@ const AIDS: [(Aid, &str, &str); 4] = [
         "help_info_driver_aids_steering_toggle",
     ),
 ];
+
+impl Aid {
+    pub(crate) fn row(self) -> &'static (Aid, &'static str, &'static str) {
+        AIDS.iter().find(|a| a.0 == self).expect("every aid is listed")
+    }
+
+    pub(crate) fn step(self, v: &mut Assists, up: bool) {
+        match self {
+            Aid::Traction => v.traction_control = v.traction_control.step(up),
+            Aid::Brake => v.braking_assist = v.braking_assist.step(up),
+            Aid::Steering => v.stability_control = !v.stability_control,
+            Aid::Gearbox => {
+                v.transmission = match v.transmission {
+                    Transmission::Automatic => Transmission::Manual,
+                    Transmission::Manual => Transmission::Automatic,
+                };
+            }
+        }
+    }
+
+    pub(crate) fn copy(self, from: &Assists, to: &mut Assists) {
+        match self {
+            Aid::Traction => to.traction_control = from.traction_control,
+            Aid::Brake => to.braking_assist = from.braking_assist,
+            Aid::Steering => to.stability_control = from.stability_control,
+            Aid::Gearbox => to.transmission = from.transmission,
+        }
+    }
+
+    pub(crate) fn value(self, v: &Assists, labels: &Labels) -> String {
+        let l = |id: &str| labels.get(id).to_owned();
+        let level = |v: Level| match v.percent() {
+            100 => l("on_off_on"),
+            0 => l("on_off_off"),
+            p => format!("{p}%"),
+        };
+        match self {
+            Aid::Traction => level(v.traction_control),
+            Aid::Brake => level(v.braking_assist),
+            Aid::Steering => l(if v.stability_control { "on_off_on" } else { "on_off_off" }),
+            Aid::Gearbox => l(match v.transmission {
+                Transmission::Automatic => "transmission_automatic",
+                Transmission::Manual => "transmission_manual",
+            }),
+        }
+    }
+}
 
 /// The Driver Assists page can edit a setup without a live race. Its caller
 /// owns the surrounding page, settings persistence and application to the car.
@@ -132,18 +178,7 @@ impl DriverAids {
             self.row = (self.row + 1) % n;
         }
         if nav.left || nav.right {
-            let v = &mut self.values;
-            match AIDS[self.row].0 {
-                Aid::Traction => v.traction_control = v.traction_control.step(nav.right),
-                Aid::Brake => v.braking_assist = v.braking_assist.step(nav.right),
-                Aid::Steering => v.stability_control = !v.stability_control,
-                Aid::Gearbox => {
-                    v.transmission = match v.transmission {
-                        Transmission::Automatic => Transmission::Manual,
-                        Transmission::Manual => Transmission::Automatic,
-                    };
-                }
-            }
+            AIDS[self.row].0.step(&mut self.values, nav.right);
         }
         if nav.button3 {
             self.values = self.undo;
@@ -169,12 +204,6 @@ impl DriverAids {
 
     pub(crate) fn view(&self, labels: &Labels) -> View {
         let l = |id: &str| labels.get(id).to_owned();
-        let level = |v: Level| match v.percent() {
-            100 => l("on_off_on"),
-            0 => l("on_off_off"),
-            p => format!("{p}%"),
-        };
-        let v = &self.values;
         View {
             title: l("driver_aids_screen_title"),
             subtitle: match AIDS[self.row].2 {
@@ -184,26 +213,21 @@ impl DriverAids {
             rows: AIDS
                 .iter()
                 .enumerate()
-                .map(|(i, (aid, id, _))| {
-                    let value = match aid {
-                        Aid::Traction => level(v.traction_control),
-                        Aid::Brake => level(v.braking_assist),
-                        Aid::Steering => l(if v.stability_control { "on_off_on" } else { "on_off_off" }),
-                        Aid::Gearbox => l(match v.transmission {
-                            Transmission::Automatic => "transmission_automatic",
-                            Transmission::Manual => "transmission_manual",
-                        }),
-                    };
-                    (l(id), value, true, i == self.row)
-                })
+                .map(|(i, (aid, id, _))| (l(id), aid.value(&self.values, labels), true, i == self.row))
                 .collect(),
-            help: format!(
-                "Left/Right: change    Esc/B: {}    Ctrl/X: {}",
-                l("default_buttontext_back"),
-                l("default_buttontext_undo")
-            ),
+            prompts: change_prompts(labels, l("default_buttontext_undo")),
+            ..View::default()
         }
     }
+}
+
+/// The prompts of a page whose rows change left and right.
+fn change_prompts(labels: &Labels, button3: String) -> Vec<Prompt> {
+    vec![
+        Prompt::new(Key::Change, "Change"),
+        Prompt::new(Key::Back, labels.get("default_buttontext_back")),
+        Prompt::new(Key::Button3, button3),
+    ]
 }
 
 /// Performance test rows (AUTHORED diagnostics, `perf_test`): On = that part is
@@ -244,9 +268,8 @@ const PERF_ROWS: [(PerfRow, &str, &str); 14] = [
     (PerfRow::Empty, "Whole scene", "Off: only your car is drawn."),
 ];
 
-/// Video screen (AUTHORED, F390: GRID's PC version has its own graphics
-/// options, not ported; this screen sets the port's `[osd] fps` and `[video]`
-/// keys so they can be changed on a phone).
+/// The port's own video settings (`[osd] fps`, `[video]`, `[camera]`) and the
+/// original's detail preset; pc_settings.rs puts them on its pages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VideoRow {
     Fps,
@@ -263,17 +286,15 @@ pub enum VideoRow {
     Pacing,
     /// `[video] anti_aliasing`: SMAA, DLAA and DLSS (row 396).
     AntiAliasing,
-    /// Opens the Picture screen (picture.rs).
-    Picture,
     CockpitFov,
     BonnetFov,
     ChaseFov,
     /// The original's `graphicsDetail` preset (row 92).
     Detail,
-    /// Opens the Advanced Settings screen (row 92).
-    Advanced,
 }
-const VIDEO_ROWS: [(VideoRow, &str, &str); 16] = [
+/// (row, label, help line); the help says what the row does, the page adds
+/// when it applies.
+pub(crate) const VIDEO_ROWS: [(VideoRow, &str, &str); 14] = [
     (
         VideoRow::Fps,
         "FPS counter",
@@ -282,89 +303,79 @@ const VIDEO_ROWS: [(VideoRow, &str, &str); 16] = [
     (
         VideoRow::DisplayMode,
         "Display mode",
-        "Windowed, or Full screen: borderless over the whole display the game starts on. No effect on phones. Applies at the next race and the next start.",
+        "Windowed, or Full screen: borderless over the whole display the game starts on.",
     ),
     (
         VideoRow::WindowSize,
         "Window size",
-        "The window's size when windowed (full screen always takes the display's). Default: 1280x800. No effect on phones. Applies at the next race and the next start.",
+        "The window's size when windowed. Default: 1280x800.",
     ),
     (
         VideoRow::RenderHeight,
         "Render height",
-        "How many pixel rows the 3D picture is drawn with before it is stretched to the screen. Fewer rows: faster, softer. Native: the full screen. Auto: fewer rows only while frames run late (phone 480-720, desktop down to half the screen). Applies at once.",
+        "How many pixel rows the 3D picture is drawn with before it is stretched to the screen. Fewer rows: faster, softer. Native: the full screen. Auto: fewer rows only while frames run late (phone 480-720, desktop down to half the screen).",
     ),
     (
         VideoRow::PresentMode,
         "Present mode",
-        "Fifo: classic vsync, no tearing; a late frame waits for the next refresh (60 can drop to 30). Auto vsync: a late frame is shown at once, with possible tearing. Auto no vsync: no waiting at all. Applies at once.",
+        "Fifo: classic vsync, no tearing; a late frame waits for the next refresh (60 can drop to 30). Auto vsync: a late frame is shown at once, with possible tearing. Auto no vsync: no waiting at all.",
     ),
     (
         VideoRow::Refresh,
         "Refresh rate",
-        "Asks Android for this screen refresh rate (a hint the phone may ignore). System: let the phone decide. No effect on the desktop. Applies at once.",
+        "Asks Android for this screen refresh rate (a hint the phone may ignore). System: let the phone decide.",
     ),
     (
         VideoRow::Latency,
         "Frame latency",
-        "Frames prepared ahead of the screen. 1: less input lag; 3: smoother when frames are uneven. Default is 2. Applies at the next start.",
+        "Frames prepared ahead of the screen. 1: less input lag; 3: smoother when frames are uneven. Default is 2.",
     ),
     (
         VideoRow::FpsLimit,
         "Frame rate limit",
-        "Holds the frame rate at or below this number. Below refresh: a few frames under the screen's rate, for G-Sync and FreeSync screens, so frames never wait for vsync. Off: no limit. Applies at once.",
+        "Holds the frame rate at or below this number. Below refresh: a few frames under the screen's rate, for G-Sync and FreeSync screens, so frames never wait for vsync. Off: no limit.",
     ),
     (
         VideoRow::Pacing,
         "Refresh pacing",
-        "On: when frames cannot keep up with the screen, holds them to an even share of its rate (165 Hz: 82.5, 55) instead of an uneven mix. Off: frames are shown as they come, best with G-Sync or FreeSync. Auto: on for phones and Macs, off on Windows and Linux. Applies at once.",
+        "On: when frames cannot keep up with the screen, holds them to an even share of its rate (165 Hz: 82.5, 55) instead of an uneven mix. Off: frames are shown as they come, best with G-Sync or FreeSync. Auto: on for phones and Macs, off on Windows and Linux.",
     ),
     (
         VideoRow::AntiAliasing,
         "Anti-aliasing",
-        "How edges are smoothed. Auto uses DLAA on supported RTX cards and SMAA otherwise. Choose SMAA to keep it on any GPU. DLSS renders fewer pixels and rebuilds the full picture. Multisampling must be enabled in Advanced Settings. Applies at the next race.",
-    ),
-    (
-        VideoRow::Picture,
-        "Picture",
-        "The graphics look (Enhanced or Base), the track colour grade, its tint, bloom and vignette, tone mapping and saturation. Applies at the next race.",
+        "How edges are smoothed. Auto uses DLAA on supported RTX cards and SMAA otherwise. Choose SMAA to keep it on any GPU. DLSS renders fewer pixels and rebuilds the full picture. Needs Multisampling on.",
     ),
     (
         VideoRow::CockpitFov,
         "Cockpit view FOV",
-        "Degrees added to the car's original field of view in the cockpit view and its look-back (up and down; the sides follow the screen shape). Default +10: wider than the original. Applies at once.",
+        "Degrees added to the car's original field of view in the cockpit view and its look-back (up and down; the sides follow the screen shape). Default +10: wider than the original.",
     ),
     (
         VideoRow::BonnetFov,
         "Bonnet and bumper FOV",
-        "Degrees added to the car's original field of view in the bonnet and bumper views. Default: Original. Applies at once.",
+        "Degrees added to the car's original field of view in the bonnet and bumper views. Default: Original.",
     ),
     (
         VideoRow::ChaseFov,
         "Chase view FOV",
-        "Degrees added to the car's original field of view in the chase views. Default: Original. Applies at once.",
+        "Degrees added to the car's original field of view in the chase views. Default: Original.",
     ),
     (
         VideoRow::Detail,
         "pc_gfx_title_overall",
-        "The original's graphics detail preset: it sets every Advanced Settings option. Custom: the options match no preset (this port's default). Applies at the next race.",
-    ),
-    (
-        VideoRow::Advanced,
-        "pc_gfx_goto_adv_screen",
-        "The original's advanced graphics options, each set on its own. Applies at the next race.",
+        "The original's graphics detail preset: it sets every option from Multisampling to Trees below. Custom: the options match no preset (this port's default).",
     ),
 ];
 
-/// A Video screen row's (row, label, help line).
-fn video_row(row: VideoRow) -> &'static (VideoRow, &'static str, &'static str) {
+pub(crate) fn video_row(row: VideoRow) -> &'static (VideoRow, &'static str, &'static str) {
     VIDEO_ROWS.iter().find(|r| r.0 == row).expect("every Video row is listed")
 }
 
-/// The Advanced Settings screen's help line (AUTHORED: the port's own).
-const ADVANCED_HELP: &str = "Applies at the next race. Options the original has but this port does not draw differently yet are not listed (docs/GRAPHICS_OPTIONS.md).";
+/// Help for the original's advanced graphics options (AUTHORED: the port's
+/// own; docs/GRAPHICS_OPTIONS.md lists what is not ported).
+pub(crate) const ADVANCED_HELP: &str = "One of the original's advanced graphics options.";
 
-/// The FOV offsets the Video screen steps through (the settings file takes
+/// The FOV offsets the sliders step through (the settings file takes
 /// any whole degree in `camera::Fov::RANGE`).
 const FOV_STEPS: [i32; 9] = [-10, -5, 0, 5, 10, 15, 20, 25, 30];
 
@@ -527,17 +538,51 @@ impl Video {
         keys
     }
 
-    /// PC Settings > Display's Undo: its rows only, back to `from`.
-    fn undo_display(&mut self, from: &Video) {
-        self.window = from.window;
-        self.window_size = from.window_size;
-        self.render_height = from.render_height;
-        self.present_mode = from.present_mode;
-        self.refresh_hz = from.refresh_hz;
-        self.frame_latency = from.frame_latency;
+    /// Takes `row`'s value from `from` (Undo and reset to default).
+    pub(crate) fn copy(&mut self, row: VideoRow, from: &Video) {
+        match row {
+            VideoRow::Fps => self.fps = from.fps,
+            VideoRow::DisplayMode => self.window = from.window,
+            VideoRow::WindowSize => self.window_size = from.window_size,
+            VideoRow::RenderHeight => self.render_height = from.render_height,
+            VideoRow::PresentMode => self.present_mode = from.present_mode,
+            VideoRow::Refresh => self.refresh_hz = from.refresh_hz,
+            VideoRow::Latency => self.frame_latency = from.frame_latency,
+            VideoRow::FpsLimit => self.fps_limit = from.fps_limit,
+            VideoRow::Pacing => self.refresh_pacing = from.refresh_pacing,
+            VideoRow::AntiAliasing => self.anti_aliasing = from.anti_aliasing,
+            VideoRow::CockpitFov => self.fov.cockpit = from.fov.cockpit,
+            VideoRow::BonnetFov => self.fov.bonnet = from.fov.bonnet,
+            VideoRow::ChaseFov => self.fov.chase = from.fov.chase,
+            // The preset sets every option below it.
+            VideoRow::Detail => self.graphics = from.graphics,
+        }
     }
 
-    fn change(&mut self, row: VideoRow, up: bool) {
+    fn fov_mut(&mut self, row: VideoRow) -> Option<&mut i32> {
+        match row {
+            VideoRow::CockpitFov => Some(&mut self.fov.cockpit),
+            VideoRow::BonnetFov => Some(&mut self.fov.bonnet),
+            VideoRow::ChaseFov => Some(&mut self.fov.chase),
+            _ => None,
+        }
+    }
+
+    /// The row's place on its slider, 0..1 (the FOV rows).
+    pub(crate) fn slider(&self, row: VideoRow) -> Option<f32> {
+        let mut video = *self;
+        let offset = *video.fov_mut(row)?;
+        let [lo, hi] = [FOV_STEPS[0], FOV_STEPS[FOV_STEPS.len() - 1]];
+        Some((offset - lo) as f32 / (hi - lo) as f32).map(|at| at.clamp(0., 1.))
+    }
+
+    pub(crate) fn slide(&mut self, row: VideoRow, at: f32) {
+        if let Some(offset) = self.fov_mut(row) {
+            *offset = FOV_STEPS[(at.clamp(0., 1.) * (FOV_STEPS.len() - 1) as f32).round() as usize];
+        }
+    }
+
+    pub(crate) fn change(&mut self, row: VideoRow, up: bool) {
         match row {
             VideoRow::Fps => self.fps = !self.fps,
             VideoRow::RenderHeight => {
@@ -556,16 +601,24 @@ impl Video {
             VideoRow::AntiAliasing => {
                 self.anti_aliasing = cycle(&aa_choices(), self.anti_aliasing, up)
             }
-            VideoRow::CockpitFov => self.fov.cockpit = cycle(&FOV_STEPS, self.fov.cockpit, up),
-            VideoRow::BonnetFov => self.fov.bonnet = cycle(&FOV_STEPS, self.fov.bonnet, up),
-            VideoRow::ChaseFov => self.fov.chase = cycle(&FOV_STEPS, self.fov.chase, up),
+            // A slider stops at its ends; a value from the file between two
+            // steps goes to the next one.
+            VideoRow::CockpitFov | VideoRow::BonnetFov | VideoRow::ChaseFov => {
+                if let Some(offset) = self.fov_mut(row) {
+                    let next = if up {
+                        FOV_STEPS.iter().find(|s| **s > *offset)
+                    } else {
+                        FOV_STEPS.iter().rev().find(|s| **s < *offset)
+                    };
+                    *offset = next.copied().unwrap_or(*offset);
+                }
+            }
             VideoRow::Detail => self.graphics.step_detail(up),
-            VideoRow::Advanced | VideoRow::Picture => {}
         }
     }
 
     /// `auto_rows`: the dynamic height rendered now, shown beside Auto.
-    fn value(&self, row: VideoRow, auto_rows: Option<u32>) -> String {
+    pub(crate) fn value(&self, row: VideoRow, auto_rows: Option<u32>) -> String {
         match row {
             VideoRow::Fps => if self.fps { "On" } else { "Off" }.into(),
             VideoRow::RenderHeight => match (self.render_height, auto_rows) {
@@ -595,7 +648,7 @@ impl Video {
                 let (w, h) = self.window_size.unwrap_or(crate::settings::WINDOW_SIZE);
                 let size = format!("{w}x{h}");
                 match (self.window, self.window_size) {
-                    (Some(crate::settings::WindowMode::Fullscreen), _) => format!("{size} (full screen: the display's)"),
+                    (Some(crate::settings::WindowMode::Fullscreen), _) => "The display's".into(),
                     (_, None) => format!("Default ({size})"),
                     _ => size,
                 }
@@ -624,7 +677,6 @@ impl Video {
                 .shown_detail()
                 .map_or(crate::graphics_options::CUSTOM_LABEL, |d| crate::graphics_options::DETAILS[d].1)
                 .into(),
-            VideoRow::Advanced | VideoRow::Picture => String::new(),
         }
     }
 }
@@ -671,8 +723,18 @@ pub enum Command {
     BackToRaceDay,
     /// The Driver Aids screen was left with a changed choice.
     Save(Assists),
-    /// The Video screen was left with a changed choice.
-    SaveVideo(Video),
+    /// PC Settings was left with changed values.
+    SaveSettings(Box<Changes>),
+}
+
+/// The parts of PC Settings to save; each has its own keys of the settings
+/// file.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Changes {
+    pub video: Option<Video>,
+    pub options: Option<Options>,
+    pub aids: Option<Assists>,
+    pub input: Option<crate::input::Settings>,
 }
 
 #[derive(Resource)]
@@ -680,8 +742,8 @@ pub struct FrontEnd {
     pub open: bool,
     pub screen: Screen,
     return_to_race_day: bool,
-    /// The Video screen alone over the desktop main menu (`options_menu`,
-    /// row 411): Back closes it instead of going to Race Options.
+    /// PC Settings alone, over the main menu (`options_menu`, row 411) or the
+    /// pause menu: Back closes it instead of going to Race Options.
     standalone: bool,
     /// The main menu's Options list is asked for or up (row 411).
     pub(crate) options_list: bool,
@@ -691,14 +753,33 @@ pub struct FrontEnd {
     /// The last saved (or loaded) choice.
     saved: Assists,
     repeat: Repeat,
-    /// Video screen values (applied live by `apply_video`), on entry, saved.
+    /// Video values (applied live by `apply_video`) and the last saved.
     pub video: Video,
-    video_undo: Video,
     video_saved: Video,
+    /// The pause menu's options ([`mirror_options`]) and the last saved.
+    pub options: Options,
+    options_saved: Options,
+    /// `[input]` (input_options.rs).
+    pub input: crate::input::Settings,
+    input_saved: crate::input::Settings,
+    /// `options.tunes` are the dead zones in use ([`FrontEnd::show_tunes`]).
+    tunes_known: bool,
+    /// The running race has force feedback (ffb.rs).
+    pub feedback_live: bool,
+    /// The bindings in use, as Buttons and keys shows them (input_options.rs).
+    pub bound: crate::bindings::Names,
+    /// The question for a new key is up (bindings.rs); the menu waits.
+    capture: Option<crate::bindings::Capture>,
+    /// The values when the settings page was opened (Undo).
+    undo: Values,
+    /// The reset question's answer: 1 is Yes.
+    answer: usize,
     /// Performance test switches (live, never saved).
     pub perf: crate::perf_test::Switches,
     /// Rows the `Auto` render height renders now (`apply_video`).
     pub auto_rows: Option<u32>,
+    /// What the running race draws, for the picture rows that apply live.
+    pub picture_running: crate::picture::Running,
     /// Where the choice is saved (`<data dir>/settings.ini`).
     pub settings: std::path::PathBuf,
     /// Menu widget sounds of the last steps (hud_sound::menu_cue).
@@ -716,10 +797,20 @@ impl FrontEnd {
             // `active_default="race"`.
             item: ITEMS.len() - 1,
             video,
-            video_undo: video,
             video_saved: video,
+            options: Options::default(),
+            options_saved: Options::default(),
+            input: Default::default(),
+            input_saved: Default::default(),
+            tunes_known: false,
+            feedback_live: false,
+            bound: Default::default(),
+            capture: None,
+            undo: Values { video, options: Options::default(), aids: values, input: Default::default() },
+            answer: 0,
             perf: Default::default(),
             auto_rows: None,
+            picture_running: Default::default(),
             row: 0,
             aids: DriverAids::new(values),
             saved: values,
@@ -729,23 +820,70 @@ impl FrontEnd {
         }
     }
 
-    /// The main menu's Options (row 411): the Video screen alone, closed
-    /// until [`FrontEnd::open_video`]; Back saves a change and closes it.
-    pub fn options_menu(video: Video) -> Self {
-        let mut front = Self::new(Assists::default(), video);
+    /// The main menu's Options (row 411): PC Settings alone, closed until
+    /// [`FrontEnd::open_settings`]; Back saves a change and closes it.
+    pub fn options_menu(video: Video, aids: Assists) -> Self {
+        let mut front = Self::new(aids, video);
         front.open = false;
         front.standalone = true;
-        front.screen = Screen::Video;
+        front.screen = Screen::PcSettings;
         front
     }
 
-    /// Opens the Video screen of an [`FrontEnd::options_menu`] at its first row.
-    pub fn open_video(&mut self) {
+    /// Opens the PC Settings hub (row 423) alone at its first category; Back
+    /// saves a change and closes it. The race front end is not reopened
+    /// after the start, so it stays standalone for the rest of the race.
+    pub fn open_settings(&mut self) {
         self.open = true;
-        self.screen = Screen::Video;
-        self.row = 0;
-        self.video_undo = self.video;
+        self.standalone = true;
+        self.enter_settings();
         self.sounds.push(grid_tools::hud_audio::Cue::ScreenWhooshIn);
+    }
+
+    fn enter_settings(&mut self) {
+        self.screen = Screen::PcSettings;
+        self.row = 0;
+        self.options_saved = self.options;
+    }
+
+    /// PC Settings is up: its options are the player's latest.
+    fn in_settings(&self) -> bool {
+        self.open && matches!(self.screen, Screen::PcSettings | Screen::Settings(_) | Screen::Reset(_))
+    }
+
+    fn values(&self) -> Values {
+        Values { video: self.video, options: self.options, aids: self.aids.values, input: self.input }
+    }
+
+    fn set(&mut self, values: Values) {
+        self.video = values.video;
+        self.options = values.options;
+        self.aids.values = values.aids;
+        self.input = values.input;
+    }
+
+    pub fn set_input(&mut self, input: crate::input::Settings) {
+        self.input = input;
+        self.input_saved = input;
+    }
+
+    /// The dead zones and saturations in use, which a device preset without
+    /// a value in `[input]` gives; showing them is no change to save.
+    pub fn show_tunes(&mut self, tunes: [[u8; 2]; 3]) {
+        self.tunes_known = true;
+        if self.options.tunes != tunes {
+            self.options.tunes = tunes;
+        }
+        self.options_saved.tunes = tunes;
+    }
+
+    fn context(&self) -> Context {
+        Context {
+            before_race: !self.standalone,
+            auto_rows: self.auto_rows,
+            picture: self.picture_running,
+            feedback: self.feedback_live,
+        }
     }
 
     /// The main menu's Options: asks for the Options list
@@ -755,63 +893,87 @@ impl FrontEnd {
         self.options_list = true;
     }
 
-    /// The Video screen or the main menu's Options list is up.
+    /// PC Settings or the main menu's Options list is up.
     pub fn busy(&self) -> bool {
         self.open || self.options_list
     }
 
-    /// The pause menu's Options > Video (row 411): the Video screen alone
-    /// over the paused race; Back saves a change and closes it, and the
-    /// pause menu shows again. The race front end is not reopened after the
-    /// start, so it stays standalone for the rest of the race.
-    pub fn open_video_over_pause(&mut self) {
-        self.standalone = true;
-        self.open_video();
-    }
-
-    /// Opens the PC Settings hub (row 423) of an [`FrontEnd::options_menu`]
-    /// at its first category; Back saves a change and closes it.
-    pub fn open_pc_settings(&mut self) {
-        self.open_video();
-        self.screen = Screen::PcSettings;
-    }
-
-    /// The pause menu's Options > PC Settings, as
-    /// [`FrontEnd::open_video_over_pause`].
-    pub fn open_pc_settings_over_pause(&mut self) {
-        self.standalone = true;
-        self.open_pc_settings();
-    }
-
-    /// Back on the Video screen or the PC Settings hub: closes it when it
-    /// stands alone, else returns to Race Options; saves a change.
-    fn leave_video(&mut self) -> Option<Command> {
+    /// Back on the PC Settings hub: closes it when it stands alone, else
+    /// returns to Race Options; saves the changes.
+    fn leave_settings(&mut self) -> Option<Command> {
         if self.standalone {
             self.open = false;
         } else {
             self.screen = Screen::RaceOptions;
         }
-        if self.video != self.video_saved {
-            self.video_saved = self.video;
-            return Some(Command::SaveVideo(self.video));
+        let changes = Changes {
+            video: (self.video != self.video_saved).then_some(self.video),
+            options: (self.options != self.options_saved).then_some(self.options),
+            aids: (self.aids.values != self.saved).then_some(self.aids.values),
+            input: (self.input != self.input_saved).then_some(self.input),
+        };
+        self.video_saved = self.video;
+        self.options_saved = self.options;
+        self.input_saved = self.input;
+        self.saved = self.aids.values;
+        (changes != Changes::default()).then(|| Command::SaveSettings(Box::new(changes)))
+    }
+
+    /// The pointer chose a line (row 425).
+    pub fn point(&mut self, line: usize) {
+        let row = match self.screen {
+            Screen::RaceOptions => &mut self.item,
+            Screen::DriverAids => &mut self.aids.row,
+            Screen::Reset(_) => &mut self.answer,
+            Screen::PerfTest | Screen::PcSettings | Screen::Settings(_) => &mut self.row,
+        };
+        if std::mem::replace(row, line) != line {
+            self.sounds.push(grid_tools::hud_audio::Cue::UdlrMove);
         }
-        None
+    }
+
+    /// The pointer holds the chosen line's slider at `at`, 0..1.
+    pub fn slide(&mut self, at: f32) {
+        if let Screen::Settings(category) = self.screen
+            && let Some(Entry::Row(setting)) = pc_settings::entries(category).get(self.row)
+        {
+            let mut values = self.values();
+            setting.slide(&mut values, at);
+            if values != self.values() {
+                self.set(values);
+                self.sounds.push(grid_tools::hud_audio::Cue::ItemDiscrete);
+            }
+        }
+    }
+
+    /// One frame of the pointer, then of the keys and pad with its clicks.
+    fn take(&mut self, pointed: &crate::menu_panel::Pointed, nav: Nav, actions: &mut Actions) -> Option<Command> {
+        if let Some(line) = pointed.line {
+            self.point(line);
+        }
+        if let Some(at) = pointed.fraction {
+            self.slide(at);
+        }
+        self.step(pointed.merge(nav, actions))
     }
 
     /// One frame of menu input; queues its widget sounds in `sounds`.
     pub fn step(&mut self, nav: Nav) -> Option<Command> {
         let before = (self.open, self.screen);
-        let cursor_before = (self.item, self.row, self.aids.row);
-        let values = (self.aids.values, self.video, self.perf);
+        let cursor_before = (self.item, self.row, self.aids.row, self.answer);
+        let values = (self.values(), self.perf);
         let command = self.navigate(nav);
         if before.0 {
             let left = before.1 != self.screen
                 || !self.open
                 || matches!(&command, Some(Command::BackToRaceDay));
-            let cursor = cursor_before != (self.item, self.row, self.aids.row);
-            let value = values != (self.aids.values, self.video, self.perf);
+            let cursor = cursor_before != (self.item, self.row, self.aids.row, self.answer);
+            let value = values != (self.values(), self.perf);
             let side = self.screen != Screen::RaceOptions;
             self.sounds.extend(crate::hud_sound::menu_cue(&nav, left, cursor, value, side));
+            // The reset question is a popup over its page.
+            let popup = |screen| matches!(screen, Screen::Reset(_));
+            self.sounds.extend(crate::hud_sound::overlay_cue(popup(before.1), popup(self.screen)));
             if !self.open {
                 self.sounds.push(grid_tools::hud_audio::Cue::ScreenWhooshOut);
             }
@@ -841,11 +1003,7 @@ impl FrontEnd {
                             self.screen = Screen::DriverAids;
                             self.aids = DriverAids::new(self.aids.values);
                         }
-                        Item::Video => {
-                            self.screen = Screen::Video;
-                            self.row = 0;
-                            self.video_undo = self.video;
-                        }
+                        Item::Settings => self.enter_settings(),
                         Item::PerfTest => {
                             self.screen = Screen::PerfTest;
                             self.row = 0;
@@ -903,82 +1061,8 @@ impl FrontEnd {
                 }
                 None
             }
-            Screen::AdvancedGraphics => {
-                use crate::graphics_options::SPECS;
-                let n = SPECS.len();
-                if nav.up {
-                    self.row = (self.row + n - 1) % n;
-                }
-                if nav.down {
-                    self.row = (self.row + 1) % n;
-                }
-                if nav.left || nav.right {
-                    self.video.graphics.step(SPECS[self.row].opt, nav.right);
-                }
-                if nav.button3 {
-                    self.video.graphics = self.video_undo.graphics;
-                }
-                if nav.back {
-                    // Back to the Video screen's Advanced Settings row; the
-                    // choice is saved when the Video screen is left.
-                    self.screen = Screen::Video;
-                    self.row = VIDEO_ROWS.iter().position(|r| r.0 == VideoRow::Advanced).unwrap_or(0);
-                }
-                None
-            }
-            Screen::Picture => {
-                use crate::picture::ROWS;
-                let n = ROWS.len();
-                if nav.up {
-                    self.row = (self.row + n - 1) % n;
-                }
-                if nav.down {
-                    self.row = (self.row + 1) % n;
-                }
-                if nav.left || nav.right {
-                    self.video.picture.change(ROWS[self.row].0, nav.right);
-                }
-                if nav.button3 {
-                    self.video.picture = self.video_undo.picture;
-                }
-                if nav.back {
-                    // Saved with the Video screen, as Advanced Settings.
-                    self.screen = Screen::Video;
-                    self.row = VIDEO_ROWS.iter().position(|r| r.0 == VideoRow::Picture).unwrap_or(0);
-                }
-                None
-            }
-            Screen::Video => {
-                let n = VIDEO_ROWS.len();
-                if nav.up {
-                    self.row = (self.row + n - 1) % n;
-                }
-                if nav.down {
-                    self.row = (self.row + 1) % n;
-                }
-                if nav.left || nav.right {
-                    self.video.change(VIDEO_ROWS[self.row].0, nav.right);
-                }
-                if nav.select && VIDEO_ROWS[self.row].0 == VideoRow::Advanced {
-                    self.screen = Screen::AdvancedGraphics;
-                    self.row = 0;
-                    return None;
-                }
-                if nav.select && VIDEO_ROWS[self.row].0 == VideoRow::Picture {
-                    self.screen = Screen::Picture;
-                    self.row = 0;
-                    return None;
-                }
-                if nav.button3 {
-                    self.video = self.video_undo;
-                }
-                if nav.back {
-                    return self.leave_video();
-                }
-                None
-            }
             Screen::PcSettings => {
-                use crate::pc_settings::{CATEGORIES, built};
+                use crate::pc_settings::CATEGORIES;
                 let n = CATEGORIES.len();
                 if nav.up {
                     self.row = (self.row + n - 1) % n;
@@ -986,44 +1070,169 @@ impl FrontEnd {
                 if nav.down {
                     self.row = (self.row + 1) % n;
                 }
-                // A greyed category takes no Select.
-                if nav.select && built(CATEGORIES[self.row].0) {
-                    self.screen = Screen::Display;
-                    self.row = 0;
+                let category = CATEGORIES[self.row].0;
+                if nav.select {
+                    self.screen = Screen::Settings(category);
+                    self.row = pc_settings::first_row(&pc_settings::entries(category));
+                    self.undo = self.values();
                     return None;
                 }
                 if nav.back {
-                    return self.leave_video();
+                    return self.leave_settings();
                 }
                 None
             }
-            Screen::Display => {
-                use crate::pc_settings::{Category, DISPLAY_ROWS, applies, index};
-                let n = DISPLAY_ROWS.len();
-                if nav.up {
-                    self.row = (self.row + n - 1) % n;
+            Screen::Settings(category) => {
+                let page = pc_settings::entries(category);
+                if nav.up || nav.down {
+                    self.row = pc_settings::step_row(&page, self.row, nav.up);
                 }
-                if nav.down {
-                    self.row = (self.row + 1) % n;
-                }
-                let row = DISPLAY_ROWS[self.row];
-                if (nav.left || nav.right) && applies(row) {
-                    self.video.change(row, nav.right);
+                let mut values = self.values();
+                if let Some(Entry::Row(setting)) = page.get(self.row).copied() {
+                    let reset = match setting {
+                        Setting::ResetPage => Some(Some(category)),
+                        Setting::ResetAll => Some(None),
+                        _ => None,
+                    };
+                    if let Setting::Bind(class, action) = setting {
+                        if nav.select {
+                            self.capture = Some(crate::bindings::Capture::new(class, action));
+                            return None;
+                        }
+                    } else if let Some(what) = reset {
+                        if nav.select {
+                            self.ask_reset(what);
+                            return None;
+                        }
+                    } else if (nav.left || nav.right || nav.select && setting.slider(&values).is_none())
+                        && setting.off(&values).is_none()
+                    {
+                        // Select steps a choice forward, as a click does.
+                        setting.step(&mut values, !nav.left);
+                    }
                 }
                 if nav.button3 {
-                    let undo = self.video_undo;
-                    self.video.undo_display(&undo);
+                    pc_settings::copy(&page, &self.undo, &mut values);
                 }
-                if nav.back {
-                    // Saved when the hub is left, as Advanced Settings.
+                self.set(values);
+                if nav.button4 {
+                    self.ask_reset(Some(category));
+                } else if nav.back {
+                    // Saved when the hub is left.
                     self.screen = Screen::PcSettings;
-                    self.row = index(Category::Display);
+                    self.row = pc_settings::index(category);
+                }
+                None
+            }
+            Screen::Reset(what) => {
+                if nav.left || nav.right || nav.up || nav.down {
+                    self.answer = 1 - self.answer;
+                }
+                if nav.select && self.answer == 1 {
+                    let mut values = self.values();
+                    match what {
+                        Some(category) => {
+                            pc_settings::copy(&pc_settings::entries(category), &Values::defaults(), &mut values)
+                        }
+                        None => pc_settings::reset_all(&mut values),
+                    }
+                    self.set(values);
+                    log_line!("drive_front_end version=1 event=reset page={what:?}");
+                }
+                if nav.select || nav.back {
+                    self.screen = Screen::Settings(what.unwrap_or(Category::System));
                 }
                 None
             }
         }
     }
 
+    /// Asks before a reset; the cursor starts on No.
+    fn ask_reset(&mut self, what: Option<Category>) {
+        self.screen = Screen::Reset(what);
+        self.answer = 0;
+    }
+
+    /// The question for a new key or button.
+    fn question(&self, capture: &crate::bindings::Capture) -> Page {
+        let (name, at) = crate::bindings::label(capture.action);
+        Page {
+            title: name.into(),
+            question: format!("{}. Esc: keep {}", capture.class.names().1, self.bound[capture.class as usize][at]),
+            help: if capture.refused {
+                "This key cannot be used: DRIG needs it itself.".into()
+            } else {
+                format!("Waiting {:.0} s", capture.left.max(0.).ceil())
+            },
+            ..Page::default()
+        }
+    }
+
+    /// One frame of the question; true while it is up, and the menu then
+    /// takes no input (owner condition of row 406).
+    fn listen(&mut self, raw: impl FnOnce() -> crate::bindings::Raw, dt: f32) -> bool {
+        use crate::bindings::Heard;
+        let Some(mut capture) = self.capture else {
+            return false;
+        };
+        let heard = capture.step(&raw(), dt);
+        self.capture = (heard != Heard::Done).then_some(capture);
+        if let Heard::Bound(bound) = heard {
+            self.input.bindings.set(capture.class, capture.action, Some(bound));
+            self.sounds.push(grid_tools::hud_audio::Cue::Select);
+        }
+        true
+    }
+
+    /// What the panel shows.
+    pub fn page(&self, labels: &Labels) -> Page {
+        // All of them are settings pages (row 424).
+        Page { look: Look::Original, ..self.plain_page(labels) }
+    }
+
+    fn plain_page(&self, labels: &Labels) -> Page {
+        match self.screen {
+            Screen::PcSettings => pc_settings::hub(self.row, labels),
+            Screen::Settings(category) => {
+                let mut page = pc_settings::page(category, self.row, &self.values(), self.context(), labels);
+                if let Some(capture) = &self.capture {
+                    return self.question(capture);
+                }
+                for (line, entry) in page.lines.iter_mut().zip(pc_settings::entries(category)) {
+                    if let Entry::Row(Setting::Bind(class, action)) = entry {
+                        line.value.clone_from(&self.bound[class as usize][crate::bindings::label(action).1]);
+                    }
+                }
+                page
+            }
+            Screen::Reset(what) => pc_settings::reset_question(what, self.answer, labels),
+            _ => {
+                let view = self.view(labels);
+                Page {
+                    title: view.title,
+                    help: view.subtitle,
+                    lines: view
+                        .rows
+                        .into_iter()
+                        .map(|(label, value, enabled, selected)| Line {
+                            kind: if value.is_empty() { Kind::Button } else { Kind::Choice },
+                            label,
+                            value,
+                            note: "",
+                            enabled,
+                            selected,
+                            selectable: true,
+                        })
+                        .collect(),
+                    prompts: view.prompts,
+                    wide: self.screen != Screen::RaceOptions,
+                    ..default()
+                }
+            }
+        }
+    }
+
+    /// Race Options, Driver Assists and the Performance test.
     pub fn view(&self, labels: &Labels) -> View {
         let l = |id: &str| labels.get(id).to_owned();
         match self.screen {
@@ -1035,15 +1244,14 @@ impl FrontEnd {
                     .enumerate()
                     .map(|(i, (_, id, _))| (l(id), String::new(), true, i == self.item))
                     .collect(),
-                help: if self.return_to_race_day {
-                    format!(
-                        "Enter/A: {}    Esc/B: {}",
-                        l("default_buttontext_select"),
-                        l("default_buttontext_back")
-                    )
-                } else {
-                    format!("Enter/A: {}", l("default_buttontext_select"))
+                prompts: {
+                    let mut prompts = vec![Prompt::new(Key::Select, l("default_buttontext_select"))];
+                    if self.return_to_race_day {
+                        prompts.push(Prompt::new(Key::Back, l("default_buttontext_back")));
+                    }
+                    prompts
                 },
+                ..View::default()
             },
             Screen::DriverAids => self.aids.view(labels),
             Screen::PerfTest => View {
@@ -1074,113 +1282,11 @@ impl FrontEnd {
                         ((*name).into(), value.into(), true, i == self.row)
                     })
                     .collect(),
-                help: format!(
-                    "Left/Right: change    Esc/B: {}    Ctrl/X: reset",
-                    l("default_buttontext_back")
-                ),
+                prompts: change_prompts(labels, "Reset".into()),
+                ..View::default()
             },
-            Screen::AdvancedGraphics => {
-                use crate::graphics_options::SPECS;
-                View {
-                    title: l("pc_gfx_screen_adv_title"),
-                    subtitle: ADVANCED_HELP.into(),
-                    rows: SPECS
-                        .iter()
-                        .enumerate()
-                        .map(|(i, s)| {
-                            let level = self.video.graphics.level(s.opt) as usize;
-                            (l(s.title), l(s.levels[level].1), true, i == self.row)
-                        })
-                        .collect(),
-                    help: format!(
-                        "Left/Right: change    Esc/B: {}    Ctrl/X: {}",
-                        l("default_buttontext_back"),
-                        l("default_buttontext_undo")
-                    ),
-                }
-            }
-            Screen::Picture => {
-                use crate::picture::ROWS;
-                View {
-                    title: "Picture".into(),
-                    subtitle: ROWS[self.row].2.into(),
-                    rows: ROWS
-                        .iter()
-                        .enumerate()
-                        .map(|(i, (row, name, _))| {
-                            ((*name).into(), self.video.picture.value(*row), true, i == self.row)
-                        })
-                        .collect(),
-                    help: format!(
-                        "Left/Right: change    Esc/B: {}    Ctrl/X: {}",
-                        l("default_buttontext_back"),
-                        l("default_buttontext_undo")
-                    ),
-                }
-            }
-            Screen::Video => View {
-                title: "Video".into(),
-                subtitle: VIDEO_ROWS[self.row].2.into(),
-                rows: VIDEO_ROWS
-                    .iter()
-                    .enumerate()
-                    .map(|(i, (row, name, _))| {
-                        let value = self.video.value(*row, self.auto_rows);
-                        let value = if *row == VideoRow::Detail { l(&value) } else { value };
-                        (l(name), value, true, i == self.row)
-                    })
-                    .collect(),
-                help: format!(
-                    "Left/Right: change    Esc/B: {} (saves)    Ctrl/X: {}",
-                    l("default_buttontext_back"),
-                    l("default_buttontext_undo")
-                ),
-            },
-            Screen::PcSettings => {
-                use crate::pc_settings::{CATEGORIES, built};
-                View {
-                    title: "PC Settings".into(),
-                    subtitle: CATEGORIES[self.row].2.into(),
-                    rows: CATEGORIES
-                        .iter()
-                        .enumerate()
-                        .map(|(i, (category, name, _))| {
-                            ((*name).into(), String::new(), built(*category), i == self.row)
-                        })
-                        .collect(),
-                    help: format!(
-                        "Enter/A: {}    Esc/B: {} (saves)",
-                        l("default_buttontext_select"),
-                        l("default_buttontext_back")
-                    ),
-                }
-            }
-            Screen::Display => {
-                use crate::pc_settings::{DISPLAY_ROWS, applies};
-                let row = DISPLAY_ROWS[self.row];
-                let help = video_row(row).2;
-                View {
-                    title: "Display".into(),
-                    subtitle: if applies(row) {
-                        help.into()
-                    } else {
-                        format!("Not used on this device. {help}")
-                    },
-                    rows: DISPLAY_ROWS
-                        .iter()
-                        .enumerate()
-                        .map(|(i, row)| {
-                            let value = self.video.value(*row, self.auto_rows);
-                            (l(video_row(*row).1), value, applies(*row), i == self.row)
-                        })
-                        .collect(),
-                    help: format!(
-                        "Left/Right: change    Esc/B: {}    Ctrl/X: {}",
-                        l("default_buttontext_back"),
-                        l("default_buttontext_undo")
-                    ),
-                }
-            }
+            // Built by pc_settings.rs ([`FrontEnd::page`]).
+            Screen::PcSettings | Screen::Settings(_) | Screen::Reset(_) => View::default(),
         }
     }
 }
@@ -1198,48 +1304,42 @@ pub fn install(app: &mut App, values: Assists, video: Video, return_to_race_day:
                 .before(crate::pause_menu::update)
                 .before(crate::drive_actions),
         )
-        .add_systems(Update, (spawn, present).chain().after(update))
-        .add_systems(Update, apply_video.after(update))
-        .add_systems(Update, apply_perf.after(update));
+        .add_systems(Update, (mirror_options, present, (apply_video, shape_window).chain()).after(update))
+        .add_systems(Update, (apply_perf, crate::picture::apply).after(update));
+    crate::menu_panel::install(app, Owner::Front);
     log_line!("drive_front_end version=1 event=open assists={values}");
 }
 
 pub fn update(
     mut front: ResMut<FrontEnd>,
     mut driving: ResMut<crate::Driving>,
-    actions: Res<Actions>,
+    mut actions: ResMut<Actions>,
     mut shifts: ResMut<crate::input::ShiftQueue>,
-    time: Option<Res<Time<Real>>>,
-    sink: Option<Res<crate::hud_sound::HudSink>>,
+    (time, sink): (Option<Res<Time<Real>>>, Option<Res<crate::hud_sound::HudSink>>),
     mut leave: crate::transition::Leave,
+    (mut pointer, devices): (Pointer, crate::bindings::Devices),
 ) {
+    let pointed = pointer.read(Owner::Front);
     if !front.open || leave.overlay().is_some_and(|fade| fade.leaving()) {
         return;
     }
     driving.paused = true;
     *shifts = Default::default();
     let dt = time.map_or(0., |t| t.delta_secs());
+    if front.listen(|| devices.read(), dt) {
+        crate::hud_sound::drain(&mut front.sounds, sink.as_deref());
+        return;
+    }
     let mut repeat = front.repeat;
     let mut nav = crate::pause_menu::nav(&actions, &mut repeat, dt);
     front.repeat = repeat;
     // Escape is both Pause and Menu Back.
     nav.pause = false;
-    let command = front.step(nav);
+    let command = front.take(&pointed, nav, &mut actions);
     crate::hud_sound::drain(&mut front.sounds, sink.as_deref());
     match command {
-        Some(Command::Save(aids)) => {
-            match crate::settings::save_driver_aids(&front.settings, &aids) {
-                Ok(()) => log_line!(
-                    "drive_front_end version=1 event=save assists={aids} path={}",
-                    front.settings.display()
-                ),
-                Err(error) => {
-                    warn!("driver aids not saved: {error}");
-                    log_line!("drive_front_end version=1 event=save_failed error={error:?}");
-                }
-            }
-        }
-        Some(Command::SaveVideo(video)) => save_video(&front.settings, &video),
+        Some(Command::Save(aids)) => save_aids(&front.settings, &aids),
+        Some(Command::SaveSettings(changes)) => save_changes(&front.settings, &changes),
         Some(Command::Race(aids)) => {
             match driving.runtime.set_assists(aids) {
                 Ok(()) => log_line!("drive_assists {aids}"),
@@ -1257,6 +1357,76 @@ pub fn update(
             leave.event();
         }
         None => {}
+    }
+}
+
+fn save_aids(path: &std::path::Path, aids: &Assists) {
+    match crate::settings::save_driver_aids(path, aids) {
+        Ok(()) => log_line!("drive_front_end version=1 event=save assists={aids} path={}", path.display()),
+        Err(error) => {
+            warn!("driver aids not saved: {error}");
+            log_line!("drive_front_end version=1 event=save_failed error={error:?}");
+        }
+    }
+}
+
+fn save_changes(path: &std::path::Path, changes: &Changes) {
+    if let Some(video) = &changes.video {
+        save_video(path, video);
+    }
+    if let Some(options) = &changes.options {
+        match crate::settings::save_options(path, options, false) {
+            Ok(()) => log_line!("drive_front_end version=1 event=save_options path={}", path.display()),
+            Err(error) => {
+                warn!("options not saved: {error}");
+                log_line!("drive_front_end version=1 event=save_options_failed error={error:?}");
+            }
+        }
+    }
+    if let Some(aids) = &changes.aids {
+        save_aids(path, aids);
+    }
+    if let Some(input) = &changes.input {
+        match crate::settings::save_input(path, input) {
+            Ok(()) => log_line!("drive_front_end version=1 event=save_input {input} path={}", path.display()),
+            Err(error) => {
+                warn!("input settings not saved: {error}");
+                log_line!("drive_front_end version=1 event=save_input_failed error={error:?}");
+            }
+        }
+    }
+}
+
+/// PC Settings and the pause menu set the same options: while PC Settings is
+/// up its values go to the pause menu, whose readers (sound, HUD) apply them
+/// at once; otherwise PC Settings takes the pause menu's.
+fn mirror_options(mut front: ResMut<FrontEnd>, menu: Option<ResMut<crate::pause_menu::PauseMenu>>) {
+    let Some(mut menu) = menu else {
+        return;
+    };
+    if menu.values == front.options {
+        return;
+    }
+    if front.in_settings() {
+        menu.values = front.options;
+        log_line!("drive_front_end version=1 event=options options={:?}", front.options);
+    } else {
+        // The Advanced screen set and saved a dead zone.
+        let before = front.options.tunes;
+        if front.tunes_known && menu.values.tunes != before {
+            let mut input = front.input;
+            for (tune, (now, old)) in [&mut input.steering, &mut input.accelerate, &mut input.brake]
+                .into_iter()
+                .zip(menu.values.tunes.into_iter().zip(before))
+            {
+                if now != old {
+                    tune.dead_zone = Some(f32::from(now[0]) / 100.);
+                    tune.saturation = Some(f32::from(now[1]) / 100.);
+                }
+            }
+            front.set_input(input);
+        }
+        front.options = menu.values;
     }
 }
 
@@ -1278,15 +1448,16 @@ fn save_video(path: &std::path::Path, video: &Video) {
 #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct OptionsMenu;
 
-/// The main menu's Options (row 411): the race front end's Video screen over
+/// The main menu's Options (row 411): the race front end's PC Settings over
 /// the desktop main menu, closed until the menu calls
-/// [`FrontEnd::open_video`]. Its values apply live where the menu has the
+/// [`FrontEnd::open_settings`]. Its values apply live where the menu has the
 /// part (frame rate limit, refresh pacing, present mode) and are saved with
 /// the other `[video]` keys, so the next race starts with them.
-pub fn install_options(app: &mut App, video: Video) {
-    app.insert_resource(FrontEnd::options_menu(video))
-        .add_systems(Update, (options_update, spawn, present).chain().in_set(OptionsMenu))
-        .add_systems(Update, apply_video.after(options_update).in_set(OptionsMenu));
+pub fn install_options(app: &mut App, video: Video, aids: Assists) {
+    app.insert_resource(FrontEnd::options_menu(video, aids))
+        .add_systems(Update, (options_update, mirror_options, present).chain().in_set(OptionsMenu))
+        .add_systems(Update, (apply_video, shape_window).chain().after(options_update).in_set(OptionsMenu));
+    crate::menu_panel::install(app, Owner::Front);
     log_line!("drive_front_end version=1 event=options_menu");
 }
 
@@ -1294,11 +1465,13 @@ pub fn install_options(app: &mut App, video: Video) {
 /// hold. The frame the menu opens it is skipped (its Select opened it).
 pub(crate) fn options_update(
     mut front: ResMut<FrontEnd>,
-    actions: Res<Actions>,
+    mut actions: ResMut<Actions>,
     time: Option<Res<Time<Real>>>,
     sink: Option<Res<crate::hud_sound::HudSink>>,
     mut shown: Local<bool>,
+    (mut pointer, devices): (Pointer, crate::bindings::Devices),
 ) {
+    let pointed = pointer.read(Owner::Front);
     if !front.open {
         *shown = false;
         crate::hud_sound::drain(&mut front.sounds, sink.as_deref());
@@ -1309,22 +1482,22 @@ pub(crate) fn options_update(
         return;
     }
     let dt = time.map_or(0., |t| t.delta_secs());
+    if front.listen(|| devices.read(), dt) {
+        crate::hud_sound::drain(&mut front.sounds, sink.as_deref());
+        return;
+    }
     let mut repeat = front.repeat;
     let mut nav = crate::pause_menu::nav(&actions, &mut repeat, dt);
     front.repeat = repeat;
     // Escape is both Pause and Menu Back.
     nav.pause = false;
-    let command = front.step(nav);
+    let command = front.take(&pointed, nav, &mut actions);
     crate::hud_sound::drain(&mut front.sounds, sink.as_deref());
-    if let Some(Command::SaveVideo(video)) = command {
-        save_video(&front.settings, &video);
+    if let Some(Command::SaveSettings(changes)) = command {
+        save_changes(&front.settings, &changes);
     }
 }
 
-/// Applies the Video screen's values that can change live: the FPS counter,
-/// the render cap, the present mode and (Android) the refresh-rate hint.
-/// Frame latency waits for the next start (wgpu reads it only when the
-/// swapchain is created).
 /// What `apply_perf` has seen of the Performance test screen.
 #[derive(Default)]
 struct PerfSync {
@@ -1363,6 +1536,7 @@ fn apply_perf(
 /// without a race, a phone without a display mode).
 #[derive(bevy::ecs::system::SystemParam)]
 struct VideoTargets<'w, 's> {
+    commands: Commands<'w, 's>,
     fps: Option<ResMut<'w, crate::fps_counter::FpsCounter>>,
     scale: Option<ResMut<'w, crate::render_scale::RenderScale>>,
     windows: Query<'w, 's, &'static mut Window, With<bevy::window::PrimaryWindow>>,
@@ -1372,8 +1546,51 @@ struct VideoTargets<'w, 's> {
     display: Option<ResMut<'w, crate::android_display::Display>>,
 }
 
+/// A window mode and size the player chose (row 430). The one-window host
+/// takes it at the end of the same frame, for the window is its own
+/// (front_end_host.rs); one still here in the next frame belongs to a
+/// standalone window, and [`shape_window`] applies it.
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct WindowWish {
+    pub window: (bevy::window::WindowMode, (u32, u32)),
+    seen: bool,
+}
+
+impl WindowWish {
+    pub fn apply(&self, window: &mut Window) {
+        let (mode, (width, height)) = self.window;
+        window.mode = mode;
+        if mode == bevy::window::WindowMode::Windowed {
+            window.resolution.set(width as f32, height as f32);
+        }
+        log_line!("drive_video version=1 event=window mode={mode:?} size={width}x{height}");
+    }
+}
+
+fn shape_window(
+    mut commands: Commands,
+    wish: Option<ResMut<WindowWish>>,
+    mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
+) {
+    let Some(mut wish) = wish else {
+        return;
+    };
+    if !std::mem::replace(&mut wish.seen, true) {
+        return;
+    }
+    for mut window in &mut windows {
+        wish.apply(&mut window);
+    }
+    commands.remove_resource::<WindowWish>();
+}
+
+/// Applies the video values that can change live: the FPS counter, the render
+/// cap, the window's mode and size, the present mode, the field of view, the frame rate limit and pacing,
+/// and (Android) the refresh-rate hint. Frame latency waits for the next
+/// start (wgpu reads it only when the swapchain is created).
 fn apply_video(mut front: ResMut<FrontEnd>, mut applied: Local<Option<Video>>, targets: VideoTargets) {
     let VideoTargets {
+        mut commands,
         fps,
         scale,
         mut windows,
@@ -1415,6 +1632,18 @@ fn apply_video(mut front: ResMut<FrontEnd>, mut applied: Local<Option<Video>>, t
             window.present_mode = video.present_mode;
         }
     }
+    if (before.window, before.window_size) != (video.window, video.window_size)
+        && cfg!(not(target_os = "android"))
+    {
+        commands.insert_resource(WindowWish {
+            window: crate::settings::window_shape(
+                video.window,
+                video.window_size,
+                crate::settings::WINDOW_SIZE,
+            ),
+            seen: false,
+        });
+    }
     #[cfg(target_os = "android")]
     if let Some(mut display) = display {
         display.set_refresh(video.refresh_hz);
@@ -1422,155 +1651,15 @@ fn apply_video(mut front: ResMut<FrontEnd>, mut applied: Local<Option<Video>>, t
     log_line!("drive_video version=1 event=apply video={video:?}");
 }
 
-#[derive(Component)]
-struct Panel;
-#[derive(Component)]
-struct Title;
-#[derive(Component)]
-struct Subtitle;
-#[derive(Component)]
-struct Row(usize);
-
-/// Row texts the panel holds: the longest screen's rows. The Performance test
-/// screen's last three rows had no text before (only 5 were spawned).
-const ROWS: usize = {
-    let mut n = AIDS.len();
-    if ITEMS.len() > n {
-        n = ITEMS.len();
-    }
-    if VIDEO_ROWS.len() > n {
-        n = VIDEO_ROWS.len();
-    }
-    if PERF_ROWS.len() > n {
-        n = PERF_ROWS.len();
-    }
-    n
-};
-#[derive(Component)]
-struct Help;
-
-/// The pause menu's panel look (AUTHORED, docs/PAUSE_MENU.md).
-fn spawn(
-    mut commands: Commands,
-    camera: Query<Entity, With<crate::ViewerCamera>>,
-    mut done: Local<bool>,
-) {
-    let Some(camera) = camera.iter().next().filter(|_| !*done) else {
-        return;
-    };
-    *done = true;
-    let font = |size: f32| TextFont {
-        font_size: FontSize::Px(size),
-        ..default()
-    };
-    commands
-        .spawn((
-            Panel,
-            Node {
-                position_type: PositionType::Absolute,
-                width: percent(100.),
-                height: percent(100.),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0., 0., 0., 0.55)),
-            GlobalZIndex(11),
-            UiTargetCamera(camera),
-        ))
-        .with_children(|screen| {
-            screen
-                .spawn((
-                    Node {
-                        flex_direction: FlexDirection::Column,
-                        padding: UiRect::all(px(24.)),
-                        row_gap: px(8.),
-                        min_width: px(460.),
-                        max_width: px(720.),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.025, 0.04, 0.065, 0.92)),
-                ))
-                .with_children(|panel| {
-                    panel.spawn((Title, Text::new(""), font(30.), TextColor(Color::WHITE)));
-                    panel.spawn((
-                        Subtitle,
-                        Text::new(""),
-                        font(18.),
-                        TextColor(Color::srgb(0.75, 0.8, 0.85)),
-                    ));
-                    for i in 0..ROWS {
-                        panel.spawn((Row(i), Text::new(""), font(22.), TextColor(Color::WHITE)));
-                    }
-                    panel.spawn((
-                        Help,
-                        Text::new(""),
-                        font(15.),
-                        TextColor(Color::srgb(0.6, 0.65, 0.7)),
-                    ));
-                });
-        });
-}
-
-#[allow(clippy::type_complexity)]
 fn present(
     front: Res<FrontEnd>,
     labels: Option<Res<Labels>>,
-    mut panel: Query<&mut Visibility, With<Panel>>,
-    mut texts: ParamSet<(
-        Query<&mut Text, With<Title>>,
-        Query<&mut Text, With<Subtitle>>,
-        Query<(&Row, &mut Text, &mut TextColor, &mut Node)>,
-        Query<&mut Text, With<Help>>,
-    )>,
-    mut shown: Local<Option<View>>,
+    actions: Option<Res<Actions>>,
+    mut painter: Painter,
 ) {
-    let want = if front.open {
-        Visibility::Inherited
-    } else {
-        Visibility::Hidden
-    };
-    for mut visibility in &mut panel {
-        visibility.set_if_neq(want);
-    }
-    if !front.open {
-        return;
-    }
     let fallback = Labels::default();
-    let view = front.view(labels.as_deref().unwrap_or(&fallback));
-    if shown.as_ref() == Some(&view) {
-        return;
-    }
-    for mut text in &mut texts.p0() {
-        text.0.clone_from(&view.title);
-    }
-    for mut text in &mut texts.p1() {
-        text.0.clone_from(&view.subtitle);
-    }
-    for (row, mut text, mut colour, mut node) in &mut texts.p2() {
-        let Some((label, value, enabled, selected)) = view.rows.get(row.0) else {
-            node.display = Display::None;
-            continue;
-        };
-        node.display = Display::Flex;
-        let marker = if *selected { "> " } else { "   " };
-        text.0 = if value.is_empty() {
-            format!("{marker}{label}")
-        } else {
-            format!("{marker}{label}:  < {value} >")
-        };
-        // Greyed rows as the pause menu's (PC Settings, row 423).
-        colour.0 = match (enabled, selected) {
-            (false, false) => Color::srgba(0.6, 0.65, 0.7, 0.45),
-            (false, true) => Color::srgba(1., 0.78, 0.2, 0.5),
-            (true, true) => Color::srgb(1., 0.78, 0.2),
-            (true, false) => Color::WHITE,
-        };
-    }
-    for mut text in &mut texts.p3() {
-        text.0.clone_from(&view.help);
-    }
-    *shown = Some(view);
+    let page = front.open.then(|| front.page(labels.as_deref().unwrap_or(&fallback)));
+    painter.show(Owner::Front, page, actions.map(|a| a.menu_device()).unwrap_or_default());
 }
 
 #[cfg(test)]
@@ -1592,10 +1681,11 @@ mod tests {
         let mut front = FrontEnd::new(Assists::default(), video());
         let back = press(|n| n.back = true);
         assert_eq!(front.step(back), None);
-        assert!(!front.view(&Labels::default()).help.contains("Esc/B"));
+        let back_shown = |front: &FrontEnd| front.page(&Labels::default()).prompts.iter().any(|p| p.key == Key::Back);
+        assert!(!back_shown(&front));
 
         front.return_to_race_day = true;
-        assert!(front.view(&Labels::default()).help.contains("Esc/B"));
+        assert!(back_shown(&front));
         assert_eq!(front.step(back), Some(Command::BackToRaceDay));
         assert!(front.open, "driving stays paused during the leave transition");
     }
@@ -1641,7 +1731,7 @@ mod tests {
             [
                 ("Performance test", false),
                 ("event_options_driver_aids_button_title", false),
-                ("Video", false),
+                (pc_settings::TITLE, false),
                 ("event_options_exit_to_race_button_title", true)
             ]
         );
@@ -1722,7 +1812,7 @@ mod tests {
             assert_eq!(ticks(&app), 0);
             assert!(open(&app));
             assert!(!app.world().resource::<crate::pause_menu::PauseMenu>().open);
-            // Driver Assists (two up, past Video); Traction 25 %, Gearbox
+            // Driver Assists (two up, past PC Settings); Traction 25 %, Gearbox
             // Manual, Braking 50 %.
             tap(&mut app, KeyCode::ArrowUp);
             tap(&mut app, KeyCode::ArrowUp);
@@ -1746,7 +1836,7 @@ mod tests {
                 "[osd]\nminimap = off\n[assists]\ntcs=25% stability=on braking=50% gearbox=manual\n"
             );
             assert_eq!(ticks(&app), 0);
-            // Go To Race (two down, past Video): the aids are on the car
+            // Go To Race (two down, past PC Settings): the aids are on the car
             // before the first tick.
             tap(&mut app, KeyCode::ArrowDown);
             tap(&mut app, KeyCode::ArrowDown);
@@ -1864,25 +1954,14 @@ mod tests {
     }
 
     #[test]
-    fn video_screen_cycles_undoes_and_saves() {
-        let mut front = FrontEnd::new(Assists::default(), video());
-        let start = front.video;
-        // Race -> up -> Video.
-        front.step(press(|n| n.up = true));
-        front.step(press(|n| n.select = true));
-        assert_eq!(front.screen, Screen::Video);
-        let view = front.view(&Labels::default());
-        assert_eq!(view.title, "Video");
-        assert_eq!(view.rows.len(), 16);
-        assert!(view.subtitle.starts_with("Shows frames per second"));
-        // FPS toggles; past Display mode and Window size, Render height
-        // Auto -> 720 -> 900 -> 1080 -> Native wraps.
-        front.step(press(|n| n.right = true));
-        assert_eq!(front.video.fps, !start.fps);
-        front.step(press(|n| n.down = true));
-        front.step(press(|n| n.down = true));
-        front.step(press(|n| n.down = true));
-        front.video.render_height = RenderHeight::Auto;
+    fn video_rows_step_their_values() {
+        let mut v = video();
+        let text = |v: &Video, row| v.value(row, None);
+        let fps = v.fps;
+        v.change(VideoRow::Fps, true);
+        assert_eq!(v.fps, !fps);
+        // Render height Auto -> 720 -> 900 -> 1080 -> Native wraps.
+        v.render_height = RenderHeight::Auto;
         for expected in [
             RenderHeight::Rows(720),
             RenderHeight::Rows(900),
@@ -1890,83 +1969,58 @@ mod tests {
             RenderHeight::Native,
             RenderHeight::Auto,
         ] {
-            front.step(press(|n| n.right = true));
-            assert_eq!(front.video.render_height, expected);
+            v.change(VideoRow::RenderHeight, true);
+            assert_eq!(v.render_height, expected);
         }
         // Auto shows the dynamic rows rendered now.
-        assert_eq!(front.view(&Labels::default()).rows[3].1, "Auto");
-        front.auto_rows = Some(624);
-        assert_eq!(front.view(&Labels::default()).rows[3].1, "Auto (624)");
+        assert_eq!(text(&v, VideoRow::RenderHeight), "Auto");
+        assert_eq!(v.value(VideoRow::RenderHeight, Some(624)), "Auto (624)");
         // An odd value from the file goes to the first entry.
-        front.video.render_height = RenderHeight::Rows(600);
-        front.step(press(|n| n.left = true));
-        assert_eq!(front.video.render_height, RenderHeight::Auto);
+        v.render_height = RenderHeight::Rows(600);
+        v.change(VideoRow::RenderHeight, false);
+        assert_eq!(v.render_height, RenderHeight::Auto);
         // Present mode, refresh rate (left wraps to 120), latency.
-        front.step(press(|n| n.down = true));
-        front.step(press(|n| n.right = true));
-        assert_eq!(front.video.present_mode, PresentMode::AutoVsync);
-        front.step(press(|n| n.down = true));
-        front.step(press(|n| n.left = true));
-        assert_eq!(front.video.refresh_hz, Some(120.));
-        assert_eq!(front.view(&Labels::default()).rows[5].1, "120 Hz");
-        front.step(press(|n| n.down = true));
-        front.step(press(|n| n.right = true));
-        assert_eq!(front.video.frame_latency, Some(1));
+        v.change(VideoRow::PresentMode, true);
+        assert_eq!(v.present_mode, PresentMode::AutoVsync);
+        v.refresh_hz = None;
+        v.change(VideoRow::Refresh, false);
+        assert_eq!((v.refresh_hz, text(&v, VideoRow::Refresh).as_str()), (Some(120.), "120 Hz"));
+        v.change(VideoRow::Latency, true);
+        assert_eq!(v.frame_latency, Some(1));
         // Frame rate limit (docs/VRR.md): Off -> Below refresh -> 30 FPS;
         // left from Off wraps to 240.
-        assert_eq!(front.video.fps_limit, Limit::Off);
-        front.step(press(|n| n.down = true));
-        assert!(front.view(&Labels::default()).subtitle.starts_with("Holds the frame rate"));
-        front.step(press(|n| n.right = true));
-        assert_eq!(front.video.fps_limit, Limit::BelowRefresh);
-        assert_eq!(front.view(&Labels::default()).rows[7].1, "Below refresh");
-        front.step(press(|n| n.right = true));
-        assert_eq!(front.view(&Labels::default()).rows[7].1, "30 FPS");
-        front.step(press(|n| n.left = true));
-        front.step(press(|n| n.left = true));
-        front.step(press(|n| n.left = true));
-        assert_eq!(front.video.fps_limit, Limit::Hz(240));
+        assert_eq!(v.fps_limit, Limit::Off);
+        v.change(VideoRow::FpsLimit, true);
+        assert_eq!((v.fps_limit, text(&v, VideoRow::FpsLimit).as_str()), (Limit::BelowRefresh, "Below refresh"));
+        v.change(VideoRow::FpsLimit, true);
+        assert_eq!(text(&v, VideoRow::FpsLimit), "30 FPS");
+        for _ in 0..3 {
+            v.change(VideoRow::FpsLimit, false);
+        }
+        assert_eq!(v.fps_limit, Limit::Hz(240));
         // Refresh pacing: Auto -> On -> Off.
-        front.step(press(|n| n.down = true));
-        front.step(press(|n| n.right = true));
-        assert_eq!(front.video.refresh_pacing, Mode::On);
-        front.step(press(|n| n.right = true));
-        assert_eq!(front.view(&Labels::default()).rows[8].1, "Off");
+        v.change(VideoRow::Pacing, true);
+        assert_eq!(v.refresh_pacing, Mode::On);
+        v.change(VideoRow::Pacing, true);
+        assert_eq!(text(&v, VideoRow::Pacing), "Off");
         // The FOV rows (row 103): cockpit +10 -> +15, bonnet Original -> -5,
-        // chase Original -> +5.
-        // Past Anti-aliasing and Picture.
-        front.step(press(|n| n.down = true));
-        front.step(press(|n| n.down = true));
-        assert_eq!(front.view(&Labels::default()).rows[11].1, "+10°");
-        front.step(press(|n| n.down = true));
-        front.step(press(|n| n.right = true));
-        front.step(press(|n| n.down = true));
-        front.step(press(|n| n.left = true));
-        front.step(press(|n| n.down = true));
-        front.step(press(|n| n.right = true));
-        assert_eq!(front.video.fov, crate::camera::Fov { cockpit: 15, bonnet: -5, chase: 5 });
-        let rows = front.view(&Labels::default()).rows;
-        assert_eq!((rows[11].1.as_str(), rows[12].1.as_str(), rows[13].1.as_str()), ("+15°", "-5°", "+5°"));
-        assert!(front.view(&Labels::default()).subtitle.starts_with("Degrees added"));
-        // Undo, then one change and Back: saved once.
-        front.step(press(|n| n.button3 = true));
-        assert_eq!(front.video, start);
-        assert_eq!(
-            front.step(press(|n| n.back = true)),
-            None,
-            "nothing changed"
-        );
-        front.step(press(|n| n.select = true));
-        front.step(press(|n| n.right = true));
-        let chosen = Video {
-            fps: !start.fps,
-            ..start
-        };
-        assert_eq!(
-            front.step(press(|n| n.back = true)),
-            Some(Command::SaveVideo(chosen))
-        );
-        assert_eq!(front.screen, Screen::RaceOptions);
+        // chase from the file's +7 to the step above and below.
+        assert_eq!(text(&v, VideoRow::CockpitFov), "+10°");
+        v.change(VideoRow::CockpitFov, true);
+        v.change(VideoRow::BonnetFov, false);
+        v.fov.chase = 7;
+        v.change(VideoRow::ChaseFov, true);
+        assert_eq!(v.fov, crate::camera::Fov { cockpit: 15, bonnet: -5, chase: 10 });
+        assert_eq!(text(&v, VideoRow::BonnetFov), "-5°");
+        v.fov.chase = 7;
+        v.change(VideoRow::ChaseFov, false);
+        assert_eq!(v.fov.chase, 5);
+        // The file may go past the slider: it stays until it is stepped back.
+        v.fov.chase = 38;
+        v.change(VideoRow::ChaseFov, true);
+        assert_eq!((v.fov.chase, v.slider(VideoRow::ChaseFov)), (38, Some(1.)));
+        v.change(VideoRow::ChaseFov, false);
+        assert_eq!(v.fov.chase, 30);
     }
 
     /// The frame rate limit and refresh pacing save, read back and reach the
@@ -2088,32 +2142,57 @@ mod tests {
         assert_eq!(Video::from_settings(&s).window, None);
     }
 
-    /// Rows 400-402: the Video screen's Picture row opens the Picture
-    /// screen; a change there, Undo and Back work like Advanced Settings,
-    /// and leaving the Video screen saves the keys, which read back.
-    #[test]
-    fn picture_screen_opens_from_video_changes_and_saves() {
-        let mut front = FrontEnd::options_menu(video());
-        front.open_video();
-        let picture_row = VIDEO_ROWS.iter().position(|r| r.0 == VideoRow::Picture).unwrap();
-        for _ in 0..picture_row {
+    /// Moves the cursor of a settings page to `setting`.
+    fn go(front: &mut FrontEnd, setting: Setting) {
+        let Screen::Settings(category) = front.screen else {
+            panic!("no page: {:?}", front.screen)
+        };
+        let at = pc_settings::entries(category).iter().position(|e| *e == Entry::Row(setting)).unwrap();
+        for _ in 0..60 {
+            if front.row == at {
+                return;
+            }
+            front.step(press(|n| n.down = true));
+        }
+        panic!("{setting:?} not reached");
+    }
+
+    fn open(front: &mut FrontEnd, category: Category) {
+        assert_eq!(front.screen, Screen::PcSettings);
+        while front.row != pc_settings::index(category) {
             front.step(press(|n| n.down = true));
         }
         front.step(press(|n| n.select = true));
-        assert_eq!((front.screen, front.row), (Screen::Picture, 0));
-        assert_eq!(front.view(&Labels::default()).rows.len(), crate::picture::ROWS.len());
+        assert_eq!(front.screen, Screen::Settings(category));
+    }
+
+    /// Rows 400-402: a change of the picture on the Graphics page, Undo, and
+    /// saving with keys that read back.
+    #[test]
+    fn picture_rows_change_undo_and_save() {
+        use crate::picture::Row as P;
+        let mut front = FrontEnd::options_menu(video(), Assists::default());
+        front.open_settings();
+        open(&mut front, Category::Graphics);
+        go(&mut front, Setting::Picture(P::Bloom));
         front.step(press(|n| n.right = true));
-        assert_eq!(front.video.picture.look, Some(crate::graphics::Preset::Enhanced));
+        assert!(!front.video.picture.bloom);
         front.step(press(|n| n.button3 = true));
         assert_eq!(front.video.picture, crate::picture::Picture::default(), "Undo");
-        front.step(press(|n| n.down = true));
+        // A greyed row does not change; the grade off frees it.
+        go(&mut front, Setting::Picture(P::Saturation));
         front.step(press(|n| n.right = true));
-        front.step(press(|n| n.right = true));
+        assert_eq!(front.video.picture.saturation, None);
+        go(&mut front, Setting::Picture(P::TrackGrade));
+        front.step(press(|n| n.left = true));
         assert_eq!(front.video.picture.track_grade, Some(false));
+        go(&mut front, Setting::Picture(P::Saturation));
+        front.step(press(|n| n.right = true));
+        assert_eq!(front.video.picture.saturation, Some(0.6));
         front.step(press(|n| n.back = true));
-        assert_eq!((front.screen, front.row), (Screen::Video, picture_row));
+        assert_eq!((front.screen, front.row), (Screen::PcSettings, 1));
         let changed = front.video;
-        assert_eq!(front.step(press(|n| n.back = true)), Some(Command::SaveVideo(changed)));
+        assert_eq!(front.step(press(|n| n.back = true)), saved(Changes { video: Some(changed), ..default() }));
 
         let dir = std::env::temp_dir().join(format!("drig-picture-{}", std::process::id()));
         let path = dir.join("settings.ini");
@@ -2130,179 +2209,300 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Row 411: the main menu's Options open the Video screen alone; Back
-    /// saves a change and closes it (no Race Options behind it).
-    #[test]
-    fn pause_menu_video_opens_over_the_race_and_back_closes_it() {
-        let mut front = FrontEnd::new(Assists::default(), video());
-        assert!(front.open, "the race front end starts open");
-        front.open = false;
-        front.open_video_over_pause();
-        assert_eq!((front.open, front.screen, front.row), (true, Screen::Video, 0));
-        front.step(press(|n| n.right = true));
-        let changed = front.video;
-        assert_eq!(front.step(press(|n| n.back = true)), Some(Command::SaveVideo(changed)));
-        assert!(!front.open, "Back returns to the pause menu, not Race Options");
+    fn saved(changes: Changes) -> Option<Command> {
+        Some(Command::SaveSettings(Box::new(changes)))
     }
 
-    /// Row 423: the PC Settings hub lists the seven categories with only
-    /// Display enabled; a greyed category takes no Select; Display changes
-    /// the Video values, greys the rows this platform does not use, undoes
-    /// its own rows, returns to its hub row, and the hub's Back saves and
-    /// closes, from the main menu's Options and over the pause menu.
+    /// Row 423: from the main menu and over the pause menu, every built
+    /// category opens, moves over its rows and goes back to its hub row; the
+    /// hub's Back saves only what changed, and closes.
     #[test]
-    fn pc_settings_hub_opens_display_changes_undoes_and_saves() {
-        use crate::pc_settings::{CATEGORIES, DISPLAY_ROWS, applies};
+    fn pc_settings_opens_every_page_and_saves_what_changed() {
+        use crate::pc_settings::CATEGORIES;
         let labels = Labels::default();
         for over_pause in [false, true] {
             let mut front = if over_pause {
                 let mut front = FrontEnd::new(Assists::default(), video());
                 front.open = false;
-                front.open_pc_settings_over_pause();
                 front
             } else {
-                let mut front = FrontEnd::options_menu(video());
-                front.open_pc_settings();
-                front
+                FrontEnd::options_menu(video(), Assists::default())
             };
+            assert!(!front.open);
+            front.open_settings();
             assert_eq!((front.open, front.screen, front.row), (true, Screen::PcSettings, 0));
-            let view = front.view(&labels);
-            assert_eq!(view.title, "PC Settings");
-            assert_eq!(view.rows.len(), CATEGORIES.len());
-            let enabled: Vec<bool> = view.rows.iter().map(|r| r.2).collect();
-            assert_eq!(enabled, [true, false, false, false, false, false, false]);
-
-            // A greyed category: the cursor moves, Select does nothing.
-            front.step(press(|n| n.down = true));
-            front.step(press(|n| n.select = true));
-            assert_eq!((front.screen, front.row), (Screen::PcSettings, 1));
-            assert!(front.view(&labels).subtitle.starts_with("Not here yet"));
-            front.step(press(|n| n.up = true));
-            front.step(press(|n| n.select = true));
-            assert_eq!((front.screen, front.row), (Screen::Display, 0));
-            let view = front.view(&labels);
-            assert_eq!(view.title, "Display");
-            assert_eq!(view.rows.len(), DISPLAY_ROWS.len());
-            for (row, shown) in DISPLAY_ROWS.iter().zip(&view.rows) {
-                assert_eq!(shown.2, applies(*row), "{row:?} greyed by platform");
+            assert_eq!(front.page(&labels).title, pc_settings::TITLE);
+            for (i, (category, name, _)) in CATEGORIES.into_iter().enumerate() {
+                front.row = i;
+                front.step(press(|n| n.select = true));
+                assert_eq!(front.page(&labels).title, name);
+                let page = pc_settings::entries(category);
+                let start = front.row;
+                for _ in 0..page.len() {
+                    let shown = front.page(&labels);
+                    assert!(shown.lines[front.row].selected && shown.lines[front.row].selectable);
+                    assert!(!shown.lines[front.row].label.is_empty());
+                    front.step(press(|n| n.down = true));
+                    if front.row == start {
+                        break;
+                    }
+                }
+                assert_eq!(front.row, start, "{category:?} wraps");
+                front.step(press(|n| n.back = true));
+                assert_eq!((front.screen, front.row), (Screen::PcSettings, i));
             }
-
-            // Render height (third row) changes the Video value.
-            let start = front.video;
-            front.step(press(|n| n.down = true));
-            front.step(press(|n| n.down = true));
-            front.step(press(|n| n.right = true));
-            assert_ne!(front.video.render_height, start.render_height);
-            // A greyed row does not change.
-            let greyed = DISPLAY_ROWS.iter().position(|r| !applies(*r)).unwrap();
-            front.row = greyed;
-            let before = front.video;
-            front.step(press(|n| n.right = true));
-            assert_eq!(front.video, before, "greyed {:?}", DISPLAY_ROWS[greyed]);
-            assert!(front.view(&labels).subtitle.starts_with("Not used on this device"));
-            // Undo restores the Display rows only.
-            front.video.fps = !front.video.fps;
-            front.step(press(|n| n.button3 = true));
-            assert_eq!(front.video.render_height, start.render_height);
-            assert_eq!(front.video.fps, !start.fps, "Undo leaves other categories");
-            front.video.fps = start.fps;
-            front.row = 2;
-            front.step(press(|n| n.right = true));
-            let changed = front.video;
-            assert_ne!(changed, start);
-
-            front.step(press(|n| n.back = true));
-            assert_eq!((front.open, front.screen, front.row), (true, Screen::PcSettings, 0));
-            assert_eq!(front.step(press(|n| n.back = true)), Some(Command::SaveVideo(changed)));
+            assert_eq!(front.step(press(|n| n.back = true)), None, "nothing changed");
             assert!(!front.open, "the hub's Back closes it");
+
+            front.open_settings();
+            open(&mut front, Category::Audio);
+            front.step(press(|n| n.left = true));
+            assert_eq!(front.options.effects, 90);
+            front.step(press(|n| n.back = true));
+            open(&mut front, Category::Controls);
+            go(&mut front, Setting::Aid(Aid::Gearbox));
+            front.step(press(|n| n.select = true));
+            front.step(press(|n| n.back = true));
+            let expected = Changes {
+                options: Some(Options { effects: 90, ..default() }),
+                aids: Some(Assists { transmission: Transmission::Manual, ..default() }),
+                ..default()
+            };
+            assert_eq!(front.step(press(|n| n.back = true)), saved(expected));
             assert!(front.sounds.contains(&grid_tools::hud_audio::Cue::ScreenWhooshOut));
         }
     }
 
+    /// Row 430: the window's mode and size change at once: in a standalone
+    /// window by the front end, in the host's window by the host.
     #[test]
-    fn main_menu_options_open_the_video_screen_and_back_closes_it() {
-        let mut front = FrontEnd::options_menu(video());
-        assert!(!front.open);
-        front.open_video();
-        assert_eq!((front.open, front.screen, front.row), (true, Screen::Video, 0));
-        assert_eq!(front.view(&Labels::default()).title, "Video");
-        let start = front.video;
-        front.step(press(|n| n.right = true));
-        assert_eq!(front.video.fps, !start.fps);
-        let changed = front.video;
-        assert_eq!(front.step(press(|n| n.back = true)), Some(Command::SaveVideo(changed)));
-        assert!(!front.open);
-        assert!(front.sounds.contains(&grid_tools::hud_audio::Cue::ScreenWhooshOut));
-        // Again from the first row; an unchanged Back saves nothing.
-        front.open_video();
-        front.step(press(|n| n.down = true));
-        front.open_video();
-        assert_eq!(front.row, 0);
-        assert_eq!(front.step(press(|n| n.back = true)), None);
-        assert!(!front.open);
-
-        // The overlay's systems run in a menu app: no input keeps it open,
-        // and its values apply live (the frame rate limit).
+    fn the_window_rows_change_the_window() {
+        use bevy::window::{MonitorSelection, PrimaryWindow, WindowMode};
         let mut app = App::new();
-        app.insert_resource(crate::input::Actions::new(crate::input::ActionMap::keyboard(), crate::input::Pads::Off))
-            .insert_resource(crate::refresh_pace::RefreshPace::new(Mode::Off, None, Limit::Off));
-        install_options(&mut app, video());
+        app.insert_resource(Actions::new(crate::input::ActionMap::keyboard(), crate::input::Pads::Off));
+        install_options(&mut app, video(), Assists::default());
+        let window = app.world_mut().spawn((Window::default(), PrimaryWindow)).id();
+        let shape = |app: &App| {
+            let w = app.world().get::<Window>(window).unwrap();
+            (w.mode, w.resolution.size())
+        };
         app.update();
-        assert!(!app.world().resource::<FrontEnd>().open);
-        app.world_mut().resource_mut::<FrontEnd>().open_video();
+        let start = shape(&app);
+        app.update();
+        assert_eq!(shape(&app), start, "nothing chosen, nothing changed");
+        app.world_mut().resource_mut::<FrontEnd>().video.window_size = Some((1600, 900));
+        app.update();
+        assert!(app.world().contains_resource::<WindowWish>(), "offered to a host first");
+        app.update();
+        assert_eq!(shape(&app), (WindowMode::Windowed, Vec2::new(1600., 900.)));
+        assert!(!app.world().contains_resource::<WindowWish>());
+        app.world_mut().resource_mut::<FrontEnd>().video.window = Some(crate::settings::WindowMode::Fullscreen);
         app.update();
         app.update();
-        assert!(app.world().resource::<FrontEnd>().open);
-        app.world_mut().resource_mut::<FrontEnd>().video.fps_limit = Limit::Hz(97);
-        app.update();
-        assert_eq!(app.world().resource::<crate::refresh_pace::RefreshPace>().target_hz(), Some(97.));
+        assert_eq!(shape(&app).0, WindowMode::BorderlessFullscreen(MonitorSelection::Current));
     }
 
-    /// Row 92: Overall Detail steps the presets, Advanced Settings sets one
-    /// option (Custom), Back returns to its row, and leaving Video saves.
+    /// Row 406: choosing an action asks for a key; the key goes to the
+    /// action and nowhere else, reset gives the old ones back.
     #[test]
-    fn graphics_detail_and_advanced_settings() {
-        use crate::graphics_options::{Choice, Opt, SPECS};
-        let mut front = FrontEnd::new(Assists::default(), video());
-        let start = front.video;
-        front.step(press(|n| n.up = true));
-        front.step(press(|n| n.select = true));
-        let detail = VIDEO_ROWS.iter().position(|r| r.0 == VideoRow::Detail).unwrap();
-        for _ in 0..detail {
-            front.step(press(|n| n.down = true));
-        }
-        // The port's default matches no preset: Custom.
-        assert_eq!(front.view(&Labels::default()).rows[detail].1, "graphics_option_custom");
-        assert_eq!(front.view(&Labels::default()).rows[detail].0, "pc_gfx_title_overall");
-        // From Custom the first step picks the shipped default, medium.
-        front.step(press(|n| n.right = true));
-        assert_eq!(front.view(&Labels::default()).rows[detail].1, "setting_quantifier_medium");
-        front.step(press(|n| n.right = true));
-        assert_eq!(front.video.graphics.shown_detail(), Some(3));
-        // Advanced Settings: crowd off makes the choice Custom.
+    fn a_new_key_is_bound_without_moving_the_menu() {
+        use crate::bindings::Class;
+        let mut app = App::new();
+        app.insert_resource(Actions::new(crate::input::ActionMap::keyboard(), crate::input::Pads::Off))
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<crate::input::ShiftQueue>()
+            .add_systems(PreUpdate, crate::input::sample);
+        install_options(&mut app, video(), Assists::default());
+        let keyboard = crate::input::Settings { device: crate::input::Device::Keyboard, ..default() };
+        crate::input_options::install(&mut app, std::path::Path::new("missing"), &keyboard, false);
+        app.world_mut().resource_mut::<FrontEnd>().open_settings();
+        let hold = |app: &mut App, key: KeyCode, down: bool| {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.clear();
+            if down { keys.press(key) } else { keys.release(key) }
+            app.update();
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+            app.update();
+        };
+        app.update();
+        let mut front = app.world_mut().resource_mut::<FrontEnd>();
+        open(&mut front, Category::Keys);
+        go(&mut front, Setting::Bind(Class::Key, crate::input::Action::Handbrake));
+        let row = front.row;
+        let value = |app: &App| {
+            let front = app.world().resource::<FrontEnd>();
+            (front.row, front.page(&Labels::default()).lines[front.row.min(front.page(&Labels::default()).lines.len().max(1) - 1)].value.clone())
+        };
+        assert_eq!(value(&app), (row, "Space".into()));
+        hold(&mut app, KeyCode::Enter, true);
+        assert!(app.world().resource::<FrontEnd>().page(&Labels::default()).lines.is_empty(), "the question");
+        hold(&mut app, KeyCode::Enter, false);
+        // Down is also the menu's Down.
+        hold(&mut app, KeyCode::ArrowDown, true);
+        hold(&mut app, KeyCode::ArrowDown, false);
+        app.update();
+        assert_eq!(value(&app), (row, "Down".into()));
+        assert!(app.world().resource::<FrontEnd>().open);
+        let actions = app.world().resource::<Actions>();
+        assert_eq!(crate::bindings::shown(actions.map(), Class::Key, crate::input::Action::Brake), "S");
+        // Back for the menu cancels the question only.
+        hold(&mut app, KeyCode::Enter, true);
+        hold(&mut app, KeyCode::Enter, false);
+        hold(&mut app, KeyCode::Escape, true);
+        hold(&mut app, KeyCode::Escape, false);
+        app.update();
+        assert_eq!(app.world().resource::<FrontEnd>().screen, Screen::Settings(Category::Keys));
+        assert_eq!(value(&app), (row, "Down".into()));
+        let mut front = app.world_mut().resource_mut::<FrontEnd>();
+        front.step(press(|n| n.button4 = true));
         front.step(press(|n| n.down = true));
         front.step(press(|n| n.select = true));
-        assert_eq!(front.screen, Screen::AdvancedGraphics);
-        let view = front.view(&Labels::default());
-        assert_eq!(view.title, "pc_gfx_screen_adv_title");
-        assert_eq!(view.rows.len(), SPECS.len());
-        assert_eq!(view.rows[0], ("pc_gfx_title_adv_multisample".into(), "4x MSAA".into(), true, true));
-        let crowd = SPECS.iter().position(|s| s.opt == Opt::Crowd).unwrap();
-        for _ in 0..crowd {
-            front.step(press(|n| n.down = true));
+        front.row = row;
+        app.update();
+        app.update();
+        assert_eq!(value(&app), (row, "Space".into()));
+    }
+
+    /// Undo takes back its own page only, to what it was when it opened.
+    #[test]
+    fn undo_takes_back_the_open_page_only() {
+        let mut front = FrontEnd::options_menu(video(), Assists::default());
+        front.open_settings();
+        open(&mut front, Category::Performance);
+        front.step(press(|n| n.right = true));
+        front.step(press(|n| n.back = true));
+        let fps = front.video.fps;
+        assert_ne!(fps, video().fps);
+        open(&mut front, Category::Display);
+        go(&mut front, Setting::Video(VideoRow::RenderHeight));
+        front.step(press(|n| n.right = true));
+        assert_ne!(front.video.render_height, video().render_height);
+        front.step(press(|n| n.button3 = true));
+        assert_eq!(front.video, Video { fps, ..video() });
+    }
+
+    /// Row 429: the page's reset and the reset of everything ask first, No
+    /// and Back change nothing, Yes sets the defaults, and both are saved.
+    #[test]
+    fn reset_to_default_asks_first() {
+        use grid_tools::hud_audio::Cue;
+        let labels = Labels::default();
+        let changed = Video { fps: !video().fps, frame_latency: Some(3), ..video() };
+        let mut front = FrontEnd::options_menu(changed, Assists::default());
+        front.options.mph = true;
+        front.open_settings();
+        open(&mut front, Category::Display);
+        for leave in [press(|n| n.back = true), press(|n| n.select = true)] {
+            front.step(press(|n| n.button4 = true));
+            assert_eq!(front.screen, Screen::Reset(Some(Category::Display)));
+            assert!(front.page(&labels).lines[0].selected, "No is the first answer");
+            front.step(leave);
+            assert_eq!((front.screen, front.video), (Screen::Settings(Category::Display), changed));
         }
+        go(&mut front, Setting::ResetPage);
+        front.step(press(|n| n.select = true));
+        front.step(press(|n| n.down = true));
+        front.sounds.clear();
+        front.step(press(|n| n.select = true));
+        assert_eq!(front.sounds, [Cue::Select, Cue::OverlayOff]);
+        assert_eq!(front.screen, Screen::Settings(Category::Display));
+        assert_eq!(front.video, Video { fps: changed.fps, ..video() }, "only this page");
+        front.step(press(|n| n.back = true));
+        open(&mut front, Category::System);
+        go(&mut front, Setting::ResetAll);
+        front.step(press(|n| n.select = true));
+        assert_eq!(front.screen, Screen::Reset(None));
+        front.step(press(|n| n.right = true));
+        front.step(press(|n| n.select = true));
+        assert_eq!(front.values(), Values::defaults());
+        front.step(press(|n| n.back = true));
+        let expected = Changes { video: Some(video()), options: Some(default()), ..default() };
+        assert_eq!(front.step(press(|n| n.back = true)), saved(expected));
+    }
+
+    /// Rows 425 and 427: the pointer chooses rows and answers, and a held
+    /// slider moves the value on its steps.
+    #[test]
+    fn the_pointer_chooses_rows_and_moves_sliders() {
+        let mut front = FrontEnd::options_menu(video(), Assists::default());
+        front.open_settings();
+        front.point(3);
+        front.step(press(|n| n.select = true));
+        assert_eq!(front.screen, Screen::Settings(Category::Audio));
+        front.point(2);
+        front.slide(0.42);
+        assert_eq!(front.options.speech, 40);
+        front.sounds.clear();
+        front.slide(0.41);
+        front.point(2);
+        assert!(front.sounds.is_empty(), "the same step and row again");
+        front.step(press(|n| n.button4 = true));
+        front.point(1);
+        front.step(press(|n| n.select = true));
+        assert_eq!(front.options, Options::default());
+    }
+
+    /// Over the main menu and in a race, the settings pages and the pause
+    /// menu share one set of options, and the video values apply live.
+    #[test]
+    fn settings_reach_the_pause_menu_and_apply_live() {
+        use crate::pause_menu::{PauseMenu, Variant};
+        let mut app = App::new();
+        app.insert_resource(Actions::new(crate::input::ActionMap::keyboard(), crate::input::Pads::Off))
+            .insert_resource(crate::refresh_pace::RefreshPace::new(Mode::Off, None, Limit::Off))
+            .insert_resource(PauseMenu::new(
+                Variant::FreeRace,
+                false,
+                true,
+                Options { music: 30, ..default() },
+            ));
+        install_options(&mut app, video(), Assists::default());
+        app.update();
+        assert!(!app.world().resource::<FrontEnd>().open);
+        assert_eq!(app.world().resource::<FrontEnd>().options.music, 30, "taken from the pause menu");
+        app.world_mut().resource_mut::<FrontEnd>().open_settings();
+        app.update();
+        app.update();
+        assert!(app.world().resource::<FrontEnd>().open, "no input keeps it open");
+        let mut front = app.world_mut().resource_mut::<FrontEnd>();
+        front.video.fps_limit = Limit::Hz(97);
+        front.options.music = 50;
+        app.update();
+        assert_eq!(app.world().resource::<crate::refresh_pace::RefreshPace>().target_hz(), Some(97.));
+        assert_eq!(app.world().resource::<PauseMenu>().values.music, 50);
+    }
+
+    /// Row 92: Overall Detail steps the presets, and one option below it
+    /// makes the choice Custom.
+    #[test]
+    fn graphics_detail_and_advanced_settings() {
+        use crate::graphics_options::{Choice, Opt};
+        let mut front = FrontEnd::options_menu(video(), Assists::default());
+        let start = front.video;
+        front.open_settings();
+        open(&mut front, Category::Graphics);
+        go(&mut front, Setting::Video(VideoRow::Detail));
+        let row = |front: &FrontEnd| {
+            let line = front.page(&Labels::default()).lines[front.row].clone();
+            (line.label, line.value)
+        };
+        // The port's default matches no preset: Custom.
+        assert_eq!(row(&front), ("pc_gfx_title_overall".into(), "graphics_option_custom".into()));
+        // From Custom the first step picks the shipped default, medium.
+        front.step(press(|n| n.right = true));
+        assert_eq!(row(&front).1, "setting_quantifier_medium");
+        front.step(press(|n| n.right = true));
+        assert_eq!(front.video.graphics.shown_detail(), Some(3));
+        go(&mut front, Setting::Detail(Opt::Crowd));
         front.step(press(|n| n.left = true));
-        assert_eq!(front.view(&Labels::default()).rows[crowd].1, "on_off_off");
+        assert_eq!(row(&front).1, "on_off_off");
         assert_eq!(front.video.graphics.shown_detail(), None);
         front.step(press(|n| n.back = true));
-        assert_eq!((front.screen, front.row), (Screen::Video, detail + 1));
         let mut chosen = Choice::default();
         chosen.pick_detail(3);
         chosen.step(Opt::Crowd, false);
-        assert_eq!(
-            front.step(press(|n| n.back = true)),
-            Some(Command::SaveVideo(Video { graphics: chosen, ..start }))
-        );
+        let changed = Changes { video: Some(Video { graphics: chosen, ..start }), ..default() };
+        assert_eq!(front.step(press(|n| n.back = true)), saved(changed));
     }
 
     #[test]
@@ -2352,7 +2552,7 @@ mod tests {
             Some(Command::Save(manual))
         );
         assert_eq!(front.screen, Screen::RaceOptions);
-        // Down past Video to Go To Race.
+        // Down past PC Settings to Go To Race.
         front.step(press(|n| n.down = true));
         front.step(press(|n| n.down = true));
         assert_eq!(

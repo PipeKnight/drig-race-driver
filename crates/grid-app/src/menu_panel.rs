@@ -1,0 +1,1036 @@
+//! The panel of the front end (Race Options, Driver Assists, PC Settings) and
+//! of the pause menu: one widget for both, so scrolling, section headers,
+//! sliders, the mouse and the button prompts work the same everywhere
+//! (rows 425-428; [settings](../../../docs/SETTINGS.md)).
+//!
+//! The item types are the original's (docs/OPTIONS_MENUS.md section 2):
+//! button, choice, stepped slider, header, greyed item, help line under the
+//! list, sliding list.
+//!
+//! Two looks (row 424, owner decision of 23 December 2026: only the settings
+//! pages change). [`Look::Original`], for the settings pages, follows the
+//! original's Race Options screen: its fonts (front_font.rs), capitals, a row
+//! of dark bars with the value on the right between two triangles, the
+//! chosen row a yellow bar with dark text. The colours are medians of a
+//! capture of that screen [M]; the dirt texture on its bars is left out.
+//! [`Look::Plain`] is the port's earlier box, for the pause menu's lists.
+//!
+//! - Sizes are in 1/720 of the window's height, so a page fits any window
+//!   and any display scale.
+//! - A list shows [`VISIBLE`] lines and slides to keep the chosen line in
+//!   view; the mouse wheel slides it too.
+//! - Mouse and touch: pointing chooses a line, a left click (a tap) uses it,
+//!   the arrows step a value, a slider follows the pointer, a click on a
+//!   prompt presses its button, and a right click goes back.
+use crate::input::{Actions, MenuDevice};
+use crate::pause_menu::Nav;
+use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
+use bevy::input::touch::Touches;
+use bevy::prelude::*;
+use bevy::ui::{FocusPolicy, RelativeCursorPosition};
+use bevy::window::PrimaryWindow;
+
+/// Lines a page shows at once.
+pub const VISIBLE: usize = 12;
+/// Prompts a page can have.
+const PROMPTS: usize = 5;
+
+/// Whose panel: both exist in a race, one over the other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Owner {
+    Front,
+    Pause,
+}
+
+/// What a line is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    /// A section header; the cursor skips it.
+    Header,
+    Button,
+    /// Left and right step the value.
+    Choice,
+    /// A choice on a range, 0..1 of the track.
+    Slider(f32),
+    /// Text only.
+    Info,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Line {
+    pub label: String,
+    pub value: String,
+    /// When a change takes effect, if not at once ("next race").
+    pub note: &'static str,
+    pub kind: Kind,
+    pub enabled: bool,
+    pub selected: bool,
+    /// The cursor can stand here.
+    pub selectable: bool,
+}
+
+impl Line {
+    pub fn header(label: &str) -> Self {
+        Self {
+            label: label.into(),
+            value: String::new(),
+            note: "",
+            kind: Kind::Header,
+            enabled: true,
+            selected: false,
+            selectable: false,
+        }
+    }
+}
+
+/// A button of the prompt bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Change,
+    Select,
+    Back,
+    Button3,
+    Button4,
+}
+
+impl Key {
+    /// The button's name on the device used last (row 426).
+    pub fn name(self, device: MenuDevice) -> &'static str {
+        use MenuDevice::*;
+        match (self, device) {
+            (Key::Change, Keyboard) => "Left/Right",
+            (Key::Change, Gamepad) => "D-pad",
+            (Key::Change, Mouse) => "Click",
+            (Key::Change, Touch) => "< >",
+            (Key::Select, Keyboard) => "Enter",
+            (Key::Select, Gamepad) => "A",
+            (Key::Select, Mouse) => "Click",
+            (Key::Select, Touch) => "OK",
+            (Key::Back, Keyboard) => "Esc",
+            (Key::Back, Gamepad) => "B",
+            (Key::Back, Mouse) => "Right click",
+            (Key::Back, Touch) => "BACK",
+            (Key::Button3, Keyboard) => "Ctrl",
+            (Key::Button3, Gamepad) => "X",
+            (Key::Button4, Keyboard) => "Shift",
+            (Key::Button4, Gamepad) => "Y",
+            // The prompt itself is the button.
+            (Key::Button3 | Key::Button4, Mouse | Touch) => "",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Prompt {
+    pub key: Key,
+    pub text: String,
+}
+
+impl Prompt {
+    pub fn new(key: Key, text: impl Into<String>) -> Self {
+        Self { key, text: text.into() }
+    }
+
+    pub fn shown(&self, device: MenuDevice) -> String {
+        match self.key.name(device) {
+            "" => format!("[{}]", self.text),
+            name => format!("{name}: {}", self.text),
+        }
+    }
+}
+
+/// The prompts as one line for a screen without this panel, with the
+/// keyboard's and the pad's names.
+pub fn prompt_line(prompts: &[Prompt]) -> String {
+    let name = |key: Key| match (key.name(MenuDevice::Keyboard), key.name(MenuDevice::Gamepad)) {
+        (keyboard, _) if key == Key::Change => keyboard.to_owned(),
+        (keyboard, pad) => format!("{keyboard}/{pad}"),
+    };
+    prompts.iter().map(|p| format!("{}: {}", name(p.key), p.text)).collect::<Vec<_>>().join("    ")
+}
+
+/// How a page is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Look {
+    #[default]
+    Plain,
+    /// The original's option screens; settings pages.
+    Original,
+}
+
+/// Everything a panel shows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Page {
+    pub look: Look,
+    pub title: String,
+    /// A popup's question, under the title.
+    pub question: String,
+    /// The chosen line's help, under the list.
+    pub help: String,
+    pub lines: Vec<Line>,
+    pub prompts: Vec<Prompt>,
+    /// A settings page: the wide panel with room kept for the help text.
+    pub wide: bool,
+}
+
+/// The first line to show so that the chosen one is in view, with its
+/// section header when that is the line above.
+fn slide(first: usize, lines: &[Line]) -> usize {
+    let mut first = first;
+    if let Some(at) = lines.iter().position(|l| l.selected) {
+        let top = if at > 0 && lines[at - 1].kind == Kind::Header { at - 1 } else { at };
+        first = first.min(top);
+        if at >= first + VISIBLE {
+            first = at + 1 - VISIBLE;
+        }
+    }
+    first.min(lines.len().saturating_sub(VISIBLE))
+}
+
+#[derive(Default)]
+struct Slot {
+    page: Option<Page>,
+    device: MenuDevice,
+    first: usize,
+    /// `first` the nodes show.
+    drawn: Option<usize>,
+    /// Wheel travel below one line.
+    wheel: f32,
+}
+
+/// What each owner's panel shows now.
+#[derive(Resource, Default)]
+pub struct Panels([Slot; 2]);
+
+/// What the pointer did to a panel in one frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Pointed {
+    /// The line pointed at, when the pointer moved or pressed.
+    pub line: Option<usize>,
+    /// A held slider's place, 0..1.
+    pub fraction: Option<f32>,
+    pub nav: Nav,
+    pub device: Option<MenuDevice>,
+}
+
+impl Pointed {
+    /// The keys' and pad's `nav` with the pointer's on top; also tells
+    /// `actions` which device the player uses.
+    pub fn merge(&self, nav: Nav, actions: &mut Actions) -> Nav {
+        if let Some(device) = self.device
+            && actions.menu_device() != device
+        {
+            actions.point_menu(device);
+        }
+        let p = self.nav;
+        Nav {
+            pause: nav.pause,
+            up: nav.up,
+            down: nav.down,
+            left: nav.left || p.left,
+            right: nav.right || p.right,
+            select: nav.select || p.select,
+            back: nav.back || p.back,
+            button3: nav.button3 || p.button3,
+            button4: nav.button4 || p.button4,
+        }
+    }
+}
+
+/// A node of a panel; `line` counts from the first visible one.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+struct Piece {
+    owner: Owner,
+    what: What,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum What {
+    Frame,
+    Title,
+    Question,
+    Help,
+    Line(usize),
+    Label(usize),
+    Note(usize),
+    Less(usize),
+    More(usize),
+    Track(usize),
+    Rail(usize),
+    Fill(usize),
+    /// The arrows of the plain look, of every line.
+    Glyph,
+    /// Those of the original look.
+    Triangle(usize),
+    Value(usize),
+    Bar,
+    Thumb,
+    /// Behind the prompts.
+    Strip,
+    Prompt(usize),
+}
+
+#[derive(Component)]
+struct Root(Owner);
+
+/// Reads the mouse or touch over a panel.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct Pointer<'w, 's> {
+    pieces: Query<'w, 's, (&'static Piece, Ref<'static, Interaction>, Option<&'static RelativeCursorPosition>)>,
+    panels: Option<ResMut<'w, Panels>>,
+    buttons: Option<Res<'w, ButtonInput<MouseButton>>>,
+    wheel: Option<Res<'w, AccumulatedMouseScroll>>,
+    touches: Option<Res<'w, Touches>>,
+    windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+    last: Local<'s, Option<Vec2>>,
+}
+
+impl Pointer<'_, '_> {
+    pub fn read(&mut self, owner: Owner) -> Pointed {
+        let mut out = Pointed::default();
+        let cursor = self.windows.iter().next().and_then(Window::cursor_position);
+        // The first position seen is not a movement: a resting mouse must
+        // not take the cursor from the keys when a panel opens.
+        let moved = cursor.is_some() && self.last.is_some_and(|last| Some(last) != cursor);
+        if cursor.is_some() {
+            *self.last = cursor;
+        }
+        let Some(panels) = &mut self.panels else {
+            return out;
+        };
+        let slot = &panels.0[owner as usize];
+        let Some(page) = &slot.page else {
+            return out;
+        };
+        let mut used = moved;
+        let choose = |line: usize| page.lines.get(line).filter(|l| l.selectable).map(|_| line);
+        for (piece, interaction, place) in &self.pieces {
+            if piece.owner != owner || *interaction == Interaction::None {
+                continue;
+            }
+            let held = *interaction == Interaction::Pressed;
+            let pressed = held && interaction.is_changed();
+            used |= pressed;
+            let (What::Line(i) | What::Less(i) | What::More(i) | What::Track(i)) = piece.what else {
+                if let What::Prompt(i) = piece.what
+                    && pressed
+                    && let Some(prompt) = page.prompts.get(i)
+                {
+                    match prompt.key {
+                        Key::Change => {}
+                        Key::Select => out.nav.select = true,
+                        Key::Back => out.nav.back = true,
+                        Key::Button3 => out.nav.button3 = true,
+                        Key::Button4 => out.nav.button4 = true,
+                    }
+                }
+                continue;
+            };
+            let i = i + slot.first;
+            let Some(line) = page.lines.get(i) else {
+                continue;
+            };
+            if (moved || pressed) && out.fraction.is_none() {
+                out.line = choose(i).or(out.line);
+            }
+            if piece.what == What::Track(i - slot.first) && held && line.enabled {
+                if let Some(at) = place.and_then(|p| p.normalized) {
+                    out.fraction = Some((at.x + 0.5).clamp(0., 1.));
+                    // A drag stays on its line, wherever the pointer goes.
+                    out.line = choose(i);
+                }
+            } else if pressed {
+                match piece.what {
+                    What::Less(_) => out.nav.left = true,
+                    What::More(_) => out.nav.right = true,
+                    What::Line(_) if line.kind == Kind::Button => out.nav.select = true,
+                    What::Line(_) if line.kind == Kind::Choice => out.nav.right = true,
+                    _ => {}
+                }
+            }
+        }
+        if self.buttons.as_ref().is_some_and(|b| b.just_pressed(MouseButton::Right)) {
+            out.nav.back = true;
+            used = true;
+        }
+        let travel = self.wheel.as_ref().map_or(0., |w| match w.unit {
+            MouseScrollUnit::Line => w.delta.y,
+            MouseScrollUnit::Pixel => w.delta.y / 30.,
+        });
+        if travel != 0. {
+            used = true;
+            let last = page.lines.len().saturating_sub(VISIBLE);
+            let slot = &mut panels.0[owner as usize];
+            slot.wheel += travel;
+            let whole = slot.wheel.trunc();
+            slot.wheel -= whole;
+            slot.first = (slot.first as f32 - whole).clamp(0., last as f32) as usize;
+        }
+        if used {
+            let touch = self.touches.as_ref().is_some_and(|t| t.iter().next().is_some());
+            out.device = Some(if touch { MenuDevice::Touch } else { MenuDevice::Mouse });
+        }
+        out
+    }
+}
+
+/// `x` in 1/720 of the window's height.
+fn u(x: f32) -> Val {
+    Val::Vh(x / 7.2)
+}
+
+fn font(size: f32) -> TextFont {
+    TextFont { font_size: FontSize::Vh(size / 7.2), ..default() }
+}
+
+const SOFT: Color = Color::srgb(0.75, 0.8, 0.85);
+const DIM: Color = Color::srgb(0.6, 0.65, 0.7);
+const CHOSEN: Color = Color::srgb(1., 0.78, 0.2);
+
+/// Colours of the original's Race Options screen, medians of a 1280x1024
+/// capture [M]: the text, a bar (75th percentile, the dirt is darker), the
+/// chosen bar and its text.
+mod original {
+    use bevy::prelude::Color;
+    pub const TEXT: Color = Color::srgb(0.67, 0.6, 0.47);
+    pub const TITLE: Color = Color::srgb(0.7, 0.62, 0.49);
+    pub const BAR: Color = Color::srgba(0.16, 0.137, 0.1, 0.94);
+    pub const CHOSEN: Color = Color::srgb(0.97, 0.725, 0.11);
+    pub const CHOSEN_TEXT: Color = Color::srgb(0.27, 0.2, 0.035);
+    pub const HELP: Color = Color::srgb(1., 0.93, 0.78);
+    pub const PROMPT: Color = Color::srgb(0.6, 0.6, 0.595);
+    /// The strip under the picture that holds the prompts.
+    pub const STRIP: Color = Color::srgba(0.02, 0.02, 0.012, 0.85);
+}
+
+/// A white triangle pointing right, smooth at its edges; the arrows beside a
+/// value.
+fn triangle() -> Image {
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    const N: u32 = 32;
+    let mut data = Vec::with_capacity((N * N * 4) as usize);
+    for y in 0..N {
+        for x in 0..N {
+            let (x, y) = (x as f32 + 0.5, (y as f32 + 0.5 - N as f32 / 2.).abs());
+            // The slanted edges meet at the right side's middle.
+            let inside = (N as f32 - x - 2. * y) / 5f32.sqrt() + 0.5;
+            data.extend([255, 255, 255, (inside.clamp(0., 1.) * 255.) as u8]);
+        }
+    }
+    Image::new(
+        Extent3d { width: N, height: N, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        bevy::asset::RenderAssetUsages::RENDER_WORLD,
+    )
+}
+
+/// Spawns `owner`'s panel, hidden, on `camera`.
+pub fn spawn(commands: &mut Commands, camera: Entity, owner: Owner, z: i32, arrow: Handle<Image>) {
+    let piece = |what| Piece { owner, what };
+    let text = |what, size, colour| (piece(what), Text::new(""), font(size), TextColor(colour));
+    commands
+        .spawn((
+            Root(owner),
+            Node {
+                position_type: PositionType::Absolute,
+                width: percent(100.),
+                height: percent(100.),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(Color::NONE),
+            Visibility::Hidden,
+            GlobalZIndex(z),
+            UiTargetCamera(camera),
+        ))
+        .with_children(|root| {
+            root.spawn((
+                piece(What::Frame),
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    padding: UiRect::all(u(22.)),
+                    row_gap: u(8.),
+                    width: u(560.),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.025, 0.04, 0.065, 0.92)),
+            ))
+            .with_children(|frame| {
+                frame.spawn(text(What::Title, 28., Color::WHITE));
+                frame.spawn((text(What::Question, 18., SOFT), Node::default()));
+                frame
+                    .spawn(Node { flex_direction: FlexDirection::Row, column_gap: u(6.), ..default() })
+                    .with_children(|body| {
+                        body.spawn(Node {
+                            flex_direction: FlexDirection::Column,
+                            flex_grow: 1.,
+                            flex_basis: px(0.),
+                            ..default()
+                        })
+                        .with_children(|list| {
+                            for i in 0..VISIBLE {
+                                spawn_line(list, owner, i, &arrow);
+                            }
+                        });
+                        body.spawn((
+                            piece(What::Bar),
+                            Node { width: u(5.), height: percent(100.), ..default() },
+                            BackgroundColor(Color::srgba(1., 1., 1., 0.08)),
+                        ))
+                        .with_child((
+                            piece(What::Thumb),
+                            Node { position_type: PositionType::Absolute, width: percent(100.), ..default() },
+                            BackgroundColor(Color::srgba(1., 1., 1., 0.45)),
+                        ));
+                    });
+                frame.spawn((text(What::Help, 16., SOFT), Node::default()));
+                frame
+                    .spawn((
+                        piece(What::Strip),
+                        Node { flex_direction: FlexDirection::Row, column_gap: u(26.), ..default() },
+                        BackgroundColor(Color::NONE),
+                    ))
+                    .with_children(|bar| {
+                        for i in 0..PROMPTS {
+                            bar.spawn((text(What::Prompt(i), 15., DIM), Interaction::default(), Node::default()));
+                        }
+                    });
+            });
+        });
+}
+
+fn spawn_line(list: &mut ChildSpawnerCommands, owner: Owner, i: usize, image: &Handle<Image>) {
+    let piece = |what| Piece { owner, what };
+    let text = |what, size, colour| (piece(what), Text::new(""), font(size), TextColor(colour));
+    // A press on an arrow or a track is not also one on its line.
+    let button = |what| (piece(what), Interaction::default(), FocusPolicy::Block);
+    let arrow = || Node {
+        width: u(26.),
+        height: percent(100.),
+        justify_content: JustifyContent::Center,
+        align_items: AlignItems::Center,
+        ..default()
+    };
+    let arrows = |button: &mut ChildSpawnerCommands, c: &str, left: bool| {
+        button.spawn((piece(What::Glyph), Text::new(c), font(18.), TextColor(DIM), Node::default()));
+        button.spawn((
+            piece(What::Triangle(i)),
+            ImageNode { image: image.clone(), flip_x: left, ..default() },
+            Node { width: u(10.), height: u(17.), ..default() },
+        ));
+    };
+    list.spawn((
+        button(What::Line(i)),
+        Node {
+            height: u(33.),
+            align_items: AlignItems::Center,
+            padding: UiRect::horizontal(u(10.)),
+            column_gap: u(4.),
+            ..default()
+        },
+        BackgroundColor(Color::NONE),
+    ))
+    .with_children(|line| {
+        line.spawn((text(What::Label(i), 19., Color::WHITE), Node { flex_grow: 1., ..default() }));
+        line.spawn(text(What::Note(i), 13., DIM));
+        line.spawn((button(What::Less(i)), arrow())).with_children(|b| arrows(b, "<", true));
+        line.spawn((
+            button(What::Track(i)),
+            RelativeCursorPosition::default(),
+            Node { width: u(130.), height: u(22.), align_items: AlignItems::Center, ..default() },
+        ))
+        .with_children(|track| {
+            track
+                .spawn((
+                    piece(What::Rail(i)),
+                    Node { width: percent(100.), height: u(6.), ..default() },
+                    BackgroundColor(Color::srgba(1., 1., 1., 0.16)),
+                ))
+                .with_child((
+                    piece(What::Fill(i)),
+                    Node { height: percent(100.), ..default() },
+                    BackgroundColor(CHOSEN),
+                ));
+        });
+        line.spawn((
+            text(What::Value(i), 18., Color::WHITE),
+            TextLayout::justify(Justify::Center),
+            Node::default(),
+        ));
+        line.spawn((button(What::More(i)), arrow())).with_children(|b| arrows(b, ">", false));
+    });
+}
+
+type Texts<'w, 's> =
+    Query<'w, 's, (&'static Piece, &'static mut Text, &'static mut TextColor, &'static mut TextFont)>;
+type Nodes<'w, 's> =
+    Query<
+        'w,
+        's,
+        (
+            &'static Piece,
+            &'static mut Node,
+            Option<&'static mut BackgroundColor>,
+            Option<&'static mut ImageNode>,
+        ),
+        Without<Root>,
+    >;
+
+/// The nodes [`Painter::show`] writes.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct Painter<'w, 's> {
+    panels: ResMut<'w, Panels>,
+    roots: Query<'w, 's, (&'static Root, &'static mut Visibility, &'static mut BackgroundColor)>,
+    texts: Texts<'w, 's>,
+    nodes: Nodes<'w, 's>,
+    fonts: Option<Res<'w, crate::front_font::FrontFonts>>,
+}
+
+impl Painter<'_, '_> {
+    /// Shows `page` on `owner`'s panel, or hides the panel.
+    pub fn show(&mut self, owner: Owner, page: Option<Page>, device: MenuDevice) {
+        let want = if page.is_some() { Visibility::Inherited } else { Visibility::Hidden };
+        // The settings pages have no box of their own, so the picture behind
+        // them is darker.
+        let veil = match (page.as_ref().map(|p| p.look), owner) {
+            (Some(Look::Original), _) => 0.75,
+            (_, Owner::Front) => 0.55,
+            (_, Owner::Pause) => 0.45,
+        };
+        let mut spawned = false;
+        for (root, mut visibility, mut background) in &mut self.roots {
+            if root.0 == owner {
+                spawned = true;
+                visibility.set_if_neq(want);
+                background.set_if_neq(BackgroundColor(Color::BLACK.with_alpha(veil)));
+            }
+        }
+        // A page kept now would count as drawn once the nodes exist.
+        if !spawned {
+            return;
+        }
+        let slot = &mut self.panels.0[owner as usize];
+        let Some(page) = page else {
+            if slot.page.is_some() {
+                *slot = Slot::default();
+            }
+            return;
+        };
+        let same = slot.page.as_ref() == Some(&page);
+        if same && slot.device == device && slot.drawn == Some(slot.first) {
+            return;
+        }
+        let chosen = |p: &Page| p.lines.iter().position(|l| l.selected);
+        match &slot.page {
+            Some(old) if old.title == page.title => {
+                // The wheel may have slid the chosen line out of view.
+                if chosen(old) != chosen(&page) {
+                    slot.first = slide(slot.first, &page.lines);
+                }
+            }
+            _ => slot.first = slide(0, &page.lines),
+        }
+        slot.first = slot.first.min(page.lines.len().saturating_sub(VISIBLE));
+        slot.drawn = Some(slot.first);
+        slot.device = device;
+        let first = slot.first;
+        slot.page = Some(page);
+        let page = slot.page.as_ref().unwrap();
+        let line = |i: usize| page.lines.get(first + i);
+        let original = page.look == Look::Original;
+        let fonts = self.fonts.as_deref().filter(|_| original);
+        for (piece, mut text, mut colour, mut font) in &mut self.texts {
+            if piece.owner != owner {
+                continue;
+            }
+            // The text, its colour, and its size in the plain and the
+            // original look.
+            let (new, tint, [plain, large]) = match piece.what {
+                What::Title => (page.title.clone(), [Color::WHITE, original::TITLE], [28., 50.]),
+                What::Question => (page.question.clone(), [SOFT, original::HELP], [18., 20.]),
+                What::Help => (page.help.clone(), [SOFT, original::HELP], [16., 18.]),
+                What::Prompt(i) => {
+                    let shown = page.prompts.get(i).map(|p| p.shown(device)).unwrap_or_default();
+                    (shown, [DIM, original::PROMPT], [15., 19.])
+                }
+                What::Label(i) | What::Value(i) => {
+                    let Some(l) = line(i) else { continue };
+                    let (new, size) = match piece.what {
+                        What::Label(_) if l.kind == Kind::Header => (&l.label, [19., 17.]),
+                        What::Label(_) => (&l.label, [19., 23.]),
+                        _ => (&l.value, [18., 23.]),
+                    };
+                    (new.clone(), [tint(l), original_tint(l)], size)
+                }
+                What::Note(i) => {
+                    let Some(l) = line(i) else { continue };
+                    (l.note.to_owned(), [DIM, original_tint(l).with_alpha(0.75)], [13., 16.])
+                }
+                _ => continue,
+            };
+            // Titles and headers in the wide face, the rest in the condensed
+            // one. Capitals, as the original sets them, but for sentences.
+            let sentence = matches!(piece.what, What::Help | What::Question);
+            let new = if fonts.is_some() && !sentence { new.to_uppercase() } else { new };
+            let wide = match piece.what {
+                What::Title => true,
+                What::Label(i) => line(i).is_some_and(|l| l.kind == Kind::Header),
+                _ => false,
+            };
+            let face = fonts.map(|f| if wide { &f.title } else { &f.text }).filter(|f| f.covers(&new));
+            let source = face.map_or_else(FontSource::default, |f| FontSource::Handle(f.font.clone()));
+            let size = FontSize::Vh(if original { large } else { plain } / 7.2);
+            if text.0 != new {
+                text.0 = new;
+            }
+            colour.set_if_neq(TextColor(tint[usize::from(original)]));
+            if font.font != source || font.font_size != size {
+                font.font = source;
+                font.font_size = size;
+            }
+        }
+        let total = page.lines.len();
+        for (piece, mut node, background, image) in &mut self.nodes {
+            if piece.owner != owner {
+                continue;
+            }
+            let mut next = node.clone();
+            // A background only some pieces of a look have.
+            let chosen_line = |i: usize| line(i).is_some_and(|l| l.selected);
+            let tint = match (piece.what, original) {
+                (What::Frame, false) => Some(Color::srgba(0.025, 0.04, 0.065, 0.92)),
+                (What::Frame, true) => Some(Color::NONE),
+                (What::Strip, on) => Some(if on { original::STRIP } else { Color::NONE }),
+                (What::Line(i), false) => Some(if chosen_line(i) { CHOSEN.with_alpha(0.12) } else { Color::NONE }),
+                (What::Line(i), true) => Some(match line(i) {
+                    Some(l) if l.selected => original::CHOSEN.with_alpha(if l.enabled { 1. } else { 0.55 }),
+                    Some(l) if l.kind == Kind::Header => Color::NONE,
+                    _ => original::BAR,
+                }),
+                (What::Fill(i), true) if chosen_line(i) => Some(original::CHOSEN_TEXT),
+                (What::Fill(_), on) => Some(if on { original::TEXT } else { CHOSEN }),
+                (What::Rail(i), true) if chosen_line(i) => Some(original::CHOSEN_TEXT.with_alpha(0.3)),
+                (What::Rail(_), _) => Some(Color::srgba(1., 1., 1., 0.16)),
+                _ => None,
+            };
+            if let (Some(mut background), Some(tint)) = (background, tint) {
+                background.set_if_neq(BackgroundColor(tint));
+            }
+            if let (Some(mut image), What::Triangle(i)) = (image, piece.what) {
+                let tint = line(i).map_or(original::TEXT, original_tint);
+                if image.color != tint {
+                    image.color = tint;
+                }
+            }
+            let shown = match piece.what {
+                What::Frame => {
+                    next.width = u(if page.wide { 800. } else { 560. });
+                    next.row_gap = u(if original { 5. } else { 8. });
+                    true
+                }
+                What::Strip => {
+                    next.padding = if original { UiRect::axes(u(10.), u(5.)) } else { UiRect::ZERO };
+                    !page.prompts.is_empty()
+                }
+                What::Rail(_) => true,
+                What::Glyph => !original,
+                What::Triangle(_) => original,
+                What::Question => !page.question.is_empty(),
+                What::Help => {
+                    // Not 0, which Bevy takes as the text's height.
+                    next.min_height = if page.wide { u(80.) } else { Val::Auto };
+                    page.wide || !page.help.is_empty()
+                }
+                What::Prompt(i) => i < page.prompts.len(),
+                What::Line(i) => {
+                    // The bars stand apart; the chosen one is a little wider.
+                    let gap = if original { 2. } else { 0. };
+                    next.height = u(33. - gap);
+                    let out = if original && chosen_line(i) { -5. } else { 0. };
+                    next.margin = UiRect { left: u(out), right: u(out), bottom: u(gap), top: px(0.) };
+                    next.padding = UiRect::horizontal(u(10. - out));
+                    line(i).is_some()
+                }
+                What::Note(i) => line(i).is_some_and(|l| !l.note.is_empty()),
+                What::Less(i) | What::More(i) => {
+                    line(i).is_some_and(|l| l.enabled && matches!(l.kind, Kind::Choice | Kind::Slider(_)))
+                }
+                What::Track(i) => line(i).is_some_and(|l| matches!(l.kind, Kind::Slider(_))),
+                What::Fill(i) => match line(i).map(|l| l.kind) {
+                    Some(Kind::Slider(at)) => {
+                        next.width = percent(at.clamp(0., 1.) * 100.);
+                        true
+                    }
+                    _ => false,
+                },
+                What::Value(i) => {
+                    // Not 0 for the others: Bevy takes a text's minimum as its
+                    // width, and the value would be gone.
+                    next.min_width = match line(i).map(|l| l.kind) {
+                        Some(Kind::Slider(_)) => u(72.),
+                        Some(Kind::Choice) => u(206.),
+                        _ => Val::Auto,
+                    };
+                    line(i).is_some_and(|l| !l.value.is_empty())
+                }
+                What::Bar => total > VISIBLE,
+                What::Thumb => {
+                    let part = |n: usize| n as f32 * 100. / total.max(1) as f32;
+                    next.top = percent(part(first));
+                    next.height = percent(part(VISIBLE.min(total)));
+                    true
+                }
+                What::Title | What::Label(_) => true,
+            };
+            next.display = if shown { Display::Flex } else { Display::None };
+            node.set_if_neq(next);
+        }
+    }
+}
+
+fn tint(line: &Line) -> Color {
+    match (line.kind, line.enabled, line.selected) {
+        (Kind::Header, ..) => Color::srgb(0.55, 0.72, 0.9),
+        (_, false, false) => Color::srgba(0.6, 0.65, 0.7, 0.45),
+        (_, false, true) => Color::srgba(1., 0.78, 0.2, 0.5),
+        (_, true, true) => CHOSEN,
+        (_, true, false) => Color::WHITE,
+    }
+}
+
+/// The colour of a line's texts in the original look.
+fn original_tint(line: &Line) -> Color {
+    match (line.kind, line.enabled, line.selected) {
+        (Kind::Header, ..) => original::TITLE,
+        (_, _, true) => original::CHOSEN_TEXT,
+        (_, false, false) => original::TEXT.with_alpha(0.4),
+        (_, true, false) => original::TEXT,
+    }
+}
+
+/// Spawns `owner`'s panel once the viewer camera exists.
+pub fn install(app: &mut App, owner: Owner) {
+    app.init_resource::<Panels>();
+    app.add_systems(
+        Update,
+        move |mut commands: Commands,
+              camera: Query<Entity, With<crate::ViewerCamera>>,
+              borders: Option<Res<crate::transition::Borders>>,
+              images: Option<ResMut<Assets<Image>>>,
+              mut done: Local<bool>| {
+            if !*done && let Some(camera) = camera.iter().next() {
+                *done = true;
+                let arrow = images.map(|mut images| images.add(triangle())).unwrap_or_default();
+                let z = match owner {
+                    // A long page needs the height of the letterbox bars too;
+                    // the original's button help is on the bottom one.
+                    Owner::Front if borders.is_some() => crate::transition::BARS_Z + 1,
+                    Owner::Front => 11,
+                    Owner::Pause => 10,
+                };
+                spawn(&mut commands, camera, owner, z, arrow);
+            }
+        },
+    );
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    pub(crate) fn line(kind: Kind) -> Line {
+        Line {
+            label: "Row".into(),
+            value: if kind == Kind::Button { String::new() } else { "1".into() },
+            note: "",
+            kind,
+            enabled: true,
+            selected: false,
+            selectable: kind != Kind::Header,
+        }
+    }
+
+    fn page(lines: Vec<Line>) -> Page {
+        Page {
+            title: "Title".into(),
+            lines,
+            prompts: vec![Prompt::new(Key::Back, "Back"), Prompt::new(Key::Button4, "Reset")],
+            wide: true,
+            ..default()
+        }
+    }
+
+    /// The list keeps the chosen line, and its header, in view.
+    #[test]
+    fn the_list_slides_to_the_chosen_line() {
+        let mut lines: Vec<Line> = (0..20).map(|_| line(Kind::Choice)).collect();
+        lines[0] = Line::header("First");
+        lines[15] = Line::header("Second");
+        let mut at = |first: usize, chosen: usize| {
+            for (i, l) in lines.iter_mut().enumerate() {
+                l.selected = i == chosen;
+            }
+            slide(first, &lines)
+        };
+        assert_eq!(at(0, 1), 0);
+        assert_eq!(at(0, 11), 0);
+        assert_eq!(at(0, 12), 1);
+        assert_eq!(at(0, 19), 8);
+        assert_eq!(at(8, 9), 8);
+        assert_eq!(at(8, 1), 0, "the first row brings its header back");
+        assert_eq!(slide(5, &lines[..4]), 0, "a short page does not slide");
+    }
+
+    #[test]
+    fn prompts_name_the_buttons_of_the_last_device() {
+        let back = Prompt::new(Key::Back, "Back");
+        assert_eq!(back.shown(MenuDevice::Keyboard), "Esc: Back");
+        assert_eq!(back.shown(MenuDevice::Gamepad), "B: Back");
+        assert_eq!(back.shown(MenuDevice::Mouse), "Right click: Back");
+        assert_eq!(back.shown(MenuDevice::Touch), "BACK: Back");
+        let reset = Prompt::new(Key::Button4, "Reset");
+        assert_eq!(reset.shown(MenuDevice::Keyboard), "Shift: Reset");
+        assert_eq!(reset.shown(MenuDevice::Mouse), "[Reset]");
+        let line = prompt_line(&[Prompt::new(Key::Change, "Change"), back, reset]);
+        assert_eq!(line, "Left/Right: Change    Esc/B: Back    Shift/Y: Reset");
+    }
+
+    #[derive(Resource, Default)]
+    struct Got(Pointed);
+
+    fn app(shown: Page) -> App {
+        let mut app = App::new();
+        app.init_resource::<Panels>()
+            .init_resource::<Got>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<AccumulatedMouseScroll>()
+            .add_systems(Update, |mut pointer: Pointer, mut got: ResMut<Got>| {
+                got.0 = pointer.read(Owner::Front);
+            })
+            .add_systems(PostUpdate, move |mut painter: Painter| {
+                painter.show(Owner::Front, Some(shown.clone()), MenuDevice::Keyboard);
+            });
+        app.world_mut().spawn((Window::default(), PrimaryWindow));
+        let camera = app.world_mut().spawn_empty().id();
+        spawn(&mut app.world_mut().commands(), camera, Owner::Front, 1, Handle::default());
+        app.world_mut().flush();
+        app.update();
+        app
+    }
+
+    fn piece(app: &mut App, what: What) -> Entity {
+        let mut pieces = app.world_mut().query::<(Entity, &Piece)>();
+        pieces.iter(app.world()).find(|(_, p)| p.what == what).unwrap().0
+    }
+
+    /// The first page may come before the viewer camera and the panel; the
+    /// panel then shows it whole. Values without arrows have their own width.
+    #[test]
+    fn a_page_from_before_the_panel_is_drawn_when_it_exists() {
+        let mut app = App::new();
+        app.init_resource::<Panels>().add_systems(Update, |mut painter: Painter| {
+            painter.show(Owner::Front, Some(page(vec![line(Kind::Info)])), MenuDevice::Keyboard);
+        });
+        app.update();
+        let camera = app.world_mut().spawn_empty().id();
+        spawn(&mut app.world_mut().commands(), camera, Owner::Front, 1, Handle::default());
+        app.world_mut().flush();
+        app.update();
+        let title = piece(&mut app, What::Title);
+        assert_eq!(app.world().get::<Text>(title).unwrap().0, "Title");
+        let second = piece(&mut app, What::Line(1));
+        assert_eq!(app.world().get::<Node>(second).unwrap().display, Display::None);
+        let value = piece(&mut app, What::Value(0));
+        assert_eq!(app.world().get::<Node>(value).unwrap().min_width, Val::Auto);
+    }
+
+    /// Presses a node as bevy's focus system does; what the panel's owner reads.
+    fn press(app: &mut App, what: What) -> Pointed {
+        let node = piece(app, what);
+        *app.world_mut().get_mut::<Interaction>(node).unwrap() = Interaction::Pressed;
+        app.update();
+        let got = app.world().resource::<Got>().0;
+        *app.world_mut().get_mut::<Interaction>(node).unwrap() = Interaction::None;
+        app.update();
+        got
+    }
+
+    /// Row 425: a click chooses and uses a line by its kind, the arrows step,
+    /// prompts press their button, right click is Back, a header does nothing.
+    #[test]
+    fn clicks_choose_and_use_lines() {
+        let mut app = app(page(vec![Line::header("H"), line(Kind::Button), line(Kind::Choice)]));
+        let got = press(&mut app, What::Line(1));
+        assert_eq!((got.line, got.nav), (Some(1), Nav { select: true, ..default() }));
+        assert_eq!(got.device, Some(MenuDevice::Mouse));
+        let got = press(&mut app, What::Line(2));
+        assert_eq!((got.line, got.nav), (Some(2), Nav { right: true, ..default() }));
+        let got = press(&mut app, What::Less(2));
+        assert_eq!((got.line, got.nav), (Some(2), Nav { left: true, ..default() }));
+        let got = press(&mut app, What::Line(0));
+        assert_eq!((got.line, got.nav), (None, Nav::default()));
+        assert_eq!(press(&mut app, What::Prompt(1)).nav, Nav { button4: true, ..default() });
+        assert_eq!(app.world().resource::<Got>().0, Pointed::default(), "nothing without a pointer");
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Right);
+        app.update();
+        assert_eq!(app.world().resource::<Got>().0.nav, Nav { back: true, ..default() });
+    }
+
+    /// Hovering chooses a line only while the mouse moves, so a resting
+    /// mouse leaves the cursor to the keys.
+    #[test]
+    fn a_moving_mouse_chooses_and_a_resting_one_does_not() {
+        let mut app = app(page(vec![line(Kind::Button), line(Kind::Button)]));
+        let node = piece(&mut app, What::Line(1));
+        *app.world_mut().get_mut::<Interaction>(node).unwrap() = Interaction::Hovered;
+        let at = |app: &mut App, x: f64| {
+            let mut windows = app.world_mut().query::<&mut Window>();
+            let mut window = windows.single_mut(app.world_mut()).unwrap();
+            window.set_physical_cursor_position(Some(bevy::math::DVec2::new(x, 50.)));
+            app.update();
+            app.world().resource::<Got>().0.line
+        };
+        assert_eq!(at(&mut app, 50.), None, "the first position is not a movement");
+        assert_eq!(at(&mut app, 51.), Some(1));
+        assert_eq!(at(&mut app, 51.), None);
+    }
+
+    /// Row 427: a held slider follows the pointer, also outside its track.
+    #[test]
+    fn a_held_slider_follows_the_pointer() {
+        let mut app = app(page(vec![line(Kind::Slider(0.5)), line(Kind::Button)]));
+        let track = piece(&mut app, What::Track(0));
+        *app.world_mut().get_mut::<Interaction>(track).unwrap() = Interaction::Pressed;
+        for (x, expected) in [(0.25, 0.75), (-0.5, 0.), (0.9, 1.)] {
+            app.world_mut().get_mut::<RelativeCursorPosition>(track).unwrap().normalized = Some(Vec2::new(x, 3.));
+            app.update();
+            let got = app.world().resource::<Got>().0;
+            assert_eq!((got.line, got.fraction), (Some(0), Some(expected)));
+            assert_eq!(got.nav, Nav::default());
+        }
+    }
+
+    /// Row 428: the wheel slides a long list; the nodes show the new lines.
+    #[test]
+    fn the_wheel_slides_a_long_list() {
+        let mut lines: Vec<Line> = (0..20).map(|_| line(Kind::Button)).collect();
+        for (i, l) in lines.iter_mut().enumerate() {
+            l.label = format!("Row {i}");
+        }
+        let mut app = app(page(lines));
+        let label = piece(&mut app, What::Label(0));
+        let shown = |app: &App| app.world().get::<Text>(label).unwrap().0.clone();
+        assert_eq!(shown(&app), "Row 0");
+        for (travel, expected) in [(-1., "Row 1"), (-20., "Row 8"), (3., "Row 5"), (0.4, "Row 5"), (0.7, "Row 4")] {
+            app.world_mut().resource_mut::<AccumulatedMouseScroll>().delta.y = travel;
+            app.update();
+            assert_eq!(shown(&app), expected, "after {travel}");
+        }
+        app.world_mut().resource_mut::<AccumulatedMouseScroll>().delta.y = 0.;
+        // A click on the first visible line is one on line 4.
+        assert_eq!(press(&mut app, What::Line(0)).line, Some(4));
+    }
+}
