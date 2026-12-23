@@ -210,8 +210,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         NORMAL_DIFFICULTY
     };
-    // GRID_AI_SEED_OFFSET=k shifts every AI driver's seed by 1000·k (noise
-    // band of the first-corner measurements, docs/AI_OVERTAKING_RESEARCH.md §8.5).
+    // GRID_AI_SEED_OFFSET=k shifts every AI driver's seed and the race
+    // manager's by 1000·k (noise band of the first-corner measurements,
+    // docs/AI_OVERTAKING_RESEARCH.md §8.5).
     let seed_offset: u32 = std::env::var("GRID_AI_SEED_OFFSET")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -327,7 +328,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 &positions_of(&multi),
                 k,
                 (0..cars).map(|i| characteristic(i, "mistakes")).collect(),
-                0x5eed,
+                0x5eed + 1000 * seed_offset,
             )
             .with_progress(&data.line, &progress, &positions_of(&multi))
             .with_classes(
@@ -390,6 +391,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         Err(_) => None,
     };
+    // GRID_REFERENCE_GAP=m keeps the reference car at least m metres behind the
+    // rival in front of it by easing its throttle: a player who follows the
+    // field. The race manager triggers its mistakes by the distance to the
+    // reference, so a reference that races inside the field gets more of them,
+    // and closer to other cars (docs/AI_LIVE_ROWS_2026_12.md §7).
+    let reference_gap: Option<f64> = std::env::var("GRID_REFERENCE_GAP")
+        .ok()
+        .map(|v| v.parse())
+        .transpose()?;
     // GRID_SLOW_CAR0=f scales car 0's throttle (slowed-leader overtaking check).
     let slow: f32 = std::env::var("GRID_SLOW_CAR0")
         .ok()
@@ -720,6 +730,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 };
                 if drift && field.is_none() {
                     multi.cars[i].set_ai_grip(ai.request_grip());
+                    multi.cars[i].set_ai_inertia(ai.request_inertia());
                 }
             }
         }
@@ -748,6 +759,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         finish: (standings.status(i) == Status::Finished)
                             .then(|| standings.finished(i))
                             .flatten(),
+                        damage: c.engine_damage(),
                         driver: match d {
                             Driver::Ai(ai) => Some(&mut **ai),
                             Driver::Pursuit(_) => None,
@@ -766,7 +778,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             for (i, output) in outputs.iter().enumerate() {
                 if let Some(o) = output {
-                    multi.cars[i].set_ai_pacing(o.torque, o.grip);
+                    o.apply(&mut multi.cars[i]);
                 }
             }
             if let Some(t) = &mut pacing_trace {
@@ -830,6 +842,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         controls[0].throttle *= slow;
+        if let (Some(k), Some(want)) = (reference, reference_gap) {
+            let ahead = (0..cars)
+                .filter(|&i| i != k)
+                .map(|i| standings.distance(i) - standings.distance(k))
+                .filter(|gap| *gap > 0.)
+                .fold(f64::INFINITY, f64::min);
+            if ahead < want {
+                controls[k].throttle *= (ahead / want).powf(1.5).clamp(0.2, 1.) as f32;
+            }
+        }
         if let Some(pursuit) = &mut prop_target {
             let broken_at = multi
                 .dynamic_props()
@@ -1145,7 +1167,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             .atan2(p[8] * v[0] + p[10] * v[2])
                             .to_degrees();
                         format!(
-                            "{:?}/o{:.2}/e{:.2}/lt{:.1}/gt{:.1}/h{:.3}/c{}/arc{:.1}/L{}/R{}/b{slip:.1}/w{:.2}/g{}/a{}/s{}/f{}/d{}{}/k{:.4}/la{:.1}",
+                            "{:?}/o{:.2}/e{:.2}/lt{:.1}/gt{:.1}/h{:.3}/c{}/arc{:.1}/L{}/R{}/b{slip:.1}/w{:.2}/g{}/a{}/s{}/f{}/d{}{}/k{:.4}/la{:.1}/u{:.2}",
                             m.behaviour,
                             m.offset,
                             m.line_error,
@@ -1164,7 +1186,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             u8::from(m.drift_fired),
                             m.drift_state,
                             m.curvature,
-                            m.look_ahead
+                            m.look_ahead,
+                            p[5]
                         )
                     }
                     Driver::Ai(ai) if Some(i) != parked_car => {

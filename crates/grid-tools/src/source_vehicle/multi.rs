@@ -1157,7 +1157,7 @@ impl MultiRuntime {
             // A pair first needs car j's hull while j's failure state is still
             // the one at this point: only j's own build or j's own pairs,
             // which come later, can change it.
-            const PAIR: usize = 16;
+            const PAIR: usize = grid_world::MAX_CONTACTS_PER_COLLISION;
             let built = crate::parallel::map(n, parallel, |j| {
                 (j > 0 && contact_failed[j].is_none()).then(|| {
                     geometry[j]
@@ -1322,6 +1322,14 @@ impl MultiRuntime {
             drop(clone_timer);
             let detect_timer = crate::perf::Timer::start(crate::perf::Stage::PropDetect);
             next.hold_lost(&mut world.groups.bodies, self.cars[0].track.bounds()[1]);
+            let hulls: Vec<_> = (geometry.iter().zip(&tokens).enumerate())
+                .map(|(i, (geometry, &token))| crate::dynamic_props::CarHull {
+                    geometry,
+                    body: i,
+                    token,
+                })
+                .collect();
+            next.release_from_cars(&world.groups.bodies, &hulls, DELTA)?;
             drop(detect_timer);
             let lift_timer = crate::perf::Timer::start(crate::perf::Stage::LiftSunk);
             next.lift_sunk(&self.cars[0].track, &mut world.groups.bodies, self.parallel)?;

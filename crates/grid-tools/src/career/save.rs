@@ -103,6 +103,9 @@ pub fn write(c: &Career) -> Result<String, Error> {
     for (e, pos) in &c.event_results {
         put(format!("event_result {e} {pos}"));
     }
+    for (e, wins) in &c.event_wins {
+        put(format!("event_win {e} {wins}"));
+    }
     for e in &c.season {
         put(format!("season {}", entry_text(e)));
     }
@@ -270,6 +273,10 @@ pub fn read(text: &str) -> Result<Career, Error> {
                 let e = num(f.next(), key)?;
                 c.event_results.insert(e, num(f.next(), key)?);
             }
+            "event_win" => {
+                let e = num(f.next(), key)?;
+                c.event_wins.insert(e, num(f.next(), key)?);
+            }
             "season" => c.season.push(season_entry(f.next(), f.next(), key)?),
             "previous_season" => c
                 .previous_season
@@ -340,6 +347,18 @@ pub fn load(path: &std::path::Path) -> Result<Career, Box<dyn std::error::Error>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn event_wins_round_trip_and_older_saves_have_none() {
+        let mut c = Career::new();
+        let without = write(&c).unwrap();
+        assert!(!without.contains("event_win "));
+        assert!(read(&without).unwrap().event_wins.is_empty());
+        c.event_wins.insert(7, 3);
+        let text = write(&c).unwrap();
+        assert!(text.contains("\nevent_win 7 3\n"), "{text}");
+        assert_eq!(read(&text).unwrap(), c);
+    }
 
     /// A save written before the carry (row 144) ends its car line at the
     /// odometer: the car reads back clean.

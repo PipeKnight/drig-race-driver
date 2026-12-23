@@ -237,7 +237,7 @@ Port, same field (recovery entries from the behaviour log):
 | Row | Result | Status |
 |---|---|---|
 | 15 standstill look-ahead | Matches: 5.00 m, per-slot heading error within 0.75°, sign by convention | closed |
-| 12 race manager | Manager stopped with the retired reference: **ported** (runs while any car races). Conveyor and lapping yield now run as in the original | conveyor/gate done; mistakes need a driving player |
+| 12 race manager | Manager stopped with the retired reference: **ported** (runs while any car races). Conveyor and lapping yield now run as in the original | closed; mistakes with a driving player: §7 |
 | 2 overtake | Episode structure and 3 s minimum match; rates confounded by the port's first-corner wreck | captured, rates open |
 | 10 recovery | Mode-2 off-track recoveries and the wall reverse request match in kind; off-track hotspots differ; no reverse mode 3/5 or recover_tbone in the original | partly captured |
 
@@ -246,6 +246,44 @@ Follow-ups:
   both runs and retires on terminal damage (port2 also car 8). It confounds rows 2 and 10 and
   is a first-corner topic (FIRST_CORNER_LIVE), not an AI-row finding.
   FIRST_CORNER_LIVE §23 (F1386): no AI rule differs; car 9 is lost only with AI seed 0, and other seeds lose other cars (0–3 per seed).
-- Row 12 mistakes: a capture with a driving player (macro-driven or replayed input) on a route
-  with a `circuit` choreographer set.
+- Row 12 mistakes: captured with a driving player, §7.
 - Row 10: a capture that forces a wall stop at low speed (reverse modes 3/5) and a T-bone.
+
+## 7. Ten Milan races with a following player (2026-12-23)
+
+Ten races in a row, each after a plain Restart Race: Race Day, Milan route 0, 12 touring cars,
+Normal, 3 laps. A script drives the player from the last grid slot about 100 m behind the last
+rival (median 97–122 m per race). The first 225 s after the go are compared with 48 port races of
+the same field with varied draws, whose reference car is kept about 130 m back (median 94 m;
+`grid-opponent-race`, `GRID_REFERENCE_GAP=130`). Log entry F1721.
+
+| per race, mean (range) | original, 10 races | port, 48 races |
+|---|---|---|
+| rivals that stop at least once, of 11 | 1.9 (0-7) | 1.4 (0-9) |
+| stops longer than 10 s | 0.1 | 0.15 |
+| rivals that do not drive on | 0 | 0.06 |
+| pile-ups of 3 or more cars | 0.3 | 0.12 |
+| recoveries with more than 40 steps below 3 m/s | 1.6 | 1.5 |
+| of these, ending in retirement | 0 of 16 | 3 of 70 |
+| mistakes armed | 44.2 | 44.5 |
+| mistakes aborted before they start | 79 % | 80 % |
+| mistakes carried out | 11.4 (9-13) | 8.9 (3-15) |
+| rivals' median lap minus the player's | -0.5 s | -0.8 s |
+| jolts of a rival's speed above 2 m/s with another car within 6 m | 13.7 (8-25) | 10.0 (2-25) |
+| moving with another rival within 8 m, 30-120 s | 56 % (41-71) | 68 % (46-85) |
+| side by side (4 m by 4 m), 30-120 s | 11 % (7-15) | 17 % (11-25) |
+
+- [O] The held-back rival and the rivals that make mistakes differ from race to race after a
+  Restart Race: the race manager's draw is not repeated.
+- [O] Torque factor by distance to the player, original / port: 0.87 / 0.87 at 50–100 m,
+  0.71 / 0.71 at 100–150 m, 0.58 / 0.57 at 150–200 m, 0.51 / 0.51 at 200–300 m.
+- [O] The rivals settle at the player's pace in both games, so an AI lap time says little without
+  the player's.
+- [O] The port's rivals run closer together (backlog row 584). [I] Part of it may be the port's
+  slightly closer player.
+- **A reference car that races inside the field is not a stand-in for a player who follows.** The
+  manager picks its mistakes by the distance to the reference. In 32 port races with the reference in
+  the field, mistakes happen at a median of 49 m from it instead of 160 m, 13.7 instead of 8.9 per
+  race, and stops and pile-ups are two to three times as frequent. Loss tables made that way
+  (`tools/ai_loss_matrix.py` without `--player-gap`) compare builds with each other, not with the
+  original.

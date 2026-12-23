@@ -6,8 +6,8 @@ use grid_formats::{binxml, car_collision};
 use grid_world::{Error, collision_mesh, contact_groups, convex_distance, physical_pose};
 
 /// Contacts per shape pair (props, boundary sheet, each road chunk): the
-/// port's packed generator bound (the original allows 20, F318 A32).
-const PAIR_CONTACTS: usize = 16;
+/// original `maxContactsPerCollision` (F318 A32, row 289).
+const PAIR_CONTACTS: usize = grid_world::MAX_CONTACTS_PER_COLLISION;
 
 /// The car hull's shape margin (+0x220). Car factory A01960 gives the hull
 /// shape 0.125 when no other car is within 8 to 10 m (flag car+0x20FB4,
@@ -418,7 +418,7 @@ impl BodyGeometry {
                     directions: self.query.directions,
                 },
                 shape_margin: other.margin,
-                contact_capacity: capacity.min(16),
+                contact_capacity: capacity.min(grid_world::MAX_CONTACTS_PER_COLLISION),
                 cache_enabled: true,
                 candidate_capacity: 4096,
                 sheet_mask: 0,
@@ -504,7 +504,7 @@ impl BodyGeometry {
             matrix,
             shape,
             &self.query,
-            capacity.min(16),
+            capacity.min(grid_world::MAX_CONTACTS_PER_COLLISION),
         )
     }
 

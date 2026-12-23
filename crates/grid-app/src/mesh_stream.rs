@@ -198,6 +198,16 @@ impl MeshStream {
         let (_, range, _) = writes.meshes.iter().rev().find(|(id, ..)| *id == mesh)?;
         Some(writes.bytes[range.clone()].to_vec())
     }
+
+    /// Everything queued since the last extraction, without the mesh ids
+    /// (tests): bytes, ranges with their places, sort centres.
+    #[cfg(test)]
+    #[expect(clippy::type_complexity)]
+    pub(crate) fn written(&self) -> (Vec<u8>, Vec<(Range<usize>, Option<(u32, usize)>)>, Vec<Vec3>) {
+        let writes = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let places = writes.meshes.iter().map(|(_, range, at)| (range.clone(), *at)).collect();
+        (writes.bytes.clone(), places, writes.mesh_centres.iter().map(|&(_, c)| c).collect())
+    }
 }
 
 pub(crate) fn install(app: &mut App) {
@@ -438,8 +448,12 @@ pub(crate) fn pack_vertices(mesh: &Mesh, range: Range<usize>, bytes: &mut Vec<u8
         .attributes()
         .map(|(a, v)| (v.get_bytes(), a.format.size() as usize))
         .collect();
+    pack_attributes(&attributes, range, bytes);
+}
+
+fn pack_attributes(attributes: &[(&[u8], usize)], range: Range<usize>, bytes: &mut Vec<u8>) {
     for v in range {
-        for (data, size) in &attributes {
+        for (data, size) in attributes {
             bytes.extend_from_slice(&data[v * size..(v + 1) * size]);
         }
     }
@@ -589,6 +603,96 @@ pub(crate) fn replace_vertices(
             true
         }
         _ => {
+            if let Some(mut mesh) = meshes.get_mut(handle) {
+                edit(&mut mesh);
+            }
+            false
+        }
+    }
+}
+
+/// New positions and normals of one mesh with everything [`replace_vertices`]
+/// derives from them and the drawn mesh, so that part can run on a worker
+/// thread; [`Swap::publish`] then does what `replace_vertices` does. The mesh
+/// must not change in between (row 541).
+pub(crate) struct Swap {
+    positions: bevy::mesh::VertexAttributeValues,
+    normals: bevy::mesh::VertexAttributeValues,
+    centre: Vec3,
+    stride: usize,
+    /// First vertex and packed bytes of every changed run; `None` when the
+    /// asset has to be replaced instead.
+    runs: Option<Vec<(u32, Range<usize>)>>,
+    bytes: Vec<u8>,
+}
+
+impl Swap {
+    pub(crate) fn new(
+        old: Option<&Mesh>,
+        positions: Vec<[f32; 3]>,
+        normals: Vec<[f32; 3]>,
+        centre: Vec3,
+    ) -> Self {
+        use bevy::mesh::VertexAttributeValues::Float32x3;
+        let old = old.filter(|mesh| crate::frame_split::uploaded(mesh));
+        let changed = old.and_then(|old| Some((old, changed_runs(old, &positions, &normals)?)));
+        let mut swap = Self {
+            positions: Float32x3(positions),
+            normals: Float32x3(normals),
+            centre,
+            stride: 0,
+            runs: None,
+            bytes: Vec::new(),
+        };
+        if let Some((old, changed)) = changed {
+            let attributes: Vec<(&[u8], usize)> = old
+                .attributes()
+                .map(|(a, v)| {
+                    let v = if a.id == Mesh::ATTRIBUTE_POSITION.id {
+                        &swap.positions
+                    } else if a.id == Mesh::ATTRIBUTE_NORMAL.id {
+                        &swap.normals
+                    } else {
+                        v
+                    };
+                    (v.get_bytes(), a.format.size() as usize)
+                })
+                .collect();
+            swap.stride = attributes.iter().map(|(_, size)| size).sum();
+            let mut bytes = Vec::with_capacity(changed.iter().map(Range::len).sum::<usize>() * swap.stride);
+            let runs = changed.into_iter().map(|run| {
+                let (first, start) = (run.start as u32, bytes.len());
+                pack_attributes(&attributes, run, &mut bytes);
+                (first, start..bytes.len())
+            });
+            let runs = runs.collect();
+            drop(attributes);
+            swap.runs = Some(runs);
+            swap.bytes = bytes;
+        }
+        swap
+    }
+
+    /// Returns whether it streamed, as [`replace_vertices`].
+    pub(crate) fn publish(self, meshes: &mut Assets<Mesh>, handle: &Handle<Mesh>, stream: &MeshStream) -> bool {
+        stream.mesh_sort_centre(handle.id(), self.centre);
+        let (positions, normals) = (self.positions, self.normals);
+        let edit = |mesh: &mut Mesh| {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+            mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+        };
+        if let Some(runs) = self.runs {
+            let Some(mesh) = meshes.get_mut_untracked(handle) else {
+                return false;
+            };
+            edit(mesh);
+            for (first, range) in runs {
+                stream.write_at(handle.id(), first, self.stride, |bytes| {
+                    bytes.extend_from_slice(&self.bytes[range]);
+                });
+            }
+            true
+        } else {
             if let Some(mut mesh) = meshes.get_mut(handle) {
                 edit(&mut mesh);
             }
@@ -1058,6 +1162,20 @@ mod tests {
             let (sa, sb) = (MeshStream::default(), MeshStream::default());
             let (sa, sb) = if stream_it { (Some(&sa), Some(&sb)) } else { (None, None) };
             let (p, normals) = parts(&next);
+            if stream_it {
+                // A swap made ahead writes the same.
+                let (mut ahead, stream) = (Assets::<Mesh>::default(), MeshStream::default());
+                let c = ahead.add(edited.get(&b).unwrap().clone());
+                let swap = Swap::new(ahead.get(&c), p.clone(), normals.clone(), Vec3::ONE);
+                let mut again = Assets::<Mesh>::default();
+                let d = again.add(ahead.get(&c).unwrap().clone());
+                let direct = MeshStream::default();
+                let streamed = replace_vertices(&mut again, &d, p.clone(), normals.clone(), Some(&direct), Vec3::ONE);
+                assert_eq!(swap.publish(&mut ahead, &c, &stream), streamed);
+                assert_eq!(stream.written(), direct.written());
+                let (x, y) = (ahead.get(&c).unwrap(), again.get(&d).unwrap());
+                assert_eq!(x.create_packed_vertex_buffer_data(), y.create_packed_vertex_buffer_data());
+            }
             let streamed = replace(&mut whole, &a, next, sa, Vec3::ONE);
             assert_eq!(replace_vertices(&mut edited, &b, p, normals, sb, Vec3::ONE), streamed);
             assert_eq!(streamed, stream_it && uploaded);

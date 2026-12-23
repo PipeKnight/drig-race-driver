@@ -8,6 +8,23 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1721](F1721.md) | 2026-12-23 | The race manager draws anew every race; Milan compared with ten races of the original |
+| [F1720](F1720.md) | 2026-12-22 | The AI field's start pace matches the original, row 258 |
+| [F1719](F1719.md) | 2026-12-23 | Rivals of the original and the port compared at San Francisco, Milan and the derby |
+| [F1718](F1718.md) | 2026-12-22 | Head-to-head catch-up, special drivers and the team mate's yield |
+| [F1717](F1717.md) | 2026-12-22 | Demolition derby losses are mid-air hits over the crossing, row 33 |
+| [F1716](F1716.md) | 2026-12-22 | AI look-ahead walk at the ends of an open road |
+| [F1715](F1715.md) | 2026-12-22 | AI failure behaviours act on the car, row 37 |
+| [F1714](F1714.md) | 2026-12-22 | AI extents follow the deformation of a dented car |
+| [F1713](F1713.md) | 2026-12-23 | More material types share bindless slabs |
+| [F1712](F1712.md) | 2026-12-23 | The helper gate no longer counts a new module line as Windows-only code |
+| [F1711](F1711.md) | 2026-12-23 | Push gates can run on a helper machine; quiet mode triples time limits |
+| [F1710](F1710.md) | 2026-12-23 | Crowd poses, crowd cards and rippling scenery do less work on the main thread |
+| [F1709](F1709.md) | 2026-12-22 | The car a career race introduces |
+| [F1708](F1708.md) | 2026-12-22 | Twenty contacts per collision pair (row 289) |
+| [F1707](F1707.md) | 2026-12-22 | Debris ignores the cars until clear of them for a second (row 309) |
+| [F1706](F1706.md) | 2026-12-23 | Barrier sweep on all race routes for the single car hull (row 531) |
+| [F1705](F1705.md) | 2026-12-22 | Sponsor pages, Hall of Fame and the player's name |
 | [F1704](F1704.md) | 2026-12-23 | Phone: the whole look at 540 rows on Washington; plan updated |
 | [F1703](F1703.md) | 2026-12-22 | Crowd and ambience go on behind the wreck and results screens |
 | [F1702](F1702.md) | 2026-12-22 | The loading screen, garage and results sounds |

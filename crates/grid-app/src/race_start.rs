@@ -297,8 +297,9 @@ impl Presentation {
     }
 
     pub(crate) fn intro_cue(&self, rival_driver: Option<i32>) -> Option<&'static str> {
-        if !self.source.scripted_intro || self.source.reveal.is_none() {
-            return None;
+        let reveal = self.source.reveal.as_ref()?;
+        if !self.source.scripted_intro {
+            return reveal.introduces.map(|(_, reason)| reason.speech());
         }
         Some(if self.source.staged_pair {
             rival_intro_cue(rival_driver)
@@ -458,8 +459,8 @@ impl Presentation {
                 Phase::Reveal => (self.source.reveal.as_ref().unwrap().duration, Phase::Approach),
                 Phase::Approach => {
                     let (track, focus) = scene.map_or((None, None), |(track, focus)| (Some(track), focus));
-                    if self.source.reveal.as_ref().unwrap().advance_approach(&mut self.approach, dt, focus, track)
-                        && !self.voice_holds
+                    if self.source.reveal.as_ref().unwrap().advance_approach(&mut self.approach, dt, focus, track, self.voice_holds)
+                        && !(self.voice_holds && self.source.scripted_intro)
                     {
                         self.elapsed = 0.;
                         self.phase = if self.fades_after_intro() { Phase::FadeOut } else { handoff };
@@ -607,7 +608,7 @@ fn advance(
                 }
         });
     // Keep a stalled frame from consuming the visible camera pass.
-    let focus_car = presentation.source.reveal.as_ref().and_then(|reveal| reveal.focus_car);
+    let focus_car = presentation.source.reveal.as_ref().and_then(|reveal| reveal.introduces).map(|(car, _)| car);
     let focus = if ready && before == Phase::Approach {
         focus_car.and_then(|car| {
             let runtime = if car == 0 {
@@ -621,6 +622,7 @@ fn advance(
         None
     };
     let was_focusing = presentation.approach.focusing();
+    let was_looking = presentation.approach.looking();
     let scene = (ready && matches!(before, Phase::Reveal | Phase::Approach))
         .then(|| (driving.runtime.track(), focus));
     let dt = time.delta_secs().min(0.1);
@@ -631,7 +633,14 @@ fn advance(
         presentation.release_bars(&mut borders);
     }
     if let Some(voice) = voice.as_mut() {
-        if before == Phase::Prepare && presentation.phase == Phase::Reveal {
+        // A scripted intro speaks from its opening, a grid's as the camera
+        // turns to the car (0x597E30).
+        let due = if presentation.source.scripted_intro {
+            before == Phase::Prepare && presentation.phase == Phase::Reveal
+        } else {
+            !was_looking && presentation.approach.looking()
+        };
+        if due {
             voice.start();
         }
         let active = ready && matches!(presentation.phase, Phase::Reveal | Phase::Approach);
@@ -818,7 +827,7 @@ mod tests {
                     track: &track,
                     cars: 2,
                     player_slot,
-                    focus_car: None,
+                    introduces: None,
                     intro: Intro::Touge(crate::touge_event::Format::Pro, Some(&pair)),
                 })).unwrap();
                 let reveal = source.reveal.as_ref().unwrap();
@@ -917,7 +926,7 @@ mod tests {
                 track: &track,
                 cars: 2,
                 player_slot: 0,
-                focus_car: None,
+                introduces: None,
                 intro: Intro::DriftGp(&pair),
             })).unwrap();
             let duration = source.reveal.as_ref().unwrap().duration;
@@ -989,7 +998,7 @@ mod tests {
             let track = Track::read(&game_fs::read(root.join(route.file("track.jpk"))).unwrap()).unwrap();
             let bytes = game_fs::read(root.join(route.file("grids.pssg"))).unwrap();
             let pair = grid_formats::grid::drift_intro_pair(&pssg::read_tree(&bytes).unwrap(), [2.4, 6.]).unwrap();
-            let grid = Grid { route: &route, track: &track, cars: 2, player_slot: 0, focus_car: None, intro: Intro::DriftGp(&pair) };
+            let grid = Grid { route: &route, track: &track, cars: 2, player_slot: 0, introduces: None, intro: Intro::DriftGp(&pair) };
             let crate::post_race::drift_scene::Source { reveal, timing, stingers, panels } =
                 drift_results(&root, grid, "drift_results_sequence").unwrap();
             assert!(panels.is_ok(), "{path}: installed panel bounds and materials");
@@ -1042,7 +1051,7 @@ mod tests {
             let route = Route::new(&format!("tracks/{path}")).unwrap();
             let track = Track::read(&game_fs::read(root.join(route.file("track.jpk"))).unwrap()).unwrap();
             let mut p = Presentation::new(Source::load(&root, Some(reveal::Grid {
-                 route: &route, track: &track, cars, player_slot: 0, focus_car: Some(focus_slot), intro: Intro::Grid,
+                 route: &route, track: &track, cars, player_slot: 0, introduces: Some((focus_slot, grid_tools::career::intro::Reason::DriverInPole)), intro: Intro::Grid,
             })).unwrap());
             let grids = game_fs::read(root.join(route.file("grids.pssg"))).unwrap();
             let tree = pssg::read_tree(&grids).unwrap();
@@ -1067,7 +1076,10 @@ mod tests {
             assert_eq!(p.phase, Phase::Approach);
             let mut frames = 0;
             let (mut featured, mut field) = (Vec::new(), Vec::new());
+            // The introduced car's line keeps the camera on it past the 3 s.
+            let line = if cars == 2 { 90 } else { 0 };
             while p.phase == Phase::Approach && frames < 600 {
+                p.voice_holds = frames < line;
                 featured.push(p.start_state(focus_slot));
                 field.push(p.start_state(other));
                 p.advance(0.05, true, head_cam, scene);
@@ -1086,7 +1098,7 @@ mod tests {
             assert_eq!(p.phase, next);
             assert_eq!(p.start_state(other), u8::from(!head_cam), "{path}");
             assert!(p.approach.focusing(), "{path} slot={focus_slot}");
-            assert!(frames > 60, "{path}: approach must allow the full focus hold");
+            assert!(frames >= 60 && frames > line, "{path}: the look lasts 3 s and the line, not {frames} frames");
             assert!(p.reveal_shot().is_none() && !p.lights());
             assert_eq!(p.hud_hidden(), !head_cam);
             if next == Phase::Pan {

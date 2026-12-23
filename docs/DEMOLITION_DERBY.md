@@ -4,7 +4,7 @@ Status: 2026-10-18, Claude Code. The career event `Western_states_D` (Michigan D
 
 The port now runs a derby on both routes, headless, in the app and in the soak. It has the stock car and the original's two disqualification rules.
 
-The ported AI piles up at the figure-of-eight crossing, and the rules then disqualify the stopped cars. That is an AI gap (section 5), not a rules gap.
+Cars of the two branches hit each other in the air over the crossing ramps, and the rules then disqualify the ones that land on their roofs (F1717, section 5).
 
 Evidence (ignored, this worktree's `local/dd/` and `local/touge/decomp/` (`d1`–`d5`); Ghidra 12.1.4 headless, read-only, and Capstone 5.0.6 on `local/compatibility/grid-unpacked.exe`). Nothing installed; the original game was not started.
 
@@ -114,7 +114,7 @@ Pro Touge now uses the `pro_touge` AI section [D] (headless `grid-opponent-race`
 
 ## 5. Open
 
-- ~~**AI at the crossing.**~~ Ported in F476: the avoid behaviour locates the obstacle's predicted position on the track view's 32-link window (0x798C00), and with `avFigureOfEightTrack` on the first window link whose gate lines bracket it (0x78DCD0), instead of the nearest point of the whole racing line, which at the stadium crossing picked the other branch. `avOncomingTraffic` has no reader in the AI (F421 research). Route 8, 12 stock cars, 6 laps, DF01 and characteristics, window lookup alone: 6 finishers (winner car 2, 3:38.832; 5 disqualified, 1 wrecked) instead of 12 disqualified; route 9: 6 finishers plus car 11 at the tick limit, 4 disqualified, 1 wrecked (was 12 disqualified). With the F476 brake-line ratio as well (the pushed state): route 8 2 finishers (car 6, 3:58.512), 6 disqualified, 4 wrecked; route 9 5 finishers (car 7, 2:55.216), 5 disqualified, 2 wrecked. The outcome is chaotic in the contacts; the counts are evidence of the crossing fix, not a stable figure. Evidence: main checkout `local/driving/derby-avoid-20261019/`.
+- ~~**AI at the crossing.**~~ Ported in F476: the avoid behaviour locates the obstacle's predicted position on the track view's 32-link window (0x798C00), and with `avFigureOfEightTrack` on the first window link whose gate lines bracket it (0x78DCD0), instead of the nearest point of the whole racing line, which at the stadium crossing picked the other branch. `avOncomingTraffic` has no reader in the AI (F421 research). Route 8, 12 stock cars, 6 laps, DF01 and characteristics, window lookup alone: 6 finishers (winner car 2, 3:38.832; 5 disqualified, 1 wrecked) instead of 12 disqualified; route 9: 6 finishers plus car 11 at the tick limit, 4 disqualified, 1 wrecked (was 12 disqualified). With the F476 brake-line ratio as well (the pushed state): route 8 2 finishers (car 6, 3:58.512), 6 disqualified, 4 wrecked; route 9 5 finishers (car 7, 2:55.216), 5 disqualified, 2 wrecked. The outcome is chaotic in the contacts; the counts are evidence of the crossing fix, not a stable figure. Evidence: main checkout `local/driving/derby-avoid-20261019/`. Later AI fixes raised the finishers to 69–74 of 96 cars over 8 races; 9 of 589 ramp jumps end on the roof, each after a mid-air hit (F1717).
 - **Settings without a reader.** The flipped countdown, wrong way and warning fields and the "You will be disqualified!" warning; their readers are not found.
 - ~~**Results.**~~ Closed in F1338: the original routes the derby to the generic results (§2), and 0x64E130 is the Last Man Standing check, now ported with its 8-car minimum.
 - **Stadium laps.** The earlier solo distance measurement above is not a

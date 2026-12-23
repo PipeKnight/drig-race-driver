@@ -50,7 +50,10 @@ ignores race progress), `--keep` (keep the inputs of passing runs). `GRID_SOAK_T
 pieces) every tick from session tick FROM: position, velocity, angular velocity,
 the up row and, for cars, the body-contact count and wheel displacements. A
 one-tick jump in position and orientation with little velocity is the signature of
-a contact with a wrong normal (F342).
+a contact with a wrong normal (F342). For a prop piece or lost wheel it adds what
+presses it (`pressed` at its spawn pose, `now` at its current pose) and each of its
+world contacts of the tick: other body (`s` for static), normal, point, depth and,
+for a static contact, the shape (`objects.ens` for the route entity boxes).
 
 Artifacts (all under the ignored `local/soak/`): `summary.md` (distinct failures
 grouped by error text, then one row per scenario), `summary.tsv`, and for each

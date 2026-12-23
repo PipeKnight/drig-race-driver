@@ -323,6 +323,35 @@ So on a quiet PC the gate's own work is about 2.5 min (crate) and 5 min (full); 
 averages of 10.8 and 24.5 min were mostly lock waits and a loaded PC, which the single hold and
 the cache cut directly.
 
+### Helper machine for push gates
+
+A gate can run its heavy steps on another machine (F1711). `C:\cargo-build\gate-helper.json` names a
+helper program with its arguments; it is private to the PC and optional. prepush calls it as
+
+- `probe`: exit 0 when the machine is ready;
+- `run gate|pre STEPS OUT`: run the steps (`name<TAB>kind<TAB>command` per line; kind cargo, render
+  or soak) on this checkout's working tree and write `OUT/<name>.log` and `OUT/<name>.rc`;
+- `cancel OUT`: stop that run.
+
+The compile, test, render smoke and soak steps then run there, without this PC's build and gpu
+locks. The identity check stays here, because `tools/identity.tsv` holds Windows hashes; it runs at
+the same time. A missing result fails the gate. The whole gate stays on this PC when:
+
+- `-Local` or `GRID_GATE_HELPER=0` is given, no helper is configured or it does not answer;
+- the change touches dependencies, manifests, build scripts, the toolchain or `.cargo`;
+- it touches a sound, input or force feedback file;
+- a changed function holds Windows-only code (`cfg(windows)`, `windows::`); a new `mod` line, a one-line
+  `use` or a comment beside such code does not count.
+
+Of the last 72 pushes that changed code, 48 would have used the helper. The price: an error that
+only Windows shows, in code none of these rules names, can reach main. CI still runs Windows
+Clippy after every push, and the coordinator runs `prepush -Full -Local` on main once a day.
+Helper passes are recorded with ` @helper` in the command, so they never replace a local step.
+
+Two render tests pass on Linux and then crash at process exit, while the NVIDIA driver still
+compiles shaders on its own threads. The helper counts a test as passed only when it printed
+`test result: ok` before such a crash, and the step's status names it.
+
 ### Order, one lock hold and the pass cache (F626)
 
 The coordinator's count of 81 prepush runs over 21–27 October: full tier 40 runs, 24.5 min on
@@ -594,7 +623,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_lock.ps1 -Quiet 
 It lasts 6 hours (`-Hours N` changes that) or until `-Quiet off`. The same watcher then keeps
 DRIG's builds and tests on the efficiency cores, the build lock admits one build, and no long or
 exclusive gpu run starts. The short gpu tests of a push gate still run, and a gpu run that had
-already started goes on. Work is much slower meanwhile, so prepush doubles its time limits. The
+already started goes on. Work is much slower meanwhile, so hold limits (for a hold
+that starts in quiet mode) and prepush's step limits are three times as long. The
 slot and gpu rules hold only in checkouts that have this version of the script; the efficiency
 cores apply to all.
 

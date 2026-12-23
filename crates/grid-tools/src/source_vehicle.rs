@@ -1030,6 +1030,12 @@ impl Runtime {
         let mut recorded = Vec::new();
         let mut rebuilt_geometry = None;
         let mut next_registration = None;
+        // The car hull the prop contacts used (`fresh_contacts`), for the
+        // debris release after the step; a callback geometry has none.
+        let source_geometry = match &geometry {
+            Some(Geometry::Source(geometry)) => Some(*geometry),
+            _ => None,
+        };
         // Updated by every contact collection of this tick; kept on success.
         let directions = std::cell::RefCell::new(self.pair_directions.clone());
         let output = match geometry {
@@ -1191,6 +1197,17 @@ impl Runtime {
                 &state.world.groups.bodies,
             );
             next.hold_lost(&mut state.world.groups.bodies, self.track.bounds()[1]);
+            if let Some(geometry) = (rebuilt_geometry.as_ref().map(|(_, g)| g)).or(source_geometry) {
+                next.release_from_cars(
+                    &state.world.groups.bodies,
+                    &[crate::dynamic_props::CarHull {
+                        geometry,
+                        body: 0,
+                        token: 1,
+                    }],
+                    DELTA,
+                )?;
+            }
             next.lift_sunk(&self.track, &mut state.world.groups.bodies, true)?;
             let disabled = next.apply(&mut state.world, &mut state.shapes, self.ticks + 1)?;
             // Appending links the car body (chain tail) to the first piece.
@@ -2009,11 +2026,101 @@ impl Runtime {
             b[(0x1990 + i * 0x150 + 0x80) / 4] = g.to_bits();
         }
     }
+
+    /// Inertia factor of the suspension step (vehicle +21C0, 0x98DC60).
+    /// Written for AI cars only; every other car keeps the constructor's 1.
+    pub fn set_ai_inertia(&mut self, factor: f32) {
+        self.state.car.owner.vehicle[0x21c0 / 4] = factor.to_bits();
+    }
+
+    /// Engine damage level (vehicle +CDFC, level 3 of 0x99A4D0).
+    pub fn engine_damage(&self) -> f32 {
+        f32::from_bits(self.state.car.owner.vehicle[0xcdfc / 4])
+    }
+
+    /// Engine failure event 0x401730: raises the radiator (+CDF8) and engine
+    /// (+CDFC) damage levels to at least the given ones.
+    pub fn raise_engine_damage(&mut self, radiator: f32, engine: f32) {
+        self.write_vehicle(|b| {
+            for (o, level) in [(0xcdf8, radiator), (0xcdfc, engine)] {
+                if level > f32::from_bits(b[o / 4]) {
+                    b[o / 4] = level.to_bits();
+                }
+            }
+        });
+    }
+
+    /// Tyre failure event 0x404200 on one wheel (RL, RR, FL, FR).
+    pub fn blow_tyre(&mut self, wheel: usize) {
+        let geometry = self.deformation_enabled;
+        self.write_vehicle(|b| deflate_wheel(b, wheel, geometry));
+    }
+
+    /// Edits the vehicle words between ticks; the frame keeps the car's body
+    /// words in step with the owner.
+    fn write_vehicle(&mut self, edit: impl FnOnce(&mut [u32])) {
+        let car = &mut self.state.car;
+        edit(&mut car.owner.vehicle);
+        car.frame
+            .body
+            .copy_from_slice(&car.owner.vehicle[..vehicle_force::BODY_WORDS]);
+        if let Some(registration) = &mut self.deformation_registration {
+            registration.owner.clone_from(&car.owner.vehicle);
+        }
+    }
+}
+
+/// The damage-state apply 0x9DE440 with one more wheel flagged (+22E0): queues
+/// the tyre event of a newly flagged wheel, runs the flagged wheels on the
+/// deflated radius and, with a deformation grid (`geometry`), refreshes the
+/// wheel geometry (0x9BB1E0). The event also sets wheel byte +7C for the AI's
+/// failure list, which the port keeps in its race manager.
+fn deflate_wheel(b: &mut [u32], wheel: usize, geometry: bool) {
+    let flag = |b: &[u32], i: usize| (b[(0x22e0 + i) / 4] >> ((0x22e0 + i) % 4 * 8)) & 255 != 0;
+    let events = b[0x21ec / 4] as usize;
+    if !flag(b, wheel) && events < 4 {
+        b[0x21dc / 4 + events] = 2;
+        b[0x21ec / 4] += 1;
+    }
+    byte(b, 0x22e0 + wheel, 1);
+    for i in 0..4 {
+        let w = 0x1990 + i * 0x150;
+        let radius = if flag(b, i) { 0xf8 } else { 0xf4 };
+        b[(w + 0xe0) / 4] = b[(w + radius) / 4];
+    }
+    if geometry && let Ok(next) = grid_world::wheel_deformation_state::calculate(b) {
+        b.copy_from_slice(&next);
+        byte(b, 4, 1);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_blown_tyre_runs_on_the_deflated_radius_and_reports_once() {
+        let mut b = vec![0u32; 0x21000 / 4];
+        for i in 0..4 {
+            let w = 0x1990 + i * 0x150;
+            b[(w + 0xe0) / 4] = 0.33f32.to_bits();
+            b[(w + 0xf4) / 4] = 0.33f32.to_bits();
+            b[(w + 0xf8) / 4] = 0.25f32.to_bits();
+        }
+        let radii = |b: &[u32]| -> [f32; 4] {
+            std::array::from_fn(|i| f32::from_bits(b[(0x1990 + i * 0x150 + 0xe0) / 4]))
+        };
+        deflate_wheel(&mut b, 2, false);
+        assert_eq!(radii(&b), [0.33, 0.33, 0.25, 0.33]);
+        assert_eq!((b[0x21dc / 4], b[0x21ec / 4]), (2, 1));
+        assert_eq!(b[0x22e0 / 4], 0x0001_0000);
+        // The same wheel again: no second event. Another wheel adds one.
+        deflate_wheel(&mut b, 2, false);
+        assert_eq!(b[0x21ec / 4], 1);
+        deflate_wheel(&mut b, 0, false);
+        assert_eq!(radii(&b), [0.25, 0.33, 0.25, 0.33]);
+        assert_eq!(b[0x21ec / 4], 2);
+    }
 
     #[test]
     #[ignore = "requires purchased GRID source progress and vehicle resources"]
@@ -3400,7 +3507,7 @@ mod tests {
                                         directions,
                                     },
                                     shape_margin: 0.,
-                                    contact_capacity: remaining.min(16),
+                                    contact_capacity: remaining.min(grid_world::MAX_CONTACTS_PER_COLLISION),
                                     cache_enabled: true,
                                     candidate_capacity: 4096,
                                     sheet_mask: 0,

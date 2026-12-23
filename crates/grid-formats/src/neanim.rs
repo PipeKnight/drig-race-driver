@@ -256,9 +256,12 @@ mod tests {
         for dir in std::fs::read_dir(root.join("interiors")).unwrap() {
             let dir = dir.unwrap().path();
             let stem = dir.file_name().unwrap().to_string_lossy().into_owned();
-            for suffix in ["anims", "driver_anims"] {
-                let file = dir.join(format!("int_{stem}_{suffix}.pssg"));
-                if file.is_file() {
+            // The Viper's and the Saleen's are `int_VIP_*` and `int_Sal_*`.
+            let names = ["anims", "driver_anims"].map(|suffix| format!("int_{stem}_{suffix}.pssg"));
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let file = entry.unwrap().path();
+                let name = file.file_name().unwrap().to_string_lossy();
+                if names.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
                     files.push(file);
                 }
             }

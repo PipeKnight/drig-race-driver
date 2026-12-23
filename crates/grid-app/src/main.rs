@@ -169,6 +169,7 @@ mod fixed_ticks;
 mod main_systems;
 mod frame_split;
 mod mesh_upload_probe;
+mod section_timing;
 #[cfg(feature = "profile")]
 mod span_profile;
 mod ground_detail;
@@ -227,6 +228,7 @@ mod drift_osd;
 mod render_scale;
 mod aa_probe;
 mod material_census;
+mod material_slabs;
 #[cfg(target_os = "macos")]
 mod spatial;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -1474,6 +1476,16 @@ fn scene_app(
     // Phone controls (P11): `None` when off, else the tilt settings (if any).
     let mut drive_touch: Option<Option<tilt::Settings>> = None;
     let mut touge_run = None;
+    // The drivers with rules of their own, for the race and the drift event.
+    let ai_specials = grid_tools::ai_teams::Specials::load(
+        &root,
+        grid_tools::ai_difficulty::Race {
+            event: profile.career_event,
+            format: ai_format.unwrap_or("single_race"),
+        },
+        &opponent_drivers,
+        profile.teammate,
+    )?;
     let driving = if drive {
         let _memory_tag = mem_report::enter(mem_report::Tag::Physics);
         track = true;
@@ -1494,6 +1506,7 @@ fn scene_app(
             &opponent_drivers,
             profile.teammate,
             profile.career_event,
+            &ai_specials,
             ai_format,
             &body_events,
             &contacts,
@@ -2179,21 +2192,15 @@ fn scene_app(
                 track: driving.runtime.track(),
                 cars: 2,
                 player_slot: 0,
-                focus_car: None,
+                introduces: None,
                 intro: race_start::Intro::DriftGp(&stage.markers),
             }).or_else(|| driving.opponents.as_ref()
                 .filter(|_| touge_intro.is_some() || career_result.is_some() && profile.career_grid_reveal)
                 .map(|field| {
                     let cars = field.multi.cars.len();
-                    // The native speech list can nominate the front eligible car.
-                    // Use that candidate until the other speech selectors are ported.
-                    let focus_car = if touge_intro.is_some() {
-                        None
-                    } else {
-                        (1..cars).find(|&car| car_classes.is_empty() || car_classes.get(car) == car_classes.first())
-                    };
+                    let introduces = profile.career_introduces.filter(|&(car, _)| touge_intro.is_none() && car < cars);
                     race_start::Grid {
-                        route: &route, track: driving.runtime.track(), cars, player_slot, focus_car,
+                        route: &route, track: driving.runtime.track(), cars, player_slot, introduces,
                         intro: if let Some(format) = touge_intro {
                             race_start::Intro::Touge(format, touge_pair.as_ref().map(|pair| &pair.markers))
                         } else {
@@ -2309,6 +2316,7 @@ fn scene_app(
             trial_laps,
             &ai_characteristics,
             &opponent_drivers,
+            &ai_specials,
             &ai_settings,
             &mut car_classes,
             &race_points,

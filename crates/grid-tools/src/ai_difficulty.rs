@@ -82,21 +82,25 @@ impl Rules {
         (value - less).clamp(0., 1.)
     }
 
-    /// The difficulty of an AI car in an event of difficulty `event`.
-    pub fn car(&self, db: &Database, event: f32, driver: Option<i32>, team_mate: bool) -> f32 {
-        let Some(driver) = driver.filter(|&id| id != 0).and_then(|id| row(db, "driver", id)) else {
-            return event;
-        };
-        let more = if team_mate {
+    /// What a special driver races above the event's difficulty; `None` for
+    /// everybody else. The other rules of the special drivers follow from
+    /// this one ([`crate::ai_teams::Specials`]).
+    pub fn bonus(&self, db: &Database, driver: Option<i32>, team_mate: bool) -> Option<f32> {
+        let driver = driver.filter(|&id| id != 0).and_then(|id| row(db, "driver", id))?;
+        if team_mate {
             let favourite = driver.int("favourite_discipline_id");
-            if favourite.is_some() && favourite == self.discipline { FAVOURITE_DISCIPLINE } else { 0. }
+            (favourite.is_some() && favourite == self.discipline).then_some(FAVOURITE_DISCIPLINE)
         } else {
             let team = driver.int("team_id").and_then(|id| row(db, "team", id));
             let kind = team.and_then(|t| t.int("team_type_id")).and_then(|id| row(db, "team_type", id));
             let rival = kind.is_some_and(|k| k.text("type") == Some("primary_key"));
-            if rival && !self.head_to_head { PRIMARY_KEY_TEAM } else { 0. }
-        };
-        (event + more).clamp(0., 1.)
+            (rival && !self.head_to_head).then_some(PRIMARY_KEY_TEAM)
+        }
+    }
+
+    /// The difficulty of an AI car in an event of difficulty `event`.
+    pub fn car(&self, db: &Database, event: f32, driver: Option<i32>, team_mate: bool) -> f32 {
+        self.bonus(db, driver, team_mate).map_or(event, |more| (event + more).clamp(0., 1.))
     }
 }
 

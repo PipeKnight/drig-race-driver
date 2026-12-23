@@ -105,6 +105,7 @@ pub(crate) struct Prepared {
     regular_cells: Vec<[f32; 6]>,
     regular_rows: Vec<usize>,
     regular_runs: Vec<standing::Run>,
+    regular_seats: Vec<standing::Seat>,
     far_cards: Vec<Option<u8>>,
     standing_palettes: Vec<[u8; 4]>,
     appearance_cards: Vec<Option<Spec>>,
@@ -112,6 +113,13 @@ pub(crate) struct Prepared {
     walkers: Vec<Walker>,
     skin_only: Vec<Row>,
     flags: Option<flag_render::Prepared>,
+}
+impl Prepared {
+    /// The baked poses of a model's detail level.
+    fn level(&self, group: usize, slot: usize) -> Option<&near::Baked> {
+        let actor = self.actors[group].as_ref()?;
+        std::iter::once(&actor.body).chain(&actor.other_lods).nth(slot)
+    }
 }
 fn field<'a>(fields: &'a population::Fields, name: &str) -> AnyResult<&'a str> {
     let mut found = fields.iter().filter(|(k, _)| k == name);
@@ -739,6 +747,9 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
     }).collect();
     regular_rows.sort_by_key(|&i| rows[i].cell);
     let (regular_runs, far_cards) = standing::runs(&rows, &regular_rows);
+    let regular_seats = standing::seats(&rows, &regular_rows, |material| {
+        actors[material].as_ref().and_then(|model| model.standing.as_ref())
+    });
     Ok(Prepared {
         rows,
         specs,
@@ -753,6 +764,7 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
         regular_cells: source.cells.iter().map(|cell| cell.bounds).collect(),
         regular_rows,
         regular_runs,
+        regular_seats,
         far_cards,
         standing_palettes: appearance.texels,
         appearance_cards: appearance.cards,
@@ -859,7 +871,12 @@ fn install(app: &mut App, prepared: Prepared) -> AnyResult<()> {
         )
         .add_systems(
             PostUpdate,
-            update_cards.before(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
+            (
+                update_cards.before(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
+                draw_cards
+                    .after(update_cards)
+                    .after(bevy::camera::visibility::VisibilitySystems::MarkNewlyHiddenEntitiesInvisible),
+            ),
         );
     app.insert_resource(prepared)
         .add_plugins(MaterialPlugin::<CrowdMaterial>::default())
@@ -1038,6 +1055,7 @@ fn spawn(
                 last_scale: distance_scale,
                 omitted: Vec::new(),
                 standing_coverage: Vec::new(),
+                stale: false,
                 bytes: Vec::new(),
                 pending: false,
             },
@@ -1195,7 +1213,10 @@ struct CardCell {
     last_scale: Option<f32>,
     omitted: Vec<usize>,
     standing_coverage: Vec<Option<u8>>,
-    /// The cards packed on the compute pool this frame, which `update_cards`
+    /// The mesh does not hold the cards `update_cards` last chose; the cell
+    /// gets them in the frame a view draws it.
+    stale: bool,
+    /// The cards packed on the compute pool this frame, which `draw_cards`
     /// streams after (row 483).
     bytes: Vec<u8>,
     pending: bool,
@@ -1281,6 +1302,16 @@ struct CardFrame<'a> {
     authored_coverage: &'a [Option<u8>],
 }
 
+fn card_coverage(frame: &CardFrame, row: usize) -> f32 {
+    frame.authored_coverage.get(row).copied().flatten().map_or_else(
+        || {
+            let delta = frame.eye - frame.source.rows[row].position;
+            frame.distance_scale.map_or(1., |scale| far_card_coverage(delta.length() * scale))
+        },
+        |alpha| f32::from(alpha) / 255.,
+    )
+}
+
 // Reuse attribute storage across cells once the largest cell fits.
 // No stream lock is held during geometry generation or validation.
 fn fill_cards(
@@ -1289,7 +1320,7 @@ fn fill_cards(
     spec: &Spec,
     frame: &CardFrame,
 ) -> Result<(), &'static str> {
-    let CardFrame { source, eye, seconds, distance_scale, authored_coverage } = *frame;
+    let CardFrame { source, eye, seconds, .. } = *frame;
     batch.p.clear();
     batch.n.clear();
     batch.uv.clear();
@@ -1299,10 +1330,7 @@ fn fill_cards(
         let row = &source.rows[index];
         let position = row.position;
         let delta = eye - position;
-        let coverage = authored_coverage.get(index).copied().flatten().map_or_else(
-            || distance_scale.map_or(1., |scale| far_card_coverage(delta.length() * scale)),
-            |alpha| f32::from(alpha) / 255.,
-        );
+        let coverage = card_coverage(frame, index);
         if coverage == 0. {
             continue;
         }
@@ -1429,6 +1457,48 @@ struct NearRuntime {
     previous_eye: Option<(Vec3, u64, bool)>,
 }
 
+/// `GRID_CROWD_SECTIONS=1`: where `update_actors` spends its time (row 541).
+fn actor_sections_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::dev::var("GRID_CROWD_SECTIONS").is_ok_and(|v| v == "1"))
+}
+
+/// `GRID_CROWD_POSES=inline` makes every near pose in the actor loop, as
+/// before row 541; the default makes them ahead on the compute pool.
+fn poses_ahead() -> bool {
+    static AHEAD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *AHEAD.get_or_init(|| crate::dev::var("GRID_CROWD_POSES").as_deref() != Ok("inline"))
+}
+
+/// One near actor's place, model and pose in this frame.
+struct NearActor {
+    walker: Option<usize>,
+    group: usize,
+    slot: usize,
+    alpha: u8,
+    position: Vec3,
+    yaw: Quat,
+    posing: near::Posing,
+}
+
+/// Makes the poses of `jobs` on the compute pool and hands them to their
+/// models, whose actor loop publishes them in its own order.
+fn make_poses(models: &mut NearModels, jobs: Vec<(usize, usize, near::PoseJob)>, meshes: &Assets<Mesh>) {
+    let made = match bevy::tasks::ComputeTaskPool::try_get() {
+        Some(pool) if jobs.len() > 1 => pool.scope(|scope| {
+            for (group, slot, job) in &jobs {
+                scope.spawn(async move { (*group, *slot, job.run(meshes)) });
+            }
+        }),
+        _ => jobs.iter().map(|(group, slot, job)| (*group, *slot, job.run(meshes))).collect(),
+    };
+    for (group, slot, pose) in made {
+        if let Some(level) = models.0[group].as_mut().and_then(|levels| levels.get_mut(slot)) {
+            level.frames.supply(pose);
+        }
+    }
+}
+
 #[expect(clippy::too_many_arguments, clippy::type_complexity)] // Disjoint scene inputs and actor components.
 fn update_actors(
     mut commands: Commands,
@@ -1454,9 +1524,10 @@ fn update_actors(
         Without<super::ViewerCamera>,
     >,
     time: Res<Time>,
-    mut reported_standing: Local<bool>,
+    (mut reported_standing, mut sections): (Local<bool>, Local<crate::section_timing::Sections<6>>),
 ) {
     let Some(mut models) = models else { return };
+    sections.start(actor_sections_enabled());
     let (camera, projection, msaa, coverage) = *view;
     let eye = camera.translation;
     let dt = time.delta_secs();
@@ -1469,6 +1540,7 @@ fn update_actors(
     } else {
         standing::Visibility::default()
     };
+    sections.mark(0);
     if !*reported_standing && !live.standing.meshes.is_empty() {
         let overlap = live.standing.meshes.keys()
             .filter(|&&id| live.standing.cards[id].is_some_and(|alpha| alpha > 0))
@@ -1541,6 +1613,7 @@ fn update_actors(
             }
         }
     }
+    sections.mark(1);
     candidates.sort_unstable_by(|(a, i), (b, j)| a.total_cmp(b).then(i.cmp(j)));
     candidates.truncate(NEAR_LIMIT);
     candidates.extend(live.standing.meshes.keys().map(|&actor| (0., actor)));
@@ -1571,7 +1644,47 @@ fn update_actors(
         );
     }
     let mut flag_choices = BTreeMap::new();
-    for (_, index) in candidates {
+    sections.mark(2);
+    // First every actor's pose is chosen, then the poses their meshes do not
+    // show yet are made together, and the loop below publishes them.
+    let ahead = poses_ahead() && stream.is_some();
+    for level in models.0.iter_mut().flatten().flatten() {
+        level.frames.begin();
+    }
+    let mut jobs = Vec::new();
+    let near_actors: Vec<_> = candidates.iter().map(|&(_, index)| {
+        if index >= first_flag {
+            return None;
+        }
+        let walker = (first_walker..first_skin).contains(&index).then(|| index - first_walker);
+        let (group, position, yaw) = if let Some(walker) = walker {
+            let (position, degrees) = walker_poses[walker];
+            (prepared.walkers[walker].model, position, Quat::from_rotation_y(degrees.to_radians()))
+        } else {
+            let row = index.checked_sub(first_skin)
+                .map_or_else(|| &prepared.rows[index], |skin| &prepared.skin_only[skin]);
+            // The saved two-vector represents actor local X in world XZ.
+            let [x, z] = row.orientation;
+            (row.material, row.position, Quat::from_rotation_y((-z).atan2(x)))
+        };
+        let (slot, alpha) = live.standing.meshes.get(&index).copied().unwrap_or((0, 255));
+        let model = models.0[group].as_mut().and_then(|levels| levels.get_mut(slot))?;
+        let level = prepared.level(group, slot)?;
+        let (choice, age) = live.actions.current(level, group, index, position, &clock, &reactions);
+        let posing = near::Posing {
+            choice,
+            age,
+            seconds: walker.map_or(clock.seconds, |w| clock.seconds * f64::from(prepared.walkers[w].rate)),
+            alternate: walker.is_some() && phase(index) >= std::f32::consts::PI,
+        };
+        if ahead && let Some(job) = model.frames.plan(level, posing, index) {
+            jobs.push((group, slot, job));
+        }
+        Some(NearActor { walker, group, slot, alpha, position, yaw, posing })
+    }).collect();
+    make_poses(&mut models, jobs, &meshes);
+    sections.mark(4);
+    for ((_, index), near_actor) in candidates.into_iter().zip(near_actors) {
         if let Some(row) = index.checked_sub(first_flag) {
             let (Some((flags, installed)), Some(replay)) = (flag_scene, replay.as_deref()) else {
                 continue;
@@ -1605,71 +1718,24 @@ fn update_actors(
                 let pair = flags.spawn(installed, &mut commands, &pose, clock.tick);
                 live.flags.insert(index, pair);
             }
+            sections.mark(3);
             continue;
         }
-        let skin = index
-            .checked_sub(first_skin)
-            .map(|index| &prepared.skin_only[index]);
-        let walker = (first_walker..first_skin)
-            .contains(&index)
-            .then(|| index - first_walker);
-        let (model, position, yaw) = if let Some(walker) = walker {
-            let (position, degrees) = walker_poses[walker];
-            (
-                prepared.walkers[walker].model,
-                position,
-                Quat::from_rotation_y(degrees.to_radians()),
-            )
-        } else {
-            let row = skin.unwrap_or_else(|| &prepared.rows[index]);
-            // The saved two-vector represents actor local X in world XZ.
-            let [x, z] = row.orientation;
-            (
-                row.material,
-                row.position,
-                Quat::from_rotation_y((-z).atan2(x)),
-            )
-        };
-        let (slot, alpha) = live.standing.meshes.get(&index).copied().unwrap_or((0, 255));
+        let Some(NearActor { walker, group, slot, alpha, position, yaw, posing }) = near_actor else { continue };
+        let skin = index >= first_skin;
         let appearance = prepared.rows.get(index).map_or(0, |row| row.standing_appearance);
         // Keep visibility above the coverage byte, page and 12-bit palette.
         let sun_visible = prepared.rows.get(index).is_none_or(|row| row.sun_visibility > 0.);
         let mesh_tag = u32::from(alpha) | appearance | (u32::from(sun_visible) << 22);
-        let group = model;
         let Some(model) = models.0[group].as_mut().and_then(|levels| levels.get_mut(slot)) else {
             continue;
         };
-        let Some(level) = prepared.actors[group].as_ref().and_then(|actor| {
-            std::iter::once(&actor.body)
-                .chain(&actor.other_lods)
-                .nth(slot)
-        }) else {
-            continue;
-        };
-        let (choice, age) = live
-            .actions
-            .current(level, group, index, position, &clock, &reactions);
-        let streamed = if let Some(age) = age {
-            model.frames.response(level, (age, choice), index, &mut meshes, stream.as_deref())
-        } else {
-            choice.and_then(|choice| {
-                model.frames.action_pose(level, choice, &mut meshes, stream.as_deref())
-            })
-        };
-        let handle = if let Some(handle) = &streamed {
-            handle
-        } else {
-            let seconds = walker.map_or(clock.seconds, |w| {
-                clock.seconds * f64::from(prepared.walkers[w].rate)
-            });
-            let alternate = walker.is_some() && phase(index) >= std::f32::consts::PI;
-            model
-                .frames
-                .cycle(level, seconds, alternate, &mut meshes, stream.as_deref())
-        };
+        let Some(level) = prepared.level(group, slot) else { continue };
+        let handle = &model.frames.pose(level, posing, index, &mut meshes, stream.as_deref());
+        sections.mark(4);
         let mut transform =
             Transform::from_translation(position + yaw * model.foot_offset).with_rotation(yaw);
-        if walker.is_none() && skin.is_none()
+        if walker.is_none() && !skin
             && let Some([span, height]) = prepared.rows[index].standing_scale
         {
             transform.scale = Vec3::new(span, height, span);
@@ -1700,7 +1766,7 @@ fn update_actors(
                 .spawn((
                     Name::new(if walker.is_some() {
                         "crowd/source-walk"
-                    } else if skin.is_some() {
+                    } else if skin {
                         "crowd/source-standing-skin"
                     } else {
                         "crowd/source-animation"
@@ -1715,17 +1781,21 @@ fn update_actors(
                 .id();
             live.bodies.insert(index, entity);
         }
+        sections.mark(5);
     }
+    sections.finish("crowd_actor_sections", ["standing", "gather", "select", "flags", "poses", "write"]);
 }
 
 /// `GRID_CROWD_CARD_WRITE`: `batch` refreshes the moving cells one by one
-/// on the main thread; `parallel` (the default) packs the streamed cells on
-/// the compute pool and streams them after; `check` also packs every such
-/// cell from a fresh batch and counts cells whose bytes differ (row 483).
+/// on the main thread; `parallel` packs the streamed cells on the compute
+/// pool and streams them after; `check` also packs every such cell from a
+/// fresh batch and counts cells whose bytes differ (row 483). The default
+/// packs in parallel only the cells some view draws in this frame.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum CardWrite {
     Batch,
     Parallel,
+    Seen,
     Check,
 }
 
@@ -1735,15 +1805,18 @@ fn card_write() -> CardWrite {
         let mode = match crate::dev::var("GRID_CROWD_CARD_WRITE").as_deref() {
             Ok("batch") => CardWrite::Batch,
             Ok("check") => CardWrite::Check,
-            _ => CardWrite::Parallel,
+            Ok("parallel") => CardWrite::Parallel,
+            _ => CardWrite::Seen,
         };
-        if mode != CardWrite::Parallel {
+        if mode != CardWrite::Seen {
             println!("crowd_card_write mode={mode:?}");
         }
         mode
     })
 }
 
+/// Chooses the cards of every moving cell. A cell whose asset holds one card
+/// per row is left to [`draw_cards`]; the others are written here.
 #[expect(clippy::too_many_arguments)] // Disjoint scene inputs and the stream.
 fn update_cards(
     prepared: Res<Prepared>,
@@ -1751,53 +1824,20 @@ fn update_cards(
     live: Res<NearRuntime>,
     view: Single<(&Transform, &Projection), With<super::ViewerCamera>>,
     mut scratch: Local<Batch>,
-    scratches: Local<bevy::utils::Parallel<Batch>>,
     mut deferred: Local<bevy::utils::Parallel<Vec<Entity>>>,
     mut cells: Query<(Entity, &Mesh3d, &mut CardCell, &mut Visibility)>,
     mut meshes: ResMut<Assets<Mesh>>,
     stream: Option<Res<super::mesh_stream::MeshStream>>,
 ) {
-    let (camera, projection) = *view;
-    let distance_scale = card_distance_scale(projection);
-    let f = CellFrame {
-        cards: CardFrame {
-            source: &prepared,
-            eye: camera.translation,
-            // Key by displayed time so a seek needs no incremental phase history.
-            seconds: clock.seconds,
-            distance_scale,
-            authored_coverage: &live.standing.cards,
-        },
-        live: &live,
-        fade_end: distance_scale.map(|scale| CARD_FADE_END / scale),
-        frame: clock.seconds.to_bits(),
-    };
+    let f = CellFrame::new(&prepared, &clock, &live, *view);
     let stream = stream.as_deref();
-    let mode = card_write();
-    if let (CardWrite::Parallel | CardWrite::Check, Some(stream)) = (mode, stream) {
-        // Cells whose asset already holds one card per row pack their bytes
-        // on the compute pool; the rest wait for the main thread below.
-        let check = mode == CardWrite::Check;
+    if let (true, Some(stream)) = (card_write() != CardWrite::Batch, stream) {
         let shared = &*meshes;
-        let refresh = |(entity, mesh, mut cell, mut visibility): (Entity, &Mesh3d, Mut<CardCell>, Mut<Visibility>)| {
-            let done = scratches.scope(|batch| {
-                refresh_cell(&f, mesh, &mut cell, &mut visibility, CardOut::Pack { meshes: shared, batch, check })
-            });
-            if !done {
+        cells.par_iter_mut().for_each(|(entity, mesh, mut cell, mut visibility)| {
+            if !refresh_cell(&f, mesh, &mut cell, &mut visibility, CardOut::Plan(shared)) {
                 deferred.scope(|list| list.push(entity));
             }
-        };
-        if check {
-            cells.iter_mut().for_each(refresh);
-        } else {
-            cells.par_iter_mut().for_each(refresh);
-        }
-        for (_, mesh, mut cell, _) in &mut cells {
-            if cell.pending {
-                stream.write(mesh.0.id(), |bytes| bytes.extend_from_slice(&cell.bytes));
-                cell.pending = false;
-            }
-        }
+        });
         let mut late: Vec<Entity> = deferred.drain().collect();
         late.sort_unstable();
         for entity in late {
@@ -1814,6 +1854,37 @@ fn update_cards(
     }
 }
 
+/// Packs the cards [`update_cards`] chose on the compute pool and streams
+/// them, once the views have marked what they draw. A cell nobody draws can
+/// wait: its bounds hold for every card direction, and it gets the cards of
+/// the frame it is first drawn in, also while paused.
+#[expect(clippy::too_many_arguments)] // Disjoint scene inputs and the stream.
+fn draw_cards(
+    prepared: Res<Prepared>,
+    clock: Res<CrowdClock>,
+    live: Res<NearRuntime>,
+    view: Single<(&Transform, &Projection), With<super::ViewerCamera>>,
+    scratches: Local<bevy::utils::Parallel<Batch>>,
+    mut cells: Query<(&Mesh3d, &mut CardCell, &ViewVisibility)>,
+    meshes: Res<Assets<Mesh>>,
+    stream: Option<Res<super::mesh_stream::MeshStream>>,
+) {
+    let (mode, Some(stream)) = (card_write(), stream) else { return };
+    let f = CellFrame::new(&prepared, &clock, &live, *view);
+    let check = mode == CardWrite::Check;
+    cells.par_iter_mut().for_each(|(mesh, mut cell, seen)| {
+        if cell.stale && (mode != CardWrite::Seen || seen.get()) {
+            scratches.scope(|batch| pack_cell(&f, &meshes, mesh, &mut cell, batch, check));
+        }
+    });
+    for (mesh, mut cell, _) in &mut cells {
+        if cell.pending {
+            stream.write(mesh.0.id(), |bytes| bytes.extend_from_slice(&cell.bytes));
+            cell.pending = false;
+        }
+    }
+}
+
 /// What every cell of one frame shares.
 struct CellFrame<'a> {
     cards: CardFrame<'a>,
@@ -1822,12 +1893,78 @@ struct CellFrame<'a> {
     frame: u64,
 }
 
+impl<'a> CellFrame<'a> {
+    fn new(
+        source: &'a Prepared,
+        clock: &CrowdClock,
+        live: &'a NearRuntime,
+        (camera, projection): (&Transform, &Projection),
+    ) -> Self {
+        let distance_scale = card_distance_scale(projection);
+        Self {
+            cards: CardFrame {
+                source,
+                eye: camera.translation,
+                // Key by displayed time so a seek needs no incremental phase history.
+                seconds: clock.seconds,
+                distance_scale,
+                authored_coverage: &live.standing.cards,
+            },
+            live,
+            fade_end: distance_scale.map(|scale| CARD_FADE_END / scale),
+            frame: clock.seconds.to_bits(),
+        }
+    }
+
+    /// Whether the row still has a card, not only a live body.
+    fn keeps(&self, row: usize) -> bool {
+        self.cards.authored_coverage.get(row).copied().flatten().is_some()
+            || !self.live.bodies.contains_key(&row)
+    }
+}
+
+/// Packs a planned cell's cards into its own bytes; `check` also packs them
+/// from a fresh batch and compares.
+fn pack_cell(
+    f: &CellFrame,
+    meshes: &Assets<Mesh>,
+    mesh: &Mesh3d,
+    cell: &mut CardCell,
+    batch: &mut Batch,
+    check: bool,
+) {
+    cell.stale = false;
+    let cards = cell.rows.len() * 4;
+    let Some(asset) = meshes.get(&mesh.0).filter(|m| m.count_vertices() == cards) else { return };
+    let spec = &f.cards.source.specs[cell.material];
+    let kept = cell.rows.iter().copied().filter(|&row| f.keeps(row));
+    if fill_cards(batch, kept, spec, &f.cards).is_err() {
+        return;
+    }
+    pad_cards(batch, cell.rows.len());
+    let layout = super::mesh_stream::VertexLayout::of(asset);
+    cell.bytes.clear();
+    pack_cards(batch, &layout, &mut cell.bytes);
+    cell.pending = true;
+    if check {
+        let rows: Vec<_> = cell.rows.iter().copied().filter(|&row| f.keeps(row)).collect();
+        let c = &f.cards;
+        let same = make_batch(c.source, &rows, spec, c.eye, c.seconds, c.distance_scale, c.authored_coverage)
+            .is_ok_and(|mut fresh| {
+                pad_cards(&mut fresh, cell.rows.len());
+                let mut bytes = Vec::new();
+                pack_cards(&fresh, &layout, &mut bytes);
+                bytes == cell.bytes
+            });
+        count_card_check(same);
+    }
+}
+
 /// Where a moving cell's new cards go.
 enum CardOut<'a> {
-    /// Packed into the cell's own bytes, which `update_cards` streams after;
-    /// a cell whose asset does not hold one card per row is left unchanged.
-    /// `check` also packs the cards from a fresh batch and compares.
-    Pack { meshes: &'a Assets<Mesh>, batch: &'a mut Batch, check: bool },
+    /// Left to [`draw_cards`]; a cell whose asset does not hold one card per
+    /// row is not changed.
+    Plan(&'a Assets<Mesh>),
     /// Streamed over the asset's vertices, or put into the asset.
     Write {
         meshes: &'a mut Assets<Mesh>,
@@ -1836,7 +1973,7 @@ enum CardOut<'a> {
     },
 }
 
-/// Refreshes one cell's cards; false when `CardOut::Pack` left it to the
+/// Refreshes one cell's cards; false when `CardOut::Plan` left it to the
 /// main thread.
 fn refresh_cell(
     f: &CellFrame,
@@ -1884,43 +2021,19 @@ fn refresh_cell(
     {
         return true;
     }
-    let keep = |row: usize| coverage(row).is_some() || !live.bodies.contains_key(&row);
-    let mut visible = cell.rows.iter().copied().filter(|&row| keep(row)).peekable();
+    let mut visible = cell.rows.iter().copied().filter(|&row| f.keeps(row)).peekable();
     let spec = &f.cards.source.specs[cell.material];
     if visible.peek().is_none() {
         *visibility = Visibility::Hidden;
     } else {
         match out {
-            CardOut::Pack { meshes, batch, check } => {
-                let cards = cell.rows.len() * 4;
-                let Some(asset) = meshes.get(&mesh.0).filter(|m| m.count_vertices() == cards) else {
-                    return false;
-                };
-                if fill_cards(batch, visible, spec, &f.cards).is_err() {
-                    return true;
-                }
-                let drawn = batch.p.len();
-                pad_cards(batch, cell.rows.len());
-                if batch.p.len() != cards {
+            CardOut::Plan(meshes) => {
+                if meshes.get(&mesh.0).is_none_or(|m| m.count_vertices() != cell.rows.len() * 4) {
                     return false;
                 }
-                *visibility = if drawn == 0 { Visibility::Hidden } else { Visibility::Inherited };
-                let layout = super::mesh_stream::VertexLayout::of(asset);
-                cell.bytes.clear();
-                pack_cards(batch, &layout, &mut cell.bytes);
-                cell.pending = true;
-                if check {
-                    let rows: Vec<_> = cell.rows.iter().copied().filter(|&row| keep(row)).collect();
-                    let c = &f.cards;
-                    let same = make_batch(c.source, &rows, spec, c.eye, c.seconds, c.distance_scale, c.authored_coverage)
-                        .is_ok_and(|mut fresh| {
-                            pad_cards(&mut fresh, cell.rows.len());
-                            let mut bytes = Vec::new();
-                            pack_cards(&fresh, &layout, &mut bytes);
-                            bytes == cell.bytes
-                        });
-                    count_card_check(same);
-                }
+                let drawn = visible.any(|row| card_coverage(&f.cards, row) != 0.);
+                *visibility = if drawn { Visibility::Inherited } else { Visibility::Hidden };
+                cell.stale = true;
             }
             CardOut::Write { meshes, stream, batch } => {
                 if fill_cards(batch, visible, spec, &f.cards).is_err() {
@@ -2499,6 +2612,7 @@ mod tests {
             regular_cells: Vec::new(),
             regular_rows: Vec::new(),
             regular_runs: Vec::new(),
+            regular_seats: Vec::new(),
             far_cards: vec![None; 1],
             standing_palettes: Vec::new(),
             appearance_cards: vec![None, Some(spec.clone())],
@@ -2604,6 +2718,55 @@ mod tests {
         let mut bytes = vec![];
         pack_cards(&scratch, &crate::mesh_stream::VertexLayout::of(&mesh), &mut bytes);
         assert_eq!(bytes, mesh.create_packed_vertex_buffer_data());
+    }
+
+    #[test]
+    fn an_unseen_cell_gets_its_cards_when_it_is_drawn_again() {
+        use crate::mesh_stream::{MeshStream, VertexLayout};
+        use bevy::camera::visibility::SetViewVisibility;
+
+        bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::new);
+        let (source, spec) = billboard_fixture();
+        let mut fresh = make_batch(&source, &[0], &spec, Vec3::new(9., 5., 5.), 0., None, &[]).unwrap();
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, std::mem::take(&mut fresh.p));
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, std::mem::take(&mut fresh.n));
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, std::mem::take(&mut fresh.uv));
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, std::mem::take(&mut fresh.light_uv));
+        let layout = VertexLayout::of(&mesh);
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<MeshStream>()
+            .init_resource::<CrowdClock>()
+            .init_resource::<NearRuntime>()
+            .insert_resource(source)
+            .add_systems(Update, (update_cards, draw_cards).chain());
+        let camera = app
+            .world_mut()
+            .spawn((crate::ViewerCamera, Transform::from_xyz(3., 5., 10.), Projection::default()))
+            .id();
+        let mut spawn = |seen: ViewVisibility| {
+            let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh.clone());
+            let cell = CardCell {
+                material: 0, rows: vec![0], min: Vec3::new(2., 4., 4.), max: Vec3::new(4., 6., 6.),
+                last_frame: u64::MAX, last_eye: Vec3::ZERO, last_scale: None, omitted: Vec::new(),
+                standing_coverage: Vec::new(), stale: false, bytes: Vec::new(), pending: false,
+            };
+            (app.world_mut().spawn((Mesh3d(mesh.clone()), cell, Visibility::Inherited, seen)).id(), mesh.id())
+        };
+        let (_, near) = spawn(ViewVisibility::VISIBLE);
+        let (far_entity, far) = spawn(ViewVisibility::HIDDEN);
+        let queued = |app: &App, mesh| app.world().resource::<MeshStream>().queued(mesh);
+        app.update();
+        let first = queued(&app, near).expect("the cell in view is written");
+        assert!(queued(&app, far).is_none());
+        app.world_mut().get_mut::<Transform>(camera).unwrap().translation = Vec3::new(9., 5., 5.);
+        app.world_mut().get_mut::<ViewVisibility>(far_entity).unwrap().set_visible();
+        app.update();
+        let (now, late) = (queued(&app, near).unwrap(), queued(&app, far).unwrap());
+        assert_eq!(now, late);
+        assert_ne!(now, first);
+        assert_eq!(now.len(), 4 * layout.stride);
     }
 
     #[test]
@@ -2832,6 +2995,8 @@ mod tests {
                     assert_eq!(level.recoil_vertices() > 0, active);
                     assert_eq!(level.action_shape(), shape);
                     let mut poses = level.meshes(&mut meshes);
+                    let choices = [0., 1.].map(|t| schedule.choose(level, group, 0, t));
+                    check_ahead(level, choices, active);
                     if shape.0 > 0 {
                         let at = |t, schedule: &mut near::actions::Schedule| {
                             let expected = schedule.choose(&model.body, group, 0, t).unwrap();
@@ -3107,7 +3272,53 @@ mod tests {
         }
     }
 
+    /// Poses made ahead by [`make_poses`] leave the same handles, vertices
+    /// and stream writes as poses made in the actor loop.
+    fn check_ahead(body: &near::Baked, choices: [Option<near::actions::Choice>; 2], reacting: bool) {
+        use crate::mesh_stream::MeshStream;
+        let frame = |seconds: f64, choice, age| near::Posing { choice, age, seconds, alternate: false };
+        let mut frames = vec![
+            // Two actors share one cycle; the third needs it at another time.
+            vec![frame(0.3, None, None), frame(0.3, None, None), frame(0.7, None, None)],
+            vec![frame(0.4, choices[0], None), frame(0.4, choices[1], None), frame(0.4, None, None)],
+            vec![frame(0.4, choices[0], None)],
+        ];
+        if reacting {
+            // The last age is past the clip, which falls back to the cycle.
+            frames.push(vec![
+                frame(0.5, None, Some(0.35)),
+                frame(0.5, None, Some(0.2)),
+                frame(0.5, choices[1], Some(0.1)),
+                frame(0.5, None, Some(61.)),
+            ]);
+        }
+        let run = |ahead: bool| {
+            let (mut meshes, stream) = (Assets::default(), MeshStream::default());
+            let mut poses = body.meshes(&mut meshes);
+            let (mut shown, mut planned) = (Vec::new(), 0);
+            for actors in &frames {
+                poses.begin();
+                if ahead {
+                    let jobs: Vec<_> = actors.iter().filter_map(|&posing| poses.plan(body, posing, 0)).collect();
+                    planned += jobs.len();
+                    let made: Vec<_> = jobs.iter().map(|job| job.run(&meshes)).collect();
+                    made.into_iter().for_each(|pose| poses.supply(pose));
+                }
+                for &posing in actors {
+                    let handle = poses.pose(body, posing, 0, &mut meshes, Some(&stream));
+                    shown.push((handle.id(), meshes.get(&handle).unwrap().create_packed_vertex_buffer_data()));
+                }
+            }
+            (shown, stream.written(), planned)
+        };
+        let (inline, ahead) = (run(false), run(true));
+        assert!(inline.0 == ahead.0, "shown poses differ");
+        assert!(inline.1 == ahead.1, "stream writes differ");
+        assert!(!body.has_animated_idle() || ahead.2 > 0);
+    }
+
     fn check_cycle(body: &near::Baked, alternate: bool, rate: f64) {
+        check_ahead(body, [None; 2], false);
         let mut meshes = Assets::default();
         let mut poses = body.meshes(&mut meshes);
         let mut sample = |t| {

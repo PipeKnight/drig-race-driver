@@ -96,8 +96,9 @@ projected the car's centre on the racing line. These parts now follow the origin
   decides. No new random offset starts while the cornering test fires.
 - The first tick starts at the front's own lateral for every behaviour (0x7978D0, 0x797B50).
 
-[AUTHORED] Past the ends of an open road, and beyond the link window, the walk continues along the
-line. Not ported: the fixed speed factor cfg +0x3C4 (view +0x100 set), the gate-element case of
+Past the ends of an open road, and beyond the link window, the look-ahead finds no link: the last
+target, limits and curvature stay, the heading error is 0 and the stop test fires
+(F1716) [V]. Not ported: the fixed speed factor cfg +0x3C4 (view +0x100 set), the gate-element case of
 0x78DEA0 that forces the factor to 1 [I], and the original's empty view after a reseek that finds
 no link (the port keeps the old link).
 
@@ -715,11 +716,6 @@ Mechanics:
 AUTHORED where not recovered (most items are now recovered statically; see
 docs/AI_MISTAKES_PACING_RESEARCH.md §2.9 and its port plan §7.7. The port still runs the
 authored versions listed here):
-- crash PID, spin/flip angles and the inertia factor +0x21C0 (normal steering, no flip);
-- blow_tyre does not deflate the vehicle's wheel (car+0x22E0+w); the failure acts through
-  the lost_control grip cut only;
-- engine and radiator damage only drive the AI gate; they do not change the engine. The
-  mechanical-damage work owns that;
 - visibility_loss is not ported: no smoke value exists in the simulation;
 - block and draft stay off as in the data;
 - the brake_lock wheel and wobble draws use the driver's MT19937 (authored seed); the choreographer
@@ -728,7 +724,7 @@ authored versions listed here):
 ### Settings
 
 An `[ai]` section in a settings file ([SETTINGS.md](SETTINGS.md); `settings/race.ini` lists
-the defaults), or grid-app `--ai difficulty=0.606,catchup=on|touge|off|rd_N_star,choreographer=on|off,mistakes=on|off`.
+the defaults), or grid-app `--ai difficulty=0.606,catchup=on|touge|h2h|off|rd_N_star,choreographer=on|off,mistakes=on|off`.
 The difficulty feeds the AI parameter mappings. The log line is `drive_ai_pacing`; events
 are logged as `drive_ai_event`.
 
@@ -761,7 +757,8 @@ Evidence is in the main checkout's `local/ai-pacing/runs/`.
 
 Open:
 - A live trace of the original (§7.6.6) is needed to confirm the conveyor, race-start factors,
-  catch-up powers and choreographed mistakes, and the catch-up config name.
+  catch-up powers and choreographed mistakes. The catch-up config names are settled
+  statically (AI_CHOREOGRAPHER_PORT.md §1).
 - About half of the armed mistakes are aborted before they activate (another trigger's
   selection replaces them). This follows the documented runner rule, but the original's
   behaviour in that case is not observed.

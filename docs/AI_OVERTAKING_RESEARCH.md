@@ -536,7 +536,9 @@ Related Race-behaviour functions read for the same check [V]:
   start.
 
 Since F1693 the port defers the Race offset generation while the cornering test fires and has the
-let-pass ±1000 offset. Neither shows up on the opening straight.
+let-pass ±1000 offset. The let-pass offset does show on the opening straight when the conveyor holds a car back
+there: driver 3 of the Milan capture has it from 3.3 to 5.2 s after the go, with the throttle capped at 0.768
+(F1719).
 
 ## 9. Avoid, block, others (brief)
 

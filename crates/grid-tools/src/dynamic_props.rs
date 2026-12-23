@@ -40,8 +40,8 @@ const TRACK_CONTACTS: usize = 8;
 const PAIR_CONTACTS: usize = 4;
 /// Spare pool slots after the parallel piece contacts for them to equal the
 /// serial ones: the largest capacity of one call (`Track::body_contacts`
-/// allows 16).
-const POOL_SLACK: usize = 16;
+/// allows [`grid_world::MAX_CONTACTS_PER_COLLISION`]).
+const POOL_SLACK: usize = grid_world::MAX_CONTACTS_PER_COLLISION;
 /// Live pieces from which [`PropWorld::contacts`] may use the compute pool.
 const PARALLEL_PIECES: usize = 8;
 /// Pool slots added per live piece, up to the world bound.
@@ -1510,6 +1510,26 @@ pub struct LooseWheel {
     pub spec: std::sync::Arc<PieceSpec>,
     pub body: usize,
     pub token: u32,
+    /// Seconds this box part (`panel` or `caliper`) has been clear of every
+    /// car while it still ignores the cars; `None` once it collides with
+    /// them, and always for a wheel ([`PropWorld::release_from_cars`]).
+    pub car_clear: Option<f32>,
+}
+
+/// A box part leaves with group 0x12 and collides with the cars once it has
+/// been clear of them this long (9ED8E0, 1.0).
+pub const CAR_RELEASE_SECONDS: f32 = 1.0;
+
+/// One 9ED8E0 update of a box part's clear time: an overlap with a car
+/// resets it, otherwise it grows by `dt`; `None` releases the part.
+fn release_step(clear: f32, touching: bool, dt: f32) -> Option<f32> {
+    if touching {
+        Some(0.)
+    } else if clear + dt >= CAR_RELEASE_SECONDS {
+        None
+    } else {
+        Some(clear + dt)
+    }
 }
 
 /// A body's centre matrix (+0x190), as the joints and 0xA69740 read it.
@@ -2153,6 +2173,57 @@ impl PropWorld {
             .collect()
     }
 
+    /// The original's release of debris from the cars (9ED8E0, in the car's
+    /// scene update): a detached box part (9A87B0 state 4: a panel or a
+    /// caliper) starts in group 0x12, which the group table (7B5200, B15540)
+    /// keeps from colliding with every car layer (5, 0x14, 0x16 to 0x18). Each
+    /// update the broadphase overlaps of the part (A71DF0, B390E0) are read:
+    /// one with a car layer resets its clear time, otherwise the time grows by
+    /// the step, and at [`CAR_RELEASE_SECONDS`] the group is cleared (A6A2D0
+    /// 0x20) for good. A lost wheel (9A8BB0) has no group and collides with the
+    /// cars at once. The port's overlap is the part shapes' bounds against
+    /// each car hull's bounds after the committed step, which are the poses
+    /// the next step starts from. Call after each committed step.
+    pub fn release_from_cars(
+        &mut self,
+        bodies: &[contact_groups::Body],
+        cars: &[CarHull<'_>],
+        dt: f32,
+    ) -> Result<(), Error> {
+        if self.wheels.iter().all(|w| w.car_clear.is_none()) {
+            return Ok(());
+        }
+        let mut hulls = Vec::with_capacity(cars.len());
+        for car in cars {
+            let body = bodies.get(car.body).ok_or(Error("missing car body"))?;
+            hulls.push(car.geometry.placed(body)?.bounds);
+        }
+        for wheel in &mut self.wheels {
+            let Some(clear) = wheel.car_clear else {
+                continue;
+            };
+            let body = bodies.get(wheel.body).ok_or(Error("missing loose part body"))?;
+            let pose = body_pose(body);
+            let mut lo = [f32::INFINITY; 3];
+            let mut hi = [f32::NEG_INFINITY; 3];
+            for shape in &wheel.spec.shapes {
+                let at = shape.pose(&pose);
+                for q in &shape.points {
+                    for j in 0..3 {
+                        let v = q[0] * at[0][j] + q[1] * at[1][j] + q[2] * at[2][j] + at[3][j];
+                        lo[j] = lo[j].min(v - shape.shell);
+                        hi[j] = hi[j].max(v + shape.shell);
+                    }
+                }
+            }
+            let touching = hulls
+                .iter()
+                .any(|b| (0..3).all(|j| lo[j] <= b[1][j] && hi[j] >= b[0][j]));
+            wheel.car_clear = release_step(clear, touching, dt);
+        }
+        Ok(())
+    }
+
     /// Hold every piece that has fallen more than [`LOST_DEPTH`] below
     /// `floor` (the lowest road chunk bound): it keeps its position with zero
     /// velocity from then on. The original lets such a piece fall forever,
@@ -2418,6 +2489,11 @@ impl PropWorld {
     ) -> Result<Vec<contact_groups::Contact>, Error> {
         let parts = self.parts();
         let exclusion = self.exclusion();
+        // Box parts that still ignore the cars (group 0x12, 9ED8E0); the
+        // wheels follow the pieces in `parts`.
+        let first_wheel = parts.len() - self.wheels.len();
+        let ignores_cars =
+            |part: usize| part >= first_wheel && self.wheels[part - first_wheel].car_clear.is_some();
         let poses = parts
             .iter()
             .map(|p| {
@@ -2636,7 +2712,7 @@ impl PropWorld {
             let mut round_bounds = None;
             for (c, car) in cars.iter().enumerate() {
                 let room = room0 - out.len();
-                if room == 0 {
+                if room == 0 || ignores_cars(part) {
                     break;
                 }
                 let body = bodies.get(car.body).ok_or(Error("missing car body"))?;
@@ -3316,6 +3392,7 @@ impl PropWorld {
             spec: std::sync::Arc::new(spec),
             body,
             token,
+            car_clear: None,
         });
         self.reserve(world);
         Ok(true)
@@ -3337,6 +3414,7 @@ impl PropWorld {
         let added = self.add_wheel(world, shapes, car, usize::MAX, spec, linear, angular)?;
         if added && let Some(last) = self.wheels.last_mut() {
             last.panel = Some(panel);
+            last.car_clear = Some(0.);
         }
         Ok(added)
     }
@@ -3358,6 +3436,7 @@ impl PropWorld {
         let added = self.add_wheel(world, shapes, car, wheel, spec, linear, angular)?;
         if added && let Some(last) = self.wheels.last_mut() {
             last.caliper = true;
+            last.car_clear = Some(0.);
         }
         Ok(added)
     }
@@ -3625,6 +3704,24 @@ pub(crate) fn breakable(template: &str) -> Breakable {
 
 #[cfg(test)]
 mod tests {
+    /// A box part collides with the cars after 1 s clear of them (63 steps
+    /// of 0.016 s); an overlap on the way starts the second again (9ED8E0).
+    #[test]
+    fn debris_release_after_one_clear_second() {
+        let run = |touch_at: Option<usize>| {
+            let mut clear = Some(0f32);
+            let mut steps = 0;
+            while let Some(t) = clear {
+                clear = release_step(t, Some(steps) == touch_at, 0.016);
+                steps += 1;
+                assert!(steps < 1000);
+            }
+            steps
+        };
+        assert_eq!(run(None), 63);
+        assert_eq!(run(Some(40)), 41 + 63);
+    }
+
     use super::*;
 
     #[test]
@@ -4619,6 +4716,7 @@ mod tests {
             ),
             body: 2,
             token: 9,
+            car_clear: None,
         }];
         let mut bodies = vec![[0u32; 0x424 / 4]; 4];
         set(&mut bodies[2], 0x1d0 + 52, -20. - LOST_DEPTH - 1.);

@@ -32,10 +32,10 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
   F444, Redgate brake-line ratio on the cruise tables and Derby avoid F476, reverse byte F517,
   catch-up config F439, drift AI).
 - AI cars steer unassisted, as in the original
-  ([F1691](log/F1691.md)):
+  ([F1696](log/F1696.md)):
   that closed the first-corner losses and the weak Porsche 911 (rows 2, 30, 31).
 - Open: how many cars a full field loses on San Francisco and Spa, and whether the scripted driver
-  mistakes are as severe in the original (row 562); Istanbul turn 8 pace (row 41).
+  mistakes are as severe in the original (row 554); Istanbul turn 8 pace (row 41).
 
 ### Events, career and race rules
 - Modes: race on the 11 circuits of `route::CIRCUITS` (Donington, Nürburgring, Istanbul, Long Beach,
@@ -171,7 +171,7 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
 
 The full list is [docs/FIDELITY_BACKLOG.md](docs/FIDELITY_BACKLOG.md) (rows 1–90; "Top 10 by gameplay
 impact" at its head). The most visible now:
-1. Rivals lost in a full field on San Francisco and Spa (row 562).
+1. Rivals lost in a full field on San Francisco and Spa (row 554).
 2. Missing sounds and the artificial engine (rows 70–72).
 3. Force feedback, wheel input and pad rumble on Windows (F602), pad and phone vibration on Android (F604) need the owner's wheel test (row 22).
 4. Le Mans body-contact blow-up (row 90).
@@ -206,6 +206,23 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1721](log/F1721.md) | 2026-12-23 | The race manager draws anew every race; Milan compared with ten races of the original |
+| [F1720](log/F1720.md) | 2026-12-22 | The AI field's start pace matches the original, row 258 |
+| [F1719](log/F1719.md) | 2026-12-23 | Rivals of the original and the port compared at San Francisco, Milan and the derby |
+| [F1718](log/F1718.md) | 2026-12-22 | Head-to-head catch-up, special drivers and the team mate's yield |
+| [F1717](log/F1717.md) | 2026-12-22 | Demolition derby losses are mid-air hits over the crossing, row 33 |
+| [F1716](log/F1716.md) | 2026-12-22 | AI look-ahead walk at the ends of an open road |
+| [F1715](log/F1715.md) | 2026-12-22 | AI failure behaviours act on the car, row 37 |
+| [F1714](log/F1714.md) | 2026-12-22 | AI extents follow the deformation of a dented car |
+| [F1713](log/F1713.md) | 2026-12-23 | More material types share bindless slabs |
+| [F1712](log/F1712.md) | 2026-12-23 | The helper gate no longer counts a new module line as Windows-only code |
+| [F1711](log/F1711.md) | 2026-12-23 | Push gates can run on a helper machine; quiet mode triples time limits |
+| [F1710](log/F1710.md) | 2026-12-23 | Crowd poses, crowd cards and rippling scenery do less work on the main thread |
+| [F1709](log/F1709.md) | 2026-12-22 | The car a career race introduces |
+| [F1708](log/F1708.md) | 2026-12-22 | Twenty contacts per collision pair (row 289) |
+| [F1707](log/F1707.md) | 2026-12-22 | Debris ignores the cars until clear of them for a second (row 309) |
+| [F1706](log/F1706.md) | 2026-12-23 | Barrier sweep on all race routes for the single car hull (row 531) |
+| [F1705](log/F1705.md) | 2026-12-22 | Sponsor pages, Hall of Fame and the player's name |
 | [F1704](log/F1704.md) | 2026-12-23 | Phone: the whole look at 540 rows on Washington; plan updated |
 | [F1703](log/F1703.md) | 2026-12-22 | Crowd and ambience go on behind the wreck and results screens |
 | [F1702](log/F1702.md) | 2026-12-22 | The loading screen, garage and results sounds |
@@ -249,23 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1664](log/F1664.md) | 2026-12-22 | Player dents write positions and normals in place |
 | [F1663](log/F1663.md) | 2026-12-22 | Pack crowd cards per cell in parallel |
 | [F1662](log/F1662.md) | 2026-12-22 | Ornament levels visit parts in parallel and skip proxy lookups |
-| [F1661](log/F1661.md) | 2026-12-22 | Batch opponents' car parts under the phone preset and measure what its look costs |
-| [F1660](log/F1660.md) | 2026-12-22 | Exclusive measurements queue for the gpu before they take the build slots |
-| [F1659](log/F1659.md) | 2026-12-22 | Cloud archive of Shibuya lighting-integration and render-plan evidence |
-| [F1658](log/F1658.md) | 2026-12-22 | Player builds name the failing system in a panic |
-| [F1657](log/F1657.md) | 2026-12-22 | Race-start crash on Mali-G68: render systems without GPU preprocessing |
-| [F1656](log/F1656.md) | 2026-12-22 | Track prop hit, break and uproot sounds (row 384) |
-| [F1655](log/F1655.md) | 2026-12-22 | Lap timing every layout |
-| [F1654](log/F1654.md) | 2026-12-22 | Mapped ornaments share bindless material slabs |
-| [F1653](log/F1653.md) | 2026-12-22 | Build seed refreshed: a new worktree compiles only our crates |
-| [F1652](log/F1652.md) | 2026-12-22 | Zero-length track links and the solo AI loss survey |
-| [F1651](log/F1651.md) | 2026-12-22 | Phone picture check: black grass and the owner's look and speed goals |
-| [F1650](log/F1650.md) | 2026-12-22 | New worktrees rebuilt Bevy because patched crates looked newer than the seed |
-| [F1649](log/F1649.md) | 2026-12-22 | Android leads from the owner's other porting notes |
-| [F1648](log/F1648.md) | 2026-12-22 | Android performance resumes; Mali race-start crash gets its own row |
-| [F1647](log/F1647.md) | 2026-12-22 | Move the DLAA thin-coverage CPU cost to the Claude performance session |
-| [F1646](log/F1646.md) | 2026-12-22 | Virtual race generator |
-| [F1645](log/F1645.md) | 2026-12-21 | Archive four cold items of local/ to the HSE cloud |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

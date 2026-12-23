@@ -701,30 +701,6 @@ fn sections_enabled() -> bool {
     *ON.get_or_init(|| crate::dev::var("GRID_ORNAMENT_SECTIONS").is_ok_and(|v| v == "1"))
 }
 
-#[derive(Default)]
-pub(crate) struct Sections {
-    frames: u64,
-    instances: std::time::Duration,
-    parts: std::time::Duration,
-}
-
-impl Sections {
-    fn add(&mut self, instances: std::time::Duration, parts: std::time::Duration) {
-        self.frames += 1;
-        self.instances += instances;
-        self.parts += parts;
-        if self.frames.is_multiple_of(300) {
-            let us = |d: std::time::Duration| d.as_secs_f64() * 1e6 / self.frames as f64;
-            println!(
-                "ornament_sections frames={} instances_us={:.1} parts_us={:.1}",
-                self.frames,
-                us(self.instances),
-                us(self.parts)
-            );
-        }
-    }
-}
-
 /// `GRID_ORNAMENT_PARTS=serial`: visit the parts on one thread as before
 /// row 484; by default they are visited with `par_iter_mut` (only while
 /// quiet parts are skipped: `GRID_ORNAMENT_SKIP=0` and `check` stay serial).
@@ -816,7 +792,7 @@ pub(crate) fn select(
     commands: bevy::ecs::system::ParallelCommands,
     time: Option<Res<Time>>,
     mut frame: Local<u64>,
-    mut sections: Local<Sections>,
+    mut sections: Local<crate::section_timing::Sections<2>>,
     warm: Option<Res<crate::pipeline_warmup::Warmup>>,
 ) {
     let Some((view, projection @ Projection::Perspective(lens))) = camera.iter().next() else {
@@ -830,8 +806,7 @@ pub(crate) fn select(
     let step = time.map_or(0., |t| t.delta_secs()) / FADE_SECONDS;
     *frame += 1;
     let trace = trace_enabled().then(|| projection.get_clip_from_view() * view.to_matrix().inverse());
-    let timing = sections_enabled();
-    let started = timing.then(std::time::Instant::now);
+    sections.start(sections_enabled());
     let instances = lods.instances.iter().zip(&mut lods.shown).zip(&mut lods.fades).zip(&mut lods.faded);
     for (((instance, shown), fade), faded) in instances {
         let kind = &lods.types[instance.kind as usize];
@@ -848,7 +823,7 @@ pub(crate) fn select(
         fade.advance(new, step, cut);
         *faded = *fade != before;
     }
-    let instances_took = started.map(|t| t.elapsed());
+    sections.mark(0);
     let caster = RenderLayers::layer(0);
     let shadow_only = crate::car_batch::shadow_layer();
     // Pipeline warm-up (behind a cover): every level is drawn and casts; the
@@ -903,9 +878,8 @@ pub(crate) fn select(
     if mode == Skip::Check {
         check_skip(*frame, quiet_parts, wrong);
     }
-    if let (Some(started), Some(instances)) = (started, instances_took) {
-        sections.add(instances, started.elapsed() - instances);
-    }
+    sections.mark(1);
+    sections.finish("ornament_sections", ["instances", "parts"]);
 }
 
 /// Writes one part's visibility, layers and range; returns whether anything

@@ -800,7 +800,7 @@ pub(crate) fn round_triangle_append(
 
 /// Contacts of the body `hull` at `matrix` (margin `query.margin`, sampled
 /// directions in the body frame) against the static `shape`, at most
-/// `capacity` (<= 16). Empty when the shapes are farther apart than their
+/// `capacity` (<= [`crate::MAX_CONTACTS_PER_COLLISION`]). Empty when the shapes are farther apart than their
 /// margins. The published normal pushes the body, as for boxes. A cylinder
 /// body against a cylinder takes `cylinder_pair` (F549); a sphere on
 /// either side gives AE2FA0's single fallback contact.
@@ -865,7 +865,7 @@ fn shape_contacts(
         RoundShape::Cylinder(c) => c.valid(),
         RoundShape::Sphere(s) => s.valid(),
     };
-    if capacity > 16 || !valid {
+    if capacity > crate::MAX_CONTACTS_PER_COLLISION || !valid {
         return Err(Error("invalid round contact controls"));
     }
     if capacity == 0 {

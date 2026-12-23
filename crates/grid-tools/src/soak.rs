@@ -503,6 +503,8 @@ pub struct Private {
     pub characteristics: Vec<BTreeMap<String, f32>>,
     /// Opponent k's difficulty in a replayed app race (empty: Normal for all).
     pub difficulties: Vec<f32>,
+    /// The replayed race's special drivers and team mate.
+    pub specials: crate::ai_teams::Specials,
 }
 
 impl Private {
@@ -746,9 +748,9 @@ pub struct Session {
 struct PieceHistory {
     /// Last tick with a downward route entity box contact.
     entity: Option<u64>,
-    /// A deep road contact came with or one step after a box contact
-    /// (any of them, not only the first: a fast piece can press a kerb
-    /// 0.1 m deep before a box drives it in, F680 seed 18).
+    /// A deep or downward road contact came with or one step after a box
+    /// contact (any of them, not only the first: a fast piece can press a
+    /// kerb 0.1 m deep before a box drives it in, F680 seed 18).
     boxed: bool,
     /// Parked (byte +0x413) at the last check.
     parked: bool,
@@ -1147,6 +1149,7 @@ impl Session {
                         .collect(),
                     0x5eed,
                 )
+                .with_teams(&ai.line, private.specials.clone(), &[])
                 .with_progress(&ai.line, &route_gates, &[])
                 .with_classes(&ai.line, classes, &[]),
             };
@@ -1495,6 +1498,20 @@ impl Session {
             if v[0] * v[0] + v[1] * v[1] + v[2] * v[2] < PRESSING_SPEED * PRESSING_SPEED {
                 continue;
             }
+            // The world's solved contacts: a route entity box that pushed the
+            // body down (within SUPPORT_REACH, which drops records kept from
+            // earlier steps). A deep push can carry the body out of the box
+            // within the step, so the query at the end pose below no longer
+            // finds it (quick seed 19 after row 289).
+            let centre = body_floats(body, 0x200, 3);
+            let solved_down = self.race.as_ref().is_some_and(|race| {
+                race.multi.contacts_with(i).into_iter().any(|(a, other, n, point, _, _, tokens)| {
+                    let d = [0, 1, 2].map(|k| point[k] - centre[k]);
+                    let near = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < SUPPORT_REACH * SUPPORT_REACH;
+                    let down = if a == i { n[1] } else { -n[1] } < -0.5;
+                    other.is_none() && near && down && car.track().is_props_token(tokens[1])
+                })
+            });
             let Ok(Some(p)) = props.pressing_now(
                 i,
                 snapshot.bodies,
@@ -1506,10 +1523,12 @@ impl Session {
             };
             let tick = self.total_ticks;
             let entry = history.entry((self.resets, i)).or_default();
-            if p.deep_road && (p.entity_down || entry.entity.is_some_and(|e| e + 1 == tick)) {
+            let entity_down = p.entity_down || solved_down;
+            let into_road = p.deep_road || (solved_down && p.road_down);
+            if into_road && (entity_down || entry.entity.is_some_and(|e| e + 1 == tick)) {
                 entry.boxed = true;
             }
-            if p.entity_down {
+            if entity_down {
                 entry.entity = Some(tick);
             }
         }
@@ -2144,6 +2163,8 @@ pub struct AppLog {
     pub drivers: Vec<Option<i32>>,
     /// Opponent k's difficulty ([`crate::ai_difficulty`]).
     pub difficulties: Vec<f32>,
+    /// The special drivers and the team mate ([`crate::ai_teams`]).
+    pub specials: crate::ai_teams::Specials,
     pub laps: Option<u32>,
     /// `drive_lap_timing enabled=false reason=progress-ignored`: a Freestyle run.
     pub freestyle: bool,
@@ -2224,6 +2245,10 @@ impl AppLog {
                         .collect::<Result<_, _>>()
                         .map_err(|_| "bad AI difficulties")?;
                 }
+            } else if line.starts_with("drive_ai_special_drivers ") {
+                let value = |name| field(line, name).unwrap_or_default();
+                log.specials = crate::ai_teams::Specials::parse(value("cars"), value("team_mate"))
+                    .ok_or("bad special drivers")?;
             } else if line.starts_with("drive_ai_characteristics ") {
                 log.characteristics = true;
                 if let Some(ids) = field(line, "ids") {
@@ -2858,6 +2883,7 @@ drive_sample version=1 event=failure segment=1 tick=2 seconds=0.032 wall_seconds
         let log = "\
 drive_ai_difficulty version=1 ratio=0.606 event=0.556 cars=0.556,0.806
 drive_ai_characteristics drivers=1 source=database ids=35,0
+drive_ai_special_drivers cars=2 team_mate=1
 drive_input version=1 segment=0 tick=1 throttle=1 brake=0 steering=0 handbrake=false shift=up hold=0
 drive_input version=1 segment=0 tick=3 throttle=0.5 brake=0 steering=0.25 handbrake=false shift=- hold=0
 drive_sample version=1 event=tick segment=0 tick=2 seconds=0.032 wall_seconds=1 throttle=1 brake=0 steering=0 handbrake=false gear=2
@@ -2867,6 +2893,7 @@ drive_sample version=1 event=exit segment=0 tick=3 seconds=0.048 wall_seconds=1 
         assert!(parsed.explicit_inputs && parsed.characteristics);
         assert_eq!(parsed.drivers, [Some(35), None]);
         assert_eq!(parsed.difficulties, [0.556, 0.806]);
+        assert_eq!(parsed.specials, crate::ai_teams::Specials::of_cars(&[2], Some(1)));
         assert_eq!(
             parsed.steps(),
             [

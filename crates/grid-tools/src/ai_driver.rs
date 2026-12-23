@@ -81,10 +81,9 @@ fn read_doc(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
 /// point-to-point roads (Haruna: n gates, n - 1 links).
 #[derive(Clone)]
 pub struct Line {
-    /// No segment joins the last point to the first. Arc lengths outside
-    /// 0..length continue straight along the end segments (AUTHORED: the
-    /// look-ahead past a road's end; the original's end handling is not
-    /// traced).
+    /// No segment joins the last point to the first. The track view stays
+    /// on the links ([`Line::view_arc`], [`Line::ahead`]); other arc lengths
+    /// outside 0..length continue straight along the end segments.
     open: bool,
     points: Vec<[f32; 3]>,
     lateral: Vec<[f32; 3]>,
@@ -423,26 +422,15 @@ impl Line {
     /// The track view's progress of `p` on its link (view +0x28, the tail of
     /// 0x77FFE0) as an arc: the fraction is d0 / (d0 + d1), with d0 and d1
     /// the horizontal distances of `p` to the lines of the link's start and
-    /// end gates. [AUTHORED] Past an open road's first or last gate, where the
-    /// link no longer moves on, it is `p`'s place on the straight
-    /// continuation of [`Self::at`].
+    /// end gates. Both are magnitudes, so the progress never leaves the link,
+    /// also past an open road's first or last gate.
     fn view_arc(&self, link: usize, p: [f32; 3]) -> f32 {
-        let n = self.points.len();
-        let end = (link + 1) % n;
-        // Signed distance of `p` past the line of gate `i`.
-        let past = |i: usize| -> f32 {
+        let end = (link + 1) % self.points.len();
+        let from_gate = |i: usize| -> f32 {
             let (normal, d) = (self.lateral[i], sub(p, self.points[i]));
-            d[0] * normal[2] - d[2] * normal[0]
+            (d[0] * normal[2] - d[2] * normal[0]).abs()
         };
-        if self.open {
-            if link == 0 && !self.past_gate(0, p) {
-                return self.start[0] + past(0);
-            }
-            if link + 2 == n && self.past_gate(end, p) {
-                return self.length + past(end);
-            }
-        }
-        let (d0, d1) = (past(link).abs(), past(end).abs());
+        let (d0, d1) = (from_gate(link), from_gate(end));
         let fraction = if d0 + d1 > 0. {
             (d0 / (d0 + d1)).clamp(0., 1.)
         } else {
@@ -454,21 +442,13 @@ impl Line {
     /// The place `look_ahead` metres past `arc` on link `link`, walked as
     /// 0x788410 does: link by link, each with its length at the planned
     /// offset `offset`, so the point is nearer along the line on the inside
-    /// of a bend. [AUTHORED] Where the original finds no link (past the
-    /// window or an open road's end, view +0x64 and +0x88 cleared) the
-    /// remainder continues along the line.
-    fn ahead(&self, link: usize, arc: f32, look_ahead: f32, offset: f32) -> f32 {
+    /// of a bend. `None` past the view's window or an open road's end.
+    fn ahead(&self, link: usize, arc: f32, look_ahead: f32, offset: f32) -> Option<f32> {
         let segment = self.segment(link).max(1e-6);
-        let mut fraction = (arc - self.start[link]) / segment;
-        if !(0. ..=1.).contains(&fraction) {
-            return arc + look_ahead;
-        }
+        let mut fraction = ((arc - self.start[link]) / segment).clamp(0., 1.);
         let mut rest = look_ahead;
-        let mut end = arc;
         for k in 1..VIEW_WINDOW.min(self.points.len()) {
-            let Some((i, j)) = self.window_link(link, k) else {
-                break;
-            };
+            let (i, j) = self.window_link(link, k)?;
             let length = self.link_length_at(i, j, offset);
             let left = length * (1. - fraction);
             if rest <= left {
@@ -477,13 +457,12 @@ impl Line {
                 } else {
                     0.
                 };
-                return self.start[i] + t.clamp(0., 1.) * self.segment(i);
+                return Some(self.start[i] + t.clamp(0., 1.) * self.segment(i));
             }
             rest -= left;
             fraction = 0.;
-            end = self.start[i] + self.segment(i);
         }
-        end + rest
+        None
     }
 
     /// The next corner's signed curvature (0x792580 `next_corner_curvature`,
@@ -1293,7 +1272,7 @@ pub struct Drift {
 
 /// Mistake, failure and let-pass parameters (docs/AI_MISTAKES_PACING_RESEARCH.md
 /// §2, §4.2, §5; built-in defaults where the shipped XML is silent).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Faults {
     /// mistake_probability (map 33) and the per-type factors, by mistake id:
     /// heavy, light, late, early, brake_spin, powerout_spin, brake_lock. The
@@ -1312,6 +1291,15 @@ pub struct Faults {
     crash_front_grip: f32,
     crash_rear_grip: f32,
     crash_min_speed: f32,
+    /// Crash mode 0x77D200: the steering gains Kp, Ki, Kd and limits Lp, Li,
+    /// Ld, Lo, the slip angles (rad) that end the braking and start the flip,
+    /// the flip time (s) and roll limit (rad/s), and the inertia factor.
+    crash_pid: [f32; 7],
+    crash_spin_angle: f32,
+    crash_flip_angle: f32,
+    crash_flip_timeout: f32,
+    crash_max_roll_speed: f32,
+    crash_inertia: f32,
     retirement_speed: f32,
     /// rtStoppedSpeed (cfg+0x4F0, built-in 0.5).
     stopped_speed: f32,
@@ -1650,6 +1638,20 @@ impl Parameters {
                 crash_front_grip: v("crashFrontGrip")?,
                 crash_rear_grip: v("crashRearGrip")?,
                 crash_min_speed: v("crashMinSpeed")?,
+                crash_pid: [
+                    v("crashPidKp")?,
+                    v("crashPidKi")?,
+                    v("crashPidKd")?,
+                    v("crashPidLp")?,
+                    v("crashPidLi")?,
+                    v("crashPidLd")?,
+                    v("crashPidLo")?,
+                ],
+                crash_spin_angle: v("crashSpinAngle")?.to_radians(),
+                crash_flip_angle: v("crashFlipAngle")?.to_radians(),
+                crash_flip_timeout: v("crashFlipTimeout")?,
+                crash_max_roll_speed: v("crashMaxRollSpeed")?,
+                crash_inertia: v("crashInertiaFactor")?,
                 retirement_speed: d("rtRetirementSpeed")?,
                 stopped_speed: d_or("rtStoppedSpeed", 0.5),
                 spin_speed: d_or("coSpinSpeed", 1.6),
@@ -1764,14 +1766,19 @@ pub struct Extents {
 impl Extents {
     /// From the car's collision hull bounds and its vehicle words (wheel
     /// positions +0x14E0.., radii +0x1520.., tyre widths +0x1540.., body
-    /// offset +0x1630). The optional deformation-lattice transform of the
-    /// two bumper points (0x9A39D0 when body +0xC7AD is set) is not ported:
-    /// the extents stay those of the undamaged hull.
+    /// offset +0x1630). On a dented car (body +0xC7AD) the getter first moves
+    /// its two bumper points, centre X, bottom Y and maximum or minimum Z,
+    /// with the deformation lattice (0x9A39D0) and keeps their Z; the half
+    /// width stays that of the undamaged hull.
     pub fn from_vehicle(hull: grid_formats::car_collision::Bounds, vehicle: &[u32]) -> Self {
         let w = |o: usize| f32::from_bits(vehicle[o / 4]);
         let offset_z = w(0x1638);
-        let mut front = hull.max[2] + offset_z;
-        let mut rear = hull.min[2] + offset_z;
+        let bumper = |z| [0.5 * (hull.min[0] + hull.max[0]), hull.min[1], z, 1.];
+        let [front, rear] =
+            crate::body_deformation::moved(vehicle, [bumper(hull.max[2]), bumper(hull.min[2])])
+                .map_or([hull.max[2], hull.min[2]], |points| points.map(|p| p[2]));
+        let mut front = front + offset_z;
+        let mut rear = rear + offset_z;
         // Wheels: +0x1500 front-left centre, +0x14F0 rear-right centre.
         let front_tyre = w(0x1508) + w(0x1528);
         let rear_tyre = w(0x14F8) - w(0x1524);
@@ -2783,6 +2790,12 @@ struct Failure {
     crash: bool,
     /// Spin mode (+0x75): spun and spinning fast below crashMinSpeed.
     spin: bool,
+    /// Crash mode: the slip passed crashSpinAngle (+0x77), the flip is over
+    /// (+0x76), its timer (+0x84) and the grip slots (+0x64..+0x70).
+    spun_out: bool,
+    flip_done: bool,
+    flip_timer: f32,
+    crash_grip: [f32; 4],
     wobble_timer: f32,
     wobble_offset: f32,
     side_timer: f32,
@@ -2894,6 +2907,43 @@ struct Request {
     /// point to steer to instead of the line (+0x60, with the PID off).
     stop_distance: Option<f32>,
     target: Option<[f32; 3]>,
+    /// Steering gains and limits for this tick only: 0x7978D0 restores the
+    /// normal ones before every drive.
+    pid: Option<[f32; 7]>,
+    /// Flip request +0xD0: the vehicle's inertia factor (0x408710).
+    flip: bool,
+}
+
+/// Drive 0x77D200 of lost_control's crash mode. `slip` is the angle between
+/// heading and velocity (rad), `roll` the world Z component of the angular
+/// velocity, which the original compares with crashMaxRollSpeed whatever the
+/// car's heading.
+fn crash_drive(
+    state: &mut Failure,
+    request: &mut Request,
+    f: &Faults,
+    slip: f32,
+    roll: f32,
+    dt: f32,
+) {
+    request.desired_speed = 0.;
+    let slip = slip.abs();
+    if !state.spun_out {
+        request.full_brake = true;
+        request.pid = Some(f.crash_pid);
+        let (front, rear) = (f.crash_front_grip, f.crash_rear_grip);
+        state.crash_grip = [rear, rear, front, front];
+        state.spun_out = slip > f.crash_spin_angle;
+    }
+    request.grip = state.crash_grip;
+    if !state.flip_done && (slip > f.crash_flip_angle || state.flip_timer > 0.) {
+        if state.flip_timer < f.crash_flip_timeout && roll.abs() < f.crash_max_roll_speed {
+            request.flip = true;
+            state.flip_timer += dt;
+        } else {
+            state.flip_done = true;
+        }
+    }
 }
 
 /// Car state seen by the AI.
@@ -3066,6 +3116,11 @@ pub struct AiDriver {
     /// Racing-line segment of each other car's last projection (by id).
     other_segments: Vec<(u32, usize)>,
     look_ahead: f32,
+    /// The look-ahead point's arc of the last valid track view.
+    view_ahead: f32,
+    /// The look-ahead found no link: past an open road's end or the window
+    /// (view +0x88 clear, 0x798E90). Fires the stop test.
+    view_lost: bool,
     curvature: f32,
     offset: f32,
     /// Planned offset at the car's own link (view +0x1A0, 0x788030): it moves
@@ -3123,6 +3178,8 @@ pub struct AiDriver {
     /// Request grip multipliers of the last update (read by the grip
     /// application 0x408710).
     grip: [f32; 4],
+    /// Vehicle inertia factor of the last update (0x98DC60).
+    inertia: f32,
     /// Packet reverse byte +0x1E of the last update.
     reverse: bool,
     /// Race place, set before each update (drift events).
@@ -3288,6 +3345,8 @@ impl AiDriver {
             gate_link: None,
             track_view_timer: 0.,
             other_segments: Vec::new(),
+            view_ahead: 0.,
+            view_lost: false,
             curvature: 0.,
             offset: 0.,
             offset_here: 0.,
@@ -3328,6 +3387,7 @@ impl AiDriver {
             mistake: Mistake::default(),
             failure: Failure::default(),
             grip,
+            inertia: 1.,
             reverse: false,
             race: RaceView::default(),
             drift: DriftState::default(),
@@ -3532,7 +3592,10 @@ impl AiDriver {
         };
         self.gate_link = Some(segment);
         let arc = data.line.view_arc(segment, front);
-        let arc_ahead = data.line.ahead(segment, arc, self.look_ahead, self.offset);
+        let arc_ahead = data
+            .line
+            .ahead(segment, arc, self.look_ahead, self.offset)
+            .unwrap_or(self.view_ahead);
         // Racing limits at the car and at the look-ahead sample (the +0x150
         // and +0x90 blocks of 0x798E90, before this tick's look-ahead update).
         // The rooms to them are view +0x220/+0x224 and +0x230/+0x234.
@@ -4085,6 +4148,8 @@ impl AiDriver {
             brake_cap: 1.,
             stop_distance: None,
             target: None,
+            pid: None,
+            flip: false,
         };
         // Common setup: the stop test forces the brake for every behaviour
         // and holds the steering below minimumMovingSpeed; the cruise test
@@ -4580,6 +4645,14 @@ impl AiDriver {
                     self.failure.removal = true;
                 }
             }
+            Behaviour::LostControl if self.failure.crash => crash_drive(
+                &mut self.failure,
+                &mut request,
+                &self.parameters.faults,
+                slip,
+                view.angular[2],
+                dt,
+            ),
             Behaviour::LostControl | Behaviour::ControlledStop | Behaviour::RaceDamaged => {
                 self.drive_failure(data, &mut request, arc, speed, own.half_width(), dt);
             }
@@ -4625,8 +4698,16 @@ impl AiDriver {
         });
 
         // Look-ahead, target point and curvature (0x779A20, 0x798E90).
+        // With no link there (0x788410) 0x798E90 returns early: the last
+        // target point, limits and curvature stay, the heading error is 0 and
+        // the view is invalid, which fires the stop test from the next tick.
         self.update_look_ahead(speed);
-        let arc_ahead = data.line.ahead(segment, arc, self.look_ahead, self.offset);
+        let ahead = data
+            .line
+            .ahead(segment, arc, self.look_ahead, self.offset);
+        self.view_lost = ahead.is_none();
+        let arc_ahead = ahead.unwrap_or(self.view_ahead);
+        self.view_ahead = arc_ahead;
         let (_, _, _, limits) = data.line.at(arc_ahead);
         let (point, lateral) = data.line.curve(arc_ahead);
         // Limit types 1/2 (racing limits), or 3/4 (track limits) for avoid
@@ -4656,7 +4737,7 @@ impl AiDriver {
         if dot2(sub(point, here_point), here_lateral) < 0. {
             angle = -angle;
         }
-        if self.look_ahead > 0. {
+        if self.look_ahead > 0. && !self.view_lost {
             self.curvature = angle / self.look_ahead;
         }
         // Lateral PID (0x7892E0), active while on_track (test type 11):
@@ -4668,7 +4749,7 @@ impl AiDriver {
             // 0x7892E0 returns at once with the drive's +0x50 cleared.
             point
         } else if on_track {
-            let [kp, ki, kd, lp, li, ld, lo] = p.pid;
+            let [kp, ki, kd, lp, li, ld, lo] = request.pid.unwrap_or(p.pid);
             let error = own_lateral - self.offset_here;
             let [previous_error, _, integral] = self.pid_state;
             // 0x7790B0: the limits clamp the raw terms; the derivative starts
@@ -4705,7 +4786,11 @@ impl AiDriver {
             planned
         };
         let to_target = sub(target, own_front);
-        let heading_error = dot2(to_target, right).atan2(dot2(to_target, forward));
+        let heading_error = if self.view_lost && request.target.is_none() {
+            0.
+        } else {
+            dot2(to_target, right).atan2(dot2(to_target, forward))
+        };
 
         // Next brake line ahead and its corner speed (0x792C80) with the
         // race manager's scale A and floor B. With no line in the view's
@@ -5051,6 +5136,11 @@ impl AiDriver {
             }
         }
         self.grip = request.grip;
+        self.inertia = if request.flip {
+            self.parameters.faults.crash_inertia
+        } else {
+            1.
+        };
         self.telemetry = Telemetry {
             arc: centre_arc,
             look_ahead: self.look_ahead,
@@ -5260,6 +5350,11 @@ impl AiDriver {
     pub fn request_grip(&self) -> [f32; 4] {
         self.grip
     }
+    /// Vehicle inertia factor of the last update: crashInertiaFactor while
+    /// crash mode asks for a flip, else 1.
+    pub fn request_inertia(&self) -> f32 {
+        self.inertia
+    }
     /// The packet's reverse byte +0x1E of the last update, for
     /// [`crate::source_vehicle::Runtime::set_ai_packet`].
     pub fn reverse_request(&self) -> bool {
@@ -5289,9 +5384,10 @@ impl AiDriver {
     }
 
     /// Stop test 0x77E7D0 (type 2): RaceComplete, Stopping and Inactive
-    /// (not Cruise), or the race manager's stop input.
+    /// (not Cruise), an invalid track view, or the race manager's stop input.
     fn stop_fired(&self) -> bool {
         self.pace.stop
+            || self.view_lost
             || matches!(
                 self.racing_state,
                 RacingState::RaceComplete | RacingState::Stopping | RacingState::Inactive
@@ -5474,6 +5570,9 @@ impl AiDriver {
                 self.failure.crash = speed > self.parameters.faults.crash_min_speed;
                 self.failure.spin = !self.failure.crash && self.spun && self.spinning_fast;
                 self.failure.wobble_timer = 0.;
+                self.failure.spun_out = false;
+                self.failure.flip_done = false;
+                self.failure.flip_timer = 0.;
             }
             _ => {
                 self.failure.side_timer = 0.;
@@ -5550,9 +5649,9 @@ impl AiDriver {
 
     /// Drives of lost_control (0x776B80), controlled_stop (0x78AA90) and
     /// race_damaged (0x799FB0).
-    /// AUTHORED where not recovered: the crash PID, spin/flip angles and
-    /// inertia factor are not ported (normal steering, no flip), nor the
-    /// wobble's speed-scheduled PID gains.
+    /// Crash mode is [`crash_drive`]. The wobble's speed-scheduled PID gains
+    /// are not ported: the original writes them to the behaviour object, where
+    /// no reader was found.
     fn drive_failure(
         &mut self,
         data: &AiData,
@@ -5564,16 +5663,6 @@ impl AiDriver {
     ) {
         let f = self.parameters.faults.clone();
         match self.behaviour {
-            Behaviour::LostControl if self.failure.crash => {
-                request.desired_speed = 0.;
-                request.full_brake = true;
-                request.grip = [
-                    f.crash_rear_grip,
-                    f.crash_rear_grip,
-                    f.crash_front_grip,
-                    f.crash_front_grip,
-                ];
-            }
             Behaviour::LostControl if self.failure.spin => {
                 // Spin mode: normal grips and the reverse request.
                 request.grip = [1.; 4];
@@ -5924,10 +6013,10 @@ mod tests {
         let (mut line, _) = brake_line_fixture(20, true, &[], None);
         line.lateral = vec![[-1., 0., 0.]; 20];
         assert!((line.view_arc(3, [1.5, 0., 34.]) - 34.).abs() < 1e-3);
-        // Before the first and past the last gate of an open road the arc
-        // continues in a straight line.
-        assert!((line.view_arc(0, [0., 0., -6.]) - -6.).abs() < 1e-3);
-        assert!((line.view_arc(18, [0., 0., 197.]) - 197.).abs() < 1e-3);
+        // Both distances are magnitudes: past an open road's last gate the
+        // progress moves back on the last link, 7 / (17 + 7) from its end.
+        assert!((line.view_arc(18, [0., 0., 197.]) - (190. - 70. / 24.)).abs() < 1e-3);
+        assert!((line.view_arc(0, [0., 0., -6.]) - 60. / 22.).abs() < 1e-3);
     }
 
     #[test]
@@ -5954,9 +6043,10 @@ mod tests {
         // is nearer (0x7923F0).
         let line = turning_line(60, 0.05);
         let arc = line.start[4];
-        let centre = line.ahead(4, arc, 50., 0.);
+        let ahead = |offset| line.ahead(4, arc, 50., offset).unwrap();
+        let centre = ahead(0.);
         assert!((centre - arc - 50.).abs() < 0.05, "{}", centre - arc);
-        let (left, right) = (line.ahead(4, arc, 50., -4.), line.ahead(4, arc, 50., 4.));
+        let (left, right) = (ahead(-4.), ahead(4.));
         assert!(
             (left - centre) * (right - centre) < 0.,
             "{left} {centre} {right}"
@@ -5977,9 +6067,13 @@ mod tests {
         assert!((distance(0.) - (line.start[10] - arc)).abs() < 0.05);
         // The side that reaches further is the one with the shorter distance.
         assert_eq!(left > right, distance(-4.) < distance(4.));
-        // A look-ahead that leaves the window continues along the line.
+        // No link past an open road's end or the 32-link window.
         let (open, _) = brake_line_fixture(20, true, &[], None);
-        assert!((open.ahead(17, 175., 40., 0.) - 215.).abs() < 1e-3);
+        assert!((open.ahead(17, 175., 10., 0.).unwrap() - 185.).abs() < 1e-3);
+        assert!(open.ahead(17, 175., 40., 0.).is_none());
+        let (long, _) = brake_line_fixture(60, false, &[], None);
+        assert!(long.ahead(4, 40., 300., 0.).is_some());
+        assert!(long.ahead(4, 40., 320., 0.).is_none());
     }
 
     #[test]
@@ -6092,8 +6186,44 @@ mod tests {
     }
 
     #[test]
-    fn a_retiring_car_stops_at_its_retire_point() {
-        let request = || Request {
+    fn a_crashing_car_brakes_until_it_spins_and_may_flip_for_a_time() {
+        let f = Faults {
+            crash_front_grip: 1.,
+            crash_rear_grip: 0.1,
+            crash_pid: [-2., 0., 5., 5., 5., 5., 10.],
+            crash_spin_angle: 80f32.to_radians(),
+            crash_flip_angle: 30f32.to_radians(),
+            crash_flip_timeout: 4.,
+            crash_max_roll_speed: 4.,
+            crash_inertia: 0.1,
+            ..Default::default()
+        };
+        let run = |state: &mut Failure, slip: f32, roll: f32, dt: f32| {
+            let mut r = plain_request();
+            crash_drive(state, &mut r, &f, slip.to_radians(), roll, dt);
+            assert_eq!(r.desired_speed, 0.);
+            assert_eq!(r.grip, [0.1, 0.1, 1., 1.], "the grips stay after the spin");
+            r
+        };
+        let mut state = Failure::default();
+        let r = run(&mut state, 10., 0., 0.016);
+        assert!(r.full_brake && !r.flip && r.pid == Some(f.crash_pid));
+        // Past the flip angle the flip starts and then runs on its timer.
+        assert!(run(&mut state, 31., 0., 0.016).flip);
+        assert!(run(&mut state, 0., 3.9, 0.016).flip);
+        // Past the spin angle this is the last tick of brake and gains.
+        assert!(run(&mut state, 81., 0., 0.016).full_brake);
+        let r = run(&mut state, 0., 0., 4.);
+        assert!(!r.full_brake && r.pid.is_none() && r.flip);
+        // The time is up: the flip is over for this activation.
+        assert!(!run(&mut state, 90., 0., 0.016).flip && state.flip_done);
+        // A car that already rolls fast enough gets no lower inertia.
+        let mut state = Failure::default();
+        assert!(!run(&mut state, 40., -4.5, 0.016).flip && state.flip_done);
+    }
+
+    fn plain_request() -> Request {
+        Request {
             desired_offset: 0.,
             merge: 0.,
             desired_speed: 10.,
@@ -6110,10 +6240,16 @@ mod tests {
             brake_cap: 1.,
             stop_distance: None,
             target: None,
-        };
+            pid: None,
+            flip: false,
+        }
+    }
+
+    #[test]
+    fn a_retiring_car_stops_at_its_retire_point() {
         let point = [10., 0., 0.];
         let run = |state: &mut Failure, next, x: f32, speed| {
-            let mut r = request();
+            let mut r = plain_request();
             drive_to_retire_point(state, &mut r, next, [x, 0., 0.], speed, [10., 0.5]);
             r
         };

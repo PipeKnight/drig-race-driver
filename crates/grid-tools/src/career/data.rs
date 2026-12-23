@@ -199,6 +199,14 @@ pub struct Driver {
     pub skill: f32,
 }
 
+/// An `event_legend` row: a famous winner of the event, for its Hall of
+/// Fame and the team mate's seat [D].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EventLegend {
+    pub driver_id: i32,
+    pub wins: u32,
+}
+
 /// An `event_driver_grid_position` row: a named driver's grid slot on one
 /// pool layout [D, V 0x5C2AC0].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -520,8 +528,8 @@ pub struct Catalogue {
     pub venues: BTreeMap<i32, i32>,
     /// `event_driver_grid_position` rows [D].
     pub named_slots: Vec<NamedSlot>,
-    /// `event_legend` drivers by event id, table order [D].
-    pub legends: BTreeMap<i32, Vec<i32>>,
+    /// `event_legend` rows by event id, table order [D].
+    pub legends: BTreeMap<i32, Vec<EventLegend>>,
     pub team_mates: Vec<TeamMate>,
     /// Hireable drivers in `driver` row order.
     pub hireable: Vec<Hireable>,
@@ -563,6 +571,23 @@ pub struct Catalogue {
 }
 
 impl Catalogue {
+    /// Replaces the names that are language keys: the database has the key
+    /// itself (`leg_1a`) for the legends of an event, the language file the
+    /// name under `db_<key>` [D]. `text` looks a language key up.
+    pub fn localize_names(&mut self, text: impl Fn(&str) -> Option<String>) {
+        let names = self
+            .drivers
+            .values_mut()
+            .flat_map(|d| [&mut d.first_name, &mut d.surname])
+            .chain(self.team_mates.iter_mut().flat_map(|d| [&mut d.first_name, &mut d.surname]))
+            .chain(self.hireable.iter_mut().flat_map(|d| [&mut d.first_name, &mut d.surname]));
+        for name in names {
+            if let Some(local) = text(&format!("db_{name}")) {
+                *name = local.trim().to_owned();
+            }
+        }
+    }
+
     /// The index of a career rank (0x62C280: the rank's place among the
     /// `career_rank` rows, 0..3) [V].
     pub fn rank_index(&self, rank_id: i32) -> Option<usize> {
@@ -921,12 +946,12 @@ impl Catalogue {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        let mut legends: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
+        let mut legends: BTreeMap<i32, Vec<EventLegend>> = BTreeMap::new();
         for r in table(db, "event_legend")?.rows() {
             legends
                 .entry(int(&r, "event_id")?)
                 .or_default()
-                .push(int(&r, "driver_id")?);
+                .push(EventLegend { driver_id: int(&r, "driver_id")?, wins: int(&r, "event_wins")?.max(0) as u32 });
         }
         let drivers = table(db, "driver")?;
         let mut team_mates = Vec::new();

@@ -144,6 +144,15 @@ the pass. It does nothing when the gate's tier is docs or crate (the gate is the
 the gate already passed with this code key, or when no crate changed. Tests: grid-app and
 grid-formats as in the crate tier, grid-tools --lib --bins, grid-world --lib; grid-probes Clippy only.
 
+Helper machine (docs/TOOLCHAIN.md "Helper machine for push gates"): when C:\cargo-build\gate-helper.json names a helper program and
+its `probe` answers, the cargo, render smoke and soak steps run there on this working tree, without
+this PC's locks, while the identity check (its hashes are Windows hashes) runs here. The gate stays
+completely local when the helper is off (-Local, GRID_GATE_HELPER=0, no such file) or does not
+answer, and when the change needs Windows (Get-WindowsReason): dependencies, manifests or the
+toolchain; sound, input and force feedback files; functions that hold Windows-only code. Helper
+steps carry " @helper" in their command, so a pass there never covers a local step; a local pass
+covers the helper's step. The coordinator runs -Full -Local on main once a day.
+
 Time limits (docs/TOOLCHAIN.md "Build lock"): every step but
 sanity has a deadline of about twice its longest passing run in 225 gates (2026-11-23), at least
 10 min: clippy 20 (162 s; a cold build dir checks every dependency), build-grid-app 40 (868 s;
@@ -186,7 +195,9 @@ param(
     [switch]$Precheck,
     # Also run the Windows, Linux and Android Clippy steps that moved to CI ("Clippy moved to
     # CI" above); GRID_PREPUSH_CLIPPY=1 does the same.
-    [switch]$Clippy
+    [switch]$Clippy,
+    # Run every step on this PC ("Helper machine" above); GRID_GATE_HELPER=0 does the same.
+    [switch]$Local
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'build_lock.ps1')
@@ -493,6 +504,65 @@ function ConvertTo-RunCommand([string]$Command) {
 foreach ($x in $tests) { Add-Step $x.Name 'cargo' (ConvertTo-RunCommand $x.Command) 'gpu' $x.Minutes "build-$($x.Name)" }
 # grid-soak quick builds nothing and runs for minutes on the CPU: no lock.
 if ($raceSoak) { Add-Step 'soak-quick' 'soak' 'grid-soak quick' '' 10 'build-race-soak' }
+
+# ---- helper machine ("Helper machine" above) ------------------------------------------------------
+$HelperFile = if ($env:GRID_GATE_HELPER_FILE) { $env:GRID_GATE_HELPER_FILE } else { 'C:\cargo-build\gate-helper.json' }
+$HelperMinutes = 90
+# Why this change must be checked on Windows, or $null.
+function Get-WindowsReason {
+    foreach ($p in $changed) {
+        if ($p -match '^(third_party/(?!README\.md$)|Cargo\.|\.cargo/|rust-toolchain)|(^|/)(Cargo\.toml|build\.rs)$') { return "$p (dependencies, build settings)" }
+        if ($p -match '^crates/(?!grid-probes/).*(sound|audio|speech|reverb|input|force_feedback|ffb|windows)[^/]*(\.rs$|/)') { return "$p (sound, input or Windows code)" }
+    }
+    # -W: the whole function around every changed line. A hunk that changes only module declarations,
+    # one-line imports or comments does not count for the Windows-only lines beside them (F1712).
+    $win = '\b(cfg|cfg_attr)!?\(.*\bwindows\b|\bwindows(_sys)?::'
+    $file = ''; $seen = $false; $code = $false
+    foreach ($l in @(Invoke-Git diff --no-renames -W $mergeBase '--' 'crates/*.rs' ':!crates/grid-probes') + '@@') {
+        if ($l -like '@@*' -or $l -like 'diff --git *') {
+            if ($seen -and $code) { return "$file (Windows-only code in a changed function)" }
+            $seen = $false; $code = $false; continue
+        }
+        if ($l -like '+++ b/*') { $file = $l.Substring(6); continue }
+        if ($l -like '--- *' -or $l -like '+++ *') { continue }
+        $changedLine = $l -match '^[+-]'
+        if ($l -match $win) { $seen = $true; if ($changedLine) { $code = $true } }
+        if ($changedLine -and $l -notmatch '^[+-]\s*(//.*|(pub(\([a-z]+\))?\s+)?(mod\s+\w+|use\s+[^;{]+(\{[^{}]*\})?)\s*;\s*)?$') { $code = $true }
+    }
+    foreach ($p in @(Invoke-Git ls-files --others --exclude-standard '--' 'crates/*.rs')) {
+        if ($p -notlike 'crates/grid-probes/*' -and (Select-String -LiteralPath (Join-Path $repo $p) -Pattern '\b(cfg|cfg_attr)!?\(.*\bwindows\b|\bwindows(_sys)?::' -Quiet)) { return "$p (Windows-only code)" }
+    }
+    return $null
+}
+function Invoke-Helper([string[]]$HelperArgs, [int]$Seconds) {
+    $line = '"' + $script:helper.program + '" ' + ((@($script:helper.arguments) + $HelperArgs | ForEach-Object { '"' + $_ + '"' }) -join ' ')
+    return (Invoke-BuildLockCmdLine "$line > nul 2>&1" ((Get-Date).AddSeconds($Seconds))).ExitCode
+}
+$helper = $null
+$helperKinds = @('cargo', 'render', 'soak')
+if ($tier -ge 1 -and @($steps | Where-Object { $helperKinds -contains $_.Kind }).Count) {
+    $noHelper = if ($Local) { '-Local' } elseif ($env:GRID_GATE_HELPER -eq '0') { 'GRID_GATE_HELPER=0' } elseif (-not (Test-Path -LiteralPath $HelperFile)) { 'none configured' } else { Get-WindowsReason }
+    if (-not $noHelper) {
+        $helper = Get-Content -Raw -LiteralPath $HelperFile | ConvertFrom-Json
+        if ((Invoke-Helper @('probe') 45) -ne 0) { $helper = $null; $noHelper = 'it does not answer' }
+    }
+    Write-Host "prepush: helper machine $(if ($helper) { 'runs the cargo, render and soak steps' } else { "not used: $noHelper" })"
+}
+if ($helper) {
+    $here = New-Object System.Collections.Generic.List[object]; $there = New-Object System.Collections.Generic.List[object]
+    foreach ($s in $steps) {
+        if ($helperKinds -notcontains $s.Kind) { $here.Add($s); continue }
+        if ($s.Name -eq 'build-race-soak') {
+            $here.Add([pscustomobject]@{ Name = $s.Name; Kind = 'cargo'; Command = 'build --release -p grid-tools --bin grid-opponent-race'; Lock = 'build'; Minutes = $s.Minutes; Needs = '' })
+            $s.Name = 'build-soak'; $s.Command = 'build --release -p grid-tools --bin grid-soak'
+        }
+        if ($s.Name -eq 'soak-quick') { $s.Needs = 'build-soak' }
+        $s.Command = "$($s.Command) @helper"; $s.Lock = 'helper'; $s.Minutes = $HelperMinutes; $there.Add($s)
+    }
+    # Its builds first: a failed build ends the run there. The local steps come before the results.
+    $steps = New-Object System.Collections.Generic.List[object]
+    foreach ($s in $here.ToArray() + @($there | Where-Object { $_.Name -like 'build-*' -or $_.Name -like 'clippy-*' }) + @($there | Where-Object { $_.Name -notlike 'build-*' -and $_.Name -notlike 'clippy-*' })) { $steps.Add($s) }
+}
 if ($HoldMinutes -le 0) { $HoldMinutes = if ($tier -eq 1 -or $Precheck) { 65 } else { 55 } }
 $runLabel = if ($Precheck) { 'precheck [' + ($precheckCrates -join ', ') + ']' } else { $TierNames[$tier] }
 
@@ -560,7 +630,7 @@ function Get-CachedPass([string]$Key) {
 function Test-StepCovered($s, $Record) {
     if (-not $Record -or $s.Kind -eq 'sanity') { return $false }
     $passed = @($Record.passed)
-    if ($passed -contains "$($s.Name)`t$($s.Command)") { return $true }
+    if ($passed -contains "$($s.Name)`t$($s.Command)" -or $passed -contains "$($s.Name)`t$($s.Command -replace ' @helper$', '')") { return $true }
     $names = @($passed | ForEach-Object { ($_ -split "`t", 2)[0] })
     switch ($s.Name) {
         'clippy-crates' { return ($names -contains 'clippy-workspace') }
@@ -819,6 +889,38 @@ $gateLock = $null
 $gpuPlace = $null
 $stepsDone = $false
 $timeoutReport = $null
+# The helper's run: started when sanity has passed, collected by its first step after the local ones.
+$helperRun = $null; $helperOut = Join-Path $Out 'helper'; $helperBad = $null
+function Start-HelperRun {
+    New-Item -ItemType Directory -Force -Path $helperOut | Out-Null
+    $rows = @($steps | Where-Object { $_.Lock -eq 'helper' -and -not $covered.ContainsKey($_.Name) } | ForEach-Object {
+        $cmd = if ($_.Kind -eq 'render') { $renderArgs } else { $_.Command -replace ' @helper$', '' }
+        "$($_.Name)`t$($_.Kind)`t$cmd" })
+    if (-not $rows.Count) { return $null }
+    $list = Join-Path $helperOut 'steps.txt'
+    [IO.File]::WriteAllText($list, (($rows -join "`n") + "`n"))
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $env:ComSpec; $psi.UseShellExecute = $false; $psi.WorkingDirectory = $repo
+    $psi.Arguments = '/d /s /c ""' + $helper.program + '" ' + ((@($helper.arguments) + @('run', $(if ($Precheck) { 'pre' } else { 'gate' }), $list, $helperOut) | ForEach-Object { '"' + $_ + '"' }) -join ' ') + ' > "' + (Join-Path $helperOut 'run.log') + '" 2>&1"'
+    Write-Host "prepush: $($rows.Count) step(s) started on the helper machine"
+    return [System.Diagnostics.Process]::Start($psi)
+}
+# One helper step: 0, its exit code, or 1 with the reason in its log.
+function Receive-HelperStep($s, [string]$Log) {
+    if (-not $script:helperBad -and -not $script:helperRun.HasExited) {
+        $left = [Math]::Max(1, [int]($script:helperDeadline - (Get-Date)).TotalMilliseconds)
+        if (-not $script:helperRun.WaitForExit($left)) { $script:helperBad = "no result after $HelperMinutes min"; $null = Invoke-Helper @('cancel', $helperOut) 60 }
+    }
+    if (-not $script:helperBad -and $script:helperRun.ExitCode -ne 0) { $script:helperBad = "the helper run ended with exit $($script:helperRun.ExitCode)" }
+    $rcFile = Join-Path $helperOut "$($s.Name).rc"; $stepLog = Join-Path $helperOut "$($s.Name).log"
+    if (Test-Path -LiteralPath $stepLog) { Copy-Item -LiteralPath $stepLog -Destination $Log -Force }
+    $rc = if (Test-Path -LiteralPath $rcFile) { (Get-Content -Raw -LiteralPath $rcFile).Trim() } else { '' }
+    if ($script:helperBad -or $rc -notmatch '^\d+$') {
+        Add-Content -LiteralPath $Log -Value "helper machine: no result for $($s.Name) ($(if ($script:helperBad) { $script:helperBad } else { "result '$rc'" })); see $(Join-Path $helperOut 'run.log'). -Local or GRID_GATE_HELPER=0 runs the gate on this PC."
+        return 1
+    }
+    return [int]$rc
+}
 $coveredRun = @($cargoSteps | Where-Object { $covered.ContainsKey($_.Name) })
 $allCovered = ($cargoSteps.Count -gt 0 -and $coveredRun.Count -eq $cargoSteps.Count)
 $cachedNote = if ($coveredRun.Count) { "$($coveredRun.Count) of $($cargoSteps.Count) cargo steps covered by passes with the same code key ($(@($cached.tiers) -join ', '); last at $($cached.finished_local), run $($cached.out))" } else { $null }
@@ -833,13 +935,12 @@ foreach ($s in $steps) {
     $t0 = Get-Date; $waited = 0; $code = 1; $linuxSkip = $false
     # One hold per run of steps of the same lock kind; a different kind (or none) gives it back first.
     if ($gateLock -and $gateLock.Kind -ne $s.Lock) { Exit-BuildLock $gateLock -Outcome $(if ($failedAny) { 'failed' } else { 'ok' }); $gateLock = $null }
-    if ($s.Lock -and -not $gateLock) {
+    if ($helper -and $s.Kind -ne 'sanity' -and -not $helperRun) { $helperRun = Start-HelperRun; $helperDeadline = (Get-Date).AddMinutes($HelperMinutes) }
+    if ($s.Lock -and $s.Lock -ne 'helper' -and -not $gateLock) {
         $names = @($steps | Where-Object { $_.Lock -eq $s.Lock -and -not $covered.ContainsKey($_.Name) } | ForEach-Object { $_.Name }) -join ', '
-        # Quiet mode leaves only the efficiency cores: everything gets twice the time.
-        $slow = if (Get-BuildLockQuiet) { 2 } else { 1 }
         # The tests of a precheck go before ordinary gpu runs too: they take minutes, and a finished
         # change cannot enter the push queue without them.
-        $gateLock = Enter-BuildLock -Kind $s.Lock -Priority:($Priority -or $s.Lock -eq 'gpu') -GateTests:($s.Lock -eq 'gpu') -Purpose "prepush $runLabel ($names)" -HoldMinutes ($HoldMinutes * $slow)
+        $gateLock = Enter-BuildLock -Kind $s.Lock -Priority:($Priority -or $s.Lock -eq 'gpu') -GateTests:($s.Lock -eq 'gpu') -Purpose "prepush $runLabel ($names)" -HoldMinutes $HoldMinutes
         $waited = [int]($gateLock.Acquired - $t0).TotalSeconds
         # A push gate that compiles now and needs the gpu next: long gpu runs that have not started
         # yet let it go first (New-BuildLockGpuReservation), instead of holding main up.
@@ -850,14 +951,16 @@ foreach ($s in $steps) {
     }
     # The step's clock starts after the lock wait; a locked step ends by its hold's deadline.
     $stepTimedOut = $false; $stepKilled = @()
-    $slow = if (Get-BuildLockQuiet) { 2 } else { 1 }
+    # Quiet mode leaves only the efficiency cores: every step gets longer (Enter-BuildLock does the same).
+    $slow = if ($s.Lock -eq 'helper') { 1 } else { Get-BuildLockSlowFactor }
     $stepDeadline = if ($s.Minutes -gt 0) { (Get-Date).AddMinutes($s.Minutes * $slow) } else { $null }
     $limitNote = "step limit $($s.Minutes * $slow) min"
     if ($s.Lock -and $gateLock -and $gateLock.Deadline -and $stepDeadline -and $gateLock.Deadline -lt $stepDeadline) {
         $stepDeadline = $gateLock.Deadline; $limitNote = "the $($s.Lock) lock's hold limit of $([int]$gateLock.HoldMinutes) min"
     }
     Write-Host "prepush: $($s.Name) ..."
-    switch ($s.Kind) {
+    if ($s.Lock -eq 'helper') { $code = Receive-HelperStep $s $log }
+    else { switch ($s.Kind) {
         'sanity' { $code = Invoke-Sanity $log }
         'cargo' { $code = Invoke-Logged $log $cargo $s.Command }
         'identity' { $code = Invoke-Identity $log }
@@ -875,7 +978,7 @@ foreach ($s in $steps) {
             $code = Invoke-Logged $log $soak "quick --out `"$(Join-Path $Out 'soak')`""
             Remove-Item Env:\GRID_AI_CHARACTERISTICS -ErrorAction SilentlyContinue
         }
-    }
+    } }
     $secs = [int]((Get-Date) - $t0).TotalSeconds
     $status = if ($stepTimedOut) { 'TIMEOUT' } elseif ($linuxSkip) { 'skipped (no WSL Linux toolchain; see docs/LINUX.md)' } elseif ($code -eq 0) { 'pass' } else { 'FAIL' }
     if ($stepTimedOut) {
@@ -916,6 +1019,8 @@ foreach ($s in $steps) {
             $status += " ($passed passed, $fails failed)"
         }
     }
+    # What the helper wants said about a step (a result it judged by its own rule), never silent.
+    if ($s.Lock -eq 'helper' -and (Test-Path -LiteralPath $log)) { foreach ($l in @(Get-Content -LiteralPath $log | Where-Object { $_ -like 'helper: *' })) { $status += " [$l]" } }
     if ($s.Kind -eq 'soak' -and (Test-Path -LiteralPath $log)) {
         $last = Get-Content -LiteralPath $log | Where-Object { $_ -match 'soak_(end|summary)|passed|failed' } | Select-Object -Last 1
         if ($last) { $status += " ($($last.Trim()))" }
@@ -927,7 +1032,9 @@ foreach ($s in $steps) {
     if ($failedAny -and -not $KeepGoing -and $gateLock) { Exit-BuildLock $gateLock -Outcome failed; $gateLock = $null }
 }
 $stepsDone = $true
-} finally { Remove-BuildLockGpuReservation $gpuPlace; if ($gateLock) { Exit-BuildLock $gateLock -Outcome $(if ($failedAny) { 'failed' } elseif ($stepsDone) { 'ok' } else { 'error' }); $gateLock = $null } }
+} finally {
+    if ($helperRun -and -not $helperRun.HasExited) { $null = Invoke-Helper @('cancel', $helperOut) 60; [void]$helperRun.WaitForExit(30000) }
+    Remove-BuildLockGpuReservation $gpuPlace; if ($gateLock) { Exit-BuildLock $gateLock -Outcome $(if ($failedAny) { 'failed' } elseif ($stepsDone) { 'ok' } else { 'error' }); $gateLock = $null } }
 $total = [int]((Get-Date) - $started).TotalSeconds
 if ($cachedNote) { Write-Host "prepush: cargo steps skipped, $cachedNote" }
 # Record the pass, unless files changed while the checks ran (the key is taken again).

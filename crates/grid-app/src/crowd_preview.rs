@@ -14,6 +14,7 @@ use bevy::{
     },
     shader::ShaderRef,
 };
+use crate::material_slabs::Switch;
 use crate::timeline_lighting::shared_uniform::{self, Shared, SharedSlot};
 use grid_formats::{binxml, crowd_placements, pssg, texture};
 use grid_tools::route::Route;
@@ -620,6 +621,11 @@ pub(crate) const STANDING_LIGHT: Handle<ShaderBuffer> = uuid_handle!("b5d84e1a-2
 
 impl SharedSlot for Tint {
     const SLOT: u32 = 105;
+
+    fn slabs() -> Option<&'static Switch> {
+        static SWITCH: Switch = Switch::new("GRID_TINT_BINDLESS");
+        Some(&SWITCH)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
@@ -631,19 +637,38 @@ pub(crate) struct BillboardLight {
     pub(crate) fog: Vec4,
 }
 
+/// The three mask colours of a `Tint` in the order of TintColours in crowd_preview.wgsl.
+#[derive(ShaderType)]
+struct TintColours {
+    colour0: Vec4,
+    colour1: Vec4,
+    colour2: Vec4,
+}
+
+impl From<&Tint> for TintColours {
+    fn from(tint: &Tint) -> Self {
+        Self { colour0: tint.colour0, colour1: tint.colour1, colour2: tint.colour2 }
+    }
+}
+
+impl From<&Tint> for BillboardLight {
+    fn from(tint: &Tint) -> Self {
+        tint.billboard_light
+    }
+}
+
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
 #[bind_group_data(CardCoverageKey)]
+#[data(102, TintColours, binding_array(121))]
+#[data(105, BillboardLight, binding_array(122))]
+#[bindless(index_table(range(100..107), binding(120)))]
 pub struct Tint {
     #[texture(100)]
     #[sampler(101)]
     pub(crate) map: Handle<Image>,
-    #[uniform(102)]
     pub(crate) colour0: Vec4,
-    #[uniform(103)]
     pub(crate) colour1: Vec4,
-    #[uniform(104)]
     pub(crate) colour2: Vec4,
-    #[uniform(105)]
     pub(crate) billboard_light: BillboardLight,
     pub(crate) source_sample_coverage: bool,
     pub(crate) distance_fade: bool,

@@ -15,6 +15,8 @@
 
 use std::ops::{Deref, DerefMut};
 
+use std::num::NonZeroU32;
+
 use bevy::{
     asset::RenderAssetUsages,
     ecs::system::{SystemParamItem, lifetimeless::SRes},
@@ -25,6 +27,7 @@ use bevy::{
         render_asset::RenderAssets,
         render_resource::{
             AsBindGroup, AsBindGroupError, BindGroupLayout, BindGroupLayoutEntry, BindingType,
+            BindlessDescriptor, BindlessIndex, BindlessResourceType, BindlessSlabResourceLimit,
             BufferBindingType, BufferUsages, OwnedBindingResource, RenderPipelineDescriptor,
             ShaderType, SpecializedMeshPipelineError, UnpreparedBindGroup,
             encase::{UniformBuffer, internal::WriteInto},
@@ -34,6 +37,8 @@ use bevy::{
     },
     shader::ShaderRef,
 };
+
+use crate::material_slabs::Switch;
 
 /// A material extension with one uniform that a whole family of materials shares.
 pub(crate) trait SharedSlot {
@@ -45,6 +50,19 @@ pub(crate) trait SharedSlot {
     fn last_binding(_device: &RenderDevice) -> u32 {
         u32::MAX
     }
+
+    /// Bindless opt-in. `E` then declares its uniform as
+    /// `#[data(SLOT, .., binding_array(B))]`; the wrapper turns that per-material
+    /// copy into `binding_array<..>` at `B`, where every material of the family
+    /// indexes the one shared buffer.
+    fn slabs() -> Option<&'static Switch> {
+        None
+    }
+}
+
+/// `E` opted in and shares slabs on this device.
+fn shares_slabs<E: AsBindGroup + SharedSlot>(device: &RenderDevice) -> bool {
+    E::slabs().is_some_and(|switch| switch.supported::<E>(device))
 }
 
 /// Material extension `E` with its uniform at `E::SLOT` taken from `buffer`.
@@ -83,7 +101,7 @@ pub(crate) fn uniform_bytes<T: ShaderType + WriteInto>(value: &T) -> Vec<u8> {
 /// A shared uniform buffer asset holding `value`.
 pub(crate) fn buffer<T: ShaderType + WriteInto>(value: &T) -> ShaderBuffer {
     let mut buffer = ShaderBuffer::new(&uniform_bytes(value), RenderAssetUsages::default());
-    buffer.buffer_description.usage = BufferUsages::UNIFORM | BufferUsages::COPY_DST;
+    buffer.buffer_description.usage = BufferUsages::UNIFORM | BufferUsages::STORAGE | BufferUsages::COPY_DST;
     buffer
 }
 
@@ -117,6 +135,23 @@ where
         E::label()
     }
 
+    fn bindless_slot_count() -> Option<BindlessSlabResourceLimit> {
+        E::slabs().and_then(|_| E::bindless_slot_count())
+    }
+
+    fn bindless_supported(device: &RenderDevice) -> bool {
+        shares_slabs::<E>(device)
+    }
+
+    fn bindless_descriptor() -> Option<BindlessDescriptor> {
+        E::slabs()?;
+        let mut descriptor = E::bindless_descriptor()?;
+        let slot = &mut descriptor.resources.to_mut()[E::SLOT as usize];
+        debug_assert_eq!(*slot, BindlessResourceType::DataBuffer);
+        *slot = BindlessResourceType::Buffer;
+        Some(descriptor)
+    }
+
     fn bind_group_data(&self) -> Self::Data {
         self.inner.bind_group_data()
     }
@@ -128,10 +163,11 @@ where
         (param, buffers): &mut SystemParamItem<'_, '_, Self::Param>,
         force_no_bindless: bool,
     ) -> Result<UnpreparedBindGroup, AsBindGroupError> {
-        let mut group = self.inner.unprepared_bind_group(layout, device, param, force_no_bindless)?;
+        let bindless = !force_no_bindless && shares_slabs::<E>(device);
+        let mut group = self.inner.unprepared_bind_group(layout, device, param, !bindless)?;
         let shared = buffers.get(&self.buffer).ok_or(AsBindGroupError::RetryNextUpdate)?;
         let resource = OwnedBindingResource::Buffer(shared.buffer.clone());
-        let last = E::last_binding(device);
+        let last = if bindless { u32::MAX } else { E::last_binding(device) };
         group.bindings.0.retain(|(binding, _)| *binding != E::SLOT && *binding <= last);
         group.bindings.0.push((E::SLOT, resource));
         Ok(group)
@@ -141,13 +177,32 @@ where
         device: &RenderDevice,
         force_no_bindless: bool,
     ) -> Vec<BindGroupLayoutEntry> {
-        let mut entries = E::bind_group_layout_entries(device, force_no_bindless);
+        if !force_no_bindless && shares_slabs::<E>(device) {
+            let mut entries = E::bind_group_layout_entries(device, false);
+            share_slab_buffer::<E>(&mut entries);
+            return entries;
+        }
+        let mut entries = E::bind_group_layout_entries(device, true);
         let last = E::last_binding(device);
         if last != u32::MAX {
             entries.retain(|entry| entry.binding <= last);
         }
         debug_assert!(entries.iter().any(is_uniform_slot::<E>), "{} has no uniform at {}", E::label(), E::SLOT);
         entries
+    }
+}
+
+/// Makes the layout entry of `E`'s data array an array of buffers.
+fn share_slab_buffer<E: AsBindGroup + SharedSlot>(entries: &mut [BindGroupLayoutEntry]) {
+    let array = E::bindless_descriptor().and_then(|descriptor| {
+        let mut buffers = descriptor.buffers.iter();
+        buffers.find(|buffer| buffer.bindless_index == BindlessIndex(E::SLOT)).map(|buffer| *buffer.binding_number)
+    });
+    let limit = E::bindless_slot_count().and_then(|limit| NonZeroU32::new(limit.resolve()));
+    let entry = entries.iter_mut().find(|entry| Some(entry.binding) == array);
+    debug_assert!(entry.is_some() && limit.is_some(), "{} has no slab data at {}", E::label(), E::SLOT);
+    if let Some(entry) = entry {
+        entry.count = limit;
     }
 }
 
@@ -233,7 +288,7 @@ mod tests {
         let handle: Handle<_> = buffers.add(buffer(&first));
         let stored = buffers.get(&handle).unwrap();
         assert_eq!(stored.data.as_deref(), Some(uniform_bytes(&first).as_slice()));
-        assert_eq!(stored.buffer_description.usage, BufferUsages::UNIFORM | BufferUsages::COPY_DST);
+        assert_eq!(stored.buffer_description.usage, BufferUsages::UNIFORM | BufferUsages::STORAGE | BufferUsages::COPY_DST);
         assert!(!set(&mut buffers, &handle, &first));
         let second = Light { scale: 0.25, ..first };
         assert!(set(&mut buffers, &handle, &second));

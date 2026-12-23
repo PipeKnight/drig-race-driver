@@ -190,6 +190,11 @@ impl Track {
     pub fn is_chunk_token(&self, token: u32) -> bool {
         (2..=self.chunks.len() as u64 + 1).contains(&u64::from(token))
     }
+    /// Whether a body contact's other world token (shape + 1) is the route
+    /// entity box shape (`objects.ens`).
+    pub fn is_props_token(&self, token: u32) -> bool {
+        self.props.is_some() && token == self.props_shape() + 1
+    }
     fn props_shape(&self) -> u32 {
         (self.chunks.len() + usize::from(self.boundary.is_some()) + 1) as u32
     }
@@ -232,7 +237,7 @@ impl Track {
     }
 
     /// Selected cold pair queries in boundary-first then archive order, with inclusive root AABB
-    /// culling and at most 16 contacts per pair / 64 in the returned world pool.
+    /// culling, at most `MAX_CONTACTS_PER_COLLISION` contacts per pair and `pool` in all.
     /// Archive order is authored scheduling, not the original broadphase order.
     /// `sheet` is consulted only for shapes the body can reach.
     /// Contacts of one moving hull with the route props, the boundary sheet
@@ -267,7 +272,7 @@ impl Track {
         pair_directions: Option<&mut crate::entity_geometry::PairDirections>,
     ) -> Result<Vec<BodyContact>, grid_world::Error> {
         let mesh = mesh.into();
-        if pair_capacity > 16 || pool > grid_world::MAX_WORLD_CONTACTS {
+        if pair_capacity > grid_world::MAX_CONTACTS_PER_COLLISION || pool > grid_world::MAX_WORLD_CONTACTS {
             return Err(grid_world::Error(
                 "body world contact capacity exceeds bound",
             ));
@@ -316,7 +321,7 @@ impl Track {
                 directions: query.directions,
             },
             shape_margin,
-            contact_capacity: remaining.min(16),
+            contact_capacity: remaining.min(grid_world::MAX_CONTACTS_PER_COLLISION),
             cache_enabled: true,
             candidate_capacity: 4096,
             sheet_mask: 0,
@@ -379,7 +384,7 @@ impl Track {
                 bounds: road_bounds,
             };
             let settings = &mut chunk_settings;
-            settings.contact_capacity = room(contacts.len()).min(16);
+            settings.contact_capacity = room(contacts.len()).min(grid_world::MAX_CONTACTS_PER_COLLISION);
             settings.sheet_mask = 0;
             for (j, &key) in c.material_keys.iter().enumerate() {
                 settings.sheet_mask |= u32::from(sheet(key)?) << j;

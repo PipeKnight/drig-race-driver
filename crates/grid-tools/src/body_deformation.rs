@@ -18,6 +18,21 @@ pub struct Probes {
     layout: Vec<u32>,
     located: Vec<(Location, [f32; 4])>,
 }
+/// `points` moved by the car's current lattice, as 0x9A39D0 moves them; `None`
+/// while the lattice is at rest (body +0xC7AD clear) or not usable.
+pub fn moved<const N: usize>(owner: &[u32], points: [[f32; 4]; N]) -> Option<[[f32; 4]; N]> {
+    if owner.get(0xc7ac / 4)? >> 8 & 255 == 0 {
+        return None;
+    }
+    let field = Field::read(owner).ok()?;
+    let grid = field.grid(false);
+    let sampler = grid.prepare().ok()?;
+    let mut out = points;
+    for point in &mut out {
+        *point = sampler.sample(*point).ok()?;
+    }
+    Some(out)
+}
 impl Field {
     pub fn read(owner: &[u32]) -> Result<Self, Error> {
         if owner.len() != VEHICLE_WORDS || owner[0xc7ac / 4] >> 8 & 255 > 1 {
@@ -220,6 +235,26 @@ mod tests {
             }
         }
         owner
+    }
+
+    #[test]
+    fn a_dented_lattice_moves_points_and_a_rested_one_does_not() {
+        let mut owner = owner();
+        // Nodes on their regular grid, the far Z layer pushed in by 0.1 m.
+        for i in 0..12usize {
+            let node = [i % 2, i / 2 % 3, i / 6].map(|n| n as f32 * 0.5);
+            let z = if i / 6 == 1 { node[2] - 0.1 } else { node[2] };
+            for (a, v) in [node[0], node[1], z, 1.].into_iter().enumerate() {
+                owner[(0x4880 + i * 80) / 4 + a] = v.to_bits();
+            }
+        }
+        let points = [[0.25, 0.1, 0.8, 1.], [0.25, 0.1, -0.3, 1.]];
+        let out = moved(&owner, points).unwrap();
+        // Beyond the lattice a point takes the nearest cell's displacement.
+        assert!((out[0][2] - 0.7).abs() < 1e-3, "{out:?}");
+        assert!((out[1][2] + 0.3).abs() < 1e-3, "{out:?}");
+        owner[0xc7ac / 4] = 0;
+        assert!(moved(&owner, points).is_none());
     }
 
     #[test]

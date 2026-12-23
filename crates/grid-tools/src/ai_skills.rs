@@ -72,6 +72,16 @@ impl Field {
         Ok(Self { drivers, file })
     }
 
+    /// The same with every skill of the special drivers at 1.0 (0x407450).
+    pub fn with_specials(mut self, specials: &crate::ai_teams::Specials) -> Self {
+        for (k, driver) in self.drivers.iter_mut().enumerate() {
+            if let Some((_, skills)) = driver.as_mut().filter(|_| specials.is_special(k + 1)) {
+                skills.values_mut().for_each(|value| *value = 1.);
+            }
+        }
+        self
+    }
+
     /// Skill `name` of `car`; 1.0 when nothing names it.
     pub fn value(&self, car: usize, name: &str) -> f32 {
         self.row(car).and_then(|skills| skills.get(name).copied()).unwrap_or(1.)
@@ -160,6 +170,13 @@ mod tests {
         );
         let rows = field.rows(5);
         assert_eq!([0, 1, 2, 3, 4].map(|car: usize| rows[car]["speed_in"]), [1., 0.3, 0.6, 1., 0.8]);
+        // A special driver has every skill, whatever his row says; the log
+        // still names him.
+        let field = Field { drivers: vec![Some((35, skills(0.3))), Some((36, skills(0.4)))], file: Vec::new() }
+            .with_specials(&crate::ai_teams::Specials::of_cars(&[2], None));
+        assert_eq!([1, 2].map(|car| speed(&field, car)), [0.3, 1.]);
+        assert!(COLUMNS.iter().all(|n| field.value(2, &n.to_ascii_lowercase()) == 1.));
+        assert!(field.log_line(2).unwrap().ends_with("ids=35,36"));
         let none = Field::default();
         assert_eq!([0, 1, 5].map(|car| speed(&none, car)), [1.; 3]);
         assert_eq!(none.log_line(5), None);

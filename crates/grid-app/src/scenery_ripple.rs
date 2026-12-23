@@ -3,7 +3,10 @@
 
 use crate::{Driving, mesh_stream, replay::Replay, route_cloth_motion::wind::Field, wind_history};
 use bevy::{
-    camera::{primitives::Aabb, visibility::NoAutoAabb},
+    camera::{
+        primitives::Aabb,
+        visibility::{NoAutoAabb, VisibilitySystems},
+    },
     ecs::system::EntityCommands,
     mesh::{MeshVertexAttribute, VertexAttributeValues},
     prelude::*,
@@ -102,6 +105,7 @@ impl Source {
                 axis,
                 phase: phase.rem_euclid(std::f32::consts::TAU),
                 centre: bounds.center.into(),
+                drawn: 0,
             },
             bounds,
             NoAutoAabb,
@@ -115,6 +119,17 @@ pub(crate) struct Surface {
     axis: Vec3,
     phase: f32,
     centre: Vec3,
+    /// The [`Shape`] revision its mesh holds.
+    drawn: u64,
+}
+
+/// The shape every surface has now, published by [`animate`] and written into
+/// the meshes by [`draw`].
+#[derive(Resource, Default)]
+struct Shape {
+    /// `None`: the rest pose.
+    controls: Option<Controls>,
+    revision: u64,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -192,6 +207,7 @@ pub(crate) fn activate(world: &mut World, field: &Arc<Field>, fixed_delta: Optio
         return;
     }
     println!("scenery_ripple event=activate placements={placements} fixed_delta={fixed_delta:?}");
+    world.init_resource::<Shape>();
     world.insert_resource(Breeze {
         field: field.clone(),
         fixed_delta,
@@ -207,10 +223,16 @@ pub(crate) fn activate(world: &mut World, field: &Arc<Field>, fixed_delta: Optio
 pub(crate) fn install(app: &mut App) {
     app.add_systems(
         PostUpdate,
-        animate
-            .after(crate::replay::present)
-            .before(bevy::transform::TransformSystems::Propagate)
-            .run_if(resource_exists::<Breeze>),
+        (
+            animate
+                .after(crate::replay::present)
+                .before(bevy::transform::TransformSystems::Propagate)
+                .run_if(resource_exists::<Breeze>),
+            // Every camera and light has marked what it draws by then.
+            draw.after(animate)
+                .after(VisibilitySystems::MarkNewlyHiddenEntitiesInvisible)
+                .run_if(resource_exists::<Shape>),
+        ),
     );
 }
 
@@ -219,9 +241,7 @@ fn animate(
     driving: Option<Res<Driving>>,
     replay: Option<Res<Replay>>,
     mut breeze: ResMut<Breeze>,
-    surfaces: Query<(&Surface, &Mesh3d)>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    stream: Option<Res<mesh_stream::MeshStream>>,
+    mut shape: ResMut<Shape>,
 ) {
     let segment = driving.as_ref().map_or(0, |d| d.segment);
     let playing = wind_history::playing(replay.as_deref());
@@ -273,14 +293,35 @@ fn animate(
             Some(controls)
         }
     };
-    for (surface, mesh) in &surfaces {
+    shape.controls = controls;
+    shape.revision += 1;
+}
+
+/// Writes the current [`Shape`] into the surfaces some view or light draws
+/// this frame. A shape depends only on the rest pose and the controls, and the
+/// bounds cover every shape, so a surface nobody draws can wait; it gets the
+/// current shape in the frame it is first drawn again, also while paused.
+/// `GRID_RIPPLE_SEEN=0` writes all of them.
+fn draw(
+    shape: Res<Shape>,
+    mut surfaces: Query<(&mut Surface, &Mesh3d, &ViewVisibility)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    stream: Option<Res<mesh_stream::MeshStream>>,
+    mut all: Local<Option<bool>>,
+) {
+    let all = *all.get_or_insert_with(|| crate::dev::var("GRID_RIPPLE_SEEN").is_ok_and(|v| v == "0"));
+    for (mut surface, mesh, view) in &mut surfaces {
+        if surface.drawn == shape.revision || !(all || view.get()) {
+            continue;
+        }
+        surface.drawn = shape.revision;
         mesh_stream::edit_span(
             &mut meshes,
             &mesh.0,
             0..surface.vertices.len(),
             stream.as_deref(),
             surface.centre,
-            |asset| surface.deform(asset, controls.as_ref()),
+            |asset| surface.deform(asset, shape.controls.as_ref()),
         );
     }
 }
@@ -289,6 +330,43 @@ fn animate(
 mod tests {
     use super::*;
     use bevy::{asset::RenderAssetUsages, mesh::PrimitiveTopology};
+
+    #[test]
+    fn an_unseen_surface_gets_the_current_shape_when_it_is_drawn_again() {
+        use bevy::camera::visibility::SetViewVisibility;
+
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Shape>()
+            .add_systems(Update, draw);
+        let rest: Arc<[Vertex]> = Arc::new([Vertex { y: 1., z: 2., weight: 1., wave: Vec2::new(0.6, 0.8) }]);
+        let mut spawn = |seen: bool| {
+            let mesh = Mesh::new(PrimitiveTopology::PointList, RenderAssetUsages::default())
+                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0., 1., 2.]]);
+            let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh);
+            let view = if seen { ViewVisibility::VISIBLE } else { ViewVisibility::HIDDEN };
+            let surface = Surface { vertices: rest.clone(), axis: Vec3::Z, phase: 0.3, centre: Vec3::ZERO, drawn: 0 };
+            (app.world_mut().spawn((surface, Mesh3d(mesh.clone()), view)).id(), mesh)
+        };
+        let (_, near) = spawn(true);
+        let (far_entity, far) = spawn(false);
+        let point = |app: &App, mesh: &Handle<Mesh>| {
+            let mesh = app.world().resource::<Assets<Mesh>>().get(mesh).unwrap();
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap()[0]
+        };
+        for step in 1..=3u8 {
+            let mut shape = app.world_mut().resource_mut::<Shape>();
+            shape.controls = Some(Controls { phase: f32::from(step), strength: 0.5, direction: Vec3::Z });
+            shape.revision += 1;
+            app.update();
+        }
+        assert_ne!(point(&app, &near), [0., 1., 2.]);
+        assert_eq!(point(&app, &far), [0., 1., 2.]);
+        // It comes into view while the shape stands still, as in a pause.
+        app.world_mut().get_mut::<ViewVisibility>(far_entity).unwrap().set_visible();
+        app.update();
+        assert_eq!(point(&app, &far), point(&app, &near));
+    }
 
     #[test]
     fn playback_crosses_a_phase_wrap_in_the_forward_direction() {
@@ -344,6 +422,7 @@ mod tests {
             phase: 0.,
             axis: Vec3::Z * 1.5,
             centre: Vec3::ZERO,
+            drawn: 0,
         };
         assert!(!mesh.contains_attribute(WEIGHT));
         let controls = Controls {

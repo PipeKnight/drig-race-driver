@@ -37,6 +37,8 @@ pub enum Link {
     Settings,
     RetireRace,
     QuitToGarage,
+    /// `sponsor_objectives`: the career race's sponsor page.
+    SponsorObjectives,
     /// `exit`: finish the test drive.
     Exit,
     GhostCar,
@@ -62,14 +64,16 @@ pub const FREE_RACE: [Button; 5] = [
     button(Link::RetireRace, "pause_mainmenu_button_retire_race"),
 ];
 
-/// Visible race actions in `pause_mainmenu_career_race` without sponsor objectives.
-const CAREER_RACE: [Button; 6] = [
+/// `pause_mainmenu_career_race`, itemflow order [D]. The driver offers' and
+/// the intro race's menus are the same without the last button.
+const CAREER_RACE: [Button; 7] = [
     FREE_RACE[0],
     FREE_RACE[1],
     FREE_RACE[2],
     FREE_RACE[3],
     button(Link::RetireRace, "pause_mainmenu_button_retire"),
     button(Link::QuitToGarage, "pause_mainmenu_button_quit"),
+    button(Link::SponsorObjectives, "pause_mainmenu_button_sponsor_objectives"),
 ];
 
 /// `pause_mainmenu_test_drive`, itemflow order [D].
@@ -142,6 +146,18 @@ pub enum Screen {
     Confirm(Confirm),
     Options,
     Setup(Setup),
+    /// `pause_sponsor_objectives` (`ScreenPauseSponsorObjectives`).
+    Sponsors,
+}
+
+/// One sponsor on the car, a row of the Sponsor Objectives page (fill
+/// 0x54CFA0: `header`, `subheader`, `discipline`) [D].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SponsorRow {
+    pub name: String,
+    pub major: bool,
+    /// The objective and its money, `"%s: %s"`.
+    pub objective: String,
 }
 
 /// The values the pause options change. The 900 degree mode has no
@@ -342,6 +358,10 @@ pub struct PauseMenu {
     pub save_to: Option<std::path::PathBuf>,
     /// Career owns the event and can keep it open when leaving this race.
     pub(crate) career: bool,
+    /// The placed sponsors in slot order (major, then minor), for a career
+    /// race of the player's own team; `None` has no Sponsor Objectives
+    /// button (driver offers, the intro race).
+    pub(crate) sponsors: Option<Vec<SponsorRow>>,
     /// Menu widget sounds of the last steps (hud_sound::menu_cue).
     pub(crate) sounds: Vec<grid_tools::hud_audio::Cue>,
     /// Seconds into `restart_darken` after Restart's Yes: the menu stays
@@ -379,6 +399,7 @@ impl PauseMenu {
             repeat: Repeat::default(),
             save_to: None,
             career: false,
+            sponsors: None,
             sounds: Vec::new(),
             darken: None,
             retiring: false,
@@ -391,7 +412,8 @@ impl PauseMenu {
 
     pub fn buttons(&self) -> &'static [Button] {
         match self.variant {
-            Variant::FreeRace if self.career => &CAREER_RACE,
+            Variant::FreeRace if self.career && self.sponsors.is_some() => &CAREER_RACE,
+            Variant::FreeRace if self.career => &CAREER_RACE[..CAREER_RACE.len() - 1],
             Variant::FreeRace => &FREE_RACE,
             Variant::TestDrive => &TEST_DRIVE,
         }
@@ -548,9 +570,16 @@ impl PauseMenu {
                     }
                     Link::RetireRace => self.confirm(Confirm::RetireRace),
                     Link::QuitToGarage => self.confirm(Confirm::Exit),
+                    Link::SponsorObjectives => self.screen = Screen::Sponsors,
                     Link::Exit => self.confirm(Confirm::FinishTestDrive),
                     Link::InstantReplay => return Some(Command::InstantReplay),
                     Link::GhostCar => {}
+                }
+                None
+            }
+            Screen::Sponsors => {
+                if back {
+                    self.screen = Screen::Main;
                 }
                 None
             }
@@ -825,6 +854,20 @@ impl PauseMenu {
                 .map(|(i, id)| (l(id), String::new(), true, i == self.answer))
                 .collect();
                 view.help = help(true, "default_buttontext_back", None);
+            }
+            Screen::Sponsors => {
+                view.title = l("pause_sponsor_objectives_screen_title");
+                // The original scrolls its list; the panel holds every slot.
+                view.rows = self
+                    .sponsors
+                    .iter()
+                    .flatten()
+                    .map(|s| {
+                        let kind = l(if s.major { "pause_sponsor_objectives_major" } else { "pause_sponsor_objectives_minor" });
+                        (format!("{} ({kind})", s.name), s.objective.clone(), true, false)
+                    })
+                    .collect();
+                view.help = help(false, "default_buttontext_back", None);
             }
             Screen::Options => {
                 view.title = l("pause_options_screen_title");
@@ -1435,7 +1478,8 @@ fn veil(menu: Res<PauseMenu>, mut veils: Query<(&mut BackgroundColor, &mut Visib
     }
 }
 
-const ROWS: usize = 8;
+/// The longest page: Sponsor Objectives with every sponsor slot filled.
+const ROWS: usize = grid_tools::career::state::SPONSOR_SLOTS;
 
 fn spawn(
     mut commands: Commands,
@@ -1879,6 +1923,36 @@ mod tests {
     }
 
     #[test]
+    fn sponsor_objectives_open_from_the_career_menu_only() {
+        let mut menu = PauseMenu::new(Variant::FreeRace, false, true, Options::default());
+        let row = |name: &str, major| SponsorRow { name: name.into(), major, objective: "Finish the race: $3,000".into() };
+        menu.sponsors = Some(vec![row("Lucas Oil", true), row("NOS", false)]);
+        assert_eq!(menu.buttons().len(), FREE_RACE.len(), "Race Day has no sponsors");
+        menu.career = true;
+        menu.step(press(|n| n.pause = true));
+        // The last button of the wrapping list.
+        menu.step(press(|n| n.up = true));
+        assert_eq!(menu.step(press(|n| n.select = true)), None);
+        assert_eq!(menu.screen, Screen::Sponsors);
+        let view = menu.view(&Labels::default());
+        assert_eq!(view.title, "pause_sponsor_objectives_screen_title");
+        assert_eq!(
+            view.rows,
+            [
+                ("Lucas Oil (pause_sponsor_objectives_major)".into(), "Finish the race: $3,000".into(), true, false),
+                ("NOS (pause_sponsor_objectives_minor)".into(), "Finish the race: $3,000".into(), true, false),
+            ]
+        );
+        // Back returns to the main menu, on the same button.
+        assert_eq!(menu.step(press(|n| n.back = true)), None);
+        assert!(menu.open);
+        assert_eq!((menu.screen, menu.buttons()[menu.main].link), (Screen::Main, Link::SponsorObjectives));
+        // A driver offer has no sponsors to show.
+        menu.sponsors = None;
+        assert_eq!(menu.buttons().last().unwrap().link, Link::QuitToGarage);
+    }
+
+    #[test]
     fn free_race_main_menu_order_and_links() {
         let mut menu = PauseMenu::new(Variant::FreeRace, false, true, Options::default());
         assert_eq!(menu.step(Nav::default()), None);
@@ -2133,6 +2207,7 @@ mod tests {
             Link::Settings => "settings",
             Link::RetireRace => "retire_race",
             Link::QuitToGarage => "exit_confirm",
+            Link::SponsorObjectives => "sponsor_objectives",
             Link::Exit => "exit",
             Link::GhostCar => "ghost_car",
         };
@@ -2153,9 +2228,9 @@ mod tests {
                 (id.to_owned(), b.string.to_owned())
             })
             .collect();
-        assert_eq!(&screen("pause_mainmenu_career_race")[..career.len()], career);
-        assert_eq!(screen("pause_mainmenu_driver_offers"), career);
-        assert_eq!(screen("pause_mainmenu_intro_race"), career);
+        assert_eq!(screen("pause_mainmenu_career_race"), career);
+        assert_eq!(screen("pause_mainmenu_driver_offers"), career[..career.len() - 1]);
+        assert_eq!(screen("pause_mainmenu_intro_race"), career[..career.len() - 1]);
         let options = |id: &str| {
             screen(id)
                 .into_iter()
@@ -2238,7 +2313,11 @@ mod tests {
         // Every label exists in the English table.
         let labels = Labels::load(root);
         let language = labels.0.as_ref().unwrap();
-        for id in FREE_RACE.iter().chain(&TEST_DRIVE).map(|b| b.string).chain(
+        for id in FREE_RACE.iter().chain(&TEST_DRIVE).chain(&CAREER_RACE).map(|b| b.string).chain([
+            "pause_sponsor_objectives_screen_title",
+            "pause_sponsor_objectives_major",
+            "pause_sponsor_objectives_minor",
+        ]).chain(
             SOUND
                 .iter()
                 .chain(&SCREEN)

@@ -118,7 +118,7 @@ impl Known {
 
 /// [`Known::misses`] for one body against many packed shapes: the body's
 /// terms are evaluated once. `settings` may differ per shape only in
-/// `contact_capacity` (at most 16) and `sheet_mask`, which the test does
+/// `contact_capacity` (at most [`crate::MAX_CONTACTS_PER_COLLISION`]) and `sheet_mask`, which the test does
 /// not read beyond that bound.
 pub struct MissTest {
     valid: bool,
@@ -129,7 +129,7 @@ pub struct MissTest {
 impl MissTest {
     pub fn new(settings: &Settings, directions: bool, bounds: [V; 2]) -> Self {
         Self {
-            valid: settings.contact_capacity <= 16
+            valid: settings.contact_capacity <= crate::MAX_CONTACTS_PER_COLLISION
                 && settings.candidate_capacity <= 32768
                 && settings.correction_bounds == [f32::MAX; 4]
                 && directions
@@ -233,7 +233,7 @@ fn generate(
     decoded: bool,
     known: Option<&Known>,
 ) -> Result<Option<Generated>, Error> {
-    if settings.contact_capacity > 16
+    if settings.contact_capacity > crate::MAX_CONTACTS_PER_COLLISION
         || settings.candidate_capacity > 32768
         || settings.correction_bounds != [f32::MAX; 4]
         || !(0. ..=1.).contains(&settings.shape_margin)

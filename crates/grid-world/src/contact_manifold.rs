@@ -476,7 +476,7 @@ pub fn calculate(
 
 /// Append to a retained manifold, merging duplicates across prior triangles.
 /// `capacity` is the number of remaining slots; the complete result is bounded
-/// to sixteen contacts. Existing publication metadata belongs to the caller;
+/// to [`crate::MAX_CONTACTS_PER_COLLISION`] contacts. Existing publication metadata belongs to the caller;
 /// merging changes only penetration. Errors preserve the context and input.
 pub fn calculate_append(
     context: &mut Context,
@@ -486,7 +486,8 @@ pub fn calculate_append(
     s: &Settings,
     existing: &[Contact],
 ) -> Result<Output, Error> {
-    if existing.len() > 16 || s.capacity > 16 - existing.len() {
+    let cap = crate::MAX_CONTACTS_PER_COLLISION;
+    if existing.len() > cap || s.capacity > cap - existing.len() {
         return Err(Error("invalid selected manifold capacity"));
     }
     // AE2FA0/B45310 take a normal of any length: a contact's normal can be
@@ -700,7 +701,7 @@ mod tests {
         );
         assert_eq!(context.cached_support(), cache);
         assert_eq!(prior, saved);
-        s.capacity = 16;
+        s.capacity = crate::MAX_CONTACTS_PER_COLLISION;
         assert!(
             calculate_append(
                 &mut context,

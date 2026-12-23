@@ -4,6 +4,7 @@ pub mod carry;
 pub mod data;
 pub mod ebay;
 pub mod field;
+pub mod intro;
 pub mod leaderboard;
 pub mod rules;
 pub mod save;
@@ -193,7 +194,7 @@ mod tests {
             liveries: BTreeMap::new(),
             venues: BTreeMap::from([(1, 6), (2, 6), (3, 7)]),
             named_slots: Vec::new(),
-            legends: BTreeMap::from([(7, vec![50])]),
+            legends: BTreeMap::from([(7, vec![data::EventLegend { driver_id: 50, wins: 2 }])]),
             team_mates: Vec::new(),
             hireable: vec![Hireable {
                 driver_id: 8,
@@ -374,6 +375,30 @@ mod tests {
                 assert_eq!((payout.money(), payout.reputation()), (0, 0));
             }
         }
+    }
+
+    #[test]
+    fn event_wins_climb_the_hall_of_fame() {
+        let cat = tiny();
+        let mut career = founded();
+        let win = [result(&[P, ai(1)]), result(&[P, ai(1)])];
+        let line = |driver_id, wins| state::FameLine { driver_id, wins };
+        let table = |c: &Career| state::hall_of_fame(&cat, 7, c.event_wins.get(&7).copied().unwrap_or(0));
+        assert_eq!(table(&career), [line(Some(50), 2)]);
+        // A lost event does not count.
+        apply_event(&cat, &mut career, 7, &[result(&[ai(1), P]), result(&[ai(1), P])], &plain()).unwrap();
+        assert!(career.event_wins.is_empty());
+        // The first win adds the player, the second overtakes on equal wins,
+        // the third keeps the place.
+        for (wins, moved, first) in [(1, true, Some(50)), (2, true, None), (3, false, None)] {
+            apply_event(&cat, &mut career, 7, &win, &plain()).unwrap();
+            assert_eq!(career.event_wins[&7], wins);
+            assert_eq!(state::hall_of_fame_moved(&cat, 7, wins), moved, "win {wins}");
+            assert_eq!(table(&career)[0].driver_id, first, "win {wins}");
+        }
+        // An event without legends has no table.
+        assert!(state::hall_of_fame(&cat, 99, 5).is_empty());
+        assert!(!state::hall_of_fame_moved(&cat, 99, 1));
     }
 
     #[test]

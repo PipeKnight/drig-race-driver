@@ -14,6 +14,11 @@ A car is lost when it retired, was disqualified, or stalled (above 10 m/s, then 
 its flag. The totals also give the cars out of the race: retired, disqualified or, in a field, below
 half the median distance ("behind", the rule of the F1419-F1492 matrices). A stall alone can be a
 bump the car drives away from. The reference car counts too.
+
+The reference stands in for the player. Without --player-gap it races inside the field, and the race
+manager's scripted mistakes happen close to other cars and more often; --player-gap 130 keeps it that
+many metres behind the last rival, as in the recordings of the original (docs/AI_LIVE_ROWS_2026_12.md
+section 7). Do not compare tables made with different gaps.
 One TSV row per run goes to --out (under local/); traces are deleted unless --keep.
 Runs longer than a minute take the gpu lock: tools/build_lock.ps1 -Gpu -HoldMinutes N py -I ...
 """
@@ -80,6 +85,8 @@ def run(job, a, private):
                GRID_AI_CHARACTERISTICS=str(private / "ai-driver-characteristics.tsv"))
     if not a.no_manager:
         env["GRID_REFERENCE_CAR"] = str(cars - 1)
+        if a.player_gap:
+            env["GRID_REFERENCE_GAP"] = str(a.player_gap)
     cmd = [a.exe, "--route", route, "--subroute", str(sub)]
     if models:
         cmd += ["--cars", models]
@@ -135,6 +142,7 @@ def main():
     p.add_argument("--models", default="", help="STEM[,STEM...] for the grid slots")
     p.add_argument("--each", action="store_true", help="one run per --models car, not one field of them")
     p.add_argument("--no-manager", action="store_true", help="leave the race manager out (no off-line grip)")
+    p.add_argument("--player-gap", type=float, default=0, help="keep the reference car M metres behind the last rival")
     p.add_argument("--laps", type=int, default=2)
     p.add_argument("--ticks", type=int, default=16000)
     p.add_argument("--jobs", type=int, default=8)

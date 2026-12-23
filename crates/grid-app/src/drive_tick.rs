@@ -778,6 +778,7 @@ pub(crate) fn restart(driving: &mut Driving, trial: Option<&mut time_trial::Tria
         }
         opponents.yellow_flag = false;
         opponents.split_times.clear();
+        opponents.pacing.reseed(opponents.ai_seed.base);
         opponents.pacing.reset(&opponents.ai.line, &positions);
         opponents.after_finish = None;
         if let Some(pilot) = &mut opponents.autopilot {

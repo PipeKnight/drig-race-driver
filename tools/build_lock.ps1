@@ -38,7 +38,8 @@ $BuildLockYieldMinutes min that has not started yet lets that gate go first, onc
 Quiet mode, for playing a game while DRIG builds: `-Quiet on [-Hours N]` (default 6 h) keeps every
 DRIG build and test on the efficiency cores (tools\full_speed.ps1), allows one build at a time and
 starts no long gpu run and no -Gpu -Exclusive measurement; a push gate's own short gpu tests still
-run. `-Quiet off` ends it at once. Running holders go on (on the efficiency cores).
+run. Hold limits are three times as long for a run that starts in it. `-Quiet off` ends it at once.
+Running holders go on (on the efficiency cores).
       powershell -NoProfile -File tools\build_lock.ps1 -Quiet on
       powershell -NoProfile -File tools\build_lock.ps1 -Quiet off
 Every lock request also starts tools\full_speed.ps1 when it does not run: it keeps Windows from
@@ -402,6 +403,11 @@ function Set-BuildLockNight([string]$State, [double]$Hours = 0, [int]$Slots = 0)
 
 # Quiet mode (build_lock.ps1 -Quiet on|off): quiet.json with its expiry, or no file. Get returns
 # $null when it is off or expired. The full_speed.ps1 watcher reads the same file.
+# How much longer every time limit is now: 3 in quiet mode (4 slow cores instead of 20 threads; a
+# build that takes 25 min at full speed would reach its 55 min limit), else 1. Enter-BuildLock applies
+# it to the hold limit when it gets the lock, prepush to its step limits.
+$script:BuildLockQuietSlowFactor = 3
+function Get-BuildLockSlowFactor { if (Get-BuildLockQuiet) { $script:BuildLockQuietSlowFactor } else { 1 } }
 function Get-BuildLockQuiet {
     $r = Read-BuildLockFile (Join-Path $script:BuildLockRoot 'quiet.json')
     if (-not $r -or -not $r.until_utc) { return $null }
@@ -1300,6 +1306,9 @@ function Enter-BuildLock {
                     }
                     $acquired = Get-Date
                     $me.started_utc = $acquired.ToUniversalTime().ToString('o')
+                    # Quiet mode runs on the few efficiency cores: every limit is longer there.
+                    $HoldMinutes = $HoldMinutes * (Get-BuildLockSlowFactor)
+                    $me.hold_minutes = $HoldMinutes
                     $deadline = $acquired.AddMinutes($HoldMinutes)
                     $me.deadline_utc = $deadline.ToUniversalTime().ToString('o')
                     # The job first (not yet joined), then the watchdog (outside the job, so a

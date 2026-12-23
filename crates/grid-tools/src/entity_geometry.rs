@@ -332,8 +332,8 @@ impl Props {
     }
 
     /// Contacts against every enabled box whose bounds overlap the body's
-    /// margin-inflated world bounds, in data order, up to `capacity` (<=16 per
-    /// box), each with its box index.
+    /// margin-inflated world bounds, in data order, up to `capacity` (at most
+    /// `MAX_CONTACTS_PER_COLLISION` per box), each with its box index.
     pub fn contacts<'m>(
         &self,
         mesh: impl Into<grid_world::convex_distance::Hull<'m>>,
@@ -389,7 +389,7 @@ impl Props {
             // No room left: the pair keeps its direction (B39500 skips the
             // query at zero capacity).
             if contacts.len() < capacity {
-                let room = (capacity - contacts.len()).min(16);
+                let room = (capacity - contacts.len()).min(grid_world::MAX_CONTACTS_PER_COLLISION);
                 let generated = match &b.shape {
                     Shape::Box(shape) => grid_world::box_contacts::contacts_cached(
                         mesh,

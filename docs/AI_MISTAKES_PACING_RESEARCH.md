@@ -490,20 +490,25 @@ Each tick:
 - `req+0x84` (desired speed) = 0.
 - While not spun (mode +0x77 = 0):
   - full brake `req+0xB2 = 1`;
-  - the steering PID gets Kp, Ki, Kd at +0x18/+0x1C/+0x20 and the limits at +0x24..+0x30;
+  - the steering PID gets Kp, Ki, Kd at +0x18/+0x1C/+0x20 and the limits at +0x24..+0x30.
+    The gains hold for one tick: 0x7978D0 restores the normal ones (cfg+0x220..+0x298)
+    before every drive;
   - grips: fronts (+0x64/+0x68) = crashFrontGrip, rears (+0x6C/+0x70) = crashRearGrip;
   - when |slip angle own+0xD4| > crashSpinAngle·π/180, set +0x77 = 1. Brake, gains and grips
     are then no longer written.
 - Flip, while not finished (+0x76 = 0), once |slip| > crashFlipAngle° or the flip timer
   +0x84 > 0:
-  - if timer < crashFlipTimeout and |roll speed own+0xC8 (double)| < crashMaxRollSpeed:
+  - if timer < crashFlipTimeout and |own+0xC8| < crashMaxRollSpeed:
     `req+0xD0 = 1` and timer += dt;
+  - own+0xC0..+0xCC is the angular velocity in world axes (0x402D20 copies body +0x210), so
+    the "roll speed" is its world Z component whatever the car's heading. The port keeps this.
   - else +0x76 = 1.
 - 0x408710, per AI car:
   - each wheel's AI grip `car+0x1A10+w·0x150` = the request grip (0x776680) × the
     participant grip factor (+0x24, 0x404790; not for the player);
   - 0x98DC60 sets the vehicle inertia factor to crashInertiaFactor while the flip flag is on
-    (drv+0x2DB0, [I] = `req+0xD0`), else 1.0.
+    (drv+0x2DB0, [I] = `req+0xD0`), else 1.0. The factor (car+0x21C0) scales the third
+    component of the inertia in the suspension step.
   - The same function has a player branch: all four player grips = 0.75 (0xDA8440) for
     3.0 s (0xDA8444) under a vfunc +0x20 == 0xCAFE90 condition. [I] Not analysed.
 
@@ -518,9 +523,11 @@ Each tick:
   or 0 when A = 0.
   - `req+0x98` = that offset, and `req+0x9C` = FLT_MAX.
 - PID gains +0x34/+0x38/+0x3C are scheduled by speed between 30 (0xE4D0DC) and 40 m/s from
-  cfg+0x220/+0x234/+0x248 and the constants 2.0/−5.0. [V structure, I exact blend]
-- 0x77CF10 writes no grips. The wobble rear grip 0.3 of AI_AVOID_RECOVERY §4.4 is not set
-  here, and its source stays open.
+  cfg+0x220/+0x234/+0x248 and the constants 2.0/−5.0. [V structure, I exact blend] They are
+  fields of the behaviour itself, and no reader was found, so the port leaves them out [I].
+- 0x77CF10 writes the grips 1.0 (front) and 0.3 (rear, 0xE4D0CC) to the request, but its
+  caller 0x776B80 then copies the grip slots over them on every tick. The 0.3 of
+  AI_AVOID_RECOVERY §4.4 therefore never reaches the car.
 
 **blow_engine 0x401730.**
 - It works on the vehicle's mechanical-damage levels (object 0x996120 = car+0xCDF0, getter
@@ -532,7 +539,12 @@ Each tick:
   - Engine temperature 1 means power 0.7 and cut-out 0.82 at once.
   - Radiator 1 caps the temperature at 0.8, and the temperature then rises at 0.007/s × gain.
 
-visibility_loss: unchanged (0x77E8A0, own+0x140 from 0x645940, [I] tyre smoke).
+- The AI's own damage value own+0x11C is always level 3 of the vehicle (0x401080), so contact
+  damage counts too once the gate is set.
+
+visibility_loss: unchanged (test 0x77E8A0, drive 0x77EDB0, own+0x140 from 0x645940). The value
+is a float of an effects emitter ([I] tyre smoke density). The port's simulation has no such
+value, so the behaviour stays unported.
 
 ## 3. Drafting
 
@@ -656,8 +668,8 @@ B = 0, backwards flag drv+0x316C = 0):
   - If speed > 10 m/s:
     - `D < race_start_distance_2`: **grip factor = race_start_factor_2 (1.25)**;
     - else, if `|curvature| > min_curve_offline`: `lat` = own lateral offset from the
-      racing line (0x40AE90); `assist` = max_assist_inside if `lat·κ ≥ 0` else
-      max_assist_outside [I which is inside]; **grip factor =
+      racing line (0x40AE90); `assist` = max_assist_inside if `lat·κ ≥ 0` (inside) else
+      max_assist_outside; **grip factor =
       1 + clamp(assist·(|lat| − min_off)/(max_off − min_off), 0, assist)**.
   - At ≤ 10 m/s the grip factor is 1.
 - **Grip application** (0x408710, every AI car except the player): for wheel w = 0..3,
@@ -687,7 +699,7 @@ B = 0, backwards flag drv+0x316C = 0):
   - a side flag (`dot(D, own right) < 0`) goes to the race offsets 0x78A4D0 [I use].
   - The **block** test refuses to fire for that car (§5).
 - Removal of unsafe retired cars (0x401CB0): removal_distance_track/crow from the player.
-  Lapping/team-mate yield distances are read elsewhere (not traced).
+  The lapping and team-mate yield distances are read by 0x404860 (AI_CHOREOGRAPHER_PORT.md §2.1).
 
 ### 4.3 Corner speed with A and B (0x792C80) [V]
 
@@ -729,7 +741,8 @@ This answers §8 Q4. §8 itself is left unchanged.
   progress distance with `with_progress` (ai_pacing.rs ≈443–500). The module comment
   (ai_pacing.rs ≈14) still calls the line distance AUTHORED and is stale.
 - Remaining AI-line use: the event ahead window (0x90BEA0) is a track distance on the same
-  route. The port uses `rem_euclid` of the race distances there.
+  route (0x9094F0): 0..length on a circuit, signed and clamped to the length on a
+  point-to-point route. The port follows it since F1716 (`track_ahead`).
 
 **Conveyor configuration** (0x4014B0, struct at manager +0x24):
 
@@ -760,15 +773,17 @@ All the 1.0 defaults are one `movss` of 0xCAF888. The port's comment "stays 0"
   - the car on slot RNG(2n/3, n−1) gets state 1: sleep, then push forward;
   - each then gets a sleep threshold from 0x4027B0.
   - Grid slots are 0-based.
-- Team-mate slots: a participant whose team entry (0x40CE60 map over drv+0x9D8) differs from
-  the player's team and has flag +0x30 gets state 5, and no front/back slots are added for
-  it.
+- Special drivers: a participant whose driver id (drv+0x9D8) is special in the AI manager's
+  map (Ravenwest, or the team mate in his favourite discipline; AI_CHOREOGRAPHER_PORT.md
+  §2.1) gets state 5, and no front/back slots are added for it.
 - Every slot requires participant AI type +0x6C == 1.
 
 **Conveyor update 0x403E20** (per slot, through 0x4041A0):
 - States 1/3: once the race distance exceeds the threshold:
   - 1 → 2 with target place RNG(min_fwd, max_fwd);
-  - 3 → 4 with target place `count − RNG(min_back, max_back) − 1`.
+  - 3 → 4 with target place `count − RNG(min_back, max_back) − 1`. The count covers every participant of
+    the race, the player included: 0x669E80 stores the length (0x9AD030) of the participant list at race+0x218C
+    in the race block, and the participant's +0x10 points to that block (0x401280, holder+0x20) [V].
 - State 2: while the place (vfunc +0x10) is above the target, power (participant +0x20) =
   drv+0x3154 = forwards_multiple. Once reached, → 3 with a new threshold.
 - State 4: the same with backwards_multiple and the backwards flag drv+0x316C. Once reached,
@@ -795,8 +810,8 @@ All the 1.0 defaults are one `movss` of 0xCAF888. The port's comment "stays 0"
   vector). Inside when lat·κ ≥ 0 (+0xC08), else outside (+0xC0C).
   - The side vector and κ come from the same line frame, so the rule needs no sign
     convention.
-  - Which way the side vector points is still [I]. It cancels out unless the port's κ and
-    lateral use different frames.
+  - Which way the side vector points cancels out. The port's `grip_factor` tests the same
+    product with κ and lateral from one frame (F1718).
 - The class rule `fast_higher_classes` is ported (2026-12-10, `faster_class`): B = 1 for a
   car whose class drv+0x2E58 is faster (lower lemans_sort_order) than the player's in a
   fully classed field. The classes come from each car's database `lemans_sort_order`
@@ -827,7 +842,6 @@ All the 1.0 defaults are one `movss` of 0xCAF888. The port's comment "stays 0"
   aborted unless the tick selects the same trigger, event and car.
 
 Not closed statically:
-- the catch-up `user` name of a Normal race (0x90A790 not read);
 - why paced fields have about 4.7× the contacts. Candidates:
   - B = 1 lifting the corner-speed floor (§4.3) for cars just ahead of the player;
   - the race-start grip factor_2 in the opening metres;
@@ -867,8 +881,8 @@ no reference car → no events).
 ### 7.1 Data
 
 - `grid_formats` readers, private-file driven like the existing AI data:
-  - `catchup.xml` configs (§4.1 table; select by an explicit user name, default `rd_3_star`
-    AUTHORED until the mode's name is traced);
+  - `catchup.xml` configs (§4.1 table; select by an explicit user name, the names per mode are in
+    AI_CHOREOGRAPHER_PORT.md §1);
   - `ai_choreographer.xml` set by discipline: manager, conveyer_belt, events, triggers with
     positions.
 - `ai_vehicle_config`: mistakePowerSpinRearGrip, mistakeBrakeLockGrip,
@@ -972,8 +986,8 @@ All of it is data-driven (vehcfg, cfg, choreographer XML, vehicle words) and app
 every track and car.
 
 Status after the port (2026-12-10): items 1, 2, 4, 5 and the spin mode are ported; 8, 10
-and 11 are ported; 9 is ported without the team-mate slots (the port has no teams).
-Items 3, 6 and 7 stay open and are narrowed below the list. Item 12's unit tests exist;
+and 11 are ported; 9 is ported, state 5 since F1718.
+Items 3, 6 and 7 followed later (below the list). Item 12's unit tests exist;
 its race checks are in the row 37/38 log entry.
 
 Row 37, `crates/grid-tools/src/ai_driver.rs` (line numbers as of 2026-12-10; the file is
@@ -1031,19 +1045,16 @@ Spin mode (0x78B1F0 +0x75, ported with item 5): when lost_control activates belo
 crashMinSpeed with the spun test fired and the yaw rate above coSpinSpeed, the drive sets
 all four grips to 1.0 and the reverse request (req+0xAF, `request.reverse`).
 
-Narrowed, not ported:
-- Item 3 (crash PID gains, flip request, inertia factor +0x21C0). The port has no flip
-  request consumer and no writable inertia factor in the vehicle step; both need the
-  vehicle side first. Crash mode keeps the authored full brake with normal steering.
-- Item 6 (blow_tyre on the vehicle). The deflated byte car+0x22E0+w is read by
-  `grid-world` wheel_deformation_state, but only inside a deformation rebuild
-  (`after_geometry_rebuild`), so writing the byte alone would not change the radius until
-  the next impact. It needs a vehicle-side "apply damage state" entry (0x9DE440) that the
-  pacing output can call; until then the failure stays an AI-side flag (grip cut 0.1 on
-  the first failed wheel while lost_control runs).
-- Item 7 (blow_engine levels). Writing car+0xCDF0 +8/+0xC from the race manager is a
-  cross-crate write into the mechanical-damage state owned by the damage work; it is left
-  for that work. `r.damage` still gates the AI behaviours.
+Ported later (row 37):
+- Item 3, crash mode: `ai_driver::crash_drive` (0x77D200) with the gains for one tick, the end
+  of braking above crashSpinAngle, and the flip request. `set_ai_inertia` writes the factor to
+  car+0x21C0 for every AI car on every tick.
+- Item 6, blow_tyre: `source_vehicle::Runtime::blow_tyre` is the damage-state apply 0x9DE440:
+  tyre event, flag car+0x22E0+w, deflated radius, wheel geometry through 0x9BB1E0. The car
+  sinks onto the rim at once.
+- Item 7, blow_engine: `raise_engine_damage` raises car+0xCDF8 (radiator) and +0xCDFC (engine),
+  and the shared mechanical-damage model takes the power from there. The race_damaged and
+  retire tests read car+0xCDFC, so contact damage counts too.
 
 ## 8. Open questions
 
@@ -1053,7 +1064,7 @@ Narrowed, not ported:
    never yield (AI_OVERTAKING §5.1). Remaining readers (scan point, retire-stuck, avoid,
    attempt_overtake oncoming) and status 4 = midnight-touge traffic [I] are listed in §1.
 2. The caller of the car-adapter failure setter 0x40B640 and its link to `wheel+0x7C`.
-3. Which catch-up `user` name a Normal single race passes, and game +0x340.
+3. Settled: the catch-up `user` names (AI_CHOREOGRAPHER_PORT.md §1).
 4. The conveyor slot count, slot setup, 0x4027B0 threshold rule and the place convention
    (0- or 1-based).
 5. own+0x140 / 0x645940 (visibility value) and whether tyre smoke from events feeds it.

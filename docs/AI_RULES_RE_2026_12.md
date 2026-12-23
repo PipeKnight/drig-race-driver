@@ -16,7 +16,7 @@ private in `local/re-cache/`. Port references are to `crates/grid-tools/src/` on
 - The choreographer participant (constructor 0x408C60) holds the following:
   - +4: the vehicle;
   - +8: the driver;
-  - +0x10: the list;
+  - +0x10: the race block (0x401280): +4 number of participants, the player included (0x669E80);
   - +0x14: the progress tracker record (0x90D820);
   - +0x18: the race-manager entry of the vehicle (0x908EC0: the 0xC08-byte entry at manager
     +0x68 + i·0xC08 whose +0x78 is the vehicle; vtable 0xD0E898);

@@ -45,6 +45,10 @@ pub(crate) fn install_player_screens(
         pause_menu::initial_options(profile, Some(&actions)),
     );
     menu.career = career_result.is_some();
+    menu.sponsors = career_result
+        .as_deref()
+        .and_then(std::path::Path::parent)
+        .and_then(|dir| career_screen::pause_sponsors(dir, root));
     // The original autosaves its profile when a settings screen is
     // left (docs/PAUSE_MENU.md).
     menu.save_to = Some(settings::data_dir().join("settings.ini"));
@@ -70,7 +74,7 @@ pub(crate) fn install_player_screens(
     // The race HUD names the drivers the event's roster put on the
     // grid; a profile alias keeps its place (docs/SERIES.md "Grid fill").
     if let Some(opponents) = driving.opponents.as_mut() {
-        for (car, name) in opponents.names.iter_mut().enumerate().skip(1) {
+        for (car, name) in opponents.names.iter_mut().enumerate() {
             if let Some(roster_name) = roster.name(car) {
                 *name = roster_name.to_owned();
             }
@@ -153,8 +157,9 @@ pub(crate) fn install_player_screens(
     let race_day_freestyle = race_day_drift && profile.discipline.as_deref() == Some("drift_freestyle");
     let field_presentation = standard_grid || race_day_derby || (race_day && midnight);
     post_race::install(app, variant, field_presentation || race_day_touge || race_day_freestyle, results_mode);
-    app.world_mut().resource_mut::<post_race::PostRace>().race_day_drift_gp =
-        race_day && profile.discipline.as_deref() == Some("drift_grand_prix");
+    let mut post = app.world_mut().resource_mut::<post_race::PostRace>();
+    post.race_day_drift_gp = race_day && profile.discipline.as_deref() == Some("drift_grand_prix");
+    post.player_name = profile.player_name.clone();
     if field_presentation {
         match post_race::ResultsCamera::load(
             root, route, driving.runtime.track(), format!("slot_{player_slot:02}").as_bytes(),

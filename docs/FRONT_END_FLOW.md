@@ -555,8 +555,33 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   - head-to-head → the drift intro; intro mode → the race without the camera.
   `race_intro` links `complete` → `pan_frame_delay`, `loop` → `restart_race`, and
   `force_exit`.
-- **Shot walker `0x5977B0`.** The speech nomination (above) yields an ordered list
-  of grid slots. For entry i the walker takes d = slot(i) − slot(i−1):
+- **Which car, and why** (`0x6B9AD0`, `0x6AEB50`) [D]. A race fills up to 14
+  records, each a car with a speech event (names at `0xDB4F70`, events at
+  `0xDB4FA8`):
+
+  | # | record | event | car |
+  |---|---|---|---|
+  | 0 | KeyTeamDriver | `AIgridQuick` | last car of a `key` team |
+  | 1 | DriverInPole | `AIgridExpectation` | slot 0 |
+  | 2 | LastRaceWinner | `AIgridPrevious` | winner of the race before |
+  | 3 | EventLeader | `AIgridLeader` | most points, not in the first race |
+  | 4 | EventChallenger | `AIgridPreviousGood` | last race only: second behind a sole leader who cannot be shown |
+  | 5 | LastSeasonChampion | `AIgridChamp` | any unnamed car, from a random start |
+  | 6–8 | CircuitFavourite, OnForm, ReturnToForm | `AIgridCircuit`, `AIgridOnForm`, `AIgridReturnForm` | first unnamed cars from the front |
+  | 9 | Underperformer | `AIgridUnderAch` | first unnamed car from the back |
+  | 10 | DriverOfferRival | `AIgridDriverOfferRival` | the offer's objective team |
+  | 11, 12 | DriverOfferPlayerNoDamage, -Position | `PlayergridDriverOfferNoDamage`, `PlayergridDriverOfferPosition` | the player |
+  | 13 | KeyRavenWestDriver | `Ravenwest_intro` | first race only: last car of the `primary_key` team |
+
+  A car can be shown (`0x6AD730`) when the AI drives it, it is not the team mate, it is
+  of the player's class (Endurance only) and it was not the car shown before the
+  previous race (the last race ignores this). The order of choice: record 13; in a
+  driver offer the record of its objective, else nobody; in the last race of an event
+  record 3, then 4; otherwise a random one of the distinct cars.
+  **The queue length is always 1** (`0x6AEB66`, the only write besides the
+  constructor's 0), so an intro shows one car.
+- **Shot walker `0x5977B0`.** Dead in retail: it acts only for 0 < i < the queue
+  length. For entry i it would take d = slot(i) − slot(i−1):
 
   | d | shot |
   |---|---|
@@ -584,7 +609,10 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   (the speech has finished or 3 s have passed) and the look has lasted longer than
   `minimum_look_duration`. A pending speech starts once its bank is loaded
   (otherwise it logs "speech not loaded yet" and waits). `min_time_between_looks`
-  is never read.
+  is never read. With one car the look ends the intro (+0xA4): after more than
+  `minimum_look_duration` (3 s) and the end of the line. The 3 s limit (+0x64) counts
+  only while a speech is pending, and a line counts as over after 10 s (+0xE0). The
+  dolly's own `end` cue ends the intro too. The camera never recentres.
 - **Parameters `0x57D9B0`** (`StateRaceIntro` fields): +0x5C `locked_timestep`,
   +0x60 `slow_motion_fraction`, +0x68 glyph height, +0x70 `minimum_look_duration`,
   +0x74/+0x78 max/min zoom, +0x7C `random_zoom_rate`, +0x80 `zoom_speed`,
@@ -613,10 +641,15 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   (`0xCD79A0`), switch to `C.in_game_cameras`, call the speech hook `0x996200`, run
   the Shibuya case `0x644E10`, and stop the stop-flag voices (`0x470EA0`,
   AUDIO_RESEARCH §51).
-- [I] The intro's focus car is whichever slot the walker is looking at; the speech
-  nomination therefore drives it. The port's "first car of the same class"
-  placeholder (`main.rs`, `RevealGrid::focus_car`) is replaced by the walker's
-  current entry once the nomination is ported (row 380).
+- **Port ([F1709](../log/F1709.md)).** The career screen chooses
+  the car (`career::intro::choose`) and writes it to the race profile as
+  `career_introduces = CAR EVENT`; the grid intro looks at that car, speaks the line as
+  the look begins and hands over by the rules above. Every race's draw follows from the
+  event's drawn field, so the car of the race before is known without saving it.
+  `reveal/zoom.rs` narrows the view from `reveal_end` to the hand-over. [I] The car list
+  is taken to be in grid order (it matters for ties and records 0 and 13). The
+  introduced car's name panel (`C.pre_race_info_1`, `0x58C150`) is row
+  580.
 
 - [V] `StateLoadingScreenSelect` (vtable 0xCD8DE0, GetType 0x5A3FE0). Its enter method 0x57BCC0
   chooses the link. `standings` (string 0xCD8E1C) is chosen only when the **previous loading phase**
@@ -653,7 +686,8 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
     `teammate_sponsor_update` → `loading_stat_screen`; `none` → `loading_stat_screen`).
     The `stats` link goes straight to `loading_stat_screen`, so the three extra pages
     only follow the standings. The garage entries (`initial_*` and `skip_initial_*`)
-    match; the race-entry copy was not compared node by node.
+    match, and so does the race-entry copy (`c_enter_race_*`). `c_exit_fe_*` ends in
+    `c_exit_rewards_enter` instead of `loading_stat_screen`.
   - Screens (states.bin): `hof_reward` is `ScreenHallOfFame` (glyph `hall_of_fame`);
     `player_sponsor_update` and `teammate_sponsor_update` are
     `ScreenSponsorObjectivesUpdate` (glyphs `sponsors_objective` and
@@ -666,9 +700,30 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
     (+0x54 vector, 32-byte entries) has a non-zero first field and a zero second
     field; the career event handle at game+0x128 resolves (`0x4D1DB0`) to a record
     whose +0x10 is 1 (`0x4CB270` → `0x5F63C0`); that handle's state +0x78 is not 4
-    (`0x4CAF90`); and its byte +0x81 is set (`0x4CAFB0`). [I] The record is the
-    event's Hall of Fame entry and +0x81 says it was earned now; the field meanings
-    are not traced.
+    (`0x4CAF90`); and its byte +0x81 is set (`0x4CAFB0`).
+  - Hall of Fame record [D]: the event record's vector (+0x10..+0x14, entries of 0x14
+    bytes: id, first name, surname, wins, flag; at most 6) lists the event's legends.
+    `0x611290` fills it from `event_legend` (`driver_id`, `event_id`, `event_wins`; five
+    rows for each of 51 events, none for head-to-heads and the four Le Mans series
+    events). Flag 1 is the player's own entry, added at the first win (`0x6111B0`,
+    `0x60B550`). `0x611580`, called by the reward routines of own events when the player
+    won, sorts by wins with the player first among equals (`0x622910`), takes the
+    player's place (`0x5F9B40`), adds the win, sorts again and sets +0x81 when the place
+    changed. So the page shows after a win that moved the player, and always after the
+    first one. State 4 is the Le Mans tier. The save keeps the player's wins per event
+    (`0x601330`, `0x611690`).
+  - Hall of Fame rows (`0x5136F0`) [D]: the first five entries with position, flag,
+    driver, team and wins (in the `points` column). The player at place six is not shown.
+  - Sponsor pages (fill `0x54E580`, update `0x53EB80`) [D]: the last race's report
+    (`0x4EC9A0`) holds, for each placed sponsor, the major flag, whether the player and
+    the team mate met the objective, and the reward (`0x642570`, doubled for the major
+    slot). Each of the eight gadgets shows the logo `<sponsor.file_string>_%d`, the money
+    or `sponsor_objective_failed_report`, a tick or a cross, and `pill` (met) or `pill01`
+    (missed). The gadgets turn up in the order 0, 2, 4, 6, 1, 3, 5, 7 (`0xCC3CF4`), each
+    after a pause of `spin_pause_time`, with `show_reward_passed` or `_failed` (0.2 s);
+    its end adds the money to the total. Select leaves only after the last one. The
+    enter and exit events are `enter_%d_line` and `exit_%d_line` with the number of
+    sponsors rounded up to pairs (`0x523080`).
   - `sponsors_decision` (`StateSponsorsDecision`, vtable `0xCDB370`, link getter
     `0x597020`): `exists` unless the event is a career driver offer (`0x4CA640`
     and byte +0x1C), unless `0x58A080` finds the player's vehicle in
@@ -970,8 +1025,15 @@ placements using the accepted classification: drivers, then teams, each with a 1
 and Select to continue. It then proceeds through facts into the race. Race exit adds the pending
 classification to a read-only standings snapshot before Career consumes it; after the tables it does not repeat the driver list
 in the rewards. Race Day, driver offers and head-to-heads skip the standings. The shipped
-Drift GP/touge stage predicate and the optional Hall of Fame, sponsor and teammate loading
-pages are traced in §3 ("Loading standings extras"); they are not ported (rows 382, 383).
+Drift GP/touge stage predicate is not ported (row 575).
+
+After the two tables follow, on both routes, the pages of §3 ("Loading standings extras"): the Hall of
+Fame when this win ended the event and moved the player in its list, the sponsors' verdict on the last
+race, and the same for the team mate when they raced. The career save counts the player's wins per event
+(`event_win EVENT WINS`); older saves start at none, so the first win after an update counts as the first.
+The sponsor pages use the authored gadgets, enter and exit events, reveal order and timing; the dust,
+shake, sounds and counting are row 574. `career_loading page=` in the
+log names each page.
 
 Non-final ordinary events offer both **Retire from Race** and **Retire from
 Event**. The first classifies the current round as a DNF, and Results Continue

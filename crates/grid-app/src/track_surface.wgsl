@@ -3,27 +3,15 @@
     pbr_fragment::pbr_input_from_standard_material,
     mesh_view_bindings::view,
 }
+#ifdef BINDLESS
+#import bevy_pbr::mesh_bindings::mesh
+#import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_2d, bindless_textures_2d_array}
+#endif
 #ifdef PREPASS_PIPELINE
 #import bevy_pbr::{prepass_io::{VertexOutput, FragmentOutput}, pbr_deferred_functions::deferred_output}
 #else
 #import bevy_pbr::{forward_io::{VertexOutput, FragmentOutput}, pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing}}
 #import bevy_pbr::{pbr_types::{PbrInput, STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT}, mesh_view_bindings::lights, mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT, mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT, shadows::fetch_directional_shadow}
-#endif
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var first: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(101) var first_sampler: sampler;
-@group(#{MATERIAL_BIND_GROUP}) @binding(102) var second: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(103) var second_sampler: sampler;
-@group(#{MATERIAL_BIND_GROUP}) @binding(104) var macro_map: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(105) var macro_sampler: sampler;
-@group(#{MATERIAL_BIND_GROUP}) @binding(106) var skids: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(107) var skid_sampler: sampler;
-#ifdef GRID_TRACK_SAVED_REFLECTION
-@group(#{MATERIAL_BIND_GROUP}) @binding(114) var saved_reflection: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(115) var saved_reflection_sampler: sampler;
-#endif
-#ifdef GRID_TRACK_SCREEN_AO
-@group(#{MATERIAL_BIND_GROUP}) @binding(116) var screen_ao: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(117) var screen_ao_sampler: sampler;
 #endif
 struct SurfaceUniforms {
     scales: vec4<f32>,
@@ -45,7 +33,52 @@ struct SurfaceUniforms {
     infield_fog: vec4<f32>,
     reflection_scales: vec4<f32>,
 }
+#ifdef BINDLESS
+// One index per binding 100..117 of SurfaceBindings (track_surface.rs).
+struct SurfaceIndices {
+    first: u32,
+    first_sampler: u32,
+    second: u32,
+    second_sampler: u32,
+    macro_map: u32,
+    macro_sampler: u32,
+    skids: u32,
+    skid_sampler: u32,
+    data: u32,
+    normal: u32,
+    normal_sampler: u32,
+    ao_atlas: u32,
+    ao_volumes: u32,
+    infield: u32,
+    reflection: u32,
+    reflection_sampler: u32,
+    screen_ao: u32,
+    screen_ao_sampler: u32,
+}
+@group(#{MATERIAL_BIND_GROUP}) @binding(120) var<storage> surface_indices: array<SurfaceIndices>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(121) var<storage> surface_data: array<SurfaceUniforms>;
+// fragment() sets these first.
+var<private> slots: SurfaceIndices;
+var<private> surface: SurfaceUniforms;
+#else
+@group(#{MATERIAL_BIND_GROUP}) @binding(100) var first: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(101) var first_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(102) var second: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(103) var second_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(104) var macro_map: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(105) var macro_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(106) var skids: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(107) var skid_sampler: sampler;
+#ifdef GRID_TRACK_SAVED_REFLECTION
+@group(#{MATERIAL_BIND_GROUP}) @binding(114) var saved_reflection: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(115) var saved_reflection_sampler: sampler;
+#endif
+#ifdef GRID_TRACK_SCREEN_AO
+@group(#{MATERIAL_BIND_GROUP}) @binding(116) var screen_ao: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(117) var screen_ao_sampler: sampler;
+#endif
 @group(#{MATERIAL_BIND_GROUP}) @binding(108) var<uniform> surface: SurfaceUniforms;
+#endif
 // The infield lighting terms after the shared timeline sample is applied
 // (track_surface.rs SharedInfieldLight). Each material keeps its own
 // specular scale and its own weight sign, which follows its colour maps.
@@ -71,7 +104,44 @@ struct SharedInfield {
     phong_light: vec4<f32>,
     phong_direction: vec4<f32>,
 }
+#ifdef BINDLESS
+// Every material indexes the same shared buffer.
+@group(#{MATERIAL_BIND_GROUP}) @binding(123) var<storage> surface_infield: binding_array<SharedInfield>;
+var<private> shared_infield: SharedInfield;
+#else
 @group(#{MATERIAL_BIND_GROUP}) @binding(113) var<storage, read> shared_infield: SharedInfield;
+#endif
+#endif
+#ifdef BINDLESS
+fn sample_first(uv: vec2<f32>, bias: f32) -> vec4<f32> {
+    return textureSampleBias(bindless_textures_2d[slots.first],
+        bindless_samplers_filtering[slots.first_sampler], uv, bias);
+}
+fn sample_second(uv: vec2<f32>, bias: f32) -> vec4<f32> {
+    return textureSampleBias(bindless_textures_2d[slots.second],
+        bindless_samplers_filtering[slots.second_sampler], uv, bias);
+}
+fn sample_macro(uv: vec2<f32>, bias: f32) -> vec4<f32> {
+    return textureSampleBias(bindless_textures_2d[slots.macro_map],
+        bindless_samplers_filtering[slots.macro_sampler], uv, bias);
+}
+fn sample_skids(uv: vec2<f32>, bias: f32) -> vec4<f32> {
+    return textureSampleBias(bindless_textures_2d[slots.skids],
+        bindless_samplers_filtering[slots.skid_sampler], uv, bias);
+}
+#else
+fn sample_first(uv: vec2<f32>, bias: f32) -> vec4<f32> {
+    return textureSampleBias(first, first_sampler, uv, bias);
+}
+fn sample_second(uv: vec2<f32>, bias: f32) -> vec4<f32> {
+    return textureSampleBias(second, second_sampler, uv, bias);
+}
+fn sample_macro(uv: vec2<f32>, bias: f32) -> vec4<f32> {
+    return textureSampleBias(macro_map, macro_sampler, uv, bias);
+}
+fn sample_skids(uv: vec2<f32>, bias: f32) -> vec4<f32> {
+    return textureSampleBias(skids, skid_sampler, uv, bias);
+}
 #endif
 var<private> infield: InfieldTerms;
 fn infield_terms() -> InfieldTerms {
@@ -112,9 +182,41 @@ fn phong_direction() -> vec3<f32> {
     return surface.phong_direction.xyz;
 }
 #ifdef GRID_TRACK_SOURCE_NORMAL
+#ifndef BINDLESS
 @group(#{MATERIAL_BIND_GROUP}) @binding(109) var source_normal: texture_2d<f32>;
 #ifdef GRID_TRACK_NORMAL_SAMPLER
 @group(#{MATERIAL_BIND_GROUP}) @binding(110) var normal_sampler: sampler;
+#endif
+#endif
+#ifdef GRID_TRACK_NORMAL_SAMPLER
+#ifdef BINDLESS
+fn sample_normal(uv: vec2<f32>, bias: f32) -> vec4<f32> {
+    return textureSampleBias(bindless_textures_2d[slots.normal],
+        bindless_samplers_filtering[slots.normal_sampler], uv, bias);
+}
+#else
+fn sample_normal(uv: vec2<f32>, bias: f32) -> vec4<f32> {
+    return textureSampleBias(source_normal, normal_sampler, uv, bias);
+}
+#endif
+#else
+#ifdef BINDLESS
+fn sample_normal_first(uv: vec2<f32>, bias: f32) -> vec4<f32> {
+    return textureSampleBias(bindless_textures_2d[slots.normal],
+        bindless_samplers_filtering[slots.first_sampler], uv, bias);
+}
+fn sample_normal_macro(uv: vec2<f32>, bias: f32) -> vec4<f32> {
+    return textureSampleBias(bindless_textures_2d[slots.normal],
+        bindless_samplers_filtering[slots.macro_sampler], uv, bias);
+}
+#else
+fn sample_normal_first(uv: vec2<f32>, bias: f32) -> vec4<f32> {
+    return textureSampleBias(source_normal, first_sampler, uv, bias);
+}
+fn sample_normal_macro(uv: vec2<f32>, bias: f32) -> vec4<f32> {
+    return textureSampleBias(source_normal, macro_sampler, uv, bias);
+}
+#endif
 #endif
 #endif
 
@@ -136,8 +238,16 @@ struct VehicleAoVolume {
     fade_ts: vec4<f32>,
     fade_bytes: vec4<u32>,
 }
+#ifdef BINDLESS
+// naga accepts binding arrays of structs only.
+struct VehicleAoVolumes {
+    items: array<VehicleAoVolume, 20>,
+}
+@group(#{MATERIAL_BIND_GROUP}) @binding(122) var<storage> surface_ao_volumes: binding_array<VehicleAoVolumes>;
+#else
 @group(#{MATERIAL_BIND_GROUP}) @binding(111) var dynamic_ao_atlas: texture_2d_array<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(112) var<storage, read> dynamic_ao_volumes: array<VehicleAoVolume, 20>;
+#endif
 
 // Bilinear clamp on a 2x4 texture. Only the two outer rows can darken;
 // both interior rows stay white even when a wheel is displaced.
@@ -153,16 +263,29 @@ fn vehicle_fade(uv: vec2<f32>, bytes: u32) -> f32 {
 
 fn vehicle_ao(world_position: vec4<f32>) -> f32 {
     var result = 1.0;
+#ifdef BINDLESS
+    let inset = 0.5 / vec2<f32>(textureDimensions(bindless_textures_2d_array[slots.ao_atlas]));
+#else
     let inset = 0.5 / vec2<f32>(textureDimensions(dynamic_ao_atlas));
+#endif
     for (var i = 0u; i < 20u; i += 1u) {
+#ifdef BINDLESS
+        let volume = surface_ao_volumes[slots.ao_volumes].items[i];
+#else
         let volume = dynamic_ao_volumes[i];
+#endif
         if volume.controls.y > 0.0 {
             let uvh = vec3(dot(volume.u, world_position), dot(volume.v, world_position),
                 dot(volume.height, world_position));
             if all(uvh >= vec3(0.0)) && all(uvh <= vec3(1.0)) {
                 let uv = clamp(uvh.xy, inset, 1.0 - inset);
+#ifdef BINDLESS
+                let atlas = textureSampleLevel(bindless_textures_2d_array[slots.ao_atlas],
+                    bindless_samplers_filtering[slots.first_sampler], uv, i32(volume.controls.x), 0.0).r;
+#else
                 let atlas = textureSampleLevel(dynamic_ao_atlas, first_sampler, uv,
                     i32(volume.controls.x), 0.0).r;
+#endif
                 let falloff = smoothstep(0.0, 1.0, abs(uvh.z * 2.0 - 1.0));
                 let shaped = mix(pow(atlas, 1.0 + 5.0 * falloff), 1.0, falloff * falloff);
                 let fade = vehicle_fade(uvh.xy * volume.fade_ts.xy + volume.fade_ts.zw, volume.fade_bytes.x);
@@ -264,6 +387,13 @@ fn fragment(
     @location(11) source_binormal: vec3<f32>,
 #endif
 ) -> FragmentOutput {
+#ifdef BINDLESS
+    slots = surface_indices[mesh[in.instance_index].material_and_lightmap_bind_group_slot & 0xffffu];
+    surface = surface_data[slots.data];
+#ifdef GRID_SHARED_INFIELD
+    shared_infield = surface_infield[slots.infield];
+#endif
+#endif
     infield = infield_terms();
     var pbr = pbr_input_from_standard_material(in, is_front);
     let reflective_base = surface.rgb_filter.z > 0.0 && infield.direction.w > 0.0;
@@ -274,12 +404,12 @@ fn fragment(
     // DXT5nm uses A/G, with positive reconstructed Z. Both vectors are
     // authored; they can legitimately be parallel or vary independently.
 #ifdef GRID_TRACK_NORMAL_SAMPLER
-    let xy = textureSampleBias(source_normal, normal_sampler, in.uv, mip_bias).ag * 2.0 - 1.0;
+    let xy = sample_normal(in.uv, mip_bias).ag * 2.0 - 1.0;
 #else
     // Both samples occur before selection to keep implicit derivatives uniform.
     // Reflective normal and macro use the same repeat/trilinear/2× sampling.
-    let ordinary_xy = textureSampleBias(source_normal, first_sampler, in.uv, mip_bias).ag;
-    let reflective_xy = textureSampleBias(source_normal, macro_sampler, in.uv, mip_bias).ag;
+    let ordinary_xy = sample_normal_first(in.uv, mip_bias).ag;
+    let reflective_xy = sample_normal_macro(in.uv, mip_bias).ag;
     let xy = select(ordinary_xy, reflective_xy, reflective_base) * 2.0 - 1.0;
 #endif
     normal_offset = xy;
@@ -305,9 +435,9 @@ fn fragment(
             uv = p.xy;
         }
     }
-    let a = textureSampleBias(first, first_sampler, uv, mip_bias);
-    let b = textureSampleBias(second, second_sampler, uv, mip_bias);
-    let macro_sample = textureSampleBias(macro_map, macro_sampler, in.uv_b, mip_bias);
+    let a = sample_first(uv, mip_bias);
+    let b = sample_second(uv, mip_bias);
+    let macro_sample = sample_macro(in.uv_b, mip_bias);
     // RGB-only speed low-pass BEFORE reconstruction. Keep original filtered alpha
     // for source F0, and leave macro colour, marks and skid weights untouched.
     var first_rgb = a.rgb;
@@ -315,12 +445,12 @@ fn fragment(
     let road_bits = u32(surface.sampling.w);
     if surface.sampling.z > 0.0 && surface.rgb_filter.x > 0.0 {
         if (road_bits & 1u) != 0u {
-            let filtered = textureSampleBias(first, first_sampler, uv, mip_bias + surface.sampling.z).rgb;
+            let filtered = sample_first(uv, mip_bias + surface.sampling.z).rgb;
             first_rgb = filtered;
             if surface.rgb_filter.x < 1.0 { first_rgb = mix(a.rgb, filtered, surface.rgb_filter.x); }
         }
         if (road_bits & 2u) != 0u {
-            let filtered = textureSampleBias(second, second_sampler, uv, mip_bias + surface.sampling.z).rgb;
+            let filtered = sample_second(uv, mip_bias + surface.sampling.z).rgb;
             second_rgb = filtered;
             if surface.rgb_filter.x < 1.0 { second_rgb = mix(b.rgb, filtered, surface.rgb_filter.x); }
         }
@@ -341,16 +471,22 @@ fn fragment(
     }
     let skid_a_uv = vec2(in.uv_b.x * surface.scales.z, in.uv_b.y * surface.scales.x) + surface.scales.w;
     let skid_b_uv = vec2(-in.uv_b.x * surface.scales.z, in.uv_b.y * surface.scales.y) + surface.controls.x;
-    let skid_a = textureSampleBias(skids, skid_sampler, skid_a_uv, mip_bias).r
+    let skid_a = sample_skids(skid_a_uv, mip_bias).r
         * in.color.a * select(2.0, 1.0, reflective_base) * surface.controls.y;
-    let skid_b = textureSampleBias(skids, skid_sampler, skid_b_uv, mip_bias).r * in.color.a * surface.controls.y;
+    let skid_b = sample_skids(skid_b_uv, mip_bias).r * in.color.a * surface.controls.y;
 #ifndef PREPASS_PIPELINE
     var contact = 1.0;
 #ifdef GRID_TRACK_SCREEN_AO
     if lights.road_screen_owner != 0u {
         // Sample at the undistorted scene pixel, independent of reflection UVs.
+#ifdef BINDLESS
+        let ao_uv = road_contact_uv(in.position.xy, textureDimensions(bindless_textures_2d[slots.screen_ao]));
+        contact = textureSampleLevel(bindless_textures_2d[slots.screen_ao],
+            bindless_samplers_filtering[slots.screen_ao_sampler], ao_uv, 0.0).r;
+#else
         let ao_uv = road_contact_uv(in.position.xy, textureDimensions(screen_ao));
         contact = textureSampleLevel(screen_ao, screen_ao_sampler, ao_uv, 0.0).r;
+#endif
     }
 #else
 #ifdef GRID_TRACK_DYNAMIC_AO
@@ -379,7 +515,12 @@ fn fragment(
             let clip = view.clip_from_world * vec4(in.world_position.xyz, 1.0);
             let uv = clip.xy / clip.w * vec2(0.5, -0.5) + 0.5 - 0.5 / view.viewport.zw;
             let distorted_uv = uv + normal_offset * surface.reflection_scales.y;
+#ifdef BINDLESS
+            let reflected = textureSampleLevel(bindless_textures_2d[slots.reflection],
+                bindless_samplers_filtering[slots.reflection_sampler], distorted_uv, 0.0).rgb;
+#else
             let reflected = textureSampleLevel(saved_reflection, saved_reflection_sampler, distorted_uv, 0.0).rgb;
+#endif
             let angle = max(1.0 - dot(pbr.V, pbr.N), 0.0);
             let fresnel = mix(surface.phong.y, surface.phong.z, saturate(pow(angle, surface.phong.w)));
             source += reflected * (surface.reflection_scales.x * layer.a * fresnel);

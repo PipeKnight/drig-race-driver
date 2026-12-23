@@ -41,12 +41,13 @@ with `tools/validate_binxml.py`'s decoder, string scans made with `tools/scan_st
 
 Timed events outside Career (races with or without opponents) use **free race**.
 Free practice has no closer original event than the **test drive** [I].
-Career races use the six visible actions from the unsponsored menu. **Quit to Garage**
+Career races of the player's own team have all seven actions, driver offers the first six.
+**Quit to Garage**
 uses `exit_race_confirm` (default Yes); No or Back keeps the race paused, and Yes
 returns to Main without collecting the current round. GRID World then offers Resume.
 [O] This route was observed between the two rounds of Bay Bridge Trophy, including
 Resume after restarting the game: [front-end flow](FRONT_END_FLOW.md).
-The Sponsor Objectives page remains open work. The asset test
+The asset test
 `menus_match_the_original_states_file` compares links, strings and order with `states.bin` [V].
 
 All main menus have the same overlay [D]: select `default_buttontext_select`, back
@@ -124,6 +125,15 @@ Leaving a settings screen autosaves the profile (`*_st_*_autosave`) [D].
   - Changes apply at once. Button3 (Undo) restores the values the screen was entered with.
   - Starting values come from `[sound] effects` and `[osd] lap_timer`/`position`/`minimap`/`dials`/`speed_units`
     (docs/SETTINGS.md) and from the live input calibration.
+- **Sponsor Objectives** (career races of the own team): the sponsors on the car in slot order, the
+  major one first, each with its kind, its objective and its money per race. Back returns to the menu.
+  - [D] The original's `pause_sponsor_objectives` (`ScreenPauseSponsorObjectives`, fill 0x54CFA0)
+    lists only occupied slots (0x4CB690). `header` is the sponsor's name (0x4CB350), `subheader`
+    `pause_sponsor_objectives_major` or `_minor`, `discipline` "objective: money" from
+    `sponsor_objective_type.type_string_id` with `[POSITION]` = `objective_details` (0x4D2B70) and
+    `money_reward` (0x4E1F80). The money is the plain reward, although the major sponsor pays double.
+  - The original scrolls the list; the port's panel holds all eight slots. No code was found that
+    hides the button without sponsors, so the page can be empty.
 - **Instant Replay** (F360, docs/REPLAY.md): the last 10 s with the replay controls and cameras;
   the menu stays open underneath and shows again on Replay Exit.
 - **Steering Linearity** (Advanced, F481) is a slider of 20 steps (5 %), matching the option's

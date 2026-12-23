@@ -1,15 +1,20 @@
 // Crowd tint and the route's encoded lighting for distant spectator cards.
 #import bevy_pbr::{forward_io::{VertexOutput,FragmentOutput},pbr_fragment::pbr_input_from_standard_material,pbr_functions::{apply_pbr_lighting,main_pass_post_lighting_processing,alpha_discard}}
 #import bevy_pbr::mesh_view_bindings::view
+#ifdef BINDLESS
+#import bevy_pbr::mesh_bindings::mesh
+#import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_2d}
+#else
 #ifdef GRID_CROWD_STANDING_TAG
 #import bevy_pbr::mesh_bindings::mesh
 #endif
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var tint_map:texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(101) var tint_sampler:sampler;
-@group(#{MATERIAL_BIND_GROUP}) @binding(102) var<uniform> colour0:vec4<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(103) var<uniform> colour1:vec4<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(104) var<uniform> colour2:vec4<f32>;
+#endif
 
+struct TintColours {
+    colour0: vec4<f32>,
+    colour1: vec4<f32>,
+    colour2: vec4<f32>,
+}
 struct BillboardLight {
     sun: vec4<f32>,
     back: vec4<f32>,
@@ -17,9 +22,29 @@ struct BillboardLight {
     direction: vec4<f32>,
     fog: vec4<f32>,
 }
-@group(#{MATERIAL_BIND_GROUP}) @binding(105) var<uniform> billboard_light: BillboardLight;
+#ifdef BINDLESS
+// One index per binding 100..106 of Tint (crowd_preview.rs); 103 and 104 are free.
+struct TintIndices {
+    map: u32,
+    map_sampler: u32,
+    colours: u32,
+    free0: u32,
+    free1: u32,
+    light: u32,
+    palettes: u32,
+}
+@group(#{MATERIAL_BIND_GROUP}) @binding(120) var<storage> tint_indices: array<TintIndices>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(121) var<storage> tint_colours: array<TintColours>;
+// Every card or body material indexes the shared buffer of its family.
+@group(#{MATERIAL_BIND_GROUP}) @binding(122) var<storage> tint_light: binding_array<BillboardLight>;
+#else
+@group(#{MATERIAL_BIND_GROUP}) @binding(100) var tint_map:texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(101) var tint_sampler:sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(102) var<uniform> tint_colours: TintColours;
+@group(#{MATERIAL_BIND_GROUP}) @binding(105) var<uniform> tint_light: BillboardLight;
 #ifdef GRID_CROWD_PALETTES
 @group(#{MATERIAL_BIND_GROUP}) @binding(106) var standing_palettes: texture_2d<f32>;
+#endif
 #endif
 
 fn display_to_linear(display: vec3<f32>) -> vec3<f32> {
@@ -77,6 +102,14 @@ fn owner_output(colour: vec4f, owner: u32) -> CardOutput {
 @fragment
 fn fragment(in:VertexOutput,@builtin(front_facing) front:bool)->CardOutput{
     var surface_in = in;
+#ifdef BINDLESS
+    let slots = tint_indices[mesh[in.instance_index].material_and_lightmap_bind_group_slot & 0xffffu];
+    let colours = tint_colours[slots.colours];
+    let billboard_light = tint_light[slots.light];
+#else
+    let colours = tint_colours;
+    let billboard_light = tint_light;
+#endif
 #ifdef GRID_CROWD_STANDING_TAG
     let standing_tag = mesh[in.instance_index].tag;
 #endif
@@ -102,9 +135,9 @@ fn fragment(in:VertexOutput,@builtin(front_facing) front:bool)->CardOutput{
     sun_visibility = f32(carrier & 1u);
 #endif
 #endif
-    var c0 = colour0.rgb;
-    var c1 = colour1.rgb;
-    var c2 = colour2.rgb;
+    var c0 = colours.colour0.rgb;
+    var c1 = colours.colour1.rgb;
+    var c2 = colours.colour2.rgb;
 #ifdef GRID_CROWD_STANDING_APPEARANCE
     let palette = i32((standing_tag >> 10u) & 4095u);
 #else
@@ -114,12 +147,22 @@ fn fragment(in:VertexOutput,@builtin(front_facing) front:bool)->CardOutput{
 #endif
 #ifdef GRID_CROWD_PALETTES
     if palette != 0 {
+#ifdef BINDLESS
+        c0 = textureLoad(bindless_textures_2d[slots.palettes], vec2i(0, palette), 0).rgb;
+        c1 = textureLoad(bindless_textures_2d[slots.palettes], vec2i(1, palette), 0).rgb;
+        c2 = textureLoad(bindless_textures_2d[slots.palettes], vec2i(2, palette), 0).rgb;
+#else
         c0 = textureLoad(standing_palettes, vec2i(0, palette), 0).rgb;
         c1 = textureLoad(standing_palettes, vec2i(1, palette), 0).rgb;
         c2 = textureLoad(standing_palettes, vec2i(2, palette), 0).rgb;
+#endif
     }
 #endif
+#ifdef BINDLESS
+    let mask=textureSample(bindless_textures_2d[slots.map],bindless_samplers_filtering[slots.map_sampler],surface_in.uv).rgb;
+#else
     let mask=textureSample(tint_map,tint_sampler,surface_in.uv).rgb;
+#endif
     let rest=clamp(1.0-mask.r-mask.g-mask.b,0.0,1.0);
     let tint=clamp(c0*mask.r+c1*mask.g+c2*mask.b+vec3<f32>(rest),vec3<f32>(0.0),vec3<f32>(1.0));
 #ifdef GRID_CROWD_STANDING_COVERAGE

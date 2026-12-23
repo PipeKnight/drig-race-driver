@@ -22,14 +22,15 @@ from the game mode and the event descriptor [V, decompile `cu1/5D5530`; format s
 
 | Game mode | Name |
 |---|---|
-| 0 (GRID World) | `gw_%d_star`, + `_h2h` for head-to-head |
-| 5 (Race Day) | `rd_%d_star` |
+| 0 (GRID World) | `gw_%d_star`; `_h2h` for a head-to-head event (0x637930), else `_touge` for formats 5 and 6 |
+| 5 (Race Day) | `rd_%d_star`; `_touge` for formats 5 and 6 |
 | 1 | `network` (or `none`) |
 | 6 | `first_race` |
 | other | `none` |
 
-`%d` is **event desc+0x68 + 1**, and `_touge` is appended when the competition format
-(desc+0x4C) is 5 or 6 (pro_touge, midnight_touge; DISCIPLINES.md §1.1).
+`%d` is **event desc+0x68 + 1**. The competition format is desc+0x4C (5 pro_touge,
+6 midnight_touge; DISCIPLINES.md §1.1). 0x637930 is false for a driver offer (event kinds 1
+and 2), so only an own career event can use `_h2h`, and it replaces `_touge`.
 
 **desc+0x68 is the star level.**
 
@@ -61,19 +62,57 @@ still selects that config. The settings files now say `catchup = on`; the two Ha
 say `catchup = touge`, and so do the event menu's Midnight Touge and Pro Touge events. Catch-up only acts with a human reference car, so headless AI-only runs
 are unchanged.
 
+**Port (F1718):** `catchup = h2h` (`ai_pacing::head_to_head_catch_up`) selects `gw_N_star_h2h`,
+and the career screen writes it for its own head-to-head events. `gw_N_star` and
+`gw_N_star_touge` equal `rd_N_star` and `rd_N_star_touge` in the shipped file [D], so the
+other career events already had the right numbers. At Normal the difference is [D]:
+
+| Config | min/max distance | power at min/max | minRaceDistance | useLead | reverse |
+|---|---|---|---|---|---|
+| `rd_2_star` (before) | 50 / 200 m | 1.0 / 0.45 | 500 m | on | 50 / 400 m → 1.0 / 1.2 |
+| `gw_2_star_h2h` | 0 / 125 m | 1.0 / 0.4 | none | off | 50 / 200 m → 1.0 / 1.2 |
+
 ## 2. Original systems and port status
 
 | System (original) | What it does | Port |
 |---|---|---|
 | Catch-up (catchup.xml, 0x90A000–0x917000, race manager 0x5C5000) | Engine torque factor per AI from its gap to the player, clamped 0.1–2.0, written to engine +0xE8 | Ported (`catch_up_power`, `torque_factor`); config name 1:1 since F439 |
 | Choreographer events (ai_choreographer.xml, 0x401000–0x40C000) | Mistakes (brake_lock, brake_spin, powerout_spin), tyre blow-outs, engine failures on AI cars ahead of the player | Ported (triggers, windows, chances from the `Mistakes` characteristic) |
-| Conveyor belt (0x407940, 0x403E20) | One front-third car slowed (A = 0.7), one back-third car sped up (A = 1.1) | Ported; AUTHORED: single-class fields only, 0-based places |
+| Conveyor belt (0x407940, 0x403E20) | One front-third car slowed (A = 0.7), one back-third car sped up (A = 1.1) | Ported, with the special drivers' own slots (§2.1) |
 | Race-start factors (0x401AA0) | Engine × 1.05 ahead of the player in the first 100 m; 1.25 grip for the first 750 m | Ported (`grip_factor`) |
 | Off-line grip assist (0x404C90) | Grip up to +25 % inside / +50 % outside when off the racing line in a bend | Ported (`grip_factor`) |
 | Corner-speed A/B (driver+0x3154/+0x3158, 0x792C80) | S = max(A·corner_speed_in_ratio, B) | Ported (`Pace`, `corner_speed_ratio`) |
 | Random brake-line mistakes (generateMistakes) | Gated off in shipped data | Inert in both |
 | Difficulty scaling | `ai_driver_parameter_mappings.xml` by difficulty (Normal 0.606) | Ported (`Parameters::new`) |
-| Lapping / team-mate yield, unsafe-retiree removal | Choreographer manager | Ported (yield); removal as the retire drive |
+| Lapping / team-mate yield, unsafe-retiree removal | Choreographer manager | Ported (both yields); removal as the retire drive |
+| Special drivers (0x409F90, 0x409600) | Ravenwest and, in his favourite discipline, the hired team mate race above the event's difficulty, with full skills and their own conveyor slot | Ported (`ai_difficulty`, `ai_teams`, §2.1) |
+
+### 2.1 Special drivers (F1718, [V] static)
+
+The AI manager (vtable 0xCB0248) marks a driver as special when 0x409600 adds a bonus to his
+difficulty: a Ravenwest driver outside head-to-heads, and the hired team mate in his favourite
+discipline. The bonus itself is described in [AI_DRIVER_PORT.md](AI_DRIVER_PORT.md) (F1680); one
+rule, `ai_difficulty::Rules::bonus`, decides both. A special driver also:
+
+- has all eight `ai_driver` characteristics at 1.0 (0x407450) and virtual performance 1.0
+  (0x405C30);
+- gets a conveyor slot in state 5 from the start (0x407940), also in a fully classed field, but
+  only with n ≥ min_grid_size. While another car is ahead his engine power is
+  forwards_multiple (1.1). His corner-speed ratio A stays 1.0 (0x403E20).
+
+The conveyor start draws its two grid slots before it walks the participants, also when the
+field is fully classed; the cars take their slots in participant order.
+
+The team mate also yields to the player (0x404860): while the player is less than
+`team_mate_yield_distance` (25 m) behind him, his backwards flag is set, as for a lapped car.
+Nothing is said about it: 0x40B060, called there, only releases a smart pointer.
+
+Port: `ai_teams::Specials`, from `[game] opponent_drivers`, `teammate` and `career_event`; the
+skills through `ai_skills::Field::with_specials`. The race logs them as
+`drive_ai_special_drivers`, which a log replay reads back. A race without driver ids has no
+special drivers. Only two of the shipped drivers belong to a
+`primary_key` team, and none of them is among the 16 `free_race_drivers` or the 453
+`lemans_restrictions` rows [D], so Race Day has no special drivers either.
 
 ## 3. Remaining differences (not ported 1:1)
 
@@ -84,15 +123,10 @@ are unchanged.
   the AI-line distance.
 - **Random numbers.** The choreographer owns its RNG: an MT19937 at choreographer +0x20, seeded
   from the clock with the Knuth seeder 0xA68440 (AI_RULES_RE_2026_12.md §4.5, row 366). The port
-  uses the same generator (`series::Mt`) with a caller seed, so the draws follow the original's
-  algorithm and order but not its clock seed. Event timing and car choice cannot match a given
+  uses the same generator (`series::Mt`), seeded with the race's fresh base like the drivers
+  (`ai_seed`, START_FORMATION.md §4); scripted runs and tests keep `0x5eed`. Event timing and car choice cannot match a given
   original race draw for draw.
-- **Conveyor details.** The slot count and the place convention are AUTHORED; the threshold rule
-  (own distance + U(0, max_sleep_distance), 0x4027B0) is ported as researched.
 - **Choreographer lap length** (`+0x80→+0x70`) and participant status 4 are not traced.
-- **Off-line assist side.** The original takes the inside assist when `lat·κ ≥ 0` (0x404C90,
-  lat from 0x40AE90); the port's `grip_factor` takes it when `lateral·curvature < 0`. This
-  agrees only if the port's lateral sign is the opposite of 0x40AE90's, which is not verified.
 - **Redgate in traffic.** robustness's live Donington capture (FIRST_CORNER_LIVE.md §4): the
   original's back markers keep 25–28 m/s through Redgate, the port's slowed to 18–22. Gone
   since the unassisted steering and the front-point progress
