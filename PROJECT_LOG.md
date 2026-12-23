@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1704](log/F1704.md) | 2026-12-23 | Phone: the whole look at 540 rows on Washington; plan updated |
 | [F1703](log/F1703.md) | 2026-12-22 | Crowd and ambience go on behind the wreck and results screens |
 | [F1702](log/F1702.md) | 2026-12-22 | The loading screen, garage and results sounds |
 | [F1701](log/F1701.md) | 2026-12-22 | The port's side of the whole-mix comparison is prepared |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1647](log/F1647.md) | 2026-12-22 | Move the DLAA thin-coverage CPU cost to the Claude performance session |
 | [F1646](log/F1646.md) | 2026-12-22 | Virtual race generator |
 | [F1645](log/F1645.md) | 2026-12-21 | Archive four cold items of local/ to the HSE cloud |
-| [F1644](log/F1644.md) | 2026-12-21 | Measure 1440p frame rates with static and dynamic car reflections |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

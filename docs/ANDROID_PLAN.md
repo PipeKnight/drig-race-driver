@@ -1,6 +1,6 @@
 # Android performance and look plan
 
-**Status (2026-12-23)** · The default profile, with motion blur, runs at about 38 FPS on Donington and 30 FPS on Washington at 540 rows on a cool phone. 540 rows, half the screen, is now the least the phone renders. Motion blur costs about 1 ms of frame on Donington and nothing measurable on Washington; the 10 ms in series `s2` belong to the old second scene draw. Static car reflections cost about 0.5 ms of frame since the opponents' cars are batched. On Washington the main thread sets the frame, not the render thread or the GPU. The wanted look (normal shadows, lamps, reflections) was last measured before these changes; new runs at 540 rows are under way. No soak has been run on this build, so nothing here says yet that a hot phone holds 30 FPS.
+**Status (2026-12-23)** · The default profile, with motion blur, runs at about 38 FPS on Donington and 30 FPS on Washington at 540 rows on a cool phone. 540 rows, half the screen, is now the least the phone renders. Motion blur costs about 1 ms of frame on Donington and nothing measurable on Washington; the 10 ms in series `s2` belong to the old second scene draw. Static car reflections cost about 0.5 ms of frame since the opponents' cars are batched. On Washington the main thread sets the frame, not the render thread or the GPU. The wanted look (shadows, lamps, reflections, far props) does not hold 30 FPS on Washington at 540 rows: the medians are 23–28 FPS over two valid runs per setup, where the default gets 28–30 (`look540w`). On Donington the one valid run so far gave 34 FPS (`look540d`, unfinished). No soak has been run on this build, so nothing here says yet that a hot phone holds 30 FPS.
 
 Goal (owner, 2026-12-22, Q66 in [OWNER_QUEUE.md](OWNER_QUEUE.md)): a stable 30–40 FPS on a Xiaomi 13 Ultra (Adreno 740) with the look of the Mac build: static car reflections, normal lighting and shadows, the Type2 grade and the other post-processing. No mirror views is fine. Grass may go if it cannot look right.
 
@@ -91,7 +91,7 @@ Series `s5`, the same day and build, Washington with 12 Vipers, motion blur off,
 - The lamps cost nothing measurable here, so the phone can have them back.
 - The car reflections cost 3.3 ms, all of it in the transparent pass (1.2 → 4.7 GPU ms). The cube map is static already; the cost is the second, blended draw of the bodywork.
 - Medium shadows cost 2.0 ms instead of 5.1. The hard filter saves nothing. The slowest seconds of G are lower than those of H (p10 18–21 against 23–25 FPS); why is not known.
-- Only the main setups were measured on a second track, and no run combined medium shadows, lamps, reflections and far props. The parts add up to about 39 ms on Washington (estimate): 6 ms too much for 30 FPS on a cool phone.
+- Only the main setups were measured on a second track, and no run combined medium shadows, lamps, reflections and far props. The parts added up to about 39 ms on Washington (estimate); `look540w` later measured 36–43 ms at 540 rows.
 
 Series `s6` (Washington, 12 Vipers) and `s6d` (Donington, 12 Lacetti), DRIG `eb5236665` plus local changes that are off by default. This build batches the opponents' car parts, copies the mesh updates in one go and draws the blur from depth. Phone default profile, 1067×480, 34.8–35.4 °C at the start.
 
@@ -157,7 +157,7 @@ Series `s8` (row 355, Washington, 12 Vipers, 480 rows, no motion blur): opponent
 - The main thread sets the frame on this track, so the frame is not faster: batched runs were 0.8 ms slower in the median, which is within the spread of one setup (2 ms).
 - It stays on: the wanted look needs the GPU time, and less GPU work means less heat. The extra main-thread work is a target of its own.
 
-Series `s11` (Donington, 480 rows, default look): grass off against high. The transparent pass takes 1.8 ms without grass and 2.6 ms with it, so grass costs about 0.8 GPU ms. Frames took 26.7 and 25.3 ms without grass, and 26.9, 26.4 and 26.1 ms with it. Only two runs without grass are valid, so the third pair is still open.
+Series `s11` and `s14` (Donington, 480 rows, default look): grass off against high, four valid runs each. Two more runs were dropped, because they raced for less than 20 s. Medians without grass: frames of 26.6, 25.0, 24.6 and 24.6 ms, GPU 19.7, 19.5, 19.1 and 18.6 ms. With grass: frames of 26.9, 26.4, 26.1 and 26.4 ms, GPU 20.0, 20.6, 20.7 and 20.1 ms. Grass costs about 1.1 GPU ms, of which 0.8 ms are in the transparent pass (1.8 against 2.6 ms), and about 1.3 ms of frame. One run without grass was as slow as the runs with it, so the frame figure is the less certain one.
 
 Series `s7` (row 525, Washington, 12 Vipers, 480 rows, no motion blur, batched cars): the static car reflections and three cheaper forms of them. Order A, O, K, F, Q, Q, F, K, O, A, K, Q, A, F, O; run 5 (Q) is left out because the game lost the focus. Every start at 34.8–35.0 °C with thermal status 0.
 
@@ -171,6 +171,19 @@ Series `s7` (row 525, Washington, 12 Vipers, 480 rows, no motion blur, batched c
 
 - With batched cars the reflections cost about 1.3 GPU ms, 2 ms of render thread and about 0.5 ms of frame in the median, which is inside the spread. Before batching they cost 3.3 ms of frame (`s5`).
 - None of the cheaper forms made the frame faster, and they saved at most about 0.5 GPU ms. Their code was removed.
+
+Series `look540w` (Washington, 12 Vipers) and `look540d` (Donington, 12 Lacetti), 23 December: the whole wanted look at 1200×540 with motion blur and batched cars, 130 s, every start at 34.9–35.0 °C with thermal status 0. Order D, M, N, N, M, D, D, M, N. **Unfinished:** on Washington one M and one N run broke off because the game lost the focus, and Donington has one valid run each of D and M. The missing runs follow.
+
+| Key | Setup | Washington FPS | Frame ms | Main ms | Render ms | GPU ms | Shadow / opaque / transparent GPU ms | Donington FPS, frame ms, GPU ms (one run) |
+|---|---|---|---|---|---|---|---|---|
+| D | phone default | 30.5 / 29.9 / 28.4 | 32.8 / 33.5 / 35.2 | 27.6 / 27.5 / 29.1 | 25.9 / 26.8 / 28.0 | 27.4 / 28.3 / 28.4 | 0.9 / 22.4 / 2.0 | 38.7, 25.8, 21.7 |
+| M | medium shadows, lamps, static reflections, all far props | 26.2 / 23.2 | 38.2 / 43.1 | 30.6 / 31.1 | 32.5 / 37.0 | 31.3 / 32.0 | 2.6 / 21.9 / 4.7 | 34.1, 29.3, 23.2 |
+| N | M with normal shadows and small casters | 27.6 / 26.7 | 36.3 / 37.4 | 29.0 / 30.7 | 31.5 / 31.1 | 32.2 / 31.8 | 3.7 / 21.4 / 4.7 | none yet |
+
+- On Washington the whole look is at least 3 ms over the 33.3 ms of 30 FPS on a cool phone, and there is no reserve for heat: the default alone is at the limit.
+- It adds about 4 GPU ms: 2.7 in the transparent pass, where the reflections are drawn (about 260 draws instead of 92), and 1.7–2.8 for the shadows.
+- The main thread, the render thread and the GPU all end up near 30 ms, so no single cut brings 30 FPS. The simulation alone takes 12–15 ms of the main thread on this track, against 6–7 ms on Donington.
+- Normal shadows cost about 1 GPU ms more than medium ones. The frame does not show it: both N runs were faster than both M runs. Two runs per setup are too few to choose between them.
 
 ## 3. What the look costs
 
@@ -189,7 +202,7 @@ Measured in frame time against the phone default, which already contains the Typ
 | Static car reflections | with batched cars about 1.3 GPU ms and no clear frame cost on Washington (`s7`; 3.3 ms of frame before batching, `s5`); **the default profile hides them today, so cars on the phone reflect nothing** | candidate for the default, as they are; the whole look decides |
 | Enhanced lighting (sky light, four shadow cascades, AgX) | the preset starts now (row 506), but at 480 rows it runs at 6–8 FPS with about 96 GPU ms, 59 of them in the transparent pass (single picture runs, not pairs) | no; its parts are not split yet, step 7 |
 
-Measured: the whole look without blur (`B`) runs at about 29 FPS on a cool phone (35.0 ms per frame). It needs about 2 ms less for 30 FPS, plus about 1 ms for the depth blur, and about 9 ms less to keep a reserve for heat. 40 FPS with the whole look needs 10 ms less, and no measured step gives that. On Washington the whole look takes 41.0 ms, 8 ms too much for 30 FPS even on a cool phone.
+Measured at 540 rows with blur and batched cars (`look540w`, `look540d`): **on Washington the whole look and 30 FPS do not fit together today**, not even on a cool phone. It needs at least 3 ms less on the main thread, the render thread and the GPU alike, and more to keep a reserve for heat. On Donington the look runs at about 34 FPS in the one valid run so far, so 30 FPS fits there while the phone is cool. No measured step gives 40 FPS with the whole look on either track. The older runs of the whole look (`B` at 29 FPS on Donington, 41.0 ms on Washington) were made at 480 rows, without blur and before batching.
 
 ## 4. Steps
 
@@ -211,7 +224,7 @@ Order: first a bench that can be trusted, then the thread that sets the frame, t
 
 ### A temporal upscaler: what is missing (row 464)
 
-Not started. The owner wants GSR 2 tried (22 December). It follows the whole look at 540 rows and comes before step 8 (rows 496 and 498), in two stages:
+A draft exists, and nothing of it has run on the phone yet. It adds three test modes: an empty history pass at screen size, the same with motion boxes for the cars, and the two-pass fragment filter. Its shaders validate and its unit tests pass; no picture has been judged. The owner wants GSR 2 tried (22 December). It comes before step 8 (rows 496 and 498), in two stages:
 
 - **First the cost:** an empty history pass at screen size and motion vectors for the moving parts, at least three alternating pairs on each test track, plus the licence and the GSR 2 variant that fits wgpu.
 - **Then the filter, only if at least one of the two tracks keeps 30 FPS with that cost:** a working GSR 2 behind a switch, and a recording against bilinear with smoke, glass and an opponent passing close in view, where a temporal filter smears. If neither track keeps 30 FPS, the work stops there, and this section says what has to be saved first.
@@ -227,7 +240,7 @@ A temporal upscaler could give more detail from the same rows, and needs this on
 
 The cost on this phone is unknown. It has to fit beside the wanted shadows and reflections, so measure an empty history pass at screen size before porting anything.
 
-**Which GSR 2** (read in Qualcomm's public repository on 22 December, `sgsr/v2`; nothing of it has run here yet). The licence is BSD 3-Clause, the same as the GSR 1 already in `LICENSES/`. There are three variants. The two-pass fragment one fits best:
+**Which GSR 2** (read in Qualcomm's public repository on 22 December, `sgsr/v2`). The licence is BSD 3-Clause, the same as the GSR 1 already in `LICENSES/`. There are three variants. The two-pass fragment one fits best:
 
 | Variant | Passes | Qualcomm's own time, 630x1400 to 1260x2800, Snapdragon 8 Gen 3 at full GPU clock | Fit |
 |---|---|---:|---|
