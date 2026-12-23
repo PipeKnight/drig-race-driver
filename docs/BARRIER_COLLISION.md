@@ -312,6 +312,25 @@ hard hit. No pre-F653 baseline was rerun for these four.
 | Owner report "drove through the barrier" (row 117, F734) | Washington route 0, ~2,560 m, outer side | not a defect: a launch over a spinning AI car at 53 m/s, the armco breaking at the physics threshold, two rolls into the area behind the cushion row through the gap at its end; no barrier crossed, 38+38 impact branches with 0 crossings | none |
 | Basic-entity damage behaviours (breakable armco, planks, crates, signs) | 35 templates | original: basic instances get no contact callback and fail every break gate (section 2, F1213) | as original ([FIDELITY_BACKLOG.md](FIDELITY_BACKLOG.md) row 164 closed) |
 
+### 5.5 Sweep of December 2026 for the single car hull (row 531)
+
+The same dynamic sweep (Lacetti 30 m/s and R10 70 m/s, a branch every 250 m on both sides of
+every race route, 184 runs) on main 174c8f8ec with rows 289 and 309, in a Linux build: 4,752
+branches, 1 sheet crossing, 10 falls, 0 errors (F653 on Windows in October: 4,662 / 1 / 4 / 1).
+Rebuilt at 174c8f8ec alone, the falls and the crossing are the same, so rows 289 and 309 do not
+cause them; an earlier partial Windows run of the sweep shows the Haruna falls too. None of them
+traces to the car's single hull:
+
+| Case | Where | What the probe shows | Row |
+|---|---|---|---|
+| Sheet crossing | Okutama route 2, 1,822 m right, Lacetti | first touch at tick 117 with four contacts at 0.00 m depth (20 m/s left into the sheet), then no contact with the sheet or the concrete block in front of it for five ticks while the car moves 1.9 m on into them; it crosses at tick 123 (`GRID_BARRIER_TRACE=1822`) | new-okutama-route-2-car-crosses-the-49a8 |
+| Hillside falls (8) | Haruna routes 0, 3, 4, 9, 1,837 to 1,841 m left, both cars | first contact after 33 ticks, no sheet contact, 170 to 385 terrain-piece contacts, the car ends 45 m left of the line and falls | new-haruna-hillside-falls-near-1840-0d94 |
+| No ground on the line (2) | Haruna route 6, 7,703 m, R10 both sides | no contact of any kind, 0.22 m off the line, the fall flag set after 15 ticks; the base lap reaches this part only with row 309 (6,465 m before, 8,817 m after) | new-barrier-probe-finds-no-ground-on-c5fd |
+| Deep fall at a guard rail | Haruna route 3, 3,375 m left, R10 (only in the builds without row 309) | ten sheet contacts at 0.04 m, then a fall at 12.7 m/s | with the hillside row |
+
+Evidence (ignored): `local/row531/srv/out` (the sweep) and `local/row531/srv/bis` (the three
+builds, the trace) in the row 531 worktree.
+
 ## 6. Per-route table
 
 Before = F284 stand-ins (sweep6, impact all2); after = basic entities (sweep7, impact
