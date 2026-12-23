@@ -1642,6 +1642,50 @@ Background load ranged from roughly 1.2 to 3.3 cores. Keep all runs. Excluding b
 
 From the driving frame_stats windows, skip the first six and last one (79 retained per run). Mean engine FPS on Donington was 57.98 → 58.71 and on Istanbul 58.50 → 59.26. Mean CPU load was 2.281 → 2.040 and 2.107 → 1.965 cores. Involuntary switches per window fell from 57,343 to 46,636 and 57,097 to 47,780. All four pairs moved in the same direction on those three measures. Highest reported frame time was 32.93 → 36.86 ms and 38.26 → 31.87 ms. These are engine counters with wall-clock input, separate from the tick-aligned presentation comparison.
 
+#### Mesh and encoder waits on Apple Silicon (G503)
+
+**Where the render thread waits.** Repeated G502 on `ac08afe7` with three compute workers, recording upload, collection and individual encoder jobs in a local release build (`2ed6e62cd433`). Xcode 26.3 System Trace, 12 s rolling window, 81 s limit. After the first view change and at least 12 s of recording, stop on a worst render frame above 17 ms excluding acquire with meshes or submit above 4 ms. Matched 722 Donington and 734 Istanbul Park frames by native thread and clock as in G502. The mean absolute difference between traced running time and the independent final encoder thread clock was 0.008 ms on each track.
+
+- The render thread was blocked for 0.953 / 0.962 ms on average from render start through mesh specialization. Of that, 0.387 / 0.399 ms coincided with vertex upload and 0.328 / 0.335 ms with instance collection. Those jobs never overlapped in the control. Upload ran in PrepareAssets, which has to finish before PrepareMeshes.
+- Of 0.363 / 0.326 ms blocked at the encoder join, 0.361 / 0.324 ms coincided with the last outstanding job. In the 17 / 15 joins longer than 2 ms, the last worker ran for 1.917 / 2.053 ms during the join. Only 0.033 / 0.023 ms elapsed between completion and resumption. At Donington tick 3310 the join took 2.42 ms including 1.90 ms blocked during the job. At Istanbul tick 984 the join took 2.10 ms including 1.65 ms blocked during the job. These samples point to unfinished work. Thread overlap alone cannot identify every wait.
+
+**Changes on arm64 macOS.** Schedule coalesced uploads after mesh allocation and before CreateViews so collection can run concurrently. Skip a repeated removal when a hidden mesh has no GPU instance. Keep the first removal of a live instance, explicit Mesh3d removal and extraction on reappearance. Transform changes on invisible meshes previously generated about 1,610 / 1,614 removal requests per frame in short trials. The filter reduced that to about 8 / 10. For the primary packed Temporal view start finishing transparent commands while recording postprocessing, using the existing opaque overlap conditions, ordered pending list and queue submission. Developer overrides `GRID_MESH_UPLOAD_OVERLAP=0` and `GRID_TRANSPARENT_OVERLAP=0` independently restore the previous scheduling. Neither changes removal filtering.
+
+**Experiment.** Screened 28 short drives including moving removal processing, asynchronous stream copies, finishing all view tails, and restricting upload to PrepareMeshes. The smaller change at the transparency boundary cut the mean join from 1.231 to 0.942 ms and 1.373 to 1.090 ms. In a separate release build with local switches and markers (`e5fc2497d603`) ran six blocks per track, 5,400 ticks per drive, varying order. Every block included control and all three changes. The first four also ran both scheduling changes without filtering. The last two also ran upload and filtering without early transparency finish. All 36 drives matched terminal state per track, with 15 changes of view, 14 rear views and returns within three ticks of their targets, no driving focus losses or invalid or lost GPU samples. System Trace and image captures were separate. Same M4, race settings, measurement windows and camera windows as G502.
+
+| Control → combined | Donington | Istanbul Park |
+| --- | ---: | ---: |
+| Mean presented FPS | 58.78 → 58.70 | 59.14 → 59.20 |
+| Intervals over 16.67 ms | 4,053/29,637 → 4,333/29,600 | 3,723/29,691 → 4,024/29,722 |
+| Over 29 ms | 13 → 19 | 25 → 19 |
+| Over 29 ms near view changes | 2 → 5 | 2 → 3 |
+| Over 29 ms near rear views and returns | 4 → 8 | 14 → 2 |
+| Over 35 ms anywhere | 0 → 0 | 0 → 0 |
+| CPU mean, ms | 7.735 → 7.433 | 7.867 → 7.428 |
+| CPU p99, ms | 11.570 → 11.295 | 11.371 → 11.087 |
+| CPU p99 near camera actions, ms | 11.586 → 11.693 | 11.520 → 10.603 |
+| CPU over 18 ms, frames | 9 → 24 | 25 → 11 |
+| Mesh stage mean, ms | 1.473 → 1.326 | 1.469 → 1.247 |
+| Mesh stage over 3 ms, frames | 311 → 154 | 213 → 89 |
+| Encoder join mean, ms | 1.286 → 0.970 | 1.337 → 1.028 |
+| Encoder join over 3 ms, frames | 52 → 29 | 87 → 40 |
+
+**Limits.** Mean mesh, join and render CPU time excluding acquire fell in all twelve pairs. Some work moved earlier, increasing graph recording time by 0.151 / 0.116 ms. Presented FPS was essentially flat and the share above 16.67 ms rose by 0.96 / 1.00 percentage points. Keep all trials. In Donington block two the combined drive had about 2.99 cores of external load against 1.43 in the control and accounted for eight of the thirteen long intervals around camera actions. Removing that pair gives 6 → 5. The rare-event result is sensitive to background load. Neither track sustains 60 FPS. Investigate how earlier submissions interact with presentation targets before adjusting pacing. The fraction without an associated target rose from 11.71% to 15.62% and 11.21% to 16.89%. This association does not establish causality.
+
+**Image check.** Matched 29 pairs per circuit on tick, interpolation alpha and logged pose with one tick per frame and interpolation disabled. Median 8×8 luminance SSIM on rows 400–1887 was 0.9881 / 0.9909. Inspected the lowest-scoring pairs (Donington tick 1620 and Istanbul tick 360). No missing geometry was apparent. Small differences remain and the sample does not cover every frame.
+
+**Clean release check.** Arm64 binary `3085230fea31`, two more pairs per track. Filtering stayed on. Compare both scheduling overrides set to zero with defaults, reversing order in the second pair and starting with opposite orders across circuits. As in G502, use `GRID_CAMERA_PRESSES=3,1` and stop externally at the completion marker. All eight drives matched terminal state per track with all five views, 14–15 camera changes and 14–15 rear presses during driving, zero driving focus losses and no invalid or lost GPU samples. Keep 79 frame_stats windows per drive after removing the first six and last one.
+
+| Scheduling off → on | Donington | Istanbul Park |
+| --- | ---: | ---: |
+| Engine FPS | 58.695 → 58.659 | 58.714 → 58.702 |
+| Mean r_meshes, ms | 1.454 → 1.307 | 1.378 → 1.276 |
+| Mean r_encode, ms | 2.710 → 2.832 | 2.761 → 2.895 |
+| Mean r_submit, ms | 2.117 → 1.820 | 2.078 → 1.817 |
+| Highest reported frame time, ms | 31.31 → 34.66 | 31.37 → 30.93 |
+
+Mesh and submit time fell in all four pairs. These engine counters use wall-clock camera input. Keep them separate from the tick-aligned presentation results above.
+
 ### 5. Acquire the drawable later only if the trace warrants it
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.

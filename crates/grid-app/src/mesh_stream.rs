@@ -203,6 +203,18 @@ impl MeshStream {
 pub(crate) fn install(app: &mut App) {
     app.init_resource::<MeshStream>();
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
+        // G503. Upload needs the allocated slabs but not the instance
+        // lists. Let both jobs run together, keeping the copies ahead of
+        // all view commands and the writes after slab (re)allocation.
+        let overlap = cfg!(all(target_os = "macos", target_arch = "aarch64"))
+            && coalesce()
+            && crate::dev::var("GRID_MESH_UPLOAD_OVERLAP").as_deref() != Ok("0");
+        let upload = upload.after(allocate_and_free_meshes);
+        let upload = if overlap {
+            upload.before(RenderSystems::CreateViews)
+        } else {
+            upload.in_set(RenderSystems::PrepareAssets)
+        };
         render
             .init_resource::<RenderWrites>()
             .init_resource::<Scratch>()
@@ -210,9 +222,7 @@ pub(crate) fn install(app: &mut App) {
             .add_systems(
                 Render,
                 (
-                    upload
-                        .in_set(RenderSystems::PrepareAssets)
-                        .after(allocate_and_free_meshes),
+                    upload,
                     resort
                         .in_set(RenderSystems::PhaseSort)
                         .before(sort_phase_system::<Transparent3d>),
@@ -887,6 +897,66 @@ fn pad_vertices(mesh: &mut Mesh, count: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    fn gpu_extraction_retires_only_live_hidden_meshes_and_keeps_reappearances() {
+        use bevy::{
+            ecs::schedule::Schedule,
+            pbr::{
+                MeshesToReextractNextFrame, RenderMeshInstanceGpu, RenderMeshInstanceGpuQueue,
+                RenderMeshInstanceGpuQueues, extract_meshes_for_gpu_building,
+            },
+            render::{MainWorld, sync_world::MainEntity, view::RenderVisibilityRanges},
+        };
+        bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+        for gpu_culling in [false, true] {
+            let mut main = MainWorld::default();
+            if gpu_culling {
+                main.spawn(Camera::default());
+            }
+            let hidden = main.spawn((Mesh3d::default(), ViewVisibility::HIDDEN)).id();
+            let live = main.spawn((Mesh3d::default(), ViewVisibility::HIDDEN)).id();
+            let mut instances = bevy::pbr::RenderMeshInstancesGpu::default();
+            instances.insert(live.into(), RenderMeshInstanceGpu {
+                shared: default(),
+                gpu_specific: default(),
+                render_layers: None,
+            });
+            let mut render = World::new();
+            render.insert_resource(main);
+            render.insert_resource(RenderMeshInstances::GpuBuilding(instances));
+            render.init_resource::<RenderMeshInstanceGpuQueues>();
+            render.init_resource::<RenderVisibilityRanges>();
+            render.init_resource::<MeshesToReextractNextFrame>();
+            let mut schedule = Schedule::default();
+            schedule.add_systems(extract_meshes_for_gpu_building);
+            let extract = |world: &mut World, schedule: &mut Schedule| {
+                schedule.run(world);
+                let mut removed = Vec::new();
+                let mut changed = Vec::new();
+                for queue in world.resource_mut::<RenderMeshInstanceGpuQueues>().iter_mut() {
+                    match queue {
+                        RenderMeshInstanceGpuQueue::None => {}
+                        RenderMeshInstanceGpuQueue::CpuCulling { changed: items, removed: ids } => {
+                            removed.extend_from_slice(ids);
+                            changed.extend(items.iter().map(|item| item.0));
+                        }
+                        RenderMeshInstanceGpuQueue::GpuCulling {
+                            changed_cpu_culling, changed_gpu_culling, removed: ids,
+                        } => {
+                            removed.extend_from_slice(ids);
+                            changed.extend(changed_cpu_culling.iter().chain(changed_gpu_culling.iter()).map(|item| item.0));
+                        }
+                    }
+                }
+                (removed, changed)
+            };
+            assert_eq!(extract(&mut render, &mut schedule), (vec![MainEntity::from(live)], vec![]));
+            render.resource_mut::<MainWorld>().entity_mut(hidden).insert(ViewVisibility::VISIBLE);
+            assert_eq!(extract(&mut render, &mut schedule), (vec![], vec![MainEntity::from(hidden)]));
+        }
+    }
 
     #[test]
     fn upload_policy_keeps_both_controls() {

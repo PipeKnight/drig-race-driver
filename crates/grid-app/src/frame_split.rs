@@ -1442,6 +1442,12 @@ pub(crate) fn overlap_view_encoding() -> bool {
     overlap_enabled(cfg!(windows))
 }
 
+#[cfg(target_os = "macos")]
+fn overlap_transparency() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::dev::var("GRID_TRANSPARENT_OVERLAP").as_deref() != Ok("0"))
+}
+
 fn view_marker<const K: u8>(
     view: ViewQuery<(Entity, &ExtractedCamera, Has<bevy::pbr::MainPassZeroAlphaMaterial>)>,
     gpu: Option<Res<FrameGpu>>,
@@ -1474,10 +1480,11 @@ fn view_marker<const K: u8>(
         && let Some(shared) = &shared
         && let Ok(spatial) = scaled.get(entity)
     {
-        // G497. Finish the opaque draws while recording transparency.
-        // Reuse the cockpit boundary and keep its deferred fallback.
+        // G497/G503. Finish opaque draws during transparency, then
+        // finish transparency during postprocessing. Keep the ordered
+        // pending list, one submission and the cockpit fallback.
         let started = cfg!(target_arch = "aarch64")
-            && K == K_C3_TRANSPARENT
+            && (K == K_C3_TRANSPARENT || (K == K_C3_POST && overlap_transparency()))
             && type2
             && spatial.overlap_opaque()
             && overlap_enabled(true)
@@ -2463,9 +2470,9 @@ mod tests {
             usage,
             mapped_at_creation: false,
         });
-        let value = buffer(wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, 4);
-        let result = buffer(wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, 8);
-        queue.write_buffer(&value, 0, &[7; 4]);
+        let value = buffer(wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, 8);
+        let result = buffer(wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, 16);
+        queue.write_buffer(&value, 0, &[7; 8]);
 
         // This runs in its own process. An explicit serial override also
         // exercises the fallback without changing the environment.
@@ -2487,17 +2494,33 @@ mod tests {
             .copy_buffer_to_buffer(&value, 0, &result, 0, 4);
         split(&world);
         split(&world);
-        system.get_mut(&mut world).unwrap().command_encoder().clear_buffer(&value, 0, None);
+        system.get_mut(&mut world).unwrap().command_encoder().clear_buffer(&value, 0, Some(4));
         split(&world);
         system.get_mut(&mut world).unwrap().command_encoder()
             .copy_buffer_to_buffer(&value, 0, &result, 4, 4);
+        split(&world);
+        // G503. Close three consecutive sections while later commands
+        // are still recorded. Readback checks their order on the GPU.
+        let overlap = |ctx: &mut RenderContext| {
+            assert_eq!(ctx.split_view_encoder_with_overlap(true), parallel_finish_enabled());
+            assert!(!ctx.split_view_encoder_with_overlap(true));
+        };
+        {
+            let mut ctx = system.get_mut(&mut world).unwrap();
+            ctx.command_encoder().copy_buffer_to_buffer(&value, 4, &result, 8, 4);
+            overlap(&mut ctx);
+            ctx.command_encoder().clear_buffer(&value, 4, None);
+            overlap(&mut ctx);
+            ctx.command_encoder().copy_buffer_to_buffer(&value, 4, &result, 12, 4);
+            overlap(&mut ctx);
+        }
         world.resource::<ViewEncoder>().end(&mut pending);
-        assert_eq!(pending.len(), if parallel_finish_enabled() { 3 } else { 1 });
+        assert_eq!(pending.len(), if parallel_finish_enabled() { 6 } else { 1 });
         queue.submit(pending.take());
         let slice = result.slice(..);
         slice.map_async(wgpu::MapMode::Read, |status| status.unwrap());
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-        assert_eq!(&*slice.get_mapped_range(), &[7, 7, 7, 7, 0, 0, 0, 0]);
+        assert_eq!(&*slice.get_mapped_range(), &[7, 7, 7, 7, 0, 0, 0, 0, 7, 7, 7, 7, 0, 0, 0, 0]);
     }
 
     /// F930, the Mac crash of F929: a slot whose map timed out, or failed, is

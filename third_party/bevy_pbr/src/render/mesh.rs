@@ -2109,6 +2109,14 @@ fn extract_mesh_for_gpu_building(
 ) {
     // If the entity is invisible, remove it.
     if !view_visibility.get() {
+        // DRIG G503. A hidden mesh can keep changing its transform.
+        // Once its instance is gone, there is no uniform or GPU visibility
+        // entry to retire. Keep the first removal and the separate
+        // RemovedComponents<Mesh3d> path for despawns.
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        if !render_mesh_instances.contains_key(&MainEntity::from(entity)) {
+            return;
+        }
         queue.remove(entity.into(), any_gpu_culling);
         return;
     }
