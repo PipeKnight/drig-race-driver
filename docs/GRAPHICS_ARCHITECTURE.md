@@ -1755,11 +1755,28 @@ FPS averages per-drive presentation rates from ticks 500–5,350. Stage means po
 
 **Where the stalls occur.** In the Donington controls, 80/4,793 intervals near rear views exceeded 29 ms (1.67%), versus 162/8,915 elsewhere (1.82%). Of those 80, 43 took over 15 ms CPU to main commit, 24 had over 4 ms in mesh preparation or over 6 ms in graph recording, and 14 had finished presentation GPU work within 16.67 ms of the previous display. These groups can overlap. A stall during a rear view is real, but this series does not establish a higher rate during rear views. Separate late commits from frames ready on time but displayed late before changing submission policy.
 
-**Kept V alone.** In the short isolated comparison (`1ec57c1b0cb9`, 2,430 ticks, seven changes and six rear views per drive), mesh time went from 1.60 to 1.37 ms on Donington and 1.77 to 1.49 ms on Istanbul Park. Intervals above 29 ms went from 0 to 2 and 12 to 4. Other CPU load fell in both V drives, and the Donington control had no recorded presentation targets. Do not assign the whole difference to V.
+**Isolated V trial.** In the short isolated comparison (`1ec57c1b0cb9`, 2,430 ticks, seven changes and six rear views per drive), mesh time went from 1.60 to 1.37 ms on Donington and 1.77 to 1.49 ms on Istanbul Park. Intervals above 29 ms went from 0 to 2 and 12 to 4. Other CPU load fell in both V drives, and the Donington control had no recorded presentation targets. Do not assign the whole difference to V.
 
 Replayed the empty/nonempty masks from ticks 500–5,350 of the six long control drives. Five queues per frame. V eliminates 4,932 of 63,330 producer tasks on Donington and 7,719 of 66,635 on Istanbul Park, three sender clones per avoided task. A separate local Rust harness used three Bevy workers, a scope and three channels per frame, cloning the senders and passing them into each scheduled task without processing geometry. After warmup, ran 32 four-pass blocks alternating ABBA and BAAB. Median paired process CPU savings per frame were 0.15 and 0.33 **microseconds** (20/32 and 24/32 blocks), wall savings 0.07 and 0.13 microseconds. This isolates dispatch overhead only. The change removes redundant work but is too small to explain the long frames. Both culling paths still process changes and removals, including removal-only queues. No change to shading, geometry, camera timing or presentation policy.
 
 **Recording decision.** Leave Q out. From main commit to starting presentation recording the mean rose from 0.83 to 1.25 ms and 0.67 to 1.16 ms with V+Q. The end-to-end benefit remains uncertain. Next, separate render-thread runnable time, dependency waits and actual encoding per pass in the same capture. Compare equivalent camera windows under matched CPU contention and check both commit and display tails before changing the graph schedule.
+
+**Balanced follow-up.** Four more 3,960-tick drives per circuit in the diagnostic build `7818d36e6ac4` from the same pre-merge base. All eight finished in focus with matching terminal states per track, 11 changes of view, ten rear views and returns per drive within three ticks of their targets, no bad or lost GPU samples. Other processes averaged 1.33–1.72 cores. Compared A (control), V, Q and VQ inside each drive. Each condition saw the same eight switches and eight rear views across drives. For event index i from 4 through 19, change condition 30 ticks before tick 180i and score ticks −15 through +149. Index the sequence A,V,VQ,Q,Q,VQ,V,A by floor(i/2), adding three for even i, modulo eight. Flip the V and Q bits according to the four drive offsets. Verified the selected mode and producer count per scored frame.
+
+| Track | Mode | Display FPS | Mesh, ms | Graph to join, ms | CPU through presentation recording start, ms (mean / p99) | Over 29 ms (rear / switch / all) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Donington | A | 58.97 | 1.273 | 2.529 | 7.72 / 10.98 | 4 / 1 / 9 |
+| Donington | V | 58.86 | 1.255 | 2.661 | 7.84 / 11.95 | 3 / 2 / 8 |
+| Donington | Q | 58.75 | 1.282 | 2.467 | 7.98 / 13.04 | 4 / 3 / 11 |
+| Donington | VQ | 58.67 | 1.289 | 2.504 | 8.09 / 13.63 | 6 / 2 / 13 |
+| Istanbul Park | A | 58.68 | 1.234 | 2.789 | 8.14 / 11.29 | 4 / 0 / 10 |
+| Istanbul Park | V | 58.52 | 1.237 | 2.846 | 8.17 / 11.32 | 6 / 3 / 14 |
+| Istanbul Park | Q | 58.60 | 1.274 | 2.638 | 8.38 / 12.68 | 2 / 1 / 7 |
+| Istanbul Park | VQ | 58.60 | 1.257 | 2.633 | 8.39 / 12.77 | 1 / 2 / 6 |
+
+FPS is 1,000 divided by the pooled mean display interval in ms. CPU excludes acquisition. Rear and switch counts use −7 through +122 and −7 through +62 ticks. Small differences in rare counts are inconclusive. **Withdraw V and keep Q out.** Neither alone nor together improved throughput or the CPU tail on both circuits. The dispatch saving does not justify a vendored change.
+
+**Next trace.** Across all four modes the presentation GPU command buffer had finished by 16.67 ms after the preceding display in 14 of 17 long rear-view intervals on Donington and 11 of 13 on Istanbul Park. None of the 30 exceeded 4 ms in mesh preparation or 6 ms in graph recording. At Donington tick 772 the GPU finished at +5.94 ms, the requested target was +15.97 ms and the drawable was presented at +50.00 ms. At tick 2,262 the same target and display interval followed GPU completion at +12.45 ms. Under light contention investigate presentation first. Align drawable ID, target, GPU completion and actual presentation with compositor and display events. The gap alone cannot identify the component that delayed presentation. Keep the high-contention CPU case separate.
 
 ### 5. Acquire the drawable later only if the trace warrants it
 

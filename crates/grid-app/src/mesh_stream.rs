@@ -1040,9 +1040,6 @@ mod tests {
                 let mut removed = Vec::new();
                 let mut changed = Vec::new();
                 for queue in world.resource_mut::<RenderMeshInstanceGpuQueues>().iter_mut() {
-                    if queue.is_empty() {
-                        continue;
-                    }
                     match queue {
                         RenderMeshInstanceGpuQueue::None => {}
                         RenderMeshInstanceGpuQueue::CpuCulling { changed: items, removed: ids } => {
@@ -1063,18 +1060,6 @@ mod tests {
             render.resource_mut::<MainWorld>().entity_mut(hidden).insert(ViewVisibility::VISIBLE);
             assert_eq!(extract(&mut render, &mut schedule), (vec![], vec![MainEntity::from(hidden)]));
         }
-    }
-
-    #[test]
-    fn retained_mesh_queues_without_changes_or_removals_are_empty() {
-        use bevy::pbr::RenderMeshInstanceGpuQueue as Queue;
-        assert!(Queue::None.is_empty());
-        assert!(Queue::CpuCulling { changed: vec![], removed: vec![] }.is_empty());
-        assert!(Queue::GpuCulling {
-            changed_cpu_culling: vec![],
-            changed_gpu_culling: vec![],
-            removed: vec![],
-        }.is_empty());
     }
 
     #[test]
