@@ -654,7 +654,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0047DCC0	update_intro_look_target	func	crates/grid-app/src/race_start/reveal/focus.rs:182 grid-app::race_start::reveal::focus (in offset)	docs/FRONT_END_FLOW.md:484	F1073	[D]		0x47DCC0: same cubic as the FE event easing, with tangents 0/max fraction.
 0x0047E080	intro_ground_height	func	not ported	docs/FRONT_END_FLOW.md:513	F1061	[D]		the ground at its current X/Z plus the saved height. Both use `0x47E080`,
 0x0047E140	update_intro_height_lock	func	crates/grid-app/src/race_start/reveal.rs:286 grid-app::race_start::reveal::HeightLock	docs/FRONT_END_FLOW.md:512	F1066 F1061	[D]		0x487A80 / 0x47E140: the two receivers retain their own ground clearance.
-0x0047E600	intro_zoom_effect_update	func	not ported	docs/FRONT_END_FLOW.md	F1442	[D]		per frame: random target every rate s (LCG), move toward target at lerp(start,end)*dt, FOV (+0x34) / 2^current
+0x0047E600	intro_zoom_effect_update	func	crates/grid-app/src/race_start/reveal/zoom.rs	docs/FRONT_END_FLOW.md	F1442 F1709	[D]		per frame: random target every rate s (LCG), move toward target at lerp(start,end)*dt, FOV (+0x34) / 2^current
 0x0047E770	camera_spring_component_ctor	func	crates/grid-app/src/camera_spring.rs:47 grid-app::camera_spring::DEFAULT	docs/FRONT_END_FLOW.md:228	F820	[D]		The constructor's defaults (0x47B250, 0x47E770) [D].
 0x0047E890	camera_spring_component_update	func	crates/grid-app/src/camera_spring.rs:124 grid-app::camera_spring::angles	docs/FRONT_END_FLOW.md:243	F820	[I]	angles	The component's update (0x47E890) turns the camera with 0x47C7F0 by
 0x0047EAE0	camera_spring_on_stick	func	crates/grid-app/src/camera_spring.rs:106 grid-app::camera_spring::input	docs/FRONT_END_FLOW.md:238	F820	[D]	input	clamps each to ±`spring_limit` and scales it by −0.5 (0x47EAE0). The
@@ -2046,6 +2046,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006A8470	drift_message_update	func	crates/grid-app/src/race_osd.rs grid-app::race_osd::drift_message	docs/RACE_HUD.md	F1678	[D]		1 s fade in, 5 s hold, 1 s fade out, then hidden
 0x006A8620	drift_message_bind	func	not ported	docs/RACE_HUD.md:698	F777	[V]	drift_message	size 0x1B0) binds in 0x6A8620 `drift_message_text.rd4text` (+0x170) and the pills
 0x006A87E0	drift_message_show	func	crates/grid-app/src/race_osd.rs grid-app::race_osd::drift_message	docs/RACE_HUD.md	F1678	[D]		sets the text and seeks the animation to text width / box width
+0x006A9320	race_intro_records_new	func	crates/grid-tools/src/career/intro.rs	docs/FRONT_END_FLOW.md	F1709	[D]		constructor: record names 0xDB4F70, speech events 0xDB4FA8
 0x006AA200	flashback_manager_publish	func	crates/grid-app/src/flashback.rs:411 grid-app::flashback ; crates/grid-tools/src/flashback.rs:10 grid-tools::flashback	docs/FLASHBACK.md:56	F794 F366	[D]		0x6AA200, from 0x6AF7C0 and `StateNextRace` 0x58ABC0) and the race
 0x006AA260	flashback_manager_reload	func	crates/grid-app/src/flashback.rs:412 grid-app::flashback ; crates/grid-app/src/flashback/race_tests.rs:351 grid-app::flashback::race_tests (in four_flashbacks_at_normal_then_none)	docs/FLASHBACK.md:56	F794	[D]		reset 0x65B2C0 reads it back (0x6AA260) [D].
 0x006AAB90		func	not ported	docs/RACE_HUD.md:529				`driver_id_team` shows the team-mate (0x6AAB90). A rival who is the team-mate is dropped; no
@@ -2057,7 +2058,15 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006AD000	drift_combo_bonus_hide	func	crates/grid-app/src/drift_osd.rs:419 grid-app::drift_osd::close_bonus			[D]		The close-drift bonus [D 0x6B5D10, 0x6AD0A0, 0x6AD000]: "%d" or the
 0x006AD0A0	drift_combo_bonus_show	func	crates/grid-app/src/drift_osd.rs:419 grid-app::drift_osd::close_bonus			[D]		The close-drift bonus [D 0x6B5D10, 0x6AD0A0, 0x6AD000]: "%d" or the
 0x006AD220	osd_timer_update	func	not ported	docs/AUDIO_RESEARCH.md:260	F589	[O]	countdown_timer	not a function entry in the master analysis; the OSD "timer" box (0x6AD220): `countdown_timer` on each whole second and
+0x006AD510	race_intro_record_set	func	crates/grid-tools/src/career/intro.rs	docs/FRONT_END_FLOW.md	F1709	[D]		one record: car, slot, names
 0x006AD730	race_intro_candidate_eligible	func	not ported	docs/FRONT_END_FLOW.md:501	F1066	[D]		`0x6AD730` tests eligibility, including the player's class in endurance.
+0x006ADAE0	race_intro_key_team_car	func	crates/grid-tools/src/career/intro.rs	docs/FRONT_END_FLOW.md	F1709	[D]		last eligible car of a key team
+0x006ADC50	race_intro_ravenwest_car	func	crates/grid-tools/src/career/intro.rs	docs/FRONT_END_FLOW.md	F1709	[D]		first race: last eligible car of the primary_key team
+0x006ADE00	race_intro_leader	func	crates/grid-tools/src/career/intro.rs	docs/FRONT_END_FLOW.md	F1709	[D]		most points in the event
+0x006ADFE0	race_intro_challenger	func	crates/grid-tools/src/career/intro.rs	docs/FRONT_END_FLOW.md	F1709	[D]		second behind a sole leader
+0x006AE380	race_intro_last_winner	func	crates/grid-tools/src/career/intro.rs	docs/FRONT_END_FLOW.md	F1709	[D]		winner of the race before
+0x006AE790	race_intro_random_car	func	crates/grid-tools/src/career/intro.rs	docs/FRONT_END_FLOW.md	F1709	[D]		an unnamed car from a random start
+0x006AE930	race_intro_offer_rival	func	crates/grid-tools/src/career/intro.rs	docs/FRONT_END_FLOW.md	F1709	[D]		car of the offer's objective_team_id
 0x006AEB50	race_intro_choose_speech_queue	func	not ported	docs/FRONT_END_FLOW.md:503	F1066	[D]		`0x6AEB50` limits the standard queue to one distinct car, samples the
 0x006AEF30	replay_controller_input	func	not ported	docs/REPLAY.md:489	F794	[D]		runs 0x6B6250, the terminal-intro tutorial, then the ordinary input 0x6AEF30, which moves time
 0x006AF460	profile_latest_licence	func	not ported	docs/FRONT_END_FLOW.md:316	F1139	[V]		Last Licence (slot 29)** [V]: `0x6AF460` supplies the latest licence rank, region and
@@ -2109,7 +2118,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006B5D10	close_bonus	func	crates/grid-app/src/drift_osd.rs:419 grid-app::drift_osd::close_bonus	docs/RACE_HUD.md:684		[D]		The close-drift bonus [D 0x6B5D10, 0x6AD0A0, 0x6AD000]: "%d" or the
 0x006B5EF0	drift_combo_ring_tick	func	crates/grid-app/src/drift_osd.rs:47 grid-app::drift_osd::SHAKE_BELOW	docs/RACE_HUD.md:680		[D]	SHAKE_BELOW shake	The ring shake [D 0x6B5EF0, 0x6A77E0; drifteffect constructor 0x6ACAB0]:
 0x006B6040	drift_combo_multiplier_slot	func	crates/grid-app/src/drift_osd.rs:282 grid-app::drift_osd::multiplier	docs/RACE_HUD.md:669		[D]		The combo multiplier [D 0x6B4860, 0x6B6040]: "X%d" in the points box;
-0x006B6120		func	not ported	docs/FRONT_END_FLOW.md:502	F1066	[D]		`0x6B6120` searches the grid in slot order and skips already nominated cars;
+0x006B6120	race_intro_unnamed_car	func	crates/grid-tools/src/career/intro.rs	docs/FRONT_END_FLOW.md:502	F1066 F1709	[D]		`0x6B6120` searches the grid in slot order and skips already nominated cars;
 0x006B6250	replay_terminal_intro_tutorial	func	not ported	docs/REPLAY.md:489	F794	[D]		runs 0x6B6250, the terminal-intro tutorial, then the ordinary input 0x6AEF30, which moves time
 0x006B6B20		func	not ported	docs/AUDIO_RESEARCH.md:1709		[O]		[[race +0xC0] +4] (0x6B0540, 0x6B6B20, 0x6B8FB0) or passed to the `playerspositioninterface`
 0x006B6CE0	osd_start	func	not ported	docs/AUDIO_RESEARCH.md:1706 ; docs/RACE_HUD.md	F1678	[D]		sets the HUD manager active flag +0x2A8; only caller 0x6B6EC0
@@ -2135,7 +2144,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006B9850	EXIT_TIME	func	crates/grid-app/src/drift_osd.rs:39 grid-app::drift_osd::EXIT_TIME	docs/RACE_HUD.md:682		[D]		Seconds the combo panel stays after a bank or a fail [D 2.0 at 0x6B9850/0x6B9910].
 0x006B9910	drift_combo_failed	func	crates/grid-app/src/drift_osd.rs:388 grid-app::drift_osd::end	docs/RACE_HUD.md:683				failed (0x6B9910, 0x6B4680); the panel leaves and hides after 2 s.
 0x006B99D0	drift_combo_ring_begin	func	crates/grid-app/src/drift_osd.rs:305 grid-app::drift_osd::timer_ring	docs/RACE_HUD.md:680		[D]		The ring of eight timer segments [D 0x6B8BB0, 0x6B99D0, 0x6B5EF0]:
-0x006B9AD0		func	not ported	docs/FRONT_END_FLOW.md:500	F1066	[D]		[D] `0x6B9AD0` assembles speech records that nominate a car by grid slot.
+0x006B9AD0	race_intro_nominate	func	crates/grid-tools/src/career/intro.rs	docs/FRONT_END_FLOW.md:500	F1066 F1709	[D]		[D] `0x6B9AD0` assembles speech records that nominate a car by grid slot.
 0x006BA130	replay_controller_update	func	not ported	docs/REPLAY.md:488	F794	[D]		not a function entry in the master analysis; controller (ctx+0x225C; constructor 0x6A1430, vtable 0xCEC3E0, update 0x6BA130) in modes 3/4
 0x006BA460	Hud_updateMinimapFlag	func	crates/grid-app/src/race_osd.rs:189 grid-app::race_osd::brake_light ; crates/grid-app/src/speed_advice.rs:157 grid-app::speed_advice::severity ; crates/grid-tools/src/race_flags.rs:504 grid-tools::race_flags::raised	docs/RACE_HUD.md:290 ; docs/FIDELITY_BACKLOG.md:107 ; docs/RACE_RULES_RESEARCH.md:259	F770 F759	[V]	MapView brake_light flash raised severity	flag, 0x6BA460).
 0x006BB0C0	lap_stacker_layout	func	crates/grid-app/src/race_osd.rs:280 grid-app::race_osd::lap_layout	docs/RACE_HUD.md:523	F814 F770	[V]		offline race) [D]. The layout (0x6BC3E0 -> 0x6BB0C0, once) hides every

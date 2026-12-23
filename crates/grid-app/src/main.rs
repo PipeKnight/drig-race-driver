@@ -2179,21 +2179,15 @@ fn scene_app(
                 track: driving.runtime.track(),
                 cars: 2,
                 player_slot: 0,
-                focus_car: None,
+                introduces: None,
                 intro: race_start::Intro::DriftGp(&stage.markers),
             }).or_else(|| driving.opponents.as_ref()
                 .filter(|_| touge_intro.is_some() || career_result.is_some() && profile.career_grid_reveal)
                 .map(|field| {
                     let cars = field.multi.cars.len();
-                    // The native speech list can nominate the front eligible car.
-                    // Use that candidate until the other speech selectors are ported.
-                    let focus_car = if touge_intro.is_some() {
-                        None
-                    } else {
-                        (1..cars).find(|&car| car_classes.is_empty() || car_classes.get(car) == car_classes.first())
-                    };
+                    let introduces = profile.career_introduces.filter(|&(car, _)| touge_intro.is_none() && car < cars);
                     race_start::Grid {
-                        route: &route, track: driving.runtime.track(), cars, player_slot, focus_car,
+                        route: &route, track: driving.runtime.track(), cars, player_slot, introduces,
                         intro: if let Some(format) = touge_intro {
                             race_start::Intro::Touge(format, touge_pair.as_ref().map(|pair| &pair.markers))
                         } else {

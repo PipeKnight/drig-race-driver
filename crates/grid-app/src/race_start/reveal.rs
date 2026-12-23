@@ -1,11 +1,12 @@
 //! The opening and approach cameras before the grid pan.
 mod focus;
+mod zoom;
 
 use super::attribute;
 use crate::{camera::Shot, results_art};
 use bevy::prelude::*;
 use grid_formats::{binxml, game_fs::read, grid, osd, osd_glyph, pssg, xml_document};
-use grid_tools::{route::Route, track::Track};
+use grid_tools::{career::intro::Reason, route::Route, track::Track};
 use std::{error::Error, path::Path};
 
 pub(crate) struct Grid<'a> {
@@ -13,7 +14,8 @@ pub(crate) struct Grid<'a> {
     pub track: &'a Track,
     pub cars: usize,
     pub player_slot: usize,
-    pub focus_car: Option<usize>,
+    /// The port car a grid intro shows, and why.
+    pub introduces: Option<(usize, Reason)>,
     pub intro: Intro<'a>,
 }
 
@@ -55,9 +57,10 @@ pub(crate) struct Reveal {
     fov: f32,
     near: f32,
     motion: Motion,
+    zoom: zoom::Source,
     /// Approach time of the `race_intro`/`drift_intro` `end` cue.
     end_time: f32,
-    pub(super) focus_car: Option<usize>,
+    pub(super) introduces: Option<(usize, Reason)>,
     /// The results scene's two loops (`drift_results_loop_0`/`_1`) and the
     /// one the opening's cue starts (0x59D4F0, [`turn`]).
     loops: Option<([osd::Event; 2], usize)>,
@@ -74,6 +77,7 @@ pub(super) struct Playback {
     height: HeightLock,
     pose: Option<Pose>,
     scripted_time: f32,
+    zoom: zoom::Zoom,
 }
 
 impl Playback {
@@ -83,6 +87,10 @@ impl Playback {
 
     pub(super) fn focusing(&self) -> bool {
         self.focus.focusing()
+    }
+
+    pub(super) fn looking(&self) -> bool {
+        self.focus.looking()
     }
 }
 
@@ -271,7 +279,7 @@ impl Reveal {
             return Err("unexpected prerace_camera receiver hierarchy".into());
         }
         // `build_race` stores the player at index 0 and the other cars in slot order.
-        let focus_slot = match grid.focus_car {
+        let focus_slot = match grid.introduces.map(|(car, _)| car) {
             None => 0,
             Some(0) => grid.player_slot,
             Some(car) => car - usize::from(car <= grid.player_slot),
@@ -323,8 +331,9 @@ impl Reveal {
             fov: lens.fov_degrees.to_radians(),
             near: lens.near,
             motion,
+            zoom: if scripted { zoom::Source::default() } else { zoom::Source::load(intro, layout)? },
             end_time,
-            focus_car: grid.focus_car,
+            introduces: grid.introduces,
             loops,
         })
     }
@@ -410,7 +419,7 @@ impl Reveal {
             }
             Motion::Focus(_) => playback.pose.unwrap_or_else(|| self.approach_camera(&playback.focus)),
         };
-        pose.shot(self.fov, self.near)
+        pose.shot(playback.zoom.narrow(self.fov), self.near)
     }
 
     /// The start state S (drv+0x3168) this intro holds `car` at
@@ -427,7 +436,7 @@ impl Reveal {
             Motion::Focus(focus) => {
                 if playback.focus.animation_time >= self.end_time {
                     1
-                } else if self.focus_car == Some(car) && focus.looks_at(&playback.focus) {
+                } else if self.introduces.is_some_and(|(shown, _)| shown == car) && focus.looks_at(&playback.focus) {
                     3
                 } else {
                     2
@@ -437,6 +446,8 @@ impl Reveal {
     }
 
     pub(super) fn begin_approach(&self, playback: &mut Playback, track: &Track) {
+        // `reveal_end` sends the zoom with the dolly (0x59BE60).
+        playback.zoom = self.zoom.start(zoom::clock_seed());
         if self.lock_height {
             let opening_end = self.camera(self.approach_start, self.eye, self.target);
             playback.height = HeightLock::capture(opening_end, track);
@@ -454,6 +465,7 @@ impl Reveal {
         dt: f32,
         target: Option<Vec3>,
         track: Option<&Track>,
+        holds: bool,
     ) -> bool {
         let focus = match &self.motion {
             Motion::Focus(focus) => focus,
@@ -466,9 +478,11 @@ impl Reveal {
             &mut playback.focus,
             dt,
             target,
-            self.approach_duration,
+            self.end_time.min(self.approach_duration),
+            holds,
             |state| self.approach_camera(state),
         );
+        playback.zoom.advance(dt);
         let mut pose = self.approach_camera(&playback.focus);
         if let Some(track) = track {
             pose = playback.height.apply(pose, track);
@@ -729,7 +743,7 @@ mod tests {
                     track: &track,
                     cars: 12,
                     player_slot: 0,
-                    focus_car: None,
+                    introduces: None,
                     intro: Intro::Grid,
                 }),
             )
@@ -742,7 +756,7 @@ mod tests {
             reveal.begin_approach(&mut playback, &track);
             let mut changed = Vec2::ZERO;
             for _ in 0..15 {
-                reveal.advance_approach(&mut playback, 0.05, None, Some(&track));
+                reveal.advance_approach(&mut playback, 0.05, None, Some(&track), false);
                 let raw = reveal.approach_camera(&playback.focus);
                 let pose = playback.pose.unwrap();
                 for (adjusted, authored, clearance, shift) in [

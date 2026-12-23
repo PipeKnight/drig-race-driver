@@ -373,7 +373,7 @@ pub(crate) fn install(
         return Ok(())
     };
     let grid = race_start::Grid {
-        route, track: driving.runtime.track(), cars: 2, player_slot: 0, focus_car: None,
+        route, track: driving.runtime.track(), cars: 2, player_slot: 0, introduces: None,
         intro: race_start::Intro::DriftGp(markers),
     };
     let Source { reveal, timing, stingers, panels } = race_start::drift_results(root, grid, state_id)?;

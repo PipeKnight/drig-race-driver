@@ -4,6 +4,7 @@ pub mod carry;
 pub mod data;
 pub mod ebay;
 pub mod field;
+pub mod intro;
 pub mod leaderboard;
 pub mod rules;
 pub mod save;

@@ -8,7 +8,6 @@ use std::error::Error;
 pub(in crate::race_start) struct Source {
     dolly_clock: DistanceClock,
     enter: osd::Event,
-    exit: osd::Event,
     default_key: f32,
     eye: [f32; 16],
     eye_channels: [osd::Channel; 2],
@@ -18,7 +17,6 @@ pub(in crate::race_start) struct Source {
     hold: f32,
     look_duration: f32,
     strength: f32,
-    revert: f32,
     /// Look time of the enter event's `start_look_at` cue.
     look_cue: f32,
 }
@@ -42,10 +40,14 @@ pub(in crate::race_start) struct Playback {
 struct Look {
     elapsed: f32,
     projected: Option<Vec3>,
-    last_offset: Vec3,
 }
 
 impl Playback {
+    /// The dolly came near enough: the look clip runs and the line is due.
+    pub(in crate::race_start) fn looking(&self) -> bool {
+        self.look.is_some()
+    }
+
     pub(in crate::race_start) fn focusing(&self) -> bool {
         self.look
             .as_ref()
@@ -73,17 +75,11 @@ impl Source {
             .ok_or("look target missing")?;
         let inverted = route.and_then(|node| attribute(node, "inverted_grid")) == Some("true");
         let right = slot.is_multiple_of(2) != inverted;
-        let (enter, exit) = if right {
-            ("center_right", "right_center")
-        } else {
-            ("center_left", "left_center")
-        };
-        let (animation, enter, exit) = scene
+        let enter = if right { "center_right" } else { "center_left" };
+        let (animation, enter) = scene
             .root_animations(tree, root)?
             .into_iter()
-            .find_map(|animation| {
-                Some((animation, animation.event(enter)?, animation.event(exit)?))
-            })
+            .find_map(|animation| Some((animation, animation.event(enter)?)))
             .ok_or("prerace_camera focus clips missing")?;
         let channel = |node, semantic| {
             animation
@@ -115,7 +111,6 @@ impl Source {
         let hold = scalar(intro, "minimum_look_duration")?;
         let strength = scalar(intro, "target_magnet_max_fraction")?;
         let look_duration = scalar(intro, "target_magnet_speed")?;
-        let revert = scalar(intro, "target_magnet_revert_time")?;
         let default_key = animation.default_frame;
         let enter_time = enter.seconds(default_key);
         if !(clock.start > clock.trigger
@@ -128,19 +123,16 @@ impl Source {
             && hold > enter_time
             && look_duration > 0.
             && (0. ..=1.).contains(&strength)
-            && revert >= 0.
             && enter
                 .at(default_key, enter_time)
                 .1
-                .contains(&"start_look_at")
-            && exit.at(default_key, 0.).1.contains(&"stop_look_at"))
+                .contains(&"start_look_at"))
         {
             return Err("invalid prerace_camera focus timings or distance thresholds".into());
         }
         Ok(Self {
             dolly_clock: clock,
             enter: enter.clone(),
-            exit: exit.clone(),
             default_key,
             eye: scene.nodes[eye].local,
             eye_channels: [
@@ -153,7 +145,6 @@ impl Source {
             hold,
             look_duration,
             strength,
-            revert,
             look_cue: super::cue_time(enter, default_key, "start_look_at")?,
         })
     }
@@ -166,12 +157,7 @@ impl Source {
 
     pub(super) fn pose(&self, playback: &Playback) -> (Mat4, Vec3) {
         let elapsed = playback.look.as_ref().map_or(0., |look| look.elapsed);
-        let (event, elapsed) = if elapsed >= self.hold {
-            (&self.exit, elapsed - self.hold)
-        } else {
-            (&self.enter, elapsed)
-        };
-        let frame = event.at(self.default_key, elapsed).0;
+        let frame = self.enter.at(self.default_key, elapsed).0;
         let channels = [&self.eye_channels[0], &self.eye_channels[1]];
         let eye = results_art::animated(&self.eye, &channels, frame);
         let target = results_art::animated(&self.target, &[&self.target_channel], frame);
@@ -198,30 +184,27 @@ impl Source {
         let Some(look) = &mut playback.look else {
             return pose.target;
         };
-        let offset = if look.elapsed < self.hold {
-            if look.elapsed >= self.enter.seconds(self.default_key)
-                && look.projected.is_none()
-                && let Some(direction) = body.and_then(|point| (point - pose.eye).try_normalize())
-            {
-                look.projected = Some(pose.eye + direction * pose.eye.distance(pose.target));
-            }
-            look.last_offset = self.offset(look, pose.target);
-            look.last_offset
-        } else if self.revert > 0. {
-            let weight = (1. - (look.elapsed - self.hold) / self.revert).clamp(0., 1.);
-            look.last_offset * weight
-        } else {
-            Vec3::ZERO
-        };
-        pose.target + offset
+        if look.elapsed >= self.enter.seconds(self.default_key)
+            && look.projected.is_none()
+            && let Some(direction) = body.and_then(|point| (point - pose.eye).try_normalize())
+        {
+            look.projected = Some(pose.eye + direction * pose.eye.distance(pose.target));
+        }
+        pose.target + self.offset(look, pose.target)
     }
 
+    /// Runs the dolly towards its `end` cue. The intro is over when that
+    /// comes, or once the car has been looked at for longer than
+    /// `minimum_look_duration` and its line has ended (`holds`): the
+    /// original's queue holds one car, so nothing leads the camera on
+    /// (0x597FB0, 0x6AEB66) [D].
     pub(super) fn advance(
         &self,
         playback: &mut Playback,
         dt: f32,
         target: Option<Vec3>,
         duration: f32,
+        holds: bool,
         camera: impl Fn(&Playback) -> Pose,
     ) -> bool {
         let clock = &self.dolly_clock;
@@ -236,29 +219,22 @@ impl Source {
                 playback.look = Some(Look {
                     elapsed: 0.,
                     projected: None,
-                    last_offset: Vec3::ZERO,
                 });
             }
             if let Some(look) = &mut playback.look {
                 look.elapsed += step;
             }
-            let departing = playback
-                .look
-                .as_ref()
-                .is_some_and(|look| look.elapsed >= self.hold);
-            let speed = clock.rate(playback, distance, departing, step);
+            let speed = clock.rate(playback, distance, step);
             playback.animation_time = (playback.animation_time + step * speed).min(duration);
         }
-        let look_complete = playback.look.as_ref().is_none_or(|look| {
-            look.elapsed >= self.hold + self.exit.seconds(self.default_key).max(self.revert)
-        });
-        playback.animation_time >= duration && look_complete
+        playback.animation_time >= duration
+            || !holds && playback.look.as_ref().is_some_and(|look| look.elapsed > self.hold)
     }
 }
 
 impl DistanceClock {
-    fn rate(&self, playback: &mut Playback, distance: f32, departing: bool, dt: f32) -> f32 {
-        if !departing && distance < self.start {
+    fn rate(&self, playback: &mut Playback, distance: f32, dt: f32) -> f32 {
+        if distance < self.start {
             playback.recovery = Some(0.);
             let penetration = ((self.start - distance) / (self.start - self.finish)).min(1.);
             return 1. + (self.fraction - 1.) * penetration;

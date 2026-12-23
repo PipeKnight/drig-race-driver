@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1709](F1709.md) | 2026-12-22 | The car a career race introduces |
 | [F1708](F1708.md) | 2026-12-22 | Twenty contacts per collision pair (row 289) |
 | [F1707](F1707.md) | 2026-12-22 | Debris ignores the cars until clear of them for a second (row 309) |
 | [F1706](F1706.md) | 2026-12-23 | Barrier sweep on all race routes for the single car hull (row 531) |

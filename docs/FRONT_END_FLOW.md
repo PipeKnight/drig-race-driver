@@ -555,8 +555,33 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   - head-to-head → the drift intro; intro mode → the race without the camera.
   `race_intro` links `complete` → `pan_frame_delay`, `loop` → `restart_race`, and
   `force_exit`.
-- **Shot walker `0x5977B0`.** The speech nomination (above) yields an ordered list
-  of grid slots. For entry i the walker takes d = slot(i) − slot(i−1):
+- **Which car, and why** (`0x6B9AD0`, `0x6AEB50`) [D]. A race fills up to 14
+  records, each a car with a speech event (names at `0xDB4F70`, events at
+  `0xDB4FA8`):
+
+  | # | record | event | car |
+  |---|---|---|---|
+  | 0 | KeyTeamDriver | `AIgridQuick` | last car of a `key` team |
+  | 1 | DriverInPole | `AIgridExpectation` | slot 0 |
+  | 2 | LastRaceWinner | `AIgridPrevious` | winner of the race before |
+  | 3 | EventLeader | `AIgridLeader` | most points, not in the first race |
+  | 4 | EventChallenger | `AIgridPreviousGood` | last race only: second behind a sole leader who cannot be shown |
+  | 5 | LastSeasonChampion | `AIgridChamp` | any unnamed car, from a random start |
+  | 6–8 | CircuitFavourite, OnForm, ReturnToForm | `AIgridCircuit`, `AIgridOnForm`, `AIgridReturnForm` | first unnamed cars from the front |
+  | 9 | Underperformer | `AIgridUnderAch` | first unnamed car from the back |
+  | 10 | DriverOfferRival | `AIgridDriverOfferRival` | the offer's objective team |
+  | 11, 12 | DriverOfferPlayerNoDamage, -Position | `PlayergridDriverOfferNoDamage`, `PlayergridDriverOfferPosition` | the player |
+  | 13 | KeyRavenWestDriver | `Ravenwest_intro` | first race only: last car of the `primary_key` team |
+
+  A car can be shown (`0x6AD730`) when the AI drives it, it is not the team mate, it is
+  of the player's class (Endurance only) and it was not the car shown before the
+  previous race (the last race ignores this). The order of choice: record 13; in a
+  driver offer the record of its objective, else nobody; in the last race of an event
+  record 3, then 4; otherwise a random one of the distinct cars.
+  **The queue length is always 1** (`0x6AEB66`, the only write besides the
+  constructor's 0), so an intro shows one car.
+- **Shot walker `0x5977B0`.** Dead in retail: it acts only for 0 < i < the queue
+  length. For entry i it would take d = slot(i) − slot(i−1):
 
   | d | shot |
   |---|---|
@@ -584,7 +609,10 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   (the speech has finished or 3 s have passed) and the look has lasted longer than
   `minimum_look_duration`. A pending speech starts once its bank is loaded
   (otherwise it logs "speech not loaded yet" and waits). `min_time_between_looks`
-  is never read.
+  is never read. With one car the look ends the intro (+0xA4): after more than
+  `minimum_look_duration` (3 s) and the end of the line. The 3 s limit (+0x64) counts
+  only while a speech is pending, and a line counts as over after 10 s (+0xE0). The
+  dolly's own `end` cue ends the intro too. The camera never recentres.
 - **Parameters `0x57D9B0`** (`StateRaceIntro` fields): +0x5C `locked_timestep`,
   +0x60 `slow_motion_fraction`, +0x68 glyph height, +0x70 `minimum_look_duration`,
   +0x74/+0x78 max/min zoom, +0x7C `random_zoom_rate`, +0x80 `zoom_speed`,
@@ -613,10 +641,15 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   (`0xCD79A0`), switch to `C.in_game_cameras`, call the speech hook `0x996200`, run
   the Shibuya case `0x644E10`, and stop the stop-flag voices (`0x470EA0`,
   AUDIO_RESEARCH §51).
-- [I] The intro's focus car is whichever slot the walker is looking at; the speech
-  nomination therefore drives it. The port's "first car of the same class"
-  placeholder (`main.rs`, `RevealGrid::focus_car`) is replaced by the walker's
-  current entry once the nomination is ported (row 380).
+- **Port ([F1709](../log/F1709.md)).** The career screen chooses
+  the car (`career::intro::choose`) and writes it to the race profile as
+  `career_introduces = CAR EVENT`; the grid intro looks at that car, speaks the line as
+  the look begins and hands over by the rules above. Every race's draw follows from the
+  event's drawn field, so the car of the race before is known without saving it.
+  `reveal/zoom.rs` narrows the view from `reveal_end` to the hand-over. [I] The car list
+  is taken to be in grid order (it matters for ties and records 0 and 13). The
+  introduced car's name panel (`C.pre_race_info_1`, `0x58C150`) is row
+  580.
 
 - [V] `StateLoadingScreenSelect` (vtable 0xCD8DE0, GetType 0x5A3FE0). Its enter method 0x57BCC0
   chooses the link. `standings` (string 0xCD8E1C) is chosen only when the **previous loading phase**
