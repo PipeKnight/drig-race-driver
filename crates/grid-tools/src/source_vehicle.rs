@@ -3400,7 +3400,7 @@ mod tests {
                                         directions,
                                     },
                                     shape_margin: 0.,
-                                    contact_capacity: remaining.min(16),
+                                    contact_capacity: remaining.min(grid_world::MAX_CONTACTS_PER_COLLISION),
                                     cache_enabled: true,
                                     candidate_capacity: 4096,
                                     sheet_mask: 0,

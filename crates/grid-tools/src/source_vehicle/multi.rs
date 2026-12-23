@@ -1157,7 +1157,7 @@ impl MultiRuntime {
             // A pair first needs car j's hull while j's failure state is still
             // the one at this point: only j's own build or j's own pairs,
             // which come later, can change it.
-            const PAIR: usize = 16;
+            const PAIR: usize = grid_world::MAX_CONTACTS_PER_COLLISION;
             let built = crate::parallel::map(n, parallel, |j| {
                 (j > 0 && contact_failed[j].is_none()).then(|| {
                     geometry[j]

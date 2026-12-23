@@ -40,8 +40,8 @@ const TRACK_CONTACTS: usize = 8;
 const PAIR_CONTACTS: usize = 4;
 /// Spare pool slots after the parallel piece contacts for them to equal the
 /// serial ones: the largest capacity of one call (`Track::body_contacts`
-/// allows 16).
-const POOL_SLACK: usize = 16;
+/// allows [`grid_world::MAX_CONTACTS_PER_COLLISION`]).
+const POOL_SLACK: usize = grid_world::MAX_CONTACTS_PER_COLLISION;
 /// Live pieces from which [`PropWorld::contacts`] may use the compute pool.
 const PARALLEL_PIECES: usize = 8;
 /// Pool slots added per live piece, up to the world bound.

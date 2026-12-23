@@ -140,7 +140,7 @@ impl BoxShape {
 }
 
 /// Contacts of `mesh` at `matrix` (margin `query.margin`, sampled directions
-/// in the mesh frame) against `shape`, at most `capacity` (<= 16). Empty when
+/// in the mesh frame) against `shape`, at most `capacity` (<= [`crate::MAX_CONTACTS_PER_COLLISION`]). Empty when
 /// the shapes are farther apart than their margins. A pair met for the first
 /// time: see [`contacts_cached`].
 pub fn contacts<'m>(
@@ -167,7 +167,7 @@ pub fn contacts_cached<'m>(
     direction: &mut V,
 ) -> Result<Vec<Contact>, Error> {
     let mesh = mesh.into();
-    if capacity > 16 || !shape.valid() {
+    if capacity > crate::MAX_CONTACTS_PER_COLLISION || !shape.valid() {
         return Err(Error("invalid box contact controls"));
     }
     if capacity == 0 {
@@ -393,7 +393,7 @@ mod tests {
                 .len(),
             1
         );
-        assert!(contacts(&mesh, at(0., 1.03, 0.), &block, &settings(), 17).is_err());
+        assert!(contacts(&mesh, at(0., 1.03, 0.), &block, &settings(), crate::MAX_CONTACTS_PER_COLLISION + 1).is_err());
     }
 
     /// Le Mans route 0, 8,689 m (BARRIER_COLLISION §5.3): a car sliding along

@@ -445,6 +445,11 @@ pub const MAX_WORLD_SHAPES: usize = MAX_STATIC_SHAPES + 1 + MAX_WORLD_BODIES;
 /// Contact pool bound of one physical world: the original PHYSICSENGINE
 /// `maxContacts` default (0x6195F0). Pools are sized by their users below it.
 pub const MAX_WORLD_CONTACTS: usize = 10000;
+/// Contacts one shape pair may add: the original `maxContactsPerCollision`
+/// (B18E70 +0x28, stored by B18A00/B3AC80 at narrowphase worker +4). B39500
+/// gives each pair min(this, room left in the contact arena); the manifold
+/// path below it (AEA1F0, AE2FA0, AEB630) has no smaller bound (row 289).
+pub const MAX_CONTACTS_PER_COLLISION: usize = 20;
 /// Solver row bound matching four rows per pooled contact.
 pub const MAX_SOLVER_ROWS: usize = 4 * MAX_WORLD_CONTACTS;
 /// Per-island limits of B7B850 (`maxBodiesInIsland`, `maxContactsInIsland`,
