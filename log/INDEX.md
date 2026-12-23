@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1711](F1711.md) | 2026-12-23 | Push gates can run on a helper machine; quiet mode triples time limits |
 | [F1710](F1710.md) | 2026-12-23 | Crowd poses, crowd cards and rippling scenery do less work on the main thread |
 | [F1709](F1709.md) | 2026-12-22 | The car a career race introduces |
 | [F1708](F1708.md) | 2026-12-22 | Twenty contacts per collision pair (row 289) |

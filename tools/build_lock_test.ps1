@@ -821,6 +821,7 @@ try {
     if (-not (Wait-Text $long.Out 'quiet mode is on')) { $p += 'the long run does not name quiet mode' }
     if (-not (Wait-Text $ex.Out 'quiet mode is on')) { $p += 'the exclusive run does not name quiet mode' }
     $r1 = Invoke-Wrapper (Gpu-Args '2' 'short')
+    if ($r1.Out -notmatch 'limit 6 min') { $p += "the hold limit is not three times as long: $($r1.Out)" }
     $off = Invoke-Wrapper @('-Quiet', 'off')
     if ($off.Out -notmatch 'mode night-auto, 2 slot') { $p += "off: $($off.Out)" }
     $r2 = Wait-Wrapper $long 60; $r3 = Wait-Wrapper $ex 60
