@@ -514,11 +514,20 @@ function Get-WindowsReason {
         if ($p -match '^(third_party/(?!README\.md$)|Cargo\.|\.cargo/|rust-toolchain)|(^|/)(Cargo\.toml|build\.rs)$') { return "$p (dependencies, build settings)" }
         if ($p -match '^crates/(?!grid-probes/).*(sound|audio|speech|reverb|input|force_feedback|ffb|windows)[^/]*(\.rs$|/)') { return "$p (sound, input or Windows code)" }
     }
-    # -W: the whole function around every changed line.
-    $file = ''
-    foreach ($l in @(Invoke-Git diff --no-renames -W $mergeBase '--' 'crates/*.rs' ':!crates/grid-probes')) {
+    # -W: the whole function around every changed line. A hunk that changes only module declarations,
+    # one-line imports or comments does not count for the Windows-only lines beside them (F1712).
+    $win = '\b(cfg|cfg_attr)!?\(.*\bwindows\b|\bwindows(_sys)?::'
+    $file = ''; $seen = $false; $code = $false
+    foreach ($l in @(Invoke-Git diff --no-renames -W $mergeBase '--' 'crates/*.rs' ':!crates/grid-probes') + '@@') {
+        if ($l -like '@@*' -or $l -like 'diff --git *') {
+            if ($seen -and $code) { return "$file (Windows-only code in a changed function)" }
+            $seen = $false; $code = $false; continue
+        }
         if ($l -like '+++ b/*') { $file = $l.Substring(6); continue }
-        if ($l -match '\b(cfg|cfg_attr)!?\(.*\bwindows\b|\bwindows(_sys)?::') { return "$file (Windows-only code in a changed function)" }
+        if ($l -like '--- *' -or $l -like '+++ *') { continue }
+        $changedLine = $l -match '^[+-]'
+        if ($l -match $win) { $seen = $true; if ($changedLine) { $code = $true } }
+        if ($changedLine -and $l -notmatch '^[+-]\s*(//.*|(pub(\([a-z]+\))?\s+)?(mod\s+\w+|use\s+[^;{]+(\{[^{}]*\})?)\s*;\s*)?$') { $code = $true }
     }
     foreach ($p in @(Invoke-Git ls-files --others --exclude-standard '--' 'crates/*.rs')) {
         if ($p -notlike 'crates/grid-probes/*' -and (Select-String -LiteralPath (Join-Path $repo $p) -Pattern '\b(cfg|cfg_attr)!?\(.*\bwindows\b|\bwindows(_sys)?::' -Quiet)) { return "$p (Windows-only code)" }

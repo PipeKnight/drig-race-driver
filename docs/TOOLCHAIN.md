@@ -340,7 +340,8 @@ the same time. A missing result fails the gate. The whole gate stays on this PC 
 - `-Local` or `GRID_GATE_HELPER=0` is given, no helper is configured or it does not answer;
 - the change touches dependencies, manifests, build scripts, the toolchain or `.cargo`;
 - it touches a sound, input or force feedback file;
-- a changed function holds Windows-only code (`cfg(windows)`, `windows::`).
+- a changed function holds Windows-only code (`cfg(windows)`, `windows::`); a new `mod` line, a one-line
+  `use` or a comment beside such code does not count.
 
 Of the last 72 pushes that changed code, 48 would have used the helper. The price: an error that
 only Windows shows, in code none of these rules names, can reach main. CI still runs Windows
