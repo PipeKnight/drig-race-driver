@@ -1686,6 +1686,48 @@ From the driving frame_stats windows, skip the first six and last one (79 retain
 
 Mesh and submit time fell in all four pairs. These engine counters use wall-clock camera input. Keep them separate from the tick-aligned presentation results above.
 
+#### Early Metal submissions and short display intervals (G504)
+
+**Question.** Does earlier command submission after G503 disturb display timing on Donington? On the 120 Hz Mac, the focused Temporal FIFO path pairs presentations only while automatic pacing is at 60 Hz. At frame k it uses the displayed times of k−3 and k−2. If the computed target is at least 26 ms away, it presents without a time. This is a decision at presentation, after the main submit. A missing time can also mean plain vsync, missing history or a stale pair.
+
+**Method.** Base `1b4abdab`, M4 on AC, macOS 15.7.7, Xcode 26.3, Rust 1.99.0, Bevy 0.19.1, wgpu 29.0.4. Separate the main commit, presentation request, end of presentation GPU work and actual Metal drawable `presentedTime`. Keep G503 settings and windows. Fullscreen BMW 320si with 11 opponents, muted autopilot, seed `0x5eed`, F9, Enhanced MetalFX Temporal 1512×945 to 3024×1890, FIFO depth two. Measure display intervals at ticks 100–5350 and per-drive FPS, lead and delay at 500–5350. A switch window runs from seven ticks before through 62 after. Combine the two overlapping windows for a look and return. A short drive ends at tick 2430 and uses the same margins.
+
+**Screening.** 36 short drives across two temporary release binaries (`3c817841b124`, `02c9e1aea954`). Tested scheduling changes off, later main submission, later presentation, broader lead limits, earlier targets and rules tied to the previous intervals, alone and in combination. A blanket 27.5 ms lead limit reached 60.82 FPS on Donington but missed 16.67 ms on 23.25% of frames and frequently ran at plain vsync. Removing the positive correction after a 12.5 ms interval gave 55 and 26 intervals over 29 ms on Donington and Istanbul Park. Neither ships.
+
+**Intervention.** All long drives used the second instrumented binary. A is unchanged. X disables both G503 scheduling changes with hidden mesh filtering still enabled. D requests a 450 µs sleep before the main submission. J requests the same sleep immediately before selecting the presentation target. Neither delay is in production. T keeps the original target when the observed interval at k−2 is within 0.7 ms of 12.5 ms and the target is 26 to under 29.5 ms ahead. It makes no other timing changes. No change to rendering commands, resolution, quality settings or the automatic pace selector.
+
+**Does earlier submission matter?** Compare the first two blocks per track. Among frames with a computed lead, delaying the main submission reduced the share at or beyond the 26 ms cutoff on Donington from 10.82% to 6.71% and on Istanbul Park from 12.27% to 6.10%. Delaying only presentation reduced it to 7.05% and 8.98% respectively. The latter added about 0.54 and 0.58 ms between starting the presentation buffer and committing it. The later decision changes which frames keep a target. It does not consistently improve the whole drive.
+
+| Variant | Donington FPS | Over 16.67 ms | Istanbul Park FPS | Over 16.67 ms |
+| --- | ---: | ---: | ---: | ---: |
+| A | 58.93 | 13.95% | 58.51 | 18.10% |
+| X | 58.87 | 15.79% | 58.85 | 13.44% |
+| D | 58.69 | 12.12% | 57.86 | 22.90% |
+| J | 58.77 | 11.90% | 58.54 | 19.71% |
+
+On Donington X, CPU to commit excluding acquire rose from 7.31 to 7.66 ms. Intervals over 29 ms around cameras rose from 3 to 14. On Istanbul Park X the same count fell from 8 to 3. Other processes averaged 3.59 CPU cores in the second Istanbul D drive. Only 68% of frames in the two Istanbul D drives had usable pair history compared with 88% in A. Retain all focused runs. These results do not isolate G503 scheduling as the cause of the rare stalls. Keep its overlap and avoid artificial CPU waits.
+
+**Paired checks.** Donington ATDJX then XJDTA, Istanbul Park XJDTA then TAJDX. Two attempts on Istanbul Park lost focus and were replaced. All 20 completed drives kept focus and matched terminal state per track, with no reported invalid or lost GPU samples. Each ran 5,400 ticks with 15 view changes and 14 looks and returns within three ticks of their targets. Keep the unpaced parts in the table.
+
+| A → T | Donington | Istanbul Park |
+| --- | ---: | ---: |
+| Measured intervals | 9,906 → 9,869 | 9,779 → 9,795 |
+| Display FPS | 58.93 → 58.71 | 58.51 → 58.59 |
+| Over 16.67 ms | 13.95% → 12.45% | 18.10% → 16.26% |
+| Over 16.67 ms near camera actions | 14.36% → 12.27% | 19.01% → 16.47% |
+| Mean absolute error from 1/60 s, ms | 1.450 → 1.212 | 1.786 → 1.585 |
+| Repeated 12.5 / 20.83 ms pairs | 130 → 35 | 235 → 103 |
+| Intervals over 29 ms (switch, look or return) | 3 → 10 (1 → 1, 2 → 5) | 17 → 13 (0 → 3, 8 → 3) |
+| Presentation GPU end to display p99, ms | 11.74 → 11.56 | 11.18 → 11.07 |
+| Acquire to display mean, ms | 31.92 → 31.94 | 32.75 → 32.62 |
+| Acquire to display p95, ms | 37.25 → 37.89 | 40.85 → 40.63 |
+
+Count overlapping four-interval sequences of short, long, short, long within 0.7 ms per interval. With the new lead window, T retained 189 targets on Donington and 247 on Istanbul Park. For sequences starting with 12.5 / 20.83 ms where the third frame had this lead, A repeated the pair in 126 of 202 and 122 of 228 cases. T repeated it in 0 of 145 and 0 of 181 cases respectively. The second interval is known only in retrospect. The code only uses completed callbacks. The share over budget fell in all four pairs, including when restricting each pair to ticks with valid history in both drives.
+
+**Limits.** This improves cadence. It does not raise throughput consistently or establish a fix for the rare stalls. None of the 23 intervals over 29 ms in T had completed presentation GPU work by 16.67 ms. On Donington none of the ten were on a changed decision or the next two frames. Nine exceeded 13 ms on the CPU before the main submission excluding acquire. Five occurred between ticks 3535 and 3612 in the second drive, including three during a look. The 37.5 ms interval included 32.1 ms to commit, 15.9 ms of it in mesh preparation. Next capture worker scheduling and mesh preparation around this transition. Keep checking both camera tails and acquire-to-display latency.
+
+**Clean release.** Arm64 `3fa4508506a9`, with no timing probes or experimental controls. Two 1,660-tick smoke drives with wall-clock camera presses every three seconds, including the cockpit and rear view. Both reached the scripted completion marker before external shutdown. No focus loss during driving or invalid GPU samples. These runs check playback, not display timestamps.
+
 ### 5. Acquire the drawable later only if the trace warrants it
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.

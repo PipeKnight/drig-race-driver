@@ -1603,6 +1603,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G504](G0504.md) | 2026-12-23 | Keep early Metal targets after short display intervals |
 | [G503](G0503.md) | 2026-12-23 | Overlap mesh uploads and transparent command encoding on Apple Silicon |
 | [G502](G0502.md) | 2026-12-23 | Reduce render and compute thread contention on four-performance-core Macs |
 | [G501](G0501.md) | 2026-12-22 | Measure Metal mesh uploads and command recording across camera transitions |

@@ -47,7 +47,16 @@ impl History {
             ((PERIOD - interval) * 0.45).clamp(-0.002, 0.002)
         };
         let target = last + 2.0 * PERIOD - SLACK + correction;
-        (target > now && target < now + 0.026).then_some(target)
+        // DRIG G504. After a 12.5 ms interval, the next drawable may
+        // take 20.83 ms. Dropping this pair's target on early submission
+        // can then repeat the short/long sequence. Keep the same target
+        // and accept a little more lead only for that short interval.
+        let max_lead = if (interval - 0.75 * PERIOD).abs() < SLACK {
+            0.0295
+        } else {
+            0.026
+        };
+        (target > now && target < now + max_lead).then_some(target)
     }
 }
 
@@ -83,6 +92,31 @@ mod tests {
             let target = h.deadline(13, 1.013).unwrap();
             assert!((target - (1.0 + 2.0 * period - 0.0007)).abs() < 1e-10);
             assert_eq!(h.deadline(13, target), None);
+        }
+    }
+
+    #[test]
+    fn early_submit_keeps_the_same_target_after_a_short_interval() {
+        for dt in [0.012, 0.0125, 0.013] {
+            let mut h = History::default();
+            h.record(10, 1.0 - dt);
+            h.record(11, 1.0);
+            let target = h.deadline(13, 1.010).unwrap();
+            assert_eq!(h.deadline(13, target - 0.0294), Some(target));
+            assert_eq!(h.deadline(13, target - 0.0296), None);
+            assert_eq!(h.deadline(13, target), None);
+        }
+    }
+
+    #[test]
+    fn other_intervals_retain_the_original_lead_limit() {
+        for dt in [1.0 / 120.0, 0.0117, 0.0133, 1.0 / 60.0, 0.02083, 0.025] {
+            let mut h = History::default();
+            h.record(10, 1.0 - dt);
+            h.record(11, 1.0);
+            let target = h.deadline(13, 1.010).unwrap();
+            assert_eq!(h.deadline(13, target - 0.0259), Some(target));
+            assert_eq!(h.deadline(13, target - 0.0261), None);
         }
     }
 
