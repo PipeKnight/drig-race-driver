@@ -25,12 +25,18 @@ const GROUPS: [&str; 4] = [
 /// Layout units per aspect unit: `anim_right` X is 0 at the 16:9 range and
 /// -52.82 at the 16:10 range [D], 52.82 / (16/9 - 16/10).
 pub const LAYOUT_SLOPE: f32 = 52.82 / (16. / 9. - 1.6);
-/// Lowest saved scene y of the dial (damage panel) and the minimap [D bounds].
-const DIAL_BOTTOM: f32 = -316.5;
+/// Lowest saved scene y of the minimap [D bounds].
 const MINIMAP_BOTTOM: f32 = -307.1;
 /// Scene y of 48 % screen height from the top (camera half-height 357.9):
 /// above the touch zones, which start at half height (AUTHORED).
 const TOUCH_BOTTOM: f32 = 357.9 * (1. - 2. * 0.48);
+/// Highest saved scene y of the dial's rim and lowest of the fourth name
+/// pill [D bounds]. With touch zones the dial stands right under the names,
+/// which stay up for the whole race; its gear digit then reaches 2 % of the
+/// height into the throttle zone, where the HUD draws on top (AUTHORED).
+const DIAL_TOP: f32 = -132.7;
+const NAMES_BOTTOM: f32 = 154.7;
+const DIAL_LIFT: f32 = NAMES_BOTTOM - 5. - DIAL_TOP;
 
 /// The layout range the original plays for a screen aspect (`%1.2f`, first
 /// three characters): 1.78 -> "1.7".
@@ -62,14 +68,12 @@ pub fn needle_blur(smoothed: &mut f32, needle: f32, dt: f32) -> (f32, f32) {
     (clamp(lead), clamp(-lead))
 }
 
-/// Fraction of the `redzone` animation for a display range. `dial_redzone`
-/// [D]: red marks the arc from 12 o'clock (half the range) to the end of the
-/// 240 degree sweep, green the angle from 12 o'clock over 135 degrees; the
-/// red zone shows from the red line on [I: the ramp grows linearly with the
-/// animation, Ramp 0..1 over `start`].
-pub fn red_zone_time(scale: f32) -> f32 {
-    let from_top = (scale - crate::race_hud::RED_LINE) / scale * 240. - 120.;
-    (from_top / 135.).clamp(0., 1.)
+/// Fraction of the `redzone` animation for a red zone from `red` rpm on a
+/// dial up to `scale` (0x8EFEF0 [D]): 2 (1 - red / scale) + 0.1. The mask's
+/// green rises over 135 degrees from 12 o'clock, and the end shows first, so
+/// this puts the edge at `red` on the 240 degree sweep to a few degrees.
+pub fn red_zone_time(red: f32, scale: f32) -> f32 {
+    ((1. - red / scale) * 2. + 0.1).clamp(0., 1.)
 }
 
 #[derive(Default)]
@@ -134,9 +138,9 @@ pub fn drive(
     osd.offset("anim_right", Vec3::new(wide, 0., 0.));
     // Touch zones (P11) fill the lower half's sides: the minimap and dial
     // move up above them (AUTHORED).
-    let lift = |bottom: f32| if touch { TOUCH_BOTTOM - bottom } else { 0. };
-    osd.offset("object/minimap_main=minimap", Vec3::new(0., lift(MINIMAP_BOTTOM), 0.));
-    osd.offset("object/dial_main=dial", Vec3::new(0., lift(DIAL_BOTTOM), 0.));
+    let lift = |by: f32| Vec3::new(0., if touch { by } else { 0. }, 0.);
+    osd.offset("object/minimap_main=minimap", lift(TOUCH_BOTTOM - MINIMAP_BOTTOM));
+    osd.offset("object/dial_main=dial", lift(DIAL_LIFT));
     osd.show(LAYOUT, !view.hidden);
     let Some(dt) = view.clock.delta else {
         return;
@@ -640,10 +644,12 @@ fn dial(view: &HudView, osd: &mut Osd, driver: &mut Driver, dt: f32) {
     for (anim, blur) in [("needle_blur_up", up), ("needle_blur_down", down)] {
         osd.seek(anim, blur * osd.duration(anim));
     }
-    osd.seek("redzone", red_zone_time(g.scale) * osd.duration("redzone"));
+    osd.seek("redzone", red_zone_time(g.red, g.scale) * osd.duration("redzone"));
     for (i, (anim, on)) in [("light_gear", g.gear_light), ("light_revs", g.rev_light)].into_iter().enumerate() {
         if driver.lights[i] != Some(on) {
-            osd.play(anim, if on { "on" } else { "off" });
+            // A seek to the end or the start (0x8F06F5, 0x8F0745 [D]): the
+            // `off` range played through would end at the lit key.
+            osd.seek(anim, if on { osd.duration(anim) } else { 0. });
             driver.lights[i] = Some(on);
         }
     }
@@ -1088,10 +1094,16 @@ mod tests {
     }
 
     #[test]
-    fn red_zone_starts_at_the_red_line_angle() {
-        // 12000 rpm face: 10000 rpm is 80 degrees past 12 o'clock.
-        assert!((red_zone_time(12000.) - 80. / 135.).abs() < 1e-6);
-        assert!((red_zone_time(8000.) - 60. / 135.).abs() < 1e-6);
+    fn the_red_zone_starts_at_the_rev_limit() {
+        for limit in [6000_f32, 7000., 8000., 10000.] {
+            // Shown: green above 1 - Ramp, and Ramp is the fraction.
+            let edge = 135. * (1. - red_zone_time(limit, 10000.));
+            let at = 240. * limit / 10000. - 120.;
+            assert!((edge - at).abs() < 16., "{limit}: {edge} {at}");
+        }
+        assert!((red_zone_time(8000., 10000.) - 0.5).abs() < 1e-6);
+        // A limit above the largest scale leaves no red zone.
+        assert_eq!(red_zone_time(13000., 12000.), 0.);
     }
 
     #[test]

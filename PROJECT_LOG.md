@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1749](log/F1749.md) | 2026-12-24 | The race HUD's text, colours and dial follow the original |
 | [F1748](log/F1748.md) | 2026-12-23 | Touch controls, step 2: steering by dragging, by buttons or by a virtual stick |
 | [F1747](log/F1747.md) | 2026-12-23 | Touch controls, step 1: pedals with force from the finger's place |
 | [F1746](log/F1746.md) | 2026-12-23 | Tile-based GPUs keep one bind group per material |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1692](log/F1692.md) | 2026-12-23 | Phone rows start at half the screen, and what grass, reflections and car batches cost |
 | [F1691](log/F1691.md) | 2026-12-23 | Fill the background of the car liveries at load |
 | [F1690](log/F1690.md) | 2026-12-22 | Row 317: Long Beach pieces through the road narrowed; capture row 43 |
-| [F1689](log/F1689.md) | 2026-12-22 | Row 26: impact magnitude static check |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

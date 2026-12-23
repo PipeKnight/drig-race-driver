@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1749](F1749.md) | 2026-12-24 | The race HUD's text, colours and dial follow the original |
 | [F1748](F1748.md) | 2026-12-23 | Touch controls, step 2: steering by dragging, by buttons or by a virtual stick |
 | [F1747](F1747.md) | 2026-12-23 | Touch controls, step 1: pedals with force from the finger's place |
 | [F1746](F1746.md) | 2026-12-23 | Tile-based GPUs keep one bind group per material |

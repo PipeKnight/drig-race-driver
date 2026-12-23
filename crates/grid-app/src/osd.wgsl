@@ -1,6 +1,6 @@
 // The original OSD shader families (Osd/dial2.pssg shader groups) as one
-// independently authored shader; the effect files themselves were not
-// decoded, so each mode is an interpretation (docs/RACE_HUD.md).
+// independently authored shader. Each mode repeats the arithmetic read from
+// the original's compiled pixel programs [D] (docs/RACE_HUD.md §6.8).
 //
 // Drawn by the OSD overlay pass (osd_scene.rs `overlay`), not through Bevy's
 // mesh pipeline. The vertex stage repeats Bevy 0.19's mesh transforms
@@ -76,33 +76,44 @@ fn vertex(v: Vertex, @builtin(instance_index) instance: u32) -> Out {
     return Out(clip, v.uv, normal, world.xyz, u32(rim));
 }
 
-fn linear(c: vec3<f32>) -> vec3<f32> {
-    return pow(max(c, vec3(0.0)), vec3(2.2));
+// The original computes on the stored (sRGB) values; its textures are not
+// decoded [D: every OSD pixel program of the shaderpack]. Bevy samples them
+// decoded and wants a linear result, so both ends convert.
+fn stored(c: vec3<f32>) -> vec3<f32> {
+    let v = max(c, vec3(0.0));
+    return select(1.055 * pow(v, vec3(1.0 / 2.4)) - 0.055, v * 12.92, v <= vec3(0.0031308));
 }
 
-fn adjust(e: vec3<f32>) -> vec3<f32> {
-    let grey = dot(e, vec3(0.299, 0.587, 0.114));
-    let d = mix(e, vec3(grey), draw.p.c.z);
-    return max((d - 0.5) * draw.p.c.x + 0.5 + draw.p.c.y, vec3(0.0));
+fn linear(c: vec3<f32>) -> vec3<f32> {
+    let v = max(c, vec3(0.0));
+    return select(pow((v + 0.055) / 1.055, vec3(2.4)), v / 12.92, v <= vec3(0.04045));
+}
+
+// The cubes are addressed with x and z turned round [D].
+const CUBE: vec3<f32> = vec3(-1.0, 1.0, -1.0);
+
+// The scene's environment with its contrast, brightness and desaturation. The
+// original reads the race's live environment cube here, turned by the game
+// camera; the scene's own cube stands in for it (AUTHORED).
+fn environment(r: vec3<f32>) -> vec3<f32> {
+    let e = (stored(textureSample(soft, soft_sampler, r * CUBE).rgb) - 0.5) * draw.p.c.x + draw.p.c.y + 0.5;
+    return mix(e, vec3((e.x + e.y + e.z) / 3.0), draw.p.c.z);
 }
 
 @fragment
 fn fragment(i: Out) -> @location(0) vec4<f32> {
     let mode = u32(draw.p.b.x + 0.5);
-    let colour = linear(draw.p.colour.rgb);
+    let colour = draw.p.colour.rgb;
     let alpha = draw.p.colour.a;
     let n = normalize(i.normal);
-    let eye = normalize(i.world - view.world_position);
-    let r = reflect(eye, n);
+    let eye = normalize(view.world_position - i.world);
+    // Not the usual reflection: the eye direction is turned about the normal
+    // and the model matrix applied once more [D].
+    let model = maths::affine3_to_square(draw.world_from_local);
+    let r = (model * vec4(n - 2.0 * dot(n, eye) * eye, 0.0)).xyz;
     var rgb = colour;
     var a = alpha;
     switch mode {
-        // osd3d_flat_image
-        case 0u: {
-            let t = textureSample(diffuse, diffuse_sampler, i.uv);
-            rgb = t.rgb * colour;
-            a = t.a * alpha;
-        }
         // osd3d_flat_colour, osd3d_flat_colour_text: colour only
         case 1u: {}
         // osd3d_special_image: scrolled atlas plus its glow map
@@ -110,49 +121,52 @@ fn fragment(i: Out) -> @location(0) vec4<f32> {
             let uv = i.uv + draw.p.a.xy;
             let t = textureSample(diffuse, diffuse_sampler, uv);
             let g = textureSample(glow, glow_sampler, uv);
-            rgb = t.rgb * colour + g.rgb * draw.p.a.z;
-            a = clamp(t.a * alpha + g.a * draw.p.a.z, 0.0, 1.0);
+            rgb = clamp((stored(t.rgb) + stored(g.rgb) * draw.p.a.z) * colour, vec3(0.0), vec3(1.0));
+            a = clamp(t.a + g.a * draw.p.a.z, 0.0, 1.0) * alpha;
         }
         // osd3d_maskramp: red is the shape, green the ramp (angle); texels
-        // whose ramp is at or above Ramp show. The map is data, so its
-        // sRGB-decoded values are brought back to the stored ones.
+        // whose ramp is above 1 - Ramp show, with a soft edge of Feather.
         case 3u: {
-            let t = textureSample(diffuse, diffuse_sampler, i.uv);
-            let ramp = pow(t.g, 1.0 / 2.2);
-            let shown = clamp((ramp - draw.p.a.w) / max(draw.p.b.y, 0.001) + 0.5, 0.0, 1.0);
-            a = alpha * shown * pow(t.r, 1.0 / 2.2);
+            let t = stored(textureSample(diffuse, diffuse_sampler, i.uv).rgb);
+            let edge = 1.0 - draw.p.a.w;
+            let feather = max(draw.p.b.y, 0.0001);
+            a = t.r * alpha * smoothstep(edge - feather, edge + feather, t.g);
         }
         // osd3d_needleblur
         case 4u: {
             let t = textureSample(diffuse, diffuse_sampler, i.uv);
-            rgb = t.rgb * colour;
-            a = t.a * alpha * draw.p.c.w;
+            rgb = stored(t.rgb) * colour;
+            let blur = max(draw.p.c.w, 0.0001);
+            a = (t.a - (1.0 - blur)) / blur * alpha;
         }
-        // osd3d_reflect_colour: colour plus the sharp environment
+        // osd3d_reflect_colour: LightMap along the normal plus the environment
         case 5u: {
-            rgb = colour + adjust(textureSample(sharp, sharp_sampler, r).rgb) * draw.p.b.z * draw.p.b.w;
+            let light = stored(textureSample(sharp, sharp_sampler, n * CUBE).rgb);
+            rgb = colour * (light * draw.p.b.w + environment(r) * draw.p.b.z);
         }
-        // osd3d_reflect_colour_text(_flat): colour lit by both environments
+        // osd3d_reflect_colour_text(_flat): LightMap along the normal plus Emap
         case 6u: {
-            let s = textureSample(soft, soft_sampler, r).rgb;
-            let h = textureSample(sharp, sharp_sampler, r).rgb;
-            rgb = colour * (s * draw.p.b.z + h * max(draw.p.b.w - 1.0, 0.0));
+            let light = stored(textureSample(sharp, sharp_sampler, n * CUBE).rgb);
+            let e = stored(textureSample(soft, soft_sampler, r * CUBE).rgb);
+            rgb = colour * (light * draw.p.b.w + e * draw.p.b.z);
         }
-        // osd3d_reflect_image
+        // osd3d_reflect_image: the same on a texture; the light also scales
+        // the alpha
         case 7u: {
             let t = textureSample(diffuse, diffuse_sampler, i.uv);
-            rgb = t.rgb * colour + adjust(textureSample(sharp, sharp_sampler, r).rgb) * draw.p.b.z * draw.p.b.w;
-            a = t.a * alpha;
+            let light = stored(textureSample(sharp, sharp_sampler, n * CUBE).rgb);
+            rgb = stored(t.rgb) * colour * (light * draw.p.b.w + environment(r) * draw.p.b.z);
+            a = clamp(t.a * (draw.p.b.w + draw.p.b.z), 0.0, 1.0) * alpha;
         }
-        // osd2d_font: glyph atlas
+        // osd3d_flat_image, and osd2d_font with its glyph atlas
         default: {
             let t = textureSample(diffuse, diffuse_sampler, i.uv);
-            rgb = t.rgb * colour;
+            rgb = stored(t.rgb) * colour;
             a = t.a * alpha;
         }
     }
     if i.rim != 0u {
         return vec4(0.0, 0.0, 0.0, 0.65 * clamp(a, 0.0, 1.0));
     }
-    return vec4(rgb, clamp(a, 0.0, 1.0));
+    return vec4(linear(min(rgb, vec3(1.0))), clamp(a, 0.0, 1.0));
 }

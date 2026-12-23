@@ -88,7 +88,7 @@ are the same for both.
 |---|---|---|
 | Lap group (left) | LAP n/total, RACE time, LAP time, BEST (mm:ss.hh, section 6.4); after each lap the LAP time shows that lap for 5 s, with the PB pill when it is a new best (section 6.4) | The event's completed laps + 1, capped at the total. Free practice: the lap timer's lap number, no total [I]. |
 | Position (right top) | POS n/total. Name pills: the leader and the three cars around the player, with name and position, up for the whole race ([O], recordings of 22 and 23 December 2026 with 2 and 12 cars; before, the port showed them only with the split times). Split pills beside them: the split time | Split times: shown when the player passes a split point (sector end or lap end), for `maxduration` 10 s, at least `minduration` 5 s after a late car's time arrives; the first row with a time shows the race clock, the others the signed difference to it (section 6.4) [D]. |
-| Dial (right bottom) | Speed (km/h or mph), gear (N, R, 1…), rpm bar with red zone, GEAR and REV lights, throttle and brake bars, odometer | rpm = engine word +0x1894 × 60/2π against the limit +0x17A4 (rad/s [I]). Scale: the smallest range ≥ the limit [I]; red zone: its last 2000 rpm [I]. GEAR at 0.90 and REV at 0.95 of the limit [D values, I meaning]. The odometer is the distance driven this event [I]. |
+| Dial (right bottom) | Speed (km/h or mph), gear (N, R, 1…), rpm bar with red zone, GEAR and REV lights, throttle and brake bars, odometer | rpm = engine word +0x1894 × 60/2π against the limit +0x17A4 (rad/s [I]). Scale: the range nearest to the limit + 2000; red zone: from the limit (section 6.8) [D]. GEAR at 0.90 and REV at 0.95 of the limit [D values, I meaning]. The odometer is the distance driven this event [I]. |
 | Damage icons | the F333 panel, moved beside the dial | `dial_damage` is part of `dial_main` [D]. |
 | Message box (centre) | solo time trial only: countdown number, then GO for 1 s | AUTHORED timing for GO. Races show no box (F590): the original single-player session never starts it (AUDIO_RESEARCH §28). |
 | Wrong way (top) | WRONG WAY! | Shown after 4 s moving against the racing line (speed > 3 m/s), hidden after 2 s the right way [D intervals, I reading]. |
@@ -248,7 +248,7 @@ the repository. Private evidence: worktree `local/race-hud-look/` (`dial2-tree.t
   with `%1.2f`, cuts it to three characters and plays the layout range of that name (`1.7` 16:9,
   `1.6` 16:10, `1.3` 4:3, `1.2` 5:4); a name without a range (0x8D5900) changes nothing, so a 20:9
   screen (`2.2`) keeps the default layout, the 16:9 one.
-- Ranges used: `gear` `R N 1..9`, `light_gear`/`light_revs` `on/off`, `mph_kmh` `mph/kmh`,
+- Ranges used: `gear` `R N 1..9`, `mph_kmh` `mph/kmh`,
   `outer_face` `12/10/8`, `object/position_pill=N` `normal/player/first`, `playerN` and
   `splittimeN` `in`, `messagebox_anim` `expand`, `anim_helper` (wrong way) `in/out`,
   `object/flag=flag` `in/out`, `object/pb_wr=*` `on/off`, the pedal gauges and damage icons
@@ -274,21 +274,12 @@ the repository. Private evidence: worktree `local/race-hud-look/` (`dial2-tree.t
   scroll]. The port used to repeat every texture. Bilinear filtering and mips then pulled a
   sprite's opposite edge into its far edges: two thin white lines beside the needle and its blur
   (owner screenshot, prototype ee26c2ebc427, at 0 km/h).
-- Shaders (`osd.wgsl`) [I: the effect files were not decoded]:
-  - flat image: texture × colour, alpha × `alphaScaler`;
-  - special image: the atlas scrolled by `scrollX/Y` plus its glow map × `glowScaler`;
-  - mask ramp: `dial_redzone` holds the arc shape in red and the angle in green (0..1 over 135
-    degrees from 12 o'clock, measured); texels whose green is at or above `Ramp` show;
-  - reflect shaders: colour lit by the decoded cubemaps along the view reflection;
-  - fonts: atlas × colour.
-- Text: glyphs set by the original metrics and kerning. The box spans the font's descender to
-  ascender [I]; left, right or centre alignment from where the box sits around its origin [I];
-  titles upper-cased (the fonts have upper case only). For contrast over sky, generated glyph
-  meshes get a dark edge (AUTHORED): four offset instances under the face in the same sorted
-  draw. Offsets use the current target size, not the glyph's distance from the camera.
+- Shaders (`osd.wgsl`) and text: as the original computes them, section 6.8. For contrast over sky,
+  generated glyph meshes get a dark edge (AUTHORED): four offset instances under the face in the
+  same sorted draw. Offsets use the current target size, not the glyph's distance from the camera.
 - Values to times [I]: speed and odometer digits at digit/6 s (the atlas steps), leading speed zeros
   hidden (AUTHORED), seven odometer drums with tenths on the red one; the needle at rpm/scale of its
-  240 degree sweep; the red zone from the red line (`RED_LINE` 2000 rpm before the face's top);
+  240 degree sweep; the red zone from the rev limit (section 6.8);
   pedals over `start`.
 - Shown: lap group (LAP n / total, RACE, LAP, BEST, PB pill after a new best), position number,
   slash and total, the name and split pills (player1 on top, rows in place order; `first` for the leader, also when it is the player [O], else `player` or `normal`), dial with
@@ -307,7 +298,8 @@ the repository. Private evidence: worktree `local/race-hud-look/` (`dial2-tree.t
   own slope (`anim_right` X 0 at 16:9, -52.82 at 16:10: 297 units per aspect unit) so the groups
   stay near the edges.
 - Touch zones (P11, AUTHORED): they fill the lower half's sides, so with touch controls the minimap
-  and the dial move up to end at 48 % screen height, and the app's help strip moves under the top
+  moves up to end at 48 % screen height and the dial to stand right under the four names (its gear
+  digit reaches 2 % of the height into the throttle zone), and the app's help strip moves under the top
   buttons. Without touch the help strip is a small bottom-centre line (it used to cover the lap group).
 - Independent driving UI roots (help, endurance clock and fallback drift score) follow
   `race_hud::osd_hidden` after Replay restores its saved visibility. Returning to Pause keeps
@@ -1392,3 +1384,51 @@ works for any material whose DiffuseColour an animation keys. The first window s
 `persistentdatarender.xml` (`fepause_final`: ToneMapFast with lumMin 0.2, lumMax 0.6, adaptMax 0.5,
 bloomAmount 0.4) also
 brightens the screen in the original; the port draws without a tone map (`Tonemapping::None`).
+
+### 6.8 Text and shaders of the race HUD (row 597)
+
+Text nodes (`rd4text` in `Osd/sceneconfig.xml`, class vtable 0xD0AA98) [D]:
+
+- **Box.** The node mesh's bounds. A width or height below 0.1 counts as 1 (0x8D4F40).
+- **Size.** em = 1.2 × box height (0x8D4410, constant 0xE4E9E4). The port used to fit the font's
+  ascender to descender into the box, which made all text about 1.4 times too small.
+- **Alignment.** (x0 + x1) / width below −0.2 is right, above 0.2 left, else centre (0x8D0380). The
+  same ratio in y gives top, bottom or centre (0x8D0300).
+- **Baseline.** 1 unit above the node's origin for a bottom box, lower by half the ascender for a
+  centred one and by the whole ascender for a top one (0xB0B430).
+- **Too wide.** A line wider than its box is scaled in x to the box width, its height unchanged
+  (0x8D4310). While box / width is below 0.7, a text of more than 3 characters first loses
+  characters at its end, and three dots replace them when 2 or more went (0x8D33F0).
+- **Chains.** A text under another text keeps the gap between the two saved boxes and moves whenever
+  a width changes (bind 0x8D2F40, update 0x8D3240). So "LAP", "1", "/" and "6" stay close together,
+  and the position counts back from its right-aligned total. The port moves the child node
+  (`osd_scene::Link`, through the offset that also carries authored moves).
+
+Pixel programs, read from the shaderpack's compiled code (`osd3d_*`, `osd2d_font`) [D]. All of them
+compute on the stored (sRGB) values, without decoding:
+
+| Effect | Colour | Alpha |
+|---|---|---|
+| `flat_colour`, `flat_colour_text` | colour | `AlphaScaler` |
+| `flat_image`, `osd2d_font` | texture × colour | texture × `alphaScaler` |
+| `special_image` | (texture + glow map × `glowScaler`) × colour | the same sum, clamped, × `alphaScaler` |
+| `maskramp` | colour | red × `AlphaScaler` × smoothstep(1 − `Ramp` ∓ `Feather`, green) |
+| `needleblur` | texture × colour | (texture − (1 − blur)) / blur × `alphaScaler` |
+| `reflect_colour_text`, `_flat` | colour × (`LightScaler` × LightMap(n) + `ReflectionScaler` × Emap(r)) | `AlphaScaler` |
+| `reflect_colour` | colour × (`LightScaler` × LightMap(n) + `ReflectionScaler` × environment(r)) | `AlphaScaler` |
+| `reflect_image` | texture × the same | texture × (`LightScaler` + `ReflectionScaler`), clamped, × `AlphaScaler` |
+
+- **Dial scale and red zone** (0x8EE2B0, 0x8EFEF0). The face is the range (8000, 10000 or 12000)
+  nearest to the rev limit + 2000. `redzone` is sought to 2 (1 − limit / range) + 0.1; its `Ramp`
+  runs linearly from 0 to 1 and `dial_redzone`'s green over 135 degrees from 12 o'clock, so the red
+  starts at the car's rev limit. The port used to pick the smallest range above the limit and to
+  mark its last 2000 rpm.
+- **Shift and gear lights** (0x8F06F5, 0x8F0745). `light_gear` and `light_revs` are sought to the end
+  when on and to the start when off. The port used to play their `off` range, which runs from the
+  dark key to the lit one, so both lights stayed lit.
+- The light cube is read along the normal n, the environment along r = model × (n − 2 (n·e) e), e
+  towards the eye; both directions are used with x and z negated.
+- environment = the race's live environment cube, turned by the game camera, with contrast,
+  brightness and desaturation. The port reads the scene's own soft cube there (AUTHORED).
+- Before, the port read both cubes along the usual reflection and multiplied linear values, so the
+  leader's pill was orange instead of yellow and the dark pills were nearly black.

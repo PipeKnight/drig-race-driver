@@ -3408,15 +3408,25 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x008CEA60	offset	func	crates/grid-app/src/drift_osd.rs:73 grid-app::drift_osd::offset					Moves a node from its rest translation (0x8CEA60 -> 0x8CEA20).
 0x008CEBC0	shader_param_table_set	func	not ported	docs/RACE_HUD.md:675				`scrollY` to digit·0.1·0.91 (0x6A7AC0 → 0x8CEBC0). The port adds `Osd::scroll_y`, a per-node
 0x008CFE00		func	not ported	docs/RACE_HUD.md:575				block into a flag and shows or hides the `boost` animation (0x6C1030, 0x6C0050, 0x8CFE00); no value
+0x008D0210	osd_text_left_edge	func	not ported	docs/RACE_HUD.md section 6.8		[D]		left edge of a laid-out OSD text by its alignment
+0x008D02A0	osd_text_right_edge	func	not ported	docs/RACE_HUD.md section 6.8		[D]		right edge of a laid-out OSD text by its alignment
+0x008D0300	osd_text_align_y	func	crates/grid-app/src/osd_scene.rs grid-app::osd_scene::anchor	docs/RACE_HUD.md section 6.8		[D]		(y0+y1)/height: below -0.2 top, above 0.2 bottom, else centre
+0x008D0380	osd_text_align_x	func	crates/grid-app/src/osd_scene.rs grid-app::osd_scene::anchor	docs/RACE_HUD.md section 6.8		[D]		(x0+x1)/width: below -0.2 right, above 0.2 left, else centre
 0x008D0620		func	not ported	docs/RACE_HUD.md:583				translations, sorts them by rest y (top first, 0x8D0620), gives each the authored y gap to the
 0x008D0670		func	not ported	docs/RACE_HUD.md:584				next child (the last reuses the previous gap, 0x8D0670) and starts the cursor at the top child.
 0x008D0930		func	not ported	docs/DIRT1_STUDY.md:138				`FUN_008d0930`, `FUN_00740a20`, `FUN_008beff0`, `FUN_00743ee0`, `FUN_008b23c0` and `FUN_008b76f0` also call it.
 0x008D2AA0		func	not ported	docs/RACE_HUD.md:366				reset 0x6A7180 selects `in` and seeks to fraction 0.5 (0x8D2AA0, 0x8D5820), so the pill rests face
+0x008D2F40	osd_text_chain_bind	func	crates/grid-app/src/osd_scene.rs grid-app::osd_scene::Link	docs/RACE_HUD.md section 6.8		[D]		a text under a text: the gap between their saved boxes
+0x008D3240	osd_text_chain_update	func	crates/grid-app/src/osd_scene.rs grid-app::osd_scene::Link::shift	docs/RACE_HUD.md section 6.8		[D]		moves the child by the current widths of both texts
+0x008D33F0	osd_text_cut	func	crates/grid-app/src/osd_scene.rs grid-app::osd_scene::place	docs/RACE_HUD.md section 6.8		[D]		cuts characters while box/width is below 0.7, then adds "..."
 0x008D35D0		func	crates/grid-app/src/race_osd.rs:309 grid-app::race_osd::reflow	docs/RACE_HUD.md:585	F770	[V]		The stacker's re-flow (build 0x8D3730, reset 0x8D35D0, append 0x8D3670)
 0x008D3670	stacker_append	func	crates/grid-app/src/race_osd.rs:309 grid-app::race_osd::reflow	docs/RACE_HUD.md:585	F814 F770	[V]		The stacker's re-flow (build 0x8D3730, reset 0x8D35D0, append 0x8D3670)
 0x008D3730	reflow	func	crates/grid-app/src/race_osd.rs:309 grid-app::race_osd::reflow	docs/RACE_HUD.md:582	F814 F770	[V]		The stacker's re-flow (build 0x8D3730, reset 0x8D35D0, append 0x8D3670)
+0x008D4310	osd_text_fit	func	crates/grid-app/src/osd_scene.rs grid-app::osd_scene::place	docs/RACE_HUD.md section 6.8		[D]		a line wider than its box is scaled in x to it
+0x008D4410	osd_text_size	func	crates/grid-app/src/osd_scene.rs grid-app::osd_scene::EM_PER_HEIGHT	docs/RACE_HUD.md section 6.8		[D]		em = 1.2 x box height
 0x008D4670	osd_element_show	func	not ported	docs/RACE_HUD.md:614	F814	[D]		0x8D4670 (hide 0x8D46A0). Provider slot 0x24 (index 9) is the time limit: 0x80E5E0 is true only
 0x008D46A0	osd_element_hide	func	not ported	docs/RACE_HUD.md:614	F814	[D]		0x8D4670 (hide 0x8D46A0). Provider slot 0x24 (index 9) is the time limit: 0x80E5E0 is true only
+0x008D4F40	osd_text_init	func	crates/grid-app/src/osd_scene.rs grid-app::osd_scene::place	docs/RACE_HUD.md section 6.8		[D]		box from the node mesh bounds, alignment, size; width and height below 0.1 count as 1
 0x008D52D0		func	not ported	docs/RACE_HUD.md:581	F770	[V]		Stacker re-flow [D]: the attach type "stacker" (0xD0A974; constructor 0x8D52D0, vtable 0xD0AB20;
 0x008D5370		func	not ported	docs/RACE_HUD.md:582		[I]		not a function entry in the master analysis; factory probably 0x8D5370 [I]). Build 0x8D3730 collects up to 32 children with their rest
 0x008D5820	play_part_once	func	crates/grid-app/src/osd_scene.rs:724 grid-app::osd_scene::play_part_once	docs/RACE_HUD.md:366				(0x8D5820).
@@ -3427,12 +3437,16 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x008E08E0		func	not ported		F998			0x8E08E0 is genuine DemonWare: `NeNetworkdw`, STUN hosts.
 0x008EC720	fixed_vec48_push_back	func	not ported	docs/AI_PATH_OBSTACLE_SCAN.md:233 ; docs/AI_PATH_OBSTACLE_SCAN.md §3		[V]		if PO.list.count < PO.list.cap(6): push_back(PO.list, entry) # 0x8EC720 ; capacity-6 vector of 0x30-byte entries
 0x008ECAD0	CarMaterialBindingPostVisit	func	not ported	docs/LAMP_REFLECTOR_RESEARCH.md:133	G372	[D]		Shared post-visitor returns one; cached master decompile.
+0x008EE2B0	dial_pick_range	func	crates/grid-app/src/race_hud.rs grid-app::race_hud::dial	docs/RACE_HUD.md section 6.8		[D]		the display range nearest to the rev limit plus the red line; returns limit / range
 0x008EEB80		func	crates/grid-world/src/mechanical_damage.rs:8 grid-world::mechanical_damage	docs/MECHANICAL_DAMAGE.md:23				`indicators`: the HUD damage icons of FUN_008EEF60 / FUN_008EEB80.
+0x008EEE80	dial_read_ranges	func	not ported	docs/RACE_HUD.md section 6.8		[D]		dialinterface "rpm range display": redline and graphic values
 0x008EEF60	indicators	func	crates/grid-world/src/mechanical_damage.rs:63 grid-world::mechanical_damage::ICONS ; crates/grid-app/src/damage_hud.rs:3 grid-app::damage_hud	docs/MECHANICAL_DAMAGE.md:23 ; docs/SPEECH_CAREER_PARAMETERS.md:186	F333	[O]	ICONS	per-wheel states), driven by FUN_008EEF60 as ported in
 0x008EF250		func	not ported	docs/SPEECH_CAREER_PARAMETERS.md:185		[O]		looks up the `dialinterface` HUD object (0x8EF250, name at 0xE4EB78) and stores it at
 0x008EF920	hud_any_damage_indicator	func	crates/grid-app/src/speech_sound.rs:323 grid-app::speech_sound (in view) ; crates/grid-tools/src/speech.rs:1537 grid-tools::speech	docs/SPEECH_CAREER_PARAMETERS.md:186 ; docs/SPEECH_AUDIO_RESEARCH.md:905		[O]		0x8EF920: any HUD damage icon lit, only read with a no-damage objective.
 0x008EFA60		func	not ported	docs/RACE_HUD.md:574	F770 F763	[V]		Boost [D: bind 0x8EFA60, dial start 0x8EFD50]: the only reader copies the player vehicle's +0xDE4
 0x008EFD50		func	not ported	docs/RACE_HUD.md:574	F770	[V]		Boost [D: bind 0x8EFA60, dial start 0x8EFD50]: the only reader copies the player vehicle's +0xDE4
+0x008EFEF0	dial_set_face	func	crates/grid-app/src/race_osd.rs grid-app::race_osd::dial	docs/RACE_HUD.md section 6.8		[D]		seeks redzone to 2 (1 - limit / range) + 0.1 and plays the face range
+0x008F0430	dial_update	func	crates/grid-app/src/race_osd.rs grid-app::race_osd::dial	docs/RACE_HUD.md section 6.8		[D]		Per-frame dial update: seeks light_gear / light_revs to 1 (on, +0x291 / +0x290) or 0 (off).
 0x008F1050	incar_plugin_select_lod	func	not ported		F672			Symbols: 7 new rows, 3 updated (0x85D310, 0x862300, 0x862850, 0x848E50, 0x848E40, 0x84A930, 0x84A810, 0x8494C0, 0x8F1050, 0x85E720). | note: gate of the driver LOD pass (plugin +0x70 == 3, 0xDB0201) [D]
 0x008F1780	vehicle_mud_update_dispatch	func	not ported	docs/CAR_REFLECTIONS.md:194		[D]		Slot +0x18 calls 0x00A00780 on the mud instance at plugin +0x78.
 0x008F1810	wind_plugin_resource_dispatch	func	not ported	docs/SOURCE_VEGETATION.md#wind-inputs-on-the-installed-routes		[A]		Resource branches w, lw, perlin and remaining case.
@@ -5056,6 +5070,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00B07CA0	contact_list_push	func	not ported	docs/INDEX.md:219		[V]		[re/objdiff_pilot/neon/n17_contact_list_push.cpp](re/objdiff_pilot/neon/n17_contact_list_push.cpp) n17_contact_list_push.cpp — 0x00B07CA0: std::vector<Contac...
 0x00B08D30		func	not ported		F1168			Naming notes from workers (nothing renamed): CritSec vs CriticalSection; 0xA9BD70 and 0xB08D30 shared by the SmallString and CountedObject maps; str_copy ret...
 0x00B0AD10		func	not ported	docs/BOX_CONTACTS.md:188	F351	[D]		not a function entry in the master analysis; the one-field setter B0AD10, is referenced by no code or data (the chunk vtable
+0x00B0B1A0	font_line_width	func	crates/grid-app/src/osd_scene.rs grid-app::osd_scene::advance	docs/RACE_HUD.md section 6.8		[D]		sum of advances and kerning
+0x00B0B430	osd_text_place_line	func	crates/grid-app/src/osd_scene.rs grid-app::osd_scene::place	docs/RACE_HUD.md section 6.8		[D]		pen by alignment; baseline 1, 1 - 0.5 ascender or 1 - ascender
 0x00B0B600	FeModelMatrixDraw	func	not ported	docs/FRONT_END_FLOW.md:180	F819	[D]	ModelViewProj	The only code that names `Model`/`ModelViewProj` (0xB0B600) builds them from the object's
 0x00B0CCC0		func	not ported	docs/WHEEL_PHYSICAL_HANDOFF.md:16	F195			After assigning local indices, `B24C90` calls whole `B0CCC0` for impact flagF=1.
 0x00B0CD10		func	crates/grid-world/src/deformation_contact_limit.rs:363 grid-world::deformation_contact_limit (in calculate_side_in)	docs/CAR_TO_CAR_DEFORMATION_RESEARCH.md:135				B0CD10(contact, 1): disables the optional correction rows.
@@ -6314,6 +6330,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00E4E230	tbl_incar_interior_clip_names	global	not ported					note: [D] steering, change_up, change_down, HandBrake_on, accel, Brake
 0x00E4E358	tbl_incar_l_finger_names	data	not ported					note: [D] 15 "Bip01 L Finger*" names (mask +0x270 when D18)
 0x00E4E394	tbl_incar_r_finger_names	data	not ported					note: [D] 15 "Bip01 R Finger*" names (mask +0x270 when !D18)
+0x00E4E9E4	osd_text_em_per_height	global	crates/grid-app/src/osd_scene.rs grid-app::osd_scene::EM_PER_HEIGHT	docs/RACE_HUD.md section 6.8		[D]		1.2
 0x00E4EB78		global	not ported	docs/SPEECH_CAREER_PARAMETERS.md:185		[O]		looks up the `dialinterface` HUD object (0x8EF250, name at 0xE4EB78) and stores it at
 0x00E4EF20	part_id	global	crates/grid-tools/src/speech.rs:1503 grid-tools::speech::part_id	docs/MECHANICAL_DAMAGE.md:133 ; docs/SPEECH_AUDIO_RESEARCH.md:576 ; docs/VISUAL_DAMAGE_PARTS_RESEARCH.md:183	F599 F339 F333	[O]		The original part ids (name table 0xE4EF20) whose loss 0x417D60 reports, with the flag each
 0x00E4F000		global	not ported	docs/STANDARD_CAR_CONSTRUCTOR.md:19 ; docs/DEFORMATION_GRID.md:106 ; docs/IMPACT_GENERATION.md:37	F202			The native SC02 request is 1,732 bytes: tag, RNG seed, properties, points, radii and widths. Original A0C9F0 and its helpers execute without replacement code...
