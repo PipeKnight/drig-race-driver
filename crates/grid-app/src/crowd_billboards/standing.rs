@@ -9,8 +9,36 @@ use std::sync::OnceLock;
 pub(super) struct Run {
     start: usize,
     end: usize,
+    cell: u32,
     min: Vec3,
     max: Vec3,
+}
+
+/// What the walk needs of one regular row, in the order of
+/// `Prepared::regular_rows` (row 541).
+pub(super) struct Seat {
+    position: Vec3,
+    /// `Profile::offset` of the row.
+    offset: f32,
+    actor: u32,
+    material: u32,
+}
+
+pub(super) fn seats<'a>(
+    rows: &[Row],
+    regular: &[usize],
+    profile: impl Fn(usize) -> Option<&'a standing_lod::Profile>,
+) -> Vec<Seat> {
+    let seat = |&actor: &usize| {
+        let row = &rows[actor];
+        Seat {
+            position: row.position,
+            offset: profile(row.material).expect("regular row has authored profile").offset(row.opaque),
+            actor: actor as u32,
+            material: row.material as u32,
+        }
+    };
+    regular.iter().map(seat).collect()
 }
 
 /// Splits the regular rows into their cells' runs and returns them with the
@@ -24,7 +52,7 @@ pub(super) fn runs(rows: &[Row], regular: &[usize]) -> (Vec<Run>, Vec<Option<u8>
         far[actor] = Some(0);
         let open = runs.last().is_some_and(|run| rows[regular[run.start]].cell == row.cell);
         if !open {
-            runs.push(Run { start: at, end: at, min: Vec3::INFINITY, max: Vec3::NEG_INFINITY });
+            runs.push(Run { start: at, end: at, cell: row.cell, min: Vec3::INFINITY, max: Vec3::NEG_INFINITY });
         }
         let run = runs.last_mut().expect("run pushed");
         run.end = at + 1;
@@ -41,11 +69,13 @@ pub(super) fn runs(rows: &[Row], regular: &[usize]) -> (Vec<Run>, Vec<Option<u8>
 }
 
 /// `GRID_CROWD_SKIP_FAR`: `0` walks every regular row as before
-/// (F1586); `check` walks both ways and counts frames
-/// whose results differ.
+/// (F1586); `rows` skips the runs out of range but reads the full rows
+/// (before row 541); `check` also walks every row and counts frames whose
+/// results differ.
 #[derive(Clone, Copy, PartialEq)]
 enum SkipFar {
     Off,
+    Rows,
     On,
     Check,
 }
@@ -54,6 +84,7 @@ fn skip_far() -> SkipFar {
     static MODE: OnceLock<SkipFar> = OnceLock::new();
     *MODE.get_or_init(|| match crate::dev::var("GRID_CROWD_SKIP_FAR").as_deref() {
         Ok("0") => SkipFar::Off,
+        Ok("rows") => SkipFar::Rows,
         Ok("check") => SkipFar::Check,
         _ => SkipFar::On,
     })
@@ -85,10 +116,11 @@ pub(super) fn select(
 ) -> Visibility {
     match skip_far() {
         SkipFar::Off => walk(source, models, view, projection, speed, false),
-        SkipFar::On => walk(source, models, view, projection, speed, true),
+        SkipFar::Rows => walk(source, models, view, projection, speed, true),
+        SkipFar::On => walk_seats(source, models, view, projection, speed),
         SkipFar::Check => {
             let every = walk(source, models, view, projection, speed, false);
-            let skipped = walk(source, models, view, projection, speed, true);
+            let skipped = walk_seats(source, models, view, projection, speed);
             check(every.meshes == skipped.meshes && every.cards == skipped.cards);
             skipped
         }
@@ -178,6 +210,77 @@ fn walk(
         result.cards[actor] = Some(coverage.card(false));
     });
     result
+}
+
+/// [`walk`] with `skip`, over the compact seats: a run's cell and a
+/// material's profile are looked up once, and the view is tested only for
+/// a row whose mesh could be drawn.
+fn walk_seats(
+    source: &Prepared,
+    models: &NearModels,
+    view: &Transform,
+    projection: &Projection,
+    speed: f32,
+) -> Visibility {
+    let Projection::Perspective(lens) = projection else { return Visibility::default() };
+    let Some(scale) = standing_lod::distance_scale(lens.fov) else { return Visibility::default() };
+    let eye = view.translation;
+    let forward = *view.forward();
+    let right = *view.right();
+    let up = *view.up();
+    let half_height = (lens.fov * 0.5).tan();
+    let half_width = half_height * lens.aspect_ratio;
+    let planes = [forward, forward * half_width + right, forward * half_width - right,
+                  forward * half_height + up, forward * half_height - up]
+        .map(|plane| (plane, plane.abs().dot(Vec3::new(0.5, 1., 0.5))));
+    let profiles: Vec<_> = source.actors.iter().enumerate().map(|(material, model)| {
+        let profile = model.as_ref()?.standing.as_ref()?;
+        let ready = models.0[material].as_ref().is_some_and(|levels| levels.len() == profile.slots);
+        Some((profile, ready))
+    }).collect();
+    let mut cards = source.far_cards.clone();
+    let mut candidates = Vec::new();
+    let mut coverages = Vec::new();
+    for run in &source.regular_runs {
+        if out_of_range(eye, run.min, run.max, scale) {
+            continue;
+        }
+        let [x0, y0, z0, x1, y1, z1] = source.regular_cells[run.cell as usize];
+        let nearest = eye.clamp(Vec3::new(x0, y0, z0), Vec3::new(x1, y1, z1));
+        let cell_in_range = standing_lod::distance((eye - nearest).to_array(), scale) < standing_lod::RANGE;
+        for seat in &source.regular_seats[run.start..run.end] {
+            let delta = seat.position - eye;
+            let distance = standing_lod::distance(delta.to_array(), scale);
+            if distance >= standing_lod::RANGE {
+                // Its card is `Some(0)`, as in `far_cards`.
+                continue;
+            }
+            let actor = seat.actor as usize;
+            let (profile, ready) = profiles[seat.material as usize].expect("regular row has authored profile");
+            if !ready || !cell_in_range {
+                cards[actor] = Some((standing_lod::far_fade(distance) * 255.) as u8);
+                continue;
+            }
+            let coverage = profile.coverage_with(distance, seat.offset);
+            let candidate = distance < standing_lod::RANGE && coverage.mesh > 0. && {
+                let centre = delta + Vec3::Y;
+                planes.iter().all(|&(plane, reach)| plane.dot(centre) + reach >= 0.)
+            };
+            // Until it wins a mesh slot, treat this card as a mesh fallback.
+            if candidate && candidates.len() < standing_lod::TRAVERSAL_LIMIT {
+                candidates.push(standing_lod::Candidate { actor: coverages.len(), distance, profile });
+                coverages.push((actor, coverage));
+            }
+            cards[actor] = Some(coverage.card(candidate));
+        }
+    }
+    let mut meshes = Vec::new();
+    standing_lod::select(&mut candidates, speed, |index, slot| {
+        let (actor, coverage) = coverages[index];
+        meshes.push((actor, (slot, (coverage.mesh * 255.) as u8)));
+        cards[actor] = Some(coverage.card(false));
+    });
+    Visibility { meshes: meshes.into_iter().collect(), cards }
 }
 
 #[cfg(test)]

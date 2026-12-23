@@ -67,6 +67,100 @@ pub(super) struct PoseMeshes {
     alternate_walk: Option<Cycle>,
     actions: Vec<actions::Slot>,
     recoil: Vec<recoil::Slot>,
+    ready: Ready,
+}
+
+/// What a pose mesh shows: the arguments its vertices follow from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PoseKey {
+    /// Place within a walk or idle cycle, in frames.
+    Cycle(f64),
+    Action(actions::Choice),
+    Response(f64, Option<actions::Choice>),
+}
+
+/// Poses made ahead of the actor loop, by mesh (row 541). `None` is a pose
+/// that could not be deformed.
+#[derive(Default)]
+struct Ready(bevy::platform::collections::HashMap<AssetId<Mesh>, (PoseKey, Option<crate::mesh_stream::Swap>)>);
+
+impl Ready {
+    /// Puts pose `key` on `mesh`: the one made ahead, or else `make`'s.
+    /// `None` when the pose cannot be deformed; the mesh is then unchanged.
+    fn publish(
+        &mut self,
+        assets: &mut Assets<Mesh>,
+        mesh: &Handle<Mesh>,
+        key: PoseKey,
+        stream: Option<&crate::mesh_stream::MeshStream>,
+        make: impl FnOnce() -> Option<VertexBuffers>,
+    ) -> Option<()> {
+        // Any publication makes a pose that was derived from the drawn mesh
+        // stale, so the entry goes either way.
+        if let Some((planned, swap)) = self.0.remove(&mesh.id())
+            && planned == key
+            && let Some(stream) = stream
+        {
+            swap?.publish(assets, mesh, stream);
+            return Some(());
+        }
+        publish_frame(assets, mesh, make()?, stream);
+        Some(())
+    }
+}
+
+/// One pose to make on a worker thread.
+pub(super) struct PoseJob<'a> {
+    body: &'a Baked,
+    mesh: AssetId<Mesh>,
+    key: PoseKey,
+    alternate: bool,
+    actor: usize,
+}
+
+/// A made pose, for [`PoseMeshes::supply`].
+pub(super) struct Made {
+    mesh: AssetId<Mesh>,
+    key: PoseKey,
+    swap: Option<crate::mesh_stream::Swap>,
+}
+
+impl PoseJob<'_> {
+    pub(super) fn run(&self, assets: &Assets<Mesh>) -> Made {
+        let frame = match self.key {
+            PoseKey::Cycle(at) => self.body.cycle_clip(self.alternate).map(|clip| clip.blend(at)),
+            PoseKey::Action(choice) => self.body.action_frame(choice),
+            PoseKey::Response(age, outgoing) => self.body.response_frame(age, self.actor, outgoing),
+        };
+        let swap = frame.map(|frame| {
+            let centre = sort_centre(&frame);
+            crate::mesh_stream::Swap::new(assets.get(self.mesh), frame.positions, frame.normals, centre)
+        });
+        Made { mesh: self.mesh, key: self.key, swap }
+    }
+}
+
+/// How one actor is posed in a frame.
+#[derive(Clone, Copy)]
+pub(super) struct Posing {
+    pub(super) choice: Option<actions::Choice>,
+    pub(super) age: Option<f64>,
+    pub(super) seconds: f64,
+    pub(super) alternate: bool,
+}
+
+impl Clip {
+    /// Place of `seconds` in the cycle, in frames.
+    fn place(&self, seconds: f64) -> f64 {
+        let duration = f64::from(self.duration);
+        seconds.rem_euclid(duration) / duration * self.frames.len() as f64
+    }
+
+    fn blend(&self, at: f64) -> VertexBuffers {
+        let count = self.frames.len();
+        let i = (at as usize).min(count - 1);
+        blend(&self.frames[i], &self.frames[(i + 1) % count], (at - i as f64) as f32)
+    }
 }
 
 struct Cycle {
@@ -81,20 +175,17 @@ impl Cycle {
         seconds: f64,
         assets: &mut Assets<Mesh>,
         stream: Option<&crate::mesh_stream::MeshStream>,
+        ready: &mut Ready,
     ) -> &Handle<Mesh> {
-        let duration = f64::from(clip.duration);
         let count = clip.frames.len();
-        let t = seconds.rem_euclid(duration) / duration * count as f64;
-        let i = (t as usize).min(count - 1);
+        let t = clip.place(seconds);
         if self.meshes.len() == count {
-            return &self.meshes[i];
+            return &self.meshes[(t as usize).min(count - 1)];
         }
         // All actors of one walk variant share its clock. A long idle
         // or a slowed path must not hold one of the 48 samples for 0.2 s.
         if self.shown != Some(t) {
-            let a = &clip.frames[i];
-            let b = &clip.frames[(i + 1) % count];
-            publish_blend(assets, &self.meshes[0], a, b, (t - i as f64) as f32, stream);
+            ready.publish(assets, &self.meshes[0], PoseKey::Cycle(t), stream, || Some(clip.blend(t)));
             self.shown = Some(t);
         }
         &self.meshes[0]
@@ -113,13 +204,71 @@ impl PoseMeshes {
         if alternate
             && let (Some(walk), Some(clip)) = (&mut self.alternate_walk, &body.alternate_walk)
         {
-            return walk.show(clip, seconds, assets, stream);
+            return walk.show(clip, seconds, assets, stream, &mut self.ready);
         }
-        self.idle.show(&body.idle, seconds, assets, stream)
+        self.idle.show(&body.idle, seconds, assets, stream, &mut self.ready)
+    }
+
+    /// Shows one actor's pose and returns its mesh: the reaction, else the
+    /// chosen action, else the walk or idle cycle.
+    pub(super) fn pose(
+        &mut self,
+        body: &Baked,
+        posing: Posing,
+        actor: usize,
+        assets: &mut Assets<Mesh>,
+        stream: Option<&crate::mesh_stream::MeshStream>,
+    ) -> Handle<Mesh> {
+        let Posing { choice, age, seconds, alternate } = posing;
+        let streamed = if let Some(age) = age {
+            self.response(body, (age, choice), actor, assets, stream)
+        } else {
+            choice.and_then(|choice| self.action_pose(body, choice, assets, stream))
+        };
+        streamed.unwrap_or_else(|| self.cycle(body, seconds, alternate, assets, stream).clone())
+    }
+
+    /// Drops poses made ahead that no actor took.
+    pub(super) fn begin(&mut self) {
+        self.ready.0.clear();
+    }
+
+    /// The pose the first actor posed so would publish, if its mesh does not
+    /// show it yet and no job makes one for that mesh already.
+    pub(super) fn plan<'a>(&mut self, body: &'a Baked, posing: Posing, actor: usize) -> Option<PoseJob<'a>> {
+        let Posing { choice, age, seconds, alternate } = posing;
+        let mut alternate_clip = false;
+        let (mesh, key) = if let Some(age) = age {
+            (self.response_mesh(body, age, choice, actor)?, PoseKey::Response(age, choice))
+        } else if let Some(choice) = choice {
+            (self.action_mesh(choice)?, PoseKey::Action(choice))
+        } else {
+            alternate_clip = alternate && self.alternate_walk.is_some() && body.alternate_walk.is_some();
+            let cycle = if alternate_clip { self.alternate_walk.as_ref()? } else { &self.idle };
+            let clip = body.cycle_clip(alternate_clip)?;
+            let at = clip.place(seconds);
+            if cycle.meshes.len() == clip.frames.len() || cycle.shown == Some(at) {
+                return None;
+            }
+            (cycle.meshes[0].id(), PoseKey::Cycle(at))
+        };
+        if self.ready.0.contains_key(&mesh) {
+            return None;
+        }
+        self.ready.0.insert(mesh, (key, None));
+        Some(PoseJob { body, mesh, key, alternate: alternate_clip, actor })
+    }
+
+    pub(super) fn supply(&mut self, made: Made) {
+        self.ready.0.insert(made.mesh, (made.key, made.swap));
     }
 }
 
 impl Baked {
+    fn cycle_clip(&self, alternate: bool) -> Option<&Clip> {
+        if alternate { self.alternate_walk.as_ref() } else { Some(&self.idle) }
+    }
+
     pub(super) fn frame_vertices(&self) -> usize {
         (self.idle.frames.len()
             + self.action_count()
@@ -169,6 +318,7 @@ impl Baked {
             recoil: self.slots(assets),
             idle,
             alternate_walk,
+            ready: Ready::default(),
         }
     }
 }
@@ -199,12 +349,16 @@ pub(super) fn publish_blend(
     weight: f32,
     stream: Option<&crate::mesh_stream::MeshStream>,
 ) {
+    publish_frame(assets, mesh, blend(a, b, weight), stream);
+}
+
+fn blend(a: &VertexBuffers, b: &VertexBuffers, weight: f32) -> VertexBuffers {
     let mut frame = VertexBuffers {
         positions: b.positions.clone(),
         normals: b.normals.clone(),
     };
     mix_frame(&mut frame, a, weight);
-    publish_frame(assets, mesh, frame, stream);
+    frame
 }
 
 fn publish_frame(
@@ -213,20 +367,25 @@ fn publish_frame(
     frame: VertexBuffers,
     stream: Option<&crate::mesh_stream::MeshStream>,
 ) {
-    // Every actor that shares the mesh applies its own world transform.
-    // The sort centre must stay in the local coordinates of the pose.
-    let (min, max) = frame.positions.iter().fold(
-        (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
-        |(lo, hi), &p| (lo.min(p.into()), hi.max(p.into())),
-    );
+    let centre = sort_centre(&frame);
     crate::mesh_stream::replace_vertices(
         assets,
         mesh,
         frame.positions,
         frame.normals,
         stream,
-        (min + max) * 0.5,
+        centre,
     );
+}
+
+fn sort_centre(frame: &VertexBuffers) -> Vec3 {
+    // Every actor that shares the mesh applies its own world transform.
+    // The sort centre must stay in the local coordinates of the pose.
+    let (min, max) = frame.positions.iter().fold(
+        (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
+        |(lo, hi), &p| (lo.min(p.into()), hi.max(p.into())),
+    );
+    (min + max) * 0.5
 }
 
 pub(super) fn bake(

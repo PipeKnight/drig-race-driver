@@ -6705,7 +6705,27 @@ Mean ms per frame, or per update for the dents:
 - Player dents (F1664): the opponents' in-place path (F1581), switch `GRID_DENT_IN_PLACE=0`.
 - Mean `main_ms`: crowd runs −0.14 (Milan) and +0.29 ms (Le Mans, noisy), ornament runs −0.04 and
   −0.52 ms. Only the per-system numbers are claimed.
-- Left: rows 540 (cards in the vertex shader), 541 (`update_actors`), 542 (`scenery_ripple`).
+- Rows 540, 541 and 542 followed (next section).
+
+### Crowd poses, seen crowd cards and seen ripples (rows 541, 540, 542)
+
+F1710. Milan, mean ms per frame, order old, new, new, old in one binary on an otherwise idle machine
+(Linux build, another processor than the tables above, so compare only inside this table):
+
+| system | old | new | switch for the old path |
+|---|---|---|---|
+| `crowd_billboards::update_actors` | 0.445 / 0.427 | 0.353 / 0.343 | `GRID_CROWD_POSES=inline`, `GRID_CROWD_SKIP_FAR=rows` |
+| `update_cards` + `draw_cards` | 0.437 / 0.393 | 0.199 / 0.186 | `GRID_CROWD_CARD_WRITE=parallel` |
+| `scenery_ripple::draw` | 0.310 / 0.291 | 0.015 / 0.014 | `GRID_RIPPLE_SEEN=0` |
+| `ornament_lod::select` (F1662, final loop) | 0.381 / 0.364 | 0.192 / 0.187 | `GRID_ORNAMENT_PARTS=serial` |
+| `ornament_lod::shadow_proxies` (F1662) | 0.222 / 0.221 | 0.105 / 0.104 | `GRID_ORNAMENT_PROXY_SKIP=0` |
+
+- Poses: the main thread chooses, the compute pool blends, the main thread publishes in the old order.
+  The standing walk reads compact seats instead of the full rows.
+- Cards and ripples are rebuilt after the visibility check, only for cells and surfaces some view
+  draws. One that comes into view is rebuilt in that frame.
+- `GRID_CROWD_SECTIONS=1` prints the parts of `update_actors`. The `check` values compare both paths
+  (`different=0`). FPS did not change in these runs, where the graphics card was the limit.
 
 ## Anti-aliasing cost, SMAA against DLAA (row 420, F1593)
 

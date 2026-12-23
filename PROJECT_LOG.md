@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1710](log/F1710.md) | 2026-12-23 | Crowd poses, crowd cards and rippling scenery do less work on the main thread |
 | [F1709](log/F1709.md) | 2026-12-22 | The car a career race introduces |
 | [F1708](log/F1708.md) | 2026-12-22 | Twenty contacts per collision pair (row 289) |
 | [F1707](log/F1707.md) | 2026-12-22 | Debris ignores the cars until clear of them for a second (row 309) |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1653](log/F1653.md) | 2026-12-22 | Build seed refreshed: a new worktree compiles only our crates |
 | [F1652](log/F1652.md) | 2026-12-22 | Zero-length track links and the solo AI loss survey |
 | [F1651](log/F1651.md) | 2026-12-22 | Phone picture check: black grass and the owner's look and speed goals |
-| [F1650](log/F1650.md) | 2026-12-22 | New worktrees rebuilt Bevy because patched crates looked newer than the seed |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -307,6 +307,10 @@ impl Baked {
         Some(super::interpolate(&take.palettes, choice.phase))
     }
 
+    pub(super) fn action_frame(&self, choice: Choice) -> Option<super::VertexBuffers> {
+        self.rig.as_ref()?.deform_palette(&self.action_palette(choice)?).ok()
+    }
+
     pub(super) fn same_actions(&self, other: &Self) -> bool {
         match (&self.actions, &other.actions) {
             (Some(a), Some(b)) => a.same_clips(b),
@@ -375,15 +379,17 @@ impl super::PoseMeshes {
     ) -> Option<Handle<Mesh>> {
         let slot = self.actions.get_mut(choice.lane)?;
         if slot.shown != Some(choice) {
-            let frame = body
-                .rig
-                .as_ref()?
-                .deform_palette(&body.action_palette(choice)?)
-                .ok()?;
-            super::publish_frame(meshes, &slot.mesh, frame, stream);
+            let key = super::PoseKey::Action(choice);
+            self.ready.publish(meshes, &slot.mesh, key, stream, || body.action_frame(choice))?;
             slot.shown = Some(choice);
         }
         Some(slot.mesh.clone())
+    }
+
+    /// The mesh `action_pose` would write; `None` when it shows `choice`.
+    pub(super) fn action_mesh(&self, choice: Choice) -> Option<AssetId<Mesh>> {
+        let slot = self.actions.get(choice.lane)?;
+        (slot.shown != Some(choice)).then(|| slot.mesh.id())
     }
 }
 

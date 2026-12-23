@@ -169,6 +169,7 @@ mod fixed_ticks;
 mod main_systems;
 mod frame_split;
 mod mesh_upload_probe;
+mod section_timing;
 #[cfg(feature = "profile")]
 mod span_profile;
 mod ground_detail;

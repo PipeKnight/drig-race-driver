@@ -143,10 +143,21 @@ pub(crate) fn far_fade(distance: f32) -> f32 {
 
 impl Profile {
     pub(crate) fn coverage(&self, distance: f32, proximity: f32) -> Coverage {
+        self.coverage_with(distance, self.offset(proximity))
+    }
+
+    /// The distance offset of an actor at `proximity` from the track.
+    pub(crate) fn offset(&self, proximity: f32) -> f32 {
         let p = self.fade;
         let ratio = (proximity.clamp(p.proximity_near, p.proximity_far) - p.proximity_near)
             / (p.proximity_far - p.proximity_near);
-        let biased = (distance - (ratio * (p.offset_far - p.offset_near) + p.offset_near)).max(0.);
+        ratio * (p.offset_far - p.offset_near) + p.offset_near
+    }
+
+    /// [`Self::coverage`] with the actor's [`Self::offset`].
+    pub(crate) fn coverage_with(&self, distance: f32, offset: f32) -> Coverage {
+        let p = &self.fade;
+        let biased = (distance - offset).max(0.);
         Coverage {
             mesh: ((p.mesh_out - biased) / (p.mesh_out - p.mesh_full)).clamp(0., 1.),
             card: ((biased - p.card_out) / (p.card_full - p.card_out)).clamp(0., 1.),
@@ -173,6 +184,7 @@ impl Profile {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct Candidate<'a> {
     pub(crate) actor: usize,
     pub(crate) distance: f32,
@@ -190,16 +202,25 @@ pub(crate) fn select(
     let count = len.min(TRAVERSAL_LIMIT);
     for gap in GAPS.into_iter().filter(|&gap| gap < len) {
         for i in gap..len {
+            let held = candidates[i];
             let mut cursor = i;
-            while cursor >= gap && candidates[cursor - gap].distance > candidates[cursor].distance {
-                candidates.swap(cursor - gap, cursor);
+            while cursor >= gap && candidates[cursor - gap].distance > held.distance {
+                candidates[cursor] = candidates[cursor - gap];
                 cursor -= gap;
             }
+            candidates[cursor] = held;
         }
     }
     let mut used = [0; DETAILS];
+    // A scene has a few profiles, so each one's row is made once.
+    let mut rows: Vec<(&Profile, Row)> = Vec::new();
     for actor in &candidates[..count] {
-        let row = actor.profile.row(speed);
+        let known = rows.iter().find(|(profile, _)| std::ptr::eq(*profile, actor.profile)).map(|&(_, row)| row);
+        let row = known.unwrap_or_else(|| {
+            let row = actor.profile.row(speed);
+            rows.push((actor.profile, row));
+            row
+        });
         let slots = actor.profile.slots;
         let first = row.distance[..slots]
             .iter()

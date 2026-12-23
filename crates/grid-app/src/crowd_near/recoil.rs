@@ -294,6 +294,11 @@ impl Baked {
         1 + self.action_count()
     }
 
+    fn response_slot(&self, age: f64, outgoing: Option<Choice>, actor: usize) -> Option<usize> {
+        let (choice, _) = self.recoil_sample(age, actor)?;
+        Some(choice * self.response_stride() + outgoing.map_or(0, |c| 1 + c.lane()))
+    }
+
     pub(super) fn reacting(&self, age: f64, actor: usize) -> bool {
         self.recoil_sample(age, actor).is_some()
     }
@@ -327,6 +332,21 @@ impl Baked {
             return (palette, base, 1.);
         }
         (palette, base, weight)
+    }
+
+    pub(super) fn response_frame(
+        &self,
+        age: f64,
+        actor: usize,
+        outgoing: Option<Choice>,
+    ) -> Option<super::VertexBuffers> {
+        let (_, clip) = self.recoil_sample(age, actor)?;
+        let (palette, base, weight) = self.response_palette(clip, age, outgoing);
+        let mut frame = self.rig.as_ref()?.deform_palette(&palette).ok()?;
+        if weight < 1. {
+            super::mix_frame(&mut frame, &self.idle.frames[base], weight);
+        }
+        Some(frame)
     }
 
     pub(super) fn recoil_hands(
@@ -382,19 +402,26 @@ impl super::PoseMeshes {
         meshes: &mut Assets<Mesh>,
         stream: Option<&MeshStream>,
     ) -> Option<Handle<Mesh>> {
-        let (choice, clip) = body.recoil_sample(age, actor)?;
-        let key = choice * body.response_stride() + outgoing.map_or(0, |c| 1 + c.lane());
-        let slot = self.recoil.get_mut(key)?;
+        let slot = self.recoil.get_mut(body.response_slot(age, outgoing, actor)?)?;
         if slot.sample != Some((age, outgoing)) {
-            let (palette, base, weight) = body.response_palette(clip, age, outgoing);
-            let mut frame = body.rig.as_ref()?.deform_palette(&palette).ok()?;
-            if weight < 1. {
-                super::mix_frame(&mut frame, &body.idle.frames[base], weight);
-            }
-            super::publish_frame(meshes, &slot.handle, frame, stream);
+            let key = super::PoseKey::Response(age, outgoing);
+            let make = || body.response_frame(age, actor, outgoing);
+            self.ready.publish(meshes, &slot.handle, key, stream, make)?;
             slot.sample = Some((age, outgoing));
         }
         Some(slot.handle.clone())
+    }
+
+    /// The mesh `response` would write; `None` when it shows that sample.
+    pub(super) fn response_mesh(
+        &self,
+        body: &Baked,
+        age: f64,
+        outgoing: Option<Choice>,
+        actor: usize,
+    ) -> Option<AssetId<Mesh>> {
+        let slot = self.recoil.get(body.response_slot(age, outgoing, actor)?)?;
+        (slot.sample != Some((age, outgoing))).then(|| slot.handle.id())
     }
 }
 
