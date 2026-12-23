@@ -6490,7 +6490,53 @@ differ only in the FPS overlay text and in a few hundred crowd pixels at the sam
 the same by eye (`local/row469/ab/crop-*.png`).
 
 The remaining non-bindless types with the most bind groups: Surface (32–56), WriterBindings
-(Shibuya 50), PackedAo (8–43), SourceColour (Milan 44), Tint and RawPass (9–11). Rows 507–513.
+(Shibuya 50), PackedAo (8–43), SourceColour (Milan 44), Tint and RawPass (9–11). Rows 507–513; next section.
+
+### Rows 507, 508, 510, 511: four more material types share slabs (F1713) [V]
+
+`Surface`, `WriterBindings`, `SourceColour` and `Tint` follow row 469. `Shared<E>` opts a type in
+through `SharedSlot::slabs()`; `material_slabs.rs` holds the switch and the device test. `0` in
+`GRID_SURFACE_BINDLESS`, `GRID_PLANAR_BINDLESS`, `GRID_CLOTH_BINDLESS` or `GRID_TINT_BINDLESS` restores
+one bind group per material, as DX12, Metal and devices without storage buffer arrays always have.
+
+Census per frame, 1080p SMAA Enhanced, none → the four types:
+
+| track | material bind groups | indirect calls | bind group changes | dispatches |
+|---|---|---|---|---|
+| Donington | 93 → 36 | 695 → 450 | 1423 → 1057 | 596 → 470 |
+| Shibuya | 188 → 86 | 1010 → 671 | 1756 → 1248 | 600 → 436 |
+| Milan | 162 → 67 | 999 → 510 | 1919 → 1201 | 715 → 502 |
+
+(tick-locked runs, so both sides cover the same part of the race; mean of the last three 300-frame reports of 1500 ticks)
+
+Timing (Linux build on another PC and graphics card than the tables above, 1280x720, where the render
+thread is the limit; alternating runs), none → the four types:
+
+| track (720p) | FPS, each run | render thread CPU ms | r_bind | r_prepare | r_submit | clock, MHz |
+|---|---|---|---|---|---|---|
+| Donington | 104.4, 106.2 → 102.7, 105.0 | 4.38 → 4.04 | 0.68 → 0.51 | 1.01 → 1.04 | 3.00 → 2.50 | 1815 → 1748 |
+| Shibuya | 99.9, 100.4 → 103.5, 108.4 | 5.42 → 5.00 | 0.79 → 0.46 | 0.80 → 0.73 | 3.33 → 3.10 | 1845 → 1740 |
+| Milan | 88.9, 88.4 → 92.6, 92.0 | 5.37 → 4.93 | 0.87 → 0.58 | 1.10 → 1.06 | 4.08 → 3.52 | 1785 → 1680 |
+
+Render thread CPU falls by 0.34 to 0.44 ms on all three tracks. FPS rises on Shibuya and Milan and stays
+within the spread between runs on Donington, where the card is close to its power cap even at 720p. The faster Shibuya run had
+0.9 foreign cores beside it, the other runs at most 0.5.
+
+Each type on top of `Surface`, three runs each:
+
+| track (720p) | Surface alone | + WriterBindings | + SourceColour | + Tint | + PackedAo |
+|---|---|---|---|---|---|
+| Shibuya, FPS | 109.6 | 111.6 | – | 110.7 | 108.8 |
+| Shibuya, render thread CPU ms | 4.95 | 4.75 | – | 4.75 | 4.97 |
+| Milan, FPS | 91.2 | – | 94.3 | 91.9 | 91.7 |
+| Milan, render thread CPU ms | 5.16 | – | 4.77 | 5.03 | 5.14 |
+
+- `PackedAo` (row 509) gained nothing on either track and stays per material. `RawPass` (2 / 3 / 9
+  groups) was not converted.
+- Shibuya at 1080p, where the graphics card is the limit, none against all types (PackedAo included), three and four quiet runs: 78.4 / 78.3 FPS, `gpu_ms` 9.28 / 9.34, `gpu_ms` times clock 14.33 / 14.30 million cycles. No GPU cost.
+- A power-capped card lowers its clock when the CPU gets faster, so `gpu_ms` rises without more
+  work. Compare `gpu_ms` times the clock.
+- `gpu_ms` misses about 3 ms of work per frame there (row 582).
 
 ### Half B after F1563: which thread limits the frame [O]
 

@@ -5,6 +5,7 @@ mod filter;
 mod reflection_plane;
 
 use super::TrackFilter;
+use crate::material_slabs::Switch;
 use crate::timeline_lighting::shared_uniform::{self, Shared, SharedSlot};
 use bevy::{
     asset::{RenderAssetUsages, uuid_handle},
@@ -160,6 +161,9 @@ type Writer = Shared<WriterBindings>;
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 #[bind_group_data(WriterKey)]
+#[data(6, Light, binding_array(10))]
+#[data(7, Vec4, binding_array(11))]
+#[bindless]
 struct WriterBindings {
     #[texture(0)]
     #[sampler(1)]
@@ -170,15 +174,30 @@ struct WriterBindings {
     #[texture(4)]
     #[sampler(5)]
     emission: Handle<Image>,
-    #[uniform(6)]
     light: Light,
-    #[uniform(7)]
     terms: Vec4,
     key: WriterKey,
 }
 
 impl SharedSlot for WriterBindings {
     const SLOT: u32 = 6;
+
+    fn slabs() -> Option<&'static Switch> {
+        static SWITCH: Switch = Switch::new("GRID_PLANAR_BINDLESS");
+        Some(&SWITCH)
+    }
+}
+
+impl From<&WriterBindings> for Light {
+    fn from(writer: &WriterBindings) -> Self {
+        writer.light
+    }
+}
+
+impl From<&WriterBindings> for Vec4 {
+    fn from(writer: &WriterBindings) -> Self {
+        writer.terms
+    }
 }
 
 impl From<&WriterBindings> for WriterKey {

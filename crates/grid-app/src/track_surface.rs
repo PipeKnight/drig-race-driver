@@ -8,6 +8,7 @@ pub(crate) use road_planar::{Inputs as PlanarInputs, prepare_writers};
 #[path = "wet_targets.rs"]
 pub(crate) mod wet_targets;
 
+use crate::material_slabs::Switch;
 use bevy::{
     asset::{RenderAssetUsages, uuid_handle},
     ecs::system::SystemParamItem,
@@ -21,6 +22,7 @@ use bevy::{
     render::{
         render_resource::{
             AsBindGroup, AsBindGroupError, BindGroupLayout, BindGroupLayoutEntry, BindingType,
+            BindlessDescriptor, BindlessSlabResourceLimit, ShaderType,
             BlendComponent, BlendFactor, BlendOperation, BlendState, ColorWrites,
             RenderPipelineDescriptor, ShaderStages, SpecializedMeshPipelineError, TextureFormat,
             UnpreparedBindGroup, VertexFormat,
@@ -236,7 +238,57 @@ pub(crate) struct Surface {
     shared: bool,
 }
 
+/// The uniform terms of `SurfaceBindings` in the order of SurfaceUniforms in track_surface.wgsl.
+#[derive(ShaderType)]
+struct SurfaceUniforms {
+    scales: Vec4,
+    controls: Vec4,
+    skid_colour: Vec4,
+    skid_colour2: Vec4,
+    dry_ground: Vec4,
+    sampling: Vec4,
+    rgb_filter: Vec4,
+    phong: Vec4,
+    phong_light: Vec4,
+    phong_direction: Vec4,
+    infield_sun: Vec4,
+    infield_back: Vec4,
+    infield_ambient: Vec4,
+    infield_direction: Vec4,
+    infield_specular: Vec4,
+    infield_specular_direction: Vec4,
+    infield_fog: Vec4,
+    reflection_scales: Vec4,
+}
+
+impl From<&SurfaceBindings> for SurfaceUniforms {
+    fn from(surface: &SurfaceBindings) -> Self {
+        Self {
+            scales: surface.scales,
+            controls: surface.controls,
+            skid_colour: surface.skid_colour,
+            skid_colour2: surface.skid_colour2,
+            dry_ground: surface.dry_ground,
+            sampling: surface.sampling,
+            rgb_filter: surface.rgb_filter,
+            phong: surface.phong,
+            phong_light: surface.phong_light,
+            phong_direction: surface.phong_direction,
+            infield_sun: surface.infield_sun,
+            infield_back: surface.infield_back,
+            infield_ambient: surface.infield_ambient,
+            infield_direction: surface.infield_direction,
+            infield_specular: surface.infield_specular,
+            infield_specular_direction: surface.infield_specular_direction,
+            infield_fog: surface.infield_fog,
+            reflection_scales: surface.reflection_scales,
+        }
+    }
+}
+
 #[derive(AsBindGroup, Clone, Debug)]
+#[data(108, SurfaceUniforms, binding_array(121))]
+#[bindless(index_table(range(100..118), binding(120)))]
 pub(crate) struct SurfaceBindings {
     #[texture(100)]
     #[sampler(101)]
@@ -255,9 +307,9 @@ pub(crate) struct SurfaceBindings {
     normal: Option<Handle<Image>>,
     #[texture(111, dimension = "2d_array", visibility(fragment))]
     dynamic_ao_atlas: Option<Handle<Image>>,
-    #[storage(112, read_only, visibility(fragment))]
+    #[storage(112, read_only, binding_array(122), visibility(fragment))]
     dynamic_ao_volumes: Handle<ShaderBuffer>,
-    #[storage(113, read_only, visibility(fragment))]
+    #[storage(113, read_only, binding_array(123), visibility(fragment))]
     infield_light: Handle<ShaderBuffer>,
     #[texture(114, visibility(fragment))]
     #[sampler(115, visibility(fragment))]
@@ -270,51 +322,33 @@ pub(crate) struct SurfaceBindings {
     // exhaust the Metal vertex-stage slots, even though only the fragment
     // shader reads these values.
     // A scale, B scale, C scale, A offset.
-    #[uniform(108)]
     scales: Vec4,
     // B offset, skid enabled, authored macro AO strength, 1/PScale (wsm) or 0.
-    #[uniform(108)]
     controls: Vec4,
-    #[uniform(108)]
     skid_colour: Vec4,
-    #[uniform(108)]
     skid_colour2: Vec4,
     // Per-layer response codes:0road,1standalone terrain,2optional U-band.
     // Z/W are authored roughness/reflectance, not recovered source values.
-    #[uniform(108)]
     dry_ground: Vec4,
     // Camera mip bias opt-in, specular mode, speed low-pass bias, asphalt layer bits.
     // controls.w remains the source world-projected UV scale.
-    #[uniform(108)]
     sampling: Vec4,
     // X: RGB mixture; Y: standalone-road authored grazing F0 gain or0; ZW reserved.
     // Alpha stays on original taps.
-    #[uniform(108)]
     rgb_filter: Vec4,
     // The source Phong lobe: PhongPower, Fresnel min, max, power (all 0: none).
-    #[uniform(108)]
     phong: Vec4,
     // specularColour as radiance per unit lobe; W 1 replaces Bevy's specular.
-    #[uniform(108)]
     phong_light: Vec4,
     // specularDirection, toward the light.
-    #[uniform(108)]
     phong_direction: Vec4,
-    #[uniform(108)]
     infield_sun: Vec4,
-    #[uniform(108)]
     infield_back: Vec4,
-    #[uniform(108)]
     infield_ambient: Vec4,
-    #[uniform(108)]
     infield_direction: Vec4,
-    #[uniform(108)]
     infield_specular: Vec4,
-    #[uniform(108)]
     infield_specular_direction: Vec4,
-    #[uniform(108)]
     infield_fog: Vec4,
-    #[uniform(108)]
     reflection_scales: Vec4,
 }
 
@@ -476,11 +510,35 @@ pub(crate) fn set_infield_light(
     }
 }
 
+/// Slabs need every optional binding: the shader has one bindless layout.
+fn surface_bindless_supported(device: &RenderDevice) -> bool {
+    static SWITCH: Switch = Switch::new("GRID_SURFACE_BINDLESS");
+    SWITCH.supported::<SurfaceBindings>(device)
+        && normal_layout_supported(device)
+        && normal_sampler_supported(device)
+        && dynamic_ao_layout_supported(device)
+        && shared_infield_supported(device)
+        && saved_reflection_layout_supported(device)
+        && screen_ao_layout_supported(device)
+}
+
 impl AsBindGroup for Surface {
     type Data = (bool, bool, bool, bool, bool, bool);
     type Param = <SurfaceBindings as AsBindGroup>::Param;
 
     fn label() -> &'static str { "Surface" }
+
+    fn bindless_slot_count() -> Option<BindlessSlabResourceLimit> {
+        SurfaceBindings::bindless_slot_count()
+    }
+
+    fn bindless_supported(device: &RenderDevice) -> bool {
+        surface_bindless_supported(device)
+    }
+
+    fn bindless_descriptor() -> Option<BindlessDescriptor> {
+        SurfaceBindings::bindless_descriptor()
+    }
 
     fn bind_group_data(&self) -> Self::Data {
         (self.bindings.normal.is_some(), self.bindings.dynamic_ao_atlas.is_some(),
@@ -494,9 +552,11 @@ impl AsBindGroup for Surface {
         param: &mut SystemParamItem<'_, '_, Self::Param>,
         force_no_bindless: bool,
     ) -> Result<UnpreparedBindGroup, AsBindGroupError> {
-        let mut bindings = self.bindings.unprepared_bind_group(
-            layout, device, param, force_no_bindless,
-        )?;
+        let bindless = !force_no_bindless && surface_bindless_supported(device);
+        let mut bindings = self.bindings.unprepared_bind_group(layout, device, param, !bindless)?;
+        if bindless {
+            return Ok(bindings);
+        }
         if !normal_layout_supported(device) {
             bindings.bindings.0.retain(|(slot, _)| *slot != NORMAL_BINDING);
         }
@@ -526,7 +586,11 @@ impl AsBindGroup for Surface {
         device: &RenderDevice,
         force_no_bindless: bool,
     ) -> Vec<BindGroupLayoutEntry> {
-        let mut entries = SurfaceBindings::bind_group_layout_entries(device, force_no_bindless);
+        let bindless = !force_no_bindless && surface_bindless_supported(device);
+        let mut entries = SurfaceBindings::bind_group_layout_entries(device, !bindless);
+        if bindless {
+            return entries;
+        }
         if !normal_layout_supported(device) {
             entries.retain(|entry| entry.binding != NORMAL_BINDING);
         }

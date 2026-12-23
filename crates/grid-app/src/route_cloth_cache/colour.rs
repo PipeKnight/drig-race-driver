@@ -14,6 +14,7 @@ use grid_tools::{environment::Environment, route::Route, time_of_day::Mode};
 
 use crate::{
     effective_lighting::{EffectiveLighting, PackedLighting},
+    material_slabs::Switch,
     texture_upload,
     timeline_lighting::shared_uniform::{self, Shared, SharedSlot},
     track_surface::{InfieldLight, SourcePart},
@@ -50,8 +51,9 @@ impl Light {
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
+#[data(100, Light, binding_array(121))]
+#[bindless(index_table(range(100..103), binding(120)))]
 pub(crate) struct SourceColour {
-    #[uniform(100)]
     light: Light,
     #[texture(101, visibility(fragment))]
     #[sampler(102, visibility(fragment))]
@@ -60,6 +62,17 @@ pub(crate) struct SourceColour {
 
 impl SharedSlot for SourceColour {
     const SLOT: u32 = 100;
+
+    fn slabs() -> Option<&'static Switch> {
+        static SWITCH: Switch = Switch::new("GRID_CLOTH_BINDLESS");
+        Some(&SWITCH)
+    }
+}
+
+impl From<&SourceColour> for Light {
+    fn from(colour: &SourceColour) -> Self {
+        colour.light
+    }
 }
 
 pub(crate) type Material = ExtendedMaterial<StandardMaterial, Shared<SourceColour>>;

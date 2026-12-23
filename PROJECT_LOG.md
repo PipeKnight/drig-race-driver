@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1713](log/F1713.md) | 2026-12-23 | More material types share bindless slabs |
 | [F1712](log/F1712.md) | 2026-12-23 | The helper gate no longer counts a new module line as Windows-only code |
 | [F1711](log/F1711.md) | 2026-12-23 | Push gates can run on a helper machine; quiet mode triples time limits |
 | [F1710](log/F1710.md) | 2026-12-23 | Crowd poses, crowd cards and rippling scenery do less work on the main thread |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1656](log/F1656.md) | 2026-12-22 | Track prop hit, break and uproot sounds (row 384) |
 | [F1655](log/F1655.md) | 2026-12-22 | Lap timing every layout |
 | [F1654](log/F1654.md) | 2026-12-22 | Mapped ornaments share bindless material slabs |
-| [F1653](log/F1653.md) | 2026-12-22 | Build seed refreshed: a new worktree compiles only our crates |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

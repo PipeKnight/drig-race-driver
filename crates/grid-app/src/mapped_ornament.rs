@@ -611,15 +611,8 @@ fn timeline_limits_supported(limits: &bevy::render::settings::WgpuLimits) -> boo
 /// wgpu's DX12 and Metal backends keep one bind group per material as
 /// before). `GRID_MAPPED_BINDLESS=0` keeps the per-material path for A/B.
 fn mapped_bindless_supported(device: &RenderDevice) -> bool {
-    use bevy::render::settings::WgpuFeatures;
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| crate::dev::var("GRID_MAPPED_BINDLESS").as_deref() != Ok("0"))
-        && MappedLight::bindless_supported(device)
-        && device.features().contains(
-            WgpuFeatures::STORAGE_RESOURCE_BINDING_ARRAY
-                | WgpuFeatures::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING,
-        )
-        && timeline_layout_supported(device)
+    static SWITCH: crate::material_slabs::Switch = crate::material_slabs::Switch::new("GRID_MAPPED_BINDLESS");
+    SWITCH.supported::<MappedLight>(device) && timeline_layout_supported(device)
 }
 
 impl AsBindGroup for MappedExtension {

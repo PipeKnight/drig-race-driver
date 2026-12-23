@@ -9,6 +9,9 @@
     view_transformations::position_world_to_clip,
 }
 #import bevy_render::color_operations::srgb_to_linear
+#ifdef BINDLESS
+#import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_2d}
+#endif
 
 struct Light {
     sun: vec4f,
@@ -25,14 +28,33 @@ struct ClothVertex {
     @location(2) uv: vec2f,
     @location(3) fog: f32,
     @location(4) @interpolate(flat) flags: u32,
+#ifdef BINDLESS
+    @location(5) @interpolate(flat) slot: u32,
+#endif
 }
 
+#ifdef BINDLESS
+// One index per binding of SourceColour (colour.rs).
+struct ClothIndices {
+    light: u32,
+    diffuse: u32,
+    diffuse_sampler: u32,
+}
+@group(#{MATERIAL_BIND_GROUP}) @binding(120) var<storage> cloth_indices: array<ClothIndices>;
+// Every cloth material indexes the same shared buffer.
+@group(#{MATERIAL_BIND_GROUP}) @binding(121) var<storage> cloth_light: binding_array<Light>;
+#else
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> light: Light;
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var diffuse_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var diffuse_sampler: sampler;
+#endif
 
 @vertex
 fn vertex(input: Vertex) -> ClothVertex {
+#ifdef BINDLESS
+    let slot = mesh[input.instance_index].material_and_lightmap_bind_group_slot & 0xffffu;
+    let light = cloth_light[cloth_indices[slot].light];
+#endif
     let model = get_world_from_local(input.instance_index);
     let world = mesh_position_local_to_world(model, vec4f(input.position, 1.0));
     let range = distance(world.xyz, view.world_position);
@@ -45,12 +67,22 @@ fn vertex(input: Vertex) -> ClothVertex {
         input.uv,
         fog,
         mesh[input.instance_index].flags,
+#ifdef BINDLESS
+        slot,
+#endif
     );
 }
 
 @fragment
 fn fragment(input: ClothVertex) -> @location(0) vec4f {
+#ifdef BINDLESS
+    let slots = cloth_indices[input.slot];
+    let light = cloth_light[slots.light];
+    let diffuse = textureSample(bindless_textures_2d[slots.diffuse],
+        bindless_samplers_filtering[slots.diffuse_sampler], input.uv);
+#else
     let diffuse = textureSample(diffuse_map, diffuse_sampler, input.uv);
+#endif
     if diffuse.a <= 25.0 / 255.0 {
         discard;
     }

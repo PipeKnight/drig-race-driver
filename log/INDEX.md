@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1713](F1713.md) | 2026-12-23 | More material types share bindless slabs |
 | [F1712](F1712.md) | 2026-12-23 | The helper gate no longer counts a new module line as Windows-only code |
 | [F1711](F1711.md) | 2026-12-23 | Push gates can run on a helper machine; quiet mode triples time limits |
 | [F1710](F1710.md) | 2026-12-23 | Crowd poses, crowd cards and rippling scenery do less work on the main thread |
