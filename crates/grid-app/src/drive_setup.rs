@@ -21,6 +21,7 @@ pub(crate) fn start_driving(
     opponent_drivers: &[Option<i32>],
     teammate: Option<usize>,
     career_event: Option<i32>,
+    ai_specials: &grid_tools::ai_teams::Specials,
     ai_format: Option<&str>,
     body_events: &Option<settings::Private>,
     contacts: &Option<Vec<u8>>,
@@ -201,7 +202,8 @@ pub(crate) fn start_driving(
                 root,
                 opponent_drivers,
                 ai_characteristics.as_deref(),
-            )?;
+            )?
+            .with_specials(ai_specials);
             // A fresh base every race; fixed in a scripted run or by the
             // override (crate::ai_seed, docs/START_FORMATION.md §4).
             let ai_seed = crate::ai_seed::RaceSeed::choose(
@@ -225,6 +227,9 @@ pub(crate) fn start_driving(
                 if deformation.is_some() { "per-car-static-peers" } else { "disabled" }
             );
             println!("drive_ai_pacing {ai_settings}");
+            if let Some(line) = ai_specials.log_line() {
+                println!("{line}");
+            }
             let progress = grid_tools::lap_progress::load_route(root, route)?.progress;
             let centre = |gate: &grid_formats::progress::Gate| -> [f32; 3] {
                 std::array::from_fn(|k| (gate.left[k] + gate.right[k]) * 0.5)
@@ -306,6 +311,7 @@ pub(crate) fn start_driving(
                 mistakes,
                 0x5eed,
             )
+            .with_teams(&ai.line, ai_specials.clone(), &positions)
             .with_progress(&ai.line, &progress, &positions)
             .with_classes(
                 &ai.line,

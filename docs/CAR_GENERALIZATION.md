@@ -199,7 +199,7 @@ Read-only capstone disassembly of the hash-pinned unpacked image
   - front = (body +0xED64, +0xED68, **+0xED6C**), rear = (+0xED64, +0xED68,
     **+0xED88**);
   - only when body byte +0xC7AD is set, it moves both through the deformation
-    lattice (0x9A39D0);
+    lattice (0x9A39D0); ported in F1714 (`body_deformation::moved`);
   - it adds the body offset vector +0x1630 to both;
   - it returns their Z values and the half width **+0xED70**.
   - [docs/CAR_COLLISION.md](CAR_COLLISION.md) already identifies these fields
@@ -303,8 +303,5 @@ runs mix models by themselves
 ## Open items
 
 - Free-race field composition and grid order of the original: not traced.
-- AI bumper points of a deformed car: the original moves them through the
-  deformation lattice (0x9A39D0 when body +0xC7AD is set); the port keeps the
-  undamaged hull extents (F345).
 - The launchers do not pass a car (the settings file can).
 - Diagnostic binaries and `engine_audio::EngineBank` remain Lacetti-only.

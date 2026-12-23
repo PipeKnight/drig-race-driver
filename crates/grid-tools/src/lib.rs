@@ -8,6 +8,7 @@ pub mod ai_difficulty;
 pub mod ai_driver;
 pub mod ai_pacing;
 pub mod ai_skills;
+pub mod ai_teams;
 pub mod body_deformation;
 pub mod car;
 pub mod collision_audio;

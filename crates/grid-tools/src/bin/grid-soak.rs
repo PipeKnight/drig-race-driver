@@ -1109,10 +1109,12 @@ fn command_replay_log(options: Options, file: &Path) -> Result<i32> {
         .collect();
     let mut private = load_private()?;
     private.difficulties = log.difficulties.clone();
+    private.specials = log.specials.clone();
     let root = options.root.clone();
     if !log.drivers.is_empty() {
         let file = std::mem::take(&mut private.characteristics);
         private.characteristics = grid_tools::ai_skills::Field::with_file(&root, &log.drivers, file)?
+            .with_specials(&log.specials)
             .rows(log.opponents + 1);
     }
     let out = Some(output_dir(&options, "replay-log")?);

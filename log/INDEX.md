@@ -8,6 +8,13 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1720](F1720.md) | 2026-12-22 | The AI field's start pace matches the original, row 258 |
+| [F1719](F1719.md) | 2026-12-23 | Rivals of the original and the port compared at San Francisco, Milan and the derby |
+| [F1718](F1718.md) | 2026-12-22 | Head-to-head catch-up, special drivers and the team mate's yield |
+| [F1717](F1717.md) | 2026-12-22 | Demolition derby losses are mid-air hits over the crossing, row 33 |
+| [F1716](F1716.md) | 2026-12-22 | AI look-ahead walk at the ends of an open road |
+| [F1715](F1715.md) | 2026-12-22 | AI failure behaviours act on the car, row 37 |
+| [F1714](F1714.md) | 2026-12-22 | AI extents follow the deformation of a dented car |
 | [F1713](F1713.md) | 2026-12-23 | More material types share bindless slabs |
 | [F1712](F1712.md) | 2026-12-23 | The helper gate no longer counts a new module line as Windows-only code |
 | [F1711](F1711.md) | 2026-12-23 | Push gates can run on a helper machine; quiet mode triples time limits |

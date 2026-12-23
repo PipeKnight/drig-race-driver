@@ -96,7 +96,7 @@ The standings and sponsor lines are computed before the event is paid (`apply_ev
    - AUTHORED: an AI car whose model the port cannot race drives the player's model in livery 0.
    - Ravenwest guest cars (F1134, CAREER_RESEARCH §12.2): once a rank has a finished event, the drivers of the first `primary_key` team take over a team's cars in `_hero` liveries until an event with them in the field is finished.
    - Not ported: Le Mans selection fields. In the original a Le Mans field (0x663860) gives every AI car its `lemans_restrictions.driver_id`, so the team-sum rule of F793 applies to it too [D static]; the port does not build these fields (`career::field`), so this has not been checked in a run (F1000; L12 of [LEFTOVER_AUDIT_2026-12-02.md](LEFTOVER_AUDIT_2026-12-02.md)).
-   - The AI is the free race's: `difficulty 0.606` (Normal) and `catchup = on` (F439).
+   - The AI is the free race's: `difficulty 0.606` (Normal) and `catchup = on` (F439), except that an own head-to-head event writes `catchup = h2h`. An own event also writes `[game] career_event`: with `opponent_drivers` and `teammate` it gives Ravenwest and a hired team mate in his favourite discipline their higher difficulty (AI_CHOREOGRAPHER_PORT.md §2.1, F1718).
 3. **Grid** (F474, [V 0x5C7D40]): `career::field::grid` per race.
    - The player's slot from the race's pool row (`player_grid_position_base/range`).
    - Named drivers from `event_driver_grid_position`.

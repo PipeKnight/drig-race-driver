@@ -660,8 +660,8 @@ obstruction contact) or something higher wins.
     crashFront/RearGrip, spin/flip angles, req+0xD0 flip;
   - spin mode → grip multipliers 1.0 and **req+0xAF = 1** (reverse request while spinning);
   - otherwise 0x77CF10: desired speed rtRetirementSpeed with brake-to-speed, brake cap 0.15,
-    speed-scheduled PID, random lateral wobble every 1 s. It writes no grips: the
-    earlier "rear grip 0.3" has no source in 0x77CF10 and is no longer ported
+    speed-scheduled PID, random lateral wobble every 1 s. Its grips 1.0/0.3 never
+    reach the car: 0x776B80 copies the grip slots over them on the same tick. The rear grip 0.3 is no longer ported
     (AI_MISTAKES_PACING_RESEARCH §2.9).
   - Then it writes the request grip multipliers +0xB8..+0xC4.
 

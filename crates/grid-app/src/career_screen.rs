@@ -3891,6 +3891,17 @@ fn career_damage_line(cat: &Catalogue, career: &Career, e: &InProgress) -> Strin
         .map_or(String::new(), |d| format!("career_damage = {}\n", grid_tools::career::carry::snapshot_hex(&d)))
 }
 
+/// An own head-to-head event's `_h2h` catch-up config, whatever its
+/// discipline (0x5D5530). An offer is never a head-to-head (0x637930 answers
+/// false for its kinds 1 and 2).
+fn with_event_ai(profile: String, cat: &Catalogue, event_id: i32, offer: bool) -> String {
+    if !offer && cat.event(event_id).is_some_and(|event| event.head_to_head) {
+        set_key(&profile, "ai", "catchup", Some("h2h"))
+    } else {
+        profile
+    }
+}
+
 fn write_next_profile(dir: &Path, cat: &Catalogue, labels: &Labels, career: &Career, e: &InProgress) -> Result<(), String> {
     let next = e.next().ok_or("event finished")?;
     let offer = e.offer.and_then(|id| cat.driver_offers.get(&id));
@@ -3912,6 +3923,7 @@ fn write_next_profile(dir: &Path, cat: &Catalogue, labels: &Labels, career: &Car
             None => profile,
         }
     };
+    profile = with_event_ai(profile, cat, e.event_id, offer.is_some());
     let points = event_points(cat, e);
     if let Some(points) = &points {
         profile = with_points(&profile, points);
@@ -6039,6 +6051,22 @@ speech_event_wins = 0
         let mut s = crate::settings::Settings::new();
         s.apply(&field_profile(&field, &planned[0], None), Path::new(".")).unwrap();
         assert_eq!((s.opponents, s.points.as_ref()), (Some(1), None));
+        // Every head-to-head races with the `_h2h` catch-up config, a touge
+        // one included; an offer on the same event does not.
+        let catch_up = |id: i32, format: i32, offer: bool| {
+            let p = field_profile(&field, &planned[0], None);
+            let race = &cat.event(id).unwrap().races[0];
+            let p = with_event_ai(with_competition_format(p, format, race, 1), &cat, id, offer);
+            let mut s = crate::settings::Settings::new();
+            s.apply(&p, Path::new(".")).unwrap();
+            p.lines().find_map(|l| l.strip_prefix("catchup = ")).unwrap().to_owned()
+        };
+        for &id in &ids {
+            assert_eq!(catch_up(id, cat.event(id).unwrap().competition_format_id, false), "h2h", "{id}");
+        }
+        assert_eq!(catch_up(o.event_id, 7, false), "h2h");
+        assert_eq!(catch_up(o.event_id, 7, true), "touge");
+        assert_eq!(catch_up(o.event_id, 1, true), "on");
         // Lost: nothing but sponsor money; won: the prize, no reputation.
         let rival = field[1].entrant;
         let lost = grid_tools::career::state::result(&[rival, Entrant::Player]);

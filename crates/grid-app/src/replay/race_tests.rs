@@ -382,7 +382,29 @@ fn recorded_frames_equal_the_live_race(route: &'static str) {
             r.stream.memory_bytes(),
             r.entries.first()
         );
-        assert!(entries >= 3, "{route}: {entries} zone entries");
+        // How many zones the car passes depends on its line: 1 to 7 on the
+        // Nurburgring over 32 seeds. So the entries are held against its path.
+        assert!(entries >= 1, "{route}: no zone entry");
+        let zones = &r.director.as_ref().unwrap().zones;
+        // Metres outside the zone's box along its worst axis, negative inside.
+        let outside = |z: usize, p: Vec3| {
+            let local = zones[z].rotation.inverse() * (p - zones[z].centre);
+            (local.abs() - zones[z].half).max_element()
+        };
+        for (i, w) in path.windows(2).enumerate() {
+            let tick = lives[i + 1].tick;
+            for z in 0..zones.len() {
+                if outside(z, w[0]) > 0.01 && outside(z, w[1]) < -0.01 {
+                    assert!(r.entries.contains(&(tick, z)), "{route}: zone {z} entered at {tick}");
+                }
+            }
+        }
+        for &(tick, z) in &r.entries {
+            let i = lives.iter().position(|l| l.tick == tick).unwrap();
+            let step = path[i].distance(path[i.saturating_sub(1)]);
+            let off = outside(z, path[i]);
+            assert!(off <= step + 0.01, "{route}: zone {z} at {tick} is {off} m off the path");
+        }
         assert!(matches!(
             r.activation(1600),
             Some(director::Activation::Track(_) | director::Activation::Car(_))

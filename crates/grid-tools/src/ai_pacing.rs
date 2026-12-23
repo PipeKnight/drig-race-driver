@@ -22,9 +22,11 @@
 //! from the clock (0xA6BBF0); the port passes a caller seed so a race is
 //! repeatable (owner decision 2026-12-12).
 //!
-//! AUTHORED where not recovered: places are 0-based [I strong]; the
-//! team-mate conveyor slots (state 5) and team-mate yield are not ported
-//! (the port has no teams).
+//! The special drivers ([`crate::ai_teams::Specials`]) get their own conveyor
+//! slot and the player's hired team mate lets the player past
+//! ([`Field::with_teams`]).
+//!
+//! AUTHORED where not recovered: places are 0-based [I strong].
 use crate::ai_driver::{AiDriver, Line, NORMAL_DIFFICULTY};
 use grid_formats::{
     ai::{self, EventKind},
@@ -64,6 +66,17 @@ pub fn race_day_catch_up(difficulty: f32, touge: bool) -> String {
     )
 }
 
+/// The catch-up config of a career head-to-head (0x5D5530, game mode 0 with
+/// the event's `head_to_head`, 0x637930): `gw_%d_star_h2h`. It wins over the
+/// `_touge` suffix. Every other career event selects `gw_%d_star[_touge]`,
+/// whose configs are the same as `rd_%d_star[_touge]` in the data.
+pub fn head_to_head_catch_up(difficulty: f32) -> String {
+    format!(
+        "gw_{}_star_h2h",
+        crate::flashback::star_level(difficulty) + 1
+    )
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -76,13 +89,13 @@ impl Default for Settings {
 }
 
 impl Settings {
-    pub const HELP: &str = "--ai SPEC (or an [ai] section in a settings file): AI race pacing, comma-separated, e.g. difficulty=0.606,catchup=on|touge|off|rd_2_star,choreographer=on|off,mistakes=on|off (default: difficulty 0.606, catch-up on = the Race Day config of the difficulty's star level, rd_2_star at Normal; touge = its _touge variant; choreographer and mistakes on).";
+    pub const HELP: &str = "--ai SPEC (or an [ai] section in a settings file): AI race pacing, comma-separated, e.g. difficulty=0.606,catchup=on|touge|h2h|off|rd_2_star,choreographer=on|off,mistakes=on|off (default: difficulty 0.606, catch-up on = the Race Day config of the difficulty's star level, rd_2_star at Normal; touge = its _touge variant; h2h = the career head-to-head config; choreographer and mistakes on).";
 
     /// `key=value` items separated by commas or new lines; `#` comments.
     pub fn parse(spec: &str) -> Result<Self, String> {
         let mut out = Self::default();
-        // `on`/`touge` follow the final difficulty: Some(touge).
-        let mut auto = Some(false);
+        // `on`, `touge` and `h2h` follow the final difficulty.
+        let mut auto: Option<fn(f32) -> String> = Some(|d| race_day_catch_up(d, false));
         for item in spec
             .lines()
             .map(|l| {
@@ -120,11 +133,15 @@ impl Settings {
                     out.catch_up = match value {
                         "off" | "none" | "false" | "0" => None,
                         "on" | "true" | "1" => {
-                            auto = Some(false);
+                            auto = Some(|d| race_day_catch_up(d, false));
                             None
                         }
                         "touge" => {
-                            auto = Some(true);
+                            auto = Some(|d| race_day_catch_up(d, true));
+                            None
+                        }
+                        "h2h" => {
+                            auto = Some(head_to_head_catch_up);
                             None
                         }
                         name if !name.is_empty()
@@ -140,8 +157,8 @@ impl Settings {
                 _ => return Err(format!("unknown AI setting {key}")),
             }
         }
-        if let Some(touge) = auto {
-            out.catch_up = Some(race_day_catch_up(out.difficulty, touge));
+        if let Some(config) = auto {
+            out.catch_up = Some(config(out.difficulty));
         }
         Ok(out)
     }
@@ -303,6 +320,9 @@ pub struct Car<'a> {
     /// a time-limited race finishes nobody at the line, so its cars all rank
     /// by progress, as the original does for race type 3.
     pub finish: Option<f64>,
+    /// Engine damage level of the vehicle (+0xCDFC, 0x401080): contacts and
+    /// blow_engine both raise it.
+    pub damage: f32,
     /// The AI driver, `None` for the human player.
     pub driver: Option<&'a mut AiDriver>,
 }
@@ -313,6 +333,33 @@ pub struct Car<'a> {
 pub struct Output {
     pub torque: f32,
     pub grip: [f32; 4],
+    /// Inertia factor (0x98DC60): below 1 while a crashing car may flip.
+    pub inertia: f32,
+    /// Wheel whose tyre blew this tick (0x404200).
+    pub blown: Option<usize>,
+    /// Damage levels an engine failure of this tick raises (0x401730).
+    pub engine: Option<EngineFailure>,
+}
+
+/// Lowest radiator and engine damage levels after a blow_engine event.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EngineFailure {
+    pub radiator: f32,
+    pub engine: f32,
+}
+
+impl Output {
+    /// Writes the inputs and the failures of this tick to the vehicle.
+    pub fn apply(&self, car: &mut crate::source_vehicle::Runtime) {
+        car.set_ai_pacing(self.torque, self.grip);
+        car.set_ai_inertia(self.inertia);
+        if let Some(wheel) = self.blown {
+            car.blow_tyre(wheel);
+        }
+        if let Some(e) = self.engine {
+            car.raise_engine_damage(e.radiator, e.engine);
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -326,8 +373,9 @@ struct Record {
     grip: f32,
     backwards: bool,
     failures: [bool; 4],
-    damage: f32,
-    radiator: f32,
+    /// Vehicle writes of this tick's events, taken by the next output.
+    blown: Option<usize>,
+    engine: Option<EngineFailure>,
     gate: bool,
 }
 
@@ -373,7 +421,8 @@ pub struct Message {
     pub on: bool,
 }
 
-/// Conveyor slot: 1/3 sleeping before forward/backward, 2 forward, 4 backward.
+/// Conveyor slot: 1/3 sleeping before forward/backward, 2 forward, 4 backward,
+/// 5 a special driver, who pushes for the lead all race.
 #[derive(Clone, Copy, Debug)]
 struct Slot {
     car: usize,
@@ -403,6 +452,8 @@ pub struct Field {
     /// Per car `vehicle_class.lemans_sort_order` (drv+0x2E58; LMP1 1, LMP2
     /// 2, GT1 3, GT2 4, others 0); empty = unclassed.
     classes: Vec<i32>,
+    /// The special drivers and the player's team mate.
+    teams: crate::ai_teams::Specials,
     /// Diagnostics of the last tick (events, conveyor changes).
     pub log: Vec<String>,
     /// The choreographer messages of the last tick.
@@ -550,6 +601,17 @@ impl Metric {
 fn wrap(delta: f64, length: f64) -> f64 {
     (delta + length / 2.).rem_euclid(length) - length / 2.
 }
+
+/// The track distance from the reference to a car `delta` ahead of it in race
+/// distance (0x9094F0, through 0x90BEA0): 0..length on a circuit, signed and
+/// at most `length` either way on a point-to-point route.
+fn track_ahead(delta: f64, length: f64, open: bool) -> f64 {
+    if open {
+        delta.clamp(-length, length)
+    } else {
+        delta.rem_euclid(length)
+    }
+}
 /// Least conveyor sleep distance: the threshold 0x4027B0 draws
 /// uniform(+0xC, +0x10) of the conveyor record, and +0xC is 1.0 (0xCAF888).
 const MIN_SLEEP_DISTANCE: f32 = 1.;
@@ -611,6 +673,7 @@ impl Field {
             running: None,
             slots: Vec::new(),
             classes: Vec::new(),
+            teams: Default::default(),
             log: Vec::new(),
             messages: Vec::new(),
         };
@@ -625,6 +688,19 @@ impl Field {
     /// Records are rebuilt as at race start.
     pub fn with_classes(mut self, line: &Line, classes: Vec<i32>, positions: &[[f32; 3]]) -> Self {
         self.classes = classes;
+        self.reset(line, positions);
+        self
+    }
+
+    /// The same field with the race's special drivers and the player's hired
+    /// team mate. Records are rebuilt as at race start.
+    pub fn with_teams(
+        mut self,
+        line: &Line,
+        teams: crate::ai_teams::Specials,
+        positions: &[[f32; 3]],
+    ) -> Self {
+        self.teams = teams;
         self.reset(line, positions);
         self
     }
@@ -657,6 +733,11 @@ impl Field {
         self.metric.is_some()
     }
 
+    /// Whether the route is a point-to-point run.
+    fn open(&self) -> bool {
+        self.metric.as_ref().is_some_and(|m| m.open)
+    }
+
     /// The race-distance position of `p`: progress distance or line arc.
     fn arc(&self, line: &Line, p: [f32; 3]) -> f64 {
         let a = f64::from(line.arc(p));
@@ -674,6 +755,7 @@ impl Field {
     pub fn blow_tyre(&mut self, car: usize, wheel: usize) {
         if car != self.reference && wheel < 4 {
             self.records[car].failures[wheel] = true;
+            self.records[car].blown = Some(wheel);
         }
     }
 
@@ -737,25 +819,34 @@ impl Field {
             })
             .collect();
         self.slots.clear();
-        // Conveyor start (0x407940): one front-third car will drop back, one
-        // back-third car will push forward; not in a fully classed field
-        // (0x403D80).
+        // Conveyor start (0x407940), in car order: a special driver's car
+        // gets a slot of its own; of the others, one front-third car will
+        // drop back and one back-third car will push forward, not in a fully
+        // classed field (0x403D80). Both grid slots are drawn in any case.
         if let Some(c) = self
             .manager_on()
             .then(|| self.data.choreographer.conveyor.clone())
             .flatten()
             && n >= c.min_grid_size as usize
-            && !fully_classed(&self.classes, n)
         {
+            let classed = fully_classed(&self.classes, n);
             let n = n as i64;
             let back = self.rng.int(0, n / 3);
             let forward = self.rng.int(2 * n / 3, n - 1);
-            for (state, g) in [(3, back), (1, forward)] {
-                if let Some(car) = ai
-                    .iter()
-                    .copied()
-                    .find(|&i| self.records[i].grid as i64 == g)
-                {
+            for car in ai {
+                if self.teams.is_special(car) {
+                    self.slots.push(Slot {
+                        car,
+                        state: 5,
+                        threshold: 0.,
+                        target: 0,
+                    });
+                    continue;
+                }
+                for (state, g) in [(3, back), (1, forward)] {
+                    if classed || self.records[car].grid as i64 != g {
+                        continue;
+                    }
                     let threshold = self.records[car].distance
                         + f64::from(self.rng.float(MIN_SLEEP_DISTANCE, c.max_sleep_distance));
                     self.slots.push(Slot {
@@ -835,6 +926,8 @@ impl Field {
             .map(|c| catch_up_max_distance(c, leader, reference));
         let mut out = Vec::with_capacity(n);
         for (i, car) in cars.iter_mut().enumerate() {
+            let blown = self.records[i].blown.take();
+            let engine = self.records[i].engine.take();
             let r = &self.records[i];
             let Some(driver) = car.driver.as_deref_mut() else {
                 out.push(None);
@@ -862,6 +955,9 @@ impl Field {
                 out.push(Some(Output {
                     torque: torque_factor(1.),
                     grip: driver.request_grip().map(|g| g * factor),
+                    inertia: driver.request_inertia(),
+                    blown,
+                    engine,
                 }));
                 continue;
             }
@@ -869,7 +965,7 @@ impl Field {
             driver.pace.b = r.b;
             driver.pace.backwards = r.backwards;
             driver.pace.failures = r.failures;
-            driver.pace.damage = r.damage;
+            driver.pace.damage = engine.map_or(car.damage, |e| car.damage.max(e.engine));
             driver.pace.damage_gate = r.gate;
             let power = match (&catch_up, max_distance) {
                 (Some(c), Some(m)) => {
@@ -882,6 +978,9 @@ impl Field {
             out.push(Some(Output {
                 torque: torque_factor(power * r.power),
                 grip,
+                inertia: driver.request_inertia(),
+                blown,
+                engine,
             }));
         }
         out
@@ -914,6 +1013,7 @@ impl Field {
             velocity: player.velocity(),
             racing: racing[0],
             finish: finishes.first().copied().flatten(),
+            damage: player.engine_damage(),
             driver: pilot,
         }];
         for (k, driver) in drivers.iter_mut().enumerate() {
@@ -923,17 +1023,18 @@ impl Field {
                 velocity: c.velocity(),
                 racing: racing[k + 1],
                 finish: finishes.get(k + 1).copied().flatten(),
+                damage: c.engine_damage(),
                 driver: Some(driver),
             });
         }
         let mut outputs = self.tick(line, &mut cars, dt);
         drop(cars);
         if let Some(o) = outputs[0].take() {
-            player.set_ai_pacing(o.torque, o.grip);
+            o.apply(player);
         }
         for (car, output) in multi.cars.iter_mut().zip(outputs) {
             if let Some(o) = output {
-                car.set_ai_pacing(o.torque, o.grip);
+                o.apply(car);
             }
         }
     }
@@ -977,6 +1078,8 @@ impl Field {
                     self.records[car].power = c.backwards_multiple;
                     self.records[car].backwards = true;
                 }
+                // The engine power only: +0x20, not the corner speed A.
+                5 if p > 0 => self.records[car].power = c.forwards_multiple,
                 2 | 4 => {
                     s.state = if s.state == 2 { 3 } else { 1 };
                     s.threshold = self.records[car].distance
@@ -994,8 +1097,9 @@ impl Field {
     }
 
     /// Lapping yield (0x404860): a car about to be lapped by any other car
-    /// within lapping_yield_distance sets the backwards flag. Team-mate yield
-    /// is not ported (no teams).
+    /// within lapping_yield_distance sets the backwards flag, and so does the
+    /// player's team mate with the player within team_mate_yield_distance
+    /// behind.
     fn lapping_yield(&mut self) {
         let m = &self.data.choreographer.manager;
         let length = self.length;
@@ -1012,6 +1116,13 @@ impl Field {
                 .iter()
                 .enumerate()
                 .any(|(j, &d)| j != i && lo < d && d < hi)
+            {
+                r.backwards = true;
+            }
+            let behind = r.distance - distances[self.reference];
+            if self.teams.team_mate() == Some(i)
+                && behind > 0.
+                && behind < f64::from(m.team_mate_yield_distance)
             {
                 r.backwards = true;
             }
@@ -1050,7 +1161,7 @@ impl Field {
     fn events(&mut self, cars: &mut [Car<'_>], place: &[usize], reference: f32, dt: f32) {
         let chor = self.data.choreographer.clone();
         let race = self.laps as f32 * self.length as f32;
-        let length = self.length as f32;
+        let (track_length, open) = (self.length, self.open());
         let running_trigger = self.running.map(|r| r.trigger);
         // Roll.
         for (t, (trigger, ts)) in chor.triggers.iter().zip(&mut self.triggers).enumerate() {
@@ -1117,7 +1228,11 @@ impl Field {
                 if disallowed {
                     continue;
                 }
-                let ahead = (self.records[c.car].distance as f32 - reference).rem_euclid(length);
+                let ahead = track_ahead(
+                    self.records[c.car].distance - self.records[self.reference].distance,
+                    track_length,
+                    open,
+                ) as f32;
                 if !(trigger.min_distance_ahead < ahead && ahead < trigger.max_distance_ahead) {
                     continue;
                 }
@@ -1249,23 +1364,25 @@ impl Field {
             EventKind::BlowTyre => {
                 let w = self.rng.int(0, 3) as usize;
                 self.records[car].failures[w] = true;
+                self.records[car].blown = Some(w);
                 state = 3;
                 detail = format!(" wheel={w}");
             }
             EventKind::BlowEngine { radiator, engine } => {
-                let r = &mut self.records[car];
-                r.damage = r.damage.max(engine);
-                r.radiator = r.radiator.max(radiator);
+                self.records[car].engine = Some(EngineFailure { radiator, engine });
                 state = 3;
-                detail = format!(" engine={} radiator={}", r.damage, r.radiator);
+                detail = format!(" engine={engine} radiator={radiator}");
             }
         }
         self.log.push(format!(
             "event={} car={car} trigger={} start ahead={:.1}{detail}",
             e.name,
             self.data.choreographer.triggers[trigger].name,
-            (self.records[car].distance - self.records[self.reference].distance)
-                .rem_euclid(self.length)
+            track_ahead(
+                self.records[car].distance - self.records[self.reference].distance,
+                self.length,
+                self.open(),
+            )
         ));
         self.running = Some(Running {
             trigger,
@@ -1424,6 +1541,105 @@ mod tests {
         assert!(!faster_class(&[0, 1, 2], 3, 1, 0), "not fully classed");
     }
 
+    /// A field of `n` cars 10 m apart, car 0 in front, with the conveyor on.
+    fn conveyor_field(n: usize, reference: usize) -> (Field, Line, Vec<[f32; 3]>) {
+        let line = Line::test_polyline((0..200).map(|i| [i as f32 * 10., 0., 0.]).collect(), true);
+        let positions: Vec<[f32; 3]> = (0..n).map(|i| [500. - 10. * i as f32, 0., 0.]).collect();
+        let data = Data {
+            catch_up: None,
+            choreographer: ai::Choreographer {
+                manager: ai::Manager {
+                    enable: true,
+                    team_mate_yield_distance: 25.,
+                    ..ai::Manager::default()
+                },
+                rev_length: 10.,
+                conveyor: Some(ai::Conveyor {
+                    min_grid_size: 6,
+                    forwards_multiple: 1.1,
+                    backwards_multiple: 0.9,
+                    max_sleep_distance: 1000.,
+                    forwards_place: [0, 1],
+                    backwards_place: [0, 1],
+                }),
+                events: Vec::new(),
+                triggers: Vec::new(),
+            },
+        };
+        let field = Field::new(
+            data,
+            Settings::default(),
+            &line,
+            3,
+            [0.; 3],
+            &positions,
+            reference,
+            vec![1.; n],
+            7,
+        );
+        (field, line, positions)
+    }
+
+    /// 0x407940 and state 5 of 0x403E20: a special driver has his own slot
+    /// from the start, also in a fully classed field, and gets more engine
+    /// power but no more corner speed while another car is ahead.
+    #[test]
+    fn special_drivers_push_for_the_lead() {
+        use crate::ai_teams::Specials;
+        let slots = |f: &Field| f.slots.iter().map(|s| (s.car, s.state)).collect::<Vec<_>>();
+        let (field, line, positions) = conveyor_field(8, 0);
+        let mut plain = slots(&field);
+        plain.sort_by_key(|s| s.1);
+        // Without special drivers: at most one of each kind, none of them 5.
+        assert!(
+            plain.len() <= 2 && plain.iter().all(|s| s.1 == 1 || s.1 == 3),
+            "{plain:?}"
+        );
+        let all = Specials::of_cars(&[1, 2, 3, 4, 5, 6, 7], None);
+        let field = field.with_teams(&line, all, &positions);
+        assert_eq!(slots(&field), (1..8).map(|c| (c, 5)).collect::<Vec<_>>());
+        // A fully classed field keeps the special slots only.
+        let mut field = field
+            .with_teams(&line, Specials::of_cars(&[3, 5], None), &positions)
+            .with_classes(&line, vec![3; 8], &positions);
+        assert_eq!(slots(&field), [(3, 5), (5, 5)]);
+        let mut place: Vec<usize> = (0..8).collect();
+        field.conveyor(&place, 8);
+        assert_eq!((field.records[3].power, field.records[3].a), (1.1, 1.));
+        assert!(!field.records[3].backwards);
+        // Leading: normal power.
+        place.swap(0, 3);
+        field.records[3].power = 1.;
+        field.conveyor(&place, 8);
+        assert_eq!(field.records[3].power, 1.);
+        // A field below min_grid_size has no slots at all.
+        let (field, line, positions) = conveyor_field(5, 0);
+        let field = field.with_teams(&line, Specials::of_cars(&[2], None), &positions);
+        assert!(field.slots.is_empty());
+    }
+
+    /// 0x404860: the team mate lets the player past from
+    /// team_mate_yield_distance; nobody else does.
+    #[test]
+    fn the_team_mate_yields_to_the_player() {
+        use crate::ai_teams::Specials;
+        let yields = |reference: usize, mate: Option<usize>| {
+            let (field, line, positions) = conveyor_field(8, reference);
+            let mut field = field.with_teams(&line, Specials::of_cars(&[], mate), &positions);
+            field.lapping_yield();
+            (0..8)
+                .filter(|&i| field.records[i].backwards)
+                .collect::<Vec<_>>()
+        };
+        // The player runs 10 m, then 20 m, then 30 m behind the team mate.
+        assert_eq!(yields(3, Some(2)), [2]);
+        assert_eq!(yields(3, Some(1)), [1]);
+        assert!(yields(3, Some(0)).is_empty());
+        // The player ahead, and no team mate.
+        assert!(yields(3, Some(4)).is_empty());
+        assert!(yields(3, None).is_empty());
+    }
+
     #[test]
     fn race_order_puts_finished_cars_first_by_finish_time() {
         // Cars 2 and 3 finished (3 first); 0 retired with a frozen distance
@@ -1443,6 +1659,16 @@ mod tests {
         // Classes 1 and 2 count apart; 7 clamps to 5 and -1 to 0.
         assert_eq!(class_places(&order, &[1, 2, 1, 2, 7]), [1, 1, 0, 0, 0]);
         assert_eq!(class_places(&order, &[-1, 0, 5, 7, 0]), [1, 0, 1, 0, 2]);
+    }
+
+    /// 0x9094F0: a car just behind the reference is a lap minus the gap ahead
+    /// on a circuit and at a negative distance on a run.
+    #[test]
+    fn track_distance_is_signed_on_a_run() {
+        assert_eq!(track_ahead(-30., 1000., false), 970.);
+        assert_eq!(track_ahead(-30., 1000., true), -30.);
+        assert_eq!(track_ahead(2040., 1000., false), 40.);
+        assert_eq!(track_ahead(40., 1000., true), 40.);
     }
 
     /// A point-to-point run measures race distance in progress metres from
@@ -1566,7 +1792,9 @@ mod tests {
         assert_eq!(name("difficulty=0.706, catchup=on"), "rd_3_star");
         assert_eq!(name("difficulty=1"), "rd_6_star");
         assert_eq!(name("catchup=touge"), "rd_2_star_touge");
-        assert_eq!(name("catchup=rd_4_star_h2h"), "rd_4_star_h2h");
+        assert_eq!(name("catchup=h2h"), "gw_2_star_h2h");
+        assert_eq!(name("catchup=h2h, difficulty=1"), "gw_6_star_h2h");
+        assert_eq!(name("catchup=gw_4_star_h2h"), "gw_4_star_h2h");
         assert_eq!(Settings::parse("").unwrap(), Settings::default());
         assert!(Settings::parse("difficulty=2").is_err());
         assert!(Settings::parse("speed=1").is_err());

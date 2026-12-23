@@ -1476,6 +1476,16 @@ fn scene_app(
     // Phone controls (P11): `None` when off, else the tilt settings (if any).
     let mut drive_touch: Option<Option<tilt::Settings>> = None;
     let mut touge_run = None;
+    // The drivers with rules of their own, for the race and the drift event.
+    let ai_specials = grid_tools::ai_teams::Specials::load(
+        &root,
+        grid_tools::ai_difficulty::Race {
+            event: profile.career_event,
+            format: ai_format.unwrap_or("single_race"),
+        },
+        &opponent_drivers,
+        profile.teammate,
+    )?;
     let driving = if drive {
         let _memory_tag = mem_report::enter(mem_report::Tag::Physics);
         track = true;
@@ -1496,6 +1506,7 @@ fn scene_app(
             &opponent_drivers,
             profile.teammate,
             profile.career_event,
+            &ai_specials,
             ai_format,
             &body_events,
             &contacts,
@@ -2305,6 +2316,7 @@ fn scene_app(
             trial_laps,
             &ai_characteristics,
             &opponent_drivers,
+            &ai_specials,
             &ai_settings,
             &mut car_classes,
             &race_points,

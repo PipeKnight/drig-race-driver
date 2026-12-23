@@ -720,6 +720,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 };
                 if drift && field.is_none() {
                     multi.cars[i].set_ai_grip(ai.request_grip());
+                    multi.cars[i].set_ai_inertia(ai.request_inertia());
                 }
             }
         }
@@ -748,6 +749,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         finish: (standings.status(i) == Status::Finished)
                             .then(|| standings.finished(i))
                             .flatten(),
+                        damage: c.engine_damage(),
                         driver: match d {
                             Driver::Ai(ai) => Some(&mut **ai),
                             Driver::Pursuit(_) => None,
@@ -766,7 +768,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             for (i, output) in outputs.iter().enumerate() {
                 if let Some(o) = output {
-                    multi.cars[i].set_ai_pacing(o.torque, o.grip);
+                    o.apply(&mut multi.cars[i]);
                 }
             }
             if let Some(t) = &mut pacing_trace {
@@ -1145,7 +1147,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             .atan2(p[8] * v[0] + p[10] * v[2])
                             .to_degrees();
                         format!(
-                            "{:?}/o{:.2}/e{:.2}/lt{:.1}/gt{:.1}/h{:.3}/c{}/arc{:.1}/L{}/R{}/b{slip:.1}/w{:.2}/g{}/a{}/s{}/f{}/d{}{}/k{:.4}/la{:.1}",
+                            "{:?}/o{:.2}/e{:.2}/lt{:.1}/gt{:.1}/h{:.3}/c{}/arc{:.1}/L{}/R{}/b{slip:.1}/w{:.2}/g{}/a{}/s{}/f{}/d{}{}/k{:.4}/la{:.1}/u{:.2}",
                             m.behaviour,
                             m.offset,
                             m.line_error,
@@ -1164,7 +1166,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             u8::from(m.drift_fired),
                             m.drift_state,
                             m.curvature,
-                            m.look_ahead
+                            m.look_ahead,
+                            p[5]
                         )
                     }
                     Driver::Ai(ai) if Some(i) != parked_car => {

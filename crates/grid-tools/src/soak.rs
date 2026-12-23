@@ -503,6 +503,8 @@ pub struct Private {
     pub characteristics: Vec<BTreeMap<String, f32>>,
     /// Opponent k's difficulty in a replayed app race (empty: Normal for all).
     pub difficulties: Vec<f32>,
+    /// The replayed race's special drivers and team mate.
+    pub specials: crate::ai_teams::Specials,
 }
 
 impl Private {
@@ -1147,6 +1149,7 @@ impl Session {
                         .collect(),
                     0x5eed,
                 )
+                .with_teams(&ai.line, private.specials.clone(), &[])
                 .with_progress(&ai.line, &route_gates, &[])
                 .with_classes(&ai.line, classes, &[]),
             };
@@ -2160,6 +2163,8 @@ pub struct AppLog {
     pub drivers: Vec<Option<i32>>,
     /// Opponent k's difficulty ([`crate::ai_difficulty`]).
     pub difficulties: Vec<f32>,
+    /// The special drivers and the team mate ([`crate::ai_teams`]).
+    pub specials: crate::ai_teams::Specials,
     pub laps: Option<u32>,
     /// `drive_lap_timing enabled=false reason=progress-ignored`: a Freestyle run.
     pub freestyle: bool,
@@ -2240,6 +2245,10 @@ impl AppLog {
                         .collect::<Result<_, _>>()
                         .map_err(|_| "bad AI difficulties")?;
                 }
+            } else if line.starts_with("drive_ai_special_drivers ") {
+                let value = |name| field(line, name).unwrap_or_default();
+                log.specials = crate::ai_teams::Specials::parse(value("cars"), value("team_mate"))
+                    .ok_or("bad special drivers")?;
             } else if line.starts_with("drive_ai_characteristics ") {
                 log.characteristics = true;
                 if let Some(ids) = field(line, "ids") {
@@ -2874,6 +2883,7 @@ drive_sample version=1 event=failure segment=1 tick=2 seconds=0.032 wall_seconds
         let log = "\
 drive_ai_difficulty version=1 ratio=0.606 event=0.556 cars=0.556,0.806
 drive_ai_characteristics drivers=1 source=database ids=35,0
+drive_ai_special_drivers cars=2 team_mate=1
 drive_input version=1 segment=0 tick=1 throttle=1 brake=0 steering=0 handbrake=false shift=up hold=0
 drive_input version=1 segment=0 tick=3 throttle=0.5 brake=0 steering=0.25 handbrake=false shift=- hold=0
 drive_sample version=1 event=tick segment=0 tick=2 seconds=0.032 wall_seconds=1 throttle=1 brake=0 steering=0 handbrake=false gear=2
@@ -2883,6 +2893,7 @@ drive_sample version=1 event=exit segment=0 tick=3 seconds=0.048 wall_seconds=1 
         assert!(parsed.explicit_inputs && parsed.characteristics);
         assert_eq!(parsed.drivers, [Some(35), None]);
         assert_eq!(parsed.difficulties, [0.556, 0.806]);
+        assert_eq!(parsed.specials, crate::ai_teams::Specials::of_cars(&[2], Some(1)));
         assert_eq!(
             parsed.steps(),
             [

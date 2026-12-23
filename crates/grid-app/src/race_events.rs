@@ -15,6 +15,7 @@ pub(crate) fn install_race_events(
     trial_laps: Option<u32>,
     ai_characteristics: &Option<PathBuf>,
     opponent_drivers: &[Option<i32>],
+    ai_specials: &grid_tools::ai_teams::Specials,
     ai_settings: &grid_tools::ai_pacing::Settings,
     car_classes: &mut Vec<String>,
     race_points: &Option<Vec<i32>>,
@@ -29,7 +30,8 @@ pub(crate) fn install_race_events(
         let cars = driving.opponents.as_ref().map_or(1, |o| o.multi.cars.len());
         // The virtual race's driver skill: the player 1.0 (0x62B170 without a
         // driver row), opponent k its driver's virtual_performance.
-        let skills = grid_tools::ai_skills::Field::load(root, opponent_drivers, ai_characteristics.as_deref())?;
+        let skills = grid_tools::ai_skills::Field::load(root, opponent_drivers, ai_characteristics.as_deref())?
+            .with_specials(ai_specials);
         // Up to 20 cars: a career field as virtual rivals.
         let performances: Vec<f32> = (0..20)
             .map(|k| if k == 0 { 1. } else { skills.value(k, "virtual_performance") })
