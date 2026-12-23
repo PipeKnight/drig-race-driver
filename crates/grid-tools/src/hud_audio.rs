@@ -903,6 +903,33 @@ mod tests {
         assert_eq!(race.effect(&Cue::LoadingTextIn.name()).unwrap().volume_db, -3.4);
         assert_eq!(race.effect(&Cue::LoadingTextOut.name()).unwrap().volume_db, -5.8);
         assert!(race.effect(&Cue::Spinner.name()).is_none());
+        // The panels' own sounds and the counters' ticks, which are loops
+        // that end by name (0x49E510).
+        for name in [
+            "podium_lower",
+            "podium_raise",
+            "tab_slide_down",
+            "tab_slide_up",
+            "car_select_left",
+            "car_select_right",
+            "postrace_bank_whooshes",
+            "postrace_driveroffer_whack",
+        ] {
+            assert!(front.effect(name).is_some(), "{name}");
+        }
+        for counter in ["postrace_bank_ticker", "postrace_driveroffer", "postrace_rep_ticker"] {
+            let (ticks, finish) = (format!("{counter}_ticks"), format!("{counter}_finish"));
+            let effect = front.effect(&ticks).unwrap();
+            assert!(!effect.monophonic && effect.samples.iter().all(|&i| front.sounds[i].looped), "{ticks}");
+            assert!(front.effect(&finish).unwrap().samples.iter().all(|&i| !front.sounds[i].looped), "{finish}");
+            let mut player = Player::new(front.clone(), 48_000);
+            assert!(player.play_named(&ticks, true));
+            for _ in 0..4 * 48_000 {
+                player.frame();
+            }
+            assert!(player.stop_named(&ticks, 0.));
+            assert!((0..4_800).all(|_| player.frame() == [0.; 2]), "{ticks} ends");
+        }
         println!(
             "front effects={} sounds={}; race effects={} sounds={}",
             front.effects.len(),

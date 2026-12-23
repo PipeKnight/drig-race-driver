@@ -424,6 +424,9 @@ E5EBE8, registered by `0x5E8B10` with the daynight manager. The writer at
 uses that factor to scale its limits before computing exposure. The renderer
 initializes the prior 1×1 luminance to (0.5, 0.5, 0.5, 1), and bloom history to
 black at one eighth size.
+DRIG keeps that luminance seed while the loading screen covers the race view
+(`track_grade::Covered`): the scene behind it is still black, and metering it washed
+out the first seconds of a race.
 
 Desktop playable races default to Enhanced scene rendering with Type2.
 Type2 is also available on Baseline; selecting a graphics preset alone does

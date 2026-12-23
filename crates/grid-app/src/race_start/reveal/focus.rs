@@ -48,6 +48,7 @@ impl Playback {
         self.look.is_some()
     }
 
+    #[cfg(test)]
     pub(in crate::race_start) fn focusing(&self) -> bool {
         self.look
             .as_ref()

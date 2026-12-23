@@ -206,6 +206,12 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1742](log/F1742.md) | 2026-12-23 | Sounds of the race intro and the Demolition Derby intro |
+| [F1741](log/F1741.md) | 2026-12-23 | Sounds of the screens after a career event, the starter in a replay |
+| [F1740](log/F1740.md) | 2026-12-23 | Memory between races stops growing on Windows and Linux (row 566) |
+| [F1739](log/F1739.md) | 2026-12-23 | Exhaust flames on a backfire and at the rev limiter (row 571) |
+| [F1738](log/F1738.md) |  | A loose door that swings shut latches again (row 570) |
+| [F1737](log/F1737.md) | 2026-12-23 | The original recorded without music: the port's mix matches it (row 217) |
 | [F1736](log/F1736.md) | 2026-12-23 | Row 550: native thin companion culled to the thin parts |
 | [F1735](log/F1735.md) | 2026-12-23 | Row 462: free-list scan in transparent sorting removed |
 | [F1734](log/F1734.md) | 2026-12-23 | Row 460: Linux NVIDIA also serves only part of the late pipelines from the app cache |
@@ -260,12 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1685](log/F1685.md) | 2026-12-22 | Merge queue no longer rewrites the log references of the commit before it |
 | [F1684](log/F1684.md) | 2026-12-22 | Check both Washington review panes for simultaneous spectator changes |
 | [F1683](log/F1683.md) | 2026-12-22 | Batched push rewrote another entry's references |
-| [F1682](log/F1682.md) | 2026-12-22 | Race-start mix recorded; race tests stop when the race stops (rows 216, 543) |
-| [F1681](log/F1681.md) | 2026-12-22 | Engine load, downshift blip and displayed RPM (row 210) |
-| [F1680](log/F1680.md) | 2026-12-22 | Every rival races at the difficulty the original gives it |
-| [F1679](log/F1679.md) | 2026-12-22 | Rivals drive with their own skills |
-| [F1678](log/F1678.md) | 2026-12-22 | Drift handbrake hint |
-| [F1677](log/F1677.md) | 2026-12-22 | Row 485: native thin companion skips sun cascades |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

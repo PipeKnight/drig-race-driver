@@ -48,7 +48,7 @@ pub(crate) struct Particle {
 impl Particle {
     /// Original 8A9CC0: start -> middle over `in_time` seconds, middle held,
     /// middle -> end over the last `out_time` seconds of the varied life.
-    fn alpha(&self) -> f32 {
+    pub(crate) fn alpha(&self) -> f32 {
         let [start, middle, end] = self.look.alpha;
         let (fade_in, fade_out) = (self.look.in_time, self.look.out_time);
         if self.age < fade_in {
@@ -62,7 +62,7 @@ impl Particle {
     /// Original 8A9CC0 (0x8AB3ED..0x8AB527). Without a scale type the width is
     /// initial x (1 + v/100) x growth^floor(25 age) and the final width is never
     /// read; with one it is lerp(initial, final, F(age/life)) without variance.
-    fn width(&self) -> f32 {
+    pub(crate) fn width(&self) -> f32 {
         let [initial, last] = self.look.width;
         let t = (self.age / self.life).clamp(0., 1.);
         let f = match self.look.scale_type {

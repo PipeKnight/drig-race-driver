@@ -84,13 +84,8 @@ impl EngineSound {
         self.replay_db
     }
     pub(crate) fn control(&self, driving: &super::Driving) -> Control {
-        Control::vehicle(
-            &driving.runtime.state.car.owner.vehicle,
-            if driving.runtime.terminal_wheel().is_some() {
-                0.
-            } else {
-                Control::applied_throttle(&driving.runtime.state.car.owner.vehicle)
-            },
+        vehicle_control(
+            &driving.runtime,
             !self.muted && !driving.paused && driving.failure.is_none(),
             driving.segment as u32,
         )
@@ -140,10 +135,14 @@ fn push(mailbox: &Mailbox, control: Control) {
 const HANDBRAKE_BIT: u64 = 1 << 63;
 const STARTER_BIT: u64 = 1 << 62;
 const DAMAGE_SHIFT: u32 = 56;
+/// The damage level of component 1 in 63rds.
+pub(crate) fn turbo_damage(words: &[u32]) -> u8 {
+    let damage = words.get(0xcdf4 / 4).map_or(0., |w| f32::from_bits(*w));
+    (damage.clamp(0., 1.) * 63.).round() as u8
+}
 fn mech_bits(words: &[u32]) -> u64 {
     let byte = |at: usize, bit: u64| if words.get(at / 4).is_some_and(|w| w & 255 != 0) { bit } else { 0 };
-    let damage = words.get(0xcdf4 / 4).map_or(0., |w| f32::from_bits(*w));
-    byte(0xe38, HANDBRAKE_BIT) | byte(0x1860, STARTER_BIT) | ((damage.clamp(0., 1.) * 63.).round() as u64) << DAMAGE_SHIFT
+    byte(0xe38, HANDBRAKE_BIT) | byte(0x1860, STARTER_BIT) | u64::from(turbo_damage(words)) << DAMAGE_SHIFT
 }
 fn send(mailbox: &Mailbox, control: Control, whine: u64) {
     if let Ok(mut m) = mailbox.lock() {
@@ -430,6 +429,14 @@ impl Decodable for EngineSource {
         }
     }
 }
+/// A car's engine control after its tick: a car that lost a wheel has no
+/// throttle.
+pub(crate) fn vehicle_control(car: &grid_tools::source_vehicle::Runtime, audible: bool, generation: u32) -> Control {
+    let vehicle = &car.state.car.owner.vehicle;
+    let throttle = if car.terminal_wheel().is_some() { 0. } else { Control::applied_throttle(vehicle) };
+    Control::vehicle(vehicle, throttle, audible, generation)
+}
+
 /// One bank per field car model, the player's first. A model whose bank
 /// fails to load is `None` and logged: that car is silent, the others play.
 pub(crate) fn load_banks(root: &std::path::Path, models: &[grid_tools::car::Car]) -> Vec<Option<Arc<EngineBank>>> {
@@ -1099,17 +1106,7 @@ fn push_controls(
         let audible = opponents_audible(sound, driving, finished);
         for engine in opponent_engines {
             let car = &opponents.multi.cars[engine.car];
-            let throttle = Control::applied_throttle(&car.state.car.owner.vehicle);
-            let control = Control::vehicle(
-                &car.state.car.owner.vehicle,
-                if car.terminal_wheel().is_some() {
-                    0.
-                } else {
-                    throttle
-                },
-                audible,
-                driving.segment as u32,
-            );
+            let control = vehicle_control(car, audible, driving.segment as u32);
             let word = sound.whines.get(engine.car).map_or(0, |w| w.word) | mech_bits(&car.state.car.owner.vehicle);
             send(&engine.mailbox, control, word);
         }
@@ -1133,7 +1130,7 @@ pub(crate) fn step_replay_level(level: f32, target: f32) -> f32 {
     (level + (target - level).clamp(-4., 4.)).clamp(REPLAY_FLOOR_DB, 0.)
 }
 /// A replayed car's engine control from its recorded inputs.
-fn replayed_control(e: &super::replay::frame::Effects, audible: bool, generation: u32) -> Control {
+pub(crate) fn replayed_control(e: &super::replay::frame::Effects, audible: bool, generation: u32) -> Control {
     Control {
         normalized_rpm: e.rpm,
         throttle: e.throttle,
@@ -1141,6 +1138,10 @@ fn replayed_control(e: &super::replay::frame::Effects, audible: bool, generation
         generation,
         gear: u32::from(e.gear),
     }
+}
+/// The recorded part of a replayed car's mechanical word ([`mech_bits`]).
+fn replayed_mech(e: &super::replay::frame::Effects) -> u64 {
+    u64::from(e.turbo_damage) << DAMAGE_SHIFT | if e.starter { STARTER_BIT } else { 0 }
 }
 /// Queue the replayed cars' controls, one per frame (the replay does not
 /// tick); the live controls are pushed again when it ends.
@@ -1155,12 +1156,9 @@ fn push_replayed(
     let silent = Control { normalized_rpm: 0., throttle: 0., audible: false, generation, gear: 0 };
     let control = |car: usize| cars.get(car).map_or(silent, |c| replayed_control(&c.effects, audible, generation));
     let handbrake = cars.first().is_some_and(|c| c.effects.handbrake);
-    // The recording holds no starter byte: throttle on an engine that still
-    // turns, which the mixer keeps below the idle speed only.
-    let starter = |car: usize| {
-        if cars.get(car).is_some_and(|c| c.effects.throttle > 0.5 && c.effects.rpm > 0.) { STARTER_BIT } else { 0 }
+    let whine = |car: usize| {
+        sound.replay_whines.get(car).map_or(0, |w| w.word) | cars.get(car).map_or(0, |c| replayed_mech(&c.effects))
     };
-    let whine = |car: usize| sound.replay_whines.get(car).map_or(0, |w| w.word) | starter(car);
     send(&sound.mailbox, control(0), whine(0) | if handbrake { HANDBRAKE_BIT } else { 0 });
     sound.pushed = None;
     for engine in opponent_engines {
@@ -1383,6 +1381,20 @@ mod tests {
         let stopped = crate::replay::frame::Effects { rpm: 0., ..effects };
         let c = replayed_control(&stopped, true, 7);
         assert!(c.audible && c.normalized_rpm == 0., "only its engine loops are silent");
+    }
+    /// The starter and the turbo damage reach a replayed car's mixer as they
+    /// reached the live one: the replay records them, it does not guess.
+    #[test]
+    fn a_replayed_car_has_the_recorded_starter_and_turbo_damage() {
+        let mut words = vec![0; 0xd000 / 4];
+        words[0x1860 / 4] = 1;
+        words[0xcdf4 / 4] = 0.65_f32.to_bits();
+        let live = mech_bits(&words);
+        let mut effects = crate::replay::frame::Effects { turbo_damage: turbo_damage(&words), starter: true, ..Default::default() };
+        assert_eq!(effects.turbo_damage, 41);
+        assert_eq!(replayed_mech(&effects), live);
+        effects = crate::replay::frame::Effects { throttle: 1., rpm: 0.1, ..Default::default() };
+        assert_eq!(replayed_mech(&effects), 0, "throttle alone is no starter");
     }
     /// A 50 ms frame (20 fps) runs three vehicle ticks back to back; the
     /// decoder plays them out one per 16 ms block instead of jumping to the

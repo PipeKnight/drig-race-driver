@@ -42,6 +42,7 @@ pub(crate) fn install_race_audio(
         // player's damage sounds.
         let emitters: Vec<[[f32; 3]; 2]> =
             banks.iter().map(|b| b.as_ref().map_or([[0., 0., 2.], [0., 0.5, 0.]], |b| [b.emitters[0], b.cockpit])).collect();
+        app.insert_resource(exhaust_flame::Engines::of(&banks));
         engine_sound::install(app, banks, mix.clone());
         match grid_tools::collision_audio::Bank::load(root) {
             Ok(bank) => {
@@ -128,6 +129,10 @@ pub(crate) fn install_race_audio(
             .and_then(|stage| stage.rival_driver);
         let cue = world.get_resource::<race_start::Presentation>()
             .and_then(|presentation| presentation.intro_cue(displayed_driver));
+        // A career head-to-head names the rival team in every kind of intro
+        // (0x59E021 in the grid intro, 0x5A24AE before the drift cues).
+        let rival_team = profile.career_speech.as_ref().is_some_and(|race| race.head_to_head);
+        let cue = if rival_team { Some("Ravenwest_H2H") } else { cue };
         if let Some(cue) = cue
             && let Err(error) = speech_sound::install_intro(app, root, mix.clone(), cue, series_seed(profile.series_seed))
         {

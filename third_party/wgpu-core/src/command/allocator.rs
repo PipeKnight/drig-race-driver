@@ -49,4 +49,12 @@ impl CommandAllocator {
         let mut free_encoders = self.free_encoders.lock();
         free_encoders.push(encoder);
     }
+
+    /// DRIG patch (row 566): destroy the free encoders. Each keeps the memory
+    /// its largest recording ever took, and the pool never shrinks, so a device
+    /// kept across races grew by the load bursts of every race.
+    pub(crate) fn drop_free_encoders(&self) {
+        let free = core::mem::take(&mut *self.free_encoders.lock());
+        drop(free);
+    }
 }

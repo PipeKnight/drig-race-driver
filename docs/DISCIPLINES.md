@@ -824,15 +824,40 @@ pre-results scene, or on the grid) was not traced.
   0x58D3D0) has at slot 3 (0x5A1BD0) a choice of front-end cue by the shown driver's id (record
   +0x18): 24 `DriftGPIntro_Youichi`, 26 `DriftGPIntro_Nobushige`, 27 `DriftGPIntro_Kazuhiro`,
   455 `DriftGPIntro_Madoka`; with no named cue (and 0x5A13A0 false) the generic `DriftGPIntro`.
-  Another branch plays `TougeIntro` or `DemoDerbyHighlight`. Each goes to 0x47B0A0 on the
+  Another branch plays `TougeIntro` (0x4F1390) or, for discipline 2, `DemoDerbyHighlight`
+  (0x5A2636). Before all of these, and in the grid
+  intro too (0x59E021), an own event with the head-to-head flag (0x637930) takes `Ravenwest_H2H`
+  (0x5A24AE; requested by the port but not heard, row 569). Each goes to 0x47B0A0 on the
   object at game +0x50 [I: the cue player]. [D database.bin] The four drivers (Imamura,
   Kumakubo, Tanaka, Hara) start in career Drift GPs 12, 37, 46 and 59 only, so the named intros
   belong to the career GP of row 182. [V] The cues are speech events in
   `audio/audioEventSpeech.bin`, category `01_grd_highlights`: four recordings for `DriftGPIntro`, one
   for each named cue, five for `TougeIntro`, four for `DemoDerbyHighlight`. 0x47B0A0 asks the speech
   system for them (0x445220). Port: `speech_sound::IntroVoice` plays the Drift GP and Touge ones
-  since a137ee25d; the demolition line has no scene yet. Where the parked
+  since a137ee25d, and the demolition line with the derby scene below. Where the parked
   rival cars stand was not traced.
+- **Demolition Derby intro (row 568, F1742) [D static, D states.bin].** Career only. The scene is
+  `race_intro_dd`, the same class: camera 9 m back, 2 m to the side and 0.6 m up from the pair,
+  aim lowered by 0.4 m, no zoom, pre-fade 1.1 s. 0x5A1BD0 opens it with `dd_intro_reveal` for
+  discipline 2 (0x5A28CA); `reveal_end` starts the ordinary `drift_intro` (0x59D5DD), with its two
+  name magnets. It stages no cars (0x5C54D0 is not reached), so the field stands on its grid.
+  For discipline 2 the camera placement 0x5986F0 takes grid cars 0 and 1 (`race_car_by_grid_index`
+  0x4E1030, at 0x5987B2), the front row, wherever the player starts. Port: `Intro::Derby` with
+  `drift_stage::front_row`.
+- **Derby intro in the original [V, 23 December 2026, one run of the research copy].** Race Day
+  links past the intro, so two links of `system/flow.bin` were changed in the research copy
+  (`demolition_derby` -> `f_pre_dd_intro_audio_start`, `regular_race` ->
+  `f_pre_race_intro_audio_start`); the career event itself was not reached. On both stadium
+  routes, screen shots every 0.2 s show:
+  - the front row filmed from the opening (about 2 s) to the fade about 6 s later, with the player
+    tenth and fourth on the grid;
+  - **no driver panels**, although 0x599650 places their magnets: the clip lights only
+    `drift_gp_info`. The port shows none either;
+  - the title `SINGLE RACE` / `DETROIT` / `DEMOLITION DERBY` (`drift_gp_info.round`, `track_name`,
+    `track_type`) rising from the lower edge during the opening and gone when the approach starts.
+    The port does not draw it (row 613);
+  - a somewhat brighter opening: mean picture level about 138 of 255 against 108-122 later on
+    Stadium Long, 122 against 107-124 on Stadium Short.
 - **Car placement traced (F1370) [D static].** StateDriftGPPreResults
   (name 0xCDE28C, type 0xE5CCC8 registered at 0xC752F0, vtable 0xCD9A10, factory 0x5AA560) has
   one own method, slot 3 = 0x58B460 (enter, after the base transition enter 0x479F60):

@@ -25,6 +25,7 @@ use bevy::{
             ComponentUniforms, DynamicUniformIndex, ExtractComponent, ExtractComponentPlugin,
             UniformComponentPlugin,
         },
+        extract_resource::{ExtractResource, ExtractResourcePlugin},
         render_resource::{
             binding_types::{
                 sampler, texture_2d, texture_2d_multisampled, texture_depth_2d, uniform_buffer,
@@ -445,7 +446,8 @@ pub fn install(app: &mut App) {
             Shader::from_wgsl(include_str!("track_grade.wgsl"), "grid_track_grade.wgsl"),
         )
         .expect("UUID shader asset");
-    app.add_systems(Last, set_effect).add_plugins((
+    app.init_resource::<Covered>().add_systems(Last, (set_effect, cover)).add_plugins((
+        ExtractResourcePlugin::<Covered>::default(),
         ExtractComponentPlugin::<EffectUniform>::default(),
         UniformComponentPlugin::<EffectUniform>::default(),
         ExtractComponentPlugin::<MainPassZeroAlphaMaterial>::default(),
@@ -483,6 +485,16 @@ pub fn install(app: &mut App) {
                 .before(bevy::anti_alias::smaa::smaa),
         );
     }
+}
+
+/// The loading screen hides the race view. The scene behind it is still
+/// black, and metering black drives the exposure so high that the first
+/// seconds of the race are washed out. The original starts from its seed.
+#[derive(Resource, Clone, Copy, Default, PartialEq, ExtractResource)]
+struct Covered(bool);
+
+fn cover(fade: Option<Res<crate::transition::Fade>>, mut covered: ResMut<Covered>) {
+    covered.set_if_neq(Covered(fade.is_some_and(|fade| fade.loading)));
 }
 
 struct Stage {
@@ -918,6 +930,7 @@ fn draw(
     uniforms: Res<ComponentUniforms<EffectUniform>>,
     frame: Res<FrameCount>,
     history: history::Record,
+    covered: Res<Covered>,
     #[cfg(target_os = "macos")] mut reconstruct: crate::spatial::Reconstruct,
     #[cfg(target_os = "macos")] mut high: Local<Option<Images>>,
     #[cfg(target_os = "macos")] thin_frames: Query<&thin::Frame>,
@@ -1052,6 +1065,8 @@ fn draw(
                 "graphics_source_postprocess shared_input=display-rgb10 consumers=MainDS,Swig swig_vectors={vectors} swig_store=rgb10-before-final"
             );
         }
+    }
+    if !images.initialized || covered.0 {
         // 605CB0 seeds the source luminance history with 0.5 in the
         // RGB lanes. FastLumAdapt reads rate in R and exposure in G.
         ctx.command_encoder()
@@ -1256,6 +1271,21 @@ mod motion_mode_tests {
             .add_systems(Last, set_effect);
         app.update();
         camera
+    }
+
+    #[test]
+    fn the_exposure_stays_at_its_seed_only_behind_the_loading_screen() {
+        use crate::transition::{Fade, Speed, Start};
+        let mut app = App::new();
+        app.init_resource::<Covered>().add_systems(Update, cover);
+        app.update();
+        assert!(!app.world().resource::<Covered>().0, "a view without a fade adapts");
+        app.insert_resource(Fade::black(Some(Start::Race)));
+        app.update();
+        assert!(app.world().resource::<Covered>().0);
+        app.world_mut().resource_mut::<Fade>().fade_to_clear(Speed::Quick, "test");
+        app.update();
+        assert!(!app.world().resource::<Covered>().0, "the visible race adapts");
     }
 
     #[test]

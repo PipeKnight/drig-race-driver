@@ -97,7 +97,7 @@ Contents: [Process: log, indexes, pre-push, release, builds and disk](#process-l
 | [read_reference_vehicle_state.ps1](read_reference_vehicle_state.ps1) | Bounded read-only indexed render-component survey. | [VEHICLE_STATE](../docs/VEHICLE_STATE.md) |
 | [restart_grid_reference.ps1](restart_grid_reference.ps1) | (no header comment) | [AUTOSAVE_INPUT](../docs/AUTOSAVE_INPUT.md) |
 | [resume_reference_suspended_thread.ps1](resume_reference_suspended_thread.ps1) | One guarded recovery of an observed suspended thread in the owned private game. | [LIVE_SPAWN_CAPTURE](../docs/LIVE_SPAWN_CAPTURE.md) |
-| [run_grid_macro.ps1](run_grid_macro.ps1) | (no header comment) | [CAPTURE_BACKLOG](../docs/CAPTURE_BACKLOG.md) |
+| [run_grid_macro.ps1](run_grid_macro.ps1) | (no header comment) | [MACRO_SETUP](../docs/MACRO_SETUP.md) |
 | [start_race_capture.ps1](start_race_capture.ps1) | (no header comment) | [REFERENCE_RACE](../docs/REFERENCE_RACE.md) |
 | [summarize_deformation_capture.py](summarize_deformation_capture.py) | Summarize bounded private deformation captures and paired byte stability. |  |
 | [summarize_live_impact.py](summarize_live_impact.py) | Summarize bounded debugger entry/return evidence without printing raw captures. | [DEFORMATION_GRID](../docs/DEFORMATION_GRID.md) |
@@ -610,7 +610,8 @@ description is the first header found. Rows with a single file are validators wi
 | disk_audit | Disk audit: which agent (Claude, Codex), project or shared data uses the disk, and what grew. | [disk_audit.py](disk_audit.py) | [DISK_USAGE](../docs/DISK_USAGE.md) |
 | drift_soak | Headless Drift Battle soak on every Drift Battle layout: score and AI-quality summary. | [drift_soak.py](drift_soak.py) | [DISCIPLINES](../docs/DISCIPLINES.md) |
 | float_audit_all | Runs `grid-app --float-audit` (backlog row 102, docs/FLOATING_AUDIT.md) over every route folder with a track.jpk; one TSV and log per route plus a summary line each, in … | [float_audit_all.sh](float_audit_all.sh) | [FIDELITY_BACKLOG](../docs/FIDELITY_BACKLOG.md) |
-| front_end_loops | One-window front end smoke (docs/FRONT_END_FLOW.md "Port state machine"): grid-app --menu in one process, Menu -> Loading -> Race -> Loading -> Menu, -Races times, with … | [front_end_loops.ps1](front_end_loops.ps1) | [FIDELITY_BACKLOG](../docs/FIDELITY_BACKLOG.md) |
+| front_end_loops | One-window front end smoke (docs/FRONT_END_FLOW.md "Port state machine"): grid-app --menu in one process, Menu -> Loading -> Race -> Loading -> Menu, -Races times, with … | [front_end_loops.ps1](front_end_loops.ps1) | [FRONT_END_FLOW](../docs/FRONT_END_FLOW.md) |
+| front_end_loops_linux | Front-end loop memory check on Linux (backlog row 566, docs/FRONT_END_FLOW.md section 5). | [front_end_loops_linux.py](front_end_loops_linux.py) |  |
 | full_speed | Keeps DRIG's builds and tests off Windows' background power throttling. | [full_speed.ps1](full_speed.ps1) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | geometry_provider | Advanced-pose provider versus complete original retained geometry stages. | [validate_geometry_provider.py](validate_geometry_provider.py) |  |
 | geometry_provider | Audit every provider/legacy/native byte, source request and prior regression. | [audit_geometry_provider.py](audit_geometry_provider.py) |  |

@@ -231,6 +231,14 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
     encode loop; `src/command/transfer.rs`: copies; `src/present.rs`: the report hook.
   - Why: row 469 needs to know which objects still get individual draws each frame. With the
     switch off the cost is one cached atomic load per pass.
+- Free command encoders are destroyed at an idle wait (row 566):
+  - `src/command/allocator.rs`: `CommandAllocator::drop_free_encoders`; `src/device/resource.rs`:
+    `Device::maintain` calls it after a `PollType::Wait` without a submission index that left the
+    queue empty. grid-app waits like that between races (`front_end_host::reclaim_devices`).
+  - Why: upstream keeps every encoder it ever made and resets its Vulkan pool without releasing the
+    memory. Each load needs many large encoders at once, and the front end keeps one device for all
+    races, so the driver's share of the heap grew from race to race. The next frame makes the few
+    encoders it needs again.
 - Upgrading wgpu: drop the patch if upstream stops re-merging and re-registering a bind group already
   used in the pass; otherwise copy the new release here and re-apply the marked changes
   (`grep -rn "DRIG patch" third_party/wgpu-core`). After any change here, the coordinator refreshes

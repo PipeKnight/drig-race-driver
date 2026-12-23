@@ -183,6 +183,7 @@ pub(crate) fn append_car(
     }
     let mut low = low_lod(root, model, anchor, &prefix, &car.bindings);
     low.high_frames = metadata.frames;
+    low.exhausts = metadata.exhausts.into_iter().map(|(part, matrix)| (part, anchor * matrix)).collect();
     let mut authored = metadata.bounds;
     low.high_ao_bounds = authored.ao;
     if let Some(association) = &low.lamp_association { association.report(); }

@@ -112,6 +112,8 @@ Notes:
 
 - `--assists-file` and `--assists` still **replace** the aids (and `--assists-file` the input settings) wholesale, as before; they do not merge with the settings files.
 - The `GRID_*` diagnostic variables are still read on desktop as the base that `[diagnostics]` overrides, so the research commands recorded in other docs keep working. No runtime code reads environment variables any more except through `settings::Diagnostics::from_env` (tests still use `GRID_GAME_ROOT` and the private-file variables).
+- `GRID_EXHAUST_FLAMES=1` (developer builds) shows the exhaust flames in runs without sound, such as `--render`, and prints the tick and car of every flame (AUDIO_RESEARCH.md §58).
+- `GRID_HEAP_ARENAS=N` (developer builds, Linux) sets how many arenas glibc's allocator may use instead of 2; 0 leaves glibc's own limit. `GRID_HEAP_KEEP=1` (Windows and Linux) skips the return of free heap pages between races. Both exist to measure memory between races (row 566).
 - The run log records `settings_file path=…` for every file read, `data_dir path=…`, `game_root path=…` and `drive_private_parameters kind=… source=file|derived-from-grid.exe sha256=…`.
 
 The pause menu (Escape/P, pad Start; [PAUSE_MENU.md](PAUSE_MENU.md)) starts from the `[sound]`, `[osd]` and `[input]` values. Since F480 it saves them in `<data dir>/settings.ini` whenever a settings screen is left, like the original's profile autosave. It writes `[sound] effects`, `speech`, `music` and `hrtf`, the `[osd]` Screen Setup keys, plus the `[input]` dead zones and saturations after the Advanced screen. The other options are in **PC Settings** (section "PC Settings pages" below).

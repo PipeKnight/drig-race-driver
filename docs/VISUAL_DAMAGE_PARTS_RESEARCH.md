@@ -235,6 +235,19 @@ The argument meanings are [I]:
 
 The hinge solver and per-part masses were not ported.
 
+**Latching again** [D] (F1738). 9FF4F0 adds the tick to each part record's
+timer (+0x5C). For parts 0x16..0x19 (the four doors) in state 2 with a body it compares the
+body's frame with its attached frame: when both the X·X and the Z·Z cosine are at least
+0.99904823 (2.5°) and the timer is at least 3 s, it calls 9DC270(part, 0). The part is attached
+again and its record is freed, so the rattle ends too. Only doors have this rule. A description
+byte +0xEE74 switches it off (and gives 9DB0E0 0.05 instead of 1.0); no code that sets it was found [I].
+
+Port: `damage_parts` `Part::latch`, on the authored swing, for every car. The simulation keeps
+calling the door loose: its rules never read a door's state except to report a change, so driving
+and the identity figures do not move. While the door is shut, `loosens` asks
+the 9EC9B0 rules each tick whether a new impact opens it. After a Flashback a shut door hangs
+loose again until it swings shut [I: not compared with the original].
+
 ### Detached parts as bodies `0x9DC270` → `0x9DB0E0` → `0x9D9F80` → `0x9A87B0` [D] (F563)
 
 Static reading of the master project's pseudocode (`grid_re.py decompile`, cached privately in

@@ -42,6 +42,7 @@ pub mod mech_audio;
 pub mod garage_audio;
 pub mod hud_audio;
 pub mod entity_geometry;
+pub mod exhaust_flame;
 pub mod flashback;
 pub mod impact_diagnostic;
 pub mod install;

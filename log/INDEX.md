@@ -8,6 +8,12 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1742](F1742.md) | 2026-12-23 | Sounds of the race intro and the Demolition Derby intro |
+| [F1741](F1741.md) | 2026-12-23 | Sounds of the screens after a career event, the starter in a replay |
+| [F1740](F1740.md) | 2026-12-23 | Memory between races stops growing on Windows and Linux (row 566) |
+| [F1739](F1739.md) | 2026-12-23 | Exhaust flames on a backfire and at the rev limiter (row 571) |
+| [F1738](F1738.md) |  | A loose door that swings shut latches again (row 570) |
+| [F1737](F1737.md) | 2026-12-23 | The original recorded without music: the port's mix matches it (row 217) |
 | [F1736](F1736.md) | 2026-12-23 | Row 550: native thin companion culled to the thin parts |
 | [F1735](F1735.md) | 2026-12-23 | Row 462: free-list scan in transparent sorting removed |
 | [F1734](F1734.md) | 2026-12-23 | Row 460: Linux NVIDIA also serves only part of the late pipelines from the app cache |

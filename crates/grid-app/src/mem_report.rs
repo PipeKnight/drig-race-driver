@@ -216,7 +216,23 @@ fn heaps() -> Option<(u64, u64, usize)> {
     (count > 0).then_some((allocated, committed, count))
 }
 
-#[cfg(not(windows))]
+/// The same from glibc's allocator, all arenas and large blocks (`mallinfo2`,
+/// looked up at run time because glibc has it only since 2.33).
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn heaps() -> Option<(u64, u64, usize)> {
+    // SAFETY: looks a symbol up by a terminated name; it has this signature.
+    let info = unsafe {
+        let symbol = libc::dlsym(libc::RTLD_DEFAULT, c"mallinfo2".as_ptr());
+        if symbol.is_null() {
+            return None;
+        }
+        std::mem::transmute::<*mut libc::c_void, unsafe extern "C" fn() -> libc::mallinfo2>(symbol)()
+    };
+    let large = info.hblkhd as u64;
+    Some((info.uordblks as u64 + large, info.arena as u64 + large, 1))
+}
+
+#[cfg(not(any(windows, all(target_os = "linux", target_env = "gnu"))))]
 fn heaps() -> Option<(u64, u64, usize)> {
     None
 }
@@ -296,6 +312,41 @@ pub(crate) fn report(
         s += &format!(" blocks={blocks} header_mb={:.0}", tagged_mb(blocks * 16));
     }
     println!("{s}");
+}
+
+/// The process heaps for the front-end loop's menu line (` heap_alloc_mb=..
+/// heap_commit_mb=..`), empty where the system does not sum them. Windows'
+/// committed figure counts areas its heaps already gave back (1000 MB too much
+/// after a race, row 566): read the private bytes for what the process holds.
+pub(crate) fn heap_fields() -> String {
+    heaps().map_or_else(String::new, |(allocated, committed, _)| {
+        format!(" heap_alloc_mb={:.0} heap_commit_mb={:.0}", mb(allocated), mb(committed))
+    })
+}
+
+/// The live heap for the front-end loop's menu line (` live_mb=.. live_blocks=..
+/// live_tags=..`), empty without the `mem-attrib` feature. Unlike the private
+/// bytes it leaves out what the allocator keeps after a free, so growth here
+/// is memory something still holds (backlog row 566).
+pub(crate) fn live_fields() -> String {
+    #[cfg(feature = "mem-attrib")]
+    {
+        use std::sync::atomic::Ordering::Relaxed;
+        let bytes: Vec<i64> = tagged::LIVE.iter().map(|b| b.load(Relaxed)).collect();
+        let blocks: i64 = tagged::BLOCKS.iter().map(|b| b.load(Relaxed)).sum();
+        let tags: Vec<String> = TAGS
+            .iter()
+            .zip(&bytes)
+            .map(|((_, name), b)| format!("{name}:{:.2}", tagged_mb(*b)))
+            .collect();
+        format!(
+            " live_mb={:.2} live_blocks={blocks} live_tags={}",
+            tagged_mb(bytes.iter().sum()),
+            tags.join(",")
+        )
+    }
+    #[cfg(not(feature = "mem-attrib"))]
+    String::new()
 }
 
 #[cfg(feature = "mem-attrib")]

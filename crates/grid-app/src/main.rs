@@ -299,6 +299,7 @@ mod tyre_sound;
 mod tyre_visual;
 mod ui_font;
 mod wheel_debris;
+mod exhaust_flame;
 mod wheel_exposure;
 mod wheel_ground;
 mod wheel_presentation;
@@ -409,6 +410,8 @@ pub(crate) fn android_cap(profile: &settings::Settings) -> Option<f32> {
 
 #[bevy_main]
 fn main() {
+    // Before the first thread starts.
+    front_end_host::cap_heap_arenas();
     // Queued stdout lines are written when main returns.
     let _flush = log_out::FlushOnDrop;
     // The player command line (player.rs, docs/SETTINGS.md section 6); its
@@ -2196,7 +2199,16 @@ fn scene_app(
         } else {
             None
         };
-        if standard_grid || no_intro_discipline || touge_intro.is_some() || drift_gp_start {
+        // A career derby has its own intro; Race Day skips it.
+        let derby_start = demolition && offline_grid && career_result.is_some();
+        let derby_row = if derby_start && profile.career_grid_reveal {
+            race_start::drift_stage::front_row(&root, &route)
+                .inspect_err(|error| warn!("Derby intro unavailable for {}: {error}", route.path()))
+                .ok()
+        } else {
+            None
+        };
+        if standard_grid || no_intro_discipline || derby_start || touge_intro.is_some() || drift_gp_start {
             let reveal = drift_stage.as_ref().map(|stage| race_start::Grid {
                 route: &route,
                 track: driving.runtime.track(),
@@ -2205,14 +2217,17 @@ fn scene_app(
                 introduces: None,
                 intro: race_start::Intro::DriftGp(&stage.markers),
             }).or_else(|| driving.opponents.as_ref()
-                .filter(|_| touge_intro.is_some() || career_result.is_some() && profile.career_grid_reveal)
+                .filter(|_| touge_intro.is_some() || derby_row.is_some()
+                    || !demolition && career_result.is_some() && profile.career_grid_reveal)
                 .map(|field| {
                     let cars = field.multi.cars.len();
-                    let introduces = profile.career_introduces.filter(|&(car, _)| touge_intro.is_none() && car < cars);
+                    let introduces = profile.career_introduces.filter(|&(car, _)| touge_intro.is_none() && !demolition && car < cars);
                     race_start::Grid {
                         route: &route, track: driving.runtime.track(), cars, player_slot, introduces,
                         intro: if let Some(format) = touge_intro {
                             race_start::Intro::Touge(format, touge_pair.as_ref().map(|pair| &pair.markers))
+                        } else if let Some(row) = &derby_row {
+                            race_start::Intro::Derby(row)
                         } else {
                             race_start::Intro::Grid
                         },
@@ -2281,6 +2296,11 @@ fn scene_app(
                 && let Err(error) = wheel_debris::install(&mut app, &root)
             {
                 warn!("Wheel debris unavailable; driving continues: {error}");
+            }
+            if graphics.options.particles
+                && let Err(error) = exhaust_flame::install(&mut app, &root, &field, &car.low_lods)
+            {
+                warn!("Exhaust flames unavailable; driving continues: {error}");
             }
         }
         if let Some(actions) = drive_input.take() {

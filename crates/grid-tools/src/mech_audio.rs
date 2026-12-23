@@ -449,7 +449,32 @@ pub struct Backfire {
     /// The voice was stopped this frame and its handle is not yet free.
     stopping: bool,
     random: u32,
+    /// Vehicle +0x21DC, the exhaust-flame word: 8 asks for a flame, 9 is a
+    /// flame shown (634C70, `exhaust_flame`), 0xB a backfire that stopped. A
+    /// start asks for a flame unless one is still shown.
+    pub flame: u8,
 }
+
+/// The backfire's voice, as 451260 sees its handle +0x21C.
+pub trait Pops {
+    fn playing(&self) -> bool;
+    fn start(&mut self, x: f32);
+    /// Whether a voice was stopped.
+    fn stop(&mut self) -> bool;
+}
+/// The Detonations voice of the mechanical bank.
+impl Pops for Voices {
+    fn playing(&self) -> bool {
+        Voices::playing(self, "Detonations")
+    }
+    fn start(&mut self, x: f32) {
+        Voices::start(self, "Detonations", x);
+    }
+    fn stop(&mut self) -> bool {
+        Voices::stop(self, "Detonations")
+    }
+}
+
 impl Backfire {
     pub fn new(seed: u32) -> Self {
         Self { random: seed | 1, ..Self::default() }
@@ -465,14 +490,21 @@ impl Backfire {
         x
     }
 
-    pub fn frame(&mut self, e: Exhaust, dt: f32, x: f32, voices: &mut Voices) {
-        const INFO: &str = "Detonations";
+    /// Ask for a flame (+0x21DC = 8) unless one is shown.
+    pub fn ask(&mut self) {
+        if self.flame != 9 {
+            self.flame = 8;
+        }
+    }
+
+    pub fn frame(&mut self, e: Exhaust, dt: f32, x: f32, voices: &mut impl Pops) {
         // A voice stopped last frame has released its handle.
         self.stopping = false;
-        let free = !voices.playing(INFO);
+        let free = !voices.playing();
         let shifting = e.since_shift < 0.2 && e.up;
         if ((e.change < -0.25 && e.rpm > 0.25) || shifting || e.limiter) && free {
-            voices.start(INFO, x);
+            voices.start(x);
+            self.ask();
             self.active = true;
             self.timer = (self.next_random() % 300) as f32 * 0.01 + 0.1;
         }
@@ -480,7 +512,8 @@ impl Backfire {
             let window = 0.2 < e.since_shift && e.since_shift < 0.4;
             if (e.change > 0.25 || e.rpm <= 0.55 || window) && e.since_shift > 0.2 {
                 self.active = false;
-                if voices.stop(INFO) {
+                self.flame = 0xb;
+                if voices.stop() {
                     self.stopping = true;
                 }
                 return;
@@ -489,15 +522,17 @@ impl Backfire {
             if self.timer <= 0. {
                 let chance = ((1. - self.timer * (1. / 3.)) * 100.).round() as u32;
                 if self.next_random() % 100 < chance {
-                    if voices.stop(INFO) {
+                    if voices.stop() {
                         self.stopping = true;
                     }
+                    self.flame = 0xb;
                     self.restart = true;
                 }
             }
         }
-        if self.restart && !self.stopping && !voices.playing(INFO) {
-            voices.start(INFO, x);
+        if self.restart && !self.stopping && !voices.playing() {
+            voices.start(x);
+            self.ask();
             self.active = true;
             self.restart = false;
             self.timer = (self.next_random() % 300) as f32 * 0.01;

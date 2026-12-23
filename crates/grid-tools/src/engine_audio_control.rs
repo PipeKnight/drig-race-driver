@@ -49,6 +49,47 @@ fn index(value: f32) -> usize {
     ((value * 1024.) as i32).clamp(0, 1023) as usize
 }
 
+/// 422A40's RPM part: the smoothed vehicle RPM +0x38, the lift-off burble and
+/// the remap onto the recorded range (+0x48, +0xC8). `recorded_idle` is the
+/// ramp's idle, curve word 1023.
+pub(crate) fn rpm(c: &mut [u8; CONTROLLER_BYTES], engine: VehicleEngine, recorded_idle: f32) {
+    let weight = 1. - (1. - scalar(c, 0xb0)) * 0.1;
+    let ratio = (engine.speed / engine.maximum) * scalar(c, 0);
+    let old = scalar(c, 0x38);
+    let increment = ((weight * ratio - old) * 0.25).clamp(-0.2, 0.2);
+    let smoothed = old + increment;
+    put(c, 0x38, smoothed);
+    let physical_idle = engine.idle / engine.maximum;
+    let mut rpm = smoothed.min(1.);
+    put(c, 0x14, rpm);
+    put(c, 0xbc, 0.);
+    // The lift-off burble (4148A0 sets +0x28): a 20 Hz sine on the RPM over
+    // the phase +0x2C (451770 adds dt after this), decaying by 0.25 a second.
+    let level = scalar(c, 0x28);
+    if level > 0. {
+        let burble = f64::from(scalar(c, 0x2c) * 125.68).sin() as f32 * level;
+        put(c, 0xbc, burble);
+        rpm += burble;
+        if rpm > 1. {
+            let previous = scalar(c, 0x48);
+            put(c, 0xbc, burble - (previous - 1.));
+            rpm = 1.;
+        }
+        let decayed = level - engine.delta as f32 * 0.25;
+        put(c, 0x28, if decayed < 0. { 0. } else { decayed.min(999.) });
+    }
+    put(c, 0xc0, recorded_idle);
+    put(c, 0xc4, physical_idle);
+    let mapped = if physical_idle <= rpm {
+        ((rpm - physical_idle) / (1. - physical_idle)) * (1. - recorded_idle) + recorded_idle
+    } else {
+        (recorded_idle / physical_idle) * rpm
+    };
+    let mapped = (mapped - scalar(c, 0xb4)).clamp(0., 1.);
+    put(c, 0x48, mapped);
+    put(c, 0xc8, mapped);
+}
+
 /// Curves are idle RevsFromTime/TimeFromRevs, then throttle equivalents.
 /// All consumed fields are checked before mutation. Opaque bytes are retained.
 pub fn update(
@@ -117,41 +158,7 @@ pub fn update(
         }
     }
     let mut next = *controller;
-    let weight = 1. - (1. - scalar(&next, 0xb0)) * 0.1;
-    let ratio = (engine.speed / engine.maximum) * scalar(&next, 0);
-    let old = scalar(&next, 0x38);
-    let increment = ((weight * ratio - old) * 0.25).clamp(-0.2, 0.2);
-    let smoothed = old + increment;
-    put(&mut next, 0x38, smoothed);
-    let mut rpm = smoothed.min(1.);
-    put(&mut next, 0x14, rpm);
-    put(&mut next, 0xbc, 0.);
-    // The lift-off burble (4148A0 sets +0x28): a 20 Hz sine on the RPM over
-    // the phase +0x2C (451770 adds dt after this), decaying by 0.25 a second.
-    let level = scalar(&next, 0x28);
-    if level > 0. {
-        let burble = f64::from(scalar(&next, 0x2c) * 125.68).sin() as f32 * level;
-        put(&mut next, 0xbc, burble);
-        rpm += burble;
-        if rpm > 1. {
-            let previous = scalar(&next, 0x48);
-            put(&mut next, 0xbc, burble - (previous - 1.));
-            rpm = 1.;
-        }
-        let decayed = level - engine.delta as f32 * 0.25;
-        put(&mut next, 0x28, if decayed < 0. { 0. } else { decayed.min(999.) });
-    }
-    let recorded_idle = curves[1023];
-    put(&mut next, 0xc0, recorded_idle);
-    put(&mut next, 0xc4, physical_idle);
-    let mapped = if physical_idle <= rpm {
-        ((rpm - physical_idle) / (1. - physical_idle)) * (1. - recorded_idle) + recorded_idle
-    } else {
-        (recorded_idle / physical_idle) * rpm
-    };
-    let mapped = (mapped - scalar(&next, 0xb4)).clamp(0., 1.);
-    put(&mut next, 0x48, mapped);
-    put(&mut next, 0xc8, mapped);
+    rpm(&mut next, engine, curves[1023]);
     // Advance at the previous voice pitch, before the scheduler updates pitch.
     // Bank zero multiplies rate by f64 delta first; the other banks do pitch first.
     for category in 0..3 {

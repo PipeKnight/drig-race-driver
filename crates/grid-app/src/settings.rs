@@ -685,7 +685,7 @@ pub struct Settings {
     pub player_name: Option<String>,
     /// The career race's speech values, written by the career screen
     /// (docs/SPEECH_AUDIO_RESEARCH.md §19): `[game] speech_final_race`,
-    /// `speech_final_event`, `speech_one_two`, `speech_no_damage` (on/off),
+    /// `speech_final_event`, `speech_head_to_head`, `speech_one_two`, `speech_no_damage` (on/off),
     /// `speech_standing` (each car's points before this race, the player
     /// first), `speech_standing_absent` (the best points of the event's
     /// entrants not in this race), `speech_bonus_place`, and the career's
@@ -1081,6 +1081,7 @@ impl Settings {
                     match key {
                         "speech_final_race" => c.final_race = on(key, value).map_err(at)?,
                         "speech_final_event" => c.final_event = on(key, value).map_err(at)?,
+                        "speech_head_to_head" => c.head_to_head = on(key, value).map_err(at)?,
                         "speech_one_two" => c.one_two = on(key, value).map_err(at)?,
                         "speech_no_damage" => c.no_damage = on(key, value).map_err(at)?,
                         "speech_standing" => {

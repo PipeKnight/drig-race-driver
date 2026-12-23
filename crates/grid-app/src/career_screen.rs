@@ -32,6 +32,9 @@ use grid_tools::career::{
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+mod panel_sound;
+pub use panel_sound::Reward;
+
 /// Exit code of the career screen: the race profile is written, start it.
 pub const CAREER_GO: i32 = 22;
 #[cfg(not(target_os = "android"))]
@@ -1393,7 +1396,8 @@ pub fn speech_lines(
         let rank = tier.and_then(|t| cat.ranks.iter().find(|r| r.id == t.rank_id));
         rank.is_some_and(|r| r.name.ends_with("international"))
     };
-    let final_event = own && cat.event(e.event_id).is_some_and(|ev| ev.head_to_head && international(ev));
+    let rival = cat.event(e.event_id).filter(|ev| own && ev.head_to_head);
+    let final_event = rival.is_some_and(international);
     // The race history (§19): numRaceWins counts the career races won before this one
     // (0x6105F0, per race end). The career counts an event's races when the event ends, so the
     // wins earlier in this event are added. numEventWins counts the own events won (0x60A960);
@@ -1405,11 +1409,13 @@ pub fn speech_lines(
     let mut lines = format!(
         "speech_final_race = {}
 speech_final_event = {}
+speech_head_to_head = {}
 speech_race_wins = {race_wins}
 speech_event_wins = {event_wins}
 ",
         on(final_race),
-        on(final_event)
+        on(final_event),
+        on(rival.is_some())
     );
     // The standings before this race, by the race's cars (the player first).
     if let Some(points) = points.filter(|_| !e.field.is_empty()) {
@@ -1520,6 +1526,10 @@ pub struct PayoutText {
     pub bank: Vec<String>,
     /// The reputation earned and the region it goes to.
     pub reputation: Vec<String>,
+    /// The bank screen's amounts, row by row, and the points earned: what
+    /// the screens' counters count (`panel_sound`).
+    pub bank_rows: Vec<i64>,
+    pub points: i64,
     /// Team news: unlocked cars, the founded team, new sponsor offers.
     pub news: Vec<String>,
 }
@@ -1531,6 +1541,7 @@ pub fn payout_text(p: &Payout, c: &Career) -> PayoutText {
     let money = |v: i64| format!("${}", thousands(v));
     let offer = p.driver_offer_wages != 0 || p.driver_offer_bonus != 0 || p.driver_offer_reputation != 0;
     let mut lines = Vec::new();
+    let mut bank_rows = Vec::new();
     let mut news = Vec::new();
     if p.head_to_head {
         // A head-to-head pays its prize for a win and no reputation
@@ -1539,11 +1550,13 @@ pub fn payout_text(p: &Payout, c: &Career) -> PayoutText {
         lines.push(format!("Prize Money: {}", money(p.prize)));
         lines.push(format!("Sponsorship Money: {}", money(p.sponsor_money)));
         lines.push(format!("Flashback Bonus: {}", money(p.flashback_bonus)));
+        bank_rows.extend([p.prize, p.sponsor_money, p.flashback_bonus]);
     } else if offer || p.position.is_none() && p.prize == 0 && p.sponsor_money == 0 {
         // A driver offer pays its own lines (bank_rewards_do_*) [D].
         lines.push(format!("Driver Offer Wages: {}", money(p.driver_offer_wages)));
         lines.push(format!("Driver Offer Rewards: {}", money(p.driver_offer_bonus)));
         lines.push(format!("Flashback Bonus: {}", money(p.flashback_bonus)));
+        bank_rows.extend([p.driver_offer_wages, p.driver_offer_bonus, p.flashback_bonus]);
     } else {
         lines.push(match p.position {
             Some(pos) => format!("Championship position: {}", pos + 1),
@@ -1555,7 +1568,9 @@ pub fn payout_text(p: &Payout, c: &Career) -> PayoutText {
         lines.push(format!("Sponsorship Money: {}", money(p.sponsor_money)));
         lines.push(format!("Team Win Bonus: {}", money(p.team_win_bonus)));
         lines.push(format!("Flashback Bonus: {}", money(p.flashback_bonus)));
+        bank_rows.extend([p.prize, p.sponsor_money, p.team_win_bonus, p.flashback_bonus]);
         if c.team_mate.is_some() || p.team_mate_prize != 0 {
+            bank_rows.push(p.team_mate_prize);
             lines.push(format!("Teammate Prize Money: {}", money(p.team_mate_prize)));
         }
     }
@@ -1586,7 +1601,7 @@ pub fn payout_text(p: &Payout, c: &Career) -> PayoutText {
     if !p.new_sponsor_offers.is_empty() {
         news.push(format!("New sponsor offers: {}", p.new_sponsor_offers.len()));
     }
-    PayoutText { bank: lines, reputation, news }
+    PayoutText { bank: lines, reputation, bank_rows, points: p.reputation(), news }
 }
 
 /// A sale listing's state in words (the `ebay_msg_*` popups [D]).
@@ -2120,6 +2135,8 @@ const TEAM_NAME_MAX: usize = 20;
 pub struct RewardPage {
     pub title: String,
     pub lines: Vec<String>,
+    /// What the screen counts, for its sounds.
+    pub reward: Reward,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2198,6 +2215,8 @@ struct Screen {
     used: Vec<grid_tools::career::ebay::UsedCar>,
     /// Widget and popup sounds not yet played (`hud_sound::drain`).
     sounds: Vec<grid_tools::hud_audio::Cue>,
+    /// The panels' own animation sounds.
+    panel_sound: panel_sound::PanelSound,
     /// The liveries mods add to each car model (stem -> number and mod
     /// folder), as the event menu's Livery row offers them.
     extra_liveries: BTreeMap<String, Vec<(usize, String)>>,
@@ -3210,8 +3229,8 @@ impl Screen {
     }
 
     /// The last race's sponsor objectives (paid with the event): one line
-    /// each.
-    fn sponsor_lines(&self, last: &RaceResult) -> Vec<String> {
+    /// and its money each.
+    fn sponsor_lines(&self, last: &RaceResult) -> Vec<(String, i64)> {
         self.career
             .sponsor_pay(&self.cat, last)
             .into_iter()
@@ -3222,13 +3241,14 @@ impl Screen {
                 } else {
                     String::new()
                 };
-                format!(
+                let line = format!(
                     "Sponsor {}{}: you {}{mate} - ${}",
                     self.sponsor_name(p.sponsor_id),
                     if p.major { " (major)" } else { "" },
                     met(p.player_met),
                     thousands(p.money)
-                )
+                );
+                (line, p.money)
             })
             .collect()
     }
@@ -4423,6 +4443,7 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
         team_fee: None,
         used: Vec::new(),
         sounds: Vec::new(),
+        panel_sound: Default::default(),
         extra_liveries: BTreeMap::new(),
         player: profile.player_label().to_owned(),
     };
@@ -4915,6 +4936,7 @@ fn update(
             screen.sounds.extend(crate::hud_sound::menu_cue(&nav, false, false, changed, true));
         }
         sounds(&mut screen.sounds, &nav, None, moved, popup_before, popup_before, sink.as_deref());
+        panel_sound::play_frame(&mut screen, time.delta_secs(), sink.as_deref());
         return;
     };
     // The press's widget sound follows its action, the popup's after the
@@ -4932,6 +4954,7 @@ fn update(
     }
     let popup_after = screen.page.popup();
     sounds(&mut screen.sounds, &nav, Some(&pressed), false, popup_before, popup_after, sink.as_deref());
+    panel_sound::play_frame(&mut screen, time.delta_secs(), sink.as_deref());
 }
 
 /// The widget and popup sounds of one input frame (`hud_sound::menu_cue`,
@@ -5382,16 +5405,16 @@ fn randomise_livery(l: &mut TeamLivery, choices: &grid_tools::career::LiveryChoi
 pub fn reward_pages(
     text: impl Fn(&str, &str) -> String,
     standings: Vec<String>,
-    sponsors: Vec<String>,
+    sponsors: Vec<(String, i64)>,
     objective: Option<bool>,
     head_to_head: bool,
     t: PayoutText,
     ebay: Vec<String>,
 ) -> Vec<RewardPage> {
     let mut pages = Vec::new();
-    let mut page = |title: String, lines: Vec<String>| {
+    let mut page = |title: String, lines: Vec<String>, reward: Reward| {
         if !lines.is_empty() {
-            pages.push(RewardPage { title, lines });
+            pages.push(RewardPage { title, lines, reward });
         }
     };
     page(
@@ -5401,23 +5424,28 @@ pub fn reward_pages(
             text("driver_event_standings_subtitle", "Drivers")
         ),
         standings,
+        Reward::Quiet,
     );
-    page(text("team_management_current_sponsors_button_title", "Sponsors"), sponsors);
+    let (sponsors, sponsor_money) = sponsors.into_iter().unzip();
+    page(text("team_management_current_sponsors_button_title", "Sponsors"), sponsors, Reward::Sponsors(sponsor_money));
     match objective {
         Some(met) => {
             let mut lines = vec![format!("Objective: {}", if met { "achieved" } else { "failed" })];
             lines.extend(t.reputation);
-            page(text("driver_offers_screen_title", "Driver Offers"), lines);
+            // The offer's total is its wages and reward, the bank's first rows.
+            let total = t.bank_rows.iter().take(2).sum();
+            page(text("driver_offers_screen_title", "Driver Offers"), lines, Reward::Offer(total));
         }
         // A head-to-head pays no reputation [V 0x6788D0].
         None if head_to_head => {}
         None => page(
             text("eos_rep_earned_header", "Reputation Earned:").trim_end_matches(':').to_owned(),
             t.reputation,
+            Reward::Reputation(t.points),
         ),
     }
-    page(text("bank_rewards_screen_title", "Bank Account"), t.bank);
-    page("Team News".into(), [t.news, ebay].concat());
+    page(text("bank_rewards_screen_title", "Bank Account"), t.bank, Reward::Bank(t.bank_rows));
+    page("Team News".into(), [t.news, ebay].concat(), Reward::Quiet);
     pages
 }
 
@@ -5822,6 +5850,7 @@ opponent_names = Ann Example,Lee Niven
             lines(78),
             "speech_final_race = on
 speech_final_event = on
+speech_head_to_head = on
 speech_race_wins = 0
 speech_event_wins = 0
 "
@@ -5830,6 +5859,7 @@ speech_event_wins = 0
             lines(73),
             "speech_final_race = on
 speech_final_event = off
+speech_head_to_head = on
 speech_race_wins = 0
 speech_event_wins = 0
 "
@@ -5938,7 +5968,7 @@ speech_event_wins = 0
         s.apply(&format!("[game]
 {lines}"), Path::new(".")).unwrap();
         let speech = s.career_speech.clone().unwrap();
-        assert!(speech.final_race && !speech.final_event && !speech.one_two, "{lines}");
+        assert!(speech.final_race && !speech.final_event && !speech.one_two && !speech.head_to_head, "{lines}");
         // The player won race 1 (20 points); each opponent has the points of its place.
         assert_eq!(speech.standing.len(), 20);
         assert_eq!(speech.standing[0], 20);
@@ -6256,7 +6286,7 @@ speech_event_wins = 0
         let offer = reward_pages(text, Vec::new(), Vec::new(), Some(true), false, t.clone(), Vec::new());
         assert_eq!(titles(&offer), ["Driver Offers", "Bank Account", "Team News"]);
         assert_eq!(offer[0].lines[0], "Objective: achieved");
-        let h2h = reward_pages(text, Vec::new(), vec!["Sponsor X: you met - $1".into()], None, true, t, Vec::new());
+        let h2h = reward_pages(text, Vec::new(), vec![("Sponsor X: you met - $1".into(), 1)], None, true, t, Vec::new());
         assert_eq!(titles(&h2h), ["Sponsors", "Bank Account", "Team News"]);
     }
 
@@ -6421,6 +6451,7 @@ speech_event_wins = 0
             team_fee: None,
             used: Vec::new(),
             sounds: Vec::new(),
+            panel_sound: Default::default(),
             extra_liveries: BTreeMap::new(),
             player: "You".into(),
         };
@@ -6487,6 +6518,7 @@ speech_event_wins = 0
             team_fee: None,
             used: Vec::new(),
             sounds: Vec::new(),
+            panel_sound: Default::default(),
             extra_liveries: BTreeMap::new(),
             player: "You".into(),
         };
@@ -6544,6 +6576,7 @@ speech_event_wins = 0
             team_fee: None,
             used: Vec::new(),
             sounds: Vec::new(),
+            panel_sound: Default::default(),
             extra_liveries: BTreeMap::new(),
             player: "You".into(),
         };

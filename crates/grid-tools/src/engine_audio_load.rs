@@ -37,8 +37,8 @@ pub fn throttle(c: &mut [u8], applied: f32, dt: f32) {
 /// 414970, the rev limiter: at +0x38 ≥ 0.99 in gears up to fourth, +0xD0 is
 /// set and +0x64 toggles every second frame; while it is set the RPM cut +0xB4
 /// (subtracted from the mapped RPM in 422A40) grows by 0.05 a frame, capped
-/// at 0.63, and it is 0 otherwise. +0x324 times the exhaust-flame state
-/// (vehicle +0x21DC, not ported).
+/// at 0.63, and it is 0 otherwise. +0x324 times the exhaust-flame word
+/// (vehicle +0x21DC, `exhaust_flame::Trigger`).
 pub fn limiter(c: &mut [u8], gear: u32, dt: f32) {
     put(c, 0x324, dt + f(c, 0x324));
     if f(c, 0x38) < 0.99 || gear >= 5 {

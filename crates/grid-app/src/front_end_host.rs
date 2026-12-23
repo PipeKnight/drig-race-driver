@@ -111,7 +111,88 @@ pub(crate) fn reclaim_devices() {
             eprintln!("grid-app: polling the {gpu:?} device failed: {error}");
         }
     }
+    drop(devices);
+    release_heap();
 }
+
+/// How many arenas glibc's allocator may use.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const HEAP_ARENAS: i32 = 2;
+
+/// Caps glibc's allocator arenas; called before the program starts a thread.
+/// By default every thread gets an arena of its own (up to 8 per core), and
+/// memory freed into one is reused only by the threads that share it. Each
+/// race runs on new threads, so the arenas kept growing by hundreds of
+/// megabytes per race while the live allocations stayed level (row 566).
+/// `MALLOC_ARENA_MAX` in the environment wins; the developer switch
+/// `GRID_HEAP_ARENAS` sets another number, 0 for glibc's own.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub(crate) fn cap_heap_arenas() {
+    if std::env::var_os("MALLOC_ARENA_MAX").is_some() {
+        return;
+    }
+    let arenas = crate::dev::var_os("GRID_HEAP_ARENAS")
+        .and_then(|value| value.to_str()?.parse().ok())
+        .unwrap_or(HEAP_ARENAS);
+    if arenas > 0 {
+        // SAFETY: glibc's own call; no other thread allocates yet.
+        unsafe { libc::mallopt(libc::M_ARENA_MAX, arenas) };
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+pub(crate) fn cap_heap_arenas() {}
+
+/// Gives the pages a dropped app left free in the C heap back to the system
+/// (glibc keeps them for later allocations otherwise; row 566).
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn release_heap() {
+    if crate::dev::var_os("GRID_HEAP_KEEP").is_some() {
+        return;
+    }
+    let begun = std::time::Instant::now();
+    // SAFETY: glibc's own call, safe from any thread; it only returns free pages.
+    let released = unsafe { libc::malloc_trim(0) } == 1;
+    println!(
+        "front_end version=1 event=heap_trim released={released} ms={:.1}",
+        begun.elapsed().as_secs_f64() * 1e3
+    );
+}
+
+/// The same on Windows, for every heap of the process. `HeapCompact` after it
+/// returned 10 MB more in a test and mainly corrected the heaps' "committed"
+/// counter, which overstates what they hold; private bytes are the measure.
+#[cfg(windows)]
+fn release_heap() {
+    #[repr(C)]
+    struct OptimizeResources {
+        version: u32,
+        flags: u32,
+    }
+    /// `HeapOptimizeResources` of `HEAP_INFORMATION_CLASS`.
+    const OPTIMIZE_RESOURCES: i32 = 3;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn HeapSetInformation(heap: isize, class: i32, info: *const OptimizeResources, size: usize) -> i32;
+    }
+    if crate::dev::var_os("GRID_HEAP_KEEP").is_some() {
+        return;
+    }
+    let private = || crate::fixed_ticks::process_memory().map_or(0., |m| m.private as f64 / 1048576.);
+    let before = private();
+    let begun = std::time::Instant::now();
+    let info = OptimizeResources { version: 1, flags: 0 };
+    // SAFETY: the documented call with its own structure; no heap = all of them.
+    unsafe { HeapSetInformation(0, OPTIMIZE_RESOURCES, &info, size_of_val(&info)) };
+    let ms = begun.elapsed().as_secs_f64() * 1e3;
+    println!(
+        "front_end version=1 event=heap_trim private_mb={before:.0} released_mb={:.0} ms={ms:.1}",
+        before - private()
+    );
+}
+
+#[cfg(not(any(windows, all(target_os = "linux", target_env = "gnu"))))]
+fn release_heap() {}
 
 /// Keeps a built app's device for the next screens of its kind, if none is
 /// kept yet. The device is in the app's worlds after its plugins' `finish`.
@@ -1052,10 +1133,12 @@ mod host {
                 threads,
             });
             println!(
-                "front_end_loops version=1 event=menu races={} private_mb={private_mb:.0} handles={handles} threads={threads} host_entities={host_entities} names={} handle_types={}",
+                "front_end_loops version=1 event=menu races={} private_mb={private_mb:.0} handles={handles} threads={threads} host_entities={host_entities} names={} handle_types={}{}{}",
                 loops.done,
                 self::threads().1,
-                handle_types()
+                handle_types(),
+                crate::mem_report::heap_fields(),
+                crate::mem_report::live_fields()
             );
             if loops.done < loops.races {
                 // The menu's GRID_MENU_AUTO presses Continue after 3 s.
@@ -1395,14 +1478,19 @@ mod host {
         (counters.private_usage as f64 / 1048576., handles, threads().0)
     }
 
+    /// Private resident memory (MB), open files and threads of this process
+    /// (zeros without `/proc`).
     #[cfg(not(windows))]
     fn usage() -> (f64, u32, u32) {
-        (0., 0, 0)
+        let entries = |dir: &str| std::fs::read_dir(dir).map_or(0, |d| d.count() as u32);
+        let private = crate::fixed_ticks::process_memory().map_or(0, |m| m.private);
+        (private as f64 / 1048576., entries("/proc/self/fd"), threads().0)
     }
 
     #[cfg(not(windows))]
     fn threads() -> (u32, String) {
-        (0, String::new())
+        let count = std::fs::read_dir("/proc/self/task").map_or(0, |d| d.count() as u32);
+        (count, String::new())
     }
 
     #[cfg(not(windows))]
