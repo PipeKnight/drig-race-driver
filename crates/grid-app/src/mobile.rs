@@ -191,6 +191,14 @@ pub fn pool_threads(cores: usize, preset: bool) -> usize {
     threads.min(MAX_COMPUTE_THREADS)
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod apple;
+
+#[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
+fn apple_frame_threads(threads: usize, split: bool, forced: Option<usize>, performance_cores: Option<u32>) -> bool {
+    !split && forced.is_none() && threads == 4 && performance_cores == Some(4)
+}
+
 /// Creates Bevy's compute pool before the app does (its task pool plugin
 /// keeps a pool that exists), with [`COMPUTE_STACK`]. Called first thing in
 /// `main`. [`pool_threads`]; the preset split applies with the preset, or on
@@ -205,7 +213,17 @@ pub fn init_threads() {
     if let Some(n) = forced {
         threads = n;
     }
-    init_compute_pool(threads);
+    let on_spawn: fn() = crate::cpu_place::note_pool_thread;
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    let on_spawn = if apple_frame_threads(threads, split, forced, apple::performance_cores()) {
+        // G502. Leave room for the render thread alongside the compute pool.
+        threads = 3;
+        bevy::render::pipelined_rendering::RENDER_THREAD_START.get_or_init(|| apple::frame_thread);
+        apple::frame_thread as fn()
+    } else {
+        on_spawn
+    };
+    init_compute_pool(threads, on_spawn);
     if split || forced.is_some() || threads != bevy_compute_threads(cores) {
         log_line!("mobile_threads version=1 cores={cores} compute={threads}");
     }
@@ -240,14 +258,13 @@ pub fn init_threads() {
     log_line!("view_encoder version=1 on={shared}");
 }
 
-fn init_compute_pool(threads: usize) {
+fn init_compute_pool(threads: usize, on_spawn: fn()) {
     bevy::tasks::ComputeTaskPool::get_or_init(|| {
         bevy::tasks::TaskPoolBuilder::new()
             .num_threads(threads)
             .thread_name("Compute Task Pool".into())
             .stack_size(COMPUTE_STACK)
-            // Thread ids for the CPU placement switches (cpu_place.rs).
-            .on_thread_spawn(crate::cpu_place::note_pool_thread)
+            .on_thread_spawn(on_spawn)
             .build()
     });
 }
@@ -270,7 +287,10 @@ extern "C" fn init_test_pool() {
     // before `main`; nothing here touches `thread::current` on this thread,
     // which the runtime sets up in `main` (it aborts if code before main
     // already created it).
-    init_compute_pool(std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get));
+    init_compute_pool(
+        std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get),
+        crate::cpu_place::note_pool_thread,
+    );
 }
 
 /// Runs [`init_test_pool`] at process start in test binaries: the C runtime
@@ -357,6 +377,17 @@ mod tests {
         assert_eq!(bevy_compute_threads(8), 4);
         assert_eq!(bevy_compute_threads(20), 12);
         assert_eq!(bevy_compute_threads(32), 24);
+    }
+
+    #[test]
+    fn apple_frame_threads_require_the_measured_split_and_respect_overrides() {
+        assert!(apple_frame_threads(pool_threads(10, false), false, None, Some(4)));
+        assert!(!apple_frame_threads(4, false, Some(4), Some(4)));
+        assert!(!apple_frame_threads(4, true, None, Some(4)));
+        assert!(!apple_frame_threads(3, false, None, Some(4)));
+        for cores in [None, Some(0), Some(2), Some(6), Some(8)] {
+            assert!(!apple_frame_threads(4, false, None, cores));
+        }
     }
 
     #[test]

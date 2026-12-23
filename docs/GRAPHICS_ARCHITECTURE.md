@@ -1596,6 +1596,52 @@ Mean mesh time fell in eleven of twelve pairs. The CPU benefit on Istanbul Park 
 
 **Decision.** Leave the runtime unchanged. The local pool implementation passed the isolated Metal readback test covering all slots in flight, reuse, growth and failure eviction. This does not resolve the slow-frame risk. Check overlapping scheduler states and when submitted remaps complete before considering a default change. Preserve the existing upload for large frames and never wait for a mapped slot.
 
+#### Render thread scheduling on Apple Silicon (G502)
+
+**What stalls.** On an M4 with four performance and six efficiency cores the main thread reported QoS 33, the dedicated render thread and four compute workers 21 (Default). During some long mesh and command recording stages, macOS had runnable frame work waiting for CPU time. The scheduler moved threads across cores and preempted them for other runnable work, including the game's main thread and other processes. On Donington at tick 4176, 10.93 ms of the 15.03 ms before the encoder join was runnable or preempted on the render thread. At tick 4179 a 33.33 ms display interval included 9.61 ms in the mesh stage, 5.52 ms of that waiting for CPU. On Istanbul at tick 1608 the interval was 33.33 ms, render to commit 22.99 ms and runnable plus preempted time 7.53 ms.
+
+**System Trace.** On `ff4ca88c`, attach Xcode 26.3 System Trace to the running process after the first view change with a 12 s rolling window and 81 s limit. After 12 s stop on a frame_stats worst render frame above 24 ms excluding acquire with a mesh, prepare, graph or submit stage above 5 ms. Align the thread-state export with frame markers by native thread ID and cross-correlating encoder jobs with running time. Check against independent per-thread CPU clocks. Mean absolute error on the last encoder job was 0.007–0.012 ms over 580–684 frames per capture. Subtract the drawable acquire interval from both elapsed time and thread states. Separate runnable plus preempted from blocked time, which includes synchronization with workers. Keep the four traced drives outside the timing comparison.
+
+| Track and build | CPU over 18 ms, frames | Waiting for CPU, ms | Blocked, ms | Waiting for CPU on regular frames, ms |
+| --- | ---: | ---: | ---: | ---: |
+| Donington, original | 6 | 7.88 | 6.94 | 0.81 |
+| Donington, tuned | 4 | 4.40 | 5.95 | 0.65 |
+| Istanbul Park, original | 4 | 8.03 | 7.11 | 0.58 |
+| Istanbul Park, tuned | 4 | 3.76 | 10.43 | 0.68 |
+
+Regular frames have under 12 ms from render start to commit excluding acquire and under 20 ms between presentations. These short captures sample different hitches. On Istanbul at tick 4096 even the tuned render thread spent 5.74 ms blocked during meshes. At tick 4101 it spent 3.37 ms blocked in the join. Investigate the dependency that wakes the thread in those stages next. These samples do not explain every long interval.
+
+**Change.** On arm64 macOS when the default compute count and `hw.perflevel0.physicalcpu` both equal four, use three compute threads and ask for User Initiated (25) on those workers and each dedicated render thread at startup. Only change Default QoS. Keep the main, async compiler and IO threads as they are. No affinity, real-time scheduling or busy waits. An unavailable topology query, preset split or explicit count keeps the original policy. In a developer build set `GRID_COMPUTE_THREADS=4` on this M4 to restore the control. The render thread startup hook avoids applying the change during extraction on the main thread.
+
+**Comparison.** BMW 320si, 11 opponents, autopilot seed `0x5eed`, fullscreen Enhanced, Temporal 1512×945 to 3024×1890, 120 Hz, FIFO latency two, automatic pacing, F9, audio off. Original trace build `40038d61fffc`, then one local release build `3556f424b216` for all switchable trials. Screened 22 short drives including changing only render or worker QoS. Compared six pairs per track, alternating order across the series. In the first three rounds also tested two workers at User Initiated, in the last three also tested three at Default. All 36 long drives completed 5,400 ticks with matching terminal state per circuit, 15 view changes at 180 + 360k within one tick, 14 rear views at 360 + 360k for 60 ticks with returns within three ticks, no driving focus losses or reported bad or lost GPU samples. Two short launches with focus changes during startup were repeated.
+
+Count drawable presentation intervals at ticks 100–5350. Camera windows cover ticks −7 through +62 relative to each action including returns. Average drive FPS from presented intervals and pool stage samples at ticks 500–5350. CPU is render start to main commit excluding acquire. Worker off-CPU is elapsed minus thread CPU for the last encoder job. Process counters average complete steady frame_stats windows.
+
+| Original → tuned | Donington | Istanbul Park |
+| --- | ---: | ---: |
+| Mean presented FPS | 58.45 → 58.46 | 58.94 → 59.02 |
+| Intervals over 16.67 ms | 4,436/29,459 → 4,583/29,490 | 4,058/29,587 → 4,439/29,610 |
+| Over 29 ms | 50 → 39 | 33 → 26 |
+| Over 29 ms near view changes | 16 → 9 | 4 → 4 |
+| Over 29 ms near rear views and returns | 11 → 8 | 13 → 6 |
+| Over 35 ms anywhere | 11 → 3 | 2 → 0 |
+| CPU mean, ms | 7.921 → 7.828 | 8.185 → 7.908 |
+| CPU over 18 ms, frames | 77 → 45 | 45 → 22 |
+| CPU p99 near camera actions, ms | 13.82 → 12.64 | 12.96 → 11.64 |
+| Worker off-CPU mean, ms | 0.042 → 0.028 | 0.042 → 0.028 |
+| CPU load in cores | 2.117 → 2.052 | 2.110 → 2.013 |
+| Involuntary switches per reporting window | 54,811 → 47,024 | 56,241 → 47,937 |
+
+**Decision and limits.** CPU load, involuntary switches and mean worker off-CPU time fell in all twelve pairs. Two workers reduced switches further but raised mean CPU time on both circuits in the first block. Three at Default alone gave 25 and 16 intervals over 29 ms in the last block against 21 and 26 for the original and 28 and 16 for tuned. The combination targets CPU contention and severe hitches. The share missing 16.67 ms increased by 0.48 and 1.28 percentage points. Neither track holds 60 FPS.
+
+Background load ranged from roughly 1.2 to 3.3 cores. Keep all runs. Excluding both Donington pairs with an arm above three external cores gives 13 → 7 intervals over 29 ms near camera actions. Removing the last Istanbul pair alone gives 7 → 9, so the rare-event result there is sensitive to one control. Repeat under controlled background load before generalizing.
+
+**Image check.** Separate synchronized drives with one tick per frame and interpolation disabled matched drawn ticks, alpha and logged poses for 29 pairs per circuit. Median 8×8 luminance SSIM on output rows 400–1887 was 0.9902 and 0.9872. Inspected the lowest-scoring pairs (Donington tick 1620 and Istanbul tick 1441). No missing geometry was apparent. The captures differ slightly and do not establish parity for every frame.
+
+**Clean release check.** Arm64 binary `90f9b5b654df`, two more pairs per circuit, original via `GRID_COMPUTE_THREADS=4` and tuned via defaults. Donington original/tuned then tuned/original, Istanbul the reverse. Use the same race and `GRID_CAMERA_PRESSES=3,1` for real-time changes and rear views. All eight reached 5,400 ticks with identical terminal state per circuit, all five views, 14–15 changes and 14–15 rear presses during the drive, zero driving focus losses and no invalid or lost GPU samples. Stop each process externally after the completion marker. The first run continued drawing the stationary scene until the harness timed out, the second did not exit on SIGTERM. Exclude everything after completion throughout.
+
+From the driving frame_stats windows, skip the first six and last one (79 retained per run). Mean engine FPS on Donington was 57.98 → 58.71 and on Istanbul 58.50 → 59.26. Mean CPU load was 2.281 → 2.040 and 2.107 → 1.965 cores. Involuntary switches per window fell from 57,343 to 46,636 and 57,097 to 47,780. All four pairs moved in the same direction on those three measures. Highest reported frame time was 32.93 → 36.86 ms and 38.26 → 31.87 ms. These are engine counters with wall-clock input, separate from the tick-aligned presentation comparison.
+
 ### 5. Acquire the drawable later only if the trace warrants it
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.
