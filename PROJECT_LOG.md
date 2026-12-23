@@ -206,6 +206,16 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1731](log/F1731.md) | 2026-12-23 | A docs-only push no longer throws away a passed push gate |
+| [F1730](log/F1730.md) | 2026-12-23 | Confirm Washington crowd jumps by shifting detail and fade distances separately |
+| [F1729](log/F1729.md) | 2026-12-23 | Phone: GSR 2 works behind a switch; the whole look holds 30 FPS on Donington, not on Washington |
+| [F1728](log/F1728.md) | 2026-12-23 | Career Pro Touge leg results |
+| [F1727](log/F1727.md) | 2026-12-23 | The original's tyre stacks at Long Beach: no piece sinks (capture row 43) |
+| [F1726](log/F1726.md) | 2026-12-23 | Car hulls are not convex: contacts no longer missed (rows 576, 577) |
+| [F1725](log/F1725.md) | 2026-12-23 | A loose piece driven through the road in one step is lifted |
+| [F1724](log/F1724.md) | 2026-12-23 | PC Settings pages |
+| [F1723](log/F1723.md) | 2026-12-23 | Controls and own keys in PC Settings |
+| [F1722](log/F1722.md) | 2026-12-23 | Rivals stay in the race at San Francisco and Spa; the avoid leak does not explain close driving |
 | [F1721](log/F1721.md) | 2026-12-23 | The race manager draws anew every race; Milan compared with ten races of the original |
 | [F1720](log/F1720.md) | 2026-12-22 | The AI field's start pace matches the original, row 258 |
 | [F1719](log/F1719.md) | 2026-12-23 | Rivals of the original and the port compared at San Francisco, Milan and the derby |
@@ -256,16 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1674](log/F1674.md) | 2026-12-22 | Loose prop pieces and detached car parts make landing sounds (row 385) |
 | [F1673](log/F1673.md) | 2026-12-22 | AI engines get the original's constant pitch offset (row 216) |
 | [F1672](log/F1672.md) | 2026-12-22 | Replays run the tumble and damage loops, the scrape stays silent (row 348) |
-| [F1671](log/F1671.md) | 2026-12-22 | A build waits while a gate of its own checkout runs |
-| [F1670](log/F1670.md) | 2026-12-22 | Short gpu runs pass an exclusive run that waits for builds |
-| [F1669](log/F1669.md) | 2026-12-22 | A hanging test is stopped after ten minutes by nextest |
-| [F1668](log/F1668.md) | 2026-12-22 | Builds and tests ran on the efficiency cores: full-speed watcher, quiet mode, gpu yield |
-| [F1667](log/F1667.md) | 2026-12-22 | Race progress follows the route's gates |
-| [F1666](log/F1666.md) | 2026-12-22 | push_main numbers backlog rows, merges symbols.tsv and keeps the queue place |
-| [F1665](log/F1665.md) | 2026-12-22 | Reused car copies give no gain in the staged step and contact force |
-| [F1664](log/F1664.md) | 2026-12-22 | Player dents write positions and normals in place |
-| [F1663](log/F1663.md) | 2026-12-22 | Pack crowd cards per cell in parallel |
-| [F1662](log/F1662.md) | 2026-12-22 | Ornament levels visit parts in parallel and skip proxy lookups |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

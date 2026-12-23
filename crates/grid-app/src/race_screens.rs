@@ -87,6 +87,7 @@ pub(crate) fn install_player_screens(
     if windowed {
         transition::install(app, labels.get("loading"), transition::Start::Race);
     }
+    front_font::install(app, root);
     pause_menu::install(app, menu, labels);
     if let Err(error) = race_start::install_intro_panels(app, root, profile, driving) {
         warn!("Staged intro panels unavailable for {}: {error}", route.path());
@@ -114,6 +115,7 @@ pub(crate) fn install_player_screens(
             front_end::Video::from_settings(profile),
             from_menu && career_result.is_none(),
         );
+        input_options::install(app, root, input_settings, drive_touch.is_some());
     }
     // The original HUD and post-race screens (docs/RACE_HUD.md): the
     // OSD scene from the install when it loads, else plain panels.
@@ -134,8 +136,14 @@ pub(crate) fn install_player_screens(
     let race_day_derby = race_day && profile.discipline.as_deref() == Some("demolition_derby");
     let race_day_endurance = race_day && standard_grid
         && profile.series.as_deref().is_some_and(grid_tools::series::is_le_mans_24);
+    let career_touge = profile
+        .career_results_more_races
+        .filter(|_| career_result.is_some() && touge == Some(touge_event::Format::Pro));
+    let touge_legs = race_day_touge || career_touge.is_some();
     let results_mode = if race_day_touge {
         post_race::ResultsMode::RaceDayTouge
+    } else if let Some(has_next_race) = career_touge {
+        post_race::ResultsMode::CareerTouge { has_next_race }
     } else if race_day_drift {
         post_race::ResultsMode::RaceDayDrift
     } else if race_day_derby || race_day_endurance || (race_day && midnight) {
@@ -156,7 +164,7 @@ pub(crate) fn install_player_screens(
     };
     let race_day_freestyle = race_day_drift && profile.discipline.as_deref() == Some("drift_freestyle");
     let field_presentation = standard_grid || race_day_derby || (race_day && midnight);
-    post_race::install(app, variant, field_presentation || race_day_touge || race_day_freestyle, results_mode);
+    post_race::install(app, variant, field_presentation || touge_legs || race_day_freestyle, results_mode);
     let mut post = app.world_mut().resource_mut::<post_race::PostRace>();
     post.race_day_drift_gp = race_day && profile.discipline.as_deref() == Some("drift_grand_prix");
     post.player_name = profile.player_name.clone();
@@ -168,7 +176,7 @@ pub(crate) fn install_player_screens(
             Err(error) => warn!("Results camera unavailable for {}: {error}", route.path()),
         }
     }
-    if let Err(error) = post_race::drift_scene::install(app, root, route, driving, profile, race_day_touge) {
+    if let Err(error) = post_race::drift_scene::install(app, root, route, driving, profile, touge_legs) {
         warn!("Staged results scene unavailable for {}: {error}", route.path());
     }
     match post_race::StatsCamera::load(root) {

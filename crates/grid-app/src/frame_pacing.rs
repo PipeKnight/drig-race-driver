@@ -19,6 +19,9 @@
 //! `GRID_TICK_INTERPOLATION=0` and `GRID_MAX_TICKS_PER_FRAME=1` two runs of
 //! the same seed draw the same state there, which gives matched frames of the
 //! windowed render path (offscreen `--render` captures use another target).
+//! `GRID_WINDOW_TICKS_PER_FRAME=N` moves the game clock by exactly N ticks a
+//! frame, however long the frame took: 2 gives the frames of a steady 31 FPS
+//! (for passes that read the frame before).
 //! `[diagnostics] window_frames = START,SECONDS` (`GRID_WINDOW_FRAMES`)
 //! captures every frame the window shows over that stretch of real time and
 //! appends it, box-averaged by [`FRAME_SCALE`], to

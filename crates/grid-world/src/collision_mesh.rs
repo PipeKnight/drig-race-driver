@@ -8,8 +8,18 @@ pub struct Mesh {
     bytes: Vec<u8>,
     points: usize,
     faces: usize,
+    convex: bool,
 }
+/// How far a point may lie outside a face's plane (m) for the mesh to count
+/// as convex.
+const CONVEX_TOLERANCE: f32 = 1e-4;
 impl Mesh {
+    /// Whether every point lies behind every face. No shipped car hull is
+    /// convex, dented or not. The support search must not climb such a mesh
+    /// from neighbour to neighbour (`convex_distance::mesh_support_local`).
+    pub fn is_convex(&self) -> bool {
+        self.convex
+    }
     pub fn point_count(&self) -> usize {
         self.points
     }
@@ -340,6 +350,7 @@ impl AttachedShape {
             bytes: self.shape.mesh.bytes.clone(),
             points: self.shape.mesh.points,
             faces: self.shape.mesh.faces,
+            convex: self.shape.mesh.convex,
         };
         let id = word(&self.shape.prefix, 0x194) + 1;
         let mut second = mesh.construct_shape(descriptor, [id, 0, 0, 0, 0], 0xcd)?;
@@ -914,6 +925,23 @@ pub fn build(points: &[[f32; 4]], triangles: &[[u32; 3]], fill: u8) -> Result<Me
         bytes: b,
         points: p,
         faces: t,
+        convex: convex(points, triangles),
+    })
+}
+
+/// [`Mesh::is_convex`], for either winding. Zero-area faces have no plane.
+fn convex(points: &[[f32; 4]], triangles: &[[u32; 3]]) -> bool {
+    triangles.iter().all(|&tri| {
+        let n = cross(points, tri);
+        let length = squared(n).sqrt();
+        let origin = points[tri[0] as usize];
+        let (mut low, mut high) = (0f32, 0f32);
+        for p in points {
+            let d = (0..3).map(|j| n[j] * (p[j] - origin[j])).sum::<f32>();
+            (low, high) = (low.min(d), high.max(d));
+        }
+        let slack = CONVEX_TOLERANCE * length;
+        -low <= slack || high <= slack
     })
 }
 

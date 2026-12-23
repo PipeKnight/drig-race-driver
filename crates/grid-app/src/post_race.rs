@@ -406,6 +406,8 @@ pub(crate) enum ResultsMode {
     RaceDayField,
     RaceDayDrift,
     RaceDayTouge,
+    /// An own event's Pro Touge race: the leg boards of flow.xml `c_post_*`.
+    CareerTouge { has_next_race: bool },
     Career { has_next_race: bool, pro_mode: bool },
 }
 
@@ -423,8 +425,9 @@ impl ResultsMode {
                 &[CONTINUE, VIEW_REPLAY, EXIT]
             }
             (Self::Career { has_next_race: true, pro_mode: false }, false) => &[CONTINUE, EXIT],
-            (Self::Career { .. }, true) => &[CONTINUE, VIEW_REPLAY],
-            (Self::Career { .. }, false) => &[CONTINUE],
+            // Round 2 links no way out of the event (flow.xml).
+            (Self::Career { .. } | Self::CareerTouge { .. }, true) => &[CONTINUE, VIEW_REPLAY],
+            (Self::Career { .. } | Self::CareerTouge { .. }, false) => &[CONTINUE],
         }
     }
 
@@ -628,15 +631,21 @@ impl PostRace {
 
     pub(crate) fn uses_generic_offline_results(&self) -> bool {
         self.results_mode.records_circuit_results()
-            || matches!(self.results_mode, ResultsMode::RaceDayField | ResultsMode::RaceDayTouge)
+            || matches!(
+                self.results_mode,
+                ResultsMode::RaceDayField | ResultsMode::RaceDayTouge | ResultsMode::CareerTouge { .. }
+            )
     }
 
     pub(crate) fn has_next_career_race(&self) -> bool {
-        matches!(self.results_mode, ResultsMode::Career { has_next_race: true, .. })
+        matches!(
+            self.results_mode,
+            ResultsMode::Career { has_next_race: true, .. } | ResultsMode::CareerTouge { has_next_race: true }
+        )
     }
 
     pub(crate) fn shows_touge_legs(&self) -> bool {
-        self.results_mode == ResultsMode::RaceDayTouge
+        matches!(self.results_mode, ResultsMode::RaceDayTouge | ResultsMode::CareerTouge { .. })
     }
 
     pub(crate) fn on_race_retirement(
@@ -743,7 +752,13 @@ impl PostRace {
     /// The stats screen's pages: the stat types of `post_race_stats_free_race`
     /// and `post_race_stats_drift_scores` [D].
     pub fn stat_kinds(&self) -> &'static [StatKind] {
-        if self.drift { &[StatKind::DriftTotal] } else { &[StatKind::Position, StatKind::FastestLap] }
+        if self.drift {
+            &[StatKind::DriftTotal]
+        } else if self.shows_touge_legs() {
+            &[StatKind::Position, StatKind::TougeDifference]
+        } else {
+            &[StatKind::Position, StatKind::FastestLap]
+        }
     }
 
     /// The ScreenPostRaceStats id of the stats screen (`f_post` links [D]).
@@ -1492,6 +1507,9 @@ fn results_gap_hundredths(hundredths: u64) -> String {
     }
 }
 
+/// The penalty text of a leg without one.
+const NO_PENALTY: &str = "--:--:--";
+
 /// 0x541990 truncates from the recorded microseconds before subtracting.
 fn touge_hundredths(seconds: f64) -> u64 {
     (seconds * 1_000_000.).round() as u64 / 10_000
@@ -1752,6 +1770,8 @@ pub enum StatKind {
     Position,
     FastestLap,
     DriftTotal,
+    /// `post_race_stats_touge_time_difference_title` (filler 0x51E7E0 [D]).
+    TougeDifference,
 }
 
 /// One page of the stats screen.
@@ -1794,6 +1814,26 @@ impl PostRace {
                     best.map_or_else(String::new, |(_, lap)| {
                         l("post_race_stats_fastest_lap_details").replace("[LAPNO]", &lap.to_string())
                     }),
+                ]
+            }
+            // The leg's difference to the other car, whoever was faster, in
+            // the results list's form, and the player's penalty time [O, D
+            // 0x51E7E0]. Blank unless both finished.
+            StatKind::TougeDifference => {
+                let total = |row: &Row| match row.time {
+                    Cell::Total(t) => Some(touge_hundredths(t)),
+                    _ => None,
+                };
+                let rival = rows.iter().find(|r| r.car != 0);
+                let gap = player.and_then(total).zip(rival.and_then(total)).map_or(0, |(a, b)| a.abs_diff(b));
+                let penalty = match player.and_then(|r| r.touge) {
+                    Some(TougeTimes::Leg { penalty }) => grid_tools::race::format_lemans_time(penalty),
+                    _ => NO_PENALTY.into(),
+                };
+                [
+                    l("post_race_stats_touge_time_difference_title"),
+                    results_gap_hundredths(gap),
+                    l("post_race_stats_touge_penalty_time").replace("[AMOUNT]", &penalty),
                 ]
             }
             // The detail is the best combo's score: the language texts read
@@ -1976,10 +2016,11 @@ impl PostRace {
                     // Plain text uses column 4. The art has a separate team
                     // column and reads the class badge from the same row.
                     header[4] = l("post_race_positions_table_car_class_header");
-                } else if rows.iter().any(|r| r.points.is_some()) {
+                } else if !touge_leg && rows.iter().any(|r| r.points.is_some()) {
                     // A career race's Points column [D string
                     // post_race_positions_table_points_column, the first of
-                    // its two entries; its place is I: the team column's].
+                    // its two entries; its place is I: the team column's]. A
+                    // Pro Touge leg pays none: its board names the teams.
                     header[4] = l("post_race_positions_table_points_column");
                 }
                 view.table.push(header);
@@ -2002,7 +2043,8 @@ impl PostRace {
                         view.touge_gaps.push(gap);
                     }
                     view.table.push([
-                        row.position.to_string(),
+                        // 0x541990 writes a leg's place with `%02d` [D].
+                        if touge_leg { format!("{:02}", row.position) } else { row.position.to_string() },
                         row.name.clone(),
                         match row.score {
                             Some(score) => crate::drift_event::grouped(score),
@@ -2017,13 +2059,13 @@ impl PostRace {
                         match (row.touge, &row.class, row.points) {
                             (Some(TougeTimes::Total([run, _])), _, _) => run.map_or_else(|| "DNF".into(), crate::race_hud::lap_time),
                             (_, Some(class), _) => labels.get(class).to_owned(),
-                            (_, None, Some(points)) => points.to_string(),
-                            (_, None, None) => "--".into(),
+                            (_, None, Some(points)) if !touge_leg => points.to_string(),
+                            (_, None, _) => "--".into(),
                         },
                         match (row.touge, row.score) {
                             (Some(TougeTimes::Total([_, run])), _) => run.map_or_else(|| "DNF".into(), crate::race_hud::lap_time),
                             (Some(TougeTimes::Leg { penalty }), _) => grid_tools::race::format_lemans_time(penalty),
-                            (_, _) if touge_leg => "--:--:--".into(),
+                            (_, _) if touge_leg => NO_PENALTY.into(),
                             (None, Some(_)) => String::new(),
                             (None, None) => row
                                 .best
@@ -2154,6 +2196,10 @@ fn present(
     let board = drift.as_ref().and_then(|d| d.board());
     let mut rows = if results && post.shows_touge_legs() && let Some(touge) = touge.as_deref() {
         touge.leg_results(table(&driving, trial.as_deref()))
+    } else if stats && post.shows_touge_legs() && let Some(touge) = touge.as_deref() {
+        // The place and the difference are the leg's, as on its board; the
+        // event's order adds both runs.
+        touge.live_leg_results(&driving, table(&driving, trial.as_deref()))
     } else {
         classification(&driving, trial.as_deref(), drift.as_deref(), touge.as_deref(), le_mans.as_deref())
     };
@@ -2868,13 +2914,40 @@ mod tests {
         assert_eq!(post.view_with(&rows, &labels, None).body, "touge_round_one_results_table_title");
         post.touge_round = 1;
         assert_eq!(post.pills(), &[CONTINUE, VIEW_REPLAY, RESTART]);
+        post.results_mode = ResultsMode::CareerTouge { has_next_race: true };
+        assert!(post.shows_touge_legs() && post.has_next_career_race() && post.uses_generic_offline_results());
+        assert_eq!(post.pills(), &[CONTINUE, VIEW_REPLAY]);
+        // The event's points belong to the race, not to a leg.
+        for (row, points) in rows.iter_mut().zip([20, 18, 16]) {
+            row.points = Some(points);
+        }
         let view = post.view_with(&rows, &labels, None);
         assert_eq!(view.body, "touge_round_two_results_table_title");
+        assert_eq!((&*view.table[0][4], &*view.table[1][4]), ("post_race_positions_table_team_column", "--"));
         assert_eq!(view.table[0][5], "post_race_positions_table_penalties_column");
         assert_eq!((&*view.table[1][2], &*view.table[1][5]), ("01:22.12", "--:--:--"));
         assert_eq!((&*view.table[2][2], &*view.table[2][5]), ("01:22.13", "00:02.00"));
         assert_eq!((&*view.table[3][2], &*view.table[3][5]), ("net_lobby_status_dnf", "--:--:--"));
         assert_eq!(view.touge_gaps, [" ", "+00.01", ""]);
+        assert_eq!(&*view.table[1][0], "01");
+        // The stats: the place, then the difference with the player's penalty.
+        assert_eq!(post.stat_kinds(), &[StatKind::Position, StatKind::TougeDifference]);
+        post.stat_page = 1;
+        // Rows as the running race gives them: the second car holds a gap, no
+        // penalties. The player won this leg on the road by 1 s.
+        let mut live = vec![rows[0].clone(), rows[1].clone()];
+        (live[0].car, live[1].car) = (0, 1);
+        (live[0].time, live[1].time) = (Cell::Total(52.46), Cell::Gap(1.01));
+        (live[0].touge, live[1].touge) = (None, None);
+        let page = |times, penalties| {
+            let leg = crate::touge_event::leg_rows(live.clone(), times, penalties);
+            let place = leg.iter().find(|r| r.car == 0).unwrap().position;
+            (place, post.stat_page(&leg, &labels, None).unwrap().lines[1].clone())
+        };
+        assert_eq!(page([Some(52.46), Some(53.47)], [0., 0.]), (1, "+01.01".into()));
+        assert_eq!(page([Some(52.46), Some(53.47)], [2., 0.]), (2, "+00.99".into()));
+        // The other car is still driving: no difference yet.
+        assert_eq!(page([Some(52.46), None], [2., 0.]), (1, " ".into()));
         assert_eq!(touge_hundredths(0.29), 29);
     }
 

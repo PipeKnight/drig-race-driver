@@ -64,6 +64,7 @@ pub fn install(app: &mut App, root: &std::path::Path, settings: &Settings, wheel
     }
     app.insert_resource(Feedback { setup, car: car.into(), last: None, shared: handle.shared.clone() })
         .add_systems(FixedUpdate, tick.after(super::drive_tick))
+        .add_systems(Update, follow_settings)
         .add_systems(Last, stop_on_exit);
     #[cfg(target_os = "macos")]
     app.add_message::<crate::macos_pad::Rumble>()
@@ -73,6 +74,32 @@ pub fn install(app: &mut App, root: &std::path::Path, settings: &Settings, wheel
         "device={name:?} kind={} force={force} friction={friction} effects={effects}",
         if is_wheel { "wheel" } else { "rumble" }
     )
+}
+
+/// PC Settings > Controls (input_options.rs) switches and tunes the running
+/// force feedback.
+fn follow_settings(
+    feedback: Res<Feedback>,
+    front: Option<ResMut<crate::front_end::FrontEnd>>,
+    mut applied: Local<Option<Settings>>,
+) {
+    let Some(mut front) = front else {
+        return;
+    };
+    if !front.feedback_live {
+        front.feedback_live = true;
+    }
+    let input = front.input;
+    if applied.replace(input).is_none_or(|before| before == input) {
+        return;
+    }
+    if let Ok(mut s) = feedback.shared.lock()
+        && let Some(ffb) = s.ffb.as_mut()
+    {
+        ffb.set_enabled(input.force_feedback());
+        ffb.gains = input.feedback_gains();
+        ffb.centre_ratio = input.steering.saturation.unwrap_or(1.) * 1.5;
+    }
 }
 
 /// Once per successful vehicle tick: the player's snapshot.

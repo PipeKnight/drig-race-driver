@@ -844,8 +844,8 @@ fn race_profile(kind: Kind, c: &Choice, subroute: u8) -> String {
     let mut game = format!("[game]\nroute = {}\ncar = {}\n", c.route, c.car);
     let mut drive = String::from("[drive]\nenabled = on\n");
     let characteristics = "ai_characteristics = ai-driver-characteristics.tsv\n";
-    // Both Touge formats hide Grid Position. A single run starts the
-    // player first; the two-leg event keeps its existing opening slot.
+    // Midnight Touge hides Grid Position and starts the player first. A Pro
+    // Touge offers it [O]; each car keeps its slot number in both runs.
     let field = format!("grid_position = {}\n{characteristics}", c.grid.key());
     let ai = match kind {
         Kind::Race => {
@@ -893,7 +893,7 @@ fn race_profile(kind: Kind, c: &Choice, subroute: u8) -> String {
             AI_TOUGE
         }
         Kind::ProTouge => {
-            drive += &format!("discipline = pro_touge\nlaps = 1\nopponents = 1\ngrid_position = back\n{characteristics}");
+            drive += &format!("discipline = pro_touge\nlaps = 1\nopponents = 1\n{field}");
             AI_TOUGE
         }
         Kind::LeMans => {
@@ -934,11 +934,12 @@ fn race_profile(kind: Kind, c: &Choice, subroute: u8) -> String {
 }
 
 /// Whether a type offers Grid Position: the events with a starting grid of
-/// the player's choice (the Touge formats supply their own slots).
+/// the player's choice (Midnight Touge supplies its own slots; a Pro Touge
+/// offers the row, and Front starts the player ahead in run 1 [O]).
 fn has_grid(kind: Kind) -> bool {
     matches!(
         kind,
-        Kind::Race | Kind::Series | Kind::DriftBattle | Kind::LeMans | Kind::Demolition
+        Kind::Race | Kind::Series | Kind::DriftBattle | Kind::ProTouge | Kind::LeMans | Kind::Demolition
     )
 }
 
@@ -1483,6 +1484,7 @@ impl Menu {
                     subtitle: crate::update::QUESTION.into(),
                     rows,
                     help: "Select: choose    Back: ask next time".into(),
+                    ..View::default()
                 };
             }
             return View {
@@ -1490,10 +1492,13 @@ impl Menu {
                 subtitle: l("pc_exit_prompt_subtitle", "Are you sure you wish to exit the game?"),
                 rows,
                 help: "Select: choose    Back: return to the menu".into(),
+                ..View::default()
             };
         }
         if self.page == Page::DriverAids {
-            return self.aids.view(labels);
+            let mut view = self.aids.view(labels);
+            view.help = crate::menu_panel::prompt_line(&view.prompts);
+            return view;
         }
         let rows = self
             .rows()
@@ -1592,6 +1597,7 @@ impl Menu {
             subtitle: format!("{} - {}", t.label, self.layout().venue),
             rows,
             help,
+            ..View::default()
         }
     }
 }
@@ -3211,7 +3217,11 @@ env PATH=/x
         for want in [GridOption::Middle, GridOption::Back, GridOption::Random] {
             m.change(Row::Grid, true);
             assert_eq!(m.choice.grid, want);
+            // A Pro Touge offers the same choice; Midnight Touge does not.
+            let key = format!("grid_position = {}\n", want.key());
+            assert!(has_grid(Kind::ProTouge) && race_profile(Kind::ProTouge, &m.choice, 0).contains(&key));
         }
+        assert!(!has_grid(Kind::Touge) && race_profile(Kind::Touge, &m.choice, 0).contains("grid_position = front\n"));
         // Ninja stays locked.
         for _ in 0..OFFERED_DIFFICULTIES {
             m.change(Row::Difficulty, true);

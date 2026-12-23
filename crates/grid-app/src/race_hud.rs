@@ -214,6 +214,14 @@ pub fn position(
     (at + 1, standings.len(), rows)
 }
 
+/// The tag beside a Pro Touge car's name: its penalty time of this run, from
+/// the moment it is counted to the finish ("+00:02"); a Pro Touge shows no
+/// split times [O, docs/TOUGE.md].
+pub(crate) fn penalty_tag(seconds: f64) -> String {
+    let s = seconds.round() as u64;
+    if s == 0 { String::new() } else { format!("+{:02}:{:02}", s / 60, s % 60) }
+}
+
 /// `Osd/config.xml` dialinterface [D]: rev limit light at 0.95 of the limit,
 /// gear-change light at 0.90; display ranges 12000, 10000 and 8000 rpm, each
 /// with a 2000 rpm red line.
@@ -755,6 +763,8 @@ pub struct HudView {
     pub world_record: bool,
     pub position: Option<(usize, usize, Vec<Split>)>,
     pub splits: bool,
+    /// The run of a Pro Touge (0 or 1), counted in place of the lap.
+    pub run: Option<usize>,
     /// Speed in the selected unit.
     pub speed: f64,
     pub mph: bool,
@@ -811,8 +821,8 @@ impl LapStack {
 }
 
 /// The HUD's texts in the user's language table [D ids].
-const LABELS: [&str; 15] = [
-    "osd_lap", "osd_race", "osd_time", "osd_laptime", "osd_best", "osd_pb", "osd_wr", "osd_pos", "osd_GO", "osd_wrong_way", "kph", "mph", "osd_minor", "osd_major",
+const LABELS: [&str; 16] = [
+    "osd_run", "osd_lap", "osd_race", "osd_time", "osd_laptime", "osd_best", "osd_pb", "osd_wr", "osd_pos", "osd_GO", "osd_wrong_way", "kph", "mph", "osd_minor", "osd_major",
     "osd_drift_handbrake",
 ];
 
@@ -880,7 +890,15 @@ fn frame(
     let word = |o: usize| f32::from_bits(b[o / 4]);
     let controls = driving.last_controls.unwrap_or_default();
     let race = driving.opponents.as_ref().filter(|_| trial.is_some());
-    let split = race.and(state.active_split);
+    let pro_touge = touge.as_deref().filter(|_| state.touge == Some(crate::touge_event::Format::Pro));
+    let split = race.and(state.active_split).filter(|_| pro_touge.is_none());
+    let mut places = race.map(|o| position(&o.standings, &o.names, 0, &o.split_times, split));
+    if let (Some(event), Some((_, _, rows))) = (pro_touge, &mut places) {
+        for row in rows {
+            row.time = penalty_tag(event.penalty_seconds(usize::from(!row.player)));
+        }
+    }
+    let run = pro_touge.map(|event| event.run);
     let finished = trial.as_ref().is_some_and(|t| t.finished());
     let go = view.label("osd_GO");
     // The message box counts down only the solo time trial (AUTHORED, no
@@ -918,8 +936,9 @@ fn frame(
         new_best: state.pill != RecordPill::Off,
         best_popup: state.best_popup,
         world_record: state.pill == RecordPill::World,
-        position: race.map(|o| position(&o.standings, &o.names, 0, &o.split_times, split)),
+        position: places,
         splits: split.is_some(),
+        run,
         speed: if options.mph { speed * 3.6 / 1.609_344 } else { speed * 3.6 },
         mph: options.mph,
         gear: match b[0x196c / 4] {
@@ -998,9 +1017,9 @@ fn update(
                 set(text, format!("{}  {}", l("osd_time"), lap_time(info.race.unwrap_or(0.))));
             }
             Part::LapText => {
-                let lap = match info.total {
-                    Some(total) => format!("{} {}/{}", l("osd_lap"), info.lap, total),
-                    None => format!("{} {}", l("osd_lap"), info.lap),
+                let lap = match crate::race_osd::main_counter(info, view.run) {
+                    (title, number, Some(total)) => format!("{} {number}/{total}", l(title)),
+                    (title, number, None) => format!("{} {number}", l(title)),
                 };
                 let mut s = lap;
                 if let Some(t) = info.race {
@@ -1029,7 +1048,6 @@ fn update(
                 let s = view
                     .position
                     .as_ref()
-                    .filter(|_| view.splits)
                     .map(|(_, _, rows)| {
                         rows.iter()
                             .map(|r| {

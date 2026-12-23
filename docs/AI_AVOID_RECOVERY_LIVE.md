@@ -293,6 +293,10 @@ fidelity step was open: item 2, the from-gate normal `t` instead of the interpol
 direction. F1693 adopted it with exact arithmetic (`Line::gate_travel_at`), on the original's window
 link; a target that no window link holds is not racing normally, as in 0x79A530 (0x79A63D).
 
+**Checked in December 2026 (F1722).** At Milan the original has 2.2 avoid episodes per car-minute,
+the port 0.2. A test build with a fixed window of 4·10⁻⁴ rad restored the number, but the cars spent as
+much time side by side, and stops, pile-ups and mistakes stayed within the noise. The decision stands.
+
 ### Open
 
 - **Live confirmation.** Extend `tools/trace_grid_ai_avoid_recovery.ps1` to log the raw bits

@@ -401,11 +401,12 @@ pub(crate) fn install(
     Ok(())
 }
 
-type SceneTransition<'w> = (Option<Res<'w, Time<Real>>>, Leave<'w>, Option<ResMut<'w, Borders>>);
+type SceneTransition<'w> =
+    (Option<Res<'w, Time<Real>>>, Leave<'w>, Option<ResMut<'w, Borders>>, Option<Res<'w, crate::career_screen::ResultPath>>);
 
 fn advance(
     mut commands: Commands,
-    (time, mut leave, mut borders): SceneTransition,
+    (time, mut leave, mut borders, result_path): SceneTransition,
     mut post: ResMut<PostRace>,
     mut driving: ResMut<crate::Driving>,
     mut scene: ResMut<DriftScene>,
@@ -517,7 +518,11 @@ fn advance(
             if !scene.fading {
                 scene.fading = true;
                 let speed = if scene.clock.left { Speed::Quick } else { Speed::Normal };
-                leave.event_at(speed, "touge_combined_exit");
+                if post.has_next_career_race() && result_path.as_ref().is_some_and(|path| path.has_next_round()) {
+                    leave.career_next_round();
+                } else {
+                    leave.event_at(speed, "touge_combined_exit");
+                }
             }
             if leave.overlay().is_some_and(|fade| !fade.is_black()) {
                 return;

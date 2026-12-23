@@ -436,7 +436,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\push_main.ps1 -NoBatch
    sessions onto its own (their entries numbered as in 1) and runs one gate for all of them.
 4. `prepush -NoFetch -Priority`: the build lock while compiling, the gpu lock while testing,
    both queued before every ordinary waiter (item 3).
-5. fetch again; when main moved, give the lock back and repeat (at most `-MaxRounds`, 5);
+5. fetch again; when main moved, keep the lock and repeat with the same batch (at most
+   `-MaxRounds`, 5; after a docs-only move the recorded pass covers it, F1731);
    otherwise push HEAD:main before giving the lock back, and write each batched session's
    result.
 
@@ -833,7 +834,7 @@ unchanged):
 [-Outcome x]` decides the outcome: an explicit outcome, else `ok` (exit 0), `failed` (other exit
 code) or `released` (no code given; the scripts that do not pass one). The wrapper passes the
 command's exit code and `killed-at-limit` after its own timeout; prepush passes `ok`/`failed`/
-`error`; push_main passes `next-round` when origin moved or the push was refused, then
+`error`; push_main passed `next-round` until 23 December 2026 when origin moved, and passes
 `ok`/`failed`.
 
 `tools/lock_board.py` reads all three roots and never writes, deletes or opens a lock for writing:

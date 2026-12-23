@@ -16,6 +16,8 @@ log/new-<slug>.md entry. The cases run at the same time, each in its own process
             takes C's commit into its gate: one gate, both commits on origin numbered F2 and F3,
             C reports "batched by pid". Each commit adds a backlog row without a number; they become
             rows 550 and 551 in the table, the log entry and the commit message.
+  docsmove  as batch, but a docs-only commit reaches main during the gate: B keeps the push lock,
+            takes C again and pushes both with the pass it has (one gate, one hold of B).
   fallback  B's queued commit is good, C's says BREAK; B's batch gate fails, B pushes alone,
             C runs its own gate later and fails: origin has B's commit only, three gates.
   backlog   (row 351) C and B each append a row to docs/FIDELITY_BACKLOG.md and push one after
@@ -33,7 +35,7 @@ working tree: the push must neither number nor commit it, and it stays untracked
 (F1118).
 No cargo; about a minute.
 #>
-param([ValidateSet('', 'batch', 'fallback', 'backlog', 'ticket')][string]$Only = '')
+param([ValidateSet('', 'batch', 'docsmove', 'fallback', 'backlog', 'ticket')][string]$Only = '')
 $ErrorActionPreference = 'Stop'
 $src = $PSScriptRoot
 $root = Join-Path $env:TEMP ("push-main-test-{0:yyyyMMdd-HHmmss}-{1}" -f (Get-Date), $PID)
@@ -43,7 +45,7 @@ $savedLockRoot = $env:GRID_BUILD_LOCK_ROOT
 
 if (-not $Only) {
     $null = New-Item -ItemType Directory -Force -Path $root
-    $runs = foreach ($name in 'batch', 'fallback', 'backlog', 'ticket') {
+    $runs = foreach ($name in 'batch', 'docsmove', 'fallback', 'backlog', 'ticket') {
         $process = Start-Process -FilePath powershell.exe -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $root "$name.out") -RedirectStandardError (Join-Path $root "$name.err") `
             -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-Only', $name)
         $null = $process.Handle
@@ -61,7 +63,7 @@ if (-not $Only) {
     }
     if ($failures.Count) { Write-Host "push_main_test: FAIL $($done.Count)/4`n$($failures -join "`n")"; exit 1 }
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
-    Write-Host "push_main_test: PASS 4/4: $($done -join ', ')"
+    Write-Host "push_main_test: PASS 5/5: $($done -join ', ')"
     exit 0
 }
 
@@ -82,12 +84,24 @@ function Write-Crlf([string]$Path, [string]$Text) {
 
 $stub = @'
 param([switch]$Plan, [switch]$Precheck, [switch]$NoFetch, [switch]$Priority, [switch]$Full, [switch]$NoCache)
-if ($Plan) { 'prepush: tier crate (stub)'; exit 0 }
+$key = (@(& git ls-tree -r HEAD) | Where-Object { $_ -notmatch "`t(docs|log)/|PROJECT_LOG" }) -join '|'
+$passes = "$($env:PUSH_MAIN_TEST_GATES).pass"
+$covered = (Test-Path -LiteralPath $passes) -and @(Get-Content -LiteralPath $passes) -contains $key
+if ($Plan) { 'prepush: tier crate (stub)'; if ($covered) { 'prepush: code key stub; cargo steps will be skipped' }; exit 0 }
 if ($Precheck) { 'prepush: precheck not needed: stub'; exit 0 }
+if ($covered) { 'prepush: passed (stub, cached pass)'; exit 0 }
 $subjects = @(& git log --format=%s origin/main..HEAD)
 Add-Content -LiteralPath $env:PUSH_MAIN_TEST_GATES -Value ("{0}`t{1}" -f $PID, ($subjects -join ' + '))
 Start-Sleep -Seconds 4
+if ($env:PUSH_MAIN_TEST_MOVE -and (Test-Path -LiteralPath $env:PUSH_MAIN_TEST_MOVE)) {
+    # The docsmove case: another session's docs-only push while this gate runs, once.
+    $seed = Get-Content -LiteralPath $env:PUSH_MAIN_TEST_MOVE; Remove-Item -LiteralPath $env:PUSH_MAIN_TEST_MOVE
+    Set-Content -LiteralPath (Join-Path $seed 'docs\moved.md') -Value 'moved'
+    $ErrorActionPreference = 'Continue'
+    & git -C $seed add -A 2>&1 | Out-Null; & git -C $seed -c user.name=t -c user.email=t@t commit -qm docs-move 2>&1 | Out-Null; & git -C $seed push -q origin HEAD:main 2>&1 | Out-Null
+}
 if (($subjects -join ' ') -match 'BREAK') { 'prepush: FAILED (stub)'; exit 1 }
+Add-Content -LiteralPath $passes -Value $key
 'prepush: passed (stub)'; exit 0
 '@
 
@@ -180,11 +194,13 @@ function Get-OriginFiles($Case) { return @(Invoke-G $Case.Origin ls-tree -r --na
 
 try {
     New-Item -ItemType Directory -Force -Path $root | Out-Null
-    foreach ($case in @('batch', 'fallback' | Where-Object { $_ -eq $Only })) {
+    foreach ($case in @('batch', 'docsmove', 'fallback' | Where-Object { $_ -eq $Only })) {
         $env:GRID_BUILD_LOCK_ROOT = Join-Path $root "locks-$case"
         . (Join-Path $src 'build_lock.ps1')
         $k = New-Case $case
         $env:PUSH_MAIN_TEST_GATES = $k.Gates
+        $env:PUSH_MAIN_TEST_MOVE = Join-Path $k.Dir 'move.txt'
+        if ($case -eq 'docsmove') { Set-Content -LiteralPath $env:PUSH_MAIN_TEST_MOVE -Value (Join-Path $k.Dir 'seed') }
         Add-BacklogRow $k.B 'new-b-gap-0b0b' 'b gap'; Add-Work $k.B 'b-work' 'see row new-b-gap-0b0b'
         $draft = Join-Path $k.B 'log\new-b-draft-0000.md'
         Write-Lf $draft "Fnew-b-draft-0000 Next item of B (2026-11-03, test).`n- (write the bullets here)`n"
@@ -204,7 +220,13 @@ try {
         $files = Get-OriginFiles $k
         $gates = @(Get-Content -LiteralPath $k.Gates -ErrorAction SilentlyContinue)
         $p = @()
-        if ($case -eq 'batch') {
+        if ($case -eq 'docsmove') {
+            if ($log -notcontains 'docs-move') { $p += 'main never moved' }
+            if ($rb.Text -notmatch 'the push lock is kept') { $p += 'B did not keep the push lock' }
+            $holds = @(Get-Content -LiteralPath (Join-Path (Get-BuildLockRoot 'push') 'holds.log') | Where-Object { $_ -like "*$($k.B)*" })
+            if ($holds.Count -ne 1) { $p += "B held the push lock $($holds.Count) times" }
+        }
+        if ($case -in 'batch', 'docsmove') {
             if ($rb.Code -ne 0) { $p += "B exit $($rb.Code)" }
             if ($rc.Code -ne 0) { $p += "C exit $($rc.Code)" }
             if ($log -notcontains 'b-work' -or $log -notcontains 'c-work') { $p += "origin log: $($log -join ', ')" }

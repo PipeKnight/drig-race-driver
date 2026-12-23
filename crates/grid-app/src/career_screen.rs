@@ -4530,7 +4530,7 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     let effects = profile.sound_effects.unwrap_or(crate::pause_menu::Options::default().effects);
     crate::hud_sound::install_front_end(&mut app, &root, effects);
     crate::frame_pacing::install_window_shots(&mut app);
-    // The main menu's Options list (Sound, Screen, Advanced, Video; row 411).
+    // The main menu's Options list (Sound, Screen, Advanced, PC Settings; row 411).
     let options_list = crate::pause_menu::PauseMenu::menu_options(
         input_settings.device == crate::input::Device::Wheel,
         crate::pause_menu::initial_options(&profile, Some(&actions)),
@@ -4544,8 +4544,11 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     if hosted && auto().is_none() && crate::event_menu::auto_ticks().is_none() {
         app.insert_resource(crate::update::config(&profile, screen.dir.join("settings.ini")));
     }
-    // The main menu's Options link: the Video screen (row 411).
-    crate::front_end::install_options(&mut app, crate::front_end::Video::from_settings(&profile));
+    // The main menu's Options link: PC Settings (rows 411, 423).
+    crate::front_font::install(&mut app, &root);
+    let aids = profile.assists().unwrap_or_default();
+    crate::front_end::install_options(&mut app, crate::front_end::Video::from_settings(&profile), aids);
+    crate::input_options::install(&mut app, &root, &input_settings, false);
     crate::pause_menu::install_menu_options(&mut app, options_list);
     app.configure_sets(Update, crate::front_end::OptionsMenu.after(update));
     app.insert_resource(screen)
@@ -4806,7 +4809,7 @@ fn update(
                         crate::transition::Speed::Quick, "garage_race_day");
                 }
                 Some("exit") => act(&mut screen, Action::Quit, &mut fade, &mut done, &lookup, &labels),
-                // The original's Options: Sound, Screen, Video (row 411).
+                // The original's Options: Sound, Screen, and PC Settings (row 411).
                 Some("options") if options.is_some() => {
                     if let Some(options) = options.as_deref_mut() {
                         options.ask_options_list();

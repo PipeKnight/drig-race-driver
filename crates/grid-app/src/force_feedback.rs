@@ -776,9 +776,8 @@ impl Ffb {
         self.wheel
     }
 
-    /// `7EB110`: disabling zeroes the outputs. The port reads `force_feedback` when the race
-    /// starts; nothing toggles it mid-race yet.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// `7EB110`: disabling zeroes the outputs (PC Settings > Controls).
+    #[cfg_attr(not(any(test, windows, target_os = "android", target_os = "macos")), allow(dead_code))]
     pub fn set_enabled(&mut self, on: bool) {
         if self.enabled != on {
             self.enabled = on;

@@ -92,7 +92,7 @@ Forward grids stand 3.6 m past their start gate; reverse grids stand 9.3 m behin
   - an open road's points may reach `total_distance`.
 - `grid_world::lap_timing::Course::open`: gate 0 is the start and the last gate the finish; nothing wraps, and the finish faces away from the gate before it.
   - `State::advance` uses a separate path for open courses, so circuit timing is untouched.
-  - AUTHORED: a car that starts past gate 0 (Haruna's forward grids) starts its run on its first forward movement. The original's standing-start timer was not traced. In the app this is the moment after GO (`start when=5.168` after the 5 s countdown).
+  - AUTHORED: a car that starts past gate 0 (Haruna's forward grids) starts its lap record on its first forward movement, a moment after GO (`start when=5.168` after the 5 s countdown). The original counts a run from GO [D]: the entry clock `0x90E870` adds each tick of the running race to +0x30, and the start split only arms the finish (`0x913BE0`, `0x90D6A0`). The port's race times (`Standings`, the leg and total boards) already count from GO; only the lap record and its best time differ (row 600).
 - `grid_tools::route::Route::with_subroute(0|1)` and `ai_track()` (`default`/`reverse` [I]); `HARUNA` = route 1 (`haruna_ill_mid_bot`, 5.86 km).
 - `lap_progress::load_route` builds the subroute's run (`run`):
   - the start becomes gate 0 and the first finish in the run's direction the last gate. Where a run has several (route 0) this is the original's rule [D]: 0x9148F0 raises one event for each crossed split and 0x913BE0 handles it by kind. The first start crossed starts the timer (0x90D6A0, only once) and any finish crossed after that counts the lap (0x912170). The original measures the run's length over the last start and the last finish of the file (0x912E70), so on route 0 its progress fraction runs over gates 4 to 238 while the run ends at 90; the port measures it over the run;
@@ -223,9 +223,8 @@ Cars that finish drive on past the end of the road; terminal damage there happen
 
 ## 6. Open
 
-- Pro Touge (§7): verify Random across both starts and compare the combined scene with a live reference finish. Midnight Touge: verify the direction draw against a live start. Civilian traffic is still absent. The four potential non-racers in [the vehicle data](VEHICLE_TUNING.md) have no standing slots and do not belong on the two-car leaderboard. Their activation, spawn locations and movement need separate verification.
+- Midnight Touge: verify the direction draw against a live start. Civilian traffic is still absent. The four potential non-racers in [the vehicle data](VEHICLE_TUNING.md) have no standing slots and do not belong on the two-car leaderboard. Their activation, spawn locations and movement need separate verification.
 - `resetlines.cqtc` is read since F806: crossing a final boundary disqualifies the car. The original has no other below-world reset; a car that falls where no boundary exists keeps falling.
-- Route 9 forward grid.
 - The app race and freestyle runs were measured before F406 and not rerun.
 - Freestyle HUD and timer display, and a scored arena run in the app; the arenas have no player auto-reset (no AI line).
 
@@ -284,6 +283,20 @@ Static analysis, read-only (Ghidra 12.1.4 headless, Capstone 5.0.6); evidence in
 - **Penalty time.** A run's penalty time is `minor × 2.0 + major × 10.0` (0x63C830, called for both cars by 0x644180).
 - **Strings [D].** `touge_round_one_results_table_title` "Round 1", `touge_round_two_results_table_title` "Round 2", `touge_race_results_table_title` "Total Times", `post_race_stats_touge_round_1_info`/`_2_info` "Run 1/2"/"Run 2/2", `post_race_stats_touge_penalty_time` "Penalty Total: [AMOUNT]", `post_race_stats_touge_time_difference_title`.
 
+### Recording of the original [O]
+
+23 December 2026, research copy, Race Day, Pro Touge, Mount Haruna Foothills (`route_7`), Toyota Supra, one full event and most of a second one. A read-only sampler logged the Touge state and both race entries; the pictures were taken at 6 per second ([F1728](../log/F1728.md); private evidence `local/driving/touge-20261223/`).
+
+- **Clock.** Both entry clocks start at the same instant, with the cars at rest; the cars have moved 0.15 m about 0.17 to 0.20 s later. The run time is the clock at the line, so it counts from GO. It is written to record +8 + 8 × run (state +0x18 / +0x20 for the first car). Race Day then shows the player's run 2 time as the layout's best time ("PB").
+- **After a run:** "Finished 2nd" for about 2 s, "Time Difference +16.60" with "Penalty Total: --:--:--" for about 2 s, then the replay by itself; leaving it opens the board. The difference is `+` for the winner too.
+- **Boards.** "Round 1": places `01` and `02`, name with flag, team, vehicle, time, penalty; Continue and View Replay. "Round 2" adds Restart Race. The board waits: nothing moved in 50 s.
+- **Round index.** 0 becomes 1 when Continue leaves the first board, and 4 when the combined scene ends. The pause menu of run 2 has Restart Race and no Restart Leg; it goes back to run 1.
+- **Grid.** The Race Options offer Grid Position. In the event started with Random the player had the rear slot in run 1 and the front slot in run 2; with Front it was the other way round. The four slot positions agree with the port's to 0.04 m.
+- **Penalty.** One contact opened the window; 2.01 s later the car had one minor penalty, and 2.00 s were added to its run time at the line.
+- **HUD.** "RUN 1/2" in place of the lap, TIME, no lap time. Both names stay up. A penalty shows beside the car's name as `+00:02` from the moment it is counted to the end of the run. No split times appear.
+- **Run 2.** From the round's change to GO 6.8 and 6.2 s; after Restart Race 6.8 and 6.7 s.
+- **Combined scene.** The rival on the left, the player on the right; both totals count up together, then "Winner" and "Loser" replace them; then loading, and the Race Day menu.
+
 ### Port
 
 - **Rules** (`grid_tools::touge`): `Settings::load`, `Penalties::{contact, tick, seconds}` as above, `classify` by total time.
@@ -295,8 +308,10 @@ Static analysis, read-only (Ghidra 12.1.4 headless, Capstone 5.0.6); evidence in
 - **App:** `discipline = pro_touge` with one opponent (`settings/pro-touge.ini`, `launchers/Play GRID Pro Touge.cmd`).
   - The race block builds run 2 at start-up: the reverse subroute, the player in the same slot number of that subroute's grid.
   - Hosted Race Day draws one opponent in the selected class and stores the car, livery and driver in the launch profile. Both leg boards retain that identity even when the finishing order changes. Round 1 offers Continue and, when available, Replay. Only Continue after a completed first leg starts the reverse countdown. Round 2 adds Restart Race. Pause, Results and the in-race shortcut restart the whole event from the forward grid, clearing both legs' times and penalties.
+  - The HUD counts runs (`race_osd::main_counter`), keeps both names up and shows a car's penalty beside its name (`race_hud::penalty_tag`; for the player's own car [I]). The second stats page is the time difference (`StatKind::TougeDifference`), blank while the other car still drives [I: in the recording both cars had finished]; place and difference are the leg's (`touge_event::leg_rows`). Race Day offers Grid Position. All from the recording above ([F1728](../log/F1728.md)).
   - Record the accepted lap and best for the current subroute before leaving its board. Replaying a leg cannot commit it again. A cinematic estimate never becomes a recorded lap. See [F1610](../log/F1610.md).
-  - Outside the Race Day two-board path the direct handoff still waits up to 30 s for the other car (AUTHORED) and the existing total table remains available after run 2.
+  - A career event of the player's own team shows the same two leg boards and the combined scene ([F1728](../log/F1728.md)): the original's career flow has the same screens (`c_post_post_race_results_touge_round_1`, `_2`) [D]. Round 1 offers Continue and Replay; the original's Save and Exit there is row 603. An event with a further race goes on to it after the combined scene.
+  - Outside the two-board path (a settings file such as `settings/pro-touge.ini`) the direct handoff still waits up to 30 s for the other car (AUTHORED) and the existing total table remains available after run 2.
 
 ### Results [V]
 

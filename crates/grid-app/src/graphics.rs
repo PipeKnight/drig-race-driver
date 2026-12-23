@@ -450,6 +450,19 @@ impl PostprocessOptions {
     }
 }
 
+/// Saturation of the authored grade (no track grade).
+pub const AUTHORED_SATURATION: f32 = 0.9;
+
+/// Temperature and tint of the authored grade.
+pub fn authored_tint(off: bool) -> (f32, f32) {
+    if off { (0., 0.) } else { (0.012, -0.003) }
+}
+
+/// Bloom of the authored grade.
+pub fn authored_bloom() -> Bloom {
+    Bloom { intensity: 0.04, ..Bloom::NATURAL }
+}
+
 /// Numeric IDs shared by scene settings and the native AA selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -876,9 +889,9 @@ pub fn configure(
         // Authored restrained warm grade; original GRID's LUT is not recovered.
         ColorGrading {
             global: ColorGradingGlobal {
-                temperature: if settings.track_grade || settings.postprocess.no_tint { 0.0 } else { 0.012 },
-                tint: if settings.track_grade || settings.postprocess.no_tint { 0.0 } else { -0.003 },
-                post_saturation: settings.post_saturation_override.unwrap_or(if settings.track_grade { 1.0 } else { 0.9 }),
+                temperature: authored_tint(settings.track_grade || settings.postprocess.no_tint).0,
+                tint: authored_tint(settings.track_grade || settings.postprocess.no_tint).1,
+                post_saturation: settings.post_saturation_override.unwrap_or(if settings.track_grade { 1.0 } else { AUTHORED_SATURATION }),
                 ..default()
             },
             ..default()
@@ -890,10 +903,7 @@ pub fn configure(
         ShadowFilteringMethod::Gaussian,
     ));
     if settings.saved_grade.is_none() && !settings.postprocess.no_bloom {
-        commands.entity(camera).insert(Bloom {
-            intensity: 0.04,
-            ..Bloom::NATURAL
-        });
+        commands.entity(camera).insert(authored_bloom());
     }
     let type2_motion_scale = settings.type2_motion_scale();
     let shutter = settings.motion_shutter.unwrap_or_default();

@@ -174,7 +174,9 @@ mod section_timing;
 mod span_profile;
 mod ground_detail;
 mod ground_effect_assets;
+mod bindings;
 mod input;
+mod input_options;
 mod lean_pieces;
 mod mesh_stream;
 mod mobile;
@@ -198,6 +200,7 @@ mod test_crash_report;
 mod gpu_test_process;
 #[cfg(feature = "dlaa")]
 mod temporal_colour;
+mod temporal_upscale;
 #[cfg(feature = "dlaa")]
 mod thin_motion;
 mod name_tag;
@@ -211,6 +214,7 @@ mod native_glazing;
 mod opaque_conservative_motion;
 mod livery_carousel;
 mod particles;
+mod menu_panel;
 mod pause_menu;
 mod pc_settings;
 mod picture;
@@ -260,6 +264,7 @@ mod suit;
 mod foliage_mips;
 mod fps_counter;
 mod front_end;
+mod front_font;
 mod texture_cache;
 mod speed_advice;
 mod touge_event;
@@ -823,6 +828,11 @@ fn scene_app(
         drive, output.is_some(), drive_ticks.is_some(), headless, collision, research_without_grade);
     let (graphics_choice, grade_choice) =
         picture.choices(ordinary_picture, mobile::enabled(), graphics_choice, grade_choice);
+    let picture_live = ordinary_picture.then_some(picture::Live {
+        flags: graphics.postprocess,
+        tone_flag: graphics.tone_map_override.is_some(),
+        saturation_flag: graphics.post_saturation_override.is_some(),
+    });
     picture.apply_postprocess(ordinary_picture, &mut graphics.postprocess);
     println!("{}", picture.log_line(ordinary_picture));
     graphics.preset = graphics::Preset::for_scene(
@@ -2532,6 +2542,9 @@ fn scene_app(
     )?;
     // After the last use of the liveries' shipped bytes (the masks compare them).
     livery_borders::apply(&mut car, reflection_masks.low_liveries_mut());
+    if let Some(live) = picture_live {
+        app.insert_resource(live);
+    }
     app.insert_resource(body_occlusion)
         .insert_resource(reflection_masks)
         .insert_resource(field)

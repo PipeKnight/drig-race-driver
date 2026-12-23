@@ -853,6 +853,13 @@ mod host {
             #[cfg(target_os = "macos")]
             forward_rumble(world, shown);
             sync_out(world, outer, shown);
+            // PC Settings > Display: from now on screens do not resize it.
+            if let Some(wish) = shown.app.world_mut().remove_resource::<crate::front_end::WindowWish>()
+                && let Some(mut window) = world.get_mut::<Window>(outer)
+            {
+                wish.apply(&mut window);
+                self.fixed = true;
+            }
             self.reveal(world, outer);
             let shown = self.shown.as_mut()?;
             let code = match shown.app.should_exit()? {

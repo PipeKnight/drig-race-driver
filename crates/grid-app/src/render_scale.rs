@@ -633,9 +633,10 @@ enum Upscaler {
 impl Upscaler {
     fn parse(value: &str) -> Result<Self, String> {
         match value.to_ascii_lowercase().as_str() {
-            "bilinear" => Ok(Self::Bilinear),
+            // GSR 2 replaces the image itself (temporal_upscale.rs).
+            "bilinear" | "gsr2" => Ok(Self::Bilinear),
             "gsr" => Ok(Self::Gsr),
-            _ => Err(format!("GRID_UPSCALER needs bilinear or gsr, not {value:?}")),
+            _ => Err(format!("GRID_UPSCALER needs bilinear, gsr or gsr2, not {value:?}")),
         }
     }
 
@@ -703,8 +704,8 @@ impl Filter {
 pub struct SceneDisplay {
     #[texture(0)]
     #[sampler(1)]
-    image: Handle<Image>,
-    filter: Filter,
+    pub(crate) image: Handle<Image>,
+    pub(crate) filter: Filter,
 }
 
 impl From<&SceneDisplay> for Filter {
@@ -787,6 +788,9 @@ fn apply(
         // Native: the 3D camera draws to the window as before.
         if scale.image.take().is_some() {
             commands.entity(camera).insert(RenderTarget::default());
+            if crate::temporal_upscale::enabled() {
+                commands.entity(camera).remove::<crate::temporal_upscale::Owned>();
+            }
             #[cfg(target_os = "macos")]
             commands.entity(camera).remove::<crate::spatial::Spatial>();
             if let Some(display) = scale.display.take() {
@@ -812,6 +816,10 @@ fn apply(
     commands
         .entity(camera)
         .insert(RenderTarget::Image(image.clone().into()));
+    if crate::temporal_upscale::enabled() {
+        let history = crate::temporal_upscale::History::new(image.clone(), screen, &mut images);
+        commands.entity(camera).insert(history);
+    }
     #[cfg(target_os = "macos")]
     if scale.metalfx != Some(crate::settings::MetalFx::Off) {
         let (old, taa) = previous.get(camera).unwrap_or_default();
@@ -1020,6 +1028,9 @@ pub fn install(app: &mut App, profile: &crate::settings::Settings) {
     let shader = Shader::from_wgsl(include_str!("scene_upscale.wgsl"), "grid_scene_upscale.wgsl");
     let _ = app.world_mut().resource_mut::<Assets<Shader>>().insert(UPSCALE_SHADER.id(), shader);
     let upscaler = Upscaler::from_env();
+    if crate::temporal_upscale::enabled() {
+        crate::temporal_upscale::install(app);
+    }
     // MetalFX already returns a window-sized image.
     #[cfg(target_os = "macos")]
     let upscaler = if profile.metalfx == Some(crate::settings::MetalFx::Off) {

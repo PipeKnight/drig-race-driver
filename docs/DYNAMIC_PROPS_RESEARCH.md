@@ -470,6 +470,23 @@ whose +0x416 is clear (`dontCollideWithFixedObjects`; they have no road contacts
 the road by design), and clears +0x224, the linear velocity y; until F817 it cleared +0x214, the
 angular velocity y (JOINTS_RESEARCH "Tyre walls with a static back row").
 
+**Pieces driven through the road in one step [V, AUTHORED] (F1725).** The
+cast from 5 cm above the centre finds no road when one step carries the centre itself further
+under it, and the one-sided road contacts then push the piece on down. Three things do that:
+
+- averaged continuous-sweep responses: at Spa (soak seed 20006, body 51) the road record asks for
+  y −2.796 and two pair records for −3.070 and −3.032; the mean −2.966 is below the road at −2.85.
+  The original averages the same way (B10680, B14550) [D];
+- the position correction: at Donington (seed 20036, body 21) the piece above overlaps by 0.61 m
+  and presses this one 0.25 m under;
+- a route entity box: at Long Beach (seed 19, body 12) a box has two exits of nearly equal depth,
+  0.46 m down and 0.40 to 0.47 m sideways, and the step takes the one down.
+
+`lift_sunk` now also checks whether the step's path, from the centre at its start (+0x2A0) to the
+one at its end (+0x1C0), crosses an upward-facing road triangle from above, and measures the depth
+from that road. A piece that was already below the road before the step is left alone. Whether the
+original loses such pieces is not established.
+
 Detroit demolition derby, 12 stk cars, 12000 ticks, `GRID_SINK_CHECK=0.02 GRID_HANG_CHECK=300`
 (grid-opponent-race):
 

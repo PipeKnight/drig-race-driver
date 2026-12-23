@@ -40,6 +40,7 @@ use bevy_mesh::{
 };
 use bevy_platform::collections::{hash_map::Entry, HashMap};
 use bevy_render::batching::gpu_preprocessing::PreviousInstanceInputUniformBuffer;
+use bevy_render::extract_component::ExtractComponent;
 use bevy_render::impl_atomic_pod;
 use bevy_render::mesh::allocator::{MeshSlabId, MeshSlabs};
 use bevy_render::mesh::morph::{
@@ -355,6 +356,12 @@ fn mark_all_meshes_for_reextraction(
 #[derive(Resource, Deref, DerefMut, Default, Debug, Clone)]
 pub struct ViewKeyCache(HashMap<RetainedViewEntity, MeshPipelineKey>);
 
+/// On a view with [`TemporalJitter`]: its pipelines stay those of the same view
+/// without jitter. The jitter then only moves the projection; the noise of the
+/// stock ambient occlusion and transmission does not vary by frame.
+#[derive(Component, Clone, Copy, Default, ExtractComponent)]
+pub struct JitterKeepsPipelines;
+
 pub fn check_views_need_specialization(
     mut view_key_cache: ResMut<ViewKeyCache>,
     mut dirty_specializations: ResMut<DirtySpecializations>,
@@ -372,7 +379,7 @@ pub fn check_views_need_specialization(
             Has<DeferredPrepass>,
         ),
         Option<&ScreenSpaceTransmission>,
-        Has<TemporalJitter>,
+        (Has<TemporalJitter>, Has<JitterKeepsPipelines>),
         Option<&Projection>,
         Has<DistanceFog>,
         (
@@ -396,7 +403,7 @@ pub fn check_views_need_specialization(
         ssao,
         (normal_prepass, depth_prepass, motion_vector_prepass, deferred_prepass),
         transmission,
-        temporal_jitter,
+        (temporal_jitter, jitter_keeps_pipelines),
         projection,
         distance_fog,
         (has_environment_maps, has_irradiance_volumes),
@@ -422,7 +429,7 @@ pub fn check_views_need_specialization(
             view_key |= MeshPipelineKey::DEFERRED_PREPASS;
         }
 
-        if temporal_jitter {
+        if temporal_jitter && !jitter_keeps_pipelines {
             view_key |= MeshPipelineKey::TEMPORAL_JITTER;
         }
 

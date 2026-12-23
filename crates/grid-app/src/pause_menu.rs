@@ -14,6 +14,7 @@
 //!
 //! AUTHORED presentation: a plain panel instead of the original's animated
 //! `in_game_N_button` glyphs, post-process blur and paused-world camera.
+use crate::menu_panel::{Key, Kind, Line, Look, Owner, Page, Painter, Pointed, Pointer, Prompt};
 use crate::input::{Action, Actions, ShiftQueue};
 use bevy::prelude::*;
 use grid_formats::language::Language;
@@ -241,6 +242,7 @@ pub struct Nav {
     pub select: bool,
     pub back: bool,
     pub button3: bool,
+    pub button4: bool,
 }
 
 /// What the race has to do after a menu step.
@@ -257,11 +259,8 @@ pub enum Command {
     /// `instant_replay`: the last 10 s (docs/REPLAY.md); the menu stays
     /// open underneath and shows again after Replay Exit.
     InstantReplay,
-    /// Options > Video (row 411): open the race front end's Video screen
-    /// over the menu; its Back returns here and saves a change.
-    Video,
-    /// Options > PC Settings (row 423): the front end's PC Settings hub,
-    /// opened and closed as Video.
+    /// Options > PC Settings (rows 411, 423): open the race front end's PC
+    /// Settings over the menu; its Back returns here and saves a change.
     PcSettings,
     /// Options changed (applied at once).
     Apply(Options),
@@ -275,7 +274,7 @@ pub enum Command {
 
 /// Sub-screen rows: (language id, what the row edits).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Field {
+pub(crate) enum Field {
     Effects,
     Speech,
     Music,
@@ -291,12 +290,12 @@ enum Field {
     Hrtf,
 }
 
-const SOUND: [(&str, Field); 3] = [
+pub(crate) const SOUND: [(&str, Field); 3] = [
     ("sound_setup_effects_volume_slider_title", Field::Effects),
     ("sound_setup_speech_volume_slider_title", Field::Speech),
     ("sound_setup_music_volume_slider_title", Field::Music),
 ];
-const SCREEN: [(&str, Field); 5] = [
+pub(crate) const SCREEN: [(&str, Field); 5] = [
     ("osd_options_lap_timer_toggle_title", Field::LapTimer),
     ("osd_options_position_toggle_title", Field::Position),
     ("osd_options_mini_map_toggle_title", Field::MiniMap),
@@ -371,12 +370,12 @@ pub struct PauseMenu {
     /// Retire Race was confirmed; keep the race paused until the overlay is black.
     pub(crate) retiring: bool,
     can_retire_event: bool,
-    /// The Options screen ends with Video (row 411) and PC Settings (row
-    /// 423): the race front end's screens over the pause menu; set while
-    /// that front end exists.
-    pub(crate) video_item: bool,
-    /// The Video screen is up over the menu; the menu waits until it closes.
-    pub(crate) video_open: bool,
+    /// The Options screen ends with PC Settings (rows 411, 423): the race
+    /// front end's screens over the pause menu; set while that front end
+    /// exists.
+    pub(crate) settings_item: bool,
+    /// PC Settings is up over the menu; the menu waits until it closes.
+    pub(crate) settings_open: bool,
     /// The main menu's Options list ([`install_menu_options`]): opened at
     /// Options, whose Back closes it.
     standalone: bool,
@@ -404,8 +403,8 @@ impl PauseMenu {
             darken: None,
             retiring: false,
             can_retire_event: false,
-            video_item: false,
-            video_open: false,
+            settings_item: false,
+            settings_open: false,
             standalone: false,
         }
     }
@@ -427,24 +426,24 @@ impl PauseMenu {
         }
     }
 
-    /// While Options > Video is up the menu takes no input; nor on the frame
+    /// While PC Settings is up the menu takes no input; nor on the frame
     /// its Back closed it (the same press would also leave Options).
-    pub(crate) fn video_waits(&mut self, front_open: bool) -> bool {
-        if !self.video_open {
+    pub(crate) fn settings_waits(&mut self, front_open: bool) -> bool {
+        if !self.settings_open {
             return false;
         }
         if !front_open {
-            self.video_open = false;
+            self.settings_open = false;
         }
         true
     }
 
     /// The main menu's Options list: Sound, Screen (and Advanced on a
-    /// wheel) as in the pause menu, then Video; Back closes it.
+    /// wheel) as in the pause menu, then PC Settings; Back closes it.
     pub fn menu_options(wheel: bool, values: Options) -> Self {
         let mut menu = Self::new(Variant::FreeRace, wheel, false, values);
         menu.standalone = true;
-        menu.video_item = true;
+        menu.settings_item = true;
         menu
     }
 
@@ -633,12 +632,9 @@ impl PauseMenu {
                     return None;
                 }
                 if nav.up || nav.down {
-                    self.options = wrap(self.options, setups.len() + 2 * usize::from(self.video_item), nav.up);
+                    self.options = wrap(self.options, setups.len() + usize::from(self.settings_item), nav.up);
                 }
                 if nav.select && self.options == setups.len() {
-                    return Some(Command::Video);
-                }
-                if nav.select && self.options == setups.len() + 1 {
                     return Some(Command::PcSettings);
                 }
                 if nav.select {
@@ -685,7 +681,104 @@ fn step_percent(v: u8, step: u8, up: bool, lo: u8, hi: u8) -> u8 {
     }
 }
 
-fn change(values: &mut Options, field: Field, up: bool) {
+/// Takes `field`'s value from `from` (PC Settings' Undo and reset to
+/// default).
+pub(crate) fn copy(to: &mut Options, field: Field, from: &Options) {
+    match field {
+        Field::Effects => to.effects = from.effects,
+        Field::Speech => to.speech = from.speech,
+        Field::Music => to.music = from.music,
+        Field::LapTimer => to.lap_timer = from.lap_timer,
+        Field::Position => to.position = from.position,
+        Field::MiniMap => to.minimap = from.minimap,
+        Field::Dials => to.dials = from.dials,
+        Field::SpeedUnit => to.mph = from.mph,
+        Field::Tune(group, which) => to.tunes[group][which] = from.tunes[group][which],
+        Field::Linearity => to.linearity = from.linearity,
+        Field::Speakers => to.speakers = from.speakers,
+        Field::Hrtf => to.hrtf = from.hrtf,
+        Field::MultiTurn => {}
+    }
+}
+
+/// `field`'s language id, or the port's own label.
+pub(crate) fn label(field: Field) -> &'static str {
+    let rows = SOUND_ROWS.iter().chain(&SCREEN).chain(&ADVANCED);
+    rows.into_iter().find(|r| r.1 == field).map_or("", |r| r.0)
+}
+
+/// `field`'s help line in PC Settings (AUTHORED).
+pub(crate) fn help(field: Field) -> &'static str {
+    match field {
+        Field::Effects => "Engines, tyres, collisions and menu sounds.",
+        Field::Speech => "Race engineer, team mate and announcer.",
+        Field::Music => "Menu and replay music.",
+        Field::Speakers => "The speaker layout the race is mixed for. Auto: what the system reports.",
+        Field::Hrtf => "Places sounds around you on headphones. Needs a stereo output.",
+        Field::LapTimer => "The lap and its times.",
+        Field::Position => "Your place in the race.",
+        Field::MiniMap => "The small map of the track.",
+        Field::Dials => "Speed, gear and revs.",
+        Field::SpeedUnit => "Miles or kilometres per hour.",
+        Field::Tune(..) | Field::Linearity | Field::MultiTurn => "",
+    }
+}
+
+/// `field`'s value as text.
+pub(crate) fn value(values: &Options, field: Field, labels: &Labels) -> String {
+    let on = |b: bool| labels.get(if b { "on_off_on" } else { "on_off_off" }).to_owned();
+    match field {
+        Field::Effects => format!("{}%", values.effects),
+        Field::Speech => format!("{}%", values.speech),
+        Field::Music => format!("{}%", values.music),
+        Field::Linearity => format!("{}%", values.linearity),
+        Field::Tune(group, which) => format!("{}%", values.tunes[group][which]),
+        Field::LapTimer => on(values.lap_timer),
+        Field::Position => on(values.position),
+        Field::MiniMap => on(values.minimap),
+        Field::Dials => on(values.dials),
+        Field::SpeedUnit => labels.get(if values.mph { "mph" } else { "kph" }).to_owned(),
+        Field::Speakers => values.speakers.label().into(),
+        Field::Hrtf => on(values.hrtf),
+        Field::MultiTurn => "--".into(),
+    }
+}
+
+/// `field`'s place on its slider, 0..1; `None` for a row without one.
+pub(crate) fn slider(values: &Options, field: Field) -> Option<f32> {
+    let percent = match field {
+        Field::Effects => values.effects,
+        Field::Speech => values.speech,
+        Field::Music => values.music,
+        Field::Linearity => values.linearity,
+        Field::Tune(group, which) => values.tunes[group][which],
+        _ => return None,
+    };
+    Some(f32::from(percent) / 100.)
+}
+
+/// Puts `field`'s slider at `at` (0..1), on its nearest step.
+pub(crate) fn slide(values: &mut Options, field: Field, at: f32) {
+    let on_step = |step: u8| (at.clamp(0., 1.) * 100. / f32::from(step)).round() as u8 * step;
+    match field {
+        Field::Effects => values.effects = on_step(VOLUME_STEP),
+        Field::Speech => values.speech = on_step(VOLUME_STEP),
+        Field::Music => values.music = on_step(VOLUME_STEP),
+        Field::Linearity => values.linearity = on_step(TUNE_STEP),
+        Field::Tune(group, which) => {
+            let [dz, sat] = values.tunes[group];
+            // As `change`: a dead zone stays below its saturation.
+            values.tunes[group] = if which == 0 {
+                [on_step(TUNE_STEP).min(sat.saturating_sub(TUNE_STEP)), sat]
+            } else {
+                [dz, on_step(TUNE_STEP).max((dz + TUNE_STEP).min(100))]
+            };
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn change(values: &mut Options, field: Field, up: bool) {
     match field {
         Field::Effects => values.effects = step_percent(values.effects, VOLUME_STEP, up, 0, 100),
         // Combo boxes wrap (`wrap="true"`): left and right both toggle.
@@ -762,6 +855,7 @@ pub(crate) fn nav(actions: &Actions, repeat: &mut Repeat, dt: f32) -> Nav {
         select: actions.pressed(MenuSelect),
         back: actions.pressed(MenuBack),
         button3: actions.pressed(MenuButton3),
+        button4: actions.pressed(MenuButton4),
     }
 }
 
@@ -790,31 +884,30 @@ impl Labels {
 }
 
 /// What the panel shows: title, subtitle, rows (text, value, enabled,
-/// selected) and the button help line.
+/// selected) and the buttons that work here.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct View {
     pub title: String,
     pub subtitle: String,
     pub rows: Vec<(String, String, bool, bool)>,
+    pub prompts: Vec<Prompt>,
+    /// A help line of the screen's own (event_menu.rs).
     pub help: String,
 }
 
 impl PauseMenu {
     pub fn view(&self, labels: &Labels) -> View {
         let l = |id: &str| labels.get(id).to_owned();
-        let on = |b: bool| l(if b { "on_off_on" } else { "on_off_off" });
         let mut view = View::default();
         // Overlay info items [D]: select, back = "Back", button3 = "Reset Vehicle".
-        let help = |select: bool, back: &str, button3: Option<&str>| {
-            let mut parts = Vec::new();
+        let prompts = |select: bool, back: &str, button3: Option<&str>| {
+            let mut prompts = Vec::new();
             if select {
-                parts.push(format!("Enter/A: {}", l("default_buttontext_select")));
+                prompts.push(Prompt::new(Key::Select, l("default_buttontext_select")));
             }
-            parts.push(format!("Esc/B: {}", l(back)));
-            if let Some(id) = button3 {
-                parts.push(format!("Ctrl/X: {}", l(id)));
-            }
-            parts.join("    ")
+            prompts.push(Prompt::new(Key::Back, l(back)));
+            prompts.extend(button3.map(|id| Prompt::new(Key::Button3, l(id))));
+            prompts
         };
         match self.screen {
             Screen::Main => {
@@ -832,7 +925,7 @@ impl PauseMenu {
                         )
                     })
                     .collect();
-                view.help = help(
+                view.prompts = prompts(
                     true,
                     "pause_return_to_race",
                     self.can_reset.then_some("pause_reset_to_track"),
@@ -853,7 +946,7 @@ impl PauseMenu {
                 .enumerate()
                 .map(|(i, id)| (l(id), String::new(), true, i == self.answer))
                 .collect();
-                view.help = help(true, "default_buttontext_back", None);
+                view.prompts = prompts(true, "default_buttontext_back", None);
             }
             Screen::Sponsors => {
                 view.title = l("pause_sponsor_objectives_screen_title");
@@ -867,7 +960,7 @@ impl PauseMenu {
                         (format!("{} ({kind})", s.name), s.objective.clone(), true, false)
                     })
                     .collect();
-                view.help = help(false, "default_buttontext_back", None);
+                view.prompts = prompts(false, "default_buttontext_back", None);
             }
             Screen::Options => {
                 view.title = l("pause_options_screen_title");
@@ -884,14 +977,11 @@ impl PauseMenu {
                         (l(id), String::new(), true, i == self.options)
                     })
                     .collect();
-                if self.video_item {
-                    // The race front end's Video screen; no language string of its own.
+                if self.settings_item {
                     let chosen = self.options == view.rows.len();
-                    view.rows.push(("Video".into(), String::new(), true, chosen));
-                    let chosen = self.options == view.rows.len();
-                    view.rows.push(("PC Settings".into(), String::new(), true, chosen));
+                    view.rows.push((crate::pc_settings::TITLE.into(), String::new(), true, chosen));
                 }
-                view.help = help(true, "default_buttontext_back", None);
+                view.prompts = prompts(true, "default_buttontext_back", None);
             }
             Screen::Setup(setup) => {
                 view.title = l(match setup {
@@ -905,46 +995,106 @@ impl PauseMenu {
                     .enumerate()
                     .map(|(i, (id, field))| {
                         let value = match field {
-                            Field::Effects => Some(format!("{}%", v.effects)),
-                            Field::Speech => Some(format!("{}%", v.speech)),
-                            Field::Music => Some(format!("{}%", v.music)),
-                            Field::Linearity => Some(format!("{}%", v.linearity)),
-                            Field::LapTimer => Some(on(v.lap_timer)),
-                            Field::Position => Some(on(v.position)),
-                            Field::MiniMap => Some(on(v.minimap)),
-                            Field::Dials => Some(on(v.dials)),
-                            Field::SpeedUnit => Some(l(if v.mph { "mph" } else { "kph" })),
-                            Field::Tune(g, w) => Some(format!("{}%", v.tunes[*g][*w])),
-                            Field::Speakers => Some(speakers_value(v.speakers)),
-                            Field::Hrtf => Some(hrtf_value(v.hrtf, v.speakers, &on)),
-                            _ => None,
+                            Field::Speakers => speakers_value(v.speakers),
+                            Field::Hrtf => hrtf_value(v.hrtf, v.speakers, value(v, Field::Hrtf, labels)),
+                            field => value(v, *field, labels),
                         };
-                        let enabled = value.is_some();
+                        let enabled = *field != Field::MultiTurn;
                         (
                             l(id),
-                            value.unwrap_or_else(|| "--".into()),
+                            value,
                             enabled,
                             i == self.row,
                         )
                     })
                     .collect();
-                view.help = format!(
-                    "Left/Right: change    {}",
-                    help(
-                        false,
-                        "default_buttontext_back",
-                        Some("default_buttontext_undo")
-                    )
-                );
+                view.prompts = vec![
+                    Prompt::new(Key::Change, "Change"),
+                    Prompt::new(Key::Back, l("default_buttontext_back")),
+                    Prompt::new(Key::Button3, l("default_buttontext_undo")),
+                ];
             }
         }
         view
+    }
+
+    /// The view as the shared panel shows it.
+    pub fn page(&self, labels: &Labels) -> Page {
+        let view = self.view(labels);
+        let fields: &[(&str, Field)] = match self.screen {
+            Screen::Setup(setup) => fields(setup),
+            _ => &[],
+        };
+        let selectable = self.screen != Screen::Sponsors;
+        Page {
+            // The setup screens are settings pages; the menu's own lists keep
+            // their look (row 424).
+            look: if fields.is_empty() { Look::Plain } else { Look::Original },
+            title: view.title,
+            question: view.subtitle,
+            lines: view
+                .rows
+                .into_iter()
+                .enumerate()
+                .map(|(i, (label, value, enabled, selected))| Line {
+                    kind: match fields.get(i) {
+                        Some((_, field)) => slider(&self.values, *field).map_or(Kind::Choice, Kind::Slider),
+                        None if selectable => Kind::Button,
+                        None => Kind::Info,
+                    },
+                    label,
+                    value,
+                    note: "",
+                    enabled,
+                    selected,
+                    selectable,
+                })
+                .collect(),
+            prompts: view.prompts,
+            wide: !fields.is_empty() || !selectable,
+            ..default()
+        }
+    }
+
+    /// The pointer chose a line (row 425).
+    fn point(&mut self, line: usize) {
+        let row = match self.screen {
+            Screen::Main => &mut self.main,
+            Screen::Options => &mut self.options,
+            Screen::Setup(_) => &mut self.row,
+            Screen::RetireChoice | Screen::Confirm(_) => &mut self.answer,
+            Screen::Sponsors => return,
+        };
+        if std::mem::replace(row, line) != line {
+            self.sounds.push(grid_tools::hud_audio::Cue::UdlrMove);
+        }
+    }
+
+    /// One frame of the pointer, then of the keys and pad with its clicks.
+    fn take(&mut self, pointed: &Pointed, nav: Nav, actions: &mut Actions) -> Option<Command> {
+        let nav = pointed.merge(nav, actions);
+        if !self.open || self.darken.is_some() {
+            return self.step(nav);
+        }
+        if let Some(line) = pointed.line {
+            self.point(line);
+        }
+        let before = self.values;
+        if let (Some(at), Screen::Setup(setup)) = (pointed.fraction, self.screen) {
+            slide(&mut self.values, fields(setup)[self.row].1, at);
+        }
+        let command = self.step(nav);
+        if command.is_none() && self.values != before {
+            self.sounds.push(grid_tools::hud_audio::Cue::ItemDiscrete);
+            return Some(Command::Apply(self.values));
+        }
+        command
     }
 }
 
 /// The HRTF row's value: on/off, and when that is not what plays now, why (it needs a
 /// stereo output and applies at the next race start; voice_out.rs).
-fn hrtf_value(chosen: bool, speakers: crate::voice_out::Speakers, on: &dyn Fn(bool) -> String) -> String {
+fn hrtf_value(chosen: bool, speakers: crate::voice_out::Speakers, on: String) -> String {
     use grid_tools::speaker_pan::Layout;
     let playing = crate::voice_out::layout() == Layout::Binaural;
     let note = if chosen && speakers == crate::voice_out::Speakers::Mono {
@@ -956,7 +1106,7 @@ fn hrtf_value(chosen: bool, speakers: crate::voice_out::Speakers, on: &dyn Fn(bo
     } else {
         ""
     };
-    format!("{}{note}", on(chosen))
+    format!("{on}{note}")
 }
 
 /// The Speakers row's value, with "(next race)" while the race plays another choice.
@@ -1006,14 +1156,15 @@ pub fn install(app: &mut App, menu: PauseMenu, labels: Labels) {
     app.insert_resource(menu)
         .insert_resource(labels)
         .add_systems(Update, update.before(crate::drive_actions))
-        .add_systems(Update, (spawn, present, veil).chain().after(update))
+        .add_systems(Update, (spawn_veil, present, veil).chain().after(update))
         .add_systems(Update, pause_bloom.after(update));
+    crate::menu_panel::install(app, Owner::Pause);
 }
 
 /// The main menu's Options (row 411): the pause menu's Options list with
-/// its Sound, Screen and Advanced screens and then Video, which opens the
-/// front end's Video screen ([`crate::front_end::install_options`], which
-/// must be installed first). The menu asks for it with
+/// its Sound, Screen and Advanced screens and then PC Settings, the front
+/// end's screens ([`crate::front_end::install_options`], which must be
+/// installed first). The menu asks for it with
 /// [`crate::front_end::FrontEnd::ask_options_list`]. The settings are saved
 /// as in the pause menu and apply at the next race.
 pub fn install_menu_options(app: &mut App, menu: PauseMenu) {
@@ -1021,16 +1172,17 @@ pub fn install_menu_options(app: &mut App, menu: PauseMenu) {
     menu.save_to = Some(crate::settings::data_dir().join("settings.ini"));
     app.insert_resource(menu).add_systems(
         Update,
-        (menu_options_update, spawn, present)
+        (menu_options_update, present)
             .chain()
             .after(crate::front_end::options_update)
             .in_set(crate::front_end::OptionsMenu),
     );
+    crate::menu_panel::install(app, Owner::Pause);
 }
 
 /// Input of the main menu's Options list. The frame the main menu asks
-/// for it only opens it (its Select asked); while Video is up, and on the
-/// frame Video's Back closes it, the list takes no input.
+/// for it only opens it (its Select asked); while PC Settings is up, and on
+/// the frame its Back closes it, the list takes no input.
 fn menu_options_update(
     mut menu: ResMut<PauseMenu>,
     mut front: ResMut<crate::front_end::FrontEnd>,
@@ -1038,7 +1190,9 @@ fn menu_options_update(
     time: Option<Res<Time<Real>>>,
     sink: Option<Res<crate::hud_sound::HudSink>>,
     mut was_open: Local<bool>,
+    mut pointer: Pointer,
 ) {
+    let pointed = pointer.read(Owner::Pause);
     if !menu.open {
         // Closed (by its Back or from outside): the main menu has the input again.
         if std::mem::take(&mut *was_open) {
@@ -1053,7 +1207,7 @@ fn menu_options_update(
         }
         return;
     }
-    if menu.video_waits(front.open) {
+    if menu.settings_waits(front.open) {
         return;
     }
     let dt = time.map_or(0., |t| t.delta_secs());
@@ -1061,16 +1215,12 @@ fn menu_options_update(
     let mut nav = nav(&actions, &mut repeat, dt);
     menu.repeat = repeat;
     nav.pause = false;
-    let command = menu.step(nav);
+    let command = menu.take(&pointed, nav, &mut actions);
     crate::hud_sound::drain(&mut menu.sounds, sink.as_deref());
     match command {
-        Some(Command::Video) => {
-            front.open_video();
-            menu.video_open = true;
-        }
         Some(Command::PcSettings) => {
-            front.open_pc_settings();
-            menu.video_open = true;
+            front.open_settings();
+            menu.settings_open = true;
         }
         Some(Command::Apply(values)) => apply_tunes(&mut actions, &values),
         Some(Command::Save(values, tunes)) => {
@@ -1201,10 +1351,12 @@ pub fn update(
     mut touge: Option<ResMut<crate::touge_event::TougeEvent>>,
     mut drift: Option<ResMut<crate::drift_event::DriftEvent>>,
     mut script: Local<RestartScript>,
+    mut pointer: Pointer,
 ) {
+    let pointed = pointer.read(Owner::Pause);
     // A replay owns the input; after it the menu shows again. The front end
     // owns it before the race. Nothing more after leaving (the fade runs).
-    if menu.video_waits(front.as_ref().is_some_and(|f| f.open)) {
+    if menu.settings_waits(front.as_ref().is_some_and(|f| f.open)) {
         return;
     }
     if replay.as_ref().is_some_and(|r| r.owns_input())
@@ -1261,10 +1413,10 @@ pub fn update(
     let mut nav = nav(&actions, &mut repeat, dt);
     menu.repeat = repeat;
     script.drive(&mut menu, &mut nav, now);
-    menu.video_item = front.is_some();
+    menu.settings_item = front.is_some();
     menu.can_retire_event = post.as_ref().is_some_and(|post| post.has_next_career_race())
         && result_path.as_ref().is_some_and(|path| path.has_next_round());
-    let command = menu.step(nav);
+    let command = menu.take(&pointed, nav, &mut actions);
     // The window checker needs to distinguish an accepted press from its
     // release: a confirmation can use the same key that opened the popup.
     if menu.open {
@@ -1300,18 +1452,11 @@ pub fn update(
         }
         // The race restarts when the darkening ends (top of this system).
         Command::Restart => log("restart_darken"),
-        Command::Video => {
-            if let Some(front) = front.as_mut() {
-                log("video");
-                front.open_video_over_pause();
-                menu.video_open = true;
-            }
-        }
         Command::PcSettings => {
             if let Some(front) = front.as_mut() {
                 log("pc_settings");
-                front.open_pc_settings_over_pause();
-                menu.video_open = true;
+                front.open_settings();
+                menu.settings_open = true;
             }
         }
         Command::ResetCar => {
@@ -1451,16 +1596,6 @@ pub(crate) fn retire_player(driving: &mut crate::Driving, trial: Option<&mut cra
         trial.solo_retired = true;
     }
 }
-#[derive(Component)]
-struct Panel;
-#[derive(Component)]
-struct Title;
-#[derive(Component)]
-struct Subtitle;
-#[derive(Component)]
-struct Row(usize);
-#[derive(Component)]
-struct Help;
 /// The black veil of `restart_darken` ([`PauseMenu::veil`]).
 #[derive(Component)]
 struct Veil;
@@ -1478,10 +1613,7 @@ fn veil(menu: Res<PauseMenu>, mut veils: Query<(&mut BackgroundColor, &mut Visib
     }
 }
 
-/// The longest page: Sponsor Objectives with every sponsor slot filled.
-const ROWS: usize = grid_tools::career::state::SPONSOR_SLOTS;
-
-fn spawn(
+fn spawn_veil(
     mut commands: Commands,
     camera: Query<Entity, With<crate::ViewerCamera>>,
     mut done: Local<bool>,
@@ -1504,119 +1636,11 @@ fn spawn(
         GlobalZIndex(9),
         UiTargetCamera(camera),
     ));
-    let font = |size: f32| TextFont {
-        font_size: FontSize::Px(size),
-        ..default()
-    };
-    commands
-        .spawn((
-            Panel,
-            Node {
-                position_type: PositionType::Absolute,
-                width: percent(100.),
-                height: percent(100.),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0., 0., 0., 0.45)),
-            Visibility::Hidden,
-            GlobalZIndex(10),
-            UiTargetCamera(camera),
-        ))
-        .with_children(|screen| {
-            screen
-                .spawn((
-                    Node {
-                        flex_direction: FlexDirection::Column,
-                        padding: UiRect::all(px(24.)),
-                        row_gap: px(8.),
-                        min_width: px(420.),
-                        max_width: percent(90.),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.025, 0.04, 0.065, 0.92)),
-                ))
-                .with_children(|panel| {
-                    panel.spawn((Title, Text::new(""), font(30.), TextColor(Color::WHITE)));
-                    panel.spawn((
-                        Subtitle,
-                        Text::new(""),
-                        font(18.),
-                        TextColor(Color::srgb(0.75, 0.8, 0.85)),
-                    ));
-                    for i in 0..ROWS {
-                        panel.spawn((Row(i), Text::new(""), font(22.), TextColor(Color::WHITE)));
-                    }
-                    panel.spawn((
-                        Help,
-                        Text::new(""),
-                        font(15.),
-                        TextColor(Color::srgb(0.6, 0.65, 0.7)),
-                    ));
-                });
-        });
 }
 
-#[allow(clippy::type_complexity)]
-fn present(
-    menu: Res<PauseMenu>,
-    labels: Res<Labels>,
-    mut panel: Query<&mut Visibility, With<Panel>>,
-    mut texts: ParamSet<(
-        Query<&mut Text, With<Title>>,
-        Query<&mut Text, With<Subtitle>>,
-        Query<(&Row, &mut Text, &mut TextColor, &mut Node)>,
-        Query<&mut Text, With<Help>>,
-    )>,
-    mut shown: Local<Option<View>>,
-) {
-    for mut visibility in &mut panel {
-        let want = if menu.open && !menu.video_open {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-        if *visibility != want {
-            *visibility = want;
-        }
-    }
-    if !menu.open || menu.video_open {
-        *shown = None;
-        return;
-    }
-    let view = menu.view(&labels);
-    if shown.as_ref() == Some(&view) {
-        return;
-    }
-    for mut text in &mut texts.p0() {
-        text.0.clone_from(&view.title);
-    }
-    for mut text in &mut texts.p1() {
-        text.0.clone_from(&view.subtitle);
-    }
-    for (row, mut text, mut colour, mut node) in &mut texts.p2() {
-        let Some((label, value, enabled, selected)) = view.rows.get(row.0) else {
-            node.display = Display::None;
-            continue;
-        };
-        node.display = Display::Flex;
-        let marker = if *selected { "> " } else { "   " };
-        text.0 = if value.is_empty() {
-            format!("{marker}{label}")
-        } else {
-            format!("{marker}{label}:  {value}")
-        };
-        colour.0 = match (enabled, selected) {
-            (false, _) => Color::srgba(0.6, 0.65, 0.7, 0.45),
-            (true, true) => Color::srgb(1., 0.78, 0.2),
-            (true, false) => Color::WHITE,
-        };
-    }
-    for mut text in &mut texts.p3() {
-        text.0.clone_from(&view.help);
-    }
-    *shown = Some(view);
+fn present(menu: Res<PauseMenu>, labels: Res<Labels>, actions: Option<Res<Actions>>, mut painter: Painter) {
+    let page = (menu.open && !menu.settings_open).then(|| menu.page(&labels));
+    painter.show(Owner::Pause, page, actions.map(|a| a.menu_device()).unwrap_or_default());
 }
 
 #[cfg(test)]
@@ -1723,12 +1747,12 @@ mod tests {
         assert_eq!(shown(&app), (Visibility::Hidden, 0.));
     }
 
-    /// Row 411: in a race with the front end, Options ends with Video, which
-    /// asks for the front end's Video screen; the menu waits while it is up
-    /// and on the frame it closes, then Options works again. Without the
-    /// front end (scripted runs) there is no Video row.
+    /// Rows 411, 423: in a race with the front end, Options ends with PC
+    /// Settings; the menu waits while they are up and on the frame they
+    /// close, then Options works again. Without the front end (scripted
+    /// runs) there is no such row.
     #[test]
-    fn options_video_opens_the_video_screen_mid_race() {
+    fn options_open_pc_settings_mid_race() {
         let labels = Labels::default();
         let mut menu = PauseMenu::new(Variant::FreeRace, false, true, Options::default());
         menu.step(press(|n| n.pause = true));
@@ -1739,44 +1763,60 @@ mod tests {
         assert_eq!(menu.screen, Screen::Options);
         assert_eq!(menu.view(&labels).rows.len(), 2);
         menu.step(press(|n| n.up = true));
-        assert_eq!(menu.options, 1, "two rows wrap without Video");
+        assert_eq!(menu.options, 1, "two rows wrap without PC Settings");
 
-        menu.video_item = true;
+        menu.settings_item = true;
         let rows = menu.view(&labels).rows;
-        assert_eq!(rows.len(), 4);
-        assert_eq!((rows[2].0.as_str(), rows[3].0.as_str()), ("Video", "PC Settings"));
+        assert_eq!((rows.len(), rows[2].0.as_str()), (3, crate::pc_settings::TITLE));
         menu.step(press(|n| n.down = true));
         assert_eq!(menu.options, 2);
-        assert!(menu.view(&labels).rows[2].3, "Video is the chosen row");
-        assert_eq!(menu.step(press(|n| n.select = true)), Some(Command::Video));
-        assert_eq!(menu.screen, Screen::Options);
-        menu.step(press(|n| n.down = true));
+        assert!(menu.view(&labels).rows[2].3, "PC Settings is the chosen row");
         assert_eq!(menu.step(press(|n| n.select = true)), Some(Command::PcSettings));
+        assert_eq!(menu.screen, Screen::Options);
         menu.step(press(|n| n.down = true));
         assert_eq!(menu.options, 0, "PC Settings is the last row");
 
-        menu.video_open = true;
-        assert!(menu.video_waits(true));
-        assert!(menu.video_waits(false), "the closing frame is skipped");
-        assert!(!menu.video_waits(false));
+        menu.settings_open = true;
+        assert!(menu.settings_waits(true));
+        assert!(menu.settings_waits(false), "the closing frame is skipped");
+        assert!(!menu.settings_waits(false));
         menu.step(press(|n| n.back = true));
         assert_eq!(menu.screen, Screen::Main);
     }
 
+    /// Rows 425 and 427: the pointer moves the Sound Setup's sliders and
+    /// applies them, and chooses a confirmation's answer.
+    #[test]
+    fn the_pointer_moves_sliders_and_answers() {
+        let mut actions = Actions::new(crate::input::ActionMap::keyboard(), crate::input::Pads::Off);
+        let mut menu = PauseMenu::new(Variant::FreeRace, false, true, Options::default());
+        menu.open = true;
+        menu.screen = Screen::Setup(Setup::Sound);
+        let page = menu.page(&Labels::default());
+        assert_eq!((page.lines[0].kind, page.lines[3].kind), (Kind::Slider(1.), Kind::Choice));
+        let drag = Pointed { line: Some(2), fraction: Some(0.26), ..default() };
+        let command = menu.take(&drag, Nav::default(), &mut actions);
+        assert!(matches!(command, Some(Command::Apply(v)) if v.music == 30));
+        assert_eq!(menu.take(&drag, Nav::default(), &mut actions), None, "the same step again");
+        menu.screen = Screen::Confirm(Confirm::Restart);
+        let no = Pointed { line: Some(0), nav: press(|n| n.select = true), ..default() };
+        assert_eq!(menu.take(&no, Nav::default(), &mut actions), None);
+        assert_eq!((menu.open, menu.screen), (true, Screen::Main));
+    }
+
     /// Row 411: the main menu's Options list opens at Options with Sound,
-    /// Screen and Video; Sound works as in the pause menu, Video asks for
-    /// the Video screen, and Back closes the list. In the menu app the
+    /// Screen and PC Settings; Sound works as in the pause menu, PC Settings
+    /// asks for its screens, and Back closes the list. In the menu app the
     /// main menu's request opens it, and the list closing releases the
     /// menu.
     #[test]
-    fn main_menu_options_list_has_sound_screen_and_video() {
+    fn main_menu_options_list_has_sound_screen_and_pc_settings() {
         let labels = Labels::default();
         let mut menu = PauseMenu::menu_options(false, Options::default());
         menu.open_options();
         assert_eq!((menu.open, menu.screen), (true, Screen::Options));
         let rows = menu.view(&labels).rows;
-        assert_eq!(rows.len(), 4);
-        assert_eq!((rows[2].0.as_str(), rows[3].0.as_str()), ("Video", "PC Settings"));
+        assert_eq!((rows.len(), rows[2].0.as_str()), (3, crate::pc_settings::TITLE));
         menu.step(press(|n| n.select = true));
         assert_eq!(menu.screen, Screen::Setup(Setup::Sound));
         menu.step(press(|n| n.left = true));
@@ -1786,8 +1826,6 @@ mod tests {
         assert_eq!(menu.screen, Screen::Options);
         menu.step(press(|n| n.up = true));
         assert_eq!(menu.step(press(|n| n.select = true)), Some(Command::PcSettings));
-        menu.step(press(|n| n.up = true));
-        assert_eq!(menu.step(press(|n| n.select = true)), Some(Command::Video));
         menu.step(press(|n| n.back = true));
         assert!(!menu.open, "Back at Options closes the list");
         assert!(menu.sounds.contains(&grid_tools::hud_audio::Cue::ScreenWhooshOut));
@@ -1802,6 +1840,7 @@ mod tests {
         crate::front_end::install_options(
             &mut app,
             crate::front_end::Video::from_settings(&crate::settings::Settings::default()),
+            Default::default(),
         );
         install_menu_options(&mut app, PauseMenu::menu_options(true, Options::default()));
         app.world_mut().resource_mut::<PauseMenu>().save_to = None;
@@ -1811,7 +1850,7 @@ mod tests {
         app.update();
         let menu = app.world().resource::<PauseMenu>();
         assert_eq!((menu.open, menu.screen), (true, Screen::Options));
-        assert_eq!(menu.view(&Labels::default()).rows.len(), 5, "a wheel adds Advanced");
+        assert_eq!(menu.view(&Labels::default()).rows.len(), 4, "a wheel adds Advanced");
         app.update();
         assert!(app.world().resource::<crate::front_end::FrontEnd>().busy());
         app.world_mut().resource_mut::<PauseMenu>().close();

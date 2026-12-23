@@ -8,6 +8,16 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1731](F1731.md) | 2026-12-23 | A docs-only push no longer throws away a passed push gate |
+| [F1730](F1730.md) | 2026-12-23 | Confirm Washington crowd jumps by shifting detail and fade distances separately |
+| [F1729](F1729.md) | 2026-12-23 | Phone: GSR 2 works behind a switch; the whole look holds 30 FPS on Donington, not on Washington |
+| [F1728](F1728.md) | 2026-12-23 | Career Pro Touge leg results |
+| [F1727](F1727.md) | 2026-12-23 | The original's tyre stacks at Long Beach: no piece sinks (capture row 43) |
+| [F1726](F1726.md) | 2026-12-23 | Car hulls are not convex: contacts no longer missed (rows 576, 577) |
+| [F1725](F1725.md) | 2026-12-23 | A loose piece driven through the road in one step is lifted |
+| [F1724](F1724.md) | 2026-12-23 | PC Settings pages |
+| [F1723](F1723.md) | 2026-12-23 | Controls and own keys in PC Settings |
+| [F1722](F1722.md) | 2026-12-23 | Rivals stay in the race at San Francisco and Spa; the avoid leak does not explain close driving |
 | [F1721](F1721.md) | 2026-12-23 | The race manager draws anew every race; Milan compared with ten races of the original |
 | [F1720](F1720.md) | 2026-12-22 | The AI field's start pace matches the original, row 258 |
 | [F1719](F1719.md) | 2026-12-23 | Rivals of the original and the port compared at San Francisco, Milan and the derby |

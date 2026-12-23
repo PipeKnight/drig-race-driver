@@ -19,7 +19,7 @@ measured.
   check in section 5 needs the owner's monitor or an elevated PresentMon run.
 - [O] Variable refresh needs a frame rate a little below the display's maximum; at the maximum,
   `fifo` waits for vsync again and adds a frame of latency. DRIG had no limiter. It now has
-  `[video] fps_limit` and a Frame rate limit row on the Video screen (section 4).
+  `[video] fps_limit` and a Frame rate limit row in PC Settings > Performance (section 4).
 
 ## 2. The swap chain on this PC
 
@@ -55,7 +55,7 @@ in `DirectXUserGlobalSettings` ("Optimizations for windowed games" on).
 - `[video] refresh_pacing`: holds frames to an even share of a fixed refresh (165 Hz: 82.5, 55)
   when they cannot keep up. On a variable refresh display that share is not needed, and it caps
   the rate lower than the frames allow. The default `auto` is off on Windows and Linux, so the
-  owner's PC already runs without it. The Video screen now has a Refresh pacing row for it.
+  owner's PC already runs without it. PC Settings > Performance has a Refresh pacing row for it.
 
 ## 4. The frame rate limit
 
@@ -72,7 +72,7 @@ in `DirectXUserGlobalSettings` ("Optimizations for windowed games" on).
 
 The limit is one more input to the existing pacer: the race and the menus sleep at the end of
 each frame (the `Last` schedule) to the lowest of Android's `refresh_hz` cap, this limit and the
-refresh pace. The Video screen's Frame rate limit row (Off, Below refresh, 30, 60, 72, 90, 100,
+refresh pace. The Frame rate limit row (Off, Below refresh, 30, 60, 72, 90, 100,
 120, 144, 160, 200, 240 FPS) changes it at once and saves it with the other `[video]` keys. Tests:
 `refresh_pace::tests::limit_parse_key_and_rate` and `limit_sleeps_to_the_cap`,
 `front_end::tests::video_screen_cycles_undoes_and_saves` and `fps_limit_and_pacing_save_and_apply`

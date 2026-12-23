@@ -464,6 +464,157 @@ mod tests {
         assert!(checked > 1000, "{checked}");
     }
 
+    /// A rounded car-sized hull (half extents 0.95, 0.65, 2.3): six rings of
+    /// eight points between two poles on the long axis. Like every shipped
+    /// car hull it is not convex:
+    /// two points in five 0.2 m further in.
+    fn car() -> Mesh {
+        let (rings, sides) = (6usize, 8usize);
+        let mut points: Vec<V> = Vec::new();
+        for r in 0..rings {
+            let t = std::f32::consts::PI * (r as f32 + 1.) / (rings as f32 + 1.);
+            for k in 0..sides {
+                let a = std::f32::consts::TAU * (k as f32 + 0.5 * (r % 2) as f32) / sides as f32;
+                let dent = if (r + 3 * k) % 5 < 2 { 0.2 } else { 0. };
+                points.push([(0.95 - dent) * t.sin() * a.cos(), (0.65 - dent) * t.sin() * a.sin(), (dent - 2.3) * t.cos(), 1.]);
+            }
+        }
+        let (first, last) = (points.len(), points.len() + 1);
+        points.push([0., 0., -2.3, 1.]);
+        points.push([0., 0., 2.3, 1.]);
+        let mut faces = Vec::new();
+        for k in 0..sides {
+            let n = (k + 1) % sides;
+            faces.push([first, n, k].map(|v| v as u32));
+            let top = (rings - 1) * sides;
+            faces.push([last, top + k, top + n].map(|v| v as u32));
+            for r in 0..rings - 1 {
+                let (a, b) = (r * sides, (r + 1) * sides);
+                // An odd ring is turned half a side forward.
+                if r % 2 == 0 {
+                    faces.push([a + k, a + n, b + k].map(|v| v as u32));
+                    faces.push([a + n, b + n, b + k].map(|v| v as u32));
+                } else {
+                    faces.push([a + k, b + n, b + k].map(|v| v as u32));
+                    faces.push([a + k, a + n, b + n].map(|v| v as u32));
+                }
+            }
+        }
+        crate::collision_mesh::build(&points, &faces, 0).unwrap()
+    }
+
+    /// 44 even directions (a Fibonacci sphere), like the original's table.
+    fn spread() -> ContactSettings {
+        ContactSettings {
+            margin: 0.02,
+            directions: std::array::from_fn(|i| {
+                let y = 1. - 2. * (i as f32 + 0.5) / 44.;
+                let (r, a) = ((1. - y * y).sqrt(), 2.399_963 * i as f32);
+                [r * a.cos(), y, r * a.sin(), 0.]
+            }),
+        }
+    }
+
+    fn turned(yaw: f32, pitch: f32, origin: [f32; 3]) -> Matrix {
+        let ((s, c), (sp, cp)) = (yaw.sin_cos(), pitch.sin_cos());
+        [[c, 0., -s, 0.], [s * sp, cp, c * sp, 0.], [s * cp, -sp, c * cp, 0.], [origin[0], origin[1], origin[2], 1.]]
+    }
+
+    /// A car always touches what it overlaps. Its hull is not convex, and the
+    /// climbing support search stopped short on it: some overlapping
+    /// poses had no contact, tick after tick. The shapes are the two that
+    /// showed it: Jarama route 1's armco rail 823 (soak seed 20410: the car
+    /// drove into it and was then pushed 1.1 m down through the road) and a
+    /// triangle of Okutama route 2's 100 m high boundary sheet (the car passed
+    /// through it).
+    #[test]
+    fn an_overlapping_car_always_touches_a_long_rail_and_a_high_sheet() {
+        assert!(cube(1.).is_convex());
+        let mesh = car();
+        assert!(!mesh.is_convex());
+        let query = spread();
+        let rail = BoxShape {
+            matrix: [
+                [0.144_488_68, -0.054_498_29, 0.988_004_57, 0.],
+                [0.021_711_983, 0.998_416_4, 0.051_895_77, 0.],
+                [-0.989_268_7, 0.013_960_553, 0.145_439_1, 0.],
+                [262.4828, -8.423_584, -182.072_14, 1.],
+            ],
+            half: [3.279_999, 0.480_000_05, 0.205_004_53],
+            margin: 0.02,
+        };
+        let sheet = [
+            [289.990_66, -0.000_619_515_8, -899.278_93, 1.],
+            [304.001_16, -0.000_619_515_8, -891.2134, 1.],
+            [304.001_16, 99.999_084, -891.2134, 1.],
+        ];
+        // The sheet's plane, and whether a world point of it at height y >= 0
+        // lies inside the triangle.
+        let n = [-0.498_9f32, 0., 0.866_6, 0.];
+        let side = |p: [f32; 3]| n[0] * (p[0] - sheet[0][0]) + n[2] * (p[2] - sheet[0][2]);
+        let inside = |p: [f32; 3]| {
+            let t = (p[0] - sheet[0][0]) / (sheet[1][0] - sheet[0][0]);
+            t < 1. && p[1] > 0. && p[1] < t * 100.
+        };
+        let points: Vec<V> = (0..mesh.point_count()).filter_map(|i| mesh.point(i)).collect();
+        let world = |m: &Matrix, p: V| -> [f32; 3] {
+            std::array::from_fn(|k| p[0] * m[0][k] + p[1] * m[1][k] + p[2] * m[2][k] + m[3][k])
+        };
+        let mut poses = [0; 2];
+        let mut missed = [Vec::new(), Vec::new()];
+        for i in 0..90 {
+            for j in 0..90 {
+                let (yaw, pitch) = (i as f32 * 0.07, (j % 7) as f32 * 0.03 - 0.09);
+                let (u, w) = ((j % 15) as f32 * 0.35 - 2.45, (j / 15) as f32 * 0.5 - 1.25);
+                let m = rail.matrix;
+                let at: [f32; 3] = std::array::from_fn(|k| m[3][k] + u * m[0][k] + w * m[2][k]);
+                let pose = turned(yaw, pitch, at);
+                // A hull point 5 cm inside the rail: they overlap.
+                let deep = points.iter().any(|&p| {
+                    let p = world(&pose, p);
+                    let d = [p[0] - m[3][0], p[1] - m[3][1], p[2] - m[3][2], 0.];
+                    (0..3).all(|k| dot(d, m[k]).abs() < rail.half[k] - 0.05)
+                });
+                if deep {
+                    poses[0] += 1;
+                    if contacts(&mesh, pose, &rail, &query, 16).unwrap().is_empty() {
+                        missed[0].push(format!("yaw {yaw} pitch {pitch} u {u} w {w}"));
+                    }
+                }
+                let depth = j as f32 * 0.05 - 2.25;
+                let foot = [298. + 0.03 * i as f32, 23.9];
+                let z = sheet[0][2] + (foot[0] - sheet[0][0]) * 0.575_67;
+                let at = [foot[0] + depth * n[0], foot[1], z + depth * n[2]];
+                let pose = turned(yaw, pitch, at);
+                // The segment from the centre to a hull point 10 cm past the
+                // plane crosses the triangle: they overlap.
+                let deep = points.iter().any(|&p| {
+                    let p = world(&pose, p);
+                    let (a, b) = (side(at), side(p));
+                    let t = a / (a - b);
+                    a * b < 0. && b.abs() > 0.1 && inside(std::array::from_fn(|k| at[k] + t * (p[k] - at[k])))
+                });
+                if deep {
+                    poses[1] += 1;
+                    let hit = Context::new()
+                        .contact_triangle(&mesh, pose, sheet, 0., [1., 0., 0., 0.], &query)
+                        .unwrap();
+                    match hit.witnesses {
+                        Some([a, b]) => {
+                            let d = sub(a, b);
+                            assert!(dot(d, d) < 9., "sheet yaw {yaw} depth {depth}: {a:?} {b:?}");
+                        }
+                        None => missed[1].push(format!("yaw {yaw} pitch {pitch} depth {depth}")),
+                    }
+                }
+            }
+        }
+        let [r, s] = &missed;
+        eprintln!("overlapping rail and sheet poses {poses:?}, missed {} and {}", r.len(), s.len());
+        assert!(poses.iter().all(|&n| n > 1000), "{poses:?}");
+        assert!(r.is_empty() && s.is_empty(), "{:?} {:?}", r.first(), s.first());
+    }
+
     #[test]
     fn box_faces_follow_the_dominant_local_axis() {
         let b = BoxShape {

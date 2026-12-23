@@ -22,7 +22,7 @@ The worker scratch is 0x570 bytes. Its distance simplex is **0xE0..0x1FF**, not 
 
 ## Behavior retained
 
-The port preserves source adjacency order and the first improving neighbor. A neighbor must improve support by more than the stored approximately 1e-6 threshold. Cached ties retain the earlier entry; largest-simplex-distance ties select the later entry.
+The port preserves source adjacency order and the first improving neighbor. A neighbor must improve support by more than the stored approximately 1e-6 threshold. Cached ties retain the earlier entry; largest-simplex-distance ties select the later entry. The climb is right only on a convex mesh; a car hull is not, and takes the farthest of all points instead (F1726, [BOX_CONTACTS.md](BOX_CONTACTS.md) "Hulls that are not convex").
 
 The world support transform adds **`(w*T + y*Y) + (z*Z + x*X)`**. An initially left-associated expression produced small multi-ULP differences in four of the first five cases. Aligned B43815..B4385E proved the grouping; correcting it made all five complete results exact. No tolerance was widened.
 

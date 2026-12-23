@@ -180,29 +180,25 @@ impl TougeEvent {
         ])
     }
 
-    pub(crate) fn leg_results(
+    pub(crate) fn leg_results(&self, rows: Vec<crate::post_race::Row>) -> Vec<crate::post_race::Row> {
+        leg_rows(rows, self.times[self.run], [0, 1].map(|car| self.penalty_seconds(car)))
+    }
+
+    /// The same rows while the stats pages are up: the leg is not recorded
+    /// yet and the other car may still be driving.
+    pub(crate) fn live_leg_results(
         &self,
-        mut rows: Vec<crate::post_race::Row>,
+        driving: &crate::Driving,
+        rows: Vec<crate::post_race::Row>,
     ) -> Vec<crate::post_race::Row> {
-        use crate::post_race::{Cell, TougeTimes};
-        for row in &mut rows {
-            let penalty = self.penalties[row.car].seconds(&self.settings, self.run);
-            row.touge = Some(TougeTimes::Leg { penalty });
-            if let Some(time) = self.times[self.run].get(row.car).copied().flatten() {
-                row.time = Cell::Total(time + penalty);
-            } else if !matches!(row.time, Cell::Out(..)) {
-                row.time = Cell::Out(grid_tools::race::Out::Retired, 0);
-            }
-        }
-        let order = |row: &crate::post_race::Row| match row.time {
-            Cell::Total(time) => time,
-            _ => f64::INFINITY,
-        };
-        rows.sort_by(|a, b| order(a).total_cmp(&order(b)));
-        for (i, row) in rows.iter_mut().enumerate() {
-            row.position = i + 1;
-        }
-        rows
+        let field = driving.opponents.as_ref();
+        let times = [0, 1].map(|car| field.and_then(|o| o.standings.finished(car)));
+        leg_rows(rows, times, [0, 1].map(|car| self.penalty_seconds(car)))
+    }
+
+    /// The penalty seconds counted for a car (0 the player) in this run.
+    pub(crate) fn penalty_seconds(&self, car: usize) -> f64 {
+        self.penalties[car].seconds(&self.settings, self.run)
     }
 
     fn swap_run(&mut self, driving: &mut crate::Driving) {
@@ -212,6 +208,11 @@ impl TougeEvent {
         std::mem::swap(&mut driving.opponents, &mut other.opponents);
         std::mem::swap(&mut driving.reset_line, &mut other.reset_line);
         std::mem::swap(&mut driving.reset_tracker, &mut other.reset_tracker);
+        // The roster names the drivers of the run on the road only
+        // (`race_screens::install`); both runs have the same field.
+        if let (Some(now), Some(before)) = (&mut driving.opponents, &other.opponents) {
+            now.names.clone_from(&before.names);
+        }
         self.run ^= 1;
     }
 
@@ -289,6 +290,34 @@ impl TougeEvent {
             })
             .collect()
     }
+}
+
+/// The rows of one leg, ordered by its times with the penalties. A car
+/// without a time stands last, as retired.
+pub(crate) fn leg_rows(
+    mut rows: Vec<crate::post_race::Row>,
+    times: [Option<f64>; 2],
+    penalties: [f64; 2],
+) -> Vec<crate::post_race::Row> {
+    use crate::post_race::{Cell, TougeTimes};
+    for row in &mut rows {
+        let penalty = penalties.get(row.car).copied().unwrap_or(0.);
+        row.touge = Some(TougeTimes::Leg { penalty });
+        if let Some(time) = times.get(row.car).copied().flatten() {
+            row.time = Cell::Total(time + penalty);
+        } else if !matches!(row.time, Cell::Out(..)) {
+            row.time = Cell::Out(grid_tools::race::Out::Retired, 0);
+        }
+    }
+    let order = |row: &crate::post_race::Row| match row.time {
+        Cell::Total(time) => time,
+        _ => f64::INFINITY,
+    };
+    rows.sort_by(|a, b| order(a).total_cmp(&order(b)));
+    for (i, row) in rows.iter_mut().enumerate() {
+        row.position = i + 1;
+    }
+    rows
 }
 
 /// The pill after the player's counts went from `before` to `after` in one

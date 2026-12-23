@@ -2,7 +2,7 @@
 
 12 October 2026, Europe/Kiev. `grid_world::collision_mesh::build` reproduces selected whole original `B44E80` on supplied points and triangle indices. This adds the complete mesh topology needed by body shapes: source vertices, opposite-winding unit normals, triangle indices, unique ordered vertex neighbors, incident faces, initial transform/header fields and retained padding. All references are checked relative offsets into owned storage. No captured address is followed.
 
-This is a mesh builder, not contact detection or a convex hull generator. It preserves supplied faces and does not prove that the input is convex, closed or manifold. Source adjustment, allocation, shape registration, broad phase, narrow phase, collision material assignment and barrier response remain separate. The driving runtime still has no geometric body/barrier contacts.
+This is a mesh builder, not contact detection or a convex hull generator. It preserves supplied faces and does not prove that the input is convex, closed or manifold. `Mesh::is_convex` records whether it is, because the port's support search needs to know (F1726, [BOX_CONTACTS.md](BOX_CONTACTS.md) "Hulls that are not convex"). Source adjustment, allocation, shape registration, broad phase, narrow phase, collision material assignment and barrier response remain separate. The driving runtime still has no geometric body/barrier contacts.
 
 ## Original boundary and arithmetic
 

@@ -146,6 +146,35 @@ Test `entity_geometry::a_car_deep_in_a_tyre_wall_is_never_pushed_down` uses the
 recorded hull matrices from both routes. The old triangle path gives downward
 normals there; the new path gives none.
 
+## Hulls that are not convex (F1726)
+
+[V] Soak seed 20410 (Jarama route 1, 9 cars): the car drives into the armco rail `armco_ax5.max`
+(6.56 × 0.96 × 0.41 m) with no contact at all, tick after tick. At tick 1712 the query answers at
+last; by then the shortest way out is 1.1 m straight down, and the car falls through the road.
+Okutama route 2 at 1,822 m (backlog row 576) is the same against a triangle of the 100 m high
+boundary sheet: ticks 118 to 122 overlap by 0.48 to 1.8 m without a contact, then the car is
+through.
+
+Cause: the port gives the car one collision hull, the source points and triangles of
+`collision_main` (row 531), and that hull is not convex on any of the 44 cars, before any dent.
+Dents move its points further. The support search (B43390's climb from neighbour to neighbour) is
+only right on a convex mesh: it stops at a local maximum. Over 400 directions and every start
+point, the climb ends more than 1 mm short in 0.6 to 18 % of the cases, by up to 0.2 m (`tch`) to
+5.1 m (`gtr`). The depth then comes out too small, the shapes still overlap after the move that
+should part them, and the query returns nothing.
+
+Port: `collision_mesh::build` records whether the mesh is convex, and `mesh_support_local` takes
+the farthest of all points (at most 80) when it is not. Convex meshes keep the original's climb.
+The original has the same climb, but it feeds B44E80 small slab pieces, 3 × 3 a car, not one hull
+(row 531) [D]; whether those pieces are convex is not established.
+
+| overlapping poses without a contact, synthetic hull | before | after |
+|---|---:|---:|
+| against the rail (7,053 poses) | 284 | 0 |
+| against the sheet triangle (5,582 poses) | 41 | 0 |
+
+Test: `box_contacts::an_overlapping_car_always_touches_a_long_rail_and_a_high_sheet`.
+
 ## Thin props driven into the ground (seed 12): the road triangles' margin
 
 [V] Reproduced on main 307fe9b: `grid-soak replay` of

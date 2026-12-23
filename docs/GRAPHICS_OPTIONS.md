@@ -102,8 +102,8 @@ crowd = on             # each option overrides the preset
 
 - Keys: `detail`, `multisampling` (`off`, `2xmsaa`, `4xmsaa`, `8xmsaa`), `shadows`, `particles`, `ground_cover` (`off`/`low`/`medium`/`high`, `ultra` for particles), `crowd`, `cloth`, `motion_blur`, `skidmarks` (`on`/`off`), `vehicle_drivers` (`off`..`ultra`), `vehicle_lod` (`low`..`ultra`), `trees` (`low`/`medium`/`high`). Unknown keys or values are refused with the line number.
 - Read at start-up (`scene_args`); a run with a choice prints `graphics_options version=1 detail=... ...`. The CLI's `--aa` and `--ao` still win.
-- The Race Options **Video** screen ([DRIVER_AIDS.md](DRIVER_AIDS.md)) has the original's two rows, Graphics Detail (`pc_gfx_title_overall`) and Advanced (`pc_gfx_goto_adv_screen`). Advanced opens the Advanced Graphics Options list (`pc_gfx_screen_adv_title`) with the mapped options above. Left and right cycle a value; undo restores the screen's starting values; back returns to Video, which saves `[graphics]` with the other keys. Picking a detail level clears the single overrides, as in the original.
-- The Video screen writes `detail` and only the options that differ from the preset; it removes the section when nothing is chosen.
+- PC Settings > Graphics ([SETTINGS.md](SETTINGS.md) "PC Settings pages") has the original's overall detail (`pc_gfx_title_overall`) and, under it, the mapped options above. Left and right cycle a value; undo restores the page's starting values; leaving PC Settings saves `[graphics]` with the other keys. Picking a detail level clears the single overrides, as in the original.
+- The save writes `detail` and only the options that differ from the preset; it removes the section when nothing is chosen.
 
 ## 5. Checks
 
