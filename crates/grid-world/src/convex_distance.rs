@@ -466,6 +466,25 @@ fn mesh_support_local(
             slot = i;
         }
     }
+    // AUTHORED (F1726): the climb below stops at a local maximum of a mesh
+    // that is not convex, and no shipped car hull is convex: from a bad start
+    // it can stop metres short. The penetration depth then came out too
+    // small, the pair still overlapped after the step that should part it,
+    // and it had no contact. The farthest of all points is the support of the
+    // points' convex hull.
+    if !mesh.is_convex() {
+        let mut vertex = 0;
+        let mut score = f32::MIN;
+        for i in 0..mesh.point_count() {
+            let next = dot(local, mesh.point(i).unwrap());
+            if score < next {
+                (vertex, score) = (i, next);
+            }
+        }
+        cache[6] = vertex;
+        cache[slot] = vertex;
+        return Ok(mesh.point(vertex).unwrap());
+    }
     let mut vertex = cache[slot];
     // Mesh::build owns one hierarchy level; adjacency retains source corner order.
     for _ in 0..mesh.point_count() * mesh.point_count() {

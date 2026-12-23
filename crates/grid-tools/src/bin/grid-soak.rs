@@ -538,7 +538,7 @@ impl Run<'_> {
                             .filter_map(|&i| Some((i, snapshot.bodies.get(i)?)))
                         {
                             let w = |o: usize| f32::from_bits(b[o / 4]);
-                            let car = if body < snapshot.cars {
+                            let mut car = if body < snapshot.cars {
                                 let wheels = session.car(body).wheels().map(|w| w.displacement);
                                 let contacts = session
                                     .race
@@ -548,8 +548,6 @@ impl Run<'_> {
                                     });
                                 format!(" contacts={contacts} wheels={wheels:.3?}")
                             } else {
-                                // A prop body's world contacts of the tick:
-                                // other body (s: static), normal, point, depth.
                                 let mut line = String::new();
                                 if let Some(race) = &session.race {
                                     let track = race.multi.cars[0].track();
@@ -571,21 +569,26 @@ impl Run<'_> {
                                             )
                                         );
                                     }
-                                    for (a, o, n, p, pen, _, tokens) in race.multi.contacts_with(body) {
-                                        line += &format!(
-                                            " | {a}-{} n={:.2},{:.2},{:.2} p={:.2},{:.2},{:.2} pen={pen:.3} t={}",
-                                            o.map_or("s".into(), |o| o.to_string()),
-                                            n[0], n[1], n[2], p[0], p[1], p[2],
-                                            if o.is_none() {
-                                                track.shape_name(tokens[1].wrapping_sub(1)).unwrap_or("?").to_string()
-                                            } else {
-                                                format!("{}/{}", tokens[0], tokens[1])
-                                            }
-                                        );
-                                    }
                                 }
                                 line
                             };
+                            // The body's world contacts of the tick: other
+                            // body (s: static), normal, point, depth, shape.
+                            if let Some(race) = &session.race {
+                                let track = race.multi.cars[0].track();
+                                for (a, o, n, p, pen, _, tokens) in race.multi.contacts_with(body) {
+                                    car += &format!(
+                                        " | {a}-{} n={:.2},{:.2},{:.2} p={:.2},{:.2},{:.2} pen={pen:.3} t={}",
+                                        o.map_or("s".into(), |o| o.to_string()),
+                                        n[0], n[1], n[2], p[0], p[1], p[2],
+                                        if o.is_none() {
+                                            track.shape_name(tokens[1].wrapping_sub(1)).unwrap_or("?").to_string()
+                                        } else {
+                                            format!("{}/{}", tokens[0], tokens[1])
+                                        }
+                                    );
+                                }
+                            }
                             println!(
                                 "soak_body tick={} body={body} pos=({:.3},{:.3},{:.3}) v=({:.3},{:.3},{:.3}) w=({:.3},{:.3},{:.3}) up=({:.3},{:.3},{:.3}){car}",
                                 session.total_ticks,
@@ -1051,6 +1054,17 @@ fn command_replay(options: Options, file: &Path) -> Result<i32> {
     let scenario = scenario.ok_or("inputs file lacks the # scenario header")?;
     println!("soak_replay {} steps={}", scenario.header(), steps.len());
     let private = load_private()?;
+    // Without an input the recorded run had, the replay is another run.
+    let available = private.available();
+    for (wanted, present, name) in [
+        (scenario.body_events, available.events, "GRID_BODY_EVENT_PARAMETERS"),
+        (scenario.deformation, available.deformation, "GRID_DEFORMATION_PARAMETERS"),
+        (scenario.characteristics, available.characteristics, "GRID_AI_CHARACTERISTICS"),
+    ] {
+        if wanted && !present {
+            return Err(format!("the recorded run used {name}, which is missing here: the replay would differ").into());
+        }
+    }
     let root = options.root.clone();
     // Reports only when asked for (--out), so a replay never overwrites the original.
     let out = match &options.out {
@@ -1412,6 +1426,9 @@ fn orchestrate(options: Options, name: &str) -> Result<i32> {
             }
             if options.freestyle {
                 command.arg("--freestyle");
+            }
+            if options.keep {
+                command.arg("--keep");
             }
             let mut process = command
                 .stdout(std::process::Stdio::piped())

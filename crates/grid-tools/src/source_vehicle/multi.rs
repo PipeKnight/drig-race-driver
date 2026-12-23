@@ -2574,6 +2574,80 @@ mod tests {
             .unwrap();
     }
 
+    /// A step that carries a piece's centre itself through the road (pressed
+    /// between others, soak seeds 20006 and 20036) is lifted as well; a piece
+    /// that was already below the road before the step is not: it may be under
+    /// a bridge.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS"]
+    fn a_piece_driven_through_the_road_in_one_step_is_lifted() {
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn(|| {
+                let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+                let root = Path::new(&root);
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let table = read("GRID_CONTACT_DIRECTIONS");
+                let events = Some(
+                    crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS"))
+                        .unwrap(),
+                );
+                let route = Route::new("tracks/europe/le_mans/route_0").unwrap();
+                let mut multi =
+                    MultiRuntime::lacetti_on(root, &route, &["slot_00", "slot_01"], &table, events)
+                        .unwrap();
+                multi.enable_dynamic_props(root).unwrap();
+                let props = multi.props.as_mut().unwrap();
+                let wall = le_mans_wall(&props.catalog);
+                props.queue_break(wall);
+                for _ in 0..3 {
+                    multi.tick(&[Controls::default(); 2]).unwrap();
+                }
+                let props = multi.props.as_ref().unwrap();
+                let track = multi.cars[0].track();
+                let mut tested = 0;
+                for rest in props.road_depths(track, multi.bodies()) {
+                    let at = |body: &contact_groups::Body, o: usize| -> [f32; 4] {
+                        std::array::from_fn(|k| f32::from_bits(body[o / 4 + k]))
+                    };
+                    let body = &multi.bodies()[rest.body];
+                    // Pieces that lie on the road, not on others.
+                    if rest.depth < -0.05
+                        || body[0x400 / 4] == contact_groups::ASLEEP
+                        || (body[0x414 / 4] >> 16) & 255 == 0
+                    {
+                        continue;
+                    }
+                    let start = at(body, 0x1c0);
+                    let mut end = start;
+                    end[1] = rest.ground - 0.3;
+                    for through in [true, false] {
+                        let mut bodies = multi.bodies().to_vec();
+                        let b = &mut bodies[rest.body];
+                        grid_world::continuous::apply(b, end).unwrap();
+                        let from = if through { start } else { end };
+                        for (k, v) in from.iter().enumerate() {
+                            b[0x2a0 / 4 + k] = v.to_bits();
+                        }
+                        b[0x224 / 4] = (-5f32).to_bits();
+                        props.lift_sunk(track, &mut bodies, false).unwrap();
+                        let b = &bodies[rest.body];
+                        let (y, v) = (at(b, 0x1c0)[1], f32::from_bits(b[0x224 / 4]));
+                        if through {
+                            assert!(y > rest.ground - 0.01 && v == 0., "body {}: y {y} v {v} {rest:?}", rest.body);
+                        } else {
+                            assert!(y == end[1] && v == -5., "body {}: y {y} v {v}", rest.body);
+                        }
+                    }
+                    tested += 1;
+                }
+                assert!(tested > 0);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
     /// Only a car breaks a prop (0x7C46A0 pairs a car shape's byte 0x17 with
     /// the prop's 0x18; F557): the car driven through the Nürburgring
     /// tyrestack_white 2276 the owner's phone hit, then braked to a stop,

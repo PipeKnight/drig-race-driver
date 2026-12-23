@@ -8,6 +8,9 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1727](F1727.md) | 2026-12-23 | The original's tyre stacks at Long Beach: no piece sinks (capture row 43) |
+| [F1726](F1726.md) | 2026-12-23 | Car hulls are not convex: contacts no longer missed (rows 576, 577) |
+| [F1725](F1725.md) | 2026-12-23 | A loose piece driven through the road in one step is lifted |
 | [F1724](F1724.md) | 2026-12-23 | PC Settings pages |
 | [F1723](F1723.md) | 2026-12-23 | Controls and own keys in PC Settings |
 | [F1722](F1722.md) | 2026-12-23 | Rivals stay in the race at San Francisco and Spa; the avoid leak does not explain close driving |

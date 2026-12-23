@@ -5,7 +5,9 @@
 //! - the bounds of the tyre node 0x2A + i (the wheel node when the tyre is
 //!   deflated, car +22E0 + i) give a cylinder about the axle (9A8BB0: radius
 //!   half the Z extent, half length half the X extent, shell 0.02);
-//! - mass = box volume x 600 (CE5C1C), at most 0.015 (CB5068) x car +15A0;
+//! - density 600 (CE5C1C), scaled down so that the bounding box weighs at most
+//!   0.015 (CB5068) x car +15A0; the body's mass is that density times the
+//!   cylinder with its shell (a little more than the cap for a wide tyre);
 //! - the body starts with the car's angular velocity and its velocity at the
 //!   node (A69820, A697C0); 9DB0E0 then adds the part's kick (+30) and spin
 //!   (+40), both car-frame vectors (car +15E0.. rows).
@@ -344,8 +346,13 @@ mod tests {
         };
         let motion = translation([0.; 3]);
         let s = spawn(&nodes(), 2, false, &car, &motion, 50., [0.; 3]).unwrap();
-        // 0.2 x 0.62 x 0.62 x 600 = 46 kg, capped at 0.015 x 1140.
-        assert!((s.spec.mass - 17.1).abs() < 1e-4);
+        // 0.2 x 0.62 x 0.62 x 600 = 46 kg, so the density is scaled to a box of
+        // 0.015 x 1140 = 17.1 kg; the cylinder with its shell is 0.33 x 0.24.
+        let density = 17.1 / (0.2 * 0.62 * 0.62);
+        let mass = density * std::f32::consts::PI * 0.33 * 0.33 * 0.24;
+        assert!((s.spec.mass - mass).abs() < 1e-3, "{} {mass}", s.spec.mass);
+        assert!((s.spec.inertia[1] - mass * 0.33 * 0.33 / 2.).abs() < 1e-3);
+        assert!((s.spec.body.forward_air_resistance[0] - 0.171).abs() < 1e-5);
         let crate::dynamic_props::Primitive::Cylinder { radius, height } = s.spec.shapes[0].primitive else {
             panic!("a cylinder");
         };
@@ -363,7 +370,21 @@ mod tests {
         let moved = spawn(&nodes(), 2, false, &shifted, &motion, 50., [0.; 3]).unwrap();
         assert!((moved.spec.pose[3][1] - (0.31 - 0.39)).abs() < 1e-6);
         let deflated = spawn(&nodes(), 2, true, &car, &motion, 0., [0.; 3]).unwrap();
-        assert!(deflated.spec.mass < s.spec.mass + 1e-6);
+        let crate::dynamic_props::Primitive::Cylinder { radius, .. } = deflated.spec.shapes[0].primitive else {
+            panic!("a cylinder");
+        };
+        assert!((radius - 0.25).abs() < 1e-6, "the bare wheel's radius");
+    }
+
+    /// The two front wheels a Lacetti lost at Long Beach in the original
+    /// (log: capture row 43): 17.52 kg, inertia 0.9247 and 0.6016.
+    #[test]
+    fn a_lost_lacetti_wheel_has_the_recorded_mass_and_inertia() {
+        let s = crate::dynamic_props::PieceSpec::loose_wheel(0.3049, 0.268, 17.1, rows(&identity()))
+            .unwrap();
+        assert!((s.mass - 17.52).abs() < 0.05, "{}", s.mass);
+        assert!((s.inertia[1] - 0.9247).abs() < 0.005, "{:?}", s.inertia);
+        assert!((s.inertia[0] - 0.6016).abs() < 0.005, "{:?}", s.inertia);
     }
 
     #[test]

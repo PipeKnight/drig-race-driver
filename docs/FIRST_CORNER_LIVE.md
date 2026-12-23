@@ -173,7 +173,7 @@ The launch gap of section 3 was the missing AI traction control 0x77AA10
   scans, `world-*.json`, `shots/`, `user-before*`), decoded and compared in this worktree's
   `local/firstcorner/` (`launch.py`, `live2/`).
 - Setup: Race Day, Touring Cars, Chevrolet Lacetti, Normal, grid Back, 3 laps; each 60 s from a
-  restart. Spa replaces the planned Jarama route 1: **Touring Cars does not offer Jarama**. Its
+  restart. Spa replaces the planned Jarama route 1: **Touring Cars did not offer Jarama** (on 2026-12-23 it did, F1727). Its
   locations are Okutama, Detroit, Washington, Spa, Milan, Nürburgring, Donington, Le Mans,
   Yokohama and Shibuya.
 - Frame rate: unlocked. World +0x7C8 was 6.1–7.4 ms; the median step after the go was 6.3 ms

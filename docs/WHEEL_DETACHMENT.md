@@ -143,7 +143,11 @@ Decompilations of 9D9F80, 9A8BB0, 9DC270, 7E9D60, 9B9A90 and 9BA2B6 (entry 9B9DA
 
 - Size: the node bounds (min, max) in car-model space. 9DB0E0 is called with `param_5` = 0 for a detached
   part, so the density is 600 (CE5C1C); mass = (Δx Δy Δz) × 600, capped at car +15A0 × 0.015 (CB5068).
-  For the shipped tyres the box is about 0.2 × 0.62 × 0.62 m (46 kg), so the cap decides: 17.1 kg.
+  Every shipped tyre's box is heavier than that, so the cap decides: 17.1 kg for the box of a Lacetti's tyre.
+  9D9F80 reaches the cap by scaling the density it hands to the shape builder, so a wheel's own mass is that
+  density times the cylinder with its shell, π (r + 0.02)² (h + 0.04), and its inertia is that solid
+  cylinder's. [V] Two Lacetti wheels in the running game: 17.52 kg, 0.925 about the axle, 0.602 across
+  (F1727). The air resistance keeps the box mass. A panel's rounded box fills the bounds, so it weighs the cap.
 - Shape, 9A8BB0: a cylinder of radius (zmax − zmin) / 2 and half-length (xmax − xmin) / 2 about the axle,
   shell 0.02 (CB0934), material D17150 "TYRE" (D17158 when car +BA4).
 - Descriptor written by 9D9F80 for A742E0 (offsets in the descriptor at esp+0xC0): mass; 0x60 = 0 (inertia
@@ -171,7 +175,7 @@ Decompilations of 9D9F80, 9A8BB0, 9DC270, 7E9D60, 9B9A90 and 9BA2B6 (entry 9B9DA
 - `grid_tools::loose_wheel` (new): `WheelNodes::read` (LOD0 `_tyre_` and `_wheel_` joint bounds from
   `<car>_highLOD.pssg`), `spawn` (size, mass cap, pose, point velocity, kick and spin), `kick` (the 9DC270
   formula with a seeded LCG in place of the CRT rand, AUTHORED), `wheel_motion`.
-- `grid_tools::dynamic_props`: `PieceSpec::loose_wheel` (the descriptor above; a solid cylinder's inertia,
+- `grid_tools::dynamic_props`: `PieceSpec::loose_wheel` (the descriptor above; mass and inertia of the solid cylinder with its shell,
   the shape a twelve-sided prism like every port cylinder), `PropWorld::add_wheel`, `wheels`,
   `wheel_poses`. The wheel is a body of the same world as the route pieces, so the existing contact paths
   give it the road (packed triangles, margin 0.02), prop boxes, pieces and every car, the wheel's own car
@@ -282,8 +286,8 @@ Release, cargo/rustc 1.99.0. Outputs in this worktree's private `local/wheel-bod
   and half-length from the tyre bounds, axle along X, point velocity, the +1630 offset, the deflated tyre
   falls back to the wheel node), `the_kick_needs_an_active_impact_and_is_seeded`; grid-app
   `a_lost_wheel_is_drawn_at_its_body_and_falls_back_to_the_flight`.
-- Asset, `source_vehicle::wheel_detach`: after the loss the world has one wheel body of 0.015 × car mass
-  (17.1 kg) that starts within 0.15 m of the hub; over the next 4 s it stays finite, its centre stays more
+- Asset, `source_vehicle::wheel_detach`: after the loss the world has one wheel body (the cap's density times its
+  cylinder) that starts within 0.15 m of the hub; over the next 4 s it stays finite, its centre stays more
   than 0.05 m above the road under it (lowest 0.26-0.35 m, the tyre radius is 0.31 m) and it ends more than
   1 m from the car. Both cars, all four circuits:
 
@@ -336,6 +340,8 @@ Release, cargo/rustc 1.99.0. Outputs in this worktree's private `local/wheel-bod
 - The caliper body starts inside its wheel's cylinder and both bodies collide, so the wheel is pushed
   out. The original's filters let that pair collide too (collision layers, section 5); whether its
   caliper also starts inside the wheel is not checked against the running game (row 309).
-- No comparison with the running game, also for the wheel body's flight. Two AI cars in twelve lose a wheel in a two-lap Donington race
+- One comparison with the running game (F1727): a 36 m/s hit into a wall took both front wheels off; they
+  rolled upright at a centre height of 1.84 to 1.87 m, one of them still at 7.8 m/s after 4 s. The launch was
+  in slow motion and the port was not run through the same hit. Two AI cars in twelve lose a wheel in a two-lap Donington race
   (section 4); whether the original loses wheels as often is not checked.
 - Ride height of the bare corner (section 4 [I]) against the original.

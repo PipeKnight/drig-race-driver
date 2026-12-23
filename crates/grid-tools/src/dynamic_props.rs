@@ -250,6 +250,40 @@ pub struct PropHit {
     pub impact: f32,
 }
 
+/// How far above a piece's centre its road cast starts (m): a higher start
+/// hits the ledges of walls a piece leans on (F564).
+const ROAD_CAST_LIFT: f32 = 0.05;
+/// A step shorter than this (m) cannot carry a centre from above the road to
+/// more than [`ROAD_CAST_LIFT`] below it, so it is not tested.
+const CROSSING_STEP: f32 = 0.01;
+
+/// The height of the road at `centre` when the committed step of `body`
+/// carried its mass centre down through an upward-facing road triangle: the
+/// triangle's plane there. The step runs from +0x2A0 to +0x1C0.
+fn crossed_road(track: &Track, body: &contact_groups::Body, centre: [f32; 4]) -> Option<f32> {
+    let at = |o: usize| -> [f32; 3] { std::array::from_fn(|k| f(body, o + 4 * k)) };
+    let (from, to) = (at(0x2a0), at(0x1c0));
+    let d: [f32; 3] = std::array::from_fn(|k| to[k] - from[k]);
+    if d.iter().map(|v| v * v).sum::<f32>() < CROSSING_STEP * CROSSING_STEP {
+        return None;
+    }
+    let mut cache = grid_world::rectangle_cull::Cache::default();
+    let start = from[1] + ROAD_CAST_LIFT;
+    let hit = track
+        .query([from[0], start, from[2], 1.], [to[0], to[1], to[2], 1.], &mut cache)
+        .ok()?
+        .hit?
+        .contact;
+    let (n, t) = (hit.normal, hit.fraction);
+    // From above, through a surface that is ground rather than a wall.
+    let down = d[0] * n[0] + (to[1] - start) * n[1] + d[2] * n[2] < 0.;
+    if n[1] < 0.5 || !down {
+        return None;
+    }
+    let point = [from[0] + t * d[0], start + t * (to[1] - start), from[2] + t * d[2]];
+    Some(point[1] - (n[0] * (centre[0] - point[0]) + n[2] * (centre[2] - point[2])) / n[1])
+}
+
 /// [`PropWorld::road_depths`]: one body's hull bottom against the road.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RoadDepth {
@@ -1220,21 +1254,33 @@ fn piece_body(
 impl PieceSpec {
     /// The detached wheel's debris body (9D9F80 for wheel parts 0x2A..0x31):
     /// a cylinder (9A8BB0) about local Y, at world `pose`, with the 0.02
-    /// shell, the given mass, a solid cylinder's inertia [I: the
-    /// constructor derives it from the shape when no tensor is supplied] and
-    /// 9D9F80's body words: angular damping 0.2, air resistance 0.01 x mass,
+    /// shell. `bounds_mass` is the capped mass of the node's bounding box:
+    /// 9D9F80 scales the density to that cap and builds the shape from it, so
+    /// the body weighs that density times the cylinder with its shell, and has
+    /// that solid cylinder's inertia (measured: 17.52 kg for a 17.10 kg cap).
+    /// 9D9F80's body words: angular damping 0.2, air resistance 0.01 x
+    /// `bounds_mass`,
     /// no linear damping, stationary 0.1, no wake-up force, turn-off time 1,
     /// gravity scale 1, unbounded velocities.
-    pub fn loose_wheel(radius: f32, height: f32, mass: f32, pose: Matrix) -> Result<Self, Error> {
-        if ![radius, height, mass]
+    pub fn loose_wheel(
+        radius: f32,
+        height: f32,
+        bounds_mass: f32,
+        pose: Matrix,
+    ) -> Result<Self, Error> {
+        if ![radius, height, bounds_mass]
             .iter()
             .all(|v| v.is_finite() && *v > 0.)
         {
             return Err(Error("invalid loose wheel shape"));
         }
         let primitive = Primitive::Cylinder { radius, height };
-        let side = mass * (3. * radius * radius + height * height) / 12.;
-        let air = mass * f32::from_bits(0x3c23_d70a); // 0.01 (CB0DE4)
+        let shell = f32::from_bits(0x3ca3_d70a); // 0.02 (CB0934, 9A8BB0)
+        let (r, h) = (radius + shell, height + 2. * shell);
+        let mass = bounds_mass * (std::f32::consts::PI * r * r * h)
+            / (4. * radius * radius * height);
+        let side = mass * (3. * r * r + h * h) / 12.;
+        let air = bounds_mass * f32::from_bits(0x3c23_d70a); // 0.01 (CB0DE4)
         let body = physparams::Body {
             sphericalise: 0.,
             spherical_radius: 1.,
@@ -1257,13 +1303,13 @@ impl PieceSpec {
             anchor: String::new(),
             pose,
             mass,
-            inertia: [side, mass * radius * radius * 0.5, side],
+            inertia: [side, mass * r * r * 0.5, side],
             body,
             limit: f32::MAX,
             // The lost wheel keeps its prism (FIDELITY_BACKLOG row 24).
             shapes: vec![PieceShape::new(
                 primitive,
-                f32::from_bits(0x3ca3_d70a), // 0.02 (CB0934, 9A8BB0)
+                shell,
                 false,
                 None,
             )?],
@@ -1291,6 +1337,7 @@ impl PieceSpec {
             return Err(Error("invalid loose panel shape"));
         }
         let mut spec = Self::loose_wheel(1., 1., mass, pose)?;
+        spec.mass = mass;
         let primitive = Primitive::Box(size);
         let outer = size.map(|v| v + 2. * shell);
         let [x, y, z] = outer.map(|v| v * v);
@@ -2289,14 +2336,22 @@ impl PropWorld {
     /// leans on). Positive is below the road; pieces with no road under
     /// them are skipped.
     pub fn road_depths(&self, track: &Track, bodies: &[contact_groups::Body]) -> Vec<RoadDepth> {
-        self.depths(track, bodies, false)
+        self.depths(track, bodies, false, false)
     }
 
     /// [`Self::road_depths`], with `parallel` in one run of pieces per
     /// compute thread (F568). Each cast is vertical, so the rectangle-cull
     /// cache's plane order cannot change a result and a cache per piece gives
-    /// the same depths as one shared cache.
-    fn depths(&self, track: &Track, bodies: &[contact_groups::Body], parallel: bool) -> Vec<RoadDepth> {
+    /// the same depths as one shared cache. With `stepped`, `bodies` have just
+    /// taken a step, and the cast of one whose centre went down through the
+    /// road in it starts above that road ([`crossed_road`]).
+    fn depths(
+        &self,
+        track: &Track,
+        bodies: &[contact_groups::Body],
+        parallel: bool,
+        stepped: bool,
+    ) -> Vec<RoadDepth> {
         let parts = self.parts();
         // Memo keys of `parts` (pieces, then lost wheels, which are not kept).
         let keys: Vec<Option<(usize, usize)>> = self
@@ -2359,7 +2414,11 @@ impl PropWorld {
                 };
                 Some(low.min(l))
             })?;
-            let (start, end) = (centre[1] + 0.05, centre[1] - 100.);
+            let crossed = (stepped && !asleep(&bodies[body]))
+                .then(|| crossed_road(track, &bodies[body], centre))
+                .flatten();
+            let top = crossed.map_or(centre[1], |road| road.max(centre[1]));
+            let (start, end) = (top + ROAD_CAST_LIFT, centre[1] - 100.);
             let hit = track
                 .query([centre[0], start, centre[2], 1.], [centre[0], end, centre[2], 1.], &mut cache)
                 .ok()
@@ -2406,6 +2465,10 @@ impl PropWorld {
     /// AUTHORED (see [`SINK_TOLERANCE`]): lift every live piece and wheel
     /// that collides with fixed geometry and whose hull ends the step more than the tolerance below the road under
     /// its centre back to that tolerance, and stop it moving further down.
+    /// This holds also when the step carried the centre itself through the
+    /// road ([`crossed_road`]): a thin piece between others can be driven
+    /// half a metre down at once, and the one-sided road then pushes it
+    /// further down (F1725).
     /// Call after each committed step, after [`Self::hold_lost`]. With
     /// `parallel` the depths come from the compute pool (same values).
     pub fn lift_sunk(
@@ -2414,7 +2477,7 @@ impl PropWorld {
         bodies: &mut [contact_groups::Body],
         parallel: bool,
     ) -> Result<(), Error> {
-        for d in self.depths(track, bodies, parallel) {
+        for d in self.depths(track, bodies, parallel, true) {
             // A body that does not collide with fixed geometry (a joint's
             // `dontCollideWithFixedObjects`, 0xA69560) is meant to pass into
             // the road; the solver never pushes it out either (F817).

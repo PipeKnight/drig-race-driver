@@ -206,6 +206,9 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1727](log/F1727.md) | 2026-12-23 | The original's tyre stacks at Long Beach: no piece sinks (capture row 43) |
+| [F1726](log/F1726.md) | 2026-12-23 | Car hulls are not convex: contacts no longer missed (rows 576, 577) |
+| [F1725](log/F1725.md) | 2026-12-23 | A loose piece driven through the road in one step is lifted |
 | [F1724](log/F1724.md) | 2026-12-23 | PC Settings pages |
 | [F1723](log/F1723.md) | 2026-12-23 | Controls and own keys in PC Settings |
 | [F1722](log/F1722.md) | 2026-12-23 | Rivals stay in the race at San Francisco and Spa; the avoid leak does not explain close driving |
@@ -263,9 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1670](log/F1670.md) | 2026-12-22 | Short gpu runs pass an exclusive run that waits for builds |
 | [F1669](log/F1669.md) | 2026-12-22 | A hanging test is stopped after ten minutes by nextest |
 | [F1668](log/F1668.md) | 2026-12-22 | Builds and tests ran on the efficiency cores: full-speed watcher, quiet mode, gpu yield |
-| [F1667](log/F1667.md) | 2026-12-22 | Race progress follows the route's gates |
-| [F1666](log/F1666.md) | 2026-12-22 | push_main numbers backlog rows, merges symbols.tsv and keeps the queue place |
-| [F1665](log/F1665.md) | 2026-12-22 | Reused car copies give no gain in the staged step and contact force |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -93,12 +93,19 @@ fn lose_front_left(stem: &str, route: &str) {
     assert_eq!(wheels.len(), 1);
     let loose = wheels[0].clone();
     assert_eq!((loose.car, loose.wheel), (0, 2));
+    // The bounding box weighs the cap, the cylinder with its shell a little
+    // more (17.52 kg in the original against a cap of 17.10).
     let cap = 0.015 * f(&car, 0x15a0);
-    assert!(
-        (loose.spec.mass - cap).abs() < 1e-3,
-        "mass {} cap {cap}",
-        loose.spec.mass
-    );
+    let mass = loose.spec.mass;
+    let crate::dynamic_props::Primitive::Cylinder { radius: r, height: h } =
+        loose.spec.shapes[0].primitive
+    else {
+        panic!("a cylinder");
+    };
+    let volume = std::f32::consts::PI * (r + 0.02).powi(2) * (h + 0.04);
+    let expected = cap * volume / (4. * r * r * h);
+    assert!((mass - expected).abs() < 1e-3, "mass {mass} expected {expected} r {r} h {h}");
+    eprintln!("lost wheel {mass:.3} kg, inertia {:?}, r {r} h {h}", loose.spec.inertia);
     let wheel_at = |car: &Runtime| crate::dynamic_props::body_pose(&car.bodies()[loose.body])[3];
     let start = wheel_at(&car);
     let gap = (0..3)

@@ -48,7 +48,8 @@ overrides `--cars N`, `--route tracks/...`, `--ticks N`, `--grid-position P`,
 ignores race progress), `--keep` (keep the inputs of passing runs). `GRID_SOAK_TRACE=N` prints one player sample every N ticks.
 `GRID_SOAK_TRACE_BODY=I,J..[:FROM]` prints world bodies I, J.. (cars first, then
 pieces) every tick from session tick FROM: position, velocity, angular velocity,
-the up row and, for cars, the body-contact count and wheel displacements. A
+the up row and, for cars, the body-contact count, the wheel displacements and the
+world contacts with their shapes. A
 one-tick jump in position and orientation with little velocity is the signature of
 a contact with a wrong normal (F342). For a prop piece or lost wheel it adds what
 presses it (`pressed` at its spawn pose, `now` at its current pose) and each of its
@@ -186,6 +187,10 @@ too). A scenario fails on the first of:
 
 Failures are grouped by kind plus error text with numbers replaced by `#` and a
 trailing `(detail)` removed.
+
+`grid-soak replay` refuses inputs recorded with body events, deformation or AI
+characteristics when that data file is not set here: without it the run is a
+different race and can pass by accident.
 
 ## Replaying owner playtests
 
