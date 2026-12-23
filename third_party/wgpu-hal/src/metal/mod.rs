@@ -630,7 +630,7 @@ impl crate::Queue for Queue {
                     // history and captures no borrowed or thread-local data.
                     unsafe { texture.drawable.addPresentedHandler(block2::RcBlock::as_ptr(&block)) };
                     let now = objc2_quartz_core::CACurrentMediaTime();
-                    let times = history.lock();
+                    let mut times = history.lock();
                     times.deadline(id, now)
                 });
                 #[cfg(target_os = "macos")]

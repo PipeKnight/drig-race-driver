@@ -2,22 +2,32 @@
 // The render thread normally has frame k-2 back when it presents frame k.
 // Do not extrapolate across a missing callback or a display stall.
 #[derive(Default)]
-pub(super) struct History([Option<(usize, f64)>; 4]);
+pub(super) struct History {
+    displayed: [Option<(usize, f64)>; 4],
+    requested: Option<(usize, f64)>,
+}
 
 impl History {
     pub(super) fn record(&mut self, id: usize, time: f64) {
-        let slot = &mut self.0[id % 4];
+        let slot = &mut self.displayed[id % 4];
         if slot.is_none_or(|(old, _)| old < id) {
             *slot = Some((id, time));
         }
     }
 
     fn timestamp(&self, id: usize) -> Option<f64> {
-        let (key, time) = self.0[id % 4]?;
+        let (key, time) = self.displayed[id % 4]?;
         (key == id && time > 0.0 && time.is_finite()).then_some(time)
     }
 
-    pub(super) fn deadline(&self, id: usize, now: f64) -> Option<f64> {
+    pub(super) fn deadline(&mut self, id: usize, now: f64) -> Option<f64> {
+        let target = self.next_target(id, now);
+        // An untimed present breaks the chain, including after a stall.
+        self.requested = target.map(|time| (id, time));
+        target
+    }
+
+    fn next_target(&self, id: usize, now: f64) -> Option<f64> {
         let before = self.timestamp(id.checked_sub(3)?)?;
         let last = self.timestamp(id - 2)?;
         let interval = last - before;
@@ -33,6 +43,19 @@ impl History {
             return (last < recent && recent <= now && now < target).then_some(target);
         }
 
+        // The last confirmed frame is normally k-2. Recomputing both
+        // deadlines independently from that delayed signal can repeat
+        // alternating 12.5 and 20.83 ms intervals on ProMotion. Advance
+        // consecutive requests by one period, bounded by the actual display.
+        let pair = last + 2.0 * PERIOD - SLACK;
+        if let Some((_, requested)) = self.requested.filter(|(prior, _)| *prior == id - 1) {
+            let predicted = requested + PERIOD;
+            let target = predicted.clamp(pair - PERIOD * 0.25, pair + PERIOD * 0.25);
+            // The positive quarter-period bound allows up to 36.8 ms lead.
+            return (target > now && target < now + 0.038).then_some(target);
+        }
+
+        // Without an adjacent request, bootstrap from displayed times.
         // G497: break a one/three-refresh oscillation at 120 Hz.
         let three_refreshes = (interval - 1.5 * PERIOD).abs() < SLACK;
         let alternating = three_refreshes
@@ -51,7 +74,7 @@ impl History {
         } else {
             (PERIOD - interval).clamp(-0.25 * PERIOD, 0.0)
         };
-        let target = last + 2.0 * PERIOD - SLACK + correction;
+        let target = pair + correction;
         // A fast GPU can submit more than 26 ms early. Dropping the
         // deadline here lets k race ahead of the pair. Since last <= now
         // and the small jitter term is bounded, lead stays below 34 ms.
@@ -62,6 +85,64 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn consecutive_requests_advance_by_one_period_through_a_mixed_refresh_pair() {
+        let period = 1.0 / 60.0;
+        let mut h = History::default();
+        h.record(10, 1.0 - period);
+        h.record(11, 1.0);
+        let first = h.deadline(13, 1.008).unwrap();
+        h.record(12, 1.0 + 1.25 * period);
+        let next = h.deadline(14, 1.027).unwrap();
+        assert!((next - first - period).abs() < 1e-10);
+        h.record(13, 1.0 + 2.0 * period);
+        let third = h.deadline(15, 1.044).unwrap();
+        assert!((third - next - period).abs() < 1e-10);
+    }
+
+    #[test]
+    fn carried_deadlines_stay_within_a_quarter_period_of_the_display_pair() {
+        let period = 1.0 / 60.0;
+        let pair = 1.0 + 2.0 * period - 0.0007;
+        for sign in [-1.0, 1.0] {
+            let mut h = History::default();
+            h.record(10, 1.0 - period);
+            h.record(11, 1.0);
+            h.requested = Some((12, pair - period + sign * period * 0.5));
+            let target = h.deadline(13, 1.0).unwrap();
+            assert!((target - (pair + sign * period * 0.25)).abs() < 1e-10);
+        }
+    }
+
+    #[test]
+    fn immediate_callback_takes_priority_over_carried_deadline() {
+        let mut h = History::default();
+        h.record(10, 0.984);
+        h.record(11, 1.0);
+        h.record(12, 1.0125);
+        h.requested = Some((12, 1.018));
+        let target = h.deadline(13, 1.020).unwrap();
+        assert!((target - (1.0125 + 1.0 / 60.0 - 0.0007)).abs() < 1e-10);
+        h.record(13, 1.065);
+        assert_eq!(h.deadline(14, 1.066), None);
+        assert!(h.requested.is_none());
+    }
+
+    #[test]
+    fn untimed_or_nonconsecutive_frames_cannot_carry_a_request_forward() {
+        let mut h = History::default();
+        h.record(10, 1.0);
+        h.record(11, 1.016);
+        assert!(h.deadline(13, 1.025).is_some());
+        assert_eq!(h.deadline(14, 1.041), None);
+        assert!(h.requested.is_none());
+        h.record(12, 1.037);
+        h.record(13, 1.0495);
+        let fresh = h.deadline(15, 1.061).unwrap();
+        h.requested = Some((13, fresh - 0.010));
+        assert_eq!(h.deadline(15, 1.061), Some(fresh));
+    }
 
     #[test]
     fn only_a_recent_contiguous_pair_can_schedule() {

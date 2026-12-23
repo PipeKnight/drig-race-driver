@@ -1873,6 +1873,31 @@ Pool the intervals, never the percentiles. Both p95 values stayed below 20 ms in
 
 **Image check.** Separate 2,020-tick A and OST drives on both circuits with F9 off, `GRID_TICK_INTERPOLATION=0 GRID_MAX_TICKS_PER_FRAME=1 GRID_WINDOW_SHOT_TICKS=172,228,389,468,638,750,971,1140,1263,1350,1470,1530,1625,1695,1835,1965`. Every shot landed on its requested tick at alpha 1.0. Same camera switches and final simulation state per circuit. Exclude these drives from timing. Median non-overlapping 8×8 luminance SSIM over complete blocks was 0.9931 / 0.9935. Median absolute luma error averaged over pixels was 0.45 / 0.50 levels on a 0–255 scale. The largest mean brightness difference was 2.05 levels at Istanbul tick 1625, five ticks after leaving the cockpit, falling to 0.009 at 1695. No obvious missing overlay or edge change in inspected views. These samples do not establish pixel identity or rule out transient changes elsewhere.
 
+#### Bounding consecutive Metal presentation requests (G508)
+
+**Question.** Can we keep p99 of actual display intervals below 20 ms on both circuits? G507 showed that a run near 60 FPS could still contain long sequences of alternating 20.83 and 12.5 ms intervals. On the slow Istanbul Park repeat the GPU had often finished in time. When the latest callback is two frames old, independent estimates for even and odd drawables can carry different phases.
+
+**Change.** Under the existing macOS cadence gate, use the actual preceding presentation whenever available. Otherwise, with a valid pair of callbacks, advance the previous request by 1/60 s and bound it to within 1/240 s of the two-period target derived from the display. This allows correction in either direction and limits the lead to 36.8 ms with the existing 0.7 ms margin. Use G507 to start a sequence. An untimed request clears it. Missing, stale or out-of-order display history still prevents extrapolation. This changes presentation scheduling only. No changes to rendering, input, CPU sleeps or queue depth.
+
+**Protocol.** Base `d4b1949b`, same M4, software, fullscreen Game Mode setup, BMW, 11 rivals, seed, Temporal resolution, scripted camera cycle and timing windows as G507. One instrumented binary `9db79dd390df`. Record the Metal drawable presented times locally. Exclude builds and captures during drives. Compare the original scheduler A to bounded requests G. K allows advances only. Y and L reset to the display pair when the prediction differs by at least 8.5 and 4.4 ms respectively. For 2,430 ticks on Istanbul Park, A / G / a fixed 4.17 ms delay after a 20.83 then 12.5 ms pair / K produced 0.59% / 0.32% / 2.97% / 0.78% over 20 ms.
+
+Run 5,400 ticks per drive, in order IG, IA, IK, DK, DA, DG, DG, IG, IY, DY, DL, IL (I for Istanbul Park and D for Donington). Each long drive includes 15 changes of view and 14 rear views with returns. Pool intervals across repeats before computing percentiles. Use ticks 100 through 5,350 for intervals, including the grid start, and start the steady averages at tick 500.
+
+| Track | Variant | Steady FPS | Display p95 / p99 ms | >20 ms | Switches >20 ms | Rear views >20 ms | Acquire to display mean / p99 ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Donington | A | 59.90 | 16.67 / 16.67 | 49/5035 (0.97%) | 1.79% | 0.79% | 32.56 / 35.73 |
+| Donington | G pooled | 59.95 | 16.67 / 16.67 | 87/10075 (0.86%) | 0.69% | 0.73% | 32.20 / 33.11 |
+| Istanbul Park | A | 59.95 | 16.67 / 16.67 | 37/5034 (0.74%) | 0.20% | 1.02% | 32.66 / 33.10 |
+| Istanbul Park | G pooled | 59.96 | 16.67 / 16.67 | 69/10069 (0.69%) | 0.25% | 0.79% | 32.28 / 33.10 |
+
+**Limits.** Both fresh controls also met the p99 goal. The historical 20.83 ms Istanbul Park p99 in G507 includes an outlier run from a separate series. The small differences here do not establish an FPS improvement or elimination of alternating intervals. G met the display target in each run, with 44/5038 and 43/5037 slow intervals on Donington and 35/5034 and 34/5035 on Istanbul Park. All four peaked at 25 ms. Pooled switch and rear-view p99 was 16.67 ms on each circuit. The first Donington run near camera switches had 11/1007 slow intervals and interpolated p99 of 20.58 ms, and the repeat had 3/1008. The Istanbul Park switch rate went up slightly. Acquire-to-display latency does not measure input latency.
+
+**Sensitivity to the start.** The 94 untimed G frames in these windows all occurred by tick 125 and remain in the display results. Starting instead at tick 500 gives the same 16.67 ms p99 in all six A and G runs. The share above 20 ms then changes from 39/4649 to 68/9306 on Donington and from 19/4653 to 43/9308 on Istanbul Park. The small Istanbul Park advantage in the full window reverses in steady driving.
+
+**Alternatives.** On Donington / Istanbul Park, K hit 1.19% / 2.05% over 20 ms, Y hit 4.89% / 2.50% and L hit 8.84% / 3.56%. The last two variants showed why the fallback matters. With L on Donington, 423 of 445 slow intervals had a requested time later than 16.68 ms after the preceding display. With G that happened on nine of 87. G still had 29 slow intervals following a 20.83 / 12.5 ms pair on Donington and seven on Istanbul Park. Check longer sessions for clusters before tightening the bounds further.
+
+**Checks.** All 16 drives finished focused with matching Game Mode process and enable/disable records, no invalid GPU timings and no gaps in the measured drawable sequence. The final pose matched across long drives per track. Background load averaged 1.08–1.42 cores per long drive. Replayed all 20,050 timed requests in the four long G windows against the final scheduler with a maximum difference of 1 ns. Twelve cadence tests cover the prediction bounds, callback priority, discontinuities, bootstrap and recovery. No diagnostic switches or traces ship.
+
 ### 5. Acquire the drawable later only if the trace warrants it
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.
