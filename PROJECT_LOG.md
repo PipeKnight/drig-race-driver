@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1730](log/F1730.md) | 2026-12-23 | Confirm Washington crowd jumps by shifting detail and fade distances separately |
 | [F1729](log/F1729.md) | 2026-12-23 | Phone: GSR 2 works behind a switch; the whole look holds 30 FPS on Donington, not on Washington |
 | [F1728](log/F1728.md) | 2026-12-23 | Career Pro Touge leg results |
 | [F1727](log/F1727.md) | 2026-12-23 | The original's tyre stacks at Long Beach: no piece sinks (capture row 43) |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1673](log/F1673.md) | 2026-12-22 | AI engines get the original's constant pitch offset (row 216) |
 | [F1672](log/F1672.md) | 2026-12-22 | Replays run the tumble and damage loops, the scrape stays silent (row 348) |
 | [F1671](log/F1671.md) | 2026-12-22 | A build waits while a gate of its own checkout runs |
-| [F1670](log/F1670.md) | 2026-12-22 | Short gpu runs pass an exclusive run that waits for builds |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

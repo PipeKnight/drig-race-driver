@@ -2436,6 +2436,68 @@ a shared gesture. Tracking a patch around a projected hand often
 follows the person in front or the background instead. The extra tracks
 at 5106, 5110, 5113 and 322 do not establish additional late joins.
 
+#### Washington: moving one distance at a time
+
+I repeated the last F1638 shot three times with the film build, Vulkan,
+Enhanced, DLAA, 3840 × 2160 at 60 Hz. All 172 sample times in each run
+matched the original shot (frames 2217–2388). All 364 uncompressed
+baseline crops matched the corresponding clean review panes closely
+(minimum grayscale correlation 0.999055, median 0.999437). The camera,
+vehicle inputs, seed, lighting and executable were the same throughout.
+In private copies of the profile I changed:
+
+* **Detail:** `skin1Dist` from 20 to 21, retaining the original fades.
+* **Fade:** the common endpoint at 30 to 31, retaining all mesh detail
+  distances. This extends the card ramp from 20–30 to 20–31 and shortens
+  the mesh ramp from 30–40 to 31–40. At the single-sample cutoffs it
+  moves the opaque card edge by about 0.45 m and the mesh edge by
+  about 0.50 m in scaled distance. Neither jumps a whole metre.
+
+I tracked a 52 × 64 pixel region around each marked change using the
+projected placement at one metre height. I counted a pixel when any
+colour channel changed by more than 18 byte values. At each original
+step the relevant control differed from the baseline in 180–1,084
+pixels, the other in 0–5. The table gives **adjacent-frame** counts in
+each run at that step. The last column gives the later frame with the
+largest excess of adjacent-frame changes over baseline in the relevant
+control, from four frames before the original step through five frames
+after the predicted new crossing. Times use the original film numbering.
+
+| Placement | Visible change | Frame | Baseline | Detail | Fade | Later step |
+|---:|---|---:|---:|---:|---:|---:|
+| 5103 | card appears | 2249 | 461 | 461 | 97 | 2260 |
+| 5108 | mesh disappears | 2275 | 302 | 301 | 37 | 2283 |
+| 5039 | card appears | 2298 | 1109 | 1111 | 92 | 2305 |
+| 5118 | mesh disappears | 2298 | 325 | 326 | 10 | 2306 |
+| 5052 | mesh detail | 2302 | 608 | 116 | 609 | 2317 |
+| 5050 | mesh detail | 2303 | 229 | 7 | 228 | ambiguous |
+| 305 | card appears | 2304 | 461 | 461 | 64 | 2310 |
+| 5106 | mesh disappears | 2306 | 282 | 282 | 32 | 2314 |
+| 312 | mesh detail | 2316 | 509 | 306 | 510 | 2331 |
+| 5044 | card appears | 2317 | 680 | 677 | 94 | 2324 |
+| 5056 | mesh detail | 2323 | 581 | 221 | 580 | 2340 |
+| 5122 | mesh disappears | 2327 | 654 | 655 | 87 | 2335 |
+| 311 | mesh detail | 2330 | 617 | 263 | 614 | 2346 |
+| 306 | card appears | 2333 | 561 | 562 | 118 | 2341 |
+| 5110 | mesh disappears | 2334 | 237 | 236 | 62 | 2343 |
+
+For 14 of these 15 selected regions the later step also matched the
+drop in the same-frame difference in a larger body window near the new
+threshold. The two events on frame 2298 separate by one frame. At 5056
+the increase on 2323 and drop on 2340 confirm the detail change despite
+the one-frame error in the original projection. At 5050 the surrounding
+motion obscures the return edge: the peak excess is on 2313. In a
+smaller 32 × 35 hand window the same-frame detail difference falls from
+67 pixels on 2317 to 11 on 2318 and zero on 2319. I can attribute the
+first jump to detail but cannot isolate a second hand jerk on 2318.
+
+For comparison, the head region at 5077 on frame 2360 has **346, 347,
+345** changed pixels respectively. Neither control moves that jump.
+This supports investigating entry into the shared action separately.
+These tests establish causes for selected visible changes in this shot.
+They do not count every defect, establish complete disappearance of a
+person, or validate a new rendering default.
+
 ### Continuous motion of officials and walkers
 
 In the SF08 reference, the unpropped official `ma_np` at placement 1
