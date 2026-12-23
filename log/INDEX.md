@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1743](F1743.md) | 2026-12-23 | Reuse the filtered daylight sky on Linux, Le Mans and night tracks |
 | [F1742](F1742.md) | 2026-12-23 | Sounds of the race intro and the Demolition Derby intro |
 | [F1741](F1741.md) | 2026-12-23 | Sounds of the screens after a career event, the starter in a replay |
 | [F1740](F1740.md) | 2026-12-23 | Memory between races stops growing on Windows and Linux (row 566) |

@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1743](log/F1743.md) | 2026-12-23 | Reuse the filtered daylight sky on Linux, Le Mans and night tracks |
 | [F1742](log/F1742.md) | 2026-12-23 | Sounds of the race intro and the Demolition Derby intro |
 | [F1741](log/F1741.md) | 2026-12-23 | Sounds of the screens after a career event, the starter in a replay |
 | [F1740](log/F1740.md) | 2026-12-23 | Memory between races stops growing on Windows and Linux (row 566) |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1686](log/F1686.md) | 2026-12-22 | Row 530: bonus codes traced statically |
 | [F1685](log/F1685.md) | 2026-12-22 | Merge queue no longer rewrites the log references of the commit before it |
 | [F1684](log/F1684.md) | 2026-12-22 | Check both Washington review panes for simultaneous spectator changes |
-| [F1683](log/F1683.md) | 2026-12-22 | Batched push rewrote another entry's references |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

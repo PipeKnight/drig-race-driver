@@ -235,7 +235,7 @@ mod material_census;
 mod material_slabs;
 #[cfg(target_os = "macos")]
 mod spatial;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod sky_filter;
 mod refresh_pace;
 mod replay;
