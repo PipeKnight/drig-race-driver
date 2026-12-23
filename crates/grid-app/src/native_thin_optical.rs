@@ -219,13 +219,13 @@ fn split_phase(
         .get(&native)
         .ok_or("missing native transparent phase")?
         .items;
-    if !companion
-        .values()
-        .map(|row| row.entity.1)
-        .eq(main.values().map(|row| row.entity.1))
-    {
-        // Each live view must be using the same optical order and visibility.
-        return Err("companion optical order or visibility differs");
+    if !super::in_order(
+        companion.values().map(|row| row.entity.1),
+        main.values().map(|row| row.entity.1),
+    ) {
+        // The companion sees only the thin parts' screen rectangle (row
+        // 550), so it may hold fewer items, but in the same optical order.
+        return Err("companion optical order differs");
     }
     let mut surface = SortedRenderPhase::default();
     let mut smoke = SortedRenderPhase::default();

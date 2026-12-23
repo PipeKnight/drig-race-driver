@@ -1983,15 +1983,32 @@ pub fn get_mesh_instance_world_from_local(
             let Some(batched_instance_buffers) = maybe_batched_instance_buffers else {
                 return Affine3::IDENTITY;
             };
-            let Some(mesh_input_uniform) = batched_instance_buffers
-                .current_input_buffer
-                .get(current_uniform_index.0)
-            else {
+            let buffer = &batched_instance_buffers.current_input_buffer;
+            // DRIG patch (row 462): the index comes from the entity's live
+            // `RenderMeshInstanceGpu`, so it is never on the free list. Upstream's
+            // `get` scans the whole free-index list for every call: a transparent
+            // item paid it once in the queue and once in grid-app's re-centring,
+            // and the list keeps every slot freed since start (loading, debris).
+            // `GRID_WFL_FREE_CHECK=1` restores the scan for A/B timing.
+            let mesh_input_uniform = if drig_wfl_free_check() {
+                buffer.get(current_uniform_index.0)
+            } else {
+                ((current_uniform_index.0 as usize) < buffer.len())
+                    .then(|| buffer.get_unchecked(current_uniform_index.0))
+            };
+            let Some(mesh_input_uniform) = mesh_input_uniform else {
                 return Affine3::IDENTITY;
             };
             Affine3::from_transpose(mesh_input_uniform.world_from_local)
         }
     }
+}
+
+/// DRIG patch (row 462): `GRID_WFL_FREE_CHECK=1`, read once, makes
+/// [`get_mesh_instance_world_from_local`] check the free-index list as upstream.
+fn drig_wfl_free_check() -> bool {
+    static CHECK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CHECK.get_or_init(|| std::env::var("GRID_WFL_FREE_CHECK").is_ok_and(|v| v.trim() == "1"))
 }
 
 pub(crate) trait MaterialPropertiesExt {

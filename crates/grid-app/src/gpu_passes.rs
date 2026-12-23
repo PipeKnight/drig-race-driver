@@ -14,7 +14,9 @@
 //! beside the main view's) is the sum over the cameras.
 //!
 //! Bevy times the main passes but not the shadow passes; `shadow_span` adds
-//! one pass per sun cascade (`shadow_cam0_c0..3`). Each window also logs the
+//! one pass per sun cascade (`shadow_cam0_c0..3`); the native thin companion
+//! times its occluder, coverage and optical passes as `thin_companion_*`
+//! (`native_thin_geometry::draw_scratch`). Each window also logs the
 //! triangles each view submits (the camera and every shadow cascade), by
 //! owner, from the visibility lists and the meshes' GPU sizes:
 //!

@@ -111,11 +111,12 @@ fn plan(
         copy.draw_function = special;
         draws.push(copy);
     }
-    if !draws
-        .iter()
-        .map(PhaseItem::main_entity)
-        .eq(groups.iter().copied())
-    {
+    // The companion holds only the groups inside the thin parts' screen
+    // rectangle (row 550), in the main view's order.
+    if !crate::native_thin_geometry::in_order(
+        draws.iter().map(PhaseItem::main_entity),
+        groups.iter().copied(),
+    ) {
         return None;
     }
     let (reduce, compose) = world.resource_scope(|world, mut pipelines: Mut<Pipelines>| {

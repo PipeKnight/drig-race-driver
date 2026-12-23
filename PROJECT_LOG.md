@@ -206,6 +206,11 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1736](log/F1736.md) | 2026-12-23 | Row 550: native thin companion culled to the thin parts |
+| [F1735](log/F1735.md) | 2026-12-23 | Row 462: free-list scan in transparent sorting removed |
+| [F1734](log/F1734.md) | 2026-12-23 | Row 460: Linux NVIDIA also serves only part of the late pipelines from the app cache |
+| [F1733](log/F1733.md) | 2026-12-23 | Row 553: GPU spans for the native thin companion passes |
+| [F1732](log/F1732.md) | 2026-12-23 | Rows 551 and 552: companion queue, sort and indirect drawing re-assessed after rows 462 and 550 |
 | [F1731](log/F1731.md) | 2026-12-23 | A docs-only push no longer throws away a passed push gate |
 | [F1730](log/F1730.md) | 2026-12-23 | Confirm Washington crowd jumps by shifting detail and fade distances separately |
 | [F1729](log/F1729.md) | 2026-12-23 | Phone: GSR 2 works behind a switch; the whole look holds 30 FPS on Donington, not on Washington |
@@ -261,11 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1679](log/F1679.md) | 2026-12-22 | Rivals drive with their own skills |
 | [F1678](log/F1678.md) | 2026-12-22 | Drift handbrake hint |
 | [F1677](log/F1677.md) | 2026-12-22 | Row 485: native thin companion skips sun cascades |
-| [F1676](log/F1676.md) | 2026-12-22 | Precheck tests go before ordinary gpu runs |
-| [F1675](log/F1675.md) | 2026-12-22 | Suspension travel cap |
-| [F1674](log/F1674.md) | 2026-12-22 | Loose prop pieces and detached car parts make landing sounds (row 385) |
-| [F1673](log/F1673.md) | 2026-12-22 | AI engines get the original's constant pitch offset (row 216) |
-| [F1672](log/F1672.md) | 2026-12-22 | Replays run the tumble and damage loops, the scrape stays silent (row 348) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
