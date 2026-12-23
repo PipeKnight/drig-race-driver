@@ -200,6 +200,7 @@ mod test_crash_report;
 mod gpu_test_process;
 #[cfg(feature = "dlaa")]
 mod temporal_colour;
+mod temporal_upscale;
 #[cfg(feature = "dlaa")]
 mod thin_motion;
 mod name_tag;

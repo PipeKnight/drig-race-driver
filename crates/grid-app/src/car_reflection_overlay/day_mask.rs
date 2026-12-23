@@ -132,12 +132,17 @@ type ReceiverView = (
     &'static ViewPrepassTextures,
     &'static Camera3d,
 );
-// MetalFX reconstructs receiver positions with the current jittered projection.
-// Other temporal renderers retain their existing admission rules.
+// MetalFX and the temporal upscaler reconstruct receiver positions with the
+// current jittered projection. Other temporal renderers retain their existing
+// admission rules.
 #[cfg(target_os = "macos")]
-type SupportedProjection = Or<(Without<TemporalJitter>, With<crate::spatial::OriginalView>)>;
+type SupportedProjection = Or<(
+    Without<TemporalJitter>,
+    With<crate::spatial::OriginalView>,
+    With<crate::temporal_upscale::History>,
+)>;
 #[cfg(not(target_os = "macos"))]
-type SupportedProjection = Without<TemporalJitter>;
+type SupportedProjection = Or<(Without<TemporalJitter>, With<crate::temporal_upscale::History>)>;
 
 type Unsupported = (
     Without<DeferredPrepass>,

@@ -1,6 +1,6 @@
 # Android performance and look plan
 
-**Status (2026-12-23)** · The default profile, with motion blur, runs at about 38 FPS on Donington and 30 FPS on Washington at 540 rows on a cool phone. 540 rows, half the screen, is now the least the phone renders. Motion blur costs about 1 ms of frame on Donington and nothing measurable on Washington; the 10 ms in series `s2` belong to the old second scene draw. Static car reflections cost about 0.5 ms of frame since the opponents' cars are batched. On Washington the main thread sets the frame, not the render thread or the GPU. The wanted look (shadows, lamps, reflections, far props) does not hold 30 FPS on Washington at 540 rows: the medians are 23–28 FPS over two valid runs per setup, where the default gets 28–30 (`look540w`). On Donington the one valid run so far gave 34 FPS (`look540d`, unfinished). No soak has been run on this build, so nothing here says yet that a hot phone holds 30 FPS.
+**Status (2026-12-23)** · The default profile, with motion blur, runs at about 38 FPS on Donington and 30 FPS on Washington at 540 rows on a cool phone. 540 rows, half the screen, is now the least the phone renders. Motion blur costs about 1 ms of frame on Donington and nothing measurable on Washington; the 10 ms in series `s2` belong to the old second scene draw. Static car reflections cost about 0.5 ms of frame since the opponents' cars are batched. On Washington the main thread sets the frame, not the render thread or the GPU. The whole wanted look (shadows, lamps, reflections, far props) runs at 33 FPS on Donington, and at 27–29 FPS on Washington, where the default gets 28–32 (`look540`). GSR 2 works behind a switch: it costs about 2 ms of frame and leaves the default look at 35 FPS on Donington and 29 on Washington (`gsr2`). No soak has been run on this build, so nothing here says yet that a hot phone holds 30 FPS.
 
 Goal (owner, 2026-12-22, Q66 in [OWNER_QUEUE.md](OWNER_QUEUE.md)): a stable 30–40 FPS on a Xiaomi 13 Ultra (Adreno 740) with the look of the Mac build: static car reflections, normal lighting and shadows, the Type2 grade and the other post-processing. No mirror views is fine. Grass may go if it cannot look right.
 
@@ -172,18 +172,37 @@ Series `s7` (row 525, Washington, 12 Vipers, 480 rows, no motion blur, batched c
 - With batched cars the reflections cost about 1.3 GPU ms, 2 ms of render thread and about 0.5 ms of frame in the median, which is inside the spread. Before batching they cost 3.3 ms of frame (`s5`).
 - None of the cheaper forms made the frame faster, and they saved at most about 0.5 GPU ms. Their code was removed.
 
-Series `look540w` (Washington, 12 Vipers) and `look540d` (Donington, 12 Lacetti), 23 December: the whole wanted look at 1200×540 with motion blur and batched cars, 130 s, every start at 34.9–35.0 °C with thermal status 0. Order D, M, N, N, M, D, D, M, N. **Unfinished:** on Washington one M and one N run broke off because the game lost the focus, and Donington has one valid run each of D and M. The missing runs follow.
+Series `look540w`, `look540w2` (Washington, 12 Vipers) and `look540d`, `look540d2` (Donington, 12 Lacetti), 23 December: the whole wanted look at 1200×540 with motion blur and batched cars, 130 s, every start at 34.9–36.6 °C with thermal status 0. Order on Washington D, M, N, N, M, D, D, M, N and later D, M, N; on Donington D, M and later N, N, M, D, D, M, N. Three runs that lost the focus were left out. The last N on Washington is run `gsr2w-07-X`, the same setup.
 
-| Key | Setup | Washington FPS | Frame ms | Main ms | Render ms | GPU ms | Shadow / opaque / transparent GPU ms | Donington FPS, frame ms, GPU ms (one run) |
+| Key | Setup | Track | FPS | Frame ms | Main ms | Render ms | GPU ms | Shadow / transparent GPU ms |
 |---|---|---|---|---|---|---|---|---|
-| D | phone default | 30.5 / 29.9 / 28.4 | 32.8 / 33.5 / 35.2 | 27.6 / 27.5 / 29.1 | 25.9 / 26.8 / 28.0 | 27.4 / 28.3 / 28.4 | 0.9 / 22.4 / 2.0 | 38.7, 25.8, 21.7 |
-| M | medium shadows, lamps, static reflections, all far props | 26.2 / 23.2 | 38.2 / 43.1 | 30.6 / 31.1 | 32.5 / 37.0 | 31.3 / 32.0 | 2.6 / 21.9 / 4.7 | 34.1, 29.3, 23.2 |
-| N | M with normal shadows and small casters | 27.6 / 26.7 | 36.3 / 37.4 | 29.0 / 30.7 | 31.5 / 31.1 | 32.2 / 31.8 | 3.7 / 21.4 / 4.7 | none yet |
+| D | phone default | Donington | 38.7 / 38.2 / 38.0 | 25.8 / 26.2 / 26.3 | 19.9 / 20.7 / 20.5 | 21.5 / 21.6 / 21.8 | 21.7 / 21.8 / 22.0 | 0.7 / 2.0 |
+| M | medium shadows, lamps, static reflections, all far props | Donington | 34.1 / 36.0 / 35.3 | 29.3 / 27.8 / 28.4 | 22.1 / 21.6 / 21.7 | 25.6 / 24.0 / 24.4 | 23.2 / 23.5 / 23.4 | 1.2 / 3.9 |
+| N | M with normal shadows and small casters | Donington | 32.8 / 33.1 / 33.0 | 30.5 / 30.3 / 30.3 | 23.0 / 22.8 / 23.1 | 26.5 / 26.5 / 26.5 | 25.6 / 25.7 / 25.5 | 2.9 / 3.9 |
+| D | phone default | Washington | 30.5 / 29.9 / 28.4 / 32.0 | 32.8 / 33.5 / 35.2 / 31.2 | 27.6 / 27.5 / 29.1 / 25.2 | 25.9 / 26.8 / 28.0 / 25.4 | 27.4 / 28.3 / 28.4 / 26.6 | 0.9 / 2.0 |
+| M | as above | Washington | 26.2 / 23.2 / 28.7 | 38.2 / 43.1 / 34.8 | 30.6 / 31.1 / 27.5 | 32.5 / 37.0 / 29.6 | 31.3 / 32.0 / 30.1 | 2.5 / 4.3 |
+| N | as above | Washington | 27.6 / 26.7 / 28.9 / 27.9 | 36.3 / 37.4 / 34.6 / 35.9 | 29.0 / 30.7 / 27.6 / 28.1 | 31.5 / 31.1 / 30.2 / 31.4 | 32.2 / 31.8 / 30.5 / 31.5 | 3.5 / 4.3 |
 
-- On Washington the whole look is at least 3 ms over the 33.3 ms of 30 FPS on a cool phone, and there is no reserve for heat: the default alone is at the limit.
+- On Donington the whole look costs 4 ms of frame with normal shadows and 2 ms with medium ones, and stays above 30 FPS on a phone that is not yet hot. The slowest tenth of the seconds is at 27–28 FPS.
+- On Washington the whole look is 1–4 ms over the 33.3 ms of 30 FPS on a cool phone, and there is no reserve for heat: the default alone is at the limit.
 - It adds about 4 GPU ms: 2.7 in the transparent pass, where the reflections are drawn (about 260 draws instead of 92), and 1.7–2.8 for the shadows.
 - The main thread, the render thread and the GPU all end up near 30 ms, so no single cut brings 30 FPS. The simulation alone takes 12–15 ms of the main thread on this track, against 6–7 ms on Donington.
-- Normal shadows cost about 1 GPU ms more than medium ones. The frame does not show it: both N runs were faster than both M runs. Two runs per setup are too few to choose between them.
+- Normal shadows cost 1–2 GPU ms more than medium ones. On Donington that is 2 ms of frame. On Washington, where the main thread sets the frame, M and N cannot be told apart.
+
+Series `gsr2d` (Donington) and `gsr2w` (Washington), 23 December: GSR 2 against bilinear at 540 rows, phone default look, DRIG `e28084af0` plus the upscaler. B is bilinear, H an empty history pass with the motion of the world and the cars, G the whole filter. Order B, G, H, H, G, B, B, G, H, H, G, B on Donington and B, G, G, B, B, G on Washington. Starts at 27.9–36.9 °C on Donington and 34.9–35.4 °C on Washington, thermal status 0.
+
+| Key | Track | FPS | Frame ms | Main ms | Render ms | Cost against B |
+|---|---|---|---|---|---|---|
+| B | Donington | 38.8 / 37.2 / 37.6 / 37.1 | 25.8 / 26.9 / 26.6 / 27.0 | 20.5 / 20.8 / 20.9 / 20.9 | 21.6 / 22.1 / 21.9 / 21.7 | |
+| H | Donington | 35.5 / 36.5 / 36.1 / 35.7 | 28.2 / 27.5 / 27.7 / 28.0 | 21.9 / 21.8 / 21.8 / 22.1 | 23.5 / 23.0 / 23.5 / 23.4 | 1.1 ms |
+| G | Donington | 34.5 / 35.1 / 35.0 / 34.8 | 29.0 / 28.5 / 28.6 / 28.7 | 22.6 / 22.3 / 22.5 / 22.7 | 24.5 / 23.9 / 24.1 / 24.4 | 1.9 ms |
+| B | Washington | 31.2 / 31.9 / 31.6 | 32.1 / 31.4 / 31.7 | 25.7 / 25.3 / 25.7 | 26.4 / 25.7 / 26.0 | |
+| G | Washington | 29.8 / 29.1 / 29.1 | 33.6 / 34.3 / 34.3 | 26.8 / 27.5 / 27.1 | 28.3 / 28.9 / 29.0 | 2.6 ms |
+
+- The first B run started at 28 °C and is the fastest; without it the cost on Donington is 1.7 ms.
+- `gpu_ms` does not move (22.0 against 22.2 ms on Donington): the GPU marks do not cover the passes that run after the scene is stretched. The frame time is the figure to use.
+- About 2 ms appear on the main thread and on the render thread. What they wait for there is not split.
+- The whole look together with GSR 2 was not measured.
 
 ## 3. What the look costs
 
@@ -202,7 +221,7 @@ Measured in frame time against the phone default, which already contains the Typ
 | Static car reflections | with batched cars about 1.3 GPU ms and no clear frame cost on Washington (`s7`; 3.3 ms of frame before batching, `s5`); **the default profile hides them today, so cars on the phone reflect nothing** | candidate for the default, as they are; the whole look decides |
 | Enhanced lighting (sky light, four shadow cascades, AgX) | the preset starts now (row 506), but at 480 rows it runs at 6–8 FPS with about 96 GPU ms, 59 of them in the transparent pass (single picture runs, not pairs) | no; its parts are not split yet, step 7 |
 
-Measured at 540 rows with blur and batched cars (`look540w`, `look540d`): **on Washington the whole look and 30 FPS do not fit together today**, not even on a cool phone. It needs at least 3 ms less on the main thread, the render thread and the GPU alike, and more to keep a reserve for heat. On Donington the look runs at about 34 FPS in the one valid run so far, so 30 FPS fits there while the phone is cool. No measured step gives 40 FPS with the whole look on either track. The older runs of the whole look (`B` at 29 FPS on Donington, 41.0 ms on Washington) were made at 480 rows, without blur and before batching.
+Measured at 540 rows with blur and batched cars (`look540`): **on Donington the whole look fits 30 FPS** on a phone that is not yet hot (33 FPS with normal shadows, 35 with medium ones). **On Washington it does not fit today** (27–29 FPS): it needs 1–4 ms less on the main thread, the render thread and the GPU alike, and more to keep a reserve for heat. No measured step gives 40 FPS with the whole look on either track. The older runs of the whole look (`B` at 29 FPS on Donington, 41.0 ms on Washington) were made at 480 rows, without blur and before batching.
 
 ## 4. Steps
 
@@ -222,23 +241,24 @@ Order: first a bench that can be trusted, then the thread that sets the frame, t
 | 10 | **Resolution** (row 202): the floor is now half the screen's rows (540 on the test phone, 480 before) and the controller aims at 35 FPS instead of 60 | none: costs 1.4–1.6 ms of frame (`s9d`, `s9w`) | three pairs on each track: done; the controller at 35 FPS works on Donington, and Washington stays at 540 rows near 30 FPS (`s12`, `s13`) |
 | 11 | **Start-up stall** (row 152) and a 15-minute soak on two tracks | the exit check | section 7 |
 
-### A temporal upscaler: what is missing (row 464)
+### A temporal upscaler (row 464)
 
-A draft exists, and nothing of it has run on the phone yet. It adds three test modes: an empty history pass at screen size, the same with motion boxes for the cars, and the two-pass fragment filter. Its shaders validate and its unit tests pass; no picture has been judged. The owner wants GSR 2 tried (22 December). It comes before step 8 (rows 496 and 498), in two stages:
+GSR 2 runs behind a developer switch, `GRID_UPSCALER=gsr2` (`temporal_upscale.rs`); bilinear stays the default. The owner asked to see it (22 December). It keeps 30 FPS on Donington and ends just below on Washington (`gsr2d`, `gsr2w`), so by the rule set for this study the filter was finished for the owner to judge.
 
-- **First the cost:** an empty history pass at screen size and motion vectors for the moving parts, at least three alternating pairs on each test track, plus the licence and the GSR 2 variant that fits wgpu.
-- **Then the filter, only if at least one of the two tracks keeps 30 FPS with that cost:** a working GSR 2 behind a switch, and a recording against bilinear with smoke, glass and an opponent passing close in view, where a temporal filter smears. If neither track keeps 30 FPS, the work stops there, and this section says what has to be saved first.
+How it works here:
 
-A temporal upscaler could give more detail from the same rows, and needs this on the phone:
+1. **Jitter and texture bias.** The camera moves by less than a texel each frame, 32 positions in turn, and textures use one level finer.
+2. **Motion without a second scene draw.** The still world takes it from the main pass depth and the last camera. Each car takes it from a box that moves with the car. Car glass writes no depth, so the panes of cars within 40 m are drawn into the motion target; without that the lettering on the glass broke into stripes.
+3. **Rolling wheels** take no old colour: their spokes move further than the gap between them in one frame, and old colour turned the rims into dots.
+4. **Old colour is limited in brightness and colour differences**, not in red, green and blue. With RGB, white lines beside a blue car took on a teal tint.
+5. **Order:** the filter runs after the grade and the motion blur, so the blur still runs at render size, as with bilinear.
+6. **A jittered camera keeps the ordinary pipelines** (`JitterKeepsPipelines` in the vendored `bevy_pbr`). Before, the jitter switched off the zero alpha that tells the motion blur what belongs to the still world, so the blur vanished, and it switched off the cheap scenery shaders.
 
-1. **Jitter.** The camera jitter and the matching texture bias exist for MetalFX on the Mac (`spatial.rs`). Several of our passes switch themselves off or take another path when the camera is jittered (`crowd_pairs.rs`, `encoded_lamp_owner.rs`, `day_mask.rs`, the `native_*` files); each needs a check under the phone preset.
-2. **Motion vectors without a second scene draw.** The stock way draws the opaque scene again, as the old motion blur did (step 5). The still world can take its motion from the main pass depth and the last camera, as the new blur does. Cars and other moving parts need real vectors, drawn for those parts only.
-3. **A mask for what has no depth or vector:** smoke, glass, sparks, particles and the blended car reflections. Without it they smear or flicker.
-4. **History:** two targets at screen size, and a reset on camera cuts, on a resolution step and after a pause.
-5. **The passes in WGSL,** as compute or fragment, working on Adreno, Mali and desktop GPUs.
-6. **Order:** upscaling before motion blur and the HUD. The blur and the grade then run at screen size, which costs more than today.
+Judged on matched desktop frames of the phone profile, two ticks a frame (tyre smoke at the Washington start, a car passing close on each track): no trails behind smoke, glass or cars; edges, lettering and road lines a little sharper; the blur as with bilinear. A fine dotted fringe is left on some car outlines, visible when looked at closely. Not looked at on the phone's own screen yet.
 
-The cost on this phone is unknown. It has to fit beside the wanted shadows and reflections, so measure an empty history pass at screen size before porting anything.
+The owner watched the recording on 23 December: GSR 2 looks better than bilinear, and a little more sharpness is wanted. GSR 2 has no sharpness parameter of its own, so that belongs into the final stretch, after the history is stored.
+
+Still open: that sharpening and its cost, where the 2 ms go, and savings that pay for them on Washington. It becomes the default once 30 FPS holds there with it. Two passes keep away from a jittered camera and were not needed in the tested profile: the lamp decals (`encoded_lamp_owner.rs`) and the crowd edge replay.
 
 **Which GSR 2** (read in Qualcomm's public repository on 22 December, `sgsr/v2`). The licence is BSD 3-Clause, the same as the GSR 1 already in `LICENSES/`. There are three variants. The two-pass fragment one fits best:
 
@@ -248,7 +268,7 @@ The cost on this phone is unknown. It has to fit beside the wanted shadows and r
 | Two passes, compute | the same work | 1.8 ms | Writes storage textures |
 | Three passes, compute | adds an activate pass | 2.0 ms | The only one with a mask for transparent parts, made from the picture before and after they are drawn, so it needs a copy of the picture |
 
-These times are the vendor's, on a newer GPU at full clock; ours will be higher. The fragment variant needs depth, motion vectors (still pixels are rebuilt from depth and the last camera), the jitter offset, and our reversed depth has to be turned round. Because it has no mask, smoke and glass are its risk, and the comparison recording has to show them.
+These times are the vendor's, on a newer GPU at full clock. The fragment variant was ported; its changes are listed at the top of `temporal_upscale.wgsl`.
 
 ## 5. Rejected, with the reason
 
@@ -275,7 +295,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\android_bench.ps1 -NoI
 
 - `-PerfTest none` is the phone's default profile. A list such as `-PerfTest full,no_crowd_pairs` adds words on top of it (`perf_test.rs`, `apply_words`).
 - `-GameArgs '--graphics enhanced'` passes game options and `-Ini 'graphics.motion_blur=off'` a settings key. `-SetEnv GRID_X=1` sets a developer switch.
-- `-SetEnv GRID_UPSCALER=gsr` stretches the 3D scene with GSR 1 instead of bilinear (the FSR 1 of `s10` is no longer in the code); the HUD is drawn at screen size in every case.
+- `-SetEnv GRID_UPSCALER=gsr` stretches the 3D scene with GSR 1 instead of bilinear, `gsr2` with GSR 2 (the FSR 1 of `s10` and the empty history pass of `gsr2d` are no longer in the code); the HUD is drawn at screen size in every case.
 - Compare in alternating order (A B B A A B) and start each run at 38 °C or less. The game keeps its data: the bench never clears or uninstalls it.
 - Per-run table and spread: `py -I tools/phone_profile_summary.py --table LOG`. Thread split: the same script without `--table`.
 
@@ -287,7 +307,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\android_bench.ps1 -NoI
 
 ## 8. What is uncertain
 
-- Green dots along the roof pillars and the rear wing were not a phone fault. The livery texture (all ten Lacetti liveries checked, no other car) has a bright green background between its painted pieces, and filtering at the edge of a piece picks it up. With the background changed to magenta in a private copy, the dots turned magenta. The desktop shows the same dots when car reflections are left out; the reflections hide most of them. Three things made them stronger here than in the original: livery filtering in linear light, no 4x anisotropy (the original uses it for this texture, F1195), and the coarser first level on the phone. Now the game fills the unpainted background next to the pieces with the piece's own colour when it loads a car, at every level, and the livery is filtered at 4x. In a matched desktop run of the phone profile the greenish pixels in one crop fell from 1,525 to 694 and the dots along the pillars and wing supports are gone from the picture; the rest of the count was not traced. The phone has not run it yet. The fine lines on the rear window are heater wires in the original glass texture.
+- Green dots along the roof pillars and the rear wing were not a phone fault. The livery texture (all ten Lacetti liveries checked, no other car) has a bright green background between its painted pieces, and filtering at the edge of a piece picks it up. With the background changed to magenta in a private copy, the dots turned magenta. The desktop shows the same dots when car reflections are left out; the reflections hide most of them. Three things made them stronger here than in the original: livery filtering in linear light, no 4x anisotropy (the original uses it for this texture, F1195), and the coarser first level on the phone. Now the game fills the unpainted background next to the pieces with the piece's own colour when it loads a car, at every level, and the livery is filtered at 4x. In a matched desktop run of the phone profile the greenish pixels in one crop fell from 1,525 to 694 and the dots along the pillars and wing supports are gone from the picture; the rest of the count was not traced. The phone runs it since 23 December and spends 1.4–1.6 s on it while loading 24 liveries; its picture there has not been looked at yet. The fine lines on the rear window are heater wires in the original glass texture.
 - All runs are on one phone, two tracks and two car classes. Other GPUs, above all Mali (GitHub issue 102), may have another order of costs.
 - `render_ms` includes waits: `r_submit` lasts as long as the slowest of the parallel encoder finishes. Only step 3 shows what is work and what is waiting.
 - The hot-phone factor (20–30 %) comes from November builds. The soak at the end checks it on the final build.

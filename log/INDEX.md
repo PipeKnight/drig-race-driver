@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1729](F1729.md) | 2026-12-23 | Phone: GSR 2 works behind a switch; the whole look holds 30 FPS on Donington, not on Washington |
 | [F1728](F1728.md) | 2026-12-23 | Career Pro Touge leg results |
 | [F1727](F1727.md) | 2026-12-23 | The original's tyre stacks at Long Beach: no piece sinks (capture row 43) |
 | [F1726](F1726.md) | 2026-12-23 | Car hulls are not convex: contacts no longer missed (rows 576, 577) |

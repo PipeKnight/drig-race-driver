@@ -424,7 +424,6 @@ pub(super) fn prepare<'a>(
         expected_sun.ok_or("no unique authored sun")?,
     )?;
     let projection = view.clip_from_view;
-    #[cfg(target_os = "macos")]
     let projection = if let Some(jitter) = world.get::<bevy::render::camera::TemporalJitter>(camera) {
         // Match prepare_view_uniforms. This pass only admits full-viewport views.
         let mut jittered = projection;

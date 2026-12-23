@@ -206,6 +206,12 @@ pub(crate) fn add_run_plugins(
         // and is stretched over the window; Android default auto (480-720
         // rows by the frame time).
         render_scale::install(app, profile);
+        // GRID_WINDOW_TICKS_PER_FRAME (frame_pacing.rs): a fixed clock.
+        if let Some(ticks) = crate::dev::var("GRID_WINDOW_TICKS_PER_FRAME").ok().and_then(|v| v.parse::<u32>().ok()) {
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                Duration::from_secs_f64(f64::from(grid_tools::source_vehicle::DELTA)) * ticks,
+            ));
+        }
         // GRID_AA_PROBE: the main view's SMAA Ultra swapped for another
         // technique, to time each one on one executable (rows 420 and 466).
         aa_probe::install(app);
