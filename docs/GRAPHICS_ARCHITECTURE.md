@@ -1728,6 +1728,39 @@ Count overlapping four-interval sequences of short, long, short, long within 0.7
 
 **Clean release.** Arm64 `3fa4508506a9`, with no timing probes or experimental controls. Two 1,660-tick smoke drives with wall-clock camera presses every three seconds, including the cockpit and rear view. Both reached the scripted completion marker before external shutdown. No focus loss during driving or invalid GPU samples. These runs check playback, not display timestamps.
 
+#### Rear-view stalls and render scheduling on Metal (G505)
+
+**System Trace.** On the M4 with macOS 15.7.7 and Xcode 26.3, attached Instruments System Trace to a running Donington drive (local release `472ce6b92825`, base `3abe6d06`). Stopped on a long render before the encoder join near a rear view. Matched native thread IDs and render markers against thread states over ticks 504–1,163. The last encoder's running time differed from its thread CPU clock by 0.0043 ms on average over 611 frames. Discarded an earlier recording without thread states. Capture adds overhead. Other processes were using about three cores during the retained drive.
+
+| Tick | Display interval | CPU to submit | Mesh phase | Running | Runnable or preempted | Blocked | Graph to join |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 729 | 33.33 | 20.4 | 11.63 | 0.91 | 8.77 | 1.95 | 3.72 |
+| 731 | 25.00 | 21.5 | 10.96 | 1.27 | 5.76 | 3.91 | 4.66 |
+| 774 | 25.00 | 18.9 | 2.32 | 0.91 | 0.24 | 1.16 | 9.61 |
+
+All times in ms. CPU spans render start to main commit excluding drawable acquisition. Thread states refer to the render thread during the mesh phase. The first rear view in this table started at tick 720. At 729 the collector took 0.94 ms for 387 changes and the longest queue worker took 0.36 ms, overlapping the collector. Most of the delay was waiting to run. At 774 the graph itself used 6.27 ms of running time, with another 0.98 ms runnable or preempted and 2.30 ms blocked.
+
+Near rear presses and releases (−7 through +122 ticks from press), compare 13 frames above 15 ms CPU against 140 below 12 ms CPU with display intervals below 20 ms. The mesh phase averaged 4.45 vs 1.68 ms, including 1.80 vs 0.13 ms waiting for CPU. Graph recording up to the join took 6.24 vs 2.18 ms, including 3.73 vs 1.52 ms running and 1.69 vs 0.55 ms blocked. The trace shows both scheduling delays and extra work. It cannot attribute every missed presentation to one worker or one GPU pass.
+
+**Trials.** Kept the BMW race, 11 opponents, seed `0x5eed`, fullscreen Enhanced, Temporal 1512×945 to 3024×1890, FIFO latency 2, automatic pacing, F9 and muted audio. Camera changes start at tick 180 and recur every 360 ticks. Look back at tick 360 and every 360 ticks thereafter for 60 ticks. No system capture during timing. In 28 short drives, fresh mapped staging buffers, serial graph recording, higher render thread priority and narrower dirty ranges gave no consistent joint win. Smaller merge gaps cut high-percentile Donington upload volume at the cost of more copy commands.
+
+Tested skipping empty retained instance queues (V) and polling for GPU timestamp callbacks at graph entry only if the next slot was busy (Q). V keeps removal-only work. Q can shift work to a later submission, so measure through the start of presentation recording too. Compared the combination against unchanged scheduling in three pairs per track (`cce44b95f77a`, 5,400 ticks). All 12 completed in focus with matching final state per circuit, 15 view changes, 14 rear views and returns, and zero invalid or lost GPU samples. Two unfocused attempts were excluded.
+
+| Track | Mean FPS | CPU to submit, ms | Mesh, ms | Graph to join, ms | Intervals over 29 ms | Of those, near rear views |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Donington | 54.38 → 54.95 | 10.92 → 10.39 | 2.01 → 1.87 | 4.02 → 3.69 | 242 → 311 | 80 → 100 |
+| Istanbul Park | 57.24 → 55.31 | 8.28 → 9.68 | 1.45 → 1.75 | 3.24 → 3.47 | 116 → 357 | 28 → 91 |
+
+FPS averages per-drive presentation rates from ticks 500–5,350. Stage means pool those frames. Counts include ticks 100–5,350. Other processes averaged 3.55 vs 7.14 cores in the first Istanbul Park pair (sampled every five seconds). That one candidate run accounted for 308 of the 357 long intervals. Retain the whole series but avoid inferring a treatment effect from these pairs alone.
+
+**Where the stalls occur.** In the Donington controls, 80/4,793 intervals near rear views exceeded 29 ms (1.67%), versus 162/8,915 elsewhere (1.82%). Of those 80, 43 took over 15 ms CPU to main commit, 24 had over 4 ms in mesh preparation or over 6 ms in graph recording, and 14 had finished presentation GPU work within 16.67 ms of the previous display. These groups can overlap. A stall during a rear view is real, but this series does not establish a higher rate during rear views. Separate late commits from frames ready on time but displayed late before changing submission policy.
+
+**Kept V alone.** In the short isolated comparison (`1ec57c1b0cb9`, 2,430 ticks, seven changes and six rear views per drive), mesh time went from 1.60 to 1.37 ms on Donington and 1.77 to 1.49 ms on Istanbul Park. Intervals above 29 ms went from 0 to 2 and 12 to 4. Other CPU load fell in both V drives, and the Donington control had no recorded presentation targets. Do not assign the whole difference to V.
+
+Replayed the empty/nonempty masks from ticks 500–5,350 of the six long control drives. Five queues per frame. V eliminates 4,932 of 63,330 producer tasks on Donington and 7,719 of 66,635 on Istanbul Park, three sender clones per avoided task. A separate local Rust harness used three Bevy workers, a scope and three channels per frame, cloning the senders and passing them into each scheduled task without processing geometry. After warmup, ran 32 four-pass blocks alternating ABBA and BAAB. Median paired process CPU savings per frame were 0.15 and 0.33 **microseconds** (20/32 and 24/32 blocks), wall savings 0.07 and 0.13 microseconds. This isolates dispatch overhead only. The change removes redundant work but is too small to explain the long frames. Both culling paths still process changes and removals, including removal-only queues. No change to shading, geometry, camera timing or presentation policy.
+
+**Recording decision.** Leave Q out. From main commit to starting presentation recording the mean rose from 0.83 to 1.25 ms and 0.67 to 1.16 ms with V+Q. The end-to-end benefit remains uncertain. Next, separate render-thread runnable time, dependency waits and actual encoding per pass in the same capture. Compare equivalent camera windows under matched CPU contention and check both commit and display tails before changing the graph schedule.
+
 ### 5. Acquire the drawable later only if the trace warrants it
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.

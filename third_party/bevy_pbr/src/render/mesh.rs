@@ -1286,6 +1286,23 @@ impl RenderMeshInstancesGpu {
 }
 
 impl RenderMeshInstanceGpuQueue {
+    /// Whether there are neither updates nor removals for the collector.
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Self::None => true,
+            Self::CpuCulling { changed, removed } => changed.is_empty() && removed.is_empty(),
+            Self::GpuCulling {
+                changed_cpu_culling,
+                changed_gpu_culling,
+                removed,
+            } => {
+                changed_cpu_culling.is_empty()
+                    && changed_gpu_culling.is_empty()
+                    && removed.is_empty()
+            }
+        }
+    }
+
     /// Clears out a [`RenderMeshInstanceGpuQueue`], creating or recreating it
     /// as necessary.
     ///
@@ -2481,6 +2498,11 @@ pub fn collect_meshes_for_gpu_building(
             // Iterate through each queue, spawning a task for each queue. This loop completes quickly
             // as it does very little work, it is just spawning and moving data into tasks in a loop.
             for queue in render_mesh_instance_queues.iter_mut() {
+                // DRIG G505. Retained per-thread queues can be empty. Skip
+                // cloning three senders and scheduling a no-op task.
+                if queue.is_empty() {
+                    continue;
+                }
                 match *queue {
                     RenderMeshInstanceGpuQueue::None => {
                         // This can only happen if the queue is empty.
