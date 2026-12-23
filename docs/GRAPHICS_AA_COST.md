@@ -1109,6 +1109,113 @@ lower-half pixels exceeded that range by more than 16 levels in SMAA;
 the largest native difference by that measure was 672 pixels in Shibuya
 DLSS Ultra Performance. No amplified differences were used for acceptance.
 
+### DLAA cost after bindless materials (row 485)
+
+Re-measured on 177ecb7ef (F1654, bindless mapped lights), with the
+diagnostic switches of this row in one `--features dlaa` executable.
+1080p, windowed, no vsync, Enhanced, seed 1001, 2400 ticks, two runs
+per arm in ABBA order under the exclusive gpu lock. Values are means of
+the per-run means after the race start; `lead` is the main camera's
+unmarked encoder interval, which holds the 4x companion camera.
+Script and tables: `local/row485/ab.ps1`, `split.py`, `chain.out`.
+
+| Scene | Arm | FPS | render_ms | r_meshes | r_queue | r_sort | r_bind | r_encode | lead | cpu_other |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Donington | SMAA | 92.4 | 9.85 | 1.61 | 0.14 | 0.51 | 0.91 | 2.65 | 0.01 | 2.05 |
+| Donington | DLAA | 72.0 | 12.86 | 2.01 | 0.40 | 1.01 | 1.06 | 4.42 | 2.00 | 2.11 |
+| Donington | DLAA, no occluders | 76.1 | 12.09 | 2.01 | 0.39 | 1.01 | 1.05 | 3.89 | 1.29 | 2.25 |
+| Donington | DLAA, indirect companion | 72.8 | 12.68 | 2.02 | 0.40 | 1.01 | 1.46 | 3.53 | 0.94 | 2.25 |
+| Shibuya | SMAA | 78.3 | 11.72 | 2.41 | 0.21 | 0.38 | 1.09 | 3.38 | 0.00 | 2.64 |
+| Shibuya | DLAA | 76.1 | 12.15 | 2.76 | 0.47 | 0.65 | 1.24 | 3.20 | 0.17 | 2.27 |
+| Shibuya | DLAA, no occluders | 73.8 | 12.55 | 2.86 | 0.49 | 0.67 | 1.28 | 3.29 | 0.17 | 2.72 |
+| Shibuya | DLAA, indirect companion | 71.4 | 13.03 | 2.83 | 0.48 | 0.66 | 1.57 | 3.41 | 0.25 | 2.60 |
+
+`GRID_THIN_OCCLUDERS=0` skips the opaque and cutout draws into the 4x
+depth (wrong image, cost only). `GRID_THIN_INDIRECT=1` leaves
+`NoIndirectDrawing` off the companion and builds its indirect
+parameters in `OpaqueCompanionGraph`. `GRID_THIN_COST=1` times the
+recording inside `draw_scratch` on the CPU. These three switches were
+measurement code only and are not on main (patch kept machine-local in
+`local/row485/diag_geometry.patch`).
+
+Observations:
+
+- DLAA still costs 3.0 ms of render time over SMAA on Donington, where
+  every frame composes, and 0.4 ms on Shibuya, where transmission
+  rejects every frame (Shibuya's noise across arms is about 0.4 ms). The
+  lead, +1.99 ms, is the same as F1619 measured before F1626 and F1654.
+- Besides the lead, the companion adds 0.40 ms of `r_meshes`, 0.26 ms of
+  `r_queue` and 0.50 ms of `r_sort` on Donington. The last two remain
+  on Shibuya (+0.26, +0.28), where nothing is drawn.
+- Recording the occluders takes 0.75 ms inside `draw_scratch`
+  (282 opaque batches and 276 cutout draws, all direct). Removing them
+  cuts the lead by 0.71 ms and render time by 0.77 ms. The coverage and
+  optical recording after them take 0.34 ms.
+- With indirect drawing the occluder recording falls to 0.16 ms (53
+  multi-draws, 19 cutout draws) and the lead to 0.94 ms, but `r_bind`
+  grows by 0.40 ms and `r_prepare` by 0.13 ms. Render time falls only
+  0.18 ms on Donington and rises 0.9 ms on Shibuya, so indirect drawing
+  alone is not the fix.
+- The companion renders its own three directional shadow cascades:
+  `shadow_views` is 6 with DLAA and 3 with SMAA, and `d_shadow` rises
+  from 87 to 629 draws, because the companion's cascades are drawn
+  directly. Its view has the main camera's transform and projection
+  without jitter, so these cascades repeat the main camera's.
+- The colour the occluders write into the companion target is not read:
+  coverage writes its own mask, the optical pass writes
+  `layers.foreground` and `compose` reads only those layers. Only the
+  4x depth is used.
+
+#### Fix: the companion leaves the sun cascades out
+
+`native_thin_view::no_companion_shadows` removes the companion from every
+light's `CascadesFrusta` after `UpdateLightFrusta`, as `cockpit.rs` does
+for the macOS mirror, and the patched `prepare_lights` then creates no
+shadow views for it; `OpaqueCompanionGraph` no longer runs
+`per_view_shadow_pass`. The optical pass binds no lights or shadows and
+takes the foreground colour from the main view's source, so the
+companion's shading never reaches the image.
+
+Same build (`local/row485/ab2.exe`, sha256 4EB689787BA0...), same
+settings as above, two runs per arm in ABBA order under the exclusive
+gpu lock; `casc` restores the companion's cascades through a temporary
+`GRID_THIN_SHADOWS=1` switch (removed before commit).
+
+| Scene | Arm | FPS | render_ms | r_encode | lead | r_submit | cpu_other | g_gap | shadow_views | d_shadow |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Donington | SMAA | 85.1 | 10.86 | 3.01 | 0.01 | 2.12 | 3.59 | 0.12 | 3 | 87 |
+| Donington | DLAA, cascades | 72.1 | 12.84 | 4.40 | 2.01 | 1.93 | 1.84 | 2.59 | 6 | 630 |
+| Donington | DLAA, fix | 73.9 | 12.52 | 4.19 | 1.52 | 1.64 | 2.47 | 1.07 | 3 | 88 |
+| Shibuya | SMAA | 80.4 | 11.39 | 3.14 | 0.00 | 2.47 | 1.77 | 0.13 | 0 | 0 |
+| Shibuya | DLAA, cascades | 77.0 | 12.01 | 3.19 | 0.16 | 1.87 | 1.98 | 0.14 | 0 | 0 |
+| Shibuya | DLAA, fix | 77.9 | 11.84 | 3.16 | 0.16 | 1.86 | 1.70 | 0.14 | 0 | 0 |
+
+- On Donington the lead falls 0.49 ms (both runs: 0.45 and 0.54), the
+  GPU gap behind the render thread (`g_gap`) falls 1.52 ms (both runs
+  1.5), the companion's 542 cascade draws are gone and `r_submit` falls
+  0.29 ms. The mean render time falls 0.32 ms, but the fix's first run
+  had a busy CPU (`cpu_other` 3.18 ms); the runs matched by `cpu_other`
+  (1.76 and 1.71 ms) differ by 0.74 ms (12.03 and 12.77).
+- Shibuya races at night without cascades, so both arms draw the same
+  and differ by noise only.
+- After the fix DLAA still costs about 1.7 to 2.0 ms of render time over
+  SMAA on Donington. What remains is the occluder recording (0.75 ms,
+  full PBR pipelines for a depth-only use), the companion's queue and
+  sort (also on rejected frames) and the coverage and optical passes;
+  backlog rows 550,
+  552,
+  551 and
+  553 hold them.
+- Images: tick-locked window shots at tick 1500 on Donington, 1080p,
+  fix against cascades for DLAA and the four DLSS modes
+  (`local/row485/shots`, `shotdiff.py`). Outside the FPS overlay the
+  arms differ by a mean of 0.49 (DLAA) to 0.97 (Ultra Performance)
+  levels of 255, on tree and car edges. A repeat of the same arms
+  (`local/row485/shots_rep`) gives the same size between two runs of one
+  arm: DLAA 0.51 and 0.53, Ultra Performance 0.99 and 0.86, with 0.07 to
+  0.39 % of pixels above 16 levels in every pair. Fences and wires look
+  the same by eye; the difference is temporal noise, not the fix.
+
 ### Render preparation after encoder overlap (rows 417, 441)
 
 For the candidate windows in the initial native comparison, `render_ms`

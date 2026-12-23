@@ -642,6 +642,9 @@ pub struct Settings {
     /// The player's current team label (also used for a hired teammate).
     pub results_team: Option<String>,
     pub teammate: Option<usize>,
+    /// `[game] career_event`: the career race's `event.id`, whose format, discipline and
+    /// head-to-head flag set the AI difficulty (`grid_tools::ai_difficulty`).
+    pub career_event: Option<i32>,
     /// `[game] team_livery`: the player's team livery, `pattern file,RRGGBB,RRGGBB,RRGGBB`
     /// (docs/TEAM_LIVERY.md). The player and the `teammate` car wear it when their model has a
     /// `livery_user` package.
@@ -1042,6 +1045,10 @@ impl Settings {
                 }
                 ("game", "race_day_circuit_results") => {
                     self.race_day_circuit_results = on(&key, value).map_err(at)?;
+                }
+                ("game", "career_event") => {
+                    self.career_event =
+                        Some(value.parse().map_err(|_| at("[game] career_event needs an event id".into()))?)
                 }
                 ("game", "teammate") => {
                     self.teammate =
@@ -2675,6 +2682,15 @@ resolution = 1280x720
         assert_eq!(settings.metalfx, Some(MetalFx::Temporal));
         assert!(settings.apply("[video]\nmetalfx = unknown", Path::new(".")).is_err());
         assert_eq!(settings.render_height, Some(crate::render_scale::RenderHeight::Rows(945)));
+    }
+
+    #[test]
+    fn career_event_is_an_id_and_absent_outside_the_career() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.career_event, None);
+        settings.apply("[game]\ncareer_event = 45", Path::new(".")).unwrap();
+        assert_eq!(settings.career_event, Some(45));
+        assert!(settings.apply("[game]\ncareer_event = pro_touge", Path::new(".")).is_err());
     }
 
     #[test]

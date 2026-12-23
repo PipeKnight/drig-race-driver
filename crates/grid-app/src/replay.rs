@@ -104,7 +104,9 @@ pub struct Session {
     /// `terminal_fade` ends on Effect_0000).
     pub terminal: bool,
     pub player: player::Player,
-    resume_paused: bool,
+    /// Whether the race was paused before the replay (`driving.paused` is set
+    /// while one plays).
+    pub(crate) resume_paused: bool,
     finish_fade: Option<FinishFade>,
     pub cameras: Vec<Choice>,
     pub camera: usize,

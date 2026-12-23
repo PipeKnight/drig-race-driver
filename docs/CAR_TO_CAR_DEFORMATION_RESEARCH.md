@@ -221,8 +221,8 @@ choice, not verified equivalence.
   side +28's callback, then side +2C's; an equal function/user pair runs once. Each
   car's A01910 picks the side whose owner chain resolves to its car, and 9EF360 flips
   the direction sign for side 1 ([body-impact gap](BODY_IMPACT_CALLBACK_GAP.md)) [V].
-  For two cars both callbacks run, side +28 first. The prototype's `other_registration`
-  0 must become the other car's registration.
+  For two cars both callbacks run, side +28 first. The port passes the other car's
+  registration (multi.rs `body_events`, row 25).
 
 ## Implementation plan for the Rust prototype
 

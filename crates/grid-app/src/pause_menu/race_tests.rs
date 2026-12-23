@@ -248,6 +248,19 @@ pub(crate) fn tap(app: &mut App, key: KeyCode) {
     app.update();
 }
 
+/// Runs `step` until the player's tick count reaches `end`. A race that ended
+/// (a wrecked player) never ticks again: this fails with the tick instead of
+/// waiting for the test gate's time limit (row 543).
+pub(crate) fn run_to(app: &mut App, end: u64, mut step: impl FnMut(&mut App)) {
+    let mut idle = 0;
+    while ticks(app) < end {
+        let before = ticks(app);
+        step(app);
+        idle = if ticks(app) > before { 0 } else { idle + 1 };
+        assert!(idle < 1000, "the race stopped at tick {before}, before {end}");
+    }
+}
+
 /// Hold W (throttle) and D (right) until the player's tick count.
 pub(crate) fn drive_to(app: &mut App, target: u64) {
     keys(app).press(KeyCode::KeyW);
@@ -299,9 +312,7 @@ fn a_wreck_freezes_the_race_and_its_sounds() {
     big_stack(|| {
         let mut app = race_app();
         keys(&mut app).press(KeyCode::KeyW);
-        while ticks(&app) < 400 {
-            app.update();
-        }
+        run_to(&mut app, 400, App::update);
         assert!(!sounds_stopped(&mut app));
         app.world_mut().resource_mut::<Driving>().runtime.state.car.owner.vehicle[0xd234 / 4] = 3;
         let mut n = 0;
@@ -770,9 +781,7 @@ fn retire_from_race_shows_the_results(route: &'static str, models: &'static [&'s
     big_stack(move || {
         let mut app = race_app_with(route, models, 2, false);
         keys(&mut app).press(KeyCode::KeyW);
-        while ticks(&app) < 500 {
-            app.update();
-        }
+        run_to(&mut app, 500, App::update);
         keys(&mut app).release(KeyCode::KeyW);
         tap(&mut app, KeyCode::Escape);
         // Up wraps to the last button, Retire from Race; Yes by default.
@@ -846,9 +855,7 @@ fn generic_pause_retirement_fades_without_advancing_or_starting_replay() {
                 app.insert_resource(Fade::clear());
             }
             keys(&mut app).press(KeyCode::KeyW);
-            while ticks(&app) < tick {
-                app.update();
-            }
+            run_to(&mut app, tick, App::update);
             keys(&mut app).release(KeyCode::KeyW);
             tap(&mut app, KeyCode::Escape);
             tap(&mut app, KeyCode::ArrowUp);

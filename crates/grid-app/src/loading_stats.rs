@@ -29,6 +29,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
 use grid_formats::{osd, osd_glyph, pssg, texture};
 use grid_tools::career::data::Catalogue;
+use grid_tools::hud_audio::Cue;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -639,6 +640,7 @@ fn update(
     mut parts: Query<(&mut Transform, &mut Visibility, &mut Mesh3d)>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<Fe3dMaterial>>,
+    sink: Option<Res<crate::hud_sound::HudSink>>,
 ) {
     let Some(mut live) = live else {
         return;
@@ -650,6 +652,16 @@ fn update(
     let dt = time.delta_secs();
     let rand = &mut live.rand;
     let step = live.cycle.step(dt, &mut |n| 1 + rand.next() as usize % n.max(1) as usize);
+    if let Some(sink) = sink {
+        // `loading_N_in` and `loading_N_out` fire their `sfx` key at their
+        // start (AUDIO_RESEARCH §55).
+        if step.played_in {
+            sink.play(Cue::LoadingTextIn);
+        }
+        if step.played_out {
+            sink.play(Cue::LoadingTextOut);
+        }
+    }
     if step.refreshed {
         live.cursor = if live.cursor + 1 >= live.facts.len() { 0 } else { live.cursor + 1 };
         let fact = &live.facts[live.cursor];

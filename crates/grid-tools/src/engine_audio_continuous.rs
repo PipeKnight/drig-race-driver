@@ -185,6 +185,9 @@ pub struct Mixer {
     remaining: usize,
     generation: Option<u32>,
     gain: f32,
+    /// The engine loops' share of `gain`: fades to 0 with a stopped engine
+    /// (RPM 0), whose stall and starter samples still sound.
+    running: f32,
     /// Group levels in dB (engine, exhaust) added at the backend (A23B70):
     /// group mix plus distance; `-inf` silences. Default: Normal mode, Chase
     /// camera, PC platform (`audio_mix::Table::group_db`).
@@ -214,6 +217,17 @@ pub struct Mixer {
     /// The handbrake button this block (vehicle +0xE38, 9961B0(8)), and
     /// 43C320's latch: +0xA5E8 pulled, +0xA5E9 released, +0xA5EA played.
     pub handbrake: bool,
+    /// The starter turns the engine this block (vehicle +0x1860).
+    pub starter: bool,
+    /// Damage level of component 1 (vehicle +0xCDF4), 0..1: 44D840's misfires.
+    pub damage: f32,
+    /// 436640's latch +0xD8: the engine is below its idle speed. It starts
+    /// set, so a car does not stall before its engine has run [I: the
+    /// original's starts clear].
+    stalled: bool,
+    /// The C runtime's `rand` state of the misfires [I: its place in the
+    /// original's sequence is not known].
+    random: u32,
     handbrake_latch: [bool; 3],
     /// The twelve engine voices' Treble filter (42DE60 publishes car +0xA6A4 to each;
     /// `audio_mix::ai_engine_treble_db`); the mechanical voices are not filtered.
@@ -262,6 +276,7 @@ impl Mixer {
             generation: None,
             shift: Shift::new(engine_audio_shift::Settings::NONE, 1),
             gain: 0.,
+            running: 0.,
             bus_db: CHASE_BUS_DB,
             diagnostics: Diagnostics::default(),
             failure: None,
@@ -274,6 +289,10 @@ impl Mixer {
             whine: None,
             whine_start: None,
             handbrake: false,
+            starter: false,
+            damage: 0.,
+            stalled: true,
+            random: 1,
             handbrake_latch: [false; 3],
             treble: crate::audio_mix::Lowpass::default(),
             mask: ALL_VOICES,
@@ -295,6 +314,8 @@ impl Mixer {
         self.backfire = Backfire::new(0x5eed);
         self.turbo = Turbo::new(Turbo::SPIDLE, Turbo::HISS);
         self.whine_start = None;
+        self.stalled = true;
+        self.random = 1;
         // 43B1F0: released set, so the first frame plays hbrakeoff.
         self.handbrake_latch = [false, true, false];
         if let Some(mech) = &mut self.mech {
@@ -333,7 +354,7 @@ impl Mixer {
         };
         engine_audio_control::update(&mut self.controller, engine, &self.bank.curves)?;
         // 451770 after 422A40: the gear-shift effects (414750, 451580,
-        // 4150D0). The rest of its load effects are not reconstructed.
+        // 4150D0).
         let dt = engine.delta as f32;
         let phase = f(&self.controller, 0x2c) + dt;
         put(&mut self.controller, 0x2c, phase);
@@ -344,14 +365,38 @@ impl Mixer {
         // 4148A0 and 414970 with the applied throttle (`Control::throttle`).
         engine_audio_load::throttle(&mut self.controller, control.throttle, dt);
         engine_audio_load::limiter(&mut self.controller, control.gear, dt);
+        // 451580's RPM blend, 422CA0 and 414C70 (docs/AUDIO_RESEARCH.md §54).
+        // The pitch keeps the RPM before the blend (+0xC8).
+        let c = &mut self.controller;
+        let rpm = self.shift.blend(f(c, 0x48));
+        put(c, 0x48, rpm);
+        let throttle = self.shift.blip(f(c, 0xb0));
+        put(c, 0xb0, throttle);
+        engine_audio_load::load(c, control.throttle, control.gear);
+        engine_audio_load::displayed(c, engine.speed / engine.idle, dt);
+        // 436640: `stall` once when the engine falls below its idle speed;
+        // `start` loops while the starter turns it. The original also mutes
+        // `start` in a car rotating at 5 rad/s or more, and lifts +0x4C, which
+        // no sound reads.
+        let below = engine.speed < engine.idle;
+        let stall = below && !self.stalled;
+        self.stalled = below;
+        let starter = below && self.starter;
         if let Some(mech) = &mut self.mech {
+            if stall {
+                mech.start(mech_audio::STALL, 1.);
+            }
+            if starter {
+                mech.hold(mech_audio::START, 0., 1.);
+            } else {
+                mech.stop(mech_audio::START);
+            }
             // 451580 → 4511E0: GearClucks at x = 1 (0 dB, pitch 1).
             if shift.clunk && self.player {
                 mech.start("GearClucks", 1.);
             }
             let (up, since_shift) = self.shift.since();
-            // 451260; +0x20 is +0x48 after 414C70 [I: its fall limit and
-            // 451580's RPM blend are not ported]. x = 1: the focused car.
+            // 451260; +0x20 is +0x48 after 414C70. x = 1: the focused car.
             let exhaust = Exhaust {
                 change: f(&self.controller, 0x304),
                 rpm: f(&self.controller, 0x48),
@@ -363,7 +408,12 @@ impl Mixer {
             // 44D840 after 451770: the turbo on +0xC8 and +0xB0.
             if self.player {
                 let state = if since_shift == 0. { if up { 1 } else { 2 } } else { 0 };
-                let blow = self.turbo.frame(dt, f(&self.controller, 0xc8), f(&self.controller, 0xb0), state);
+                // The starter (+0x1860) zeroes both.
+                let (rpm, load) =
+                    if starter { (0., 0.) } else { (f(&self.controller, 0xc8), f(&self.controller, 0xb0)) };
+                let blow = self.turbo.frame(dt, rpm, load, state);
+                self.random = self.random.wrapping_mul(214_013).wrapping_add(2_531_011);
+                self.turbo.misfire(self.damage, self.random >> 16 & 0x7fff);
                 self.turbo.play(blow, mech);
             }
             // 4518E0 between 451770 and 44D840: the whine.
@@ -391,7 +441,6 @@ impl Mixer {
             }
             mech.frame(self.mech_levels);
         }
-        put(&mut self.controller, 0xcc, control.throttle);
         let environment = Environment {
             motion_210: [0.; 4],
             motion_220: [0.; 4],
@@ -420,7 +469,11 @@ impl Mixer {
                 / f64::from(RATE);
             let db = f(&self.voices[slot], 0x14);
             let bus = self.bus_db[slot / 3 % 2];
-            self.levels[slot] = crate::voice_pool::full_level_db(db + bus);
+            self.levels[slot] = if engine.speed > 0. {
+                crate::voice_pool::full_level_db(db + bus)
+            } else {
+                crate::voice_pool::FLOOR_DB
+            };
             // Backend level (A23B70): voice + group, silent at or below the floor;
             // without a pool channel the voice fades out (`sample`).
             cursor.gain = crate::audio_mix::backend_gain(db, bus, Some(0.));
@@ -449,6 +502,7 @@ impl Mixer {
             self.reset();
             self.generation = Some(control.generation);
             put(&mut self.controller, 0x30c, self.detune);
+            self.running = if control.normalized_rpm > 0. { 1. } else { 0. };
         }
         let target = if control.audible && self.failure.is_none() {
             1.
@@ -459,6 +513,8 @@ impl Mixer {
         if self.gain == 0. {
             return 0.;
         }
+        let running = if control.normalized_rpm > 0. { 1. } else { 0. };
+        self.running += (running - self.running).clamp(-1. / 480., 1. / 480.);
         if self.remaining == 0 {
             if let Err(error) = self.frame(control) {
                 self.failure = Some(error);
@@ -490,7 +546,7 @@ impl Mixer {
             }
             cursor.position += cursor.step;
         }
-        let mut value = self.treble.process(value);
+        let mut value = self.treble.process(value) * self.running;
         if let Some(mech) = &mut self.mech {
             value += mech.sample();
         }
@@ -744,6 +800,57 @@ mod tests {
         opponent.mech = Some(mech_audio::Voices::new(mech, RATE));
         assert_eq!(block(&mut opponent, false), (false, false));
         assert_eq!(block(&mut opponent, true), (false, false));
+    }
+
+    /// 436640: one stall when the engine falls below idle, though it stands
+    /// at 0 the next frame; the starter loops until the engine runs again.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn a_stalled_engine_sounds_once_and_the_starter_until_it_runs() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let bank = Bank::lacetti(&root).unwrap();
+        let idle = bank.idle / bank.maximum;
+        let mech = mech_audio::Bank::load(&root, "mec_lac").unwrap();
+        let mut m = Mixer::new(bank);
+        m.mech = Some(mech_audio::Voices::new(mech, RATE));
+        m.mech_levels = mech_audio::Levels { group_db: [0.; 5], distance: [0.; 4] };
+        let block = |m: &mut Mixer, rpm: f32, starter: bool| {
+            m.starter = starter;
+            let control = Control { normalized_rpm: rpm, throttle: 0., audible: true, generation: 1, gear: 1 };
+            let peak = (0..BLOCK).map(|_| m.sample(control).abs()).fold(0f32, f32::max);
+            let v = m.mech.as_ref().unwrap();
+            (v.playing(mech_audio::STALL), v.playing(mech_audio::START), peak)
+        };
+        // A car placed with its engine at rest has not stalled.
+        let (stall, start, _) = block(&mut m, 0., false);
+        assert!(!stall && !start);
+        for _ in 0..40 {
+            let (stall, start, _) = block(&mut m, idle * 1.01, false);
+            assert!(!stall && !start, "idling is no stall");
+        }
+        assert!(block(&mut m, idle * 0.9, false).0);
+        // The stopped engine's loops are silent after 10 ms; the stall is not.
+        let mut blocks = 0;
+        let mut peak = 0f32;
+        loop {
+            let (stall, _, p) = block(&mut m, 0., false);
+            blocks += 1;
+            if !stall {
+                break;
+            }
+            peak = peak.max(p);
+            assert!(blocks < 600, "stall never ends");
+        }
+        assert!(blocks > 30 && peak > 0.01, "blocks {blocks} peak {peak}");
+        for _ in 0..600 {
+            assert!(!block(&mut m, 0., false).0, "held below idle: no retrigger");
+        }
+        for _ in 0..200 {
+            assert!(block(&mut m, idle * 0.5, true).1, "the starter keeps turning");
+        }
+        let (stall, start, _) = block(&mut m, idle * 1.01, true);
+        assert!(!stall && !start, "the engine runs");
+        assert!(block(&mut m, idle * 0.9, false).0, "the next stall sounds again");
     }
 
     #[test]

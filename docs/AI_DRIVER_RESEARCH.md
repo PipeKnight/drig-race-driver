@@ -47,7 +47,8 @@ readable private derivatives already existed in
 - `links num_links=134`: `link from_gate→to_gate` (closed loop 133→0).
 - `brake_lines num=11`: `brake_line gate_id` + `brake_data min_speed max_speed
   drift_speed distance_modifier` (track defaults; min = 0.75 × max).
-- `retire_lines` (7, gate + side + position), `fork_sets` (one empty "race").
+- `retire_lines` (7, gate + side + position; where a retiring car stops,
+  AI_RULES_RE_2026_12.md §3.3), `fork_sets` (one empty "race").
 - Brake-line gates sit at/just before racing-line curvature peaks (gate 9 → 61 m
   before Redgate peak 0.0142 rad/m; gate 100 → 39 m before the 0.0436 rad/m
   hairpin) [D, private `line.py` analysis].
@@ -199,7 +200,8 @@ driver's characteristic list (+0x30F4).
    ±deviation_from_racing_line_small (alone) or ±_large (in traffic); merge
    rate raOffsetMergeFactorAlone 0.2 m/s alone, raOffsetMergeFactor 1.0 /
    raOffsetMergeFactorCornering 0.5 otherwise; below vehicle slowSpeed 3 m/s
-   offset = current and merge instant. Overtake etc. set ±1000 (= to limit).
+   offset = current and merge instant. Letting a car pass (0x77C2C0) sets ±1000
+   (= to limit), away from the passing car.
 6. **Lateral PID** 0x7892E0 [V static, F455]. Gate: the PID object is set
    up (+0x50, cleared only by the retire drive) and the **on_track** test
    (type 11, test table +0x2C) fires; otherwise target = +0xD0 and the PID
@@ -371,8 +373,9 @@ exceeds the throttle by 0.05, and selects 1 again when the throttle exceeds the 
 - Characteristic name table 0xCF6F38: aggression 1, control 2,
   reaction_speed 3, speed_in 4, speed_out 5. XML also uses `variance`,
   `reaction` and `mistakes`; how unmatched names are resolved is **[I]**.
-- Source of difficulty 0.606 and per-driver characteristics (likely
-  database/driver profiles) not traced.
+- Source [D] ([F1679](../log/F1679.md)): `difficulty.ai_ratio` through 0x4037C0, and the
+  `ai_driver` row of each driver through 0x407450 (AI_DRIVER_PORT.md,
+  "Per-driver characteristics").
 - Randomness: random lateral offsets (above), start reaction/stall timers
   (0x775BF0 uses RNG 0xA683B0), choreographer mistakes/failures
   (ai_choreographer.xml triggers; mistake types feed brake factors).

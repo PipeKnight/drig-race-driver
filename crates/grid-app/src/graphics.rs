@@ -718,6 +718,19 @@ impl Settings {
         self.preset == Preset::Enhanced
     }
 
+    /// The sampler of a car or track texture. The original draws every body
+    /// livery (`<car>_main.tga`) with clamped addressing and 4x anisotropy
+    /// (F1195), in every preset; without it a slanted panel falls to a coarse
+    /// mip. `repeat` holds for every other texture of a race scene.
+    pub fn car_sampler(&self, name: &str, repeat: bool) -> ImageSampler {
+        let own = self.sampler(repeat);
+        if self.enhanced() || crate::part_model(name).is_none() || !name.ends_with("_main.tga") {
+            return own;
+        }
+        let clamp = livery_anisotropy(crate::dev::var("GRID_LIVERY_ANISO").ok().as_deref());
+        ImageSampler::Descriptor(ImageSamplerDescriptor { anisotropy_clamp: clamp, ..ImageSamplerDescriptor::linear() })
+    }
+
     pub fn sampler(&self, repeat: bool) -> ImageSampler {
         if !repeat && !self.enhanced() {
             return ImageSampler::Default;
@@ -1608,4 +1621,23 @@ mod night_fill_consumed_fixture_tests {
             }
         }
     }
+}
+
+/// `GRID_LIVERY_ANISO=1|2|4|8|16` for an A/B run; the original's 4 otherwise.
+fn livery_anisotropy(asked: Option<&str>) -> u16 {
+    asked.and_then(|v| v.trim().parse().ok()).filter(|n| [1, 2, 4, 8, 16].contains(n)).unwrap_or(4)
+}
+
+#[test]
+fn a_body_livery_gets_the_originals_anisotropy() {
+    assert_eq!(livery_anisotropy(None), 4);
+    assert_eq!(livery_anisotropy(Some("1")), 1);
+    assert_eq!(livery_anisotropy(Some("3")), 4);
+    let base = Settings::default();
+    // The cars of a race share their bank with the track's repeated textures.
+    for repeat in [false, true] {
+        assert!(matches!(base.car_sampler("car0/lac_main.tga", repeat),
+            ImageSampler::Descriptor(d) if d.anisotropy_clamp == 4 && d.address_mode_u == ImageAddressMode::ClampToEdge));
+    }
+    assert!(matches!(base.car_sampler("car0/lac_glass.tga", false), ImageSampler::Default));
 }

@@ -1109,7 +1109,7 @@ fn rgb565(c: u16) -> [u32; 3] {
 
 /// One 4x4 colour block in texel order. BC3 colour blocks always use the
 /// four-colour mode; BC1 with `c0 <= c1` has a transparent black index 3.
-fn colour_block(bytes: &[u8; 8], opaque: bool) -> [[u8; 4]; 16] {
+pub(crate) fn colour_block(bytes: &[u8; 8], opaque: bool) -> [[u8; 4]; 16] {
     let c0 = u16::from_le_bytes([bytes[0], bytes[1]]);
     let c1 = u16::from_le_bytes([bytes[2], bytes[3]]);
     let (p0, p1) = (rgb565(c0), rgb565(c1));

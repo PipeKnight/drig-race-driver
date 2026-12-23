@@ -278,6 +278,8 @@ fn replayed_input(car: &replay::frame::Car) -> damage_audio::Input {
         brake: e.damage.brake,
         steering: -e.damage.steering,
         revs: e.rpm,
+        // The replay stores the engine speed over its maximum: 0 is stalled.
+        stalled: e.rpm <= 0.,
         wheel_damage: e.damage.wheels,
         suspension_damage: e.damage.suspension,
         brake_damage: e.damage.brakes,
@@ -406,6 +408,7 @@ pub(crate) fn install_systems(
     .insert_resource(PendingSource(Some(source)))
     .init_resource::<GlassBreaks>()
     .init_resource::<PartSeparations>()
+    .init_resource::<LooseParts>()
     .add_systems(Startup, start)
     .add_systems(FixedUpdate, tick.after(super::drive_tick))
     .add_systems(Update, (audibility, replayed.after(super::replay::control), release_shots).in_set(super::engine_sound::Hear));
@@ -451,6 +454,16 @@ pub(crate) struct GlassBreaks(pub(crate) Vec<(usize, usize, bool)>);
 #[derive(Resource, Default)]
 pub(crate) struct PartSeparations(pub(crate) Vec<(usize, u32, [f32; 3])>);
 
+/// Loose parts since the last tick, each as (car, original part id, the
+/// part's world centre): every hinged part that hangs (the callback 44E0E0)
+/// and every one that struck the stop of its hinge, with the speed the stop
+/// took from it in m/s (43D870).
+#[derive(Resource, Default)]
+pub(crate) struct LooseParts {
+    pub(crate) hanging: Vec<(usize, u32, [f32; 3])>,
+    pub(crate) slams: Vec<(usize, u32, f32, [f32; 3])>,
+}
+
 fn start(mut commands: Commands, mut pending: ResMut<PendingSource>, mut assets: ResMut<Assets<CollisionSource>>) {
     if let Some(source) = pending.0.take() {
         // ONCE: the decoder never ends; LOOP's rodio `repeat_infinite` would
@@ -469,7 +482,8 @@ fn start(mut commands: Commands, mut pending: ResMut<PendingSource>, mut assets:
 #[allow(clippy::too_many_arguments)] // a Bevy system
 pub(crate) fn tick(
     mut sound: ResMut<CollisionSound>,
-    (mut glass, mut separations): (ResMut<GlassBreaks>, ResMut<PartSeparations>),
+    mut glass: ResMut<GlassBreaks>,
+    (mut separations, mut loose): (ResMut<PartSeparations>, ResMut<LooseParts>),
     driving: Res<super::Driving>,
     listening: super::engine_sound::Listening,
     mut pending: Option<ResMut<super::replay::PendingShots>>,
@@ -584,6 +598,14 @@ pub(crate) fn tick(
         for &(_, id, position) in separations.0.iter().filter(|(car, ..)| *car == k) {
             sound.listener.separation(&car, id, position, &mut plays);
         }
+        // 44D9D0 and 43C0C0: loose parts that rattle and slam.
+        let shaken = sound.listener.shaken(k, omega);
+        for &(_, id, position) in loose.hanging.iter().filter(|(car, ..)| *car == k) {
+            sound.listener.dangling(&car, id, shaken, position, &mut plays);
+        }
+        for &(_, id, speed, position) in loose.slams.iter().filter(|(car, ..)| *car == k) {
+            sound.listener.slam(&car, id, speed, position, &mut plays);
+        }
         priorities.resize(plays.len(), car_priority);
         // 458780 after the step: the scrape loop's level, pitch and place.
         if let Some(voice) = sound.listener.scrape_frame(k, &car)
@@ -639,6 +661,8 @@ pub(crate) fn tick(
     }
     glass.0.clear();
     separations.0.clear();
+    loose.hanging.clear();
+    loose.slams.clear();
     // §53: the props hit, broken and uprooted this tick: World Coll, heard
     // from the camera, Important.
     let Some(prop_sounds) = prop_sounds else { return };

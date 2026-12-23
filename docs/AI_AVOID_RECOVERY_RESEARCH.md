@@ -641,7 +641,8 @@ obstruction contact) or something higher wins.
     F620, docs/RESET_AND_RESPAWN_RESEARCH.md §8). No retire vfunc reads the +0x34 timer;
     the behaviour's deactivate 0x776CA0 is empty [V];
   - for failures/damage → 0x79A090 drives to a retire point at req+0x84 = rtRetirementSpeed
-    with the stopping brake 0x788A90.
+    with the stopping brake 0x788A90. The point is a `retire_line` of the track
+    (AI_RULES_RE_2026_12.md §3.3).
 - **race_damaged** (9, retire test +0xE): req+0x84 = 50, req+0x7C = 0.6, merge
   raOffsetMergeFactor (cfg+0x5CC), plus a lateral target from 0x797F00 [V structure].
 

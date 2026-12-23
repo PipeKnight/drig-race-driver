@@ -15,6 +15,7 @@ pub const GROUP: usize = 16;
 pub const SLOTS: usize = 20;
 
 /// One decoded bank sample: interleaved PCM in [-1, 1].
+#[derive(Clone)]
 pub struct Sound {
     pub pcm: Arc<[f32]>,
     pub channels: usize,
@@ -73,6 +74,80 @@ pub fn wip_sound(bank: &audio_dictionary::Bank, index: usize, data: &[u8]) -> Re
     }
     Ok(Sound {
         pcm,
+        channels,
+        rate: u32::from(s.rate),
+        looped: s.flags & 0x10 != 0,
+    })
+}
+
+/// A bank's sample by the bank's format: PCM (WIP) or ADPCM (WIA).
+pub fn bank_sound(bank: &audio_dictionary::Bank, index: usize, data: &[u8]) -> Result<Sound, String> {
+    if bank.extension == "WIA" { wia_sound(bank, index, data) } else { wip_sound(bank, index, data) }
+}
+
+/// IMA ADPCM step sizes and step index changes.
+const STEPS: [i32; 89] = [
+    7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107,
+    118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963,
+    1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894,
+    6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794,
+    32767,
+];
+const STEP_CHANGE: [i32; 8] = [-1, -1, -1, -1, 2, 4, 6, 8];
+/// A WIA block's bytes and samples per channel.
+const WIA_BLOCK: usize = 36;
+const WIA_SAMPLES: usize = 64;
+
+/// One channel of a WIA block: its header (predictor, step index) is the first
+/// sample, then 63 nibbles, low one first; the 64th nibble is padding. Also
+/// returns the step index the next block's header repeats.
+fn wia_channel(block: &[u8], channel: usize, channels: usize) -> ([i16; WIA_SAMPLES], i32) {
+    let head = &block[4 * channel..][..4];
+    let mut value = i32::from(i16::from_le_bytes([head[0], head[1]]));
+    let mut index = i32::from(head[2]).min(88);
+    let mut out = [value as i16; WIA_SAMPLES];
+    for (n, o) in out[1..].iter_mut().enumerate() {
+        // Groups of four bytes per channel, interleaved after the headers.
+        let byte = block[4 * channels + (n / 8) * 4 * channels + 4 * channel + (n % 8) / 2];
+        let code = if n % 2 == 0 { byte & 15 } else { byte >> 4 };
+        let step = STEPS[index as usize];
+        let mut delta = step >> 3;
+        for (bit, part) in [(4, step), (2, step >> 1), (1, step >> 2)] {
+            if code & bit != 0 {
+                delta += part;
+            }
+        }
+        value = (value + if code & 8 != 0 { -delta } else { delta }).clamp(-32768, 32767);
+        index = (index + STEP_CHANGE[usize::from(code & 7)]).clamp(0, 88);
+        *o = value as i16;
+    }
+    (out, index)
+}
+
+/// Interleaved samples of a WIA record (the Xbox layout of IMA ADPCM,
+/// AUDIO_RESEARCH §56): a four-byte prefix as in WIP, then 36-byte blocks per channel.
+pub fn wia_sound(bank: &audio_dictionary::Bank, index: usize, data: &[u8]) -> Result<Sound, String> {
+    let s = &bank.samples[index];
+    let channels = if s.flags & 0x20 != 0 { 2 } else { 1 };
+    if bank.extension != "WIA" || s.flags & !0x30 != 0 || s.rate == 0 {
+        return Err(format!("{}: unsupported ADPCM sample {}", bank.name, s.name));
+    }
+    let blocks = data
+        .get(s.offset..s.end)
+        .and_then(|r| r.get(4..))
+        .filter(|r| r.len() >= WIA_BLOCK * channels)
+        .ok_or_else(|| format!("{}: bad extent of {}", bank.name, s.name))?
+        .chunks_exact(WIA_BLOCK * channels);
+    let mut pcm = vec![0.; blocks.len() * WIA_SAMPLES * channels];
+    for (block, out) in blocks.zip(pcm.chunks_exact_mut(WIA_SAMPLES * channels)) {
+        for channel in 0..channels {
+            for (frame, v) in out.chunks_exact_mut(channels).zip(wia_channel(block, channel, channels).0) {
+                frame[channel] = f32::from(v) / 32768.;
+            }
+        }
+    }
+    Ok(Sound {
+        pcm: pcm.into(),
         channels,
         rate: u32::from(s.rate),
         looped: s.flags & 0x10 != 0,
@@ -263,6 +338,9 @@ pub enum Cue {
     /// The winner/loser text's stingers (`show_winner_loser` anim keys).
     WinLosePrewhoosh,
     WinLoseWhack,
+    /// The results screens' enter (0x507B70); they leave silently (their
+    /// leave 0x507BA0 is empty).
+    ResultsEnter,
 }
 
 impl Cue {
@@ -298,6 +376,7 @@ impl Cue {
             Cue::RaceoutTickFinish => "raceout_drift_tick_finish".into(),
             Cue::WinLosePrewhoosh => "raceout_winlose_prewhoosh".into(),
             Cue::WinLoseWhack => "raceout_winlose_whack".into(),
+            Cue::ResultsEnter => "raceoutro_leaderboard_app".into(),
         }
     }
 
@@ -340,6 +419,10 @@ struct Slot {
     position: f64,
     step: f64,
     gain: f32,
+    /// Play's second argument (+0x770): [`Player::stop_flagged`] ends it.
+    flagged: bool,
+    /// Gain lost per frame while a stop by name fades the voice out.
+    fade: f32,
 }
 
 /// The HUD voices: 20 polyphonic slots and two monophonic ones (+0x864/+0x868),
@@ -397,6 +480,16 @@ impl Player {
     /// (`show_winner_loser`: `raceout_winlose_prewhoosh`). In a race the
     /// `low_` variant plays, as for [`Cue`]s.
     pub fn play_named(&mut self, name: &str, continuous: bool) -> bool {
+        self.start(name, continuous, false)
+    }
+
+    /// A race-intro camera sound: Play with the stop flag set (+0x770), so
+    /// [`Player::stop_flagged`] cuts it however far it has played.
+    pub fn play_flagged(&mut self, name: &str) -> bool {
+        self.start(name, true, true)
+    }
+
+    fn start(&mut self, name: &str, continuous: bool, flagged: bool) -> bool {
         let Some(effect) = self.bank.effect(name).cloned() else {
             return false;
         };
@@ -429,6 +522,8 @@ impl Player {
             step: f64::from(effect.pitch) * f64::from(sound.rate) / f64::from(self.rate),
             gain: 10f32.powf(effect.volume_db / 20.),
             effect: Some(id),
+            flagged,
+            fade: 0.,
         };
         let slot = if effect.monophonic {
             // Ping-pong: the new play stops the other slot's voice.
@@ -452,26 +547,45 @@ impl Player {
     /// This is how the original ends a looped effect (bank flag 0x10), e.g.
     /// the drift counter's tick loop (0x49E510).
     pub fn stop(&mut self, cue: Cue) -> bool {
-        let name = cue.name();
+        self.stop_named(&cue.name(), 0.)
+    }
+
+    /// [`Player::stop`] of an effect by its FEMappings name with a fade in
+    /// seconds (0x470AC0; the race intro's `audio_woosh_fade_time`). The
+    /// ramp is linear in gain [I].
+    pub fn stop_named(&mut self, name: &str, fade: f32) -> bool {
         let Some(id) = self.names.iter().position(|n| *n == name) else {
             return false;
         };
         match self.slots.iter_mut().find(|s| s.effect == Some(id as u32)) {
             Some(slot) => {
-                slot.sound = None;
+                if fade > 0. {
+                    slot.fade = slot.gain / (fade * self.rate as f32);
+                } else {
+                    slot.sound = None;
+                }
                 true
             }
             None => false,
         }
     }
 
+    /// 0x4200C0: every polyphonic voice started with the stop flag ends at
+    /// once, when the race intro hands over to the cameras (0x420280) and
+    /// at `BeginStartLightSequence` (0x424B90). Returns the voices stopped.
+    pub fn stop_flagged(&mut self) -> usize {
+        let mut stopped = 0;
+        for slot in self.slots.iter_mut().filter(|s| s.flagged && s.sound.is_some()) {
+            slot.sound = None;
+            stopped += 1;
+        }
+        stopped
+    }
+
     /// Port: end every looped voice (bank flag 0x10) at once, in any slot,
     /// when the scene that started them is over; one-shots play out. The
-    /// original's per-voice stop flag (Play's second argument, +0x770) is
-    /// read by 0x4200C0, which stops the flagged voices when the race intro
-    /// hands over to the cameras (0x420280) and at `BeginStartLightSequence`
-    /// (0x424B90); no ported sound sets it (AUDIO_RESEARCH §51). Returns the
-    /// voices stopped.
+    /// original's own cut, [`Player::stop_flagged`], covers the race intro's
+    /// sounds only (AUDIO_RESEARCH §51). Returns the voices stopped.
     pub fn stop_looped(&mut self) -> usize {
         let bank = &self.bank;
         let mut stopped = 0;
@@ -508,6 +622,13 @@ impl Player {
                 let (a, b) = (at(i, c), at(i + 1, c));
                 *o += (a + (b - a) * frac) * slot.gain * group;
             }
+            if slot.fade > 0. {
+                slot.gain -= slot.fade;
+                if slot.gain <= 0. {
+                    slot.sound = None;
+                    continue;
+                }
+            }
             slot.position += slot.step;
             if sound.looped {
                 slot.position %= frames as f64;
@@ -520,6 +641,60 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adpcm_blocks_decode_low_nibble_first_per_channel() {
+        // Stereo: left climbs from 100 at the smallest step, right from 0 at the largest.
+        let mut block = vec![0_u8; 72];
+        block[..4].copy_from_slice(&[100, 0, 0, 0]);
+        block[4..8].copy_from_slice(&[0, 0, 88, 0]);
+        block[8] = 0x07; // left: nibble 7, then 0
+        block[12] = 0x80; // right: nibble 0, then 8
+        let (left, _) = wia_channel(&block, 0, 2);
+        // step 7: 0 + 7 + 3 + 1 = 11, then the index is 8 (step 16): 16 >> 3 = 2.
+        assert_eq!(left[..3], [100, 111, 113]);
+        let (right, _) = wia_channel(&block, 1, 2);
+        // step 32767: +4095, then the index is 87 (step 29794): -3724.
+        assert_eq!(right[..3], [0, 4095, 371]);
+        let bank = audio_dictionary::Bank {
+            name: "b",
+            extension: "WIA",
+            data_bytes: 0,
+            samples: vec![audio_dictionary::Sample { name: "s", offset: 0, end: 76, rate: 40000, flags: 0x30 }],
+        };
+        let data: Vec<u8> = [0; 4].into_iter().chain(block).collect();
+        let sound = bank_sound(&bank, 0, &data).unwrap();
+        assert_eq!((sound.pcm.len(), sound.channels, sound.looped), (128, 2, true));
+        assert_eq!(sound.pcm[..4], [100. / 32768., 0., 111. / 32768., 4095. / 32768.]);
+        assert!(bank_sound(&bank, 0, &data[..60]).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn garage_banks_are_continuous_adpcm() {
+        let audio =
+            std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required")).join("audio");
+        let bytes = read(&audio.join("CMSamples.dic")).unwrap();
+        let dictionary = audio_dictionary::read(&bytes).unwrap();
+        let mut blocks = 0;
+        for bank in dictionary.banks.iter().filter(|b| b.name.starts_with("gar_level")) {
+            let data = read(&audio.join(format!("{}.{}", bank.name, bank.extension))).unwrap();
+            for s in &bank.samples {
+                let channels = if s.flags & 0x20 != 0 { 2 } else { 1 };
+                for channel in 0..channels {
+                    let mut last = None;
+                    for block in data[s.offset + 4..s.end].chunks_exact(WIA_BLOCK * channels) {
+                        let index = i32::from(block[4 * channel + 2]);
+                        assert!(last.is_none_or(|l| l == index), "{} {}: step index breaks", bank.name, s.name);
+                        last = Some(wia_channel(block, channel, channels).1);
+                        blocks += 1;
+                    }
+                }
+            }
+        }
+        println!("{blocks} blocks continuous");
+        assert!(blocks > 100_000);
+    }
 
     #[test]
     fn lights_follow_the_one_second_stage_timer() {
@@ -553,6 +728,38 @@ mod tests {
         assert_eq!(Cue::DriftCombo(12).name(), "drift_combo_x10");
         assert_eq!(Cue::DriftRating(0).name(), "drift_rating_x0");
         assert_eq!(Cue::LightGreen.name(), "race_light_green");
+    }
+
+    /// A stop by name fades the voice over its time; the stop flag ends the
+    /// race intro's voices only, and none of the unflagged ones.
+    #[test]
+    fn named_stops_fade_and_the_flag_cuts_only_intro_voices() {
+        let effect = |sample| Effect { samples: vec![sample], volume_db: 0., pitch: 1., monophonic: false };
+        let long = |level: f32| Sound { pcm: vec![level; 4000].into(), channels: 1, rate: 1000, looped: false };
+        let bank = Arc::new(Bank {
+            sounds: vec![long(0.5), long(0.25)],
+            effects: [("fast".to_owned(), effect(0)), ("whack".to_owned(), effect(1))].into(),
+            front_end: true,
+        });
+        let mut player = Player::new(bank, 1000);
+        assert!(player.play_flagged("fast"));
+        assert!(player.play_named("whack", true));
+        let full = player.frame()[0];
+        assert!(player.stop_named("fast", 0.1));
+        for _ in 0..50 {
+            player.frame();
+        }
+        let half = player.frame()[0];
+        // 0.25 of the whack stays, half of the 0.5 fades.
+        assert!((half / full - 2. / 3.).abs() < 0.02, "{half} {full}");
+        for _ in 0..60 {
+            player.frame();
+        }
+        assert_eq!(player.active(), 1);
+        assert!(player.play_flagged("fast"));
+        assert_eq!((player.stop_flagged(), player.active()), (1, 1));
+        assert!((player.frame()[0] / full - 1. / 3.).abs() < 0.001);
+        assert!(!player.stop_named("unknown", 0.1));
     }
 
     fn synthetic(front_end: bool) -> Arc<Bank> {

@@ -8,6 +8,34 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1704](F1704.md) | 2026-12-23 | Phone: the whole look at 540 rows on Washington; plan updated |
+| [F1703](F1703.md) | 2026-12-22 | Crowd and ambience go on behind the wreck and results screens |
+| [F1702](F1702.md) | 2026-12-22 | The loading screen, garage and results sounds |
+| [F1701](F1701.md) | 2026-12-22 | The port's side of the whole-mix comparison is prepared |
+| [F1700](F1700.md) | 2026-12-22 | The garage has its ambience |
+| [F1699](F1699.md) | 2026-12-22 | Stalling, the starter and turbo misfires |
+| [F1698](F1698.md) | 2026-12-22 | Loose parts rattle and slam, and the rival intro lines were already there |
+| [F1697](F1697.md) | 2026-12-22 | AI retire lines and the pull-over side |
+| [F1696](F1696.md) | 2026-12-22 | AI cars steer unassisted, as in the original |
+| [F1695](F1695.md) | 2026-12-22 | How a retired car leaves the race: classification chain and class places |
+| [F1694](F1694.md) | 2026-12-22 | Grid revs and race manager while the grid is held (rows 302, 303, 304) |
+| [F1693](F1693.md) | 2026-12-22 | AI track view: progress at the car's front, link by link, and the race offset |
+| [F1692](F1692.md) | 2026-12-23 | Phone rows start at half the screen, and what grass, reflections and car batches cost |
+| [F1691](F1691.md) | 2026-12-23 | Fill the background of the car liveries at load |
+| [F1690](F1690.md) | 2026-12-22 | Row 317: Long Beach pieces through the road narrowed; capture row 43 |
+| [F1689](F1689.md) | 2026-12-22 | Row 26: impact magnitude static check |
+| [F1688](F1688.md) | 2026-12-22 | Row 25: struck-car body impacts |
+| [F1687](F1687.md) | 2026-12-22 | Row 13: hull and boundary margins |
+| [F1686](F1686.md) | 2026-12-22 | Row 530: bonus codes traced statically |
+| [F1685](F1685.md) | 2026-12-22 | Merge queue no longer rewrites the log references of the commit before it |
+| [F1684](F1684.md) | 2026-12-22 | Check both Washington review panes for simultaneous spectator changes |
+| [F1683](F1683.md) | 2026-12-22 | Batched push rewrote another entry's references |
+| [F1682](F1682.md) | 2026-12-22 | Race-start mix recorded; race tests stop when the race stops (rows 216, 543) |
+| [F1681](F1681.md) | 2026-12-22 | Engine load, downshift blip and displayed RPM (row 210) |
+| [F1680](F1680.md) | 2026-12-22 | Every rival races at the difficulty the original gives it |
+| [F1679](F1679.md) | 2026-12-22 | Rivals drive with their own skills |
+| [F1678](F1678.md) | 2026-12-22 | Drift handbrake hint |
+| [F1677](F1677.md) | 2026-12-22 | Row 485: native thin companion skips sun cascades |
 | [F1676](F1676.md) | 2026-12-22 | Precheck tests go before ordinary gpu runs |
 | [F1675](F1675.md) | 2026-12-22 | Suspension travel cap |
 | [F1674](F1674.md) | 2026-12-22 | Loose prop pieces and detached car parts make landing sounds (row 385) |

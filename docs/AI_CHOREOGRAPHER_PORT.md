@@ -94,9 +94,9 @@ are unchanged.
   lat from 0x40AE90); the port's `grip_factor` takes it when `lateral·curvature < 0`. This
   agrees only if the port's lateral sign is the opposite of 0x40AE90's, which is not verified.
 - **Redgate in traffic.** robustness's live Donington capture (FIRST_CORNER_LIVE.md §4): the
-  original's back markers keep 25–28 m/s through Redgate, the port's slow to 18–22. The
-  race-start grip factor matches the original, so the cause is elsewhere in the AI's braking
-  in traffic (follow brake 0x77A1E0 is the first candidate); not traced here.
+  original's back markers keep 25–28 m/s through Redgate, the port's slowed to 18–22. Gone
+  since the unassisted steering and the front-point progress
+  (F1693): the port's back markers now keep 28–35 m/s.
 - **Redgate corner speed (F449 analysis, not ported).** The original's leader brakes ~18 m
   earlier with partial pressure (0.55–0.78), releases at 37 m/s and holds 37.0–37.6 m/s through
   Redgate with 0.45–0.6 throttle (live field02). The port's leader brakes later at 0.92–1.0, falls

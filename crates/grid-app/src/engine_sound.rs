@@ -133,11 +133,17 @@ fn mailbox() -> Mailbox {
 fn push(mailbox: &Mailbox, control: Control) {
     send(mailbox, control, 0);
 }
-/// The mechanical word: the whine's voice and, in bit 60, the handbrake
-/// button (vehicle +0xE38, 43C320's input).
-const HANDBRAKE_BIT: u64 = 1 << 60;
-fn handbrake(words: &[u32]) -> u64 {
-    if words.get(0xe38 / 4).is_some_and(|w| w & 255 != 0) { HANDBRAKE_BIT } else { 0 }
+/// The mechanical word: the whine's voice (bits 0..56), the damage level of
+/// component 1 in 63rds (56..62, vehicle +0xCDF4, 44D840's input), the
+/// starter (62, +0x1860, 436640's) and the handbrake button (63, +0xE38,
+/// 43C320's).
+const HANDBRAKE_BIT: u64 = 1 << 63;
+const STARTER_BIT: u64 = 1 << 62;
+const DAMAGE_SHIFT: u32 = 56;
+fn mech_bits(words: &[u32]) -> u64 {
+    let byte = |at: usize, bit: u64| if words.get(at / 4).is_some_and(|w| w & 255 != 0) { bit } else { 0 };
+    let damage = words.get(0xcdf4 / 4).map_or(0., |w| f32::from_bits(*w));
+    byte(0xe38, HANDBRAKE_BIT) | byte(0x1860, STARTER_BIT) | ((damage.clamp(0., 1.) * 63.).round() as u64) << DAMAGE_SHIFT
 }
 fn send(mailbox: &Mailbox, control: Control, whine: u64) {
     if let Ok(mut m) = mailbox.lock() {
@@ -283,6 +289,8 @@ impl Iterator for Decoder {
                 let next = Control::unpack(next);
                 self.mixer.whine = engine_audio_whine::Voice::unpack(whine);
                 self.mixer.handbrake = whine & HANDBRAKE_BIT != 0;
+                self.mixer.starter = whine & STARTER_BIT != 0;
+                self.mixer.damage = (whine >> DAMAGE_SHIFT & 63) as f32 / 63.;
                 self.control.normalized_rpm = next.normalized_rpm;
                 self.control.throttle = next.throttle;
                 self.control.gear = next.gear;
@@ -784,6 +792,17 @@ impl Listening<'_, '_> {
             || super::script_ended(driving)
             || self.hold.as_ref().is_some_and(|h| h.holding())
     }
+    /// The race itself is over and its cars stand (no script end, start hold,
+    /// pause or failure). The original has no freeze there: only the groups' mix
+    /// mode changes, so what does not come from a car plays on (AUDIO_RESEARCH §57).
+    pub(crate) fn race_over(&self, driving: &super::Driving) -> bool {
+        super::race_frozen(self.trial.as_deref(), driving)
+            && !super::script_ended(driving)
+            && !self.hold.as_ref().is_some_and(|h| h.holding())
+            && driving.failure.is_none()
+            // A replay pauses the race it shows; only a pause from before it counts.
+            && self.replay_session().map_or(!driving.paused, |s| !s.resume_paused)
+    }
     /// Speech Volume as the Codriver/3DSpeech group trim in dB (4124A0, slider kind 2).
     pub(crate) fn speech_trim(&self) -> f32 {
         audio_mix::slider_db(self.menu.as_ref().map_or(1., |m| f32::from(m.values.speech) / 100.))
@@ -1061,7 +1080,7 @@ fn opponents_audible(sound: &EngineSound, driving: &super::Driving, finished: bo
 /// What a change of pushes the controls again without a tick: the player's
 /// packed control and the opponents' audibility (bit 29, unused by `pack`).
 /// Keyed on the player's control alone, a pause or freeze while the player's
-/// engine was already silent (speed 0) left the opponents looping (row 95).
+/// engine was already silent left the opponents looping (row 95).
 fn pushed_key(sound: &EngineSound, driving: &super::Driving, finished: bool) -> u64 {
     player_control(sound, driving, finished).pack() | u64::from(opponents_audible(sound, driving, finished)) << 29
 }
@@ -1073,7 +1092,7 @@ fn push_controls(
     opponent_engines: &Query<&OpponentEngine>,
 ) {
     let control = player_control(sound, driving, finished);
-    let word = sound.whines.first().map_or(0, |w| w.word) | handbrake(&driving.runtime.state.car.owner.vehicle);
+    let word = sound.whines.first().map_or(0, |w| w.word) | mech_bits(&driving.runtime.state.car.owner.vehicle);
     send(&sound.mailbox, control, word);
     sound.pushed = Some(pushed_key(sound, driving, finished));
     if let Some(opponents) = &driving.opponents {
@@ -1091,7 +1110,8 @@ fn push_controls(
                 audible,
                 driving.segment as u32,
             );
-            send(&engine.mailbox, control, sound.whines.get(engine.car).map_or(0, |w| w.word));
+            let word = sound.whines.get(engine.car).map_or(0, |w| w.word) | mech_bits(&car.state.car.owner.vehicle);
+            send(&engine.mailbox, control, word);
         }
     }
 }
@@ -1117,7 +1137,7 @@ fn replayed_control(e: &super::replay::frame::Effects, audible: bool, generation
     Control {
         normalized_rpm: e.rpm,
         throttle: e.throttle,
-        audible: audible && e.rpm > 0.,
+        audible,
         generation,
         gear: u32::from(e.gear),
     }
@@ -1135,7 +1155,12 @@ fn push_replayed(
     let silent = Control { normalized_rpm: 0., throttle: 0., audible: false, generation, gear: 0 };
     let control = |car: usize| cars.get(car).map_or(silent, |c| replayed_control(&c.effects, audible, generation));
     let handbrake = cars.first().is_some_and(|c| c.effects.handbrake);
-    let whine = |car: usize| sound.replay_whines.get(car).map_or(0, |w| w.word);
+    // The recording holds no starter byte: throttle on an engine that still
+    // turns, which the mixer keeps below the idle speed only.
+    let starter = |car: usize| {
+        if cars.get(car).is_some_and(|c| c.effects.throttle > 0.5 && c.effects.rpm > 0.) { STARTER_BIT } else { 0 }
+    };
+    let whine = |car: usize| sound.replay_whines.get(car).map_or(0, |w| w.word) | starter(car);
     send(&sound.mailbox, control(0), whine(0) | if handbrake { HANDBRAKE_BIT } else { 0 });
     sound.pushed = None;
     for engine in opponent_engines {
@@ -1348,7 +1373,7 @@ mod tests {
         assert_eq!(level, -44.);
     }
     /// A replayed car sounds from its recorded engine speed, throttle and
-    /// gear; a stopped engine stays silent.
+    /// gear.
     #[test]
     fn a_replayed_car_drives_its_engine_from_the_recorded_inputs() {
         let effects = crate::replay::frame::Effects { rpm: 0.4, throttle: 0.8, gear: 3, ..Default::default() };
@@ -1356,7 +1381,8 @@ mod tests {
         assert_eq!((c.normalized_rpm, c.throttle, c.gear, c.generation, c.audible), (0.4, 0.8, 3, 7, true));
         assert!(!replayed_control(&effects, false, 7).audible);
         let stopped = crate::replay::frame::Effects { rpm: 0., ..effects };
-        assert!(!replayed_control(&stopped, true, 7).audible);
+        let c = replayed_control(&stopped, true, 7);
+        assert!(c.audible && c.normalized_rpm == 0., "only its engine loops are silent");
     }
     /// A 50 ms frame (20 fps) runs three vehicle ticks back to back; the
     /// decoder plays them out one per 16 ms block instead of jumping to the

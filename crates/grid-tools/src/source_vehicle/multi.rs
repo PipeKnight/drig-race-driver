@@ -3,9 +3,10 @@
 //! manager runs with its own controls and track queries, its wheel contacts are
 //! re-identified to its world body and car shape, and one common advance solves
 //! all bodies with track, route-prop and car-to-car body contacts together.
-//! Selected scope: body events dispatch per car with no peer registration;
-//! optional per-car deformation runs only for a car alone in its contact group
-//! (static peers); groups of touching cars solve without deformation phases.
+//! Body events dispatch to both cars of a car contact, each on its own side
+//! with the other car's registration (9EF360 via A726B0). Optional per-car
+//! deformation runs only for a car alone in its contact group (static peers);
+//! groups of touching cars solve without deformation phases.
 use super::*;
 use std::sync::Arc;
 use grid_world::{
@@ -780,7 +781,7 @@ impl MultiRuntime {
         }
         let placed = self.geometry[i].placed(&bodies[i])?;
         for j in (0..self.cars.len()).filter(|&j| j != i) {
-            let hull = crate::body_geometry::WorldHull::new(&self.geometry[j].hull_world_triangles(&bodies[j])?);
+            let hull = crate::body_geometry::WorldHull::car(&self.geometry[j].hull_world_triangles(&bodies[j])?);
             if !self.geometry[i].car_contacts_hull_at(&placed, &hull, 1)?.is_empty() {
                 return Ok(true);
             }
@@ -1161,7 +1162,7 @@ impl MultiRuntime {
                 (j > 0 && contact_failed[j].is_none()).then(|| {
                     geometry[j]
                         .hull_world_triangles(&bodies[j])
-                        .map(|triangles| crate::body_geometry::WorldHull::new(&triangles))
+                        .map(|triangles| crate::body_geometry::WorldHull::car(&triangles))
                 })
             });
             let rows = {
@@ -1897,6 +1898,14 @@ mod tests {
                 let pristine = multi.cars[0].state.car.owner.vehicle[0x4880 / 4..0xc580 / 4].to_vec();
                 let mut contacts = 0;
                 let mut rammed_dent_tick = None;
+                // Row 25: the struck car gets its own body events for the car
+                // contact (9EF360 runs for both sides, A727A0/A726B0).
+                // Its damage RNG moves only above the collision-damage
+                // threshold, so the test prints it rather than requiring it.
+                let rng = |m: &MultiRuntime, i: usize| m.cars[i].state.car.owner.damage_random_state;
+                let start_rng = [rng(&multi, 0), rng(&multi, 1)];
+                let (mut rammed_impact_tick, mut rng_moved) = (None, [false; 2]);
+                let mut rammed_peak = 0f32;
                 for tick in 0..600 {
                     if rammed_dent_tick.is_none()
                         && tick < 200
@@ -1918,6 +1927,17 @@ mod tests {
                         .tick(&[first, ram])
                         .unwrap_or_else(|e| panic!("two-car tick {}: {e}", tick + 1));
                     contacts += multi.last_car_contacts;
+                    if tick < 200 {
+                        for (impact, with) in multi.contact_impacts(0) {
+                            if with == Contacted::Car(1) && impact.impact > 0. {
+                                rammed_impact_tick.get_or_insert(tick);
+                                rammed_peak = rammed_peak.max(impact.impact);
+                            }
+                        }
+                        for (i, moved) in rng_moved.iter_mut().enumerate() {
+                            *moved |= rng(&multi, i) != start_rng[i];
+                        }
+                    }
                 }
                 let calls: Vec<u64> = multi
                     .cars
@@ -1930,12 +1950,16 @@ mod tests {
                     .map(|c| c.deformation_registration.as_ref().unwrap().random_seed)
                     .collect();
                 eprintln!(
-                    "shared_world_deformation car_contacts={contacts} bulk_calls={calls:?} rammed_idle_car_dented_at={rammed_dent_tick:?} toggle={}",
+                    "shared_world_deformation car_contacts={contacts} bulk_calls={calls:?} rammed_idle_car_dented_at={rammed_dent_tick:?} rammed_car_impact_at={rammed_impact_tick:?} rammed_peak_impact={rammed_peak} damage_rng_moved={rng_moved:?} damage_flags_b13_b14={:?} toggle={}",
+                    multi.cars.iter().map(|c| [c.state.car.owner.vehicle[0xb13 / 4].to_le_bytes()[3], c.state.car.owner.vehicle[0xb14 / 4].to_le_bytes()[0]]).collect::<Vec<_>>(),
                     multi.cars[0].deformation_registration.as_ref().unwrap().owner_toggle
                 );
                 assert!(contacts > 0);
                 // The idle car is touched only by the other car before tick 200.
                 assert!(rammed_dent_tick.is_some());
+                // ... and receives a solved car-contact impact: the records
+                // its own body-event loop dispatches.
+                assert!(rammed_impact_tick.is_some());
                 assert_eq!(seeds[0], seeds[1]);
             })
             .unwrap()
@@ -2547,9 +2571,8 @@ mod tests {
     /// tyrestack_white 2276 the owner's phone hit, then braked to a stop,
     /// leaves the broken set unchanged while it stands. Since row 10 the car
     /// stops dead at the stack and the held brake reverses it into another
-    /// one, so the test waits until it has stood for two seconds (the speed also
-    /// passes zero when the car turns from forward to reverse) and then holds
-    /// it with the handbrake. Before,
+    /// one, so the test releases the brake once the car is slow, holds it with
+    /// the handbrake and checks that it stays in place. Before,
     /// pieces resting against the neighbouring stacks broke them at the
     /// 50 N threshold, 83 pieces became 207 with the car at rest.
     #[test]
@@ -2587,36 +2610,41 @@ mod tests {
                 let mut stop = [Controls::default(); 2];
                 stop[0].brake = 1.;
                 let broken = |multi: &MultiRuntime| multi.dynamic_props().unwrap().broken.clone();
-                for tick in 0..600 {
-                    multi.tick(if tick < 300 { &go } else { &stop }).unwrap();
-                }
+                // The held brake selects reverse near rest (keyboard
+                // preference), so the brake is released once the car is slow
+                // and the handbrake holds it. With the 0.02 shape margins
+                // (row 13) the held brake otherwise backed the car away at
+                // 16 m/s for the rest of the run.
+                let mut hold = [Controls::default(); 2];
+                hold[0].handbrake = true;
                 let speed = |multi: &MultiRuntime| {
                     (0..3)
                         .map(|k| f32::from_bits(multi.bodies()[0][0x220 / 4 + k]).powi(2))
                         .sum::<f32>()
                         .sqrt()
                 };
-                let mut still = 0;
-                for _ in 0..1200 {
-                    still = if speed(&multi) < 0.5 { still + 1 } else { 0 };
-                    if still > 125 {
+                for _ in 0..300 {
+                    multi.tick(&go).unwrap();
+                }
+                for _ in 0..900 {
+                    if speed(&multi) < 1. {
                         break;
                     }
                     multi.tick(&stop).unwrap();
                 }
-                let speed = speed(&multi);
+                for _ in 0..300 {
+                    multi.tick(&hold).unwrap();
+                }
+                let held = speed(&multi);
                 let stopped = broken(&multi);
                 let count = stopped.iter().filter(|b| **b).count();
-                eprintln!("car speed {speed:.3} broken {count}");
-                assert!(still > 125, "{speed}");
+                eprintln!("car speed {held:.3} broken {count}");
+                assert!(held < 0.5, "{held}");
                 assert!(stopped[stack] && count >= 2, "{count}");
-                // The handbrake holds the car; a held brake would drive it off
-                // in reverse, into further stacks.
+                // The handbrake keeps the car in place.
                 let at = |multi: &MultiRuntime| -> [f32; 3] {
                     std::array::from_fn(|k| f32::from_bits(multi.bodies()[0][0x1d0 / 4 + 12 + k]))
                 };
-                let mut hold = [Controls::default(); 2];
-                hold[0].handbrake = true;
                 let rest = at(&multi);
                 for _ in 0..1200 {
                     multi.tick(&hold).unwrap();

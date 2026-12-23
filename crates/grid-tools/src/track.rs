@@ -39,6 +39,11 @@ impl Chunk {
 /// of the body's own margin (BOX_CONTACTS.md, F351).
 pub const ROAD_MARGIN: f32 = 0.02;
 
+/// The boundary sheet's shape margin (+0x220): its loader 5BB0A0 builds the
+/// mesh shape (A73DC0) from a descriptor that 469A80 initialises, which leaves
+/// descriptor +0x68 at 0.02 (0xCB0934); the loader does not override it.
+pub const BOUNDARY_MARGIN: f32 = 0.02;
+
 /// Cloning shares the immutable geometry; only the route props' state
 /// (breakable limits, broken boxes) is per clone (copy on write).
 #[derive(Clone)]
@@ -271,7 +276,7 @@ impl Track {
         let bounds = mesh.world_bounds(matrix, query.margin)?;
         // Checks and bounds shared by every pair query of this body.
         let directions = packed_contacts::directions_valid(query);
-        let known = |checked| packed_contacts::Known {
+        let known = |checked, bounds| packed_contacts::Known {
             checked,
             directions,
             bounds,
@@ -327,9 +332,12 @@ impl Track {
                 bounds[0][j] <= boundary.bounds[j + 3] && bounds[1][j] >= boundary.bounds[j]
             })
         {
-            let known = known(self.boundary_checked.unwrap_or_else(|| boundary.checked()));
-            // The boundary sheet's shape margin is not established; none.
-            let mut settings = settings(room(contacts.len()), 0.);
+            // B212D0 widens the body's bounds by the sheet's margin.
+            let known = known(
+                self.boundary_checked.unwrap_or_else(|| boundary.checked()),
+                mesh.world_bounds(matrix, query.margin + BOUNDARY_MARGIN)?,
+            );
+            let mut settings = settings(room(contacts.len()), BOUNDARY_MARGIN);
             if !known.misses(&settings, true) {
                 for (j, &key) in boundary.material_keys.iter().enumerate() {
                     settings.sheet_mask |= u32::from(sheet(key)?) << j;

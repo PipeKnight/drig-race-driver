@@ -121,6 +121,8 @@ fn lookup(table: &[f32], t: f32) -> f32 {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Control {
+    /// 0 for a stopped engine: its loops are silent, the car's other sounds
+    /// are not.
     pub normalized_rpm: f32,
     pub throttle: f32,
     pub audible: bool,
@@ -173,7 +175,7 @@ impl Control {
                 f32::NAN
             },
             throttle,
-            audible: audible && speed > 0.,
+            audible,
             generation,
             gear: words.get(0x196c / 4).copied().unwrap_or(0),
         }
@@ -234,9 +236,10 @@ impl Mixer {
         // About 25 ms pitch/load smoothing, 10 ms bounded fade on pause/mute.
         self.rpm += (control.normalized_rpm.max(0.05) - self.rpm) / 1200.;
         self.throttle += (control.throttle - self.throttle) / 1200.;
-        let target = if control.audible { 0.28 } else { 0. };
+        let audible = control.audible && control.normalized_rpm > 0.;
+        let target = if audible { 0.28 } else { 0. };
         self.gain += (target - self.gain).clamp(-0.28 / 480., 0.28 / 480.);
-        if !control.audible && self.gain == 0. {
+        if !audible && self.gain == 0. {
             return 0.;
         }
         if self.phase == 0 {

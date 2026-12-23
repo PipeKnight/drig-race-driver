@@ -78,7 +78,8 @@ The port's hold (handbrake on, throttle passed through, clutch engaged with the
 handbrake) gives the same published controls while revving. The one difference is the
 published brake of 1 before the first throttle press, which the port leaves at 0. It
 does not matter at a standstill with the handbrake on, and the port must not copy it as
-a foot-brake input (see below). The writer of +E38 in the countdown is not yet located.
+a foot-brake input (see below). The writer of +E38 in the
+countdown is the input stage 0x828670 (FIRST_CORNER_LIVE.md §22.5).
 Race state D234 (`!= 7` sets 226C "controls disabled") forces throttle 0 and full brakes
 in reconstructed controls and zeroes sub-idle RPM; the capture confirms it is not used
 for the countdown.

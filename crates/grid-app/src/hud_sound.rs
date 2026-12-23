@@ -210,16 +210,30 @@ pub(crate) fn install_systems(app: &mut App, bank: Arc<Bank>, table: Option<Arc<
 /// The front-end screens' HUD voices (the unprefixed `fe_fx` set) at the
 /// HUD group of the front-end camera, trimmed by Effects Volume, with the
 /// base screen's whoosh in on entry and out when the screen fades out
-/// (`transition::Fade::leaving`). Nothing without an audio device.
+/// (`transition::Fade::leaving`), and the hosted garage's ambience behind
+/// them. Nothing without an audio device.
 pub(crate) fn install_front_end(app: &mut App, root: &std::path::Path, effects: u8) {
+    if front_end_sink(app, root, effects, "menu,screen,loading,garage") {
+        app.add_systems(Update, (screen_sounds, loading_sounds));
+    }
+    crate::garage_sound::install(app, root, effects);
+}
+
+/// The loading screen's voices: the same set and level for its facts'
+/// `loading_text_in`/`_out` keys, without the base screen's whooshes.
+pub(crate) fn install_loading_screen(app: &mut App, root: &std::path::Path, effects: u8) {
+    front_end_sink(app, root, effects, "loading");
+}
+
+fn front_end_sink(app: &mut App, root: &std::path::Path, effects: u8, cues: &'static str) -> bool {
     if crate::frame_pacing::audio_off() || !app.is_plugin_added::<bevy::audio::AudioPlugin>() {
-        return;
+        return false;
     }
     let bank = match Bank::load_front_end(root) {
         Ok(bank) => bank,
         Err(error) => {
             warn!("Front-end sounds unavailable: {error}");
-            return;
+            return false;
         }
     };
     let level = match Table::load(root) {
@@ -230,9 +244,9 @@ pub(crate) fn install_front_end(app: &mut App, root: &std::path::Path, effects: 
         }
     };
     app.add_audio_source::<HudSource>();
-    sink(app, bank, "menu,screen,loading");
+    sink(app, bank, cues);
     app.world().resource::<HudSink>().level(level);
-    app.add_systems(Update, (screen_sounds, loading_sounds));
+    true
 }
 
 /// The HUD group level on a front-end screen (Normal mode, FrontEndCamera).

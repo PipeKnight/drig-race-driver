@@ -154,7 +154,7 @@ pub(crate) fn setup(
     for (name, dds) in &car.textures {
         let image = texture_upload::image(
             dds,
-            graphics.sampler(car.track),
+            graphics.car_sampler(name, car.track),
             RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
         )
         .expect("validated DDS image");
@@ -866,7 +866,7 @@ pub(crate) fn setup(
                                         images.add(
                                             texture_upload::image(
                                                 dds,
-                                                graphics.sampler(false),
+                                                graphics.car_sampler(texture, false),
                                                 RenderAssetUsages::MAIN_WORLD
                                                     | RenderAssetUsages::RENDER_WORLD,
                                             )

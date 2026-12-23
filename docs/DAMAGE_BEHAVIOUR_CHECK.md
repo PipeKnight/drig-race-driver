@@ -85,3 +85,42 @@ all 167 logged pose/velocity samples bit-exact).
   an already crushed front wheel this strongly is **not yet compared live**.
 - Proposed live check with the original: crush the front-left moderately, then hit a
   barrier with the rear-left and watch whether the car becomes undriveable.
+
+## Static check of backlog row 26 (22 December 2026)
+
+Row 26 asked two questions. Static reading answers what the code does. How strong the effect is in
+the original needs the live capture in [CAPTURE_BACKLOG.md](CAPTURE_BACKLOG.md) row 20.
+
+**Impact magnitude (+3C).**
+- B7ACC0 writes `(normal_impulse × writeback_scale) / constraint_time` into contact +3C.
+- B7B850 calls it with `delta, 1, 1, minimum inverse mass, its reciprocal`.
+- Both are whole-function ports, bit-exact over 695 scenarios
+  ([IMPACT_STEP.md](IMPACT_STEP.md) F158, [IMPACT_FRAME.md](IMPACT_FRAME.md) F159). Nothing
+  depends on the size of the impulse except the solver's own per-row bounds, which are part of
+  that port.
+- The consumers take +3C as it is:
+  - the body handler multiplies by E4FC30 before 9E6660; the value is 1.0 offline and 0.75 only
+    in the network override ([MECHANICAL_DAMAGE.md](MECHANICAL_DAMAGE.md));
+  - the loose-part user 9A7670 → 98B430 adds +3C unscaled to the zones +7F0..+830 of the parts
+    object;
+  - the thresholds are mass × NED level × scalar per tick.
+
+Given the same contacts, bodies and parameters, the port therefore produces the same +3C at any
+impact size. In a heavy impact, any difference has to come from the inputs:
+- the contact set and its depth from the deformed hull: shape margins and cold per-pair contexts,
+  row 13; the hull pre-solve limit, COLLISION_GAPS item 3;
+- how far the bulk deformation moved the hull before the solve.
+Only a live comparison shows whether these inputs differ.
+
+**Rear hit and a crushed front wheel.** The port's chain consists of original mechanisms, each
+verified on its own:
+1. The car has one deformation grid. Every body impact deforms it through the bulk phases.
+2. Each tick, 9BB1E0 samples every wheel's level from that grid at the wheel anchor. Levels are
+   sampled, not summed per zone, so any grid movement near an anchor changes the level.
+3. In 9F3E80, a raw wheel ratio above mutable +0x288 × 0.01, while the status is 7, sets status 3
+   and the wheel ordinal at mutable +0x448 (`vehicle_handling.rs`).
+
+Small grid movement from a rear hit can therefore finish a front wheel whose cells are already
+compressed. This happens in the port (the replay above), and nothing in the original code stops it.
+What the static reading cannot settle is the strength: how far a rear hit moves front grid nodes in
+a whole race. That needs capture row 20, case B.

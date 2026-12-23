@@ -85,8 +85,8 @@ This corrects docs/AUDIO_RESEARCH.md §28, which had the WIM data as an unknown 
 - **Front end.** `femusic`, `femusic1` and `femusic2` (`.WIO`) are Ogg Vorbis sample banks
   (32 kHz, dic flags 0x30), loaded through the "femusic" bank by 0x4412A0. `femusic3` is not in
   CMSamples.dic.
-- **Garage.** `gar_level*.WIA` are garage ambience and one-shots at 40 kHz, not music [I: IMA or
-  Xbox ADPCM in 72-byte stereo blocks].
+- **Garage.** `gar_level*.WIA` are garage ambience and one-shots at 40 kHz, not music: Xbox
+  ADPCM in 72-byte stereo blocks (AUDIO_RESEARCH.md §56).
 
 ## 4. What a port needs, and its size
 

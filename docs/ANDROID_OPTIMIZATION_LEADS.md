@@ -46,7 +46,7 @@ Two facts from DRIG's own measurements shaped the ranking:
 
 ### 1. Opponents' parts are treated as roadside props (row 355)
 
-**What I found in DRIG.** This is the cause of row 355, found by reading the code and confirmed on the desktop proxy (F1665): with the parts
+**What I found in DRIG.** This is the cause of row 355, found by reading the code and confirmed on the desktop proxy (F1661): with the parts
 treated as cars, all 1,378–1,385 of them batch into 226–233 batches, against none before. Visible parts fell by about a fifth, but
 the predicted phone frame did not move beyond the noise (68.0 → 69.4 ms, limit 5.3 ms, three runs each). The phone gain is not
 measured yet. The text below describes the code before the fix.

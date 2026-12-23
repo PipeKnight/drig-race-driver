@@ -9,6 +9,14 @@ use grid_world::{Error, collision_mesh, contact_groups, convex_distance, physica
 /// port's packed generator bound (the original allows 20, F318 A32).
 const PAIR_CONTACTS: usize = 16;
 
+/// The car hull's shape margin (+0x220). Car factory A01960 gives the hull
+/// shape 0.125 when no other car is within 8 to 10 m (flag car+0x20FB4,
+/// A03030) and 0.02 otherwise, but builds the matching hull pieces with
+/// 0x9E0240 (0.125, 0.02) or (0.02, 0.02), which moves every outer piece face
+/// by `0.02 - margin`. Both variants put the contact surface 0.02 m outside
+/// the pieces, which the port's hull stands for (COLLISION_GAPS_RESEARCH A6).
+pub const HULL_MARGIN: f32 = 0.02;
+
 /// The original's collision floor lift (0x9E0240 at 0x9E0674..0x9E072A [V]):
 /// the operation order and single-precision rounding of the original.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -205,7 +213,7 @@ impl BodyGeometry {
         let shape = mesh.initialize_shape(
             collision_mesh::ShapeSettings {
                 span,
-                scalar220: 0.,
+                scalar220: HULL_MARGIN,
                 layer: 0,
                 flag_c0: false,
             },
@@ -222,7 +230,7 @@ impl BodyGeometry {
             shape,
             local,
             query: convex_distance::ContactSettings {
-                margin: 0.,
+                margin: HULL_MARGIN,
                 directions,
             },
             source_points: points,
@@ -251,7 +259,7 @@ impl BodyGeometry {
         let shape = mesh.initialize_shape(
             collision_mesh::ShapeSettings {
                 span,
-                scalar220: 0.,
+                scalar220: HULL_MARGIN,
                 layer: 0,
                 flag_c0: false,
             },
@@ -354,7 +362,7 @@ impl BodyGeometry {
         other: &[[[f32; 3]; 3]],
         capacity: usize,
     ) -> Result<Vec<grid_world::contact_manifold::Contact>, Error> {
-        self.car_contacts_hull(body, &WorldHull::new(other), capacity)
+        self.car_contacts_hull(body, &WorldHull::car(other), capacity)
     }
 
     /// [`Self::car_contacts`] against a hull prepared once for several queries.
@@ -389,7 +397,12 @@ impl BodyGeometry {
         if other.count == 0 || other.count > 4096 || capacity == 0 {
             return Ok(Vec::new());
         }
-        let (matrix, car) = (placed.matrix, placed.bounds);
+        let matrix = placed.matrix;
+        // B212D0 widens the body's bounds by the other shape's margin.
+        let car = [
+            std::array::from_fn(|j| placed.bounds[0][j] - if j < 3 { other.margin } else { 0. }),
+            std::array::from_fn(|j| placed.bounds[1][j] + if j < 3 { other.margin } else { 0. }),
+        ];
         let bounds = other.bounds;
         if (0..3).any(|j| car[0][j] > bounds[j + 3] || car[1][j] < bounds[j]) {
             return Ok(Vec::new());
@@ -404,7 +417,7 @@ impl BodyGeometry {
                     margin: self.query.margin,
                     directions: self.query.directions,
                 },
-                shape_margin: 0.,
+                shape_margin: other.margin,
                 contact_capacity: capacity.min(16),
                 cache_enabled: true,
                 candidate_capacity: 4096,
@@ -731,6 +744,8 @@ pub struct WorldHull {
     leaves: std::collections::BTreeMap<usize, Vec<u16>>,
     materials: Vec<u8>,
     checked: grid_world::packed_contacts::Checked,
+    /// The shape margin its triangles carry in a query (+0x220).
+    margin: f32,
 }
 
 /// A car hull's pose and world bounds for one step ([`BodyGeometry::placed`]).
@@ -741,6 +756,16 @@ pub struct Placed {
 }
 
 impl WorldHull {
+    /// Another car's hull: it carries [`HULL_MARGIN`].
+    pub fn car(other: &[[[f32; 3]; 3]]) -> Self {
+        Self {
+            margin: HULL_MARGIN,
+            ..Self::new(other)
+        }
+    }
+
+    /// A hull without a shape margin (detached panels: their margin is not
+    /// established).
     pub fn new(other: &[[[f32; 3]; 3]]) -> Self {
         let mut bounds = [f32::MAX, f32::MAX, f32::MAX, f32::MIN, f32::MIN, f32::MIN];
         let mut vertices = Vec::with_capacity(other.len() * 3);
@@ -762,6 +787,7 @@ impl WorldHull {
             leaves: Default::default(),
             materials: Vec::new(),
             checked: Default::default(),
+            margin: 0.,
         };
         // Queries use only hulls of 1..=4096 triangles.
         if (1..=4096).contains(&count) {

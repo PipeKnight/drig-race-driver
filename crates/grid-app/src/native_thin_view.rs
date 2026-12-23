@@ -36,7 +36,30 @@ pub(super) fn install(app: &mut App) {
             (maintain_camera, sync_optics)
                 .chain()
                 .after(CameraUpdateSystems),
+        )
+        .add_systems(
+            PostUpdate,
+            no_companion_shadows
+                .after(bevy::light::SimulationLightSystems::UpdateLightFrusta)
+                .before(bevy::light::SimulationLightSystems::CheckLightVisibility),
         );
+}
+
+/// The companion reads back only its 4x depth; its shaded colour is never
+/// composed. Sun cascades would only repeat the owner's three maps (same
+/// transform and projection) with their own caster lists and draws, so the
+/// view leaves directional shadow frusta out, as the macOS mirror does, and
+/// patched prepare_lights then creates no shadow views for it (row 485).
+fn no_companion_shadows(
+    current: Res<CompanionCamera>,
+    mut lights: Query<&mut bevy::camera::primitives::CascadesFrusta>,
+) {
+    let Some((_, _, view)) = current.0 else {
+        return;
+    };
+    for mut frusta in &mut lights {
+        frusta.frusta.remove(&view);
+    }
 }
 
 type MainCamera<'w, 's> = Query<

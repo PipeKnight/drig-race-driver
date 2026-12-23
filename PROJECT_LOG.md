@@ -25,15 +25,17 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
 - F530: contacts with a normal drifted off unit length no longer pause the race.
 - Open: backlog row 90, the player car thrown 450 m by a body contact at Le Mans tyre walls (tick
   30431 of the run8 repro, `local/handoff/robustness.md`); continuous collision covers only props and
-  lost wheels (row 10); Porsche 911 weak solo (row 2).
+  lost wheels (row 10).
 
 ### AI
 - The original's AI driver is ported (line following, braking lines, traction control and ABS cap
   F444, Redgate brake-line ratio on the cruise tables and Derby avoid F476, reverse byte F517,
   catch-up config F439, drift AI).
-- Open: first-corner losses with 12 cars (rows 30, 31: with the race manager the matrix loses 22,
-  F662; Nürburgring 0 front row at a closing exit; the original's Nürburgring first corner matches
-  the port); Washington route 0 no-brake bend has no 1:1 fix (row 41, F526).
+- AI cars steer unassisted, as in the original
+  ([F1691](log/F1691.md)):
+  that closed the first-corner losses and the weak Porsche 911 (rows 2, 30, 31).
+- Open: how many cars a full field loses on San Francisco and Spa, and whether the scripted driver
+  mistakes are as severe in the original (row 562); Istanbul turn 8 pace (row 41).
 
 ### Events, career and race rules
 - Modes: race on the 11 circuits of `route::CIRCUITS` (Donington, Nürburgring, Istanbul, Long Beach,
@@ -169,7 +171,7 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
 
 The full list is [docs/FIDELITY_BACKLOG.md](docs/FIDELITY_BACKLOG.md) (rows 1–90; "Top 10 by gameplay
 impact" at its head). The most visible now:
-1. AI first-corner pile-ups (rows 30, 31).
+1. Rivals lost in a full field on San Francisco and Spa (row 562).
 2. Missing sounds and the artificial engine (rows 70–72).
 3. Force feedback, wheel input and pad rumble on Windows (F602), pad and phone vibration on Android (F604) need the owner's wheel test (row 22).
 4. Le Mans body-contact blow-up (row 90).
@@ -204,6 +206,34 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1704](log/F1704.md) | 2026-12-23 | Phone: the whole look at 540 rows on Washington; plan updated |
+| [F1703](log/F1703.md) | 2026-12-22 | Crowd and ambience go on behind the wreck and results screens |
+| [F1702](log/F1702.md) | 2026-12-22 | The loading screen, garage and results sounds |
+| [F1701](log/F1701.md) | 2026-12-22 | The port's side of the whole-mix comparison is prepared |
+| [F1700](log/F1700.md) | 2026-12-22 | The garage has its ambience |
+| [F1699](log/F1699.md) | 2026-12-22 | Stalling, the starter and turbo misfires |
+| [F1698](log/F1698.md) | 2026-12-22 | Loose parts rattle and slam, and the rival intro lines were already there |
+| [F1697](log/F1697.md) | 2026-12-22 | AI retire lines and the pull-over side |
+| [F1696](log/F1696.md) | 2026-12-22 | AI cars steer unassisted, as in the original |
+| [F1695](log/F1695.md) | 2026-12-22 | How a retired car leaves the race: classification chain and class places |
+| [F1694](log/F1694.md) | 2026-12-22 | Grid revs and race manager while the grid is held (rows 302, 303, 304) |
+| [F1693](log/F1693.md) | 2026-12-22 | AI track view: progress at the car's front, link by link, and the race offset |
+| [F1692](log/F1692.md) | 2026-12-23 | Phone rows start at half the screen, and what grass, reflections and car batches cost |
+| [F1691](log/F1691.md) | 2026-12-23 | Fill the background of the car liveries at load |
+| [F1690](log/F1690.md) | 2026-12-22 | Row 317: Long Beach pieces through the road narrowed; capture row 43 |
+| [F1689](log/F1689.md) | 2026-12-22 | Row 26: impact magnitude static check |
+| [F1688](log/F1688.md) | 2026-12-22 | Row 25: struck-car body impacts |
+| [F1687](log/F1687.md) | 2026-12-22 | Row 13: hull and boundary margins |
+| [F1686](log/F1686.md) | 2026-12-22 | Row 530: bonus codes traced statically |
+| [F1685](log/F1685.md) | 2026-12-22 | Merge queue no longer rewrites the log references of the commit before it |
+| [F1684](log/F1684.md) | 2026-12-22 | Check both Washington review panes for simultaneous spectator changes |
+| [F1683](log/F1683.md) | 2026-12-22 | Batched push rewrote another entry's references |
+| [F1682](log/F1682.md) | 2026-12-22 | Race-start mix recorded; race tests stop when the race stops (rows 216, 543) |
+| [F1681](log/F1681.md) | 2026-12-22 | Engine load, downshift blip and displayed RPM (row 210) |
+| [F1680](log/F1680.md) | 2026-12-22 | Every rival races at the difficulty the original gives it |
+| [F1679](log/F1679.md) | 2026-12-22 | Rivals drive with their own skills |
+| [F1678](log/F1678.md) | 2026-12-22 | Drift handbrake hint |
+| [F1677](log/F1677.md) | 2026-12-22 | Row 485: native thin companion skips sun cascades |
 | [F1676](log/F1676.md) | 2026-12-22 | Precheck tests go before ordinary gpu runs |
 | [F1675](log/F1675.md) | 2026-12-22 | Suspension travel cap |
 | [F1674](log/F1674.md) | 2026-12-22 | Loose prop pieces and detached car parts make landing sounds (row 385) |
@@ -236,34 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1647](log/F1647.md) | 2026-12-22 | Move the DLAA thin-coverage CPU cost to the Claude performance session |
 | [F1646](log/F1646.md) | 2026-12-22 | Virtual race generator |
 | [F1645](log/F1645.md) | 2026-12-21 | Archive four cold items of local/ to the HSE cloud |
-| [F1644](log/F1644.md) | 2026-12-21 | Measure 1440p frame rates with static and dynamic car reflections |
-| [F1643](log/F1643.md) | 2026-12-21 | Keep automatic car reflections with Vulkan and capture the Washington crash on Ultra |
-| [F1642](log/F1642.md) | 2026-12-20 | Reduce cockpit transition cost and record Windows and Android frame-time trials |
-| [F1641](log/F1641.md) | 2026-12-21 | Identify duplicate spectators and pose loss in the Washington film |
-| [F1640](log/F1640.md) | 2026-12-21 | Trace Washington spectator lighting shadows and motion |
-| [F1639](log/F1639.md) | 2026-12-21 | Replay wind motion at the displayed race time |
-| [F1638](log/F1638.md) | 2026-12-21 | Refresh the Washington crowd in the README and check the extended 4K capture |
-| [F1637](log/F1637.md) | 2026-12-21 | Share spectator actions and animate wind-driven tethered props |
-| [F1636](log/F1636.md) | 2026-12-21 | Use the author's voice in the README and DLSS notes |
-| [F1635](log/F1635.md) | 2026-12-21 | Stabilize detached wheels and reshoot the Washington pileup in sunlight |
-| [F1634](log/F1634.md) | 2026-12-21 | Keep parked steering with the staged body poses |
-| [F1633](log/F1633.md) | 2026-12-21 | Start looping replay flybys in the occupied camera zone |
-| [F1632](log/F1632.md) | 2026-12-21 | Keep race HUD time aligned across Pause and Flashback |
-| [F1631](log/F1631.md) | 2026-12-21 | Accept a single replay exit during automatic reveals and loops |
-| [F1630](log/F1630.md) | 2026-12-21 | Trace crowd continuity across a camera cut and measure shared stance movement |
-| [F1629](log/F1629.md) | 2026-12-21 | Keep sunlight consistent through the Washington Viper pileup |
-| [F1628](log/F1628.md) | 2026-12-20 | Fit new unlocks above the post-race heading |
-| [F1627](log/F1627.md) | 2026-12-20 | Archive the cold OpenCode cockpit captures to the HSE cloud |
-| [F1626](log/F1626.md) | 2026-12-20 | Measure the post-overlap frame budget and native coverage cost |
-| [F1625](log/F1625.md) | 2026-12-20 | Measure hand flag presentation during moving attachments |
-| [F1624](log/F1624.md) | 2026-12-20 | Keep race overlays readable and hide them with the driving HUD |
-| [F1623](log/F1623.md) | 2026-12-20 | Verify whole-event Restart after spending Flashbacks on both grids |
-| [F1622](log/F1622.md) | 2026-12-20 | Restore replay views, Flashback timing and safe screen handoff |
-| [F1621](log/F1621.md) | 2026-12-20 | Locate free hand cloth at initial scene presentation |
-| [F1620](log/F1620.md) | 2026-12-20 | Test cloth response against matched vehicle passages |
-| [F1619](log/F1619.md) | 2026-12-20 | Measure overlap between camera recording and command encoder finish |
-| [F1618](log/F1618.md) | 2026-12-20 | Check rewind across pause restart and results replay |
-| [F1617](log/F1617.md) | 2026-12-19 | Archive the perf session's finished studies to the HSE cloud |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -196,7 +196,8 @@ trailing `(detail)` removed.
 
 `grid-soak replay-log` rebuilds the scenario from `drive_assists`,
 `drive_opponents`, `drive_body_*`, `drive_deformation`,
-`drive_ai_characteristics` and the trial countdown lines, then replays each
+`drive_ai_characteristics` (with `ids=`, the opponents' database drivers) and the
+trial countdown lines, then replays each
 segment (R between segments), continuing past a world error to the next segment
 as the owner did with R. It compares every `drive_sample` pose bit for bit and
 prints the first divergence. Older logs without `drive_input` replay from the

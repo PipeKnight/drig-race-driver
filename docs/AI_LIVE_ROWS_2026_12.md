@@ -80,9 +80,9 @@ Port (`grid-opponent-race`, same route and field, car 11 parked as the reference
 
 - [O] Race start (baseline run port1): B = 1 and torque factor 1.05 on
   every AI car, as in the original, but from tick 0, before the go. The original keeps B = 0 and
-  torque 1.0 until the go. [I] grid-opponent-race marks the cars Racing from the first tick,
-  so the manager's race clock starts early; open, it does not change the driving (the cars are
-  held by the countdown).
+  torque 1.0 until the go. This was only the diagnostic
+  runner under `GRID_GRID_HOLD`: the game skips the manager while the grid is held (F336), and
+  the runner does so since F1694.
 - [O] **Confirmed difference.** The port's manager ran only while `cars[reference].racing`.
   The parked reference car 11 retired at tick 1251 (5.9 s after the go), and from then on the
   conveyor, the race-start factors and the lapping yield froze: car 10 kept A 1.1 for the whole

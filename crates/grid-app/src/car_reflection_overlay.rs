@@ -780,6 +780,10 @@ impl Masks {
         }).collect()
     }
 
+    pub(crate) fn low_liveries_mut(&mut self) -> &mut [std::collections::BTreeMap<String, Vec<u8>>] {
+        &mut self.low_liveries
+    }
+
     pub(crate) fn upload_low_liveries(
         &mut self,
         images: &mut Assets<Image>,

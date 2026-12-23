@@ -2351,6 +2351,91 @@ paired coverage and MSAA. The source ramps do not establish which
 passes and sample masks the original used on each path. The earlier
 Milan sweep's zero held frames do not establish a clean handover.
 
+### Washington: changes off the tracked person
+
+The four examples above are not an inventory. There are **144 distinct
+source steps** in the review, not 1,273 unique opportunities for a pop.
+The three ranges overlap. The two panes show the same race time with
+different boundaries; normal playback and slow motion repeat each
+step. Count a change by placement and source frame. Two people can
+change on the same step, and an arm or leg can enter a crop while its
+owner's centre is still outside.
+
+I compared the 1,274 decoded frames of the review with the edit made
+directly from the saved PNGs. The latter keeps the real edge of the
+frame and omits the fade to black. Across both panes up to source frame
+2362, the minimum interior luminance correlation was 0.9984 after
+accounting for the half-pixel sampling of the tracked crop. I used the
+clean edit to check the end of the shot, where the original edit loses
+contrast.
+
+For each of the 60 + 60 + 59 within-shot steps, I combined both
+in-bounds panes in source coordinates, estimated local camera motion,
+then searched in **both** directions for new or lost colour outside a
+small moving neighbourhood. Only after ranking the changes did I
+compare locations with the predicted heads, hands and model switches.
+This catches changes at the edge of a group without having to predict
+who owns every visible pixel. It can miss low-contrast changes and
+confuse fast movement with disappearance.
+
+There are 7 predicted card entries and 15 mesh exits with at least
+one point on the placement's vertical axis in a pane (sample heights
+0, 0.3, 0.7, 1, 1.4, 1.8 and 2.2 m). Testing the centre alone gave
+7 and 10. **These numbers are not counts of visible defects.**
+The axis test includes hidden people and excludes some extended arms.
+In particular, at 2298 the large change at 5039 and a smaller one in
+the back row at 5118 occupy different parts of the second shot. The
+legs at 305 on frame 2304 appear in the first tracked pane and again
+in the second shot. This is one change.
+
+#### A hand can change shape before the card appears
+
+The hand at 6.92 s in the first review changes from a fist to a thin
+strip. This happens again at 10.83 s because the edit repeats frame
+2303. The extended arm is behind the man with his arm down. The latter
+also has a discontinuity, but later, at 12.83 s. Neither requires a
+switch to a billboard or a new gesture.
+
+I projected both adjacent levels of the USA male and female geometry
+at **each** of the two animation times, keeping the camera, joint
+palette and root the same between levels. For this bank the four
+selected levels start at the second most detailed mesh. The 20 m
+change takes the male mesh from 336 to 178 triangles and the female
+mesh from 366 to 168. The vertex counts with a hand or finger as the
+largest weight go from 42 to 24 and 32 to 12 respectively. The
+lower-detail hand is not simply a smaller version of the other hand:
+from some views it is wider.
+
+I checked the clean frames in a moving 52 × 64 window at each candidate.
+For each frame, measure the median luminance of the pixels predicted
+inside the finer silhouette and outside the coarser one with a one-pixel
+margin. A sharp increase means that the bright pavement becomes visible
+where the finer mesh would still cover it.
+
+| Placement | Frames | Same pose source across the pair | Luminance before → after |
+|---:|---|---|---:|
+| 5052 | 2301 → 2302 | `m_np_s1_ex_04` | 37 → 118 |
+| 5050 | 2302 → 2303 | `m_np_s1_en_04` | 59.5 → 109 |
+| 312 | 2315 → 2316 | female idle | 90 → 167 |
+| 5056 | 2322 → 2323 | male idle | 57 → 115 |
+| 311 | 2329 → 2330 | `f_np_s1_ex_06` | 65 → 156 |
+
+These are selected examples, not a population rate. At 5050 the two
+levels cover 115 vs 65 pixels in the hand's 14 × 24 subwindow at
+2302, then 114 vs 66 at 2303. Changing time alone does not reproduce
+the sudden narrowing. At 5056 the observed edge is one frame earlier
+than the reconstructed threshold (19.9924 m at 2323). Avoid claiming
+an exact slot selection from projection alone. A remedy confined to
+the mesh/card transition would still leave these discontinuities.
+
+The third shot has a different risk. Of 13 reconstructed clip changes
+with a projected hand or head in the review and the mesh inside the
+nominal cutoff, only 5077 enters more than one frame into the new
+gesture. Neighbouring raised arms can also accelerate in unison inside
+a shared gesture. Tracking a patch around a projected hand often
+follows the person in front or the background instead. The extra tracks
+at 5106, 5110, 5113 and 322 do not establish additional late joins.
+
 ### Continuous motion of officials and walkers
 
 In the SF08 reference, the unpropped official `ma_np` at placement 1

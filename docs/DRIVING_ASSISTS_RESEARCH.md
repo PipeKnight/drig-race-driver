@@ -93,7 +93,10 @@ The human update sets record +1F to 1, and `828670` copies it every frame to +E6
   "Logitech RumblePad 2 USB".
 - Keyboard and pads therefore get **assisted steering** (+E6C = 1). Wheels get **unassisted
   steering** (+E6C = 0).
-- AI and scripted controllers set +E6C = 1 (`6E2A90`, `91DF40`).
+- Race AI cars get **unassisted steering** (+E6C = 0): the AI controls `794310` store 0 in record
+  +1F (`794432`) beside gearbox mode 3 (F1696, [AI_STEERING_CLASS](AI_STEERING_CLASS.md)) [V]. Only
+  two other controllers write 1 (`6E2A90`, `91DF40`); neither is on the race AI's path. Until F1696
+  this line said that AI cars are assisted.
 - `9B3110` then selects the assisted or the unassisted steering writer. Both are verified
   ([STEERING](STEERING.md)) [V].
 

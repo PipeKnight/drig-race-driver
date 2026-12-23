@@ -161,6 +161,8 @@ pub(crate) struct GarageCamera {
     cameras: HashMap<String, CameraPath>,
     styles: HashMap<String, osd::Clock>,
     zone: u8,
+    /// The garage's phase (1 to 5), which also picks its ambience.
+    phase: i32,
     frame: f32,
     now: f32,
     held: Pose,
@@ -168,6 +170,8 @@ pub(crate) struct GarageCamera {
     blends: Vec<Blend>,
     playback: Option<Playback>,
     fade: Fade,
+    /// The `sfx` cues the zone moves fired, played by [`update_camera`].
+    sounds: Vec<String>,
 }
 
 impl GarageCamera {
@@ -235,6 +239,7 @@ impl GarageCamera {
             cameras,
             styles: styles(&xml)?,
             zone,
+            phase: 1,
             frame,
             now: 0.,
             held,
@@ -242,11 +247,16 @@ impl GarageCamera {
             blends: Vec::new(),
             playback: None,
             fade: Fade::clear(),
+            sounds: Vec::new(),
         })
     }
 
     pub(crate) fn zone(&self) -> u8 {
         self.zone
+    }
+
+    pub(crate) fn phase(&self) -> i32 {
+        self.phase
     }
 
     pub(crate) fn enter_zone(&mut self, zone: u8, smooth: bool) -> bool {
@@ -303,6 +313,11 @@ impl GarageCamera {
             let (frame, cues, complete) = play.event.sample(play.from, elapsed);
             let displayed = (cues.len() > play.dispatched).then(|| self.pose_at(before));
             for (index, cue) in cues.iter().enumerate().skip(play.dispatched) {
+                // The moves' `left_current_screen` and `arrived_at_screen`.
+                if cue.name == "sfx" {
+                    self.sounds.extend(cue.attribute("sample").map(str::to_owned));
+                    continue;
+                }
                 if !matches!(cue.name.as_str(), "setcamera" | "overlay") {
                     continue;
                 }
@@ -406,7 +421,8 @@ pub(crate) fn prepare(
     zone: u8,
 ) -> Result<(Route, GarageCamera), Box<dyn Error>> {
     let route = route_for_phase(database, phase)?;
-    let camera = GarageCamera::load(install, DATABASE, route.track_name(), zone)?;
+    let mut camera = GarageCamera::load(install, DATABASE, route.track_name(), zone)?;
+    camera.phase = phase;
     Ok((route, camera))
 }
 
@@ -476,8 +492,14 @@ fn update_camera(
     mut garage: ResMut<GarageCamera>,
     mut viewer: Query<(Entity, &mut Transform, &mut Projection), With<crate::ViewerCamera>>,
     mut overlays: Query<&mut BackgroundColor, With<GarageFade>>,
+    sink: Option<Res<crate::hud_sound::HudSink>>,
 ) {
     let pose = garage.advance(time.delta_secs());
+    for sample in garage.sounds.drain(..) {
+        if let Some(sink) = &sink {
+            sink.send(crate::hud_sound::Message::Sample(sample));
+        }
+    }
     let alpha = garage.fade.alpha();
     for (camera, mut transform, mut projection) in &mut viewer {
         *transform = pose.transform();

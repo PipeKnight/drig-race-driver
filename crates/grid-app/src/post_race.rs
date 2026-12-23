@@ -1005,7 +1005,25 @@ pub(crate) fn install(app: &mut App, variant: Variant, finish_replay: bool, resu
                 .chain()
                 .after(crate::pause_menu::update),
         )
-        .add_systems(Update, wreck_slow_motion.after(update));
+        .add_systems(Update, (wreck_slow_motion, results_sound).after(update));
+}
+
+/// The results screens' enter sound (0x507B70), once when the table opens.
+/// The original plays it with the full `enter` animation and not when the
+/// table returns at once (`enterinstant`): the port keeps the stage through
+/// a confirmation or a replay, so those returns are silent [I]. Leaving the
+/// results is silent there too (0x507BA0).
+fn results_sound(post: Res<PostRace>, sink: Option<Res<crate::hud_sound::HudSink>>, mut open: Local<bool>) {
+    if results_open(&mut open, post.stage) && let Some(sink) = sink {
+        sink.play(grid_tools::hud_audio::Cue::ResultsEnter);
+    }
+}
+
+/// Whether the results table opened: `open` keeps it through a confirmation.
+fn results_open(open: &mut bool, stage: Stage) -> bool {
+    let before = *open;
+    *open = matches!(stage, Stage::Results | Stage::Confirm(_, Return::Results));
+    *open && !before
 }
 
 /// Record the outgoing attempt before presenting its first post-race frame.
@@ -2265,6 +2283,21 @@ fn present(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Row 214: the table's enter sound plays once per opening, not on a
+    /// return from its own confirmation.
+    #[test]
+    fn the_results_enter_sounds_once() {
+        let mut open = false;
+        assert!(!results_open(&mut open, Stage::Hidden));
+        assert!(results_open(&mut open, Stage::Results));
+        assert!(!results_open(&mut open, Stage::Results));
+        assert!(!results_open(&mut open, Stage::Confirm(Confirm::Restart, Return::Results)));
+        assert!(!results_open(&mut open, Stage::Results));
+        assert!(!results_open(&mut open, Stage::Hidden));
+        assert!(!results_open(&mut open, Stage::Confirm(Confirm::Restart, Return::Wreck)));
+        assert!(results_open(&mut open, Stage::Results));
+    }
 
     fn press(f: impl Fn(&mut Nav)) -> Nav {
         let mut nav = Nav::default();

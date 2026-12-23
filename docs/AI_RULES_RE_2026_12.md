@@ -33,8 +33,15 @@ private in `local/re-cache/`. Port references are to `crates/grid-tools/src/` on
 - The place is 0-based.
 - [I] In a single-class field the class place equals the overall position.
 - Readers found: the conveyor 0x403E20, in states 2 and 4 (compared with the target place) and in
-  state 5 (place > 0). Other readers of the slot were not searched exhaustively.
-- 0x90E480 and 0x90E930 also write entry +0x10 at set-up. Their meaning was not settled.
+  state 5 (place > 0).
+- Second reader [V]: the speech car record 0x438C10 stores the class place + 1 in its +0x5C. The
+  condition parameter `playerPosInClass` (getter 0x418F80, name 0xCB6A18) reads it, and in the
+  shipped `eventSpeech.bin` only the LeMans events name that parameter. The port does not speak
+  the LeMans events (row 565). The search covered the cached decompiles that look an entry up
+  through 0x908EC0; other callers of the slot are not excluded.
+- Set-up writes [V]: 0x90E480 is the entry's constructor and 0x90E930 its reset. Both store the
+  XOR key itself in +8, +0xC, +0x10, +0x14 and +0x18, which decodes to 0. A new entry therefore
+  reads as place 0 until class_positions runs.
 
 ### 1.2 Retired and finished cars [O for the sort]
 
@@ -44,11 +51,21 @@ private in `local/re-cache/`. Port references are to `crates/grid-tools/src/` on
 - Every other status (0, 3 or any other value) ranks by progress, larger first. Progress is
   vf +0x48: laps plus the fraction at entry +0x70.
 - There is **no retired test**: a retired car ranks by its distance, not last.
-- Not settled: whether retirement changes the entry status or freezes the entry's progress.
-  - The status setter 0x9100B0 has one caller, 0x59AAC0. [I] It is a mode-specific finish path: it
-    also sets vehicle +0x2E64 = 1.
-  - The fraction writer vf +0x58 (0x90F790) skips the write when the status is 3, but no writer of
-    status 3 was found.
+- The status setter 0x9100B0 has one caller, 0x59AAC0. [I] It is a mode-specific finish path: it
+  also sets vehicle +0x2E64 = 1.
+- **Retirement sets status 3 and freezes the entry once the car has stopped** [V] ([F1695](../log/F1695.md)):
+  1. The retire drive asks for the car's removal at 0.5 m/s or below (0x79C6E0, and 0x79A090 for
+     the failure drive). The request is byte +0x38 of the driver's output record at driver +0x2CE0.
+  2. 0x4047E0 reads it (driver +0x2D18) and stores 3 in vehicle +0x2E64, for cars of controller
+     type 1 (AI) whose state is still 0.
+  3. The entry's clock update 0x90E870 runs only while the entry status +0x74 is 0. It copies the
+     nonzero vehicle state into the status. That update still advances the clock; later ones do not.
+  4. From then on 0x90F790 no longer writes the lap fraction and 0x913BE0 skips the car's gates.
+     `order` keeps ranking it by the frozen progress.
+- The other stores of 3 in vehicle +0x2E64 are the player's retirement (0x585E32), 0x6DBE97 and
+  wheel_command 0x828AD3. The flashback return 0x63E7C0 restores the vehicle state from the entry.
+- The port does the same: `Standings::retire` runs on the driver's `removal_requested()`, that is
+  when the retiring car has stopped, and the car keeps its distance from then on.
 
 ### 1.3 Lap length [O]
 
@@ -122,7 +139,11 @@ length.
 
 - Race setup 0x5F8940 calls 0xA00960 at 0x5F91E6. For each car, 0xA00960 does the following:
   - sets +4 = 0.01·VP[i] + 0.99·x. VP[i] comes from 0x405C30 (the `ai_driver` field, 1.0 by
-    default). x = vfunc +0x1C(−1) on `[ctx+0x22DC]+0x38`. [I] What x means was not determined.
+    default). x = vfunc +0x1C(−1) on `[ctx+0x22DC]+0x38`: **the race's AI difficulty** [V]. The
+    object belongs to the "AI Manager" and has the vtable 0xCB0248. Its getter 0x4073A0(driver)
+    returns the driver's own difficulty (tree +0x18 keyed by the driver id, value +0x1C) and the
+    race's (+0x24) for an unknown id such as −1; the setter 0x4073F0 writes both. The parameter
+    mapping 0x793310 asks an object through the same slot for its difficulty.
   - calls 0x9C7E30;
   - sets the human's mode to 0;
   - sets adapter +0x24A = 0 and +0x24B = 1.
@@ -182,11 +203,13 @@ length.
 ### 3.2 The retire branch 0x79A090 uses its own rule, 0x798090
 
 It picks the side by the first rule that applies:
-1. If the zone object `[[this+0x30]+4]` is active (+8):
-   - when both its +0x14 and +0x18 are set, there is no retire point (the function returns 0);
-   - otherwise side = (+0x14 == 0).
-2. Else, if the link `[this+0x18]+0x78` exists: side = (its byte +0x18 == 0). This is the same
-   object whose +0x80 feeds req+0x3C.
+1. If the alongside test fired (entry 0 of the test table `[this+0x30]+4`, 0x795C00; +8 fired,
+   +0x14 and +0x18 the ids of the cars on the left and on the right):
+   - with a car on both sides nothing is chosen (the function returns 0), the drive sets no limit
+     line and asks again on the next tick;
+   - otherwise side = (+0x14 == 0), the side without a car.
+2. Else, if the view holds a next retire line (view+0x78, distance +0x80): side = (its byte
+   +0x18 == 0). §3.3 describes the object.
 3. Else, if speed +0xD0 ≥ 30 m/s (0xE4D110) and |req+0x88| ≥ 0.05 (0xE4D10C): side = (req+0x88 > 0),
    the sign of the heading error.
 4. Else, if both gates exist: the nearer limit, type 3 against type 4.
@@ -202,17 +225,57 @@ the change:
 - rules 1 and 2 apply only once the port has those zone and link objects;
 - an unbuilt draft is in `local/ai-rules-re/row358-retire-side.patch` in the main checkout.
 
-Not settled:
-- what the zone and link objects of rules 1 and 2 are ([I] pit or run-off zones);
-- whether type 3 is the port's left limit (the draft assumes it is [I]);
-- what req+0x88 holds against the port's `heading_error`, its sign convention and which tick it
-  comes from;
-- whether early exits in 0x79A090 skip the re-choice. The port re-chooses every second (AUTHORED).
+Not settled: which tick's req+0x88 the rule reads.
 
 **Ported (row 358, [F1536](../log/F1536.md)).** `retire_left` applies rules 3 and 4
 for the retire failure branch, with the original's heading error taken as the port's negated
-(AI_DRIVER_PORT.md). It reads the last update's heading error. Rules 1 and 2, the type-3/4 side
-mapping and the re-choice timing stay open (row 266).
+(AI_DRIVER_PORT.md). It reads the last update's heading error. Rules 1 and 2 and the choice's
+timing followed with §3.3.
+
+### 3.3 The retire line and the drive 0x79A090 [V]
+
+The object of rule 2 is a `retire_line` of `ai_track.xml`:
+- Loader 0x79BEE0, record parser 0x785180: +0x10 id, +0x14 gate id, +0x18 = 1 when `side` is
+  `right` (0xCB94C0) and 0 otherwise, +0x20 position.
+- 0x7923F0 walks the view's link window from the car's own link and takes the first link whose
+  to-gate has a retire line (gate holder +0x6C). The distance at view+0x80 is what is left of the
+  car's link plus the whole links after it, at the planned offset, as for the brake lines.
+- Rule 2 therefore gives a `left` line type 3 and a `right` line type 4: **type 3 is the left
+  limit**.
+
+The shipped data has 446 retire lines on 74 of 102 tracks (224 left, 222 right). Every point lies on
+its gate's own line, beyond the limit on its side: median 10.2 m, at most 47.8 m.
+
+**When the side is chosen.** 0x78DEA0 looks up the reference line the car follows (view+0xA0) in the
+track's table. 0x79A090 calls 0x798090 only while that is still a racing line. As soon as the limit
+line of req+0x40 has become the reference, the choice is not repeated: one choice per activation,
+which clears it (0x77D570). The offset ±(halfW + 0.5) persists and is relative to the limit line, so
+the car follows the limit.
+
+**The drive**, every update:
+1. req+0x84 = rtRetirementSpeed. It sets no brake-to-speed flag (+0xA4), no steering hold and no
+   merge rate of its own, so the common setup's tgOffsetMergeFactor stays.
+2. With a retire line in view:
+   - above 5 m/s (0xE4D120): req+0x3A = 1 and req+0x3C = the distance to the line's gate;
+   - slower than rtRetirementSpeed + 2 m/s and 25 to 30 m before the gate (0xE4D118, 0xE4D11C):
+     take the record's position as the retire point (+0x50) and set +0x60;
+   - faster than rtRetirementSpeed + 2 m/s: clear +0x60.
+3. While +0x60 is set, also after the line has left the view:
+   - the PID holder [ctx+8]+0x50 = 0, so 0x7892E0 returns at once, and req+0x60 = the point: the car
+     steers straight to it;
+   - below rtStoppedSpeed (0.5 m/s): the stop latch +0x40 = 1 and the removal request
+     (req+0x38, +0x39);
+   - with the latch: force brake (req+0xA5);
+   - without it: req+0x3C = the horizontal distance from the car's front to the point, and within
+     2 m (0xE4D114) the latch is set.
+
+The brake 0x788A90 answers req+0x3A: full brake when `2 · D_brake(grip, v → 0) > req+0x3C`.
+
+On a track without retire lines nothing here stops the car. It goes on along the limit at the
+retirement speed with score 10 until another test (terminal damage, stuck) retires it.
+
+**Ported ([F1697](../log/F1697.md)).** `next_retire_line`, `drive_retire` and `drive_to_retire_point`
+replace the port's authored stop at the track limit and its choice every second.
 
 ## 4. Drift AI (row 264)
 
@@ -340,14 +403,10 @@ mapping and the re-choice timing stay open (row 266).
 
 ## 5. What is left
 
-- Row 261: what retirement does to the entry status and progress; the set-up writes of entry +0x10
-  in 0x90E480/0x90E930; readers of the class place outside the choreographer.
 - Row 264: the reader of the old-line fade (+0x130/+0x140); the flag param_4+0x1C of 0x794870; Q9
   (capture).
-- Row 266: rules 1 and 2 of 0x798090 (zone and link objects); the mapping of type 3/4 to the
-  port's sides; the re-choice timing of 0x79A090; the meaning of x in 0xA00960.
 - New rows:
   - 356: drift port changes a, b and c (ported);
   - 357: choreographer place changes 1, 2 and 3 (ported);
-  - 358: retire side 0x798090 (rules 3 and 4 ported);
+  - 358: retire side 0x798090 (ported; rules 1 and 2 with row 266, §3.3);
   - 359: reduced-mechanics physics LOD.

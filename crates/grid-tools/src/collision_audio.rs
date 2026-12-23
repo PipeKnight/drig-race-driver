@@ -445,6 +445,9 @@ pub struct Listener {
     air: Vec<(f32, f32)>,
     /// The player's angular velocity of the previous tick (+0xA2E0).
     spin: Option<[f32; 3]>,
+    /// Each car's world angular velocity at the previous tick (+A2E0), for the
+    /// rattle of its loose parts.
+    shaken: Vec<Option<[f32; 3]>>,
     /// Each car's tumble loop level (+0xA5E4); `None` until its loop
     /// starts (+0xA3B4).
     tumble: Vec<Option<f32>>,
@@ -488,7 +491,7 @@ fn length(a: [f32; 3]) -> f32 {
 
 impl Listener {
     pub fn new(bank: Arc<Bank>) -> Self {
-        Self { bank, cooldown: HashMap::new(), random: 0x2545_f491, scrapes: Vec::new(), air: Vec::new(), spin: None, tumble: Vec::new() }
+        Self { bank, cooldown: HashMap::new(), random: 0x2545_f491, scrapes: Vec::new(), air: Vec::new(), spin: None, shaken: Vec::new(), tumble: Vec::new() }
     }
 
     pub fn scrape(&self, car: usize) -> Option<&Scrape> {
@@ -798,6 +801,38 @@ impl Listener {
         self.one_shot(info, 1., position, group, true, out);
     }
 
+    /// 4108B0, every car, once per tick: how hard car `k` was shaken,
+    /// 10·(|Δω.z| + |Δω.x|) of its world angular velocity since the previous
+    /// tick (+A60C, +A610); 0 on its first tick. Per frame in the original,
+    /// per tick here [I].
+    pub fn shaken(&mut self, k: usize, omega: [f32; 3]) -> f32 {
+        if self.shaken.len() <= k {
+            self.shaken.resize(k + 1, None);
+        }
+        let previous = self.shaken[k].replace(omega).unwrap_or(omega);
+        let x = 10. * ((previous[2] - omega[2]).abs() + (previous[0] - omega[0]).abs());
+        if x.is_finite() { x } else { 0. }
+    }
+
+    /// 9FF4F0 → 44D9D0, once per tick for every loose (hinged) part of the
+    /// car: its dangling CollisionInfo ([`dangling_info`]) at the car's
+    /// [`Listener::shaken`], with the cooldown, at the part's place.
+    pub fn dangling(&mut self, car: &Car, id: u32, x: f32, position: [f32; 3], out: &mut Vec<Play>) {
+        let Some(info) = dangling_info(id) else { return };
+        let group = if car.player { PANEL_COLL } else { AI };
+        self.one_shot(info, x, position, group, true, out);
+    }
+
+    /// The hinge callback 43D870 → 43C0C0: loose part `id` struck the stop of
+    /// its hinge; `speed` is the joint impulse over the part's mass (m/s). Its
+    /// slam CollisionInfo ([`slam_info`]) from the info's minVel on, with the
+    /// cooldown, at the part's place.
+    pub fn slam(&mut self, car: &Car, id: u32, speed: f32, position: [f32; 3], out: &mut Vec<Play>) {
+        let Some(info) = slam_info(id) else { return };
+        let group = if car.player { PANEL_COLL } else { AI };
+        self.one_shot(info, speed.abs(), position, group, true, out);
+    }
+
     /// 455FA0, once per tick after the step: while `airborne` the airtime
     /// grows (the first frame restarts the timer at 0.01 s, later frames
     /// read its elapsed time); on the first grounded tick a positive airtime
@@ -927,6 +962,30 @@ pub fn separation_info(id: u32) -> Option<&'static str> {
         0x1F | 0x65 | 0x66 => "ExSeparation",
         0x45 | 0x46 => "SpoilerSeparation",
         0x54..=0x57 => "WingSeparation",
+        _ => return None,
+    })
+}
+
+/// 410350's dangling table (car audio +9B64): the CollisionInfo 44D9D0 plays
+/// while part `id` hangs loose. Wing 0x57 and the exhausts 0x1F and 0x22 have
+/// no entry.
+pub fn dangling_info(id: u32) -> Option<&'static str> {
+    Some(match id {
+        0x0C..=0x11 => "BumperDangling",
+        0x45 | 0x46 => "SpoilerDangling",
+        0x54..=0x56 => "WingDangling",
+        0x65 | 0x66 => "ExDangling",
+        _ => return None,
+    })
+}
+
+/// 410350's slam table (car audio +9F0C): the CollisionInfo 43C0C0 plays when
+/// loose part `id` strikes the stop of its hinge.
+pub fn slam_info(id: u32) -> Option<&'static str> {
+    Some(match id {
+        0x0A => "BonnetSlam",
+        0x0B => "BootSlam",
+        0x16..=0x19 => "DoorSlam",
         _ => return None,
     })
 }
@@ -1376,6 +1435,56 @@ mod tests {
     }
 
     #[test]
+    fn loose_parts_rattle_when_the_car_is_shaken_and_slam_at_their_stop() {
+        let curve = |variety: &str| Curve {
+            variety: variety.into(),
+            min_vel: 0.3,
+            max_vel: 6.,
+            min_vol: -6.,
+            max_vol: 0.,
+            min_pitch: 1.,
+            max_pitch: 1.,
+        };
+        let names = ["BumperDangling", "WingDangling", "SpoilerDangling", "ExDangling", "BonnetSlam", "BootSlam", "DoorSlam"];
+        let bank = Arc::new(Bank {
+            sounds: Vec::new(),
+            varieties: HashMap::new(),
+            infos: names.iter().map(|n| (n.to_string(), curve(n))).collect(),
+            impacts: HashMap::new(),
+            car_scrape: HashMap::new(),
+        });
+        // 410350's tables: no part has both sounds, and wing 0x57 has neither.
+        assert!((0..0xEA).all(|id| dangling_info(id).is_none() || slam_info(id).is_none()));
+        assert_eq!((dangling_info(0x57), slam_info(0x57)), (None, None));
+        let mut listener = Listener::new(bank);
+        let mut c = car();
+        // The first tick has no change; then 10·(|Δω.z| + |Δω.x|), yaw left out.
+        assert_eq!(listener.shaken(1, [5., 5., 5.]), 0.);
+        assert!((listener.shaken(1, [5.1, 9., 4.8]) - 3.).abs() < 1e-4);
+        assert_eq!(listener.shaken(1, [5.1, 9., 4.8]), 0.);
+        assert_eq!(listener.shaken(0, [1., 1., 1.]), 0.);
+        let mut out = Vec::new();
+        // Steady: below the info's minVel. Shaken: once per cooldown.
+        listener.dangling(&c, 15, 0.2, [1., 2., 3.], &mut out);
+        assert!(out.is_empty());
+        listener.dangling(&c, 15, 3., [1., 2., 3.], &mut out);
+        listener.dangling(&c, 15, 3., [1., 2., 3.], &mut out);
+        // A bonnet hangs without a dangling sound and a bumper has no slam.
+        listener.dangling(&c, 10, 3., [0.; 3], &mut out);
+        listener.slam(&c, 15, 3., [0.; 3], &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!((out[0].variety.as_str(), out[0].group, out[0].position), ("BumperDangling", PANEL_COLL, [1., 2., 3.]));
+        out.clear();
+        c.player = false;
+        listener.slam(&c, 10, 0.2, [0.; 3], &mut out);
+        assert!(out.is_empty());
+        listener.slam(&c, 10, 6., [0.; 3], &mut out);
+        listener.slam(&c, 24, 0.3, [0.; 3], &mut out);
+        let heard: Vec<_> = out.iter().map(|p| (p.variety.as_str(), p.volume_db, p.group)).collect();
+        assert_eq!(heard, [("BonnetSlam", 0., AI), ("DoorSlam", -6., AI)]);
+    }
+
+    #[test]
     fn a_part_that_comes_off_plays_its_separation_info_once_per_cooldown() {
         let curve = |variety: &str| Curve {
             variety: variety.into(),
@@ -1483,6 +1592,13 @@ mod tests {
                 if bank.infos[name].min_vel > 1. {
                     gated_parts.push(name);
                 }
+            }
+        }
+        for id in 0..0xEA {
+            for name in [dangling_info(id), slam_info(id)].into_iter().flatten() {
+                let info = &bank.infos[name];
+                assert!(bank.varieties.contains_key(&info.variety), "{name}");
+                assert!(info.min_vel > 0. && info.min_vel < info.max_vel, "{name}");
             }
         }
         gated_parts.sort_unstable();

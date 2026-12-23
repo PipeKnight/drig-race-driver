@@ -293,16 +293,32 @@ class Numbers:
         return n
 
 
-def renumber_added_lines(path, rel, base, series, old, new):
-    """Rewrite series+old to series+new in the lines of a text file that the base lacks.
+def refs_with_other_entry(text, series, old, base):
+    """The refs whose lines may mean another entry of the same number: the base, and the commit
+    under this change when it holds a different entry there.
+
+    In a merge-queue batch the commit under a queued one is the gate's own, which origin/main
+    lacks; its mentions of the number mean its entry (row 556, F1682)."""
+    refs = [base]
+    under = "HEAD" if in_rebase() or in_pick() else "HEAD^"
+    theirs = show("%s:log/%s" % (under, canonical(series, old))) if has_ref(under) else None
+    if theirs is not None and theirs.split("\n", 1)[0] != text.split("\n", 1)[0]:
+        refs.append(under)
+    return refs
+
+
+def renumber_added_lines(path, rel, refs, series, old, new):
+    """Rewrite series+old to series+new in the lines of a text file that every ref lacks.
 
     A line this change added was written while the entry had its old number, so the mention
-    means this entry; a line already on the base may mean the base's entry of that number and
-    is left alone. Returns (rewritten, whether base lines still mention the old number)."""
+    means this entry; a line already on a ref may mean that ref's entry of the number and
+    is left alone. Returns (rewritten, whether such lines still mention the old number)."""
     pat = re.compile(r"(?<![A-Za-z0-9])%s0*%d(?!\d)" % (series, old))
     link = re.compile(r"(?<![A-Za-z0-9])%s0*%d\.md" % (series, old))
-    base_text = show("%s:%s" % (base, rel)) if has_ref(base) else None
-    on_base = set(base_text.split("\n")) if base_text else set()
+    on_base = set()
+    for ref in refs:
+        ref_text = show("%s:%s" % (ref, rel)) if has_ref(ref) else None
+        on_base |= set(ref_text.split("\n")) if ref_text else set()
     left = []
 
     def fix(text):
@@ -332,17 +348,18 @@ def move_entry(text, series, old, numbers, changed_files):
     write(path, renumber_text(text, series, old, new))
     print("renumbered %s%d -> %s%d: %s" % (series, old, series, new, path.relative_to(ROOT).as_posix()))
     own = {canonical(series, old), canonical(series, new)}
+    refs = refs_with_other_entry(text, series, old, numbers.base)
     for f in changed_files:
         p = ROOT / f
         if p == STATE or not p.is_file() or (f.startswith("log/") and Path(f).name in own):
             continue
-        changed, left = renumber_added_lines(p, f, numbers.base, series, old, new)
+        changed, left = renumber_added_lines(p, f, refs, series, old, new)
         if changed:
             git("add", "--", f)
             print("  replaced %s%d with %s%d in %s" % (series, old, series, new, f))
         if left:
             print("  note: %s mentions %s%d in lines already on %s; if one means this entry, change it to %s%d" % (
-                f, series, old, numbers.base, series, new))
+                f, series, old, " or ".join(refs), series, new))
     return path
 
 

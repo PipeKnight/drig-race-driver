@@ -501,6 +501,8 @@ pub struct Private {
     pub events: Option<grid_world::body_impact::Parameters>,
     pub deformation: Option<DeformationParameters>,
     pub characteristics: Vec<BTreeMap<String, f32>>,
+    /// Opponent k's difficulty in a replayed app race (empty: Normal for all).
+    pub difficulties: Vec<f32>,
 }
 
 impl Private {
@@ -1105,7 +1107,9 @@ impl Session {
             let drivers = (0..opponents)
                 .map(|i| -> Result<AiDriver, String> {
                     let row = characteristics.get((i + 1) % characteristics.len().max(1));
-                    let p = Parameters::new(&car_ai[i], NORMAL_DIFFICULTY, |name| {
+                    let difficulty = private.difficulties.get(i).copied();
+                    let difficulty = difficulty.unwrap_or(NORMAL_DIFFICULTY);
+                    let p = Parameters::new(&car_ai[i], difficulty, |name| {
                         row.and_then(|r| r.get(name).copied()).unwrap_or(1.)
                     })?;
                     Ok(AiDriver::new(p, 0x5eed + i as u32 + 1))
@@ -2135,6 +2139,11 @@ pub struct AppLog {
     pub body_events: bool,
     pub deformation: bool,
     pub characteristics: bool,
+    /// Opponent k's `driver.id` when the log names them (skills from the
+    /// installed database, [`crate::ai_skills`]).
+    pub drivers: Vec<Option<i32>>,
+    /// Opponent k's difficulty ([`crate::ai_difficulty`]).
+    pub difficulties: Vec<f32>,
     pub laps: Option<u32>,
     /// `drive_lap_timing enabled=false reason=progress-ignored`: a Freestyle run.
     pub freestyle: bool,
@@ -2207,8 +2216,23 @@ impl AppLog {
                 log.body_events = true;
             } else if line.starts_with("drive_deformation enabled=true") {
                 log.deformation = true;
+            } else if line.starts_with("drive_ai_difficulty ") {
+                if let Some(cars) = field(line, "cars").filter(|cars| !cars.is_empty()) {
+                    log.difficulties = cars
+                        .split(',')
+                        .map(str::parse)
+                        .collect::<Result<_, _>>()
+                        .map_err(|_| "bad AI difficulties")?;
+                }
             } else if line.starts_with("drive_ai_characteristics ") {
                 log.characteristics = true;
+                if let Some(ids) = field(line, "ids") {
+                    log.drivers = ids
+                        .split(',')
+                        .map(|id| id.parse().map(|id: i32| (id > 0).then_some(id)))
+                        .collect::<Result<_, _>>()
+                        .map_err(|_| "bad driver ids")?;
+                }
             } else if line.starts_with("drive_lap_timing enabled=false reason=progress-ignored") {
                 log.freestyle = true;
             } else if line.starts_with("drive_trial_event version=1 type=countdown")
@@ -2369,6 +2393,7 @@ mod tests {
                     crate::ai_driver::read_characteristics(&String::from_utf8(text).unwrap()).unwrap()
                 })
                 .unwrap_or_default(),
+            ..Default::default()
         }
     }
 
@@ -2831,13 +2856,17 @@ drive_sample version=1 event=failure segment=1 tick=2 seconds=0.032 wall_seconds
     #[test]
     fn explicit_input_lines_carry_shifts() {
         let log = "\
+drive_ai_difficulty version=1 ratio=0.606 event=0.556 cars=0.556,0.806
+drive_ai_characteristics drivers=1 source=database ids=35,0
 drive_input version=1 segment=0 tick=1 throttle=1 brake=0 steering=0 handbrake=false shift=up hold=0
 drive_input version=1 segment=0 tick=3 throttle=0.5 brake=0 steering=0.25 handbrake=false shift=- hold=0
 drive_sample version=1 event=tick segment=0 tick=2 seconds=0.032 wall_seconds=1 throttle=1 brake=0 steering=0 handbrake=false gear=2
 drive_sample version=1 event=exit segment=0 tick=3 seconds=0.048 wall_seconds=1 throttle=0.5 brake=0 steering=0.25 handbrake=false gear=2
 ";
         let parsed = AppLog::parse(log).unwrap();
-        assert!(parsed.explicit_inputs);
+        assert!(parsed.explicit_inputs && parsed.characteristics);
+        assert_eq!(parsed.drivers, [Some(35), None]);
+        assert_eq!(parsed.difficulties, [0.556, 0.806]);
         assert_eq!(
             parsed.steps(),
             [

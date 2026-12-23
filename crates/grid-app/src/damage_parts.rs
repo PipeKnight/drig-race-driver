@@ -127,6 +127,26 @@ struct Hinge {
     opening: Vec3,
 }
 impl Hinge {
+    /// Distance of `centre` from the hinge axis: its speed per rad/s.
+    fn reach(&self, centre: Vec3) -> f32 {
+        self.axis.cross(centre - self.pivot).length()
+    }
+
+    /// One step of the authored swing under `drive` (rad/s²): a damped spring
+    /// around the half-open angle between two bouncing stops. Returns the
+    /// angular speed a stop took from the part, 0 while it swings free.
+    fn swing(&self, angle: &mut f32, rate: &mut f32, drive: f32, dt: f32) -> f32 {
+        let target = self.max * 0.5;
+        *rate += (-30. * (*angle - target) - 2.5 * *rate + drive) * dt;
+        *angle += *rate * dt;
+        if (0. ..=self.max).contains(angle) {
+            return 0.;
+        }
+        *angle = angle.clamp(0., self.max);
+        let before = *rate;
+        *rate *= -0.3;
+        (before - *rate).abs()
+    }
     fn matrix(&self, angle: f32) -> Mat4 {
         Mat4::from_translation(self.pivot)
             * Mat4::from_axis_angle(self.axis, angle)
@@ -1058,6 +1078,7 @@ pub(crate) fn tick(
     driving: Res<crate::Driving>,
     mut damage: ResMut<DamageParts>,
     mut separations: Option<ResMut<crate::collision_sound::PartSeparations>>,
+    mut loose: Option<ResMut<crate::collision_sound::LooseParts>>,
 ) {
     let ticks = driving.runtime.ticks;
     let damage = &mut *damage;
@@ -1281,12 +1302,19 @@ pub(crate) fn tick(
                         continue;
                     };
                     let drive = -car.acceleration.dot(h.opening) * 1.5;
-                    let target = h.max * 0.5;
-                    part.rate += (-30. * (part.angle - target) - 2.5 * part.rate + drive) * dt;
-                    part.angle += part.rate * dt;
-                    if part.angle < 0. || part.angle > h.max {
-                        part.angle = part.angle.clamp(0., h.max);
-                        part.rate *= -0.3;
+                    let stopped = h.swing(&mut part.angle, &mut part.rate, drive, dt);
+                    // 9FF4F0 → 44E0E0 and the hinge callback 43D870: the sounds of a
+                    // part with a body, which only a loose one has here. The stop's
+                    // impulse over the part's mass is the speed its centre lost.
+                    if let (Some(s), Some(id)) = (loose.as_mut(), grid_tools::speech::part_id(name))
+                        && let Some(&(min, max)) = layout.bounds.get(*name)
+                    {
+                        let centre = (min + max) * 0.5;
+                        let at = (r.pose * h.matrix(part.angle)).transform_point3(centre).to_array();
+                        s.hanging.push((index, id, at));
+                        if stopped > 0. {
+                            s.slams.push((index, id, stopped * h.reach(centre), at));
+                        }
                     }
                 }
                 State::Detached => {
@@ -2022,6 +2050,25 @@ mod tests {
             calipers_with_wheels: false,
         }
     }
+    #[test]
+    fn a_swinging_part_reports_the_speed_its_stop_takes() {
+        let h = Hinge { pivot: Vec3::new(0., 1., 0.), axis: Vec3::X, max: 0.5, opening: Vec3::Y };
+        assert!((h.reach(Vec3::new(3., 1., 0.8)) - 0.8).abs() < 1e-6);
+        // At rest half open nothing strikes a stop, and a small shake stays free.
+        let (mut angle, mut rate) = (0.25, 0.);
+        assert_eq!(h.swing(&mut angle, &mut rate, 0., 0.01), 0.);
+        assert_eq!((angle, rate), (0.25, 0.));
+        // The kick of coming loose (3 rad/s) reaches the open stop once.
+        rate = 3.;
+        let hits: Vec<f32> = (0..300).map(|_| h.swing(&mut angle, &mut rate, 0., 0.01)).filter(|x| *x > 0.).collect();
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert!((2. ..4.).contains(&hits[0]), "{hits:?}");
+        assert!((0. ..=0.5).contains(&angle));
+        // Held against a stop by a steady push it does not keep reporting hard hits.
+        let last = (0..600).map(|_| h.swing(&mut angle, &mut rate, 30., 0.01)).last().unwrap();
+        assert!(last * 0.8 < 0.3, "{last}");
+    }
+
     #[test]
     fn a_lost_wheel_launches_with_the_axle_partner_spin_and_the_impact_kick() {
         let pose = Mat4::from_rotation_y(0.5) * Mat4::IDENTITY;

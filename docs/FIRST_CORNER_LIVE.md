@@ -158,6 +158,9 @@ The launch gap of section 3 was the missing AI traction control 0x77AA10
 - Redgate: the leader alone is 4.4 m/s slower than the original's, so the port's deeper
   braking there is the base corner speed (brake lines and corner speeds), not traffic. The
   follow brake 0x77A1E0 matches the port 1:1 [D]. Left to the AI braking session.
+  Remeasured on 22 December 2026 with unassisted AI steering and the progress at the car's front
+  (F1693; same mixed field, held grid, seeds 0–5): Redgate
+  reached 8.54–9.87 s after the go, leader's minimum 35.9–37.8 m/s, back markers 28–35 m/s.
 - [V] Jarama route 1, 12 cars, DF01 and characteristics, 12,000 ticks: no retirement (the
   pile-up of ROBUSTNESS_RESEARCH §4 retired cars 5, 6, 7 and 10).
 
@@ -835,7 +838,11 @@ reaches about 60% of the original's yaw rate and gains 1.2–1.5 m/s at full thr
 original's loses 1.8 m/s. Each car keeps its own wheel spin and suspension from the port's run;
 they settle within a few ticks of the injection.
 
-**What this points to [I].** The difference behind §17–§19 is upstream of the AI's steering
+**Resolved in part (F1696, [AI_STEERING_CLASS.md](AI_STEERING_CLASS.md)):** the port gave AI
+cars the player's assisted steering, which cuts the lock with speed. In the original they steer
+unassisted, so the same command gave the port's car less front-wheel angle.
+
+**What this pointed to at the time [I].** The difference behind §17–§19 is upstream of the AI's steering
 law: either the car's response (tyre lateral force or drag at 5–12° slip, steering geometry)
 or the per-car race manager multipliers (torque and the four grips that `set_ai_pacing` sets
 each tick, which the capture does not record). Next:
@@ -927,7 +934,7 @@ Static reading. Addresses are in docs/re/symbols.tsv once the symbol rows land.
   - stop test 0x77E7D0 (type 2);
   - wait_for_start test 0x77EC10 (type 3).
 - While the car is in PreLights with S < 2, the setup writes throttle cap 0 and the force
-  brake (request +0xA5). That is the brake system, not the handbrake.
+  brake (request +0xA5). The published handbrake is on as well: §22.5.
 - In AtLights with S ≤ 0 it sets request +0xAC, so 0x783180 returns exactly 1.0. S = 1 gives
   0, and S ≥ 2 gives the 0x775BF0 pulses.
 
@@ -985,7 +992,7 @@ Still unknown:
     throttle 0 there (S = 1).
 - Keep `AiDriver::grid_rev` (states 2/3) for a future replay or cinematic path only, and
   remove the authored "2 then 3" schedule.
-- The original holds the car with the force brake (request +0xA5), not the handbrake.
+- Superseded by §22.5: the original does hold every car with the handbrake.
   - The port's reconstructed controls engage the clutch with the handbrake (drive_tick.rs
     ≈77).
   - Change the hold input only after a launch comparison: the clutch behaviour may differ,
@@ -995,6 +1002,31 @@ Still unknown:
     (Donington 4.0 s, the 5.0 s tracks, Yokohama 2.0 s from `start_lights.rs`);
   - one matched Donington start against the §7 capture: engine speed at the go and the
     0–3 s gaps.
+
+### 22.5 The hold itself is the handbrake, for every car (row 302) [V code]
+
+Static reading of the input stage 0x828670 (vtable 0xD0128C, constructor 0x83A780). One stage
+serves the whole race and walks every car's controller, the AI's and the player's. Before it
+copies a controller's packet to the car (0x996220 id 8 = vehicle +0xE38), it applies its hold
+state (stage +0x30, race object +0x43C; jump table 0x828C84):
+
+| State | Packet of every car |
+|---|---|
+| 0, 1 | handbrake = 1, bytes +8/+9 = 0; throttle, brake and steering pass |
+| 2 | as 0, and throttle, brake, +0x10 and the gear = 0 |
+| 3 | an AI car as in state 2; a human's packet is not touched |
+| 4 | nothing is changed |
+
+- The constructor sets 2. "Racing Race State" (0x5EA3D0) sets 4 at the go. StateRaceIntroDrift
+  sets 1 (0x59D050) and restores the old value on exit (0x598180). The script action 0x62A230
+  sets 2, 0 or 4 for its values 0, 1 and 2.
+- The live countdown of row 332 (LAUNCH_AND_GRID_START.md) has handbrake 1 while the player's
+  throttle passes, which is state 0 or 1. The state is not per car, so the AI cars are held the
+  same way [V code, no AI car was captured].
+- The forced brake (request +0xA5) comes on top of it, only in PreLights. At the lights an AI
+  car has throttle 1.0, brake 0 and handbrake 1, the same as the port's hold.
+- So the port's hold needs no change. The one difference is the published brake before the
+  lights, at a standstill with the handbrake on; it ends before the lights start.
 
 ## 23. Milan route 0: car 9's three-wide loss is the formation, not an AI rule (F1386)
 
@@ -1131,10 +1163,54 @@ every phase for the pan, the head cam, the Grid `race_intro` (featured 2 → 3, 
 Pro Touge and Drift GP (3, then 0), and restarts.
 
 Remaining differences, each with its own backlog row:
-- the port holds every state with the handbrake; the original's S < 2 hold forces the brake
-  (request +0xA5), and S ≥ 2 does not (row 302);
-- the rev pulses draw from the driver's own random stream, so the intro's length shifts the
-  driver's later draws; the original's generator for 0x775BF0 is not identified (row 303);
-- the race-start factors (B = 1, torque 1.05) apply from tick 0, the original's only after the
-  go (F1381, row 304).
+- closed (F1694, row 302): the original holds every car with the
+  handbrake too (§22.5);
+- closed (F1694, row 303): the original's rev pulses also draw from the driver's own MT19937
+  (driver +8, passed by 0x79ED20 to the control object 0x792900), so the intro's length shifts
+  the driver's later draws there too. The port restarted the pulse when the state changed; the
+  original keeps the phase and timer and swaps only the ranges. The port now does the same;
+- closed (F1694, row 304): the game and the soak skip the race manager while the grid is held
+  since F336. Only `grid-opponent-race` with `GRID_GRID_HOLD` ran it from tick 0. The original's
+  tick 0x4093B0 returns while the race time equals 0 (64-bit comparison 0x908520).
 
+## 25. The matrix recounted; the car-response gap was the steering class (F1696)
+
+**Method.** `tools/ai_loss_matrix.py`: 13 routes, 10/11/12 cars, seeds 0-5 (234 starts), 2000 ticks,
+breakable props on, race manager on (reference car n-1), skills from the local
+`ai-driver-characteristics.tsv` on every side. A car is *out of the race* when it retired, was
+disqualified or covered less than half the field's median distance (the rule of F1419-F1492). A
+*stall* is a car that exceeded 10 m/s and then fell below 3 m/s; it often drives on. F753 used a
+third rule, so its 43 -> 39 cannot be compared with either number.
+
+| build | out of the race | stalls and out | contacts |
+|---|---:|---:|---:|
+| F1419 / F1492 before / F1492 after, as recorded | 75 / 76 / 59 | not counted | not comparable |
+| main ce35ee6d2 | 41 | 437 | 676,921 |
+| with the suspension travel cap (F1675) | 52 | 386 | 569,901 |
+| with the AI's own steering class | **0** | **61** | 481,848 |
+
+The cap's change is within the seed spread (0.047 ± 0.036 per run). The steering class is not.
+
+**What §15-§21 measured [V].** The original's AI cars steer without the player's steering aid; the
+port's had it ([AI_STEERING_CLASS.md](AI_STEERING_CLASS.md)). The aid cuts the lock in proportion to
+speed, so the port's car yawed about 40 % less on the same command (§20) and could not follow its
+line beside another car (§15, §17, §21). The path curvature per steering command now matches the capture
+to within 10 % at every speed from 20 to 56 m/s. None of the 17 systematic losses of §21 is left.
+
+**The 61 stalls left [V port].** Each lost run was replayed with its race-manager events.
+
+| the stall | count |
+|---|---:|
+| of a car carrying out a scripted `brake_spin` (AI mistakes, trigger `major_errors`) | 36 |
+| of another car, less than 900 ticks after such a spin | 19 |
+| with no scripted spin before it | 6 |
+
+So the mistakes feature of the original (AI_MISTAKES_PACING_RESEARCH, `major_errors`) causes 36 of them.
+A control run confirms it: with the mistakes switched off, the same 234 starts lose 10 cars in 4 starts instead of
+68 in 40 (build with the later front-point progress, whose own count with mistakes on is 68, not 61).
+For the 19 that follow one, contact or avoiding it is likely but was not traced one by one [I]. Of the 6 others,
+5 are Long Beach 0 (11 cars, seeds 1 and 2; 12 cars, seeds 0 and 3) and 1 is Nürburgring 0 (12 cars, seed 5).
+No car is out of the race in any run.
+
+The capture of an all-Lacetti start (§15) and of an injected contact (§18) are no longer needed to
+explain losses. The squeeze distance in 0x799630 is still ported from the decompile only.

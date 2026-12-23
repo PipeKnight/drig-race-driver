@@ -54,7 +54,8 @@ pub fn publish(
         }
     }
     if (0..3).any(|i| scalar(controller, 0x140 + i * 4).abs() > 1.)
-        || !(0.0..=1.).contains(&scalar(controller, 0xcc))
+        // 422CA0 leaves the load unclamped in neutral; the phase is clamped below.
+        || scalar(controller, 0xcc).abs() > 16.
         // 451580 stores the clamped offset minus 0.5 during an upshift.
         || scalar(controller, 0x1a0).abs() > 1.5
         || scalar(controller, 0x330).abs() > 48.

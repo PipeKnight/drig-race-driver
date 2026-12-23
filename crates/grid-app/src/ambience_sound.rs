@@ -137,24 +137,46 @@ fn start(mut commands: Commands, mut pending: ResMut<PendingSource>, mut assets:
     }
 }
 
-/// Once per successful vehicle tick: 0x44D420 around the player's car.
+/// Once per successful vehicle tick, and on after the race: 0x44D420 around the player's car.
 fn tick(mut sound: ResMut<AmbienceSound>, driving: Res<super::Driving>, listening: super::engine_sound::Listening) {
     let now = (driving.segment, driving.runtime.ticks);
+    // The place plays on around the car a replay shows, or the standing car
+    // after the race, until EndOfRace or Paused takes the group (AUDIO_RESEARCH §57).
+    let shown = listening
+        .replay_session()
+        .and_then(super::crowd_sound::replay_car)
+        .map(|car| (car.pose.to_mat4().to_cols_array(), car.velocity.extend(0.).to_array()))
+        .or_else(|| (now.1 > 0 && listening.race_over(&driving)).then(|| (driving.runtime.pose(), [0.; 4])));
+    if let Some((pose, v)) = shown {
+        sound.last = Some(now);
+        advance(&mut sound, &pose, v, &listening, DELTA);
+        return;
+    }
     if sound.last == Some(now) || now.1 == 0 || driving.paused || driving.failure.is_some() {
         sound.last = Some(now);
         return;
     }
     sound.last = Some(now);
-    sound.hushed = false;
-    let sound = &mut *sound;
     let pose = driving.runtime.pose();
-    let car = Listener::of(&pose, driving.runtime.velocity());
+    advance(&mut sound, &pose, driving.runtime.velocity(), &listening, DELTA);
+}
+
+/// The emitters around a car, and every voice's level from the camera.
+fn advance(
+    sound: &mut AmbienceSound,
+    pose: &[f32; 16],
+    velocity: [f32; 4],
+    listening: &super::engine_sound::Listening,
+    dt: f32,
+) {
+    sound.hushed = false;
+    let car = Listener::of(pose, velocity);
     sound.events.clear();
-    sound.field.tick(&car, DELTA, &mut sound.events);
+    sound.field.tick(&car, dt, &mut sound.events);
     let (trim, camera, modes) = (listening.trim(), listening.camera(), listening.modes());
     let group = sound.table.as_ref().map_or(-22., |t| modes.group_db(t, camera, AMBIENCE, trim));
     // The Ambience group is heard from the camera listener (433AA0).
-    let ear = listening.ear(&pose);
+    let ear = listening.ear(pose);
     for event in sound.events.drain(..) {
         let message = match event {
             Event::Start { slot, sound, looped } => Message::Start(slot, sound, looped),
@@ -172,9 +194,16 @@ fn tick(mut sound: ResMut<AmbienceSound>, driving: Res<super::Driving>, listenin
 /// As the collision loops (backlog row 95): once the vehicle ticks stop the
 /// emitters would hold their last level, so they glide to silence and
 /// return with the next tick. The original's Paused and EndOfRace modes
-/// drop the Ambience group to −48 dB (AUDIO_RESEARCH §2).
-fn audibility(mut sound: ResMut<AmbienceSound>, driving: Res<super::Driving>, listening: super::engine_sound::Listening) {
-    let audible = !driving.paused && driving.failure.is_none() && !listening.stopped(&driving);
+/// drop the Ambience group to −48 dB (AUDIO_RESEARCH §2). A race's end alone
+/// silences nothing (`tick`, §57).
+fn audibility(
+    mut sound: ResMut<AmbienceSound>,
+    driving: Res<super::Driving>,
+    listening: super::engine_sound::Listening,
+) {
+    let audible = listening.replay_session().and_then(super::crowd_sound::replay_car).is_some()
+        || listening.race_over(&driving)
+        || !driving.paused && driving.failure.is_none() && !listening.stopped(&driving);
     if !audible && !sound.hushed {
         let _ = sound.messages.send(Message::Hush);
         sound.hushed = true;

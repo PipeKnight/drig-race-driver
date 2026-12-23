@@ -48,7 +48,7 @@ The race manager sits at +0xF8 of the 0xF370-byte object built at 0x6799EC (cons
 | vf 5 (0x90EF10) | +0x18 | laps completed [V] |
 | vf 12 (0x9091A0) | +0x30/+0x34 | 64-bit race/finish time [V] |
 | vf 18 (0x90D6E0) | int laps + float +0x70 | race progress: laps plus lap fraction [V] |
-| vf 20 (0x90F750) | +0x74 | status: 0 racing, 1 finished [V]; 3 is excluded from gate processing by 0x913BE0 [V], meaning not traced |
+| vf 20 (0x90F750) | +0x74 | status: 0 racing, 1 finished [V]; 3 retired [V], AI_RULES_RE_2026_12.md §1.2; 3 is excluded from gate processing by 0x913BE0 [V] |
 
 The event lap count is stored XOR-obfuscated at manager +0x14 [V].
 
@@ -150,7 +150,7 @@ Port (`grid_tools::virtual_race::LapEstimator`, `race::Standings::with_estimator
   output (87.5 s and 90.5 s) reproduce both totals, so this is the original's T = time / fraction
   on a short fraction, not a port error [I: the original behaves the same; no capture].
 
-**State 3 [I]** is "retired / did not finish".
+**State 3 [V]** is "retired / did not finish" (for AI cars: AI_RULES_RE_2026_12.md §1.2).
 - The retire path 0x585E00 writes the same value to the player vehicle.
 - The network state names 0x6EC5A0 are stateFinished, stateTimedOut, stateTerminalDamage, stateRacing,
   stateRetired, stateDisconnected and stateDisqualified, but they are indexed differently, so the
@@ -343,10 +343,11 @@ entry order; `grid_order` is not read.
 - [V, docs/RESET_AND_RESPAWN_RESEARCH.md §9] Terminal damage (AI car state +0xE3: handling
   status != 7, set by 0x401080, F1369) moves the AI to
   RacingStateRetire; its retire behaviour (score 23) brakes with no steer and requests removal below
-  0.5 m/s. The entry stays in the race until finalisation.
-- Port (F755): the AI stops the same way; its removal request then retires it in the standings
-  (AUTHORED: earlier than the original, so a field without a human ends by itself). Before F755 the
-  port retired a terminally damaged AI on the spot.
+  0.5 m/s. That request sets vehicle +0x2E64 = 3 (0x4047E0) and so the entry's status 3: its clock
+  and progress stop there, before the race is finalised ([F1695](../log/F1695.md)).
+- Port (F755): the AI stops the same way; its removal request then retires it in the standings, at
+  the same moment as in the original. Before F755 the port retired a terminally damaged AI on the
+  spot.
 
 ## Port (F308)
 

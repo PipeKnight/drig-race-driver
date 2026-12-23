@@ -175,7 +175,7 @@ The recovered rules above are ported (backlog row 368, closed by F1447):
 - [D] Hard Charger: the last grid slot of more than 11 cars, then a win.
 - [D] You Again?: more than 11 cars, event laps > 1, the player still racing, a lead of a lap
   or more over another car. [I] Game mode 0 is taken as a career round (not Race Day), and an
-  "unfinished car" as one still racing: a retired car does not count (row 389).
+  "unfinished car" is one still racing [V]: a retired rival leaves the set once it has stopped (AI_RULES_RE_2026_12.md §1.2).
 - [D] Sunday Drivers: at the player's finish, win or not: more than 11 cars, event laps > 1 and
   every other car, finished or out, a lap or more behind. [I] Game modes 0 and 5 are taken as
   a career round and a Race Day race.

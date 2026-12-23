@@ -162,6 +162,23 @@ fn tick(
         }
     }
     let now = (driving.segment, driving.runtime.ticks);
+    if now.1 > 0 && listening.race_over(&driving) {
+        // The stands play on behind the wreck and results screens: EndOfRace
+        // sets their excitement (0x4499A0) and lowers the group by 3 dB
+        // (AUDIO_RESEARCH §57). The cars no longer tick, so the player's
+        // stands; `present` follows the car a replay shows.
+        sound.last = Some(now);
+        if listening.replay_session().and_then(replay_car).is_none() {
+            let pose = driving.runtime.pose();
+            let car = Listener {
+                position: [pose[12], pose[13], pose[14]],
+                forward: [pose[8], pose[9], pose[10]],
+                speed: 0.,
+            };
+            advance_crowd(sound, &car, &pose, &listening, DELTA);
+        }
+        return;
+    }
     if sound.last == Some(now)
         || now.1 == 0
         || driving.paused
@@ -222,7 +239,7 @@ fn advance_crowd(
     }
 }
 
-fn replay_car(session: &super::replay::Session) -> Option<&super::replay::frame::Car> {
+pub(crate) fn replay_car(session: &super::replay::Session) -> Option<&super::replay::frame::Car> {
     if session.terminal {
         return None;
     }
@@ -257,10 +274,8 @@ fn present(
         );
         return;
     }
-    let audible = replay.is_none()
-        && !driving.paused
-        && driving.failure.is_none()
-        && !listening.stopped(&driving);
+    let audible = listening.race_over(&driving)
+        || replay.is_none() && !driving.paused && driving.failure.is_none() && !listening.stopped(&driving);
     if !audible && !sound.hushed {
         let _ = sound.messages.send(Message::Hush);
         sound.hushed = true;
