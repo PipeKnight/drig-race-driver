@@ -89,7 +89,7 @@ fn ai_cars(catalogue: &Catalogue, career: &Career, event_id: i32, rng: &mut Mt) 
             // mate's seat goes to a random legend of the event, who keeps
             // the original driver's team.
             let driver_id = if Some(d.driver_id) == mate && !legends.is_empty() {
-                legends[rng.range(0, legends.len() as u32) as usize % legends.len()]
+                legends[rng.range(0, legends.len() as u32) as usize % legends.len()].driver_id
             } else {
                 d.driver_id
             };

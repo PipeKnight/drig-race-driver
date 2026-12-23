@@ -133,6 +133,9 @@ pub struct Career {
     pub completed_offers: BTreeSet<i32>,
     /// Events finished at least once, with the best 0-based result.
     pub event_results: BTreeMap<i32, usize>,
+    /// The player's wins of each event that has a Hall of Fame (the save
+    /// keeps them per event, 0x601330 / 0x611690) [D].
+    pub event_wins: BTreeMap<i32, u32>,
     /// The current season's counted entries (profile +0x1620, at most 5)
     /// [V 0x6427A0]: own events and driver offers finished while the team is
     /// active.
@@ -202,6 +205,7 @@ impl Career {
             reputation_pots: BTreeMap::new(),
             completed_offers: BTreeSet::new(),
             event_results: BTreeMap::new(),
+            event_wins: BTreeMap::new(),
             season: Vec::new(),
             previous_season: Vec::new(),
             lemans_refused: false,
@@ -957,6 +961,36 @@ impl Default for Career {
     }
 }
 
+/// A line of an event's Hall of Fame: a legend, or the player (`None`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FameLine {
+    pub driver_id: Option<i32>,
+    pub wins: u32,
+}
+
+/// An event's Hall of Fame with `wins` wins of the player's: the database's
+/// legends and, once they have won it, the player, by wins, the player first
+/// among equals (sort 0x622910) [D]. Empty for an event without legends.
+pub fn hall_of_fame(catalogue: &Catalogue, event_id: i32, wins: u32) -> Vec<FameLine> {
+    let Some(legends) = catalogue.legends.get(&event_id) else {
+        return Vec::new();
+    };
+    let mut lines: Vec<_> = legends.iter().map(|l| FameLine { driver_id: Some(l.driver_id), wins: l.wins }).collect();
+    if wins > 0 {
+        lines.push(FameLine { driver_id: None, wins });
+    }
+    lines.sort_by_key(|l| (std::cmp::Reverse(l.wins), l.driver_id.is_some()));
+    lines
+}
+
+/// Whether the player's win number `wins` of an event moves them in its Hall
+/// of Fame (0x611580: their place before and after differ, and the first win
+/// adds them) [D]. The page is shown only then.
+pub fn hall_of_fame_moved(catalogue: &Catalogue, event_id: i32, wins: u32) -> bool {
+    let place = |wins| hall_of_fame(catalogue, event_id, wins).iter().position(|l| l.driver_id.is_none());
+    wins > 0 && place(wins) != place(wins - 1)
+}
+
 /// One placed sponsor's result in one race.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SponsorPay {
@@ -1215,6 +1249,10 @@ fn apply_event_outcome(
         }
         let best = career.event_results.entry(event.id).or_insert(pos);
         *best = (*best).min(pos);
+        // 0x611580, called from both routines [D].
+        if pos == 0 && catalogue.legends.contains_key(&event.id) {
+            *career.event_wins.entry(event.id).or_default() += 1;
+        }
         if !routine_b {
             career.update_head_to_head(catalogue, tier.id);
         }

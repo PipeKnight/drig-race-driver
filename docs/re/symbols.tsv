@@ -807,6 +807,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004CADD0		func	not ported	docs/FLASHBACK.md:70		[D]		Using one: `used += 1` (0x6A2260) through 0x4CADD0, called only from 0x59AFA0 [D], the enter
 0x004CB040		func	not ported	docs/CAREER_RESEARCH.md:238		[V]		+0xB0 (0x4CB040). Routine A (0x665560) and B (0x665890) add the event's credited money after each
 0x004CB300	sponsor_handle_valid	func	not ported		F808	[V]		Task (coordinator, after F799): step 2 of the livery series, second half: the sponsor designer. Static analysis only (`tools/re/grid_re.py dis`/`decompile`, ...
+0x004CB350	sponsor_name_text	func	crates/grid-app/src/career_screen.rs sponsor_name	docs/PAUSE_MENU.md	F1705	[D]		sponsor.name_string_id
+0x004CB3D0	sponsor_logo_name	func	crates/grid-app/src/career_screen.rs LoadingStandings::sponsors	docs/FRONT_END_FLOW.md	F1705	[D]		<sponsor.file_string>_%d
 0x004CB560	sponsor_handle_set_logo_index	func	not ported	docs/CAREER_SCREEN.md:243	F808	[V]	num_logos	Not ported: the logo variant per slot (root +0x4A4, clamped to the sponsor's `num_logos` by 0x4CB560), the logos on the car (0x4E6DF0 hands each slot to `Liv...
 0x004CB5C0	sponsor_handle_eq	func	not ported		F808	[V]		Task (coordinator, after F799): step 2 of the livery series, second half: the sponsor designer. Static analysis only (`tools/re/grid_re.py dis`/`decompile`, ...
 0x004CB690	sponsor_slot_from_index	func	crates/grid-tools/src/career/state.rs:11 grid-tools::career::state::SPONSOR_SLOTS	docs/CAREER_SCREEN.md:236	F808	[V]	SPONSOR_SLOTS	The sponsor designer's slots in its carousel order (0x4CB690)
@@ -840,6 +842,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004D17D0	drift_best_combo_score	func	crates/grid-app/src/post_race.rs:1268 grid-app::post_race (in stat_page)	docs/RACE_HUD.md:975	F1094 F826	[D]		(0x4D17D0) through the same number formatter 0x4E3660, which
 0x004D1890		func	crates/grid-app/src/drift_event.rs:405 grid-app::drift_event (in board)	docs/DISCIPLINES.md:238	F362			The stats screen's count comes from 0x4D1890 (not traced); the
 0x004D27F0	tier_tile_unlocked	func	not ported	docs/CAREER_RESEARCH.md:798	F771	[V]		0x4D27F0 (`tier_tile_unlocked`): a tier tile is unlocked when the tile is valid and 0x628EF0
+0x004D2B70	sponsor_objective_text	func	crates/grid-app/src/career_screen.rs sponsor_objective	docs/PAUSE_MENU.md	F1705	[D]		type_string_id text with [POSITION] = objective_details
 0x004D3A70	fe_trigger_camera_shake	func	not ported	docs/RACE_HUD.md:1066	F1379	[D]		Front-end trigger `camera_shake`
 0x004D4C50	free_race_minutes	func	not ported	docs/LE_MANS.md	F1369	[V]		getter of free_race_times.minutes by the option id
 0x004D4F40	free_race_start	func	crates/grid-app/src/event_menu.rs grid-app::event_menu::le_mans_drive	docs/LE_MANS.md	F1369	[V]		free race start: reads the chosen minutes (0x4D4C50) and calls 0x67B790
@@ -885,6 +888,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004E1930		func	not ported	docs/FRONT_END_FLOW.md:641		[D]		the result is not finished (`0x4E1930` reads the row's `+0x11`) and
 0x004E1B50		func	not ported	docs/CAREER_RESEARCH.md:235				shows wages (0x4E1B50) and objectives (0x652270) in the first two rows. Total is the rows' sum;
 0x004E1BC0	driver_hireable_by_rank	func	crates/grid-tools/src/career/state.rs:764 grid-tools::career::state::leaderboard_hire	docs/CAREER_RESEARCH.md:502 ; docs/LEFTOVER_AUDIT_2026-12-02.md:85	F1134	[V]		the player's rank in his region is at least his rank (0x4E1BC0);
+0x004E1F80	sponsor_reward_text	func	crates/grid-app/src/career_screen.rs sponsor_rows	docs/PAUSE_MENU.md	F1705	[D]		event_sponsor_offer.money_reward as money, not doubled
 0x004E20A0	career_received_sponsor_count	func	not ported		F808	[V]		Task (coordinator, after F799): step 2 of the livery series, second half: the sponsor designer. Static analysis only (`tools/re/grid_re.py dis`/`decompile`, ...
 0x004E20D0	career_available_sponsor_at	func	not ported		F808	[V]		Task (coordinator, after F799): step 2 of the livery series, second half: the sponsor designer. Static analysis only (`tools/re/grid_re.py dis`/`decompile`, ...
 0x004E26F0	car_wash_message_send	func	not ported	docs/CAREER_DAMAGE_CARRY.md:122 ; docs/FIDELITY_BACKLOG.md:212		[D]		| 144 | career/damage | Partly ported (row 144 change): an owned career car in the team's user livery carries its dirt between races (0x63D0B0 maintained lev...
@@ -909,6 +913,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004EC220	fill_loading_team_standings	func	not ported	docs/FRONT_END_FLOW.md	F1442	[D]		team standings for the loading page; only when 0x4CA6A0 holds
 0x004EC4C0	collect_loading_bracket	func	not ported	docs/FRONT_END_FLOW.md:536		[V]		5 and 6 (Drift GP, pro touge, midnight touge); `collect_loading_bracket` (0x4EC4C0) assigns 3/4
 0x004EC820	lemans_results_order	func	crates/grid-tools/src/race.rs:562 grid-tools::race::lemans_results_order ; crates/grid-app/src/le_mans_event.rs:11 grid-app::le_mans_event	docs/LE_MANS.md:106	F429 G130	[V]		Le Mans results order [V 0x4EC820]: every car by progress, times its
+0x004EC9A0	last_race_sponsor_report	func	crates/grid-app/src/career_screen.rs LoadingStandings::sponsors	docs/FRONT_END_FLOW.md	F1705	[D]		per placed sponsor: major, player met, team mate met, reward
 0x004ED0B0	career_build_available_sponsors	func	crates/grid-tools/src/career/state.rs:888 grid-tools::career::state::available_sponsors	docs/CAREER_SCREEN.md:238	F808	[V]	available_sponsors	The offers not on the car, best first (0x4ED0B0) [V static]: the
 0x004ED780		func	not ported	docs/GARAGE_WORLD.md:27 ; docs/RACE_HUD.md:831		[V]		[V] The reflection cube follows a mode in 0x4DCFA0 (called from 0x4E30C0 and the message handler 0x4ED780):
 0x004EDA90	update_front_end_camera_outputs	func	not ported	docs/RACE_HUD.md:1143	F1081	[D]		standard Results branch the switch flag is false: the `0x4EDA90` frame
@@ -977,6 +982,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x005106E8		label	not ported	docs/GARAGE_WORLD.md:44				inside 0x005106C0; | `garage_zone_manager` | 0xCC1350 | 0x4CE086, 0x5105C6, 0x51063A, 0x5106E8, 0x580D39, 0x580E58, 0x58158B, 0x5882F7, 0x58ECCE, 0x58EE83, 0x59FB3F, 0x5AD4D0 |
 0x00510FC0		func	not ported	docs/GARAGE_WORLD.md:65		[V]		[V, F1055/F1056] `set_garage_screen_camera` (0x510630) resolves the `camera` suffix from `screen_placement` using the active screen's glyph (0x477A60), then ...
 0x005123A0		func	not ported	docs/GARAGE_WORLD.md:65		[V]		[V, F1055/F1056] `set_garage_screen_camera` (0x510630) resolves the `camera` suffix from `screen_placement` using the active screen's glyph (0x477A60), then ...
+0x005136F0	hall_of_fame_rows	func	crates/grid-app/src/career_screen.rs LoadingStandings::hall_of_fame	docs/FRONT_END_FLOW.md	F1705	[D]		the first five entries; wins in the points column
 0x00514950	colour_carousel_send_colour	func	crates/grid-app/src/livery_carousel.rs:12 grid-app::livery_carousel	docs/LIVERY_CAROUSEL.md:28	F816	[V]		RGB / 255 (0x52B760 → 0x514950); the clamp at the ends (0x500E40); the
 0x00514D50	LiveryDesignerRoot::enter	func	not ported		F807	[V]		Task (coordinator, after F799): step 2 of the livery series, the livery page's colour grid. Static analysis only (`tools/re/grid_re.py`, master project); gri...
 0x00515180	loading_stats_on_timer	func	not ported	docs/FRONT_END_FLOW.md:371	F821	[D]		texts, pick N = `range(1, definedanimations+1)`), bit 2 shown. Shown: 0x515180 adds the frame
@@ -1009,6 +1015,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00522940	sponsor_designer_button3	func	not ported	docs/CAREER_SCREEN.md:240	F808	[V]		Remove** (0x522940 → 0x522490, link `empty_slot`): the `s_d_clear_confirm` Yes/No popup (`sponsor_empty_slot_confirm_title` / `_subtitle`, `overlay_on` / `ov...
 0x00522970	sponsor_designer_button4	func	not ported	docs/CAREER_SCREEN.md:241	F808	[V]		Swap** (0x522970 → 0x522530, link `swap`, then `s_d_swap_view`): pick another slot; the two slots exchange their offers, an empty one included (0x5317E0, two...
 0x00522F50	sponsor_designer_swap_mode_update	func	not ported		F808	[V]		not a function entry in the master analysis; Task (coordinator, after F799): step 2 of the livery series, second half: the sponsor designer. Static analysis only (`tools/re/grid_re.py dis`/`decompile`, ...
+0x00523080	sponsor_update_page_play	func	crates/grid-app/src/results_art.rs sponsors_def	docs/FRONT_END_FLOW.md	F1705	[D]		enter_%d_line / exit_%d_line: sponsors rounded up to pairs
 0x00524210	replay_menu_select_loop	func	not ported	docs/REPLAY.md:492	F794	[O]		not a function entry in the master analysis; `loop_entry_special` (0xCCBF40, set by 0x524210), which keeps the saved window and crash time
 0x0052B760	colour_carousel_fill_pill	func	crates/grid-app/src/livery_carousel.rs:12 grid-app::livery_carousel	docs/LIVERY_CAROUSEL.md:28	F816 F807	[V]		RGB / 255 (0x52B760 → 0x514950); the clamp at the ends (0x500E40); the
 0x0052B970	loading_stats_update	func	crates/grid-app/src/loading_stats.rs:259 grid-app::loading_stats::Cycle	docs/FRONT_END_FLOW.md:367	F821	[V]	Cycle	not a function entry in the master analysis; When [D 0x52B970, 0x5048D0, 0x504A30, 0x504AC0]: the cycle of [`Cycle`],
@@ -1022,6 +1029,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00537170	post_race_stats_set_camera_state	func	not ported	docs/RACE_HUD.md:960	F826			0x51D940 (vtable slot 34), camera state 0x537170.
 0x00537270	post_race_stats_fill_position	func	crates/grid-app/src/post_race.rs:1214 grid-app::post_race::StatKind	docs/RACE_HUD.md:965	F826	[D]		dispatches on the stat id: 1 position 0x537270, 6 fastest lap 0x51E0D0,
 0x0053D460	results_art_line	func	crates/grid-app/src/post_race.rs:1213 grid-app::post_race::StatKind ; crates/grid-app/src/results_art.rs:351 grid-app::results_art::line	docs/RACE_HUD.md:964	F1094 F826	[D]	StatKind line	A statistic the stats screen pages through (the presenter 0x53D460
+0x0053EB80	sponsor_update_page_tick	func	crates/grid-app/src/results_art.rs reveal	docs/FRONT_END_FLOW.md	F1705	[D]		reveals one gadget per 0.4 s pause in the order of 0xCC3CF4
 0x0053FE10	results_fill_row_generic	func	crates/grid-tools/src/series.rs:585 grid-tools::series ; crates/grid-tools/src/race.rs:107 grid-tools::race::format_lemans_time	docs/LE_MANS.md:117	F429 G130	[V]		not a function entry in the master analysis; `le_mans_%s` [V 0x53FE10]).
 0x00540373		func	not ported	docs/RACE_HUD.md:487				not a function entry in the master analysis; `+%02u:%02u.%02u`, truncated hundredths, a blank for the first row (callers 0x540373, 0x542037,
 0x00540452	results_dnf_zero_points	func	crates/grid-app/src/post_race.rs:1586 grid-app::post_race (in present)	docs/FRONT_END_FLOW.md:640	F1129	[D]		not a function entry in the master analysis; its displayed position (0x540452). Special disciplines keep
@@ -1037,11 +1045,13 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00543640	IBLiveryCombo::refresh	func	crates/grid-app/src/event_menu.rs	docs/EVENT_MENU.md	F1281	[D]		Vtable 0xCD5090+0x84 calls 0x4EA3B0 for the selected vehicle and discipline.
 0x00546ED0	rank_hire	func	crates/grid-app/src/career_screen.rs:1985 grid-app::career_screen::rank_hire ; crates/grid-tools/src/career/state.rs:755 grid-tools::career::state::leaderboard_hire	docs/CAREER_RESEARCH.md:499 ; docs/CAREER_SCREEN.md:203 ; docs/FIDELITY_BACKLOG.md:120	F1134	[V]	leaderboard_hire	not a function entry in the master analysis; Driver Rankings' button4, 0x546ED0): the drivers on show from row
 0x00547050	rejection_line	func	crates/grid-tools/src/career/state.rs:793 grid-tools::career::state::rejection_line	docs/CAREER_RESEARCH.md:503 ; docs/LEFTOVER_AUDIT_2026-12-02.md:85	F1134	[V]		not a function entry in the master analysis; 0x547050) [V]: 1 once every licence is held (0x4DA670: countdown 0),
+0x0054CFA0	pause_sponsor_list_fill	func	crates/grid-app/src/career_screen.rs sponsor_rows	docs/PAUSE_MENU.md	F1705	[D]		ScreenPauseSponsorObjectives: one row per occupied slot
 0x0054D270	RaceResultsList_FillRows	func	crates/grid-app/src/results_art.rs:725 grid-app::results_art::hold_ends	docs/RACE_HUD.md:842	F1080 F810	[D]	held hold_ends results_art_held	row filler 0x54D270 instancing one row glyph per entry (`list.%d`, with a
 0x0054D660	drift_scoreboard_setup	func	crates/grid-app/src/post_race.rs:643	docs/DISCIPLINES.md	F1610	[D]		Scoreboard vtable slot 13 calls 0x52E160 for the headings and 0x51C440 for the rating rows. Mode 5 hides Exit and gates Replay on two readiness bytes. GP (11/16) offers Restart and continues to free_race_exit; Freestyle and Battle continue to the field table.
 0x0054DD70	select_generic_results_pills	func	crates/grid-app/src/post_race.rs:252 grid-app::post_race::ResultsMode	docs/RACE_HUD.md:1095		[D]	ResultsMode	The generic offline Results itemflow (0x54DD70). Other screens keep
 0x0054E010	configure_results_board_frame	func	not ported	docs/RACE_HUD.md:1123		[D]		Board frame.** Generic enter `0x550E00` → `0x54E010` → `0x51D2F0`
 0x0054E430	results_screen_slot33	func	not ported	docs/RACE_HUD.md	F1442	[D]		shared slot 33 of every ScreenPostRaceResults subclass
+0x0054E580	sponsor_update_page_fill	func	crates/grid-app/src/career_screen.rs LoadingStandings::sponsors	docs/FRONT_END_FLOW.md	F1705	[D]		sponsor verdict page: logo, reward or Failed, tick or cross, total
 0x00550E00	results_screen_enter	func	not ported	docs/RACE_HUD.md:1095				Generic Results controls.** Native enter `0x550E00` calls `0x54DD70`
 0x00553D40		func	not ported	docs/COCKPIT.md:17		[D]		`<mirrors enabled>` is never read: only the options menu (0x553D40) refers to the category. So the mirror is built and rendered at every preset, "off" includ...
 0x005552B0	post_race_stats_load	func	not ported	docs/RACE_HUD.md:959	F826			0xCD3078; load 0x5552B0, enter 0x542560, exit 0x51D820, message handler 0x5426F0, trigger handler
@@ -1434,6 +1444,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x005F8940		func	crates/grid-tools/src/career/ebay.rs:13 grid-tools::career::ebay	docs/CAREER_RESEARCH.md:784 ; docs/DISCIPLINES.md:779 ; docs/FIDELITY_BACKLOG.md:112	F783	[D]		percentages change in the physics (written at race setup 0x5F8940 to
 0x005F9790		func	not ported	docs/GRAPHICS_OPTIONS.md	F1390	[O]		particles `collisions` (on from the high particle option)
 0x005F9AE0		func	crates/grid-app/src/reset_fade.rs:7 grid-app::reset_fade	docs/RESET_AND_RESPAWN_RESEARCH.md:268 ; docs/FIDELITY_BACKLOG.md:103	F762	[I]		[I] The original's job sends 0x5F9AE0 / 0x5F18C0 messages at the fade
+0x005F9B40	hall_of_fame_player_place	func	crates/grid-tools/src/career/state.rs hall_of_fame_moved	docs/FRONT_END_FLOW.md	F1705	[D]		index of the flag 1 entry, -1 without one
 0x005F9F80	rear_view_mirror_register_slot	func	not ported	docs/COCKPIT.md:20				Mirror slots: `rear_view_mirror_attach_interior` (0x5FB990) walks the interior, and `rear_view_mirror_register_slot` (0x5F9F80) binds `int_reflection_l`, `in... | note: matches int_reflection_l/r/m (table 0xCE51E0), slot matrix, bbox, shader clone, binds TReflectionMap
 0x005FA440	rear_view_mirror_camera_update	func	crates/grid-app/src/cockpit.rs:72 grid-app::cockpit::MIRROR_FOV	docs/COCKPIT.md:25 ; docs/TYRE_SMOKE_RESEARCH.md:313	F625 F319		MIRROR_FOV cull_mirror place_mirror	The mirror camera (0x5FA440): 15 degrees vertical (0xCE5204), the
 0x005FA826		label	not ported	docs/TYRE_SMOKE_RESEARCH.md:314				inside 0x005FA440; rsqrt-normalised vectors (`0x5FA826`, `0x5FA959`, `0x5FAA9E`; cross products in between).
@@ -1480,6 +1491,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0060A7B0		func	crates/grid-tools/src/virtual_race.rs:12 grid-tools::virtual_race	docs/DISCIPLINES.md:471	F386	[V]		not a function entry in the master analysis; (+0x14) and `performance_variance` (+0x18) [V row reader 0x60A7B0], the
 0x0060A960	race_history_record_event	func	crates/grid-app/src/career_screen.rs:1080 grid-app::career_screen (in speech_lines) ; crates/grid-tools/src/speech.rs:1597 grid-tools::speech	docs/SPEECH_CAREER_PARAMETERS.md:38 ; docs/FRONT_END_FLOW.md:310 ; docs/SPEECH_AUDIO_RESEARCH.md:918	F624	[O]		wins earlier in this event are added. numEventWins counts the own events won (0x60A960);
 0x0060AD17		label	not ported	docs/FRONT_END_FLOW.md:310	F1140	[D]		inside 0x0060A960; in `race_history_record_event` (`0x60A960`, write at `0x60AD17`). Confirmed whole-event
+0x0060B4B0	hall_of_fame_add_legend	func	crates/grid-tools/src/career/state.rs hall_of_fame	docs/FRONT_END_FLOW.md	F1705	[D]		entry from event_legend with flag 0
+0x0060B550	hall_of_fame_add_player	func	crates/grid-tools/src/career/state.rs hall_of_fame	docs/FRONT_END_FLOW.md	F1705	[D]		entry PLAYER with flag 1
 0x0060BEF0		func	crates/grid-tools/src/route.rs:169 grid-tools::route::additional_ground_clearance ; crates/grid-tools/src/body_geometry.rs:146 grid-tools::body_geometry::read_on_track	docs/LOADER_RESEARCH.md:24 ; docs/RACE_HUD.md:602 ; docs/SERIES.md:115	F1118 F406 G130	[V]		global (0x997280, called from 0x60BEF0) that lifts every car's collision
 0x0060C00E	additional_ground_clearance	label	not ported	docs/SERIES.md:116		[I]		inside 0x0060BEF0; `additional_ground_clearance` (0x60C00E) [V; that the passed value is that column is [I], the
 0x0060C040	environment_mode	label	crates/grid-tools/src/environment.rs:34 grid-tools::environment::mode ; crates/grid-tools/src/time_of_day.rs:7 grid-tools::time_of_day	docs/LE_MANS.md:168 ; docs/TRACK_ENVIRONMENT.md:96		[V]	mode	inside 0x0060BEF0; The lighting manager's mode from these flags (0x60C040, as
@@ -1495,6 +1508,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0061017D	count_race	label	crates/grid-tools/src/career/state.rs:218 grid-tools::career::state::count_race	docs/CAREER_RESEARCH.md:673		[V]		inside 0x0060F950; incremented after every race at 0x61017D) [V]: the race draw's key
 0x006105F0	race_history_record_result	func	crates/grid-app/src/career_screen.rs:1079 grid-app::career_screen (in speech_lines) ; crates/grid-tools/src/speech.rs:1594 grid-tools::speech	docs/SPEECH_CAREER_PARAMETERS.md:198 ; docs/SPEECH_AUDIO_RESEARCH.md:917	F624	[O]		(0x6105F0, per race end). The career counts an event's races when the event ends, so the
 0x00610CB0		func	not ported	docs/SPEECH_CAREER_PARAMETERS.md:198				"race history items"]. +0x44 is incremented by 0x6105F0 (from the race-end recorder 0x610CB0 →
+0x006111B0	hall_of_fame_player_win	func	crates/grid-tools/src/career/state.rs Career::event_wins	docs/FRONT_END_FLOW.md	F1705	[D]		raises the player entry, or adds it
+0x00611290	event_legend_read	func	crates/grid-tools/src/career/data.rs EventLegend	docs/FRONT_END_FLOW.md	F1705	[D]		reads event_legend and the driver names
+0x00611580	hall_of_fame_add_win	func	crates/grid-tools/src/career/state.rs hall_of_fame_moved	docs/FRONT_END_FLOW.md	F1705	[D]		own event won: adds a win, sets the flag when the place changed
 0x00611F30	race_setup_set_osd_kind	func	crates/grid-app/src/race_osd.rs:279 grid-app::race_osd::lap_layout	docs/RACE_HUD.md:600	F825 F814 F810	[D]	lap_layout	an offline event (T 2, written by 0x611F30 through 0x582BF0 for every
 0x00611F7C		label	not ported		F1118			inside 0x00611F30; L04 old Ghidra runners: each was run on the master project on 2 December (9–18 s per run, `local/bundle-t/l04.ps1`). address_refs 0060bef0 matched `grid_re.p...
 0x00612870	reset_lines_manager_ctor	func	crates/grid-world/src/reset_lines.rs:152 grid-world::reset_lines::EARLY	docs/RESET_AND_RESPAWN_RESEARCH.md:61	F332	[V]	EARLY	Manager +0x224 (0x612870): race seconds during which a circuit target is
@@ -1517,6 +1533,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0061FD50	subscribe_terminal_damage	func	not ported	docs/SPEECH_AUDIO_RESEARCH.md:442				`TerminalDamageMessage` (helper 0x61FD50, type name at 0xCB14FC) → 0x41BC70 → 0x417C10;
 0x00620A20	rear_view_mirror_slot_visitor	func	not ported					note: scene visitor (vtable 0xCE41E0) -> 0x5F9F80 for render nodes
 0x00622360	livery_history_get_or_add	func	crates/grid-tools/src/career/carry.rs:4 grid-tools::career::carry	docs/CAREER_DAMAGE_CARRY.md:30		[D]		The original keeps a history item per livery (0x622360, 0x30 bytes). At a
+0x00622910	hall_of_fame_sort	func	crates/grid-tools/src/career/state.rs hall_of_fame	docs/FRONT_END_FLOW.md	F1705	[D]		by wins, the player first among equals
 0x00628C40	bonus_index_set	func	not ported	docs/BONUS_CODES.md	F1686	[V]		stores the slot index used by 628D00
 0x00628D00	bonus_index_id	func	not ported	docs/BONUS_CODES.md	F1686	[V]		returns bonus_unlock_ids DB2A38[index] or -1 out of range
 0x00628D50	load_bonus_unlocks	func	not ported	docs/BODY_IMPACT_HANDLER.md	F1688	[V]		fills the bonus ids DB2A38 from table bonus_unlock by description_string against the names at DB29FC

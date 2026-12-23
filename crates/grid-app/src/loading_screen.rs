@@ -46,7 +46,9 @@ pub(crate) struct BoardTiming {
 #[derive(Resource)]
 pub(crate) struct Progress {
     exit: bool,
-    timings: Option<[BoardTiming; 2]>,
+    /// The career pages, by name ([`crate::results_art::LoadingBoard::name`]);
+    /// empty without standings.
+    boards: NamedBoards,
     index: usize,
     elapsed: f32,
     leaving: bool,
@@ -54,12 +56,12 @@ pub(crate) struct Progress {
 }
 
 impl Progress {
-    fn new(exit: bool, timings: Option<[BoardTiming; 2]>) -> Self {
-        Self { exit, timings, index: 0, elapsed: 0., leaving: false, scroll: 0 }
+    fn new(exit: bool, boards: NamedBoards) -> Self {
+        Self { exit, boards, index: 0, elapsed: 0., leaving: false, scroll: 0 }
     }
 
     pub(crate) fn board(&self) -> Option<usize> {
-        (self.timings.is_some() && self.index < 2).then_some(self.index)
+        (self.index < self.boards.len()).then_some(self.index)
     }
 
     pub(crate) fn elapsed(&self) -> f32 { self.elapsed }
@@ -67,9 +69,8 @@ impl Progress {
     pub(crate) fn leaving(&self) -> bool { self.leaving }
 
     fn page(&self) -> &'static str {
-        match self.board() {
-            Some(0) => "drivers",
-            Some(_) => "teams",
+        match self.boards.get(self.index) {
+            Some((name, _)) => name,
             None if self.exit => "rewards",
             None => "facts",
         }
@@ -77,7 +78,7 @@ impl Progress {
 
     fn step(&mut self, dt: f32, select: bool, up: bool, down: bool) {
         self.elapsed += dt;
-        let Some(timing) = self.timings.and_then(|boards| self.board().map(|i| boards[i])) else { return };
+        let Some(&(_, timing)) = self.boards.get(self.index) else { return };
         if self.leaving {
             if self.elapsed >= timing.exit {
                 self.index += 1;
@@ -101,17 +102,17 @@ impl Progress {
     }
 }
 
-/// The host can build in parallel, but it may not skip either table or
+/// The host can build in parallel, but it may not skip a career page or
 /// switch away immediately after entering the loading-facts state.
 pub(crate) fn ready(app: &App, facts_min: f32) -> bool {
     app.world().get_resource::<Progress>().is_none_or(|p| {
-        p.board().is_none() && (p.exit || p.timings.is_none() || p.elapsed >= facts_min)
+        p.board().is_none() && (p.exit || p.boards.is_empty() || p.elapsed >= facts_min)
     })
 }
 
 #[cfg(not(target_os = "android"))]
 pub(crate) fn showed_exit_standings(app: &App) -> bool {
-    app.world().get_resource::<Progress>().is_some_and(|p| p.exit && p.index == 2)
+    app.world().get_resource::<Progress>().is_some_and(|p| p.exit && !p.boards.is_empty() && p.board().is_none())
 }
 
 #[cfg(all(test, not(target_os = "android")))]
@@ -119,12 +120,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn career_loading_waits_for_both_tables_then_uses_its_direction() {
-        let timings = [BoardTiming { enter: 0.4, exit: 0.4, max_scroll: 2 }; 2];
+    fn career_loading_waits_for_every_page_then_uses_its_direction() {
+        let timing = BoardTiming { enter: 0.4, exit: 0.4, max_scroll: 2 };
         for exit in [false, true] {
             let mut app = App::new();
-            let mut p = Progress::new(exit, Some(timings));
-            for page in ["drivers", "teams"] {
+            let pages = ["drivers", "teams", "sponsors"];
+            let mut p = Progress::new(exit, pages.map(|name| (name, timing)).to_vec());
+            for page in pages {
                 assert_eq!(p.page(), page);
                 app.insert_resource(p);
                 assert!(!ready(&app, 0.8));
@@ -147,7 +149,7 @@ mod tests {
             app.world_mut().resource_mut::<Progress>().step(0.8, false, false, false);
             assert!(ready(&app, 0.8));
 
-            app.insert_resource(Progress::new(exit, None));
+            app.insert_resource(Progress::new(exit, Vec::new()));
             assert_eq!(app.world().resource::<Progress>().page(), if exit { "rewards" } else { "facts" });
             assert!(ready(&app, 0.8));
             assert!(!showed_exit_standings(&app));
@@ -167,11 +169,11 @@ pub(crate) fn app(args: &[String], career: Option<CareerLoad>) -> Result<App, Bo
     let text = labels.get("loading").to_owned();
     let exit = career.as_ref().is_some_and(|c| c.exit);
     let boards = career.as_ref().and_then(|c| c.standings.as_ref())
-        .and_then(|snapshot| match grid_tools::career::data::Catalogue::load(&root) {
-            Ok(catalogue) => snapshot.boards(&catalogue, &labels),
+        .map_or_else(Vec::new, |snapshot| match crate::career_screen::catalogue(&root, &labels) {
+            Ok(catalogue) => snapshot.pages(&catalogue, &labels, profile.player_label(), &crate::career_screen::car_names(&root, &labels)),
             Err(error) => {
                 eprintln!("loading screen: cannot read career standings ({error})");
-                None
+                Vec::new()
             }
         });
     let mut app = App::new();
@@ -211,13 +213,13 @@ pub(crate) fn app(args: &[String], career: Option<CareerLoad>) -> Result<App, Bo
         Err("GRID_LOADING_WORLD=off".to_owned())
     } else {
         let imperial = crate::pause_menu::initial_options(&profile, None).mph;
-        install_world(&mut app, &root, &labels, exit, boards.as_ref(), imperial)
+        install_world(&mut app, &root, &labels, exit, &boards, imperial)
     };
     let (camera, timings) = match world {
         Ok((camera, timings)) => (Some(camera), timings),
         Err(e) => {
             eprintln!("loading screen: no 3D world ({e})");
-            (None, None)
+            (None, Vec::new())
         }
     };
     // The player's controls, as in the menus: the pad's right stick (Fe View
@@ -237,14 +239,17 @@ pub(crate) fn app(args: &[String], career: Option<CareerLoad>) -> Result<App, Bo
     Ok(app)
 }
 
+/// The pages of a loading screen: name and timing.
+type NamedBoards = Vec<(&'static str, BoardTiming)>;
+
 fn install_world(
     app: &mut App,
     root: &Path,
     labels: &Labels,
     exit: bool,
-    boards: Option<&[crate::post_race::View; 2]>,
+    boards: &[crate::results_art::LoadingBoard],
     imperial: bool,
-) -> Result<(Entity, Option<[BoardTiming; 2]>), String> {
+) -> Result<(Entity, NamedBoards), String> {
     use crate::fe_world::{self, WorldAssets};
     use grid_formats::{osd, pssg};
 
@@ -259,15 +264,17 @@ fn install_world(
     let params = String::from_utf8_lossy(&params_bytes);
     let assets = WorldAssets { scene, bundle, params: &params };
     let camera = fe_world::install(app, root, spec, &assets, &tree)?;
-    let timings = boards.and_then(|views| {
-        match crate::results_art::install_loading_boards(app, root, camera, &assets, views) {
-            Ok(timings) => Some(timings),
+    let timings = if boards.is_empty() {
+        Vec::new()
+    } else {
+        match crate::results_art::install_loading_boards(app, root, camera, &assets, boards) {
+            Ok(timings) => boards.iter().map(crate::results_art::LoadingBoard::name).zip(timings).collect(),
             Err(error) => {
                 eprintln!("loading screen: no standings artwork ({error})");
-                None
+                Vec::new()
             }
         }
-    });
+    };
     if !exit && !crate::dev::var_os("GRID_LOADING_STATS").is_some_and(|v| v == "off")
         && let Err(e) = crate::loading_stats::install(app, root, camera, &assets, labels, imperial)
     {
@@ -305,7 +312,7 @@ fn spawn(mut commands: Commands, text: Res<Text2Show>, world: Res<WorldCamera>, 
         .with_children(|screen| loading_row(screen, text.0.clone(), Some(ring), ()));
     commands.spawn((
         StandingsHint, Text::new(hint.0.clone()), TextColor(Color::WHITE),
-        Node { position_type: PositionType::Absolute, right: px(32.), bottom: px(44.), ..default() },
+        Node { position_type: PositionType::Absolute, right: px(32.), bottom: px(88.), ..default() },
         UiTargetCamera(camera), Visibility::Hidden,
     ));
     commands.spawn((

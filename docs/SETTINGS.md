@@ -29,6 +29,7 @@ Grammar:
 | | `opponent_cars` | `STEM[,STEM...]`, cycled over the opponents (default: the player's car) | `--opponent-cars` |
 | | `series` | `pro_tuned`, `touring`, `gt1`, `gt2`, `le_mans_series`: the free-race series; the route must be in its pool, the opponents are its original free-race field (docs/SERIES.md; GRID_SERIES_SEED fixes the draw) | `--series` |
 | | `series_seed` | the seed of the series' field and grid (career Le Mans races, F507); `GRID_SERIES_SEED` overrides it, else the clock | – |
+| | `player_name` | the player's name, up to 32 characters, on the race HUD, the results and the career standings; default: "You" (the original asks for a first and last name in its profile screen) | – |
 | | `teammate` | the hired team mate's opponent number, `0` for none (written by the career, F771); shows the team mate's name tag | – |
 | | `career_event` | the career race's `event.id`, written by the career; its format, discipline and head-to-head flag set the AI difficulty ([AI_DRIVER_PORT.md](AI_DRIVER_PORT.md)) | – |
 | | `rival` | `leader` (the race leader, or second place when the player leads; more than two cars) or opponent number K (the career standings leader); `0` or no key: no rival tag ([RACE_HUD.md](RACE_HUD.md), driver name tags) | – |

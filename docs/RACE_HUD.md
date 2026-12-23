@@ -1307,9 +1307,9 @@ Donington reference. This data is not yet attached to the port's Results rows.
   `0x4D5730` returns an empty flag name for driver id 0, and `0x48B870` hides the
   flag image (visibility bits 4 and 5 at +0x24) when the selection is empty, so
   the player row has no flag. The car cell is filled as for every other row.
-  [O, port] `post_race.rs` labels the player "You", hides the flag and fills the
-  team with `results_team` (row 383). The port has no profile first/last name
-  setting yet.
+  [O, port] The port shows `[game] player_name` (row 383), or "You" without one,
+  on the results, the race HUD, the drift panels and the career standings. It
+  hides the flag and fills the team with `results_team`.
 
 **Grid record binding and position check** (F1076).
 The constructor 0x90AB50 writes the same A, B and C corners as

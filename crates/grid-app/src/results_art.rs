@@ -102,7 +102,14 @@ struct Def {
     hidden: &'static [&'static str],
     /// What sets the lighting zone when the screen enters.
     lighting: Lighting,
+    /// The events of the screen's own enter and exit.
+    play: [&'static str; 2],
+    /// Further events whose end pose the nodes they move are laid out in.
+    settled: &'static [&'static str],
 }
+
+/// The enter and exit events of most screens.
+const SCREEN_PLAY: [&str; 2] = ["enter", "exit"];
 
 /// The front-end `material` cue that sets a screen's lighting zone
 /// ([`fe3d::ZoneCue`], handler 0x4DCCE0).
@@ -137,9 +144,11 @@ const DEFS: [Def; 3] = [
         // The race timer and the row arrows.
         hidden: &[
             "text=timer",
-            "{30}component/leaderboard_arrow=arrow",
+            ROW_ARROW,
         ],
         lighting: Lighting::Enter("titles"),
+        play: SCREEN_PLAY,
+        settled: &[],
     },
     Def {
         screen: "screen/drift_scoreboard=drift_scoreboard",
@@ -156,6 +165,8 @@ const DEFS: [Def; 3] = [
         body: &[],
         hidden: &[],
         lighting: Lighting::Enter("title_01"),
+        play: SCREEN_PLAY,
+        settled: &[],
     },
     Def {
         screen: "screen/post_race_stats=post_race_stats",
@@ -173,13 +184,180 @@ const DEFS: [Def; 3] = [
         // the presenter 0x53D460 writes only `chunky` and `norm_01` [D].
         hidden: &[STATS_SPARE],
         lighting: Lighting::Event("update_stats_lighting"),
+        play: SCREEN_PLAY,
+        settled: &[],
     },
 ];
 
-const LOADING_DEFS: [Def; 2] = [
-    loading_def("screen/leaderboards=driver_standings", &[("null=event_standings", Variant::Any)]),
-    loading_def("screen/leaderboards=team_standings", &[("null=team_event", Variant::Any)]),
-];
+/// A page of the career loading screen, in the original's order
+/// (docs/FRONT_END_FLOW.md "Loading standings extras").
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum LoadingBoard {
+    Drivers(crate::post_race::View),
+    Teams(crate::post_race::View),
+    HallOfFame(crate::post_race::View),
+    Sponsors(SponsorUpdate),
+}
+
+/// The sponsors' verdict on the last race: `player_sponsor_update`, or
+/// `teammate_sponsor_update` for the team mate's (fill 0x54E580) [D].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct SponsorUpdate {
+    pub(crate) team_mate: bool,
+    pub(crate) title: String,
+    /// The driver judged.
+    pub(crate) name: String,
+    /// `sponsor_objective_update_total_header`.
+    pub(crate) total: String,
+    pub(crate) lines: Vec<SponsorLine>,
+}
+
+/// One placed sponsor, in slot order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct SponsorLine {
+    /// The sponsor's logo texture, whatever its case.
+    pub(crate) logo: String,
+    /// The major sponsor's label; empty for a minor one.
+    pub(crate) major: String,
+    pub(crate) met: bool,
+    /// What the sponsor paid, 0 when the objective was missed.
+    pub(crate) money: i64,
+    /// The money as text, or `sponsor_objective_failed_report`.
+    pub(crate) reward: String,
+}
+
+impl LoadingBoard {
+    pub(crate) fn name(&self) -> &'static str {
+        match self {
+            Self::Drivers(_) => "drivers",
+            Self::Teams(_) => "teams",
+            Self::HallOfFame(_) => "hall_of_fame",
+            Self::Sponsors(s) if s.team_mate => "teammate_sponsors",
+            Self::Sponsors(_) => "sponsors",
+        }
+    }
+
+    fn def(&self) -> Def {
+        match self {
+            Self::Drivers(_) => loading_def("screen/leaderboards=driver_standings", &[("null=event_standings", Variant::Any)]),
+            Self::Teams(_) => loading_def("screen/leaderboards=team_standings", &[("null=team_event", Variant::Any)]),
+            Self::HallOfFame(_) => loading_def("screen/leaderboards=hall_of_fame", &[("null=hall_of_fame", Variant::Any)]),
+            Self::Sponsors(s) => sponsors_def(s),
+        }
+    }
+
+    /// The rows the board fills.
+    fn rows(&self) -> usize {
+        match self {
+            Self::Drivers(v) | Self::Teams(v) | Self::HallOfFame(v) => v.table.len().saturating_sub(1),
+            Self::Sponsors(s) => s.lines.len(),
+        }
+    }
+
+    fn player_row(&self) -> Option<usize> {
+        match self {
+            Self::Drivers(v) | Self::Teams(v) | Self::HallOfFame(v) => v.player_row,
+            Self::Sponsors(_) => None,
+        }
+    }
+
+    /// The text `field` shows in `row` (the running total is the caller's).
+    fn text(&self, field: Field, row: usize) -> String {
+        let v = match self {
+            Self::Sponsors(s) => {
+                let line = s.lines.get(row);
+                return match field {
+                    Field::Title => s.title.clone(),
+                    Field::Body => s.name.clone(),
+                    Field::Sponsor(SponsorText::Total) => s.total.clone(),
+                    Field::Sponsor(SponsorText::Major) => line.map_or_else(String::new, |l| l.major.clone()),
+                    // The major sponsor's reward stands lower, under its label.
+                    Field::Sponsor(SponsorText::Reward { major }) => line
+                        .filter(|l| l.major.is_empty() != major)
+                        .map_or_else(String::new, |l| l.reward.clone()),
+                    _ => String::new(),
+                };
+            }
+            Self::Drivers(v) | Self::Teams(v) | Self::HallOfFame(v) => v,
+        };
+        let cell = |i: usize, column| {
+            let j = match column {
+                Column::Position => 0,
+                Column::Driver => 1,
+                Column::Team => 2,
+                Column::Car => 3,
+                Column::Points => 4,
+                _ => 5,
+            };
+            v.table[i][j].clone()
+        };
+        match field {
+            Field::Title => v.title.clone(),
+            Field::Body => v.body.clone(),
+            Field::Header(column) => cell(0, column),
+            Field::Cell(column) => cell(row + 1, column),
+            _ => String::new(),
+        }
+    }
+}
+
+/// `sponsors_objective_root`: eight sponsor gadgets in two columns. Its enter
+/// and exit events, and with them the heights of the title and the total,
+/// are chosen by the number of lines: the sponsors rounded up to pairs
+/// (0x523080, `enter_%d_line`) [D].
+fn sponsors_def(s: &SponsorUpdate) -> Def {
+    const PLAY: [[&str; 2]; 4] = [
+        ["enter_1_line", "exit_1_line"],
+        ["enter_2_line", "exit_2_line"],
+        ["enter_3_line", "exit_3_line"],
+        ["enter_4_line", "exit_4_line"],
+    ];
+    Def {
+        screen: if s.team_mate { "screen/sponsors_objective=teammate_sponsors" } else { "screen/sponsors_objective=sponsors_objective" },
+        camera_event: "",
+        rows: SPONSOR_ROWS,
+        header: "",
+        visible: grid_tools::career::state::SPONSOR_SLOTS,
+        content: &[],
+        title: &["title"],
+        body: &["team"],
+        hidden: &["component/sponsor_objective_dust=explosion"],
+        lighting: Lighting::Enter("titles"),
+        play: PLAY[s.lines.len().div_ceil(2).clamp(1, PLAY.len()) - 1],
+        settled: &["show_reward_passed"],
+    }
+}
+
+const SPONSOR_ROWS: &str = "gadget/sponsor_objective=";
+/// The order the gadgets turn up in: the left column, then the right one
+/// (table 0xCC3CF4) [D].
+const REVEAL_ORDER: [usize; grid_tools::career::state::SPONSOR_SLOTS] = [0, 2, 4, 6, 1, 3, 5, 7];
+/// `spin_pause_time` of the sponsor pages (states.xml) [D]: the pause before
+/// each gadget's `show_reward_*`.
+const REVEAL_PAUSE: f32 = 0.4;
+
+/// When gadget `row` of `rows` starts to turn up and its place in the
+/// order; `event` is its event's length. Every pause starts when the gadget
+/// before it is done (0x53EB80) [D].
+fn reveal(row: usize, rows: usize, event: f32) -> (f32, usize) {
+    let turn = REVEAL_ORDER.iter().filter(|&&r| r < rows).position(|&r| r == row).unwrap_or(0);
+    (REVEAL_PAUSE + turn as f32 * (REVEAL_PAUSE + event), turn)
+}
+
+/// A row's change of place, which these boards never show (0x54E010,
+/// 0x5136F0) [D].
+const ROW_ARROW: &str = "{30}component/leaderboard_arrow=arrow";
+
+/// How far behind its place a loading table's part sorts: the front end
+/// blends without a depth test, and the far side of the tilted panel sorts
+/// behind the panel's centre. First the panel, then the row pill, then text.
+fn table_layer(shape: &Shape, row: bool) -> f32 {
+    match (shape, row) {
+        (Shape::Text { .. }, _) => 0.,
+        (Shape::Static(_), true) => -1e4,
+        (Shape::Static(_), false) => -2e4,
+    }
+}
 
 const fn loading_def(screen: &'static str, content: &'static [(&'static str, Variant)]) -> Def {
     // The title and list objects are selected by ScreenLimboBase in states.bin.
@@ -192,8 +370,10 @@ const fn loading_def(screen: &'static str, content: &'static [(&'static str, Var
         content,
         title: &["title_1"],
         body: &["table_title"],
-        hidden: &["text=timer", "text=title_0", "null=scrollbar", "component/leaderboard_noscroll=noscroll", "library/image_flag=flag"],
+        hidden: &["text=timer", "text=title_0", "null=scrollbar", "component/leaderboard_noscroll=noscroll", "library/image_flag=flag", ROW_ARROW],
         lighting: Lighting::Enter("titles"),
+        play: SCREEN_PLAY,
+        settled: &[],
     }
 }
 
@@ -376,6 +556,39 @@ enum Field {
     /// A line of the stats page (`View::stat`): 0 the title, 1 the value,
     /// 2 the detail.
     Line(usize),
+    /// A text of the sponsor pages.
+    Sponsor(SponsorText),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SponsorText {
+    Major,
+    /// `major_reward` or `minor_reward`.
+    Reward { major: bool },
+    Total,
+    Value,
+}
+
+/// What a node of a sponsor gadget shows by the sponsor's verdict (0x54E580
+/// and the reveal 0x53EB80) [D].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SponsorPart {
+    /// `tick_cross`: the tick or the cross.
+    Mark,
+    /// The sponsor's own logo.
+    Logo,
+    /// `pill` of a met objective (`true`), `pill01` of a missed one.
+    Pill(bool),
+}
+
+fn sponsor_part(names: &[&str]) -> Option<SponsorPart> {
+    names.iter().find_map(|n| match *n {
+        "library/tick_cross=tick_cross" => Some(SponsorPart::Mark),
+        "library/sponsor_logo=logo" => Some(SponsorPart::Logo),
+        "object/pill_sponsor_objectives=pill" => Some(SponsorPart::Pill(true)),
+        "object/pill_sponsor_objectives_2=pill01" => Some(SponsorPart::Pill(false)),
+        _ => None,
+    })
 }
 
 /// The stats page line a text node shows: the presenter 0x53D460 fills
@@ -403,6 +616,16 @@ fn field(names: &[&str], g: &Gate, def: &Def) -> Option<Field> {
     }
     if def.body.contains(&text) {
         return Some(Field::Body);
+    }
+    if def.rows == SPONSOR_ROWS {
+        return Some(Field::Sponsor(match text {
+            "major" => SponsorText::Major,
+            "major_reward" => SponsorText::Reward { major: true },
+            "minor_reward" => SponsorText::Reward { major: false },
+            "total" => SponsorText::Total,
+            "value" => SponsorText::Value,
+            _ => return None,
+        }));
     }
     if def.screen == Screen::DriftScoreboard.def().screen {
         match text {
@@ -480,6 +703,8 @@ fn text_of(field: Field, slot: Option<usize>, board: &Board) -> String {
             .map(|headings| headings[usize::from(field == Field::ScoreboardEvent)].clone()).unwrap_or_default(),
         Field::Pill => slot.and_then(|k| v.buttons.get(k)).cloned().unwrap_or_default(),
         Field::Line(k) => v.stat.as_ref().map(|p| p.lines[k].clone()).unwrap_or_default(),
+        // Only on the loading screen ([`LoadingBoard::text`]).
+        Field::Sponsor(_) => String::new(),
     }
 }
 
@@ -667,6 +892,7 @@ struct Item {
     /// In the pill strip: its [`Strip::nodes`] entry and the pill template
     /// (the root's child) it belongs to.
     strip: Option<(usize, usize)>,
+    sponsor: Option<SponsorPart>,
 }
 
 /// Which event of a screen's own animations plays: the flow 0x4A6670 sends
@@ -692,6 +918,8 @@ struct Motion {
     exit: Option<osd::Event>,
     /// The frame `enter` ends at (where `exit` starts).
     held: f32,
+    /// A row's own [`Def::settled`] event instead of the screen's.
+    row: bool,
 }
 
 impl Motion {
@@ -729,7 +957,7 @@ impl Motion {
 
 /// How long `play` runs on a screen: its longest event.
 fn play_seconds(motions: &[Motion], play: Play) -> f32 {
-    motions.iter().filter_map(|m| m.event(play).map(|e| e.seconds(m.held))).fold(0., f32::max)
+    motions.iter().filter(|m| !m.row).filter_map(|m| m.event(play).map(|e| e.seconds(m.held))).fold(0., f32::max)
 }
 
 #[derive(Clone, Debug)]
@@ -758,6 +986,8 @@ struct Layout {
     materials: Vec<MaterialDef>,
     /// World offset from one row to the next.
     pitch: Vec3,
+    /// World offset of each authored row from the first.
+    slots: Vec<Vec3>,
     /// The nodes the screen's `enter` and `exit` slide.
     motions: Vec<Motion>,
     /// The pill strip.
@@ -965,8 +1195,27 @@ fn layout_items(
             m
         })
         .collect();
+    // The animation that a named event of the screen (not the usual enter and
+    // exit) moves a node with, and the event. Several glyphs use the same
+    // node names, so the channel must start at the node's saved place.
+    let settling = |si: usize, node: &osd::Node| -> Option<(&osd::Animation, Vec<&osd::Channel>, &osd::Event)> {
+        let enter = (def.play != SCREEN_PLAY).then_some(def.play[0]);
+        let saved = Vec3::new(node.local[12], node.local[13], node.local[14]);
+        enter.iter().chain(def.settled).find_map(|name| {
+            scenes[si].animations.iter().find_map(|a| {
+                let event = a.event(name)?;
+                let channels: Vec<_> = a.channels.iter().filter(|c| targets(c, node)).collect();
+                let at = channels.iter().find(|c| c.semantic == osd::Semantic::Translation && c.components.len() == 3)?;
+                let start = Vec3::from_array(std::array::from_fn(|k| at.components[k].sample(a.default_frame)));
+                ((start - saved).abs().max_element() < 0.02).then_some((a, channels, event))
+            })
+        })
+    };
     let local = |si: usize, n: usize| -> [f32; 16] {
         let node = &scenes[si].nodes[n];
+        if let Some((a, channels, event)) = settling(si, node) {
+            return animated(&node.local, &channels, event.at(a.default_frame, f32::MAX).0);
+        }
         if si == 0 && chain.contains(&n) && let Some(animation) = pose_animation {
             let channels: Vec<&osd::Channel> = s0.animations[animation].channels.iter().filter(|c| targets(c, node)).collect();
             return animated(&node.local, &channels, pose.time);
@@ -1007,6 +1256,7 @@ fn layout_items(
         (Some(a), Some(b)) => b - a,
         _ => return Err(format!("{}: no row pitch", def.screen)),
     };
+    let slots = (0..def.visible).map_while(|k| Some(at(&format!("{}{k}", def.rows))? - at(&format!("{}0", def.rows))?)).collect();
     let mut skipped: HashMap<&'static str, usize> = HashMap::new();
     let mut materials = Vec::new();
     let mut material_index = HashMap::new();
@@ -1031,7 +1281,23 @@ fn layout_items(
         for &i in path.iter().rev() {
             let pl = &placed[i];
             let node = &scenes[pl.scene].nodes[pl.node];
-            if let Some(&(an, c)) = moving[pl.scene].get(node.id.as_str()).or_else(|| moving[pl.scene].get(node.name())) {
+            let parent = pl.parent.map_or(Mat4::from_cols_array(&parent_world), |r| Mat4::from_cols_array(&placed[r].world));
+            if let Some((an, channels, event)) = settling(pl.scene, node) {
+                let held = event.at(an.default_frame, f32::MAX).0;
+                let row = event.name != def.play[0];
+                motions.extend(channels.iter().find(|c| c.semantic == osd::Semantic::Translation).map(|&c| Motion {
+                    channel: c.clone(),
+                    parent,
+                    rest: Vec3::from_array(std::array::from_fn(|k| c.components[k].sample(held))),
+                    enter: Some(event.clone()),
+                    exit: an.event(def.play[1]).filter(|_| !row).cloned(),
+                    held,
+                    row,
+                }));
+                known.push(motions.len() - 1);
+            } else if def.play != SCREEN_PLAY {
+                // Only the screen's own events move it.
+            } else if let Some(&(an, c)) = moving[pl.scene].get(node.id.as_str()).or_else(|| moving[pl.scene].get(node.name())) {
                 let saved = Vec3::new(node.local[12], node.local[13], node.local[14]);
                 let enter = an.event("enter").cloned();
                 // The frame the screen rests at: the slide key the layout put
@@ -1051,11 +1317,12 @@ fn layout_items(
                 };
                 motions.push(Motion {
                     channel: c.clone(),
-                    parent: pl.parent.map_or(Mat4::from_cols_array(&parent_world), |r| Mat4::from_cols_array(&placed[r].world)),
+                    parent,
                     rest: slide(c, saved).unwrap_or(saved),
                     enter,
                     exit: an.event("exit").cloned(),
                     held,
+                    row: false,
                 });
                 known.push(motions.len() - 1);
             }
@@ -1126,6 +1393,7 @@ fn layout_items(
             gate: g,
             motion: motion(pi),
             strip: strip_index.get(&pi).map(|&f| (f, strip.as_ref().and_then(|s| s.template(f)).unwrap_or(0))),
+            sponsor: sponsor_part(&names),
         });
     }
     Ok(Layout {
@@ -1135,6 +1403,7 @@ fn layout_items(
         items,
         materials,
         pitch,
+        slots,
         motions,
         strip,
         skipped,
@@ -1620,13 +1889,53 @@ fn layout_fonts(root: &Path, layouts: &[Layout]) -> Result<HashMap<String, osd_s
     Ok(fonts)
 }
 
-fn loading_layouts(scene: &osd::Scene<'_>) -> Result<Vec<Layout>, String> {
+fn loading_layouts(scene: &osd::Scene<'_>, boards: &[LoadingBoard]) -> Result<Vec<Layout>, String> {
     let root = scene.node(crate::fe_world::LOADING.root).ok_or("loading world root missing")?;
-    LOADING_DEFS.iter().map(|def| {
+    boards.iter().map(|board| {
+        let def = board.def();
         let screen = scene.node_in(root, def.screen)
             .ok_or_else(|| format!("no {}", def.screen))?;
-        layout_items(&[scene], def, screen, None, Pose::default(), None)
+        layout_items(&[scene], &def, screen, None, Pose::default(), None)
     }).collect()
+}
+
+/// The tick and the cross of `library/tick_cross` (b_persistent.pssg) [D].
+const MARKS: [&str; 2] = ["tick_cross_cross", "tick_cross_tick"];
+/// The sponsors' logos.
+const LOGOS: &str = "frontend/b_garage.pssg";
+
+/// The textures `wanted` of a bundle by their lower-case names: the sponsor
+/// table and the bundle spell some logos in different cases.
+fn textures_any_case(bundle: &pssg::Tree<'_>, wanted: &[&str]) -> Result<HashMap<String, Image>, String> {
+    let ids: Vec<&[u8]> = (0..bundle.nodes.len())
+        .filter(|&i| bundle.name(i) == b"TEXTURE")
+        .filter_map(|i| bundle.string(i, b"id").ok())
+        .filter(|id| wanted.iter().any(|w| w.as_bytes().eq_ignore_ascii_case(id)))
+        .collect();
+    texture::read_named(bundle, &ids)
+        .map_err(|e| e.to_string())?
+        .iter()
+        .map(|t| Ok((String::from_utf8_lossy(t.id).to_lowercase(), bundle_image(bundle, t)?)))
+        .collect()
+}
+
+/// The marks and logos the sponsor pages of `boards` show; none without such
+/// a page. A logo that is missing leaves its plate blank.
+fn sponsor_images(root: &Path, persistent: &pssg::Tree<'_>, boards: &[LoadingBoard]) -> Result<HashMap<String, Image>, String> {
+    let logos: Vec<&str> = boards
+        .iter()
+        .filter_map(|b| if let LoadingBoard::Sponsors(s) = b { Some(&s.lines) } else { None })
+        .flatten()
+        .map(|l| l.logo.as_str())
+        .collect();
+    if logos.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut images = textures_any_case(persistent, &MARKS)?;
+    let bytes = grid_formats::game_fs::read(root.join(LOGOS)).map_err(|e| format!("{LOGOS}: {e}"))?;
+    let garage = pssg::read_tree(&bytes).map_err(|e| format!("{LOGOS}: {e}"))?;
+    images.extend(textures_any_case(&garage, &logos)?);
+    Ok(images)
 }
 
 #[cfg(test)]
@@ -1637,11 +1946,26 @@ fn loading_tables_bind_shipped_columns_and_assets() {
     let bytes = grid_formats::game_fs::read(root.join(PACKAGES[0])).unwrap();
     let tree = pssg::read_tree(&bytes).unwrap();
     let scene = osd::read_scene(&tree).unwrap();
-    let layouts = loading_layouts(&scene).unwrap();
+    let table = LoadingBoard::Drivers(Default::default());
+    let line = |major: &str, met| SponsorLine {
+        logo: "sponsor_logo_LUCAS_0".into(), major: major.into(), met, money: 100, reward: "r".into(),
+    };
+    let sponsors = |team_mate, n: usize| LoadingBoard::Sponsors(SponsorUpdate {
+        team_mate, total: "Total: ".into(), lines: (0..n).map(|i| line(if i == 0 { "Major" } else { "" }, i % 2 == 0)).collect(), ..Default::default()
+    });
+    let boards = [
+        table, LoadingBoard::Teams(Default::default()), LoadingBoard::HallOfFame(Default::default()),
+        sponsors(false, 8), sponsors(true, 3),
+    ];
+    let layouts = loading_layouts(&scene, &boards).unwrap();
     let bytes = grid_formats::game_fs::read(root.join(BUNDLE)).unwrap();
     let bundle = pssg::read_tree(&bytes).unwrap();
     let _ = layout_textures(&layouts, &bundle).unwrap();
-    let _ = layout_fonts(&root, &layouts).unwrap();
+    let fonts = layout_fonts(&root, &layouts).unwrap();
+    let images = sponsor_images(&root, &bundle, &boards).unwrap();
+    for name in MARKS.into_iter().chain(["sponsor_logo_lucas_0"]) {
+        assert!(images.contains_key(name), "{name}");
+    }
     let loading_root = scene.node("loading_root").unwrap();
     let position = |name| {
         let world = scene.world(scene.node_in(loading_root, name).unwrap());
@@ -1654,6 +1978,7 @@ fn loading_tables_bind_shipped_columns_and_assets() {
     for (layout, required) in layouts.iter().zip([
         &[Column::Position, Column::Driver, Column::Team, Column::Car, Column::Points][..],
         &[Column::Position, Column::Team, Column::Points][..],
+        &[Column::Position, Column::Driver, Column::Team, Column::Points][..],
     ]) {
         for field in [Field::Title, Field::Body].into_iter()
             .chain(required.iter().flat_map(|&column| [Field::Header(column), Field::Cell(column)]))
@@ -1665,22 +1990,66 @@ fn loading_tables_bind_shipped_columns_and_assets() {
                 "{field:?} outside loading camera: {clip:?}");
         }
         assert!(layout.pitch.length() > 0.);
+        // The panel, the player's pill, the text; no arrow of a row's move.
+        let mut layers: Vec<_> = layout.items.iter().map(|i| table_layer(&i.shape, i.gate.row)).collect();
+        layers.sort_by(f32::total_cmp);
+        layers.dedup();
+        assert_eq!(layers, [-2e4, -1e4, 0.]);
+        assert!(layout.items.iter().filter(|i| i.gate.row && matches!(i.shape, Shape::Static(_))).all(|i| i.gate.player_only));
         assert!(play_seconds(&layout.motions, Play::Enter) > 0.);
         assert!(play_seconds(&layout.motions, Play::Exit) > 0.);
     }
+    for (layout, board) in layouts.iter().zip(&boards).skip(3) {
+        assert_eq!(layout.slots.len(), 8);
+        // Two columns: the second gadget stands beside the first, the third below.
+        assert!(layout.slots[1].x > 0. && layout.slots[1].y.abs() < 0.1 && layout.slots[2].y < 0., "{:?}", layout.slots);
+        assert!((play_seconds(&layout.motions, Play::Enter) - 0.4).abs() < 0.01 && play_seconds(&layout.motions, Play::Exit) > 0.);
+        assert_eq!(layout.motions.iter().filter(|m| m.row).count(), 1);
+        let on_screen = |world: Vec3| {
+            let clip = (projection * view).project_point3(world);
+            clip.x.abs() < 1. && clip.y.abs() < 1. && (0. ..=1.).contains(&clip.z)
+        };
+        for part in [SponsorPart::Mark, SponsorPart::Logo, SponsorPart::Pill(true), SponsorPart::Pill(false)] {
+            let item = layout.items.iter().find(|item| item.sponsor == Some(part)).unwrap_or_else(|| panic!("no {part:?}"));
+            for row in 0..board.rows() {
+                assert!(on_screen(item.world.w_axis.truncate() + layout.slots[row]), "{part:?} of sponsor {row}");
+            }
+        }
+        for text in [
+            Field::Title, Field::Body, Field::Sponsor(SponsorText::Total), Field::Sponsor(SponsorText::Value),
+            Field::Sponsor(SponsorText::Major), Field::Sponsor(SponsorText::Reward { major: true }), Field::Sponsor(SponsorText::Reward { major: false }),
+        ] {
+            let item = layout.items.iter().find(|item| matches!(&item.shape, Shape::Text { field, .. } if *field == text));
+            assert!(on_screen(item.unwrap_or_else(|| panic!("no {text:?}")).world.w_axis.truncate()), "{text:?}");
+        }
+        assert!(total_shift(layout, board, &fonts).length() < 60.);
+    }
+    let kept = LoadingLayout {
+        slots: layouts[3].slots.clone(), motions: layouts[3].motions.clone(), event: 0.2,
+        reveals: (0..3).map(|row| reveal(row, 3, 0.2)).collect(),
+    };
+    let own: Vec<_> = kept.motions.iter().enumerate().filter(|(_, m)| m.row).map(|(i, _)| i).collect();
+    // Sponsors 0 and 2 stand in the left column and turn up before 1.
+    assert_eq!(kept.reveals.iter().map(|r| r.1).collect::<Vec<_>>(), [0, 2, 1]);
+    assert_eq!((kept.revealed(0.5), kept.revealed(0.7), kept.revealed(5.)), (0, 1, 3));
+    assert_eq!(kept.offset(&own, 0, Play::Enter, 0.3), None);
+    assert!(kept.offset(&own, 0, Play::Enter, 0.45).unwrap().z > 1., "it flies in from the camera");
+    assert!(kept.offset(&own, 0, Play::Enter, 0.7).unwrap().length() < 0.01);
+    assert!(kept.offset(&own, 1, Play::Exit, 0.).unwrap().length() < 0.01);
 }
 
-/// Mount both limbo lists in the loading world and share its camera,
+/// Mount the career pages in the loading world and share its camera,
 /// textures and reflection. No separate post-race camera or render target.
 pub(crate) fn install_loading_boards(
     app: &mut App,
     root: &Path,
     camera: Entity,
     assets: &crate::fe_world::WorldAssets<'_>,
-    views: &[crate::post_race::View; 2],
-) -> Result<[crate::loading_screen::BoardTiming; 2], String> {
-    let layouts = loading_layouts(&assets.scene)?;
+    boards: &[LoadingBoard],
+) -> Result<Vec<crate::loading_screen::BoardTiming>, String> {
+    let layouts = loading_layouts(&assets.scene, boards)?;
     let images = layout_textures(&layouts, &assets.bundle)?;
+    let sponsor_images = sponsor_images(root, &assets.bundle, boards)?;
     let fonts = layout_fonts(root, &layouts)?;
     let spec = &crate::fe_world::LOADING;
     let cubes = osd::read_cubemaps(&assets.bundle).map_err(|e| e.to_string())?;
@@ -1694,92 +2063,144 @@ pub(crate) fn install_loading_boards(
     let reflection = image_assets.add(cube);
     let white = image_assets.add(white());
     let named: HashMap<_, _> = images.into_iter().map(|(name, image)| (name, image_assets.add(image))).collect();
+    let sponsor_named: HashMap<_, _> = sponsor_images.into_iter().map(|(name, image)| (name, image_assets.add(image))).collect();
     let texture = |name: &Option<String>| name.as_ref().and_then(|n| named.get(n)).cloned().unwrap_or_else(|| white.clone());
     let constants = lights.constants(None, None, 0.);
     let mut board_materials = Vec::new();
-    let timings = std::array::from_fn(|i| crate::loading_screen::BoardTiming {
-        enter: play_seconds(&layouts[i].motions, Play::Enter),
-        exit: play_seconds(&layouts[i].motions, Play::Exit),
-        max_scroll: views[i].table.len().saturating_sub(1 + LOADING_DEFS[i].visible),
-    });
-    for (board, (layout, view)) in layouts.iter().zip(views).enumerate() {
-        let mut materials = world.resource_mut::<Assets<Fe3dMaterial>>();
-        let handles: Vec<_> = layout.materials.iter().map(|m| {
-            [false, true].map(|player| {
-                let mut values = m.values;
-                if let Some(colour) = m.states[usize::from(!player)] {
-                    values.colour = colour.extend(values.colour.w);
-                }
-                materials.add(Fe3dMaterial {
-                    cull_back_faces: false,
-                    sort_bias: 0.,
-                    reflection: reflection.clone(),
-                    dirt: texture(&m.dirt),
-                    pattern: texture(&m.pattern),
-                    diffuse: texture(&m.diffuse),
-                    values,
-                    constants,
-                })
-            })
-        }).collect();
-        board_materials.extend(handles.iter().flatten().cloned());
+    let mut timings = Vec::new();
+    let mut kept = Vec::new();
+    for (index, (layout, board)) in layouts.into_iter().zip(boards).enumerate() {
+        let visible = board.def().visible;
+        let rows = board.rows();
+        // The sponsor gadgets turn up one after another once the page is in.
+        let event = layout.motions.iter().filter(|m| m.row).filter_map(|m| m.enter.as_ref().map(|e| e.seconds(0.))).fold(0., f32::max);
+        let sponsors = matches!(board, LoadingBoard::Sponsors(_));
+        let reveals: Vec<_> = (0..if sponsors { rows } else { 0 }).map(|row| reveal(row, rows, event)).collect();
+        let last = reveals.iter().map(|r| r.0 + event).fold(0., f32::max);
+        timings.push(crate::loading_screen::BoardTiming {
+            enter: play_seconds(&layout.motions, Play::Enter).max(last),
+            exit: play_seconds(&layout.motions, Play::Exit),
+            max_scroll: rows.saturating_sub(visible),
+        });
+        let mut handles: HashMap<(usize, bool, u32), Handle<Fe3dMaterial>> = HashMap::new();
         for item in &layout.items {
             if item.strip.is_some() {
                 continue;
             }
-            let rows = if item.gate.row { view.table.len().saturating_sub(1) } else { 1 };
-            for row in 0..rows {
-                let player = item.gate.row && Some(row + 1) == view.player_row;
+            for row in 0..if item.gate.row { rows } else { 1 } {
+                let player = item.gate.row && Some(row + 1) == board.player_row();
                 if item.gate.player_only && !player {
                     continue;
                 }
-                let mesh = match &item.shape {
-                    Shape::Static(mesh) => fe3d::mesh(mesh, &item.bounds, item.family),
-                    Shape::Text { layout, field } => {
-                        let cell = |i: usize, column| {
-                            let j = match column {
-                                Column::Position => 0,
-                                Column::Driver => 1,
-                                Column::Team => 2,
-                                Column::Car => 3,
-                                Column::Points => 4,
-                                _ => 5,
-                            };
-                            view.table[i][j].as_str()
-                        };
-                        let text = match *field {
-                            Field::Title => &view.title,
-                            Field::Body => &view.body,
-                            Field::Header(column) => cell(0, column),
-                            Field::Cell(column) => cell(row + 1, column),
-                            _ => "",
-                        };
-                        if text.is_empty() {
-                            continue;
-                        }
-                        let mesh = osd_scene::text_mesh(&fonts[&layout.font], text, layout, &item.bounds);
-                        fe3d::mesh(&mesh, &item.bounds, item.family)
+                let layer = if sponsors { 0. } else { table_layer(&item.shape, item.gate.row) };
+                let mut material = handles.entry((item.material, player, layer.to_bits())).or_insert_with(|| {
+                    let m = &layout.materials[item.material];
+                    let mut values = m.values;
+                    if let Some(colour) = m.states[usize::from(!player)] {
+                        values.colour = colour.extend(values.colour.w);
                     }
-                };
-                let mesh = world.resource_mut::<Assets<Mesh>>().add(mesh);
-                world.spawn((
-                    LoadingItem { board, row: item.gate.row.then_some(row), world: item.world, motion: item.motion.clone() },
-                    Mesh3d(mesh), MeshMaterial3d(handles[item.material][usize::from(player)].clone()),
-                    Transform::from_matrix(item.world), Visibility::Hidden,
-                ));
+                    let handle = world.resource_mut::<Assets<Fe3dMaterial>>().add(Fe3dMaterial {
+                        cull_back_faces: false,
+                        sort_bias: layer,
+                        reflection: reflection.clone(),
+                        dirt: texture(&m.dirt),
+                        pattern: texture(&m.pattern),
+                        diffuse: texture(&m.diffuse),
+                        values,
+                        constants,
+                    });
+                    board_materials.push(handle.clone());
+                    handle
+                }).clone();
+                if let LoadingBoard::Sponsors(s) = board && let Some(line) = s.lines.get(row) {
+                    let shown = match item.sponsor {
+                        Some(SponsorPart::Pill(met)) if met != line.met => continue,
+                        Some(SponsorPart::Mark) => Some(MARKS[usize::from(line.met)].to_owned()),
+                        Some(SponsorPart::Logo) => Some(line.logo.to_lowercase()),
+                        _ => None,
+                    };
+                    if let Some(name) = shown {
+                        let Some(image) = sponsor_named.get(&name) else {
+                            warn!("Sponsor page: no texture {name}");
+                            continue;
+                        };
+                        let mut materials = world.resource_mut::<Assets<Fe3dMaterial>>();
+                        let Some(mut own) = materials.get(&material).cloned() else { continue };
+                        own.diffuse = image.clone();
+                        material = materials.add(own);
+                        board_materials.push(material.clone());
+                    }
+                }
+                // The total has one mesh for each sum it reaches.
+                let value = matches!(item.shape, Shape::Text { field: Field::Sponsor(SponsorText::Value), .. });
+                for step in 0..=if value { rows } else { 0 } {
+                    let mut place = item.world;
+                    let mesh = match &item.shape {
+                        Shape::Static(mesh) => fe3d::mesh(mesh, &item.bounds, item.family),
+                        Shape::Text { layout: text_layout, field } => {
+                            // The sum adds up in the order the gadgets turn up.
+                            let text = match board {
+                                LoadingBoard::Sponsors(s) if value => crate::career_screen::money(
+                                    reveals.iter().zip(&s.lines).filter(|((_, turn), _)| *turn < step).map(|(_, l)| l.money).sum(),
+                                ),
+                                _ => board.text(*field, row),
+                            };
+                            if text.is_empty() {
+                                continue;
+                            }
+                            if value {
+                                place = Mat4::from_translation(total_shift(&layout, board, &fonts)) * place;
+                            }
+                            let mesh = osd_scene::text_mesh(&fonts[&text_layout.font], &text, text_layout, &item.bounds);
+                            fe3d::mesh(&mesh, &item.bounds, item.family)
+                        }
+                    };
+                    let mesh = world.resource_mut::<Assets<Mesh>>().add(mesh);
+                    world.spawn((
+                        LoadingItem {
+                            board: index,
+                            row: item.gate.row.then_some(row),
+                            world: place,
+                            motion: item.motion.clone(),
+                            step: value.then_some(step),
+                        },
+                        Mesh3d(mesh), MeshMaterial3d(material.clone()),
+                        Transform::from_matrix(place), Visibility::Hidden,
+                    ));
+                }
             }
         }
+        kept.push(LoadingLayout {
+            slots: if sponsors { layout.slots } else { (0..visible).map(|row| layout.pitch * row as f32).collect() },
+            motions: layout.motions,
+            reveals,
+            event,
+        });
     }
-    let layouts = layouts.into_iter().map(|layout| LoadingLayout {
-        pitch: layout.pitch,
-        motions: layout.motions,
-    }).collect();
     app.insert_resource(LoadingLayouts {
-        layouts, materials: board_materials, lights, camera, pulse: fe3d::Pulse::default(),
+        layouts: kept, materials: board_materials, lights, camera, pulse: fe3d::Pulse::default(),
     }).add_systems(
         Update, update_loading_boards.after(crate::loading_screen::ProgressUpdate),
     );
     Ok(timings)
+}
+
+/// How far the total's money moves for the drawn label beside it:
+/// `stacker_left=total_value` keeps the load-time gap after the label's own
+/// width (0x4AA580, 0x498DF0) [D].
+fn total_shift(layout: &Layout, board: &LoadingBoard, fonts: &HashMap<String, osd_scene::Font>) -> Vec3 {
+    let total = Field::Sponsor(SponsorText::Total);
+    layout
+        .items
+        .iter()
+        .find_map(|item| match &item.shape {
+            Shape::Text { layout: t, field } if *field == total => {
+                let end = osd_scene::text_span(&fonts[&t.font], &board.text(total, 0), t, &item.bounds)[1];
+                Some(item.world.transform_vector3(Vec3::X * (end - item.bounds[3])))
+            }
+            _ => None,
+        })
+        .unwrap_or_default()
 }
 
 #[derive(Component)]
@@ -1788,6 +2209,8 @@ struct LoadingItem {
     row: Option<usize>,
     world: Mat4,
     motion: Vec<usize>,
+    /// Shown while this many sponsors have turned up.
+    step: Option<usize>,
 }
 
 #[derive(Resource)]
@@ -1800,8 +2223,34 @@ struct LoadingLayouts {
 }
 
 struct LoadingLayout {
-    pitch: Vec3,
+    /// Each visible row's offset from the first.
+    slots: Vec<Vec3>,
     motions: Vec<Motion>,
+    /// Per sponsor, when it turns up and its turn ([`reveal`]).
+    reveals: Vec<(f32, usize)>,
+    /// How long a sponsor takes to turn up.
+    event: f32,
+}
+
+impl LoadingLayout {
+    /// How many sponsors have turned up `t` seconds into the page.
+    fn revealed(&self, t: f32) -> usize {
+        self.reveals.iter().filter(|(start, _)| t >= start + self.event).count()
+    }
+
+    /// The offset of a row's item `t` seconds into `play`; `None` before a
+    /// sponsor's gadget turns up.
+    fn offset(&self, motion: &[usize], row: usize, play: Play, t: f32) -> Option<Vec3> {
+        motion.iter().map(|&i| &self.motions[i]).try_fold(Vec3::ZERO, |sum, m| {
+            let frame = match self.reveals.get(row).filter(|_| m.row) {
+                Some(_) if play == Play::Exit => m.held,
+                Some((start, _)) if t < *start => return None,
+                Some((start, _)) => m.frame(Play::Enter, t - start),
+                None => m.frame(play, t),
+            };
+            Some(sum + m.offset(frame))
+        })
+    }
 }
 
 fn update_loading_boards(
@@ -1824,20 +2273,24 @@ fn update_loading_boards(
             }
         }
     }
+    let (play, t) = (if progress.leaving() { Play::Exit } else { Play::Enter }, progress.elapsed());
     for (item, mut visibility, mut transform) in &mut items {
-        let row = item.row.map_or(Some(0), |row| row.checked_sub(progress.scroll()));
-        let Some(row) = row.filter(|&row| Some(item.board) == current && row < LOADING_DEFS[item.board].visible) else {
+        let layout = &boards.layouts[item.board];
+        let shown = (Some(item.board) == current).then_some(()).and_then(|()| {
+            let row = item.row.map_or(Some(0), |row| row.checked_sub(progress.scroll()))?;
+            let slot = if item.row.is_some() { *layout.slots.get(row)? } else { Vec3::ZERO };
+            let revealed = if play == Play::Exit { layout.reveals.len() } else { layout.revealed(t) };
+            if item.step.is_some_and(|step| step != revealed) {
+                return None;
+            }
+            Some(slot + layout.offset(&item.motion, item.row.unwrap_or(0), play, t)?)
+        });
+        let Some(offset) = shown else {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
-        let layout = &boards.layouts[item.board];
-        let play = if progress.leaving() { Play::Exit } else { Play::Enter };
-        let motion: Vec3 = item.motion.iter().map(|&i| {
-            let motion = &layout.motions[i];
-            motion.offset(motion.frame(play, progress.elapsed()))
-        }).sum();
         visibility.set_if_neq(Visibility::Visible);
-        transform.set_if_neq(Transform::from_matrix(Mat4::from_translation(layout.pitch * row as f32 + motion) * item.world));
+        transform.set_if_neq(Transform::from_matrix(Mat4::from_translation(offset) * item.world));
     }
 }
 

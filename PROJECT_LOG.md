@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1705](log/F1705.md) | 2026-12-22 | Sponsor pages, Hall of Fame and the player's name |
 | [F1704](log/F1704.md) | 2026-12-23 | Phone: the whole look at 540 rows on Washington; plan updated |
 | [F1703](log/F1703.md) | 2026-12-22 | Crowd and ambience go on behind the wreck and results screens |
 | [F1702](log/F1702.md) | 2026-12-22 | The loading screen, garage and results sounds |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1648](log/F1648.md) | 2026-12-22 | Android performance resumes; Mali race-start crash gets its own row |
 | [F1647](log/F1647.md) | 2026-12-22 | Move the DLAA thin-coverage CPU cost to the Claude performance session |
 | [F1646](log/F1646.md) | 2026-12-22 | Virtual race generator |
-| [F1645](log/F1645.md) | 2026-12-21 | Archive four cold items of local/ to the HSE cloud |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

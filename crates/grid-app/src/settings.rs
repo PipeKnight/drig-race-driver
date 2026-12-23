@@ -470,6 +470,10 @@ pub fn data_dir() -> &'static Path {
 /// The portable data folder's name, next to the executable (row 129).
 pub const PORTABLE_DIR: &str = "DRIG-data";
 
+/// The longest `[game] player_name` (AUTHORED: the original's name limits
+/// were not traced; the results row's driver column holds about this much).
+pub const PLAYER_NAME_MAX: usize = 32;
+
 /// The data dir without `--data-dir` (row 129, docs/SETTINGS.md "Data
 /// folder"), decided once per process:
 /// 1. `local/` when the current folder has one (the owner's checkout: the
@@ -671,6 +675,11 @@ pub struct Settings {
     /// `commentary_name_*`), or `off` ("Disable Audio Name"). Default `M_46`
     /// (Jack, docs/SPEECH_AUDIO_RESEARCH.md §18).
     pub audio_name: Option<String>,
+    /// `[game] player_name`: the player's first and last name (the original
+    /// profile's `Player_FirstName`, `Player_LastName`, docs/RACE_HUD.md),
+    /// shown on the results, the standings and the race HUD. Empty or absent
+    /// shows "You".
+    pub player_name: Option<String>,
     /// The career race's speech values, written by the career screen
     /// (docs/SPEECH_AUDIO_RESEARCH.md §19): `[game] speech_final_race`,
     /// `speech_final_event`, `speech_one_two`, `speech_no_damage` (on/off),
@@ -1080,6 +1089,13 @@ impl Settings {
                         }
                         _ => return Err(at(format!("unknown setting `{key}`"))),
                     }
+                }
+                ("game", "player_name") => {
+                    let name = value.split_whitespace().collect::<Vec<_>>().join(" ");
+                    if name.chars().count() > PLAYER_NAME_MAX {
+                        return Err(at(format!("[game] player_name needs at most {PLAYER_NAME_MAX} characters")));
+                    }
+                    self.player_name = (!name.is_empty()).then_some(name);
                 }
                 ("game", "audio_name") => {
                     let name = value.trim();
@@ -1773,6 +1789,11 @@ pub fn window_shape(
 }
 
 impl Settings {
+    /// The player's name on the standings: `[game] player_name`, else "You".
+    pub fn player_label(&self) -> &str {
+        self.player_name.as_deref().unwrap_or("You")
+    }
+
     /// [`window_shape`] of these settings (the player flags are already in
     /// them when they came from [`load`]).
     pub fn window_shape(&self, default: (u32, u32)) -> (bevy::window::WindowMode, (u32, u32)) {
@@ -2586,6 +2607,21 @@ mod player_flag_tests {
     }
 
     /// Settings from a settings file, then the flags, as `load` applies them.
+    #[test]
+    fn player_name_is_trimmed_and_falls_back_to_you() {
+        let read = |text: &str| {
+            let mut s = Settings::default();
+            s.apply(text, Path::new(".")).map(|()| s)
+        };
+        let named = read("[game]\nplayer_name =  Jo   Bloggs \n").unwrap();
+        assert_eq!((named.player_name.as_deref(), named.player_label()), (Some("Jo Bloggs"), "Jo Bloggs"));
+        for text in ["", "[game]\nplayer_name =\n"] {
+            let s = read(text).unwrap();
+            assert_eq!((s.player_name.as_deref(), s.player_label()), (None, "You"));
+        }
+        assert!(read(&format!("[game]\nplayer_name = {}\n", "x".repeat(PLAYER_NAME_MAX + 1))).is_err());
+    }
+
     fn with_flags(file: &str, flags: &str) -> Settings {
         let mut s = Settings::new();
         s.apply(file, Path::new(".")).unwrap();

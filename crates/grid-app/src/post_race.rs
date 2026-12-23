@@ -129,7 +129,9 @@ impl DriverRoster {
         staged_rival: Option<&crate::race_start::drift_stage::Stage>,
     ) -> Self {
         let own_team = profile.results_team.as_ref().filter(|name| !name.is_empty());
-        let player = DriverIdentity { team: own_team.cloned(), ..default() };
+        // The original's results row takes the player's name from the profile
+        // and shows no flag for him (0x4DF740, 0x5E8790) [D].
+        let player = DriverIdentity { team: own_team.cloned(), name: profile.player_name.clone(), ..default() };
         let mut identities = vec![player];
         let Ok(db) = grid_tools::read_database(root) else {
             return Self { drivers: identities, class_badges: default() };
@@ -199,8 +201,9 @@ impl DriverRoster {
         Self { drivers: identities, class_badges }
     }
 
-    /// The database name of runtime car `car` (0 is the player, who has none;
-    /// `None` also where the profile gives an alias or the driver is unknown).
+    /// The name of runtime car `car`: for the player (0) `[game]
+    /// player_name`, for the others the database's. `None` without one, or
+    /// where the profile gives an alias or the driver is unknown.
     pub(crate) fn name(&self, car: usize) -> Option<&str> {
         self.drivers.get(car).and_then(|driver| driver.name.as_deref())
     }
@@ -221,7 +224,8 @@ impl DriverRoster {
                 vehicle: identity.and_then(|driver| driver.vehicle.clone()).unwrap_or_default(),
             }
         };
-        [driver(0, labels.get("default_player_name").to_owned()), driver(rival, rival_name)]
+        let player = self.name(0).unwrap_or_else(|| labels.get("default_player_name"));
+        [driver(0, player.to_owned()), driver(rival, rival_name)]
     }
 
     pub(crate) fn badge_textures(&self) -> impl Iterator<Item = &str> {
@@ -539,6 +543,8 @@ pub struct PostRace {
     pub(crate) race_day_drift_gp: bool,
     drift_gp_replay_pending: bool,
     pub(crate) results_mode: ResultsMode,
+    /// `[game] player_name`.
+    pub(crate) player_name: Option<String>,
     results_replay: bool,
     touge_round: usize,
     touge_continue: bool,
@@ -586,6 +592,7 @@ impl PostRace {
             race_day_drift_gp: false,
             drift_gp_replay_pending: false,
             results_mode: ResultsMode::Other,
+            player_name: None,
             results_replay: false,
             touge_round: 0,
             touge_continue: false,
@@ -838,6 +845,7 @@ impl PostRace {
     pub fn reset(&mut self, segment: u64) {
         let race_day_drift_gp = self.race_day_drift_gp;
         let touge_scene = self.touge_scene;
+        let player_name = self.player_name.take();
         let (repeat, drift, finish_replay, drift_scene, results_mode, wreck_restarts) = (
             self.repeat,
             self.drift,
@@ -849,6 +857,7 @@ impl PostRace {
         *self = Self::new(self.variant);
         self.race_day_drift_gp = race_day_drift_gp;
         self.touge_scene = touge_scene;
+        self.player_name = player_name;
         self.segment = segment;
         self.wreck_restarts = wreck_restarts;
         self.repeat = repeat;
@@ -1867,7 +1876,7 @@ impl PostRace {
             Stage::Scoreboard | Stage::Confirm(_, Return::Scoreboard) => {
                 view.title = l("drift_scoreboard_screen_title");
                 if self.results_mode == ResultsMode::RaceDayDrift {
-                    view.scoreboard_headings = Some([l("default_player_name"), l("free_race_menu_screen_title")]);
+                    view.scoreboard_headings = Some([self.player_name.clone().unwrap_or_else(|| l("default_player_name")), l("free_race_menu_screen_title")]);
                 }
                 if let Some(b) = board {
                     view.stats = [
