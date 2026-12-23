@@ -91,7 +91,8 @@ with an "unidentified generator", therefore differ on every run and cannot be re
 The port draws from a per-driver Mt with the original's seeding and `float(lo, hi)` (`ai_driver.rs`;
 row 356 c), seeded with `mix_seed` of an authored seed. Owner decision (2026-12-12): the starts differ from race to race, as in the
 original, but the timer seed is not ported (F320). `crates/grid-app/src/ai_seed.rs` draws a fresh base for every race and
-every Restart Race. Opponent i gets base + i + 1, and the game logs
+every Restart Race. Opponent i gets base + i + 1, the race manager (conveyor cars, scripted mistakes)
+gets the base itself (F1721; it used `0x5eed` in every race before), and the game logs
 `ai_seed base=0x... source=race event=race|restart`. `[diagnostics] ai_seed` (`GRID_AI_SEED`, hex or
 decimal) fixes the base, `source=override`, to re-run a race. Scripted runs (`--drive-ticks`)
 use `0x5eed`, `source=pinned`, the seeds every race had before. grid-tools (soak,

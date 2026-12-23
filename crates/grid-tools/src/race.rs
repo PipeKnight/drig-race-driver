@@ -761,6 +761,11 @@ impl Standings {
         self.cars[car].distance / self.length
     }
 
+    /// Race distance of `car` in metres (may be negative before the line).
+    pub fn distance(&self, car: usize) -> f64 {
+        self.cars[car].distance
+    }
+
     /// Racing-line arc of the start-finish line.
     pub fn line_arc(&self) -> f64 {
         self.start_arc

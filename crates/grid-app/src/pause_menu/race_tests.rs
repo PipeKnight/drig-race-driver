@@ -605,6 +605,9 @@ fn restart_race_resets_cars_damage_ai_timing_and_props() {
 
         // A pinned base survives the restart (above: replayed exactly); a
         // player race's base is drawn anew, as for a new race (crate::ai_seed).
+        // The race manager follows the base with its conveyor and mistakes.
+        let manager = |app: &App| app.world().resource::<Driving>().opponents.as_ref().unwrap().pacing.seed();
+        assert_eq!(manager(&app), crate::ai_seed::PINNED);
         let seed = |app: &App| app.world().resource::<Driving>().opponents.as_ref().unwrap().ai_seed;
         assert_eq!(seed(&app), crate::ai_seed::RaceSeed::pinned());
         let restart = |app: &mut App| {
@@ -620,6 +623,7 @@ fn restart_race_resets_cars_damage_ai_timing_and_props() {
                 restart(&mut app);
                 let s = seed(&app);
                 assert_eq!(s.source, crate::ai_seed::Source::Race);
+                assert_eq!(manager(&app), s.base);
                 s.base
             })
             .collect();

@@ -309,7 +309,7 @@ pub(crate) fn start_driving(
                 &positions,
                 0,
                 mistakes,
-                0x5eed,
+                ai_seed.base,
             )
             .with_teams(&ai.line, ai_specials.clone(), &positions)
             .with_progress(&ai.line, &progress, &positions)

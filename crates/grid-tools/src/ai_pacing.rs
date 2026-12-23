@@ -19,8 +19,9 @@
 //! through 0x7785E0, which seeds it with the Knuth seeder 0xA68440); every
 //! draw goes through it [V, docs/AI_RULES_RE_2026_12.md section 4.5], so the
 //! port uses the same generator, [`crate::series::Mt`]. The original seeds it
-//! from the clock (0xA6BBF0); the port passes a caller seed so a race is
-//! repeatable (owner decision 2026-12-12).
+//! from the clock (0xA6BBF0); the port takes the caller's seed: the game
+//! passes the race's fresh base (`ai_seed`, as for the drivers), scripted runs
+//! a fixed one, so those are repeatable (owner decision 2026-12-12).
 //!
 //! The special drivers ([`crate::ai_teams::Specials`]) get their own conveyor
 //! slot and the player's hired team mate lets the player past
@@ -757,6 +758,17 @@ impl Field {
             self.records[car].failures[wheel] = true;
             self.records[car].blown = Some(wheel);
         }
+    }
+
+    /// The seed of the next [`Self::reset`]: a restarted race draws its
+    /// conveyor cars and mistakes anew, as a new race does.
+    pub fn reseed(&mut self, seed: u32) {
+        self.seed = seed;
+    }
+
+    /// The seed of the running race.
+    pub fn seed(&self) -> u32 {
+        self.seed
     }
 
     /// Race start (0x407EB0): records, triggers and the conveyor.
@@ -1616,6 +1628,28 @@ mod tests {
         let (field, line, positions) = conveyor_field(5, 0);
         let field = field.with_teams(&line, Specials::of_cars(&[2], None), &positions);
         assert!(field.slots.is_empty());
+    }
+
+    /// The manager's seed decides the conveyor cars: the same seed repeats
+    /// them, and a race with another seed gets others (0x7785E0 seeds the
+    /// original's generator from the clock).
+    #[test]
+    fn another_seed_picks_other_conveyor_cars() {
+        let (mut field, line, positions) = conveyor_field(12, 0);
+        let mut slots = |seed: u32| {
+            field.reseed(seed);
+            field.reset(&line, &positions);
+            assert_eq!(field.seed(), seed);
+            field
+                .slots
+                .iter()
+                .map(|s| (s.car, s.state))
+                .collect::<Vec<_>>()
+        };
+        let first = slots(0x5eed);
+        let all: std::collections::HashSet<_> = (0..64).map(&mut slots).collect();
+        assert!(all.len() > 4, "{all:?}");
+        assert_eq!(slots(0x5eed), first);
     }
 
     /// 0x404860: the team mate lets the player past from

@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1721](log/F1721.md) | 2026-12-23 | The race manager draws anew every race; Milan compared with ten races of the original |
 | [F1720](log/F1720.md) | 2026-12-22 | The AI field's start pace matches the original, row 258 |
 | [F1719](log/F1719.md) | 2026-12-23 | Rivals of the original and the port compared at San Francisco, Milan and the derby |
 | [F1718](log/F1718.md) | 2026-12-22 | Head-to-head catch-up, special drivers and the team mate's yield |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1664](log/F1664.md) | 2026-12-22 | Player dents write positions and normals in place |
 | [F1663](log/F1663.md) | 2026-12-22 | Pack crowd cards per cell in parallel |
 | [F1662](log/F1662.md) | 2026-12-22 | Ornament levels visit parts in parallel and skip proxy lookups |
-| [F1661](log/F1661.md) | 2026-12-22 | Batch opponents' car parts under the phone preset and measure what its look costs |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

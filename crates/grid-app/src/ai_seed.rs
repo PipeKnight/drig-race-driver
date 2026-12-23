@@ -7,7 +7,9 @@
 //! (2026-12-12): keep that variation, but not the timer seed (F320, no
 //! hardware-dependent behaviour). Every race and every Restart Race draw a
 //! fresh base; opponent `i` (0-based, the player excluded) gets
-//! `base + i + 1`. The base is logged (`ai_seed base=0x... source=...`), and
+//! `base + i + 1`, and the race manager (conveyor cars, scripted mistakes;
+//! its generator is seeded from the clock too, 0x7785E0) gets the base
+//! itself. The base is logged (`ai_seed base=0x... source=...`), and
 //! `[diagnostics] ai_seed` (`GRID_AI_SEED`) fixes it for re-simulations.
 //! Scripted runs (`--drive-ticks`) keep the fixed base [`PINNED`] unless the
 //! override says otherwise, so captures, smoke steps and checks stay
