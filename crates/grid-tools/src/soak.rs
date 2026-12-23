@@ -746,9 +746,9 @@ pub struct Session {
 struct PieceHistory {
     /// Last tick with a downward route entity box contact.
     entity: Option<u64>,
-    /// A deep road contact came with or one step after a box contact
-    /// (any of them, not only the first: a fast piece can press a kerb
-    /// 0.1 m deep before a box drives it in, F680 seed 18).
+    /// A deep or downward road contact came with or one step after a box
+    /// contact (any of them, not only the first: a fast piece can press a
+    /// kerb 0.1 m deep before a box drives it in, F680 seed 18).
     boxed: bool,
     /// Parked (byte +0x413) at the last check.
     parked: bool,
@@ -1495,6 +1495,20 @@ impl Session {
             if v[0] * v[0] + v[1] * v[1] + v[2] * v[2] < PRESSING_SPEED * PRESSING_SPEED {
                 continue;
             }
+            // The world's solved contacts: a route entity box that pushed the
+            // body down (within SUPPORT_REACH, which drops records kept from
+            // earlier steps). A deep push can carry the body out of the box
+            // within the step, so the query at the end pose below no longer
+            // finds it (quick seed 19 after row 289).
+            let centre = body_floats(body, 0x200, 3);
+            let solved_down = self.race.as_ref().is_some_and(|race| {
+                race.multi.contacts_with(i).into_iter().any(|(a, other, n, point, _, _, tokens)| {
+                    let d = [0, 1, 2].map(|k| point[k] - centre[k]);
+                    let near = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < SUPPORT_REACH * SUPPORT_REACH;
+                    let down = if a == i { n[1] } else { -n[1] } < -0.5;
+                    other.is_none() && near && down && car.track().is_props_token(tokens[1])
+                })
+            });
             let Ok(Some(p)) = props.pressing_now(
                 i,
                 snapshot.bodies,
@@ -1506,10 +1520,12 @@ impl Session {
             };
             let tick = self.total_ticks;
             let entry = history.entry((self.resets, i)).or_default();
-            if p.deep_road && (p.entity_down || entry.entity.is_some_and(|e| e + 1 == tick)) {
+            let entity_down = p.entity_down || solved_down;
+            let into_road = p.deep_road || (solved_down && p.road_down);
+            if into_road && (entity_down || entry.entity.is_some_and(|e| e + 1 == tick)) {
                 entry.boxed = true;
             }
-            if p.entity_down {
+            if entity_down {
                 entry.entity = Some(tick);
             }
         }

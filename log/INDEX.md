@@ -8,6 +8,9 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1708](F1708.md) | 2026-12-22 | Twenty contacts per collision pair (row 289) |
+| [F1707](F1707.md) | 2026-12-22 | Debris ignores the cars until clear of them for a second (row 309) |
+| [F1706](F1706.md) | 2026-12-23 | Barrier sweep on all race routes for the single car hull (row 531) |
 | [F1705](F1705.md) | 2026-12-22 | Sponsor pages, Hall of Fame and the player's name |
 | [F1704](F1704.md) | 2026-12-23 | Phone: the whole look at 540 rows on Washington; plan updated |
 | [F1703](F1703.md) | 2026-12-22 | Crowd and ambience go on behind the wreck and results screens |

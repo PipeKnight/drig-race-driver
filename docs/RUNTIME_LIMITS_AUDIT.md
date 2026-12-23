@@ -54,7 +54,7 @@ The verdicts are from static analysis of grid.exe. Only addresses and one-line i
 | `MAX_SOLVER_ROWS` 1024 | `lib.rs:423` | 3000 DOF rows per island | mgr+70, B7ACC0 | B7ACC0 returns false, B7B850 returns status 1, cleanup is skipped | [V] |
 | Per-owner contact selection 80 | `impact_generation.rs:119`, `contact_reduction.rs:11` | 80 | push 0x50 at B787BE/B788D4, B775D0 | Contacts beyond 80 are dropped | [V] |
 | Response pairs 240 | `response_consumption.rs:48` | 240 | RESPONSE_CONSUMPTION.md | A new contribution at capacity is discarded | [V] (doc) |
-| Contacts per collision 16 → 20 (Fnew-twenty-contacts-per-collision-pa-5fe8) | `grid_world::MAX_CONTACTS_PER_COLLISION` | maxContactsPerCollision 20 | store 5F5EA3; B18E70 +0x95C → worker +4 (B18A00, B3AC80) | B39500 passes min(20, arena room) to the pair routine, which stops at it (AEA1F0, AEB630). The only fixed array in the manifold is the 20-point clip polygon of AEB630. Contacts beyond the cap are dropped | [D] |
+| Contacts per collision 16 → 20 (F1708) | `grid_world::MAX_CONTACTS_PER_COLLISION` | maxContactsPerCollision 20 | store 5F5EA3; B18E70 +0x95C → worker +4 (B18A00, B3AC80) | B39500 passes min(20, arena room) to the pair routine, which stops at it (AEA1F0, AEB630). The only fixed array in the manifold is the 20-point clip polygon of AEB630. Contacts beyond the cap are dropped | [D] |
 | Shapes 513 / 512 | `contact_groups.rs:79`, `packed_world.rs:31` | geoms pool 11500, fixed objects 10000 | A749A0, AD9220 | The allocation returns NULL (refused) | [V] |
 | Global pools | — | rigid bodies 1000, geoms 11500, fixed 10000, constraints 1000 | AD9300/AD9220/AD9260 | Fixed free lists. They refuse (NULL) and never grow. | [V] |
 | Fixed waitable lists | collision dispatch 32 | 32/64 | CF5CA8 "Waitable list is full" → A67190 → A94910 | The item is dropped and error 0x21 recorded; no crash | [V] |
@@ -441,7 +441,7 @@ The original design notes for this group follow.
 
 ### S2. Contact budget and ordering (R05)
 
-- *Done in row 15 (section 2.2):* the provider gets the original 10000-slot arena, the pool grows to what a tick uses, and the per-island limits (200 bodies, 1000 contacts, 3000 rows) sleep an island without a car. The per-owner 80 was already ported; per collision is 20 like the original (Fnew-twenty-contacts-per-collision-pa-5fe8; it was 16, a bound of the F229/F233 harness).
+- *Done in row 15 (section 2.2):* the provider gets the original 10000-slot arena, the pool grows to what a tick uses, and the per-island limits (200 bodies, 1000 contacts, 3000 rows) sleep an island without a car. The per-owner 80 was already ported; per collision is 20 like the original (F1708; it was 16, a bound of the F229/F233 harness).
 - No port budget remains below the arena, so no fair fill is needed; `MultiRuntime::pool` reports the peak and the islands over the limits.
 - Verify C20 (the body-event window versus the active contact count returned by grid-world) and use the returned count.
 

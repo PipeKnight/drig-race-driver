@@ -548,7 +548,43 @@ impl Run<'_> {
                                     });
                                 format!(" contacts={contacts} wheels={wheels:.3?}")
                             } else {
-                                String::new()
+                                // A prop body's world contacts of the tick:
+                                // other body (s: static), normal, point, depth.
+                                let mut line = String::new();
+                                if let Some(race) = &session.race {
+                                    let track = race.multi.cars[0].track();
+                                    if let (Some(props), Some(geometry)) = (race.multi.dynamic_props(), &session.geometry) {
+                                        line += &format!(
+                                            " pressed={:?} now={:?}",
+                                            props.pressed_down_at_spawn(
+                                                body,
+                                                track,
+                                                race.multi.cars[0].surfaces(),
+                                                geometry.query(),
+                                            ),
+                                            props.pressing_now(
+                                                body,
+                                                snapshot.bodies,
+                                                track,
+                                                race.multi.cars[0].surfaces(),
+                                                geometry.query(),
+                                            )
+                                        );
+                                    }
+                                    for (a, o, n, p, pen, _, tokens) in race.multi.contacts_with(body) {
+                                        line += &format!(
+                                            " | {a}-{} n={:.2},{:.2},{:.2} p={:.2},{:.2},{:.2} pen={pen:.3} t={}",
+                                            o.map_or("s".into(), |o| o.to_string()),
+                                            n[0], n[1], n[2], p[0], p[1], p[2],
+                                            if o.is_none() {
+                                                track.shape_name(tokens[1].wrapping_sub(1)).unwrap_or("?").to_string()
+                                            } else {
+                                                format!("{}/{}", tokens[0], tokens[1])
+                                            }
+                                        );
+                                    }
+                                }
+                                line
                             };
                             println!(
                                 "soak_body tick={} body={body} pos=({:.3},{:.3},{:.3}) v=({:.3},{:.3},{:.3}) w=({:.3},{:.3},{:.3}) up=({:.3},{:.3},{:.3}){car}",

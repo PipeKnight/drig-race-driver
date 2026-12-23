@@ -190,6 +190,11 @@ impl Track {
     pub fn is_chunk_token(&self, token: u32) -> bool {
         (2..=self.chunks.len() as u64 + 1).contains(&u64::from(token))
     }
+    /// Whether a body contact's other world token (shape + 1) is the route
+    /// entity box shape (`objects.ens`).
+    pub fn is_props_token(&self, token: u32) -> bool {
+        self.props.is_some() && token == self.props_shape() + 1
+    }
     fn props_shape(&self) -> u32 {
         (self.chunks.len() + usize::from(self.boundary.is_some()) + 1) as u32
     }

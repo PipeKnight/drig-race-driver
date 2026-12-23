@@ -206,6 +206,9 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1708](log/F1708.md) | 2026-12-22 | Twenty contacts per collision pair (row 289) |
+| [F1707](log/F1707.md) | 2026-12-22 | Debris ignores the cars until clear of them for a second (row 309) |
+| [F1706](log/F1706.md) | 2026-12-23 | Barrier sweep on all race routes for the single car hull (row 531) |
 | [F1705](log/F1705.md) | 2026-12-22 | Sponsor pages, Hall of Fame and the player's name |
 | [F1704](log/F1704.md) | 2026-12-23 | Phone: the whole look at 540 rows on Washington; plan updated |
 | [F1703](log/F1703.md) | 2026-12-22 | Crowd and ambience go on behind the wreck and results screens |
@@ -263,9 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1651](log/F1651.md) | 2026-12-22 | Phone picture check: black grass and the owner's look and speed goals |
 | [F1650](log/F1650.md) | 2026-12-22 | New worktrees rebuilt Bevy because patched crates looked newer than the seed |
 | [F1649](log/F1649.md) | 2026-12-22 | Android leads from the owner's other porting notes |
-| [F1648](log/F1648.md) | 2026-12-22 | Android performance resumes; Mali race-start crash gets its own row |
-| [F1647](log/F1647.md) | 2026-12-22 | Move the DLAA thin-coverage CPU cost to the Claude performance session |
-| [F1646](log/F1646.md) | 2026-12-22 | Virtual race generator |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

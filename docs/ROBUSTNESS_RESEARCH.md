@@ -620,6 +620,17 @@ instrumentation, removed).
       driven under the road and falls. The first deep contact came before the box, so the old
       rule missed it. Quick 1..24 with the change: 24 pass, box losses 1 (seed 18). Coordinator
       approval 2026-11-02; classification, not a fix: the step debt stays open (row 88).
+    - Since F1708: the box contact may also come from the world's solved
+      contacts of the tick (a static `objects.ens` contact within 2 m whose normal pushes the
+      body down), and then a downward road contact (the body is under a road triangle) counts
+      like a deep one. Quick seed 19 (Long Beach 0, 12 cars, after row 289 changed the
+      trajectories) [V]: prop piece body 12 spawns at tick 1239; in the next step an entity
+      box pushes it down with four contacts 0.46 m deep (normal y -1.0) to 0.5 m under the
+      road, and it falls at tick 1432. The query at the end pose no longer finds the box (the
+      push carried the piece out of it) and finds only downward road contacts, never a deep
+      one, so the old rule missed it. Harness only, physics unchanged; the step debt stays
+      open (row 88). The query at the piece's pose before that step finds no box either;
+      row 579 tracks that disagreement.
   - Counts [V], on 8f02760 + F444 + this rule: quick 1..56: (i) 3 bodies (seed 23), (ii) 1 body
     (seed 17); long 1001..1100 (100 scenarios): (i) 3 bodies (seeds 1023, 1089 Le Mans, 1092 Spa), (ii) none,
     and 37 option A losses (Jarama 1010, 1013). Quick 1..24 passes 24/24 again; Haruna seeds 29 (known since
