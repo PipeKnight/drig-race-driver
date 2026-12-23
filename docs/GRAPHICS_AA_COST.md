@@ -294,8 +294,9 @@ clears to transparent black. The second originally cleared to opaque black, but
 `seed_opaque_backing` tests only RGB and depth against the current scene. Sharing is
 allowed only when the opaque, cutout and paint blends cannot use destination alpha
 for RGB, and when fragments with changed output alpha cannot use it to blend RGB.
-Both passes already reject alpha-to-coverage. The 2× replays have different coverage
-shaders and remain independent. Paint updates **both** layers at the original stock
+Both passes already reject alpha-to-coverage. The 2× replays at first stayed independent
+because their spectator cards use different coverage shaders; row 412 later shares them
+too ([below](#reuse-the-crowd-pair-row-412)). Paint updates **both** layers at the original stock
 boundaries. The history reset, depth copies, sample clears, resolve and order of all
 main-view draws stay in place.
 
@@ -539,6 +540,24 @@ possible issues, not as a requirement for pixel identity.
 
 Evidence: `local/aa476b/visual.log`, `scene-check.json`, `comparison-ru.png`
 and `sky-check.png`. The TAA pair has no repeat control.
+
+## Reuse the crowd pair (row 412)
+
+The crowd coverage pass also draws every opaque and alpha-tested batch into a two-sample
+layer one texel larger than the target, with the same half-pixel viewport offset, format,
+depth clear and stripped integer-phase defines as the lamp replay's own two-sample layer.
+`crowd_pairs::take_pair` now hands that layer on once per frame, under the same key and
+blend conditions as the centre, and the lamp replay skips its own initial two-sample draw.
+Paint at the stock boundaries still updates both layers. The spectator cards are the one
+difference: the crowd layer carries their two-lane coverage from the card alpha (the lanes
+the crowd resolve already gives the main image), the old lamp layer their alpha-tested
+centre coverage. `seed_opaque_backing` compares RGB and depth only, so the private owner
+alpha does not matter. Without the crowd pass the lamp allocates its private layer on
+demand; `GRID_LAMP_PAIR=0` forces that control.
+
+On the rented server (RTX 4000 SFF Ada, 1080p SMAA, two ABBA pairs) GPU time fell
+0.9–1.4 ms a frame on Donington, Shibuya and Milan and fps rose about 8 %; matched
+tick-1500 shots differ less than two runs of the same arm (F1754).
 
 ## Checking the apparent CPU slowdown (Q62)
 

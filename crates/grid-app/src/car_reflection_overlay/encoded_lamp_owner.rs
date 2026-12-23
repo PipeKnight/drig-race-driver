@@ -728,6 +728,8 @@ struct Tuning {
     /// Reuse the completed centre replay. `ab` alternates frames for profiling.
     reuse_centre: bool,
     centre_ab: bool,
+    /// Row 412: also reuse the crowd pass's two-sample layer (`GRID_LAMP_PAIR=0`: own replay).
+    reuse_pair: bool,
     /// Finish the opaque replay independently of the rest of the main view.
     split: bool,
     /// Tighten large marking transfers after span membership has been decided.
@@ -762,6 +764,7 @@ fn tuning() -> &'static Tuning {
         let tuning = Tuning {
             reuse_centre: centre.as_deref() != Some("0"),
             centre_ab: centre.as_deref() == Some("ab"),
+            reuse_pair: var("GRID_LAMP_PAIR").as_deref() != Some("0"),
             split: var("GRID_LAMP_SPLIT").as_deref() != Some("0"),
             markings: var("GRID_LAMP_MARKING_BOUNDS").as_deref() != Some("0"),
             scissor: var("GRID_LAMP_SCISSOR").as_deref() != Some("0"),
@@ -773,9 +776,10 @@ fn tuning() -> &'static Tuning {
             bounds_debug: var("GRID_LAMP_BOUNDS_DEBUG").and_then(|v| v.parse().ok()),
         };
         println!(
-            "lamp_span_merge version=4 on={} margin_px={RECT_MARGIN} small_px={} ab_period={} ab_backing={} scissor={} backing_scissor={} split={} markings={} reuse_centre={} centre_ab={}",
+            "lamp_span_merge version=4 on={} margin_px={RECT_MARGIN} small_px={} ab_period={} ab_backing={} scissor={} backing_scissor={} split={} markings={} reuse_centre={} centre_ab={} reuse_pair={}",
             tuning.merge, tuning.small_px, tuning.ab_period, tuning.ab_backing, tuning.scissor,
-            tuning.backing_scissor, tuning.split, tuning.markings, tuning.reuse_centre, tuning.centre_ab
+            tuning.backing_scissor, tuning.split, tuning.markings, tuning.reuse_centre, tuning.centre_ab,
+            tuning.reuse_pair
         );
         tuning
     })
@@ -1608,6 +1612,10 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
     if shared && backing.is_some() {
         static FIRST: std::sync::Once = std::sync::Once::new();
         FIRST.call_once(|| println!("lamp_backing_centre shared=true samples=1"));
+    }
+    if backing.as_ref().is_some_and(|p| p.shared_pair) {
+        static FIRST: std::sync::Once = std::sync::Once::new();
+        FIRST.call_once(|| println!("lamp_backing_pair shared=true samples=2"));
     }
     if split && ctx.split_view_encoder_with_overlap(overlap) {
         static FIRST: std::sync::Once = std::sync::Once::new();

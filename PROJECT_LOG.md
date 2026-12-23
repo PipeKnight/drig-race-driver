@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1754](log/F1754.md) | 2026-12-24 | Row 412: the lamp replay reuses the crowd pass's two-sample layer |
 | [F1753](log/F1753.md) | 2026-12-24 | The first lap counts from GO and the start lights last two seconds |
 | [F1752](log/F1752.md) | 2026-12-23 | A failure in the shared world no longer pauses a race |
 | [F1751](log/F1751.md) | 2026-12-23 | Loose parts hang on the original's joint |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1697](log/F1697.md) | 2026-12-22 | AI retire lines and the pull-over side |
 | [F1696](log/F1696.md) | 2026-12-22 | AI cars steer unassisted, as in the original |
 | [F1695](log/F1695.md) | 2026-12-22 | How a retired car leaves the race: classification chain and class places |
-| [F1694](log/F1694.md) | 2026-12-22 | Grid revs and race manager while the grid is held (rows 302, 303, 304) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
