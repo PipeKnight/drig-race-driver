@@ -30,7 +30,8 @@ impl History {
         // already be catching up in one refresh. A four-refresh pair
         // would force k to take three again. Permit it after two instead.
         // Require both intervals. A lone late frame keeps bounded feedback.
-        let alternating = (interval - 1.5 * PERIOD).abs() < SLACK
+        let three_refreshes = (interval - 1.5 * PERIOD).abs() < SLACK;
+        let alternating = three_refreshes
             && id
                 .checked_sub(4)
                 .and_then(|i| self.timestamp(i))
@@ -41,6 +42,11 @@ impl History {
         // normal pair target for a single refresh (with timestamp jitter).
         let correction = if alternating {
             -0.5 * PERIOD
+        } else if three_refreshes {
+            // G506: ProMotion can follow 25 ms with a 12.5 ms catch-up.
+            // Target 12.5 + 16.67 ms minus slack. A 2 ms correction
+            // would still request the next frame after that refresh.
+            -0.25 * PERIOD
         } else if interval <= 0.009 {
             0.0
         } else {
@@ -134,10 +140,11 @@ mod tests {
     }
 
     #[test]
-    fn longer_cadence_or_a_stale_slot_keeps_normal_feedback() {
+    fn three_refreshes_allow_a_partial_catch_up_without_assuming_alternation() {
         for (id, short, long) in [
             (10, 1.0 / 60.0, 0.025),
-            (10, 1.0 / 120.0, 0.022),
+            (10, 0.0125, 0.0246),
+            (10, 0.0167, 0.0254),
             (6, 1.0 / 120.0, 0.025),
         ] {
             let mut h = History::default();
@@ -145,13 +152,32 @@ mod tests {
             h.record(11, 1.0 - long);
             h.record(12, 1.0);
             let target = h.deadline(14, 1.010).unwrap();
+            let catch_up = 0.0125;
+            assert!((target - (1.0 + catch_up + 1.0 / 60.0 - 0.0007)).abs() < 1e-10);
+            assert_eq!(h.deadline(14, target), None);
+        }
+    }
+
+    #[test]
+    fn recovery_only_changes_the_three_refresh_window() {
+        for interval in [0.022, 0.0242, 0.0258, 0.027] {
+            let mut h = History::default();
+            h.record(9, 1.0 - interval - 1.0 / 120.0);
+            h.record(10, 1.0 - interval);
+            h.record(11, 1.0);
+            let target = h.deadline(13, 1.010).unwrap();
             assert!((target - (1.0 + 2.0 / 60.0 - 0.0007 - 0.002)).abs() < 1e-10);
         }
     }
 
     #[test]
     fn feedback_is_bounded_and_late_callbacks_cannot_replace_newer_ones() {
-        for (dt, correction) in [(0.01, 0.002), (1.0 / 60.0, 0.0), (0.025, -0.002)] {
+        for (dt, correction) in [
+            (0.01, 0.002),
+            (1.0 / 60.0, 0.0),
+            (0.023, -0.002),
+            (0.025, -0.25 / 60.0),
+        ] {
             let mut h = History::default();
             h.record(21, 1.0);
             h.record(20, 1.0 - dt);

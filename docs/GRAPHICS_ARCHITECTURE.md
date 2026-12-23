@@ -1778,6 +1778,61 @@ FPS is 1,000 divided by the pooled mean display interval in ms. CPU excludes acq
 
 **Next trace.** Across all four modes the presentation GPU command buffer had finished by 16.67 ms after the preceding display in 14 of 17 long rear-view intervals on Donington and 11 of 13 on Istanbul Park. None of the 30 exceeded 4 ms in mesh preparation or 6 ms in graph recording. At Donington tick 772 the GPU finished at +5.94 ms, the requested target was +15.97 ms and the drawable was presented at +50.00 ms. At tick 2,262 the same target and display interval followed GPU completion at +12.45 ms. Under light contention investigate presentation first. Align drawable ID, target, GPU completion and actual presentation with compositor and display events. The gap alone cannot identify the component that delayed presentation. Keep the high-contention CPU case separate.
 
+#### Metal drawable deadlines and direct display (G506)
+
+**Reproduce.** Base `6f170aeb`, M4 on AC, macOS 15.7.7, Xcode 26.3, Rust 1.99.0, Bevy 0.19.1, wgpu 29.0.4. Use the G504 drive, camera windows and margins. BMW 320si with eleven opponents, muted fullscreen autopilot, seed `0x5eed`, F9, Enhanced MetalFX Temporal 1512×945 to 3024×1890, 120 Hz ProMotion, FIFO latency two, automatic pacing. Change view at 180 + 360n ticks, look back for 60 ticks at 360 + 360n. Record the Metal drawable ID, requested time, GPU end of the presentation buffer and drawable `presentedTime`. The latter measures display intervals. A completed command buffer alone does not establish that the panel could show the frame.
+
+**System traces.** After the first view change attach `xcrun xctrace record --template "Metal System Trace" --attach PID --time-limit 5s`. A 17-second attempt timed out saving and is excluded. Export `time-info`, Core Animation client requests and presented handlers, display surface queue, swaps, displayed surfaces, compositor events and VSync intervals. Convert the trace origin from Mach absolute ticks with its reported timebase (125/3 ns). Match `presentedTime` to the actual swap and built-in display VSync within 1 µs. Exclude 80 ms at either boundary and deduplicate VSync by using the built-in panel lane. Link queue entries by swap ID, callbacks by drawable ID. Use the displayed surface's direct flag to distinguish direct presentation from a compositor pass.
+
+All 310 interior samples per track went directly to the display. The compositor interval tables were empty. Callback delays at p99 were 0.43 ms on Donington and 0.41 ms on Istanbul Park. This capture gives no evidence of an expensive compositing pass. The traces covered different pacing states. Donington had 301 timed requests while Istanbul Park had switched to plain FIFO. Do not compare their rates as a track effect.
+
+| Traced window | Above 16.68 ms | Presentation GPU done by 16.67 ms | No VSync by budget | Last eligible VSync before GPU end | GPU lead at most 2 ms before VSync |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Donington | 23 | 19 | 4 | 7 | 8 |
+| Istanbul Park | 98 | 72 | 0 | 41 | 31 |
+
+The last three columns partition the GPU-ready misses. These are observed VSync timestamps, not the driver's internal latch deadlines. On Donington nine of the 19 had a requested time beyond budget. At tick 647 drawable 660 had no deadline and lasted 8.33 ms. The two-frame clock then requested drawable 661 at +24.30 ms. Its presentation GPU buffer finished at +12.48 ms, it entered the surface queue at +17.52 ms and appeared at +25.00 ms. At tick 409 the target was +15.97 ms and the GPU finished at +16.46 ms, only 0.20 ms before VSync. The display advanced at +25.00 ms. No interval above 29 ms with an early GPU finish occurred inside these two short windows. The G505 50 ms outliers remain unattributed.
+
+**Controls without Instruments.** One temporary release binary `4e1cd95347d6`. A is unchanged. M asks Metal for a 15.967 ms minimum duration instead of an absolute time whenever paired pacing is active. B uses this only when paired pacing has no valid target. E and J move accepted targets 1 ms earlier and 0.55 ms later respectively. Keep the original eligibility and lead limits. No change to rendering or quality. Measure intervals from tick 100 through the end minus 50 ticks, FPS and GPU-end-to-display delay from tick 500. Include automatic fallback to plain FIFO. Mean absolute error is relative to 1000/60 ms.
+
+| 2,430 ticks | FPS | Above 16.67 ms | Mean absolute error, ms | GPU end to display p99, ms | Above 29 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Donington A | 58.27 | 13.43% | 1.23 | 11.38 | 1 |
+| Donington M | 58.01 | 21.86% | 2.25 | 9.47 | 3 |
+| Donington E | 58.40 | 22.79% | 2.23 | 13.29 | 6 |
+| Donington J | 59.01 | 9.38% | 0.91 | 10.84 | 0 |
+| Donington B | 58.83 | 8.57% | 0.82 | 15.83 | 0 |
+| Istanbul Park A | 58.77 | 16.15% | 1.47 | 11.34 | 3 |
+| Istanbul Park M | 59.21 | 20.79% | 2.08 | 9.49 | 1 |
+| Istanbul Park E | 59.24 | 30.05% | 2.55 | 13.49 | 0 |
+| Istanbul Park J | 58.65 | 15.03% | 1.45 | 10.91 | 2 |
+| Istanbul Park B | 59.77 | 22.79% | 2.36 | 12.64 | 1 |
+
+The first ten drives ran A M E on Donington, E M A B J on Istanbul Park and J B on Donington. Repeat the best screen (J) in reverse order with 3,510 ticks. Donington A → J was 58.97 → 59.16 FPS, 10.22 → 10.85% over budget and 0 → 3 intervals above 29 ms. Istanbul Park was 58.81 → 59.04 FPS, 13.77 → 22.21% and 0 → 2. Istanbul J spent part of this drive at plain FIFO. All 14 controls finished focused, no bad or lost GPU samples, matching terminal state per circuit and length. Seven switches and six looks and returns per short drive, ten and nine per longer drive, within one tick. Other processes averaged 1.14–1.79 CPU cores per drive. Reject all four broad changes. Even the shorter GPU-to-display delay in M came with less regular frames.
+
+**Target the recovery.** The four A drives contain 621 intervals above 16.68 ms with a GPU finish by 16.67 ms and a requested time beyond 16.68 ms. In 384 the most recent interval available to the pair algorithm (k−2) was 25 ms. In 532 the actual preceding interval (k−1) was 12.5 ms. These counts overlap. A CPU check of k−1 at submission generally cannot see its timestamp yet. For example, in the first Donington A drive only two of 115 such requests already had that callback. Avoid waiting for it.
+
+**Matched recovery experiment.** Temporary binary `1c6c5e68ca72`. Test L, R and LR against A inside each drive. L changes the correction for a 25 ms observation from −2 ms to −4.167 ms, retaining the G497 exception after 8.33 / 25 ms. With a 12.5 ms catch-up this requests the next presentation at +15.97 instead of +18.13 ms. R drops the positive correction on observing 25 / 12.5 ms. LR combines them.
+
+Eight focused drives of 3,780 ticks. Each had 11 view changes (the last at the endpoint), ten rear views and returns within one tick, matching final states per track and no invalid or lost GPU samples. Other processes averaged 1.14–1.52 cores. As in G505, switch arms at tick 180i−30 and measure from 180i−15 through 180i+149 inclusive for i = 4…19. Use the sequence 0,1,3,2,2,3,1,0 indexed by floor(i/2) plus three for even i, modulo eight. XOR with offsets 0,1,2,3 for the four drives of each track (bit 0 for L, bit 1 for R). Verified the selected arm per drawable. Each arm saw the same eight switches and eight rear views. Count adjacent changes only within each window. Recovery counts require a timed third frame following 25 / 12.5 ms within 0.2 ms of each duration. Count its miss above 16.68 ms.
+
+| Track | Arm | FPS | Above 16.67 ms | Mean absolute error, ms | Recovery misses | Above 29 ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Donington | A | 59.10 | 14.17% | 1.351 | 62/68 | 3 |
+| Donington | L | 58.99 | 14.34% | 1.289 | 11/52 | 1 |
+| Donington | R | 59.12 | 14.78% | 1.443 | 64/68 | 2 |
+| Donington | LR | 58.89 | 11.94% | 1.265 | 19/100 | 0 |
+| Istanbul Park | A | 58.81 | 16.91% | 1.590 | 59/71 | 0 |
+| Istanbul Park | L | 58.72 | 15.18% | 1.455 | 15/82 | 1 |
+| Istanbul Park | R | 58.53 | 16.93% | 1.635 | 73/86 | 4 |
+| Istanbul Park | LR | 58.81 | 14.73% | 1.586 | 12/104 | 1 |
+
+**Keep L only.** Adjacent interval changes over 8 ms fell from 590/2,483 to 501/2,474 and from 634/2,468 to 578/2,461. Mean absolute change fell from 2.64 to 2.52 ms and 3.12 to 2.90 ms. Display p95 stayed at 20.83 ms on Donington and 25 ms on Istanbul Park. Both p99s stayed at 25 ms. LR cut the count of late targets but raised the number of 25 ms frames from 121 to 174 and 155 to 206, with Donington p95 rising to 25 ms. R alone failed to address the recovery.
+
+In the G504 rear-view windows A → L over-budget shares were 14.07 → 12.88% and 17.07 → 13.93%. Around view changes they were 15.15 → 16.70% and 16.92 → 16.92%. L had one 29.17 ms interval during a Donington look and one on an Istanbul switch. In both, the presentation GPU buffer finished after 21 ms. GPU-end-to-display p99 increased from 10.80 to 11.91 ms and 10.70 to 11.27 ms. This is a targeted recovery improvement with a trade-off in that wait. It does not raise mean FPS or eliminate all slow frames.
+
+Automatic pacing switched to plain FIFO during parts of three drives. Restricting the comparison to windows entirely paced at 60 Hz in all four drives (five ticks of margin) leaves eight windows on Donington and ten on Istanbul Park. Recovery misses still fall from 31/32 to 9/39 and 51/61 to 15/73. Mean absolute error in this subset rises from 0.91 to 1.07 ms and 1.36 to 1.47 ms. Only the specific recovery effect is consistent. Next isolate first misses with under 2 ms of GPU lead and use a rolling trace triggered on a long interval with ample lead. Avoid attributing it to the compositor without matching the actual swap.
+
 ### 5. Acquire the drawable later only if the trace warrants it
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.
