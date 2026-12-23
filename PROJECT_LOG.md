@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1731](log/F1731.md) | 2026-12-23 | A docs-only push no longer throws away a passed push gate |
 | [F1730](log/F1730.md) | 2026-12-23 | Confirm Washington crowd jumps by shifting detail and fade distances separately |
 | [F1729](log/F1729.md) | 2026-12-23 | Phone: GSR 2 works behind a switch; the whole look holds 30 FPS on Donington, not on Washington |
 | [F1728](log/F1728.md) | 2026-12-23 | Career Pro Touge leg results |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1674](log/F1674.md) | 2026-12-22 | Loose prop pieces and detached car parts make landing sounds (row 385) |
 | [F1673](log/F1673.md) | 2026-12-22 | AI engines get the original's constant pitch offset (row 216) |
 | [F1672](log/F1672.md) | 2026-12-22 | Replays run the tumble and damage loops, the scrape stays silent (row 348) |
-| [F1671](log/F1671.md) | 2026-12-22 | A build waits while a gate of its own checkout runs |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

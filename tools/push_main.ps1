@@ -15,7 +15,7 @@ again. Here the rebase happens after the push lock is taken, and the push happen
 given back. Every session's code gate runs under that lock, so while one gate holds it no other
 session's code reaches main: the gate tests the newest main and the push goes through. Only pushes
 from outside the lock (owner pull requests, Codex, docs-only pushes) can still move main during a
-gate; then a round repeats (a docs-only move costs seconds through the pass cache).
+gate; then a round repeats under the same hold (a docs-only move costs seconds through the pass cache).
 
 Locks (F994 items 1 and 3, tools\build_lock.ps1): push_main holds the push lock
 (C:\cargo-build\push-lock) for the round; prepush takes the build lock only while it compiles and
@@ -55,8 +55,13 @@ One round:
      gates later and are not batched again), resets to this run's own commit and runs its gate
      alone. -NoBatch or -DryRun: no batching.
   4. prepush -NoFetch -Priority (under the push lock when taken).
-  5. git fetch; when origin/main moved since step 1, give the lock back and start the next
-     round. Otherwise git push origin HEAD:main; a rejected push also starts the next round.
+  5. git fetch; when origin/main moved since step 1, start the next round. Otherwise git push
+     origin HEAD:main; a rejected push also starts the next round. The next round keeps the push
+     lock and first takes the same queued commits again: after a docs-only move the code is the one
+     that just passed, so the recorded pass covers it and the push follows in seconds. (Until
+     2026-12-23 the lock was given back here: a passed batch gate of 65 minutes was thrown away,
+     and a covered code push from outside the lock made the next holder's gate worthless.) When
+     code moved, the batch is collected anew and the gate runs again under the same hold.
      After the push, each batched session's entry gets its result (pushed, the new commit).
 At most -MaxRounds rounds. Exit 0 after the push (or, with -DryRun, when it would push).
 Commits are amended as the owner (AGENTS.md "Sessions and commits"); hooks run, never skipped.
@@ -292,11 +297,13 @@ function Get-BatchCandidates {
     }
     return $out
 }
-function Add-Batch([string]$OwnHead) {
+function Add-Batch($Only = $null) {
     # Cherry-picks queued commits onto HEAD; returns the entries taken (each with its new commits).
+    # $Only: just these entries' files (the batch that passed before main moved); $null: any.
     $taken = @()
     foreach ($e in @(Get-BatchCandidates)) {
         if ($taken.Count -ge $BatchMax) { break }
+        if ($null -ne $Only -and @($Only) -notcontains $e.File) { continue }
         $commits = @($e.commits)
         if (-not $commits.Count) { continue }
         $missing = @($commits | Where-Object { (Invoke-GitRaw cat-file -e "$_^{commit}").Code -ne 0 })
@@ -369,6 +376,7 @@ $pending = $null
 $result = 'FAILED'
 $started = Get-Date
 $batchFailed = $false
+$retake = $null  # after a moved main: the queue files of the batch whose gate just passed
 try {
     Show-MainCi
     if (-not $NoPrecheck) {
@@ -425,9 +433,16 @@ try {
         }
         $batch = @()
         if ($lock -and -not $NoBatch -and -not $DryRun -and -not $batchFailed) {
-            $batch = @(Add-Batch $own)
+            $batch = @(Add-Batch $retake)
+            if ($batch.Count) { $plan = Invoke-Prepush @('-Plan') }
+            if ($null -ne $retake -and -not @($plan.Out | Where-Object { $_ -like '*cargo steps will be skipped*' }).Count) {
+                Write-Host 'push_main: merge queue: code moved too, the last pass does not cover this; collecting the batch anew'
+                $null = Invoke-Git reset -q --hard $own
+                $batch = @(Add-Batch)
+                if ($batch.Count) { $plan = Invoke-Prepush @('-Plan') }
+            }
+            $retake = $null
             if ($batch.Count) {
-                $plan = Invoke-Prepush @('-Plan')
                 $tierLine = @($plan.Out | Where-Object { $_ -like 'prepush: tier *' } | Select-Object -First 1)
                 $tier = if ($tierLine -and $tierLine[0] -match '^prepush: tier (\w+)') { $Matches[1] } else { 'full' }
                 Write-Host "push_main: merge queue: one $tier gate for this commit and $($batch.Count) queued one(s)"
@@ -449,9 +464,9 @@ try {
         $null = Invoke-Git fetch -q origin
         $now = Get-Rev 'origin/main'
         if ($now -ne $base) {
-            Write-Host "push_main: origin/main moved to $($now.Substring(0, 12)) during the check; next round"
+            Write-Host "push_main: origin/main moved to $($now.Substring(0, 12)) during the check; next round$(if ($lock) { ', the push lock is kept' })"
+            if ($lock) { $retake = @($batch | ForEach-Object { $_.File }) }
             if ($batch.Count) { $null = Invoke-Git reset -q --hard $own }
-            if ($lock) { Exit-BuildLock $lock -Outcome 'next-round'; $lock = $null }
             continue
         }
         if ($DryRun) { $result = "DRY RUN: would push $((Get-Rev HEAD).Substring(0, 12)) onto $($base.Substring(0, 12))"; break }
@@ -463,8 +478,8 @@ try {
             break
         }
         Write-Host "push_main: push rejected ($(($push.Out | Select-Object -Last 2) -join ' | ')); next round"
+        if ($lock) { $retake = @($batch | ForEach-Object { $_.File }) }
         if ($batch.Count) { $null = Invoke-Git reset -q --hard $own }
-        if ($lock) { Exit-BuildLock $lock -Outcome 'next-round'; $lock = $null }
     }
     if ($result -eq 'FAILED') { throw "push_main: gave up after $MaxRounds rounds; main kept moving" }
 } finally {

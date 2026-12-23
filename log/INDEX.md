@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1731](F1731.md) | 2026-12-23 | A docs-only push no longer throws away a passed push gate |
 | [F1730](F1730.md) | 2026-12-23 | Confirm Washington crowd jumps by shifting detail and fade distances separately |
 | [F1729](F1729.md) | 2026-12-23 | Phone: GSR 2 works behind a switch; the whole look holds 30 FPS on Donington, not on Washington |
 | [F1728](F1728.md) | 2026-12-23 | Career Pro Touge leg results |
