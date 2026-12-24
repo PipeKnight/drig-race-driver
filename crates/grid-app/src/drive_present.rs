@@ -780,6 +780,13 @@ pub(crate) fn drive_present(
     }
     let lap = trial.as_ref().map_or(lap.clone(), |t| t.title());
     for mut window in &mut windows {
+        // The measurements in the title are for developers.
+        if !dev::ENABLED {
+            if window.title != "DRIG" {
+                window.title = "DRIG".into();
+            }
+            continue;
+        }
         window.title = format!(
             "GRID prototype {BUILD_REVISION} | {speed:.1} km/h | gear {gear}{handbrake}{geometry}{lap} | tick {} | {}",
             driving.runtime.ticks,

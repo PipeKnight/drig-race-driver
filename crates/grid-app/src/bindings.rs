@@ -355,7 +355,9 @@ pub fn race_keys(map: Option<&ActionMap>) -> String {
     let named = |action: Action, what: &str| {
         let mut keys: Vec<String> = Vec::new();
         for binding in map.into_iter().flat_map(|map| map.of(action)) {
-            if Class::of(binding.source) == Some(Class::Key) {
+            // A key without a name, such as Android's back button, says nothing.
+            let nameless = matches!(binding.source, Source::Key(KeyCode::Unidentified(_)));
+            if Class::of(binding.source) == Some(Class::Key) && !nameless {
                 let key = crate::button_art::words(&Bound::button(binding.source), crate::button_art::Family::default());
                 if !keys.contains(&key) {
                     keys.push(key);
@@ -586,10 +588,29 @@ mod tests {
         bind(Action::Handbrake, Source::PadButton(GamepadButton::East));
         bind(Action::Pause, Source::Key(KeyCode::Escape));
         bind(Action::Pause, Source::Key(KeyCode::KeyP));
+        bind(Action::Pause, Source::Key(crate::input::ANDROID_BACK));
         // No key for the view.
         bind(Action::ChangeView, Source::PadButton(GamepadButton::Select));
         assert_eq!(race_keys(Some(&map)), "H: handbrake | RMB: look around | Esc/P: pause | R: restart");
         assert_eq!(race_keys(None), "RMB: look around | R: restart");
+
+        // The keys of a fresh install.
+        assert_eq!(
+            race_keys(Some(&ActionMap::keyboard())),
+            "Space: handbrake | C: view | End: look back | RMB: look around | Esc/P: pause | R: restart"
+        );
+        // No key the player can choose shows the program's own name for it.
+        for bound in all_bounds(Class::Key) {
+            let Source::Key(code) = bound.source else { unreachable!("a key") };
+            let mut map = ActionMap::default();
+            map.bind(Action::Handbrake, bound.source, Calibration::default());
+            let help = race_keys(Some(&map));
+            let name = help.split(": handbrake").next().unwrap();
+            assert!(help.contains(": handbrake") && !name.is_empty() && name.len() <= 12, "{code:?}: {help}");
+            let raw = format!("{code:?}");
+            let internal = name.contains('(') || (name == raw && ["Key", "Digit", "Arrow"].iter().any(|p| raw.starts_with(p)));
+            assert!(!internal, "{raw}: {name}");
+        }
     }
 
     /// Every key, button, stick and wheel source has one name that reads

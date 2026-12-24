@@ -11,26 +11,50 @@ use super::*;
 pub(crate) fn game_root(root: Option<PathBuf>) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let root = match root {
         Some(root) if cfg!(not(target_os = "android")) && !grid_tools::install::is_install(&root) => {
-            return Err(not_an_install(&root).into());
+            return Err(GameInstallNotFound::Wrong(root).into());
         }
         Some(root) => root,
         None if cfg!(target_os = "android") => settings::data_dir().join("Grid"),
-        None => grid_tools::install::discover_desktop().map_err(GameInstallNotFound)?,
+        None => grid_tools::install::discover_desktop().map_err(GameInstallNotFound::Nowhere)?,
     };
     install_mods(&root);
     Ok(root)
 }
 
+/// No game to run: the desktop front end shows its own page for this error
+/// (event_menu.rs `missing_install_app`).
 #[derive(Debug)]
-pub(crate) struct GameInstallNotFound(Vec<PathBuf>);
+pub(crate) enum GameInstallNotFound {
+    /// Not in the usual places, which are listed.
+    Nowhere(Vec<PathBuf>),
+    /// The folder the player set holds no GRID.
+    Wrong(PathBuf),
+}
+
+impl GameInstallNotFound {
+    /// What the player reads on that page.
+    pub fn advice(&self) -> String {
+        let found = match self {
+            Self::Nowhere(_) => format!("DRIG needs your own PC copy of Race Driver: GRID (2008) and did not find it{}.", if cfg!(windows) { " in the Steam and GOG folders" } else { " in the Steam folders" }),
+            Self::Wrong(root) => format!("There is no GRID (2008) in the folder that is set for it:\n{}", root.display()),
+        };
+        format!(
+            "{found}\n\nInstall the game and start DRIG again. If it is somewhere else, open this text file (make it if it is not there):\n{}\nand write these two lines into it:\n[game]\nroot = {}\nThe right folder has grid.exe and the folders cars and tracks in it. In Steam its name is Grid, in steamapps/common.",
+            settings::data_dir().join("settings.ini").display(),
+            if cfg!(windows) { "D:\\Games\\Grid" } else { "/home/me/Games/Grid" },
+        )
+    }
+}
 
 impl std::fmt::Display for GameInstallNotFound {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            out,
-            "GRID was not found automatically ({:?}); set [game] root in the settings file or pass --game-root",
-            self.0
-        )
+        match self {
+            Self::Nowhere(looked) => write!(
+                out,
+                "GRID was not found automatically ({looked:?}); set [game] root in the settings file or pass --game-root"
+            ),
+            Self::Wrong(root) => out.write_str(&not_an_install(root)),
+        }
     }
 }
 
@@ -70,8 +94,13 @@ mod game_root_tests {
     fn a_folder_without_grid_data_is_an_error() {
         let dir = std::env::temp_dir().join(format!("drig-not-grid-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let error = super::game_root(Some(dir.clone())).unwrap_err().to_string();
+        let error = super::game_root(Some(dir.clone())).unwrap_err();
         std::fs::remove_dir_all(&dir).ok();
+        // The front end's page names the folder and the way out.
+        let advice = error.downcast_ref::<super::GameInstallNotFound>().unwrap().advice();
+        assert!(advice.contains(&dir.display().to_string()) && advice.contains("settings.ini"), "{advice}");
+        assert!(advice.contains("grid.exe") && advice.contains("[game]\nroot = "), "{advice}");
+        let error = error.to_string();
         assert!(error.contains("is not a GRID installation"), "{error}");
         assert!(error.contains("--game-root"), "{error}");
     }

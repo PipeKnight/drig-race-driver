@@ -2702,6 +2702,8 @@ impl Screen {
             (Page::Home, 1) => "career_menu_driver_offers_button_subtitle",
             (Page::Home, 2) => "career_menu_team_management_button_subtitle",
             (Page::Home, 3) => "career_menu_view_vehicles_button_subtitle",
+            // No team yet: no buttons to explain.
+            (Page::Team, _) if self.actions().is_empty() => return String::new(),
             (Page::Team, 0) => "team_management_team_mates_button_subtitle",
             (Page::Team, 1) => "team_management_current_sponsors_button_subtitle",
             (Page::Team, 2) => "team_management_team_name_button_subtitle",
@@ -4500,10 +4502,10 @@ pub fn screen(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::error::Error>> {
     let profile = crate::settings::load(args)?;
     let root = match crate::game_root(profile.root.clone()) {
-        #[cfg(target_os = "linux")]
+        #[cfg(not(target_os = "android"))]
         Err(error) if error.is::<crate::GameInstallNotFound>() => {
             eprintln!("DRIG: {error}");
-            return Ok(crate::event_menu::missing_install_app(hosted));
+            return Ok(crate::event_menu::missing_install_app(hosted, error));
         }
         root => root?,
     };
@@ -4692,9 +4694,6 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     Ok(app)
 }
 
-#[derive(Component)]
-struct GarageNotice;
-
 const ROWS: usize = 18;
 
 fn spawn_camera(mut commands: Commands) {
@@ -4717,20 +4716,6 @@ fn spawn(
             ));
         }
     }
-    let font = |size: f32| TextFont {
-        font_size: FontSize::Px(size),
-        ..default()
-    };
-    commands.spawn((
-        GarageNotice,
-        crate::text_layers::TextLayer::Menu,
-        Text::new(""),
-        font(18.),
-        TextColor(Color::WHITE),
-        Node { position_type: PositionType::Absolute, left: px(32.), bottom: px(44.), ..default() },
-        UiTargetCamera(camera),
-        Visibility::Hidden,
-    ));
 }
 
 /// What `GRID_CAREER_AUTO` (diagnostics) picks on a page: the walk through
@@ -4895,7 +4880,7 @@ fn update(
                         screen.message.clear();
                     }
                 }
-                Some(link) => screen.message = format!("{}: unavailable", labels.get(&format!("main_menu_{link}_button_title"))),
+                Some(link) => screen.message = format!("{}: not in DRIG yet", labels.get(&format!("main_menu_{link}_button_title"))),
                 None => {}
             }
         } else if moved {
@@ -5533,25 +5518,10 @@ fn present_garage(
     screen: Res<Screen>,
     camera: Option<Res<crate::garage_world::GarageCamera>>,
     menu: Option<ResMut<crate::garage_menu::Menu>>,
-    mut notice: Query<(&mut Text, &mut Visibility), With<GarageNotice>>,
 ) {
     let (Some(camera), Some(mut menu)) = (camera, menu) else { return };
     let in_main = camera.zone() == 1;
     menu.visible = in_main || screen.page == Page::Home;
-    if let Ok((mut text, mut visibility)) = notice.single_mut() {
-        // A found update is installed from Race Day (its update row).
-        let note = if screen.message.is_empty() {
-            crate::update::row().map(|row| format!("Race Day: {row}"))
-        } else {
-            Some(screen.message.clone())
-        };
-        if in_main && !screen.page.saved_event_prompt() && let Some(note) = note {
-            text.0 = note;
-            *visibility = Visibility::Inherited;
-        } else {
-            *visibility = Visibility::Hidden;
-        }
-    }
 }
 
 /// The page, where the garage's 3D words do not stand for it.
@@ -5562,9 +5532,18 @@ fn present(
     actions: Option<Res<crate::input::Actions>>,
     mut painter: Painter,
 ) {
+    let main = camera.as_ref().is_some_and(|c| c.zone() == 1);
     let words = camera.is_some() && menu.is_some_and(|m| m.visible) && !screen.page.saved_event_prompt();
     let device = actions.map(|a| a.menu_device()).unwrap_or_default();
-    painter.show(Owner::Page, (!words).then(|| screen.sheet()), device);
+    // Under the main menu's words: what a choice answered, or a found update,
+    // which is installed from Race Day (its update row).
+    let note = || {
+        let update = || crate::update::row().map(|row| format!("Race Day: {row}"));
+        let note = Some(screen.message.clone()).filter(|m| !m.is_empty()).or_else(update)?;
+        Some(Sheet { body: note, foot: true, ..Sheet::default() })
+    };
+    let page = if words { main.then(note).flatten() } else { Some(screen.sheet()) };
+    painter.show(Owner::Page, page, device);
 }
 
 #[cfg(test)]

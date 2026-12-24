@@ -2111,10 +2111,10 @@ pub fn screen(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::error::Error>> {
     let profile = crate::settings::load(args)?;
     let root = match crate::game_root(profile.root.clone()) {
-        #[cfg(target_os = "linux")]
+        #[cfg(not(target_os = "android"))]
         Err(error) if error.is::<crate::GameInstallNotFound>() => {
             eprintln!("DRIG: {error}");
-            return Ok(missing_install_app(hosted));
+            return Ok(missing_install_app(hosted, error));
         }
         root => root?,
     };
@@ -2271,8 +2271,11 @@ fn plain_menu_app(profile: &crate::settings::Settings, hosted: bool) -> App {
 
 /// A fresh Linux install can open the engine before the owner has selected GRID.
 /// This screen uses the engine's bundled font and needs no game data.
-#[cfg(target_os = "linux")]
-pub(crate) fn missing_install_app(hosted: bool) -> App {
+/// The page for a start without a game. Escape or Enter closes the program.
+#[cfg(not(target_os = "android"))]
+pub(crate) fn missing_install_app(hosted: bool, error: Box<dyn std::error::Error>) -> App {
+    let advice =
+        error.downcast_ref::<crate::GameInstallNotFound>().map_or_else(|| error.to_string(), |e| e.advice());
     let mut app = App::new();
     let plugins = DefaultPlugins
         .set(WindowPlugin {
@@ -2292,7 +2295,12 @@ pub(crate) fn missing_install_app(hosted: bool) -> App {
     });
     crate::ui_font::install(&mut app);
     app.insert_resource(ClearColor(Color::srgb(0.055, 0.07, 0.095)))
-        .add_systems(Startup, |mut commands: Commands| {
+        .add_systems(Update, |keys: Res<ButtonInput<KeyCode>>, mut exit: MessageWriter<AppExit>| {
+            if keys.any_just_pressed([KeyCode::Escape, KeyCode::Enter]) {
+                exit.write(AppExit::Success);
+            }
+        })
+        .add_systems(Startup, move |mut commands: Commands| {
             let camera = commands.spawn(Camera2d).id();
             commands.spawn((
                 Node {
@@ -2309,12 +2317,12 @@ pub(crate) fn missing_install_app(hosted: bool) -> App {
             )).with_children(|panel| {
                 panel.spawn((
                     Text::new("GRID (2008) files required"),
-                    TextFont { font_size: FontSize::Px(28.), ..default() },
+                    TextFont { font_size: FontSize::VMin(5.6), ..default() },
                     TextColor(Color::WHITE),
                 ));
                 panel.spawn((
-                    Text::new("Install your PC copy of GRID (2008) from Steam or GOG, then restart DRIG with --game-root pointing to the folder that contains grid.exe. You can also set root under [game] in settings.ini."),
-                    TextFont { font_size: FontSize::Px(18.), ..default() },
+                    Text::new(format!("{advice}\n\nEsc: close")),
+                    TextFont { font_size: FontSize::VMin(3.2), ..default() },
                     TextColor(Color::WHITE),
                 ));
             });

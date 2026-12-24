@@ -347,7 +347,7 @@ pub(crate) const VIDEO_ROWS: [(VideoRow, &str, &str); 14] = [
     (
         VideoRow::AntiAliasing,
         "Anti-aliasing",
-        "How edges are smoothed. Auto uses DLAA on supported RTX cards and SMAA otherwise. Choose SMAA to keep it on any GPU. DLSS renders fewer pixels and rebuilds the full picture. Needs Multisampling on.",
+        "How edges are smoothed. Auto uses DLAA on supported RTX cards and SMAA otherwise. DLSS renders fewer pixels and rebuilds the full picture. Needs Multisampling on.",
     ),
     (
         VideoRow::CockpitFov,
