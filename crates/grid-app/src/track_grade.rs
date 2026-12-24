@@ -683,7 +683,8 @@ impl Scratch {
             .as_ref()
             .is_none_or(|old| old.view != view || old.size != size || old.motion_extent != motion_extent)
         {
-            self.0 = Some(Images::new(device, view, size, motion_extent));
+            let old = self.0.take();
+            self.0 = Some(Images::replacing(old, device, view, size, motion_extent));
         }
         self.0.as_mut().expect("Type2 scratch allocated")
     }
@@ -708,6 +709,8 @@ struct Images {
     medium: TextureView,
     large: TextureView,
     bloom: [TextureView; 2],
+    /// The previous frame's bloom in another size, for the first frame after a resize.
+    resized_bloom: Option<TextureView>,
     softened: TextureView,
     soft_h: TextureView,
     soft: TextureView,
@@ -812,11 +815,40 @@ impl Images {
             medium: colour("Type2 medium bloom", eighth),
             large: colour("Type2 large bloom", eighth),
             bloom: std::array::from_fn(|_| colour("Type2 bloom history", eighth)),
+            resized_bloom: None,
             softened: colour("Type2 exposed softening", quarter),
             soft_h: colour("Type2 horizontal softening", quarter),
             soft: colour("Type2 softening", quarter),
             swig: None,
         }
+    }
+
+    /// New images in place of `old`. Another render size of the same view keeps
+    /// the eye's adaptation and the bloom history. Seeded again, the picture
+    /// darkened for a moment at every step of the dynamic resolution (Android,
+    /// owner report 2026-12-24).
+    fn replacing(
+        old: Option<Images>,
+        device: &RenderDevice,
+        view: Entity,
+        size: UVec2,
+        motion_extent: UVec2,
+    ) -> Self {
+        let mut images = Self::new(device, view, size, motion_extent);
+        if let Some(old) = old.filter(|old| old.view == view && old.initialized) {
+            images.adapt_from(old);
+        }
+        images
+    }
+
+    fn adapt_from(&mut self, old: Images) {
+        let [a, b] = old.bloom;
+        // Resized again before a frame was drawn: the images of the size between
+        // are still empty, the history is the one they were given.
+        self.resized_bloom = old.resized_bloom.or(Some(if old.current == 0 { b } else { a }));
+        self.luminance = old.luminance;
+        self.current = old.current;
+        self.initialized = true;
     }
 }
 
@@ -1022,12 +1054,13 @@ fn draw(
     // uses the original viewport. Keep the two adaptation histories separate.
     #[cfg(target_os = "macos")]
     let images = if let Some((_, _, size)) = &early {
-        if high.as_ref().is_some_and(|h| {
+        if high.as_ref().is_none_or(|h| {
             h.view != view || h.size != *size || h.motion_extent != images.motion_extent
         }) {
-            *high = None;
+            let old = high.take();
+            *high = Some(Images::replacing(old, ctx.render_device(), view, *size, images.motion_extent));
         }
-        high.get_or_insert_with(|| Images::new(ctx.render_device(), view, *size, images.motion_extent))
+        high.as_mut().expect("reconstructed Type2 images allocated")
     } else {
         *high=None;
         images
@@ -1150,7 +1183,7 @@ fn draw(
         bloom_merge,
         &images.medium,
         &images.large,
-        &images.bloom[prev],
+        images.resized_bloom.as_ref().unwrap_or(&images.bloom[prev]),
         &images.luminance[cur],
         &images.bloom[cur],
     );
@@ -1224,6 +1257,7 @@ fn draw(
     );
     history.record(view, frame.0, images, effect, motion.is_some(), &mut ctx);
     images.current = prev;
+    images.resized_bloom = None;
     images.initialized = true;
 }
 

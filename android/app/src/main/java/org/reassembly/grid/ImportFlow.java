@@ -86,6 +86,8 @@ final class ImportFlow {
         }
         if (worker != null) {
             progressScreen(activity, "Copying the game data");
+        } else if (GridImporter.olderComplete(dataDir, manifest)) {
+            updateScreen(activity);
         } else if (GridImporter.interrupted(dataDir, manifest) && savedTree(activity) != null) {
             resumeScreen(activity);
         } else {
@@ -205,6 +207,29 @@ final class ImportFlow {
         Button choose = button(activity, row, "Choose GRID folder", v -> pick(activity));
         button(activity, row, "Close", v -> activity.finish());
         show(activity, column, choose);
+    }
+
+    /**
+     * A new version of the app uses more files than the finished import has.
+     * The game runs without them (each missing one costs its own sound or
+     * detail), so playing on is always possible.
+     */
+    private static void updateScreen(LauncherActivity activity) {
+        GridImporter.Manifest selected = GridImporter.resumeManifest(dataDir, manifest);
+        LinearLayout column = column(activity, "This version uses a few more game files");
+        text(activity, column, "About " + megabytes(GridImporter.remainingBytes(dataDir, selected))
+                + " more from your GRID folder. Only the new files are copied. Without them some "
+                + "sounds or details are missing; you can add them at a later start.");
+        LinearLayout row = row(activity, column);
+        Uri tree = savedTree(activity);
+        Button add = tree != null
+                ? button(activity, row, "Add them now", v -> run(activity, tree, false))
+                : button(activity, row, "Choose GRID folder", v -> pick(activity));
+        if (tree != null) {
+            button(activity, row, "Choose another folder", v -> pick(activity));
+        }
+        button(activity, row, "Play without them", v -> activity.startGame());
+        show(activity, column, add);
     }
 
     private static void resumeScreen(LauncherActivity activity) {

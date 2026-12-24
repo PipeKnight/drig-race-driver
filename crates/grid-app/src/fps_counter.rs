@@ -131,6 +131,43 @@ pub struct FpsCounter {
 #[derive(Component)]
 struct FpsText;
 
+/// The text's sizes, UI pixels: the largest one that finds room is used.
+const FONTS: [f32; 5] = [24., 20., 17., 14., 12.];
+/// Room for "100 FPS  100.0 ms  max 100.0" over the two sizes of the picture.
+const TEXT: Vec2 = Vec2::new(28., 2.);
+
+/// The counter's box in half screen heights, on a screen `height` UI pixels high.
+pub(crate) fn size(font: f32, height: f32) -> Vec2 {
+    // The fixed-width font: 0.6 wide, 1.2 high; the padding of `spawn`.
+    (TEXT * Vec2::new(0.6, 1.2) * font + Vec2::new(12., 4.)) * 2. / height
+}
+
+/// Where the counter stands clear of the race HUD and the touch buttons: its
+/// font and its shares of the screen from the right and the upper edge.
+pub(crate) fn place(taken: &crate::hud_layout::Taken, height: f32) -> Option<(f32, Vec2)> {
+    FONTS.into_iter().find_map(|font| Some((font, taken.free(size(font, height))?)))
+}
+
+/// Moves the counter when the race HUD is arranged anew.
+fn arrange(
+    taken: Option<Res<crate::hud_layout::Taken>>,
+    scale: Res<UiScale>,
+    windows: Query<&bevy::window::Window, With<PrimaryWindow>>,
+    mut text: Query<(&mut Node, &mut TextFont), With<FpsText>>,
+) {
+    let Some(taken) = taken else { return };
+    let Some(window) = windows.iter().next() else { return };
+    if !taken.is_changed() && !scale.is_changed() {
+        return;
+    }
+    let Some((font, at)) = place(&taken, window.height() / scale.0) else { return };
+    for (mut node, mut text) in &mut text {
+        node.right = percent(at.x * 100.);
+        node.top = percent(at.y * 100.);
+        text.font_size = FontSize::Px(font);
+    }
+}
+
 fn spawn(
     mut commands: Commands,
     camera: Query<Entity, With<crate::ViewerCamera>>,
@@ -140,9 +177,7 @@ fn spawn(
         return;
     };
     *done = true;
-    // Right edge under the original-look HUD's race position (F383) and
-    // above its dial; the top centre holds the Drift Battle score panel and
-    // the P11 II / CENTRE buttons (a phone render showed the overlap).
+    // Its place without a race HUD; [`arrange`] finds the free one beside it.
     commands.spawn((
         FpsText,
         Node {
@@ -299,7 +334,8 @@ pub fn install(app: &mut App, shown: bool) {
         reported_setup: None,
         unfocused: 0,
     })
-    .add_systems(Update, (spawn, update).chain());
+    .add_systems(Update, (spawn, update).chain())
+    .add_systems(PostUpdate, arrange.before(bevy::ui::UiSystems::Layout));
     // Diagnostic frame cap (docs/AUDIO_RESEARCH.md 8): GRID_FRAME_CAP_HZ=20
     // sleeps at the end of each frame so a slow device's frame rate can be
     // reproduced on the desktop. Off by default.

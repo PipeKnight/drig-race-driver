@@ -128,6 +128,9 @@ Words without a screen row (`GRID_PERF_TEST`, `[diagnostics] perf_test`, `androi
 | `lean` | all of: `msaa_off`, `light_shadows`, `small_casters`, `far_props`, `reflections`, `hard_shadows`, `local_lights`, `tiny_shadows` | the ceiling of the mobile cuts; adds to the other words in any order |
 | `no_reflections` | `reflections` + `env_maps` | every reflection path off |
 
+`GRID_HIDE_MATERIALS=crowd,mapped` (a build with dev-tools; on the phone an `env` line in `bench-args.txt`) hides every mesh with one of the named materials,
+for finding the draw that costs time or hangs the GPU: `crowd`, `mapped` (ornaments), `raw`, `front`, `track`, `decal`, `cards` (trees), `smoke`, `skids`, `cloth`, `standard`.
+
 Not added:
 
 - **HDR off:** the phone already renders without HDR (section 1).

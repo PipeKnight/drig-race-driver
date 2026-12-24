@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1798](F1798.md) | 2026-12-24 | Phone display: buttons over the bars, FPS counter, cutout; collision sounds on Android; pale tyre walls and the brightness dips |
 | [F1797](F1797.md) | 2026-12-24 | The headwind lifts a loose bonnet and tears it off |
 | [F1796](F1796.md) | 2026-12-24 | Drawn wheels follow the original's limits |
 | [F1795](F1795.md) | 2026-12-24 | A slow first start shows Loading instead of a plain brown window |

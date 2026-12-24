@@ -203,6 +203,10 @@ pub struct TiltReading(pub Arc<Mutex<Option<[f32; 3]>>>);
 pub struct Mobile {
     /// Every zone of the player's layout, live or not.
     placed: Vec<Placed>,
+    /// What the screen does not show, and its aspect.
+    safe: (crate::safe_area::SafeArea, f32),
+    /// How far `placed` stands in from the left and the right side.
+    sides: (f32, f32),
     setup: Setup,
     /// The zones on the screen are those of `placed`.
     drawn: bool,
@@ -229,6 +233,8 @@ impl Mobile {
         let tilt = if let Steering::Tilt(settings) = setup.steering { Some(Tilt::new(settings)) } else { None };
         Self {
             placed: placed(setup.steering, &setup.changes, setup.mirrored),
+            safe: Default::default(),
+            sides: (0., 0.),
             setup,
             drawn: false,
             editing: false,
@@ -251,10 +257,31 @@ impl Mobile {
         let new = Setup { steering: self.setup.steering, ..new };
         if new != self.setup {
             self.setup = new;
-            self.placed = placed(new.steering, &new.changes, new.mirrored);
+            self.place();
             self.drawn = false;
             self.fingers.feel = new.feel;
             self.fingers.clear();
+        }
+    }
+
+    /// Moves the buttons in from the sides, as little as it takes for all
+    /// pictures to clear the camera cutout and the rounded corners.
+    pub fn keep_clear(&mut self, safe: &crate::safe_area::SafeArea, aspect: f32) {
+        self.safe = (safe.clone(), aspect);
+        self.place();
+        self.drawn = false;
+    }
+
+    fn place(&mut self) {
+        let new = &self.setup;
+        let own = placed(new.steering, &new.changes, new.mirrored);
+        let (safe, aspect) = &self.safe;
+        self.sides = safe.sides(*aspect, |sides| {
+            own.iter().map(|p| touch_art::place(p.zone.button, &within(&p.zone.rect, sides), *aspect)).collect()
+        });
+        self.placed = own;
+        for p in &mut self.placed {
+            p.zone.rect = within(&p.zone.rect, self.sides);
         }
     }
 
@@ -291,6 +318,12 @@ impl Mobile {
     }
 }
 
+/// A zone on a screen narrower by these shares at the left and the right.
+fn within(r: &Rect, (left, right): (f32, f32)) -> Rect {
+    let x = |x: f32| left + x * (1. - left - right);
+    Rect { x0: x(r.x0), x1: x(r.x1), ..*r }
+}
+
 /// `PreUpdate`, before `input::sample`: the frame's layer, held zones,
 /// re-centre edge and tilt value.
 #[allow(clippy::too_many_arguments)]
@@ -307,6 +340,7 @@ fn update(
     time: Res<Time<Real>>,
     pads: Query<(), (With<crate::input::PlayerPad>, With<Gamepad>)>,
     covered: Option<Res<crate::text_layers::Covered>>,
+    safe: Option<Res<crate::safe_area::SafeArea>>,
     mut driven: Local<f32>,
 ) {
     // Bevy keeps a touch that ends while another app is in front.
@@ -334,6 +368,12 @@ fn update(
     let layer = if menu { Layer::Menu } else { Layer::Drive };
     let window = window.iter().next();
     let size = window.map(|w| Vec2::new(w.width(), w.height())).filter(|s| s.min_element() > 0.);
+    if let (Some(safe), Some(size)) = (safe, size)
+        && mobile.safe != (safe.clone(), size.x / size.y)
+    {
+        mobile.keep_clear(&safe, size.x / size.y);
+        log_line!("touch_layout sides={:?} aspect={:.3}", mobile.sides, size.x / size.y);
+    }
     let (mut down, mut lifted) = (Vec::new(), Vec::new());
     if let (Some(touches), Some(size)) = (touches.as_ref(), size) {
         let touch = |t: &bevy::input::touch::Touch| {
@@ -367,6 +407,11 @@ fn update(
     if changed || unfocused || mobile.off {
         mobile.fingers.clear();
         lifted.clear();
+    }
+    // The strip at a side that the buttons keep clear of belongs to them.
+    let (left, right) = mobile.sides;
+    for touch in down.iter_mut().chain(&mut lifted) {
+        touch.at.0 = touch.at.0.clamp(left, 1. - right);
     }
     down.retain(|t| !mobile.blocked.contains(&t.id) && !mobile.off);
     mobile.layer = layer;
@@ -448,6 +493,12 @@ const SLIDER: f32 = 0.10;
 /// The tilt steering's bar: above VIEW and LOOK, clear of HAND.
 const TILT_BAR: Rect = Rect { x0: 0.39, y0: 0.79, x1: 0.61, y1: 0.84 };
 
+/// Below the race HUD and the pause menu; over the letterbox bars while a
+/// screen shows them, like the menu's own rows.
+fn button_z(bars: bool) -> i32 {
+    if bars { crate::transition::BARS_Z + 1 } else { -1 }
+}
+
 fn spawn(
     mut commands: Commands,
     camera: Query<Entity, With<crate::ViewerCamera>>,
@@ -480,8 +531,7 @@ fn spawn(
                     align_items: AlignItems::Center,
                     ..default()
                 },
-                // Below the race HUD and the pause menu.
-                GlobalZIndex(-1),
+                GlobalZIndex(button_z(false)),
                 Visibility::Hidden,
                 UiTargetCamera(camera),
             ))
@@ -526,7 +576,8 @@ fn present(
     arts: Option<ResMut<Assets<ButtonArt>>>,
     time: Res<Time<Real>>,
     window: Query<&Window, With<PrimaryWindow>>,
-    mut zones: Query<(&ZoneNode, &mut Visibility)>,
+    borders: Option<Res<crate::transition::Borders>>,
+    mut zones: Query<(&ZoneNode, &mut Visibility, &mut GlobalZIndex)>,
     pictures: Query<(&ZoneArt, &MaterialNode<ButtonArt>)>,
     mut bar: Query<(&MaterialNode<ButtonArt>, &mut Visibility), (With<SteerBar>, Without<ZoneNode>)>,
     mut slider: Query<
@@ -537,7 +588,9 @@ fn present(
     let Some(mut arts) = arts else { return };
     let visible = |show: bool| if show { Visibility::Inherited } else { Visibility::Hidden };
     let drag = mobile.fingers.drag().filter(|_| !mobile.off);
-    for (node, mut visibility) in &mut zones {
+    let height = GlobalZIndex(button_z(borders.is_some_and(|b| !b.off())));
+    for (node, mut visibility, mut z) in &mut zones {
+        z.set_if_neq(height);
         // The old zones of this frame may outlast a shorter new layout.
         let Some(placed) = mobile.placed.get(node.0) else { continue };
         visibility.set_if_neq(visible(!mobile.off && shown(&placed.zone, mobile.layer, mobile.manual)));
@@ -611,6 +664,7 @@ pub fn install(app: &mut App, setup: Setup, pad_takeover: bool) {
     let mut mobile = Mobile::new(setup);
     mobile.pad_takeover = pad_takeover;
     touch_art::install(app);
+    crate::safe_area::install(app);
     app.insert_resource(mobile)
         .add_systems(
             PreUpdate,
@@ -636,6 +690,15 @@ mod tests {
 
     const TILT: tilt::Settings = tilt::Settings { max_angle: 30., neutral: None, smoothing: 0.05 };
     const ALL: [Steering; 4] = [Steering::Tilt(TILT), Steering::Drag, Steering::Buttons, Steering::Stick];
+
+    /// The bars on the menu screens cover 15 % of the height at the bottom,
+    /// where the lower buttons are.
+    #[test]
+    fn the_letterbox_bars_do_not_cover_the_menu_buttons() {
+        let bar = 1. - crate::transition::bar_shares(0.).1;
+        assert!(ALL.map(layout).iter().flatten().any(|z| z.layer == Layer::Menu && z.rect.y1 > bar));
+        assert!(button_z(true) > crate::transition::BARS_Z && button_z(false) < 0);
+    }
 
     #[test]
     fn zones_lie_on_screen_and_do_not_overlap_within_a_layer() {

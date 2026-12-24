@@ -385,6 +385,7 @@ pub fn quiet_samples() -> bool {
 }
 
 pub fn install(app: &mut App) {
+    crate::hide_materials::install(app);
     let mut test = PerfTest { base: base_for(crate::mobile::enabled()), ..default() };
     // Diagnostics `perf_test` (settings) or GRID_PERF_TEST: auto, or the
     // parts to turn off, e.g. shadows,foliage (names as in the label). The

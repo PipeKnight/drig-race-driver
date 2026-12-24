@@ -362,6 +362,12 @@ final class GridImporter {
         return manifest.version.equals(installedVersion(dataDir));
     }
 
+    /** An import for another version of this app was finished; the game can run with it. */
+    static boolean olderComplete(File dataDir, Manifest manifest) {
+        String installed = installedVersion(dataDir);
+        return installed != null && !installed.isEmpty() && !manifest.version.equals(installed);
+    }
+
     /** An import was started and not finished (the launcher offers to continue). */
     static boolean interrupted(File dataDir, Manifest manifest) {
         return new File(dataDir, JOURNAL).isFile() && !upToDate(dataDir, manifest);
@@ -423,8 +429,10 @@ final class GridImporter {
         if (!grid.isDirectory() && !grid.mkdirs()) {
             throw new IOException("cannot create " + grid);
         }
+        // The marker of an older complete import stays: files are only added or
+        // replaced whole, so the game still runs with them if this one stops.
         File marker = new File(dataDir, MARKER);
-        if (marker.exists() && !marker.delete()) {
+        if (upToDate(dataDir, manifest) && !marker.delete()) {
             throw new IOException("cannot delete " + marker);
         }
         Map<String, String> done = journal(dataDir);

@@ -152,3 +152,62 @@ pub(crate) fn install_race_audio(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A phone has only the files of the import list, so the races it offers
+    /// may load no other sound file. v0.1.4 went out without the track props'
+    /// bank on the list and was silent in every collision; the race that
+    /// checked the list had run with the sound off.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn the_phones_races_load_only_sounds_on_its_import_list() {
+        let list = include_str!("../../../android/app/src/main/assets/grid-import/import.txt");
+        let listed: std::collections::HashSet<String> =
+            list.lines().filter_map(|line| line.split('\t').nth(2)).map(str::to_ascii_lowercase).collect();
+        let work = move || {
+            let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+            for (route, car) in [("tracks/europe/donington/route_0", "lac"), ("tracks/usa/washington/route_0", "vip")] {
+                // The speech needs a field of opponents or a drift event.
+                for discipline in [None, Some("drift_battle".to_owned())] {
+                    let mut app = App::new();
+                    app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default(), bevy::audio::AudioPlugin::default()));
+                    let field = Field { models: vec![CarModel::new(car).unwrap()], car_model: vec![0] };
+                    let driving = Driving {
+                        shown: default(),
+                        runtime: grid_tools::source_vehicle::Runtime::lacetti(&root, "slot_00", 200_679).unwrap(),
+                        geometry: None,
+                        paused: false,
+                        failure: None,
+                        notices: Vec::new(),
+                        scripted_ticks: None,
+                        scripted: default(),
+                        handbrake_from: None,
+                        last_controls: None,
+                        segment: 0,
+                        started: std::time::Instant::now(),
+                        opponents: None,
+                        auto_reset: default(),
+                        reset_line: None,
+                        reset_tracker: None,
+                    };
+                    let profile = settings::Settings { discipline, ..default() };
+                    let (_, asked) = grid_formats::game_fs::recorded(|| {
+                        install_race_audio(&mut app, &root, &Route::new(route).unwrap(), &field, &driving, &profile, &[], 0);
+                    });
+                    assert!(app.world().contains_resource::<collision_sound::PropSounds>(), "no collision sounds: {route}");
+                    let mut files: Vec<_> = asked.iter().filter(|p| grid_formats::game_fs::is_file(p)).collect();
+                    files.sort();
+                    files.dedup();
+                    let names = files.iter().filter_map(|p| p.strip_prefix(&root).ok()).map(|p| p.to_string_lossy().replace('\\', "/"));
+                    let (known, missing): (Vec<_>, Vec<_>) = names.partition(|n| listed.contains(&n.to_ascii_lowercase()));
+                    assert!(known.len() > 15, "{known:?}");
+                    assert!(missing.is_empty(), "not on the import list (tools/push_android_data.ps1): {missing:?}");
+                }
+            }
+        };
+        std::thread::Builder::new().stack_size(16 << 20).spawn(work).unwrap().join().unwrap();
+    }
+}

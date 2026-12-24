@@ -178,6 +178,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\android_release_key.ps
 
 **Requirements:** Android 12 (API 31) or newer, and a 64-bit ARM phone (arm64-v8a only; no 32-bit ARM, no x86). The GPU needs OpenGL ES 3.0 (manifest), and the game renders through Vulkan.
 
+**Every phone check runs at least once with the sound on** (owner's coordinator, 24 December 2026): the bench's `GRID_AUDIO=off` opens no sound file, so a file missing from the import list does not show. Read the log for `unavailable`, `missing` and `os error`, and listen for engines, tyres, a collision and the menu. For flicker and brightness, record the race (`adb shell screenrecord`) and measure the file with `tools/video_brightness.py` (PyAV 19.1.0, NumPy 2.5.5); recordings stay under `local/`. Two tests watch the list itself: `the_phones_import_list_has_the_collision_sounds` (needs no game files) and `the_phones_races_load_only_sounds_on_its_import_list` (full gate).
+
 **Phone checklist (owner; nothing below has run on a phone yet):**
 1. Uninstall any earlier DRIG or GRID Reassembly build (debug-signed builds have another key).
 2. Copy `DRIG-vX.Y.Z-android-arm64.apk` to the phone and install it ("Installing the APK yourself" below).
@@ -208,7 +210,7 @@ Requirements: Android 12 (API 31) or newer and a 64-bit ARM phone; all three own
 
 ## Frame rate
 
-**Counter.** `[osd] fps` (default `on` on Android, `off` on the desktop, where F9 toggles it) shows `NN FPS  M ms  max W` at the right edge under the race position (since F418; it was at the top centre, where the Drift Battle score panel now sits): frames per second, the mean frame time and the worst frame of the last second. While it is on, the app logs once per second (logcat and `Download/GRID-Reassembly/log-*.txt`):
+**Counter.** `[osd] fps` (default `on` on Android, `off` on the desktop, where F9 toggles it) shows `NN FPS  M ms  max W` in the free place nearest to the upper right corner, clear of the race HUD and the touch buttons, smaller if needed (`fps_counter.rs` `place`; before that at the right edge under the race position since F418, where it covered the place on phones): frames per second, the mean frame time and the worst frame of the last second. While it is on, the app logs once per second (logcat and `Download/GRID-Reassembly/log-*.txt`):
 
 ```
 frame_stats fps=59.1 avg_ms=16.92 max_ms=18.49 frames=60 sim_ticks_per_s=63.1
@@ -318,6 +320,8 @@ Drag and stick reach the game like a pad's stick, so its dead zone and saturatio
 | II | at the top, right of the middle, which belongs to the HUD's messages | Pause (opens the pause menu; in the menu it goes back one step) |
 | CENTRE | at the top, left of the middle, only with tilt | re-centre the tilt neutral |
 | VIEW / LOOK | bottom centre; without tilt VIEW is at the top, left of the middle | Change View; Look Back while held |
+
+**Camera cutout and rounded corners** (row 647, `safe_area.rs`). With targetSdk 36 the window lies under them from Android 15 on. `MainActivity` sends the cutouts and the corner radii whenever the window insets change, also when the phone is turned round (log line `safe_area`). The race HUD keeps at least that distance from the sides, and from the top and bottom, whatever its margins are. The buttons move in from a side only as far as it takes until every picture shows (at most 12 % of the width; log line `touch_layout sides=`); a finger in the strip beside them still presses them. `GRID_SAFE_AREA=x0,y0,x1,y1;...|r,r,r,r` (shares of the window, radii as shares of its height) sets one on a desktop. The editor shows the layout without this shift.
 
 **Pedals** (row 587, `touch_fingers.rs`; the rules follow the touch controls of GT3 Revisited, no code of theirs is used):
 

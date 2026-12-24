@@ -330,6 +330,27 @@ public class GridImporterTest {
         assertNull(GridImporter.installedVersion(data));
     }
 
+    /** A new version's extra files are optional: the older import stays playable until they are in. */
+    @Test
+    public void anOlderCompleteImportStaysPlayableWhileNewFilesAreAdded() throws Exception {
+        File data = temp.newFolder("data");
+        FileTree tree = new FileTree(copyGame(temp.newFolder("picked"), false));
+        assertFalse(GridImporter.olderComplete(data, manifest("v1")));
+        GridImporter.copy(GridImporter.locate(tree), manifest("v1"), data, false, NO_PROGRESS);
+        assertFalse(GridImporter.olderComplete(data, manifest("v1")));
+        GridImporter.finish(data, manifest("v1"), SETTINGS);
+        assertFalse(GridImporter.olderComplete(data, manifest("v1")));
+        assertTrue(GridImporter.olderComplete(data, manifest("v2")));
+
+        tree.opened.clear();
+        GridImporter.copy(GridImporter.locate(tree), manifest("v2"), data, false, NO_PROGRESS);
+        assertTrue("files already there are not copied again", tree.opened.isEmpty());
+        assertTrue(GridImporter.olderComplete(data, manifest("v2")));
+        GridImporter.finish(data, manifest("v2"), SETTINGS);
+        assertTrue(GridImporter.upToDate(data, manifest("v2")));
+        assertFalse(GridImporter.olderComplete(data, manifest("v2")));
+    }
+
     private static GridImporter.Manifest committed() throws Exception {
         File asset = new File("src/main/assets/grid-import/import.txt");
         try (java.io.Reader reader = new java.io.InputStreamReader(

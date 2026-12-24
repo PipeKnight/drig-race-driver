@@ -497,11 +497,13 @@ struct CarDot(usize);
 
 pub(crate) fn install(app: &mut App, touge: Option<crate::touge_event::Format>) {
     crate::text_layers::install(app);
+    crate::safe_area::install(app);
     let osd = app.world().contains_resource::<crate::osd_scene::Installed>();
     app.insert_resource(Active)
         .insert_resource(HudState { touge, ..default() })
         .init_resource::<HudView>()
         .init_resource::<crate::hud_layout::Places>()
+        .init_resource::<crate::hud_layout::Taken>()
         .add_systems(FixedUpdate, tick.after(crate::drive_tick));
     let frame = frame.after(crate::flashback::update).after(crate::pause_menu::update).after(crate::post_race::update);
     if osd {

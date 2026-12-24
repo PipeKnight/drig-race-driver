@@ -37,7 +37,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Component, Path, PathBuf},
-    sync::OnceLock,
+    sync::{Mutex, OnceLock, atomic::{AtomicBool, Ordering}},
 };
 
 /// One mods folder applied over one installation root.
@@ -414,9 +414,30 @@ pub fn overlay() -> Option<&'static Overlay> {
     OVERLAY.get()
 }
 
+static RECORDING: AtomicBool = AtomicBool::new(false);
+static ASKED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Every path that `work` asked [`resolve`] for, on any thread: for tests that
+/// compare the player's files with a list. One at a time per process.
+pub fn recorded<T>(work: impl FnOnce() -> T) -> (T, Vec<PathBuf>) {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let take = || std::mem::take(&mut *ASKED.lock().unwrap_or_else(|e| e.into_inner()));
+    take();
+    RECORDING.store(true, Ordering::Relaxed);
+    let out = work();
+    RECORDING.store(false, Ordering::Relaxed);
+    (out, take())
+}
+
 /// The file to read for `path`: the mod file that shadows it, else `path`,
 /// else (on a case-sensitive filesystem) its spelling on disk.
 pub fn resolve(path: &Path) -> Cow<'_, Path> {
+    if RECORDING.load(Ordering::Relaxed)
+        && let Ok(mut asked) = ASKED.lock()
+    {
+        asked.push(path.to_path_buf());
+    }
     if let Some(found) = OVERLAY.get().and_then(|o| o.lookup(path)) {
         return Cow::Owned(found.to_path_buf());
     }

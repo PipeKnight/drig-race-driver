@@ -3,13 +3,16 @@ package org.reassembly.grid;
 import android.app.GameManager;
 import android.app.GameState;
 import android.content.Intent;
+import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
 import android.os.Process;
 import android.util.Log;
+import android.view.DisplayCutout;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.RoundedCorner;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
@@ -40,12 +43,49 @@ public class MainActivity extends GameActivity {
         RelaunchActivity.gameStartedInThisProcess = true;
         alive = true;
         super.onCreate(savedInstanceState);
+        getWindow().getDecorView().setOnApplyWindowInsetsListener((view, insets) -> {
+            sendSafeArea(insets);
+            return view.onApplyWindowInsets(insets);
+        });
         // A lap has no touch input yet (P11); keep the screen on while driving.
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     OnBackInvokedDispatcher.PRIORITY_DEFAULT, pads::backInvoked);
         }
+    }
+
+    private static native void nativeSafeArea(String text);
+
+    /**
+     * Tells the game where the camera cutout and the rounded corners are
+     * (safe_area.rs), at the start and whenever the phone is turned round:
+     * cutouts as shares of the window, then the corners' radii as shares of
+     * its height. A window that the system keeps beside the cutout has none.
+     */
+    private void sendSafeArea(WindowInsets insets) {
+        Rect window = getWindowManager().getCurrentWindowMetrics().getBounds();
+        float width = Math.max(1, window.width());
+        float height = Math.max(1, window.height());
+        StringBuilder text = new StringBuilder();
+        DisplayCutout cutout = insets.getDisplayCutout();
+        if (cutout != null) {
+            for (Rect hole : cutout.getBoundingRects()) {
+                text.append(share(hole.left, width)).append(',').append(share(hole.top, height)).append(',')
+                        .append(share(hole.right, width)).append(',').append(share(hole.bottom, height)).append(';');
+            }
+        }
+        int[] corners = {RoundedCorner.POSITION_TOP_LEFT, RoundedCorner.POSITION_TOP_RIGHT,
+                RoundedCorner.POSITION_BOTTOM_RIGHT, RoundedCorner.POSITION_BOTTOM_LEFT};
+        for (int i = 0; i < corners.length; i++) {
+            RoundedCorner corner = insets.getRoundedCorner(corners[i]);
+            text.append(i == 0 ? '|' : ',').append(share(corner != null ? corner.getRadius() : 0, height));
+        }
+        nativeSafeArea(text.toString());
+    }
+
+    private static float share(int pixels, float of) {
+        return Math.max(0f, Math.min(1f, pixels / of));
     }
 
     @Override

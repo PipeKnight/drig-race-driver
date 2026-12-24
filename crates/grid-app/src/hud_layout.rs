@@ -169,19 +169,23 @@ impl Default for HudLayout {
 struct Edges {
     x: Option<f32>,
     y: Option<f32>,
+    /// What a cutout or a rounded corner takes: never less than this.
+    keep: Vec2,
 }
 
 impl Edges {
-    fn of(layout: HudLayout, aspect: f32) -> Self {
-        let share = |m: Margin, size: f32| match m {
-            Margin::Original => None,
-            Margin::Percent(p) => Some(f32::from(p) / 100. * size),
+    fn of(layout: HudLayout, aspect: f32, side: f32, keep: Vec2) -> Self {
+        let share = |m: Margin, size: f32, own: f32, keep: f32| match m {
+            Margin::Original => (keep > own).then_some(keep),
+            Margin::Percent(p) => Some((f32::from(p) / 100. * size).max(keep)),
         };
-        Self { x: share(layout.margin_x, 2. * aspect), y: share(layout.margin_y, 2.) }
+        let (side, end) = (aspect - POSITION[2] - side, 1. - POSITION[3]);
+        Self { x: share(layout.margin_x, 2. * aspect, side, keep.x), y: share(layout.margin_y, 2., end, keep.y), keep }
     }
 
     fn times(self, x: f32, y: f32) -> Self {
-        Self { x: self.x.map(|v| v * x), y: self.y.map(|v| v * y) }
+        let less = |v: Option<f32>, keep: f32, by: f32| v.map(|v| keep + (v - keep) * by);
+        Self { x: less(self.x, self.keep.x, x), y: less(self.y, self.keep.y, y), keep: self.keep }
     }
 
     fn less(self) -> Self {
@@ -189,9 +193,9 @@ impl Edges {
         self.times(share, share)
     }
 
-    /// The largest chosen distance; nothing can give way at 0.
+    /// The most that can give way; nothing can at 0.
     fn largest(self) -> f32 {
-        self.x.unwrap_or(0.).max(self.y.unwrap_or(0.))
+        self.x.map_or(0., |x| x - self.keep.x).max(self.y.map_or(0., |y| y - self.keep.y))
     }
 }
 
@@ -312,15 +316,64 @@ impl Places {
     }
 }
 
+/// What stands on the race screen now, groups and touch buttons, and the
+/// screen's aspect: for things that look for a free place ([`Taken::free`]).
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct Taken {
+    boxes: Vec<Box4>,
+    aspect: f32,
+    keep: Vec2,
+}
+
+impl Taken {
+    fn new(places: &[Place; GROUPS], shown: Shown, aspect: f32, side: f32, buttons: Option<&[Button]>, keep: Vec2) -> Self {
+        let mut all = boxes(shown);
+        // Without touch buttons the damage list stands beside the dial.
+        if buttons.is_some() {
+            all.push((Group::Damage, damage(aspect)));
+        }
+        let groups = all.into_iter().map(|(g, b)| on_screen(places[g as usize], g, b, aspect, side));
+        let buttons = buttons.unwrap_or_default().iter().map(|b| on_layout(b, aspect));
+        Self { boxes: groups.chain(buttons).collect(), aspect, keep }
+    }
+
+    /// The free place for a box of `size` (half screen heights) that is
+    /// nearest to the upper right corner, height counting more than width:
+    /// its distances from the right and the upper edge in shares of the
+    /// screen. `None` where it fits nowhere in the upper half.
+    pub fn free(&self, size: Vec2) -> Option<Vec2> {
+        if self.boxes.is_empty() {
+            return None;
+        }
+        let (right, top) = (self.aspect - self.keep.x.max(GAP), 1. - self.keep.y.max(GAP));
+        // A free box can always slide right or up until it touches something.
+        let rights = self.boxes.iter().map(|b| b[0] - GAP).chain([right]);
+        let tops: Vec<f32> = self.boxes.iter().map(|b| b[1] - GAP).chain([top]).collect();
+        let spot = |(right, top): (f32, f32)| [right - size.x, top - size.y, right, top];
+        let fits = |b: &Box4| {
+            b[0] >= -self.aspect && b[1] >= 0. && b[2] <= right && b[3] <= top && !self.boxes.iter().any(|c| meet(b, c))
+        };
+        let far = |b: &Box4| (self.aspect - b[2]) + 3. * (1. - b[3]);
+        rights
+            .flat_map(|r| tops.iter().map(move |t| (r, *t)))
+            .map(spot)
+            .filter(fits)
+            .min_by(|b, c| far(b).total_cmp(&far(c)))
+            .map(|b| Vec2::new((1. - b[2] / self.aspect) / 2., (1. - b[3]) / 2.))
+    }
+}
+
 /// What the last places are for; the `f32` is the screen's aspect.
-type Arranged = (HudLayout, Shown, f32, Option<Vec<Button>>);
+type Arranged = (HudLayout, Shown, f32, Option<Vec<Button>>, Vec2);
 
 /// Sets [`Places`] for the options, the window and the touch buttons.
 pub fn arrange(
     view: Res<crate::race_hud::HudView>,
     osd: Option<Res<crate::osd_scene::Osd>>,
     mobile: Option<Res<crate::touch_controls::Mobile>>,
+    safe: Option<Res<crate::safe_area::SafeArea>>,
     mut now: ResMut<Places>,
+    mut taken: ResMut<Taken>,
     mut last: Local<Option<Arranged>>,
 ) {
     let Some(aspect) = osd.and_then(|osd| osd.aspect()) else {
@@ -337,13 +390,15 @@ pub fn arrange(
         },
         long_laps: view.lap.total.is_some_and(|n| n >= 10),
     };
-    let wanted = Some((view.layout, shown, aspect, buttons));
+    let keep = safe.map_or(Vec2::ZERO, |safe| safe.keep(aspect));
+    let wanted = Some((view.layout, shown, aspect, buttons, keep));
     if *last == wanted {
         return;
     }
     *last = wanted;
     let buttons = last.as_ref().and_then(|l| l.3.as_deref());
-    now.0 = places(view.layout, shown, aspect, side_shift(aspect), buttons);
+    now.0 = places_within(view.layout, shown, aspect, side_shift(aspect), buttons, keep);
+    *taken = Taken::new(&now.0, shown, aspect, side_shift(aspect), buttons, keep);
     println!("osd_layout {:?} aspect={aspect:.3} dial={:?}", view.layout, now.0[Group::Dial as usize]);
 }
 
@@ -361,9 +416,10 @@ const SMALL: f32 = 0.6;
 
 /// The places of all groups (indexed by `Group as usize`) for a screen of
 /// `aspect`; `side` is its [`side_shift`]. `buttons` are the touch controls,
-/// `None` without them.
-pub fn places(layout: HudLayout, shown: Shown, aspect: f32, side: f32, buttons: Option<&[Button]>) -> [Place; GROUPS] {
-    let screen = Screen { shown, aspect, side };
+/// `None` without them. `keep` is the least distance from the sides and from
+/// the top and bottom ([`crate::safe_area::SafeArea::keep`]).
+pub fn places_within(layout: HudLayout, shown: Shown, aspect: f32, side: f32, buttons: Option<&[Button]>, keep: Vec2) -> [Place; GROUPS] {
+    let screen = Screen { shown, aspect, side, keep };
     let (mut scale, mut margin) = screen.fit(layout);
     let Some(buttons) = buttons else {
         return screen.corners(scale, margin);
@@ -474,6 +530,7 @@ struct Screen {
     shown: Shown,
     aspect: f32,
     side: f32,
+    keep: Vec2,
 }
 
 impl Screen {
@@ -534,7 +591,7 @@ impl Screen {
                 })
             })
         };
-        let (wanted, chosen) = (f32::from(layout.scale) / 100., Edges::of(layout, self.aspect));
+        let (wanted, chosen) = (f32::from(layout.scale) / 100., Edges::of(layout, self.aspect, self.side, self.keep));
         let least = wanted.min(1.);
         let mut margin = chosen;
         if !clear(least, chosen) {
@@ -675,6 +732,11 @@ impl Phone {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn places(layout: HudLayout, shown: Shown, aspect: f32, side: f32, buttons: Option<&[Button]>) -> [Place; GROUPS] {
+        places_within(layout, shown, aspect, side, buttons, Vec2::ZERO)
+    }
+
     const ASPECTS: [f32; 6] = [5. / 4., 4. / 3., 16. / 10., 16. / 9., 20. / 9., 21. / 9.];
 
     /// The steps of a margin's row, and one it is on with `Original`.
@@ -890,6 +952,78 @@ mod tests {
                 }
                 println!("{aspect:.2} mirrored={mirrored} manual={manual} least at 100 % {least:.2?} {steering:?}");
                 assert!(least[Group::Dial as usize] >= 0.5 && least[Group::Minimap as usize] >= 0.55, "{least:?}");
+            }
+        }
+    }
+
+    /// Row 647: neither the HUD nor a button lies under the camera or in a
+    /// rounded corner, on either side, at every margin; nothing overlaps.
+    #[test]
+    fn nothing_lies_under_a_cutout_or_in_a_rounded_corner() {
+        use crate::{safe_area::SafeArea, touch_controls::{Mobile, Setup, Steering}};
+        let tilt = crate::tilt::Settings { max_angle: 30., neutral: None, smoothing: 0.05 };
+        let modes = [Steering::Tilt(tilt), Steering::Drag, Steering::Buttons, Steering::Stick];
+        let holes = ["0,0.45,0.045,0.55", "0.955,0.45,1,0.55", "0,0.3,0.035,0.7", "0,0.02,0.05,0.14"];
+        for (steering, hole) in modes.into_iter().flat_map(|s| holes.map(|h| (s, h))) {
+            let safe = SafeArea::parse(&format!("{hole}|0.12,0.12,0.12,0.12")).unwrap();
+            for (mirrored, aspect) in [false, true].into_iter().flat_map(|m| [19.5 / 9., 20. / 9.].map(|a| (m, a))) {
+                let mut mobile = Mobile::new(Setup { mirrored, ..steering.into() });
+                mobile.manual = true;
+                mobile.keep_clear(&safe, aspect);
+                let buttons = mobile.buttons(aspect);
+                let keep = safe.keep(aspect);
+                let what = format!("{steering:?} {hole} mirrored={mirrored} {aspect}");
+                assert!(buttons.iter().all(|b| safe.shows(b, aspect)), "{buttons:.3?} {what}");
+                let pictures: Vec<_> = buttons.iter().map(|b| on_layout(b, aspect)).collect();
+                for margin in [Margin::Original, Margin::Percent(0), Margin::Percent(2), Margin::Percent(20)] {
+                    for (middle, scale) in EVENTS.into_iter().flat_map(|m| [50, 100, 150].map(|s| (m, s))) {
+                        let shown = Shown { middle, long_laps: true };
+                        let layout = HudLayout { scale, margin_x: margin, margin_y: margin };
+                        let p = places_within(layout, shown, aspect, side_shift(aspect), Some(&buttons), keep);
+                        for (g, b) in boxes(shown) {
+                            // The combo's title stands at the edge, in the middle.
+                            if g == Group::Top {
+                                continue;
+                            }
+                            let b = placed(&p, g, b, aspect);
+                            assert!(b[0] >= keep.x - aspect - 1e-4 && b[2] <= aspect - keep.x + 1e-4, "{g:?} {b:.3?} {margin:?} {scale} {what}");
+                            assert!(b[1] >= keep.y - 1.0001 && b[3] <= 1.0001 - keep.y, "{g:?} {b:.3?} {margin:?} {scale} {what}");
+                            assert!(!pictures.iter().any(|c| meet(&b, c)), "{g:?} on a button {margin:?} {scale} {what}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The FPS counter finds a free place in the upper half on every screen,
+    /// with and without touch buttons (row "The FPS counter ...").
+    #[test]
+    fn the_fps_counter_stands_on_nothing() {
+        use crate::touch_controls::{Mobile, Setup, Steering};
+        let tilt = crate::tilt::Settings { max_angle: 30., neutral: None, smoothing: 0.05 };
+        let modes = [Some(Steering::Tilt(tilt)), Some(Steering::Drag), Some(Steering::Buttons), Some(Steering::Stick), None];
+        for (steering, mirrored) in modes.into_iter().flat_map(|s| [(s, false), (s, true)]) {
+            for aspect in [4. / 3., 16. / 9., 19.5 / 9., 20. / 9.] {
+                let mobile = steering.map(|s| Mobile::new(Setup { mirrored, ..s.into() }));
+                let buttons = mobile.map(|m| m.buttons(aspect));
+                for (middle, scale) in EVENTS.into_iter().flat_map(|m| [50, 100, 150].map(|s| (m, s))) {
+                    let shown = Shown { middle, long_laps: true };
+                    let layout = HudLayout { scale, ..Default::default() };
+                    let side = side_shift(aspect);
+                    let p = places(layout, shown, aspect, side, buttons.as_deref());
+                    let taken = Taken::new(&p, shown, aspect, side, buttons.as_deref(), Vec2::ZERO);
+                    let what = format!("{steering:?} mirrored={mirrored} {aspect} {shown:?} {scale}");
+                    let (font, at) = crate::fps_counter::place(&taken, 720.).unwrap_or_else(|| panic!("no place: {what}"));
+                    let size = crate::fps_counter::size(font, 720.);
+                    let (right, top) = (aspect * (1. - 2. * at.x), 1. - 2. * at.y);
+                    let own = [right - size.x, top - size.y, right, top];
+                    assert!(own[0] >= -aspect && own[2] <= aspect && own[1] >= 0. && own[3] <= 1., "{own:?} {what}");
+                    assert!(!taken.boxes.iter().any(|b| meet(&own, b)), "{own:?} {what}");
+                    if scale == 100 && !mirrored {
+                        println!("{aspect:.2} {middle:?} font={font} right={:.3} top={:.3} {steering:?}", at.x, at.y);
+                    }
+                }
             }
         }
     }

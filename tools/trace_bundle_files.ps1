@@ -36,6 +36,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
+# A silent run opens no sound file and hides a missing one: v0.1.4 lost every collision sound on
+# phones that way. The window is muted at the Windows mixer below instead.
+if ($env:GRID_AUDIO -eq 'off') { throw 'GRID_AUDIO=off: this check needs the sound on' }
 if (-not (Test-Path -LiteralPath $Exe)) { throw "$Exe missing; build it with cargo build --release -p grid-app" }
 $traceDir = Join-Path $root 'local\android\trace'
 New-Item -ItemType Directory -Force -Path $traceDir | Out-Null
