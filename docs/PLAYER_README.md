@@ -65,9 +65,9 @@ it, copy settings.ini and the playtest folder from there into DRIG-data.
 - **Crashes and damage.** Loose doors, bonnets, boots and bumpers hang and swing on joints, and
   a door that swings shut can latch again. Contacts between cars and with narrow barriers are no
   longer missed. Loose pieces stay on the road.
-- **Menus.** All player options are in PC Settings now, in the look of the original: video,
-  audio, controls with your own keys, and game options. Menus, the career pages and Race Day
-  share one look, work with the mouse and show the buttons of your gamepad.
+- **Menus.** All player options are in PC Settings now: video, audio, controls with
+  your own keys, and game options. Menus, the career pages and Race Day work with the mouse and
+  show the buttons of your gamepad.
 - **Game folder.** If DRIG does not find GRID, or the folder in the settings is wrong, a page
   says so and names the settings file. Before, the program could close without a word. On
   Windows and Linux the folder cannot be chosen inside DRIG yet.
@@ -91,8 +91,8 @@ it, copy settings.ini and the playtest folder from there into DRIG-data.
   from 57 to 99 and Shibuya at 1440p from 40 to 85. Memory stays level from race to
   race. On the first start the track is complete when the race begins, and a line shows how many
   graphics pipelines are ready.
-- **macOS.** MetalFX Temporal upscaling, steadier frame pacing and fewer hitches when the camera
-  changes.
+- **macOS.** MetalFX Temporal upscaling, steadier frame pacing and fewer hitches, most of all in
+  Le Mans 24 Hours. Cars have their contact shadows and reflections on the road again.
 - **Android (experimental).** New touch controls: buttons with pedal and gear symbols, four ways
   to steer (drag, buttons, stick, tilt), a layout editor and a left-handed layout. Races start
   on GPUs that cannot prepare draw lists themselves, such as Mali GPUs with older drivers
