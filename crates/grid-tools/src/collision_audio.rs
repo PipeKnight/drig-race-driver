@@ -173,15 +173,22 @@ pub fn read_varieties(
 impl Bank {
     pub fn load(root: &Path) -> Result<Arc<Self>, String> {
         let audio = root.join("audio");
+        let collisions = read(&audio.join("car_collisions.WIP"))?;
+        let mut others = Vec::new();
+        // The player's damage sounds (`damage_audio`) and the track props
+        // (`prop_audio`). A phone's older import may lack one of these banks:
+        // then only its own sounds are missing.
+        for name in ["car_genmec", "env_trackprops"] {
+            match read(&audio.join(name).with_extension("WIP")) {
+                Ok(data) => others.push((name, data)),
+                Err(error) => eprintln!("collision_audio bank={name} missing, its sounds stay silent: {error}"),
+            }
+        }
+        let banks: Vec<(&str, &[u8])> =
+            std::iter::once(("car_collisions", &collisions[..])).chain(others.iter().map(|(name, data)| (*name, &data[..]))).collect();
         Ok(Arc::new(Self::parse(
             &read(&audio.join("CMSamples.dic"))?,
-            &[
-                ("car_collisions", &read(&audio.join("car_collisions.WIP"))?),
-                // The player's damage sounds (`damage_audio`).
-                ("car_genmec", &read(&audio.join("car_genmec.WIP"))?),
-                // The track props (`prop_audio`).
-                ("env_trackprops", &read(&audio.join("env_trackprops.WIP"))?),
-            ],
+            &banks,
             &read(&audio.join("audioVarieties.bin"))?,
             &read(&audio.join("CollisionInfos.bin"))?,
             &read(&audio.join("ImpactVarieties.bin"))?,
