@@ -2440,6 +2440,11 @@ impl PropWorld {
         for w in self.wheels.iter().filter(|w| w.hinge.is_some()) {
             links.entry(w.body).or_default().push(w.car);
             links.entry(w.car).or_default().push(w.body);
+            // AUTHORED: two loose parts of one car. The original lets them
+            // collide, but their boxes overlap at rest (both exhausts come
+            // loose together), so they turned each other round in place.
+            let others = self.wheels.iter().filter(|o| o.hinge.is_some() && o.car == w.car && o.body != w.body);
+            links.entry(w.body).or_default().extend(others.map(|o| o.body));
         }
         Exclusion {
             links,

@@ -44,6 +44,7 @@ fn every_car_has_hinges_for_its_swinging_parts() {
     let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
     let root = Path::new(&root);
     let (mut turned, mut tilted, mut cars) = (0, Vec::new(), 0);
+    let mut moved = Vec::new();
     let mut names: Vec<String> = std::fs::read_dir(root.join("cars"))
         .unwrap()
         .flatten()
@@ -65,6 +66,16 @@ fn every_car_has_hinges_for_its_swinging_parts() {
             let swings = !matches!(*part, "bumper_fm" | "wing_mirror_l" | "wing_mirror_r");
             let hinge = crate::loose_hinge::hinge(part, &nodes, &config, true);
             assert_eq!(hinge.is_some(), swings, "{name} {part}");
+            if let Some(h) = hinge {
+                let (lo, hi) = node.local;
+                let place = h.pivot.place(node.local);
+                if h.pivot == crate::loose_hinge::Pivot::Node && place != [0.; 3] {
+                    moved.push(format!("{name} {part}"));
+                }
+                let arm: f32 = (0..3).map(|k| ((lo[k] + hi[k]) * 0.5 - place[k]).powi(2)).sum::<f32>().sqrt();
+                let size: f32 = (0..3).map(|k| ((hi[k] - lo[k]) * 0.5).powi(2)).sum::<f32>().sqrt();
+                assert!(arm <= 3.001 * size, "{name} {part} hangs {arm} m from its joint, size {size}");
+            }
         }
         if nodes.door_axes != [[0., 1., 0.]; 2] {
             tilted.push((name.clone(), nodes.door_axes));
@@ -72,6 +83,11 @@ fn every_car_has_hinges_for_its_swinging_parts() {
     }
     eprintln!("cars={cars} turned_nodes={turned} tilted_doors={tilted:?}");
     assert!(cars >= 40);
+    // The parts whose node is the model's origin; every other one keeps the
+    // original's place.
+    eprintln!("moved={moved:?}");
+    assert!(["je4 wing_fl", "sal wing_fr", "bos door_bl", "r10 wing_bl"].iter().all(|p| moved.iter().any(|m| m == p)));
+    assert!(moved.iter().all(|m| !m.starts_with("lac ")));
 }
 
 /// Hang each swinging part of the Lacetti on its own while the car

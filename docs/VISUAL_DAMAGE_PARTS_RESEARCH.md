@@ -234,7 +234,8 @@ its own on a world joint to the car, the joint class ported in `grid_world::join
   tilted (|axis.y| < 0.8). Their shape has collision off (byte +0x15 = 0), so they only swing.
 - 60 for the other doors, the boot, `bumper_bm`, the exhausts and the mirrors. They collide with the
   world and with other cars, but not with their own car while the joint holds: B38D80 skips a pair
-  that an unbroken joint joins directly. Two loose parts of one car do collide.
+  that an unbroken joint joins directly. Two loose parts of one car do collide; not in the port
+  (AUTHORED): their boxes overlap at rest, and the two exhausts of a car turned each other round.
 - The mass cap (car +15A0 × 0.015), damping and air resistance are the detached part's. The body
   starts with the car's velocity at its place and the car's angular velocity.
 - A loose `bumper_bm` is sphericalised by 0.8 with half its width as the radius.
@@ -261,6 +262,13 @@ against the part, so a door's [0, 1] opens outward.
   have it.
 - The pivot is the node's origin. `bumper_bm` hangs from one end: 5 cm in from it, at mid height and
   the largest z.
+- Some models have no hinge node of the part: the node is the model's origin, 1 to 3 m from a part of
+  0.1 to 0.9 m (front wings of je4 and sal, rear doors of bos, rear wings of r10, exhausts of 390, ccx,
+  c5r, gtr, esp and one of bmw). 9DB0E0 passes case 0 for them too, so the original hangs them on that
+  arm. The port does not (AUTHORED): with a node further than three half diagonals of the part from its
+  middle, the joint sits at the point of the part nearest the node (`Pivot::place`). Each of these
+  parts, loose alone at race speed, stood up to 6.7 m beside its place or whirled round the car (the
+  exhausts of 390: 31 m); whether the original shows the same is not recorded.
 - Only a front door with an upright hinge breaks off: above car mass × 0.1, linear or angular. Every
   other joint has FLT_MAX.
 - **Middle rear bumper**: it hangs from its left end when a rear corner is no longer attached, else

@@ -28,16 +28,43 @@ const DOOR: f32 = 1.;
 /// A door axis with less than this much of it upright is a tilted one: the
 /// door is light, swings 0.4 and never breaks off its joint.
 const UPRIGHT: f32 = 0.8;
+/// AUTHORED: a node further from its part's middle than this many of the
+/// part's own sizes (half diagonals) is no hinge of that part but the model's
+/// origin (front wings of je4 and sal, rear doors of bos, rear wings of r10,
+/// some exhausts). The solver's few passes cannot hold a part on such an arm:
+/// at speed it stood metres beside the car or whirled around it.
+const REACH: f32 = 3.;
 
 /// Where the joint sits, in the part node's space.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Pivot {
-    /// The node's origin (9AA960 case 0).
+    /// The node's origin (9AA960 case 0); see [`Pivot::place`].
     Node,
     /// The left or right end of its bounds, 5 cm in, at mid height and the
     /// largest z (cases 3 and 4; +X is the car's left).
     Left,
     Right,
+}
+
+impl Pivot {
+    /// The joint's place in the space of a node whose part fills `lo..hi`.
+    pub fn place(self, (lo, hi): (V3, V3)) -> V3 {
+        match self {
+            Pivot::Node => {
+                let length = |v: V3| v.iter().map(|x| x * x).sum::<f32>().sqrt();
+                let reach = length(std::array::from_fn(|k| (lo[k] + hi[k]) * 0.5));
+                let size = length(std::array::from_fn(|k| (hi[k] - lo[k]) * 0.5));
+                if reach > REACH * size {
+                    // The part's own point nearest the node.
+                    std::array::from_fn(|k| 0f32.clamp(lo[k], hi[k]))
+                } else {
+                    [0.; 3]
+                }
+            }
+            Pivot::Left => [hi[0] - 0.05, (lo[1] + hi[1]) * 0.5, hi[2]],
+            Pivot::Right => [lo[0] + 0.05, (lo[1] + hi[1]) * 0.5, hi[2]],
+        }
+    }
 }
 
 /// How the joint follows the car's dents every tick (9A8490, the part table
@@ -167,11 +194,7 @@ pub fn hang(
 ) -> Result<Hung, Error> {
     let node = nodes.nodes.get(part).ok_or(Error("loose part without a node"))?;
     let (lo, hi) = node.local;
-    let place = match hinge.pivot {
-        Pivot::Node => [0.; 3],
-        Pivot::Left => [hi[0] - 0.05, (lo[1] + hi[1]) * 0.5, hi[2]],
-        Pivot::Right => [lo[0] + 0.05, (lo[1] + hi[1]) * 0.5, hi[2]],
-    };
+    let place = hinge.pivot.place(node.local);
     let model = grid_formats::scene::transform_point(&node.matrix, place);
     let rest = [model[0], model[1] - car.lift, model[2]];
     let shift = follow(hinge.follow, rest, dents(rest));
