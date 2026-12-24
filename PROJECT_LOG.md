@@ -206,6 +206,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1787](log/F1787.md) | 2026-12-24 | Publish DRIG v0.1.4, the Christmas release |
+| [F1786](log/F1786.md) | 2026-12-24 | Owner decisions on graphics work after v0.1.4 |
 | [F1785](log/F1785.md) | 2026-12-24 | The Android app has the icon of DRIG's RecompLauncher page |
 | [F1784](log/F1784.md) | 2026-12-24 | Reset Vehicle with a steering wheel no longer takes a rolling car out of the race |
 | [F1783](log/F1783.md) | 2026-12-24 | A loose door that fell shut no longer drops an unseen body below the world |
@@ -264,8 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1730](log/F1730.md) | 2026-12-23 | Confirm Washington crowd jumps by shifting detail and fade distances separately |
 | [F1729](log/F1729.md) | 2026-12-23 | Phone: GSR 2 works behind a switch; the whole look holds 30 FPS on Donington, not on Washington |
 | [F1728](log/F1728.md) | 2026-12-23 | Career Pro Touge leg results |
-| [F1727](log/F1727.md) | 2026-12-23 | The original's tyre stacks at Long Beach: no piece sinks (capture row 43) |
-| [F1726](log/F1726.md) | 2026-12-23 | Car hulls are not convex: contacts no longer missed (rows 576, 577) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
