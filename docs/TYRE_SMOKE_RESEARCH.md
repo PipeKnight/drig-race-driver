@@ -478,6 +478,20 @@ have two conditional orders: `+0x4C remainder -> compose -> +0x40`, or
 orders are real, but neither branch proves which side contains car glass or lens
 covers. Startup/update plugin order in `renderPriority.xml` is not draw-pass order.
 
+**The cockpit is drawn after the composition [V, static].** `0x62E350` moves nodes of the
+layer `post_z_clear` (base handle `+0xD4`) out of the opaque list `+0x10` into `+0x38` and
+out of the blended list `+0x54` into `+0x68`, and nodes of `interior_pre_pass` (`+0xE8`) into
+`+0x3C`. `0x63AEB0` then runs in this order:
+
+1. world vtable `+0x34` = `0x5C8A10`: the world, the remaining particles and the smoke
+   composition (`0x7390F0`), in either of the two orders above;
+2. only when the owner's byte `+0x91` is set: renderer `+0x3C` with 2 (a depth clear by the
+   layer's name) and a projection with a near plane of 0.05 (`0x63A370`);
+3. world vtable `+0x24` = `0x5B6DA0` to `0x62E570`: the lists `+0x3C`, `+0x38` and `+0x68`,
+   that is the interior's pre-pass, its opaque parts and its blended parts.
+
+So no cockpit surface, the windscreen included, can hide or be hidden by the smoke outside.
+
 ### 7.5 Limits and next separating evidence
 
 The original has an explicit reduced smoke/depth/composition path; generic OIT or

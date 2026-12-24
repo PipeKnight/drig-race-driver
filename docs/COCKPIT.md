@@ -335,6 +335,19 @@ To measure it on the phone, the Performance test's Auto cycle has a step `off:mi
 
 The phone-resolution frame of the mirror is `local/cam/render/phone/head-cam.png` (1539 × 720, fixed-step render after 300 ticks; private: it shows the original's assets).
 
+## Tyre smoke behind the windscreen
+
+The original draws the world with its smoke first, clears depth and then draws the cockpit
+([TYRE_SMOKE_RESEARCH.md](TYRE_SMOKE_RESEARCH.md) section 7.4). DRIG's windscreen panes write
+depth in the main transparent pass (`encoded_lamp_owner.rs`), and the reduced smoke buffer was
+composed after that pass against the same depth. Every particle outside the car lay behind the
+pane and was rejected, so the head-cam showed no tyre smoke at all while the chase view did.
+
+The first pane now opens a span of its own, and `smoke_boundary::draw_before_panes` composes the
+prepared smoke just before it. The replay after the pass finds the frame's smoke finished and does
+nothing. Views without a pane (chase, bonnet, bumper, replays, a smashed windscreen) keep the late
+replay. The rule is about the pane layer, so it holds for every car, track and platform.
+
 ## Steering wheel
 
 ### What the original does [D]

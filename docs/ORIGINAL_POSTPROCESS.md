@@ -532,3 +532,32 @@ This describes the observed D3D9 path. The relationship between those
 source material codes and the port's linear scene, fullscreen output,
 other weather or camera states, and visual parity still need matched
 evidence. This record does not change the display presets. See [G428](../log/G0428.md).
+
+### The same place in chase and head views
+
+The original's surroundings change with the camera too. Its back buffer was read from a car
+standing on the starting grid, in `chase_close` and `head-cam`, two to three times per track, and
+compared with DRIG at the same place, car and grid slot (2560x1440 and 1920x1080, both reduced to
+the same size). The table gives the median of head minus chase on patches matched by SIFT outside
+the HUD and the cabin, in 8-bit grey levels.
+
+| Track | Original | DRIG |
+|---|---|---|
+| Washington | -20.8 | -26.0 |
+| Shibuya, night | +24.6 | +23.5 |
+| Donington | +3.1 | +0.2 |
+| Long Beach | -30.3 | -32.8 |
+| San Francisco | -7.1 | -10.9 |
+
+Sky, distance and road averages of each view agree within about 6 levels. The one exception was
+the sky in Shibuya's chase view, 34 against 49, from the sky beams' blending. DRIG's head view is
+1 to 5 levels darker relative to its chase view on all five tracks; the cause is not known and the
+amount is not visible at normal size. The authored interior and exterior profiles therefore stay
+as they are.
+
+Le Mans at night has no matched pair: after four and a half minutes the original's car stood at
+the left wall, away from its grid slot. Its own change there was +5.2.
+
+Do not compare desktop copies. On the PC used here a copy of the full-screen original was
+brighter than its back buffer (32 became 75, 128 became 174), while the game's gamma ramp was
+neutral. Whether the monitor shows the same change is not known.

@@ -1053,7 +1053,7 @@ fn prepare(
 fn replay(
     world: &World,
     view: ViewQuery<Inputs>,
-    context: RenderContext,
+    mut context: RenderContext,
     snapshot: Res<Snapshot>,
     state: Res<State>,
     route: Res<Routing>,
@@ -1066,7 +1066,7 @@ fn replay(
         world,
         entity,
         view.into_inner(),
-        context,
+        &mut context,
         LiveKind::Strict(Profile::Baseline4),
         &snapshot,
         &state,
@@ -1083,7 +1083,7 @@ fn try_native_replay(
     world: &World,
     current: Option<Res<CurrentView>>,
     views: Query<Inputs>,
-    context: RenderContext,
+    mut context: RenderContext,
     snapshot: Option<Res<Snapshot>>,
     state: Option<Res<State>>,
     route: Option<Res<Routing>>,
@@ -1123,7 +1123,7 @@ fn try_native_replay(
         world,
         current.0,
         input,
-        context,
+        &mut context,
         kind,
         &snapshot,
         &state,
@@ -1138,7 +1138,7 @@ fn replay_current<'w>(
     world: &'w World,
     entity: Entity,
     input: ROQueryItem<'w, '_, Inputs>,
-    mut context: RenderContext<'w, '_>,
+    context: &mut RenderContext,
     profile: LiveKind,
     snapshot: &Snapshot,
     state: &State,
@@ -1147,7 +1147,8 @@ fn replay_current<'w>(
     opaque: &ViewBinnedRenderPhases<Opaque3d>,
     alpha: &ViewBinnedRenderPhases<AlphaMask3d>,
 ) {
-    if !route.prepared {
+    // `finished`: this frame's smoke is already behind the windscreen.
+    if !route.prepared || proof.finished() {
         return;
     }
     let (v, c, t, d, m, r, _, oit) = input;
@@ -1180,13 +1181,13 @@ fn replay_current<'w>(
     }
     let result = match profile {
         LiveKind::Strict(Profile::Baseline4) => {
-            core::draw_into_scene(&mut context, world, entity, t, d, &route.frame, proof)
+            core::draw_into_scene(context, world, entity, t, d, &route.frame, proof)
         }
         LiveKind::Strict(Profile::NativeDlaaHdr1) => {
             #[cfg(feature = "dlaa")]
             {
                 core::draw_into_scene_native_hdr1(
-                    &mut context,
+                    context,
                     world,
                     entity,
                     t,
@@ -1202,9 +1203,9 @@ fn replay_current<'w>(
         }
         LiveKind::Automatic => match &route.reduced {
             Some(reduced) => core::draw_into_scene_reduced(
-                &mut context, world, entity, t, d, &route.frame, proof, capability, reduced,
+                context, world, entity, t, d, &route.frame, proof, capability, reduced,
             ),
-            None => core::draw_into_scene_automatic(&mut context,world,entity,t,d,&route.frame,proof,
+            None => core::draw_into_scene_automatic(context,world,entity,t,d,&route.frame,proof,
                 capability),
         },
     };
@@ -1216,6 +1217,30 @@ fn replay_current<'w>(
         );
         state.fail("live smoke terminal replay failed/skipped/incomplete");
     }
+}
+/// Draws the prepared smoke inside the main transparent pass, before the
+/// cockpit's windscreen panes: they write depth, which would reject every
+/// particle outside the car in the replay after the pass. The late replay
+/// then finds the transaction finished. Without panes nothing changes.
+pub(crate) fn draw_before_panes(world: &World, entity: Entity, context: &mut RenderContext) {
+    let (Some(profile), Some(snapshot), Some(state), Some(route), Some(proof), Some(opaque), Some(alpha)) = (
+        world.get_resource::<LiveProfile>(),
+        world.get_resource::<Snapshot>(),
+        world.get_resource::<State>(),
+        world.get_resource::<Routing>(),
+        world.get_resource::<core::Proof>(),
+        world.get_resource::<ViewBinnedRenderPhases<Opaque3d>>(),
+        world.get_resource::<ViewBinnedRenderPhases<AlphaMask3d>>(),
+    ) else {
+        return;
+    };
+    if profile.0 != LiveKind::Automatic {
+        return;
+    }
+    let Ok(input) = world.entity(entity).get_components::<Inputs>() else {
+        return;
+    };
+    replay_current(world, entity, input, context, profile.0, snapshot, state, route, proof, opaque, alpha);
 }
 fn finalize(
     snapshot: Res<Snapshot>,

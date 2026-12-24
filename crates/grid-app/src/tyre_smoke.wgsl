@@ -12,6 +12,7 @@
 // Drawn into the reduced smoke buffer (TYRE_SMOKE_REDUCED, smoke_reduced.rs),
 // alpha also fades in front of the reduced scene depth as pfx_smoke's half
 // fragment programs fade it: × saturate(2.5 × distance in front, metres).
+#import grid::display_blend::to_display
 #import bevy_pbr::{
     forward_io::{VertexOutput, FragmentOutput},
     pbr_fragment::pbr_input_from_standard_material,
@@ -115,5 +116,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let colour = vec4(albedo.rgb * light * (scale * view_bindings::view.exposure), alpha);
     var out: FragmentOutput;
     out.color = main_pass_post_lighting_processing(pbr, colour);
+#ifdef TYRE_SMOKE_REDUCED
+    // The original blends particles on display values in a target that ends
+    // at one; smoke_reduced.wgsl converts the composed pixel back.
+    out.color = vec4(to_display(saturate(out.color.rgb)), out.color.a);
+#endif
     return out;
 }

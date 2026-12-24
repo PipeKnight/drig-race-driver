@@ -590,6 +590,12 @@ impl Span {
     }
 }
 
+/// The first windscreen pane opens a span of its own and later panes never
+/// join one before it, so everything outside the car can be drawn first.
+fn pane_target(target: Option<usize>, first_pane: Option<usize>) -> Option<usize> {
+    target.filter(|index| first_pane.is_some_and(|first| *index >= first))
+}
+
 /// Pixels of margin around a projected box: covers the two-sample lanes'
 /// half-pixel offset and any sub-pixel jitter.
 const RECT_MARGIN: i32 = 2;
@@ -991,7 +997,7 @@ fn plan(
     variants: &mut Variants,
     allow_decals: bool,
     allow_samples: bool,
-) -> Result<(Vec<Span>, Counts), &'static str> {
+) -> Result<(Vec<Span>, Counts, Option<usize>), &'static str> {
     let instances = input.world.get_resource::<RenderMaterialInstances>().ok_or("instances")?;
     let prepared = input
         .world
@@ -1063,6 +1069,7 @@ fn plan(
     let mut counts = Counts::default();
     let (mut hoisted, mut small) = (0, 0);
     let mut have_cover = false;
+    let mut first_pane = None;
     let mut item_rects = Vec::new();
     while start < items.len() {
         let (_, leader) = items.get_index(start).ok_or("phase index")?;
@@ -1125,7 +1132,11 @@ fn plan(
             } else {
                 None
             };
-            let target = Span::cover_target(&spans, rect, bounds.merge, decal, pair.is_some());
+            let mut target = Span::cover_target(&spans, rect, bounds.merge, decal, pair.is_some());
+            if kind == Kind::Windscreen {
+                target = pane_target(target, first_pane);
+                first_pane = first_pane.or(Some(spans.len()));
+            }
             hoisted += usize::from(target.is_some_and(|index| index + 1 != spans.len()));
             let index = target.unwrap_or_else(|| {
                 spans.push(Span::Cover {
@@ -1192,7 +1203,7 @@ fn plan(
         spans.iter().filter(|span| matches!(span, Span::Cover { decal: true, lanes: Some(_), .. })).count();
     span_stats(variant, cover_spans, spans.len() - cover_spans, hoisted, small, paired_decals);
     (counts.optics + counts.decals + counts.windscreens != 0)
-        .then_some((spans, counts))
+        .then_some((spans, counts, first_pane))
         .ok_or("no visible cover")
 }
 
@@ -1522,7 +1533,7 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
                 Err(reason)
             }
         });
-    let (mut spans, counts) = match planned {
+    let (mut spans, counts, first_pane) = match planned {
         Ok(spans) => spans,
         Err(reason) => {
             report_once(reason);
@@ -1676,6 +1687,11 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
     while let Some((index, span)) = pending.next() {
         if split_replay && index == midpoint {
             ctx.split_view_encoder_with_overlap(true);
+        }
+        if first_pane == Some(index) {
+            // The panes write depth and tint what lies behind them, so the
+            // tyre smoke outside has to be in the scene before the first one.
+            crate::smoke_boundary::draw_before_panes(input.world, input.view_entity, ctx);
         }
         let kind = if matches!(span, Span::Stock { .. }) { "stock" } else { "cover" };
         let name: std::borrow::Cow<'static, str> =
@@ -2106,6 +2122,17 @@ fn decal_spans_keep_their_own_viewport_and_depth_policy_when_hoisted() {
     assert_eq!(Span::cover_target(&spans, middle, true, true, true), None);
     assert_eq!(Span::cover_target(&spans, left, true, true, true), None);
     assert_eq!(Span::cover_target(&spans[..1], left, false, true, true), Some(0));
+}
+
+#[test]
+fn windscreen_panes_never_join_a_span_before_the_first_pane() {
+    // An opponent's window in span 0 is a compatible cover, but the smoke is
+    // drawn between it and the first pane.
+    assert_eq!(pane_target(Some(0), None), None);
+    assert_eq!(pane_target(Some(0), Some(1)), None);
+    assert_eq!(pane_target(Some(1), Some(1)), Some(1));
+    assert_eq!(pane_target(Some(3), Some(1)), Some(3));
+    assert_eq!(pane_target(None, Some(1)), None);
 }
 
 #[test]

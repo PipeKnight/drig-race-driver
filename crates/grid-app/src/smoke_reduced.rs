@@ -5,7 +5,8 @@
 //! transmittance target, tested against and faded in front of the nearest
 //! scene depth under each texel (the original's soft fade, tyre_smoke.wgsl),
 //! and one full-size pass composes `smoke + transmittance * scene` with a
-//! depth-weighted upsample at edges. Pipelines still compiling, a source
+//! depth-weighted upsample at edges. Both work on display values, as the
+//! original's integer render target does (its `SRGBWRITEENABLE` stays off). Pipelines still compiling, a source
 //! pipeline this does not cover or a scene depth that cannot be sampled keep
 //! the full-size replay for that frame. The pipelines are queued on every
 //! automatic replay frame, with or without sprites, so they compile at the
@@ -16,6 +17,7 @@ use crate::tyre_smoke::{SmokeDepth, SmokeMaterial};
 use bevy::{
     asset::uuid_handle,
     core_pipeline::FullscreenShader,
+    image::ToExtents,
     prelude::*,
     render::{
         RenderApp, RenderStartup,
@@ -33,7 +35,7 @@ use bevy::{
 use std::collections::HashMap;
 
 const SHADER: Handle<Shader> = uuid_handle!("8b4e2d71-3f5a-4c09-a6e8-1d7c9b2f5e40");
-/// Smoke colour weighted by coverage (RGB) and transmittance (A).
+/// Smoke display colour weighted by coverage (RGB) and transmittance (A).
 const FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 /// Reduction per axis. The original's layer is named half size; its creator
 /// divides the configured 1280x720 by four per axis (§7.2).
@@ -59,6 +61,8 @@ const ACCUMULATE: BlendState = BlendState {
     },
 };
 /// pfx_compose_no_alpha: scene × transmittance + smoke, scene alpha kept.
+/// Used on a multisampled scene; a single-sample compose reads the scene and
+/// writes the sum made on display values (`over_scene` in the shader).
 const COMPOSE: BlendState = BlendState {
     color: BlendComponent {
         src_factor: BlendFactor::One,
@@ -93,6 +97,8 @@ pub(crate) struct Frame {
     compose: CachedRenderPipelineId,
     smoke: Vec<(CachedRenderPipelineId, CachedRenderPipelineId)>,
     colour: CachedTexture,
+    /// Copy of the scene the single-sample compose reads.
+    before: Option<CachedTexture>,
     depth: TextureView,
     reduce_group: BindGroup,
     compose_group: BindGroup,
@@ -237,6 +243,7 @@ pub(crate) fn queue(
 impl Pipelines {
     fn new(vertex: VertexState) -> Self {
         let layouts = |multisampled: bool| {
+        let float = texture_2d(TextureSampleType::Float { filterable: false });
         let scene = if multisampled {
             texture_depth_2d_multisampled()
         } else {
@@ -249,18 +256,23 @@ impl Pipelines {
                     ShaderStages::FRAGMENT, ((0, scene), (3, uniform_buffer::<UVec4>(false))),
                 ),
             ),
-            BindGroupLayoutDescriptor::new(
-                "tyre smoke compose",
-                &BindGroupLayoutEntries::sequential(
-                    ShaderStages::FRAGMENT,
-                    (
-                        scene,
-                        texture_2d(TextureSampleType::Float { filterable: false }),
-                        texture_depth_2d(),
-                        uniform_buffer::<UVec4>(false),
+            if multisampled {
+                BindGroupLayoutDescriptor::new(
+                    "tyre smoke compose",
+                    &BindGroupLayoutEntries::sequential(
+                        ShaderStages::FRAGMENT,
+                        (scene, float, texture_depth_2d(), uniform_buffer::<UVec4>(false)),
                     ),
-                ),
-            ),
+                )
+            } else {
+                BindGroupLayoutDescriptor::new(
+                    "tyre smoke compose",
+                    &BindGroupLayoutEntries::sequential(
+                        ShaderStages::FRAGMENT,
+                        (scene, float, texture_depth_2d(), uniform_buffer::<UVec4>(false), float),
+                    ),
+                )
+            },
         )
     };
         let (single, multi) = (layouts(false), layouts(true));
@@ -330,7 +342,7 @@ impl Pipelines {
         if let Some(fragment) = descriptor.fragment.as_mut() {
             fragment.targets = vec![Some(ColorTargetState {
                 format,
-                blend: Some(COMPOSE),
+                blend: multisampled.then_some(COMPOSE),
                 write_mask: ColorWrites::COLOR,
             })];
         }
@@ -440,21 +452,51 @@ pub(crate) fn prepare(
         &cache.get_bind_group_layout(&pipelines.reduce_layouts[multisampled as usize]),
         &BindGroupEntries::with_indices(((0, depth.view()), (3, viewport.as_entire_buffer_binding()))),
     );
-    let compose_group = device.create_bind_group(
-        "tyre smoke compose",
-        &cache.get_bind_group_layout(&pipelines.compose_layouts[multisampled as usize]),
-        &BindGroupEntries::sequential((
-            depth.view(),
-            &colour.default_view,
-            &reduced_depth,
-            viewport.as_entire_buffer_binding(),
-        )),
-    );
+    let before = (!multisampled).then(|| {
+        textures.get(
+            device,
+            TextureDescriptor {
+                label: Some("tyre smoke scene before"),
+                size: capability.size.to_extents(),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: capability.format,
+                usage: TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+        )
+    });
+    let layout = cache.get_bind_group_layout(&pipelines.compose_layouts[multisampled as usize]);
+    let compose_group = match &before {
+        Some(before) => device.create_bind_group(
+            "tyre smoke compose",
+            &layout,
+            &BindGroupEntries::sequential((
+                depth.view(),
+                &colour.default_view,
+                &reduced_depth,
+                viewport.as_entire_buffer_binding(),
+                &before.default_view,
+            )),
+        ),
+        None => device.create_bind_group(
+            "tyre smoke compose",
+            &layout,
+            &BindGroupEntries::sequential((
+                depth.view(),
+                &colour.default_view,
+                &reduced_depth,
+                viewport.as_entire_buffer_binding(),
+            )),
+        ),
+    };
     Some(Frame {
         reduce,
         compose,
         smoke,
         colour,
+        before,
         depth: reduced_depth,
         reduce_group,
         compose_group,
@@ -537,6 +579,17 @@ impl Frame {
         let pipeline = cache
             .get_render_pipeline(self.compose)
             .ok_or("reduced smoke compose pipeline absent")?;
+        if let Some(before) = &self.before {
+            let scene = target.main_texture();
+            if !scene.usage().contains(TextureUsages::COPY_SRC) {
+                return Err("reduced smoke cannot copy the scene");
+            }
+            context.command_encoder().copy_texture_to_texture(
+                scene.as_image_copy(),
+                before.texture.as_image_copy(),
+                self.viewport.to_extents(),
+            );
+        }
         let colours = [Some(target.get_color_attachment())];
         let mut pass = context.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("tyre smoke compose"),
@@ -645,24 +698,25 @@ mod tests {
         assert!(reduced_smoke(&source(Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING))).is_none());
     }
 
+    #[derive(Default)]
+    struct Fake(std::cell::RefCell<Vec<RenderPipelineDescriptor>>);
+    impl Queue for Fake {
+        fn queue(&self, descriptor: RenderPipelineDescriptor) -> CachedRenderPipelineId {
+            let mut queued = self.0.borrow_mut();
+            queued.push(descriptor);
+            CachedRenderPipelineId::new(queued.len() - 1)
+        }
+        fn descriptor(&self, id: CachedRenderPipelineId) -> RenderPipelineDescriptor {
+            self.0.borrow()[id.id()].clone()
+        }
+    }
+
     /// The first smoke builds no pipeline: without sprites the replay already
     /// queues the reduction, the composition (per view format and samples)
     /// and the reduced variant of each covered source, once each; a resize
     /// keeps every key.
     #[test]
     fn pipelines_are_queued_once_before_the_first_smoke() {
-        #[derive(Default)]
-        struct Fake(std::cell::RefCell<Vec<RenderPipelineDescriptor>>);
-        impl Queue for Fake {
-            fn queue(&self, descriptor: RenderPipelineDescriptor) -> CachedRenderPipelineId {
-                let mut queued = self.0.borrow_mut();
-                queued.push(descriptor);
-                CachedRenderPipelineId::new(queued.len() - 1)
-            }
-            fn descriptor(&self, id: CachedRenderPipelineId) -> RenderPipelineDescriptor {
-                self.0.borrow()[id.id()].clone()
-            }
-        }
         let cache = Fake::default();
         let smoke = cache.queue(source(Some(BlendState::ALPHA_BLENDING)));
         let mut pipelines = Pipelines::new(VertexState::default());
@@ -681,6 +735,9 @@ mod tests {
             let queued = cache.0.borrow();
             assert_eq!(queued[reduce.id()].label.as_deref(), Some("tyre smoke depth reduction"));
             assert_eq!(queued[compose.id()].multisample.count, 4);
+            // Only a multisampled scene is blended by the target.
+            let blend = |id: CachedRenderPipelineId| queued[id.id()].fragment.as_ref().unwrap().targets[0].clone().unwrap().blend;
+            assert_eq!(blend(compose), Some(COMPOSE));
             assert_eq!(queued[variant.id()].multisample.count, 1);
             let defs = &queued[variant.id()].fragment.as_ref().unwrap().shader_defs;
             assert!(defs.contains(&"TYRE_SMOKE_REDUCED".into()));
@@ -699,6 +756,17 @@ mod tests {
         let opaque = cache.queue(source(None));
         assert_eq!(queue(&mut pipelines, &cache, view, [smoke, opaque]), None);
         assert_eq!(cache.0.borrow().len(), 5);
+    }
+
+    #[test]
+    fn a_single_sample_scene_is_read_and_replaced() {
+        let cache = Fake::default();
+        let mut pipelines = Pipelines::new(VertexState::default());
+        let single = pipelines.compose(&cache, TextureFormat::Rgba16Float, 1);
+        let queued = cache.0.borrow();
+        let target = queued[single.id()].fragment.as_ref().unwrap().targets[0].clone().unwrap();
+        assert_eq!((target.blend, target.write_mask), (None, ColorWrites::COLOR));
+        assert_eq!(queued[single.id()].layout[0].entries.len(), 5);
     }
 
     #[test]

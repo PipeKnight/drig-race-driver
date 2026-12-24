@@ -98,6 +98,10 @@ impl Proof {
         let s = self.marks();
         s.error.is_none() && s.finished && s.restored
     }
+    /// Whether this frame's groups are already drawn into the scene.
+    pub(crate) fn finished(&self) -> bool {
+        self.marks().finished
+    }
     /// Current replay only; caller must bind these counters to actual Extract/PNG stamp.
     pub(crate) fn successful_counts(&self) -> (usize, usize) {
         let state = self.marks();

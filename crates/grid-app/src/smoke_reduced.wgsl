@@ -1,6 +1,8 @@
 // Reduced tyre-smoke buffer (F645): scene depth reduction and composition.
 // Independently authored after the original's pfx_downsample_depth and
 // pfx_compose passes (docs/TYRE_SMOKE_RESEARCH.md §7).
+#import grid::display_blend::{display_blend, to_display, to_linear}
+
 #ifdef MULTISAMPLED
 @group(0) @binding(0) var scene_depth: texture_depth_multisampled_2d;
 #else
@@ -9,6 +11,28 @@
 @group(0) @binding(1) var smoke: texture_2d<f32>;
 @group(0) @binding(2) var smoke_depth: texture_depth_2d;
 @group(0) @binding(3) var<uniform> viewport: vec4<u32>;
+#ifndef MULTISAMPLED
+// The scene as it is before the smoke.
+@group(0) @binding(4) var before: texture_2d<f32>;
+#endif
+
+// `smoke`: display values weighted by coverage, and transmittance. The
+// original adds them to the display values of its render target; thin smoke
+// over a dark road is far brighter when the sum is made in linear light. A
+// multisampled scene cannot be read here and gets the nearest linear blend.
+fn over_scene(smoke: vec4<f32>, pixel: vec2<i32>) -> vec4<f32> {
+#ifdef MULTISAMPLED
+    let cover = 1.0 - smoke.a;
+    let blend = display_blend(saturate(smoke.rgb / max(cover, 1e-4)), cover, 0.1);
+    return vec4(blend.rgb, 1.0 - blend.a);
+#else
+    let scene = textureLoad(before, pixel, 0).rgb;
+    if smoke.a >= 0.999 && max(smoke.r, max(smoke.g, smoke.b)) <= 0.001 {
+        return vec4(scene, 1.0);
+    }
+    return vec4(to_linear(saturate(smoke.rgb + smoke.a * to_display(saturate(scene)))), 1.0);
+#endif
+}
 
 // Relative depth step at which a reduced texel's weight halves against one
 // matching the pixel's depth: small enough that a surface behind an edge
@@ -105,5 +129,5 @@ fn compose(
             }
         }
     }
-    return out;
+    return over_scene(out, vec2<i32>(pixel.xy));
 }

@@ -1302,6 +1302,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x005B60B0	grid_place_by_index	func	crates/grid-app/src/drive_setup.rs:325 grid-app::drive_setup (pro touge run 2)	docs/TOUGE.md	F1349	[D]		format 5 (pro_touge) grid: car i in slot i (car+0x2E4C), in both runs; no run-2 swap.
 0x005B60F0	settings_code	func	crates/grid-app/src/settings.rs:1634 grid-app::settings::code ; crates/grid-app/src/main.rs:2307 grid-app::main (in scene_app)	docs/SCREEN_FLOW.md:116 ; docs/RACE_RULES_RESEARCH.md:294 ; docs/SERIES.md:527	F768 F756 F401	[V]	code slot	The Race Options grid choice (0x5B60F0), seeded like the series grid.
 0x005B6340		func	crates/grid-tools/src/career/field.rs:277 grid-tools::career::field::grid	docs/CAREER_RESEARCH.md:654 ; docs/SERIES.md:531				field order (AUTHORED: the ranking 0x5B6340's tie order is not traced).
+0x005B6DA0	render_post_z_clear_layer	func	not ported	docs/TYRE_SMOKE_RESEARCH.md		[V]		world vtable 0xCE088C +0x24; called by 0x63AEB0 after the world, the smoke composition and the depth clear
 0x005B6E00		func	not ported	docs/TRACK_LOD.md:192 ; docs/TYRE_SMOKE_RESEARCH.md:508				For the observed `0x5B6E00` world call, the selected index uses descriptor lists
 0x005B71A0		func	not ported	docs/TRACK_LOD.md:285				not a function entry in the master analysis; 6. Push: main scene task interface (+0x5A4, slot 1 = 0x5B71A0) gets (world cull, world clip);
 0x005B7DE0	achievement_unlock	func		docs/re/ACHIEVEMENTS_RE.md:18		[D]		The one generic unlock: (index, 1) on the platform's achievement inter
@@ -1642,6 +1643,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0062E0F0	pass_select_screen_lighting_mask	func	not ported	docs/SOURCE_SKY_LIGHTING.md ; docs/NIGHT_LIGHTS.md:127	F1440	[D]		NightLights branch when pass +0x53 (main scene only), pass +0xA4 NightLights and +0x10BC4 sat(F) > 0; else CSM mask 0x5CD5F0
 0x0062E220	render_build_node_table	func	not ported	docs/TYRE_SMOKE_RESEARCH.md:455		[D]		That path runs preparation (`0x5C85D0`), builds a node table (`0x62E220`), performs
 0x0062E350	render_partition_additional_layers	func	not ported	docs/TYRE_SMOKE_RESEARCH.md:357	G247	[D]		bounded follow-ups: `0x737D20`, `0x738920`, `0x738E80` and `0x62E350`; other links below
+0x0062E570	render_cockpit_node_lists	func	not ported	docs/TYRE_SMOKE_RESEARCH.md		[V]		draws node lists +0x3C (interior_pre_pass), +0x38 (opaque) and +0x68 (blended) of the post_z_clear layer
 0x0062E680		func	crates/grid-app/src/car_reflections.rs:244 grid-app::car_reflections::REFMAP_OBJ_SIZE	docs/TRACK_LOD.md:148 ; docs/CAR_LOD.md:86	F633	[I]		the clamp of `refmap_dist` (0x62E680).
 0x0062EBF0		func	not ported	docs/TRACK_LOD.md:30	F633	[O]		not a function entry in the master analysis; blended over `fade` metres at block edges [O, 0x62EBF0].
 0x0062F420		func	not ported	docs/TRACK_LOD.md:408				0062F420, 00952C10, 00985050, 00966B40, 00966080, 00982830, 00980830, 0097D9D0, 0097CE80,
@@ -2368,6 +2370,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00741F40		func	not ported	docs/NIGHT_LIGHTS.md:63	F1440	[I]		Signed separation helper of 0x726CE0; not decompiled (backlog row 375)
 0x007421D0	register_shader_pass_names	func	not ported	docs/COCKPIT.md:84		[D]		note: registers nine pass names by bit index, including reflection (5) and interior_pre_pass (8)
 0x00742510	PostprocessDescriptionApply	func	not ported	docs/ORIGINAL_POSTPROCESS.md	G373	[D]		serializer adapter to destination virtual+40; flag meaning unresolved
+0x00742680	postprocess_bool_parameter_bind	func	crates/grid-app/src/track_grade.rs	docs/ORIGINAL_POSTPROCESS.md		[D]		binds a boolean effect parameter such as toggleThreshold
 0x00742790	BloomTypedFloatHandler_write	func	not ported	docs/ORIGINAL_POSTPROCESS.md:459	G394	[D]		not a function entry in the master analysis; 0x00742790 pass it to c3. The timeline writes the same slot. The prior
 0x00742B00		func	crates/grid-formats/src/track_lighting.rs:264 grid-formats::track_lighting::ParticleLight	docs/ROAD_MATERIAL_RESPONSE.md:105 ; docs/TYRE_SMOKE_RESEARCH.md:1225				0x742B00; that rounding (under 0.4 %) is not reproduced.
 0x00742C40		func	not ported	docs/VEHICLE_STATE.md:11				not a function entry in the master analysis; The plugin's first virtual method at `0x00742c40` returns `0x00e6e834`, used by the original type-validation path. That global is not established as a vehicl...
@@ -3328,6 +3331,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0086A8A0	post_fx_transition_curve	func	crates/grid-app/src/flashback.rs:516 grid-app::flashback::balance	docs/FLASHBACK.md:165	F780	[D]		(0x86A910, curve 0x86A8A0) is linear unless its mode is 1
 0x0086A910	post_fx_transition_update	func	crates/grid-app/src/flashback.rs:516 grid-app::flashback::balance	docs/FLASHBACK.md:165	F780	[D]	balance	(0x86A910, curve 0x86A8A0) is linear unless its mode is 1
 0x0086AA20	post_fx_transition_on_message	func	not ported	docs/FLASHBACK.md:168				not a function entry in the master analysis; 0x86AA20 set the mode; the PPS path does not, so PPS transitions are linear. The backend mix
+0x0086AAB0	postprocess_bool_parameter_read	func	crates/grid-app/src/track_grade.rs	docs/ORIGINAL_POSTPROCESS.md		[V]		looks for the substring "true"; toggleThreshold="true" gives 1.0
 0x0086AB10	PostprocessFloatParamRead	func	not ported	docs/ORIGINAL_POSTPROCESS.md	G373	[D]		_atof and binary32 store through node+0C
 0x0086AD10	PostprocessNamedParamsRead	func	not ported	docs/ORIGINAL_POSTPROCESS.md	G373	[D]		Param payload dispatch to matching registered nodes
 0x0086AF10	post_fx_chain_mix_params	func	not ported	docs/FLASHBACK.md:170	F780	[D]		identical, cannot mix parameters.") and 0x86AF10 mixes each chain parameter by id with weight w;

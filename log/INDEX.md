@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1800](F1800.md) | 2026-12-25 | Tyre smoke is visible through the windscreen and blends on display values |
 | [F1799](F1799.md) | 2026-12-25 | Shibuya's sky beams blend on display values, as in the original |
 | [F1798](F1798.md) | 2026-12-24 | Phone display: buttons over the bars, FPS counter, cutout; collision sounds on Android; pale tyre walls and the brightness dips |
 | [F1797](F1797.md) | 2026-12-24 | The headwind lifts a loose bonnet and tears it off |

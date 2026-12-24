@@ -242,6 +242,7 @@ pub(crate) fn install(
                 light.ambient,
                 light.unlit_ambient
             );
+            crate::display_blend::install(app).expect("display blend shader handle");
             app.world_mut()
                 .resource_mut::<Assets<Shader>>()
                 .insert(

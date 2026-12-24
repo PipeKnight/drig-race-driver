@@ -26,7 +26,7 @@ use bevy::{
         },
     },
 };
-pub(crate) use live::{State as LiveState, NativeLatePolicy};
+pub(crate) use live::{State as LiveState, NativeLatePolicy, draw_before_panes};
 use std::{
     fmt::Write as _,
     fs::{File, OpenOptions},
