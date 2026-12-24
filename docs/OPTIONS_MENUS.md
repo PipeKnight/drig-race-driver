@@ -123,6 +123,22 @@ duplicates) is in the executable only: ActionMap save, assign and load at 0xADAA
 - A new screen needs one component on its root. A unit test names each source file with screen text and no layer, and
   `GRID_TEXT_LAYERS_CHECK=1` logs the layers whose text is drawn (`overlap=1` when there are two).
 
+## 8. One look for every page
+
+`menu_panel.rs` draws every menu page that the original's own artwork does not draw (rows 424 and
+620). Each user has its own `Owner`, and one frame never shows two of them:
+
+| Owner | Pages |
+| --- | --- |
+| Front | PC Settings, Race Options, Driver Assists |
+| Pause | The pause menu and the Options list |
+| Page | The career's text pages and questions (`Screen::sheet`), Race Day where there is no garage and the strip under its 3D menu (`Menu::sheet`), its questions (`Menu::question`), the wreck page and the questions after a race (`PostRace::page`) |
+
+- `Page::yes_no` is the original's `ScreenYesNo`: a title, a question and No above Yes. `body` holds a page's facts.
+- The Team Branding page is compact and stands at the top (`top`), so the 3D pills below it stay free.
+- The strip under Race Day's 3D menu (`foot`) shares the text layer of those words.
+- Not on this panel: the results without their artwork. They show only while it loads or when its files are missing.
+
 ## Open questions
 
 - The glyph layouts `menu_6_button`, `options_graphics_pc`, `controls_list` were not inspected.

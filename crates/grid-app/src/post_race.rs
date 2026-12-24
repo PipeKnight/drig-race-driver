@@ -35,6 +35,7 @@ pub(crate) use results_camera::ResultsCamera;
 pub(crate) use stats_camera::StatsCamera;
 
 use crate::input::{Actions, ShiftQueue};
+use crate::menu_panel::{Owner, Page, Painter, Pointer};
 use crate::pause_menu::{Confirm, Labels, Nav, Repeat, Variant};
 use bevy::prelude::*;
 use grid_tools::race::{Out, Standings, Status};
@@ -1020,6 +1021,7 @@ fn scripted_wreck_restart(post: &mut PostRace, driving: &mut crate::Driving) {
 
 pub(crate) fn install(app: &mut App, variant: Variant, finish_replay: bool, results_mode: ResultsMode) {
     crate::text_layers::install(app);
+    crate::menu_panel::install(app, Owner::Page);
     let mut post = PostRace::new(variant);
     post.finish_replay = finish_replay;
     post.results_mode = results_mode;
@@ -1035,7 +1037,7 @@ pub(crate) fn install(app: &mut App, variant: Variant, finish_replay: bool, resu
         )
         .add_systems(
             Update,
-            (record_history.before(crate::drive_actions), spawn, present, show_unlocks)
+            (record_history.before(crate::drive_actions), spawn, present, present_page, show_unlocks)
                 .chain()
                 .after(crate::pause_menu::update),
         )
@@ -1106,7 +1108,7 @@ fn wreck_slow_motion(
 pub fn update(
     mut post: ResMut<PostRace>,
     mut driving: ResMut<crate::Driving>,
-    actions: Res<Actions>,
+    (mut actions, mut pointer): (ResMut<Actions>, Pointer),
     mut shifts: ResMut<ShiftQueue>,
     mut trial: Option<ResMut<crate::time_trial::Trial>>,
     (time, mut leave): (Option<Res<Time<Real>>>, crate::transition::Leave),
@@ -1119,6 +1121,7 @@ pub fn update(
     mut waited: Local<f32>,
     cine: Option<Res<crate::cine::Cine>>,
 ) {
+    let pointed = pointer.read(Owner::Page);
     // A staged crash must run to the end of its shot. The terminal-damage
     // fade, automatic replay and wreck menu would obscure or pause it.
     if cine.as_ref().is_some_and(|c| c.staged()) {
@@ -1255,6 +1258,10 @@ pub fn update(
     post.repeat = repeat;
     if !post.active() {
         return;
+    }
+    nav = pointed.merge(nav, &mut actions);
+    if let Some(line) = pointed.line {
+        post.point(line);
     }
     // Diagnostics results_continue: a scripted run selects Continue on the
     // stats, drift scoreboard and results screens by itself (unattended checks); on the wreck
@@ -1878,6 +1885,47 @@ impl PostRace {
     }
 
     /// `board`: the player's drift scoreboard in a drift event.
+    /// The wreck page and the questions, in the menus' shared panel. A
+    /// question stands alone: the screen it came from is not drawn under it
+    /// and returns with No (text_layers.rs).
+    pub(crate) fn page(&self, labels: &Labels) -> Option<Page> {
+        let l = |id: &'static str| labels.get(id).to_owned();
+        match self.stage {
+            Stage::Confirm(confirm, _) => {
+                let (title, question) = confirm.strings(self.variant);
+                Some(Page::yes_no(l(title), l(question), self.answer, labels))
+            }
+            Stage::Wreck => {
+                let (title, text) = match self.variant {
+                    Variant::FreeRace => ("terminal_damage_screen_title", "terminal_damage_screen_info_box_subheader"),
+                    Variant::TestDrive => {
+                        ("terminal_damage_test_drive_screen_title", "terminal_damage_screen_subheader_test_drive")
+                    }
+                };
+                let question = format!("{}\n{}", l("terminal_damage_screen_info_box_header"), l(text));
+                let pills = self.wreck_pills().iter().map(|(_, id)| l(id));
+                let mut page = Page::question(l(title), question, pills, self.cursor, labels);
+                // The wreck cannot be left without a choice.
+                page.prompts.truncate(1);
+                Some(page)
+            }
+            _ => None,
+        }
+    }
+
+    /// The pointer stands on line `line` of [`Self::page`].
+    fn point(&mut self, line: usize) {
+        let place = match self.stage {
+            Stage::Confirm(..) => &mut self.answer,
+            Stage::Wreck => &mut self.cursor,
+            _ => return,
+        };
+        if *place != line {
+            *place = line;
+            self.sounds.push(grid_tools::hud_audio::Cue::UdlrMove);
+        }
+    }
+
     pub fn view_with(
         &self,
         rows: &[Row],
@@ -1900,20 +1948,6 @@ impl PostRace {
                 .join("   ")
         };
         let mut view = View::default();
-        // A question stands alone: the screen it came from is not drawn under
-        // it and returns with No (text_layers.rs).
-        if let Stage::Confirm(confirm, _) = self.stage {
-            let (title, subtitle) = confirm.strings(self.variant);
-            view.title = l(title);
-            view.body = l(subtitle);
-            view.pills = ["overlay_popup_generic_decline", "overlay_popup_generic_accept"]
-                .into_iter()
-                .enumerate()
-                .map(|(i, id)| if i == self.answer { format!("[ {} ]", l(id)) } else { format!("  {}  ", l(id)) })
-                .collect::<Vec<_>>()
-                .join("   ");
-            return view;
-        }
         let player = rows.iter().find(|r| r.car == 0);
         let points = |n: i64| {
             if n == 1 {
@@ -1924,7 +1958,7 @@ impl PostRace {
             }
         };
         match self.stage {
-            Stage::Hidden | Stage::FinishReplay | Stage::DriftScene | Stage::Confirm(..) => {}
+            Stage::Hidden | Stage::FinishReplay | Stage::DriftScene | Stage::Wreck | Stage::Confirm(..) => {}
             // `post_race_stats_drift_scores`: `stat type="drift_total"` [D].
             Stage::Stats if self.drift => {
                 let board = board.cloned();
@@ -2105,23 +2139,6 @@ impl PostRace {
                 view.buttons = self.pills().iter().map(|(_, id)| l(id)).collect();
                 view.button = self.cursor;
             }
-            Stage::Wreck => {
-                view.title = l(match self.variant {
-                    Variant::FreeRace => "terminal_damage_screen_title",
-                    Variant::TestDrive => "terminal_damage_test_drive_screen_title",
-                });
-                view.body = format!(
-                    "{}\n{}",
-                    l("terminal_damage_screen_info_box_header"),
-                    l(match self.variant {
-                        Variant::FreeRace => "terminal_damage_screen_info_box_subheader",
-                        Variant::TestDrive => "terminal_damage_screen_subheader_test_drive",
-                    })
-                );
-                view.pills = pill_line(self.wreck_pills(), self.cursor);
-                view.buttons = self.wreck_pills().iter().map(|(_, id)| l(id)).collect();
-                view.button = self.cursor;
-            }
         }
         view
     }
@@ -2163,6 +2180,10 @@ type Events<'w> = (
     Option<Res<'w, DriverRoster>>,
 );
 
+fn present_page(post: Res<PostRace>, labels: Res<Labels>, actions: Option<Res<Actions>>, mut painter: Painter) {
+    painter.show(Owner::Page, post.page(&labels), actions.map(|a| a.menu_device()).unwrap_or_default());
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn present(
     post: Res<PostRace>,
@@ -2175,7 +2196,7 @@ fn present(
     (mut art, ready): (Option<ResMut<crate::results_art::Shown>>, Option<Res<crate::results_art::Ready>>),
     mut shown: Local<Option<(View, bool)>>,
 ) {
-    let visible = post.active() && !matches!(post.stage, Stage::FinishReplay | Stage::DriftScene);
+    let visible = matches!(post.stage, Stage::Stats | Stage::Results | Stage::Scoreboard);
     for mut visibility in &mut panel {
         let want = if visible {
             Visibility::Inherited
@@ -2465,11 +2486,17 @@ mod tests {
         for back in [Return::Results, Return::Scoreboard, Return::Wreck] {
             let mut post = PostRace::new(Variant::FreeRace);
             post.stage = Stage::Confirm(Confirm::Restart, back);
-            let view = post.view(&[], &Labels::default());
-            let (title, subtitle) = Confirm::Restart.strings(Variant::FreeRace);
-            assert_eq!((view.title.as_str(), view.body.as_str()), (title, subtitle));
-            assert_eq!(view.pills.matches("overlay_popup_generic").count(), 2);
-            assert!(view.table.is_empty() && view.stats.is_empty() && view.buttons.is_empty());
+            assert_eq!(post.view(&[], &Labels::default()), View::default());
+            let page = post.page(&Labels::default()).unwrap();
+            let (title, question) = Confirm::Restart.strings(Variant::FreeRace);
+            assert_eq!((page.title.as_str(), page.question.as_str()), (title, question));
+            assert_eq!(page.lines.len(), 2);
+            // The mouse on the other answer, then a click on it.
+            post.answer = 1;
+            post.point(0);
+            assert!(post.page(&Labels::default()).unwrap().lines[0].selected);
+            assert_eq!(post.step(press(|n| n.select = true)), None);
+            assert!(!matches!(post.stage, Stage::Confirm(..)));
         }
     }
 
@@ -2772,6 +2799,8 @@ mod tests {
         post.on_wreck(true, true, 2.0);
         post.on_wreck(true, true, 1.0);
         assert_eq!(post.stage, Stage::Wreck);
+        let page = post.page(&Labels::default()).unwrap();
+        assert_eq!((page.lines.len(), page.prompts.len()), (post.wreck_pills().len(), 1));
         // The crash replay plays first, once [O: flow.bin
         // `terminal_damage_delay` -> `instant_race_replay_silent`].
         assert!(std::mem::take(&mut post.crash_replay));

@@ -1,7 +1,8 @@
-//! The panel of the front end (Race Options, Driver Assists, PC Settings) and
-//! of the pause menu: one widget for both, so scrolling, section headers,
-//! sliders, the mouse and the button prompts work the same everywhere
-//! (rows 425-428; [settings](../../../docs/SETTINGS.md)).
+//! The panel of every menu page that is not drawn by the original's own
+//! artwork: PC Settings, Race Options and Driver Assists, the pause menu, the
+//! career's text pages, the wreck page and the questions. One widget for all,
+//! so scrolling, section headers, sliders, the mouse and the button prompts
+//! work the same everywhere (rows 425-428; [settings](../../../docs/SETTINGS.md)).
 //!
 //! The item types are the original's (docs/OPTIONS_MENUS.md section 2):
 //! button, choice, stepped slider, header, greyed item, help line under the
@@ -25,7 +26,7 @@
 use crate::bindings::Bound;
 use crate::button_art::{self, ButtonArt, Family, Pic};
 use crate::input::{Actions, MenuDevice, Source};
-use crate::pause_menu::Nav;
+use crate::pause_menu::{Labels, Nav};
 use crate::text_layers::TextLayer;
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::input::touch::Touches;
@@ -41,11 +42,15 @@ const PROMPTS: usize = 5;
 const LINE_PICS: usize = 6;
 const PROMPT_PICS: usize = 2;
 
-/// Whose panel: both exist in a race, one over the other.
+/// Whose panel: in a race all three exist, one over the other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Owner {
+    /// PC Settings, Race Options, Driver Assists.
     Front,
     Pause,
+    /// The career's text pages, Race Day's questions, the wreck page and the
+    /// questions after a race.
+    Page,
 }
 
 /// What a line is.
@@ -89,6 +94,10 @@ impl Line {
             selected: false,
             selectable: false,
         }
+    }
+
+    pub fn button(label: impl Into<String>, selected: bool) -> Self {
+        Self { label: label.into(), kind: Kind::Button, selected, selectable: true, ..Self::header("") }
     }
 }
 
@@ -175,28 +184,56 @@ impl Prompt {
     }
 }
 
-/// The prompts as one line for a screen without this panel, with the
-/// keyboard's and the pad's names.
-pub fn prompt_line(prompts: &[Prompt]) -> String {
-    let name = |key: Key| match (key.name(MenuDevice::Keyboard), key.name(MenuDevice::Gamepad)) {
-        (keyboard, _) if key == Key::Change => keyboard.to_owned(),
-        (keyboard, pad) => format!("{keyboard}/{pad}"),
-    };
-    prompts.iter().map(|p| format!("{}: {}", name(p.key), p.text)).collect::<Vec<_>>().join("    ")
-}
-
 /// Everything a panel shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Page {
     pub title: String,
     /// A popup's question, under the title.
     pub question: String,
+    /// What a page tells, above its list.
+    pub body: String,
     /// The chosen line's help, under the list.
     pub help: String,
     pub lines: Vec<Line>,
     pub prompts: Vec<Prompt>,
     /// A settings page: the wide panel with room kept for the help text.
     pub wide: bool,
+    /// Keeps no room for a help text the chosen line does not have.
+    pub snug: bool,
+    /// At the top of the screen and compact, without the veil over the rest:
+    /// the page's pictures stand below it.
+    pub top: bool,
+    /// The strip under the garage's 3D menu: at the bottom of the screen,
+    /// without the veil, one text with those words.
+    pub foot: bool,
+}
+
+impl Page {
+    /// A question with its answers as buttons, `chosen` lit.
+    pub fn question(
+        title: String,
+        question: String,
+        answers: impl IntoIterator<Item = String>,
+        chosen: usize,
+        labels: &Labels,
+    ) -> Self {
+        Self {
+            title,
+            question,
+            lines: answers.into_iter().enumerate().map(|(i, a)| Line::button(a, i == chosen)).collect(),
+            prompts: vec![
+                Prompt::new(Key::Select, labels.get("default_buttontext_select")),
+                Prompt::new(Key::Back, labels.get("default_buttontext_back")),
+            ],
+            ..Self::default()
+        }
+    }
+
+    /// The original's `ScreenYesNo`: No above Yes.
+    pub fn yes_no(title: String, question: String, chosen: usize, labels: &Labels) -> Self {
+        let answers = ["overlay_popup_generic_decline", "overlay_popup_generic_accept"];
+        Self::question(title, question, answers.map(|id| labels.get(id).to_owned()), chosen, labels)
+    }
 }
 
 /// The first line to show so that the chosen one is in view, with its
@@ -228,7 +265,14 @@ struct Slot {
 
 /// What each owner's panel shows now.
 #[derive(Resource, Default)]
-pub struct Panels([Slot; 2]);
+pub struct Panels([Slot; 3]);
+
+#[cfg(test)]
+impl Panels {
+    pub(crate) fn page(&self, owner: Owner) -> Option<&Page> {
+        self.0[owner as usize].page.as_ref()
+    }
+}
 
 /// What the pointer did to a panel in one frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -284,6 +328,7 @@ enum What {
     Frame,
     Title,
     Question,
+    Body,
     Help,
     Line(usize),
     Label(usize),
@@ -478,6 +523,7 @@ pub fn spawn(commands: &mut Commands, camera: Entity, owner: Owner, z: i32, arro
             match owner {
                 Owner::Pause => TextLayer::Pause,
                 Owner::Front => TextLayer::Settings,
+                Owner::Page => TextLayer::Pages,
             },
             Node {
                 position_type: PositionType::Absolute,
@@ -506,6 +552,7 @@ pub fn spawn(commands: &mut Commands, camera: Entity, owner: Owner, z: i32, arro
             .with_children(|frame| {
                 frame.spawn(text(What::Title, 50., colour::TITLE));
                 frame.spawn((text(What::Question, 20., colour::HELP), Node::default()));
+                frame.spawn((text(What::Body, 18., colour::HELP), Node::default()));
                 frame
                     .spawn(Node { flex_direction: FlexDirection::Row, column_gap: u(6.), ..default() })
                     .with_children(|body| {
@@ -614,7 +661,11 @@ fn spawn_line(list: &mut ChildSpawnerCommands, owner: Owner, i: usize, image: &H
         BackgroundColor(Color::NONE),
     ))
     .with_children(|line| {
-        line.spawn((text(What::Label(i), 23., colour::TEXT), Node { flex_grow: 1., ..default() }));
+        line.spawn((
+            text(What::Label(i), 23., colour::TEXT),
+            TextLayout { linebreak: LineBreak::NoWrap, ..default() },
+            Node { flex_grow: 1., ..default() },
+        ));
         line.spawn(text(What::Note(i), 16., colour::TEXT));
         line.spawn((button(What::Less(i)), arrow())).with_children(|b| arrows(b, true));
         line.spawn((
@@ -665,7 +716,7 @@ type Nodes<'w, 's> =
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct Painter<'w, 's> {
     panels: ResMut<'w, Panels>,
-    roots: Query<'w, 's, (&'static Root, &'static mut Visibility)>,
+    roots: Query<'w, 's, (&'static Root, &'static mut Visibility, &'static mut BackgroundColor, &'static mut TextLayer)>,
     texts: Texts<'w, 's>,
     nodes: Nodes<'w, 's>,
     fonts: Option<Res<'w, crate::front_font::FrontFonts>>,
@@ -677,10 +728,16 @@ impl Painter<'_, '_> {
     pub fn show(&mut self, owner: Owner, page: Option<Page>, device: MenuDevice) {
         let want = if page.is_some() { Visibility::Inherited } else { Visibility::Hidden };
         let mut spawned = false;
-        for (root, mut visibility) in &mut self.roots {
+        let foot = page.as_ref().is_some_and(|p| p.foot);
+        let veil = if foot || page.as_ref().is_some_and(|p| p.top) { Color::NONE } else { colour::VEIL };
+        for (root, mut visibility, mut background, mut layer) in &mut self.roots {
             if root.0 == owner {
                 spawned = true;
                 visibility.set_if_neq(want);
+                background.set_if_neq(BackgroundColor(veil));
+                if owner == Owner::Page {
+                    layer.set_if_neq(if foot { TextLayer::Menu } else { TextLayer::Pages });
+                }
             }
         }
         // A page kept now would count as drawn once the nodes exist.
@@ -752,6 +809,7 @@ impl Painter<'_, '_> {
             let (new, tint, size) = match piece.what {
                 What::Title => (page.title.clone(), colour::TITLE, 50.),
                 What::Question => (page.question.clone(), colour::HELP, 20.),
+                What::Body => (page.body.clone(), colour::HELP, 18.),
                 What::Help => (page.help.clone(), colour::HELP, 18.),
                 What::PromptText(i) => {
                     let shown = page.prompts.get(i).map(|p| if prompts[i].is_empty() { p.shown(device) } else { p.text.clone() });
@@ -759,11 +817,11 @@ impl Painter<'_, '_> {
                 }
                 What::Label(i) => {
                     let Some(l) = line(i) else { continue };
-                    (l.label.clone(), tint_of(l), if l.kind == Kind::Header { 17. } else { 23. })
+                    (l.label.clone(), tint_of(l), if l.kind == Kind::Header { 17. } else { fit(l, page.wide) })
                 }
                 What::Value(i) => {
                     let Some(l) = line(i) else { continue };
-                    (l.value.clone(), tint_of(l), 23.)
+                    (l.value.clone(), tint_of(l), fit(l, page.wide))
                 }
                 What::Note(i) => {
                     let Some(l) = line(i) else { continue };
@@ -823,6 +881,7 @@ impl Painter<'_, '_> {
                     Some(l) if l.kind == Kind::Header => Color::NONE,
                     _ => colour::BAR,
                 }),
+                What::Frame => Some(if page.top || page.foot { colour::VEIL } else { Color::NONE }),
                 What::Fill(i) => Some(if chosen_line(i) { colour::CHOSEN_TEXT } else { colour::TEXT }),
                 What::Rail(i) if chosen_line(i) => Some(colour::CHOSEN_TEXT.with_alpha(0.3)),
                 What::Rail(_) => Some(Color::srgba(1., 1., 1., 0.16)),
@@ -856,15 +915,28 @@ impl Painter<'_, '_> {
             let shown = match piece.what {
                 What::Frame => {
                     next.width = u(if page.wide { 800. } else { 560. });
+                    // Below the letterbox bar.
+                    let bar = Val::Vh(100. * crate::transition::bar_shares(0.).0);
+                    next.align_self = match (page.top, page.foot) {
+                        (true, _) => AlignSelf::FlexStart,
+                        (_, true) => AlignSelf::FlexEnd,
+                        _ => AlignSelf::Auto,
+                    };
+                    next.margin.top = if page.top { bar } else { px(0.) };
+                    let compact = page.top || page.foot;
+                    next.padding = UiRect::axes(u(22.), u(if compact { 6. } else { 22. }));
+                    next.row_gap = u(if compact { 2. } else { 5. });
                     true
                 }
                 What::Strip => !page.prompts.is_empty(),
                 What::Rail(_) | What::Triangle(_) => true,
                 What::Question => !page.question.is_empty(),
+                What::Body => !page.body.is_empty(),
                 What::Help => {
+                    let room = page.wide && !page.snug;
                     // Not 0, which Bevy takes as the text's height.
-                    next.min_height = if page.wide { u(80.) } else { Val::Auto };
-                    page.wide || !page.help.is_empty()
+                    next.min_height = if room { u(80.) } else { Val::Auto };
+                    room || !page.help.is_empty()
                 }
                 What::Prompt(i) => i < page.prompts.len(),
                 What::PromptText(i) => {
@@ -922,6 +994,8 @@ impl Painter<'_, '_> {
                         Some(Kind::Choice) => u(206.),
                         _ => Val::Auto,
                     };
+                    // A button's value keeps to one row of letters.
+                    next.flex_shrink = if line(i).is_some_and(|l| l.kind == Kind::Button) { 0. } else { 1. };
                     line(i).is_some_and(|l| !l.value.is_empty()) && lines[i].is_empty()
                 }
                 What::Bar => total > VISIBLE,
@@ -931,11 +1005,24 @@ impl Painter<'_, '_> {
                     next.height = percent(part(VISIBLE.min(total)));
                     true
                 }
-                What::Title | What::Label(_) => true,
+                What::Title => !page.title.is_empty(),
+                What::Label(_) => true,
             };
             next.display = if shown { Display::Flex } else { Display::None };
             node.set_if_neq(next);
         }
+    }
+}
+
+/// The size of a button's texts: a long one is smaller, for its bar has room
+/// for one row of letters.
+fn fit(line: &Line, wide: bool) -> f32 {
+    // Letters of the condensed face a bar holds at the full size.
+    let room = if wide { 62. } else { 42. };
+    let letters = line.label.chars().count() + line.value.chars().count();
+    match line.kind {
+        Kind::Button => 23. * (room / letters.max(1) as f32).clamp(0.6, 1.),
+        _ => 23.,
     }
 }
 
@@ -966,9 +1053,10 @@ pub fn install(app: &mut App, owner: Owner) {
                 let z = match owner {
                     // A long page needs the height of the letterbox bars too;
                     // the original's button help is on the bottom one.
-                    Owner::Front if borders.is_some() => crate::transition::BARS_Z + 1,
+                    Owner::Front | Owner::Page if borders.is_some() => crate::transition::BARS_Z + 1,
                     Owner::Front => 11,
                     Owner::Pause => 10,
+                    Owner::Page => 9,
                 };
                 spawn(&mut commands, camera, owner, z, arrow);
             }
@@ -1035,8 +1123,16 @@ pub(crate) mod tests {
         let reset = Prompt::new(Key::Button4, "Reset");
         assert_eq!(reset.shown(MenuDevice::Keyboard), "Shift: Reset");
         assert_eq!(reset.shown(MenuDevice::Mouse), "[Reset]");
-        let line = prompt_line(&[Prompt::new(Key::Change, "Change"), back, reset]);
-        assert_eq!(line, "Left/Right: Change    Esc/B: Back    Shift/Y: Reset");
+    }
+
+    #[test]
+    fn a_long_row_gets_smaller_letters() {
+        let row = |label: &str, value: &str| Line { value: value.into(), ..Line::button(label, false) };
+        assert_eq!(fit(&row("Select Car", ""), true), 23.);
+        let long = row("Test for BMW Team Deutschland", "Euro Touring Car Series, a long name indeed");
+        assert!((13.8..23.).contains(&fit(&long, true)), "{}", fit(&long, true));
+        assert!(fit(&long, false) < fit(&long, true));
+        assert_eq!(fit(&Line { kind: Kind::Choice, ..long }, true), 23., "a value between arrows keeps its size");
     }
 
     #[derive(Resource, Default)]

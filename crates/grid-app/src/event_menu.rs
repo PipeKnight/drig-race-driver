@@ -1085,6 +1085,8 @@ pub struct Menu {
     /// The exit prompt (`pc_exit_prompt_*`) Back opens on this top screen:
     /// the selected answer, 0 = No, 1 = Yes (row 159).
     exit_prompt: Option<usize>,
+    /// The rows on the shared panel, line by line ([`Self::sheet`]).
+    on_panel: Vec<usize>,
     /// The open prompt is the update question, not the exit prompt
     /// (docs/UPDATES.md).
     update_prompt: bool,
@@ -1139,6 +1141,7 @@ impl Menu {
             repeat: Repeat::default(),
             sounds: Vec::new(),
             exit_prompt: None,
+            on_panel: Vec::new(),
             update_prompt: false,
             difficulties,
             top: !UNDER_MAIN_MENU.load(std::sync::atomic::Ordering::Relaxed),
@@ -1301,6 +1304,84 @@ impl Menu {
         self.update_prompt = true;
     }
 
+    /// The question over the page, drawn in the menus' shared panel.
+    fn question(&self, labels: &Labels) -> Option<crate::menu_panel::Page> {
+        let answer = self.exit_prompt?;
+        let l = |id: &str, fallback: &str| label(labels, id, fallback);
+        if !self.update_prompt {
+            let title = l("pc_exit_prompt_title", "Exit Game");
+            let question = l("pc_exit_prompt_subtitle", "Are you sure you wish to exit the game?");
+            return Some(crate::menu_panel::Page::yes_no(title, question, answer, labels));
+        }
+        let mut page = crate::menu_panel::Page::yes_no("Updates".into(), crate::update::QUESTION.into(), answer, labels);
+        if let Some(back) = page.prompts.last_mut() {
+            back.text = "Ask next time".into();
+        }
+        Some(page)
+    }
+
+    /// The page's rows `shown` on the menus' shared panel: all of them, or
+    /// under the garage's 3D menu (`foot`) those it has no place for.
+    fn sheet(&self, view: &View, shown: &[usize], foot: bool, labels: &Labels) -> crate::menu_panel::Page {
+        use crate::menu_panel::{Key, Kind as Item, Line, Prompt};
+        let aids = self.page == Page::DriverAids;
+        let lines = shown.iter().filter_map(|&i| view.rows.get(i)).map(|(label, value, enabled, selected)| Line {
+            value: value.clone(),
+            kind: if value.is_empty() { Item::Button } else { Item::Choice },
+            enabled: *enabled,
+            ..Line::button(label.clone(), *selected)
+        });
+        let prompts = if aids {
+            view.prompts.clone()
+        } else {
+            let mut prompts = Vec::new();
+            let steps = view.rows.get(self.cursor).is_some_and(|row| !row.1.is_empty());
+            if steps {
+                prompts.push(Prompt::new(Key::Change, "Change"));
+            }
+            // On Race Day's first page Select goes on from every row.
+            if self.page == Page::Selection {
+                prompts.push(Prompt::new(Key::Select, label(labels, "raceday_buttontext_to_race", "Continue")));
+            } else if !steps {
+                prompts.push(Prompt::new(Key::Select, labels.get("default_buttontext_select")));
+            }
+            prompts.push(Prompt::new(Key::Back, labels.get("default_buttontext_back")));
+            prompts
+        };
+        crate::menu_panel::Page {
+            title: if foot { String::new() } else { view.title.clone() },
+            body: if foot || aids { String::new() } else { view.subtitle.clone() },
+            help: if aids { view.subtitle.clone() } else { view.help.clone() },
+            lines: lines.collect(),
+            prompts,
+            wide: !foot,
+            snug: !aids,
+            foot,
+            ..default()
+        }
+    }
+
+    /// The pointer stands on line `line` of the shared panel.
+    fn point(&mut self, line: usize) {
+        let row = self.on_panel.get(line).copied();
+        let moved = if let Some(answer) = &mut self.exit_prompt {
+            std::mem::replace(answer, line) != line
+        } else if let Some(row) = row {
+            if self.page == Page::DriverAids {
+                let before = self.aids.focused();
+                self.aids.focus(row);
+                before != row
+            } else {
+                std::mem::replace(&mut self.cursor, row) != row
+            }
+        } else {
+            false
+        };
+        if moved {
+            self.sounds.push(grid_tools::hud_audio::Cue::UdlrMove);
+        }
+    }
+
     /// Pointer hits belong to the page visible before this frame's navigation.
     /// Never apply one to a page just opened by a key or controller action.
     fn input(&mut self, nav: Nav, hit: Option<usize>) -> Option<Command> {
@@ -1437,20 +1518,6 @@ impl Menu {
     }
 
     fn pick(&mut self, index: usize) -> Option<Command> {
-        if let Some(answer) = self.exit_prompt {
-            if index > 1 {
-                return None;
-            }
-            if index != answer {
-                self.exit_prompt = Some(index);
-                return None;
-            }
-            self.exit_prompt = None;
-            if std::mem::take(&mut self.update_prompt) {
-                return Some(Command::UpdateAnswer(index == 1));
-            }
-            return (index == 1).then_some(Command::Quit);
-        }
         if self.page == Page::DriverAids {
             self.aids.click(index);
             return None;
@@ -1472,33 +1539,8 @@ impl Menu {
         let t = self.kind();
         let c = &self.choice;
         let l = |id: &str, fallback: &str| label(labels, id, fallback);
-        if let Some(answer) = self.exit_prompt {
-            let rows = [("overlay_popup_generic_decline", "No"), ("overlay_popup_generic_accept", "Yes")]
-                .iter()
-                .enumerate()
-                .map(|(i, (id, fallback))| (l(id, fallback), String::new(), true, i == answer))
-                .collect();
-            if self.update_prompt {
-                return View {
-                    title: "Updates".into(),
-                    subtitle: crate::update::QUESTION.into(),
-                    rows,
-                    help: "Select: choose    Back: ask next time".into(),
-                    ..View::default()
-                };
-            }
-            return View {
-                title: l("pc_exit_prompt_title", "Exit Game"),
-                subtitle: l("pc_exit_prompt_subtitle", "Are you sure you wish to exit the game?"),
-                rows,
-                help: "Select: choose    Back: return to the menu".into(),
-                ..View::default()
-            };
-        }
         if self.page == Page::DriverAids {
-            let mut view = self.aids.view(labels);
-            view.help = crate::menu_panel::prompt_line(&view.prompts);
-            return view;
+            return self.aids.view(labels);
         }
         let rows = self
             .rows()
@@ -1575,18 +1617,15 @@ impl Menu {
                 (name, value, true, i == self.cursor)
             })
             .collect();
-        let mut help = if self.page == Page::Options {
-            "Up/Down choose, Left/Right change, Esc/B returns to Race Day.".to_owned()
-        } else {
-            "Up/Down choose, Left/Right change, Select continues to Race Options.".to_owned()
-        };
-        if t.experimental {
-            help += " Experimental: some cars of this series cannot race yet.";
-        }
+        let mut help = String::new();
         if self.page == Page::Options && t.kind != Kind::TimeTrial {
             let available = grid_tools::flashback::AVAILABLE[c.difficulty];
             let title = l("flashbacks_available", "Flashbacks available:");
-            help = format!("{title} {available}    {help}");
+            help = format!("{title} {available}");
+        }
+        if t.experimental {
+            let note = "Experimental: some cars of this series cannot race yet.";
+            help = if help.is_empty() { note.into() } else { format!("{help}. {note}") };
         }
         View {
             title: if self.page == Page::Options {
@@ -2163,6 +2202,9 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     if !quick && auto_ticks().is_none() {
         app.insert_resource(crate::update::config(&profile, data.join("settings.ini")));
     }
+    crate::front_font::install(&mut app, &root);
+    crate::button_art::install(&mut app, &root);
+    crate::menu_panel::install(&mut app, crate::menu_panel::Owner::Page);
     app.insert_resource(menu)
         .insert_resource(labels)
         .insert_resource(Saving {
@@ -2338,81 +2380,19 @@ fn quick_start(catalog: &Catalog, saved: Choice) -> (Choice, bool) {
 struct QuickGo(bool);
 
 #[derive(Component)]
-struct Title;
-#[derive(Component)]
-struct Subtitle;
-#[derive(Component)]
 struct RowText(usize);
-#[derive(Component)]
-struct Help;
-#[derive(Component)]
-struct Panel;
-/// The page's root, whose text layer says if it goes with the 3D words.
-#[derive(Component)]
-struct PageRoot;
-
 /// Room for every selection row, including the Update row and mod livery.
 const ROWS: usize = 12;
 
-/// The pause menu's panel look (AUTHORED, docs/PAUSE_MENU.md), full screen.
+/// The click areas of the garage's 3D rows.
 fn spawn(mut commands: Commands, camera: Single<Entity, With<crate::ViewerCamera>>) {
-    let font = |size: f32| TextFont {
-        font_size: FontSize::Px(size),
-        ..default()
-    };
     commands
         .spawn((
-            Node {
-                width: percent(100.),
-                height: percent(100.),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                ..default()
-            },
-            PageRoot,
+            Node { width: percent(100.), height: percent(100.), ..default() },
             crate::text_layers::TextLayer::Menu,
             UiTargetCamera(*camera),
         ))
         .with_children(|screen| {
-            screen
-                .spawn((
-                    Panel,
-                    Node {
-                        flex_direction: FlexDirection::Column,
-                        padding: UiRect::all(px(24.)),
-                        row_gap: px(8.),
-                        min_width: px(520.),
-                        max_width: px(760.),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.025, 0.04, 0.065, 0.92)),
-                    GlobalZIndex(0),
-                ))
-                .with_children(|panel| {
-                    panel.spawn((Title, Text::new(""), font(30.), TextColor(Color::WHITE)));
-                    panel.spawn((
-                        Subtitle,
-                        Text::new(""),
-                        font(18.),
-                        TextColor(Color::srgb(0.75, 0.8, 0.85)),
-                    ));
-                    for i in 0..ROWS {
-                        // Button: the mouse selects and changes rows.
-                        panel.spawn((
-                            RowText(i),
-                            Button,
-                            Text::new(""),
-                            font(22.),
-                            TextColor(Color::WHITE),
-                        ));
-                    }
-                    panel.spawn((
-                        Help,
-                        Text::new(""),
-                        font(15.),
-                        TextColor(Color::srgb(0.6, 0.65, 0.7)),
-                    ));
-                });
             for i in 0..ROWS {
                 screen.spawn((
                     RowText(i),
@@ -2429,7 +2409,7 @@ fn spawn(mut commands: Commands, camera: Single<Entity, With<crate::ViewerCamera
 #[allow(clippy::too_many_arguments)]
 fn update(
     mut menu: ResMut<Menu>,
-    actions: Res<crate::input::Actions>,
+    (mut actions, mut pointer): (ResMut<crate::input::Actions>, crate::menu_panel::Pointer),
     clicks: Query<(&Interaction, &RowText), Changed<Interaction>>,
     saving: Res<Saving>,
     time: Res<Time<Real>>,
@@ -2440,6 +2420,7 @@ fn update(
     updates: Option<Res<crate::update::Config>>,
     mut art: Option<ResMut<crate::garage_menu::Menu>>,
 ) {
+    let pointed = pointer.read(crate::menu_panel::Owner::Page);
     if *done || !fade.accepts_menu_input() {
         return;
     }
@@ -2466,6 +2447,11 @@ fn update(
     menu.repeat = repeat;
     // Escape is both Pause and Menu Back.
     nav.back |= nav.pause;
+    // The mouse or a finger on the shared panel.
+    nav = pointed.merge(nav, &mut actions);
+    if let Some(line) = pointed.line {
+        menu.point(line);
+    }
     // The player's quick start: select the event's Race Options, leaving Go
     // To Race for the player.
     if let Some(mut quick) = quick
@@ -2658,27 +2644,27 @@ fn touge_opponent(root: &Path, choice: &Choice) -> Result<grid_tools::series::En
         .opponents.into_iter().next().ok_or_else(|| "missing opponent in the Touge field".into())
 }
 
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+#[allow(clippy::type_complexity)]
 fn present(
-    menu: Res<Menu>,
+    mut menu: ResMut<Menu>,
     labels: Res<Labels>,
-    mut texts: ParamSet<(
-        Query<&mut Text, With<Title>>,
-        Query<&mut Text, With<Subtitle>>,
-        Query<(&RowText, &mut Text, &mut TextColor, &mut Node)>,
-        Query<&mut Text, With<Help>>,
-    )>,
-    mut panel: Single<(&mut Node, &mut GlobalZIndex), (With<Panel>, Without<RowText>)>,
-    mut screen: Single<&mut crate::text_layers::TextLayer, With<PageRoot>>,
+    actions: Option<Res<crate::input::Actions>>,
+    mut painter: crate::menu_panel::Painter,
     mut shown: Local<Option<(View, bool, Option<crate::garage_menu::RaceDayPreview>)>>,
     mut art: Option<ResMut<crate::garage_menu::Menu>>,
     warmup: Option<Res<crate::pipeline_warmup::Warmup>>,
 ) {
-    let mut view = menu.view(&labels);
-    let authored = art.is_some() && menu.exit_prompt.is_none() && warmup.is_none_or(|warmup| warmup.ready());
-    // Without the garage's 3D words (a question, or no artwork) the panel is
-    // a text page of its own, and words still leaving must not show under it.
-    screen.set_if_neq(if authored { crate::text_layers::TextLayer::Menu } else { crate::text_layers::TextLayer::Pages });
+    let device = actions.map(|a| a.menu_device()).unwrap_or_default();
+    // A question covers the page, which comes back anew.
+    if let Some(question) = menu.question(&labels) {
+        painter.show(crate::menu_panel::Owner::Page, Some(question), device);
+        *shown = None;
+        return;
+    }
+    let view = menu.view(&labels);
+    // Without the garage's 3D menu (no artwork, Android) the panel is the
+    // whole page.
+    let authored = art.is_some() && warmup.is_none_or(|warmup| warmup.ready());
     let preview = (authored && menu.page == Page::Selection).then(|| {
         let car = &menu.choice.car;
         let liveried = match menu.choice.livery {
@@ -2697,9 +2683,12 @@ fn present(
             ),
         }
     });
-    if shown.as_ref().is_some_and(|(previous, was_authored, previous_preview)| {
+    let same = shown.as_ref().is_some_and(|(previous, was_authored, previous_preview)| {
         previous == &view && *was_authored == authored && previous_preview == &preview
-    }) {
+    });
+    if same {
+        let page = menu.sheet(&view, &menu.on_panel, authored, &labels);
+        painter.show(crate::menu_panel::Owner::Page, Some(page), device);
         return;
     }
     *shown = Some((view.clone(), authored, preview.clone()));
@@ -2726,49 +2715,10 @@ fn present(
                 })
             }).collect();
         art.bind_race_day_rows(page, rows);
-        view.title.clear();
-        if menu.page != Page::DriverAids {
-            view.subtitle.clear();
-        }
     }
-    let (node, layer) = &mut *panel;
-    node.align_self = if authored { AlignSelf::End } else { AlignSelf::Auto };
-    node.min_width = if authored { Val::Auto } else { px(520.) };
-    node.max_width = if authored { percent(94.) } else { px(760.) };
-    node.padding = UiRect::all(px(if authored { 12. } else { 24. }));
-    // The original's button help sits over the letterbox, below the fade.
-    layer.0 = if authored { i32::MAX - 1 } else { 0 };
-    for mut text in &mut texts.p0() {
-        text.0.clone_from(&view.title);
-    }
-    for mut text in &mut texts.p1() {
-        text.0.clone_from(&view.subtitle);
-    }
-    for (row, mut text, mut colour, mut node) in &mut texts.p2() {
-        if bound.contains(&row.0) {
-            node.display = Display::None;
-            continue;
-        }
-        let Some((label, value, _, selected)) = view.rows.get(row.0) else {
-            node.display = Display::None;
-            continue;
-        };
-        node.display = Display::Flex;
-        let marker = if *selected { "> " } else { "   " };
-        text.0 = if value.is_empty() {
-            format!("{marker}{label}")
-        } else {
-            format!("{marker}{label}:  < {value} >")
-        };
-        colour.0 = if *selected {
-            Color::srgb(1., 0.78, 0.2)
-        } else {
-            Color::WHITE
-        };
-    }
-    for mut text in &mut texts.p3() {
-        text.0.clone_from(&view.help);
-    }
+    menu.on_panel = (0..view.rows.len()).filter(|i| !bound.contains(i)).collect();
+    let page = menu.sheet(&view, &menu.on_panel, authored, &labels);
+    painter.show(crate::menu_panel::Owner::Page, Some(page), device);
 }
 
 #[cfg(test)]
@@ -2903,26 +2853,46 @@ env PATH=/x
         saved(event).key
     }
 
-    /// The page is drawn beside the garage's 3D words, which have the same
-    /// text layer, and without them it is a text page over that menu.
+    /// Without the garage's 3D menu the page stands on the shared panel, and
+    /// a question takes its place.
     #[test]
-    fn the_page_draws_its_text_beside_other_text_layers() {
+    fn the_page_and_its_question_use_the_shared_panel() {
+        use crate::menu_panel::{Owner, Panels};
         use crate::text_layers::{TextLayer, tests::one_text_layer};
         let mut app = App::new();
         app.insert_resource(Menu::new(catalog(), &Choice::default()))
             .insert_resource(Labels::default())
             .add_systems(Startup, spawn)
             .add_systems(Update, present);
-        crate::text_layers::install(&mut app);
+        crate::menu_panel::install(&mut app, Owner::Page);
         app.world_mut().spawn(crate::ViewerCamera);
-        for _ in 0..3 {
-            app.world_mut().spawn((TextLayer::Menu, Visibility::Hidden));
-        }
+        let title = |app: &App| app.world().resource::<Panels>().page(Owner::Page).map(|p| p.title.clone());
         app.update();
         app.update();
-        let mut title = app.world_mut().query_filtered::<&Text, With<Title>>();
-        assert!(!title.single(app.world()).unwrap().0.is_empty());
+        assert_eq!(title(&app).as_deref(), Some("Race Day"));
         assert_eq!(one_text_layer(&mut app), Some(TextLayer::Pages));
+        app.world_mut().resource_mut::<Menu>().exit_prompt = Some(1);
+        app.update();
+        assert_eq!(title(&app).as_deref(), Some("Exit Game"));
+        assert_eq!(one_text_layer(&mut app), Some(TextLayer::Pages));
+    }
+
+    /// The strip under the 3D menu keeps the rows it has no place for, and
+    /// pointing at a line there chooses the page's row.
+    #[test]
+    fn the_strip_names_the_rows_without_a_place_in_the_garage() {
+        let labels = Labels::default();
+        let mut m = Menu::new(catalog(), &Choice::default());
+        let last = m.rows().len() - 1;
+        m.on_panel = vec![last];
+        m.cursor = 0;
+        let page = m.sheet(&m.view(&labels), &m.on_panel, true, &labels);
+        assert_eq!((page.lines.len(), page.title.as_str(), page.foot), (1, "", true));
+        assert!(!page.lines[0].selected);
+        assert_eq!(page.prompts.len(), 3, "Change, Continue, Back");
+        m.point(0);
+        assert_eq!(m.cursor, last);
+        assert!(m.sheet(&m.view(&labels), &m.on_panel, true, &labels).lines[0].selected);
     }
 
     fn catalog() -> Catalog {
@@ -3100,27 +3070,27 @@ env PATH=/x
         let mut m = Menu::new(catalog(), &Choice::default());
         let (cursor, choice) = (m.cursor, m.choice.clone());
         assert_eq!(m.step(press(|n| n.back = true)), None);
-        let view = m.view(&labels);
-        assert_eq!((view.title.as_str(), view.rows.len()), ("Exit Game", 2));
-        assert!(view.rows[1].3 && !view.rows[0].3, "Yes is selected first");
+        let page = m.question(&labels).unwrap();
+        assert_eq!((page.title.as_str(), page.lines.len()), ("Exit Game", 2));
+        assert!(page.lines[1].selected && !page.lines[0].selected, "Yes is selected first");
         // Back closes the prompt; the menu is unchanged.
         assert_eq!(m.step(press(|n| n.back = true)), None);
         assert_eq!((m.cursor, &m.choice, m.exit_prompt), (cursor, &choice, None));
-        assert_ne!(m.view(&labels).title, "Exit Game");
+        assert_eq!(m.question(&labels), None);
         // No closes it too; a direction flips the answer without changing the menu.
         m.step(press(|n| n.back = true));
         m.step(press(|n| n.right = true));
         assert_eq!(m.step(press(|n| n.select = true)), None);
         assert_eq!((m.cursor, &m.choice, m.exit_prompt), (cursor, &choice, None));
-        // Mouse or touch: the other answer moves, the selected one is taken.
+        // Mouse or touch: pointing chooses an answer, a click takes it.
         m.step(press(|n| n.back = true));
         m.sounds.clear();
-        assert_eq!(m.click(0), None);
+        m.point(0);
         assert_eq!(m.exit_prompt, Some(0));
-        assert_eq!(m.click(5), None, "rows past the two answers do nothing");
-        assert_eq!(m.click(1), None);
-        assert_eq!(m.click(1), Some(Command::Quit));
-        assert_eq!(m.sounds, [Cue::UdlrMove, Cue::UdlrMove, Cue::Select, Cue::OverlayOff]);
+        m.point(1);
+        m.point(1);
+        assert_eq!(m.step(press(|n| n.select = true)), Some(Command::Quit));
+        assert_eq!(m.sounds, [Cue::UdlrMove, Cue::UdlrMove, Cue::Select]);
     }
 
     /// Under the main menu (front_end_host.rs `run_main_menu`) Race Day is
@@ -3133,7 +3103,7 @@ env PATH=/x
         let (cursor, choice) = (m.cursor, m.choice.clone());
         assert_eq!(m.step(press(|n| n.back = true)), Some(Command::Back));
         assert_eq!((m.cursor, &m.choice, m.exit_prompt), (cursor, &choice, None));
-        assert_ne!(m.view(&Labels::default()).title, "Exit Game");
+        assert_eq!(m.question(&Labels::default()), None);
     }
 
     /// A car with a mod livery gets a Livery row after Car: Original (00)
@@ -3222,7 +3192,7 @@ env PATH=/x
             let ini = profile(m.kind().kind, &m.choice);
             let ratio = ini.lines().find_map(|s| s.strip_prefix("difficulty = ")).unwrap();
             let expected = Manager::new(star_level(ratio.parse().unwrap()), 2, false).remaining();
-            assert!(m.view(&labels).help.starts_with(&format!("Flashbacks available: {expected} ")));
+            assert!(m.view(&labels).help.starts_with(&format!("Flashbacks available: {expected}")));
             m.change(Row::Difficulty, true);
         }
         m.step(press(|nav| nav.back = true));

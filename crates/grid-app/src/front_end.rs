@@ -198,6 +198,10 @@ impl DriverAids {
         self.row
     }
 
+    pub(crate) fn focus(&mut self, row: usize) {
+        self.row = row.min(AIDS.len() - 1);
+    }
+
     pub(crate) fn changed(&self) -> bool {
         self.values != self.undo
     }

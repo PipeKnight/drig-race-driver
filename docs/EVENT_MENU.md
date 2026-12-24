@@ -115,8 +115,11 @@ in metres per second as `top_speed_mps` when an attempt enters history.
 Unlike the lap record, this does not need a completed lap. The panel converts
 it to the selected units and omits the fact if the rounded value is zero [I].
 
-During shader warmup the plain panel stays usable. Android, the separate
-process fallback and installs without the full garage assets use that panel.
+The rows without a place in the garage (Continue, for example) and the button
+prompts stand in a strip at the bottom of the screen. Android, the separate
+process fallback, shader warmup and installs without the full garage assets
+show the whole page on that panel instead (`Menu::sheet`, the shared panel of
+[OPTIONS_MENUS.md](OPTIONS_MENUS.md) section 8).
 
 ## Controls
 

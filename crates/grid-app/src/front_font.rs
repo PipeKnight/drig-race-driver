@@ -33,7 +33,7 @@ pub struct Face {
 
 impl Face {
     pub fn covers(&self, text: &str) -> bool {
-        text.chars().all(|c| self.chars.contains(&c))
+        text.chars().all(|c| c == '\n' || self.chars.contains(&c))
     }
 }
 

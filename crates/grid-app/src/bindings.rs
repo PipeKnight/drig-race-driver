@@ -349,6 +349,35 @@ pub fn label(action: Action) -> (&'static str, usize) {
     (ACTIONS[at].2, at)
 }
 
+/// The race's help line, with the player's own keys. An action without a key
+/// is left out; the mouse look and R cannot be changed.
+pub fn race_keys(map: Option<&ActionMap>) -> String {
+    let named = |action: Action, what: &str| {
+        let mut keys: Vec<String> = Vec::new();
+        for binding in map.into_iter().flat_map(|map| map.of(action)) {
+            if Class::of(binding.source) == Some(Class::Key) {
+                let key = crate::button_art::words(&Bound::button(binding.source), crate::button_art::Family::default());
+                if !keys.contains(&key) {
+                    keys.push(key);
+                }
+            }
+        }
+        (!keys.is_empty()).then(|| format!("{}: {what}", keys.join("/")))
+    };
+    [
+        named(Action::Handbrake, "handbrake"),
+        named(Action::ChangeView, "view"),
+        named(Action::LookBack, "look back"),
+        Some("RMB: look around".into()),
+        named(Action::Pause, "pause"),
+        Some("R: restart".into()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" | ")
+}
+
 /// The running question "press a key for ...".
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Capture {
@@ -545,6 +574,22 @@ mod tests {
 
     fn key(k: KeyCode) -> Bound {
         Bound::button(Source::Key(k))
+    }
+
+    /// The race's help line names the player's keys, not the usual ones.
+    #[test]
+    fn the_race_help_names_the_players_keys() {
+        use crate::input::Calibration;
+        let mut map = ActionMap::default();
+        let mut bind = |action, source| map.bind(action, source, Calibration::default());
+        bind(Action::Handbrake, Source::Key(KeyCode::KeyH));
+        bind(Action::Handbrake, Source::PadButton(GamepadButton::East));
+        bind(Action::Pause, Source::Key(KeyCode::Escape));
+        bind(Action::Pause, Source::Key(KeyCode::KeyP));
+        // No key for the view.
+        bind(Action::ChangeView, Source::PadButton(GamepadButton::Select));
+        assert_eq!(race_keys(Some(&map)), "H: handbrake | RMB: look around | Esc/P: pause | R: restart");
+        assert_eq!(race_keys(None), "RMB: look around | R: restart");
     }
 
     /// Every key, button, stick and wheel source has one name that reads

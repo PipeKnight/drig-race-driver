@@ -100,6 +100,7 @@ pub(crate) fn drive_present(
         Option<Res<Time<Real>>>,
         Option<ResMut<frame_pacing::Drawn>>,
         Option<Res<race_start::Presentation>>,
+        Option<Res<touch_controls::Mobile>>,
         (
             Option<Res<post_race::PostRace>>,
             Option<Res<post_race::ResultsCamera>>,
@@ -111,7 +112,7 @@ pub(crate) fn drive_present(
     ),
 ) {
     let _lap = frame_split::Lap::new(frame_split::lap::DRIVE_PRESENT);
-    let (fixed, graphics, menu, race_hud, drift, mut headlight_context, mut source_projector_context, real, mut drawn, grid_presentation,
+    let (fixed, graphics, menu, race_hud, drift, mut headlight_context, mut source_projector_context, real, mut drawn, grid_presentation, mobile,
         (post_race, results_camera, mut results_shown, mut stats_camera, drift_scene, cine)) = render_clock;
     headlight_pilot::begin(&mut headlight_context);
     source_projector_request::begin(&mut source_projector_context);
@@ -652,17 +653,17 @@ pub(crate) fn drive_present(
                 .map_or_else(|| "Best  --".into(), |s| format!("Best  {}", lap_time(s)));
             format!("{current}\n{last}\n{best}")
         });
+    // On a touch screen no key helps: the box then shows only what happened
+    // (owner request), and `driving_overlay_visibility` hides it when empty.
+    let touch = mobile.is_some_and(|m| !m.pad);
+    let keys =
+        if touch { String::new() } else { bindings::race_keys(actions.as_deref().map(input::Actions::map)) };
     let status = if let Some(failure) = &driving.failure {
         format!("Simulation paused: {failure}")
     } else if driving.paused {
         String::new()
     } else {
-        terminal
-            .as_deref()
-            .unwrap_or(
-                "Space: handbrake | C: view | End: look back | RMB: look around | Esc/P: pause | R: restart",
-            )
-            .into()
+        terminal.clone().unwrap_or_else(|| keys.clone())
     };
     // The latest retirements after a car's own tick stage failed.
     let skip = driving.notices.len().saturating_sub(3);
@@ -671,7 +672,7 @@ pub(crate) fn drive_present(
         .map(|n| format!("{n}\n"))
         .chain(std::iter::once(status))
         .collect();
-    let audio = sound.map_or("", |s| {
+    let audio = sound.filter(|_| !touch).map_or("", |s| {
         if s.muted {
             "\nSound muted - M enables"
         } else {
@@ -758,7 +759,9 @@ pub(crate) fn drive_present(
         (speed, "km/h")
     };
     // The original-layout HUD shows speed, laps and position itself.
-    let text = if race_hud.is_some() {
+    let text = if race_hud.is_some() && touch {
+        status.trim().to_owned()
+    } else if race_hud.is_some() {
         format!("{heading}{handbrake}\n{status}{audio}")
     } else {
         format!(
@@ -780,7 +783,7 @@ pub(crate) fn drive_present(
             } else if let Some(message) = terminal.as_deref() {
                 message
             } else {
-                "Arrows drive; Space handbrake; Esc/P pause; R restart"
+                keys.as_str()
             })
         );
     }
@@ -796,7 +799,7 @@ pub(crate) fn driving_overlay_visibility(
     replay: Option<Res<replay::Replay>>,
     front: Option<Res<front_end::FrontEnd>>,
     mut overlays: Query<
-        (&mut Visibility, Has<le_mans_event::LeMansHud>),
+        (&mut Visibility, Has<le_mans_event::LeMansHud>, Option<(&DrivingHud, &Text)>),
         Or<(With<DrivingHud>, With<le_mans_event::LeMansHud>, With<drift_event::Panel>)>,
     >,
 ) {
@@ -808,8 +811,9 @@ pub(crate) fn driving_overlay_visibility(
         front.as_deref(),
     );
     let timer_off = menu.is_some_and(|m| !m.values.lap_timer);
-    for (mut current, clock) in &mut overlays {
-        current.set_if_neq(if hidden || (clock && timer_off) {
+    for (mut current, clock, help) in &mut overlays {
+        let empty = help.is_some_and(|(_, text)| text.0.is_empty());
+        current.set_if_neq(if hidden || empty || (clock && timer_off) {
             Visibility::Hidden
         } else {
             Visibility::Inherited
@@ -893,6 +897,13 @@ mod tests {
         app.world_mut().remove_resource::<post_race::PostRace>();
         app.update();
         assert_eq!(app.world().get::<Visibility>(help), Some(&Visibility::Inherited));
+
+        // On a touch screen the help has no text while nothing happened.
+        for (text, shown) in [("", Visibility::Hidden), ("Lost a wheel", Visibility::Inherited)] {
+            app.world_mut().entity_mut(help).insert(Text::new(text));
+            app.update();
+            assert_eq!(app.world().get::<Visibility>(help), Some(&shown));
+        }
 
         use post_race::Stage;
         app.insert_resource(post_race::PostRace::new(pause_menu::Variant::FreeRace));

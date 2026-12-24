@@ -488,32 +488,11 @@ pub fn page(category: Category, row: usize, values: &Values, context: Context, l
 /// 1 is Yes.
 pub fn reset_question(category: Option<Category>, answer: usize, labels: &Labels) -> Page {
     let what = category.map_or("Reset all settings", |c| CATEGORIES[index(c)].1);
-    Page {
-        title: what.into(),
-        question: match category {
-            Some(_) => "Set everything on this page to its default value?".into(),
-            None => "Set everything in all the categories to its default value?".into(),
-        },
-        lines: ["overlay_popup_generic_decline", "overlay_popup_generic_accept"]
-            .iter()
-            .enumerate()
-            .map(|(i, id)| Line {
-                label: labels.get(id).to_owned(),
-                value: String::new(),
-                marks: Vec::new(),
-                note: "",
-                kind: Kind::Button,
-                enabled: true,
-                selected: i == answer,
-                selectable: true,
-            })
-            .collect(),
-        prompts: vec![
-            Prompt::new(Key::Select, labels.get("default_buttontext_select")),
-            Prompt::new(Key::Back, labels.get("default_buttontext_back")),
-        ],
-        ..Default::default()
-    }
+    let question = match category {
+        Some(_) => "Set everything on this page to its default value?",
+        None => "Set everything in all the categories to its default value?",
+    };
+    Page::yes_no(what.into(), question.into(), answer, labels)
 }
 
 #[cfg(test)]

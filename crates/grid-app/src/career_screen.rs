@@ -22,6 +22,7 @@
 //!   event in progress `career-event.txt`, the race profile
 //!   `career-race.ini` and the race's result `career-race.result`.
 //! - The `--career` entry is desktop only.
+use crate::menu_panel::{Key, Kind, Line, Owner, Page as Sheet, Painter, Pointer, Prompt};
 use crate::pause_menu::{Labels, Nav, Repeat};
 use bevy::prelude::*;
 use grid_tools::career::data::EventRace;
@@ -2193,6 +2194,13 @@ enum Action {
     Quit,
 }
 
+impl Action {
+    /// Left and Right step the row's value.
+    fn steps(&self) -> bool {
+        matches!(self, Action::CycleRegion | Action::CycleFee | Action::CycleLivery(_))
+    }
+}
+
 #[derive(Resource)]
 struct Screen {
     cat: Catalogue,
@@ -2326,9 +2334,66 @@ impl Screen {
         })
     }
 
-    fn back_row(&self) -> (String, Action) {
-        let to = self.parent().map_or(Action::Quit, Action::Go);
-        (self.text("back", "Back"), to)
+    /// Whether Back leads from here to an earlier page: not over the screens
+    /// after an event, whose only way is on.
+    fn goes_back(&self) -> bool {
+        match &self.page {
+            Page::Home | Page::Event => true,
+            // A new team must be named.
+            Page::TeamName(_) if self.career.team_name.is_empty() => false,
+            _ => self.parent().is_some(),
+        }
+    }
+
+    /// The page in the menus' shared panel.
+    fn sheet(&self) -> Sheet {
+        let mut text = self.info();
+        let notes = [self.help(), self.message.clone()].into_iter().filter(|n| !n.is_empty());
+        // The menus' face has no underscore; the routes' file names do.
+        for line in &mut text {
+            *line = line.replace('_', " ");
+        }
+        let rows = self.actions();
+        if self.page.popup() {
+            text.extend(notes);
+            let answers = rows.into_iter().map(|r| r.0);
+            return Sheet::question(self.title(), text.join("\n"), answers, self.cursor, &self.labels);
+        }
+        let mut prompts = Vec::new();
+        if let Some((_, action)) = rows.get(self.cursor) {
+            prompts.push(match action.steps() {
+                true => Prompt::new(Key::Change, "Change"),
+                false => Prompt::new(Key::Select, self.text("default_buttontext_select", "Select")),
+            });
+        }
+        if self.goes_back() {
+            prompts.push(Prompt::new(Key::Back, self.text("default_buttontext_back", "Back")));
+        }
+        Sheet {
+            title: self.title(),
+            body: text.join("\n"),
+            help: notes.collect::<Vec<_>>().join("\n"),
+            lines: rows
+                .into_iter()
+                .enumerate()
+                .map(|(i, (row, action))| {
+                    let row = row.replace('_', " ");
+                    let (label, value) = row.split_once(": ").unwrap_or((&row, ""));
+                    Line {
+                        value: value.into(),
+                        kind: if action.steps() { Kind::Choice } else { Kind::Button },
+                        ..Line::button(label, i == self.cursor)
+                    }
+                })
+                .collect(),
+            prompts,
+            wide: true,
+            // Only My Team's buttons have a help text each.
+            snug: self.page != Page::Team,
+            // The carousel's pills stand below the page.
+            top: matches!(self.page, Page::Livery(_)) && !crate::settings::diagnostics().livery_carousel_off,
+            ..Sheet::default()
+        }
     }
 
     /// The page's title (language strings where the original has them).
@@ -2568,11 +2633,7 @@ impl Screen {
                 ][c];
                 let fallback = ["Base Colour", "Primary Colour", "Secondary Colour"][c];
                 let at = choices.colours.iter().position(|x| x.0 == l.colours[c]);
-                let rgb = at.map_or(String::new(), |i| {
-                    let [r, g, b] = choices.colours[i].1;
-                    format!(" #{r:02X}{g:02X}{b:02X}")
-                });
-                format!("{}: {}{rgb}", self.text(key, fallback), of(at, choices.colours.len()))
+                format!("{}: {}", self.text(key, fallback), of(at, choices.colours.len()))
             }
             LiveryPart::Number => {
                 let at = choices.numbers.iter().position(|n| n.0 == l.number);
@@ -2600,6 +2661,27 @@ impl Screen {
 
     /// The selected row's help line (the buttons' `_subtitle` strings).
     fn help(&self) -> String {
+        match &self.page {
+            Page::Ebay(_) => {
+                return self.used.get(self.cursor).map_or_else(String::new, |u| self.used_history(u));
+            }
+            Page::Events(_) => {
+                return match self.actions().get(self.cursor) {
+                    Some((_, Action::Go(Page::Details(i)))) => format!(
+                        "{} races; the money is for first place.",
+                        self.offers.get(*i).map_or(0, |o| o.races.len())
+                    ),
+                    _ => String::new(),
+                };
+            }
+            Page::DriverOffers => {
+                return self.driver_offers.get(self.cursor).map_or_else(String::new, |o| {
+                    let (_, objective) = o.label.split_once(" - ").unwrap_or_default();
+                    format!("{objective}. Car: {}.", o.car)
+                });
+            }
+            _ => {}
+        }
         let key = match (&self.page, self.cursor) {
             (Page::Home, 0) => "career_menu_choose_region_button_subtitle",
             (Page::Home, 1) => "career_menu_driver_offers_button_subtitle",
@@ -2615,6 +2697,20 @@ impl Screen {
             _ => return String::new(),
         };
         self.text(key, "")
+    }
+
+    /// Steps the team mate search's region or fee, Any among the choices.
+    fn turn_filter(&mut self, action: &Action, back: bool) {
+        // Place 0 is Any.
+        let turn = |at: usize, choices: usize| (at + if back { choices } else { 1 }) % (choices + 1);
+        if *action == Action::CycleRegion {
+            let regions = [Region::Europe, Region::UnitedStates, Region::Japan];
+            let at = self.team_region.and_then(|r| regions.iter().position(|x| *x == r)).map_or(0, |i| i + 1);
+            self.team_region = turn(at, regions.len()).checked_sub(1).map(|i| regions[i]);
+        } else {
+            let at = self.team_fee.map_or(0, |i| i + 1);
+            self.team_fee = turn(at, self.cat.fee_ranges.len()).checked_sub(1);
+        }
     }
 
     fn home_action(&self, link: &str) -> Option<Action> {
@@ -2696,13 +2792,7 @@ impl Screen {
                     let o = &self.offers[i];
                     let e = &self.cat.events[&o.event_id];
                     rows.push((
-                        format!(
-                            "{}: {} ({} races, first ${})",
-                            self.tier_name(e.tier_id),
-                            o.label,
-                            o.races.len(),
-                            thousands(e.prize_money_for_first)
-                        ),
+                        format!("{}: {} - ${}", o.label, self.tier_name(e.tier_id), thousands(e.prize_money_for_first)),
                         Action::Go(Page::Details(i)),
                     ));
                 }
@@ -2733,7 +2823,8 @@ impl Screen {
             }
             Page::DriverOffers => {
                 for (i, o) in self.driver_offers.iter().enumerate().take(ROWS - 1) {
-                    rows.push((format!("{} [{}]", o.label, o.car), Action::Go(Page::OfferDetails(i))));
+                    let (name, _) = o.label.split_once(" - ").unwrap_or((&o.label, ""));
+                    rows.push((name.to_owned(), Action::Go(Page::OfferDetails(i))));
                 }
             }
             Page::OfferDetails(i) => {
@@ -2986,10 +3077,6 @@ impl Screen {
             Page::TeamName(typed) => {
                 let name = if typed.trim().is_empty() { self.default_team_name() } else { typed.trim().to_owned() };
                 rows.push((format!("{}: {name}", self.text("ok", "OK")), Action::NameTeam(name)));
-                if self.career.team_name.is_empty() {
-                    // A new team must be named: no Back.
-                    return rows;
-                }
             }
             Page::Livery(l) => {
                 for part in [
@@ -3005,7 +3092,6 @@ impl Screen {
                 rows.push((self.text("livery_designer_main_menu_confirm", "Confirm"), Action::PaintTeam(*l)));
             }
         }
-        rows.push(self.back_row());
         rows
     }
 
@@ -3080,15 +3166,22 @@ impl Screen {
     /// [D]) and the Buy It Now price.
     fn used_row(&self, u: &grid_tools::career::ebay::UsedCar) -> String {
         format!(
-            "{}: {} miles, {} events, {} event wins, {} race wins, {} wrecked, performance {:+.1}% - ${} (seller {})",
+            "{}: {} miles - ${}",
             self.stem(u.vehicle_id),
             thousands(u.miles as i64),
+            thousands(u.price)
+        )
+    }
+
+    /// The history of the used car under the cursor.
+    fn used_history(&self, u: &grid_tools::career::ebay::UsedCar) -> String {
+        format!(
+            "{} events, {} event wins, {} race wins, {} times wrecked, performance {:+.1}%. Seller: {}.",
             u.events,
             u.event_wins,
             u.race_wins,
             u.major_crashes,
             u.performance_percent,
-            thousands(u.price),
             u.seller.map_or("?".into(), |d| self.driver_name(d))
         )
     }
@@ -3288,13 +3381,20 @@ impl Screen {
     fn info(&self) -> Vec<String> {
         let mut lines = match &self.page {
             Page::Home => status_lines(&self.cat, &self.career),
+            // Pages that spend nothing need the room for their own text.
+            Page::Event
+            | Page::Rankings { .. }
+            | Page::SeasonEnd
+            | Page::SeasonStart
+            | Page::TeamName(_)
+            | Page::Livery(_) => Vec::new(),
+            page if page.popup() => Vec::new(),
             _ => vec![format!(
                 "{}: ${}",
                 self.text("bank_rewards_screen_title", "Bank Account"),
                 thousands(self.career.money)
             )],
         };
-        lines.push(String::new());
         match &self.page {
             Page::Home => {
                 if !self.career.team_founded {
@@ -3309,7 +3409,7 @@ impl Screen {
             }
             Page::Regions => lines.push("Choose a region: its open events by tier.".into()),
             Page::Events(_) => {
-                if self.actions().len() <= 1 {
+                if self.actions().is_empty() {
                     lines.push("No open event in this region that the port can run.".into());
                 }
             }
@@ -3338,8 +3438,7 @@ impl Screen {
                 if let Some(run) = self.driver_offers.get(*i)
                     && let Some(o) = self.cat.driver_offers.get(&run.offer_id)
                 {
-                    let team = team_name(&self.cat, o.team_id, &self.labels);
-                    lines.push(format!("{} - {team}", run.label));
+                    lines.push(run.label.clone());
                     lines.push(format!("Car: {}   Track: {}", run.car, route_name(&run.race.1)));
                     lines.push(format!("Objective: {}", objective_text(&self.cat, o, &self.labels)));
                 }
@@ -3459,7 +3558,7 @@ impl Screen {
             )),
             Page::UpdateAsk => lines.push(crate::update::QUESTION.into()),
             Page::TeamName(typed) => {
-                lines.push(format!("{typed}_"));
+                lines.push(format!("{}: {typed}", self.text(self.name_key(true), "Team Name")));
                 lines.push(format!(
                     "Type up to {TEAM_NAME_MAX} letters, digits and spaces; Backspace deletes. Empty: {}.",
                     self.default_team_name()
@@ -3467,10 +3566,11 @@ impl Screen {
             }
             Page::Livery(l) => {
                 lines.push(self.career.team_name.clone());
-                if self.career.team_livery != Some(*l) {
-                    lines.push("Changed: Confirm keeps it.".into());
+                if self.career.team_livery != Some(*l)
+                    && let Some(name) = lines.last_mut()
+                {
+                    name.push_str(" (changed: Confirm keeps it)");
                 }
-                lines.push("Each row shows its next choice when selected; Left/Right step it.".into());
             }
             Page::TeamMate => {
                 match &self.career.team_mate {
@@ -3483,7 +3583,7 @@ impl Screen {
                 }
                 if !self.career.can_hire(&self.cat) {
                     lines.push(
-                        "We're not ready to hire a team mate yet. Concentrate on increasing your reputation for now (first licence) [I]."
+                        "We're not ready to hire a team mate yet. Concentrate on increasing your reputation for now (first licence)."
                             .into(),
                     );
                 } else {
@@ -3532,13 +3632,6 @@ impl Screen {
                     "Used cars at their Buy It Now price; select one to buy it. The offers change after every event.".into()
                 });
             }
-        }
-        let help = self.help();
-        if !help.is_empty() {
-            lines.push(help);
-        }
-        if !self.message.is_empty() {
-            lines.push(self.message.clone());
         }
         lines
     }
@@ -4574,6 +4667,7 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     crate::input_options::install(&mut app, &root, &input_settings, false);
     crate::pause_menu::install_menu_options(&mut app, options_list);
     app.configure_sets(Update, crate::front_end::OptionsMenu.after(update));
+    crate::menu_panel::install(&mut app, Owner::Page);
     app.insert_resource(screen)
         .insert_resource(Lookup { routes, root })
         .insert_resource(labels)
@@ -4583,18 +4677,6 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     Ok(app)
 }
 
-#[derive(Component)]
-struct Title;
-#[derive(Component)]
-struct Info;
-#[derive(Component)]
-struct RowText(usize);
-/// The node that places the panel on the screen.
-#[derive(Component)]
-struct PanelPlace;
-/// The panel itself (compact while the livery carousel shows below it).
-#[derive(Component)]
-struct Panel;
 #[derive(Component)]
 struct GarageNotice;
 
@@ -4624,50 +4706,6 @@ fn spawn(
         font_size: FontSize::Px(size),
         ..default()
     };
-    commands
-        .spawn((
-            Node {
-                width: percent(100.),
-                height: percent(100.),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                ..default()
-            },
-            PanelPlace,
-            crate::text_layers::TextLayer::Pages,
-            UiTargetCamera(camera),
-        ))
-        .with_children(|screen| {
-            screen
-                .spawn((
-                    Node {
-                        flex_direction: FlexDirection::Column,
-                        padding: UiRect::all(px(24.)),
-                        row_gap: px(6.),
-                        // A definite width: the text wraps at it before the
-                        // panel's height is measured. With a shrink-to-fit
-                        // width (min/max only) long rows wrapped after the
-                        // height was set and ran past the panel.
-                        width: px(900.),
-                        max_width: percent(94.),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.025, 0.04, 0.065, 0.92)),
-                    Panel,
-                ))
-                .with_children(|panel| {
-                    panel.spawn((Title, Text::new(""), font(30.), TextColor(Color::WHITE)));
-                    panel.spawn((Info, Text::new(""), font(17.), TextColor(Color::srgb(0.75, 0.8, 0.85))));
-                    for i in 0..ROWS {
-                        panel.spawn((RowText(i), Button, Text::new(""), font(21.), TextColor(Color::WHITE)));
-                    }
-                    panel.spawn((
-                        Text::new("Up/Down choose, Enter select, Escape back. Career races are desktop-only and AUTHORED where docs/CAREER_SCREEN.md says so."),
-                        font(14.),
-                        TextColor(Color::srgb(0.6, 0.65, 0.7)),
-                    ));
-                });
-        });
     commands.spawn((
         GarageNotice,
         crate::text_layers::TextLayer::Menu,
@@ -4743,16 +4781,13 @@ fn auto_action(s: &Screen, target: Auto) -> Action {
     }
 }
 
-type RowClicks<'w, 's, T> =
-    Query<'w, 's, (&'static Interaction, &'static T), Changed<Interaction>>;
-
 #[allow(clippy::too_many_arguments)]
 fn update(
     mut screen: ResMut<Screen>,
     lookup: Res<Lookup>,
     labels: Res<Labels>,
-    actions: Res<crate::input::Actions>,
-    (clicks, main_clicks): (RowClicks<RowText>, RowClicks<crate::garage_menu::GarageHit>),
+    (mut actions, mut pointer): (ResMut<crate::input::Actions>, Pointer),
+    main_clicks: Query<(&Interaction, &crate::garage_menu::GarageHit), Changed<Interaction>>,
     time: Res<Time<Real>>,
     mut fade: ResMut<crate::transition::Fade>,
     mut keys: MessageReader<bevy::input::keyboard::KeyboardInput>,
@@ -4764,6 +4799,7 @@ fn update(
     updates: Option<Res<crate::update::Config>>,
     mut options: Option<ResMut<crate::front_end::FrontEnd>>,
 ) {
+    let mut pointed = pointer.read(Owner::Page);
     // In-app update (docs/UPDATES.md), as on Race Day: the health report of
     // a new version (the main menu is the player start's first screen), the
     // daily check and the question once per run over the main menu.
@@ -4789,6 +4825,9 @@ fn update(
     let mut repeat = screen.repeat;
     let mut nav: Nav = crate::pause_menu::nav(&actions, &mut repeat, time.delta_secs());
     screen.repeat = repeat;
+    // A right click must not leave a page that offers no way back.
+    pointed.nav.back &= screen.goes_back();
+    nav = pointed.merge(nav, &mut actions);
     if let (Some(camera), Some(garage)) = (camera.as_deref_mut(), garage.as_deref_mut())
         && camera.zone() == 1 && !screen.page.saved_event_prompt()
     {
@@ -4879,6 +4918,9 @@ fn update(
     let mut chosen = None;
     let cursor_before = screen.cursor;
     let popup_before = screen.page.popup();
+    if let Some(line) = pointed.line {
+        screen.cursor = line;
+    }
     if nav.up {
         screen.cursor = (screen.cursor + n - 1) % n;
     }
@@ -4889,7 +4931,8 @@ fn update(
         screen.cursor = 1 - screen.cursor;
     }
     screen.cursor = screen.cursor.min(n - 1);
-    // Left/Right on a Team Branding part step it along its carousel.
+    // Left/Right step a value: a Team Branding part along its carousel, a
+    // filter of the team mate search round its choices.
     let side = match (rows.get(screen.cursor).map(|r| &r.1), nav.left != nav.right) {
         (Some(Action::CycleLivery(part)), true) => {
             let s = &mut *screen;
@@ -4897,6 +4940,10 @@ fn update(
                 Page::Livery(l) => Some(step_livery(l, *part, if nav.left { -1 } else { 1 }, &s.cat.livery_choices)),
                 _ => None,
             }
+        }
+        (Some(action @ (Action::CycleRegion | Action::CycleFee)), true) => {
+            screen.turn_filter(action, nav.left);
+            Some(true)
         }
         _ => None,
     };
@@ -4914,14 +4961,6 @@ fn update(
             (Page::Event, None) => Action::Go(Page::Home),
             _ => Action::Quit,
         });
-    }
-    for (interaction, row) in &clicks {
-        if !garage_home && *interaction == Interaction::Pressed && row.0 < rows.len() {
-            if screen.cursor == row.0 {
-                chosen = Some(rows[row.0].1.clone());
-            }
-            screen.cursor = row.0;
-        }
     }
     // Diagnostics GRID_CAREER_AUTO: each page acts by itself after 3 s (time
     // for a screenshot).
@@ -4988,10 +5027,7 @@ fn step_cues(
     popup_before: bool,
     popup_after: bool,
 ) -> Vec<grid_tools::hud_audio::Cue> {
-    let value = matches!(
-        action,
-        Some(Action::CycleRegion | Action::CycleFee | Action::CycleLivery(_))
-    );
+    let value = action.is_some_and(Action::steps);
     if matches!(action, Some(Action::RandomiseLivery)) {
         // The button plays its own sample, no activate (0x5043F0).
         return vec![grid_tools::hud_audio::Cue::Randomize];
@@ -5130,22 +5166,8 @@ fn act(
                 None => Ok(false),
             }
         }
-        Action::CycleRegion => {
-            screen.team_region = match screen.team_region {
-                None => Some(Region::Europe),
-                Some(Region::Europe) => Some(Region::UnitedStates),
-                Some(Region::UnitedStates) => Some(Region::Japan),
-                Some(_) => None,
-            };
-            Ok(false)
-        }
-        Action::CycleFee => {
-            let n = screen.cat.fee_ranges.len();
-            screen.team_fee = match screen.team_fee {
-                None if n > 0 => Some(0),
-                Some(i) if i + 1 < n => Some(i + 1),
-                _ => None,
-            };
+        Action::CycleRegion | Action::CycleFee => {
+            screen.turn_filter(&action, false);
             Ok(false)
         }
         Action::Hire(driver) => {
@@ -5467,13 +5489,10 @@ fn carousel_view(
     }
 }
 
-/// Shows the carousel on the Team Branding page, with the panel moved to the
-/// top (below the letterbox bar) so the pills below it stay visible.
+/// Shows the carousel on the Team Branding page, below the panel.
 fn livery_carousel(
     screen: Res<Screen>,
     mut shown: ResMut<crate::livery_carousel::Shown>,
-    mut place: Query<&mut Node, (With<PanelPlace>, Without<Panel>)>,
-    mut panel: Query<&mut Node, (With<Panel>, Without<PanelPlace>)>,
 ) {
     let view = match &screen.page {
         Page::Livery(l) if !crate::settings::diagnostics().livery_carousel_off => Some(
@@ -5488,36 +5507,6 @@ fn livery_carousel(
         ),
         _ => None,
     };
-    // At the top, just below the overlay's top letterbox bar (on while the
-    // screen shows), so the bar does not cover the title.
-    let (align, top) = if view.is_some() {
-        (
-            AlignItems::FlexStart,
-            Val::Vh(100. * crate::transition::bar_shares(0.).0),
-        )
-    } else {
-        (AlignItems::Center, Val::ZERO)
-    };
-    for mut node in &mut place {
-        if node.align_items != align || node.padding.top != top {
-            node.align_items = align;
-            node.padding.top = top;
-        }
-    }
-    // Compact there, and wider so the footer keeps to one line: the full
-    // panel reaches the pills at 1280x800.
-    let (pad, gap, width) = if view.is_some() {
-        (px(12.), px(2.), px(1140.))
-    } else {
-        (px(24.), px(6.), px(900.))
-    };
-    for mut node in &mut panel {
-        if node.row_gap != gap {
-            node.padding = UiRect::all(pad);
-            node.row_gap = gap;
-            node.width = width;
-        }
-    }
     let view = view.flatten();
     if shown.view != view {
         shown.view = view;
@@ -5529,15 +5518,11 @@ fn present_garage(
     screen: Res<Screen>,
     camera: Option<Res<crate::garage_world::GarageCamera>>,
     menu: Option<ResMut<crate::garage_menu::Menu>>,
-    mut panel: Query<&mut Visibility, (With<PanelPlace>, Without<GarageNotice>)>,
     mut notice: Query<(&mut Text, &mut Visibility), With<GarageNotice>>,
 ) {
     let (Some(camera), Some(mut menu)) = (camera, menu) else { return };
     let in_main = camera.zone() == 1;
     menu.visible = in_main || screen.page == Page::Home;
-    if let Ok(mut panel) = panel.single_mut() {
-        *panel = if menu.visible && !screen.page.saved_event_prompt() { Visibility::Hidden } else { Visibility::Inherited };
-    }
     if let Ok((mut text, mut visibility)) = notice.single_mut() {
         // A found update is installed from Race Day (its update row).
         let note = if screen.message.is_empty() {
@@ -5554,41 +5539,17 @@ fn present_garage(
     }
 }
 
-#[allow(clippy::type_complexity)]
+/// The page, where the garage's 3D words do not stand for it.
 fn present(
     screen: Res<Screen>,
-    mut title: Query<&mut Text, (With<Title>, Without<Info>, Without<RowText>)>,
-    mut info: Query<&mut Text, (With<Info>, Without<Title>, Without<RowText>)>,
-    mut rows: Query<(&RowText, &mut Text, &mut TextColor, &mut Node), (Without<Info>, Without<Title>)>,
-    mut shown: Local<Option<(Vec<String>, Vec<String>, usize, String)>>,
+    camera: Option<Res<crate::garage_world::GarageCamera>>,
+    menu: Option<Res<crate::garage_menu::Menu>>,
+    actions: Option<Res<crate::input::Actions>>,
+    mut painter: Painter,
 ) {
-    let lines = screen.info();
-    let actions: Vec<String> = screen.actions().into_iter().map(|a| a.0).collect();
-    let view = (lines, actions, screen.cursor, screen.title());
-    if shown.as_ref() == Some(&view) {
-        return;
-    }
-    for mut text in &mut title {
-        text.0 = view.3.clone();
-    }
-    for mut text in &mut info {
-        text.0 = view.0.join("\n");
-    }
-    for (row, mut text, mut colour, mut node) in &mut rows {
-        let Some(label) = view.1.get(row.0) else {
-            node.display = Display::None;
-            continue;
-        };
-        node.display = Display::Flex;
-        let selected = row.0 == view.2;
-        text.0 = format!("{}{label}", if selected { "> " } else { "   " });
-        colour.0 = if selected {
-            Color::srgb(1., 0.78, 0.2)
-        } else {
-            Color::WHITE
-        };
-    }
-    *shown = Some(view);
+    let words = camera.is_some() && menu.is_some_and(|m| m.visible) && !screen.page.saved_event_prompt();
+    let device = actions.map(|a| a.menu_device()).unwrap_or_default();
+    painter.show(Owner::Page, (!words).then(|| screen.sheet()), device);
 }
 
 #[cfg(test)]
@@ -6527,7 +6488,7 @@ speech_event_wins = 0
             player: "You".into(),
         };
         let rows = s.actions();
-        assert_eq!(rows.len(), SPONSOR_SLOTS + 1, "{rows:?}");
+        assert_eq!(rows.len(), SPONSOR_SLOTS, "{rows:?}");
         assert_eq!(rows[0], ("Major (pays double): empty".to_owned(), Action::Go(Page::SponsorSlot(0))));
         assert_eq!(rows[7].1, Action::Go(Page::SponsorSlot(7)));
         s.page = Page::SponsorSlot(0);
@@ -6543,7 +6504,18 @@ speech_event_wins = 0
         s.page = Page::SponsorClear(0);
         assert!(s.page.popup());
         assert_eq!(s.actions()[0].1, Action::ClearSponsorSlot(0));
+        // A question on the shared panel: its text, two answers, no facts.
+        let sheet = s.sheet();
+        assert_eq!((sheet.lines.len(), sheet.prompts.len(), sheet.wide), (2, 2, false));
+        assert!(!sheet.question.is_empty() && sheet.body.is_empty());
         assert_eq!(s.parent(), Some(Page::SponsorSlot(0)));
+        // The team mate search's filters step both ways round, Any included.
+        s.page = Page::TeamMate;
+        assert_eq!(s.sheet().lines[0].kind, Kind::Choice);
+        s.turn_filter(&Action::CycleRegion, true);
+        assert_eq!(s.team_region, Some(Region::Japan));
+        s.turn_filter(&Action::CycleRegion, false);
+        assert_eq!(s.team_region, None);
         s.page = Page::SponsorSwap(0);
         let to: Vec<Action> = s.actions().into_iter().map(|r| r.1).filter(|a| matches!(a, Action::SwapSponsors(..))).collect();
         assert_eq!(to, (1..SPONSOR_SLOTS).map(|t| Action::SwapSponsors(0, t)).collect::<Vec<_>>());

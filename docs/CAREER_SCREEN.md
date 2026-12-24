@@ -57,7 +57,8 @@ The standings and sponsor lines are computed before the event is paid (`apply_ev
 - During an event: its races, each finished place, the event standings so far, and the next race (layout, laps, grid slot), or Abandon event.
 - After the last race: the payout lines (Championship position, Prize Money, Teammate Prize Money, Team Win Bonus, Sponsorship Money, total, Balance, Season's Earnings, reputation with its base and bonus, new sponsor offers).
 - Text is plain English (AUTHORED). An event's name is `db_<name>` from the language file when that string exists, else the database name.
-- Controls: Up/Down, Select, Back/Escape (the page's parent, see the table; quits from GRID World, continues on a rewards page), and mouse: click a row, then click it again. Each page also has a Back row.
+- Controls: Up/Down, Select, Back/Escape (the page's parent, see the table; quits from GRID World, continues on a rewards page), mouse and touch: point at a row and click it once; Left/Right or the arrows step a filter or a livery part. The prompts under the list name the buttons that work, Back among them.
+- Look: the text pages are drawn by the menus' shared panel (`Screen::sheet` → `menu_panel::Painter`, the original's fonts and bars; [OPTIONS_MENUS.md](OPTIONS_MENUS.md) section 8). The page's facts stand above the rows.
 
 ## Career profiles by format
 
