@@ -131,3 +131,14 @@ and 3; F326 #3). Static: capstone on the hash-pinned image
   change it; the orientation deviation does, through degenerate contacts in the
   field's car-car and car-kerb contacts.
 
+## Rounded normal of a shallow touch: port deviation (F1791)
+
+24 December 2026. AEA1F0 divides the witness difference by its length to get the normal, down to a length
+of 1e-3 (CB2294). Both witnesses are world points, so at 2 km from the origin the difference carries an error of
+some 0.1 to 0.2 mm: 10 degrees at 1.4 mm. AEE640 then compares its two projections with a wrong
+normal and can choose the triangle's side.
+
+The port takes the normal from the distance query's direction when the difference is no longer than 32 ulps of
+the largest witness coordinate (AUTHORED, `contact_manifold::witness_normal`; packed triangles, ordinary and
+swept). The direction runs along the same line and is as long as the gap between the shapes without their
+margins, so its relative error is small. Longer differences keep the original's rule.

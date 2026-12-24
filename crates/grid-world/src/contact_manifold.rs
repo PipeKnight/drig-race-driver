@@ -114,6 +114,30 @@ pub(crate) fn witness_length(square: f32) -> Result<f32, Error> {
     Ok(((1. - product * seed) * product) * 0.5 + product)
 }
 
+/// The contact normal along the witness `difference` of length `depth`.
+///
+/// The witnesses are world points, so their difference carries the rounding
+/// of the world coordinates: 1.4 mm apart at 2 km from the origin (an ulp is
+/// 0.24 mm there) the normal of a flat road came out 10 degrees off, `orient`
+/// then took the triangle's own edge for the car's side, and the contact
+/// pushed the car 1.4 m down through the road. Up to 32 ulps (as in
+/// [`orient`]) the normal comes from the distance query's `direction`
+/// instead, which runs along the same line and is as long as the gap between
+/// the shapes without their margins (AUTHORED, owner rule F320: grid.exe
+/// takes the difference here and gets the rounding). Triangles only: the box and
+/// round shapes' query runs in the moving body's own space, and a broken tyre
+/// wall came to rest later with this rule there.
+pub(crate) fn witness_normal(difference: V, depth: f32, witnesses: [V; 2], direction: V) -> V {
+    let scale = witnesses.iter().flat_map(|w| &w[..3]).fold(0f32, |m, v| m.max(v.abs()));
+    let length = dot(direction, direction).sqrt();
+    if depth <= 32. * f32::EPSILON * scale && length > depth {
+        let inverse = if dot(direction, difference) < 0. { -1. / length } else { 1. / length };
+        return direction.map(|x| inverse * x);
+    }
+    let inverse = 1. / depth;
+    difference.map(|x| inverse * x)
+}
+
 pub(crate) fn orient(
     triangle_anchor: V,
     mesh_anchor: V,

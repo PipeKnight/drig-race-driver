@@ -1014,24 +1014,29 @@ mod tests {
             .unwrap();
     }
 
-    /// The pause menu's Reset Vehicle in a rolling car with a wheel: the car
-    /// is placed at rest while its stored speed is still the old one.
+    /// The pause menu's Reset Vehicle in a rolling car: the car is placed at
+    /// rest while its stored speed is still the old one.
     #[test]
     #[ignore = "requires GRID_GAME_ROOT"]
-    fn source_rolling_car_with_a_wheel_drives_on_after_a_placement() {
+    fn source_rolling_car_drives_on_after_a_placement() {
         use crate::source_vehicle::Controls;
         let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
-        let mut r = Runtime::lacetti(std::path::Path::new(&root), "slot_00", 200679).unwrap();
-        r.set_assists(Assists { input: Input::Wheel, ..Assists::default() }).unwrap();
-        for _ in 0..200 {
-            r.tick(Controls { throttle: 1., ..Default::default() }).unwrap();
+        for input in [Input::Wheel, Input::Keyboard] {
+            for rolling in [0, 60, 200, 600] {
+                let mut r = Runtime::lacetti(std::path::Path::new(&root), "slot_00", 200679).unwrap();
+                r.set_assists(Assists { input, ..Assists::default() }).unwrap();
+                for _ in 0..rolling {
+                    r.tick(Controls { throttle: 1., ..Default::default() }).unwrap();
+                }
+                let p = r.pose();
+                r.place_at_rest([p[12], p[13], p[14]], [p[8], 0., p[10]]).unwrap();
+                assert!(speed(&r) == 0.);
+                for tick in 0..100 {
+                    let drive = Controls { throttle: 1., steering: 0.1, ..Default::default() };
+                    r.tick(drive).unwrap_or_else(|e| panic!("{input:?} after {rolling}, tick {tick}: {e}"));
+                }
+                assert!(speed(&r) > 2., "{input:?} after {rolling}");
+            }
         }
-        assert!(speed(&r) > 2.);
-        let p = r.pose();
-        r.place_at_rest([p[12], p[13], p[14]], [p[8], 0., p[10]]).unwrap();
-        for _ in 0..100 {
-            r.tick(Controls { throttle: 1., steering: 0.1, ..Default::default() }).unwrap();
-        }
-        assert!(speed(&r) > 2.);
     }
 }

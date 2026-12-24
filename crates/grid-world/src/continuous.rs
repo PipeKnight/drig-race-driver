@@ -497,8 +497,7 @@ fn sweep_triangles(
             let normal = if sheet {
                 normalize(face())?
             } else {
-                let inverse = 1. / length;
-                difference.map(|x| inverse * x)
+                contact_manifold::witness_normal(difference, length, witnesses, overlap.direction)
             };
             let (normal, witnesses) =
                 contact_manifold::orient(triangle[0], start[3], normal, witnesses)?;

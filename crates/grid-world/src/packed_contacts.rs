@@ -297,8 +297,7 @@ fn generate(
                 continue;
             }
             let normal = if settings.sheet_mask & (1 << materials[id]) == 0 {
-                let inverse = 1. / depth;
-                difference.map(|x| inverse * x)
+                contact_manifold::witness_normal(difference, depth, witnesses, query.direction)
             } else {
                 let n = cross(sub(triangle[0], triangle[1]), sub(triangle[0], triangle[2]));
                 let square = dot(n, n);
@@ -436,6 +435,80 @@ mod tests {
         settings.query.directions[0] = axes[0];
         settings.correction_bounds = [-5., 5., -5., 5.];
         assert!(calculate(shape.mesh(), matrix, &track, &[0], &settings).is_err());
+    }
+
+    /// A car-sized box touching a road triangle by 1 to 4 mm, 2 km from the
+    /// origin: every contact points along the road's normal and is as deep as
+    /// the touch.
+    #[test]
+    fn a_shallow_touch_far_from_the_origin_points_up() {
+        let half = [0.9f32, 0.55, 2.4];
+        let points: Vec<V> = (0..8)
+            .map(|i| [0, 1, 2, 3].map(|j| if j == 3 { 1. } else if i >> j & 1 == 0 { -half[j] } else { half[j] }))
+            .collect();
+        let faces = [
+            [0, 2, 3], [0, 3, 1], [4, 5, 7], [4, 7, 6], [0, 1, 5], [0, 5, 4],
+            [2, 6, 7], [2, 7, 3], [0, 4, 6], [0, 6, 2], [1, 3, 7], [1, 7, 5],
+        ];
+        let mesh = crate::collision_mesh::build(&points, &faces, 0).unwrap();
+        let settings = crate::collision_mesh::ShapeSettings {
+            span: mesh.bytes().len() as u32,
+            scalar220: 0.02,
+            layer: 0,
+            flag_c0: false,
+        };
+        let shape = mesh.initialize_shape(settings, 0).unwrap();
+        let vertices = [[-370.71313, 28.980135, -2052.5898], [-374.19693, 28.96856, -2047.3458], [-368.75488, 28.872944, -2047.3137]];
+        let leaves = BTreeMap::from([(0, vec![0])]);
+        let track = packed_query::Mesh {
+            bounds: [-375., 28., -2053., -368., 30., -2047.],
+            vertices: &vertices,
+            triangles: &[[0, 1, 2]],
+            nodes: &[0x8000],
+            leaves: &leaves,
+        };
+        let [a, b, c] = vertices.map(|p| [p[0], p[1], p[2], 1.]);
+        let up = contact_manifold::normalize(cross(sub(b, a), sub(c, a))).unwrap();
+        let up = if up[1] < 0. { up.map(|v| -v) } else { up };
+        let axes = [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.]];
+        let settings = Settings {
+            query: convex_distance::ContactSettings {
+                margin: 0.02,
+                directions: std::array::from_fn(|i| axes[i % 3].map(|v| if i % 6 < 3 { v } else { -v })),
+            },
+            shape_margin: 0.02,
+            contact_capacity: 16,
+            cache_enabled: true,
+            candidate_capacity: 16,
+            sheet_mask: 0,
+            correction_bounds: [f32::MAX; 4],
+        };
+        let (mut touches, mut worst, mut deepest) = (0, 1f32, 0f32);
+        for step in 0..4000 {
+            let t = step as f32;
+            // Yaw, and a lean of up to 6 degrees about two axes.
+            let (yaw, pitch, roll) = (t * 0.7, 0.1 * (t * 0.37).sin(), 0.1 * (t * 0.53).sin());
+            let y = [yaw.sin(), yaw.cos()];
+            let z = [y[0] * pitch.cos(), pitch.sin(), y[1] * pitch.cos(), 0.];
+            let flat = [y[1], 0., -y[0], 0.];
+            let lift = cross(z, flat);
+            let x: V = std::array::from_fn(|j| roll.cos() * flat[j] + roll.sin() * lift[j]);
+            let mut matrix = [x, cross(z, x), z, [0., 0., 0., 1.]];
+            // The box's reach below its centre along the road's normal.
+            let reach: f32 = (0..3).map(|k| half[k] * dot(matrix[k], up).abs()).sum();
+            let depth = 0.0011 + 0.003 * (t * 0.61803).fract();
+            let height = reach + 0.04 - depth;
+            matrix[3] = [-371. + height * up[0], 0., -2049. + height * up[2], 1.];
+            let base = a[1] - ((-371. - a[0]) * up[0] + (-2049. - a[2]) * up[2]) / up[1];
+            matrix[3][1] = base + height * up[1];
+            for contact in calculate(shape.mesh(), matrix, &track, &[0], &settings).unwrap().contacts {
+                touches += 1;
+                worst = worst.min(dot(contact.normal, up));
+                deepest = deepest.max(contact.penetration);
+            }
+        }
+        assert!(touches > 1000, "{touches}");
+        assert!(worst > 0.99 && deepest < 0.02, "along the normal {worst}, {deepest} m deep, {touches} contacts");
     }
 
     #[test]

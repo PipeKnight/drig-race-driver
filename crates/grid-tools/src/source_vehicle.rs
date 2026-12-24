@@ -3182,6 +3182,47 @@ mod tests {
         assert_eq!(armed.state.world.groups.bodies.len(), 1);
     }
 
+    /// The wedged car of soak seed 7300 (row 657), at the pose where the road
+    /// contact turned downward and pushed it 1.4 m under: at that pose, moved
+    /// by millimetres, no road contact pushes the car down or lies deep.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT and GRID_CONTACT_DIRECTIONS"]
+    fn a_shallow_road_contact_at_le_mans_pushes_up() {
+        let root = std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required");
+        let root = Path::new(&root);
+        let route = Route::new("tracks/europe/le_mans/route_0").unwrap();
+        let runtime = Runtime::load(root, &route, &Car::new("stk").unwrap(), "slot_00", 200679).unwrap();
+        let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        let ned = read(root, "cars/stk/stk.ned", 16 * 1024 * 1024).unwrap();
+        let offset = std::array::from_fn(|j| f32::from_bits(runtime.state.car.owner.vehicle[0x1630 / 4 + j]));
+        let geometry = crate::body_geometry::BodyGeometry::read(&ned, offset, &table).unwrap();
+        let pose = [
+            [0.9586434, -0.0036319606, 0.2845376, 0.],
+            [0.016476566, 0.9989435, -0.042765155, 0.],
+            [-0.28410387, 0.04568503, 0.95769423, 0.],
+            [-371.2325, 29.676273, -2048.6357, 1.],
+        ];
+        let (mut touches, mut wrong) = (0, Vec::new());
+        for up in 0..240 {
+            for along in 0..20 {
+                let mut m = pose;
+                m[3][1] += up as f32 * 5e-4;
+                m[3][2] += along as f32 * 5e-3;
+                let hits = (runtime.track)
+                    .body_contacts(geometry.mesh(), m, geometry.query(), 16, 256, |code| runtime.surfaces.sheet(code))
+                    .unwrap();
+                for c in hits.iter().filter(|h| h.prop.is_none()).map(|h| &h.contact) {
+                    touches += 1;
+                    if c.normal[1] < 0.95 || c.penetration > 0.2 {
+                        wrong.push((up, along, c.penetration, c.normal));
+                    }
+                }
+            }
+        }
+        assert!(touches > 500, "{touches} contacts");
+        assert!(wrong.is_empty(), "{} of {touches} contacts, first {:?}", wrong.len(), wrong[0]);
+    }
+
     /// Row 83: the car body takes the continuous stage (B15B70 sweeps every
     /// body with +0x416): a step that would carry the hull 1.5 m through the
     /// road is moved back to the time of impact, a slow step is not swept.
