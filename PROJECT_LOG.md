@@ -206,6 +206,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1763](log/F1763.md) | 2026-12-24 | A brake spin ends like the original's: driver and car checked against the recordings |
+| [F1762](log/F1762.md) | 2026-12-24 | Alongside spells: rounding flicker, and a stand-in player who keeps up |
 | [F1761](log/F1761.md) | 2026-12-24 | Replayed drivers sit in their cars |
 | [F1760](log/F1760.md) | 2026-12-24 | Pro Touge leg boards from a settings file and Save and Exit between the runs |
 | [F1759](log/F1759.md) | 2026-12-24 | Touch controls, step 3: sensitivity, dead zone, left-handed layout and a layout editor |
@@ -264,8 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1706](log/F1706.md) | 2026-12-23 | Barrier sweep on all race routes for the single car hull (row 531) |
 | [F1705](log/F1705.md) | 2026-12-22 | Sponsor pages, Hall of Fame and the player's name |
 | [F1704](log/F1704.md) | 2026-12-23 | Phone: the whole look at 540 rows on Washington; plan updated |
-| [F1703](log/F1703.md) | 2026-12-22 | Crowd and ambience go on behind the wreck and results screens |
-| [F1702](log/F1702.md) | 2026-12-22 | The loading screen, garage and results sounds |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

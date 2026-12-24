@@ -291,9 +291,56 @@ the same field with varied draws, whose reference car is kept about 130 m back (
   the start: at 400 m the nearest rival is 242 m ahead, in the recordings 108 m, so the first windows
   find nobody within 200 m. Past 1200 m the counts are 6.9 ± 0.2 and 5.8 ± 0.3; the original's rules,
   replayed on the positions of both sets, expect 7 % fewer for the port's.
+- [O] Length of one Alongside spell: 5.4 s in the original, 8.3 s in the port. Most of it is flicker: the
+  original's cars switch to Avoid for a moment 2.2 times per car-minute, the port's 0.27 times, by the
+  CPU-dependent rounding of F306, which is not ported (F320). Rebuilding that rounding as an experiment
+  gives 2.0 per car-minute. Joined over Avoid below 0.5 s the spells last 7.2 +- 0.3 s and 8.7 +- 0.3 s.
+- [O] The spells end in the same place in both games: along 5.9 m ahead or 6.5 m behind (median), aside
+  2.5 and 2.3 m, then Overtake 54 and 56 %, Race 41 and 40 %. The rule is the same.
+- [O] What is left sits around mistakes, stops and recoveries. Away from them (10 s, 25 m) a spell lasts
+  6.0 +- 0.4 s and 6.5 +- 0.3 s; near them 7.8 +- 0.5 s and 10.9 +- 0.7 s. A brake lock costs the same speed
+  in both games, and so does a brake spin (section 8).
+- **`GRID_REFERENCE_GAP` looks ahead since F1762.** It eased the throttle by the gap alone, so the
+  stand-in lifted at the start and fell 242 m back at 400 m (recorded player 108 m). It now uses the gap
+  four seconds ahead. With 160 m asked for it stays 57-167 m back and the port carries out 10.2 mistakes per race
+  (8.9 before, original 11.4). Loss tables with and without this change do not compare.
 - **A reference car that races inside the field is not a stand-in for a player who follows.** The
   manager picks its mistakes by the distance to the reference. In 32 port races with the reference in
   the field, mistakes happen at a median of 49 m from it instead of 160 m, 13.7 instead of 8.9 per
   race, and stops and pile-ups are two to three times as frequent. Loss tables made that way
   (`tools/ai_loss_matrix.py` without `--player-gap`) compare builds with each other, not with the
   original.
+
+## 8. Brake spins: driver and car against the recordings (row 628, F1763)
+
+Scripted mistake kind 4 drops the rear grip to 0.2 for 3 s. 21 cases in the ten Milan recordings, 100 in
+48 port races with a following player.
+
+- [O] There are two outcomes, so medians over all cases mean little. Caught slides (13 and 47 cases):
+  largest slip 40 degrees in both, lowest speed 18.6 and 18.3 m/s, after 8 s 44.6 and 43.6 m/s. Full spins
+  (8 and 53): both stand, restart to 5 m/s in 0.95 and 0.90 s, reverse for 2.3 s.
+- [O] Full spins: 8 of 21 and 53 of 100. BMW 6 of 6 and 32 of 40, the other model 2 of 15 and 21 of 60;
+  Fisher p 0.57 and 0.13.
+- **Driver test.** `GRID_STATE_INJECT` holds the port's car on the recorded path up to the start of the
+  mistake, then the port's driver takes over; grip and torque stay as recorded. 9 full spins, 18 of 21 cases
+  end as recorded. Released 0.32 s earlier to 0.48 s later: 10 to 12.
+- **Car test.** The car is held on the recorded path and let go for 16 of every 32 ticks with the recorded
+  controls. Change over 12 ticks (0.19 s), recorded and port, windows without a rival within 7 m (4 m for
+  the full-throttle rows):
+
+  | condition | windows | yaw rate, rad/s | speed, m/s |
+  |---|---|---|---|
+  | slip 3-4 degrees | 3667 | 0.020, 0.019 | 0.01, 0.01 |
+  | slip 6-9 | 2134 | 0.112, 0.109 | -0.41, -0.40 |
+  | slip 9-13 | 623 | 0.241, 0.239 | -0.45, -0.44 |
+  | slip 13-20 | 126 | 0.448, 0.459 | -0.60, -0.58 |
+  | rear grip 0.2, slip 9-13 | 20 | 0.091, 0.073 | -1.69, -1.72 |
+  | rear grip 0.2, slip 30-50 | 19 | 0.089, 0.085 | -1.32, -1.29 |
+  | full throttle, BMW, 50-60 m/s | 2950 | - | 0.304, 0.304 |
+  | full throttle, other model, 60-70 m/s | 938 | - | 0.326, 0.324 |
+
+- The numbers are from runs with all 11 rivals on the track. With one car alone the port gains 0.04 m/s less
+  per window at 40-50 m/s and 0.18 less above 60 m/s when a rival is close ahead, and nothing less with the
+  next rival 60-120 m ahead: that is the slipstream.
+- Long open-loop replays are no test of a slide. With the recorded pedals and steering the port's car leaves
+  the recorded path after 0.5 to 1.5 s in most cases, because nobody corrects its small differences.

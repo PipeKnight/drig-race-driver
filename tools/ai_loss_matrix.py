@@ -16,7 +16,7 @@ half the median distance ("behind", the rule of the F1419-F1492 matrices). A sta
 bump the car drives away from. The reference car counts too.
 
 The reference stands in for the player. Without --player-gap it races inside the field, and the race
-manager's scripted mistakes happen close to other cars and more often; --player-gap 130 keeps it that
+manager's scripted mistakes happen close to other cars and more often; --player-gap 160 keeps it that
 many metres behind the last rival, as in the recordings of the original (docs/AI_LIVE_ROWS_2026_12.md
 section 7). Do not compare tables made with different gaps.
 One TSV row per run goes to --out (under local/); traces are deleted unless --keep.

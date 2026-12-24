@@ -6,6 +6,7 @@
 //! (anywhere in the arguments) selects the circuit; Donington route_0 by default.
 //! `--cars STEM[,STEM...]` (anywhere) sets the car model of each grid slot,
 //! cycled over the field (`bmw,lac` alternates); all Lacetti by default.
+use std::collections::HashMap;
 use grid_tools::{
     ai_driver::{AiData, AiDriver, NORMAL_DIFFICULTY, Other, Parameters, View},
     car::Car,
@@ -561,43 +562,64 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // (rows `car`, 16 pose words, linear xyzw, angular xyzw) is moved to
     // that pose and velocity, keeping its wheels and suspension
     // (FIRST_CORNER_LIVE §18: a captured field state injected mid-run).
+    // Without `:TICK` each row starts with its own tick, so a car can be held
+    // on a recorded path and then let go.
     let state_inject = match std::env::var("GRID_STATE_INJECT") {
         Ok(v) => {
-            let (path, tick) = v.rsplit_once(':').ok_or("GRID_STATE_INJECT=FILE:TICK")?;
-            let mut rows = Vec::new();
+            let (path, tick) = match v.rsplit_once(':') {
+                Some((path, tick)) if tick.parse::<u64>().is_ok() => (path, tick.parse().ok()),
+                _ => (v.as_str(), None),
+            };
+            let mut rows: HashMap<u64, Vec<_>> = HashMap::new();
             for line in grid_formats::game_fs::read_to_string(path)?.lines().filter(|l| !l.starts_with('#')) {
-                let f: Vec<f32> = line.split_whitespace().map(str::parse).collect::<Result<_, _>>()?;
+                let mut words = line.split_whitespace();
+                let at: u64 = match tick {
+                    Some(tick) => tick,
+                    None => words.next().ok_or("GRID_STATE_INJECT: empty row")?.parse()?,
+                };
+                let f: Vec<f32> = words.map(str::parse).collect::<Result<_, _>>()?;
                 if f.len() != 25 {
-                    return Err("GRID_STATE_INJECT row: car, 16 pose, 4 linear, 4 angular".into());
+                    return Err("GRID_STATE_INJECT row: [tick,] car, 16 pose, 4 linear, 4 angular".into());
                 }
                 let pose: [f32; 16] = f[1..17].try_into()?;
                 let linear: [f32; 4] = f[17..21].try_into()?;
                 let angular: [f32; 4] = f[21..25].try_into()?;
-                rows.push((f[0] as usize, pose, linear, angular));
+                rows.entry(at).or_default().push((f[0] as usize, pose, linear, angular));
             }
-            Some((tick.parse::<u64>()?, rows))
+            rows
         }
-        Err(_) => None,
+        Err(_) => HashMap::new(),
     };
     // GRID_CONTROL_REPLAY=FILE: rows `tick car throttle brake steering`
-    // replace those cars' controls on those ticks.
-    let control_replay: std::collections::HashMap<(u64, usize), Controls> =
+    // replace those cars' controls on those ticks. Five more columns, torque
+    // factor and grip RL RR FL FR, also replace the race manager's outputs.
+    // `-` as the throttle keeps the driver's own controls on that tick.
+    let control_replay: HashMap<(u64, usize), (Option<Controls>, Option<(f32, [f32; 4])>)> =
         match std::env::var("GRID_CONTROL_REPLAY") {
             Ok(path) => {
                 let mut replay = std::collections::HashMap::new();
                 for line in grid_formats::game_fs::read_to_string(path)?.lines().filter(|l| !l.starts_with('#')) {
                     let f: Vec<&str> = line.split_whitespace().collect();
-                    if f.len() != 5 {
-                        return Err("GRID_CONTROL_REPLAY row: tick car throttle brake steering".into());
-                    }
+                    let pacing = match f.len() {
+                        5 => None,
+                        10 => Some((f[5].parse()?, [f[6].parse()?, f[7].parse()?, f[8].parse()?, f[9].parse()?])),
+                        _ => return Err("GRID_CONTROL_REPLAY row: tick car throttle brake steering [torque, 4 grips]".into()),
+                    };
                     replay.insert(
                         (f[0].parse()?, f[1].parse()?),
-                        Controls {
-                            throttle: f[2].parse()?,
-                            brake: f[3].parse()?,
-                            steering: f[4].parse()?,
-                            handbrake: false,
-                        },
+                        (
+                            if f[2] == "-" {
+                                None
+                            } else {
+                                Some(Controls {
+                                    throttle: f[2].parse()?,
+                                    brake: f[3].parse()?,
+                                    steering: f[4].parse()?,
+                                    handbrake: false,
+                                })
+                            },
+                            pacing,
+                        ),
                     );
                 }
                 replay
@@ -808,12 +830,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
-        if let Some((tick, rows)) = &state_inject
-            && multi.ticks == *tick
-        {
-            for &(car, pose, linear, angular) in rows {
-                multi.set_moving_state(car, pose, linear, angular)?;
-            }
+        for &(car, pose, linear, angular) in state_inject.get(&multi.ticks).into_iter().flatten() {
+            multi.set_moving_state(car, pose, linear, angular)?;
         }
         let mut controls: Vec<Controls> = Vec::with_capacity(cars);
         for (i, (car, driver)) in multi.cars.iter().zip(&mut drivers).enumerate() {
@@ -843,13 +861,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         controls[0].throttle *= slow;
         if let (Some(k), Some(want)) = (reference, reference_gap) {
-            let ahead = (0..cars)
+            let speed = |i: usize| {
+                let v = multi.cars[i].velocity();
+                (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+            };
+            let nearest = (0..cars)
                 .filter(|&i| i != k)
-                .map(|i| standings.distance(i) - standings.distance(k))
-                .filter(|gap| *gap > 0.)
-                .fold(f64::INFINITY, f64::min);
-            if ahead < want {
-                controls[k].throttle *= (ahead / want).powf(1.5).clamp(0.2, 1.) as f32;
+                .map(|i| (standings.distance(i) - standings.distance(k), i))
+                .filter(|(gap, _)| *gap > 0.)
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            // The gap a few seconds ahead counts: at the start, when every gap
+            // is small and opening, a player does not lift.
+            if let Some((ahead, i)) = nearest {
+                let soon = ahead + REFERENCE_FORESIGHT * f64::from(speed(i) - speed(k));
+                if soon < want {
+                    controls[k].throttle *= (soon.max(0.) / want).powf(1.5).clamp(0.2, 1.) as f32;
+                }
             }
         }
         if let Some(pursuit) = &mut prop_target {
@@ -889,8 +916,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             };
         }
         for (i, c) in controls.iter_mut().enumerate() {
-            if let Some(r) = control_replay.get(&(multi.ticks, i)) {
-                *c = *r;
+            if let Some((r, pacing)) = control_replay.get(&(multi.ticks, i)) {
+                if let Some(r) = r {
+                    *c = *r;
+                }
+                if let Some((torque, grip)) = *pacing {
+                    multi.cars[i].set_ai_pacing(torque, grip);
+                }
             }
         }
         // GRID_SPIN_CAR0: car 0 gets full lock with the handbrake (spin and
@@ -1698,6 +1730,10 @@ fn crash(car: &mut Runtime, impulse: f32, count: u32) -> Result<(), Box<dyn std:
     report_damage(car, car.ticks);
     Ok(())
 }
+
+/// Seconds of closing speed the following reference car (GRID_REFERENCE_GAP)
+/// looks ahead.
+const REFERENCE_FORESIGHT: f64 = 4.;
 
 fn main() {
     let result = std::thread::Builder::new()
