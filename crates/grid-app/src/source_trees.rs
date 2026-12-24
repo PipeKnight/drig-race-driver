@@ -1102,6 +1102,56 @@ fn faced(facing: &Facing, mesh: &Mesh, eye: Vec3, right: Vec3, up: Vec3) -> Mesh
     mesh
 }
 
+// The camera can reveal an old caster many frames after the sun turns.
+// Keep it dirty until it enters a final cascade, even if the light stops.
+#[derive(Resource, Default)]
+struct PendingShadows {
+    basis: (Vec3, Vec3, Vec3),
+    parts: bevy::ecs::entity::EntityHashMap<Entity>,
+}
+
+pub(super) fn install_shadow_stream(app: &mut App) {
+    app.init_resource::<PendingShadows>().add_systems(
+        PostUpdate,
+        stream_shadow_twins.after(swap_shadow_twins).after(super::shadow_cull::cull),
+    );
+}
+
+fn stream_shadow_twins(
+    mut pending: ResMut<PendingShadows>,
+    lights: Query<&bevy::camera::visibility::CascadesVisibleEntities>,
+    parts: Query<(&Facing, &Mesh3d, &ShadowTwin)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    stream: Res<MeshStream>,
+) {
+    if pending.parts.is_empty() {
+        return;
+    }
+    let (right, up, forward) = pending.basis;
+    for entity in lights.iter()
+        .flat_map(|light| light.entities.values())
+        .flatten()
+        .flat_map(|list| &list.entities)
+    {
+        let Some(&part) = pending.parts.get(entity) else { continue };
+        let Ok((facing, source, twin)) = parts.get(part) else { continue };
+        if twin.entity != *entity {
+            continue;
+        }
+        let Some(source) = meshes.get(&source.0) else { continue };
+        // Same immutable topology and layout as the initial sun_faced mesh.
+        // Visibility is resolved after asset events. Stream this frame's bytes
+        // directly, retaining the CPU copy for a later slab rebuild.
+        let new = sun_faced(facing, source, right, up, forward);
+        let Some(target) = meshes.get_mut_untracked(&twin.mesh) else { continue };
+        stream.write(twin.mesh.id(), |bytes| {
+            crate::mesh_stream::pack_vertices(&new, 0..new.count_vertices(), bytes);
+        });
+        *target = new;
+        pending.parts.remove(entity);
+    }
+}
+
 /// Spawns each facing placement's [`ShadowTwin`] and re-faces every twin when
 /// the sun turns.
 #[allow(clippy::type_complexity)]
@@ -1120,6 +1170,12 @@ fn shadow_twins(
     suns: Query<(&DirectionalLight, &GlobalTransform)>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut faced: Local<Option<Vec3>>,
+    mut pending: Option<ResMut<PendingShadows>>,
+    unpaired: Query<&Facing, (
+        Without<ShadowTwin>,
+        With<Mesh3d>,
+        Or<(With<MeshMaterial3d<StandardMaterial>>, With<MeshMaterial3d<super::tree_cards::CardMaterial>>)>,
+    )>,
 ) {
     let Some((_, sun)) = suns.iter().find(|(l, _)| l.shadow_maps_enabled) else {
         return;
@@ -1127,12 +1183,25 @@ fn shadow_twins(
     let (right, up, forward) = sun_basis(sun);
     let turned = faced.is_none_or(|f| f.dot(forward) < 0.99999);
     *faced = Some(forward);
+    // After initial placement the matching archetypes usually contain
+    // only non-casting sheets. Keep retrying late meshes and materials.
+    if !turned && !unpaired.iter().any(|f| f.source.casts) {
+        return;
+    }
+    if turned && let Some(pending) = pending.as_deref_mut() {
+        pending.parts.clear();
+        pending.basis = (right, up, forward);
+    }
     for (part, facing, mesh, transform, aabb, standard, card, twin) in &parts {
         if !facing.source.casts {
             continue;
         }
         match twin {
             Some(twin) if turned => {
+                if let Some(pending) = pending.as_deref_mut() {
+                    pending.parts.insert(twin.entity, part);
+                    continue;
+                }
                 if let Some(source) = meshes.get(&mesh.0) {
                     let faced = sun_faced(facing, source, right, up, forward);
                     let _ = meshes.insert(&twin.mesh, faced);
@@ -1469,6 +1538,71 @@ pub(crate) mod census_tests {
         let part = app.world_mut().spawn((facing, Mesh3d(mesh), Transform::IDENTITY, material)).id();
         app.update();
         assert!(app.world().get::<ShadowTwin>(part).is_none());
+    }
+
+    #[test]
+    fn a_late_material_can_create_a_twin_under_a_stationary_sun() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>().add_systems(Update, shadow_twins);
+        app.world_mut().spawn((
+            DirectionalLight { shadow_maps_enabled: true, ..default() },
+            GlobalTransform::IDENTITY,
+        ));
+        let source = quad();
+        let facing = FacingSource::from_mesh("trees/facing/late", &source).unwrap().placed(Mat4::IDENTITY);
+        let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(source);
+        let part = app.world_mut().spawn((facing, Mesh3d(mesh), Transform::IDENTITY)).id();
+        app.update();
+        app.update();
+        assert!(app.world().get::<ShadowTwin>(part).is_none());
+        app.world_mut().entity_mut(part).insert(MeshMaterial3d::<StandardMaterial>(Handle::default()));
+        app.update();
+        let twin = app.world().get::<ShadowTwin>(part).unwrap().entity;
+        app.update();
+        assert_eq!(app.world().get::<ShadowTwin>(part).unwrap().entity, twin);
+    }
+
+    #[test]
+    fn shadow_stream_refreshes_a_reappearing_caster_once_for_all_cascades() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<MeshStream>()
+            .init_resource::<PendingShadows>()
+            .add_systems(Update, shadow_twins)
+            .add_systems(PostUpdate, (swap_shadow_twins, stream_shadow_twins).chain());
+        let light = |dir| GlobalTransform::from(Transform::IDENTITY.looking_to(dir, Vec3::Y));
+        let sun = app.world_mut().spawn((
+            DirectionalLight { shadow_maps_enabled: true, ..default() },
+            light(Vec3::NEG_Z),
+        )).id();
+        let source = quad();
+        let facing = FacingSource::from_mesh("trees/facing/test", &source).unwrap().placed(Mat4::IDENTITY);
+        let handle = app.world_mut().resource_mut::<Assets<Mesh>>().add(source.clone());
+        let part = app.world_mut().spawn((
+            facing, Mesh3d(handle), Transform::IDENTITY, MeshMaterial3d::<StandardMaterial>(Handle::default()),
+        )).id();
+        app.update();
+        let mesh = app.world().get::<ShadowTwin>(part).unwrap().mesh.clone();
+        let dir = light(Vec3::new(0.7, -0.5, 0.1));
+        app.world_mut().entity_mut(sun).insert(dir);
+        app.update();
+        assert!(app.world().resource::<MeshStream>().queued(mesh.id()).is_none());
+        let list = || {
+            let mut list = bevy::camera::visibility::VisibleMeshEntities::default();
+            list.entities.push(part);
+            list
+        };
+        app.world_mut().get_mut::<bevy::camera::visibility::CascadesVisibleEntities>(sun)
+            .unwrap().entities.insert(part, vec![list(), list()]);
+        app.update();
+        let (right, up, forward) = sun_basis(&dir);
+        let expected = sun_faced(app.world().get::<Facing>(part).unwrap(), &source, right, up, forward)
+            .create_packed_vertex_buffer_data();
+        assert_eq!(app.world().resource::<MeshStream>().queued(mesh.id()).unwrap(), expected);
+        assert_eq!(app.world().resource::<MeshStream>().written().1.len(), 1);
+        let stored = app.world().resource::<Assets<Mesh>>().get(&mesh).unwrap();
+        assert_eq!(stored.create_packed_vertex_buffer_data(), expected);
+        assert!(app.world().resource::<PendingShadows>().parts.is_empty());
     }
 
     #[test]

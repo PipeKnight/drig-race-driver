@@ -71,11 +71,15 @@ var<private> surface: SurfaceUniforms;
 @group(#{MATERIAL_BIND_GROUP}) @binding(107) var skid_sampler: sampler;
 #ifdef GRID_TRACK_SAVED_REFLECTION
 @group(#{MATERIAL_BIND_GROUP}) @binding(114) var saved_reflection: texture_2d<f32>;
+#ifndef GRID_LOAD_REFLECTION
 @group(#{MATERIAL_BIND_GROUP}) @binding(115) var saved_reflection_sampler: sampler;
+#endif
 #endif
 #ifdef GRID_TRACK_SCREEN_AO
 @group(#{MATERIAL_BIND_GROUP}) @binding(116) var screen_ao: texture_2d<f32>;
+#ifndef GRID_LOAD_CONTACT
 @group(#{MATERIAL_BIND_GROUP}) @binding(117) var screen_ao_sampler: sampler;
+#endif
 #endif
 @group(#{MATERIAL_BIND_GROUP}) @binding(108) var<uniform> surface: SurfaceUniforms;
 #endif
@@ -485,7 +489,11 @@ fn fragment(
             bindless_samplers_filtering[slots.screen_ao_sampler], ao_uv, 0.0).r;
 #else
         let ao_uv = road_contact_uv(in.position.xy, textureDimensions(screen_ao));
+#ifdef GRID_LOAD_CONTACT
+        contact = road_linear_clamp(screen_ao, ao_uv).r;
+#else
         contact = textureSampleLevel(screen_ao, screen_ao_sampler, ao_uv, 0.0).r;
+#endif
 #endif
     }
 #else
@@ -519,7 +527,11 @@ fn fragment(
             let reflected = textureSampleLevel(bindless_textures_2d[slots.reflection],
                 bindless_samplers_filtering[slots.reflection_sampler], distorted_uv, 0.0).rgb;
 #else
+#ifdef GRID_LOAD_REFLECTION
+            let reflected = road_linear_clamp(saved_reflection, distorted_uv).rgb;
+#else
             let reflected = textureSampleLevel(saved_reflection, saved_reflection_sampler, distorted_uv, 0.0).rgb;
+#endif
 #endif
             let angle = max(1.0 - dot(pbr.V, pbr.N), 0.0);
             let fresnel = mix(surface.phong.y, surface.phong.z, saturate(pow(angle, surface.phong.w)));

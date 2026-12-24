@@ -193,6 +193,11 @@ impl Cycle {
 }
 
 impl PoseMeshes {
+    /// Borrow an existing layout without advancing or publishing a pose.
+    pub(super) fn warm_mesh(&self) -> Option<&Handle<Mesh>> {
+        self.idle.meshes.first()
+    }
+
     pub(super) fn cycle(
         &mut self,
         body: &Baked,

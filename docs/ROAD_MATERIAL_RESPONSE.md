@@ -3372,3 +3372,59 @@ The port's display conversion differs from its converted FP16 merge by
 at most 0.081 code on each of six variants. Comparing port final against
 native merge remains a useful lighting comparison, but is not a measurement
 of agreement between the two displayed frames.
+
+### Vehicle contact and reflections on sampler-limited devices (G510)
+
+Shibuya is a useful control. Its track settings disable **directional**
+shadow maps. Its vehicle lights can be on with `mode=None`, independently
+of the night projector. Neither setting disables the vehicle contact mask.
+The missing footprint under the car in the BMW cockpit view had a separate
+cause.
+
+On M4 the layout check counted six fragment samplers for StandardMaterial,
+reserved six for the view and allowed sixteen in total. With four surface
+samplers the planar texture and the screen mask lost their bindings. The
+older volume fallback skips reflective asphalt. The same limit disabled
+both wet inputs on painted markings. Even sharing a single sampler between
+the road targets would still require seventeen.
+
+Keep the regular filter and bindless layout when they fit. Otherwise check
+each texture separately and reproduce level-zero bilinear clamp with four
+texture loads where the sampler would overflow. The marking layout can keep
+its planar sampler. Preserve the active-rectangle transform, including the
+odd internal height. Keep the prior fallback if texture slots themselves
+are unavailable.
+
+Reproduce with the [G510 settings](GRAPHICS_ARCHITECTURE.md#le-mans-lighting-walking-spectators-and-the-metal-display-clock-g510),
+Shibuya, 1,850 ticks, one tick per frame, `GRID_TICK_INTERPOLATION=0`,
+`GRID_MAX_TICKS_PER_FRAME=1`, `GRID_WINDOW_TICKS_PER_FRAME=1`,
+`GRID_WINDOW_SHOT_TICKS=502,1268,1380,1510,1570,1618,1670`. Use a new
+data directory for each run. Tick 1510 is the cockpit at 00:19.15.
+The compared runs agreed at all 1,555 logged player poses. One
+`GRID_DIAGNOSTIC_ROAD_PLANAR_DUMP=1` readback had 47,177 nonwhite
+texels and minimum 60 in the 756×472 contact mask.
+
+Mean RGB8 in half-open output rectangles at tick 1510, origin top left.
+Under the centre opponent use x 1600–1698, y 731–741. For nearby asphalt
+use the same x and y 772–782. Under the car on the left use x 240–335,
+y 850–867.
+
+| Configuration | Centre | Nearby | Left |
+|---|---:|---:|---:|
+| Previous layout | 56.47 | 67.11 | 37.55 |
+| Corrected layout | 21.02 | 96.70 | 4.92 |
+| Corrected, `GRID_DIAGNOSTIC_SOURCE_SCREEN_AO=neutral` | 88.19 | 96.41 | 59.13 |
+| Corrected, `GRID_DIAGNOSTIC_SOURCE_SCREEN_AO=asphalt` | 20.96 | 96.56 | 4.90 |
+| Corrected, `GRID_DIAGNOSTIC_SOURCE_SCREEN_AO=marking` | 88.11 | 96.42 | 59.15 |
+| Corrected, `GRID_DIAGNOSTIC_ROAD_PLANAR=off` | 13.82 | 68.18 | 0.57 |
+
+On the line under the player at tick 502, x 1810–1830 and y 1630–1640,
+the mean was 49.58 with both receivers, 100.91 with asphalt alone,
+51.58 with markings alone and 102.85 with neither. Off the line at
+x 1630–1650 in the same rows the means were 29.59, 29.57, 42.18 and
+42.18 in the same order.
+
+The adjacent road brightened because it receives reflections again.
+Neutralizing the contact term alone changes that control by less than
+one code. These checks cover sampled frames on Metal. They do not prove
+original-game parity, all lighting conditions or other backends.

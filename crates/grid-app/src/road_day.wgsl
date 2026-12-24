@@ -2,6 +2,20 @@
 // The view bind group exposes a full-size texture only for the current
 // viewer's completed Day pass. Probe views and missed frames bind 1x1.
 #ifndef PREPASS_PIPELINE
+// Bilinear clamp-to-edge at level zero without an extra sampler.
+// Clamp each tap, including the negative half texel at UV zero.
+fn road_linear_clamp(tex: texture_2d<f32>, uv: vec2f) -> vec4f {
+    let size = textureDimensions(tex);
+    let p = clamp(uv, vec2f(0.0), vec2f(1.0)) * vec2f(size) - 0.5;
+    let base = vec2i(floor(p));
+    let lo = max(base, vec2i(0));
+    let hi = min(base + 1, vec2i(size) - 1);
+    let f = fract(p);
+    let a = mix(textureLoad(tex, lo, 0), textureLoad(tex, vec2i(hi.x, lo.y), 0), f.x);
+    let b = mix(textureLoad(tex, vec2i(lo.x, hi.y), 0), textureLoad(tex, hi, 0), f.x);
+    return mix(a, b, f.y);
+}
+
 // Match screen_ao_pass::mask_size, including odd internal resolutions.
 // The active mask starts at (0,0) even for an offset scene viewport.
 // Clamp to its last texel centre so filtering never reads the white padding.

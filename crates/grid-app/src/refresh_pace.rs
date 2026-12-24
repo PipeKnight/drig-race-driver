@@ -265,6 +265,8 @@ pub struct Pacer {
     blocked: [u32; 9],
     /// The block each divisor gets the next time it does not hold.
     block_len: [u32; 9],
+    /// Focused MetalFX Temporal window with paired presentation available.
+    protect_pair: bool,
 }
 
 impl Pacer {
@@ -300,7 +302,12 @@ impl Pacer {
             *b = b.saturating_sub(1);
         }
         let n = self.n;
-        let holds = self.fits(n, mean_ms / KEEPS_UP) && (n == 1 || self.fits(n, work_ms / OVERRUN));
+        // Losing a half-refresh target also stops scheduling Metal
+        // drawables for the entire backoff. Keep the existing clock
+        // through a marginal GPU stretch when CPU work still fits.
+        let keep_pair = self.protect_pair && refresh_hz == 120. && n == 2
+            && mean_ms < 20. && work_ms < 15.;
+        let holds = keep_pair || (self.fits(n, mean_ms / KEEPS_UP) && (n == 1 || self.fits(n, work_ms / OVERRUN)));
         if !holds {
             self.early = 0;
             // At vsync a frame measures whole periods, so the mean is the
@@ -489,8 +496,19 @@ fn percentile(values: &mut [f32], p: f32) -> f32 {
 pub(crate) fn pace(
     mut state: ResMut<RefreshPace>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    #[cfg(target_os = "macos")] cameras: Query<&crate::spatial::Spatial>,
     _main: NonSendMarker,
 ) {
+    #[cfg(target_os = "macos")]
+    {
+        static PROTECT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        state.pacer.protect_pair = state.cap_hz.is_none() && state.limit == Limit::Off
+            && windows.single().is_ok_and(|w| w.focused && matches!(w.present_mode, PresentMode::Fifo | PresentMode::AutoVsync))
+            && cameras.single().is_ok_and(crate::spatial::Spatial::temporal_ready)
+            && *PROTECT.get_or_init(|| cfg!(target_arch = "aarch64")
+                && crate::dev::var("GRID_METAL_PAIRED_PRESENT").as_deref() != Ok("0")
+                && crate::dev::var("GRID_METAL_HOLD_PAIR").as_deref() != Ok("0"));
+    }
     let vsync = || {
         windows.iter().next().is_none_or(|w| {
             matches!(w.present_mode, PresentMode::Fifo | PresentMode::FifoRelaxed | PresentMode::AutoVsync)
@@ -870,6 +888,29 @@ mod tests {
         let r = |hz: f32| below_refresh(hz);
         assert_eq!(r(60.), 59.);
         assert!((r(144.) - 138.24).abs() < 0.01 && (r(165.) - 157.44).abs() < 0.01 && r(240.) == 224.);
+    }
+
+    #[test]
+    fn only_a_running_temporal_pair_tolerates_marginal_gpu_overruns() {
+        let mut p = Pacer { refresh_hz: 120., n: 2, protect_pair: true, ..default() };
+        for _ in 0..10 {
+            assert_eq!(p.second(120., 19.5, 10.), 2);
+        }
+        for (rate, mean, work, protect) in [
+            (120., 20., 10., true),
+            (120., 19.5, 15., true),
+            (120., 19.5, 10., false),
+            (144., 19.5, 10., true),
+        ] {
+            let mut other = Pacer { refresh_hz: rate, protect_pair: protect, ..p };
+            assert_eq!(other.second(rate, mean, work), 2);
+            assert_eq!(other.second(rate, mean, work), 1);
+        }
+        // Do not start pacing a slow unpaced scene.
+        p.n = 1;
+        for _ in 0..4 {
+            assert_eq!(p.second(120., 22., 10.), 1);
+        }
     }
 
     #[test]
