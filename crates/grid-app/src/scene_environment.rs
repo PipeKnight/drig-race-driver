@@ -27,6 +27,12 @@ pub(crate) fn install_scene_environment(
             app.insert_resource(std::mem::take(&mut tree_cards.wind));
         }
         source_trees::install(app);
+        if cfg!(all(target_os = "macos", target_arch = "aarch64"))
+            && drive && track_light_mode == Some(grid_tools::time_of_day::Mode::Timeline)
+            && crate::dev::var("GRID_METAL_TREE_SHADOW_STREAM").as_deref() != Ok("0")
+        {
+            source_trees::install_shadow_stream(app);
+        }
         tree_cards::install(app, std::mem::take(tree_cards));
     }
     #[cfg(feature = "dlaa")]

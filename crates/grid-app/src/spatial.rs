@@ -217,6 +217,10 @@ impl Spatial {
         self.overlap_prepass() && Self::split_setting() != Some("0")
     }
 
+    pub(crate) fn temporal_ready(&self) -> bool {
+        self.temporal && self.ready.load(Ordering::Acquire) && !self.temporal_failed()
+    }
+
     pub(crate) fn temporal_failed(&self) -> bool {
         self.temporal && self.unsupported.load(Ordering::Acquire)
     }
@@ -536,7 +540,7 @@ fn paired_presentation(
     };
     let active = window.focused
         && matches!(window.present_mode, bevy::window::PresentMode::AutoVsync | bevy::window::PresentMode::Fifo)
-        && cameras.single().is_ok_and(|fx| fx.temporal && fx.ready.load(Ordering::Acquire) && !fx.temporal_failed())
+        && cameras.single().is_ok_and(Spatial::temporal_ready)
         && pace.as_ref().is_some_and(|p| p.paired_clock());
     surfaces.set_paired_presentation(entity, active);
 }

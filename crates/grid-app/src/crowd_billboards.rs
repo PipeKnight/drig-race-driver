@@ -1504,6 +1504,7 @@ fn update_actors(
     mut commands: Commands,
     (prepared, clock): (Res<Prepared>, Res<CrowdClock>),
     models: Option<ResMut<NearModels>>,
+    specimens: Option<ResMut<crate::pipeline_warmup::WarmSpecimens>>,
     (reactions, mut meshes, stream): (
         Res<near::recoil::History>, ResMut<Assets<Mesh>>, Option<Res<crate::mesh_stream::MeshStream>>,
     ),
@@ -1782,6 +1783,25 @@ fn update_actors(
             live.bodies.insert(index, entity);
         }
         sections.mark(5);
+    }
+    // A walker can first enter view well after the grid. Unlike standing
+    // crowds it uses neither the coverage discard nor the palette. One
+    // existing idle mesh covers the main view, prepass and cockpit mirror.
+    if cfg!(target_os = "macos")
+        && models.is_added()
+        && live.bodies.range(first_walker..first_skin).next().is_none()
+        && let Some(mut specimens) = specimens
+        && let Some((mesh, material)) = prepared.walkers.iter().find_map(|walker| {
+            let model = models.0.get(walker.model)?.as_ref()?.first()?;
+            Some((model.frames.warm_mesh()?, &model.material))
+        })
+    {
+        specimens.add_bundle((
+            Mesh3d(mesh.clone()),
+            MeshMaterial3d(material.clone()),
+            bevy::mesh::MeshTag(255 | (1 << 22)),
+            NotShadowCaster,
+        ));
     }
     sections.finish("crowd_actor_sections", ["standing", "gather", "select", "flags", "poses", "write"]);
 }

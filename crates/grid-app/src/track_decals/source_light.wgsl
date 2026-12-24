@@ -33,7 +33,9 @@ struct Light {
 @group(#{MATERIAL_BIND_GROUP}) @binding(109) var planar_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(110) var<uniform> planar_terms: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(111) var screen_ao: texture_2d<f32>;
+#ifndef GRID_LOAD_CONTACT
 @group(#{MATERIAL_BIND_GROUP}) @binding(112) var screen_ao_sampler: sampler;
+#endif
 #endif
 
 fn to_linear(c: vec3<f32>) -> vec3<f32> {
@@ -118,7 +120,11 @@ fn fragment(
     }
     if lights.road_screen_owner != 0u && planar_terms.z > 0.0 {
         let ao_uv = road_contact_uv(in.position.xy, textureDimensions(screen_ao));
+#ifdef GRID_LOAD_CONTACT
+        source *= road_linear_clamp(screen_ao, ao_uv).r;
+#else
         source *= textureSampleLevel(screen_ao, screen_ao_sampler, ao_uv, 0.0).r;
+#endif
     }
 #endif
     let range = distance(pbr.world_position.xyz, view.world_position);

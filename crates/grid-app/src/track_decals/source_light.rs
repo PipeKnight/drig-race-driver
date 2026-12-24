@@ -49,6 +49,7 @@ struct Light {
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
 #[bind_group_data(WetBindings)]
 pub(crate) struct DecalLight {
+    load_contact: bool,
     #[uniform(100)]
     light: Light,
     /// Per-material Fresnel terms; the light at 100 is shared.
@@ -74,7 +75,7 @@ pub(crate) struct DecalLight {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct WetBindings(bool);
+pub(crate) struct WetBindings(bool, bool);
 
 impl DecalLight {
     pub(crate) fn samples_target(&self, changed: impl Fn(&Handle<Image>) -> bool) -> bool {
@@ -84,7 +85,7 @@ impl DecalLight {
 
 impl From<&DecalLight> for WetBindings {
     fn from(light: &DecalLight) -> Self {
-        Self(light.planar.is_some() || light.screen_ao.is_some())
+        Self(light.planar.is_some() || light.screen_ao.is_some(), light.load_contact)
     }
 }
 
@@ -96,6 +97,10 @@ impl SharedSlot for DecalLight {
             && track_surface::fragment_maps_supported(device, 5, 5)
         {
             112
+        } else if device.limits().max_bindings_per_bind_group > 111
+            && track_surface::fragment_maps_supported(device, 5, 4)
+        {
+            111
         } else {
             107
         }
@@ -122,6 +127,9 @@ impl MaterialExtension for DecalLight {
         crate::track_grade::clear_main_colour_alpha(key.mesh_key, fragment);
         if key.bind_group_data.0 {
             fragment.shader_defs.push("GRID_DECAL_WET".into());
+            if key.bind_group_data.1 {
+                fragment.shader_defs.push("GRID_LOAD_CONTACT".into());
+            }
         }
         if track_surface::specialize_basis(&mut descriptor.vertex, layout)? {
             fragment.shader_defs.push("GRID_DECAL_SOURCE_BASIS".into());
@@ -529,7 +537,8 @@ fn attach(
     wet_inputs: WetInputs,
 ) {
     let WetInputs { device, planar, screen_ao } = wet_inputs;
-    let wet = DecalLight::last_binding(&device) == 112;
+    let last = DecalLight::last_binding(&device);
+    let wet = last >= 111;
     let planar = planar.filter(|_| wet);
     let screen_ao = screen_ao.filter(|_| wet);
     let mut count = 0;
@@ -566,6 +575,7 @@ fn attach(
                 base: base_material.clone(),
                 extension: Shared::new(
                     DecalLight {
+                        load_contact: last == 111,
                         light: prepared.common,
                         fresnel,
                         diffuse,

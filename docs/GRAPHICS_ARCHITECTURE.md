@@ -1913,6 +1913,50 @@ Run 5,400 ticks per drive, in order IG, IA, IK, DK, DA, DG, DG, IG, IY, DY, DL, 
 
 **Acceptance.** Use Donington, Istanbul Park, Washington DC, night Shibuya and the full Le Mans 24 cycle, muted with opponents, timed switches and rear views. Run variants individually and combined in both orders with at least two pairs. Compare CPU work, GPU spans, display FPS, p95, p99, fraction above 20 ms, worst camera windows, latency, memory and thermal cost. Use the platform budget as well on 30 Hz devices. Count reproducible CPU, GPU or tail savings even with a capped mean. Require matched simulation and fixed-tick image checks including motion, transitions, dawn and cockpit mirrors. Keep current defaults on untested adapters.
 
+#### Le Mans lighting, walking spectators and the Metal display clock (G510)
+
+**Question.** What changes the cost of a race with a moving sun, and what explains the first long frames in night Shibuya? Test the two reference circuits and Washington DC as well. A mean near 60 can hide poor pacing.
+
+**Setup.** The paired tests use `11e0a4aa` with `1b4628f7` from main. The final checks include `ecf090ce` from main. M4 on AC, macOS 15.7.7, Xcode 26.3, Rust 1.99.0, Bevy 0.19.1, wgpu 29.0.4. Use the G507 fullscreen Game Mode setup, sound off, Enhanced MetalFX Temporal 1512×945 → 3024×1890, F9, FIFO latency two, automatic pacing on a 120 Hz ProMotion display. Use the local game root, separate data directories, `GRID_AUTOPILOT=1`, `GRID_AI_SEED=0x5eed` and the G507 drawable timestamp and input probes. Drive a BMW 320si with eleven opponents for 12,960 ticks using race.ini, race-istanbul.ini, race-shibuya.ini (six laps), or race.ini with tracks/usa/washington/route_0. For Le Mans use le-mans-24.ini, DBR9, 15 opponents, `GRID_SERIES_SEED=2775650309`, 45,000 ticks with the stock 720 s limit. The accelerated stress test separately overrides time_limit to 208 s and uses 12,960 ticks and series seed 2777278449. These scripts stop near the end of the daily cycle, before the next 15:00. The series seed controls the grid separately from the AI seed. Earlier Le Mans screens with different grids cannot establish pixel equivalence.
+
+**Pairs.** A keeps the original scan, mesh replacement, pipeline timing and pacing. C skips the idle scan, streams changed tree casters on Apple silicon and warms the walking crowd. B also keeps the existing 60 Hz presentation clock through short stretches of marginal load. On the four shorter tracks each listed configuration has two runs in opposite order. Each Le Mans cell is one run. Capture the difference between consecutive valid Metal drawable presentation times, discard the first 100 and last 50 ticks and pool intervals before computing percentiles and FPS. Exclude runs with lost focus. Change camera at tick 180 and every 360 ticks thereafter. Hold rear view for 60 ticks starting at tick 360 and repeat every 360. There are 36 switches and 35 rear views, or 125 and 124 at stock Le Mans speed.
+
+| Route | Mode | Display FPS | p95 ms | p99 ms | Above 20 ms % | Max ms |
+|---|---|---:|---:|---:|---:|---:|
+| Le Mans 720 s | A | 59.60 | 25.00 | 25.00 | 17.09 | 33.33 |
+| Le Mans 720 s | C | 59.38 | 20.83 | 25.00 | 23.55 | 33.33 |
+| Le Mans 720 s | B | 58.97 | 25.00 | 25.00 | 12.66 | 37.50 |
+| Le Mans 208 s | A | 52.05 | 25.00 | 116.71 | 17.64 | 154.17 |
+| Le Mans 208 s | C | 57.21 | 25.00 | 29.17 | 21.19 | 41.67 |
+| Washington | A | 58.25 | 25.00 | 25.00 | 17.72 | 29.17 |
+| Washington | C | 58.22 | 25.00 | 25.00 | 16.60 | 29.17 |
+| Washington | B | 57.97 | 25.00 | 25.00 | 14.29 | 29.17 |
+| Shibuya | A | 59.98 | 16.67 | 16.67 | 0.42 | 33.33 |
+| Shibuya | C | 60.00 | 16.67 | 16.67 | 0.22 | 25.00 |
+| Donington | A | 59.97 | 16.67 | 16.67 | 0.65 | 29.17 |
+| Donington | C | 59.98 | 16.67 | 16.67 | 0.44 | 25.00 |
+| Istanbul Park | A | 59.95 | 16.67 | 16.67 | 0.52 | 25.00 |
+| Istanbul Park | C | 59.94 | 16.67 | 16.67 | 0.53 | 25.00 |
+
+**Le Mans.** The sun direction test compares adjacent frames. At the stock rate it never triggered a mass rebuild in the measured interval. The median time in `shadow_twins` fell from 111.88 to 4.67 µs by skipping stationary placements while still accepting late meshes. In the accelerated control, 232 turns replaced 5,332 meshes each and 232 display intervals exceeded 90 ms. C streamed 35,306 updates over 295 turns after visibility, at most 225 per frame, with zero intervals above 90 ms. Rebuild a pending caster on first visibility with the current basis. The percentage above 20 ms went up in that stress test. Opt out with `GRID_METAL_TREE_SHADOW_STREAM=0`. Keep the light drift bounds from F1755. The large lighting improvement over pre-F1755 builds cannot be credited again to this PR.
+
+**Shibuya.** Three walking spectator pipeline requests during play moved to warmup. Register an idle specimen only when the initial scene has no live walker. The earlier 383 and 312 ms outliers did not recur with warm caches, so these runs cannot quantify cold compilation. The paired image check with one tick per frame covered 14 Le Mans frames and six Shibuya frames. Maximum full-frame mean absolute error was 0.41 and 0.18 RGB8 levels respectively. These pairs precede the separate contact correction below.
+
+**Display clock.** Keep an existing 120/2 schedule only with focused Apple silicon Temporal, automatic pacing, FIFO and no cap, mean below 20 ms and work p90 below 15 ms. A to B mean absolute interval error from 16.67 ms fell from 1.884 to 1.304 ms on Le Mans and 1.642 to 1.154 ms on Washington. This trades a small mean FPS loss for more regular delivery. Le Mans intervals above 29 ms rose from 176 to 199. Use `GRID_METAL_HOLD_PAIR=0` for the previous clock. Rejected earlier proactive drift correction, shadow scissoring and forcing a faster software clock. They worsened p95, GPU time or p99 in their control runs.
+
+**Five-track check with the road fix.** Measured on `a331e1c2` plus these changes with local instrumentation (executable SHA-256 prefix `baeb79cff379`). One focused run per row. The subsequent release merge `dff5a2ba` already contains PR 126. These are measurements from before that merge. They do not isolate the cost of the restored lighting. The camera and rear columns count the percentage above 20 ms within ticks −7 through +62 relative to the camera switch, or −7 through +122 relative to pressing look-back, including its release.
+
+| Route | Intervals | Display FPS | p95 ms | p99 ms | Above 20 ms % | Max ms | Camera % | Rear % |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Le Mans 720 s | 42,417 | 59.11 | 25.00 | 25.00 | 16.20 | 37.50 | 16.29 | 16.22 |
+| Donington | 12,241 | 59.72 | 16.67 | 25.00 | 2.25 | 58.33 | 2.49 | 1.42 |
+| Istanbul Park | 12,287 | 59.94 | 16.67 | 16.67 | 0.96 | 25.00 | 1.28 | 0.57 |
+| Washington | 11,865 | 57.89 | 25.00 | 25.00 | 17.74 | 33.33 | 14.15 | 19.27 |
+| Shibuya | 12,293 | 59.97 | 16.67 | 16.67 | 0.50 | 25.00 | 0.54 | 0.52 |
+| Le Mans 208 s | 11,631 | 56.74 | 25.00 | 29.17 | 24.86 | 41.67 | 26.23 | 22.90 |
+
+The stock Le Mans run again had zero bulk tree rebuilds. The stress run streamed 37,210 updates with a maximum of 225. Check dawn and dusk separately on the next pass. Washington, Le Mans and this Donington run still miss the display p99 target. Camera input landed within one tick throughout. That checks the input schedule only. See the [Shibuya contact controls](ROAD_MATERIAL_RESPONSE.md#vehicle-contact-and-reflections-on-sampler-limited-devices-g510) for image validation.
+
 ### 5. Acquire the drawable later only if the trace warrants it
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.

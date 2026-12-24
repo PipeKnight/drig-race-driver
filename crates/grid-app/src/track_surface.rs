@@ -151,8 +151,8 @@ pub(crate) fn normal_layout_supported(device: &RenderDevice) -> bool {
 // Preserve the normal and both wet inputs on constrained devices. Only
 // the extra sampler is optional; the texture still uses the shared taps.
 fn normal_sampler_supported(device: &RenderDevice) -> bool {
-    let reflection = u32::from(saved_reflection_layout_supported(device));
-    let screen = u32::from(screen_ao_layout_supported(device));
+    let reflection = u32::from(reflection_sampler_supported(device));
+    let screen = u32::from(screen_sampler_supported(device));
     normal_layout_supported(device)
         && device.limits().max_bindings_per_bind_group > NORMAL_SAMPLER
         && fragment_maps_supported(device, 5, 5 + reflection + screen)
@@ -165,13 +165,25 @@ fn dynamic_ao_layout_supported(device: &RenderDevice) -> bool {
         && fragment_maps_supported(device, 6, 4)
 }
 
+// A 16-sampler stage can fit the two single-level screen textures
+// without their samplers. Preserve ordinary sampling wherever it fits.
 fn saved_reflection_layout_supported(device: &RenderDevice) -> bool {
+    device.limits().max_bindings_per_bind_group > REFLECTION_TEXTURE_BINDING
+        && fragment_maps_supported(device, 7, 4)
+}
+
+fn screen_ao_layout_supported(device: &RenderDevice) -> bool {
+    device.limits().max_bindings_per_bind_group > SCREEN_AO_TEXTURE_BINDING
+        && fragment_maps_supported(device, 8, 4)
+}
+
+fn reflection_sampler_supported(device: &RenderDevice) -> bool {
     let limits = device.limits();
     limits.max_bindings_per_bind_group > REFLECTION_SAMPLER_BINDING
         && fragment_maps_supported(device, 7, 5)
 }
 
-fn screen_ao_layout_supported(device: &RenderDevice) -> bool {
+fn screen_sampler_supported(device: &RenderDevice) -> bool {
     let limits = device.limits();
     limits.max_bindings_per_bind_group > SCREEN_AO_SAMPLER_BINDING
         && fragment_maps_supported(device, 8, 6)
@@ -230,6 +242,8 @@ pub struct SourcePart(pub String);
 #[derive(Asset, TypePath, Clone, Debug)]
 pub(crate) struct Surface {
     normal_sampler: bool,
+    load_reflection: bool,
+    load_contact: bool,
     bindings: SurfaceBindings,
     alternate_colour: Option<[Handle<Image>; 3]>,
     /// Binds the shared INFIELD_LIGHT buffer (GRID_SHARED_INFIELD): the
@@ -518,12 +532,12 @@ fn surface_bindless_supported(device: &RenderDevice) -> bool {
         && normal_sampler_supported(device)
         && dynamic_ao_layout_supported(device)
         && shared_infield_supported(device)
-        && saved_reflection_layout_supported(device)
-        && screen_ao_layout_supported(device)
+        && reflection_sampler_supported(device)
+        && screen_sampler_supported(device)
 }
 
 impl AsBindGroup for Surface {
-    type Data = (bool, bool, bool, bool, bool, bool);
+    type Data = (bool, bool, bool, bool, bool, bool, bool, bool);
     type Param = <SurfaceBindings as AsBindGroup>::Param;
 
     fn label() -> &'static str { "Surface" }
@@ -542,7 +556,7 @@ impl AsBindGroup for Surface {
 
     fn bind_group_data(&self) -> Self::Data {
         (self.bindings.normal.is_some(), self.bindings.dynamic_ao_atlas.is_some(),
-         self.shared, self.bindings.saved_reflection.is_some(), self.bindings.screen_ao.is_some(), self.normal_sampler)
+         self.shared, self.bindings.saved_reflection.is_some(), self.bindings.screen_ao.is_some(), self.normal_sampler, self.load_reflection, self.load_contact)
     }
 
     fn unprepared_bind_group(
@@ -573,11 +587,15 @@ impl AsBindGroup for Surface {
             bindings.bindings.0.retain(|(slot, _)| {
                 !matches!(*slot, REFLECTION_TEXTURE_BINDING | REFLECTION_SAMPLER_BINDING)
             });
+        } else if !reflection_sampler_supported(device) {
+            bindings.bindings.0.retain(|(slot, _)| *slot != REFLECTION_SAMPLER_BINDING);
         }
         if !screen_ao_layout_supported(device) {
             bindings.bindings.0.retain(|(slot, _)| {
                 !matches!(*slot, SCREEN_AO_TEXTURE_BINDING | SCREEN_AO_SAMPLER_BINDING)
             });
+        } else if !screen_sampler_supported(device) {
+            bindings.bindings.0.retain(|(slot, _)| *slot != SCREEN_AO_SAMPLER_BINDING);
         }
         Ok(bindings)
     }
@@ -607,11 +625,15 @@ impl AsBindGroup for Surface {
             entries.retain(|entry| {
                 !matches!(entry.binding, REFLECTION_TEXTURE_BINDING | REFLECTION_SAMPLER_BINDING)
             });
+        } else if !reflection_sampler_supported(device) {
+            entries.retain(|entry| entry.binding != REFLECTION_SAMPLER_BINDING);
         }
         if !screen_ao_layout_supported(device) {
             entries.retain(|entry| {
                 !matches!(entry.binding, SCREEN_AO_TEXTURE_BINDING | SCREEN_AO_SAMPLER_BINDING)
             });
+        } else if !screen_sampler_supported(device) {
+            entries.retain(|entry| entry.binding != SCREEN_AO_SAMPLER_BINDING);
         }
         entries
     }
@@ -686,7 +708,7 @@ pub(crate) fn trial_fixture() -> SurfaceMaterial {
 
 #[cfg(test)]
 pub(crate) fn trial_fixture_with_strength(strength: f32) -> SurfaceMaterial {
-    SurfaceMaterial {base: StandardMaterial::default(),extension: Surface { normal_sampler: false, alternate_colour: None, shared: false, bindings: SurfaceBindings {
+    SurfaceMaterial {base: StandardMaterial::default(),extension: Surface { normal_sampler: false, load_reflection: false, load_contact: false, alternate_colour: None, shared: false, bindings: SurfaceBindings {
         first: default(),second: default(),macro_map: default(),skids:default(),normal:None,
         dynamic_ao_atlas:None,dynamic_ao_volumes:default(),infield_light:default(),saved_reflection:None,
         screen_ao:None,
@@ -759,9 +781,15 @@ impl MaterialExtension for Surface {
         }
         if fragment.shader == SHADER && key.bind_group_data.3 && !def("PREPASS_PIPELINE") {
             fragment.shader_defs.push(SAVED_REFLECTION_DEF.into());
+            if key.bind_group_data.6 {
+                fragment.shader_defs.push("GRID_LOAD_REFLECTION".into());
+            }
         }
         if fragment.shader == SHADER && key.bind_group_data.4 && !def("PREPASS_PIPELINE") {
             fragment.shader_defs.push(SCREEN_AO_DEF.into());
+            if key.bind_group_data.7 {
+                fragment.shader_defs.push("GRID_LOAD_CONTACT".into());
+            }
         }
         // Default depth, shadow, normal and motion prepasses use their stock
         // fragment handle. The deferred color pass keeps its prepass IO.
@@ -1565,6 +1593,10 @@ pub(crate) fn attach(
         normal_supported && render_device.as_deref().is_some_and(saved_reflection_layout_supported)
     });
     let separate_sampler = render_device.as_deref().is_some_and(normal_sampler_supported);
+    let load_reflection = saved_reflection.is_some() && !render_device.as_deref().is_some_and(reflection_sampler_supported);
+    let load_contact = screen_ao.is_some() && !render_device.as_deref().is_some_and(screen_sampler_supported);
+    println!("track_surface wet reflection={} contact={} load_reflection={load_reflection} load_contact={load_contact}",
+        saved_reflection.is_some(), screen_ao.is_some());
     let mut normal_maps = BTreeMap::new();
     if normal_supported {
         for (name, dds) in &source.normal_maps {
@@ -1651,7 +1683,7 @@ pub(crate) fn attach(
                 // direct volume fallback only if this receiver has no mask.
                 let contact = screen_ao.as_deref().filter(|_| alternate_colour.is_some());
                 let normal_sampler = separate_sampler && normal_map.is_some() && authored(d.encoded_lighting);
-                let mut extension = Surface { normal_sampler, alternate_colour, shared: shared_supported, bindings: SurfaceBindings {
+                let mut extension = Surface { normal_sampler, load_reflection, load_contact, alternate_colour, shared: shared_supported, bindings: SurfaceBindings {
                         normal: normal_map.cloned(),
                         dynamic_ao_atlas: dynamic_ao.filter(|_| contact.is_none()).map(|ao| ao.atlas.clone()),
                         dynamic_ao_volumes: ao_buffer.clone(),
@@ -1765,6 +1797,15 @@ mod tests {
             max_sampled_textures_per_shader_stage: 24,
             ..default()
         };
+        let desktop = [6, 6];
+        assert!(!fragment_maps_fit(&limits, desktop, [7, 5]));
+        assert!(!fragment_maps_fit(&limits, desktop, [8, 6]));
+        assert!(fragment_maps_fit(&limits, desktop, [8, 4]));
+        assert!(fragment_maps_fit(&limits, desktop, [5, 4]));
+        limits.max_sampled_textures_per_shader_stage = 23;
+        assert!(!fragment_maps_fit(&limits, desktop, [8, 4]));
+        assert!(fragment_maps_fit(&limits, desktop, [7, 4]));
+        limits.max_sampled_textures_per_shader_stage = 24;
         let standard = [5, 5];
         assert!(fragment_maps_fit(&limits, standard, [7, 5]));
         assert!(!fragment_maps_fit(&limits, standard, [8, 6]));
@@ -1833,14 +1874,16 @@ mod tests {
         assert!(samples.iter().all(|v| (0.0..=4.0).contains(v)));
     }
 
+    fn purchased_root() -> std::path::PathBuf {
+        std::env::var_os("GRID_GAME_ROOT")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| r"C:\Program Files (x86)\Steam\steamapps\common\Grid".into())
+    }
+
     #[test]
-    #[ignore = "requires owner's purchased GRID installation"]
+    #[ignore = "requires GRID_GAME_ROOT or the default Windows Steam installation"]
     fn purchased_surfaces_resolve_both_uv_sets_and_all_layers() {
-        let source = read_source(
-            Path::new(r"C:\Program Files (x86)\Steam\steamapps\common\Grid"),
-            &Route::default(),
-        )
-        .unwrap();
+        let source = read_source(&purchased_root(), &Route::default()).unwrap();
         assert_eq!(source.definitions.len(), 94);
         assert!(!source.draws.is_empty());
         assert!(source.draws.values().all(|d| d.uv.len() == d.masks.len()));
@@ -1860,9 +1903,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires owner's purchased GRID installation"]
+    #[ignore = "requires GRID_GAME_ROOT or the default Windows Steam installation"]
     fn purchased_surfaces_resolve_on_every_track() {
-        let root = Path::new(r"C:\Program Files (x86)\Steam\steamapps\common\Grid");
+        let root = &purchased_root();
         for track in [
             "europe/istanbul_park",
             "europe/jarama",
