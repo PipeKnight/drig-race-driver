@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1765](F1765.md) | 2026-12-24 | Crowd replay drawn only where spectators and the lamp read it |
 | [F1764](F1764.md) | 2026-12-24 | Wreck page, questions, career pages and Race Day in the menus' one look |
 | [F1763](F1763.md) | 2026-12-24 | A brake spin ends like the original's: driver and car checked against the recordings |
 | [F1762](F1762.md) | 2026-12-24 | Alongside spells: rounding flicker, and a stand-in player who keeps up |

@@ -559,6 +559,44 @@ On the rented server (RTX 4000 SFF Ada, 1080p SMAA, two ABBA pairs) GPU time fel
 0.9–1.4 ms a frame on Donington, Shibuya and Milan and fps rose about 8 %; matched
 tick-1500 shots differ less than two runs of the same arm (F1754).
 
+## Scissor the crowd replay (row 632)
+
+The crowd coverage pass resolves the two lanes only where one of them holds a spectator,
+but its 1x and 2x replays drew every opaque and alpha-tested batch over the whole target.
+`crowd_pairs::crowd_area` (main world, after visibility) now projects the bounds of every
+visible spectator on the camera's layers (skinned near bodies: a 4 m cube around their
+origin; a part crossing the camera plane or without bounds: the whole target) and the
+render world scissors the resolve and merge draws to that rectangle plus 8 px.
+
+The two replayed layers are also what the lamp replay reuses (F1611, row 412), and the
+lamp needs its own rectangle, which is usually larger and computed only later in the frame.
+A scissor to the spectators alone therefore saved nothing: the lamp refused the layers in
+every frame on Donington and drew its own again (`lamp_backing_opaque` 0.01 -> 1.39 ms).
+The layers are now drawn over the spectators' rectangle joined with the rectangle the lamp
+asked for in the previous frame, widened by 32 px. `take_centre`/`take_pair` take the
+consumer's rectangle and hand a layer on only when the replay drew all of it; otherwise the
+lamp draws its own layers as before, so a fast camera turn costs time, never a wrong pixel.
+`crowd_scissor` lines (every 600 frames) print the spectator and layer shares and how often
+the lamp took or refused the layers. `GRID_CROWD_SCISSOR=0` draws the whole target,
+`GRID_CROWD_SCISSOR=spectators` the spectators' rectangle only (measurement switches).
+
+Rented server (RTX 4000 SFF Ada, 1080p windowed Enhanced SMAA, two ABBA pairs, one exe,
+on against `GRID_CROWD_SCISSOR=0`), GPU ms and fps:
+
+| Track | layer share | lamp refused | GPU ms off -> on | fps off -> on |
+|---|---|---|---|---|
+| Donington | 0.60 | 4 / 1200 | 9.37 -> 8.62 | 96.4 -> 101.6 |
+| Le Mans | 0.48-0.53 | 120 / 1200 | 10.61 -> 9.85 | 83.1 -> 87.7 |
+| Shibuya | 0.96 | 38 / 1200 | 9.24 -> 9.08 | 95.3 -> 96.9 |
+| Milan | 0.91 | 14 / 1200 | 11.92 -> 11.96 | 75.7 -> 75.5 |
+
+On the owner's RTX 4070 (Le Mans, two reps) GPU time fell 7.60 -> 7.24 ms at 1080p and
+11.30 -> 10.93 ms at 1440p; fps did not change there, because the render thread sets the frame.
+
+Tick-1500 window shots differ only in the fps overlay on Donington and as much as two runs of
+the same arm elsewhere. Milan and Shibuya keep spectators on both sides of the road, so their
+rectangle covers nearly the whole target; a tighter bound would need one rectangle per side.
+
 ## Checking the apparent CPU slowdown (Q62)
 
 The F1611 private-centre control already had much higher CPU times than F1604.

@@ -1,6 +1,11 @@
 //! Resolve spectator coverage from two actual opaque scene lanes before transparent draws.
 use bevy::{
     asset::uuid_handle,
+    camera::{
+        primitives::{Aabb, Frustum},
+        visibility::{NoFrustumCulling, RenderLayers, VisibilitySystems},
+    },
+    math::{Affine3A, URect, Vec3A},
     core_pipeline::{
         core_3d::{AlphaMask3d, MainTransparentPassInput, Opaque3d, main_opaque_pass_3d, main_transparent_pass_3d},
         prepass::DeferredPrepass,
@@ -11,6 +16,7 @@ use bevy::{
     render::{
         RenderApp, RenderStartup,
         camera::{ExtractedCamera, TemporalJitter},
+        extract_component::{ExtractComponent, ExtractComponentPlugin},
         render_phase::{DrawFunctions, ViewBinnedRenderPhases},
         render_resource::*,
         renderer::{RenderAdapter, RenderContext, RenderDevice, ViewQuery},
@@ -54,6 +60,8 @@ struct State {
     centre: Option<CentreKey>,
     /// Row 412: the translated two-sample layer, handed on like the centre.
     pair: Option<CentreKey>,
+    /// The pixels both layers hold this frame (`None`: the whole target).
+    drawn: Option<URect>,
 }
 
 // Only the centre has stock coverage. Its private alpha is an ownership
@@ -79,29 +87,268 @@ impl CentreKey {
 
 /// Hand the already consumed centre to the later replay exactly once.
 /// The next crowd draw clears both textures before using them again.
-pub(crate) fn take_centre(input: &MainTransparentPassInput) -> Option<(TextureView, TextureView)> {
-    take_layer(input, 0)
+/// `need` is the consumer's scissor (`None`: the whole target); the layer is
+/// handed on only when the crowd replay drew all of it.
+pub(crate) fn take_centre(input: &MainTransparentPassInput, need: Option<URect>) -> Option<(TextureView, TextureView)> {
+    take_layer(input, 0, need)
 }
 
 /// Row 412: hand the consumed two-sample layer (one texel larger, drawn with
 /// the half-pixel viewport offset) to the lamp replay exactly once. Its
 /// spectator cards carry their own two-lane coverage, the same lanes the
 /// resolve gave the main image; consumers may use RGB and depth only.
-pub(crate) fn take_pair(input: &MainTransparentPassInput) -> Option<(TextureView, TextureView)> {
-    take_layer(input, 1)
+pub(crate) fn take_pair(input: &MainTransparentPassInput, need: Option<URect>) -> Option<(TextureView, TextureView)> {
+    take_layer(input, 1, need)
 }
 
-fn take_layer(input: &MainTransparentPassInput, index: usize) -> Option<(TextureView, TextureView)> {
+fn take_layer(input: &MainTransparentPassInput, index: usize, need: Option<URect>) -> Option<(TextureView, TextureView)> {
     let key = CentreKey::new(input.world, input.view_entity, input.target, input.depth)?;
     let mut state = input.world.get_resource::<Pipeline>()?.state.lock().ok()?;
+    let drawn = state.drawn;
     let slot = if index == 0 { &mut state.centre } else { &mut state.pair };
     if slot.take()? != key {
+        return None;
+    }
+    consumer_need(need, holds(drawn, need));
+    if !holds(drawn, need) {
         return None;
     }
     let targets = state.targets.as_ref()?;
     let layer = &targets.layers[index];
     (targets.extent == input.target.main_texture().size())
         .then(|| (layer.colour.clone(), layer.depth.clone()))
+}
+
+/// Whether a layer drawn over `drawn` holds every pixel of `need` (`None`: the whole target).
+fn holds(drawn: Option<URect>, need: Option<URect>) -> bool {
+    match (drawn, need) {
+        (None, _) => true,
+        (Some(_), None) => false,
+        (Some(drawn), Some(need)) => need.is_empty() || drawn.union(need) == drawn,
+    }
+}
+
+/// Where the spectators are on screen, from the main world (`crowd_area`).
+/// The replays resolve coverage only where a lane holds a spectator, so both
+/// layers and both resolve draws are scissored to this rectangle; a card
+/// outside it would just keep the main pass's single-sample edge.
+#[derive(Clone, Copy, Component, ExtractComponent, Default, PartialEq, Debug)]
+pub(crate) enum CrowdArea {
+    /// A spectator crosses the near plane, or the scissor is off.
+    #[default]
+    Full,
+    /// No spectator in the view.
+    Empty,
+    /// NDC rectangle (lower left, upper right) of every visible spectator.
+    Ndc(Vec2, Vec2),
+}
+
+/// Bounds of a skinned near body (`NoFrustumCulling`) around its origin, m:
+/// more than any pose reaches.
+const BODY_RADIUS: f32 = 4.0;
+/// Pixels added around the rectangle: the pair's half-pixel offset, the card
+/// edges' two-lane coverage and rounding.
+const MARGIN_PX: u32 = 8;
+
+/// `GRID_CROWD_SCISSOR=0`: replay the whole target (A/B timing).
+fn scissor_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::dev::var("GRID_CROWD_SCISSOR").ok().as_deref() != Some("0"))
+}
+
+/// `GRID_CROWD_SCISSOR=spectators`: the layers cover the spectators only,
+/// so the lamp replays its own wherever it needs more (A/B timing).
+fn widen_for_consumer() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::dev::var("GRID_CROWD_SCISSOR").ok().as_deref() != Some("spectators"))
+}
+
+/// Pixels added around the consumer's last rectangle: how far it may move in a frame.
+const CONSUMER_MARGIN_PX: u32 = 32;
+
+/// The rectangle the lamp replay last asked of the layers (`Some(None)`:
+/// the whole target; `None`: no request yet) and how often they held it.
+#[derive(Default)]
+struct Consumer {
+    last: Option<Option<URect>>,
+    held: u32,
+    refused: u32,
+}
+
+static CONSUMER: Mutex<Consumer> = Mutex::new(Consumer { last: None, held: 0, refused: 0 });
+
+fn consumer_need(need: Option<URect>, held: bool) {
+    let Ok(mut consumer) = CONSUMER.lock() else { return };
+    consumer.last = Some(need);
+    if held {
+        consumer.held += 1;
+    } else {
+        consumer.refused += 1;
+    }
+}
+
+/// The layers' rectangle: the spectators' joined with what the consumer
+/// needed last frame plus a margin, so the lamp keeps reusing the layers. A
+/// consumer needing more this frame is refused by [`holds`] and replays its own.
+fn layer_rect(spectators: Option<URect>, consumer: Option<Option<URect>>, extent: Extent3d) -> Option<URect> {
+    let spectators = spectators?;
+    let need = match consumer {
+        None => return Some(spectators),
+        Some(None) => return None,
+        Some(Some(need)) => need,
+    };
+    let size = UVec2::new(extent.width, extent.height);
+    let margin = UVec2::splat(CONSUMER_MARGIN_PX);
+    let need = URect::from_corners(need.min.saturating_sub(margin), (need.max + margin).min(size));
+    let rect = spectators.union(need);
+    (rect.size() != size).then_some(rect)
+}
+
+type Spectators<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static GlobalTransform,
+        Option<&'static Aabb>,
+        &'static ViewVisibility,
+        Has<NoFrustumCulling>,
+        Option<&'static RenderLayers>,
+    ),
+    With<MeshMaterial3d<crate::crowd_preview::CrowdMaterial>>,
+>;
+
+fn crowd_area(
+    mut commands: Commands,
+    mut cameras: Query<
+        (Entity, &Camera, &GlobalTransform, &Frustum, Option<&RenderLayers>, Option<&mut CrowdArea>),
+        // The replay runs only for such views (`draw`).
+        (With<Camera3d>, With<MainPassZeroAlphaMaterial>),
+    >,
+    spectators: Spectators,
+) {
+    for (entity, camera, transform, frustum, layers, area) in &mut cameras {
+        let new = if scissor_on() {
+            let clip_from_world = camera.clip_from_view() * transform.to_matrix().inverse();
+            spectator_area(frustum, &clip_from_world, layers.unwrap_or(&RenderLayers::default()), &spectators)
+        } else {
+            CrowdArea::Full
+        };
+        match area {
+            Some(mut area) => {
+                if *area != new {
+                    *area = new;
+                }
+            }
+            None => {
+                commands.entity(entity).insert(new);
+            }
+        }
+    }
+}
+
+fn spectator_area(
+    frustum: &Frustum,
+    clip_from_world: &Mat4,
+    layers: &RenderLayers,
+    spectators: &Spectators,
+) -> CrowdArea {
+    let mut rect: Option<(Vec2, Vec2)> = None;
+    for (transform, aabb, visible, unculled, own_layers) in spectators {
+        if !visible.get() || !layers.intersects(own_layers.unwrap_or(&RenderLayers::default())) {
+            continue;
+        }
+        let (aabb, affine) = match (unculled, aabb) {
+            (false, Some(aabb)) => (*aabb, transform.affine()),
+            // Skinned bodies: their mesh bounds do not follow the pose.
+            (true, _) => (
+                Aabb { center: transform.translation_vec3a(), half_extents: Vec3A::splat(BODY_RADIUS) },
+                Affine3A::IDENTITY,
+            ),
+            (false, None) => return CrowdArea::Full,
+        };
+        if !frustum.intersects_obb(&aabb, &affine, true, false) {
+            continue;
+        }
+        for i in 0..8 {
+            let sign = Vec3A::new(
+                if i & 1 == 0 { -1.0 } else { 1.0 },
+                if i & 2 == 0 { -1.0 } else { 1.0 },
+                if i & 4 == 0 { -1.0 } else { 1.0 },
+            );
+            let world = affine.transform_point3a(aabb.center + sign * aabb.half_extents);
+            let clip = *clip_from_world * Vec3::from(world).extend(1.0);
+            if clip.w <= 1.0e-3 {
+                return CrowdArea::Full;
+            }
+            let ndc = clip.truncate().truncate() / clip.w;
+            rect = Some(rect.map_or((ndc, ndc), |(lo, hi)| (lo.min(ndc), hi.max(ndc))));
+        }
+    }
+    rect.map_or(CrowdArea::Empty, |(lo, hi)| CrowdArea::Ndc(lo, hi))
+}
+
+/// The pixels of `area` in a target of `extent`, with the margin
+/// (`Some(None)`: the whole target; `None`: nothing).
+fn pixel_rect(area: CrowdArea, extent: Extent3d) -> Option<Option<URect>> {
+    let (lo, hi) = match area {
+        CrowdArea::Full => return Some(None),
+        CrowdArea::Empty => return None,
+        CrowdArea::Ndc(lo, hi) => (lo, hi),
+    };
+    let size = Vec2::new(extent.width as f32, extent.height as f32);
+    // NDC y points up, pixel rows down.
+    let min = ((Vec2::new(lo.x, -hi.y) * 0.5 + 0.5) * size).floor();
+    let max = ((Vec2::new(hi.x, -lo.y) * 0.5 + 0.5) * size).ceil();
+    let margin = Vec2::splat(MARGIN_PX as f32);
+    let min = (min - margin).clamp(Vec2::ZERO, size).as_uvec2();
+    let max = (max + margin).clamp(Vec2::ZERO, size).as_uvec2();
+    if min.x >= max.x || min.y >= max.y {
+        return None;
+    }
+    let rect = URect::from_corners(min, max);
+    Some((rect.size() != UVec2::new(extent.width, extent.height)).then_some(rect))
+}
+
+/// Per-window means of the scissored share of the target, printed as
+/// `crowd_scissor` every 600 frames.
+#[derive(Default)]
+struct ScissorStats {
+    frames: u32,
+    full: u32,
+    empty: u32,
+    share: f64,
+    layer_share: f64,
+}
+
+static SCISSOR_STATS: Mutex<Option<ScissorStats>> = Mutex::new(None);
+
+fn scissor_stat(rect: Option<Option<URect>>, layers: Option<Option<URect>>, extent: Extent3d) {
+    let Ok(mut guard) = SCISSOR_STATS.lock() else { return };
+    let stats = guard.get_or_insert_with(Default::default);
+    stats.frames += 1;
+    let share = |rect: Option<URect>| {
+        rect.map_or(1.0, |r| f64::from(r.width() * r.height()) / f64::from(extent.width * extent.height))
+    };
+    match rect {
+        None => stats.empty += 1,
+        Some(rect) => {
+            stats.full += u32::from(rect.is_none());
+            stats.share += share(rect);
+            stats.layer_share += share(layers.flatten());
+        }
+    }
+    if stats.frames >= 600 {
+        let (held, refused) = CONSUMER
+            .lock()
+            .map(|mut c| (std::mem::take(&mut c.held), std::mem::take(&mut c.refused)))
+            .unwrap_or_default();
+        let frames = f64::from(stats.frames);
+        println!(
+            "crowd_scissor frames={} full={} empty={} mean_share={:.3} layer_share={:.3} consumer_held={held} consumer_refused={refused}",
+            stats.frames, stats.full, stats.empty, stats.share / frames, stats.layer_share / frames
+        );
+        *stats = ScissorStats::default();
+    }
 }
 
 // Neither the changed attachment alpha nor the owner shader's changed
@@ -126,6 +373,8 @@ pub(crate) fn install(app: &mut App) {
     // The resolve shader imports the lamp attachment codes (row 350).
     crate::car_reflection_overlay::lamp_linear_trial::encoded_lamp_owner::register_attachments(app)
         .expect("install the lamp attachment import of the paired crowd resolve");
+    app.add_plugins(ExtractComponentPlugin::<CrowdArea>::default())
+        .add_systems(PostUpdate, crowd_area.after(VisibilitySystems::CheckVisibility));
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         render.add_systems(RenderStartup, prepare).add_systems(
             Core3d,
@@ -417,6 +666,24 @@ fn draw(
     let Some(pipeline) = world.get_resource::<Pipeline>() else {
         return;
     };
+    let area = if scissor_on() {
+        world.get::<CrowdArea>(view_entity).copied().unwrap_or_default()
+    } else {
+        CrowdArea::Full
+    };
+    let scissor = pixel_rect(area, extent);
+    // No spectator on screen: nothing to resolve (the lamp replay then draws its own layers).
+    let Some(scissor) = scissor else {
+        scissor_stat(None, None, extent);
+        return;
+    };
+    let consumer = if widen_for_consumer() {
+        CONSUMER.lock().ok().and_then(|c| c.last)
+    } else {
+        None
+    };
+    let layers = layer_rect(scissor, consumer, extent);
+    scissor_stat(Some(scissor), Some(layers), extent);
     let device = ctx.render_device();
     if extent.width.max(extent.height) >= device.limits().max_texture_dimension_2d {
         return;
@@ -481,6 +748,7 @@ fn draw(
     };
     state.centre = None;
     state.pair = None;
+    state.drawn = layers;
     let mut variants = [
         bevy::platform::collections::HashMap::default(),
         bevy::platform::collections::HashMap::default(),
@@ -561,6 +829,10 @@ fn draw(
             );
             pass.set_scissor_rect(0, 0, extent.width, extent.height);
         }
+        // The pair's texel p holds the lanes of pixel p, so one rectangle serves both layers.
+        if let Some(rect) = layers {
+            pass.set_scissor_rect(rect.min.x, rect.min.y, rect.width(), rect.height());
+        }
         if let Err(error) = opaque
             .render(&mut pass, world, view_entity)
             .and_then(|()| cutout.render(&mut pass, world, view_entity))
@@ -618,6 +890,9 @@ fn draw(
         });
         pass.set_render_pipeline(shader);
         pass.set_bind_group(0, group, &[]);
+        if let Some(rect) = scissor {
+            pass.set_scissor_rect(rect.min.x, rect.min.y, rect.width(), rect.height());
+        }
         pass.draw(0..3, 0..1);
     }
     if shareable {
@@ -629,6 +904,39 @@ fn draw(
             "crowd_paired_coverage samples=2 independent_depth=true centre_verified_in_shader=true"
         );
     }
+}
+
+#[test]
+fn scissor_rect_covers_the_spectators_with_a_margin() {
+    let extent = Extent3d { width: 1000, height: 500, depth_or_array_layers: 1 };
+    assert_eq!(pixel_rect(CrowdArea::Full, extent), Some(None));
+    assert_eq!(pixel_rect(CrowdArea::Empty, extent), None);
+    // NDC x -0.5..0 is columns 250..500, y 0..0.5 rows 125..250, then 8 px around.
+    let rect = pixel_rect(CrowdArea::Ndc(Vec2::new(-0.5, 0.0), Vec2::new(0.0, 0.5)), extent);
+    assert_eq!(rect, Some(Some(URect::new(242, 117, 508, 258))));
+    assert_eq!(pixel_rect(CrowdArea::Ndc(Vec2::splat(-3.0), Vec2::splat(3.0)), extent), Some(None));
+    assert_eq!(pixel_rect(CrowdArea::Ndc(Vec2::splat(-3.0), Vec2::splat(-2.0)), extent), None);
+}
+
+#[test]
+fn layers_cover_the_consumers_last_rect_with_a_margin() {
+    let extent = Extent3d { width: 1000, height: 500, depth_or_array_layers: 1 };
+    let crowd = URect::new(100, 100, 200, 200);
+    assert_eq!(layer_rect(None, Some(Some(crowd)), extent), None);
+    assert_eq!(layer_rect(Some(crowd), None, extent), Some(crowd));
+    assert_eq!(layer_rect(Some(crowd), Some(None), extent), None);
+    let lamp = URect::new(10, 300, 400, 490);
+    assert_eq!(layer_rect(Some(crowd), Some(Some(lamp)), extent), Some(URect::new(0, 100, 432, 500)));
+    assert_eq!(layer_rect(Some(crowd), Some(Some(URect::new(20, 20, 990, 480))), extent), None);
+}
+
+#[test]
+fn layers_are_handed_on_only_when_they_hold_the_consumer_rect() {
+    assert!(holds(None, None));
+    assert!(holds(None, Some(URect::new(0, 0, 5, 5))));
+    assert!(!holds(Some(URect::new(0, 0, 10, 10)), None));
+    assert!(holds(Some(URect::new(0, 0, 10, 10)), Some(URect::new(2, 2, 8, 8))));
+    assert!(!holds(Some(URect::new(0, 0, 10, 10)), Some(URect::new(2, 2, 12, 8))));
 }
 
 #[test]

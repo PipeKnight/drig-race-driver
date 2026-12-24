@@ -287,7 +287,10 @@ pub(super) fn prepare<'a>(
     // The earlier single-sample replay uses the same opaque and cutout
     // batches and unshifted viewport. Its alpha is private: seed_opaque_backing
     // compares RGB and depth only. Never share the translated 2x coverage.
-    let centre = if reuse { crate::crowd_pairs::take_centre(input) } else { None };
+    // The crowd replay scissors its layers to the spectators; take them only
+    // when they hold every pixel this replay reads.
+    let need = rect.map(|r| bevy::math::URect::from_corners(r.min.max(IVec2::ZERO).as_uvec2(), r.max.max(IVec2::ZERO).as_uvec2()));
+    let centre = if reuse { crate::crowd_pairs::take_centre(input, need) } else { None };
     let shared = centre.is_some();
     let reference = match centre {
         Some((colour, depth)) => Layer { colour, depth },
@@ -300,7 +303,7 @@ pub(super) fn prepare<'a>(
     // spectator cards use their own two-lane coverage (the lanes the resolve
     // gave the main image) instead of the centre's alpha test; everything else
     // is the same draw. Reuse it under the same blend conditions as the centre.
-    let pair = if reuse && super::tuning().reuse_pair { crate::crowd_pairs::take_pair(input) } else { None };
+    let pair = if reuse && super::tuning().reuse_pair { crate::crowd_pairs::take_pair(input, need) } else { None };
     let shared_pair = pair.is_some();
     let pair = match pair {
         Some((colour, depth)) => Layer { colour, depth },

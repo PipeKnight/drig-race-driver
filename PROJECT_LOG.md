@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1765](log/F1765.md) | 2026-12-24 | Crowd replay drawn only where spectators and the lamp read it |
 | [F1764](log/F1764.md) | 2026-12-24 | Wreck page, questions, career pages and Race Day in the menus' one look |
 | [F1763](log/F1763.md) | 2026-12-24 | A brake spin ends like the original's: driver and car checked against the recordings |
 | [F1762](log/F1762.md) | 2026-12-24 | Alongside spells: rounding flicker, and a stand-in player who keeps up |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1708](log/F1708.md) | 2026-12-22 | Twenty contacts per collision pair (row 289) |
 | [F1707](log/F1707.md) | 2026-12-22 | Debris ignores the cars until clear of them for a second (row 309) |
 | [F1706](log/F1706.md) | 2026-12-23 | Barrier sweep on all race routes for the single car hull (row 531) |
-| [F1705](log/F1705.md) | 2026-12-22 | Sponsor pages, Hall of Fame and the player's name |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
