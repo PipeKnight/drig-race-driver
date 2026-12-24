@@ -462,6 +462,7 @@ pub(crate) fn drive_present(
     let mut sample = camera::Sample::of(&driving.runtime, continuity);
     sample.pose.w_axis += driving.correction_now(0).extend(0.);
     let view_change = !camera_locked && actions.as_ref().is_some_and(|a| a.pressed(input::Action::ChangeView));
+    let mut cut_on_press = false;
     if view_change {
         // The blend's lift clears the car's collision box (0x7F9CA0).
         // The shared field updates the vehicle owner, leaving the single-car
@@ -475,6 +476,7 @@ pub(crate) fn drive_present(
             Some(bounds)
         });
         if let Some(t) = cameras.change_view(&sample, car.as_ref()) {
+            cut_on_press = cameras.starts_with_cut(&t);
             log_line!(
                 "drive_camera event=change view={} from={} duration={} lift={} tick={}",
                 cameras.views.0[t.to].ident,
@@ -503,7 +505,10 @@ pub(crate) fn drive_present(
         shots.previous = Some(previous);
         shots.now = Some(previous);
     }
-    let shot = shots.show(shot, clock, view_change && cameras.cut_history.is_none(), driving.shown.alpha);
+    // Keep an animated change (and a press ignored during it) on the
+    // car's fractional tick. Snapping to the latest tick for one frame
+    // moves the camera ahead of the car, then back on the next frame.
+    let shot = shots.show(shot, clock, cut_on_press && cameras.cut_history.is_none(), driving.shown.alpha);
     let (shot, view) = if warmup.is_some_and(|warm| warm.cockpit())
         && let Some(interior) = cameras.warm_cockpit()
     {

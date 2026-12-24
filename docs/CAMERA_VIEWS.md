@@ -298,6 +298,8 @@ Blend (0x82A4E0, once per manager update, after every view's update):
 - Shipped Lacetti: chase_close → chase_far 0.5 s; chase_far → bumper 0.5 s over the car; bumper → bonnet 0.5 s; bonnet → head-cam and head-cam → chase_close cut. At 60 fps the 31st update (t just over 0.5) commits.
 - Render camera 0x8279D0: the blend's output while active, else the shown record with the look-back redirect. Look Back during a blend takes effect at the commit; its press and release are cuts.
 
+**DRIG presentation (G483).** Keep the eye, orientation and FOV on the same fractional tick as the body when an animated change starts. A press dropped during the blend also leaves presentation history intact. Snapping to the newest eye on the press frame briefly moved the camera toward a moving car before interpolation resumed. Keep cuts when leaving the reverse rig or crossing into or out of the cockpit, using destination history when available. See the [camera measurements](GRAPHICS_ARCHITECTURE.md#first-frame-transparency-and-chase-camera-presentation-g483).
+
 Open [I]:
 - Frame order. The controller (0x834E60) and the ViewManagerJob (0x82D1B0) run from a scheduler that was not found. Controller first: the first blended frame has f = dt / 0.5. Job first: the press frame draws A and the blend starts a frame later. A cut draws B on the press frame either way.
 - The bonnet's displayed-only step (slot 12, 0x805790, ident `bonnet`) runs only with the camera upside down: a ±2·near vertical ray against the track moves the eye up and sets near 0.02 [D, E]. The bumper branch of the same function (camera +0x104) was not traced.

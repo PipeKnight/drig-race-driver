@@ -1667,6 +1667,37 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G509](G0509.md) | 2026-12-24 | Plan platform checks for the frame cost changes in PR 126 |
+| [G508](G0508.md) | 2026-12-23 | Bound consecutive Metal presentation requests to the display clock |
+| [G507](G0507.md) | 2026-12-23 | Keep early Metal frames on cadence and reduce HUD and SSAO work |
+| [G506](G0506.md) | 2026-12-23 | Trace Metal presentation through Core Animation and display swaps |
+| [G505](G0505.md) | 2026-12-23 | Trace rear-view stalls on Metal and evaluate mesh scheduling |
+| [G504](G0504.md) | 2026-12-23 | Keep early Metal targets after short display intervals |
+| [G503](G0503.md) | 2026-12-23 | Overlap mesh uploads and transparent command encoding on Apple Silicon |
+| [G502](G0502.md) | 2026-12-23 | Reduce render and compute thread contention on four-performance-core Macs |
+| [G501](G0501.md) | 2026-12-22 | Measure Metal mesh uploads and command recording across camera transitions |
+| [G500](G0500.md) | 2026-12-22 | Complete the Metal control series and bound CPU work during mesh and graph stalls |
+| [G499](G0499.md) | 2026-12-22 | Separate Metal buffer completion from display delay and measure render scheduling |
+| [G498](G0498.md) | 2026-12-22 | Reduce Metal instance upload traffic and avoid empty worker jobs |
+| [G497](G0497.md) | 2026-12-22 | Overlap opaque encoding, group indirect writes and break repeated short and long Metal frames |
+| [G496](G0496.md) | 2026-12-22 | Share mapped lighting across a material slab on Apple silicon |
+| [G495](G0495.md) | 2026-12-22 | Prepare mirror work items directly on Apple silicon |
+| [G494](G0494.md) | 2026-12-22 | Spread sky filtering across four frames on Apple silicon |
+| [G493](G0493.md) | 2026-12-22 | Reduce extraction stalls in Apple silicon races |
+| [G492](G0492.md) | 2026-12-21 | Reduce cockpit allocations and break long Metal presentation cycles |
+| [G491](G0491.md) | 2026-12-21 | Upload changed mesh pages directly on Apple silicon Macs |
+| [G490](G0490.md) | 2026-12-21 | Overlap MetalFX Temporal prepass encoding on Apple Silicon |
+| [G489](G0489.md) | 2026-12-21 | Skip fully replaced lighting on Metal rail draws |
+| [G488](G0488.md) | 2026-12-21 | Remove redundant Metal depth and scenery glass copies |
+| [G487](G0487.md) | 2026-12-21 | Stabilize paired Metal presentation in the Temporal race view |
+| [G486](G0486.md) | 2026-12-21 | Trace the Metal frame tail and isolate display cadence from sky stalls |
+| [G485](G0485.md) | 2026-12-21 | Share Metal command buffers across direct render passes and recycle compute trackers |
+| [G484](G0484.md) | 2026-12-21 | Skip leading stock projections in transparent replay planning |
+| [G483](G0483.md) | 2026-12-20 | Keep chase blends on the car clock and bound newly visible covers |
+| [G482](G0482.md) | 2026-12-20 | Balance Mac sky updates and reuse opponent part placement checks |
+| [G481](G0481.md) | 2026-12-20 | Measure Mac frame scheduling and preserve main-thread surface creation |
+| [G480](G0480.md) | 2026-12-20 | Split packed MetalFX commands before cockpit transparency |
+| [G479](G0479.md) | 2026-12-20 | Reduce race tick scheduling and skip redundant windscreen lighting |
 | [G478](G0478.md) | 2026-12-19 | Stage sky lighting before a height or distance crossing on Metal |
 | [G477](G0477.md) | 2026-12-19 | Cache daylight on Windows and smooth sky refresh and mesh uploads on macOS |
 | [G476](G0476.md) | 2026-12-19 | Measure Metal display intervals through camera changes and cockpit depth trials |

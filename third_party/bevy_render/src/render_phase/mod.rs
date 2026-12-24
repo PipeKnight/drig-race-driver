@@ -686,7 +686,8 @@ pub struct GpuRenderBinnedMeshInstance {
     /// This is the index tracked by [`RenderMultidrawableBatchSet::bins`].
     ///
     /// This should be a [`RenderBinIndex`], but `encase` doesn't support that
-    bin_index: u32,
+    // DRIG G495. CPU work item construction uses the same slot as unpack_bins.
+    pub(crate) bin_index: u32,
 }
 
 /// Information that we keep about an entity currently within a bin.

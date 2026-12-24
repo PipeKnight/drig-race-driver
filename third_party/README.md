@@ -17,6 +17,25 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
 
 ## bevy_render 0.19.1
 
+- [G495](../docs/GRAPHICS_ARCHITECTURE.md#prepare-mirror-work-items-directly-on-apple-silicon-g495).
+  `src/view/mod.rs` extracts the opt-in `CpuUnpackBins` camera marker.
+  `src/batching/gpu_preprocessing.rs` reads the instance slot exposed in
+  `src/render_phase/mod.rs` to populate the work item list directly. DRIG
+  marks only the cockpit mirror on Apple silicon. Use `GRID_CPU_UNPACK_BINS=0`
+  in developer builds to compare. Run `bin_buffer_upload.rs` with and
+  without `GRID_WBIB_ALWAYS_UPLOAD=1` to check the original GPU fallback.
+
+- G492. In `src/batching/gpu_preprocessing.rs`, Apple silicon Macs reuse a
+  read-only zero offset for exact single-bin tables. Check the full mapping
+  after removals. Keep private tables for holes and multiple offsets.
+  `bin_buffer_upload.rs` exercises growth, removal and slot reuse.
+
+- G491. On Apple silicon Macs, `src/render_resource/sparse_buffer_vec.rs`
+  uploads dirty pages directly in at most eight writes. See
+  `metal_upload_ranges.rs` for the range planner. All targets retain a
+  dirty bit for a partial final page after growth or truncation. Exercise
+  both paths with `crates/grid-app/tests/metal_upload_ranges.rs`.
+
 - F1605: `bevy_core_pipeline/src/upscaling/node.rs` and
   `bevy_render/src/view/window/screenshot.rs` encode the output attachment
   pass even when the final blit pipeline is pending. Obtaining the attachment
@@ -145,6 +164,32 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
     otherwise re-apply it and check that no render system inside a camera schedule pushes to
     `PendingCommandBuffers` directly (such a buffer would jump ahead of the view's commands).
 
+### Scalar storage in a bindless slab (G496)
+
+`bevy_render/src/render_resource/bindless.rs` adds `SharedBuffer`. Like `Buffer`, the material
+supplies its layout entry. Its count is always scalar. Reapply with the corresponding
+`bevy_pbr` allocator change below until upstream supports one shared buffer per slab.
+
+### Indirect parameters by render phase (G497)
+
+In `bevy_render/src/batching/gpu_preprocessing.rs`, group the eight independent buffer
+writes of one phase on Apple silicon Macs. Keep the existing scope and its completion
+barrier. Recheck all eight writes on upgrade and compare against
+`GRID_METAL_GROUP_INDIRECT=0` with the GPU test in `crates/grid-app/tests/bin_buffer_upload.rs`.
+
+### Instance input uploads (G498)
+
+On Apple silicon Macs, `bevy_render/src/batching/gpu_preprocessing.rs` uses 32-element
+dirty pages for current instance inputs. It handles output allocation checks inline
+when both late parameter buffers are empty and skips empty work item uploads unless
+the occlusion path is active. On upgrade, recheck the empty-write behavior of
+`RawBufferVec` and `PartialBufferVec`, including late buffer growth.
+
+`bevy_render/src/render_resource/metal_upload_ranges.rs` bridges the smallest
+remaining gap at the eight-write cap. The direct path owns the complete CPU data
+and still needs a full upload after allocation. Run the range tests and the ignored
+Metal readback in `crates/grid-app/tests/metal_upload_ranges.rs` after changes.
+
 ## wgpu-core 29.0.4
 
 - Upstream: crates.io `wgpu-core` 29.0.4, crate sha256
@@ -246,6 +291,10 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
 
 ## bevy_pbr 0.19.1
 
+- G491. In `src/render/mesh.rs` the GPU culling fast path on Apple silicon
+  Macs leaves bit-identical model-space bounds clean. It still updates
+  transforms and motion history. See the matching bevy_render change.
+
 - Upstream: crates.io `bevy_pbr` 0.19.1, crate sha256
   `244ae7d618b51a59c913c36b0564a295cd85ea91a5e777b542bb7bdb846a23d6` (the `Cargo.lock`
   checksum), git commit `b56fc29d3016e641754765244b5ba3f9cc504671` of bevyengine/bevy, path
@@ -267,7 +316,13 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
     unchanged; Bevy never reuses these ids.
     DRIG can also stage a static sky update across consecutive frames on macOS.
     The private diffuse map and the frozen mip chain share the binding lifetime.
-    The publish pass filters specular light and copies diffuse light to the live map.
+    [G482](../docs/GRAPHICS_ARCHITECTURE.md#mac-sky-refresh-and-opponent-placement)
+    splits the six diffuse faces between two dispatches in `environment_filter.wgsl`.
+    [G494](../docs/GRAPHICS_ARCHITECTURE.md#spread-sky-filtering-across-four-frames-on-apple-silicon-g494)
+    adds a four-frame path on Apple silicon. Filter two faces at a time into the private map,
+    then compute specular lighting and publish the complete diffuse map. The two-frame fallback
+    still finishes the last two faces at publication. Run the ignored `environment_map_switch`
+    test on Metal to check that both paths keep partial updates private and match a whole update.
     [Controls and measurements](../docs/GRAPHICS_ARCHITECTURE.md#desktop-sky-cache-and-split-lighting-updates).
   - `src/render/mod.rs`: declares the module. `Cargo.toml`: `wgpu` dependency (the key holds wgpu
     handles).
@@ -350,9 +405,16 @@ Upstream `ExtendedMaterial` builds its layout and bind group in bindless form wh
 have a bindless slot count, even when `bindless_supported` of one half is false on the device. The
 allocator and the shader then use the per-material form and the layout no longer matches. The DRIG
 patch in `bevy_pbr/src/extended_material.rs` also falls back when `bindless_supported` is false, so
-mapped ornaments (`crates/grid-app/src/mapped_ornament.rs`, bindless only with storage-buffer
-binding arrays) keep their per-material bind groups on DX12 and Metal. On upgrade, drop the patch
-if upstream checks `bindless_supported` in `unprepared_bind_group` and `bind_group_layout_entries`.
+mapped ornaments fall back on devices without the required texture arrays or indexing support.
+On upgrade, drop the patch if upstream checks `bindless_supported` in `unprepared_bind_group`
+and `bind_group_layout_entries`.
+
+### Shared storage binding in material slabs (G496)
+
+`bevy_pbr/src/material_bind_groups.rs` reuses buffer identity and reference counting for the
+`SharedBuffer` type above. Reject a distinct buffer at the same index while the slot is live.
+Bind slot zero as one buffer even when other arrays require padding. On upgrade run the
+`grid-app` test `shared_buffer` with `--ignored` on a GPU and check both mapped paths in a race.
 
 ### Pre-upscale lighting and cockpit visibility
 
@@ -400,6 +462,15 @@ before dropping any of these changes.
   last pass); otherwise copy the new releases here and re-apply the marked changes
   (`grep -rn "DRIG patch (F927)" third_party`). After any change here, the coordinator refreshes the
   shared build seed (`tools/build_seed.ps1`).
+
+### wgpu-hal paired Metal presentation
+
+- G497. Detect one then three 120 Hz refreshes in contiguous presentation callbacks.
+  Allow the next pair to finish one refresh earlier. Keep the usual bounds when
+  feedback is stale or incomplete. See [measurements and limitations](../docs/GRAPHICS_ARCHITECTURE.md#metal-worker-waits-and-display-cadence-g497).
+- G492. In `src/metal/cadence.rs`, keep the normal two-period deadline after
+  a single 120 Hz catch-up interval. See the [paired drives](../docs/GRAPHICS_ARCHITECTURE.md#cockpit-allocations-and-metal-catch-up-intervals-g492)
+  and the clock tests included by `crates/grid-app/tests/metal_passes.rs`.
 
 ### wgpu-hal: Vulkan acquisition timeouts
 

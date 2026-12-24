@@ -788,6 +788,9 @@ pub(super) fn encode_compute_pass(
             &intermediate_trackers,
             parent_state.snatch_guard,
         );
+        // The intermediate state has been consumed here too. Omitting
+        // this return drains the device pool on the Metal fast path.
+        intermediate_trackers.recycle_compute_pass(&device.compute_pass_trackers);
         parent_state.raw_encoder.close().map_pass_err(pass_scope)?;
         return Ok(());
     }

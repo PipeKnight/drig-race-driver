@@ -391,6 +391,27 @@ pub fn install(app: &mut App) {
     // phone has no environment, so tools/android_bench.ps1 uses the setting.
     if let Some(value) = crate::settings::diagnostics().perf_test.clone() {
         apply_words(&mut test, &value);
+    } else if cfg!(target_os = "macos") && crate::dev::var("GRID_FIXED_SERIAL").as_deref() != Ok("0") {
+        // G493. Extraction holds both worlds. Avoid dispatching its short
+        // systems between workers at this barrier on Apple silicon.
+        if cfg!(target_arch = "aarch64")
+            && crate::dev::var("GRID_FRAME_SERIAL").as_deref() != Ok("0")
+            && crate::dev::var("GRID_EXTRACT_SERIAL").as_deref() != Ok("0")
+            && let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp)
+            && let Some(schedule) = render.get_schedule_mut(bevy::render::ExtractSchedule)
+        {
+            serial_extraction(schedule);
+            log_line!("extract_executor serial=true");
+        }
+        // Run after all race plugins have installed their systems. Explicit
+        // perf_test configurations retain their own executor policy.
+        app.add_systems(PreStartup, |mut schedules: ResMut<Schedules>| {
+            // Avoid handing short systems between workers. Parallel queries
+            // inside those systems and the separate render world stay active.
+            let frames = crate::dev::var("GRID_FRAME_SERIAL").as_deref() != Ok("0");
+            let count = serial_race_schedules(&mut schedules, frames);
+            log_line!("fixed_executor serial=true schedules={count} frame_updates={frames}");
+        });
     }
     app.insert_resource(test)
         .add_systems(Last, (cycle, apply, main_executors).chain())
@@ -477,6 +498,29 @@ fn main_schedules() -> [InternedScheduleLabel; 9] {
     ]
 }
 
+/// Bevy stores the final flush policy on the executor. Preserve ExtractPlugin's
+/// deferred commands until RenderSystems::ExtractCommands on the render thread.
+fn serial_extraction(schedule: &mut Schedule) {
+    schedule.set_executor(SingleThreadedExecutor::new()).set_apply_final_deferred(false);
+}
+
+/// Short dependent fixed systems can cost more to hand to workers than to
+/// execute locally. Parallel queries and the simulation's own pool stay active.
+/// Keep the fixed-only policy available for comparisons.
+fn serial_race_schedules(schedules: &mut Schedules, frames: bool) -> usize {
+    if frames {
+        return set_executors(schedules, &main_schedules(), true);
+    }
+    let labels = [
+        FixedFirst.intern(),
+        FixedPreUpdate.intern(),
+        FixedUpdate.intern(),
+        FixedPostUpdate.intern(),
+        FixedLast.intern(),
+    ];
+    set_executors(schedules, &labels, true)
+}
+
 /// Render-world schedules `render_single` switches (multi-threaded in Bevy;
 /// `ExtractSchedule`, where the switch runs, keeps its own executor).
 fn render_schedules() -> [InternedScheduleLabel; 4] {
@@ -496,6 +540,12 @@ fn set_executors(schedules: &mut Schedules, labels: &[InternedScheduleLabel], si
         // The shared view encoder (CAR_REFLECTIONS 4.7) keeps the core
         // schedules single-threaded: it needs the systems' apply order.
         let core = label == bevy::core_pipeline::Core3d.intern() || label == bevy::core_pipeline::Core2d.intern();
+        // The normal Render executor routes non-Send surface creation to
+        // the main thread. A single-threaded executor would run it on the
+        // render thread and panic on NSView access. Leave both arms alone.
+        if cfg!(target_os = "macos") && label == bevy::render::Render.intern() {
+            continue;
+        }
         if !single && core && bevy::render::renderer::view_encoder_enabled() {
             continue;
         }
@@ -1094,6 +1144,72 @@ mod tests {
 
     fn counter(mut n: ResMut<Count>) {
         n.0 += 1;
+    }
+
+    #[test]
+    fn serial_extraction_keeps_commands_pending_until_render() {
+        let mut world = World::new();
+        let mut schedule = Schedule::new(bevy::render::ExtractSchedule);
+        schedule.set_apply_final_deferred(false);
+        schedule.add_systems(|mut commands: Commands| {
+            commands.queue(|world: &mut World| world.resource_mut::<Count>().0 += 1);
+        });
+        serial_extraction(&mut schedule);
+        world.init_resource::<Count>();
+        for before in 0..2 {
+            schedule.run(&mut world);
+            assert_eq!(world.resource::<Count>().0, before);
+            schedule.apply_deferred(&mut world);
+            assert_eq!(world.resource::<Count>().0, before + 1);
+        }
+    }
+
+    #[test]
+    fn serial_fixed_preserves_order_and_leaves_other_schedules_alone() {
+        let mut world = World::new();
+        world.init_resource::<Count>();
+        let mut schedules = Schedules::default();
+        for label in main_schedules() {
+            schedules.insert(Schedule::new(label));
+        }
+        let fixed = schedules.get_mut(FixedUpdate).unwrap();
+        fixed.add_systems((counter, |mut n: ResMut<Count>| n.0 *= 2).chain());
+        assert_eq!(serial_race_schedules(&mut schedules, false), 5);
+        for expected in [2, 6] {
+            schedules.get_mut(FixedUpdate).unwrap().run(&mut world);
+            assert_eq!(world.resource::<Count>().0, expected);
+        }
+        let mut other = Schedules::default();
+        other.insert(Schedule::new(Update));
+        other.insert(Schedule::new(PostUpdate));
+        assert_eq!(serial_race_schedules(&mut other, false), 0);
+    }
+
+    #[test]
+    fn serial_race_includes_frame_updates_but_keeps_last_and_render_independent() {
+        let mut schedules = Schedules::default();
+        schedules.insert(Schedule::new(Last));
+        schedules.insert(Schedule::new(bevy::render::Render));
+        assert_eq!(serial_race_schedules(&mut schedules, true), 0);
+        schedules.insert(Schedule::new(FixedUpdate));
+        schedules.insert(Schedule::new(First));
+        schedules.insert(Schedule::new(PreUpdate));
+        schedules.insert(Schedule::new(Update));
+        schedules.insert(Schedule::new(PostUpdate));
+        assert_eq!(serial_race_schedules(&mut schedules, true), 5);
+    }
+
+    #[test]
+    fn render_single_preserves_main_thread_surface_creation_on_macos() {
+        let mut schedules = Schedules::default();
+        schedules.insert(Schedule::new(bevy::render::Render));
+        let mut graph = Schedules::default();
+        graph.insert(Schedule::new(bevy::render::renderer::RenderGraph));
+        for single in [true, false] {
+            let count = set_executors(&mut schedules, &render_schedules(), single);
+            assert_eq!(count, usize::from(!cfg!(target_os = "macos")));
+            assert_eq!(set_executors(&mut graph, &render_schedules(), single), 1);
+        }
     }
 
     /// The switch swaps the executors of the main-world schedules and back,

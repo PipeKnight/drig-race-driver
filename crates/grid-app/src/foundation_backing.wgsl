@@ -144,14 +144,25 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool)
 #endif
     apply_decals(&pbr);
     var out: FragmentOutput;
-    if (pbr.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
-        out.color = apply_pbr_lighting(pbr);
-    } else {
-        out.color = pbr.material.base_color;
-    }
-    out.color = main_pass_post_lighting_processing(pbr, out.color);
+    let unlit = (pbr.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u;
+    var need_standard = true;
+#ifdef DRIG_AUTHORED_RAIL
 #ifdef VERTEX_UVS_A
-    if light.direction.w > 0.0 && (pbr.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
+    // At full authored weight the mix below replaces all of the standard
+    // lighting. Coverage still comes from raw_alpha, even on fogged rails.
+    need_standard = unlit || light.direction.w != 1.0;
+#endif
+#endif
+    if need_standard {
+        if unlit {
+            out.color = pbr.material.base_color;
+        } else {
+            out.color = apply_pbr_lighting(pbr);
+        }
+        out.color = main_pass_post_lighting_processing(pbr, out.color);
+    }
+#ifdef VERTEX_UVS_A
+    if light.direction.w > 0.0 && !unlit {
         let normal = select(-in.world_normal, in.world_normal, is_front);
         let angle = dot(normal, light.direction.xyz);
         let visibility = mesh_sun_visibility(pbr);

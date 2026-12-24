@@ -1064,7 +1064,21 @@ impl CommandEncoder {
             );
         }
 
+        // DRIG: only adjacent render passes can share a Metal command buffer.
+        // Preserve the original boundaries around copies, timestamps, compute
+        // passes and all other commands, including raw backend work.
+        #[cfg(all(target_os = "macos", feature = "std"))]
+        let mut previous_render = false;
         for command in commands {
+            #[cfg(all(target_os = "macos", feature = "std"))]
+            let after_render = {
+                let render = matches!(command, ArcCommand::RunRenderPass { .. });
+                let previous = mem::replace(&mut previous_render, render);
+                if previous && !render {
+                    cmd_buf_data.encoder.close_if_open()?;
+                }
+                previous
+            };
             if matches!(
                 command,
                 ArcCommand::RunRenderPass { .. } | ArcCommand::RunComputePass { .. }
@@ -1102,6 +1116,8 @@ impl CommandEncoder {
                         );
                         let res = render::encode_render_pass(
                             &mut state,
+                            #[cfg(all(target_os = "macos", feature = "std"))]
+                            after_render,
                             pass,
                             color_attachments,
                             depth_stencil_attachment,

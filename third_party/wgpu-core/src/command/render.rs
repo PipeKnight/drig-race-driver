@@ -1859,8 +1859,35 @@ impl Global {
     }
 }
 
+#[cfg(all(target_os = "macos", feature = "std"))]
+fn metal_join_render_passes() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("GRID_METAL_JOIN_RENDER").as_deref() != Ok("0"))
+}
+
+/// DRIG: only direct commands that cannot introduce query resets or indirect
+/// draw validation. Unknown commands must keep the original insertion point.
+#[cfg(all(target_os = "macos", feature = "std"))]
+fn direct_render_command(command: &ArcRenderCommand) -> bool {
+    matches!(
+        command,
+        ArcRenderCommand::SetBindGroup { .. }
+            | ArcRenderCommand::SetPipeline(_)
+            | ArcRenderCommand::SetIndexBuffer { .. }
+            | ArcRenderCommand::SetVertexBuffer { .. }
+            | ArcRenderCommand::SetBlendConstant(_)
+            | ArcRenderCommand::SetStencilReference(_)
+            | ArcRenderCommand::SetViewport { .. }
+            | ArcRenderCommand::SetScissor(_)
+            | ArcRenderCommand::SetImmediate { .. }
+            | ArcRenderCommand::Draw { .. }
+            | ArcRenderCommand::DrawIndexed { .. }
+    )
+}
+
 pub(super) fn encode_render_pass(
     parent_state: &mut EncodingState<InnerCommandEncoder>,
+    #[cfg(all(target_os = "macos", feature = "std"))] after_render: bool,
     mut base: BasePass<ArcRenderCommand, Infallible>,
     color_attachments: ColorAttachments<Arc<TextureView>>,
     mut depth_stencil_attachment: Option<
@@ -1876,17 +1903,36 @@ pub(super) fn encode_render_pass(
 
     let mut indirect_draw_validation_batcher = crate::indirect_validation::DrawBatcher::new();
 
-    // We automatically keep extending command buffers over time, and because
-    // we want to insert a command buffer _before_ what we're about to record,
-    // we need to make sure to close the previous one.
-    parent_state
-        .raw_encoder
-        .close_if_open()
-        .map_pass_err(pass_scope)?;
-    let raw_encoder = parent_state
-        .raw_encoder
-        .open_pass(base.label.as_deref())
-        .map_pass_err(pass_scope)?;
+    // DRIG: a pre-pass would have to be inserted *between* these passes.
+    // Prove it will be empty before appending. Metal transitions are no-ops,
+    // and excluding both pending and new discards rules out clear fixups.
+    // Each pass still gets a fresh MTLRenderCommandEncoder and its own
+    // load/store actions, bindings, validation and resource tracking.
+    #[cfg(all(target_os = "macos", feature = "std"))]
+    let join = device.backend() == wgt::Backend::Metal
+        && skip_empty_metal_prepass()
+        && metal_join_render_passes();
+    #[cfg(all(target_os = "macos", feature = "std"))]
+    let append = join
+        && after_render
+        && parent_state.raw_encoder.is_open
+        && timestamp_writes.is_none()
+        && occlusion_query_set.is_none()
+        && !parent_state.texture_memory_actions.has_discards()
+        && color_attachments.iter().flatten().all(|a| a.store_op == StoreOp::Store)
+        && depth_stencil_attachment.as_ref().is_none_or(|a| {
+            a.depth.store_op() == StoreOp::Store && a.stencil.store_op() == StoreOp::Store
+        })
+        && base.commands.iter().all(direct_render_command);
+    #[cfg(not(all(target_os = "macos", feature = "std")))]
+    let append = false;
+
+    let raw_encoder = if append {
+        parent_state.raw_encoder.open().map_pass_err(pass_scope)?
+    } else {
+        parent_state.raw_encoder.close_if_open().map_pass_err(pass_scope)?;
+        parent_state.raw_encoder.open_pass(base.label.as_deref()).map_pass_err(pass_scope)?
+    };
 
     let (scope, pending_discard_init_fixups, mut pending_query_resets) = {
         let mut pending_query_resets = QueryResetMap::new();
@@ -2321,9 +2367,13 @@ pub(super) fn encode_render_pass(
                 &trackers,
                 parent_state.snatch_guard,
             );
-            parent_state.raw_encoder.close().map_pass_err(pass_scope)?;
+            if !join {
+                parent_state.raw_encoder.close().map_pass_err(pass_scope)?;
+            }
             return Ok(());
         }
+        // Never move a nonempty pre-pass ahead of an earlier render pass.
+        assert!(!append, "a joined Metal pass unexpectedly requires a pre-pass");
         parent_state.raw_encoder.close().map_pass_err(pass_scope)?;
         (trackers, pending_discard_init_fixups, pending_query_resets)
     };

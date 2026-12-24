@@ -97,21 +97,30 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool)
 #ifdef VISIBILITY_RANGE_DITHER
     visibility_range_dither(in.position, in.visibility_range_dither);
 #endif
-    var pane = pbr_input_from_standard_material(in, front);
-    pane.material.base_color = alpha_discard(pane.material, pane.material.base_color);
-    apply_decals(&pane);
-    var lit = pane.material.base_color;
-    if (pane.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
-        lit = apply_pbr_lighting(pane);
-    }
-    var colour = main_pass_post_lighting_processing(pane, lit);
+    var colour: vec4f;
 #ifdef VERTEX_UVS_A
 #ifdef VERTEX_OUTPUT_INSTANCE_INDEX
     if controls.authored != 0u {
+        // The authored colour replaces the entire lit result. Preserve the
+        // standard material's only coverage side effect on masked variants.
+#ifdef MAY_DISCARD
+        let mask = pbr_input_from_standard_material(in, front);
+        _ = alpha_discard(mask.material, mask.material.base_color);
+#endif
         colour = authored_windscreen(in);
+    } else
+#endif
+#endif
+    {
+        var pane = pbr_input_from_standard_material(in, front);
+        pane.material.base_color = alpha_discard(pane.material, pane.material.base_color);
+        apply_decals(&pane);
+        var lit = pane.material.base_color;
+        if (pane.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
+            lit = apply_pbr_lighting(pane);
+        }
+        colour = main_pass_post_lighting_processing(pane, lit);
     }
-#endif
-#endif
 #ifdef GRID_ENCODED_WINDSCREEN
     return encoded_cover_output(colour);
 #else

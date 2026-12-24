@@ -10,6 +10,12 @@ use bevy_tasks::ComputeTaskPool;
 
 use crate::RenderApp;
 
+/// Optional application setup for each dedicated render thread (DRIG G502).
+/// Register before plugin cleanup. Extraction can run on the main thread,
+/// so RenderStartup cannot be used to configure the render thread itself.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub static RENDER_THREAD_START: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
 /// A Label for the sub app that runs the parts of pipelined rendering that need to run on the main thread.
 ///
 /// The Main schedule of this app can be used to run logic after the render schedule starts, but
@@ -147,6 +153,11 @@ impl Plugin for PipelinedRenderingPlugin {
         ));
 
         std::thread::spawn(move || {
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            if let Some(start) = RENDER_THREAD_START.get() {
+                start();
+            }
+
             #[cfg(feature = "trace")]
             let _span = bevy_log::info_span!("render thread").entered();
 

@@ -68,8 +68,7 @@ struct Covers {
     windscreens: bool,
     viewer: Option<Entity>,
     materials: HashMap<MainEntity, Cover>,
-    /// World-space boxes of the entities the last main-view replay drew,
-    /// extracted with this frame's transforms (see [`Bounds`]).
+    /// Current world boxes for last frame's phase and newly visible covers.
     bounds: HashMap<MainEntity, (Vec3, Vec3)>,
     markings: marking_bounds::Markings,
     /// Main entities of the last replayed phase: whose boxes to extract next.
@@ -205,6 +204,7 @@ type CoverDiagnostics = (
 fn extract(
     camera: Extract<Query<Entity, With<crate::ViewerCamera>>>,
     draws: Extract<Query<(Entity, &Draw)>>,
+    visible: Extract<Query<(&GlobalTransform, &Aabb, &ViewVisibility), Without<NoFrustumCulling>>>,
     decals: Extract<Query<(Entity, &MeshMaterial3d<DecalMaterial>, &Mesh3d)>>,
     meshes: Extract<Res<Assets<Mesh>>>,
     windscreens: Extract<Query<(Entity, &MeshMaterial3d<windscreen::Material>)>>,
@@ -273,6 +273,19 @@ fn extract(
                 },
             )
         }));
+    }
+
+    // A turn or a camera change can bring an entire grid into view before
+    // it reaches wanted. Use the same conservative boxes on that first
+    // frame too. Visibility is only a hint to prefetch, never a draw filter.
+    let Covers { materials, bounds, .. } = &mut *covers;
+    for &entity in materials.keys() {
+        if !bounds.contains_key(&entity)
+            && let Ok((transform, aabb, visibility)) = visible.get(entity.id())
+            && visibility.get()
+        {
+            bounds.insert(entity, world_box(transform, aabb));
+        }
     }
 }
 
@@ -632,7 +645,7 @@ fn world_box(transform: &GlobalTransform, aabb: &Aabb) -> (Vec3, Vec3) {
 /// since the last compatible cover span cannot share a pixel with them, so
 /// it joins that span: blending, depth and the masked resolve give the same
 /// value in every pixel. An item without a box (no `Aabb`, `NoFrustumCulling`,
-/// first frame) or wholly outside the depth range covers the whole view and keeps
+/// first seen stock item) or wholly outside the depth range covers the whole view and keeps
 /// the stock order. `GRID_LAMP_SPAN_MERGE=0` keeps the per-change spans.
 struct Bounds<'a> {
     covers: &'a Covers,
@@ -1049,6 +1062,8 @@ fn plan(
     let mut start = 0;
     let mut counts = Counts::default();
     let (mut hoisted, mut small) = (0, 0);
+    let mut have_cover = false;
+    let mut item_rects = Vec::new();
     while start < items.len() {
         let (_, leader) = items.get_index(start).ok_or("phase index")?;
         let count = leader.batch_range.len();
@@ -1080,11 +1095,13 @@ fn plan(
         if count > 0 {
             pipelines.get_render_pipeline(leader.pipeline).ok_or("stock pipeline pending or failed")?;
         }
-        let item_rects: Vec<IRect> = if bounds.merge || bounds.small > 0 {
-            batch.iter().map(|(_, item)| bounds.rect(item.main_entity())).collect()
-        } else {
-            Vec::new()
-        };
+        // Stock rectangles only block a later cover from joining an earlier
+        // one. Nothing can move ahead of the leading stock span. Still
+        // project every candidate cover before testing the small-cover rule.
+        item_rects.clear();
+        if (kind.is_some() || have_cover) && (bounds.merge || bounds.small > 0) {
+            item_rects.extend(batch.iter().map(|(_, item)| bounds.rect(item.main_entity())));
+        }
         let rect = item_rects.iter().fold(IRect::EMPTY, |rect, r| join(rect, *r));
         // A cover only a few pixels across (a distant car) looks the same blended linearly;
         // the encoded replay would cost a span of full passes for it.
@@ -1095,6 +1112,7 @@ fn plan(
             small += 1;
         }
         if let Some(kind) = kind {
+            have_cover = true;
             let id = get_encoded_pipeline(pipelines, variants, leader.pipeline, kind, 1)?;
             let decal = kind == Kind::Decal;
             let lens = kind == Kind::Optics
@@ -1156,9 +1174,12 @@ fn plan(
                 Some(last) if last.end == start => last.end = end,
                 _ => ranges.push(start..end),
             }
-            rects.extend(item_rects);
+            rects.extend_from_slice(&item_rects);
         } else {
-            spans.push(Span::Stock { ranges: std::iter::once(start..end).collect(), rects: item_rects });
+            spans.push(Span::Stock {
+                ranges: std::iter::once(start..end).collect(),
+                rects: std::mem::take(&mut item_rects),
+            });
         }
         start = end;
     }
@@ -1934,6 +1955,56 @@ mod scissor_tests {
         let a = IRect::new(-8, 201, 60, 350);
         let b = IRect::new(850, 300, 1031, 960);
         assert_eq!(transfer_rect(&[a, IRect::EMPTY, b], full), Some(IRect::new(0, 201, 1031, 945)));
+    }
+
+    #[test]
+    fn only_intervening_stock_can_block_a_cover_merge() {
+        let left = IRect::new(0, 0, 12, 12);
+        let right = IRect::new(48, 0, 60, 12);
+        let stock = |rects| Span::Stock { ranges: Vec::new(), rects };
+        for leading in [vec![right], Vec::new()] {
+            let mut spans = vec![stock(leading)];
+            let target = |s: &[Span]| Span::cover_target(s, right, true, false, false);
+            assert_eq!(target(&spans), None);
+            spans.push(Span::Cover { decal: false, centre: default(), lanes: None, rects: vec![left] });
+            spans.push(stock(vec![left]));
+            assert_eq!(target(&spans), Some(1));
+            spans.push(stock(vec![right]));
+            assert_eq!(target(&spans), None);
+        }
+    }
+
+    #[test]
+    fn first_frame_cover_bounds_follow_visibility_and_do_not_survive_a_hide() {
+        use bevy::{ecs::system::RunSystemOnce, render::MainWorld};
+
+        let mut main = MainWorld::default();
+        main.init_resource::<Assets<Mesh>>();
+        let transform = GlobalTransform::from_translation(Vec3::NEG_Z * 8.);
+        let aabb = Aabb::from_min_max(-Vec3::ONE, Vec3::ONE);
+        let spawn = |world: &mut World| {
+            world.spawn((
+                MeshMaterial3d::<DecalMaterial>::default(),
+                Mesh3d::default(),
+                transform,
+                aabb,
+                ViewVisibility::VISIBLE,
+            )).id()
+        };
+        let car = spawn(&mut main);
+        let unbounded = spawn(&mut main);
+        main.entity_mut(unbounded).insert(NoFrustumCulling);
+        let mut render = World::new();
+        render.insert_resource(main);
+        render.insert_resource(Covers { decals: true, ..default() });
+        render.run_system_once(extract).unwrap();
+        let bounds = &render.resource::<Covers>().bounds;
+        assert_eq!(bounds.get(&MainEntity::from(car)), Some(&world_box(&transform, &aabb)));
+        assert!(!bounds.contains_key(&MainEntity::from(unbounded)));
+
+        render.resource_mut::<MainWorld>().entity_mut(car).insert(ViewVisibility::HIDDEN);
+        render.run_system_once(extract).unwrap();
+        assert!(render.resource::<Covers>().bounds.is_empty());
     }
 
     #[test]

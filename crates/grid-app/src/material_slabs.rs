@@ -27,7 +27,7 @@ impl Switch {
         Self { name, tiled: true, forced: OnceLock::new() }
     }
 
-    fn on(&self, device: &RenderDevice) -> bool {
+    pub(crate) fn on(&self, device: &RenderDevice) -> bool {
         let forced = *self.forced.get_or_init(|| match crate::dev::var(self.name).as_deref() {
             Ok("0") => Some(false),
             Ok("1") => Some(true),

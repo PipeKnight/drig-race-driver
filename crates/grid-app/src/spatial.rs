@@ -148,6 +148,7 @@ pub(crate) struct Spatial {
     ready: Arc<AtomicBool>,
     unsupported: Arc<AtomicBool>,
     cut: bool,
+    interior: bool,
     temporal: bool,
     sharpen: bool,
 }
@@ -184,13 +185,36 @@ impl PackedGrade {
 }
 
 impl Spatial {
-    /// Developer experiment for Spatial. Finishing commands earlier also
-    /// increased drawable waits, so leave normal frame scheduling alone.
-    pub(crate) fn split_commands(&self) -> bool {
-        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        !self.temporal
-            && !self.unsupported.load(Ordering::Acquire)
-            && *ENABLED.get_or_init(|| crate::dev::var("GRID_METAL_SPLIT").as_deref() == Ok("1"))
+    // The prepass can finish in parallel in every packed Temporal view.
+    // Re-evaluate the view on each frame to respect runtime fallback.
+    pub(crate) fn overlap_prepass(&self) -> bool {
+        self.temporal && self.packed.is_some() && !self.unsupported.load(Ordering::Acquire)
+    }
+
+    // One additional deferred split before transparency in the cockpit.
+    // Keep the original three-boundary Spatial trial opt-in.
+    fn split_at(&self, before_transparent: bool, setting: Option<&str>) -> bool {
+        if self.unsupported.load(Ordering::Acquire) {
+            return false;
+        }
+        if self.temporal {
+            self.interior && self.packed.is_some() && before_transparent && setting != Some("0")
+        } else {
+            setting == Some("1")
+        }
+    }
+
+    fn split_setting() -> Option<&'static str> {
+        static SETTING: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+        SETTING.get_or_init(|| crate::dev::var("GRID_METAL_SPLIT").ok()).as_deref()
+    }
+
+    pub(crate) fn split_commands(&self, before_transparent: bool) -> bool {
+        self.split_at(before_transparent, Self::split_setting())
+    }
+
+    pub(crate) fn overlap_opaque(&self) -> bool {
+        self.overlap_prepass() && Self::split_setting() != Some("0")
     }
 
     pub(crate) fn temporal_failed(&self) -> bool {
@@ -239,6 +263,7 @@ impl Spatial {
             ready: default(),
             unsupported: default(),
             cut: true,
+            interior: false,
             temporal,
             sharpen: temporal && crate::dev::var("GRID_METALFX_SHARPEN").as_deref() != Ok("0"),
         }
@@ -499,6 +524,23 @@ fn encode(
     }
 }
 
+// Match the existing automatic half-refresh pace. Never impose a new cap.
+fn paired_presentation(
+    windows: bevy::render::Extract<Query<(Entity, &Window), With<bevy::window::PrimaryWindow>>>,
+    cameras: bevy::render::Extract<Query<&Spatial>>,
+    pace: bevy::render::Extract<Option<Res<crate::refresh_pace::RefreshPace>>>,
+    surfaces: Option<Res<bevy::render::view::window::WindowSurfaces>>,
+) {
+    let (Ok((entity, window)), Some(surfaces)) = (windows.single(), surfaces) else {
+        return;
+    };
+    let active = window.focused
+        && matches!(window.present_mode, bevy::window::PresentMode::AutoVsync | bevy::window::PresentMode::Fifo)
+        && cameras.single().is_ok_and(|fx| fx.temporal && fx.ready.load(Ordering::Acquire) && !fx.temporal_failed())
+        && pace.as_ref().is_some_and(|p| p.paired_clock());
+    surfaces.set_paired_presentation(entity, active);
+}
+
 pub(crate) fn install(app: &mut App) {
     app.add_plugins((
         ExtractComponentPlugin::<Spatial>::default(),
@@ -507,6 +549,9 @@ pub(crate) fn install(app: &mut App) {
     app.insert_resource(configured());
     app.add_systems(PostUpdate, select_aerial.after(prepare_camera));
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
+        if crate::dev::var("GRID_METAL_PAIRED_PRESENT").as_deref() != Ok("0") {
+            render.add_systems(bevy::render::ExtractSchedule, paired_presentation);
+        }
         render
             .init_resource::<Early>()
             .add_systems(Core3d, encode.after(upscaling));
@@ -755,6 +800,8 @@ pub(crate) fn prepare_camera(
             }
             let view = views.as_ref().map_or("", |c| c.ident());
             let tick = driving.as_ref().map_or(0, |d| d.runtime.ticks);
+            // Use the displayed rig, including a reverse view or an unfinished blend.
+            fx.interior = views.as_ref().is_some_and(|c| c.own_car() == crate::camera::OwnCar::Interior);
             fx.cut = view != last.0 || tick < last.1;
             if view != last.0 {
                 last.0 = view.to_owned();
@@ -818,6 +865,50 @@ pub(crate) fn prepare_camera(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prepass_overlap_follows_temporal_fallback_in_both_camera_modes() {
+        let mut images = Assets::<Image>::default();
+        let size = UVec2::splat(32);
+        let mut fx = Spatial::new(default(), size, &mut images, None, true);
+        for interior in [false, true] {
+            fx.interior = interior;
+            fx.temporal = true;
+            fx.packed = None;
+            assert!(!fx.overlap_prepass());
+            fx.packed = Some(PackedGrade::new(size, &mut images, None));
+            assert!(fx.overlap_prepass());
+            fx.unsupported.store(true, Ordering::Release);
+            assert!(!fx.overlap_prepass());
+            fx.unsupported.store(false, Ordering::Release);
+            fx.temporal = false;
+            assert!(!fx.overlap_prepass());
+        }
+    }
+
+    #[test]
+    fn only_a_supported_packed_temporal_interior_defers_a_split_by_default() {
+        let mut images = Assets::<Image>::default();
+        let size = UVec2::splat(32);
+        let mut fx = Spatial::new(default(), size, &mut images, None, true);
+        fx.packed = Some(PackedGrade::new(size, &mut images, None));
+        assert!(!fx.split_at(true, None));
+        fx.interior = true;
+        assert!(fx.split_at(true, None));
+        assert!(!fx.split_at(false, None));
+        assert!(!fx.split_at(true, Some("0")));
+        fx.unsupported.store(true, Ordering::Release);
+        assert!(!fx.split_at(true, Some("1")));
+        fx.unsupported.store(false, Ordering::Release);
+        fx.packed = None;
+        assert!(!fx.split_at(true, None));
+        fx.temporal = false;
+        for boundary in [false, true] {
+            assert!(!fx.split_at(boundary, None));
+            assert!(fx.split_at(boundary, Some("1")));
+        }
+    }
+
     #[test]
     fn direct_draws_default_to_spatial_and_packed_temporal() {
         for (temporal, packed, expected) in [
@@ -931,6 +1022,7 @@ mod tests {
             ready: default(),
             unsupported: default(),
             cut: true,
+            interior: false,
             temporal: false,
             sharpen: false,
         };
@@ -963,6 +1055,7 @@ mod tests {
             ready: default(),
             unsupported: default(),
             cut: true,
+            interior: false,
             temporal: false,
             sharpen: false,
         };
@@ -1009,6 +1102,7 @@ mod tests {
             ready: default(),
             unsupported: default(),
             cut: true,
+            interior: false,
             temporal: true,
             sharpen: true,
         };
@@ -1065,6 +1159,7 @@ mod tests {
             ready: default(),
             unsupported: default(),
             cut: true,
+            interior: false,
             temporal: false,
             sharpen: false,
         };

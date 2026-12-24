@@ -307,7 +307,13 @@ where
         InstanceInputUniformBuffer {
             buffer: AtomicSparseBufferVec::new(
                 BufferUsages::STORAGE,
-                8,
+                // DRIG G498. The Apple silicon direct upload path tracks
+                // 32 inputs per dirty bit. Keep compute scatter pages unchanged.
+                if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+                    5
+                } else {
+                    8
+                },
                 Arc::from("instance input uniform buffer"),
             ),
             free_uniform_indices: vec![],
@@ -1131,6 +1137,10 @@ pub struct BinUnpackingBuffers {
     pub bin_unpacking_metadata: RawBufferVec<GpuBinUnpackingMetadata>,
     /// Per-view-phase buffers for the bin unpacking shader.
     pub view_phase_buffers: HashMap<BinUnpackingBuffersKey, ViewPhaseBinUnpackingBuffers>,
+    // DRIG G492. One immutable [0] table per render device, dropped with
+    // this GPU resource on device loss.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    single_bin_offset: Option<Buffer>,
 }
 
 impl Default for BinUnpackingBuffers {
@@ -1140,6 +1150,8 @@ impl Default for BinUnpackingBuffers {
         BinUnpackingBuffers {
             bin_unpacking_metadata,
             view_phase_buffers: HashMap::default(),
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            single_bin_offset: None,
         }
     }
 }
@@ -1813,6 +1825,8 @@ pub fn batch_and_prepare_binned_render_phase<BPI, GFBD>(
             &ExtractedView,
             Has<NoIndirectDrawing>,
             Has<OcclusionCulling>,
+            // DRIG G495. Opt in per view, never per batch.
+            Has<crate::view::CpuUnpackBins>,
         ),
         With<ExtractedView>,
     >,
@@ -1832,7 +1846,8 @@ pub fn batch_and_prepare_binned_render_phase<BPI, GFBD>(
         ref mut late_non_indexed_indirect_parameters_buffer,
     } = phase_batched_instance_buffers.buffers;
 
-    for (extracted_view, no_indirect_drawing, gpu_occlusion_culling) in &mut views {
+    for (extracted_view, no_indirect_drawing, gpu_occlusion_culling, cpu_bins) in &mut views {
+        let cpu_unpack = cpu_bins && !drig_always_upload();
         let Some(phase) = binned_render_phases.get_mut(&extracted_view.retained_view_entity) else {
             continue;
         };
@@ -1858,7 +1873,8 @@ pub fn batch_and_prepare_binned_render_phase<BPI, GFBD>(
         //
         // 1. The `PreprocessWorkItem`s are stored in a `PartialBufferVec`.
         // 2. `PreprocessWorkItem`s corresponding to multidrawable mesh
-        // instances are built on GPU via the `unpack_bins` shader.
+        // instances are normally built on GPU via the `unpack_bins` shader.
+        // DRIG G495 can instead initialize the entire list on the CPU.
         // 3. `PreprocessWorkItem`s corresponding to unbatchable and
         // batchable-but-not-multidrawable mesh instances are currently built on
         // the CPU.
@@ -2103,6 +2119,7 @@ pub fn batch_and_prepare_binned_render_phase<BPI, GFBD>(
                 if batch_set_key.indexed() {
                     indexed_preparer.prepare_multidrawable_binned_batch_set(
                         bins,
+                        cpu_unpack,
                         data_buffer,
                         indexed_work_item_buffer,
                         &mut phase_indirect_parameters_buffers.buffers.indexed,
@@ -2111,6 +2128,7 @@ pub fn batch_and_prepare_binned_render_phase<BPI, GFBD>(
                 } else {
                     non_indexed_preparer.prepare_multidrawable_binned_batch_set(
                         bins,
+                        cpu_unpack,
                         data_buffer,
                         non_indexed_work_item_buffer,
                         &mut phase_indirect_parameters_buffers.buffers.non_indexed,
@@ -2177,6 +2195,7 @@ where
     fn prepare_multidrawable_binned_batch_set<IP>(
         &mut self,
         batch_set: &RenderMultidrawableBatchSet<BPI>,
+        cpu_unpack: bool,
         data_buffer: &mut UninitBufferVec<GFBD::BufferData>,
         work_item_buffer: &mut PartialBufferVec<PreprocessWorkItem>,
         mesh_class_buffers: &mut MeshClassIndirectParametersBuffers<IP>,
@@ -2243,9 +2262,27 @@ where
             // item buffer and data buffer. Also, advance the output index and
             // work item count.
             let bin_entity_count = bin.entity_to_binned_mesh_instance_index.len();
-            work_item_buffer.push_multiple_uninit(bin_entity_count);
+            // DRIG G495. Only GPU unpacking reserves an uninitialized tail.
+            if !cpu_unpack {
+                work_item_buffer.push_multiple_uninit(bin_entity_count);
+            }
             data_buffer.add_multiple(bin_entity_count);
             self.work_item_count += bin_entity_count;
+        }
+
+        // DRIG G495. Mirror unpack_bins.wgsl in the existing contiguous CPU
+        // upload. The packed instance order can differ from bin traversal
+        // after swap removal. Resolve each live index through the offset table.
+        if cpu_unpack {
+            let buffers = &batch_set.gpu_buffers;
+            let offsets = buffers.bin_index_to_indirect_parameters_offset_buffer.values();
+            for entry in buffers.render_binned_mesh_instance_buffer.values() {
+                work_item_buffer.push_init(PreprocessWorkItem {
+                    input_index: entry.input_uniform_index,
+                    output_or_indirect_parameters_index: indirect_parameters_base
+                        + offsets[entry.bin_index as usize],
+                });
+            }
         }
 
         // Reserve space for the bins in this batch set in the GPU buffers.
@@ -2385,16 +2422,46 @@ pub fn write_batched_instance_buffers<GFBD>(
                 ref mut late_non_indexed_indirect_parameters_buffer,
             } = *phase_instance_buffers;
 
-            scope.spawn(async {
-                #[cfg(feature = "trace")]
-                let _span = bevy_log::info_span!("write_phase_instance_buffers").entered();
+            // DRIG G498. An empty late pair leaves only an allocation
+            // check on the GPU output buffer. Still handle growth inline.
+            if cfg!(all(target_os = "macos", target_arch = "aarch64"))
+                && late_indexed_indirect_parameters_buffer.is_empty()
+                && late_non_indexed_indirect_parameters_buffer.is_empty()
+            {
                 data_buffer.write_buffer(render_device);
-                late_indexed_indirect_parameters_buffer.write_buffer(render_device, render_queue);
-                late_non_indexed_indirect_parameters_buffer
-                    .write_buffer(render_device, render_queue);
-            });
+            } else {
+                scope.spawn(async {
+                    #[cfg(feature = "trace")]
+                    let _span = bevy_log::info_span!("write_phase_instance_buffers").entered();
+                    data_buffer.write_buffer(render_device);
+                    late_indexed_indirect_parameters_buffer
+                        .write_buffer(render_device, render_queue);
+                    late_non_indexed_indirect_parameters_buffer
+                        .write_buffer(render_device, render_queue);
+                });
+            }
 
             for phase_work_item_buffers in work_item_buffers.values_mut() {
+                // Empty uploads are no-ops. Retain the occlusion path
+                // even with no early items as late buffers can still grow.
+                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                {
+                    let empty = match &*phase_work_item_buffers {
+                        PreprocessWorkItemBuffers::Direct(items) => items.is_empty(),
+                        PreprocessWorkItemBuffers::Indirect {
+                            indexed,
+                            non_indexed,
+                            gpu_occlusion_culling,
+                        } => {
+                            indexed.is_empty()
+                                && non_indexed.is_empty()
+                                && gpu_occlusion_culling.is_none()
+                        }
+                    };
+                    if empty {
+                        continue;
+                    }
+                }
                 scope.spawn(async {
                     #[cfg(feature = "trace")]
                     let _span = bevy_log::info_span!("write_work_item_buffers").entered();
@@ -2458,7 +2525,7 @@ fn drig_always_upload() -> bool {
 /// The bin data consists of the IDs of the mesh instances, as well as the
 /// metadata needed for the `unpack_bins` shader to unpack them.
 pub fn write_binned_instance_buffers<BPI, GFBD>(
-    mut views: Query<&ExtractedView>,
+    mut views: Query<(&ExtractedView, Has<crate::view::CpuUnpackBins>)>,
     mut view_binned_render_phases: ResMut<ViewBinnedRenderPhases<BPI>>,
     bin_unpacking_buffers: ResMut<BinUnpackingBuffers>,
     render_device: Res<RenderDevice>,
@@ -2475,7 +2542,7 @@ pub fn write_binned_instance_buffers<BPI, GFBD>(
     // delete buffers corresponding to views that went away.
     let mut all_seen_view_entities = HashSet::new();
 
-    for extracted_view in &mut views {
+    for (extracted_view, cpu_bins) in &mut views {
         all_seen_view_entities.insert(extracted_view.retained_view_entity);
 
         let Some(view_binned_render_phase) =
@@ -2509,6 +2576,12 @@ pub fn write_binned_instance_buffers<BPI, GFBD>(
         view_phase_bin_unpacking_buffers
             .non_indexed_unpacking_jobs
             .clear();
+
+        // DRIG G495. The marked view already has a complete work item
+        // list. Clear old jobs above before skipping its per-bin uploads.
+        if cpu_bins && !drig_always_upload() {
+            continue;
+        }
 
         // Our goal is to extract the output work item location and indirect
         // parameters info from the flat `batch_sets` list and to use it to
@@ -2564,44 +2637,46 @@ pub fn write_binned_instance_buffers<BPI, GFBD>(
             // DRIG patch (F875): only when Bevy changed them (or they have no GPU
             // buffer yet). The GPU buffers keep their contents between frames.
             let gpu_buffers = &mut batch_set.gpu_buffers;
+            let entries = &mut gpu_buffers.render_binned_mesh_instance_buffer;
+            let offsets = &mut gpu_buffers.bin_index_to_indirect_parameters_offset_buffer;
+            let always = drig_always_upload();
+
+            // DRIG G492. Many new mirror batches have exactly one bin.
+            // unpack_bins only reads the offsets. Match the complete table:
+            // a single *live* bin can still have holes after swap removal.
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            let shared = (!always && offsets.values().as_slice() == [0]).then(|| {
+                &*bin_unpacking_buffers.single_bin_offset.get_or_insert_with(|| {
+                    render_device.create_buffer_with_data(&wgpu::util::BufferInitDescriptor {
+                        label: Some("single bin offset"),
+                        contents: &[0; 4],
+                        usage: BufferUsages::STORAGE,
+                    })
+                })
+            });
+            #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+            let shared: Option<&Buffer> = None;
+
             if gpu_buffers.needs_upload
-                || drig_always_upload()
-                || gpu_buffers.render_binned_mesh_instance_buffer.buffer().is_none()
-                || gpu_buffers
-                    .bin_index_to_indirect_parameters_offset_buffer
-                    .buffer()
-                    .is_none()
+                || always
+                || entries.buffer().is_none()
+                || (shared.is_none() && offsets.buffer().is_none())
             {
-                gpu_buffers
-                    .render_binned_mesh_instance_buffer
-                    .write_buffer(&render_device, &render_queue);
-                gpu_buffers
-                    .bin_index_to_indirect_parameters_offset_buffer
-                    .write_buffer(&render_device, &render_queue);
+                entries.write_buffer(&render_device, &render_queue);
+                if shared.is_none() {
+                    offsets.write_buffer(&render_device, &render_queue);
+                }
                 gpu_buffers.needs_upload = false;
             }
 
             let (
                 Some(render_bin_entry_buffer),
                 Some(bin_index_to_indirect_parameters_offset_buffer),
-            ) = (
-                batch_set
-                    .gpu_buffers
-                    .render_binned_mesh_instance_buffer
-                    .buffer(),
-                batch_set
-                    .gpu_buffers
-                    .bin_index_to_indirect_parameters_offset_buffer
-                    .buffer(),
-            )
-            else {
+            ) = (entries.buffer(), shared.or_else(|| offsets.buffer())) else {
                 continue;
             };
 
-            let binned_mesh_instance_count = batch_set
-                .gpu_buffers
-                .render_binned_mesh_instance_buffer
-                .len() as u32;
+            let binned_mesh_instance_count = entries.len() as u32;
 
             // Build up the `GpuBinUnpackingMetadata` for this batch set.
             let gpu_bin_unpacking_metadata_index = bin_unpacking_buffers
@@ -2685,6 +2760,32 @@ pub fn write_indirect_parameters_buffers(
     let render_queue = &*render_queue;
     ComputeTaskPool::get().scope(|scope| {
         for phase_indirect_parameters_buffers in indirect_parameters_buffers.values_mut() {
+            // DRIG G497. On Apple silicon the eight writes are often
+            // capacity checks or short copies. Parallelize across phases
+            // and keep both mesh classes of one phase on the same worker.
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            {
+                static GROUP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                if *GROUP.get_or_init(|| {
+                    std::env::var_os("GRID_METAL_GROUP_INDIRECT").is_none_or(|v| v != "0")
+                }) {
+                    scope.spawn(async move {
+                        #[cfg(feature = "trace")]
+                        let _span = bevy_log::info_span!("indirect_phase").entered();
+                        let indexed = &mut phase_indirect_parameters_buffers.indexed;
+                        let plain = &mut phase_indirect_parameters_buffers.non_indexed;
+                        indexed.indirect_draw_parameters.write_buffer(render_device);
+                        plain.indirect_draw_parameters.write_buffer(render_device);
+                        indexed.cpu_metadata.write_buffer(render_device, render_queue);
+                        plain.cpu_metadata.write_buffer(render_device, render_queue);
+                        plain.gpu_metadata.write_buffer(render_device);
+                        indexed.gpu_metadata.write_buffer(render_device);
+                        indexed.batch_sets.write_buffer(render_device, render_queue);
+                        plain.batch_sets.write_buffer(render_device, render_queue);
+                    });
+                    continue;
+                }
+            }
             scope.spawn(async {
                 #[cfg(feature = "trace")]
                 let _span = bevy_log::info_span!("indexed_data").entered();

@@ -411,6 +411,7 @@ version = "0.3.2"
 features = [
     "std",
     "block2",
+    "objc2-core-foundation",
     "MTLAllocation",
     "MTLBlitCommandEncoder",
     "MTLBlitPass",
@@ -455,6 +456,7 @@ features = [
     "objc2-core-foundation",
     "CALayer",
     "CAMetalLayer",
+    "CABase",
     "objc2-metal",
 ]
 optional = true

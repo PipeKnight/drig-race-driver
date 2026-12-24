@@ -29,6 +29,7 @@ pub struct ViewTransmissionTexture {
 
 pub fn prepare_core_3d_transmission_textures(
     mut commands: Commands,
+    #[cfg(target_os = "macos")] delegate: Option<Res<super::MainTransmissivePassDelegate>>,
     mut texture_cache: ResMut<TextureCache>,
     render_device: Res<RenderDevice>,
     opaque_3d_phases: Res<ViewBinnedRenderPhases<Opaque3d>>,
@@ -74,6 +75,17 @@ pub fn prepare_core_3d_transmission_textures(
             .entry(camera.target.clone())
             .or_insert_with(|| {
                 let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
+
+                // DRIG: the Metal mesh delegate can render a full HDR lane
+                // directly here. Keep COPY_DST for the stock transmission path.
+                #[cfg(target_os = "macos")]
+                let usage = if delegate.is_some()
+                    && view.target_format == bevy_render::render_resource::TextureFormat::Rgba16Float
+                {
+                    usage | TextureUsages::RENDER_ATTACHMENT
+                } else {
+                    usage
+                };
 
                 let descriptor = TextureDescriptor {
                     label: Some("view_transmission_texture"),

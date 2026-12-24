@@ -14,7 +14,9 @@ use bevy::{
     render::{
         render_resource::{
             AsBindGroup, AsBindGroupError, BindGroupLayout, BindGroupLayoutEntry,
-            BindlessDescriptor, BindlessSlabResourceLimit, ColorWrites,
+            BindingNumber, BindingType, BindlessBufferDescriptor, BindlessDescriptor,
+            BindlessIndex, BindlessResourceType, BindlessSlabResourceLimit, BufferBindingType,
+            ColorWrites, OwnedBindingResource, ShaderStages,
             CompareFunction, Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
             TextureFormat, UnpreparedBindGroup,
         },
@@ -581,10 +583,7 @@ pub(crate) struct MappedLight {
     cheap_program: CheapProgram,
     loading: LoadingLight,
     ambient_addend: Vec4,
-    // Binding equals TIMELINE_BINDING; stripped where the device lacks
-    // fragment storage buffers. Bindless keeps the one shared buffer in a
-    // buffer binding array, so every material reads the same element.
-    #[storage(113, read_only, binding_array(122), visibility(fragment))]
+    // MappedExtension binds this once per slab without a storage buffer array.
     timeline: Handle<ShaderBuffer>,
 }
 
@@ -607,14 +606,24 @@ fn timeline_limits_supported(limits: &bevy::render::settings::WgpuLimits) -> boo
         && limits.max_storage_buffers_per_shader_stage >= 8
 }
 
-/// Bindless needs storage-buffer arrays for the shared timeline (Vulkan;
-/// wgpu's DX12 and Metal backends keep one bind group per material as
-/// before). `GRID_MAPPED_BINDLESS=0` keeps the per-material path for A/B.
-/// Tile-based GPUs share slabs here too, until that is measured.
+/// Metal can index texture arrays but cannot bind an array of storage
+/// buffers. Use the same scalar timeline for the whole slab on both paths.
+/// GRID_MAPPED_BINDLESS=0 keeps per-material groups for comparison.
 fn mapped_bindless_supported(device: &RenderDevice) -> bool {
+    use bevy::render::settings::WgpuFeatures;
     use crate::material_slabs::Switch;
     static SWITCH: Switch = Switch::for_every_gpu("GRID_MAPPED_BINDLESS");
-    SWITCH.supported::<MappedLight>(device) && timeline_layout_supported(device)
+    SWITCH.on(device)
+        && device.limits().max_bindings_per_bind_group > 121
+        && MappedLight::bindless_supported(device)
+        && (cfg!(all(target_os = "macos", target_arch = "aarch64"))
+            || device.features().contains(
+                WgpuFeatures::BUFFER_BINDING_ARRAY | WgpuFeatures::STORAGE_RESOURCE_BINDING_ARRAY,
+            ))
+        && device.features().contains(
+            WgpuFeatures::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING,
+        )
+        && timeline_layout_supported(device)
 }
 
 impl AsBindGroup for MappedExtension {
@@ -632,7 +641,20 @@ impl AsBindGroup for MappedExtension {
     }
 
     fn bindless_descriptor() -> Option<BindlessDescriptor> {
-        MappedLight::bindless_descriptor()
+        let mut descriptor = MappedLight::bindless_descriptor()?;
+        let resources = descriptor.resources.to_mut();
+        // Preserve the full index-table stride, including the slot used to
+        // release the shared buffer when the last material leaves this slab.
+        if resources.len() <= TIMELINE_BINDING as usize {
+            resources.resize(TIMELINE_BINDING as usize + 1, BindlessResourceType::None);
+        }
+        resources[TIMELINE_BINDING as usize] = BindlessResourceType::SharedBuffer;
+        descriptor.buffers.to_mut().push(BindlessBufferDescriptor {
+            binding_number: BindingNumber(TIMELINE_BINDING),
+            bindless_index: BindlessIndex(TIMELINE_BINDING),
+            size: Some(TimelineLight::min_size().get() as usize),
+        });
+        Some(descriptor)
     }
 
     fn bind_group_data(&self) -> Self::Data {
@@ -648,6 +670,16 @@ impl AsBindGroup for MappedExtension {
     ) -> Result<UnpreparedBindGroup, AsBindGroupError> {
         let bindless = !force_no_bindless && mapped_bindless_supported(device);
         let mut bindings = self.light.unprepared_bind_group(layout, device, param, !bindless)?;
+        if timeline_layout_supported(device) {
+            let (_, _, storage_buffers) = param;
+            let buffer = storage_buffers
+                .get(&self.light.timeline)
+                .ok_or(AsBindGroupError::RetryNextUpdate)?;
+            bindings.bindings.0.push((
+                TIMELINE_BINDING,
+                OwnedBindingResource::Buffer(buffer.buffer.clone()),
+            ));
+        }
         if bindless {
             return Ok(bindings);
         }
@@ -656,7 +688,6 @@ impl AsBindGroup for MappedExtension {
         // fragment slot. The two separate slots exceeded Metal's 16-sampler limit.
         let reflective = self.light.cube.is_some();
         debug_assert!(!reflective || self.light.normal.is_none());
-        let timeline = timeline_layout_supported(device);
         bindings.bindings.0.retain_mut(|(slot, _)| match *slot {
             NORMAL_SAMPLER_BINDING => !reflective,
             ENVIRONMENT_SAMPLER_BINDING if reflective => {
@@ -664,7 +695,6 @@ impl AsBindGroup for MappedExtension {
                 true
             }
             ENVIRONMENT_SAMPLER_BINDING => false,
-            TIMELINE_BINDING => timeline,
             _ => true,
         });
         Ok(bindings)
@@ -676,14 +706,21 @@ impl AsBindGroup for MappedExtension {
     ) -> Vec<BindGroupLayoutEntry> {
         let bindless = !force_no_bindless && mapped_bindless_supported(device);
         let mut entries = MappedLight::bind_group_layout_entries(device, !bindless);
-        if bindless {
-            return entries;
+        if timeline_layout_supported(device) {
+            entries.push(BindGroupLayoutEntry {
+                binding: TIMELINE_BINDING,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Buffer {
+                    ty: BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            });
         }
-        let timeline = timeline_layout_supported(device);
-        entries.retain(|entry| {
-            entry.binding != ENVIRONMENT_SAMPLER_BINDING
-                && (entry.binding != TIMELINE_BINDING || timeline)
-        });
+        if !bindless {
+            entries.retain(|entry| entry.binding != ENVIRONMENT_SAMPLER_BINDING);
+        }
         entries
     }
 }
@@ -1680,6 +1717,27 @@ pub(crate) mod shared_timeline_tests {
 
     use super::{InfieldLight, Terms, TimelineLight, timeline_limits_supported};
     use crate::{effective_lighting::EffectiveLighting, graphics::Phong};
+
+    #[test]
+    fn mapped_slab_keeps_one_scalar_timeline_and_the_shader_index_stride() {
+        use bevy::render::render_resource::{AsBindGroup, BindlessIndex, BindlessResourceType, ShaderType};
+        use super::{MappedMaterial, TIMELINE_BINDING};
+
+        let descriptor = MappedMaterial::bindless_descriptor().unwrap();
+        let index = BindlessIndex(TIMELINE_BINDING);
+        let table = descriptor.index_tables.iter().find(|t| t.indices.contains(&index)).unwrap();
+        assert_eq!(table.indices, BindlessIndex(100)..BindlessIndex(114));
+        assert_eq!(table.binding_number.0, 120);
+        assert_eq!(
+            descriptor.resources[TIMELINE_BINDING as usize],
+            BindlessResourceType::SharedBuffer,
+        );
+        let mut buffers = descriptor.buffers.iter().filter(|b| b.bindless_index == index);
+        let timeline = buffers.next().unwrap();
+        assert_eq!(timeline.binding_number.0, TIMELINE_BINDING);
+        assert_eq!(timeline.size, Some(TimelineLight::min_size().get() as usize));
+        assert!(buffers.next().is_none());
+    }
 
     /// CPU copy of `timeline_terms` in mapped_ornament.wgsl.
     fn merged(base: &Terms, timeline: &TimelineLight) -> Terms {

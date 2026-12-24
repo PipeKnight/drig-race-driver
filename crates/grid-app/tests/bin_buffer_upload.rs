@@ -44,6 +44,9 @@ struct Scene {
 }
 
 fn new_scene(resources: Option<RenderResources>) -> Scene {
+    // Exercise the mirror policy against fresh GPU-unpacked references.
+    // GRID_WBIB_ALWAYS_UPLOAD=1 restores GPU unpacking for both.
+    let cpu_bins = resources.is_none();
     let mut app = App::new();
     app.add_plugins(
         common::headless_plugins().set(RenderPlugin {
@@ -64,11 +67,16 @@ fn new_scene(resources: Option<RenderResources>) -> Scene {
     let target = app.world_mut().resource_mut::<Assets<Image>>().add(image);
     let meshes = {
         let mut assets = app.world_mut().resource_mut::<Assets<Mesh>>();
+        // G495. Mix both indirect parameter tables in a single view.
+        let mut plain = Mesh::from(Cuboid::new(0.55, 1.3, 0.55));
+        plain.duplicate_vertices();
+        assert!(plain.indices().is_none());
         vec![
             assets.add(Cuboid::new(0.8, 0.8, 0.8)),
             assets.add(Sphere::new(0.45)),
             assets.add(Cylinder::new(0.35, 0.9)),
             assets.add(Torus::new(0.2, 0.4)),
+            assets.add(plain),
         ]
     };
     let materials = {
@@ -99,11 +107,14 @@ fn new_scene(resources: Option<RenderResources>) -> Scene {
             ..default()
         });
     let world = app.world_mut();
-    world.spawn((
+    let mut camera = world.spawn((
         Camera3d::default(),
         RenderTarget::Image(target.clone().into()),
         Transform::from_xyz(0.0, 7.0, 9.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
+    if cpu_bins {
+        camera.insert(bevy::render::view::CpuUnpackBins);
+    }
     let light = world
         .spawn((
             DirectionalLight {
@@ -291,7 +302,18 @@ fn bin_buffers_follow_scene_changes() {
     s2.iter_mut().for_each(|it| it.visible = true);
     s2.iter_mut().find(|it| it.slot == 5).unwrap().mesh = 3;
     // Then the shadow views go and come back (shadow-view count changes).
+    // A [0] offset table can be shared. Growing the same material to
+    // two bins must allocate a private table. Removing the first bin
+    // leaves a hole, and reusing that slot changes the offset again.
+    let one_bin = vec![item(0, 0, 0), item(1, 0, 0)];
+    let two_bins = vec![item(0, 0, 0), item(1, 0, 0), item(2, 1, 0)];
     let states = [
+        ("one bin", one_bin, true),
+        ("grow offsets", two_bins.clone(), true),
+        ("remove first bin", vec![item(2, 1, 0)], true),
+        ("reuse offset slot", two_bins, true),
+        ("mix index classes", vec![item(1, 4, 0), item(2, 1, 0), item(3, 4, 1)], true),
+        ("swap index classes", vec![item(1, 1, 0), item(2, 4, 0), item(3, 4, 1)], true),
         ("s0", s0.clone(), true),
         ("spawn into an existing bin", spawn_only, true),
         ("s1", s1, true),

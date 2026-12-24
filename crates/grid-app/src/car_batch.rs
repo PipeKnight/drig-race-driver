@@ -455,10 +455,15 @@ fn refresh(
         let pose = poses[group.slot];
         let member = &mut group.members[slot.member as usize];
         member.alive = true;
+        let ours = layers.is_some_and(|l| *l == hidden);
+        let shown = *visibility != Visibility::Hidden;
+        // A merged low-detail part is already on its car. For LOD0 use one
+        // placement test for the anchor vote, batch membership and trace.
+        let at_rest = shown
+            && pose.is_some_and(|p| group.level > 0 || in_place(transform.to_matrix(), p * member.rest));
         if tracing && group.level == 0 {
             // Research: the first placement test each LOD0 part fails.
-            let ours = layers.is_some_and(|l| *l == hidden);
-            let reason = if *visibility == Visibility::Hidden {
+            let reason = if !shown {
                 1
             } else if !(ours || crate::car_reflections::default_layers(layers)) {
                 2
@@ -472,7 +477,7 @@ fn refresh(
                 6
             } else if pose.is_none() {
                 7
-            } else if !in_place(transform.to_matrix(), pose.unwrap_or_default() * member.rest) {
+            } else if !at_rest {
                 0
             } else {
                 usize::MAX
@@ -481,26 +486,16 @@ fn refresh(
                 why[group.slot][reason] += 1;
             }
         }
-        // A batched part carries our layer and no shadow of its own.
-        let ours = layers.is_some_and(|l| *l == hidden);
-        let shown = *visibility != Visibility::Hidden;
-        // A merged low-detail part keeps no pose: it is on its car.
-        let (level, rest) = (group.level, member.rest);
-        let at_rest = |p: Mat4| level > 0 || in_place(transform.to_matrix(), p * rest);
-        if level == 0
-            && shown
-            && let Some(p) = pose
-        {
-            agree[group.slot][usize::from(at_rest(p))] += 1;
+        if group.level == 0 && shown && pose.is_some() {
+            agree[group.slot][usize::from(at_rest)] += 1;
         }
         member.placed = Some(group.slot) != loose_slot
-            && shown
+            && at_rest
             && (ours || crate::car_reflections::default_layers(layers))
             && (!shadowless || ours || group.shadow_body)
             && !ranged
             && same(&material.0, &group.material)
-            && same(&mesh.0, &member.mesh)
-            && pose.is_some_and(at_rest);
+            && same(&mesh.0, &member.mesh);
     }
     // Placement votes count the LOD0 parts (the low levels always follow).
     let mut votes = vec![[0usize; 2]; anchors.len()];

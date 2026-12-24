@@ -121,6 +121,10 @@ pub enum BindlessResourceType {
     None,
     /// A storage buffer.
     Buffer,
+    /// DRIG patch (G496). One storage buffer shared by the whole slab.
+    /// The material supplies a scalar layout entry and the allocator keeps
+    /// distinct buffer identities in different slabs.
+    SharedBuffer,
     /// A filtering sampler.
     SamplerFiltering,
     /// A non-filtering sampler (nearest neighbor).
@@ -285,6 +289,7 @@ pub fn create_bindless_bind_group_layout_entries(
             }
             BindlessResourceType::None
             | BindlessResourceType::Buffer
+            | BindlessResourceType::SharedBuffer
             | BindlessResourceType::DataBuffer => None,
         }) else {
             continue;

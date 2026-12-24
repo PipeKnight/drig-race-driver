@@ -144,12 +144,30 @@ fn generate_radiance_map(@builtin(global_invocation_id) global_id: vec3u) {
 
 @compute
 @workgroup_size(8, 8, 1)
-fn generate_irradiance_map(@builtin(global_invocation_id) global_id: vec3u) {
+fn generate_irradiance_map(
+    @builtin(global_invocation_id) global_id: vec3u,
+#ifdef DRIG_SPLIT_FACES
+    @builtin(num_workgroups) groups: vec3u,
+#endif
+) {
     let size = textureDimensions(output_texture).xy;
     let invSize = 1.0 / vec2f(size);
     
-    let coords = vec2u(global_id.xy);
+#ifdef DRIG_SPLIT_FACES
+    // G494. Two 32x32 faces side by side (0,1) or stacked (2,3).
+    // Restore the original face and local coordinates before seeding the RNG.
+    // The final pair (4,5) uses the same dispatch as G482's Publish.
+    var coords = global_id.xy;
+    var face = global_id.z + select(0u, 4u, groups.z == 2u);
+    if groups.z == 1u {
+        let tile = coords / size;
+        face = select(tile.x, 2u + tile.y, groups.y == 8u);
+        coords = coords % size;
+    }
+#else
+    let coords = global_id.xy;
     let face = global_id.z;
+#endif
     
     if (any(coords >= size)) {
         return;

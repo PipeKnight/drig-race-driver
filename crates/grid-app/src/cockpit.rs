@@ -520,6 +520,11 @@ fn create_mirror(
         Msaa::Off,
         RenderLayers::layer(0),
     ));
+    // Avoid allocating per-batch GPU inputs when the mirror comes back.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    if crate::dev::var("GRID_CPU_UNPACK_BINS").as_deref() != Ok("0") {
+        camera.insert(bevy::render::view::CpuUnpackBins);
+    }
     if let Ok((exposure, tonemapping, hdr)) = viewer.single() {
         if let Some(exposure) = exposure {
             camera.insert(*exposure);
