@@ -1348,6 +1348,12 @@ pub struct Settings {
     /// `tilt=off` alone means steering by drag.
     pub tilt: Option<bool>,
     pub touch_steering: Option<TouchSteering>,
+    /// Dragging and the stick (`touch_fingers::Feel`), 0..1.
+    pub touch_sensitivity: Option<f32>,
+    pub touch_dead_zone: Option<f32>,
+    /// The layout for left-handed players.
+    pub touch_mirrored: bool,
+    pub touch_layout: crate::touch_layout::Changes,
     pub tilt_max_angle: Option<f32>,
     /// `auto` (`None`) captures the neutral from the first reading.
     pub tilt_neutral: Option<f32>,
@@ -1463,6 +1469,16 @@ impl Settings {
                         settings.tilt = on;
                     }
                 }
+                "touch_sensitivity" => settings.touch_sensitivity = fraction()?,
+                "touch_dead_zone" => settings.touch_dead_zone = fraction()?,
+                "touch_mirrored" => {
+                    settings.touch_mirrored = match value.as_str() {
+                        "on" | "true" | "1" | "yes" => true,
+                        "off" | "false" | "0" | "no" => false,
+                        _ => return Err(format!("input setting `{key}` needs on or off")),
+                    }
+                }
+                "touch_layout" => settings.touch_layout = crate::touch_layout::Changes::parse(&value)?,
                 "touch_steering" => {
                     let named = TouchSteering::ALL.into_iter().find(|(_, name)| *name == value);
                     let Some((steering, _)) = named else {
@@ -1635,6 +1651,24 @@ impl Settings {
         }
     }
 
+    /// Everything the player chose for the touch controls.
+    pub fn touch_setup(&self) -> crate::touch_controls::Setup {
+        crate::touch_controls::Setup {
+            steering: self.steering_by_touch(),
+            feel: self.touch_feel(),
+            changes: self.touch_layout,
+            mirrored: self.touch_mirrored,
+        }
+    }
+
+    pub fn touch_feel(&self) -> crate::touch_fingers::Feel {
+        let base = crate::touch_fingers::Feel::default();
+        crate::touch_fingers::Feel {
+            sensitivity: self.touch_sensitivity.unwrap_or(base.sensitivity),
+            dead_zone: self.touch_dead_zone.unwrap_or(base.dead_zone),
+        }
+    }
+
     pub fn tilt_settings(&self) -> crate::tilt::Settings {
         let base = crate::tilt::Settings::default();
         crate::tilt::Settings {
@@ -1690,7 +1724,15 @@ impl std::fmt::Display for Settings {
             let (_, name) = TouchSteering::ALL[v as usize];
             write!(f, ",touch_steering={name}")?;
         }
+        if self.touch_mirrored {
+            f.write_str(",touch_mirrored=on")?;
+        }
+        if self.touch_layout != Default::default() {
+            write!(f, ",touch_layout={}", self.touch_layout)?;
+        }
         for (name, value) in [
+            ("touch_sensitivity", self.touch_sensitivity),
+            ("touch_dead_zone", self.touch_dead_zone),
             ("tilt_max_angle", self.tilt_max_angle),
             ("tilt_neutral", self.tilt_neutral),
             ("tilt_smoothing", self.tilt_smoothing),
@@ -2289,6 +2331,7 @@ mod tests {
         for (text, steering) in [
             ("tilt=off", Steering::Drag),
             ("touch_steering=drag", Steering::Drag),
+            ("touch_steering=drag touch_mirrored=on touch_layout=drag.gas:-20:0:120:80", Steering::Drag),
             ("touch_steering=buttons", Steering::Buttons),
             ("tilt=on touch_steering=stick", Steering::Stick),
         ] {

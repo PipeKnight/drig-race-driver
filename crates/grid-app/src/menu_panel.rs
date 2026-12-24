@@ -414,7 +414,7 @@ impl Pointer<'_, '_> {
 }
 
 /// `x` in 1/720 of the window's height.
-fn u(x: f32) -> Val {
+pub(crate) fn u(x: f32) -> Val {
     Val::Vh(x / 7.2)
 }
 
@@ -425,7 +425,7 @@ fn font(size: f32) -> TextFont {
 /// Colours of the original's Race Options screen, medians of a 1280x1024
 /// capture [M]: the text, a bar (75th percentile, the dirt is darker), the
 /// chosen bar and its text.
-mod colour {
+pub(crate) mod colour {
     use bevy::prelude::Color;
     pub const TEXT: Color = Color::srgb(0.67, 0.6, 0.47);
     pub const TITLE: Color = Color::srgb(0.7, 0.62, 0.49);

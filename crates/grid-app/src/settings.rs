@@ -1681,7 +1681,7 @@ const TUNE_KEYS: [&str; 6] = [
 ];
 
 /// The `[input]` keys of [`crate::input::Settings`].
-const INPUT_KEYS: [&str; 35] = [
+const INPUT_KEYS: [&str; 39] = [
     "device",
     "button_pictures",
     "device_type",
@@ -1693,6 +1693,10 @@ const INPUT_KEYS: [&str; 35] = [
     "brake_saturation",
     "touch",
     "touch_steering",
+    "touch_sensitivity",
+    "touch_dead_zone",
+    "touch_mirrored",
+    "touch_layout",
     "tilt",
     "tilt_max_angle",
     "tilt_neutral",

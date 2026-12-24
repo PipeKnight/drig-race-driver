@@ -397,6 +397,7 @@ impl Setting {
     fn line(self, values: &Values, context: Context, labels: &Labels, selected: bool) -> Line {
         let kind = match self {
             Setting::ResetPage | Setting::ResetAll | Setting::Bind(..) => Kind::Button,
+            Setting::Input(crate::input_options::Row::Layout) => Kind::Button,
             Setting::Version | Setting::File => Kind::Info,
             _ => self.slider(values).map_or(Kind::Choice, Kind::Slider),
         };
@@ -467,8 +468,11 @@ pub fn page(category: Category, row: usize, values: &Values, context: Context, l
             })
             .collect(),
         prompts: vec![
-            match category {
-                Category::Keys => Prompt::new(Key::Select, labels.get("default_buttontext_select")),
+            // A row that opens something is chosen, the others are changed.
+            match entries.get(row) {
+                Some(Entry::Row(setting)) if setting.line(values, context, labels, true).kind == Kind::Button => {
+                    Prompt::new(Key::Select, labels.get("default_buttontext_select"))
+                }
                 _ => Prompt::new(Key::Change, "Change"),
             },
             Prompt::new(Key::Back, labels.get("default_buttontext_back")),
@@ -561,8 +565,19 @@ mod tests {
         }
         use crate::input_options::Row as I;
         for (row, ..) in crate::input_options::ROWS {
-            let phone = matches!(row, I::Touch | I::Steering | I::TiltAngle | I::TiltNeutral | I::TiltSmoothing);
-            let here = cfg!(target_os = "android") || !phone;
+            let phone = matches!(
+                row,
+                I::Touch
+                    | I::Steering
+                    | I::Sensitivity
+                    | I::DeadZone
+                    | I::Mirrored
+                    | I::Layout
+                    | I::TiltAngle
+                    | I::TiltNeutral
+                    | I::TiltSmoothing
+            );
+            let here = crate::mobile::enabled() || !phone;
             assert_eq!(all.contains(&Setting::Input(row)), here, "{row:?}");
         }
     }
@@ -583,7 +598,12 @@ mod tests {
                 }
                 let fixed = matches!(
                     setting,
-                    Setting::Bind(..) | Setting::Version | Setting::File | Setting::ResetPage | Setting::ResetAll
+                    Setting::Bind(..)
+                        | Setting::Version
+                        | Setting::File
+                        | Setting::ResetPage
+                        | Setting::ResetAll
+                        | Setting::Input(crate::input_options::Row::Layout)
                 ) || (cfg!(target_os = "android")
                     && matches!(setting, Setting::Video(VideoRow::DisplayMode | VideoRow::WindowSize)));
                 assert_eq!(changed == defaults, fixed, "{setting:?}");

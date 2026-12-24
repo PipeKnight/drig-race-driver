@@ -16,7 +16,7 @@ pub(crate) fn install_player_screens(
     driving: &mut Driving,
     profile: &settings::Settings,
     input_settings: &input::Settings,
-    drive_touch: Option<touch_controls::Steering>,
+    drive_touch: Option<touch_controls::Setup>,
     entrants: post_race::ResultEntrants<'_>,
     trial_laps: Option<u32>,
     career_result: &Option<PathBuf>,
@@ -56,11 +56,11 @@ pub(crate) fn install_player_screens(
     input::install(app, actions);
     #[cfg(target_os = "android")]
     android_pad::install(app);
-    if let Some(steering) = drive_touch {
+    if let Some(setup) = drive_touch {
         // device=auto: a connected pad hides the touch zones and their steering.
         touch_controls::install(
             app,
-            steering,
+            setup,
             input_settings.device == input::Device::Auto,
         );
     }
