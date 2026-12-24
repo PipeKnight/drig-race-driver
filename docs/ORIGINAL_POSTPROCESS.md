@@ -540,6 +540,16 @@ lift into visible darkening. Washington already looked darker from the
 cockpit and the trial left that discrepancy intact. No rendering change
 ships with this report.
 
+**Original GRID reference frames required.** The 10% fidelity check is
+pending. For each scene, capture the cockpit and close chase views in the
+original PC release of Race Driver: GRID (2008), then capture the same two
+views in DRIG. Match the car, track position, lighting, time of day and
+field of view. Let exposure settle before taking each reference frame.
+
+Compare DRIG cockpit against GRID cockpit and DRIG chase against GRID
+chase on the same visible landmarks. The table below only compares
+cameras within DRIG. It cannot establish whether either view meets 10%.
+
 #### What the measurements mean
 
 Each number is the median of the differences between matched exterior
