@@ -30,6 +30,9 @@ Plan and status: [PLATFORMS_AND_INPUT_RESEARCH.md](PLATFORMS_AND_INPUT_RESEARCH.
 - `tools/build_android.ps1`: builds the APK (below).
 - `tools/push_android_data.ps1`: copies the data to the phone, or with `-Stage DIR` to a desktop folder for checking the file list.
 
+The app icon (`android/app/src/main/res/drawable-nodpi/ic_launcher_art.png`) is the picture of DRIG's
+RecompLauncher page. It looks like artwork of the original game and is not covered by DRIG's licence (F1785).
+
 ## Build
 
 ```

@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1785](F1785.md) | 2026-12-24 | The Android app has the icon of DRIG's RecompLauncher page |
 | [F1784](F1784.md) | 2026-12-24 | Reset Vehicle with a steering wheel no longer takes a rolling car out of the race |
 | [F1783](F1783.md) | 2026-12-24 | A loose door that fell shut no longer drops an unseen body below the world |
 | [F1782](F1782.md) | 2026-12-24 | Owner decisions on the loose bonnet and the menu lettering |
