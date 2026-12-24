@@ -314,6 +314,62 @@ fn the_headwind_lifts_a_loose_bonnet() {
     });
 }
 
+/// A rear bumper that hangs from one end is kept off the road by its lower
+/// line (9D7FE0), as in the recorded original: it stays on its hinge, short of
+/// its stop, and turns by small steps.
+#[test]
+#[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS"]
+fn a_hanging_bumper_rides_on_the_road_calmly() {
+    run(|| {
+        let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+        let root = Path::new(&root);
+        let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        let model = Car::new("lac").unwrap();
+        let route = Route::new(crate::route::DONINGTON).unwrap();
+        let mut car = Runtime::load(root, &route, &model, "slot_00", 200679).unwrap();
+        let geometry = car.prepare_body_geometry(root, &table).unwrap();
+        *car.parts.states.get_mut("bumper_bm").unwrap() = State::Loose;
+        car.parts.pending_loose.push("bumper_bm");
+        car.add_loose_wheels([false; 4]).unwrap();
+        let part = car.props.as_ref().unwrap().hanging(0, "bumper_bm").unwrap();
+        let (body, ground) = (part.body, part.hinge.unwrap().ground.unwrap());
+        assert!(!car.props.as_ref().unwrap().colliding().contains(&body), "a hanging part collides");
+        let axis = if car.parts.bumper_left { [0., -0.707, 0.707] } else { [0., 0.707, -0.707] };
+        let (mut turns, mut fast, mut beside, mut deep) = (Vec::new(), 0f32, 0f32, 0f32);
+        for _ in 0..500 {
+            car.tick_with_body_geometry(Controls { throttle: 1., ..Controls::default() }, &geometry).unwrap();
+            let speed = car.velocity().iter().map(|v| v * v).sum::<f32>().sqrt();
+            // Stop at the first corner's wall.
+            if speed < fast - 1. {
+                break;
+            }
+            fast = fast.max(speed);
+            if speed > 22. {
+                let (_, angle, off) = state(&car, "bumper_bm", axis);
+                turns.push(angle);
+                beside = beside.max(off);
+                let pose = crate::dynamic_props::body_pose(&car.state.world.groups.bodies[body]);
+                let end = ground.lines()[0][1];
+                let p: [f32; 3] =
+                    std::array::from_fn(|c| (0..3).map(|k| end[k] * pose[k][c]).sum::<f32>() + pose[3][c]);
+                deep = deep.max(car.ground_below(p).map_or(0., |road| road - p[1]));
+            }
+        }
+        let steps: Vec<f32> = turns.windows(2).map(|w| w[1] - w[0]).collect();
+        // Reversals of steps above 0.23 degrees; the original has 0.3 to 0.8.
+        let back = steps.windows(2).filter(|s| s[0] * s[1] < 0. && s[0].abs().min(s[1].abs()) > 0.004).count();
+        let rate = back as f32 / (steps.len() as f32 * 0.016);
+        let rms = (steps.iter().map(|s| s * s).sum::<f32>() / steps.len() as f32).sqrt();
+        let mean = turns.iter().sum::<f32>() / turns.len() as f32;
+        eprintln!("bumper: {} ticks, {rate:.1} reversals a second, step {rms:.4}, turn {mean:.3}, beside {beside:.3}, deep {deep:.3}", steps.len());
+        assert!(steps.len() > 200);
+        assert!(rate < 1.5 && rms < 0.006, "it trembles");
+        assert!(beside < 0.06, "it leaves its hinge");
+        assert!((0.05..0.35).contains(&mean.abs()), "it does not rest on the road");
+        assert!(deep < 0.03, "it is under the road");
+    });
+}
+
 /// A car put back on the road takes its loose parts along.
 #[test]
 #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS"]

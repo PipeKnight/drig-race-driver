@@ -1409,6 +1409,10 @@ impl Runtime {
                 self.state.car.owner.physical = self.state.world.groups.bodies[0];
             }
         }
+        if let Some(props) = &self.props {
+            let groups = &mut self.state.world.groups;
+            props.rest_on_road(&mut groups.bodies, &mut groups.joints, 0, |a, b| self.track.cut(a, b))?;
+        }
         let impacts = self.impacts();
         let broken = (self.props.as_ref())
             .map_or_else(Vec::new, |p| p.broken_hinges(&self.state.world.groups.joints, 0));

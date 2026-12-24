@@ -1594,8 +1594,6 @@ pub struct LooseWheel {
 pub struct HingeLink {
     /// Index in the world's joint list.
     pub joint: usize,
-    /// The light panels collide with nothing while they swing.
-    pub collides: bool,
     /// The joint's place on the car without dents (joint +0xF0), and the same
     /// place in the dents' coordinates.
     anchor: [f32; 4],
@@ -1603,6 +1601,8 @@ pub struct HingeLink {
     pub follow: crate::loose_hinge::Follow,
     /// A lid the headwind lifts ([`PropWorld::lift_lids`]).
     pub wind: bool,
+    /// What keeps it above the road ([`PropWorld::rest_on_road`]).
+    pub ground: Option<crate::loose_hinge::Ground>,
 }
 
 /// A box part leaves with group 0x12 and collides with the cars once it has
@@ -2298,9 +2298,10 @@ impl PropWorld {
             .collect()
     }
 
-    /// The lost wheels and parts that collide: not a light loose panel.
+    /// The lost wheels and parts that collide: not one that still hangs on
+    /// its car (9A87B0 clears its shape's byte +0x15).
     fn live_wheels(&self) -> impl Iterator<Item = &LooseWheel> {
-        self.wheels.iter().filter(|w| w.hinge.is_none_or(|h| h.collides))
+        self.wheels.iter().filter(|w| w.hinge.is_none())
     }
 
     /// The world bodies that make contacts: every live piece and wheel that
@@ -2310,11 +2311,11 @@ impl PropWorld {
     }
 
     /// The bodies a failed shared step can come from: the colliding ones and
-    /// the light loose panels, whose joints are solved too.
+    /// the hanging parts, whose joints are solved too.
     pub fn suspects(&self) -> Vec<usize> {
-        let light = self.wheels.iter().filter(|w| w.hinge.is_some_and(|h| !h.collides));
+        let hanging = self.wheels.iter().filter(|w| w.hinge.is_some());
         let mut bodies = self.colliding();
-        bodies.extend(light.map(|w| w.body).filter(|b| !self.pinned.contains(b)));
+        bodies.extend(hanging.map(|w| w.body).filter(|b| !self.pinned.contains(b)));
         bodies
     }
 
@@ -2449,16 +2450,6 @@ impl PropWorld {
             let Some(b) = j.b else { continue };
             links.entry(j.a).or_default().push(b);
             links.entry(b).or_default().push(j.a);
-        }
-        // A loose part and its car, joined directly.
-        for w in self.wheels.iter().filter(|w| w.hinge.is_some()) {
-            links.entry(w.body).or_default().push(w.car);
-            links.entry(w.car).or_default().push(w.body);
-            // AUTHORED: two loose parts of one car. The original lets them
-            // collide, but their boxes overlap at rest (both exhausts come
-            // loose together), so they turned each other round in place.
-            let others = self.wheels.iter().filter(|o| o.hinge.is_some() && o.car == w.car && o.body != w.body);
-            links.entry(w.body).or_default().extend(others.map(|o| o.body));
         }
         Exclusion {
             links,
@@ -3682,13 +3673,13 @@ impl PropWorld {
             last.local = s.local;
             last.hinge = Some(HingeLink {
                 joint: world.groups.joints.len(),
-                collides: !hung.hinge.light,
                 anchor: std::array::from_fn(|k| {
                     f(&made.words, 0xf0 + 4 * k) - hung.shift.get(k).copied().unwrap_or(0.)
                 }),
                 rest: hung.rest,
                 follow: hung.hinge.follow,
                 wind: hung.wind,
+                ground: hung.ground,
             });
             world.groups.joints.push(contact_groups::WorldJoint {
                 joint: made,
@@ -3782,6 +3773,82 @@ impl PropWorld {
         self.unhinge(world, k);
         let part = self.wheels.remove(k);
         self.pin(&[part.body], &world.groups.bodies, &mut world.groups.joints);
+    }
+
+    /// 9D7FE0, once per committed step: the hanging parts of car `car` kept
+    /// above the road. They have no contacts. Each line of a part
+    /// ([`crate::loose_hinge::Ground`]) from its hinge to its free edge is
+    /// cast at the road (`road`: the share of the way at which a segment
+    /// meets it). Where the nearest line is cut at the share t, the part
+    /// takes the pose t of the way from its rest on the car to its present
+    /// one, with the car's velocity at that place and the car's rotation. A
+    /// door the road drives back faster than 1 m/s loses its joint, so
+    /// [`Self::broken_hinges`] takes it off.
+    pub fn rest_on_road(
+        &self,
+        bodies: &mut [contact_groups::Body],
+        joints: &mut [contact_groups::WorldJoint],
+        car: usize,
+        mut road: impl FnMut([f32; 4], [f32; 4]) -> Result<Option<f32>, Error>,
+    ) -> Result<(), Error> {
+        let at = |m: &Matrix, p: [f32; 3]| -> [f32; 4] {
+            std::array::from_fn(|c| {
+                if c == 3 { 1. } else { (0..3).map(|k| p[k] * m[k][c]).sum::<f32>() + m[3][c] }
+            })
+        };
+        for w in self.wheels.iter().filter(|w| w.car == car && !self.pinned.contains(&w.body)) {
+            let Some(hinge) = w.hinge else { continue };
+            let Some(ground) = hinge.ground else { continue };
+            let Some(link) = joints.get_mut(hinge.joint).filter(|j| j.joint.byte(0x48) == 0) else {
+                continue;
+            };
+            let owner = *bodies.get(car).ok_or(Error("missing car body"))?;
+            let body = bodies.get_mut(w.body).ok_or(Error("missing loose part body"))?;
+            let (frame, now) = (body_pose(&owner), body_centre(body));
+            if ground.upside_down
+                && (0..3).map(|k| ground.node[1][k] * now[k][1]).sum::<f32>() >= 0.
+            {
+                continue;
+            }
+            // Its rest pose: the car's axes at its place, moved with the dents.
+            let mut rest = frame;
+            rest[3] = at(&frame, std::array::from_fn(|k| {
+                w.local[k] + f(&link.joint.words, 0xf0 + 4 * k) - hinge.anchor[k]
+            }));
+            let velocity: [f32; 4] = std::array::from_fn(|k| f(body, 0x220 + 4 * k));
+            let mut share: Option<f32> = None;
+            for &[from, to] in ground.lines() {
+                let (start, end) = (at(&now, from), at(&now, to));
+                let Some(t) = road(start, end)? else { continue };
+                share = Some(share.map_or(t, |s| s.min(t)));
+                let target = at(&rest, std::array::from_fn(|k| to[k] + ground.extra[k]));
+                let way: [f32; 4] = std::array::from_fn(|k| target[k] - end[k]);
+                let length = dot3(way, way).sqrt();
+                if length > 0.3 && dot3(velocity, way) > ground.tears * length {
+                    set_byte(&mut link.joint.words, 0x48, 1);
+                    break;
+                }
+            }
+            let Some(t) = share.filter(|_| link.joint.byte(0x48) == 0) else {
+                continue;
+            };
+            let origin: [f32; 3] = std::array::from_fn(|k| ground.node[3][k]);
+            let (then, here) = (at(&rest, origin), at(&now, origin));
+            let place: [f32; 4] = std::array::from_fn(|k| t * (here[k] - then[k]) + then[k]);
+            let mut pose = grid_world::pose::between(&rest, &now, t);
+            let arm = at(&pose, origin);
+            pose[3] = std::array::from_fn(|k| if k == 3 { 1. } else { place[k] - arm[k] });
+            phantom_post::place(body, pose)?;
+            let spin: [f32; 3] = std::array::from_fn(|k| f(&owner, 0x210 + 4 * k));
+            let r: [f32; 3] = std::array::from_fn(|k| place[k] - f(&owner, 0x1c0 + 4 * k));
+            for k in 0..3 {
+                let (i, j) = ((k + 1) % 3, (k + 2) % 3);
+                let v = f(&owner, 0x220 + 4 * k) + spin[i] * r[j] - spin[j] * r[i];
+                set(body, 0x210 + 4 * k, spin[k]);
+                set(body, 0x220 + 4 * k, v);
+            }
+        }
+        Ok(())
     }
 
     /// AUTHORED (row 656): the headwind of car `car` lifts its loose lids for

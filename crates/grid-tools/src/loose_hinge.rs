@@ -17,8 +17,8 @@ use std::f32::consts::FRAC_PI_2;
 type V3 = [f32; 3];
 type Matrix = [[f32; 4]; 4];
 
-/// Density of a loose part (9DB0E0): the light panels hang on without
-/// colliding (9DB0E0 clears byte +0x15 of their shape), the others collide.
+/// Density of a loose part (9DB0E0). None of them collides while it hangs
+/// (9A87B0 clears byte +0x15 of its shape); see [`Ground`].
 const LIGHT: f32 = 0.6;
 const HEAVY: f32 = 60.;
 /// Twist limit of the joint (request +0x14C, 0x3A83126F).
@@ -199,6 +199,57 @@ pub fn hinge(part: &str, nodes: &PanelNodes, config: &Config, left: bool) -> Opt
     })
 }
 
+/// The lines that keep a hanging part above the road (part +0x270, their
+/// count +0x2D4; 9A9960, 9A9B00, 9A9DD0, 9A9780), from the hinge to the free
+/// edge. The part's box itself touches nothing; 9D7FE0 turns the part back
+/// towards its rest where a line meets the road
+/// ([`crate::dynamic_props::PropWorld::rest_on_road`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ground {
+    lines: [[V3; 2]; 3],
+    count: usize,
+    /// The part comes off when the road drives it back faster than this
+    /// (+0x2D0): 1 m/s for the doors, never (10000) for the others.
+    pub tears: f32,
+    /// The bonnet's lines count only while it lies upside down.
+    pub upside_down: bool,
+    /// The part node's axes and origin in the body's space.
+    pub node: Matrix,
+    /// Added to a line's end before its place at rest is taken (car +0x1630,
+    /// a quirk of 9D7FE0; it only bears on `tears`).
+    pub extra: V3,
+}
+
+impl Ground {
+    pub fn lines(&self) -> &[[V3; 2]] {
+        &self.lines[..self.count]
+    }
+}
+
+/// The lines of `part`, whose bounds are `lo..hi`, in its node's space, and
+/// the speed that tears it off. `None`: nothing keeps it off the road.
+fn ground_lines(part: &str, (lo, hi): (V3, V3), left: bool) -> Option<(Vec<[V3; 2]>, f32)> {
+    let middle: V3 = std::array::from_fn(|k| (lo[k] + hi[k]) * 0.5);
+    let never = 10000.;
+    Some(match part {
+        "bumper_bm" => {
+            let end = |x| [x, lo[1], middle[2]];
+            let (from, to) = if left { (hi[0], lo[0]) } else { (lo[0], hi[0]) };
+            (vec![[end(from), end(to)]], never)
+        }
+        "bonnet" => {
+            let along = |x| [[x, middle[1], lo[2]], [x, middle[1], hi[2]]];
+            (vec![along(lo[0]), along(hi[0])], never)
+        }
+        "door_fl" | "door_fr" | "door_bl" | "door_br" => {
+            let along = |y| [[middle[0], y, hi[2]], [middle[0], y, lo[2]]];
+            (vec![along(hi[1]), along(middle[1]), along(lo[1])], 1.)
+        }
+        p if EXHAUSTS.contains(&p) => (vec![[[middle[0], hi[1], hi[2]], [middle[0], lo[1], lo[2]]]], never),
+        _ => return None,
+    })
+}
+
 /// A loose part ready to join the world.
 pub struct Hung {
     pub spawn: Spawn,
@@ -211,6 +262,7 @@ pub struct Hung {
     pub shift: V3,
     /// The headwind lifts it ([`faces_wind`]).
     pub wind: bool,
+    pub ground: Option<Ground>,
 }
 
 fn multiply(a: &Matrix, b: &Matrix) -> Matrix {
@@ -271,7 +323,26 @@ pub fn hang(
     d[0x144 / 4] = TWIST.to_bits();
     d[0x154 / 4] = impulse.to_bits();
     d[0x158 / 4] = impulse.to_bits();
-    Ok(Hung { spawn, descriptor: d, hinge, rest, shift, wind: faces_wind(part, nodes) })
+    let bounds = nodes.bounds.get(part).ok_or(Error("loose part without bounds"))?;
+    let in_body = |p: V3| -> V3 {
+        let q = grid_formats::scene::transform_point(&node.matrix, p);
+        std::array::from_fn(|k| q[k] - (bounds.0[k] + bounds.1[k]) * 0.5)
+    };
+    let ground = ground_lines(part, node.local, hinge.pivot == Pivot::Left).map(|(lines, tears)| {
+        let mut frame = loose_panel::rows(&node.matrix);
+        let origin = in_body([0.; 3]);
+        frame[3] = [origin[0], origin[1], origin[2], 1.];
+        let raw = [car.offset[0], car.offset[1] + car.lift, car.offset[2]];
+        Ground {
+            lines: std::array::from_fn(|k| lines.get(k).map_or([[0.; 3]; 2], |l| l.map(in_body))),
+            count: lines.len(),
+            tears,
+            upside_down: part == "bonnet",
+            node: frame,
+            extra: std::array::from_fn(|c| (0..3).map(|k| raw[k] * frame[k][c]).sum()),
+        }
+    });
+    Ok(Hung { spawn, descriptor: d, hinge, rest, shift, wind: faces_wind(part, nodes), ground })
 }
 
 /// 9A8490: the joint's shift for its place `rest`, which the dents move to

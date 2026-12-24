@@ -518,6 +518,11 @@ impl Track {
             None => Ok(Vec::new()),
         }
     }
+    /// The share of the way at which `start`→`end` first meets the road.
+    pub fn cut(&self, start: [f32; 4], end: [f32; 4]) -> Result<Option<f32>, grid_world::Error> {
+        let hit = self.query(start, end, &mut Cache::default())?.hit;
+        Ok(hit.map(|h| h.contact.fraction))
+    }
     pub fn query(
         &self,
         start: [f32; 4],

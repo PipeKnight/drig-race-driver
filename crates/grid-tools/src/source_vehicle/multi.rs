@@ -1789,6 +1789,11 @@ impl MultiRuntime {
         let _parts_timer = crate::perf::Timer::start(crate::perf::Stage::LooseParts);
         for i in 0..n {
             if self.retired[i].is_none() {
+                if let Some(props) = &self.props {
+                    let groups = &mut self.world.groups;
+                    let track = &self.cars[i].track;
+                    props.rest_on_road(&mut groups.bodies, &mut groups.joints, i, |a, b| track.cut(a, b))?;
+                }
                 let impacts = self.impacts(i);
                 let broken = (self.props.as_ref())
                     .map_or_else(Vec::new, |p| p.broken_hinges(&self.world.groups.joints, i));

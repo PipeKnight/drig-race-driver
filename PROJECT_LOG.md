@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1801](log/F1801.md) | 2026-12-25 | Hanging parts ride on the road as in the original |
 | [F1800](log/F1800.md) | 2026-12-25 | Tyre smoke is visible through the windscreen and blends on display values |
 | [F1799](log/F1799.md) | 2026-12-25 | Shibuya's sky beams blend on display values, as in the original |
 | [F1798](log/F1798.md) | 2026-12-24 | Phone display: buttons over the bars, FPS counter, cutout; collision sounds on Android; pale tyre walls and the brightness dips |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1744](log/F1744.md) | 2026-12-23 | One look for all menu lists and button pictures |
 | [F1743](log/F1743.md) | 2026-12-23 | Reuse the filtered daylight sky on Linux, Le Mans and night tracks |
 | [F1742](log/F1742.md) | 2026-12-23 | Sounds of the race intro and the Demolition Derby intro |
-| [F1741](log/F1741.md) | 2026-12-23 | Sounds of the screens after a career event, the starter in a replay |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

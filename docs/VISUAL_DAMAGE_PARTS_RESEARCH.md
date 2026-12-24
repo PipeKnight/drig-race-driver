@@ -231,11 +231,11 @@ its own on a world joint to the car, the joint class ported in `grid_world::join
 **Body** (9DB0E0, 9D9F80). The same rounded box as a detached part's, with another density:
 
 - 0.6 for the bonnet, the bumper corners, the wings, the canopies and a front door whose hinge is
-  tilted (|axis.y| < 0.8). Their shape has collision off (byte +0x15 = 0), so they only swing.
-- 60 for the other doors, the boot, `bumper_bm`, the exhausts and the mirrors. They collide with the
-  world and with other cars, but not with their own car while the joint holds: B38D80 skips a pair
-  that an unbroken joint joins directly. Two loose parts of one car do collide; not in the port
-  (AUTHORED): their boxes overlap at rest, and the two exhausts of a car turned each other round.
+  tilted (|axis.y| < 0.8).
+- 60 for the other doors, the boot, `bumper_bm`, the exhausts and the mirrors.
+- None of them collides with anything while it hangs. 9A87B0 clears its shape descriptor's word +0x84
+  for a loose part, which A72CF0 passes on as descriptor byte +0x69 and ABC7D0 stores in shape byte
+  +0x15 (0: no pair). What keeps some of them above the road is the next paragraph.
 - The mass cap (car +15A0 × 0.015), damping and air resistance are the detached part's. The body
   starts with the car's velocity at its place and the car's angular velocity.
 - A loose `bumper_bm` is sphericalised by 0.8 with half its width as the radius.
@@ -276,6 +276,33 @@ against the part, so a door's [0, 1] opens outward.
 - **Every tick** (9A8490 → AEF750) the joint's place on the car follows the dents, as the last column
   says.
 
+**Lines to the road** (9D7FE0, from 9ED8E0 for every part record of a car; [D] and [V] live). 9D9F80
+gives some hanging parts lines in the part node's space, from the hinge to the free edge (record
++0x270, 0x20 bytes each, count +0x2D4, a speed at +0x2D0):
+
+| part | made by | lines | speed (m/s) |
+| --- | --- | --- | --- |
+| `bumper_bm` | 9A9960 | the lower edge at mid depth, from the end it hangs on to the other | 10000 |
+| bonnet | 9A9B00 | both sides at mid height, from the smallest to the largest z | 10000 |
+| doors | 9A9DD0 | three at mid width (top, middle, bottom), from the largest to the smallest z | 1 |
+| exhausts | 9A9780 | one at mid width, from the top at the largest z to the bottom at the smallest | 10000 |
+
+- Each line is cast from its place on the part's present pose (A71F40 on layer 9 and the road query
+  96B7F0, the nearer hit). The bonnet's count only while the part's y axis points down.
+- With a hit, the part's pose becomes the interpolation from its rest pose on the car (its attached
+  matrix, moved by 9A8490's dents) to its present pose, at the smallest hit fraction of its lines: a
+  quaternion slerp and a linear interpolation of the node's origin. Its angular velocity becomes the
+  car's and its linear velocity the car's at the node's origin (A697C0). So the free edge ends on the
+  road and nothing pushes or rubs: there is no contact, no bounce and no friction.
+- If the part moves back towards its rest place faster than the speed in the table while the line's end
+  is more than 0.3 m from it, 9D7FE0 returns 1 and the part detaches (9AB790 state 4). Only a door can.
+- With a contact callback the hit is reported as an impact (point, normal, sliding speed times the
+  part's mass) for sounds and effects.
+- Live check (private capture of 24 December 2026, Lacetti at Long Beach, two runs with a hanging `bumper_bm`, two with
+  a loose bonnet): between the end of one step and the start of the next the bumper is moved up by more
+  than 1 mm in 61 and 66 % of the steps (median 1.3 and 1.5 mm); the bonnet in 1 % and the cars in none. The
+  bumper turns about its hinge axis only: about 8.5 degrees each about y and z, 0.5 about x.
+
 **Timer** (9FF4F0). A loose part comes off after more than 5 s in a row above a speed (car +0x1648):
 32 m/s for `bumper_bm`, 5 m/s for a mirror. At or below that speed the time starts again. No other
 part has a timer; the port gives one to the bonnet (AUTHORED, below). A loose part whose joint broke (joint +0x48) detaches. A part that detaches while
@@ -291,6 +318,10 @@ the road (`carry_loose`). `loose_parts::Parts::step_loose` is the timer pass. Th
 middle bumper comes from the tick's zone bits, so a replay repeats it. grid-app draws a loose part at
 its body, and replays record that frame.
 
+- `PropWorld::rest_on_road` (F1801) is 9D7FE0, after each committed step and before the hinge and
+  latch checks; `loose_hinge::Ground` holds the lines. It asks the road only (`Track::cut`): the
+  boundary sheet and the route's props, which layer 9 also meets, are not asked, and the impact report
+  to the sounds is not ported (backlog rows 680 and 681).
 - AUTHORED (F1797, owner's decision of 24 December 2026): the headwind lifts a loose bonnet whose middle lies ahead of
   its hinge (`loose_hinge::faces_wind`, `PropWorld::lift_lids`), and it tears off after more than 5 s in a row above
   32 m/s. The original has only the body's own drag at the part's middle, 0.01 x mass x v^2 per axis, which presses a
@@ -298,9 +329,7 @@ its body, and replays record that frame.
 - On the Lacetti every part stays within 0.03 rad of its range while the car accelerates and turns.
   The rear bumper corners reach 0.23 instead of 0.14 and sag 5 cm: their node lies on the car's
   centre line, 0.75 m from the part, and the solver's passes do not carry that lever fully. The
-  middle bumper, which hangs from one end, turns up to 0.07 rad off its axis. The port
-  keeps this, since the joint, the limits and the pivot are the original's; whether the original sags
-  as much is not measured.
+  original shows the same: 0.10 to 0.25 rad in the capture above.
 
 **Latching again** [D] (F1738). 9FF4F0 adds the tick to each part record's
 timer (+0x5C). For parts 0x16..0x19 (the four doors) in state 2 with a body it compares the
