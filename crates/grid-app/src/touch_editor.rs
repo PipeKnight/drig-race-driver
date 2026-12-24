@@ -10,10 +10,12 @@ use crate::input::Actions;
 use crate::menu_panel::{colour, u};
 use crate::pause_menu::{Nav, Repeat, nav};
 use crate::text_layers::TextLayer;
+use crate::touch_art::{self, ButtonArt};
 use crate::touch_controls::{Mobile, Rect, Steering};
 use crate::touch_layout::{Changes, Editor, OPACITY, Placed, SIZE};
 use bevy::input::touch::Touches;
 use bevy::prelude::*;
+use bevy::ui_render::prelude::MaterialNode;
 use bevy::window::{PrimaryWindow, WindowFocused};
 use std::ops::RangeInclusive;
 
@@ -345,7 +347,7 @@ fn run(
     }
 }
 
-const EDGE: Color = Color::srgba(1., 1., 1., 0.35);
+const EDGE: Color = Color::srgba(1., 1., 1., 0.16);
 const OVERLAP: Color = Color::srgb(0.9, 0.25, 0.15);
 
 /// The most driving buttons a layout has.
@@ -356,8 +358,8 @@ struct Root;
 
 #[derive(Component, Clone, Copy, PartialEq)]
 enum Piece {
+    /// The area that takes the finger; its picture is a `ZoneArt`.
     Zone(usize),
-    ZoneText(usize),
     Panel,
     Title,
     /// Beside the title: the button before and the next one.
@@ -371,7 +373,16 @@ enum Piece {
 }
 
 /// Spawns the editor hidden. Above the settings pages, below the loading picture.
-fn spawn(mut commands: Commands, camera: Query<Entity, With<crate::ViewerCamera>>, mut done: Local<bool>) {
+/// The picture in the zone of this number.
+#[derive(Component)]
+struct ZoneArt(usize);
+
+fn spawn(
+    mut commands: Commands,
+    camera: Query<Entity, With<crate::ViewerCamera>>,
+    mut arts: Option<ResMut<Assets<ButtonArt>>>,
+    mut done: Local<bool>,
+) {
     let Some(camera) = camera.iter().next().filter(|_| !*done) else { return };
     *done = true;
     let text = |piece, size: f32, tint| {
@@ -392,7 +403,7 @@ fn spawn(mut commands: Commands, camera: Query<Entity, With<crate::ViewerCamera>
         .spawn((Root, full, BackgroundColor(colour::VEIL), Visibility::Hidden, TextLayer::Editor, GlobalZIndex(crate::transition::BARS_Z + 2), UiTargetCamera(camera)))
         .with_children(|root| {
             for i in 0..ZONES {
-                root.spawn((
+                let mut zone = root.spawn((
                     Piece::Zone(i),
                     Node {
                         position_type: PositionType::Absolute,
@@ -401,10 +412,12 @@ fn spawn(mut commands: Commands, camera: Query<Entity, With<crate::ViewerCamera>
                         align_items: AlignItems::Center,
                         ..default()
                     },
-                    BackgroundColor(Color::NONE),
                     BorderColor::all(EDGE),
-                ))
-                .with_child(text(Piece::ZoneText(i), 22., Color::WHITE));
+                ));
+                if let Some(arts) = &mut arts {
+                    let art = ButtonArt::new(touch_art::Icon::Pause, 0., 0., 1.);
+                    zone.with_child((ZoneArt(i), Node::default(), MaterialNode(arts.add(art))));
+                }
             }
             root.spawn((
                 Piece::Panel,
@@ -470,15 +483,12 @@ fn draw(
                 let Rect { x0, y0, x1, y1 } = p.zone.rect;
                 (new.left, new.top) = (percent(x0 * 100.), percent(y0 * 100.));
                 (new.width, new.height) = (percent((x1 - x0) * 100.), percent((y1 - y0) * 100.));
-                let round = p.zone.button == crate::touch_controls::Button::Stick;
-                new.border_radius = if round { BorderRadius::MAX } else { BorderRadius::ZERO };
-                tint = Some(p.faded(Color::srgba(1., 1., 1., 0.10)));
                 let edge = if screen.editor.is_chosen(p) {
                     colour::CHOSEN
                 } else if screen.editor.overlaps(p) {
                     OVERLAP
                 } else {
-                    p.faded(EDGE)
+                    EDGE
                 };
                 if let Some(mut border) = border {
                     border.set_if_neq(BorderColor::all(edge));
@@ -497,10 +507,6 @@ fn draw(
     let on = |row: usize| if row == screen.row { colour::CHOSEN_TEXT } else { colour::TEXT };
     for (piece, mut text, mut font, mut tint) in &mut texts {
         let (words, shade) = match *piece {
-            Piece::ZoneText(i) => match shown.get(i) {
-                Some(p) => (label(p).to_string(), p.faded(Color::srgba(1., 1., 1., 0.75))),
-                None => continue,
-            },
             Piece::Title => (screen.title(), on(0)),
             Piece::Arrow(i) => (["<", ">"][i].into(), if screen.row == 0 { colour::CHOSEN_TEXT } else { colour::CHOSEN }),
             Piece::Hint => (screen.hint().to_string(), colour::TEXT),
@@ -514,8 +520,7 @@ fn draw(
             _ => continue,
         };
         // As on the settings pages: the original's faces in capitals, sentences as they are.
-        let zone = matches!(piece, Piece::ZoneText(_));
-        let fonts = fonts.as_deref().filter(|_| !zone);
+        let fonts = fonts.as_deref();
         let words = if fonts.is_some() && *piece != Piece::Hint { words.to_uppercase() } else { words };
         let face = fonts.map(|f| if *piece == Piece::Title { &f.title } else { &f.text }).filter(|f| f.covers(&words));
         let source = face.map_or_else(FontSource::default, |f| FontSource::Handle(f.font.clone()));
@@ -529,9 +534,25 @@ fn draw(
     }
 }
 
+/// The pictures of the buttons in the editor, none of them pressed.
+fn draw_arts(
+    front: Res<FrontEnd>,
+    arts: Option<ResMut<Assets<ButtonArt>>>,
+    mut pictures: Query<(&ZoneArt, &mut Node, &MaterialNode<ButtonArt>)>,
+) {
+    let (Some(screen), Some(mut arts)) = (&front.layout_editor, arts) else { return };
+    let shown = screen.editor.shown();
+    for (art, mut node, picture) in &mut pictures {
+        let Some(p) = shown.get(art.0) else { continue };
+        node.set_if_neq(touch_art::fit(p.zone.button));
+        touch_art::show(&mut arts, &picture.0, ButtonArt::new(touch_art::icon(p.zone.button), 0., 0., p.opacity));
+    }
+}
+
 /// Call once per app that has PC Settings.
 pub fn install(app: &mut App) {
-    app.add_message::<WindowFocused>().add_systems(Update, (spawn, run.after(crate::front_end::update).after(crate::front_end::options_update), draw).chain());
+    touch_art::install(app);
+    app.add_message::<WindowFocused>().add_systems(Update, (spawn, run.after(crate::front_end::update).after(crate::front_end::options_update), draw, draw_arts).chain());
 }
 
 #[cfg(test)]

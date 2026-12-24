@@ -83,7 +83,7 @@ The default build (no switch) is unchanged and packages no game data. Gradle kee
 - **Menu start on the bundle's event (F451):** `settings.ini`'s saved `[event]` (the last Continue) overrode the drift bundle's `event.ini`, so after an earlier APK the menu opened on the Donington Race. The menu now starts on `event.ini`'s `[event]` when that file is newer than `event-menu.ini` (the last menu profile), that is once after each install; after a Continue the owner's choice is remembered again (unit test `a_newer_bundled_event_ini_sets_the_starting_choice`).
 - **Black screen after Continue (F445):** the race's set-up before its window draws took minutes. Building the Nürburgring's 961 breakable props (11,962 pieces) asked `scene::read_renderable_draws` once per piece, and each call scanned the whole object library (262 s on the desktop i7, in a run with other builds; far longer on the phone, so it looked like a hang). `scene::Renderables` builds the tables once; the set-up of the 8-car drift battle now takes about 25 s on the desktop [V: timestamped run on the bundle's data, same `dynamic_props breakables=961 drawn_pieces=11962` line; asset test `renderables_match_one_scan_per_id_on_the_nurburgring_objects` compares every node id with the old scan]. The screen is still black during set-up (no loading screen); on the phone expect up to about a minute [I].
 - Phone layout [V desktop render, 914 × 411]: the Drift Battle score panel (`Total … ×multiplier`) sits at the top centre over the II and CENTRE zones (the zones are drawn under the HUD; both still respond to a tap there). The FPS counter moved to the right edge under the race position so it no longer covers the score.
-- Drifting by touch: hold GAS with the right thumb, steer by tilting, and pull the car sideways with a tap or hold of HAND (left thumb, next to the left BRAKE); BRAKE shifts weight forward before a corner. HAND is the original Hand Brake action (record handbrake > 0.5), so it acts exactly like Space or the pad's B. The manual gearbox's GEAR ± zones appear above GAS if Driver Aids sets it.
+- Drifting by touch: hold GAS with the right thumb, steer by tilting, and pull the car sideways with a tap or hold of HAND (left thumb, next to BRAKE); BRAKE shifts weight forward before a corner. HAND is the original Hand Brake action (record handbrake > 0.5), so it acts exactly like Space or the pad's B. The manual gearbox's GEAR ± zones appear beside GAS if Driver Aids sets it.
 
 ### Bundle file list (F608)
 
@@ -304,27 +304,29 @@ Drag and stick reach the game like a pad's stick, so its dead zone and saturatio
 
 **Holding the phone for tilt.** Landscape, screen towards you, like a steering wheel. Turn it clockwise to steer right. Leaning it back or forward does not steer. The neutral angle is taken from the first sensor reading, and again whenever you tap **CENTRE**; hold the phone the way you want "straight" and tap it.
 
-**Screen zones** (fractions of the screen; the race HUD draws on top of them):
+**Screen zones** (fractions of the screen; the race HUD keeps clear of the drawn buttons, docs/RACE_HUD.md section 6.9):
 
 | Zone | Where | Action |
 |---|---|---|
 | GAS | bottom right, 17 % × 50 % | Accelerate, 0.2 to 1 by the finger's height |
-| BRAKE | left of GAS, 14 % × 50 %; with tilt also bottom left, 17 % × 50 % | Brake, 0.2 to 1 by the finger's height |
-| HAND | with tilt right of the left BRAKE, otherwise left of the BRAKE beside GAS | Hand Brake, held |
-| GEAR + / GEAR − | above GAS and the BRAKE beside it, only with the manual gearbox | Gear Up / Gear Down, one shift per tap |
-| II | top centre | Pause (opens the pause menu; in the menu it goes back one step) |
-| CENTRE | left of II, only with tilt | re-centre the tilt neutral |
-| VIEW / LOOK | bottom centre; without tilt VIEW is left of II | Change View; Look Back while held |
+| BRAKE | left of GAS, 14 % × 50 %; with tilt bottom left instead, 17 % × 50 % (until 24 December 2026 tilt had both; a layout saved then still loads) | Brake, 0.2 to 1 by the finger's height |
+| HAND | with tilt right of BRAKE, otherwise left of the BRAKE beside GAS | Hand Brake, held |
+| GEAR + / GEAR − | with tilt beside GAS, otherwise above HAND; only with the manual gearbox | Gear Up / Gear Down, one shift per tap |
+| II | at the top, right of the middle, which belongs to the HUD's messages | Pause (opens the pause menu; in the menu it goes back one step) |
+| CENTRE | at the top, left of the middle, only with tilt | re-centre the tilt neutral |
+| VIEW / LOOK | bottom centre; without tilt VIEW is at the top, left of the middle | Change View; Look Back while held |
 
 **Pedals** (row 587, `touch_fingers.rs`; the rules follow the touch controls of GT3 Revisited, no code of theirs is used):
 
-- The higher the finger on a pedal, the more force: 0.2 at its bottom edge, full from the top fifth up. The bar in the pedal shows the force. It reaches the game like a pad's trigger.
+- The higher the finger on a pedal, the more force: 0.2 at its bottom edge, full from the top fifth up. The pedal fills up with the force. It reaches the game like a pad's trigger.
 - A quick tap (lifted within 0.2 s) gives full force for 0.15 s.
 - A thumb slides from GAS to the BRAKE beside it and back without lifting. A finger that slips off a pedal's edge onto no other zone keeps the pedal.
 - Two fingers can press gas and brake together; of two fingers on one pedal the stronger one counts.
 - Everything is let go when a touch is cancelled, at pause, when a gamepad takes over, and when the app loses the focus (Bevy itself keeps such touches).
 
-A thin bar above LOOK shows the steering of tilt and drag; the stick's knob shows its own. While the pause menu, the post-race screens or a replay own the input, the driving zones are hidden and the menu zones appear at the side edges: UP/DOWN and `<`/`>` on the left, OK and BACK on the right (BACK also leaves a replay). The phone's system Back key is a second Escape (`input::ANDROID_BACK`, F1027): `MainActivity.dispatchKeyEvent` hands Back and a keyboard's Escape from every non-pad device to `PadBridge.systemKey`, which sends them to android_pad.rs as keyboard keys (GameActivity's text input listener `gti.InputConnection` takes key events before winit, so they never arrived; a press and release inside one frame are spread over two frames for the per-frame action sample); with predictive back (default for targetSdk 36 from Android 16, no key event) an `OnBackInvokedCallback` does the same [I: not tried, the phone runs Android 13]. In the race it opens the pause menu, in every menu screen it goes back one step, in the event menu it opens Exit Game, whose Yes closes the game and removes it from the recent-apps list. A finger can slide from one zone to another; the zone under it counts each frame. A finger that is down when the layer changes (OK resumes the race, II pauses it) is ignored until lifted, so OK does not turn into GAS. At most 8 touches count (Bevy issue #16798).
+**Pictures** (row new-touch-buttons-drawn-like-gt3-rev-3f8b, `touch_art.rs`, `touch_art.wgsl`). The buttons have icons, not words: two pedals, the brake warning lamp for the hand brake, a camera, a mirror, pause, gears and arrows. The design follows GT3 Revisited; its overlay is drawn by code without image files, and ours is our own drawing. One small shader node per button draws body, rim, icon and force from distances, so it is sharp at any size; it blends only the button's own rectangle, which is smaller than the zone that takes the finger. A pressed button lights up at once and fades in about 0.15 s, so a short tap is seen. The pedals are more see-through than the small buttons, and their green and red are muted. `Mobile::buttons` gives the drawn rectangles to the race HUD. `GRID_TOUCH_FINGERS=x:y:x2:y2,...` holds fingers down on a desktop for pictures (developer builds).
+
+Dragging shows its way to full lock as a slider under the thumb, and a double arrow at rest; tilt has a bar above VIEW and LOOK; the stick's knob is under the thumb. While the pause menu, the post-race screens or a replay own the input, the driving zones are hidden and the menu zones appear at the side edges: UP/DOWN and `<`/`>` on the left, OK and BACK on the right (BACK also leaves a replay). The phone's system Back key is a second Escape (`input::ANDROID_BACK`, F1027): `MainActivity.dispatchKeyEvent` hands Back and a keyboard's Escape from every non-pad device to `PadBridge.systemKey`, which sends them to android_pad.rs as keyboard keys (GameActivity's text input listener `gti.InputConnection` takes key events before winit, so they never arrived; a press and release inside one frame are spread over two frames for the per-frame action sample); with predictive back (default for targetSdk 36 from Android 16, no key event) an `OnBackInvokedCallback` does the same [I: not tried, the phone runs Android 13]. In the race it opens the pause menu, in every menu screen it goes back one step, in the event menu it opens Exit Game, whose Yes closes the game and removes it from the recent-apps list. A finger can slide from one zone to another; the zone under it counts each frame. A finger that is down when the layer changes (OK resumes the race, II pauses it) is ignored until lifted, so OK does not turn into GAS. At most 8 touches count (Bevy issue #16798).
 
 **Settings** (`[input]` section of `settings.ini`, docs/SETTINGS.md):
 

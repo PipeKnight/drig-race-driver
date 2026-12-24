@@ -42,7 +42,7 @@ fn spawn(
                 right: px(RIGHT),
                 flex_direction: FlexDirection::Column,
                 padding: UiRect::all(px(PADDING)),
-                row_gap: px(2.),
+                row_gap: px(ROW_GAP),
                 ..default()
             },
             BackgroundColor(Color::srgba(0.025, 0.04, 0.065, 0.85)),
@@ -78,19 +78,28 @@ fn colour(stage: f32) -> Color {
 
 /// The panel's distances from the right and the bottom edge, its padding and
 /// its text size at 100 %.
-const RIGHT: f32 = 18.;
-const BOTTOM: f32 = 200.;
+pub const RIGHT: f32 = 18.;
+pub const BOTTOM: f32 = 200.;
 const PADDING: f32 = 10.;
 const TEXT: f32 = 18.;
+const ROW_GAP: f32 = 2.;
+/// Its size at 100 %: the default font is 0.6 of its size wide and its lines
+/// are 1.2 high; SUSPENSION is the longest word.
+pub const WIDTH: f32 = 10. * 0.6 * TEXT + 2. * PADDING;
+pub const HEIGHT: f32 = ICONS.len() as f32 * (1.2 * TEXT + ROW_GAP) - ROW_GAP + 2. * PADDING;
+/// With touch controls these are for a window of this height (touch_controls'
+/// `ui_scale`), and the panel keeps its share of a larger one.
+pub const WINDOW: f32 = 720.;
 
-/// Keeps the panel beside the dial at the player's HUD size and margins.
+/// Keeps the panel in its place (hud_layout.rs) at the player's HUD size.
 fn arrange(
     places: Option<Res<crate::hud_layout::Places>>,
+    mobile: Option<Res<crate::touch_controls::Mobile>>,
     mut panel: Query<(&mut Node, &ComputedUiTargetCamera), With<DamagePanel>>,
     cameras: Query<&Camera>,
     scale: Option<Res<UiScale>>,
     mut texts: Query<&mut TextFont, With<DamageIcon>>,
-    mut last: Local<Option<(crate::hud_layout::Places, Vec2)>>,
+    mut last: Local<Option<(crate::hud_layout::Places, Vec2, f32)>>,
 ) {
     let (Some(places), Ok((mut node, target))) = (places, panel.single_mut()) else {
         return;
@@ -99,16 +108,17 @@ fn arrange(
         return;
     };
     let size = size / scale.map_or(1., |s| s.0);
-    if *last == Some((*places, size)) {
+    let unit = if mobile.is_some_and(|m| !m.pad) { size.y / WINDOW } else { 1. };
+    if *last == Some((*places, size, unit)) {
         return;
     }
-    *last = Some((*places, size));
+    *last = Some((*places, size, unit));
     use crate::hud_layout::Group;
-    let at = places.corner_distances(Group::Dial, RIGHT, BOTTOM, size);
-    let grown = places.0[Group::Dial as usize].scale;
+    let at = places.corner_distances(Group::Damage, RIGHT * unit, BOTTOM * unit, size);
+    let grown = places.0[Group::Damage as usize].scale * unit;
     (node.right, node.bottom) = (px(at.x), px(at.y));
     node.padding = UiRect::all(px(PADDING * grown));
-    node.row_gap = px(2. * grown);
+    node.row_gap = px(ROW_GAP * grown);
     for mut font in &mut texts {
         font.font_size = FontSize::Px(TEXT * grown);
     }

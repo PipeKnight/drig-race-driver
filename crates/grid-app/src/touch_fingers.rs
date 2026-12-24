@@ -137,6 +137,15 @@ impl Fingers {
         self.steer
     }
 
+    /// The thumb that steers by dragging: where straight ahead is, its place
+    /// from there (-1 to 1 is full lock) and the way to full lock, a share of
+    /// the window's width.
+    pub fn drag(&self) -> Option<((f32, f32), f32, f32)> {
+        let way = DRAG_RANGE * self.feel.way();
+        let thumb = self.fingers.iter().find(|f| f.zone.is_some_and(|zone| zone.button == Button::DragArea))?;
+        Some((thumb.start, (thumb.at.0 - thumb.start.0) / way, way))
+    }
+
     /// Lets go of everything: focus loss, pause, a gamepad that takes over.
     pub fn clear(&mut self) {
         *self = Self::new(self.feel);
@@ -228,7 +237,7 @@ mod tests {
     }
 
     fn drive() -> Vec<Zone> {
-        zones(Steering::Tilt(Default::default()))
+        zones(Steering::Drag)
     }
 
     fn zones(steering: Steering) -> Vec<Zone> {
@@ -251,6 +260,22 @@ mod tests {
         near(steer(0.68, 0.75), 0.5);
         fingers.step(&[], &[at(1, (0.68, 0.75))], &zones, DT);
         near(fingers.steer(), 0.);
+    }
+
+    /// The picture under the thumb: its middle follows past full lock.
+    #[test]
+    fn the_drag_shows_where_the_thumb_is() {
+        let (mut fingers, zones) = (Fingers::default(), zones(Steering::Drag));
+        assert_eq!(fingers.drag(), None);
+        fingers.step(&[at(1, (0.2, 0.7))], &[], &zones, 0.01);
+        assert_eq!(fingers.drag(), Some(((0.2, 0.7), 0., DRAG_RANGE)));
+        fingers.step(&[Touch { new: false, ..at(1, (0.2 + 1.5 * DRAG_RANGE, 0.75)) }], &[], &zones, 0.01);
+        let ((x, y), value, _) = fingers.drag().unwrap();
+        near(x, 0.2 + 0.5 * DRAG_RANGE);
+        near(value, 1.);
+        assert_eq!(y, 0.7);
+        fingers.step(&[], &[], &zones, 0.01);
+        assert_eq!(fingers.drag(), None);
     }
 
     #[test]
@@ -421,12 +446,12 @@ mod tests {
     fn a_tap_shorter_than_a_frame_presses_a_button_once() {
         let zones = drive();
         let mut fingers = Fingers::default();
-        let tap = Touch { new: true, ..at(1, (0.5, 0.05)) };
+        let tap = Touch { new: true, ..at(1, (0.62, 0.05)) };
         assert!(fingers.step(&[], &[tap], &zones, DT).down(Button::Pause));
         assert_eq!(fingers.step(&[], &[], &zones, DT), Held::default());
         // A longer one was seen while it was down and is not pressed again.
-        fingers.step(&[at(2, (0.5, 0.05))], &[], &zones, DT);
-        assert_eq!(fingers.step(&[], &[at(2, (0.5, 0.05))], &zones, DT), Held::default());
+        fingers.step(&[at(2, (0.62, 0.05))], &[], &zones, DT);
+        assert_eq!(fingers.step(&[], &[at(2, (0.62, 0.05))], &zones, DT), Held::default());
     }
 
     #[test]

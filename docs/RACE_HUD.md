@@ -1453,10 +1453,15 @@ nothing is moved: every vertex keeps its place.
   with something between the corner groups take less: at 16:9 138 % in a solo time trial (the
   countdown's box), 136 % in a touge (the penalties), 128 % in a drift event (the combo and the hint);
   at 5:4 a touge takes 102 % and a drift event 100 %.
-- With touch controls the minimap stands under the lap times and the dial under the names, both
-  above the highest button under them. Where the space between is too low, they shrink, and the upper
-  groups grow over 100 % only as long as that costs the lower ones nothing.
-- The text panel with the damaged parts, beside the dial, follows the dial (`damage_hud.rs`).
+- With touch controls the HUD gives way to the buttons as they are drawn (`Mobile::buttons`), also to
+  the ones the player moved. The upper groups shrink until no button lies on them. The minimap stands
+  under the lap times and the dial under the names, both above the highest button under them, and the
+  drift angle above the buttons in the middle. Where the space between is too low, they shrink, and
+  the upper groups grow over 100 % only as long as that costs the lower ones nothing. The countdown's
+  box and the list of damaged parts stand right of the minimap. If there is no room for all, first
+  the margins give way, then the size.
+- Without touch controls the list of damaged parts, beside the dial, follows the dial
+  (`damage_hud.rs`).
 
 **The size at 16:9 [D].** The ranges of the scene's own layout animation (`osd_layout`: `1.2`, `1.3`,
 `1.6`, `1.7`) hold only a sideways translation of the left and the right groups (160, 135, 53 and 0
@@ -1467,4 +1472,6 @@ rims of the dial and the minimap, the names and the lap block stand within 3 pix
 the layout data gives.
 
 Tests: `hud_layout.rs` runs every allowed combination in every kind of event at 5:4, 4:3, 16:10, 16:9,
-20:9 and 21:9 for the screen edges and for overlaps, and the phone arrangement above a set of buttons.
+20:9 and 21:9 for the screen edges and for overlaps. `no_touch_button_and_no_group_lies_on_another` does
+the same with the touch buttons of every way to steer, for both hands and both gearboxes, at 4:3, 16:9,
+19.5:9 and 20:9.

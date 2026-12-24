@@ -4,7 +4,6 @@
 //! logic: `touch_controls` shows and presses what `placed` returns, and the
 //! editor changes it through `Editor`. AUTHORED, like the layout itself.
 use crate::touch_controls::{Button, Layer, Rect, Steering, Zone, layout};
-use bevy::color::{Alpha, Color};
 use std::fmt;
 use std::ops::RangeInclusive;
 
@@ -133,13 +132,6 @@ pub struct Placed {
     home: (f32, f32),
 }
 
-impl Placed {
-    /// A colour of the standard layout at this button's opacity.
-    pub fn faded(&self, colour: Color) -> Color {
-        colour.with_alpha((colour.alpha() * self.opacity).min(1.))
-    }
-}
-
 fn middle(r: &Rect) -> (f32, f32) {
     ((r.x0 + r.x1) / 2., (r.y0 + r.y1) / 2.)
 }
@@ -165,7 +157,6 @@ pub fn placed(steering: Steering, changes: &Changes, mirrored: bool) -> Vec<Plac
             (zones[left].rect, zones[right].rect) = (zones[right].rect, zones[left].rect);
         }
     }
-    let mut brakes = 0;
     let mut placed: Vec<Placed> = zones
         .into_iter()
         .map(|mut zone| {
@@ -174,9 +165,10 @@ pub fn placed(steering: Steering, changes: &Changes, mirrored: bool) -> Vec<Plac
                 return Placed { zone, opacity: 1., name: "", home };
             }
             let mut name = name(zone.button);
-            if zone.button == Button::Brake {
-                brakes += 1;
-                name = if brakes == 1 { "brake" } else { "brake2" };
+            if zone.button == Button::Brake && matches!(steering, Steering::Tilt(_)) {
+                // The left thumb's brake kept this name when tilt steering had
+                // another one beside GAS, so a saved layout still fits it.
+                name = "brake2";
             }
             let change = changes.get((mode(steering), name));
             let x = f32::from(if mirrored { -change.x } else { change.x }) / 1000.;
@@ -389,6 +381,18 @@ mod tests {
         for wrong in ["gas:0:0:100:100", "drag.gas:0:0:100", "drag.wheel:0:0:100:100", "drag.gas:0:0:300:100", "drag.gas:2000:0:100:100", "x"] {
             assert!(Changes::parse(wrong).is_err(), "{wrong}");
         }
+    }
+
+    /// Tilt steering once had a second brake beside GAS.
+    #[test]
+    fn a_layout_saved_with_two_brakes_still_loads() {
+        let saved = "tilt.brake:-50:0:120:100/tilt.brake2:30:-40:100:80";
+        let changes = Changes::parse(saved).unwrap();
+        assert_eq!(changes.to_string(), saved);
+        let brakes: Vec<_> = placed(ALL[0], &changes, false).into_iter().filter(|p| p.zone.button == Button::Brake).collect();
+        assert_eq!(brakes.len(), 1);
+        near(brakes[0].zone.rect, Rect { x0: 0.03, y0: 0.46, x1: 0.2, y1: 0.96 });
+        assert_eq!(brakes[0].opacity, 0.8);
     }
 
     #[test]

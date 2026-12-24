@@ -9,10 +9,12 @@
 //! mouse button is a finger too; only the tilt sensor is Android-only
 //! (`android_sensor.rs`).
 use crate::tilt::{self, Tilt};
-use crate::touch_fingers::{Feel, Fingers, Held, STICK_REACH, Touch};
+use crate::touch_art::{self, ButtonArt, Icon};
+use crate::touch_fingers::{Feel, Fingers, Held, Touch};
 use crate::touch_layout::{Changes, Placed, placed};
 use bevy::input::{InputSystems, touch::Touches};
 use bevy::prelude::*;
+use bevy::ui_render::prelude::MaterialNode;
 use bevy::window::{PrimaryWindow, WindowFocused};
 use std::sync::{Arc, Mutex};
 
@@ -107,12 +109,13 @@ pub struct Zone {
 }
 
 /// Every zone of a layout. AUTHORED for the thumbs on a landscape phone: gas in the
-/// bottom right corner (a 6.7-inch phone makes it about 25 x 34 mm) with the
-/// brake beside it, so that one thumb slides between them, and the gears above.
-/// With tilt the left thumb has a second brake and the handbrake; otherwise it
-/// steers, and the handbrake lies left of the brake. Small buttons (at least
-/// about 15 x 9.5 mm) at the top centre (the driving status panel covers the
-/// top left) and bottom centre. The race HUD (F353) draws on top of the zones.
+/// bottom right corner (a 6.7-inch phone makes it about 25 x 34 mm). With tilt
+/// the left thumb brakes and pulls the handbrake, and the gears lie beside the
+/// gas; otherwise the left thumb steers, the brake lies beside the gas, so that
+/// one thumb slides between them, then the gears over the handbrake. Small
+/// buttons (at least about 15 x 9.5 mm) at the bottom centre and at the top on
+/// both sides of the middle, where the race HUD has its messages. No button
+/// lies on the race HUD, whose lower corners move above them (hud_layout.rs).
 /// Menu zones sit at the side edges, clear of the centred pause menu.
 pub fn layout(steering: Steering) -> Vec<Zone> {
     use self::Button::*;
@@ -122,11 +125,8 @@ pub fn layout(steering: Steering) -> Vec<Zone> {
     let (z, menu) = (zone(Layer::Drive), zone(Layer::Menu));
     let mut zones = vec![
         z(Throttle, [0.83, 0.50, 1.00, 1.00], "GAS"),
-        z(Brake, [0.68, 0.50, 0.82, 1.00], "BRAKE"),
-        z(GearUp, [0.83, 0.26, 1.00, 0.48], "GEAR +"),
-        z(GearDown, [0.68, 0.26, 0.82, 0.48], "GEAR -"),
-        z(Pause, [0.45, 0.00, 0.55, 0.14], "II"),
-        menu(Pause, [0.45, 0.00, 0.55, 0.14], "II"),
+        z(Pause, [0.57, 0.00, 0.67, 0.14], "II"),
+        menu(Pause, [0.57, 0.00, 0.67, 0.14], "II"),
         menu(MenuUp, [0.00, 0.28, 0.12, 0.50], "UP"),
         menu(MenuDown, [0.00, 0.52, 0.12, 0.74], "DOWN"),
         menu(MenuLeft, [0.00, 0.78, 0.12, 1.00], "<"),
@@ -138,12 +138,17 @@ pub fn layout(steering: Steering) -> Vec<Zone> {
         zones.extend([
             z(Brake, [0.00, 0.50, 0.17, 1.00], "BRAKE"),
             z(Handbrake, [0.18, 0.74, 0.30, 1.00], "HAND"),
+            z(GearUp, [0.68, 0.51, 0.82, 0.75], "GEAR +"),
+            z(GearDown, [0.68, 0.76, 0.82, 1.00], "GEAR -"),
             z(Recentre, [0.33, 0.00, 0.43, 0.14], "CENTRE"),
             z(ChangeView, [0.39, 0.86, 0.49, 1.00], "VIEW"),
             z(LookBack, [0.51, 0.86, 0.61, 1.00], "LOOK"),
         ]);
     } else {
         zones.extend([
+            z(Brake, [0.68, 0.50, 0.82, 1.00], "BRAKE"),
+            z(GearUp, [0.55, 0.39, 0.67, 0.56], "GEAR +"),
+            z(GearDown, [0.55, 0.565, 0.67, 0.735], "GEAR -"),
             z(Handbrake, [0.55, 0.74, 0.67, 1.00], "HAND"),
             z(ChangeView, [0.33, 0.00, 0.43, 0.14], "VIEW"),
             z(LookBack, [0.44, 0.86, 0.54, 1.00], "LOOK"),
@@ -156,7 +161,7 @@ pub fn layout(steering: Steering) -> Vec<Zone> {
             z(SteerLeft, [0.00, 0.50, 0.135, 1.00], "<"),
             z(SteerRight, [0.145, 0.50, 0.28, 1.00], ">"),
         ]),
-        Steering::Stick => zones.push(z(Stick, [0.02, 0.46, 0.26, 0.99], "")),
+        Steering::Stick => zones.push(z(Stick, [0.02, 0.50, 0.26, 0.99], "")),
     }
     zones
 }
@@ -253,6 +258,20 @@ impl Mobile {
         }
     }
 
+    /// The driving buttons as they are drawn, in fractions of a window of this
+    /// width by height, y down, for the race HUD to keep clear of; none when
+    /// a gamepad has taken over. The same while a menu is open, so that the
+    /// HUD does not move then. The tilt steering's bar counts as one.
+    pub fn buttons(&self, window: f32) -> Vec<Rect> {
+        if self.pad {
+            return Vec::new();
+        }
+        let driving = |p: &&Placed| shown(&p.zone, Layer::Drive, self.manual);
+        let drawn = |p: &Placed| touch_art::place(p.zone.button, &p.zone.rect, window);
+        let bar = self.tilt.is_some().then_some(TILT_BAR);
+        self.placed.iter().filter(driving).map(drawn).chain(bar).collect()
+    }
+
     /// Bi-axis raw steering (tilt, drag or stick) for the action layer; `None`
     /// before the first tilt reading and while a gamepad has taken over.
     pub fn steer_raw(&self) -> Option<f32> {
@@ -288,6 +307,7 @@ fn update(
     time: Res<Time<Real>>,
     pads: Query<(), (With<crate::input::PlayerPad>, With<Gamepad>)>,
     covered: Option<Res<crate::text_layers::Covered>>,
+    mut driven: Local<f32>,
 ) {
     // Bevy keeps a touch that ends while another app is in front.
     let unfocused = focus.read().any(|event| !event.focused);
@@ -336,6 +356,9 @@ fn update(
             lifted.push(finger);
         }
     }
+    let dt = time.delta_secs();
+    *driven = if menu { 0. } else { *driven + dt };
+    down.extend(rehearsed(*driven, dt));
     let ids: Vec<u64> = down.iter().map(|t| t.id).collect();
     let changed = layer != mobile.layer || off_changed;
     lifted.retain(|t| !mobile.blocked.contains(&t.id));
@@ -351,7 +374,6 @@ fn update(
         d.runtime.assists.transmission == grid_tools::source_vehicle::assists::Transmission::Manual
     });
     mobile.previous = mobile.held;
-    let dt = time.delta_secs();
     let zones: Vec<Zone> = mobile.placed.iter().map(|p| p.zone).collect();
     let mut zones = live(&zones, mobile.layer, mobile.manual);
     // What is not drawn over a page (the pause button) takes no touch there.
@@ -368,6 +390,25 @@ fn update(
             log_line!("drive_tilt recentre neutral_deg={:?}", t.neutral());
         }
     }
+}
+
+/// Fingers for pictures and tests on a desktop, which has one mouse:
+/// `GRID_TOUCH_FINGERS=x:y:x2:y2,...` puts each finger down at `x:y` after
+/// five seconds of driving and holds it at `x2:y2` from then on.
+fn rehearsed(driven: f32, dt: f32) -> Vec<Touch> {
+    static FINGERS: std::sync::OnceLock<Vec<[f32; 4]>> = std::sync::OnceLock::new();
+    let fingers = FINGERS.get_or_init(|| {
+        let text = crate::dev::var("GRID_TOUCH_FINGERS").unwrap_or_default();
+        let numbers = |finger: &str| finger.split(':').filter_map(|n| n.parse().ok()).collect::<Vec<f32>>();
+        text.split(',').filter_map(|finger| numbers(finger).try_into().ok()).collect()
+    });
+    let since = driven - 5.;
+    if since < 0. {
+        return Vec::new();
+    }
+    let new = since < dt;
+    let place = |f: &[f32; 4]| if new { (f[0], f[1]) } else { (f[2], f[3]) };
+    fingers.iter().zip(1000..).map(|(f, id)| Touch { id, at: place(f), new }).collect()
 }
 
 /// The driving buttons go with the HUD. A menu's own buttons stay beside its
@@ -390,38 +431,31 @@ struct Drawn;
 #[derive(Component)]
 struct ZoneNode(usize);
 
-/// The part of a pedal that shows its force, rising from the bottom.
+/// The picture of a zone.
 #[derive(Component)]
-struct ZoneFill(usize);
+struct ZoneArt(usize);
 
-/// The mark that shows the steering, on the bar or as the stick's knob: its
-/// place in percent of its parent with straight wheels, and its way to full lock.
-#[derive(Component)]
-struct SteerMark {
-    rest: f32,
-    way: f32,
-}
-
+/// The tilt steering's bar.
 #[derive(Component)]
 struct SteerBar;
 
-const IDLE: Color = Color::srgba(1., 1., 1., 0.10);
-const HELD: Color = Color::srgba(1., 1., 1., 0.32);
-/// A zone nobody touches; the drag area takes much of the road's place, so
-/// only its edge shows.
-fn rest(button: Button) -> Color {
-    if button == Button::DragArea { Color::NONE } else { IDLE }
-}
+/// Drag steering: shows the way to full lock under the thumb while it steers.
+#[derive(Component)]
+struct DragSlider;
 
-const EDGE: Color = Color::srgba(1., 1., 1., 0.35);
-const MARK: Color = Color::srgba(1., 0.85, 0.2, 0.9);
+/// The height of the slider, a share of the window's.
+const SLIDER: f32 = 0.10;
+/// The tilt steering's bar: above VIEW and LOOK, clear of HAND.
+const TILT_BAR: Rect = Rect { x0: 0.39, y0: 0.79, x1: 0.61, y1: 0.84 };
 
 fn spawn(
     mut commands: Commands,
     camera: Query<Entity, With<crate::ViewerCamera>>,
     mut mobile: ResMut<Mobile>,
     drawn: Query<Entity, With<Drawn>>,
+    arts: Option<ResMut<Assets<ButtonArt>>>,
 ) {
+    let Some(mut arts) = arts else { return };
     let Some(camera) = camera.iter().next().filter(|_| !mobile.drawn) else {
         return;
     };
@@ -432,7 +466,6 @@ fn spawn(
     for (i, placed) in mobile.placed.iter().enumerate() {
         let zone = &placed.zone;
         let r = zone.rect;
-        let round = zone.button == Button::Stick;
         commands
             .spawn((
                 (Drawn, ZoneNode(i)),
@@ -443,135 +476,102 @@ fn spawn(
                     top: percent(r.y0 * 100.),
                     width: percent((r.x1 - r.x0) * 100.),
                     height: percent((r.y1 - r.y0) * 100.),
-                    border: UiRect::all(px(2.)),
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::Center,
-                    border_radius: if round { BorderRadius::MAX } else { BorderRadius::ZERO },
                     ..default()
                 },
-                BackgroundColor(placed.faded(rest(zone.button))),
-                BorderColor::all(placed.faded(EDGE)),
                 // Below the race HUD and the pause menu.
                 GlobalZIndex(-1),
                 Visibility::Hidden,
                 UiTargetCamera(camera),
             ))
-            .with_children(|p| {
-                if matches!(zone.button, Button::Throttle | Button::Brake) {
-                    p.spawn((
-                        ZoneFill(i),
-                        Node {
-                            position_type: PositionType::Absolute,
-                            bottom: px(0.),
-                            width: percent(100.),
-                            height: percent(0.),
-                            ..default()
-                        },
-                        BackgroundColor(placed.faded(HELD)),
-                    ));
-                }
-                if round {
-                    let (size, way) = (24., 50. * STICK_REACH);
-                    p.spawn((
-                        SteerMark { rest: 50. - size / 2., way },
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: percent(50. - size / 2.),
-                            width: percent(size),
-                            aspect_ratio: Some(1.),
-                            border_radius: BorderRadius::MAX,
-                            ..default()
-                        },
-                        BackgroundColor(MARK),
-                    ));
-                }
-                p.spawn((
-                    Text::new(zone.label),
-                    TextFont {
-                        font_size: FontSize::Px(22.),
-                        ..default()
-                    },
-                    TextColor(placed.faded(Color::srgba(1., 1., 1., 0.75))),
-                ));
-            });
+            .with_child((
+                ZoneArt(i),
+                touch_art::fit(zone.button),
+                MaterialNode(arts.add(ButtonArt::new(touch_art::icon(zone.button), 0., 0., placed.opacity))),
+            ));
     }
-    if matches!(mobile.setup.steering, Steering::Tilt(_) | Steering::Drag) {
-        // A thin bar above LOOK with a marker for the steering, clear of HAND.
-        let (left, width) = if mobile.setup.steering == Steering::Drag { (43., 12.) } else { (39., 22.) };
-        let left = if mobile.setup.mirrored { 100. - left - width } else { left };
-        commands
-            .spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: percent(left),
-                    top: percent(82.),
-                    width: percent(width),
-                    height: percent(2.),
-                    ..default()
-                },
-                (Drawn, SteerBar),
-                crate::text_layers::TextLayer::Hud,
-                BackgroundColor(IDLE),
-                GlobalZIndex(-1),
-                UiTargetCamera(camera),
-            ))
-            .with_children(|p| {
-                p.spawn((
-                    SteerMark { rest: 49., way: 49. },
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: percent(49.),
-                        width: percent(2.),
-                        height: percent(100.),
-                        ..default()
-                    },
-                    BackgroundColor(MARK),
-                ));
-            });
+    let mut steering = |icon, node: Node| {
+        (
+            (Drawn, crate::text_layers::TextLayer::Hud),
+            Node { position_type: PositionType::Absolute, ..node },
+            MaterialNode(arts.add(ButtonArt::new(icon, 0., 1., 1.))),
+            GlobalZIndex(-1),
+            Visibility::Hidden,
+            UiTargetCamera(camera),
+        )
+    };
+    match mobile.setup.steering {
+        Steering::Tilt(_) => {
+            let Rect { x0, y0, x1, y1 } = TILT_BAR;
+            let node = Node {
+                left: percent(x0 * 100.),
+                top: percent(y0 * 100.),
+                width: percent((x1 - x0) * 100.),
+                height: percent((y1 - y0) * 100.),
+                ..default()
+            };
+            commands.spawn((SteerBar, steering(Icon::Tilt, node)));
+        }
+        Steering::Drag => {
+            commands.spawn((DragSlider, steering(Icon::Slider, Node { height: percent(SLIDER * 100.), ..default() })));
+        }
+        _ => {}
     }
 }
 
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn present(
     mobile: Res<Mobile>,
-    mut zones: Query<(&ZoneNode, &mut Visibility, &mut BackgroundColor)>,
-    mut fills: Query<(&ZoneFill, &mut Node), Without<SteerMark>>,
-    mut marks: Query<(&SteerMark, &mut Node)>,
-    mut bar: Query<&mut Visibility, (With<SteerBar>, Without<ZoneNode>)>,
+    arts: Option<ResMut<Assets<ButtonArt>>>,
+    time: Res<Time<Real>>,
+    window: Query<&Window, With<PrimaryWindow>>,
+    mut zones: Query<(&ZoneNode, &mut Visibility)>,
+    pictures: Query<(&ZoneArt, &MaterialNode<ButtonArt>)>,
+    mut bar: Query<(&MaterialNode<ButtonArt>, &mut Visibility), (With<SteerBar>, Without<ZoneNode>)>,
+    mut slider: Query<
+        (&MaterialNode<ButtonArt>, &mut Visibility, &mut Node),
+        (With<DragSlider>, Without<ZoneNode>, Without<SteerBar>),
+    >,
 ) {
-    let hidden = |show: bool| {
-        if show {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        }
-    };
-    for mut visibility in &mut bar {
-        visibility.set_if_neq(hidden(!mobile.off));
-    }
-    for (node, mut visibility, mut colour) in &mut zones {
+    let Some(mut arts) = arts else { return };
+    let visible = |show: bool| if show { Visibility::Inherited } else { Visibility::Hidden };
+    let drag = mobile.fingers.drag().filter(|_| !mobile.off);
+    for (node, mut visibility) in &mut zones {
         // The old zones of this frame may outlast a shorter new layout.
         let Some(placed) = mobile.placed.get(node.0) else { continue };
-        let zone = &placed.zone;
-        let show = !mobile.off && shown(zone, mobile.layer, mobile.manual);
-        visibility.set_if_neq(hidden(show));
-        // Pedals show their force and the steering areas their mark; lit up,
-        // a steering area would hide the road.
-        let own_mark = matches!(zone.button, Button::Throttle | Button::Brake) || zone.button.steers();
-        let held = show && !own_mark && mobile.held.down(zone.button);
-        colour.set_if_neq(BackgroundColor(placed.faded(if held { HELD } else { rest(zone.button) })));
+        visibility.set_if_neq(visible(!mobile.off && shown(&placed.zone, mobile.layer, mobile.manual)));
     }
-    for (fill, mut node) in &mut fills {
-        let Some(placed) = mobile.placed.get(fill.0) else { continue };
-        let height = percent(100. * mobile.held.value(placed.zone.button));
-        if node.height != height {
-            node.height = height;
-        }
+    for (art, picture) in &pictures {
+        let Some(placed) = mobile.placed.get(art.0) else { continue };
+        let button = placed.zone.button;
+        let value = match button {
+            Button::Throttle | Button::Brake => mobile.held.value(button),
+            Button::Stick => mobile.steer_shown(),
+            _ => 0.,
+        };
+        // The slider under the thumb takes the double arrow's place.
+        let opacity = if button == Button::DragArea && drag.is_some() { 0. } else { placed.opacity };
+        let glow = arts.get(&picture.0).map_or(0., |art| art.glow(mobile.held.down(button), time.delta_secs()));
+        touch_art::show(&mut arts, &picture.0, ButtonArt::new(touch_art::icon(button), value, glow, opacity));
     }
-    for (mark, mut node) in &mut marks {
-        let left = percent(mark.rest + mark.way * mobile.steer_shown());
-        if node.left != left {
-            node.left = left;
-        }
+    for (picture, mut visibility) in &mut bar {
+        visibility.set_if_neq(visible(!mobile.off));
+        touch_art::show(&mut arts, &picture.0, ButtonArt::new(Icon::Tilt, mobile.steer_shown(), 1., 1.));
+    }
+    for (picture, mut visibility, mut node) in &mut slider {
+        visibility.set_if_neq(visible(drag.is_some()));
+        let Some((middle, value, way)) = drag else { continue };
+        let area = mobile.placed.iter().find(|p| p.zone.button == Button::DragArea);
+        touch_art::show(&mut arts, &picture.0, ButtonArt::new(Icon::Slider, value, 1., area.map_or(1., |p| p.opacity)));
+        // The knob's middle reaches full lock, so its radius comes on top.
+        let aspect = window.iter().next().map_or(16. / 9., |w| w.width() / w.height().max(1.));
+        let width = 2. * way + SLIDER / aspect;
+        let mut new = node.clone();
+        new.left = percent((middle.0 - width / 2.) * 100.);
+        new.top = percent((middle.1 - SLIDER / 2.) * 100.);
+        new.width = percent(width * 100.);
+        node.set_if_neq(new);
     }
 }
 
@@ -610,6 +610,7 @@ fn ui_scale(
 pub fn install(app: &mut App, setup: Setup, pad_takeover: bool) {
     let mut mobile = Mobile::new(setup);
     mobile.pad_takeover = pad_takeover;
+    touch_art::install(app);
     app.insert_resource(mobile)
         .add_systems(
             PreUpdate,
@@ -681,12 +682,17 @@ mod tests {
         assert!(has(&menu, MenuBack) && has(&menu, Pause) && !has(&menu, Throttle));
     }
 
+    /// One brake: under the left thumb when that has nothing to steer, else
+    /// beside the gas, so that one thumb slides between them.
     #[test]
-    fn a_brake_lies_beside_the_gas_for_one_thumb() {
-        for drive in ALL.map(layout) {
+    fn there_is_one_brake_level_with_the_gas() {
+        for (steering, drive) in ALL.into_iter().zip(ALL.map(layout)) {
             let gas = drive.iter().find(|z| z.button == Button::Throttle).unwrap().rect;
-            assert!(drive.iter().any(|z| z.button == Button::Brake
-                && (gas.x0 - z.rect.x1).abs() < 0.02 && z.rect.y0 == gas.y0 && z.rect.y1 == gas.y1));
+            let brakes: Vec<_> = drive.iter().filter(|z| z.button == Button::Brake).map(|z| z.rect).collect();
+            let [brake] = brakes[..] else { panic!("{steering:?} {brakes:?}") };
+            assert!(brake.y0 == gas.y0 && brake.y1 == gas.y1);
+            let beside = if matches!(steering, Steering::Tilt(_)) { brake.x0 } else { gas.x0 - brake.x1 };
+            assert!((0. ..0.02).contains(&beside), "{steering:?} {brake:?}");
             let has = |button| drive.iter().any(|z| z.button == button);
             assert!(has(Button::Handbrake) && has(Button::LookBack) && has(Button::ChangeView));
         }
@@ -713,6 +719,28 @@ mod tests {
         assert!(!m.drawn && m.setup.steering == Steering::Drag);
         let gas = m.placed.iter().find(|p| p.zone.button == Button::Throttle).unwrap();
         assert!((gas.zone.rect.x1 - 0.9).abs() < 1e-3, "{gas:?}");
+    }
+
+    /// What the race HUD keeps clear of (hud_layout.rs tests that it does).
+    #[test]
+    fn the_pictures_lie_in_their_zones_and_apart() {
+        for (steering, mirrored) in ALL.into_iter().flat_map(|s| [(s, false), (s, true)]) {
+            let mut m = Mobile::new(Setup { mirrored, ..steering.into() });
+            m.manual = true;
+            for window in [4. / 3., 16. / 9., 20. / 9.] {
+                let buttons = m.buttons(window);
+                assert!(buttons.len() >= 9, "{steering:?}");
+                for (i, b) in buttons.iter().enumerate() {
+                    let inside = |r: &Rect| r.x0 <= b.x0 + 1e-4 && b.x1 <= r.x1 + 1e-4 && r.y0 <= b.y0 && b.y1 <= r.y1;
+                    assert!(*b == TILT_BAR || m.placed.iter().any(|p| inside(&p.zone.rect)), "{b:?}");
+                    for c in &buttons[i + 1..] {
+                        assert!(b.x1 <= c.x0 || c.x1 <= b.x0 || b.y1 <= c.y0 || c.y1 <= b.y0, "{steering:?} {b:?} {c:?}");
+                    }
+                }
+            }
+            m.pad = true;
+            assert!(m.buttons(2.).is_empty());
+        }
     }
 
     #[test]

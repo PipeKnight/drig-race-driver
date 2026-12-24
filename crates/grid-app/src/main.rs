@@ -289,6 +289,7 @@ mod surface_rgb;
 mod texture_upload;
 mod tilt;
 mod time_trial;
+mod touch_art;
 mod touch_controls;
 mod touch_editor;
 mod touch_fingers;
