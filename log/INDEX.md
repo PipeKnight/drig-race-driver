@@ -1679,6 +1679,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G511](G0511.md) | 2026-12-24 | Document the rejected cockpit exposure experiment and the missing original reference |
 | [G510](G0510.md) | 2026-12-24 | Restore road contact and reflections under the Metal sampler limit and check five tracks |
 | [G509](G0509.md) | 2026-12-24 | Plan platform checks for the frame cost changes in PR 126 |
 | [G508](G0508.md) | 2026-12-23 | Bound consecutive Metal presentation requests to the display clock |

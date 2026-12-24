@@ -532,3 +532,100 @@ This describes the observed D3D9 path. The relationship between those
 source material codes and the port's linear scene, fullscreen output,
 other weather or camera states, and visual parity still need matched
 evidence. This record does not change the display presets. See [G428](../log/G0428.md).
+
+### Cockpit exposure experiment (G511, row 655)
+
+**Rejected for normal play.** At the Shibuya start the trial turned a small
+lift into visible darkening. Washington already looked darker from the
+cockpit and the trial left that discrepancy intact. No rendering change
+ships with this report.
+
+#### What the measurements mean
+
+Each number is the median of the differences between matched exterior
+patches in two DRIG views, head camera minus close chase. The unit is one
+8-bit grayscale level on a 0–255 scale. Positive values mean the patches
+appeared brighter through the windscreen. The baseline was `bc4932d1`.
+The last column comes from a local experimental build.
+
+| Scene | Tick | Matches | Baseline | Trial |
+|---|---:|---:|---:|---:|
+| BMW Shibuya 00:19.15 | 1510 | 61 | +30.6 | +2.0 |
+| BMW Shibuya start | 502 | 98 | +6.1 | −20.9 |
+| BMW Istanbul Park | 502 | 27 | +2.1 | −8.8 |
+| BMW Donington | 502 | 55 | +13.5 | +0.8 |
+| BMW Washington | 502 | 35 | −43.2 | −43.2 |
+| DBR9 Le Mans day | 502 | 28 | −10.1 | −10.1 |
+| DBR9 Le Mans night | 502 | 60 | +10.7 | +6.4 |
+
+For the Shibuya start the signed difference shifted by −27.0 levels and
+the absolute gap grew from 6.1 to 20.9. At 00:19.15 the same change reduced
+the gap from 30.6 to 2.0. Neither result measures error against GRID (2008).
+There are no matched original-game frames in this experiment. Dividing by
+255 would measure a fraction of the display range, not a percentage error
+against the original. The owner's 10% fidelity target remains unverified.
+
+The comparison used macOS 15.7.7 on Apple silicon, Metal, Enhanced, offscreen
+1512×945 with Type2 and no upscaler. The car pose and velocity at each tick
+matched across the three captures. OpenCV 4.12 SIFT matches between the
+baseline cameras were filtered by a partial affine fit, local correlation
+above 0.62 and at most one sample per 26-pixel cell. The same 13×13 patch
+centres were used for the trial. Perspective, visibility and view-dependent
+reflections differ. A single tick cannot establish behaviour over a lap.
+
+#### What the trial changed
+
+Type2 meters the whole scene including the roof, pillars and dashboard.
+The cockpit profile can also apply gain to dark pixels that the chase
+profile protects with a threshold. Simply using the chase profile inside
+the car raised the sampled Shibuya gain from 3.12 to 6.51 in [G510](../log/G0510.md).
+
+The trial gave extra weight to two upper-middle blocks of the existing
+4×4 reduction, limited the boost when only the exterior protected dark
+pixels and discarded stale excess gain on a camera cut. It kept the saved
+profiles and sampled timeline. A fixed one-third forward weight still
+left +23.2 at Shibuya tick 1510. Weighting by profile improved that scene
+but failed at the start. A fixed screen region can include different
+amounts of cabin, sky and signage as the seat, field of view and road change.
+
+#### Before trying another correction
+
+1. Capture the original PC game and DRIG at the same landmarks, time,
+   camera and field of view. Start with both Shibuya scenes and Washington.
+   Capture steady views and the transition separately.
+2. Compare each camera with its original counterpart. Also compare the
+   original and DRIG changes between cameras. Preserve any genuine glass
+   attenuation. Record the reference brightness, transfer function,
+   aggregation and handling of near-black references before evaluating
+   the 10% target. Keep absolute differences for dark patches.
+3. Isolate cabin coverage, glass transmission, threshold response, bloom
+   and adaptation history. Check the same scenes on Windows and macOS
+   without upscaling before testing DLSS and MetalFX. The shared Type2
+   path makes Windows relevant. The Windows result is unknown.
+
+#### Repeat the baseline capture
+
+Use a developer build and private data directories. For each pass, write
+either `current_camera = chase_close` or `current_camera = head-cam` to
+`camera.ini` there. Set `GRID_AUDIO=off`, `GRID_AUTOPILOT=1`,
+`GRID_AI_SEED=0x5eed`, `GRID_SERIES_SEED=3875819323` and
+`GRID_TICK_INTERPOLATION=0`. Use the same race and version of the data.
+
+```text
+grid-app --game-root <GRID> --data-dir <private-dir> --settings settings/race-shibuya.ini --car bmw --drive-ticks 1510 --render <out.png> --render-fixed-step --graphics enhanced --resolution 1512x945 --grade track --motion-shutter 0.05
+```
+
+Check the final pose and lap time, active Type2 graph and absence of shader
+errors. Compare the same buildings, vehicles and barriers through the glass
+at normal size. Do not compare whole-frame averages. Repeat at tick 502
+and with other weather and lighting. For night at Le Mans use
+`settings/le-mans-24.ini`, car `dbr` and `GRID_RACE_CLOCK_AHEAD=265`.
+This samples night and does not test the entire cycle.
+
+For the camera cut, start in `bonnet`, then repeat from `head-cam`.
+At 502 ticks replace `--render-fixed-step` with
+`--render-fps 60 --input device=keyboard --window-transitions 384:C`.
+Set `GRID_DIAGNOSTIC_TYPE2_HISTORY_PATH` to a new file and
+`GRID_DIAGNOSTIC_TYPE2_HISTORY_ROWS=462`. Check the first head frame and
+return to chase. Ignore incomplete GPU readback records. Repeat on Windows
+with the same source revision, then compare the playable upscalers separately.
