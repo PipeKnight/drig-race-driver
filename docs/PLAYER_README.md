@@ -73,7 +73,8 @@ it, copy settings.ini and the playtest folder from there into DRIG-data.
   Windows and Linux the folder cannot be chosen inside DRIG yet.
 - **Race display.** Text, colours, rev counter and start lights follow the original, and the
   first lap counts from GO. PC Settings > System sets the size of the display and its distance
-  from the screen edges; the defaults match the original.
+  from the screen edges, down to 0 %, where it touches them; the default, "Original", matches the
+  original.
 - **Races.** Pro Touge and Midnight Touge have the original starting order and results between
   the two runs. Cars are ranked by the gates they passed, and rivals keep their points across
   the races of an event.

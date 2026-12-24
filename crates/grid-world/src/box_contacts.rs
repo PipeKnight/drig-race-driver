@@ -469,6 +469,11 @@ mod tests {
     /// car hull it is not convex:
     /// two points in five 0.2 m further in.
     fn car() -> Mesh {
+        car_and(&[])
+    }
+
+    /// [`car`] with more points that no face uses.
+    fn car_and(strays: &[V]) -> Mesh {
         let (rings, sides) = (6usize, 8usize);
         let mut points: Vec<V> = Vec::new();
         for r in 0..rings {
@@ -500,7 +505,41 @@ mod tests {
                 }
             }
         }
+        points.extend(strays);
         crate::collision_mesh::build(&points, &faces, 0).unwrap()
+    }
+
+    /// The hull of `gtr` has a point without a face, low at its nose
+    /// (`body_geometry::every_cars_hull_makes_contacts_from_every_side`). The
+    /// search for the farthest point took it, no face was found there, and
+    /// the error took cars out of the race (San Francisco, Pro Tuned and Pro
+    /// Muscle). Such points change nothing.
+    #[test]
+    fn a_point_without_a_face_is_no_part_of_the_hull() {
+        let strays = [[0., 0.9, 0., 1.], [1.1, 0., 0.5, 1.], [-1.1, 0.2, -1., 1.], [0., 0., 2.6, 1.], [0., -0.9, 0., 1.]];
+        let (plain, mesh) = (car(), car_and(&strays));
+        let n = plain.point_count();
+        assert!((0..n).all(|i| mesh.on_a_face(i)) && (n..n + strays.len()).all(|i| !mesh.on_a_face(i)));
+        let query = spread();
+        let shape = BoxShape { matrix: at(0., 0., 0.), half: [1., 1., 1.], margin: 0.02 };
+        let mut touching = 0;
+        for i in 0..40 {
+            for j in 0..7 {
+                let pose = |d: f32| {
+                    let (yaw, pitch) = (i as f32 * 0.157, j as f32 * 0.3 - 0.9);
+                    turned(yaw * 3., pitch * 0.5, [d * yaw.cos() * pitch.cos(), d * pitch.sin(), d * yaw.sin() * pitch.cos()])
+                };
+                for d in [1.2, 1.6, 2., 2.4, 2.8, 3.2] {
+                    let without = contacts(&plain, pose(d), &shape, &query, 16).unwrap();
+                    assert_eq!(contacts(&mesh, pose(d), &shape, &query, 16).unwrap(), without, "{i} {j} {d}");
+                    touching += usize::from(!without.is_empty());
+                }
+            }
+        }
+        assert!(touching > 500, "{touching}");
+        // Should the search return one all the same, a face stands in.
+        let s = Settings { margin: 0.02, shape_margin: 0.02, normal: [0., -1., 0., 0.], fallback_point: [0., 0., 0., 1.], fallback_depth: 0.1, capacity: 4 };
+        assert!(contact_manifold::mesh_feature(&mut Context::new(), &mesh, at(0., 0., 0.), &s).is_ok());
     }
 
     /// 44 even directions (a Fibonacci sphere), like the original's table.

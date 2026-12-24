@@ -470,12 +470,13 @@ fn mesh_support_local(
     // that is not convex, and no shipped car hull is convex: from a bad start
     // it can stop metres short. The penetration depth then came out too
     // small, the pair still overlapped after the step that should part it,
-    // and it had no contact. The farthest of all points is the support of the
-    // points' convex hull.
+    // and it had no contact. The farthest point of any face is the support of
+    // the surface's convex hull. A point without a face never is: the contact
+    // needs a face there (B45310), and the climb never reached one either.
     if !mesh.is_convex() {
         let mut vertex = 0;
         let mut score = f32::MIN;
-        for i in 0..mesh.point_count() {
+        for i in (0..mesh.point_count()).filter(|&i| mesh.on_a_face(i)) {
             let next = dot(local, mesh.point(i).unwrap());
             if score < next {
                 (vertex, score) = (i, next);

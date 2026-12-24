@@ -16,7 +16,7 @@
 //! `in_game_N_button` glyphs, post-process blur and paused-world camera.
 use crate::menu_panel::{Key, Kind, Line, Owner, Page, Painter, Pointed, Pointer, Prompt};
 use crate::input::{Action, Actions, ShiftQueue};
-use crate::hud_layout::HudLayout;
+use crate::hud_layout::{HudLayout, Margin};
 use bevy::prelude::*;
 use grid_formats::language::Language;
 
@@ -739,8 +739,8 @@ pub(crate) fn help(field: Field) -> &'static str {
         Field::Dials => "Speed, gear and revs.",
         Field::SpeedUnit => "Miles or kilometres per hour.",
         Field::HudScale => "How large the race display is; 100% is the original. It grows as far as there is room.",
-        Field::HudMarginX => "Moves the race display in from the left and right edges, as far as there is room.",
-        Field::HudMarginY => "Moves the race display in from the top and bottom edges, as far as there is room.",
+        Field::HudMarginX => "The race display's distance from the left and right edges of the screen: at 0% it touches them.",
+        Field::HudMarginY => "The race display's distance from the top and bottom edges of the screen: at 0% it touches them.",
         Field::Tune(..) | Field::Linearity | Field::MultiTurn => "",
     }
 }
@@ -760,8 +760,8 @@ pub(crate) fn value(values: &Options, field: Field, labels: &Labels) -> String {
         Field::Dials => on(values.dials),
         Field::SpeedUnit => labels.get(if values.mph { "mph" } else { "kph" }).to_owned(),
         Field::HudScale => format!("{}%", values.hud.scale),
-        Field::HudMarginX => format!("{}%", values.hud.margin_x),
-        Field::HudMarginY => format!("{}%", values.hud.margin_y),
+        Field::HudMarginX => values.hud.margin_x.label(Margin::SIDE),
+        Field::HudMarginY => values.hud.margin_y.label(Margin::END),
         Field::Speakers => values.speakers.label().into(),
         Field::Hrtf => on(values.hrtf),
         Field::MultiTurn => "--".into(),
@@ -785,13 +785,14 @@ pub(crate) fn slider(values: &Options, field: Field) -> Option<f32> {
     Some(f32::from(percent) / 100.)
 }
 
-/// A HUD row's value, its range and its step.
+/// A HUD row's value, its range and its step; a margin's value is its place
+/// in the row of choices.
 fn hud_value(hud: &HudLayout, field: Field) -> Option<(u8, std::ops::RangeInclusive<u8>, u8)> {
-    use crate::hud_layout::{MARGIN, SCALE, SCALE_STEP};
+    use crate::hud_layout::{SCALE, SCALE_STEP};
     match field {
         Field::HudScale => Some((hud.scale, SCALE, SCALE_STEP)),
-        Field::HudMarginX => Some((hud.margin_x, MARGIN, 1)),
-        Field::HudMarginY => Some((hud.margin_y, MARGIN, 1)),
+        Field::HudMarginX => Some((hud.margin_x.step(Margin::SIDE), 0..=Margin::LAST, 1)),
+        Field::HudMarginY => Some((hud.margin_y.step(Margin::END), 0..=Margin::LAST, 1)),
         _ => None,
     }
 }
@@ -799,8 +800,8 @@ fn hud_value(hud: &HudLayout, field: Field) -> Option<(u8, std::ops::RangeInclus
 fn set_hud(hud: &mut HudLayout, field: Field, value: u8) {
     match field {
         Field::HudScale => hud.scale = value,
-        Field::HudMarginX => hud.margin_x = value,
-        Field::HudMarginY => hud.margin_y = value,
+        Field::HudMarginX => hud.margin_x = Margin::at_step(value, Margin::SIDE),
+        Field::HudMarginY => hud.margin_y = Margin::at_step(value, Margin::END),
         _ => {}
     }
 }

@@ -862,6 +862,67 @@ mod tests {
         assert!(FloorLift::new(1., 1., 0.07, 0.).is_err());
     }
 
+    /// Every shipped car's hull against a post and a wall from all sides:
+    /// always an answer, never an error (an error lasting a second retires
+    /// the car). Names the hulls with points that no face uses.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS"]
+    fn every_cars_hull_makes_contacts_from_every_side() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        let mut names: Vec<String> = std::fs::read_dir(root.join("cars"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_lowercase())
+            .collect();
+        names.sort();
+        let (mut cars, mut strays, mut failures) = (0, Vec::new(), Vec::new());
+        for name in &names {
+            let Ok(model) = crate::car::Car::new(name) else { continue };
+            let Ok(ned) = grid_formats::game_fs::read(root.join(model.file(".ned"))) else { continue };
+            let geometry = BodyGeometry::read_on_track(&ned, [0.; 4], &table, 0.05).unwrap();
+            cars += 1;
+            let mesh = geometry.mesh();
+            let loose: Vec<_> = (0..mesh.point_count()).filter(|&i| !mesh.on_a_face(i)).map(|i| (i, mesh.point(i).unwrap())).collect();
+            if !loose.is_empty() {
+                strays.push(format!("{name} {loose:?}"));
+            }
+            let (mut touching, mut errors) = (0, Vec::new());
+            for half in [[0.15, 1., 0.15], [0.2, 1.5, 6.]] {
+                let shape = grid_world::box_contacts::BoxShape {
+                    matrix: [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0.8, 0., 1.]],
+                    half,
+                    margin: 0.02,
+                };
+                for i in 0..72 {
+                    for j in 0..5 {
+                        for k in 0..12 {
+                            let (yaw, tilt) = (i as f32 * 0.0873, j as f32 * 0.35 - 0.7);
+                            let ((s, c), (st, ct)) = (yaw.sin_cos(), tilt.sin_cos());
+                            let d = 0.6 + k as f32 * 0.2;
+                            let pose = [
+                                [c, 0., -s, 0.],
+                                [s * st, ct, c * st, 0.],
+                                [s * ct, -st, c * ct, 0.],
+                                [d, 0.1 * (k % 3) as f32, 0.4 * (i % 5) as f32 - 0.8, 1.],
+                            ];
+                            match grid_world::box_contacts::contacts(mesh, pose, &shape, geometry.query(), 16) {
+                                Ok(c) => touching += usize::from(!c.is_empty()),
+                                Err(e) => errors.push(format!("{e:?} yaw {yaw} tilt {tilt} d {d}")),
+                            }
+                        }
+                    }
+                }
+            }
+            if !errors.is_empty() || touching < 500 {
+                failures.push(format!("{name}: {touching} touching, {} errors, first {:?}", errors.len(), errors.first()));
+            }
+        }
+        eprintln!("{cars} cars; points without a face: {strays:#?}");
+        assert!(cars >= 40, "{cars}");
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
     #[test]
     fn malformed_sampling_rejected_before_resource_decoding() {
         assert!(BodyGeometry::read(&[], [0.; 4], &[]).is_err());

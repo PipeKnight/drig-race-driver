@@ -206,6 +206,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1778](log/F1778.md) | 2026-12-24 | A hull point without a face no longer takes a car out of the race |
+| [F1777](log/F1777.md) | 2026-12-24 | Race HUD margins count from the screen edge |
 | [F1776](log/F1776.md) | 2026-12-24 | Touch buttons with icons, drawn from distances |
 | [F1775](log/F1775.md) | 2026-12-24 | The warm-up waits as long as pipelines finish |
 | [F1774](log/F1774.md) | 2026-12-24 | The player's driver in a replay started from the cockpit |
@@ -264,8 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1721](log/F1721.md) | 2026-12-23 | The race manager draws anew every race; Milan compared with ten races of the original |
 | [F1720](log/F1720.md) | 2026-12-22 | The AI field's start pace matches the original, row 258 |
 | [F1719](log/F1719.md) | 2026-12-23 | Rivals of the original and the port compared at San Francisco, Milan and the derby |
-| [F1718](log/F1718.md) | 2026-12-22 | Head-to-head catch-up, special drivers and the team mate's yield |
-| [F1717](log/F1717.md) | 2026-12-22 | Demolition derby losses are mid-air hits over the crossing, row 33 |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

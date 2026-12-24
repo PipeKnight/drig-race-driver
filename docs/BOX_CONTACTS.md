@@ -164,7 +164,8 @@ point, the climb ends more than 1 mm short in 0.6 to 18 % of the cases, by up to
 should part them, and the query returns nothing.
 
 Port: `collision_mesh::build` records whether the mesh is convex, and `mesh_support_local` takes
-the farthest of all points (at most 80) when it is not. Convex meshes keep the original's climb.
+the farthest point of any face (at most 80 points) when it is not. Convex meshes keep the
+original's climb.
 The original has the same climb, but it feeds B44E80 small slab pieces, 3 × 3 a car, not one hull
 (row 531) [D]; whether those pieces are convex is not established.
 
@@ -174,6 +175,19 @@ The original has the same climb, but it feeds B44E80 small slab pieces, 3 × 3 a
 | against the sheet triangle (5,582 poses) | 41 | 0 |
 
 Test: `box_contacts::an_overlapping_car_always_touches_a_long_rail_and_a_high_sheet`.
+
+**Points without a face** (F1778). [V] The hull of `gtr` has
+one point that no triangle uses: source point 1, low at the nose (0.00, -0.56, 2.75). The other 43
+car hulls have none. F1726 at first searched all points, so this one could be the support point,
+and `mesh_feature` (B45310) then found no face there: "mesh support has no incident feature". The
+step was repeated without the car, and after a second of that the car was out of the race. The
+search now skips points without a face. [D] The original has no such error: with no incident face
+B45310 leaves the feature unwritten and returns. AUTHORED: should such a point reach `mesh_feature`
+all the same, the face of the whole mesh that looks most along the direction stands in.
+
+Tests: `box_contacts::a_point_without_a_face_is_no_part_of_the_hull` and
+`body_geometry::every_cars_hull_makes_contacts_from_every_side` (all 44 hulls against a post and a
+wall; before the fix 64 poses of `gtr` gave the error).
 
 ## Thin props driven into the ground (seed 12): the road triangles' margin
 
