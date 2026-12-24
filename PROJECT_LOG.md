@@ -206,6 +206,9 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1748](log/F1748.md) | 2026-12-23 | Touch controls, step 2: steering by dragging, by buttons or by a virtual stick |
+| [F1747](log/F1747.md) | 2026-12-23 | Touch controls, step 1: pedals with force from the finger's place |
+| [F1746](log/F1746.md) | 2026-12-23 | Tile-based GPUs keep one bind group per material |
 | [F1745](log/F1745.md) | 2026-12-23 | Only the upper screen's text is drawn |
 | [F1744](log/F1744.md) | 2026-12-23 | One look for all menu lists and button pictures |
 | [F1743](log/F1743.md) | 2026-12-23 | Reuse the filtered daylight sky on Linux, Le Mans and night tracks |
@@ -263,9 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1691](log/F1691.md) | 2026-12-23 | Fill the background of the car liveries at load |
 | [F1690](log/F1690.md) | 2026-12-22 | Row 317: Long Beach pieces through the road narrowed; capture row 43 |
 | [F1689](log/F1689.md) | 2026-12-22 | Row 26: impact magnitude static check |
-| [F1688](log/F1688.md) | 2026-12-22 | Row 25: struck-car body impacts |
-| [F1687](log/F1687.md) | 2026-12-22 | Row 13: hull and boundary margins |
-| [F1686](log/F1686.md) | 2026-12-22 | Row 530: bonus codes traced statically |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -38,7 +38,7 @@ pub(crate) fn start_driving(
     scripted: grid_tools::source_vehicle::Controls,
     handbrake_from: Option<u64>,
     drive_input: &mut Option<input::Actions>,
-    drive_touch: &mut Option<Option<tilt::Settings>>,
+    drive_touch: &mut Option<touch_controls::Steering>,
     touge_run: &mut Option<touge_event::NextRun>,
 ) -> Result<Driving, Box<dyn std::error::Error>> {
     input_settings.apply_class(&mut driver_aids);
@@ -51,11 +51,11 @@ pub(crate) fn start_driving(
     // device=auto with a DirectInput wheel bound: the wheel class.
     input_settings.apply_wheel(&mut driver_aids, actions.wheel());
     if touch {
-        let tilt = input_settings.tilt_settings();
+        let steering = input_settings.steering_by_touch();
         println!(
-            "drive_input {input_settings} pad_preset={pad} touch=on touch_screen={touch_screen} tilt={tilt:?}"
+            "drive_input {input_settings} pad_preset={pad} touch=on touch_screen={touch_screen} steering={steering:?}"
         );
-        *drive_touch = Some(tilt);
+        *drive_touch = Some(steering);
     } else {
         println!("drive_input {input_settings} pad_preset={pad}");
     }

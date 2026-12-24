@@ -561,7 +561,7 @@ mod tests {
         }
         use crate::input_options::Row as I;
         for (row, ..) in crate::input_options::ROWS {
-            let phone = matches!(row, I::Touch | I::Tilt | I::TiltAngle | I::TiltNeutral | I::TiltSmoothing);
+            let phone = matches!(row, I::Touch | I::Steering | I::TiltAngle | I::TiltNeutral | I::TiltSmoothing);
             let here = cfg!(target_os = "android") || !phone;
             assert_eq!(all.contains(&Setting::Input(row)), here, "{row:?}");
         }

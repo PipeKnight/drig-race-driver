@@ -204,6 +204,19 @@ Series `gsr2d` (Donington) and `gsr2w` (Washington), 23 December: GSR 2 against 
 - About 2 ms appear on the main thread and on the render thread. What they wait for there is not split.
 - The whole look together with GSR 2 was not measured.
 
+Series `slabs` and `slabs2`, 23 December, Washington, 12 Vipers, 540 rows, default look: bindless material slabs on the phone's GPU. DRIG `185969a52`, a test build of main `90a0b8d9a`, one APK with developer switches. Order B, U, U, B, B, U, then Q, M, M, Q with two GSR 2 runs between. Starts at 34.9–35.0 °C, thermal status 0.
+
+| Key | Materials with slabs | FPS | Frame ms | GPU ms | Opaque pass, GPU ms |
+|---|---|---|---|---|---|
+| B | all: F1654 and F1713 | 28.5 / 28.6 / 28.5 | 35.1 / 35.0 / 35.1 | 31.2 / 31.1 / 31.4 | 25.8 / 26.0 / 26.1 |
+| U | mapped ornaments only (F1654) | 32.5 / 32.5 / 32.3 | 30.8 / 30.8 / 31.0 | 26.7 / 26.7 / 26.9 | 21.2 / 21.2 / 21.4 |
+| Q | all except `Surface` | 32.0 / 31.8 | 31.3 / 31.5 | 27.3 / 27.5 | 21.9 / 22.2 |
+| M | none of these types | 33.7 / 33.4 | 29.7 / 30.0 | 25.1 / 25.3 | 19.6 / 19.6 |
+
+- The four types of F1713 cost 4.2 ms of frame and 4.7 ms in the opaque pass. About 85 % of that is `Surface`, the material of the road and much of the scenery (two runs).
+- They do save draws on the phone too (15 direct opaque draws instead of 66), but the frame there waits for the GPU.
+- Since then a tile-based GPU keeps one bind group per material for these types. M points to about 1 ms more from the mapped ornaments; that is two runs, not three, so they stay as they are (row 621).
+
 ## 3. What the look costs
 
 Measured in frame time against the phone default, which already contains the Type2 grade and the motion blur. Costs of parts do not add up exactly.
@@ -283,6 +296,7 @@ These times are the vendor's, on a newer GPU at full clock. The fragment variant
 | Size cull of small objects | No gain once warm (F961) |
 | Fewer rows than 480 | 44 % fewer pixels gave 12 % less GPU time and no FPS on the hot phone |
 | Merging or dropping car parts, freezing the cockpit driver | Owner decision: the damage model and the cockpit driver stay |
+| Bindless material slabs (F1713) on a tile-based GPU | 4.2 ms of frame more on Washington (`slabs`); the desktop keeps them |
 | Mirrors | Off by default; the view costs about 6.5 GPU ms in the head camera |
 
 ## 6. Reproduce

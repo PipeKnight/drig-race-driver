@@ -289,6 +289,7 @@ mod texture_upload;
 mod tilt;
 mod time_trial;
 mod touch_controls;
+mod touch_fingers;
 mod track_environment;
 mod track_grade;
 mod ordinary_parity_pose;
@@ -1489,7 +1490,7 @@ fn scene_app(
         .transpose()?;
     let mut drive_input = None;
     // Phone controls (P11): `None` when off, else the tilt settings (if any).
-    let mut drive_touch: Option<Option<tilt::Settings>> = None;
+    let mut drive_touch: Option<touch_controls::Steering> = None;
     let mut touge_run = None;
     // The drivers with rules of their own, for the race and the drift event.
     let ai_specials = grid_tools::ai_teams::Specials::load(

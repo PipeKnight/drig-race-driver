@@ -34,7 +34,7 @@ impl Class {
             Source::Key(_) => Some(Self::Key),
             Source::PadButton(_) | Source::PadAxis(_) => Some(Self::Pad),
             Source::WheelAxis(_) | Source::WheelButton(_) | Source::WheelPov(_) => Some(Self::Wheel),
-            Source::Unmapped | Source::Touch(_) | Source::Tilt => None,
+            Source::Unmapped | Source::Touch(_) | Source::TouchSteer => None,
         }
     }
 
@@ -170,7 +170,7 @@ impl Bound {
                 let way = WAYS.iter().find(|w| w.0 == self.kind).map_or("+", |w| w.1);
                 format!("Axis{}{way}", WHEEL_AXES[usize::from(a) % 8])
             }
-            Source::Unmapped | Source::Touch(_) | Source::Tilt => "none".into(),
+            Source::Unmapped | Source::Touch(_) | Source::TouchSteer => "none".into(),
         }
     }
 

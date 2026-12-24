@@ -2149,10 +2149,10 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     #[cfg(target_os = "android")]
     crate::android_pad::install(&mut app);
     if touch {
-        // The P11 menu zones (UP/DOWN, < >, OK, BACK); no tilt here.
+        // The P11 menu zones (UP/DOWN, < >, OK, BACK); the driving layer never shows.
         crate::touch_controls::install(
             &mut app,
-            None,
+            crate::touch_controls::Steering::Buttons,
             input_settings.device == crate::input::Device::Auto,
         );
     }

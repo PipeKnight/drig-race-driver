@@ -12,7 +12,7 @@
 //!   ([`apply`], ffb.rs); the device and the phone controls at the next race.
 use crate::button_art::Family;
 use crate::front_end::{FrontEnd, cycle};
-use crate::input::{Action, Actions, Device, Settings};
+use crate::input::{Action, Actions, Device, Settings, TouchSteering};
 use crate::pause_menu::{Field, Options};
 use bevy::prelude::*;
 
@@ -26,7 +26,7 @@ pub enum Row {
     /// Steering, accelerate, brake; dead zone, saturation.
     Tune(usize, usize),
     Touch,
-    Tilt,
+    Steering,
     TiltAngle,
     TiltNeutral,
     TiltSmoothing,
@@ -51,7 +51,11 @@ pub const ROWS: [(Row, &str, &str); 17] = [
     (Row::Tune(2, 0), "controllerSetup_brkDeadzone", "How far the brake moves before the car answers."),
     (Row::Tune(2, 1), "controllerSetup_brkSaturation", "Where the brake already counts as full."),
     (Row::Touch, "Touch controls", "Buttons on the screen. Auto: shown when there is a touch screen."),
-    (Row::Tilt, "Tilt steering", "Steer by turning the phone. Off: steer with the buttons on the screen."),
+    (
+        Row::Steering,
+        "Steering",
+        "Tilt: turn the phone. Drag: pull your left thumb sideways, from wherever it touches. Buttons: left and right. Stick: a round stick on the screen.",
+    ),
     (Row::TiltAngle, "Tilt for full lock", "How far you turn the phone for full steering."),
     (Row::TiltNeutral, "Straight ahead", "Auto: how you hold the phone when the race starts, and again with CENTRE. Or a fixed angle."),
     (Row::TiltSmoothing, "Tilt smoothing", "More smoothing is calmer, less answers faster."),
@@ -66,7 +70,7 @@ pub fn section(name: &str) -> Vec<Row> {
             Row::Device | Row::Pictures => name == "device",
             Row::Feedback | Row::Strength(_) => name == "feedback",
             Row::Tune(..) => name == "tunes",
-            Row::Touch | Row::Tilt | Row::TiltAngle | Row::TiltNeutral | Row::TiltSmoothing => name == "phone" && phone,
+            Row::Touch | Row::Steering | Row::TiltAngle | Row::TiltNeutral | Row::TiltSmoothing => name == "phone" && phone,
         })
         .collect()
 }
@@ -81,7 +85,7 @@ const SMOOTHING: [f32; 2] = [0., 0.5];
 const SMOOTHING_STEP: f32 = 0.05;
 
 fn tilt(input: &Settings) -> crate::tilt::Settings {
-    Settings { tilt: Some(true), ..*input }.tilt_settings().unwrap_or_default()
+    input.tilt_settings()
 }
 
 /// `value` one `step` up or down, on the steps between `ends`.
@@ -148,7 +152,10 @@ impl Row {
                 }
             }
             Row::Touch => input.touch = cycle(&[None, Some(true), Some(false)], input.touch, up),
-            Row::Tilt => input.tilt = input.tilt.unwrap_or(true).then_some(false),
+            Row::Steering => {
+                let choices = TouchSteering::ALL.map(|(steering, _)| steering);
+                input.touch_steering = Some(cycle(&choices, input.touch_steering(), up));
+            }
             Row::TiltAngle => {
                 input.tilt_max_angle = Some(stepped(tilt(input).max_angle, ANGLES, ANGLE_STEP, up));
             }
@@ -212,7 +219,7 @@ impl Row {
                 to.1.tunes[group][which] = from.1.tunes[group][which];
             }
             Row::Touch => input.touch = source.touch,
-            Row::Tilt => input.tilt = source.tilt,
+            Row::Steering => (input.touch_steering, input.tilt) = (source.touch_steering, source.tilt),
             Row::TiltAngle => input.tilt_max_angle = source.tilt_max_angle,
             Row::TiltNeutral => input.tilt_neutral = source.tilt_neutral,
             Row::TiltSmoothing => input.tilt_smoothing = source.tilt_smoothing,
@@ -234,7 +241,13 @@ impl Row {
             Row::Strength(i) => input.feedback[i].unwrap_or(5).to_string(),
             Row::Tune(group, which) => format!("{}%", options.tunes[group][which]),
             Row::Touch => input.touch.map_or("Auto".into(), on),
-            Row::Tilt => on(input.tilt.unwrap_or(true)),
+            Row::Steering => match input.touch_steering() {
+                TouchSteering::Tilt => "Tilt",
+                TouchSteering::Drag => "Drag",
+                TouchSteering::Buttons => "Buttons",
+                TouchSteering::Stick => "Stick",
+            }
+            .into(),
             Row::TiltAngle => format!("{}°", tilt(input).max_angle),
             Row::TiltNeutral => input.tilt_neutral.map_or("Auto".into(), |v| format!("{v}°")),
             Row::TiltSmoothing => format!("{:.2} s", tilt(input).smoothing),
@@ -247,7 +260,9 @@ impl Row {
         match self {
             Row::Feedback | Row::Strength(_) if !has_feedback => Some("Not used on this device."),
             Row::Strength(_) if !input.force_feedback() => Some("Needs force feedback on."),
-            Row::TiltAngle | Row::TiltNeutral | Row::TiltSmoothing if input.tilt == Some(false) => Some("Needs tilt steering on."),
+            Row::TiltAngle | Row::TiltNeutral | Row::TiltSmoothing if input.touch_steering() != TouchSteering::Tilt => {
+                Some("Needs steering by tilt.")
+            }
             _ => None,
         }
     }
@@ -258,7 +273,7 @@ impl Row {
         match self {
             Row::Feedback => feedback,
             Row::Pictures | Row::Strength(_) | Row::Tune(..) => true,
-            Row::Device | Row::Touch | Row::Tilt | Row::TiltAngle | Row::TiltNeutral | Row::TiltSmoothing => false,
+            Row::Device | Row::Touch | Row::Steering | Row::TiltAngle | Row::TiltNeutral | Row::TiltSmoothing => false,
         }
     }
 }

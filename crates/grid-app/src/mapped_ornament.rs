@@ -610,8 +610,10 @@ fn timeline_limits_supported(limits: &bevy::render::settings::WgpuLimits) -> boo
 /// Bindless needs storage-buffer arrays for the shared timeline (Vulkan;
 /// wgpu's DX12 and Metal backends keep one bind group per material as
 /// before). `GRID_MAPPED_BINDLESS=0` keeps the per-material path for A/B.
+/// Tile-based GPUs share slabs here too, until that is measured.
 fn mapped_bindless_supported(device: &RenderDevice) -> bool {
-    static SWITCH: crate::material_slabs::Switch = crate::material_slabs::Switch::new("GRID_MAPPED_BINDLESS");
+    use crate::material_slabs::Switch;
+    static SWITCH: Switch = Switch::for_every_gpu("GRID_MAPPED_BINDLESS");
     SWITCH.supported::<MappedLight>(device) && timeline_layout_supported(device)
 }
 

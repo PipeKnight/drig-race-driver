@@ -6499,6 +6499,10 @@ through `SharedSlot::slabs()`; `material_slabs.rs` holds the switch and the devi
 `GRID_SURFACE_BINDLESS`, `GRID_PLANAR_BINDLESS`, `GRID_CLOTH_BINDLESS` or `GRID_TINT_BINDLESS` restores
 one bind group per material, as DX12, Metal and devices without storage buffer arrays always have.
 
+A tile-based GPU (one that offers lazily allocated memory) keeps one bind group per material too: on an
+Adreno 740 the slabs of these four types cost 4.2 ms of frame on Washington, most of it `Surface`
+([ANDROID_PLAN.md](ANDROID_PLAN.md), series `slabs`). `1` in a switch forces the slabs on there.
+
 Census per frame, 1080p SMAA Enhanced, none → the four types:
 
 | track | material bind groups | indirect calls | bind group changes | dispatches |

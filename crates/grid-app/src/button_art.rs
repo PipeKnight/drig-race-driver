@@ -333,7 +333,7 @@ pub fn words(bound: &Bound, family: Family) -> String {
                 _ => format!("Pedal {axis}"),
             }
         }
-        Source::Unmapped | Source::Touch(_) | Source::Tilt => "--".into(),
+        Source::Unmapped | Source::Touch(_) | Source::TouchSteer => "--".into(),
     }
 }
 

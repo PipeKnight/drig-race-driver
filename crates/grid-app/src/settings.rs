@@ -1681,7 +1681,7 @@ const TUNE_KEYS: [&str; 6] = [
 ];
 
 /// The `[input]` keys of [`crate::input::Settings`].
-const INPUT_KEYS: [&str; 34] = [
+const INPUT_KEYS: [&str; 35] = [
     "device",
     "button_pictures",
     "device_type",
@@ -1692,6 +1692,7 @@ const INPUT_KEYS: [&str; 34] = [
     "brake_deadzone",
     "brake_saturation",
     "touch",
+    "touch_steering",
     "tilt",
     "tilt_max_angle",
     "tilt_neutral",
@@ -2435,7 +2436,10 @@ display_mode_hz = 30
         let input = s.input().unwrap();
         assert_eq!(input.touch, None);
         assert!(input.touch_active(true));
-        assert_eq!(input.tilt_settings().unwrap().max_angle, 30.);
+        assert_eq!(
+            input.steering_by_touch(),
+            crate::touch_controls::Steering::Tilt(crate::tilt::Settings { max_angle: 30., ..Default::default() })
+        );
         s.assists().unwrap();
         s.apply(
             "[assists]\ntcs = off, gearbox = manual\n[ai]\nmistakes = off\n",
