@@ -344,3 +344,42 @@ Scripted mistake kind 4 drops the rear grip to 0.2 for 3 s. 21 cases in the ten 
   next rival 60-120 m ahead: that is the slipstream.
 - Long open-loop replays are no test of a slide. With the recorded pedals and steering the port's car leaves
   the recorded path after 0.5 to 1.5 s in most cases, because nobody corrects its small differences.
+
+## 9. Seven San Francisco races with a following player (row 554, 2026-12-24)
+
+Seven recordings of the original (San Francisco 1, 12 pro-tuned cars, Normal, 121 to 326 s, 25 minutes and 77
+rivals in all) against 48 port races of three laps, 24 with the stand-in player 100 m behind and 24 with 160 m.
+Each port race is cut to the seven recorded lengths, so the numbers compare per race of the same length.
+
+- [O] The original loses no rival. Stops are common and short:
+
+  | per race of the recorded lengths | original | port, 100 m | port, 160 m |
+  |---|---|---|---|
+  | rivals that stop at least once | 3.1 | 2.7 | 2.3 |
+  | stops | 5.4 | 4.9 | 3.9 |
+  | median stop, s | 2.0 | 2.0 | 1.7 |
+  | longest stop, s | 18 | 272 | 210 |
+  | seconds standing, all rivals | 14.9 | 42.8 | 25.8 |
+  | rivals lost | 0 | 0.32 | 0.12 |
+
+- [O] So the question of the row is answered: yes, rivals of the original stop at San Francisco as often as the
+  port's (23 of them in a ten-car pile-up that clears by itself within 18 s).
+- The losses are not proven to differ: seven port races of these lengths have no loss in 12 % (100 m) and 42 %
+  (160 m) of draws. Over full three-lap races the port loses 0.62 and 0.12 rivals per race.
+- [O] The port's long stops nearly all begin with a spin mistake (kinds 4 and 5), and it carries out more of them
+  within 200 m of the player: 12.2 expected at its rate where the original has 4 (Poisson p 0.006). **That is the
+  recorded player, not the port.** A mistake is armed for a car 5 to 250 m ahead and dropped when that ends. The
+  recorded player was far back when most of them were armed. Spin mistakes carried out of armed, by the distance at
+  arming:
+
+  | distance at arming | original | port, 160 m | port, 100 m |
+  |---|---|---|---|
+  | under 100 m | 0 of 1 | 56 of 102 | 85 of 186 |
+  | 100-170 m | 1 of 5 | 44 of 134 | 26 of 102 |
+  | over 170 m | 3 of 28 | 23 of 127 | 17 of 83 |
+
+  At these distances the port's rates (160 m) give 7.3 for the original's 34; it has 4 (p 0.15). At Milan, where the
+  player kept up, both games carry out the same share: brake spins 25 of 75 and 192 of 740, power-out spins 8 of 64
+  and 96 of 768.
+- So the row leaves no known difference in San Francisco traffic. What it cannot show with seven recordings is
+  whether the port's rare lost cars (0.12 per race at 160 m) are too many.

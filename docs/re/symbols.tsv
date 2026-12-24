@@ -3357,6 +3357,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00883830	postprocess_link_input_to_output_port	func	not ported	docs/ORIGINAL_POSTPROCESS.md:170		[D]		`0x00883830` writes the consumer input's linked producer-output pointer and
 0x008840B0	plugin_list_finalise	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md	G355	[D]		Configured ordinary finalise state2 -> callback+14 -> successful AL promotes state3; not actor readiness.
 0x008841A0	plugin_list_update_scalar_dispatch	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:664	G346	[A]		The list owner at table0x00D08490 has virtual+0x04=`0x008841A0`. This dispatcher
+0x00884710	settings_node_find_attribute	func	not ported	docs/COMPATIBILITY_MEMORY_PATCHES.md	F1789	[D]		reads [ecx+0x34] of the node; faults on a missing node (0x884714)
+0x00884790	settings_node_find_child	func	not ported	docs/COMPATIBILITY_MEMORY_PATCHES.md	F1789	[D]		first child with the name, or 0
 0x00886840		func	crates/grid-tools/src/tyre_smoke.rs:1052 grid-tools::tyre_smoke::stop	docs/TYRE_SMOKE_RESEARCH.md:199				Stop (0x882EC0 / release 0x886840): emission ends, particles live on.
 0x00886BD0	particle_render	func	crates/grid-app/src/tyre_smoke.rs:577 grid-app::tyre_smoke::ball_normals ; crates/grid-app/src/particles.rs:131 grid-app::particles (in build)	docs/TYRE_SMOKE_RESEARCH.md:216 ; docs/GROUND_EFFECTS_RESEARCH.md:335	F644 F319 F316	[V]	ball_normals	The original lit stream's corner normals (886BD0, normal stream branch
 0x00886C51		label	not ported	docs/TYRE_SMOKE_RESEARCH.md:303				inside 0x00886BD0; `0x886FF9`: B = the camera rows copied at entry (`0x886C51..0x886CD9`) from manager
@@ -3386,6 +3388,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00890A10		func	crates/grid-app/src/wheel_debris.rs:397 grid-app::wheel_debris (in emit) ; crates/grid-tools/src/tyre_smoke.rs:861 grid-tools::tyre_smoke (in smoke_only)	docs/TYRE_SMOKE_RESEARCH.md:215 ; docs/GROUND_EFFECTS_RESEARCH.md:306 ; docs/RUNTIME_LIMITS_AUDIT.md:12	F644 F316	[V]		Spawn 890A10 draws a whole percent v in +-scaleVariance.
 0x00890CB9		label	not ported	docs/GROUND_EFFECTS_RESEARCH.md:306		[V]		inside 0x00890A10; [V] Spawn `890A10` (`0x890CB9..0x890D32`):
 0x00890DC0	spawn_birth_light_sample	label	not ported	docs/TYRE_SMOKE_RESEARCH.md:1169	F644	[V]		inside 0x00890A10; Spawn `0x890A10` reads the particle manager's sampler `mgr+0x3880` (`0x890DC0`). When it is set,
+0x008919F0	settings_mode_listed	func	not ported	docs/COMPATIBILITY_MEMORY_PATCHES.md	F1789	[D]		width, height, rate in the mode list?
 0x00892480		func	not ported	docs/RUNTIME_LIMITS_AUDIT.md:12 ; docs/TYRE_SMOKE_RESEARCH.md:215				Evidence:** private, under `local/runtime-limits-audit/` (disassembly snippets for AD8480, AD8BA0, A74F00, A749A0, 5F5D00, B24EF0, B78530, AD9300, 7D4940, 7D... | note: merge retained theirs comment: Evidence:** private, under `local/runtime-limits-audit/` (disassembly snippets for AD8480, AD8BA0, A74F00, A749A0, 5F5D00, B24EF0, B78530, AD9300, 7D4940, 7D...
 0x00892AA0	PostprocessParameterGroupResolve	func	not ported	docs/ORIGINAL_POSTPROCESS.md	G373	[D]		lookup or registered-factory group instantiation
 0x00892B40	PostprocessEffectGroupsRead	func	not ported	docs/ORIGINAL_POSTPROCESS.md	G373	[D]		named ParameterGroup iteration calls892AA0 then86AD10
@@ -3407,6 +3410,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0089F1B0	emitter_update	func	crates/grid-tools/src/tyre_smoke.rs:860 grid-tools::tyre_smoke (in smoke_only)	docs/TYRE_SMOKE_RESEARCH.md:215 ; docs/RUNTIME_LIMITS_AUDIT.md:12 ; docs/AUDIO_RESEARCH.md §58				Particle runtime (0x898DC0 system update, 0x898AD0 births, 0x89F1B0 ; cycle atlases: carry += rate(+0xAC)*dt, whole part = frames advanced this tick
 0x008A23A0	plugin_list_owner_construct	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:677		[A]		`0x008A23A0` constructs the list owner, `0x008AF080` selects configuration
 0x008A2470	plugin_priority_records_build	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:678		[A]		categories and `0x008A2470` builds plugin/override records. Only the first three
+0x008A2B50	settings_mode_missing	func	not ported	docs/COMPATIBILITY_MEMORY_PATCHES.md	F1789	[D]		1 unless the wanted size and rate are in the adapter's mode list; unguarded on graphics_card/resolution
 0x008A49A0		func	crates/grid-formats/src/kickup.rs:170 grid-formats::kickup	docs/GROUND_EFFECTS_RESEARCH.md:276 ; docs/TYRE_SMOKE_RESEARCH.md:126	F316	[V]		`agescale` scaleType as the original's code (parser 8A49A0): 0 absent,
 0x008A4DBC		label	not ported	docs/TYRE_SMOKE_RESEARCH.md:297	F319			inside 0x008A49A0; Billboard basis B** (emitter +0x84 = `billboardingType`, parser `0x8A4DBC`:
 0x008A5A7C		label	not ported	docs/TYRE_SMOKE_RESEARCH.md:296	F319			inside 0x008A49A0; SpeedSpace 3, parser `0x8A5A7C`), not the billboarding type.
@@ -3426,8 +3430,11 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x008ABC20		func	not ported	docs/TYRE_SMOKE_RESEARCH.md:125				Particle library: loader `0x8ABC20`, emitter defaults `0x875620`, `<emitter>` parser
 0x008AC320	PostprocessEffectSetRead	func	not ported	docs/ORIGINAL_POSTPROCESS.md:271		[D]		0x008AC320. Its actual bounded instructions require PostProcessEffects,
 0x008AC4B0	postprocess_builder_constructor	func	not ported	docs/ORIGINAL_POSTPROCESS.md:195		[D]		`0x008AC4B0` initializes its default-factory pointer at +0x108 to zero.
+0x008AC7B0	settings_set_resolution	func	not ported	docs/COMPATIBILITY_MEMORY_PATCHES.md	F1789	[D]		writes width, height, oldWidth, oldHeight and the refresh rate
+0x008ACF40	settings_build_adapter_info	func	not ported	docs/COMPATIBILITY_MEMORY_PATCHES.md	F1789	[D]		graphics_card node with the mode list; applies the res mem/maxWidth limits
 0x008AF080	plugin_priority_categories_load	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:677		[A]		`0x008A23A0` constructs the list owner, `0x008AF080` selects configuration
 0x008B07A0	postprocess_register_parameter_handler	func	not ported	docs/ORIGINAL_POSTPROCESS.md:249		[D]		`0x008B07A0` registers parameter handlers, and the+0x108 store in `0x008A82C0`
+0x008B09B0	settings_detect_hardware	func	not ported	docs/COMPATIBILITY_MEMORY_PATCHES.md	F1789	[D]		builds systemInfo and graphics_card for the info file
 0x008B23C0		func	not ported	docs/DIRT1_STUDY.md:138				`FUN_008d0930`, `FUN_00740a20`, `FUN_008beff0`, `FUN_00743ee0`, `FUN_008b23c0` and `FUN_008b76f0` also call it.
 0x008B3320	postprocess_apply_output_config_overrides	func	not ported	docs/ORIGINAL_POSTPROCESS.md:177		[D]		resolved external resource. Helper `0x008B3320` applies nonzero explicit width
 0x008B3500	queue_matching_material_passes	func	not ported	docs/ROAD_MATERIAL_RESPONSE.md#planar-camera-height-and-its-clip-plane	F1521	[D]		Resolves the draw technique, traverses its passes, and queues enabled matches through 0x0086BCE0.

@@ -56,6 +56,29 @@ Windows 11's [application manifest documentation](https://learn.microsoft.com/en
 
 The failing API is `StrStrIA`. Under code page 65001 it reports an empty search string as found in any text that contains a non-ASCII character. GRID's background check of window and process names has an empty entry, so it reports a hit and the game exits; the `0x801796` fault comes from the shutdown path. A `StrStrIA` import wrapper in the sortmodes proxy fixes it without a manifest. Details: [UTF8_CODEPAGE_STARTUP_CRASH.md](UTF8_CODEPAGE_STARTUP_CRASH.md).
 
+## Running the original at 16:9 and above 1280 pixels (2026-12-24)
+
+Verified in the research copy on a 2560x1440 monitor at 165 Hz; every start followed a snapshot of the user's settings and saves and ended with a compared restore. Never change the Steam installation for this.
+
+| Wanted | Needs | Result [O] |
+|---|---|---|
+| 1280x720 window | the settings file only | sharp 1280x720, no self-restart |
+| 2560x1440 full screen | settings file, width limit, mode filter | sharp 2560x1440, no self-restart |
+| 2560x1440 window | the same | runs, but the title bar leaves 2560x1421 |
+| 2560x1440 or 1920x1080 | settings file and width limit, no mode filter | crash `0xc0000005` at 0x884714 about 5 s after the start, three of three |
+| 1920x1080 full screen | aspect "wide", width limit in place | falls back to 800x600 |
+| 1280x720 full screen | old size left at 1280x1024 | falls back to 1280x1024 |
+
+1. **Settings file**, `Documents\Codemasters\GRID\hardwaresettings\hardware_settings_config.xml`, element `<resolution>`: `width` and `height`, the same values in `oldWidth` and `oldHeight`, `aspect="16:9"` and `fullscreen`. The game knows the aspects 4:3, 5:4, 16:9, 16:10 and 5:3 (`system/hardware_settings_restrictions.xml`). `<refreshRate>` must be a rate the mode list offers.
+2. **Width limit**, `system/hardware_settings_restrictions.xml`, `<res mem="270" maxWidth="1280" />`: raise `maxWidth`. An entry limits the width only if the detected video memory is not above its `mem` (0x8ACF40).
+3. **Mode filter**, the `d3d9.dll` of [dirt-d3d9-sortmodes](https://github.com/PipeKnight/dirt-d3d9-sortmodes) v0.3.1 next to the exe, with `only_aspect=16:9` and `refresh=165` (the rate of step 1). It cuts the monitor's 232 modes to 4.
+
+The fall-backs of the last two rows changed several things at once against the working starts, so which value caused each is not isolated.
+
+**The crash.** 0x884710 looks up an attribute of a settings node and reads `[ecx+0x34]` of a missing node. 0x8A2B50 calls it unguarded on the player's own `graphics_card/resolution` [D]. With the limit in place the game's list has 11 sizes with 111 rates and works; without it 22 sizes with 232 rates crash. Why the node goes missing is open. The filter's README names a 16 KB pool; `system/applicationMemoryMap.xml` gives `HARDWARE_SETTINGS` 16384 bytes with a `win` override of 320000, and the nodes of the working list alone take about 25 KB, so that number is not confirmed.
+
+The race display grows with the resolution: measured at 2560x1440, its edges match DRIG's at 100 % within 2 pixels.
+
 ## Download provenance
 
 Checked existing research tools before installing these portable dependencies. Official URLs were taken from the author's reviewed Steam script; no third-party repack downloaded. NTCore `4gb_patch.exe` version `1.0.0.1`; Steamless release `3.1.0.3` (CLI file-version field reports `3.1.0.0`); GridMTFix resource archive tag `v0.3`. Executables are unsigned; no upstream asset SHA-256 was provided for these older releases. These are recorded local hashes, not independent signature verification:

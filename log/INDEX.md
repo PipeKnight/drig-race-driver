@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1789](F1789.md) | 2026-12-24 | The original at 1280x720 and 2560x1440 for comparisons |
+| [F1788](F1788.md) | 2026-12-24 | San Francisco traffic against seven recordings: no difference proven |
 | [F1787](F1787.md) | 2026-12-24 | Publish DRIG v0.1.4, the Christmas release |
 | [F1786](F1786.md) | 2026-12-24 | Owner decisions on graphics work after v0.1.4 |
 | [F1785](F1785.md) | 2026-12-24 | The Android app has the icon of DRIG's RecompLauncher page |
