@@ -4,8 +4,8 @@
 //!
 //! Every group of the OSD scene is scaled and moved on the screen, after the
 //! projection (`osd.wgsl`), so its text stays as sharp as at 100 %. A corner
-//! group keeps its corner, the middle groups the middle of their edge. At
-//! 100 % and no margin every [`Place`] is the identity.
+//! group keeps its visible corner, the middle groups the middle of their
+//! edge. At 100 % and the original's margins every [`Place`] is the identity.
 //!
 //! Lengths here are half screen heights: the screen runs from -1 to 1 upwards
 //! and from -aspect to aspect to the right.
@@ -59,6 +59,15 @@ impl Group {
             _ => 0.,
         }
     }
+
+    /// Its edge of the screen: 1 at the top, -1 at the bottom.
+    fn end(self) -> f32 {
+        match self {
+            Self::Lap | Self::Position | Self::Countdown | Self::Top => 1.,
+            Self::Minimap | Self::Dial | Self::Damage | Self::Bottom => -1.,
+            Self::Free => 0.,
+        }
+    }
 }
 
 /// Scale about the middle of the screen, then a shift, in clip space units
@@ -77,22 +86,112 @@ impl Default for Place {
 
 pub const SCALE: std::ops::RangeInclusive<u8> = 50..=150;
 pub const SCALE_STEP: u8 = 5;
-pub const MARGIN: std::ops::RangeInclusive<u8> = 0..=15;
+pub const MARGIN: std::ops::RangeInclusive<u8> = 0..=20;
+
+/// The distance of the HUD's visible edges from the edges of the screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Margin {
+    /// Every group where the original's layout data puts it.
+    #[default]
+    Original,
+    /// All groups at one edge this many percent of the screen from it.
+    Percent(u8),
+}
+
+impl Margin {
+    /// The original's distances in percent at the sides and at the top and
+    /// bottom, rounded up from the 7.7 and 8.0 to 9.2 measured at 16:9.
+    /// `Original` stands before this number in the row of choices.
+    pub const SIDE: u8 = 8;
+    pub const END: u8 = 9;
+    /// The number of the last step.
+    pub const LAST: u8 = 21;
+
+    /// The step in the row of choices, 0 to [`Self::LAST`].
+    pub fn step(self, original: u8) -> u8 {
+        match self {
+            Self::Original => original,
+            Self::Percent(p) => p + u8::from(p >= original),
+        }
+    }
+
+    pub fn at_step(step: u8, original: u8) -> Self {
+        match step.min(Self::LAST) {
+            s if s == original => Self::Original,
+            s => Self::Percent(s - u8::from(s > original)),
+        }
+    }
+
+    pub fn label(self, original: u8) -> String {
+        match self {
+            Self::Original => format!("Original ({original}%)"),
+            Self::Percent(p) => format!("{p}%"),
+        }
+    }
+
+    /// The value in settings.ini.
+    pub fn text(self) -> String {
+        match self {
+            Self::Original => "original".into(),
+            Self::Percent(p) => p.to_string(),
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        if text.eq_ignore_ascii_case("original") {
+            return Some(Self::Original);
+        }
+        let p = text.trim_end_matches('%').trim().parse().ok()?;
+        MARGIN.contains(&p).then_some(Self::Percent(p))
+    }
+}
 
 /// What the player chose.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HudLayout {
     /// Percent of the original size.
     pub scale: u8,
-    /// Extra distance from the sides, percent of the screen width.
-    pub margin_x: u8,
-    /// Extra distance from the top and bottom, percent of the height.
-    pub margin_y: u8,
+    /// Distance from the sides, percent of the screen width.
+    pub margin_x: Margin,
+    /// Distance from the top and bottom, percent of the height.
+    pub margin_y: Margin,
 }
 
 impl Default for HudLayout {
     fn default() -> Self {
-        Self { scale: 100, margin_x: 0, margin_y: 0 }
+        Self { scale: 100, margin_x: Margin::Original, margin_y: Margin::Original }
+    }
+}
+
+/// The distances the groups are given, half screen heights; `None` leaves
+/// every group its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Edges {
+    x: Option<f32>,
+    y: Option<f32>,
+}
+
+impl Edges {
+    fn of(layout: HudLayout, aspect: f32) -> Self {
+        let share = |m: Margin, size: f32| match m {
+            Margin::Original => None,
+            Margin::Percent(p) => Some(f32::from(p) / 100. * size),
+        };
+        Self { x: share(layout.margin_x, 2. * aspect), y: share(layout.margin_y, 2.) }
+    }
+
+    fn times(self, x: f32, y: f32) -> Self {
+        Self { x: self.x.map(|v| v * x), y: self.y.map(|v| v * y) }
+    }
+
+    fn less(self) -> Self {
+        let share = if self.largest() < 0.02 { 0. } else { 0.7 };
+        self.times(share, share)
+    }
+
+    /// The largest chosen distance; nothing can give way at 0.
+    fn largest(self) -> f32 {
+        self.x.unwrap_or(0.).max(self.y.unwrap_or(0.))
     }
 }
 
@@ -102,12 +201,15 @@ type Box4 = [f32; 4];
 // The groups' widest extent at 16:9, from the scene's saved boxes and the end
 // of their slide-in [D bounds]; `the_scene_fits_the_boxes` reads them again.
 // The saved texts are long placeholders, so the inner edges of the lap and
-// the position group are those of the widest real texts.
-const LAP: Box4 = [-1.519, 0.501, -0.700, 0.843];
-const POSITION: Box4 = [0.605, 0.457, 1.513, 0.843];
-const MINIMAP: Box4 = [-1.504, -0.858, -1.125, -0.354];
-const DIAL: Box4 = [0.874, -0.880, 1.523, -0.234];
-const BOTTOM: Box4 = [-0.185, -0.849, 0.185, -0.479];
+// the position group are those of the widest real texts. The edges towards the
+// screen's edge are the visible ones, measured in a 1920x1080 picture: the
+// letters, the dial with the gear number and the rev lights, the map's frame (its flag stands
+// 5 pixels further out). The meshes reach up to 0.06 further, transparent.
+const LAP: Box4 = [-1.506, 0.501, -0.700, 0.819];
+const POSITION: Box4 = [0.605, 0.457, 1.506, 0.819];
+const MINIMAP: Box4 = [-1.500, -0.841, -1.125, -0.354];
+const DIAL: Box4 = [0.874, -0.837, 1.506, -0.234];
+const BOTTOM: Box4 = [-0.185, -0.823, 0.185, -0.479];
 /// "LAP 10/12", wider than [`LAP`].
 const LONG_LAP: f32 = -0.520;
 /// The times under the lap, and the place over the names.
@@ -141,6 +243,16 @@ impl Middle {
             Self::Race | Self::TimeTrial => 0.073,
             Self::Touge => 0.123,
             Self::Drift => 0.2,
+        }
+    }
+
+    /// Its upper edge.
+    fn top(self) -> f32 {
+        match self {
+            // The wrong-way pill; the penalties stand under its place.
+            Self::Race | Self::TimeTrial | Self::Touge => 0.735,
+            // The combo's title, at the edge of the screen.
+            Self::Drift => 1.,
         }
     }
 }
@@ -182,6 +294,21 @@ impl Places {
             (1. - (1. - 2. * right / size.x) * p.scale - p.shift.x) * size.x / 2.,
             (1. + (2. * bottom / size.y - 1.) * p.scale + p.shift.y) * size.y / 2.,
         )
+    }
+
+    /// The same two distances for a panel `width` wide that stands between
+    /// the dial and the right edge of the screen, or left of the dial where
+    /// that strip is too narrow for it. In logical pixels.
+    pub fn beside_dial(&self, right: f32, bottom: f32, width: f32, size: Vec2) -> Vec2 {
+        let p = self.0[Group::Dial as usize];
+        if p == Place::default() {
+            return Vec2::new(right, bottom);
+        }
+        let aspect = size.x / size.y;
+        let dial = on_screen(p, Group::Dial, DIAL, aspect, side_shift(aspect));
+        let strip = (aspect - dial[2]) * size.y / 2.;
+        let x = if right + width * p.scale <= strip { right } else { (aspect - dial[0] + GAP) * size.y / 2. };
+        Vec2::new(x, self.corner_distances(Group::Dial, right, bottom, size).y)
     }
 }
 
@@ -236,13 +363,19 @@ const SMALL: f32 = 0.6;
 /// `aspect`; `side` is its [`side_shift`]. `buttons` are the touch controls,
 /// `None` without them.
 pub fn places(layout: HudLayout, shown: Shown, aspect: f32, side: f32, buttons: Option<&[Button]>) -> [Place; GROUPS] {
-    let (mut scale, mut margin) = fit(layout, shown, aspect, side);
+    let screen = Screen { shown, aspect, side };
+    let (mut scale, mut margin) = screen.fit(layout);
     let Some(buttons) = buttons else {
-        return corners(scale, margin, aspect);
+        return screen.corners(scale, margin);
     };
-    let phone = Phone { shown, aspect, side, buttons: buttons.iter().map(|b| on_layout(b, aspect)).collect() };
+    let phone = Phone { screen, buttons: buttons.iter().map(|b| on_layout(b, aspect)).collect() };
+    // First the margins give way, then the size, here and below.
     while scale > LEAST && !phone.upper_clear(scale, margin) {
-        scale -= 0.01;
+        if margin.largest() > 0. {
+            margin = margin.less();
+        } else {
+            scale -= 0.01;
+        }
     }
     let sizes = |places: &[Place; GROUPS]| [Group::Minimap, Group::Dial].map(|g| places[g as usize].scale);
     // The upper groups grow only as long as the lower ones keep the size they
@@ -251,45 +384,19 @@ pub fn places(layout: HudLayout, shown: Shown, aspect: f32, side: f32, buttons: 
     while scale > 1. && sizes(&phone.arrange(scale, margin).0).iter().zip(own).any(|(s, own)| *s < own) {
         scale = (scale - 0.01).max(1.);
     }
-    // Without room for all, first the margins give way, then the size.
     loop {
         let (places, clear) = phone.arrange(scale, margin);
         // A margin may not make the map and the dial much smaller.
-        let small = margin != Vec2::ZERO && sizes(&places).iter().any(|s| *s < SMALL * scale.min(1.));
-        if (clear && !small) || (margin == Vec2::ZERO && scale <= LEAST) {
+        let small = margin.largest() > 0. && sizes(&places).iter().any(|s| *s < SMALL * scale.min(1.));
+        if (clear && !small) || (margin.largest() == 0. && scale <= LEAST) {
             return places;
         }
-        if margin == Vec2::ZERO {
+        if margin.largest() == 0. {
             scale -= 0.02;
         } else {
-            margin = if margin.max_element() < 0.02 { Vec2::ZERO } else { margin * 0.7 };
+            margin = margin.less();
         }
     }
-}
-
-/// Every group in its corner, or in the middle of its edge.
-fn corners(scale: f32, margin: Vec2, aspect: f32) -> [Place; GROUPS] {
-    let mut out = [Place::default(); GROUPS];
-    if scale == 1. && margin == Vec2::ZERO {
-        return out;
-    }
-    let corner = |x: f32, y: f32| Place {
-        scale,
-        shift: Vec2::new(x, y) * (1. - scale) - Vec2::new(x, y) * margin / Vec2::new(aspect, 1.),
-    };
-    for (group, x, y) in [
-        (Group::Lap, -1., 1.),
-        (Group::Countdown, -1., 1.),
-        (Group::Position, 1., 1.),
-        (Group::Minimap, -1., -1.),
-        (Group::Dial, 1., -1.),
-        (Group::Damage, 1., -1.),
-        (Group::Top, 0., 1.),
-        (Group::Bottom, 0., -1.),
-    ] {
-        out[group as usize] = corner(x, y);
-    }
-    out
 }
 
 /// Where a group's box stands on the screen, half screen heights.
@@ -312,7 +419,7 @@ fn meet(b: &Box4, c: &Box4) -> bool {
 /// The boxes of the groups at the top.
 fn upper(shown: Shown) -> Vec<(Group, Box4)> {
     let lap = if shown.long_laps { LONG_LAP } else { LAP[2] };
-    let half = shown.middle.half();
+    let (half, top) = (shown.middle.half(), shown.middle.top());
     let mut all = vec![
         (Group::Lap, [LAP[0], 0.710, lap, LAP[3]]),
         (Group::Lap, [LAP[0], LAP[1], LAP_TIMES, 0.710]),
@@ -320,11 +427,128 @@ fn upper(shown: Shown) -> Vec<(Group, Box4)> {
         (Group::Position, [POSITION[0], POSITION[1], POSITION[2], 0.690]),
     ];
     match shown.middle {
-        Middle::Race | Middle::TimeTrial => all.push((Group::Top, [-half, 0.696, half, 0.735])),
-        Middle::Touge => all.push((Group::Top, [-half, 0.350, half, 1.])),
-        Middle::Drift => all.extend([(Group::Top, [-half, 0.350, half, 1.]), (Group::Top, [-0.6, HINT, 0.6, 0.322])]),
+        Middle::Race | Middle::TimeTrial => all.push((Group::Top, [-half, 0.696, half, top])),
+        Middle::Touge => all.push((Group::Top, [-half, 0.350, half, top])),
+        Middle::Drift => all.extend([(Group::Top, [-half, 0.350, half, top]), (Group::Top, [-0.6, HINT, 0.6, 0.322])]),
     }
     all
+}
+
+/// The boxes of what an event can show at once.
+fn boxes(shown: Shown) -> Vec<(Group, Box4)> {
+    let mut all = upper(shown);
+    all.extend([(Group::Minimap, MINIMAP), (Group::Dial, DIAL)]);
+    match shown.middle {
+        Middle::Race | Middle::Touge => {}
+        Middle::TimeTrial => all.push((Group::Countdown, [LAP[0], COUNTDOWN, LAP[2], 0.497])),
+        Middle::Drift => all.push((Group::Bottom, BOTTOM)),
+    }
+    all
+}
+
+/// The free space between two boxes; negative where they overlap.
+fn between(b: &Box4, c: &Box4) -> f32 {
+    (c[0] - b[2]).max(b[0] - c[2]).max(c[1] - b[3]).max(b[1] - c[3])
+}
+
+/// The largest value from `low`, which holds, to `high` that `holds`.
+fn largest(low: f32, high: f32, holds: impl Fn(f32) -> bool) -> f32 {
+    if low >= high || holds(high) {
+        return high;
+    }
+    let (mut low, mut over) = (low, high);
+    for _ in 0..12 {
+        let middle = (low + over) / 2.;
+        if holds(middle) {
+            low = middle;
+        } else {
+            over = middle;
+        }
+    }
+    low
+}
+
+/// What is shown on which screen.
+#[derive(Clone, Copy)]
+struct Screen {
+    shown: Shown,
+    aspect: f32,
+    side: f32,
+}
+
+impl Screen {
+    /// `group` at `scale` with its visible edges at `margin`.
+    fn place(&self, group: Group, scale: f32, margin: Edges) -> Place {
+        let own = match group {
+            Group::Lap | Group::Countdown => LAP,
+            Group::Position => POSITION,
+            Group::Minimap => MINIMAP,
+            Group::Dial | Group::Damage => DIAL,
+            Group::Top => [0., 0., 0., self.shown.middle.top()],
+            Group::Bottom => BOTTOM,
+            Group::Free => return Place::default(),
+        };
+        let (side, end) = (group.side(), group.end());
+        // From the middle of the screen to the visible edges.
+        let x = if side < 0. { -own[0] } else { own[2] } + self.side;
+        let y = if end < 0. { -own[1] } else { own[3] };
+        let out = |reach: f32, size: f32, margin: Option<f32>| (1. - scale) * reach + margin.map_or(0., |m| size - reach - m);
+        Place { scale, shift: Vec2::new(side * out(x, self.aspect, margin.x) / self.aspect, end * out(y, 1., margin.y)) }
+    }
+
+    /// Every group in its corner, or in the middle of its edge.
+    fn corners(&self, scale: f32, margin: Edges) -> [Place; GROUPS] {
+        let mut out = [Place::default(); GROUPS];
+        for group in [
+            Group::Lap,
+            Group::Countdown,
+            Group::Position,
+            Group::Minimap,
+            Group::Dial,
+            Group::Damage,
+            Group::Top,
+            Group::Bottom,
+        ] {
+            out[group as usize] = self.place(group, scale, margin);
+        }
+        out
+    }
+
+    /// The scale and the margins that leave [`GAP`] between the groups, or
+    /// what the original leaves where that is less. The margins hold as far as
+    /// the size up to 100 % fits, and the HUD grows over 100 % as far as there
+    /// is room between them.
+    fn fit(&self, layout: HudLayout) -> (f32, Edges) {
+        let boxes = boxes(self.shown);
+        let at = |places: &[Place; GROUPS]| -> Vec<Box4> {
+            boxes.iter().map(|&(g, b)| on_screen(places[g as usize], g, b, self.aspect, self.side)).collect()
+        };
+        let original = at(&[Place::default(); GROUPS]);
+        // The countdown's box hangs under the lap group and moves with it.
+        let body = |i: usize| if boxes[i].0 == Group::Countdown { Group::Lap } else { boxes[i].0 };
+        let clear = |scale: f32, margin: Edges| {
+            let now = at(&self.corners(scale, margin));
+            now.iter().enumerate().all(|(i, b)| {
+                (i + 1..now.len()).filter(|&k| body(k) != body(i)).all(|k| {
+                    between(b, &now[k]) > between(&original[i], &original[k]).min(GAP) - 1e-4
+                })
+            })
+        };
+        let (wanted, chosen) = (f32::from(layout.scale) / 100., Edges::of(layout, self.aspect));
+        let least = wanted.min(1.);
+        let mut margin = chosen;
+        if !clear(least, chosen) {
+            // The one that is in the way gives way, or both.
+            let ways = [|t| (1., t), |t| (t, 1.), |t| (t, t)] as [fn(f32) -> (f32, f32); 3];
+            let less = |way: fn(f32) -> (f32, f32), t: f32| {
+                let (x, y) = way(t);
+                chosen.times(x, y)
+            };
+            let way = ways.into_iter().find(|w| clear(least, less(*w, 0.))).unwrap_or(ways[2]);
+            margin = less(way, largest(0., 1., |t| clear(least, less(way, t))));
+        }
+        (largest(least, wanted, |scale| clear(scale, margin)), margin)
+    }
 }
 
 /// The box of the damage list at 100 %.
@@ -339,22 +563,20 @@ fn damage(aspect: f32) -> Box4 {
 /// the buttons, the drift angle above the ones in the middle, the countdown
 /// and the damage list beside the minimap.
 struct Phone {
-    shown: Shown,
-    aspect: f32,
-    side: f32,
+    screen: Screen,
     buttons: Vec<Box4>,
 }
 
 impl Phone {
-    fn upper(&self, scale: f32, margin: Vec2) -> Vec<Box4> {
-        let at = corners(scale, margin, self.aspect);
-        upper(self.shown).into_iter().map(|(g, b)| on_screen(at[g as usize], g, b, self.aspect, self.side)).collect()
+    fn upper(&self, scale: f32, margin: Edges) -> Vec<Box4> {
+        let at = self.screen.corners(scale, margin);
+        upper(self.screen.shown).into_iter().map(|(g, b)| on_screen(at[g as usize], g, b, self.screen.aspect, self.screen.side)).collect()
     }
 
     /// No upper group on a button or on another one. (Long texts of the
     /// original meet on a narrow screen; a phone's HUD may be smaller.)
-    fn upper_clear(&self, scale: f32, margin: Vec2) -> bool {
-        let groups = upper(self.shown);
+    fn upper_clear(&self, scale: f32, margin: Edges) -> bool {
+        let groups = upper(self.screen.shown);
         let boxes = self.upper(scale, margin);
         boxes.iter().enumerate().all(|(i, b)| {
             let other = |&(k, c): &(usize, &Box4)| groups[k].0 != groups[i].0 && b[0] < c[2] && c[0] < b[2] && b[1] < c[3] && c[1] < b[3];
@@ -363,12 +585,12 @@ impl Phone {
     }
 
     /// All places, and whether every group found room.
-    fn arrange(&self, scale: f32, margin: Vec2) -> ([Place; GROUPS], bool) {
-        let mut out = corners(scale, margin, self.aspect);
+    fn arrange(&self, scale: f32, margin: Edges) -> ([Place; GROUPS], bool) {
+        let mut out = self.screen.corners(scale, margin);
         let upper = self.upper(scale, margin);
         let mut clear = self.upper_clear(scale, margin);
         let mut thumbs = self.buttons.clone();
-        thumbs.extend(THUMBS.iter().map(|b| on_layout(b, self.aspect)));
+        thumbs.extend(THUMBS.iter().map(|b| on_layout(b, self.screen.aspect)));
         let mut taken: Vec<Box4> = self.buttons.iter().chain(&upper).copied().collect();
         let mut map = [0.; 4];
         for (group, own, buttons) in
@@ -376,37 +598,36 @@ impl Phone {
         {
             let (place, found) = self.over_buttons(group, own, scale, margin, &upper, buttons);
             out[group as usize] = place;
-            clear &= found || (group == Group::Bottom && self.shown.middle != Middle::Drift);
-            let at = on_screen(place, group, own, self.aspect, self.side);
+            clear &= found || (group == Group::Bottom && self.screen.shown.middle != Middle::Drift);
+            let at = on_screen(place, group, own, self.screen.aspect, self.screen.side);
             if group == Group::Minimap {
                 map = at;
             }
-            if group != Group::Bottom || self.shown.middle == Middle::Drift {
+            if group != Group::Bottom || self.screen.shown.middle == Middle::Drift {
                 taken.push(at);
             }
         }
         // The damage list is empty while the countdown runs.
         let countdown = [LAP[0], COUNTDOWN, LAP[2], 0.497];
-        for (group, own) in [(Group::Countdown, countdown), (Group::Damage, damage(self.aspect))] {
+        for (group, own) in [(Group::Countdown, countdown), (Group::Damage, damage(self.screen.aspect))] {
             let (place, found) = self.beside(group, own, scale, map[2] + GAP / 2., &upper, &taken);
             out[group as usize] = place;
-            clear &= found || (group == Group::Countdown && self.shown.middle != Middle::TimeTrial);
+            clear &= found || (group == Group::Countdown && self.screen.shown.middle != Middle::TimeTrial);
         }
         (out, clear)
     }
 
     /// The largest place, up to `scale`, of a lower group between the upper
     /// groups and the highest button under it. Buttons beside it do not count.
-    fn over_buttons(&self, group: Group, own: Box4, scale: f32, margin: Vec2, upper: &[Box4], buttons: &[Box4]) -> (Place, bool) {
-        let x = group.side();
+    fn over_buttons(&self, group: Group, own: Box4, scale: f32, margin: Edges, upper: &[Box4], buttons: &[Box4]) -> (Place, bool) {
         let mut s = scale;
         loop {
             // Grown from its own corner sideways, as without buttons.
-            let across = |v: f32| x * self.aspect + (v + x * self.side - x * self.aspect) * s - x * margin.x;
-            let (left, right) = (across(own[0]) - GAP / 2., across(own[2]) + GAP / 2.);
+            let place = self.screen.place(group, s, margin);
+            let [left, corner, right, _] = on_screen(place, group, own, self.screen.aspect, self.screen.side);
+            let (left, right) = (left - GAP / 2., right + GAP / 2.);
             let beside = |b: &&Box4| b[0] < right && b[2] > left;
             let top = upper.iter().filter(beside).fold(1f32, |y, b| y.min(b[1])) - GAP / 2.;
-            let corner = -1. + (own[1] + 1.) * s + margin.y;
             let bottom = buttons
                 .iter()
                 .filter(beside)
@@ -419,7 +640,7 @@ impl Phone {
             let at = [left + GAP / 2., bottom, right - GAP / 2., own_top];
             let found = own_top <= top && !buttons.iter().any(|b| meet(&at, b));
             if found || s <= LEAST {
-                let shift = Vec2::new(x * (1. - s) - x * margin.x / self.aspect, bottom - own[1] * s);
+                let shift = Vec2::new(place.shift.x, bottom - own[1] * s);
                 return (Place { scale: s, shift }, found);
             }
             s = (s - 0.01).max(LEAST);
@@ -431,14 +652,14 @@ impl Phone {
     fn beside(&self, group: Group, own: Box4, scale: f32, left: f32, upper: &[Box4], taken: &[Box4]) -> (Place, bool) {
         let place = |s: f32, top: f32| Place {
             scale: s,
-            shift: Vec2::new((left - (own[0] + group.side() * self.side) * s) / self.aspect, top - own[3] * s),
+            shift: Vec2::new((left - (own[0] + group.side() * self.screen.side) * s) / self.screen.aspect, top - own[3] * s),
         };
         let mut s = scale;
         loop {
             let tops = upper.iter().map(|b| b[1] - GAP / 2.);
             let free = |p: &Place| {
-                let b = on_screen(*p, group, own, self.aspect, self.side);
-                b[1] >= -1. && b[2] <= self.aspect && !taken.iter().any(|c| meet(&b, c))
+                let b = on_screen(*p, group, own, self.screen.aspect, self.screen.side);
+                b[1] >= -1. && b[2] <= self.screen.aspect && !taken.iter().any(|c| meet(&b, c))
             };
             // The highest one that is free.
             let found = tops.map(|top| place(s, top)).filter(free).max_by(|p, q| p.shift.y.total_cmp(&q.shift.y));
@@ -451,73 +672,24 @@ impl Phone {
     }
 }
 
-/// The scale and the margins (half screen heights) that leave [`GAP`] between
-/// the groups: a narrow screen has less room beside, a large HUD less room
-/// between top and bottom. The scale has priority over the margins.
-fn fit(layout: HudLayout, shown: Shown, aspect: f32, side: f32) -> (f32, Vec2) {
-    if layout == HudLayout::default() {
-        return (1., Vec2::ZERO);
-    }
-    let from_side = |x: f32| aspect - side - x;
-    // Across, twice the half screen: what stands at the same height.
-    let lap = from_side(-if shown.long_laps { LONG_LAP } else { LAP[2] });
-    let (times, place, names) = (from_side(-LAP_TIMES), from_side(PLACE), from_side(POSITION[0]));
-    let half = shown.middle.half();
-    let beside = match shown.middle {
-        Middle::Race | Middle::TimeTrial => lap.max(place),
-        Middle::Touge | Middle::Drift => lap.max(names),
-    };
-    let dial = from_side(DIAL[0]);
-    let mut across = (lap + place).max(times + names).max(2. * (beside + half)).max(dial + from_side(-MINIMAP[2]));
-    // Along, the whole height: a corner over the other.
-    let up = |upper: f32, lower: f32| 2. - upper + lower;
-    let mut along = up(LAP[1], MINIMAP[3]).max(up(POSITION[1], DIAL[3]));
-    match shown.middle {
-        Middle::Race | Middle::Touge => {}
-        Middle::TimeTrial => along = along.max(up(COUNTDOWN, MINIMAP[3])),
-        Middle::Drift => {
-            across = across.max(2. * (dial + BOTTOM[2]));
-            along = along.max(up(HINT, DIAL[3]));
-        }
-    }
-    let wanted = f32::from(layout.scale) / 100.;
-    // Never below the original's own size for want of room.
-    let most = ((2. * aspect - GAP) / across).min((2. - GAP) / along).max(1.);
-    let scale = wanted.min(most);
-    let margin = |percent: u8, size: f32, used: f32| {
-        (f32::from(percent) / 100. * size).min(((size - GAP - used * scale) / 2.).max(0.))
-    };
-    (
-        scale,
-        Vec2::new(margin(layout.margin_x, 2. * aspect, across), margin(layout.margin_y, 2., along)),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     const ASPECTS: [f32; 6] = [5. / 4., 4. / 3., 16. / 10., 16. / 9., 20. / 9., 21. / 9.];
 
+    /// The steps of a margin's row, and one it is on with `Original`.
+    fn margins() -> impl Iterator<Item = Margin> + Clone {
+        [Margin::Original].into_iter().chain(MARGIN.map(Margin::Percent))
+    }
+
     fn all() -> impl Iterator<Item = HudLayout> {
         let scales = SCALE.step_by(usize::from(SCALE_STEP));
         scales.flat_map(|scale| {
-            MARGIN.flat_map(move |margin_x| MARGIN.map(move |margin_y| HudLayout { scale, margin_x, margin_y }))
+            margins().flat_map(move |margin_x| margins().map(move |margin_y| HudLayout { scale, margin_x, margin_y }))
         })
     }
 
     const EVENTS: [Middle; 4] = [Middle::Race, Middle::TimeTrial, Middle::Touge, Middle::Drift];
-
-    /// The boxes of what an event can show at once.
-    fn boxes(shown: Shown) -> Vec<(Group, Box4)> {
-        let mut all = upper(shown);
-        all.extend([(Group::Minimap, MINIMAP), (Group::Dial, DIAL)]);
-        match shown.middle {
-            Middle::Race | Middle::Touge => {}
-            Middle::TimeTrial => all.push((Group::Countdown, [LAP[0], COUNTDOWN, LAP[2], 0.497])),
-            Middle::Drift => all.push((Group::Bottom, BOTTOM)),
-        }
-        all
-    }
 
     fn placed(places: &[Place; GROUPS], group: Group, b: Box4, aspect: f32) -> Box4 {
         on_screen(places[group as usize], group, b, aspect, side_shift(aspect))
@@ -525,9 +697,92 @@ mod tests {
 
     #[test]
     fn the_default_moves_nothing() {
-        for aspect in ASPECTS {
-            assert_eq!(places(HudLayout::default(), Shown::default(), aspect, side_shift(aspect), None), [Place::default(); GROUPS]);
+        for (aspect, middle) in ASPECTS.into_iter().flat_map(|a| EVENTS.map(|m| (a, m))) {
+            for long_laps in [false, true] {
+                let shown = Shown { middle, long_laps };
+                assert_eq!(places(HudLayout::default(), shown, aspect, side_shift(aspect), None), [Place::default(); GROUPS]);
+            }
         }
+    }
+
+    /// The distance of each group's visible edges from its edges of the
+    /// screen, across and along; `None` for a group in the middle.
+    fn distances(layout: HudLayout, shown: Shown, aspect: f32) -> Vec<(Group, Option<f32>, f32)> {
+        let p = places(layout, shown, aspect, side_shift(aspect), None);
+        let mut out: Vec<(Group, Option<f32>, f32)> = Vec::new();
+        for (g, b) in boxes(shown) {
+            let b = placed(&p, g, b, aspect);
+            let x = match g.side() {
+                s if s < 0. => Some(b[0] + aspect),
+                s if s > 0. => Some(aspect - b[2]),
+                _ => None,
+            };
+            let y = if g.end() < 0. { b[1] + 1. } else { 1. - b[3] };
+            match out.iter_mut().find(|o| o.0 == g) {
+                Some(o) => (o.1, o.2) = (o.1.map(|v| v.min(x.unwrap())), o.2.min(y)),
+                None => out.push((g, x, y)),
+            }
+        }
+        // The countdown's box hangs under the lap group.
+        out.retain(|o| o.0 != Group::Countdown);
+        out
+    }
+
+    #[test]
+    fn a_margin_is_the_distance_of_every_visible_edge() {
+        let shapes = || ASPECTS.into_iter().flat_map(|a| EVENTS.map(|m| (a, Shown { middle: m, long_laps: false })));
+        for (aspect, shown) in shapes() {
+            for (scale, percent) in [50, 100, 150].into_iter().flat_map(|s| [(s, 0), (s, 3)]) {
+                let margin = Margin::Percent(percent);
+                let layout = HudLayout { scale, margin_x: margin, margin_y: margin };
+                let part = f32::from(percent) / 100.;
+                for (g, x, y) in distances(layout, shown, aspect) {
+                    assert!(x.is_none_or(|x| (x - part * 2. * aspect).abs() < 1e-4), "{g:?} {x:?} {layout:?} {shown:?} {aspect}");
+                    assert!((y - part * 2.).abs() < 1e-4, "{g:?} {y} {layout:?} {shown:?} {aspect}");
+                }
+            }
+            // The original's distances hold at every size, on both axes alone.
+            let own = distances(HudLayout::default(), shown, aspect);
+            for scale in [50, 100, 150] {
+                let sides = distances(HudLayout { scale, margin_y: Margin::Percent(0), ..Default::default() }, shown, aspect);
+                let ends = distances(HudLayout { scale, margin_x: Margin::Percent(0), ..Default::default() }, shown, aspect);
+                for ((own, a), b) in own.iter().zip(sides).zip(ends) {
+                    assert!(own.1.is_none_or(|x| (x - a.1.unwrap()).abs() < 1e-4) && a.2.abs() < 1e-4, "{own:?} {a:?}");
+                    assert!(b.1.is_none_or(|x| x.abs() < 1e-4) && (own.2 - b.2).abs() < 1e-4, "{own:?} {b:?}");
+                }
+            }
+        }
+        // The owner's example leaves the sides exactly where they are.
+        let layout = HudLayout { margin_y: Margin::Percent(0), ..Default::default() };
+        for p in places(layout, Shown::default(), 16. / 9., 0., None) {
+            assert_eq!((p.scale, p.shift.x), (1., 0.));
+        }
+    }
+
+    #[test]
+    fn original_stands_between_the_numbers_around_it() {
+        for (original, measured) in [(Margin::SIDE, 7.7), (Margin::END, 8.7)] {
+            let row: Vec<Margin> = (0..=Margin::LAST).map(|s| Margin::at_step(s, original)).collect();
+            for (step, margin) in row.iter().enumerate() {
+                assert_eq!(usize::from(margin.step(original)), step);
+                assert_eq!(Margin::parse(&margin.text()), Some(*margin));
+            }
+            let at = row.iter().position(|m| *m == Margin::Original).unwrap();
+            let (Margin::Percent(before), Margin::Percent(after)) = (row[at - 1], row[at + 1]) else { panic!() };
+            assert!(f32::from(before) < measured && measured < f32::from(after));
+            assert_eq!((row[0], row[row.len() - 1]), (Margin::Percent(0), Margin::Percent(20)));
+        }
+        assert_eq!(Margin::Original.label(Margin::SIDE), "Original (8%)");
+        // The label's numbers are those of the groups, on every screen.
+        for aspect in ASPECTS {
+            for (g, x, y) in distances(HudLayout::default(), Shown::default(), aspect).into_iter().filter(|o| o.1.is_some()) {
+                let (x, y) = (x.unwrap() / (2. * aspect) * 100., y / 2. * 100.);
+                println!("{aspect:.2} {g:?} {x:.1} % {y:.1} %");
+                assert!((7.0..=8.5).contains(&x) && (7.9..=9.3).contains(&y), "{g:?} {x} {y} {aspect}");
+            }
+        }
+        assert_eq!([Margin::parse("21"), Margin::parse("-1"), Margin::parse("near")], [None; 3]);
+        assert_eq!(Margin::parse("4 %"), Some(Margin::Percent(4)));
     }
 
     #[test]
@@ -545,7 +800,8 @@ mod tests {
                 let p = places(layout, shown, aspect, side_shift(aspect), None);
                 let now: Vec<_> = boxes.iter().map(|&(g, b)| (g, placed(&p, g, b, aspect))).collect();
                 for (i, (g, b)) in now.iter().enumerate() {
-                    let inside = b[0] >= -aspect && b[2] <= aspect && b[1] >= -1. && b[3] <= 1.;
+                    let inside = b[0] >= -aspect - 1e-4 && b[2] <= aspect + 1e-4 && b[1] >= -1.0001 && b[3] <= 1.0001;
+                    let inside = inside || original[i].iter().zip(b).all(|(o, b)| (o - b).abs() < 1e-3);
                     assert!(inside, "{g:?} {b:?} {layout:?} {shown:?} {aspect}");
                     for (k, (h, c)) in now.iter().enumerate().skip(i + 1).filter(|(_, (h, _))| h != g) {
                         assert!(apart(b, c) || !apart(&original[i], &original[k]), "{g:?} {b:?} covers {h:?} {c:?} with {layout:?} {shown:?} at {aspect}");
@@ -570,29 +826,12 @@ mod tests {
         for middle in EVENTS {
             assert_eq!(scale(50, middle, 1.25), 0.5);
             let (wide, narrow) = (scale(150, middle, 16. / 9.), scale(150, middle, 1.25));
+            let edge = HudLayout { scale: 150, margin_x: Margin::Percent(0), margin_y: Margin::Percent(0) };
+            let edge = |aspect| places(edge, Shown { middle, long_laps: false }, aspect, side_shift(aspect), None)[0].scale.max(
+                places(edge, Shown { middle, long_laps: false }, aspect, side_shift(aspect), None)[Group::Dial as usize].scale);
+            println!("at 0 %: {:.3} {:.3}", edge(16. / 9.), edge(1.25));
             println!("150 % gives {wide:.3} at 16:9 and {narrow:.3} at 5:4 in {middle:?}");
             assert!((1.25..=1.5).contains(&wide) && (1.0..1.25).contains(&narrow));
-        }
-    }
-
-    #[test]
-    fn a_margin_moves_every_corner_inwards_by_its_share_of_the_screen() {
-        let layout = HudLayout { scale: 80, margin_x: 5, margin_y: 4 };
-        let aspect = 16. / 9.;
-        let (with, without) = (
-            places(layout, Shown::default(), aspect, 0., None),
-            places(HudLayout { margin_x: 0, margin_y: 0, ..layout }, Shown::default(), aspect, 0., None),
-        );
-        for (group, by) in [
-            (Group::Lap, Vec2::new(0.1, -0.08)),
-            (Group::Position, Vec2::new(-0.1, -0.08)),
-            (Group::Minimap, Vec2::new(0.1, 0.08)),
-            (Group::Dial, Vec2::new(-0.1, 0.08)),
-            (Group::Top, Vec2::new(0., -0.08)),
-            (Group::Bottom, Vec2::new(0., 0.08)),
-        ] {
-            let moved = with[group as usize].shift - without[group as usize].shift;
-            assert!((moved - by).abs().max_element() < 1e-5, "{group:?} {moved}");
         }
     }
 
@@ -604,7 +843,12 @@ mod tests {
         let tilt = crate::tilt::Settings { max_angle: 30., neutral: None, smoothing: 0.05 };
         let modes = [Steering::Tilt(tilt), Steering::Drag, Steering::Buttons, Steering::Stick];
         let hands = [(false, false), (false, true), (true, false), (true, true)];
-        let sizes = || SCALE.step_by(10).flat_map(|scale| [(0, 0), (5, 5), (15, 0), (0, 15), (15, 15)].map(|m| (scale, m)));
+        let own = Margin::Original;
+        let [none, some, much, most] = [0, 5, 15, 20].map(Margin::Percent);
+        let sizes = || {
+            let margins = [(own, own), (none, none), (own, none), (none, own), (some, some), (most, own), (none, much), (most, most)];
+            SCALE.step_by(10).flat_map(move |scale| margins.map(|m| (scale, m)))
+        };
         for (steering, (mirrored, manual)) in modes.into_iter().flat_map(|s| hands.map(|h| (s, h))) {
             let mut mobile = Mobile::new(Setup { mirrored, ..steering.into() });
             mobile.manual = manual;
@@ -622,7 +866,7 @@ mod tests {
                         let list = (Group::Damage, placed(&p, Group::Damage, damage(aspect), aspect));
                         for (i, (g, b)) in now.iter().chain([&list]).enumerate() {
                             let what = || format!("{g:?} {b:.3?} {layout:?} {shown:?} {steering:?} mirrored={mirrored} manual={manual} {aspect}");
-                            assert!(b[0] >= -aspect && b[2] <= aspect && b[1] >= -1. && b[3] <= 1.001, "off the screen: {}", what());
+                            assert!(b[0] >= -aspect - 1e-4 && b[2] <= aspect + 1e-4 && b[1] >= -1.0001 && b[3] <= 1.001, "off the screen: {}", what());
                             if let Some(c) = pictures.iter().find(|c| meet(b, c)) {
                                 panic!("on the button {c:.3?}: {}", what());
                             }
@@ -651,12 +895,16 @@ mod tests {
     }
 
     #[test]
-    fn a_panel_beside_the_dial_keeps_its_place_and_moves_with_the_corner() {
+    fn the_damage_list_keeps_its_place_or_gives_way_to_the_dial() {
         let size = Vec2::new(1920., 1080.);
-        let at = |layout| Places(places(layout, Shown::default(), 16. / 9., 0., None)).corner_distances(Group::Dial, 18., 200., size);
-        assert!((at(HudLayout::default()) - Vec2::new(18., 200.)).abs().max_element() < 1e-3);
-        let moved = at(HudLayout { scale: 50, margin_x: 10, margin_y: 5 });
-        assert!((moved - Vec2::new(9. + 192., 100. + 54.)).abs().max_element() < 1e-2, "{moved}");
+        let at = |layout| Places(places(layout, Shown::default(), 16. / 9., 0., None)).beside_dial(18., 200., crate::damage_hud::WIDTH, size);
+        assert_eq!(at(HudLayout::default()), Vec2::new(18., 200.));
+        let small = at(HudLayout { scale: 50, ..Default::default() });
+        // The dial stands 88 pixels over the edge.
+        assert!((small - Vec2::new(18., 88. + 56.)).abs().max_element() < 0.5, "{small}");
+        let edge = at(HudLayout { margin_x: Margin::Percent(0), ..Default::default() });
+        let dial = (DIAL[2] - DIAL[0]) * 540.;
+        assert!((edge - Vec2::new(dial + GAP * 540., 200.)).abs().max_element() < 0.5, "{edge}");
     }
 
     /// The groups' nodes exist in the original scene, and its boxes, at the
@@ -719,6 +967,8 @@ mod tests {
             assert!(Group::of(id).is_some());
             node(id);
         }
+        // The edges towards the screen's edge are not compared: the meshes
+        // are larger there than what is seen of them.
         // How far a group slides in, layout units.
         let slide = |side: &str, target: &str| {
             let owner = format!("implementation_osd/osd_{side}={side}");
@@ -736,14 +986,14 @@ mod tests {
             }
         };
         let id = "object/dial_main=dial";
-        inside(id, seen(id), slide("right", id), DIAL, [true; 4]);
+        inside(id, seen(id), slide("right", id), DIAL, [true, false, false, true]);
         // The saved texts beside the names, the lap title and the message
         // are long placeholders; the yellow flag flies in from the left.
         let id = "object/position_main=position";
-        inside(id, seen(id), slide("right", id), POSITION, [false, true, true, true]);
+        inside(id, seen(id), slide("right", id), POSITION, [false, true, false, false]);
         let id = "object/lap_time=lap_time";
-        inside(id, seen("race_group"), slide("left", id), LAP, [true, true, false, true]);
+        inside(id, seen("race_group"), slide("left", id), LAP, [false, true, false, false]);
         let id = "object/minimap_main=minimap";
-        inside(id, seen(id), slide("left", id), MINIMAP, [false, true, true, true]);
+        inside(id, seen(id), slide("left", id), MINIMAP, [false, false, true, true]);
     }
 }

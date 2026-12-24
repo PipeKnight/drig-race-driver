@@ -1434,25 +1434,34 @@ compute on the stored (sRGB) values, without decoding:
 
 ### 6.9 Size and margins (AUTHORED)
 
-`[osd] hud_scale` (50 to 150 %, steps of 5), `hud_margin_x` and `hud_margin_y` (0 to 15 % of the
-screen, steps of 1) are the port's own options (`hud_layout.rs`). At their defaults, 100 % and 0,
-nothing is moved: every vertex keeps its place.
+`[osd] hud_scale` (50 to 150 %, steps of 5), `hud_margin_x` and `hud_margin_y` (`original` or 0 to
+20 % of the screen, steps of 1) are the port's own options (`hud_layout.rs`). At their defaults,
+100 % and `original`, nothing is moved: every vertex keeps its place.
 
 - The HUD falls into six groups: lap and times (with the drift points and the message box),
   position and names, minimap, dial, the top middle (drift combo, penalties, wrong way, hints) and
-  the bottom middle (drift angle). The first four grow and shrink about their corner of the screen,
-  the last two about the middle of their edge. The margins move the groups inwards. The name tags
-  over cars belong to no group and stay as they are.
+  the bottom middle (drift angle). The first four grow and shrink about their visible corner, the
+  last two about the middle of their visible upper or lower edge. The name tags over cars belong to
+  no group and stay as they are.
+- A margin is the distance of the visible edges from the edge of the screen: the letters, the dial
+  with the gear number, the frame of the minimap, the list of names. With a number all groups at one
+  edge line up there, `hud_margin_x` in percent of the width and `hud_margin_y` in percent of the
+  height; 0 touches the edge at every size. `original` leaves every group its own distance from the
+  original's layout data, at every size. Measured in a 1920x1080 picture of the port: 147 pixels
+  (7.7 %) at the sides, 155 for the minimap; 98 pixels (9.1 %) at the top, 88 under the dial's
+  rev lights and 86 under the minimap. Pictures of the original at 2560x1440 show the same edges
+  within 2 pixels [O]. The meshes reach further out than what is seen of them. The minimap's flag
+  stands 5 pixels outside its frame, so the frame keeps 0.3 % at 0. The row in PC Settings shows
+  "Original (8%)" between 7 and 8 % and "Original (9%)" between 8 and 9 %.
 - Scale and shift are applied to the vertices after the projection (`osd.wgsl`, `place`). The layout
   changes, not a rendered picture, so texts are drawn at full resolution at every size, and the reflections and the
   drawing order, which depend on the scene, stay as they were.
-- No value may push a group off the screen or onto another. The scale is held at the largest that
-  leaves room beside and between what the running event shows, never below 100 % for want of room,
-  and the margins at what the scale leaves over. An ordinary race takes the whole 150 % at 16:9 and
-  wider and about 115 % at 5:4, where the original's groups already fill most of the width. Events
-  with something between the corner groups take less: at 16:9 138 % in a solo time trial (the
-  countdown's box), 136 % in a touge (the penalties), 128 % in a drift event (the combo and the hint);
-  at 5:4 a touge takes 102 % and a drift event 100 %.
+- No value may push a group off the screen or onto another. The margins hold; the size grows over
+  100 % as far as there is room between them. A margin that does not fit at the size up to 100 % is
+  held at the largest that does. With the original's margins an ordinary race takes the whole 150 %
+  at 16:9 and wider and 107 % at 5:4, where the original's groups already fill most of the width.
+  A touge (the penalties) takes 145 % at 16:9 and 101 % at 5:4, a drift event (the combo and
+  the hint) 134 % and 100 %. At 0 % there is more room: a race takes 140 % at 5:4.
 - With touch controls the HUD gives way to the buttons as they are drawn (`Mobile::buttons`), also to
   the ones the player moved. The upper groups shrink until no button lies on them. The minimap stands
   under the lap times and the dial under the names, both above the highest button under them, and the
@@ -1460,8 +1469,10 @@ nothing is moved: every vertex keeps its place.
   the upper groups grow over 100 % only as long as that costs the lower ones nothing. The countdown's
   box and the list of damaged parts stand right of the minimap. If there is no room for all, first
   the margins give way, then the size.
-- Without touch controls the list of damaged parts, beside the dial, follows the dial
-  (`damage_hud.rs`).
+- Without touch controls the list of damaged parts stands between the dial and the edge of the
+  screen, as before, or left of the dial where that strip is too narrow (`damage_hud.rs`).
+- The app does not know a phone's camera cutout. Android up to 14 keeps the window beside it;
+  from Android 15 on a small side margin can put a group under it (row 647).
 
 **The size at 16:9 [D].** The ranges of the scene's own layout animation (`osd_layout`: `1.2`, `1.3`,
 `1.6`, `1.7`) hold only a sideways translation of the left and the right groups (160, 135, 53 and 0

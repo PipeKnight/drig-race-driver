@@ -765,8 +765,8 @@ pub struct Settings {
     /// `[osd] hud_scale`, `hud_margin_x`, `hud_margin_y`: the HUD's size and
     /// margins, percent (hud_layout.rs).
     pub osd_hud_scale: Option<u8>,
-    pub osd_hud_margin_x: Option<u8>,
-    pub osd_hud_margin_y: Option<u8>,
+    pub osd_hud_margin_x: Option<crate::hud_layout::Margin>,
+    pub osd_hud_margin_y: Option<crate::hud_layout::Margin>,
     /// `[osd] fps`: the frame-rate counter (default on Android only).
     pub osd_fps: Option<bool>,
     /// `[update] check`: `ask`, `on` or `off` (docs/UPDATES.md; None: the
@@ -1225,18 +1225,20 @@ impl Settings {
                 ("osd", "position") => self.osd_position = Some(on(&key, value).map_err(at)?),
                 ("osd", "minimap") => self.osd_minimap = Some(on(&key, value).map_err(at)?),
                 ("osd", "dials") => self.osd_dials = Some(on(&key, value).map_err(at)?),
-                ("osd", "hud_scale" | "hud_margin_x" | "hud_margin_y") => {
-                    use crate::hud_layout::{MARGIN, SCALE};
-                    let range = if key == "hud_scale" { SCALE } else { MARGIN };
-                    let v = value.trim_end_matches('%').trim().parse::<u8>().ok().filter(|v| range.contains(v));
+                ("osd", "hud_scale") => {
+                    use crate::hud_layout::SCALE;
+                    let v = value.trim_end_matches('%').trim().parse::<u8>().ok().filter(|v| SCALE.contains(v));
                     let Some(v) = v else {
-                        return Err(at(format!("`{key}` must be {}..{}", range.start(), range.end())));
+                        return Err(at(format!("`{key}` must be {}..{}", SCALE.start(), SCALE.end())));
                     };
-                    *match key.as_str() {
-                        "hud_scale" => &mut self.osd_hud_scale,
-                        "hud_margin_x" => &mut self.osd_hud_margin_x,
-                        _ => &mut self.osd_hud_margin_y,
-                    } = Some(v);
+                    self.osd_hud_scale = Some(v);
+                }
+                ("osd", "hud_margin_x" | "hud_margin_y") => {
+                    use crate::hud_layout::{MARGIN, Margin};
+                    let Some(v) = Margin::parse(value.trim()) else {
+                        return Err(at(format!("`{key}` must be original or {}..{}", MARGIN.start(), MARGIN.end())));
+                    };
+                    *if key == "hud_margin_x" { &mut self.osd_hud_margin_x } else { &mut self.osd_hud_margin_y } = Some(v);
                 }
                 ("osd", "fps") => self.osd_fps = Some(on(&key, value).map_err(at)?),
                 ("video", "present_mode") => {
@@ -1814,8 +1816,8 @@ pub fn save_options(path: &Path, o: &crate::pause_menu::Options, tunes: bool) ->
             ("dials", on(o.dials)),
             // Only a choice of the player's own is written.
             ("hud_scale", (o.hud.scale != original.scale).then(|| o.hud.scale.to_string())),
-            ("hud_margin_x", (o.hud.margin_x != original.margin_x).then(|| o.hud.margin_x.to_string())),
-            ("hud_margin_y", (o.hud.margin_y != original.margin_y).then(|| o.hud.margin_y.to_string())),
+            ("hud_margin_x", (o.hud.margin_x != original.margin_x).then(|| o.hud.margin_x.text())),
+            ("hud_margin_y", (o.hud.margin_y != original.margin_y).then(|| o.hud.margin_y.text())),
             ("speed_units", Some(if o.mph { "mph" } else { "kph" }.into())),
         ],
     );
@@ -2412,7 +2414,7 @@ display_mode_hz = 30
             "[sound]\neffects = 101\n",
             "[osd]\nspeed_units = knots\n",
             "[osd]\nhud_scale = 45\n",
-            "[osd]\nhud_margin_x = 16\n",
+            "[osd]\nhud_margin_x = 21\n",
         ] {
             assert!(Settings::default().apply(text, dir).is_err(), "{text}");
         }
@@ -2590,6 +2592,7 @@ display_mode_hz = 30
 
     #[test]
     fn pause_options_are_saved_and_read_back() {
+        use crate::hud_layout::Margin;
         let mut o = crate::pause_menu::Options {
             effects: 40,
             speech: 30,
@@ -2599,7 +2602,7 @@ display_mode_hz = 30
             mph: true,
             hrtf: true,
             speakers: crate::voice_out::Speakers::Mono,
-            hud: crate::hud_layout::HudLayout { scale: 70, margin_x: 4, margin_y: 0 },
+            hud: crate::hud_layout::HudLayout { scale: 70, margin_x: Margin::Percent(4), ..Default::default() },
             ..Default::default()
         };
         o.tunes = [[10, 95], [5, 100], [0, 85]];
@@ -2627,6 +2630,9 @@ display_mode_hz = 30
         assert_eq!(back.linearity, 70);
         assert_eq!((s.osd_lap_timer, s.osd_mph, s.osd_fps), (Some(false), Some(true), Some(true)));
         assert_eq!(back.hud, o.hud);
+        // By hand, and as the first builds with these keys wrote it.
+        let s = read("[osd]\nhud_margin_x = Original\nhud_margin_y = 15\n");
+        assert_eq!((s.osd_hud_margin_x, s.osd_hud_margin_y), (Some(Margin::Original), Some(Margin::Percent(15))));
         assert!(text.contains("hud_scale = 70") && !text.contains("hud_margin_y"), "{text}");
         // Advanced: the tunes replace the old items, the device stays.
         save_options(&file, &o, true).unwrap();

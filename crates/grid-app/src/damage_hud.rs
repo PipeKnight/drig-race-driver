@@ -108,13 +108,18 @@ fn arrange(
         return;
     };
     let size = size / scale.map_or(1., |s| s.0);
-    let unit = if mobile.is_some_and(|m| !m.pad) { size.y / WINDOW } else { 1. };
+    let touch = mobile.is_some_and(|m| !m.pad);
+    let unit = if touch { size.y / WINDOW } else { 1. };
     if *last == Some((*places, size, unit)) {
         return;
     }
     *last = Some((*places, size, unit));
     use crate::hud_layout::Group;
-    let at = places.corner_distances(Group::Damage, RIGHT * unit, BOTTOM * unit, size);
+    let at = if touch {
+        places.corner_distances(Group::Damage, RIGHT * unit, BOTTOM * unit, size)
+    } else {
+        places.beside_dial(RIGHT, BOTTOM, WIDTH, size)
+    };
     let grown = places.0[Group::Damage as usize].scale * unit;
     (node.right, node.bottom) = (px(at.x), px(at.y));
     node.padding = UiRect::all(px(PADDING * grown));
