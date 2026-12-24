@@ -861,6 +861,19 @@ impl FrontEnd {
         self.open && matches!(self.screen, Screen::PcSettings | Screen::Settings(_) | Screen::Reset(_))
     }
 
+    /// The cursor stands on one of the HUD's own rows (its size and margins)
+    /// in PC Settings: the race shows its HUD beside the page, so that the
+    /// player sees what the row does.
+    pub(crate) fn previews_hud(&self) -> bool {
+        use crate::pause_menu::HUD;
+        let Screen::Settings(category) = self.screen else {
+            return false;
+        };
+        self.open
+            && matches!(pc_settings::entries(category).get(self.row),
+                Some(Entry::Row(Setting::Option(field))) if HUD.iter().any(|row| row.1 == *field))
+    }
+
     fn values(&self) -> Values {
         Values { video: self.video, options: self.options, aids: self.aids.values, input: self.input }
     }
@@ -1216,6 +1229,7 @@ impl FrontEnd {
             Screen::PcSettings => pc_settings::hub(self.row, labels),
             Screen::Settings(category) => {
                 let mut page = pc_settings::page(category, self.row, &self.values(), self.context(), labels);
+                page.beside = self.previews_hud();
                 if let Some(capture) = &self.capture {
                     return self.question(capture);
                 }
@@ -2191,6 +2205,27 @@ mod tests {
             front.step(press(|n| n.down = true));
         }
         panic!("{setting:?} not reached");
+    }
+
+    /// Only on the HUD's own rows does the race show its HUD beside the page.
+    #[test]
+    fn the_hud_shows_beside_its_own_rows_only() {
+        use crate::pause_menu::{Field, HUD};
+        let mut front = FrontEnd::new(Assists::default(), Video::from_settings(&crate::settings::Settings::default()));
+        front.open_settings();
+        assert!(!front.previews_hud());
+        open(&mut front, Category::System);
+        for (_, field) in HUD {
+            go(&mut front, Setting::Option(field));
+            assert!(front.previews_hud());
+            assert!(!crate::race_hud::osd_hidden(None, None, None, None, Some(&front)));
+        }
+        go(&mut front, Setting::Option(Field::Dials));
+        assert!(!front.previews_hud());
+        assert!(crate::race_hud::osd_hidden(None, None, None, None, Some(&front)));
+        go(&mut front, Setting::Option(Field::HudScale));
+        front.open = false;
+        assert!(!front.previews_hud());
     }
 
     fn open(front: &mut FrontEnd, category: Category) {

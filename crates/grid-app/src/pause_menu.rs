@@ -16,6 +16,7 @@
 //! `in_game_N_button` glyphs, post-process blur and paused-world camera.
 use crate::menu_panel::{Key, Kind, Line, Owner, Page, Painter, Pointed, Pointer, Prompt};
 use crate::input::{Action, Actions, ShiftQueue};
+use crate::hud_layout::HudLayout;
 use bevy::prelude::*;
 use grid_formats::language::Language;
 
@@ -186,6 +187,9 @@ pub struct Options {
     pub minimap: bool,
     /// `osd_dials`: the HUD's dial (speed, gear, revs).
     pub dials: bool,
+    /// `[osd] hud_scale`, `hud_margin_x`, `hud_margin_y`: the port's own HUD
+    /// size and margins (hud_layout.rs), in PC Settings only.
+    pub hud: HudLayout,
     /// Advanced controls, percent: steering, accelerate and brake dead zone
     /// and saturation.
     pub tunes: [[u8; 2]; 3],
@@ -211,6 +215,7 @@ impl Default for Options {
             mph: false,
             minimap: true,
             dials: true,
+            hud: HudLayout::default(),
             tunes: [[20, 100], [0, 100], [0, 100]],
             hrtf: false,
             speakers: crate::voice_out::Speakers::Auto,
@@ -283,6 +288,9 @@ pub(crate) enum Field {
     MiniMap,
     Dials,
     SpeedUnit,
+    HudScale,
+    HudMarginX,
+    HudMarginY,
     Tune(usize, usize),
     Linearity,
     MultiTurn,
@@ -301,6 +309,13 @@ pub(crate) const SCREEN: [(&str, Field); 5] = [
     ("osd_options_mini_map_toggle_title", Field::MiniMap),
     ("osd_options_dials_toggle_title", Field::Dials),
     ("osd_options_speed_unit_select_item_title", Field::SpeedUnit),
+];
+/// The port's own rows of PC Settings > System; not in the original's Screen
+/// Setup.
+pub(crate) const HUD: [(&str, Field); 3] = [
+    ("HUD size", Field::HudScale),
+    ("HUD side margin", Field::HudMarginX),
+    ("HUD top and bottom margin", Field::HudMarginY),
 ];
 const ADVANCED: [(&str, Field); 8] = [
     ("controllerSetup_steerDeadzone", Field::Tune(0, 0)),
@@ -693,6 +708,9 @@ pub(crate) fn copy(to: &mut Options, field: Field, from: &Options) {
         Field::MiniMap => to.minimap = from.minimap,
         Field::Dials => to.dials = from.dials,
         Field::SpeedUnit => to.mph = from.mph,
+        Field::HudScale => to.hud.scale = from.hud.scale,
+        Field::HudMarginX => to.hud.margin_x = from.hud.margin_x,
+        Field::HudMarginY => to.hud.margin_y = from.hud.margin_y,
         Field::Tune(group, which) => to.tunes[group][which] = from.tunes[group][which],
         Field::Linearity => to.linearity = from.linearity,
         Field::Speakers => to.speakers = from.speakers,
@@ -703,7 +721,7 @@ pub(crate) fn copy(to: &mut Options, field: Field, from: &Options) {
 
 /// `field`'s language id, or the port's own label.
 pub(crate) fn label(field: Field) -> &'static str {
-    let rows = SOUND_ROWS.iter().chain(&SCREEN).chain(&ADVANCED);
+    let rows = SOUND_ROWS.iter().chain(&SCREEN).chain(&HUD).chain(&ADVANCED);
     rows.into_iter().find(|r| r.1 == field).map_or("", |r| r.0)
 }
 
@@ -720,6 +738,9 @@ pub(crate) fn help(field: Field) -> &'static str {
         Field::MiniMap => "The small map of the track.",
         Field::Dials => "Speed, gear and revs.",
         Field::SpeedUnit => "Miles or kilometres per hour.",
+        Field::HudScale => "How large the race display is; 100% is the original. It grows as far as there is room.",
+        Field::HudMarginX => "Moves the race display in from the left and right edges, as far as there is room.",
+        Field::HudMarginY => "Moves the race display in from the top and bottom edges, as far as there is room.",
         Field::Tune(..) | Field::Linearity | Field::MultiTurn => "",
     }
 }
@@ -738,6 +759,9 @@ pub(crate) fn value(values: &Options, field: Field, labels: &Labels) -> String {
         Field::MiniMap => on(values.minimap),
         Field::Dials => on(values.dials),
         Field::SpeedUnit => labels.get(if values.mph { "mph" } else { "kph" }).to_owned(),
+        Field::HudScale => format!("{}%", values.hud.scale),
+        Field::HudMarginX => format!("{}%", values.hud.margin_x),
+        Field::HudMarginY => format!("{}%", values.hud.margin_y),
         Field::Speakers => values.speakers.label().into(),
         Field::Hrtf => on(values.hrtf),
         Field::MultiTurn => "--".into(),
@@ -752,9 +776,33 @@ pub(crate) fn slider(values: &Options, field: Field) -> Option<f32> {
         Field::Music => values.music,
         Field::Linearity => values.linearity,
         Field::Tune(group, which) => values.tunes[group][which],
+        Field::HudScale | Field::HudMarginX | Field::HudMarginY => {
+            let (value, range, _) = hud_value(&values.hud, field)?;
+            return Some(f32::from(value - range.start()) / f32::from(range.end() - range.start()));
+        }
         _ => return None,
     };
     Some(f32::from(percent) / 100.)
+}
+
+/// A HUD row's value, its range and its step.
+fn hud_value(hud: &HudLayout, field: Field) -> Option<(u8, std::ops::RangeInclusive<u8>, u8)> {
+    use crate::hud_layout::{MARGIN, SCALE, SCALE_STEP};
+    match field {
+        Field::HudScale => Some((hud.scale, SCALE, SCALE_STEP)),
+        Field::HudMarginX => Some((hud.margin_x, MARGIN, 1)),
+        Field::HudMarginY => Some((hud.margin_y, MARGIN, 1)),
+        _ => None,
+    }
+}
+
+fn set_hud(hud: &mut HudLayout, field: Field, value: u8) {
+    match field {
+        Field::HudScale => hud.scale = value,
+        Field::HudMarginX => hud.margin_x = value,
+        Field::HudMarginY => hud.margin_y = value,
+        _ => {}
+    }
 }
 
 /// Puts `field`'s slider at `at` (0..1), on its nearest step.
@@ -774,6 +822,12 @@ pub(crate) fn slide(values: &mut Options, field: Field, at: f32) {
                 [dz, on_step(TUNE_STEP).max((dz + TUNE_STEP).min(100))]
             };
         }
+        Field::HudScale | Field::HudMarginX | Field::HudMarginY => {
+            if let Some((_, range, step)) = hud_value(&values.hud, field) {
+                let steps = (at.clamp(0., 1.) * f32::from(range.end() - range.start()) / f32::from(step)).round() as u8;
+                set_hud(&mut values.hud, field, range.start() + steps * step);
+            }
+        }
         _ => {}
     }
 }
@@ -787,6 +841,11 @@ pub(crate) fn change(values: &mut Options, field: Field, up: bool) {
         Field::MiniMap => values.minimap = !values.minimap,
         Field::Dials => values.dials = !values.dials,
         Field::SpeedUnit => values.mph = !values.mph,
+        Field::HudScale | Field::HudMarginX | Field::HudMarginY => {
+            if let Some((value, range, step)) = hud_value(&values.hud, field) {
+                set_hud(&mut values.hud, field, step_percent(value, step, up, *range.start(), *range.end()));
+            }
+        }
         Field::Tune(group, which) => {
             let [dz, sat] = values.tunes[group];
             // A dead zone must stay below its saturation (Advanced Controls).
@@ -1128,6 +1187,11 @@ pub fn initial_options(settings: &crate::settings::Settings, actions: Option<&Ac
         mph: settings.osd_mph.unwrap_or(base.mph),
         minimap: settings.osd_minimap.unwrap_or(base.minimap),
         dials: settings.osd_dials.unwrap_or(base.dials),
+        hud: HudLayout {
+            scale: settings.osd_hud_scale.unwrap_or(base.hud.scale),
+            margin_x: settings.osd_hud_margin_x.unwrap_or(base.hud.margin_x),
+            margin_y: settings.osd_hud_margin_y.unwrap_or(base.hud.margin_y),
+        },
         hrtf: settings.sound_hrtf.unwrap_or(base.hrtf),
         speakers: settings
             .sound_speakers

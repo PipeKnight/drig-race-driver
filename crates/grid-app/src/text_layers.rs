@@ -41,13 +41,15 @@ pub enum TextLayer {
     Over,
 }
 
-/// The highest open layer; the text of all lower ones is hidden.
+/// The highest open layer; the text of all lower ones is hidden. The flag
+/// lets the race HUD through beside the page that sets its size and margins
+/// (`FrontEnd::previews_hud`).
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Covered(Option<TextLayer>);
+pub struct Covered(Option<TextLayer>, bool);
 
 impl Covered {
     pub fn hides(self, layer: TextLayer) -> bool {
-        self.0.is_some_and(|top| layer < top)
+        self.0.is_some_and(|top| layer < top) && !(self.1 && layer == TextLayer::Hud)
     }
 }
 
@@ -79,6 +81,7 @@ pub fn install(app: &mut App) {
 fn cover(
     mut commands: Commands,
     mut covered: ResMut<Covered>,
+    front: Option<Res<crate::front_end::FrontEnd>>,
     mut roots: Query<(Entity, &TextLayer, Option<&Visibility>, &mut Node, Option<&Uncovered>)>,
 ) {
     let top = roots
@@ -90,7 +93,7 @@ fn cover(
         })
         .map(|(_, layer, ..)| *layer)
         .max();
-    covered.set_if_neq(Covered(top));
+    covered.set_if_neq(Covered(top, front.is_some_and(|f| f.previews_hud())));
     for (entity, layer, _, mut node, kept) in &mut roots {
         match (covered.hides(*layer), kept) {
             (true, None) => {

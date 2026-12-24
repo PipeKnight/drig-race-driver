@@ -19,7 +19,7 @@ pub(crate) struct DamagePanel;
 struct DamageIcon(usize);
 
 pub(crate) fn install(app: &mut App) {
-    app.add_systems(Update, (spawn, update).chain());
+    app.add_systems(Update, (spawn, arrange, update).chain());
 }
 
 fn spawn(
@@ -38,10 +38,10 @@ fn spawn(
             Node {
                 position_type: PositionType::Absolute,
                 // Beside the dial, as `object/dial_damage` sits in `dial_main`.
-                bottom: px(200.),
-                right: px(18.),
+                bottom: px(BOTTOM),
+                right: px(RIGHT),
                 flex_direction: FlexDirection::Column,
-                padding: UiRect::all(px(10.)),
+                padding: UiRect::all(px(PADDING)),
                 row_gap: px(2.),
                 ..default()
             },
@@ -55,7 +55,7 @@ fn spawn(
                     DamageIcon(i),
                     Text::new(name.to_uppercase()),
                     TextFont {
-                        font_size: FontSize::Px(18.),
+                        font_size: FontSize::Px(TEXT),
                         ..default()
                     },
                     TextColor(colour(0.)),
@@ -73,6 +73,44 @@ fn colour(stage: f32) -> Color {
         Color::srgb(1., 0.88, 0.2)
     } else {
         Color::srgba(0.6, 0.65, 0.7, 0.35)
+    }
+}
+
+/// The panel's distances from the right and the bottom edge, its padding and
+/// its text size at 100 %.
+const RIGHT: f32 = 18.;
+const BOTTOM: f32 = 200.;
+const PADDING: f32 = 10.;
+const TEXT: f32 = 18.;
+
+/// Keeps the panel beside the dial at the player's HUD size and margins.
+fn arrange(
+    places: Option<Res<crate::hud_layout::Places>>,
+    mut panel: Query<(&mut Node, &ComputedUiTargetCamera), With<DamagePanel>>,
+    cameras: Query<&Camera>,
+    scale: Option<Res<UiScale>>,
+    mut texts: Query<&mut TextFont, With<DamageIcon>>,
+    mut last: Local<Option<(crate::hud_layout::Places, Vec2)>>,
+) {
+    let (Some(places), Ok((mut node, target))) = (places, panel.single_mut()) else {
+        return;
+    };
+    let Some(size) = target.get().and_then(|c| cameras.get(c).ok()).and_then(|c| c.logical_viewport_size()) else {
+        return;
+    };
+    let size = size / scale.map_or(1., |s| s.0);
+    if *last == Some((*places, size)) {
+        return;
+    }
+    *last = Some((*places, size));
+    use crate::hud_layout::Group;
+    let at = places.corner_distances(Group::Dial, RIGHT, BOTTOM, size);
+    let grown = places.0[Group::Dial as usize].scale;
+    (node.right, node.bottom) = (px(at.x), px(at.y));
+    node.padding = UiRect::all(px(PADDING * grown));
+    node.row_gap = px(2. * grown);
+    for mut font in &mut texts {
+        font.font_size = FontSize::Px(TEXT * grown);
     }
 }
 

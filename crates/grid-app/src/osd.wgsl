@@ -29,6 +29,9 @@ struct Draw {
     world_from_local: mat3x4<f32>,
     p: Params,
     edge: vec2<f32>,
+    // the player's HUD size and margins (hud_layout.rs): scale about the
+    // middle of the screen, then the shift, in clip space
+    place: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -66,6 +69,7 @@ fn vertex(v: Vertex, @builtin(instance_index) instance: u32) -> Out {
         normal = normalize(mat3x3<f32>(l[0].xyz, l[1].xyz, l[2].xyz) * v.normal);
     }
     var clip = view.clip_from_world * vec4(world.xyz, 1.0);
+    clip = vec4(clip.xy * draw.place.x + draw.place.yz * clip.w, clip.zw);
     // Four silhouettes underneath the face, all in the same sorted draw.
     let rim = draw.edge.x > 0.0 && instance < 4u;
     if rim {

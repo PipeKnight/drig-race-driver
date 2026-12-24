@@ -500,10 +500,11 @@ pub(crate) fn install(app: &mut App, touge: Option<crate::touge_event::Format>) 
     app.insert_resource(Active)
         .insert_resource(HudState { touge, ..default() })
         .init_resource::<HudView>()
+        .init_resource::<crate::hud_layout::Places>()
         .add_systems(FixedUpdate, tick.after(crate::drive_tick));
     let frame = frame.after(crate::flashback::update).after(crate::pause_menu::update).after(crate::post_race::update);
     if osd {
-        app.add_systems(Update, ((crate::speed_advice::update, frame, crate::race_osd::drive, crate::drift_osd::drive, crate::race_osd::minimap).chain(), crate::race_osd::place_help));
+        app.add_systems(Update, ((crate::speed_advice::update, frame, crate::hud_layout::arrange, crate::race_osd::drive, crate::drift_osd::drive, crate::race_osd::minimap).chain(), crate::race_osd::place_help));
         app.add_systems(Update, crate::name_tag::name_tags.after(crate::race_osd::minimap).after(crate::drive_present));
     } else {
         app.add_systems(Update, (spawn, frame, update).chain());
@@ -796,6 +797,8 @@ pub struct HudView {
     pub show_position: bool,
     pub show_dials: bool,
     pub show_minimap: bool,
+    /// The player's HUD size and margins.
+    pub layout: crate::hud_layout::HudLayout,
     /// The pause menu, a post-race screen, a replay or the front end is up:
     /// the OSD is off then [D: `post_race_entry` turns the OSD off; I: the
     /// pause menu and replays, from the original's pause frame].
@@ -972,6 +975,7 @@ fn frame(
         show_position: options.position && race.is_some(),
         show_dials: options.dials,
         show_minimap: options.minimap && driving.reset_line.is_some(),
+        layout: options.hud,
         hidden,
         stack,
         labels,
@@ -1155,7 +1159,8 @@ pub fn car_pose(driving: &crate::Driving, c: usize) -> Option<[f32; 16]> {
 
 /// The race OSD (this HUD and the damage dial beside it) hides while the
 /// race intro hides it, the pause menu or front end is open, a replay plays,
-/// or any post-race stage is up (stats, results, the Drift GP scene).
+/// or any post-race stage is up (stats, results, the Drift GP scene). The
+/// rows of its own size and margins in PC Settings show it again.
 pub(crate) fn osd_hidden(
     presentation: Option<&crate::race_start::Presentation>,
     menu: Option<&PauseMenu>,
@@ -1164,10 +1169,9 @@ pub(crate) fn osd_hidden(
     front: Option<&crate::front_end::FrontEnd>,
 ) -> bool {
     presentation.is_some_and(|p| p.hud_hidden())
-        || menu.is_some_and(|m| m.open)
+        || (menu.is_some_and(|m| m.open) || front.is_some_and(|f| f.open)) && !front.is_some_and(|f| f.previews_hud())
         || post.is_some_and(|p| p.stage != crate::post_race::Stage::Hidden)
         || replay.is_some_and(|r| r.session.is_some())
-        || front.is_some_and(|f| f.open)
 }
 
 #[cfg(test)]

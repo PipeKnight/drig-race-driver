@@ -69,11 +69,13 @@ pub struct OsdDraw {
     /// Local blend-sort centre of a streamed mesh (a text's current glyphs,
     /// F398; the minimap ribbon, F854); otherwise the mesh's bounds centre.
     centre: Option<Vec3>,
+    /// The part of the HUD it is scaled and moved with (hud_layout.rs).
+    pub(crate) group: crate::hud_layout::Group,
 }
 
 impl OsdDraw {
     pub fn new(mesh: Handle<Mesh>, material: Handle<OsdMaterial>) -> Self {
-        OsdDraw { mesh, material, glyphs: false, centre: None }
+        OsdDraw { mesh, material, glyphs: false, centre: None, group: default() }
     }
 
     /// Sets the local blend-sort centre of a streamed, padded mesh to the
@@ -1108,7 +1110,10 @@ fn spawn(
     let mut by_id = HashMap::new();
     let mut node_materials = HashMap::new();
     let mut texts = HashMap::new();
+    let mut groups: Vec<crate::hud_layout::Group> = Vec::with_capacity(loaded.nodes.len());
     for (i, n) in loaded.nodes.iter().enumerate() {
+        let inherited = n.parent.map(|p| groups[p]).unwrap_or_default();
+        groups.push(crate::hud_layout::Group::of(&n.id).unwrap_or(inherited));
         let mut e = commands.spawn((transform(&n.local), Visibility::Inherited));
         if let Some(p) = n.parent {
             e.insert(ChildOf(entities[p]));
@@ -1147,6 +1152,7 @@ fn spawn(
             node_materials.insert(e.id(), r.material);
             let mut draw = OsdDraw::new(mesh, loaded.materials[r.material].handle.clone());
             draw.glyphs = text.is_some();
+            draw.group = groups[i];
             e.insert(draw);
         }
         let id = e.id();
@@ -1930,6 +1936,7 @@ pub(crate) mod overlay {
         glyphs: bool,
         world_from_local: Affine3,
         centre: Option<Vec3>,
+        place: crate::hud_layout::Place,
         images: [AssetId<Image>; 4],
         params: Params,
     }
@@ -1955,6 +1962,8 @@ pub(crate) mod overlay {
         world_from_local: [Vec4; 3],
         p: Params,
         edge: Vec2,
+        /// Scale, shift x and y (hud_layout.rs).
+        place: Vec4,
     }
 
     type TextureKey = ([TextureViewId; 4], [SamplerId; 4]);
@@ -2045,7 +2054,9 @@ pub(crate) mod overlay {
         osd: Extract<Option<Res<Osd>>>,
         draws: Extract<Query<(Entity, &OsdDraw, &GlobalTransform, &InheritedVisibility)>>,
         materials: Extract<Res<Assets<OsdMaterial>>>,
+        places: Extract<Option<Res<crate::hud_layout::Places>>>,
     ) {
+        let places = places.as_ref().map(|p| **p).unwrap_or_default();
         frame.items.clear();
         let Some(osd) = osd.as_ref() else {
             frame.active = false;
@@ -2072,6 +2083,7 @@ pub(crate) mod overlay {
                 glyphs: draw.glyphs,
                 world_from_local: Affine3::from(global.affine()),
                 centre: draw.centre,
+                place: places.0[draw.group as usize],
                 images: [m.diffuse.id(), m.glow.id(), m.soft.id(), m.sharp.id()],
                 params: m.params,
             });
@@ -2165,7 +2177,9 @@ pub(crate) mod overlay {
             let offset = p.draws.push(&DrawUniform {
                 world_from_local: item.world_from_local.to_transpose(),
                 p: item.params,
-                edge: if item.glyphs { edge } else { Vec2::ZERO },
+                // A small text keeps a rim in proportion.
+                edge: if item.glyphs { edge * item.place.scale } else { Vec2::ZERO },
+                place: Vec3::new(item.place.scale, item.place.shift.x, item.place.shift.y).extend(0.),
             });
             let key = (
                 [a, b, c, d].map(|g| g.texture_view.id()),

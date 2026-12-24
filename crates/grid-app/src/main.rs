@@ -228,6 +228,7 @@ mod osd_scene;
 mod shadow_cull;
 mod light_clusters;
 mod shadow_layout;
+mod hud_layout;
 mod race_hud;
 mod race_osd;
 mod drift_osd;

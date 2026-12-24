@@ -25,18 +25,6 @@ const GROUPS: [&str; 4] = [
 /// Layout units per aspect unit: `anim_right` X is 0 at the 16:9 range and
 /// -52.82 at the 16:10 range [D], 52.82 / (16/9 - 16/10).
 pub const LAYOUT_SLOPE: f32 = 52.82 / (16. / 9. - 1.6);
-/// Lowest saved scene y of the minimap [D bounds].
-const MINIMAP_BOTTOM: f32 = -307.1;
-/// Scene y of 48 % screen height from the top (camera half-height 357.9):
-/// above the touch zones, which start at half height (AUTHORED).
-const TOUCH_BOTTOM: f32 = 357.9 * (1. - 2. * 0.48);
-/// Highest saved scene y of the dial's rim and lowest of the fourth name
-/// pill [D bounds]. With touch zones the dial stands right under the names,
-/// which stay up for the whole race; its gear digit then reaches 2 % of the
-/// height into the throttle zone, where the HUD draws on top (AUTHORED).
-const DIAL_TOP: f32 = -132.7;
-const NAMES_BOTTOM: f32 = 154.7;
-const DIAL_LIFT: f32 = NAMES_BOTTOM - 5. - DIAL_TOP;
 
 /// The layout range the original plays for a screen aspect (`%1.2f`, first
 /// three characters): 1.78 -> "1.7".
@@ -109,7 +97,6 @@ pub struct Driver {
 pub fn drive(
     view: Res<HudView>,
     osd: Option<ResMut<Osd>>,
-    mobile: Option<Res<crate::touch_controls::Mobile>>,
     advice: Option<Res<crate::speed_advice::SpeedAdvice>>,
     fade: Option<Res<crate::transition::Fade>>,
     mut driver: Local<Driver>,
@@ -117,7 +104,6 @@ pub fn drive(
     let Some(mut osd) = osd else {
         return;
     };
-    let touch = mobile.is_some();
     // The aspect ratio layout (held at the range start, as the original).
     if let Some(aspect) = osd.aspect() {
         let range = aspect_range(aspect);
@@ -136,11 +122,6 @@ pub fn drive(
     let wide = osd.aspect().map_or(0., |a| (a - 16. / 9.).max(0.)) * LAYOUT_SLOPE;
     osd.offset("anim_left", Vec3::new(-wide, 0., 0.));
     osd.offset("anim_right", Vec3::new(wide, 0., 0.));
-    // Touch zones (P11) fill the lower half's sides: the minimap and dial
-    // move up above them (AUTHORED).
-    let lift = |by: f32| Vec3::new(0., if touch { by } else { 0. }, 0.);
-    osd.offset("object/minimap_main=minimap", lift(TOUCH_BOTTOM - MINIMAP_BOTTOM));
-    osd.offset("object/dial_main=dial", lift(DIAL_LIFT));
     osd.show(LAYOUT, !view.hidden);
     let Some(dt) = view.clock.delta else {
         return;
@@ -939,11 +920,13 @@ pub fn minimap(
         state.ring = Some((centre, radius));
         let ribbon = meshes.add(crate::osd_scene::mesh(&grid_formats::osd::Mesh::default()));
         commands.entity(mask).remove::<crate::osd_scene::OsdDraw>();
+        let mut look = crate::osd_scene::OsdDraw::new(
+            ribbon.clone(),
+            materials.add(osd.colour_material(Vec3::splat(MAP_TRACK_RGB), MAP_TRACK_ALPHA)),
+        );
+        look.group = crate::hud_layout::Group::Minimap;
         let entity = commands.spawn((
-            crate::osd_scene::OsdDraw::new(
-                ribbon.clone(),
-                materials.add(osd.colour_material(Vec3::splat(MAP_TRACK_RGB), MAP_TRACK_ALPHA)),
-            ),
+            look,
             Transform::from_xyz(0., 0., 0.2),
             ChildOf(mask),
         )).id();

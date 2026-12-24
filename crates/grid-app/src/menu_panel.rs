@@ -206,6 +206,9 @@ pub struct Page {
     /// The strip under the garage's 3D menu: at the bottom of the screen,
     /// without the veil, one text with those words.
     pub foot: bool,
+    /// Without the veil and on its own dark ground: the race HUD shows beside
+    /// it while its size and margins are set.
+    pub beside: bool,
 }
 
 impl Page {
@@ -479,6 +482,8 @@ pub(crate) mod colour {
     pub const CHOSEN_TEXT: Color = Color::srgb(0.27, 0.2, 0.035);
     pub const HELP: Color = Color::srgb(1., 0.93, 0.78);
     pub const VEIL: Color = Color::srgba(0., 0., 0., 0.75);
+    /// Behind a page beside the race HUD: no HUD text shines through.
+    pub const GROUND: Color = Color::srgb(0.03, 0.028, 0.022);
     /// A drawn key cap, near the original's key pictures.
     pub const CAP: Color = Color::srgb(0.25, 0.25, 0.24);
     pub const CAP_EDGE: Color = Color::srgb(0.05, 0.05, 0.05);
@@ -729,7 +734,7 @@ impl Painter<'_, '_> {
         let want = if page.is_some() { Visibility::Inherited } else { Visibility::Hidden };
         let mut spawned = false;
         let foot = page.as_ref().is_some_and(|p| p.foot);
-        let veil = if foot || page.as_ref().is_some_and(|p| p.top) { Color::NONE } else { colour::VEIL };
+        let veil = if foot || page.as_ref().is_some_and(|p| p.top || p.beside) { Color::NONE } else { colour::VEIL };
         for (root, mut visibility, mut background, mut layer) in &mut self.roots {
             if root.0 == owner {
                 spawned = true;
@@ -881,7 +886,13 @@ impl Painter<'_, '_> {
                     Some(l) if l.kind == Kind::Header => Color::NONE,
                     _ => colour::BAR,
                 }),
-                What::Frame => Some(if page.top || page.foot { colour::VEIL } else { Color::NONE }),
+                What::Frame => Some(if page.beside {
+                    colour::GROUND
+                } else if page.top || page.foot {
+                    colour::VEIL
+                } else {
+                    Color::NONE
+                }),
                 What::Fill(i) => Some(if chosen_line(i) { colour::CHOSEN_TEXT } else { colour::TEXT }),
                 What::Rail(i) if chosen_line(i) => Some(colour::CHOSEN_TEXT.with_alpha(0.3)),
                 What::Rail(_) => Some(Color::srgba(1., 1., 1., 0.16)),

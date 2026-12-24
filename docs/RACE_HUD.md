@@ -297,10 +297,9 @@ the repository. Private evidence: worktree `local/race-hud-look/` (`dial2-tree.t
 - Wider than 16:9 (AUTHORED): the original keeps its 16:9 layout. The port continues the layout's
   own slope (`anim_right` X 0 at 16:9, -52.82 at 16:10: 297 units per aspect unit) so the groups
   stay near the edges.
-- Touch zones (P11, AUTHORED): they fill the lower half's sides, so with touch controls the minimap
-  moves up to end at 48 % screen height and the dial to stand right under the four names (its gear
-  digit reaches 2 % of the height into the throttle zone), and the app's help strip moves under the top
-  buttons. Without touch the help strip is a small bottom-centre line (it used to cover the lap group).
+- Touch controls (P11, AUTHORED): the minimap and the dial stand above the buttons (section 6.9),
+  and the app's help strip moves under the top buttons. Without touch the help strip is a small
+  bottom-centre line (it used to cover the lap group).
 - Independent driving UI roots (help, endurance clock and fallback drift score) follow
   `race_hud::osd_hidden` after Replay restores its saved visibility. Returning to Pause keeps
   them hidden; resuming brings them back. The clock also follows the lap-timer option. The
@@ -1432,3 +1431,40 @@ compute on the stored (sRGB) values, without decoding:
   brightness and desaturation. The port reads the scene's own soft cube there (AUTHORED).
 - Before, the port read both cubes along the usual reflection and multiplied linear values, so the
   leader's pill was orange instead of yellow and the dark pills were nearly black.
+
+### 6.9 Size and margins (AUTHORED)
+
+`[osd] hud_scale` (50 to 150 %, steps of 5), `hud_margin_x` and `hud_margin_y` (0 to 15 % of the
+screen, steps of 1) are the port's own options (`hud_layout.rs`). At their defaults, 100 % and 0,
+nothing is moved: every vertex keeps its place.
+
+- The HUD falls into six groups: lap and times (with the drift points and the message box),
+  position and names, minimap, dial, the top middle (drift combo, penalties, wrong way, hints) and
+  the bottom middle (drift angle). The first four grow and shrink about their corner of the screen,
+  the last two about the middle of their edge. The margins move the groups inwards. The name tags
+  over cars belong to no group and stay as they are.
+- Scale and shift are applied to the vertices after the projection (`osd.wgsl`, `place`). The layout
+  changes, not a rendered picture, so texts are drawn at full resolution at every size, and the reflections and the
+  drawing order, which depend on the scene, stay as they were.
+- No value may push a group off the screen or onto another. The scale is held at the largest that
+  leaves room beside and between what the running event shows, never below 100 % for want of room,
+  and the margins at what the scale leaves over. An ordinary race takes the whole 150 % at 16:9 and
+  wider and about 115 % at 5:4, where the original's groups already fill most of the width. Events
+  with something between the corner groups take less: at 16:9 138 % in a solo time trial (the
+  countdown's box), 136 % in a touge (the penalties), 128 % in a drift event (the combo and the hint);
+  at 5:4 a touge takes 102 % and a drift event 100 %.
+- With touch controls the minimap stands under the lap times and the dial under the names, both
+  above the highest button under them. Where the space between is too low, they shrink, and the upper
+  groups grow over 100 % only as long as that costs the lower ones nothing.
+- The text panel with the damaged parts, beside the dial, follows the dial (`damage_hud.rs`).
+
+**The size at 16:9 [D].** The ranges of the scene's own layout animation (`osd_layout`: `1.2`, `1.3`,
+`1.6`, `1.7`) hold only a sideways translation of the left and the right groups (160, 135, 53 and 0
+units). None holds a scale, and the camera's vertical field of view is fixed. So the original's HUD
+takes the same share of the screen height at 16:9 as at 5:4, where the port was compared with
+recordings of the original. Pictures of the original in a 1280x720 window confirm it [O, 2026-12-24]: the
+rims of the dial and the minimap, the names and the lap block stand within 3 pixels of the places
+the layout data gives.
+
+Tests: `hud_layout.rs` runs every allowed combination in every kind of event at 5:4, 4:3, 16:10, 16:9,
+20:9 and 21:9 for the screen edges and for overlaps, and the phone arrangement above a set of buttons.

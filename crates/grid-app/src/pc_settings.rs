@@ -192,6 +192,7 @@ pub fn entries(category: Category) -> Vec<Entry> {
         Category::System => [
             vec![Header("Shown in the race")],
             fields(&crate::pause_menu::SCREEN),
+            fields(&crate::pause_menu::HUD),
             vec![Header("This game"), Row(S::Version), Row(S::File)],
         ]
         .concat(),
