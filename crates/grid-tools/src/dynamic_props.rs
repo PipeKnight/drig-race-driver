@@ -56,7 +56,7 @@ pub const LOST_DEPTH: f32 = 100.;
 /// car then showed 3-30 cm under the road for a tick or two.
 pub const SINK_TOLERANCE: f32 = 0.01;
 /// Body words 0x1C0..0x230: mass centre, pose, angular and linear velocity.
-const KINEMATICS: std::ops::Range<usize> = 0x1c0 / 4..0x230 / 4;
+pub(crate) const KINEMATICS: std::ops::Range<usize> = 0x1c0 / 4..0x230 / 4;
 const CYLINDER_SIDES: usize = 12;
 /// AUTHORED: solver rows reserved per live joint (three linear degrees of
 /// freedom with a limit and a spring row each, the rotation and twist rows
@@ -2401,10 +2401,13 @@ impl PropWorld {
     /// velocity from then on. The original lets such a piece fall forever,
     /// harmlessly, as nothing there bounds coordinates; the port's 1e5
     /// coordinate domain (`Mesh::world_bounds`) would instead stop the whole
-    /// world about 150 s later (F318 R06). Call after each committed step.
+    /// world about 150 s later (F318 R06). The bodies already held stay so,
+    /// also the one of a door that latched ([`Self::latch`]), which is no
+    /// part of the world's lists any more. Call after each committed step.
     pub fn hold_lost(&mut self, bodies: &mut [contact_groups::Body], floor: f32) {
         let indices: Vec<usize> = (self.pieces.iter().map(|p| p.body))
             .chain(self.wheels.iter().filter(|w| w.hinge.is_none()).map(|w| w.body))
+            .chain(self.lost.keys().copied())
             .collect();
         for index in indices {
             let Some(body) = bodies.get_mut(index) else {

@@ -230,9 +230,20 @@ fn a_closed_loose_door_latches_after_three_seconds() {
             assert_eq!(props.panel_frames(&car.state.world.groups.bodies).len(), 1, "no door is drawn");
             assert_eq!(props.pinned().count(), round);
             assert_eq!(car.state.world.groups.bodies.len(), 2 + round);
+            // The latched door's body stays where it is; it used to fall below
+            // the world for the rest of the race.
+            let held = |car: &Runtime| -> Vec<_> {
+                let bodies = &car.state.world.groups.bodies;
+                let pinned = car.props.as_ref().unwrap().pinned();
+                pinned.map(|b| bodies[b][crate::dynamic_props::KINEMATICS].to_vec()).collect()
+            };
+            // The first step holds it: from then on it is at rest.
+            car.tick_with_body_geometry(hold, &geometry).unwrap();
+            let before = held(&car);
             for _ in 0..60 {
                 car.tick_with_body_geometry(hold, &geometry).unwrap();
             }
+            assert_eq!(held(&car), before, "round {round}");
         }
     });
 }
