@@ -6565,6 +6565,24 @@ Main-thread systems in Milan at 1080p, mean of two runs, ms per frame, old → n
 0.51 → 0.43, `draw_cards` 0.47 → 0.21, `scenery_ripple::draw` 0.27 → 0.02, `ornament_lod::select`
 0.35 → 0.23, `shadow_proxies` 0.20 → 0.11; `update_cards` stays at 0.09.
 
+Where the card spends its time in the "new" runs, median ms per frame (F1755):
+
+| track, size | graph | after the opaque pass | before it | opaque | post |
+|---|---|---|---|---|---|
+| Donington 1440p | 10.1 | 6.0 | 1.9 | 1.4 | 0.6 |
+| Shibuya 1440p | 9.8 | 6.4 | 1.8 | 1.0 | 0.7 |
+| Milan 1440p | 12.8 | 8.2 | 2.1 | 1.7 | 0.7 |
+| Donington 1080p | 6.6 | 3.8 | 1.4 | 0.9 | 0.4 |
+| Shibuya 1080p | 6.6 | 4.1 | 1.4 | 0.7 | 0.4 |
+| Milan 1080p | 8.4 | 5.2 | 1.6 | 1.0 | 0.4 |
+
+"After the opaque pass" is `g_transp`: every main-pass system behind the opaque pass, not only the
+transparent draws. It is 60 to 65 % of the graph at 1440p, and about three quarters of its 1080p time
+grows with the number of pixels. `GRID_GPU_PASSES=1` can split it.
+
+1 % lows of the same runs (`ft_hist`, lower bucket edge, one value per run), FPS: 1080p Donington 87 and
+95, Shibuya 80 and 80, Milan 77 and 77; 1440p Donington 71 and 77, Shibuya 67 and 71, Milan 59 and 54.
+
 ### GPU work outside the markers (F1743) [V]
 
 `gpu_ms` runs from the first to the last marker inside the render graph. `GRID_FRAME_OUTSIDE=1`
@@ -6596,10 +6614,69 @@ reversed, `GRID_SKY_CACHE=0` against the default:
 | Le Mans, clock stopped | 68.4, 70.4 | 84.3, 80.6 | 2.48 → 0.02 |
 
 FPS of the Linux build before and after this change do not compare. A Windows player gains only at
-Le Mans and on Haruna's night routes; the FPS there are not measured yet. On the RTX 4070 the filter took
-1.7 ms of GPU time per frame at Le Mans with a stopped clock, before this change, and nothing in Shibuya
-and Milan, where the cache already worked. A running clock (Le Mans 24)
-changes the sun every frame and still filters every frame (row 617).
+Le Mans and on Haruna's night routes; in Shibuya and Milan the cache already worked.
+
+**Running clock (row 617, F1755).** In Le Mans 24 a day passes in 12 minutes, so the light changes in every
+frame. The kept sky now has a source position and the direction and light of every directional light; it
+is filtered again once a light has turned by 0.25° or changed by 1 %, besides the old bounds of
+distance, height and 120 frames. From the installed `daynight.xml`, at 60 FPS: 1.8 refreshes a second by day, 0.1 at
+night, 10 at dusk, 15 at dawn, 2.2 over the race. `GRID_RACE_CLOCK_AHEAD=SECONDS` starts a
+time-limited race's day later, for tests (190 is just before dusk, 386 just before dawn).
+
+| Le Mans 24, Linux build, 1080p | FPS, filter every frame | FPS, new | `early`, ms |
+|---|---|---|---|
+| day, two pairs | 64.8, 64.0 | 75.0, 77.0 | 2.42 → 0.04 |
+| dusk, two pairs | 77.2, 77.1 | 90.2, 89.0 | 2.33 → 0.43 |
+
+No visible step: six series of 30 consecutive ticks (dusk at race second 195, 213 and 221, dawn at 390.5,
+396 and 409), each tick drawn with and without the cache. The largest change of the mean brightness from
+one tick to the next is 0.565 of 255 with the cache and 0.566 without at dusk, 0.322 and 0.337 at dawn, and
+the steps follow each other tick by tick. The two pictures of a tick differ in 0.1 to 1.2 % of pixels
+over 8 levels.
+
+**Windows** (RTX 4070, 1080p, two runs per arm, `GRID_SKY_CACHE=0` against the default): the card saves
+1.65 ms per frame in all three cases (1.69 → 0.03). The render thread sets the frame there, so FPS rise by
+3 % at most; the 1 % lows are higher in every pair. Medians of 24 one-second windows:
+
+| case | FPS, filter every frame | FPS, reuse | 1 % low, filter | 1 % low, reuse |
+|---|---|---|---|---|
+| Le Mans, clock stopped | 93.6, 93.8 | 95.2, 98.2 | 77, 74 | 80, 83 |
+| Haruna by night (`touge-haruna`) | 124.3 (other load), 129.3 | 128.8, 130.7 | 87, 91 | 105, 105 |
+| Le Mans 24 by day | 86.2, 90.0 | 91.6, 90.6 | 69, 71 | 77, 74 |
+
+What the render thread does in the "reuse" runs, ms per frame, mean of two runs (`acquire` is below 0.1:
+it does not wait for the card):
+
+| case | render thread | submit | encode | prepare | meshes | bind | present | main thread |
+|---|---|---|---|---|---|---|---|---|
+| Le Mans, clock stopped | 9.16 | 2.28 | 2.05 | 1.59 | 1.52 | 0.65 | 0.43 | 7.49 |
+| Haruna by night | 6.85 | 1.90 | 1.61 | 0.99 | 0.96 | 0.57 | 0.42 | 5.19 |
+| Le Mans 24 by day | 9.59 | 2.39 | 2.12 | 1.59 | 1.70 | 0.68 | 0.43 | 8.43 |
+
+Submitting and encoding are almost half of it.
+
+### Le Mans 24 against the ordinary Le Mans race (rows 172, 173, 174, 181, F1755) [V]
+
+Linux build, 1080p, Enhanced, two exclusive pairs, medians in ms per frame. The night runs start the clock
+235 s ahead:
+
+| | Le Mans, clock stopped | Le Mans 24 by day | by night |
+|---|---|---|---|
+| FPS | 80.0 | 72.6 | 97.5 |
+| main thread | 6.54 | 7.36 | 7.06 |
+| fixed ticks | 1.19 | 1.58 | 1.03 |
+| render thread | 11.64 | 12.84 | 9.40 |
+| waiting for an image | 1.38 | 2.12 | 0.10 |
+| `r_meshes` | 1.35 | 1.51 | 1.36 |
+| `r_prepare` | 1.19 | 1.19 | 1.16 |
+| `r_bind` | 0.55 | 0.57 | 0.52 |
+| `r_encode` | 2.34 | 2.49 | 1.85 |
+| `r_submit` | 2.80 | 3.24 | 3.01 |
+| `gpu_ms` | 11.11 | 12.18 | 8.66 |
+
+The gaps these rows were opened for (`r_meshes` 5 to 7 ms, `r_bind` over 100 ms, 2 to 3 ms of binding and
+buffer work) are gone. What the clock still adds is 0.4 ms of main-thread systems (row 627) and
+image uploads (62 to 250 a second); by day the card has 1.1 ms more to draw.
 
 ### `update_actors`: three ideas that did not pay (row 581, F1743) [V]
 
