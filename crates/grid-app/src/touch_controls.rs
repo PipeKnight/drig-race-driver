@@ -222,6 +222,7 @@ fn update(
     reading: Option<Res<TiltReading>>,
     time: Res<Time<Real>>,
     pads: Query<(), (With<crate::input::PlayerPad>, With<Gamepad>)>,
+    covered: Option<Res<crate::text_layers::Covered>>,
 ) {
     let pad = mobile.pad_takeover && !pads.is_empty();
     let pad_changed = pad != mobile.pad;
@@ -264,6 +265,10 @@ fn update(
     mobile.previous = mobile.held;
     let tilt = mobile.tilt.is_some();
     mobile.held = Held::map(points, mobile.layer, mobile.manual, tilt);
+    // The pause button is not drawn over a page, so it takes no touch there.
+    if covered.is_some_and(|c| c.hides(crate::text_layers::TextLayer::Hud)) {
+        mobile.held.0[Button::Pause as usize] = false;
+    }
     let recentre = mobile.held.down(Button::Recentre) && !mobile.previous.down(Button::Recentre);
     let up = reading.and_then(|r| r.0.lock().ok().and_then(|g| *g));
     let dt = time.delta_secs();
@@ -273,6 +278,16 @@ fn update(
             t.recentre();
             log_line!("drive_tilt recentre neutral_deg={:?}", t.neutral());
         }
+    }
+}
+
+/// The driving buttons go with the HUD. A menu's own buttons stay beside its
+/// page, except the pause button: it is at the top centre, over the titles of
+/// long pages, and a page has Back.
+fn text_layer(zone: &Zone) -> crate::text_layers::TextLayer {
+    match (zone.layer, zone.button) {
+        (Layer::Menu, button) if button != Button::Pause => crate::text_layers::TextLayer::Over,
+        _ => crate::text_layers::TextLayer::Hud,
     }
 }
 
@@ -304,6 +319,7 @@ fn spawn(
         commands
             .spawn((
                 ZoneNode(i),
+                text_layer(zone),
                 Node {
                     position_type: PositionType::Absolute,
                     left: percent(r.x0 * 100.),
@@ -346,6 +362,7 @@ fn spawn(
                     ..default()
                 },
                 TiltBar,
+                crate::text_layers::TextLayer::Hud,
                 BackgroundColor(IDLE),
                 GlobalZIndex(-1),
                 UiTargetCamera(camera),
@@ -462,6 +479,16 @@ mod tests {
                 assert!(apart, "{a:?} overlaps {b:?}");
             }
         }
+    }
+
+    /// Under an open page only the menu's own buttons beside it stay.
+    #[test]
+    fn a_page_hides_the_driving_buttons_and_keeps_its_own() {
+        use crate::text_layers::TextLayer;
+        let over: Vec<_> = ZONES.iter().filter(|z| text_layer(z) == TextLayer::Over).collect();
+        assert_eq!(over.iter().map(|z| z.label).collect::<Vec<_>>(), ["UP", "DOWN", "<", ">", "OK", "BACK"]);
+        assert!(over.iter().all(|z| z.layer == Layer::Menu && (z.rect.x1 <= 0.25 || z.rect.x0 >= 0.88)));
+        assert!(ZONES.iter().filter(|z| z.layer == Layer::Drive).all(|z| text_layer(z) == TextLayer::Hud));
     }
 
     #[test]

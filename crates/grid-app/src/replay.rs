@@ -1653,6 +1653,7 @@ pub fn present(
     {
         commands.spawn((
             Panel,
+            crate::text_layers::TextLayer::Results,
             Node {
                 position_type: PositionType::Absolute,
                 left: px(24.),

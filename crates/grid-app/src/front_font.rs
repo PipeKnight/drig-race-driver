@@ -1,5 +1,5 @@
 //! The original's front-end fonts for UI text (row 424; owner decision Q69 of
-//! 23 December 2026: the settings pages only).
+//! 23 December 2026: the settings pages, the pause and Options lists).
 //!
 //! The game keeps its fonts as glyph meshes (`frontend/fonts/*.pssg`,
 //! `modelMetrics`), which the garage and the loading screen draw as geometry.

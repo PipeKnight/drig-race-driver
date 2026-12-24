@@ -747,6 +747,9 @@ pub(crate) struct Menu {
     fonts: HashMap<String, osd_scene::Font>,
     preview: Option<RaceDayPreview>,
     pub(crate) visible: bool,
+    /// Another screen covers the words (text_layers.rs); when it closes they
+    /// come in as on the original's way back.
+    returning: bool,
 }
 
 impl Menu {
@@ -904,6 +907,7 @@ pub(crate) fn install(
             }
             world.spawn((
                 label,
+                crate::text_layers::TextLayer::Menu,
                 Mesh3d(mesh),
                 MeshMaterial3d(handle),
                 Transform::default(),
@@ -923,11 +927,21 @@ pub(crate) fn install(
         fonts,
         visible: true,
         preview: None,
+        returning: false,
     })
-    .add_systems(Update, draw.after(GarageCameraUpdate));
+    // After every screen has opened or closed, so no frame shows two.
+    .add_systems(
+        PostUpdate,
+        draw.after(crate::text_layers::TextLayers)
+            .before(bevy::ui::UiSystems::Prepare)
+            .before(bevy::transform::TransformSystems::Propagate)
+            .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
+            .before(bevy::asset::AssetEventSystems),
+    );
+    crate::text_layers::install(app);
     if race_day {
         app.insert_resource(preview_bank)
-            .add_systems(Update, preview::update.after(GarageCameraUpdate).before(draw));
+            .add_systems(Update, preview::update.after(GarageCameraUpdate));
     }
     if diagnostic {
         app.add_systems(Update, navigate.before(GarageCameraUpdate));
@@ -975,10 +989,18 @@ fn draw(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<fe3d::Fe3dMaterial>>,
     warmup: Option<Res<crate::pipeline_warmup::Warmup>>,
+    covered: Res<crate::text_layers::Covered>,
 ) {
     let now = time.elapsed_secs();
     let zone = camera.zone();
-    let active_screen = if !menu.visible {
+    let covered = covered.hides(crate::text_layers::TextLayer::Menu);
+    if covered {
+        // Gone at once: words on their way out would show under the text.
+        menu.active = None;
+        menu.outgoing = None;
+        menu.returning = true;
+    }
+    let active_screen = if covered || !menu.visible {
         None
     } else if let Some(page) = menu.requested_page {
         warmup.is_none_or(|warmup| warmup.ready()).then_some(page)
@@ -986,6 +1008,8 @@ fn draw(
         menu.screens.iter().find(|screen| screen.zone == zone).map(|screen| screen.id)
     };
     if active_screen != menu.active {
+        // The first page after a cover comes back; later ones go forward.
+        menu.returning &= menu.active.is_none();
         menu.outgoing = menu.active;
         menu.active = active_screen;
         menu.entered = now;
@@ -995,7 +1019,7 @@ fn draw(
         .screens
         .iter()
         .filter_map(|screen| {
-            let enter = if menu.backwards { &screen.enter_back } else { &screen.enter };
+            let enter = if menu.backwards || menu.returning { &screen.enter_back } else { &screen.enter };
             let exit = if menu.backwards { &screen.exit_back } else { &screen.exit };
             let frame = if Some(screen.id) == active_screen {
                 enter.at(screen.default_frame, elapsed).0
@@ -1223,6 +1247,46 @@ mod tests {
         }
     }
 
+    /// The 3D words of the main menu are gone in the frame another screen
+    /// opens over them, without their way out, and back when it closes.
+    fn words_leave_and_return(install: &Path, room: &str, menu: Menu) {
+        use crate::text_layers::{TextLayer, TextLayers, install as layers, tests::one_text_layer};
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<fe3d::Fe3dMaterial>>()
+            .init_resource::<Time>()
+            .insert_resource(GarageCamera::load(install, crate::garage_world::DATABASE, room, 1).unwrap())
+            .insert_resource(menu)
+            .add_systems(PostUpdate, draw.after(TextLayers));
+        layers(&mut app);
+        for screen in ["g_main", "career_menu"] {
+            let label = Label {
+                screen, shape: Mat4::IDENTITY, button: None, focus_parent: None, focus: None,
+                material_focus: None, translations: Vec::new(), race_row: None, best_layout: None,
+                last_text: String::new(), car_picture: false, main_hit: None,
+            };
+            app.world_mut().spawn((
+                label, TextLayer::Menu, Transform::default(), Visibility::Hidden,
+                Mesh3d(Handle::default()), MeshMaterial3d::<fe3d::Fe3dMaterial>(Handle::default()),
+            ));
+        }
+        let words = |app: &mut App| {
+            app.world_mut().query::<(&Label, &Visibility)>().iter(app.world())
+                .filter(|(_, v)| **v != Visibility::Hidden).map(|(l, _)| l.screen).collect::<Vec<_>>()
+        };
+        app.update();
+        assert_eq!(words(&mut app), ["g_main"]);
+        let page = app.world_mut().spawn((Node::default(), TextLayer::Pause, bevy::prelude::Text::new("OPTIONS"))).id();
+        app.update();
+        assert!(words(&mut app).is_empty());
+        assert_eq!(one_text_layer(&mut app), Some(TextLayer::Pause));
+        app.world_mut().despawn(page);
+        app.update();
+        assert_eq!(words(&mut app), ["g_main"]);
+        assert!(app.world().resource::<Menu>().returning, "the original's way back in");
+        assert_eq!(one_text_layer(&mut app), Some(TextLayer::Menu));
+    }
+
     #[test]
     #[ignore = "requires GRID_GAME_ROOT purchased source"]
     fn garage_menus_bind_authored_slots_and_localized_button_glyphs() {
@@ -1280,7 +1344,7 @@ mod tests {
                 motions: prepared.motions, fonts: prepared.fonts,
                 preview: None,
                 active: None, entered: 0., outgoing: None, visible: true,
-                requested_page: None, backwards: false,
+                requested_page: None, backwards: false, returning: false,
             };
             assert_eq!(menu.press_main(1), None);
             menu.active = Some("g_main");
@@ -1307,6 +1371,8 @@ mod tests {
             assert!(menu.step(1, false, true));
             assert_eq!(menu.selected_link(1), Some("career"));
             assert_eq!(menu.selected_link(2), Some("driver_offers"));
+            menu.active = None;
+            words_leave_and_return(&install, &format!("garage_{room:02}"), menu);
         }
     }
 }

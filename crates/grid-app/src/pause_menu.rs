@@ -14,7 +14,7 @@
 //!
 //! AUTHORED presentation: a plain panel instead of the original's animated
 //! `in_game_N_button` glyphs, post-process blur and paused-world camera.
-use crate::menu_panel::{Key, Kind, Line, Look, Owner, Page, Painter, Pointed, Pointer, Prompt};
+use crate::menu_panel::{Key, Kind, Line, Owner, Page, Painter, Pointed, Pointer, Prompt};
 use crate::input::{Action, Actions, ShiftQueue};
 use bevy::prelude::*;
 use grid_formats::language::Language;
@@ -1027,9 +1027,6 @@ impl PauseMenu {
         };
         let selectable = self.screen != Screen::Sponsors;
         Page {
-            // The setup screens are settings pages; the menu's own lists keep
-            // their look (row 424).
-            look: if fields.is_empty() { Look::Plain } else { Look::Original },
             title: view.title,
             question: view.subtitle,
             lines: view
@@ -1044,6 +1041,7 @@ impl PauseMenu {
                     },
                     label,
                     value,
+                    marks: Vec::new(),
                     note: "",
                     enabled,
                     selected,

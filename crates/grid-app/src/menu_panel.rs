@@ -7,13 +7,13 @@
 //! button, choice, stepped slider, header, greyed item, help line under the
 //! list, sliding list.
 //!
-//! Two looks (row 424, owner decision of 23 December 2026: only the settings
-//! pages change). [`Look::Original`], for the settings pages, follows the
-//! original's Race Options screen: its fonts (front_font.rs), capitals, a row
-//! of dark bars with the value on the right between two triangles, the
-//! chosen row a yellow bar with dark text. The colours are medians of a
-//! capture of that screen [M]; the dirt texture on its bars is left out.
-//! [`Look::Plain`] is the port's earlier box, for the pause menu's lists.
+//! The look (row 424, owner decisions of 23 December 2026: the settings pages
+//! and the pause and Options lists, all in one style) follows the original's
+//! Race Options screen: its fonts (front_font.rs), capitals, a row of dark
+//! bars with the value on the right between two triangles, the chosen row a
+//! yellow bar with dark text. The colours are medians of a capture of that
+//! screen [M]; the dirt texture on its bars is left out. Prompts and bindings
+//! show button pictures (button_art.rs).
 //!
 //! - Sizes are in 1/720 of the window's height, so a page fits any window
 //!   and any display scale.
@@ -22,8 +22,11 @@
 //! - Mouse and touch: pointing chooses a line, a left click (a tap) uses it,
 //!   the arrows step a value, a slider follows the pointer, a click on a
 //!   prompt presses its button, and a right click goes back.
-use crate::input::{Actions, MenuDevice};
+use crate::bindings::Bound;
+use crate::button_art::{self, ButtonArt, Family, Pic};
+use crate::input::{Actions, MenuDevice, Source};
 use crate::pause_menu::Nav;
+use crate::text_layers::TextLayer;
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::input::touch::Touches;
 use bevy::prelude::*;
@@ -34,6 +37,9 @@ use bevy::window::PrimaryWindow;
 pub const VISIBLE: usize = 12;
 /// Prompts a page can have.
 const PROMPTS: usize = 5;
+/// Pictures a line and a prompt can have.
+const LINE_PICS: usize = 6;
+const PROMPT_PICS: usize = 2;
 
 /// Whose panel: both exist in a race, one over the other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +66,8 @@ pub enum Kind {
 pub struct Line {
     pub label: String,
     pub value: String,
+    /// Buttons and keys to show in place of `value`, which names them.
+    pub marks: Vec<Bound>,
     /// When a change takes effect, if not at once ("next race").
     pub note: &'static str,
     pub kind: Kind,
@@ -74,6 +82,7 @@ impl Line {
         Self {
             label: label.into(),
             value: String::new(),
+            marks: Vec::new(),
             note: "",
             kind: Kind::Header,
             enabled: true,
@@ -120,6 +129,33 @@ impl Key {
     }
 }
 
+impl Key {
+    /// What the prompt shows a picture of; nothing for the mouse and touch.
+    fn marks(self, device: MenuDevice) -> Vec<Bound> {
+        use GamepadButton as B;
+        use KeyCode as K;
+        let keys: &[K] = match self {
+            Key::Change => &[K::ArrowLeft, K::ArrowRight],
+            Key::Select => &[K::Enter],
+            Key::Back => &[K::Escape],
+            Key::Button3 => &[K::ControlLeft],
+            Key::Button4 => &[K::ShiftLeft],
+        };
+        let buttons: &[B] = match self {
+            Key::Change => &[B::DPadLeft, B::DPadRight],
+            Key::Select => &[B::South],
+            Key::Back => &[B::East],
+            Key::Button3 => &[B::West],
+            Key::Button4 => &[B::North],
+        };
+        match device {
+            MenuDevice::Keyboard => keys.iter().map(|k| Bound::button(Source::Key(*k))).collect(),
+            MenuDevice::Gamepad => buttons.iter().map(|b| Bound::button(Source::PadButton(*b))).collect(),
+            MenuDevice::Mouse | MenuDevice::Touch => Vec::new(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Prompt {
     pub key: Key,
@@ -149,19 +185,9 @@ pub fn prompt_line(prompts: &[Prompt]) -> String {
     prompts.iter().map(|p| format!("{}: {}", name(p.key), p.text)).collect::<Vec<_>>().join("    ")
 }
 
-/// How a page is drawn.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Look {
-    #[default]
-    Plain,
-    /// The original's option screens; settings pages.
-    Original,
-}
-
 /// Everything a panel shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Page {
-    pub look: Look,
     pub title: String,
     /// A popup's question, under the title.
     pub question: String,
@@ -192,6 +218,8 @@ struct Slot {
     page: Option<Page>,
     device: MenuDevice,
     first: usize,
+    /// None: drawn without pictures.
+    family: Option<Family>,
     /// `first` the nodes show.
     drawn: Option<usize>,
     /// Wheel travel below one line.
@@ -244,6 +272,13 @@ struct Piece {
     what: What,
 }
 
+/// A row of pictures: of a visible line, or of a prompt.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Place {
+    Line(usize),
+    Prompt(usize),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum What {
     Frame,
@@ -258,16 +293,20 @@ enum What {
     Track(usize),
     Rail(usize),
     Fill(usize),
-    /// The arrows of the plain look, of every line.
-    Glyph,
-    /// Those of the original look.
     Triangle(usize),
     Value(usize),
     Bar,
     Thumb,
     /// Behind the prompts.
     Strip,
+    /// A prompt's pictures and its text.
     Prompt(usize),
+    PromptText(usize),
+    /// A line's pictures.
+    Marks(usize),
+    Pic(Place, usize),
+    /// The letters on a picture.
+    Letters(Place, usize),
 }
 
 #[derive(Component)]
@@ -383,14 +422,10 @@ fn font(size: f32) -> TextFont {
     TextFont { font_size: FontSize::Vh(size / 7.2), ..default() }
 }
 
-const SOFT: Color = Color::srgb(0.75, 0.8, 0.85);
-const DIM: Color = Color::srgb(0.6, 0.65, 0.7);
-const CHOSEN: Color = Color::srgb(1., 0.78, 0.2);
-
 /// Colours of the original's Race Options screen, medians of a 1280x1024
 /// capture [M]: the text, a bar (75th percentile, the dirt is darker), the
 /// chosen bar and its text.
-mod original {
+mod colour {
     use bevy::prelude::Color;
     pub const TEXT: Color = Color::srgb(0.67, 0.6, 0.47);
     pub const TITLE: Color = Color::srgb(0.7, 0.62, 0.49);
@@ -398,6 +433,13 @@ mod original {
     pub const CHOSEN: Color = Color::srgb(0.97, 0.725, 0.11);
     pub const CHOSEN_TEXT: Color = Color::srgb(0.27, 0.2, 0.035);
     pub const HELP: Color = Color::srgb(1., 0.93, 0.78);
+    pub const VEIL: Color = Color::srgba(0., 0., 0., 0.75);
+    /// A drawn key cap, near the original's key pictures.
+    pub const CAP: Color = Color::srgb(0.25, 0.25, 0.24);
+    pub const CAP_EDGE: Color = Color::srgb(0.05, 0.05, 0.05);
+    pub const LETTERS: Color = Color::srgb(0.93, 0.93, 0.92);
+    /// Letters on a light button.
+    pub const DARK_LETTERS: Color = Color::srgb(0.16, 0.16, 0.16);
     pub const PROMPT: Color = Color::srgb(0.6, 0.6, 0.595);
     /// The strip under the picture that holds the prompts.
     pub const STRIP: Color = Color::srgba(0.02, 0.02, 0.012, 0.85);
@@ -433,6 +475,10 @@ pub fn spawn(commands: &mut Commands, camera: Entity, owner: Owner, z: i32, arro
     commands
         .spawn((
             Root(owner),
+            match owner {
+                Owner::Pause => TextLayer::Pause,
+                Owner::Front => TextLayer::Settings,
+            },
             Node {
                 position_type: PositionType::Absolute,
                 width: percent(100.),
@@ -441,7 +487,7 @@ pub fn spawn(commands: &mut Commands, camera: Entity, owner: Owner, z: i32, arro
                 align_items: AlignItems::Center,
                 ..default()
             },
-            BackgroundColor(Color::NONE),
+            BackgroundColor(colour::VEIL),
             Visibility::Hidden,
             GlobalZIndex(z),
             UiTargetCamera(camera),
@@ -452,15 +498,14 @@ pub fn spawn(commands: &mut Commands, camera: Entity, owner: Owner, z: i32, arro
                 Node {
                     flex_direction: FlexDirection::Column,
                     padding: UiRect::all(u(22.)),
-                    row_gap: u(8.),
+                    row_gap: u(5.),
                     width: u(560.),
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.025, 0.04, 0.065, 0.92)),
             ))
             .with_children(|frame| {
-                frame.spawn(text(What::Title, 28., Color::WHITE));
-                frame.spawn((text(What::Question, 18., SOFT), Node::default()));
+                frame.spawn(text(What::Title, 50., colour::TITLE));
+                frame.spawn((text(What::Question, 20., colour::HELP), Node::default()));
                 frame
                     .spawn(Node { flex_direction: FlexDirection::Row, column_gap: u(6.), ..default() })
                     .with_children(|body| {
@@ -486,20 +531,56 @@ pub fn spawn(commands: &mut Commands, camera: Entity, owner: Owner, z: i32, arro
                             BackgroundColor(Color::srgba(1., 1., 1., 0.45)),
                         ));
                     });
-                frame.spawn((text(What::Help, 16., SOFT), Node::default()));
+                frame.spawn((text(What::Help, 18., colour::HELP), Node::default()));
                 frame
                     .spawn((
                         piece(What::Strip),
-                        Node { flex_direction: FlexDirection::Row, column_gap: u(26.), ..default() },
-                        BackgroundColor(Color::NONE),
+                        Node {
+                            flex_direction: FlexDirection::Row,
+                            align_items: AlignItems::Center,
+                            column_gap: u(24.),
+                            min_height: u(33.),
+                            padding: UiRect::axes(u(10.), u(3.)),
+                            ..default()
+                        },
+                        BackgroundColor(colour::STRIP),
                     ))
                     .with_children(|bar| {
                         for i in 0..PROMPTS {
-                            bar.spawn((text(What::Prompt(i), 15., DIM), Interaction::default(), Node::default()));
+                            bar.spawn((
+                                piece(What::Prompt(i)),
+                                Interaction::default(),
+                                Node { align_items: AlignItems::Center, ..default() },
+                            ))
+                            .with_children(|prompt| {
+                                spawn_pics(prompt, owner, Place::Prompt(i), PROMPT_PICS);
+                                prompt.spawn((text(What::PromptText(i), 19., colour::PROMPT), Node::default()));
+                            });
                         }
                     });
             });
         });
+}
+
+/// The pictures of `place`, each with room for letters on it.
+fn spawn_pics(parent: &mut ChildSpawnerCommands, owner: Owner, place: Place, count: usize) {
+    for i in 0..count {
+        parent
+            .spawn((
+                Piece { owner, what: What::Pic(place, i) },
+                ImageNode::default(),
+                Node { justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
+                BackgroundColor(Color::NONE),
+                BorderColor::all(colour::CAP_EDGE),
+            ))
+            .with_child((
+                Piece { owner, what: What::Letters(place, i) },
+                Text::new(""),
+                font(16.),
+                TextColor(colour::LETTERS),
+                Node::default(),
+            ));
+    }
 }
 
 fn spawn_line(list: &mut ChildSpawnerCommands, owner: Owner, i: usize, image: &Handle<Image>) {
@@ -514,8 +595,7 @@ fn spawn_line(list: &mut ChildSpawnerCommands, owner: Owner, i: usize, image: &H
         align_items: AlignItems::Center,
         ..default()
     };
-    let arrows = |button: &mut ChildSpawnerCommands, c: &str, left: bool| {
-        button.spawn((piece(What::Glyph), Text::new(c), font(18.), TextColor(DIM), Node::default()));
+    let arrows = |button: &mut ChildSpawnerCommands, left: bool| {
         button.spawn((
             piece(What::Triangle(i)),
             ImageNode { image: image.clone(), flip_x: left, ..default() },
@@ -534,9 +614,9 @@ fn spawn_line(list: &mut ChildSpawnerCommands, owner: Owner, i: usize, image: &H
         BackgroundColor(Color::NONE),
     ))
     .with_children(|line| {
-        line.spawn((text(What::Label(i), 19., Color::WHITE), Node { flex_grow: 1., ..default() }));
-        line.spawn(text(What::Note(i), 13., DIM));
-        line.spawn((button(What::Less(i)), arrow())).with_children(|b| arrows(b, "<", true));
+        line.spawn((text(What::Label(i), 23., colour::TEXT), Node { flex_grow: 1., ..default() }));
+        line.spawn(text(What::Note(i), 16., colour::TEXT));
+        line.spawn((button(What::Less(i)), arrow())).with_children(|b| arrows(b, true));
         line.spawn((
             button(What::Track(i)),
             RelativeCursorPosition::default(),
@@ -552,15 +632,17 @@ fn spawn_line(list: &mut ChildSpawnerCommands, owner: Owner, i: usize, image: &H
                 .with_child((
                     piece(What::Fill(i)),
                     Node { height: percent(100.), ..default() },
-                    BackgroundColor(CHOSEN),
+                    BackgroundColor(colour::TEXT),
                 ));
         });
         line.spawn((
-            text(What::Value(i), 18., Color::WHITE),
+            text(What::Value(i), 23., colour::TEXT),
             TextLayout::justify(Justify::Center),
             Node::default(),
         ));
-        line.spawn((button(What::More(i)), arrow())).with_children(|b| arrows(b, ">", false));
+        line.spawn((piece(What::Marks(i)), Node { align_items: AlignItems::Center, ..default() }))
+            .with_children(|marks| spawn_pics(marks, owner, Place::Line(i), LINE_PICS));
+        line.spawn((button(What::More(i)), arrow())).with_children(|b| arrows(b, false));
     });
 }
 
@@ -583,29 +665,22 @@ type Nodes<'w, 's> =
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct Painter<'w, 's> {
     panels: ResMut<'w, Panels>,
-    roots: Query<'w, 's, (&'static Root, &'static mut Visibility, &'static mut BackgroundColor)>,
+    roots: Query<'w, 's, (&'static Root, &'static mut Visibility)>,
     texts: Texts<'w, 's>,
     nodes: Nodes<'w, 's>,
     fonts: Option<Res<'w, crate::front_font::FrontFonts>>,
+    art: Option<Res<'w, ButtonArt>>,
 }
 
 impl Painter<'_, '_> {
     /// Shows `page` on `owner`'s panel, or hides the panel.
     pub fn show(&mut self, owner: Owner, page: Option<Page>, device: MenuDevice) {
         let want = if page.is_some() { Visibility::Inherited } else { Visibility::Hidden };
-        // The settings pages have no box of their own, so the picture behind
-        // them is darker.
-        let veil = match (page.as_ref().map(|p| p.look), owner) {
-            (Some(Look::Original), _) => 0.75,
-            (_, Owner::Front) => 0.55,
-            (_, Owner::Pause) => 0.45,
-        };
         let mut spawned = false;
-        for (root, mut visibility, mut background) in &mut self.roots {
+        for (root, mut visibility) in &mut self.roots {
             if root.0 == owner {
                 spawned = true;
                 visibility.set_if_neq(want);
-                background.set_if_neq(BackgroundColor(Color::BLACK.with_alpha(veil)));
             }
         }
         // A page kept now would count as drawn once the nodes exist.
@@ -620,7 +695,8 @@ impl Painter<'_, '_> {
             return;
         };
         let same = slot.page.as_ref() == Some(&page);
-        if same && slot.device == device && slot.drawn == Some(slot.first) {
+        let family = self.art.as_ref().map(|a| a.family);
+        if same && slot.device == device && slot.family == family && slot.drawn == Some(slot.first) {
             return;
         }
         let chosen = |p: &Page| p.lines.iter().position(|l| l.selected);
@@ -636,39 +712,81 @@ impl Painter<'_, '_> {
         slot.first = slot.first.min(page.lines.len().saturating_sub(VISIBLE));
         slot.drawn = Some(slot.first);
         slot.device = device;
+        slot.family = family;
         let first = slot.first;
         slot.page = Some(page);
         let page = slot.page.as_ref().unwrap();
         let line = |i: usize| page.lines.get(first + i);
-        let original = page.look == Look::Original;
-        let fonts = self.fonts.as_deref().filter(|_| original);
+        let fonts = self.fonts.as_deref();
+        let art = self.art.as_deref();
+        // Each place's pictures, and whether one starts another binding.
+        let row = |marks: &[Bound], most: usize| -> Vec<(Pic, bool)> {
+            let mut row = Vec::new();
+            let Some(family) = family else {
+                return row;
+            };
+            // One D-pad for left and right.
+            if marks == Key::Change.marks(MenuDevice::Gamepad) {
+                return vec![(Pic::Art("dpad_sides", ""), true)];
+            }
+            for mark in marks {
+                let pics = button_art::pictures(mark, family);
+                if row.len() + pics.len() > most {
+                    break;
+                }
+                row.extend(pics.into_iter().enumerate().map(|(i, pic)| (pic, i == 0)));
+            }
+            row
+        };
+        let lines: Vec<_> = (0..VISIBLE).map(|i| line(i).map_or(Vec::new(), |l| row(&l.marks, LINE_PICS))).collect();
+        let prompts: Vec<_> =
+            (0..PROMPTS).map(|i| page.prompts.get(i).map_or(Vec::new(), |p| row(&p.key.marks(device), PROMPT_PICS))).collect();
+        let pic = |place: Place, i: usize| match place {
+            Place::Line(at) => lines[at].get(i),
+            Place::Prompt(at) => prompts[at].get(i),
+        };
         for (piece, mut text, mut colour, mut font) in &mut self.texts {
             if piece.owner != owner {
                 continue;
             }
-            // The text, its colour, and its size in the plain and the
-            // original look.
-            let (new, tint, [plain, large]) = match piece.what {
-                What::Title => (page.title.clone(), [Color::WHITE, original::TITLE], [28., 50.]),
-                What::Question => (page.question.clone(), [SOFT, original::HELP], [18., 20.]),
-                What::Help => (page.help.clone(), [SOFT, original::HELP], [16., 18.]),
-                What::Prompt(i) => {
-                    let shown = page.prompts.get(i).map(|p| p.shown(device)).unwrap_or_default();
-                    (shown, [DIM, original::PROMPT], [15., 19.])
+            let (new, tint, size) = match piece.what {
+                What::Title => (page.title.clone(), colour::TITLE, 50.),
+                What::Question => (page.question.clone(), colour::HELP, 20.),
+                What::Help => (page.help.clone(), colour::HELP, 18.),
+                What::PromptText(i) => {
+                    let shown = page.prompts.get(i).map(|p| if prompts[i].is_empty() { p.shown(device) } else { p.text.clone() });
+                    (shown.unwrap_or_default(), colour::PROMPT, 19.)
                 }
-                What::Label(i) | What::Value(i) => {
+                What::Label(i) => {
                     let Some(l) = line(i) else { continue };
-                    let (new, size) = match piece.what {
-                        What::Label(_) if l.kind == Kind::Header => (&l.label, [19., 17.]),
-                        What::Label(_) => (&l.label, [19., 23.]),
-                        _ => (&l.value, [18., 23.]),
-                    };
-                    (new.clone(), [tint(l), original_tint(l)], size)
+                    (l.label.clone(), tint_of(l), if l.kind == Kind::Header { 17. } else { 23. })
+                }
+                What::Value(i) => {
+                    let Some(l) = line(i) else { continue };
+                    (l.value.clone(), tint_of(l), 23.)
                 }
                 What::Note(i) => {
                     let Some(l) = line(i) else { continue };
-                    (l.note.to_owned(), [DIM, original_tint(l).with_alpha(0.75)], [13., 16.])
+                    (l.note.to_owned(), tint_of(l).with_alpha(0.75), 16.)
                 }
+                What::Letters(place, i) => match pic(place, i) {
+                    Some((Pic::Art(name, letters), _)) => {
+                        let written = art.and_then(|a| a.get(name)).is_some_and(|(_, letters)| letters);
+                        let light = ["lb", "rb", "lt", "rt", "ps_plate", "ps_trigger"].contains(name);
+                        let tint = if light { colour::DARK_LETTERS } else { colour::LETTERS };
+                        let size = if letters.len() == 1 { 17. } else { 14. };
+                        (if written { (*letters).to_owned() } else { String::new() }, tint, size)
+                    }
+                    Some((Pic::Cap(name), _)) => (name.clone(), colour::LETTERS, 17.),
+                    Some((Pic::Word(word), _)) => {
+                        let tint = match place {
+                            Place::Line(at) => line(at).map_or(colour::TEXT, tint_of),
+                            Place::Prompt(_) => colour::PROMPT,
+                        };
+                        ((*word).to_owned(), tint, 17.)
+                    }
+                    None => continue,
+                },
                 _ => continue,
             };
             // Titles and headers in the wide face, the rest in the condensed
@@ -682,11 +800,11 @@ impl Painter<'_, '_> {
             };
             let face = fonts.map(|f| if wide { &f.title } else { &f.text }).filter(|f| f.covers(&new));
             let source = face.map_or_else(FontSource::default, |f| FontSource::Handle(f.font.clone()));
-            let size = FontSize::Vh(if original { large } else { plain } / 7.2);
+            let size = FontSize::Vh(size / 7.2);
             if text.0 != new {
                 text.0 = new;
             }
-            colour.set_if_neq(TextColor(tint[usize::from(original)]));
+            colour.set_if_neq(TextColor(tint));
             if font.font != source || font.font_size != size {
                 font.font = source;
                 font.font_size = size;
@@ -698,46 +816,50 @@ impl Painter<'_, '_> {
                 continue;
             }
             let mut next = node.clone();
-            // A background only some pieces of a look have.
             let chosen_line = |i: usize| line(i).is_some_and(|l| l.selected);
-            let tint = match (piece.what, original) {
-                (What::Frame, false) => Some(Color::srgba(0.025, 0.04, 0.065, 0.92)),
-                (What::Frame, true) => Some(Color::NONE),
-                (What::Strip, on) => Some(if on { original::STRIP } else { Color::NONE }),
-                (What::Line(i), false) => Some(if chosen_line(i) { CHOSEN.with_alpha(0.12) } else { Color::NONE }),
-                (What::Line(i), true) => Some(match line(i) {
-                    Some(l) if l.selected => original::CHOSEN.with_alpha(if l.enabled { 1. } else { 0.55 }),
+            let tint = match piece.what {
+                What::Line(i) => Some(match line(i) {
+                    Some(l) if l.selected => colour::CHOSEN.with_alpha(if l.enabled { 1. } else { 0.55 }),
                     Some(l) if l.kind == Kind::Header => Color::NONE,
-                    _ => original::BAR,
+                    _ => colour::BAR,
                 }),
-                (What::Fill(i), true) if chosen_line(i) => Some(original::CHOSEN_TEXT),
-                (What::Fill(_), on) => Some(if on { original::TEXT } else { CHOSEN }),
-                (What::Rail(i), true) if chosen_line(i) => Some(original::CHOSEN_TEXT.with_alpha(0.3)),
-                (What::Rail(_), _) => Some(Color::srgba(1., 1., 1., 0.16)),
+                What::Fill(i) => Some(if chosen_line(i) { colour::CHOSEN_TEXT } else { colour::TEXT }),
+                What::Rail(i) if chosen_line(i) => Some(colour::CHOSEN_TEXT.with_alpha(0.3)),
+                What::Rail(_) => Some(Color::srgba(1., 1., 1., 0.16)),
+                What::Pic(place, i) => Some(match pic(place, i) {
+                    Some((Pic::Cap(_), _)) => colour::CAP,
+                    _ => Color::NONE,
+                }),
                 _ => None,
             };
             if let (Some(mut background), Some(tint)) = (background, tint) {
                 background.set_if_neq(BackgroundColor(tint));
             }
-            if let (Some(mut image), What::Triangle(i)) = (image, piece.what) {
-                let tint = line(i).map_or(original::TEXT, original_tint);
-                if image.color != tint {
-                    image.color = tint;
+            let drawn = match piece.what {
+                What::Triangle(i) => Some((None, line(i).map_or(colour::TEXT, tint_of))),
+                What::Pic(place, i) => Some(match pic(place, i) {
+                    Some((Pic::Art(name, _), _)) => (art.and_then(|a| a.get(name)).map(|(image, _)| image), Color::WHITE),
+                    _ => (None, Color::NONE),
+                }),
+                _ => None,
+            };
+            if let (Some(mut image), Some((handle, colour))) = (image, drawn) {
+                if image.color != colour {
+                    image.color = colour;
+                }
+                if let Some(handle) = handle
+                    && image.image != handle
+                {
+                    image.image = handle;
                 }
             }
             let shown = match piece.what {
                 What::Frame => {
                     next.width = u(if page.wide { 800. } else { 560. });
-                    next.row_gap = u(if original { 5. } else { 8. });
                     true
                 }
-                What::Strip => {
-                    next.padding = if original { UiRect::axes(u(10.), u(5.)) } else { UiRect::ZERO };
-                    !page.prompts.is_empty()
-                }
-                What::Rail(_) => true,
-                What::Glyph => !original,
-                What::Triangle(_) => original,
+                What::Strip => !page.prompts.is_empty(),
+                What::Rail(_) | What::Triangle(_) => true,
                 What::Question => !page.question.is_empty(),
                 What::Help => {
                     // Not 0, which Bevy takes as the text's height.
@@ -745,12 +867,38 @@ impl Painter<'_, '_> {
                     page.wide || !page.help.is_empty()
                 }
                 What::Prompt(i) => i < page.prompts.len(),
+                What::PromptText(i) => {
+                    next.margin.left = u(if prompts[i].is_empty() { 0. } else { 6. });
+                    true
+                }
+                What::Marks(i) => !lines[i].is_empty(),
+                What::Pic(place, i) => match pic(place, i) {
+                    Some((pic, first)) => {
+                        let side = u(27.);
+                        let cap = matches!(pic, Pic::Cap(_));
+                        next.height = side;
+                        next.width = if matches!(pic, Pic::Art(..)) { side } else { Val::Auto };
+                        next.min_width = if cap { side } else { Val::Auto };
+                        next.padding = UiRect::horizontal(u(if cap { 6. } else { 0. }));
+                        next.border = UiRect::all(u(if cap { 1.5 } else { 0. }));
+                        next.border_radius = BorderRadius::all(u(if cap { 5. } else { 0. }));
+                        let apart = if matches!(place, Place::Line(_)) { 12. } else { 2. };
+                        next.margin.left = u(if i == 0 { 0. } else if *first { apart } else { 3. });
+                        true
+                    }
+                    None => false,
+                },
+                What::Letters(place, i) => match pic(place, i) {
+                    Some((Pic::Art(name, letters), _)) => {
+                        !letters.is_empty() && art.and_then(|a| a.get(name)).is_some_and(|(_, letters)| letters)
+                    }
+                    found => found.is_some(),
+                },
                 What::Line(i) => {
                     // The bars stand apart; the chosen one is a little wider.
-                    let gap = if original { 2. } else { 0. };
-                    next.height = u(33. - gap);
-                    let out = if original && chosen_line(i) { -5. } else { 0. };
-                    next.margin = UiRect { left: u(out), right: u(out), bottom: u(gap), top: px(0.) };
+                    let out = if chosen_line(i) { -5. } else { 0. };
+                    next.height = u(31.);
+                    next.margin = UiRect { left: u(out), right: u(out), bottom: u(2.), top: px(0.) };
                     next.padding = UiRect::horizontal(u(10. - out));
                     line(i).is_some()
                 }
@@ -774,7 +922,7 @@ impl Painter<'_, '_> {
                         Some(Kind::Choice) => u(206.),
                         _ => Val::Auto,
                     };
-                    line(i).is_some_and(|l| !l.value.is_empty())
+                    line(i).is_some_and(|l| !l.value.is_empty()) && lines[i].is_empty()
                 }
                 What::Bar => total > VISIBLE,
                 What::Thumb => {
@@ -791,28 +939,19 @@ impl Painter<'_, '_> {
     }
 }
 
-fn tint(line: &Line) -> Color {
+/// The colour of a line's texts.
+fn tint_of(line: &Line) -> Color {
     match (line.kind, line.enabled, line.selected) {
-        (Kind::Header, ..) => Color::srgb(0.55, 0.72, 0.9),
-        (_, false, false) => Color::srgba(0.6, 0.65, 0.7, 0.45),
-        (_, false, true) => Color::srgba(1., 0.78, 0.2, 0.5),
-        (_, true, true) => CHOSEN,
-        (_, true, false) => Color::WHITE,
-    }
-}
-
-/// The colour of a line's texts in the original look.
-fn original_tint(line: &Line) -> Color {
-    match (line.kind, line.enabled, line.selected) {
-        (Kind::Header, ..) => original::TITLE,
-        (_, _, true) => original::CHOSEN_TEXT,
-        (_, false, false) => original::TEXT.with_alpha(0.4),
-        (_, true, false) => original::TEXT,
+        (Kind::Header, ..) => colour::TITLE,
+        (_, _, true) => colour::CHOSEN_TEXT,
+        (_, false, false) => colour::TEXT.with_alpha(0.4),
+        (_, true, false) => colour::TEXT,
     }
 }
 
 /// Spawns `owner`'s panel once the viewer camera exists.
 pub fn install(app: &mut App, owner: Owner) {
+    crate::text_layers::install(app);
     app.init_resource::<Panels>();
     app.add_systems(
         Update,
@@ -840,11 +979,13 @@ pub fn install(app: &mut App, owner: Owner) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use bevy::ecs::system::RunSystemOnce;
 
     pub(crate) fn line(kind: Kind) -> Line {
         Line {
             label: "Row".into(),
             value: if kind == Kind::Button { String::new() } else { "1".into() },
+            marks: Vec::new(),
             note: "",
             kind,
             enabled: true,
@@ -945,6 +1086,52 @@ pub(crate) mod tests {
         assert_eq!(app.world().get::<Node>(second).unwrap().display, Display::None);
         let value = piece(&mut app, What::Value(0));
         assert_eq!(app.world().get::<Node>(value).unwrap().min_width, Val::Auto);
+    }
+
+    /// With pictures a binding and the prompts show them; the words stand in
+    /// without, and for the mouse.
+    #[test]
+    fn pictures_take_the_place_of_words() {
+        let mut bound = line(Kind::Button);
+        bound.value = "Left Stick Left, D-Pad Left".into();
+        bound.marks = vec![
+            Bound {
+                source: Source::PadAxis(GamepadAxis::LeftStickX),
+                kind: grid_formats::action_map::CalibrationType::BiLower,
+            },
+            Bound::button(Source::PadButton(GamepadButton::DPadLeft)),
+        ];
+        let mut app = app(page(vec![bound]));
+        let display = |app: &mut App, what| {
+            let node = piece(app, what);
+            app.world().get::<Node>(node).unwrap().display
+        };
+        let text = |app: &mut App, what| {
+            let node = piece(app, what);
+            app.world().get::<Text>(node).unwrap().0.clone()
+        };
+        assert_eq!(display(&mut app, What::Value(0)), Display::Flex);
+        assert_eq!(display(&mut app, What::Marks(0)), Display::None);
+        assert_eq!(text(&mut app, What::PromptText(0)), "Esc: Back");
+        app.init_resource::<Assets<Image>>();
+        button_art::install(&mut app, std::path::Path::new("missing"));
+        let again = |mut painter: Painter| {
+            let shown = painter.panels.0[0].page.clone();
+            painter.show(Owner::Front, shown, MenuDevice::Keyboard);
+        };
+        app.world_mut().run_system_once(again).unwrap();
+        assert_eq!(display(&mut app, What::Value(0)), Display::None);
+        for (i, shown) in [true, true, true, false].into_iter().enumerate() {
+            let expected = if shown { Display::Flex } else { Display::None };
+            assert_eq!(display(&mut app, What::Pic(Place::Line(0), i)), expected, "{i}");
+        }
+        assert_eq!(text(&mut app, What::Letters(Place::Line(0), 0)), "LS", "drawn, so its letters are written");
+        assert_eq!(text(&mut app, What::PromptText(0)), "Back");
+        assert_eq!(text(&mut app, What::Letters(Place::Prompt(0), 0)), "Esc");
+        // A PlayStation pad changes the symbols at once.
+        app.world_mut().resource_mut::<ButtonArt>().family = Family::PlayStation;
+        app.world_mut().run_system_once(again).unwrap();
+        assert_eq!(text(&mut app, What::Letters(Place::Line(0), 0)), "L");
     }
 
     /// Presses a node as bevy's focus system does; what the panel's owner reads.

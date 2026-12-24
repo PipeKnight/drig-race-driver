@@ -34,6 +34,7 @@ fn spawn(
     commands
         .spawn((
             DamagePanel,
+            crate::text_layers::TextLayer::Hud,
             Node {
                 position_type: PositionType::Absolute,
                 // Beside the dial, as `object/dial_damage` sits in `dial_main`.

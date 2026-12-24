@@ -1681,8 +1681,9 @@ const TUNE_KEYS: [&str; 6] = [
 ];
 
 /// The `[input]` keys of [`crate::input::Settings`].
-const INPUT_KEYS: [&str; 33] = [
+const INPUT_KEYS: [&str; 34] = [
     "device",
+    "button_pictures",
     "device_type",
     "steering_deadzone",
     "steering_saturation",

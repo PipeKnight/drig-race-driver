@@ -159,6 +159,7 @@ fn spawn(
             ..default()
         },
         TextColor(Color::srgb(0.75, 1., 0.75)),
+        crate::text_layers::TextLayer::Over,
         UiTargetCamera(camera),
     ));
 }

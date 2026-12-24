@@ -487,6 +487,7 @@ pub(crate) enum Part {
 struct CarDot(usize);
 
 pub(crate) fn install(app: &mut App, touge: Option<crate::touge_event::Format>) {
+    crate::text_layers::install(app);
     let osd = app.world().contains_resource::<crate::osd_scene::Installed>();
     app.insert_resource(Active)
         .insert_resource(HudState { touge, ..default() })
@@ -536,13 +537,13 @@ fn spawn(
     };
     // osd_left: lap group.
     commands
-        .spawn((Part::LapGroup, absolute(Some(18.), None, Some(230.), None), BackgroundColor(PANEL), UiTargetCamera(camera)))
+        .spawn((Part::LapGroup, crate::text_layers::TextLayer::Hud, absolute(Some(18.), None, Some(230.), None), BackgroundColor(PANEL), UiTargetCamera(camera)))
         .with_children(|p| {
             p.spawn((Part::LapText, Text::new(""), font(20.), TextColor(Color::WHITE)));
         });
     // osd_right: race position group with its split pills.
     commands
-        .spawn((Part::PositionGroup, absolute(None, Some(18.), Some(18.), None), BackgroundColor(PANEL), UiTargetCamera(camera)))
+        .spawn((Part::PositionGroup, crate::text_layers::TextLayer::Hud, absolute(None, Some(18.), Some(18.), None), BackgroundColor(PANEL), UiTargetCamera(camera)))
         .with_children(|p| {
             p.spawn((Part::PositionText, Text::new(""), font(34.), TextColor(Color::WHITE)));
             p.spawn((Part::Splits, Text::new(""), font(17.), TextColor(Color::srgb(0.85, 0.9, 0.95))));
@@ -563,7 +564,7 @@ fn spawn(
         )
     };
     commands
-        .spawn((Part::Dial, absolute(None, Some(18.), None, Some(18.)), BackgroundColor(PANEL), UiTargetCamera(camera)))
+        .spawn((Part::Dial, crate::text_layers::TextLayer::Hud, absolute(None, Some(18.), None, Some(18.)), BackgroundColor(PANEL), UiTargetCamera(camera)))
         .with_children(|p| {
             p.spawn(Node {
                 flex_direction: FlexDirection::Row,
@@ -620,6 +621,7 @@ fn spawn(
     // Central message box (countdown) and the wrong-way pill.
     commands.spawn((
         Part::Message,
+        crate::text_layers::TextLayer::Hud,
         Node {
             position_type: PositionType::Absolute,
             top: percent(30.),
@@ -635,6 +637,7 @@ fn spawn(
     ));
     commands.spawn((
         Part::WrongWay,
+        crate::text_layers::TextLayer::Hud,
         Node {
             position_type: PositionType::Absolute,
             top: px(18.),
@@ -655,6 +658,7 @@ fn spawn(
     commands
         .spawn((
             Part::Minimap,
+            crate::text_layers::TextLayer::Hud,
             Node {
                 position_type: PositionType::Absolute,
                 left: px(18.),

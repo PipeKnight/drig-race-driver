@@ -206,6 +206,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1745](log/F1745.md) | 2026-12-23 | Only the upper screen's text is drawn |
+| [F1744](log/F1744.md) | 2026-12-23 | One look for all menu lists and button pictures |
 | [F1743](log/F1743.md) | 2026-12-23 | Reuse the filtered daylight sky on Linux, Le Mans and night tracks |
 | [F1742](log/F1742.md) | 2026-12-23 | Sounds of the race intro and the Demolition Derby intro |
 | [F1741](log/F1741.md) | 2026-12-23 | Sounds of the screens after a career event, the starter in a replay |
@@ -264,8 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1688](log/F1688.md) | 2026-12-22 | Row 25: struck-car body impacts |
 | [F1687](log/F1687.md) | 2026-12-22 | Row 13: hull and boundary margins |
 | [F1686](log/F1686.md) | 2026-12-22 | Row 530: bonus codes traced statically |
-| [F1685](log/F1685.md) | 2026-12-22 | Merge queue no longer rewrites the log references of the commit before it |
-| [F1684](log/F1684.md) | 2026-12-22 | Check both Washington review panes for simultaneous spectator changes |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

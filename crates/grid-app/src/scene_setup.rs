@@ -1291,6 +1291,7 @@ pub(crate) fn setup(
     if driving.is_some() {
         commands.spawn((
             DrivingHud,
+            crate::text_layers::TextLayer::Hud,
             Text::new(format!(
                 "{} / {}\nPreparing practice timer",
                 driving.as_ref().map_or("", |d| d.runtime.car().label()),

@@ -403,6 +403,7 @@ impl Setting {
         Line {
             label: self.label(labels),
             value: self.value(values, context, labels),
+            marks: Vec::new(),
             note: self.applies(context).text().0,
             kind,
             enabled: self.off(values).is_none(),
@@ -423,6 +424,7 @@ pub fn hub(row: usize, labels: &Labels) -> Page {
             .map(|(i, (_, name, _))| Line {
                 label: (*name).into(),
                 value: String::new(),
+                marks: Vec::new(),
                 note: "",
                 kind: Kind::Button,
                 enabled: true,
@@ -494,6 +496,7 @@ pub fn reset_question(category: Option<Category>, answer: usize, labels: &Labels
             .map(|(i, id)| Line {
                 label: labels.get(id).to_owned(),
                 value: String::new(),
+                marks: Vec::new(),
                 note: "",
                 kind: Kind::Button,
                 enabled: true,

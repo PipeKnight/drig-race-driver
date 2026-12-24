@@ -810,7 +810,7 @@ impl Actions {
         self.menu_device
     }
 
-    /// The pointer used a menu (menu_panel.rs); a key or pad button takes
+    /// The pointer used a menu (menu_panel.rs), or a script plays a pad; a key or pad button takes
     /// the prompts back.
     pub(crate) fn point_menu(&mut self, device: MenuDevice) {
         self.menu_device = device;
@@ -1142,6 +1142,11 @@ pub fn sample(
         Source::WheelAxis(_) | Source::WheelButton(_) | Source::WheelPov(_) => None,
         _ => pad.and_then(|p| pad_raw(p, source)),
     }, wheel_on);
+    if let (Some(r), Some(script)) = (&real, diagnostics.menu_presses.as_deref())
+        && menu_script_pad(r.elapsed_secs(), script)
+    {
+        actions.point_menu(MenuDevice::Gamepad);
+    }
     if let Some(action) = held {
         actions.hold(action, was_down);
         if !was_down {
@@ -1209,8 +1214,16 @@ fn menu_press(t: f32, script: &str) -> Option<Action> {
         'x' => Some(MenuButton3),
         'y' => Some(MenuButton4),
         'p' => Some(Pause),
+        // `g`: from here on the prompts are a pad's ([`sample`]).
         _ => None,
     }
+}
+
+/// Whether the script has passed a `g`: it plays a pad from there on.
+fn menu_script_pad(t: f32, script: &str) -> bool {
+    menu_script(script).is_some_and(|(start, step, keys)| {
+        keys.chars().position(|c| c == 'g').is_some_and(|i| t >= start + step * i as f32)
+    })
 }
 
 fn menu_script(script: &str) -> Option<(f32, f32, &str)> {
@@ -1223,7 +1236,7 @@ fn menu_script(script: &str) -> Option<(f32, f32, &str)> {
 
 /// A `menu_presses` value [`menu_press`] can run.
 pub(crate) fn menu_presses_valid(script: &str) -> bool {
-    menu_script(script).is_some_and(|(_, _, keys)| keys.chars().all(|c| "udlrsbxyp.".contains(c)))
+    menu_script(script).is_some_and(|(_, _, keys)| keys.chars().all(|c| "udlrsbxypg.".contains(c)))
 }
 
 /// Bevy's default stick dead zone (+-0.05), change threshold (0.01) and
@@ -1324,6 +1337,10 @@ pub struct Settings {
     /// (default on) and the Advanced Controls `feedback_force`, `feedback_friction` and
     /// `feedback_effects` sliders, 0..10 (default 5).
     pub force_feedback: Option<bool>,
+    /// `button_pictures`: whose symbols the menus show for the pad; `None`
+    /// follows the pad (button_art.rs). For a PlayStation pad that a wrapper
+    /// presents as an Xbox one.
+    pub pictures: Option<crate::button_art::Family>,
     pub feedback: [Option<u8>; 3],
     /// The AUTHORED generic wheel preset's axes and buttons.
     pub wheel: WheelKeys,
@@ -1443,6 +1460,15 @@ impl Settings {
                         "tilt_neutral" => settings.tilt_neutral = v,
                         _ => settings.tilt_smoothing = v,
                     }
+                }
+                "button_pictures" => {
+                    use crate::button_art::Family;
+                    settings.pictures = match value.as_str() {
+                        "auto" => None,
+                        "xbox" => Some(Family::Xbox),
+                        "playstation" => Some(Family::PlayStation),
+                        _ => return Err(format!("button_pictures must be auto, xbox or playstation, not `{value}`")),
+                    };
                 }
                 "force_feedback" | "wheel_trace" => {
                     let on = match value.as_str() {
@@ -1630,6 +1656,9 @@ impl std::fmt::Display for Settings {
         // Force feedback and wheel keys only when set, like the phone keys.
         if let Some(v) = self.force_feedback {
             write!(f, ",force_feedback={}", on(v))?;
+        }
+        if let Some(v) = self.pictures {
+            write!(f, ",button_pictures={}", v.name().to_lowercase())?;
         }
         for (name, value) in ["feedback_force", "feedback_friction", "feedback_effects"]
             .iter()

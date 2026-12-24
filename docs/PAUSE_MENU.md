@@ -165,8 +165,9 @@ Leaving a settings screen autosaves the profile (`*_st_*_autosave`) [D].
 
 AUTHORED presentation:
 
-- a centred plain panel: title, subtitle (confirmations), up to eight rows with the selected row
-  highlighted and unavailable rows dimmed, and a button-help line;
+- a centred panel in the look of the settings pages (docs/SETTINGS.md): title, subtitle
+  (confirmations), dark bars with the selected one yellow, unavailable rows dimmed, and the prompts
+  with button pictures;
 - slider steps of 10 % (volume) and 5 % (controls);
 - none of the original's animated glyphs, paused-world camera or audio ducking.
 

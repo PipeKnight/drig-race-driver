@@ -4567,6 +4567,7 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     }
     // The main menu's Options link: PC Settings (rows 411, 423).
     crate::front_font::install(&mut app, &root);
+    crate::button_art::install(&mut app, &root);
     let aids = profile.assists().unwrap_or_default();
     crate::front_end::install_options(&mut app, crate::front_end::Video::from_settings(&profile), aids);
     crate::input_options::install(&mut app, &root, &input_settings, false);
@@ -4632,6 +4633,7 @@ fn spawn(
                 ..default()
             },
             PanelPlace,
+            crate::text_layers::TextLayer::Pages,
             UiTargetCamera(camera),
         ))
         .with_children(|screen| {
@@ -4667,6 +4669,7 @@ fn spawn(
         });
     commands.spawn((
         GarageNotice,
+        crate::text_layers::TextLayer::Menu,
         Text::new(""),
         font(18.),
         TextColor(Color::WHITE),

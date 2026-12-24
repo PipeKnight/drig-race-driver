@@ -998,6 +998,8 @@ fn spawn(
         },
         MaterialNode(display.clone()),
         GlobalZIndex(-1000),
+        crate::text_layers::TextLayer::Hud,
+        crate::text_layers::TextPicture,
         Pickable::IGNORE,
         UiTargetCamera(viewer),
     ));

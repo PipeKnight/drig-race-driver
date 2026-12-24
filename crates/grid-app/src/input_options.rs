@@ -10,6 +10,7 @@
 //!   shows the one in use, and reset to default gives the preset's back.
 //! - The dead zones, the player's own keys (bindings.rs) and the strengths apply at once
 //!   ([`apply`], ffb.rs); the device and the phone controls at the next race.
+use crate::button_art::Family;
 use crate::front_end::{FrontEnd, cycle};
 use crate::input::{Action, Actions, Device, Settings};
 use crate::pause_menu::{Field, Options};
@@ -18,6 +19,7 @@ use bevy::prelude::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Row {
     Device,
+    Pictures,
     Feedback,
     /// `feedback_force`, `feedback_friction`, `feedback_effects`.
     Strength(usize),
@@ -31,12 +33,13 @@ pub enum Row {
 }
 
 /// (row, label or language id, help line).
-pub const ROWS: [(Row, &str, &str); 16] = [
+pub const ROWS: [(Row, &str, &str); 17] = [
     (
         Row::Device,
         "Input device",
         "Auto: the keyboard, any known gamepad and a connected wheel. Keyboard: gamepads are not read. Gamepad: every connected gamepad, also unknown ones. Wheel: steering without the keyboard's and gamepad's help.",
     ),
+    (Row::Pictures, "Button pictures", "Whose buttons the menus show for a gamepad. Auto: as the connected gamepad has them."),
     (Row::Feedback, "Force feedback", "The wheel's forces, or the gamepad's or phone's vibration."),
     (Row::Strength(0), "Force strength", "How strongly the wheel turns against you in corners and hits."),
     (Row::Strength(1), "Friction strength", "How heavy the wheel feels when it turns."),
@@ -60,7 +63,7 @@ pub fn section(name: &str) -> Vec<Row> {
     ROWS.iter()
         .map(|r| r.0)
         .filter(|row| match row {
-            Row::Device => name == "device",
+            Row::Device | Row::Pictures => name == "device",
             Row::Feedback | Row::Strength(_) => name == "feedback",
             Row::Tune(..) => name == "tunes",
             Row::Touch | Row::Tilt | Row::TiltAngle | Row::TiltNeutral | Row::TiltSmoothing => name == "phone" && phone,
@@ -128,6 +131,9 @@ impl Row {
                 }
                 input.device = cycle(&choices, input.device, up);
             }
+            Row::Pictures => {
+                input.pictures = cycle(&[None, Some(Family::Xbox), Some(Family::PlayStation)], input.pictures, up);
+            }
             Row::Feedback => input.force_feedback = input.force_feedback().then_some(false),
             Row::Strength(i) => {
                 let now = input.feedback[i].unwrap_or(5);
@@ -192,6 +198,7 @@ impl Row {
         let (source, input) = (from.0, to.0);
         match self {
             Row::Device => input.device = source.device,
+            Row::Pictures => input.pictures = source.pictures,
             Row::Feedback => input.force_feedback = source.force_feedback,
             Row::Strength(i) => input.feedback[i] = source.feedback[i],
             Row::Tune(group, which) => {
@@ -222,6 +229,7 @@ impl Row {
                 Device::Wheel => "Wheel",
             }
             .into(),
+            Row::Pictures => input.pictures.map_or("Auto", Family::name).into(),
             Row::Feedback => on(input.force_feedback()),
             Row::Strength(i) => input.feedback[i].unwrap_or(5).to_string(),
             Row::Tune(group, which) => format!("{}%", options.tunes[group][which]),
@@ -249,7 +257,7 @@ impl Row {
     pub fn live(self, feedback: bool) -> bool {
         match self {
             Row::Feedback => feedback,
-            Row::Strength(_) | Row::Tune(..) => true,
+            Row::Pictures | Row::Strength(_) | Row::Tune(..) => true,
             Row::Device | Row::Touch | Row::Tilt | Row::TiltAngle | Row::TiltNeutral | Row::TiltSmoothing => false,
         }
     }
@@ -311,7 +319,7 @@ fn apply(
     }
     let shown = tunes(&actions, front.options.tunes);
     front.show_tunes(shown);
-    front.bound = crate::bindings::names(actions.map());
+    front.bound = crate::bindings::all_shown(actions.map());
 }
 
 #[cfg(test)]

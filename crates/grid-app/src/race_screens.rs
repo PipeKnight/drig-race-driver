@@ -88,6 +88,7 @@ pub(crate) fn install_player_screens(
         transition::install(app, labels.get("loading"), transition::Start::Race);
     }
     front_font::install(app, root);
+    button_art::install(app, root);
     pause_menu::install(app, menu, labels);
     if let Err(error) = race_start::install_intro_panels(app, root, profile, driving) {
         warn!("Staged intro panels unavailable for {}: {error}", route.path());

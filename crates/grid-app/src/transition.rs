@@ -644,7 +644,7 @@ fn spawn(
             });
     }
     commands
-        .spawn((Overlay, fade_layer(camera, 1.)))
+        .spawn((Overlay, crate::text_layers::TextLayer::Over, fade_layer(camera, 1.)))
         .with_children(|screen| {
             loading_row(screen, text.0.clone(), ring, (Loading, Visibility::Hidden));
         });

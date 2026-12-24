@@ -175,7 +175,7 @@ pub(crate) struct GarageCamera {
 }
 
 impl GarageCamera {
-    fn load(install: &Path, package: &str, room: &str, zone: u8) -> Result<Self, Box<dyn Error>> {
+    pub(crate) fn load(install: &Path, package: &str, room: &str, zone: u8) -> Result<Self, Box<dyn Error>> {
         let bytes = game_fs::read(install.join(package))?;
         let tree = pssg::read_tree(&bytes)?;
         let scene = osd::read_scene(&tree)?;
