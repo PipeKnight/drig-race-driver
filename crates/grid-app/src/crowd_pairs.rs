@@ -217,6 +217,7 @@ type Spectators<'w, 's> = Query<
     With<MeshMaterial3d<crate::crowd_preview::CrowdMaterial>>,
 >;
 
+#[allow(clippy::type_complexity)]
 fn crowd_area(
     mut commands: Commands,
     mut cameras: Query<
