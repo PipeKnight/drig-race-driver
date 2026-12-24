@@ -206,6 +206,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1780](log/F1780.md) | 2026-12-24 | Render-thread profile closes row 480; lamp marking per-vertex projection rejected |
+| [F1779](log/F1779.md) | 2026-12-24 | Release comparison v0.1.3 against the v0.1.4 candidate and crowd layers on the owner's PC |
 | [F1778](log/F1778.md) | 2026-12-24 | A hull point without a face no longer takes a car out of the race |
 | [F1777](log/F1777.md) | 2026-12-24 | Race HUD margins count from the screen edge |
 | [F1776](log/F1776.md) | 2026-12-24 | Touch buttons with icons, drawn from distances |
@@ -264,8 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1723](log/F1723.md) | 2026-12-23 | Controls and own keys in PC Settings |
 | [F1722](log/F1722.md) | 2026-12-23 | Rivals stay in the race at San Francisco and Spa; the avoid leak does not explain close driving |
 | [F1721](log/F1721.md) | 2026-12-23 | The race manager draws anew every race; Milan compared with ten races of the original |
-| [F1720](log/F1720.md) | 2026-12-22 | The AI field's start pace matches the original, row 258 |
-| [F1719](log/F1719.md) | 2026-12-23 | Rivals of the original and the port compared at San Francisco, Milan and the derby |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -592,6 +592,16 @@ on against `GRID_CROWD_SCISSOR=0`), GPU ms and fps:
 
 On the owner's RTX 4070 (Le Mans, two reps) GPU time fell 7.60 -> 7.24 ms at 1080p and
 11.30 -> 10.93 ms at 1440p; fps did not change there, because the render thread sets the frame.
+The repeat after the v0.1.4 gate (same exe, 1800 ticks, two reps ABBA, no other GPU load,
+F1779) gave, off -> on:
+
+| PC, RTX 4070 | GPU ms 1080p | GPU ms 1440p | fps 1440p |
+|---|---|---|---|
+| Donington | 6.13 -> 5.72 | 9.31 -> 8.61 | 96.5 -> 100.3 |
+| Shibuya | 6.00 -> 5.88 | 8.98 -> 8.79 | 96.0 -> 95.7 |
+
+On Donington the layers cover 46 % of the target and 1440p crosses 100 fps; on Shibuya they
+cover about 97 % and the change is within noise, as on the server.
 
 Tick-1500 window shots differ only in the fps overlay on Donington and as much as two runs of
 the same arm elsewhere. Milan and Shibuya keep spectators on both sides of the road, so their
