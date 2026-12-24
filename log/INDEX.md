@@ -8,6 +8,14 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1776](F1776.md) | 2026-12-24 | Touch buttons with icons, drawn from distances |
+| [F1775](F1775.md) | 2026-12-24 | The warm-up waits as long as pipelines finish |
+| [F1774](F1774.md) | 2026-12-24 | The player's driver in a replay started from the cockpit |
+| [F1773](F1773.md) | 2026-12-24 | The pause menu's instant replay has sound |
+| [F1772](F1772.md) | 2026-12-24 | Release walk of the menus: a page when GRID is not found, race help and window title |
+| [F1771](F1771.md) | 2026-12-24 | Race HUD size and margins for the player |
+| [F1770](F1770.md) | 2026-12-24 | Prepare DRIG v0.1.4: version, player change notes, the collected release changes |
+| [F1769](F1769.md) | 2026-12-24 | Loose parts without a hinge of their own stay on their car |
 | [F1768](F1768.md) | 2026-12-24 | Cloud archive of refl440 and small worktree evidence |
 | [F1767](F1767.md) | 2026-12-24 | The pit engineer speaks in every discipline |
 | [F1766](F1766.md) | 2026-12-24 | Head-to-heads open on the staged pair |

@@ -57,6 +57,46 @@ ones. Attach the log of the run that went wrong to a bug report.
 Earlier test builds kept their data in %APPDATA%\GRID Reassembly. To keep
 it, copy settings.ini and the playtest folder from there into DRIG-data.
 
+## Changes in v0.1.4
+
+- **Rivals.** Every rival drives with their own skill at the difficulty the original gives them,
+  makes the original's kinds of mistakes and steers away from a car they touch. More rivals
+  reach the finish, for example in San Francisco and at Spa.
+- **Crashes and damage.** Loose doors, bonnets, boots and bumpers hang and swing on joints, and
+  a door that swings shut can latch again. Contacts between cars and with narrow barriers are no
+  longer missed. Loose pieces stay on the road.
+- **Menus.** All player options are in PC Settings now, in the look of the original: video,
+  audio, controls with your own keys, and game options. Menus, the career pages and Race Day
+  share one look, work with the mouse and show the buttons of your gamepad.
+- **Game folder.** If DRIG does not find GRID, or the folder in the settings is wrong, a page
+  says so and names the settings file. Before, the program could close without a word. On
+  Windows and Linux the folder cannot be chosen inside DRIG yet.
+- **Race display.** Text, colours, rev counter and start lights follow the original, and the
+  first lap counts from GO. PC Settings > System sets the size of the display and its distance
+  from the screen edges; the defaults match the original.
+- **Races.** Pro Touge and Midnight Touge have the original starting order and results between
+  the two runs. Cars are ranked by the gates they passed, and rivals keep their points across
+  the races of an event.
+- **Scenery.** Spectators react to crashes near them, marshals wave cloth flags, and trees,
+  flags and tethered props move in the wind and in the wake of passing cars.
+- **Replays.** Drivers sit in their cars, and headlights, mirrors and glass follow the replay.
+- **Sound.** Menus, garage, loading pages and race intros have their sounds. Loose parts rattle
+  and slam, track objects break audibly, engines stall and start, exhausts bang with their
+  flames, and the Demolition Derby has an intro.
+- **DLSS and DLAA.** The Windows ZIP includes NVIDIA's runtime. On supported RTX cards races use
+  DLAA by themselves, and Video, Anti-aliasing offers four DLSS presets.
+- **Performance.** On my PC (Core i7-12700, RTX 4070, default settings) a race runs at about
+  twice the frame rate of v0.1.3: Le Mans at 1440p went from 43 to 79 FPS, Donington at 1080p
+  from 57 to 99 and Shibuya at 1440p from 40 to 85. Memory stays level from race to
+  race. On the first start the track is complete when the race begins, and a line shows how many
+  graphics pipelines are ready.
+- **macOS.** MetalFX Temporal upscaling, steadier frame pacing and fewer hitches when the camera
+  changes.
+- **Android (experimental).** New touch controls: buttons with pedal and gear symbols, four ways
+  to steer (drag, buttons, stick, tilt), a layout editor and a left-handed layout. Races start
+  on GPUs that cannot prepare draw lists themselves, such as Mali GPUs with older drivers
+  (issue #102). This was reproduced and checked on a PC, not on such a phone.
+
 ## Changes in v0.1.3
 
 - **Graphics.** Desktop races use the Enhanced look with the original track colour grading,

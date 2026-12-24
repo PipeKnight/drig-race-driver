@@ -56,7 +56,7 @@ process; Android relaunches the activity). From the first frame with a viewer ca
    system during the warm-up is recorded through change detection.
 5. Quiet a third time (the removed ranges re-specialize): the cover lifts.
 
-**What bounds it (row 622, Fnew-the-warm-up-waits-as-long-as-pip-ab3f).** Progress, not frames: the cover stays as long as pipelines finish. When none
+**What bounds it (row 622, F1775).** Progress, not frames: the cover stays as long as pipelines finish. When none
 has finished for 30 s while some wait, those count as never finishing and no longer hold any
 phase (`pipeline_warmup event=stalled … waiting=N`); pipelines requested later still do. A last limit
 of 10 minutes ends a warm-up whose pipelines never stop coming. A frame counts at most 1 s towards
@@ -70,7 +70,7 @@ A warm-up that still compiles after 5 s says how far it is, in a line under "Loa
 phase requests more). Quicker starts look as before. The line is DRIG's own: the original has no bar or
 counter there, only the text and the turning circle.
 
-Open (row new-brown-window-at-a-slow-first-sta-44a0): on a slow first start the window shows the bare clear colour before
+Open (row 637): on a slow first start the window shows the bare clear colour before
 the cover, for about 85 s of 254. `upscaling` clears the window while its blit pipeline is missing.
 `block_on_render_pipeline` should prevent that, but when the shader is not loaded in the first frame it
 returns with an error, and the pipeline is queued again among the scene's, which have no order.

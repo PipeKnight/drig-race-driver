@@ -206,6 +206,14 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1776](log/F1776.md) | 2026-12-24 | Touch buttons with icons, drawn from distances |
+| [F1775](log/F1775.md) | 2026-12-24 | The warm-up waits as long as pipelines finish |
+| [F1774](log/F1774.md) | 2026-12-24 | The player's driver in a replay started from the cockpit |
+| [F1773](log/F1773.md) | 2026-12-24 | The pause menu's instant replay has sound |
+| [F1772](log/F1772.md) | 2026-12-24 | Release walk of the menus: a page when GRID is not found, race help and window title |
+| [F1771](log/F1771.md) | 2026-12-24 | Race HUD size and margins for the player |
+| [F1770](log/F1770.md) | 2026-12-24 | Prepare DRIG v0.1.4: version, player change notes, the collected release changes |
+| [F1769](log/F1769.md) | 2026-12-24 | Loose parts without a hinge of their own stay on their car |
 | [F1768](log/F1768.md) | 2026-12-24 | Cloud archive of refl440 and small worktree evidence |
 | [F1767](log/F1767.md) | 2026-12-24 | The pit engineer speaks in every discipline |
 | [F1766](log/F1766.md) | 2026-12-24 | Head-to-heads open on the staged pair |
@@ -258,14 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1719](log/F1719.md) | 2026-12-23 | Rivals of the original and the port compared at San Francisco, Milan and the derby |
 | [F1718](log/F1718.md) | 2026-12-22 | Head-to-head catch-up, special drivers and the team mate's yield |
 | [F1717](log/F1717.md) | 2026-12-22 | Demolition derby losses are mid-air hits over the crossing, row 33 |
-| [F1716](log/F1716.md) | 2026-12-22 | AI look-ahead walk at the ends of an open road |
-| [F1715](log/F1715.md) | 2026-12-22 | AI failure behaviours act on the car, row 37 |
-| [F1714](log/F1714.md) | 2026-12-22 | AI extents follow the deformation of a dented car |
-| [F1713](log/F1713.md) | 2026-12-23 | More material types share bindless slabs |
-| [F1712](log/F1712.md) | 2026-12-23 | The helper gate no longer counts a new module line as Windows-only code |
-| [F1711](log/F1711.md) | 2026-12-23 | Push gates can run on a helper machine; quiet mode triples time limits |
-| [F1710](log/F1710.md) | 2026-12-23 | Crowd poses, crowd cards and rippling scenery do less work on the main thread |
-| [F1709](log/F1709.md) | 2026-12-22 | The car a career race introduces |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

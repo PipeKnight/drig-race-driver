@@ -1681,12 +1681,10 @@ fn replay_crowd_windows(root: &Path) {
     assert!(live_replay > 1e-4, "ordinary replay crowd RMS {live_replay}");
 
     show_near(&mut app, Origin::PauseMenu);
+    // A replay from the pause menu plays in the Normal mix (0x429640), like the others.
     let paused_replay = rms(&mut app, 3);
-    assert_eq!(mode(&app), audio_mix::PAUSED);
-    assert!(
-        paused_replay < live_replay * 0.1,
-        "pause-origin replay crowd RMS {paused_replay}, race-origin {live_replay}"
-    );
+    assert_eq!(mode(&app), audio_mix::NORMAL);
+    assert!(paused_replay > 1e-4, "pause-origin replay crowd RMS {paused_replay}");
 
     show_near(&mut app, Origin::Results);
     let results_replay = rms(&mut app, 3);
