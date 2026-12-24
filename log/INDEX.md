@@ -1662,6 +1662,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G509](G0509.md) | 2026-12-24 | Plan platform checks for the frame cost changes in PR 126 |
 | [G508](G0508.md) | 2026-12-23 | Bound consecutive Metal presentation requests to the display clock |
 | [G507](G0507.md) | 2026-12-23 | Keep early Metal frames on cadence and reduce HUD and SSAO work |
 | [G506](G0506.md) | 2026-12-23 | Trace Metal presentation through Core Animation and display swaps |
