@@ -448,6 +448,12 @@ const SLIDER: f32 = 0.10;
 /// The tilt steering's bar: above VIEW and LOOK, clear of HAND.
 const TILT_BAR: Rect = Rect { x0: 0.39, y0: 0.79, x1: 0.61, y1: 0.84 };
 
+/// Below the race HUD and the pause menu; over the letterbox bars while a
+/// screen shows them, like the menu's own rows.
+fn button_z(bars: bool) -> i32 {
+    if bars { crate::transition::BARS_Z + 1 } else { -1 }
+}
+
 fn spawn(
     mut commands: Commands,
     camera: Query<Entity, With<crate::ViewerCamera>>,
@@ -480,8 +486,7 @@ fn spawn(
                     align_items: AlignItems::Center,
                     ..default()
                 },
-                // Below the race HUD and the pause menu.
-                GlobalZIndex(-1),
+                GlobalZIndex(button_z(false)),
                 Visibility::Hidden,
                 UiTargetCamera(camera),
             ))
@@ -526,7 +531,8 @@ fn present(
     arts: Option<ResMut<Assets<ButtonArt>>>,
     time: Res<Time<Real>>,
     window: Query<&Window, With<PrimaryWindow>>,
-    mut zones: Query<(&ZoneNode, &mut Visibility)>,
+    borders: Option<Res<crate::transition::Borders>>,
+    mut zones: Query<(&ZoneNode, &mut Visibility, &mut GlobalZIndex)>,
     pictures: Query<(&ZoneArt, &MaterialNode<ButtonArt>)>,
     mut bar: Query<(&MaterialNode<ButtonArt>, &mut Visibility), (With<SteerBar>, Without<ZoneNode>)>,
     mut slider: Query<
@@ -537,7 +543,9 @@ fn present(
     let Some(mut arts) = arts else { return };
     let visible = |show: bool| if show { Visibility::Inherited } else { Visibility::Hidden };
     let drag = mobile.fingers.drag().filter(|_| !mobile.off);
-    for (node, mut visibility) in &mut zones {
+    let height = GlobalZIndex(button_z(borders.is_some_and(|b| !b.off())));
+    for (node, mut visibility, mut z) in &mut zones {
+        z.set_if_neq(height);
         // The old zones of this frame may outlast a shorter new layout.
         let Some(placed) = mobile.placed.get(node.0) else { continue };
         visibility.set_if_neq(visible(!mobile.off && shown(&placed.zone, mobile.layer, mobile.manual)));
@@ -630,6 +638,15 @@ mod tests {
 
     const TILT: tilt::Settings = tilt::Settings { max_angle: 30., neutral: None, smoothing: 0.05 };
     const ALL: [Steering; 4] = [Steering::Tilt(TILT), Steering::Drag, Steering::Buttons, Steering::Stick];
+
+    /// The bars on the menu screens cover 15 % of the height at the bottom,
+    /// where the lower buttons are.
+    #[test]
+    fn the_letterbox_bars_do_not_cover_the_menu_buttons() {
+        let bar = 1. - crate::transition::bar_shares(0.).1;
+        assert!(ALL.map(layout).iter().flatten().any(|z| z.layer == Layer::Menu && z.rect.y1 > bar));
+        assert!(button_z(true) > crate::transition::BARS_Z && button_z(false) < 0);
+    }
 
     #[test]
     fn zones_lie_on_screen_and_do_not_overlap_within_a_layer() {

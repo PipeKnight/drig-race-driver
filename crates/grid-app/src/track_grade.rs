@@ -683,7 +683,12 @@ impl Scratch {
             .as_ref()
             .is_none_or(|old| old.view != view || old.size != size || old.motion_extent != motion_extent)
         {
-            self.0 = Some(Images::new(device, view, size, motion_extent));
+            let old = self.0.take().filter(|old| old.view == view);
+            let mut images = Images::new(device, view, size, motion_extent);
+            if let Some(old) = old {
+                images.adapt_from(old);
+            }
+            self.0 = Some(images);
         }
         self.0.as_mut().expect("Type2 scratch allocated")
     }
@@ -708,6 +713,8 @@ struct Images {
     medium: TextureView,
     large: TextureView,
     bloom: [TextureView; 2],
+    /// The previous frame's bloom in another size, for the first frame after a resize.
+    resized_bloom: Option<TextureView>,
     softened: TextureView,
     soft_h: TextureView,
     soft: TextureView,
@@ -812,11 +819,26 @@ impl Images {
             medium: colour("Type2 medium bloom", eighth),
             large: colour("Type2 large bloom", eighth),
             bloom: std::array::from_fn(|_| colour("Type2 bloom history", eighth)),
+            resized_bloom: None,
             softened: colour("Type2 exposed softening", quarter),
             soft_h: colour("Type2 horizontal softening", quarter),
             soft: colour("Type2 softening", quarter),
             swig: None,
         }
+    }
+
+    /// Another render size of the same view keeps the eye's adaptation and the
+    /// bloom history. Seeded again, the picture darkened for a moment at every
+    /// step of the dynamic resolution (Android, owner report 2026-12-24).
+    fn adapt_from(&mut self, old: Images) {
+        if !old.initialized {
+            return;
+        }
+        let [a, b] = old.bloom;
+        self.resized_bloom = Some(if old.current == 0 { b } else { a });
+        self.luminance = old.luminance;
+        self.current = old.current;
+        self.initialized = true;
     }
 }
 
@@ -1150,7 +1172,7 @@ fn draw(
         bloom_merge,
         &images.medium,
         &images.large,
-        &images.bloom[prev],
+        images.resized_bloom.as_ref().unwrap_or(&images.bloom[prev]),
         &images.luminance[cur],
         &images.bloom[cur],
     );
@@ -1224,6 +1246,7 @@ fn draw(
     );
     history.record(view, frame.0, images, effect, motion.is_some(), &mut ctx);
     images.current = prev;
+    images.resized_bloom = None;
     images.initialized = true;
 }
 
