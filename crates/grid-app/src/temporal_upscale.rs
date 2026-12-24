@@ -215,7 +215,7 @@ type SceneCamera<'a> =
 fn update(
     mut commands: Commands,
     mut views: Query<SceneCamera>,
-    driving: Option<Res<crate::Driving>>,
+    (driving, replay): (Option<Res<crate::Driving>>, Option<Res<crate::replay::Replay>>),
     ground: Option<Res<crate::wheel_ground::WheelGround>>,
     windows: PaneQuery,
     mut last: Local<Last>,
@@ -234,7 +234,8 @@ fn update(
         || last.eye.as_ref().is_none_or(|eye| camera_cut(eye, transform));
     let mut poses = Vec::new();
     if let Some(driving) = &driving {
-        poses.extend((0..MAX_CARS).map_while(|car| driving.shown_pose(car)).map(|pose| pose.as_dmat4()));
+        let pose = |car| crate::replay::drawn_pose(replay.as_deref(), driving, car);
+        poses.extend((0..MAX_CARS).map_while(pose).map(|pose| pose.as_dmat4()));
     }
     // Bevy samples at the texel centre plus this offset.
     let offset = jitter(history.count);

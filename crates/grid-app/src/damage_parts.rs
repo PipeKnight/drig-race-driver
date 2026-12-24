@@ -1791,8 +1791,10 @@ fn present(
             .get_or_insert_with(|| shard_assets(&mut meshes, &mut materials))
             .clone();
         for (index, window) in new_shards {
-            let pose = poses[index];
-            let velocity = damage.cars[index].velocity.unwrap_or_default();
+            // A replayed window bursts at the replayed car.
+            let shown = replayed.and_then(|s| s.cars.get(index));
+            let pose = shown.map_or(poses[index], |c| c.pose.to_mat4());
+            let velocity = shown.map_or_else(|| damage.cars[index].velocity.unwrap_or_default(), |c| c.velocity);
             let m = damage.car_model.get(index).copied().unwrap_or(0);
             for (k, (point, normal)) in damage.models[m]
                 .shards

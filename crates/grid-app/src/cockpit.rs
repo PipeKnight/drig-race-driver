@@ -193,7 +193,10 @@ pub fn install(app: &mut App) {
     crate::dash::install(app);
     crate::driver::install(app);
     app.insert_resource(mirror)
-        .add_systems(Update, (create_mirror, place_mirror).chain().after(crate::damage_parts::Presented))
+        .add_systems(
+            Update,
+            (create_mirror, place_mirror).chain().after(crate::damage_parts::Presented).after(crate::replay::control),
+        )
         .init_resource::<InteriorPose>()
         .init_resource::<crate::reach::Reaching>()
         .init_resource::<crate::lean::Leaning>()
@@ -557,8 +560,14 @@ fn place_mirror(
         return;
     };
     let shown = crate::camera::own_car(own.0.as_deref(), own.1.as_deref(), true) == crate::camera::OwnCar::Interior;
+    // Under a replay the glass still stands on the live car here; the replay
+    // moves it with the car's other parts later in the frame.
+    let live = driving.shown_pose(0).unwrap_or(Mat4::IDENTITY);
+    let drawn = crate::replay::drawn_pose(own.1.as_deref(), &driving, 0).unwrap_or(live);
+    let moved = if drawn == live { Mat4::IDENTITY } else { drawn * live.inverse() };
+    let on_car = bevy::math::Affine3A::from_mat4(moved);
     let seen = viewer.single().is_ok_and(|frustum| {
-        glass.iter().any(|(t, aabb)| frustum.intersects_obb(aabb, &t.compute_affine(), true, true))
+        glass.iter().any(|(t, aabb)| frustum.intersects_obb(aabb, &(on_car * t.compute_affine()), true, true))
     });
     let every = |own: u32| match test.as_ref().map_or(0, |t| t.active().mirror_every) {
         0 => own,
@@ -572,7 +581,8 @@ fn place_mirror(
         return;
     }
     let centre = glass.iter().map(|(t, aabb)| t.transform_point(aabb.center.into())).sum::<Vec3>() / glass.iter().count() as f32;
-    let frame = driving.shown_pose(0).unwrap_or(Mat4::IDENTITY) * cockpit.anchor;
+    let centre = moved.transform_point3(centre);
+    let frame = drawn * cockpit.anchor;
     let (forward, up) = (frame.z_axis.truncate().normalize(), frame.y_axis.truncate().normalize());
     *transform = Transform::from_translation(centre + MIRROR_AHEAD * forward).looking_to(-forward, up);
 }

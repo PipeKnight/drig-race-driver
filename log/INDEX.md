@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1761](F1761.md) | 2026-12-24 | Replayed drivers sit in their cars |
 | [F1760](F1760.md) | 2026-12-24 | Pro Touge leg boards from a settings file and Save and Exit between the runs |
 | [F1759](F1759.md) | 2026-12-24 | Touch controls, step 3: sensitivity, dead zone, left-handed layout and a layout editor |
 | [F1758](F1758.md) | 2026-12-24 | Rival mistakes follow the original's trigger order |

@@ -333,6 +333,12 @@ manager's update 0x44E860 (docs/AUDIO_RESEARCH.md §7.4):
   - broken props and pieces;
   - the camera.
 
+  Whatever else is placed on a car reads `replay::drawn_pose` (the replayed pose while a replay
+  shows, else the live drawn one) after `replay::control`: the drivers seen from outside, the
+  headlight beams, the cockpit mirror's camera, the upscaler's car motion. The paused race's own
+  pose (`Driving::shown_pose`) is another time, metres away. Glass shards burst at the replayed
+  car with its recorded velocity.
+
   Damage parts (F796): each frame records every car's parts off their rest place (a hinged
   part's swing angle, a detached part's world frame). The replay draws them as recorded at the
   replay time: a part still attached then is drawn at rest, a swinging one at its replayed
@@ -475,6 +481,9 @@ manager's update 0x44E860 (docs/AUDIO_RESEARCH.md §7.4):
     and a camera change, a loop, Replay Exit back to the open menu, Continue. At tick 1200 the
     race digest equals a race that was never recorded or replayed. The in-race Instant Replay key
     returns to the race;
+  - `replay::race_tests::replayed_drivers_sit_in_their_cars`: Donington, 4 cars, from tick 900:
+    every driver stays within 1 mm of its car's body at the start, 40 % and 80 % of an Instant
+    Replay and a View Replay, and in the live race before and after;
   - `replay::race_tests::view_replay_plays_the_whole_race_from_the_results`: Nürburgring. Retire,
     View Replay from the first frame, laps, Replay Exit back to the results, the race unchanged.
 - Interactive window: [`tools/replay_window_check.py`](../tools/replay_window_check.py) records a

@@ -412,6 +412,81 @@ fn recorded_frames_equal_the_live_race(route: &'static str) {
     });
 }
 
+/// Every driver sits in its car at every replayed time, in both kinds of
+/// replay and in the live race before and after: the drivers once stayed
+/// where the paused race had their cars, metres from the replayed bodies.
+#[test]
+#[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS"]
+fn replayed_drivers_sit_in_their_cars() {
+    // The place `drive_present` gives a body part of the live car.
+    fn place(
+        driving: Res<Driving>,
+        mut player: Query<(&crate::MovingPart, &mut Transform), Without<crate::OpponentPart>>,
+        mut others: Query<(&crate::OpponentPart, &mut Transform), Without<crate::MovingPart>>,
+    ) {
+        for (part, mut t) in &mut player {
+            *t = Transform::from_matrix(driving.shown_pose(0).unwrap() * part.rest);
+        }
+        for (part, mut t) in &mut others {
+            *t = Transform::from_matrix(driving.shown_pose(part.car).unwrap() * part.rest);
+        }
+    }
+    big_stack(|| {
+        let mut app = with_replay(race_app_with(DONINGTON, &["lac", "bmw"], 2, true), DONINGTON);
+        run_to(&mut app, 900, frame);
+        let cars = app.world().resource::<Driving>().opponents.as_ref().unwrap().multi.cars.len();
+        let drivers = crate::exterior_driver::seat_bare(app.world_mut(), cars);
+        let bodies: Vec<Entity> = (0..cars)
+            .map(|car| {
+                let mesh = (Transform::default(), Mesh3d::default(), Aabb::default());
+                let (rest, wheel, lost_with_wheel) = (Mat4::IDENTITY, None, false);
+                match car {
+                    0 => app.world_mut().spawn((mesh, crate::MovingPart { rest, wheel, lost_with_wheel })).id(),
+                    _ => app.world_mut().spawn((mesh, crate::OpponentPart { car, rest, wheel, lost_with_wheel })).id(),
+                }
+            })
+            .collect();
+        app.world_mut().spawn((crate::ViewerCamera, Transform::default(), Projection::default()));
+        crate::exterior_driver::init_assets(&mut app);
+        app.init_resource::<crate::DeformationPresentation>()
+            .add_systems(Update, place.before(control))
+            .add_systems(PostUpdate, present);
+        crate::exterior_driver::install(&mut app);
+        let at = |app: &App, e: Entity| app.world().get::<Transform>(e).unwrap().to_matrix();
+        // The largest distance between a driver and its car's body (m).
+        let apart = |app: &App| {
+            (drivers.iter().zip(&bodies))
+                .map(|(&d, &b)| at(app, d).w_axis.distance(at(app, b).w_axis))
+                .fold(0f32, f32::max)
+        };
+        app.world_mut().resource_mut::<Driving>().paused = true;
+        frame(&mut app);
+        assert!(apart(&app) < 1e-3, "live: {} m", apart(&app));
+        let live: Vec<Mat4> = bodies.iter().map(|&b| at(&app, b)).collect();
+        for kind in [Kind::Instant, Kind::Full] {
+            app.world_mut().resource_mut::<Replay>().request(kind, Origin::PauseMenu);
+            frame(&mut app);
+            let (start, end) = replay(&app).window(kind).unwrap();
+            let mut moved = 0f32;
+            for share in [0., 0.4, 0.8] {
+                let time = start + share * (end - start);
+                app.world_mut().resource_mut::<Replay>().session.as_mut().unwrap().player.time = time;
+                for _ in 0..3 {
+                    frame(&mut app);
+                    assert!(apart(&app) < 1e-3, "{kind:?} at {time}: {} m", apart(&app));
+                }
+                let from_live = |(&b, l): (&Entity, &Mat4)| at(&app, b).w_axis.distance(l.w_axis);
+                moved = bodies[1..].iter().zip(&live[1..]).map(from_live).fold(moved, f32::max);
+            }
+            assert!(moved > 20., "{kind:?}: the replay shows the live time ({moved} m)");
+            tap(&mut app, KeyCode::Escape);
+            assert!(replay(&app).session.is_none(), "{kind:?} ends");
+            frame(&mut app);
+            assert!(apart(&app) < 1e-3, "after {kind:?}: {} m", apart(&app));
+        }
+    });
+}
+
 #[test]
 #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS"]
 fn instant_replay_leaves_the_race_bit_identical() {
