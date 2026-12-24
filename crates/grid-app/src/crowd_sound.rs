@@ -247,7 +247,7 @@ pub(crate) fn replay_car(session: &super::replay::Session) -> Option<&super::rep
 }
 
 /// AudioManager 0x4549F0 updates Crowd through 0x453200 once per audio frame.
-/// Keep the flow mix (e.g. Paused for a pause-menu replay). The replay shuttle
+/// Keep the flow mix (Normal in a pause-menu or results replay). The replay shuttle
 /// level 0x4430C0 targets groups 0..=7, whereas Crowd is group 11.
 fn present(
     mut sound: ResMut<CrowdSound>,

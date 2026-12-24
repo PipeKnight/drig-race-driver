@@ -580,7 +580,7 @@ registered, including the ones that stay constant. An unregistered name would re
   reports the parts that became detached in the tick.
 
 **Inputs that are the port's own [I].**
-- The wrong-way flag (race interface +0x18, set by the WrongWay message 0x431470 → 0x429640): the
+- The wrong-way flag (race interface +0x18, set by the WrongWay message 0x41BC40): the
   HUD's input test, moving against the racing line faster than 3 m/s.
 - `droveOffTrack`: the player has no driver object in the port. The AI's `on_track` test is
   applied to the player's wheel anchors on the racing line, without a segment hint.

@@ -219,8 +219,7 @@ manager's update 0x44E860 (docs/AUDIO_RESEARCH.md §7.4):
 - So the per-car audio update 457BE0 finds in a replay what it reads in a race, except contacts:
   tumble, landing and the player's damage and suspension sounds play, the scrape stays silent.
 - The mix mode around a replay is the flow's (AUDIO_RESEARCH §33): a replay from the pause menu
-  is inside Paused (all groups −48 except Global Ambience and HUD), a replay from the results is
-  Normal, the terminal-damage replay changes nothing [D].
+  or the results plays in Normal (0x429640 sets it when the replay plays; corrected 24 December 2026), the terminal-damage replay changes nothing [D].
 - **The collision channel (F803).** The replay setup 0x64ECD0 makes it at +0x2234 through
   0x68A250: a subscriber of the "game broadcaster" for `BroadcastMessage_AudioCollsion`
   (0xCB0D38) with 50 slots of 0x30 bytes, vtable 0xCE9A88. Its write 0x68A580 copies each

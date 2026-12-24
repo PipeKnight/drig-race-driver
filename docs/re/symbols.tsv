@@ -107,6 +107,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004120C0	clear_cinematic_crowd_override	func	not ported	docs/AUDIO_RESEARCH.md:3114		[D]		Its teardown 0x598180 calls 0x4120C0 and clears the override. The
 0x004120E0		func	not ported	docs/AUDIO_RESEARCH.md:716		[O]		`start_race`, 4120E0 (race-started flags, no mix change). `states.bin` defines eight
 0x00412100		func	not ported	docs/AUDIO_RESEARCH.md:1153				the camera rows and position (written by 412100, one call behind);
+0x00412420	audio_pause	func	not ported	docs/AUDIO_RESEARCH.md §33		[O]		1: Paused, and +0x34D68 when a replay runs; 0: the previous mode
 0x004124A0	engine_sound_trim	func	crates/grid-app/src/engine_sound.rs:737 grid-app::engine_sound::trim ; crates/grid-tools/src/audio_mix.rs:386 grid-tools::audio_mix::slider_db ; crates/grid-app/src/pause_menu.rs:155 grid-app::pause_menu	docs/AUDIO_RESEARCH.md:111 ; docs/PAUSE_MENU.md:117	F481 F422 G130	[O]	slider_db speech_trim trim	Effects Volume as a group trim in dB (4124A0), not a linear gain.
 0x004127C0	music_choose_stream	func	not ported	docs/AUDIO_RESEARCH.md:1733	F589			Music (large).** Superseded by [MUSIC_RESEARCH.md](MUSIC_RESEARCH.md) (31 October): the WIM files are 8-channel G.711 μ-law stems, `raceend.WIM` is Le Mans m...
 0x00412930		func	not ported	docs/MUSIC_RESEARCH.md:80				not a function entry in the master analysis; Value 1 → 0x420E40: race music only while +0x13C is set. Its only setter, 0x412930, has no
@@ -219,6 +220,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004194B0	get_numPiledUpCars	func	crates/grid-tools/src/speech.rs grid-tools::speech::publish	docs/SPEECH_AUDIO_RESEARCH.md §20		[O]		+0xB6DC: restarts every sweep
 0x004194D0	get_pileUpTime	func	crates/grid-tools/src/speech.rs grid-tools::speech::publish	docs/SPEECH_AUDIO_RESEARCH.md §20		[O]		+0xB6E0
 0x0041B500	get_key19_collision	func	crates/grid-tools/src/speech.rs:2555 grid-tools::speech (in publish)	docs/SPEECH_AUDIO_RESEARCH.md:697 ; docs/SPEECH_CAREER_PARAMETERS.md:17	F614	[O]	Key19Collision	not a function entry in the master analysis; `Key19Collision` reads +0xB479, key 20's flag (getter 0x41B500).
+0x0041BC40	on_wrong_way	func	crates/grid-app/src/speech_sound.rs	docs/SPEECH_AUDIO_RESEARCH.md		[O]		BroadcastMessage_WrongWay handler: race interface +0x18
 0x0041BC60	info_collector_on_race_results	func	not ported	docs/SPEECH_AUDIO_RESEARCH.md:441	F611	[O]		not a function entry in the master analysis; `RaceResults` (helper 0x46CCE0, vtable 0xD0E77C) → 0x41BC60, which only returns 1;
 0x0041BC70	info_collector_on_terminal_damage	func	crates/grid-tools/src/speech.rs:2050 grid-tools::speech (in update)	docs/SPEECH_AUDIO_RESEARCH.md:442	F611	[O]		not a function entry in the master analysis; TerminalDamageMessage (0x41BC70 → 0x417C10): the entry's terminal flag. The first
 0x0041BCD0	crowd_recoil_message	func	crates/grid-tools/src/crowd_audio.rs:464 grid-tools::crowd_audio::recoil	docs/AUDIO_RESEARCH.md:410	F766 F667	[O]	recoil	one cell per tick (0x41BCD0 → 0x449FA0). Group Crowd (11). Presentation only.
@@ -285,7 +287,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004283C0	FilterGroup	func	crates/grid-tools/src/audio_mix.rs:549 grid-tools::audio_mix::FilterGroup ; crates/grid-app/src/stereo.rs:6 grid-app::stereo ; crates/grid-tools/src/ambience_audio.rs:443 grid-tools::ambience_audio	docs/AUDIO_RESEARCH.md:2509				The two filter groups of 0x4283C0 (docs/AUDIO_RESEARCH.md §39, §49): MainFilter carries
 0x00429560	forward_cinematic_crowd_override	func	not ported	docs/AUDIO_RESEARCH.md:3113		[D]		small_crowd/race_end_method options through 0x429560 and 0x427950.
 0x00429570	hud_stop_effect_by_name	func	crates/grid-tools/src/hud_audio.rs:433 grid-tools::hud_audio::Player::stop	docs/AUDIO_RESEARCH.md		[D]		bare name in the front end ([mgr+0x29064] != 0), else low_%s, retry with the other form; calls 0x4282B0
-0x00429640		func	not ported	docs/SPEECH_AUDIO_RESEARCH.md:582				The wrong-way flag (race interface +0x18, set by the WrongWay message 0x431470 → 0x429640): the
+0x00429640	replay_state_mix	func	crates/grid-app/src/engine_sound.rs grid-app::engine_sound::mix_mode	docs/AUDIO_RESEARCH.md §33		[O]		The mix mode by the replay state: 1 Normal, 2/3/5 PausedReplay, not in EndOfRace; stores the state in the race interface +0x24
 0x0042A9C0		func	not ported	docs/MUSIC_RESEARCH.md:52				Opening (0x42A9C0).** 15 ticks after the chooser runs, it creates a master voice and 7
 0x0042AEA0	swoosh_init	func	not ported	docs/AUDIO_RESEARCH.md §52	F1417	[O]		probe directions +0x1D0..+0x210, lengths 10 m (probes 0-3) and 25 m (probe 4); level -48; zeroes +0x370/+0x371
 0x0042B570		func	not ported	docs/AUDIO_RESEARCH.md:14				`20261018T1805095405303Z` (41FAE0 loader, 41F570 constructor, 42B570 reload),
@@ -320,7 +322,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004311E7		func	crates/grid-tools/src/speech.rs:2150 grid-tools::speech (in frame)	docs/SPEECH_AUDIO_RESEARCH.md:613	F611	[O]		not a function entry in the master analysis; `AI(i+1)Collision` for an entry index above 0 (0x4311E7: entry 0 never).
 0x00431200	info_collector_ai_slot	func	crates/grid-tools/src/speech.rs:2316 grid-tools::speech::car_frame	docs/SPEECH_AUDIO_RESEARCH.md:489	F611 F596	[O]	car_frame	0x431200 and 0x424780 on this frame's car.
 0x00431450	template_prop_audio	func	crates/grid-tools/src/prop_audio.rs grid-tools::prop_audio	docs/AUDIO_RESEARCH.md §53		[D]		calls 0x42D4F0 for the world's prop templates
-0x00431470		func	not ported	docs/SPEECH_AUDIO_RESEARCH.md:582				not a function entry in the master analysis; The wrong-way flag (race interface +0x18, set by the WrongWay message 0x431470 → 0x429640): the
+0x00431470	on_replay_state_change	func	not ported	docs/AUDIO_RESEARCH.md §33		[O]		ReplayStateChange handler of the audio manager, calls 0x429640
 0x00433310	AutoPlay_Find	func	crates/grid-tools/src/ambience_audio.rs:95 grid-tools::ambience_audio::load	docs/AUDIO_RESEARCH.md:1805	F656	[O]	ambience_audio_load load	The AutoPlay `name` (case-insensitive, as 0x433310) with its bank;
 0x004336E3		func	not ported	docs/AUDIO_RESEARCH.md:1905				not a function entry in the master analysis; At load (0x4336E3) it looks up the AutoPlays NormalCrowd (+0x1C) and GrandStandCrowd (+0x20),
 0x00433738		func	crates/grid-tools/src/crowd_audio.rs:264 grid-tools::crowd_audio (in load)	docs/AUDIO_RESEARCH.md:1810				not a function entry in the master analysis; 0x433738 / 0x433748.
@@ -1115,7 +1117,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00570000		label	not ported	docs/REPLAY.md:295				inside 0x0056FFD0; and of the replay code (0x570000–0x5A0000, 0x930000–0x950000, 0x6D0000–0x6F0000) for an
 0x00571400		label	not ported	docs/CAREER_RESEARCH.md:232				inside 0x005713B0; Bank screen** `ScreenRewardsBankAccount` (factory near 0x571400, constructor 0x5554F0, vtable
 0x005791A0	start_race	func	crates/grid-tools/src/audio_mix.rs:203 grid-tools::audio_mix::ModeMix	docs/AUDIO_RESEARCH.md:708	F493	[O]		`StateAudioSetState`, 5791A0/579210) sets persistent modes: StartLine
-0x00579210		func	not ported	docs/AUDIO_RESEARCH.md:715		[O]		`start_race` (5791A0); its enter method 579210 calls 411C10 through 470E40 and, with
+0x00579210	StateAudioSetState_enter	func	not ported	docs/AUDIO_RESEARCH.md §33		[O]		Sets the mode; the class has no leave of its own
 0x005792F0	state_sponsor_designer_undo_enter	func	not ported	docs/CAREER_SCREEN.md:240	F808	[V]	StateSponsorDesignerUndo	not a function entry in the master analysis; Remove** (0x522940 → 0x522490, link `empty_slot`): the `s_d_clear_confirm` Yes/No popup (`sponsor_empty_slot_confirm_title` / `_subtitle`, `overlay_on` / `ov...
 0x00579D70	StateFlashbackTransition_enter	func	crates/grid-app/src/replay.rs:272 grid-app::replay::FlashCamera	docs/FLASHBACK.md:139	F775	[D]	FlashCamera	not a function entry in the master analysis; The camera a Flashback transition state selects [D 0x579D70]; flash 1's
 0x00579F70	StateFlashbackTransition_exit	func	not ported	docs/FLASHBACK.md:147	F775	[D]		Exit 0x579F70: 0xE6E004 = 0; `selectOnCarCamera` selects the saved camera again; time scale 1.

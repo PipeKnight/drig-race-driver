@@ -608,8 +608,9 @@ pub(crate) struct AudioMode(pub(crate) Mutex<audio_mix::ModeMix>);
 /// existing silence; Paused, PausedReplay and Transition (replays) are not
 /// driven here [I].
 /// The state flow's `StateAudioSetState` modes (docs/AUDIO_RESEARCH.md §13, §33;
-/// `flow.bin`): the pause menu and a replay from it are Paused (`c_pause_set_audio_paused`),
-/// and leaving the pause sets Normal (`c_pause_set_audio_normal`), even during the start
+/// `flow.bin`): the pause menu is Paused (`c_pause_set_audio_paused`), a replay from it plays in
+/// Normal (ReplayStateChange 0x431470 → 0x429640: playing sets Normal), and leaving the pause
+/// sets Normal (`c_pause_set_audio_normal`), even during the start
 /// lights; a restart returns to StartLine. The post-race stats are Intro
 /// (`c_post_set_audio_intro`), the results EndOfRace, a replay from the results Normal
 /// (`c_post_set_audio_normal`). The in-race terminal-damage replay changes nothing. A race's
@@ -645,10 +646,10 @@ fn mix_mode(
     } else if !start_line || *resumed != Some(segment) {
         *resumed = None;
     }
-    let next = if paused {
-        audio_mix::PAUSED
-    } else if origin == Some(Origin::Results) {
+    let next = if matches!(origin, Some(Origin::PauseMenu | Origin::Results)) {
         audio_mix::NORMAL
+    } else if paused {
+        audio_mix::PAUSED
     } else if matches!(stage, Some(Stage::Stats | Stage::DriftScene)) {
         audio_mix::INTRO
     } else if results {
@@ -1557,6 +1558,22 @@ mod tests {
         assert_eq!(mode(&mut app), audio_mix::END_OF_RACE);
         pause(&mut app, true);
         assert_eq!(mode(&mut app), audio_mix::PAUSED);
+        // A replay from the pause menu (still open behind it) or the results sounds; the
+        // terminal-damage replay keeps the flow's mode, and the menu's Paused returns after.
+        use crate::replay::{Kind, Origin, Replay, frame, stream};
+        let views = crate::camera::Views::fallback();
+        for (origin, expected) in [(Origin::PauseMenu, audio_mix::NORMAL), (Origin::Results, audio_mix::NORMAL), (Origin::Race, audio_mix::PAUSED)] {
+            let sample = frame::tests::snapshot(100);
+            let mut stream = stream::Stream::new(stream::Limits::default(), None);
+            let encoded = frame::Encoder::default().encode(&sample, 0);
+            assert!(stream.push(sample.tick, &encoded));
+            let mut playback = Replay::new(stream, None);
+            assert!(playback.start(Kind::Instant, origin, false, &views));
+            app.insert_resource(playback);
+            assert_eq!(mode(&mut app), expected, "{origin:?}");
+            app.world_mut().remove_resource::<Replay>();
+            assert_eq!(mode(&mut app), audio_mix::PAUSED);
+        }
     }
     /// A model whose bank fails to load leaves only that car silent: the
     /// others load, and the player's source is spawned only with a bank.

@@ -2323,8 +2323,17 @@ Doppler and velocity writer; the original was not run. This completes §7.2.
 the mode rows of `GroupModeVolumes.bin`. GRID was not launched.
 
 **Where the flow sets each mode [O].** The line numbers are in `flow.xml`.
-- **Pause.** `c_pause_set_audio_paused` (6702) encloses the whole pause menu, including the
-  instant replay. Leaving the pause goes through `c_pause_set_audio_normal` (6676) to Normal,
+- **Pause.** `c_pause_set_audio_paused` (6702) encloses the pause menu. The instant replay lies
+  outside it, under `c_pause_event_monitor` (corrected 24 December 2026: this section said it lay
+  inside, and the port's pause-menu replay was silent until then). The state sets its mode on
+  entry (0x579210) and restores nothing on exit, so the replay itself sets the mode (next item).
+- **A replay's own mode [O static].** The audio manager's ReplayStateChange handler 0x431470 →
+  0x429640 takes the replay player's state: 1 (playing) sets Normal, 2, 3 and 5 (paused, wound,
+  stepped) set PausedReplay, 0 (ended) sets nothing. It does nothing in EndOfRace, and Normal is
+  not set while +0x34D68 holds (0x412420: the game was paused from outside during a replay).
+  When the replay ends, the flow enters `c_pause_set_audio_paused` again. 0x44C670 subscribes each
+  handler just before it writes that message's name, as its RaceResults handler 0x41BC60 shows.
+- **Leaving the pause.** Leaving the pause goes through `c_pause_set_audio_normal` (6676) to Normal,
   even when the pause came during the start lights. Reset Vehicle also ends in Normal. Restart
   goes through `restart_race` and `c_pause_set_audio_startline` (6682) into the pre-race.
 - **Post-race stats.** `c_post_set_audio_intro` (7583) encloses them, so they are Intro.
@@ -2346,7 +2355,7 @@ the mode rows of `GroupModeVolumes.bin`. GRID was not launched.
 - PausedReplay and Transition: attack 1.0 s.
 
 **Port.** `engine_sound::mix_mode` follows the flow:
-- the pause menu, or a replay started from it: Paused;
+- the pause menu: Paused; a replay started from it: Normal;
 - leaving the pause: Normal, until the start lights end or a restart starts a new segment;
 - a replay from the results: Normal;
 - post-race stats: Intro;
