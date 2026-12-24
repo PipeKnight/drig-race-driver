@@ -28,6 +28,19 @@ type V3 = [f32; 3];
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PanelNodes {
     pub bounds: BTreeMap<&'static str, (V3, V3)>,
+    pub nodes: BTreeMap<&'static str, PartNode>,
+    /// The hinge axes of the front doors, left and right (car model +0x300
+    /// and +0x310, 904440): from the door's node to `door_fl_fixed` /
+    /// `door_fr_fixed`, upright without that node.
+    pub door_axes: [V3; 2],
+}
+
+/// A body part's scene node: its rest matrix in the car model and its bounds
+/// in its own space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PartNode {
+    pub matrix: [f32; 16],
+    pub local: (V3, V3),
 }
 
 impl PanelNodes {
@@ -40,6 +53,8 @@ impl PanelNodes {
         let sources = mesh::read_meshes(&tree)?;
         let draws = scene::read_draws(&tree, &sources, b"LOD0_")?;
         let mut bounds: BTreeMap<&'static str, (V3, V3)> = BTreeMap::new();
+        let mut nodes: BTreeMap<&'static str, PartNode> = BTreeMap::new();
+        let empty = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
         for draw in &draws {
             let joint = String::from_utf8_lossy(draw.joint);
             let Some((_, name)) = joint.split_once('_') else {
@@ -48,29 +63,67 @@ impl PanelNodes {
             let Some(part) = PARTS.iter().find(|p| **p == name) else {
                 continue;
             };
-            let entry = bounds
-                .entry(part)
-                .or_insert(([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]));
+            let entry = bounds.entry(part).or_insert(empty);
+            let node = nodes.entry(part).or_insert(PartNode { matrix: draw.transform, local: empty });
             for p in &sources[draw.source].positions[draw.vertices.clone()] {
                 let q = scene::transform_point(&draw.transform, *p);
                 for (j, v) in q.iter().enumerate() {
                     entry.0[j] = entry.0[j].min(*v);
                     entry.1[j] = entry.1[j].max(*v);
+                    node.local.0[j] = node.local.0[j].min(p[j]);
+                    node.local.1[j] = node.local.1[j].max(p[j]);
                 }
             }
         }
         bounds.retain(|_, (lo, hi)| (0..3).all(|j| (0. ..=5.).contains(&(hi[j] - lo[j]))));
-        Ok(Self { bounds })
+        nodes.retain(|part, _| bounds.contains_key(part));
+        let door_axes = [("door_fl", "_door_fl_fixed"), ("door_fr", "_door_fr_fixed")].map(|(door, fixed)| {
+            let end = (0..tree.nodes.len()).find(|&i| {
+                tree.string(i, b"id").is_ok_and(|id| id.ends_with(fixed.as_bytes()))
+            });
+            let at = |m: &[f32; 16]| [m[12], m[13], m[14]];
+            let axis = (nodes.get(door).zip(end.and_then(|i| scene::matrix(&tree, i).ok()))).map(|(door, end)| {
+                let (from, to) = (at(&door.matrix), at(&end));
+                let d: V3 = std::array::from_fn(|k| to[k] - from[k]);
+                let length = d.iter().map(|v| v * v).sum::<f32>().sqrt();
+                d.map(|v| v / length)
+            });
+            axis.filter(|d| d.iter().all(|v| v.is_finite())).unwrap_or([0., 1., 0.])
+        });
+        Ok(Self { bounds, nodes, door_axes })
     }
 }
 
-fn rows(m: &[f32; 16]) -> Matrix {
+pub(crate) fn rows(m: &[f32; 16]) -> Matrix {
     std::array::from_fn(|r| std::array::from_fn(|c| m[r * 4 + c]))
 }
 
 /// The debris body of `part`. `car.offset` is the car-model to physical
 /// translation the part meshes are drawn with (+1630, +1634 - +1564, +1638).
 pub fn spawn(nodes: &PanelNodes, part: &str, car: &CarMotion) -> Result<Spawn, Error> {
+    spawn_as(nodes, part, car, DENSITY, [0.; 3], None)
+}
+
+/// [`spawn`] for a part that hung at `pose`, `None` when it was still on.
+pub fn detached(
+    nodes: &PanelNodes,
+    part: &str,
+    car: &CarMotion,
+    pose: Option<[[f32; 4]; 4]>,
+) -> Result<Spawn, Error> {
+    spawn_as(nodes, part, car, DENSITY, [0.; 3], pose)
+}
+
+/// The body of `part` with `density`: on the car, moved by `shift` (car
+/// axes), or at `pose` where its loose body already is.
+pub(crate) fn spawn_as(
+    nodes: &PanelNodes,
+    part: &str,
+    car: &CarMotion,
+    density: f32,
+    shift: V3,
+    pose: Option<Matrix>,
+) -> Result<Spawn, Error> {
     let (lo, hi) = *nodes
         .bounds
         .get(part)
@@ -78,17 +131,20 @@ pub fn spawn(nodes: &PanelNodes, part: &str, car: &CarMotion) -> Result<Spawn, E
     let half: V3 = std::array::from_fn(|j| ((hi[j] - lo[j]) * 0.5).max(0.005));
     let centre: V3 = std::array::from_fn(|j| (hi[j] + lo[j]) * 0.5);
     let radius = (half[0].min(half[1]).min(half[2]) * 0.5).min(0.2);
-    let mass = (8. * half[0] * half[1] * half[2] * DENSITY).min(car.mass * MASS_CAP);
+    let mass = (8. * half[0] * half[1] * half[2] * density).min(car.mass * MASS_CAP);
     let damping = if part.starts_with("wing_mirror") {
         0.5
     } else {
         f32::from_bits(0x3e4c_cccd) // 0.2 (CB870C)
     };
     let pose_rows = rows(&car.pose);
-    let local: V3 = std::array::from_fn(|j| centre[j] + car.offset[j]);
-    let mut pose = pose_rows;
-    pose[3] = std::array::from_fn(|c| {
-        (0..3).map(|k| local[k] * pose_rows[k][c]).sum::<f32>() + pose_rows[3][c]
+    let local: V3 = std::array::from_fn(|j| centre[j] + car.offset[j] + shift[j]);
+    let pose = pose.unwrap_or_else(|| {
+        let mut pose = pose_rows;
+        pose[3] = std::array::from_fn(|c| {
+            (0..3).map(|k| local[k] * pose_rows[k][c]).sum::<f32>() + pose_rows[3][c]
+        });
+        pose
     });
     let spec =
         PieceSpec::loose_panel(half.map(|h| 2. * (h - radius)), radius, mass, damping, pose)?;
@@ -106,6 +162,7 @@ pub fn spawn(nodes: &PanelNodes, part: &str, car: &CarMotion) -> Result<Spawn, E
         return Err(Error("nonfinite loose panel launch"));
     }
     Ok(Spawn {
+        local: std::array::from_fn(|j| centre[j] + car.offset[j]),
         spec,
         linear,
         angular,
@@ -132,6 +189,8 @@ const TIP: f32 = 40.;
 const TIP_RATE: f32 = 3.;
 const GIVE_UP: f32 = 20.;
 const STALL: f32 = 2.;
+/// A panel moved this far (m) gets a new try at turning over.
+const MOVED: f32 = 0.2;
 /// Rise of |broadest face normal . up| that counts as progress.
 const PROGRESS: f32 = 0.05;
 /// Corner above the track below it by less than this touches it (the road
@@ -150,6 +209,9 @@ pub struct Tipping {
     pub stall: f32,
     /// The highest |face normal . up| reached so far.
     pub best: f32,
+    /// Its last place while it was turned: a panel that gave up and is moved
+    /// further than `MOVED` from there starts anew.
+    pub place: [f32; 3],
 }
 
 impl Tipping {
@@ -174,23 +236,35 @@ pub fn settle(
         std::array::from_fn(|j| f32::from_bits(b[o / 4 + j]))
     };
     let mut woke = false;
-    for w in props.wheels.iter().filter(|w| w.panel.is_some()) {
+    for w in props.wheels.iter().filter(|w| w.panel.is_some() && w.hinge.is_none()) {
         let Some(b) = world.groups.bodies.get(w.body) else {
             continue;
         };
         let crate::dynamic_props::Primitive::Box(size) = w.spec.shapes[0].primitive else {
             continue;
         };
-        if (b[0x410 / 4] >> 24) & 255 != 0 || tipping.get(&w.body).is_some_and(Tipping::given_up) {
-            continue; // parked far from the player, or given up
+        if (b[0x410 / 4] >> 24) & 255 != 0 {
+            continue; // parked far from the player
         }
         let pose = crate::dynamic_props::body_pose(b);
+        // Something moved the panel since it gave up (a car dragging it): what
+        // it could not do there says nothing about here.
+        if let Some(t) = tipping.get(&w.body).filter(|t| t.given_up())
+            && (0..3).map(|j| (pose[3][j] - t.place[j]).powi(2)).sum::<f32>() > MOVED * MOVED
+        {
+            tipping.remove(&w.body);
+        }
+        let given_up = tipping.get(&w.body).is_some_and(Tipping::given_up);
         let half = size.map(|v| v * 0.5 + w.spec.shapes[0].shell);
         let Some(thin) = (0..3).min_by(|&i, &j| half[i].total_cmp(&half[j])) else {
             continue;
         };
         let up = pose[thin][1];
-        let flat = up.abs() >= FLAT_COS;
+        // A panel that gave up may rest on any of its faces.
+        let flat = up.abs() >= FLAT_COS || given_up && (0..3).any(|a| pose[a][1].abs() >= FLAT_COS);
+        if given_up && !flat {
+            continue;
+        }
         if flat && grouped_physical_frame::asleep(world, w.body) {
             continue;
         }
@@ -258,6 +332,7 @@ pub fn settle(
         });
         t.time += delta;
         t.stall += delta;
+        t.place = centre;
         if level >= t.best + PROGRESS {
             t.best = level;
             t.stall = 0.;
@@ -318,6 +393,7 @@ pub fn poses(
     props
         .wheels
         .iter()
+        .filter(|w| w.hinge.is_none())
         .filter_map(|w| {
             let part = w.panel?;
             let b = bodies.get(w.body)?;
@@ -381,6 +457,7 @@ mod tests {
             angular: [0., 1., 0.],
             mass: 1400.,
             offset: [0., -0.1, 0.],
+            lift: 0.,
         };
         let s = spawn(&nodes, "bonnet", &car).unwrap();
         // Rounding: half the smallest half extent (0.04 / 2), below 0.2.

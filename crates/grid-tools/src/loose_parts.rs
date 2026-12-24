@@ -11,7 +11,7 @@
 //! The wheel flags change driving and are simulation state. The body-part
 //! rules (`decide`, `Parts`) are simulation state too since F565: a detached
 //! part becomes a body of the world (`loose_panel`); grid-app `damage_parts`
-//! draws the states and swings loose parts (AUTHORED).
+//! draws the states. A loose part is a body on a joint (`loose_hinge`).
 use crate::car::Car;
 use grid_formats::{binxml, car_collision};
 use std::path::Path;
@@ -618,7 +618,32 @@ pub struct Parts {
     pub states: std::collections::BTreeMap<&'static str, State>,
     pub changes: Vec<Change>,
     pub pending: Vec<&'static str>,
+    /// Newly loose parts still waiting for their body and joint.
+    pub pending_loose: Vec<&'static str>,
+    /// The middle rear bumper hangs from its left end (parts +7BF0).
+    pub bumper_left: bool,
+    /// Doors that fell shut this tick, whose body and joint go away.
+    pub pending_shut: Vec<&'static str>,
+    /// Seconds each loose part has been held above its speed (record +0x254);
+    /// for a door the seconds since it came loose (part record +0x5C).
+    pub loose_time: std::collections::BTreeMap<&'static str, f32>,
 }
+
+/// 9FF4F0's timer: a loose middle rear bumper comes off after this long above
+/// 32 m/s, a loose mirror above 5 m/s; no other part does.
+pub const LOOSE_SECONDS: f32 = 5.;
+fn loose_speed(part: &str) -> Option<f32> {
+    match part {
+        "bumper_bm" => Some(32.),
+        "wing_mirror_l" | "wing_mirror_r" => Some(5.),
+        _ => None,
+    }
+}
+
+/// 9FF4F0: a door loose for at least this long latches once it is `shut`.
+pub const LATCH_SECONDS: f32 = 3.;
+/// Cosine of its x and z axes against the closed door's (2.5 degrees).
+pub const SHUT: f32 = 0.999_048_23;
 
 impl Parts {
     /// The parts of a car model, all attached.
@@ -657,10 +682,73 @@ impl Parts {
                 continue;
             }
             *state = change.state;
-            if change.state == State::Detached {
-                self.pending.push(change.part);
+            match change.state {
+                State::Detached => self.pending.push(change.part),
+                State::Loose => self.pending_loose.push(change.part),
+                State::Attached => {}
             }
+            let bumper = change.part == "bumper_bm" && change.state == State::Loose;
             self.changes.push(change);
+            if bumper {
+                self.hang_bumper(zones);
+            }
+        }
+    }
+
+    /// 9DB0E0 for a middle rear bumper coming loose: it hangs from one end
+    /// and the corner at the other end comes off. The left end when a corner
+    /// is no longer attached, else at random; the port takes the random bit
+    /// from the tick's zones, so a replay repeats it.
+    fn hang_bumper(&mut self, zones: &[f32; ZONES]) {
+        let attached = |p: &str| self.state(p).is_none_or(|s| s == State::Attached);
+        let random = zones.iter().fold(0u32, |h, z| h ^ z.to_bits()).count_ones() % 2 == 1;
+        self.bumper_left = !attached("bumper_bl") || !attached("bumper_br") || random;
+        let corner = if self.bumper_left { "bumper_br" } else { "bumper_bl" };
+        self.detach(corner, 0., 0.);
+    }
+
+    /// Detach `part` now if the car has it and it is still on.
+    fn detach(&mut self, part: &'static str, value: f32, threshold: f32) {
+        let Some(state) = self.states.get_mut(part).filter(|s| **s != State::Detached) else {
+            return;
+        };
+        *state = State::Detached;
+        self.pending_loose.retain(|p| *p != part);
+        self.pending.push(part);
+        self.changes.push(Change { part, state: State::Detached, zone: value, threshold });
+    }
+
+    /// 9FF4F0's pass over the loose parts after the decisions: the speed timer
+    /// (`speed` is car +0x1648), the parts whose joint `broken` names, and the
+    /// doors that swung `shut`, which are attached again.
+    pub fn step_loose(&mut self, dt: f32, speed: f32, broken: &[&'static str], shut: &[&'static str]) {
+        let loose: Vec<&'static str> =
+            (self.states.iter()).filter(|(_, s)| **s == State::Loose).map(|(p, _)| *p).collect();
+        for part in loose {
+            let door = part.starts_with("door_");
+            let time = match loose_speed(part) {
+                limit if door || limit.is_some_and(|limit| speed > limit) => {
+                    let time = self.loose_time.entry(part).or_default();
+                    *time += dt;
+                    *time
+                }
+                _ => {
+                    self.loose_time.remove(part);
+                    0.
+                }
+            };
+            if !door && LOOSE_SECONDS < time {
+                self.loose_time.remove(part);
+                self.detach(part, time, LOOSE_SECONDS);
+            } else if broken.contains(&part) {
+                self.loose_time.remove(part);
+                self.detach(part, 0., 0.);
+            } else if door && time >= LATCH_SECONDS && shut.contains(&part) {
+                self.loose_time.remove(part);
+                self.states.insert(part, State::Attached);
+                self.pending_shut.push(part);
+                self.changes.push(Change { part, state: State::Attached, zone: time, threshold: LATCH_SECONDS });
+            }
         }
     }
 }
@@ -699,6 +787,25 @@ mod tests {
             half_width: 0.9,
             roof: 1.4,
         }
+    }
+
+    #[test]
+    fn only_a_shut_door_loose_for_three_seconds_latches() {
+        let mut parts = Parts::new(["door_fl", "door_fr", "bonnet"]);
+        parts.states.values_mut().for_each(|s| *s = State::Loose);
+        let all = ["door_fl", "door_fr", "bonnet"];
+        parts.step_loose(2.99, 90., &[], &all);
+        assert!(parts.changes.is_empty(), "too early");
+        parts.step_loose(0.02, 90., &[], &["door_fl", "bonnet"]);
+        assert_eq!(parts.pending_shut, ["door_fl"]);
+        let states = all.map(|p| parts.state(p).unwrap());
+        assert_eq!(states, [State::Attached, State::Loose, State::Loose]);
+        // Coming loose again starts a new timer; the other door latches as
+        // soon as it is shut.
+        parts.states.insert("door_fl", State::Loose);
+        parts.step_loose(1., 0., &[], &all);
+        assert_eq!(parts.pending_shut, ["door_fl", "door_fr"]);
+        assert_eq!(parts.state("door_fl"), Some(State::Loose));
     }
 
     #[test]

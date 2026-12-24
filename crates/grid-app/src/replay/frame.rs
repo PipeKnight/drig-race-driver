@@ -228,12 +228,15 @@ pub struct Part {
 pub enum PartShown {
     /// Swinging on its hinge at this angle (rad).
     Loose(f32),
+    /// Hanging on its joint: its frame relative to the car's.
+    Hung(Pose),
     /// Detached: its world frame.
     Detached(Pose),
 }
 
 const PART_LOOSE: u8 = 1;
 const PART_DETACHED: u8 = 2;
+const PART_HUNG: u8 = 3;
 
 /// A live piece of a broken prop: (breakable, piece spec, body pose).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -744,6 +747,10 @@ impl Encoder {
                         w.u8(PART_LOOSE);
                         w.f32(angle);
                     }
+                    PartShown::Hung(pose) => {
+                        w.u8(PART_HUNG);
+                        w.pose(pose);
+                    }
                     PartShown::Detached(pose) => {
                         w.u8(PART_DETACHED);
                         w.pose(pose);
@@ -871,6 +878,7 @@ pub fn decode(bytes: &[u8]) -> Option<Frame> {
             let shown = match r.u8()? {
                 PART_LOOSE => PartShown::Loose(r.f32()?),
                 PART_DETACHED => PartShown::Detached(r.pose()?),
+                PART_HUNG => PartShown::Hung(r.pose()?),
                 _ => return None,
             };
             parts.push(Part { index, shown });
@@ -1159,6 +1167,7 @@ pub fn interpolate(a: &Snapshot, b: &Snapshot, t: f32, seconds: f32) -> Snapshot
                             (PartShown::Loose(x), Some(PartShown::Loose(y))) => {
                                 PartShown::Loose(x + (y - x) * s)
                             }
+                            (PartShown::Hung(x), Some(PartShown::Hung(y))) => PartShown::Hung(x.lerp(y, s)),
                             (PartShown::Detached(x), Some(PartShown::Detached(y))) => {
                                 PartShown::Detached(x.lerp(y, s))
                             }
@@ -1410,6 +1419,7 @@ pub(crate) mod tests {
             s.cars[0].parts = vec![
                 Part { index: 0, shown: PartShown::Loose(0.25 * n as f32) },
                 Part { index: 9, shown: PartShown::Detached(s.cars[0].pose) },
+                Part { index: 4, shown: PartShown::Hung(s.cars[0].pose) },
             ];
         }
         if n >= 4 {

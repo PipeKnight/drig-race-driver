@@ -279,8 +279,11 @@ the same field with varied draws, whose reference car is kept about 130 m back (
   0.71 / 0.71 at 100–150 m, 0.58 / 0.57 at 150–200 m, 0.51 / 0.51 at 200–300 m.
 - [O] The rivals settle at the player's pace in both games, so an AI lap time says little without
   the player's.
-- [O] The port's rivals run closer together (backlog row 584). [I] Part of it may be the port's
-  slightly closer player.
+- [O] The port's rivals ran closer together. The cause was the missing contact reaction 0x789950
+  (AI_OVERTAKING_RESEARCH.md §8.5, F1756). With it, 48 port races have another rival within 8 m
+  57 % of the time and side by side 13 % (30-120 s), Alongside takes 46 % of the time (original 45 %).
+- [O] Stops start with a scripted brake mistake (kind 4) in both games: 8 of 10 groups of stopping cars in
+  the original, 47 of 56 in the port with the reaction.
 - **A reference car that races inside the field is not a stand-in for a player who follows.** The
   manager picks its mistakes by the distance to the reference. In 32 port races with the reference in
   the field, mistakes happen at a median of 49 m from it instead of 160 m, 13.7 instead of 8.9 per

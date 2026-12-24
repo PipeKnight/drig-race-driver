@@ -326,6 +326,9 @@ pub struct PropWorld {
     /// wheels, and a held wheel's kinematics then went to a new piece
     /// (FIDELITY_BACKLOG row 90).
     lost: BTreeMap<usize, [u32; KINEMATICS.end - KINEMATICS.start]>,
+    /// Bodies a failed step was traced to ([`Self::pin`]): held like the lost
+    /// ones and without contacts.
+    pinned: std::collections::BTreeSet<usize>,
     /// Wheels lost by cars, after the pieces in contact order.
     pub wheels: Vec<LooseWheel>,
     /// Road casts of asleep pieces, shared by the world's copies.
@@ -1412,6 +1415,25 @@ impl PieceShape {
         }
     }
 
+    /// The box shape (kind 0) at world `pose` for AE8AD0 with the piece as
+    /// the static side; `None` for round pieces and for a box that query
+    /// refuses (a flat loose panel with a zero size), which keep the hull
+    /// paths.
+    fn block(&self, pose: &Matrix) -> Option<BoxShape> {
+        let Primitive::Box(d) = self.primitive else {
+            return None;
+        };
+        let half = d.map(|v| v * 0.5);
+        (!self.round
+            && half.iter().all(|h| h.is_finite() && *h > 0. && *h < 1e3)
+            && (0. ..=1.).contains(&self.shell))
+        .then_some(BoxShape {
+            matrix: *pose,
+            half,
+            margin: self.shell,
+        })
+    }
+
     /// The round shape at world `pose`, for queries in which the piece is
     /// the static side (a car hull against it).
     fn round_shape(&self, pose: &Matrix) -> Option<RoundShape> {
@@ -1561,6 +1583,24 @@ pub struct LooseWheel {
     /// car while it still ignores the cars; `None` once it collides with
     /// them, and always for a wheel ([`PropWorld::release_from_cars`]).
     pub car_clear: Option<f32>,
+    /// A loose part's joint to its car; `None` for detached debris.
+    pub hinge: Option<HingeLink>,
+    /// A body part's box centre at rest in the car's frame.
+    pub local: [f32; 3],
+}
+
+/// The joint of a loose (swinging) body part ([`crate::loose_hinge`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HingeLink {
+    /// Index in the world's joint list.
+    pub joint: usize,
+    /// The light panels collide with nothing while they swing.
+    pub collides: bool,
+    /// The joint's place on the car without dents (joint +0xF0), and the same
+    /// place in the dents' coordinates.
+    anchor: [f32; 4],
+    pub rest: [f32; 3],
+    pub follow: crate::loose_hinge::Follow,
 }
 
 /// A box part leaves with group 0x12 and collides with the cars once it has
@@ -1827,6 +1867,31 @@ fn append(
         ..Default::default()
     });
     Ok((id - 1, shapes.len() as u32))
+}
+
+/// Rebuild body `index` from `spec`, awake and in its place in the world's
+/// lists.
+fn replace_body(
+    world: &mut grouped_physical_frame::Output,
+    index: usize,
+    spec: &PieceSpec,
+    linear: [f32; 4],
+    angular: [f32; 4],
+) -> Result<(), Error> {
+    let (mut body, properties) = piece_body(spec, linear, angular)?;
+    let old = world.groups.bodies.get_mut(index).ok_or(Error("missing loose part body"))?;
+    // Its places in the world's lists: contacts, joints, group, dirty chain
+    // (byte +0x412 marks membership) and active chain.
+    for o in [
+        0, 4, 8, 0xc, 0x10, 0x14, 0x18, 0x1c, 0x2f0, 0x2f4, 0x2fc, 0x300, 0x304, 0x308, 0x30c,
+        0x318, 0x400, 0x404,
+    ] {
+        body[o / 4] = old[o / 4];
+    }
+    body[0x410 / 4] = body[0x410 / 4] & !0xff_0000 | old[0x410 / 4] & 0xff_0000;
+    *old = body;
+    world.manager.properties[index] = properties;
+    Ok(())
 }
 
 /// Unbroken joint links, the bodies whose shapes carry the
@@ -2176,6 +2241,7 @@ impl PropWorld {
             pending: Vec::new(),
             base_slots: None,
             lost: BTreeMap::new(),
+            pinned: Default::default(),
             wheels: Vec::new(),
             depth_memo: Default::default(),
             hits: Vec::new(),
@@ -2216,8 +2282,67 @@ impl PropWorld {
                     p.token,
                 )
             })
-            .chain(self.wheels.iter().map(|w| (&*w.spec, w.body, w.token)))
+            .chain(self.live_wheels().map(|w| (&*w.spec, w.body, w.token)))
+            .filter(|p| !self.pinned.contains(&p.1))
             .collect()
+    }
+
+    /// The lost wheels and parts that collide: not a light loose panel.
+    fn live_wheels(&self) -> impl Iterator<Item = &LooseWheel> {
+        self.wheels.iter().filter(|w| w.hinge.is_none_or(|h| h.collides))
+    }
+
+    /// The world bodies that make contacts: every live piece and wheel that
+    /// has a shape and is not pinned.
+    pub fn colliding(&self) -> Vec<usize> {
+        self.parts().into_iter().map(|p| p.1).collect()
+    }
+
+    /// The bodies a failed shared step can come from: the colliding ones and
+    /// the light loose panels, whose joints are solved too.
+    pub fn suspects(&self) -> Vec<usize> {
+        let light = self.wheels.iter().filter(|w| w.hinge.is_some_and(|h| !h.collides));
+        let mut bodies = self.colliding();
+        bodies.extend(light.map(|w| w.body).filter(|b| !self.pinned.contains(b)));
+        bodies
+    }
+
+    /// AUTHORED (docs/RUNTIME_LIMITS_AUDIT.md S3): keep `which` at their pose
+    /// in `bodies`, at rest and without contacts, until the next reset. The
+    /// shared world does this to the bodies a failed step comes from; the
+    /// part stays in the world and is drawn where it was. A loose part's
+    /// joint breaks, so it no longer holds its car.
+    pub fn pin(
+        &mut self,
+        which: &[usize],
+        bodies: &[contact_groups::Body],
+        joints: &mut [contact_groups::WorldJoint],
+    ) {
+        for &index in which {
+            let Some(body) = bodies.get(index) else {
+                continue;
+            };
+            let hinge = self.wheels.iter().find(|w| w.body == index).and_then(|w| w.hinge);
+            if let Some(joint) = hinge.and_then(|h| joints.get_mut(h.joint)) {
+                set_byte(&mut joint.joint.words, 0x48, 1);
+            }
+            let mut kinematics: [u32; KINEMATICS.end - KINEMATICS.start] =
+                body[KINEMATICS].try_into().unwrap();
+            kinematics[(0x210 - 0x1c0) / 4..].fill(0);
+            self.lost.entry(index).or_insert(kinematics);
+            self.pinned.insert(index);
+        }
+    }
+
+    /// The bodies of the box parts that still ignore the cars (group 0x12,
+    /// 9ED8E0). By body: a pinned part is missing from [`Self::parts`].
+    fn ignores_cars(&self) -> std::collections::BTreeSet<usize> {
+        self.wheels.iter().filter(|w| w.car_clear.is_some()).map(|w| w.body).collect()
+    }
+
+    /// The pinned bodies ([`Self::pin`]).
+    pub fn pinned(&self) -> impl Iterator<Item = usize> + '_ {
+        self.pinned.iter().copied()
     }
 
     /// The original's release of debris from the cars (9ED8E0, in the car's
@@ -2279,7 +2404,7 @@ impl PropWorld {
     /// world about 150 s later (F318 R06). Call after each committed step.
     pub fn hold_lost(&mut self, bodies: &mut [contact_groups::Body], floor: f32) {
         let indices: Vec<usize> = (self.pieces.iter().map(|p| p.body))
-            .chain(self.wheels.iter().map(|w| w.body))
+            .chain(self.wheels.iter().filter(|w| w.hinge.is_none()).map(|w| w.body))
             .collect();
         for index in indices {
             let Some(body) = bodies.get_mut(index) else {
@@ -2310,6 +2435,11 @@ impl PropWorld {
             let Some(b) = j.b else { continue };
             links.entry(j.a).or_default().push(b);
             links.entry(b).or_default().push(j.a);
+        }
+        // A loose part and its car, joined directly.
+        for w in self.wheels.iter().filter(|w| w.hinge.is_some()) {
+            links.entry(w.body).or_default().push(w.car);
+            links.entry(w.car).or_default().push(w.body);
         }
         Exclusion {
             links,
@@ -2358,8 +2488,10 @@ impl PropWorld {
             .pieces
             .iter()
             .filter(|p| self.catalog.breakables[p.breakable].pieces[p.spec].collides())
-            .map(|p| Some((p.breakable, p.spec)))
-            .chain(self.wheels.iter().map(|_| None))
+            .map(|p| (p.body, Some((p.breakable, p.spec))))
+            .chain(self.live_wheels().map(|w| (w.body, None)))
+            .filter(|k| !self.pinned.contains(&k.0))
+            .map(|k| k.1)
             .collect();
         let asleep = |b: &contact_groups::Body| f(b, 0x400).to_bits() == contact_groups::ASLEEP;
         let pose_bits =
@@ -2483,6 +2615,8 @@ impl PropWorld {
             // the road; the solver never pushes it out either (F817).
             if d.depth <= SINK_TOLERANCE
                 || self.lost.contains_key(&d.body)
+                // A loose part hangs on its car.
+                || self.wheels.iter().any(|w| w.body == d.body && w.hinge.is_some())
                 || byte(&bodies[d.body], COLLIDES_WITH_FIXED) == 0
             {
                 continue;
@@ -2552,11 +2686,8 @@ impl PropWorld {
     ) -> Result<Vec<contact_groups::Contact>, Error> {
         let parts = self.parts();
         let exclusion = self.exclusion();
-        // Box parts that still ignore the cars (group 0x12, 9ED8E0); the
-        // wheels follow the pieces in `parts`.
-        let first_wheel = parts.len() - self.wheels.len();
-        let ignores_cars =
-            |part: usize| part >= first_wheel && self.wheels[part - first_wheel].car_clear.is_some();
+        let ignores = self.ignores_cars();
+        let ignores_cars = |part: usize| ignores.contains(&parts[part].1);
         let poses = parts
             .iter()
             .map(|p| {
@@ -2689,7 +2820,9 @@ impl PropWorld {
                 if room == 0 {
                     break;
                 }
-                let margin = spec.shell.max(other_spec.shell);
+                // B7F520 sums the two shape margins; the AUTHORED face-axis
+                // test below keeps the larger one.
+                let margin = spec.shell + other_spec.shell;
                 // The hull centres are the poses' translations.
                 let d = [
                     pose[3][0] - other_pose[3][0],
@@ -2719,20 +2852,15 @@ impl PropWorld {
                 // A cylinder piece against a cylinder or box piece: AE8AD0
                 // with the round support and AE2FA0's handlers (F549), the
                 // cylinder as the moving side and the box with its B3D890
-                // face; other pairs keep the AUTHORED face-axis test.
+                // face; any piece against a box piece likewise (row 12); the
+                // other pairs (prisms and spheres not marked round) keep the
+                // AUTHORED face-axis test.
                 let capacity = room.min(PAIR_CONTACTS);
                 let directions = directions.directions;
                 let cylinder = |s: &PieceShape| {
                     matches!(s.collider(), convex_distance::Hull::Cylinder { .. })
                 };
-                let block = |s: &PieceShape, pose: &Matrix| match (s.round, s.primitive) {
-                    (false, Primitive::Box(d)) => Some(BoxShape {
-                        matrix: *pose,
-                        half: d.map(|v| v * 0.5),
-                        margin: s.shell,
-                    }),
-                    _ => None,
-                };
+                let block = |s: &PieceShape, pose: &Matrix| s.block(pose);
                 let (hits, order) = if let (true, Some(shape @ RoundShape::Cylinder(_))) =
                     (cylinder(spec), other_spec.round_shape(&other_pose))
                 {
@@ -2754,7 +2882,26 @@ impl PropWorld {
                         capacity,
                     )?;
                     (hits, true)
+                } else if let Some(shape) = block(other_spec, &other_pose) {
+                    // A piece against a box piece: AE8AD0 with the box as the
+                    // static side and its B3D890 face, margins summed.
+                    let hits = box_contacts::contacts(spec.collider(), pose, &shape, &query, capacity)?;
+                    (hits, false)
+                } else if let Some(shape) = block(spec, &pose) {
+                    let query = convex_distance::ContactSettings {
+                        margin: other_spec.shell,
+                        directions,
+                    };
+                    let hits = box_contacts::contacts(
+                        other_spec.collider(),
+                        other_pose,
+                        &shape,
+                        &query,
+                        capacity,
+                    )?;
+                    (hits, true)
                 } else {
+                    let margin = spec.shell.max(other_spec.shell);
                     (convex_contacts(a, b, margin, capacity), false)
                 };
                 // The normal pushes the first body: the moving cylinder.
@@ -2778,6 +2925,9 @@ impl PropWorld {
                 if room == 0 || ignores_cars(part) {
                     break;
                 }
+                if exclusion.excluded(piece_body, car.body) {
+                    continue;
+                }
                 let body = bodies.get(car.body).ok_or(Error("missing car body"))?;
                 let capacity = room.min(TRACK_CONTACTS);
                 // The car's pose and bounds as `car_contacts_*` compute them
@@ -2785,6 +2935,7 @@ impl PropWorld {
                 let place = |placed: &[std::sync::OnceLock<Result<crate::body_geometry::Placed, Error>>]| {
                     placed[c].get_or_init(|| car.geometry.placed(body)).clone()
                 };
+                let boxed = spec.block(&pose);
                 let hits = if let Some(shape) = &round {
                     if capacity == 0 {
                         Vec::new()
@@ -2796,6 +2947,17 @@ impl PropWorld {
                                 .insert(crate::body_geometry::BodyGeometry::round_bounds(shape)?),
                         };
                         car.geometry.car_contacts_round_within(&at, shape, &bounds, capacity)?
+                    }
+                } else if let Some(shape) = &boxed {
+                    // A car against a box piece: AE8AD0 with the box as the
+                    // static side, the car's and the piece's margins summed
+                    // (row 12; BOX_CONTACTS.md).
+                    if capacity == 0 {
+                        Vec::new()
+                    } else {
+                        let at = place(placed)?;
+                        let bounds = spec.collider().world_bounds(pose, spec.shell)?;
+                        car.geometry.car_contacts_box_within(&at, shape, &bounds, capacity)?
                     }
                 } else if spec.triangles.is_empty() || spec.triangles.len() > 4096 || capacity == 0 {
                     Vec::new()
@@ -3414,7 +3576,7 @@ impl PropWorld {
         let base = *self.base_slots.get_or_insert(world.groups.contacts.len());
         let count = self.pieces.len() + self.wheels.len();
         let slots = (base + SLOTS_PER_PIECE * count).min(grid_world::MAX_WORLD_CONTACTS);
-        let rows = (slots * 4 + JOINT_ROWS * self.joints.len()).min(grid_world::MAX_SOLVER_ROWS);
+        let rows = (slots * 4 + JOINT_ROWS * world.groups.joints.len()).min(grid_world::MAX_SOLVER_ROWS);
         if slots > world.groups.contacts.len() {
             world
                 .groups
@@ -3456,9 +3618,211 @@ impl PropWorld {
             body,
             token,
             car_clear: None,
+            hinge: None,
+            local: [0.; 3],
         });
         self.reserve(world);
         Ok(true)
+    }
+
+    /// The bodies of car `car`'s parts that changed in the last committed
+    /// step: loose ones get their body and joint (9DB0E0, 9AA960), detached
+    /// ones a free body. A part that hung on its joint is freed and built
+    /// again where it hung (9DC270); here its body is replaced in place, so
+    /// no world index moves. Refused beyond the world's body bound.
+    pub fn add_parts(
+        &mut self,
+        world: &mut grouped_physical_frame::Output,
+        shapes: &mut Vec<contact_groups::Shape>,
+        car: usize,
+        loose: Vec<(&'static str, crate::loose_hinge::Hung)>,
+        detached: Vec<(&'static str, crate::loose_wheel::Spawn)>,
+    ) -> Result<(), Error> {
+        for (panel, hung) in loose {
+            let s = hung.spawn;
+            if !self.add_wheel(world, shapes, car, usize::MAX, s.spec, s.linear, s.angular)? {
+                continue;
+            }
+            let Some(last) = self.wheels.last_mut() else {
+                continue;
+            };
+            let mut descriptor = hung.descriptor;
+            let mut made = joint::Joint::filled(0);
+            joint::construct(
+                &mut made,
+                &mut descriptor,
+                &joint::Bodies {
+                    a: &world.groups.bodies[last.body],
+                    b: Some(&world.groups.bodies[car]),
+                    fixed: false,
+                },
+                0,
+            );
+            last.panel = Some(panel);
+            last.local = s.local;
+            last.hinge = Some(HingeLink {
+                joint: world.groups.joints.len(),
+                collides: !hung.hinge.light,
+                anchor: std::array::from_fn(|k| {
+                    f(&made.words, 0xf0 + 4 * k) - hung.shift.get(k).copied().unwrap_or(0.)
+                }),
+                rest: hung.rest,
+                follow: hung.hinge.follow,
+            });
+            world.groups.joints.push(contact_groups::WorldJoint {
+                joint: made,
+                a: last.body as u32 + 1,
+                b: car as u32 + 1,
+                fixed: None,
+            });
+            self.reserve(world);
+        }
+        for (panel, s) in detached {
+            let hung = (self.wheels.iter())
+                .position(|w| w.car == car && w.panel == Some(panel) && w.hinge.is_some());
+            let Some(k) = hung else {
+                if self.add_panel(world, shapes, car, panel, s.spec, s.linear, s.angular)?
+                    && let Some(last) = self.wheels.last_mut()
+                {
+                    last.local = s.local;
+                }
+                continue;
+            };
+            self.unhinge(world, k);
+            let part = &mut self.wheels[k];
+            replace_body(world, part.body, &s.spec, s.linear, s.angular)?;
+            part.spec = std::sync::Arc::new(s.spec);
+            part.car_clear = Some(0.);
+        }
+        Ok(())
+    }
+
+    /// Remove loose part `k`'s joint (B82430, as [`Self::remove_joint`]).
+    fn unhinge(&mut self, world: &mut grouped_physical_frame::Output, k: usize) {
+        let part = &mut self.wheels[k];
+        let Some(hinge) = part.hinge.take() else {
+            return;
+        };
+        for body in [part.body, part.car] {
+            if grouped_physical_frame::asleep(world, body) {
+                grouped_physical_frame::wake(world, body);
+            } else {
+                grouped_physical_frame::restart_timer(world, body);
+            }
+        }
+        if let Some(joint) = world.groups.joints.get_mut(hinge.joint) {
+            set_byte(&mut joint.joint.words, 0x48, 1);
+        }
+    }
+
+    /// The loose part `panel` of car `car`, while it hangs on its joint.
+    pub fn hanging(&self, car: usize, panel: &str) -> Option<&LooseWheel> {
+        (self.wheels.iter()).find(|w| w.car == car && w.panel == Some(panel) && w.hinge.is_some())
+    }
+
+    /// Car `car`'s loose parts whose joint the last step broke (joint +0x48,
+    /// AD9130): 9FF4F0 detaches them.
+    pub fn broken_hinges(&self, joints: &[contact_groups::WorldJoint], car: usize) -> Vec<&'static str> {
+        (self.wheels.iter().filter(|w| w.car == car))
+            .filter(|w| {
+                w.hinge.is_some_and(|h| joints.get(h.joint).is_none_or(|j| j.joint.byte(0x48) != 0))
+            })
+            .filter_map(|w| w.panel)
+            .collect()
+    }
+
+    /// Car `car`'s loose doors within 2.5 degrees of closed (9FF4F0): both the
+    /// x and the z axis of the part against the car's.
+    pub fn shut_doors(&self, bodies: &[contact_groups::Body], car: usize) -> Vec<&'static str> {
+        let Some(owner) = bodies.get(car).map(body_pose) else {
+            return Vec::new();
+        };
+        (self.wheels.iter().filter(|w| w.car == car && w.hinge.is_some()))
+            .filter(|w| {
+                bodies.get(w.body).map(body_pose).is_some_and(|part| {
+                    [0, 2].into_iter().all(|r| {
+                        (0..3).map(|k| part[r][k] * owner[r][k]).sum::<f32>() >= crate::loose_parts::SHUT
+                    })
+                })
+            })
+            .filter_map(|w| w.panel.filter(|p| p.starts_with("door_")))
+            .collect()
+    }
+
+    /// The loose part `panel` of car `car` is attached again (9DC270 with
+    /// state 0): its joint and body go. The body's place in the world stays,
+    /// pinned, as no world index may move; coming loose again makes a new one.
+    pub fn latch(&mut self, world: &mut grouped_physical_frame::Output, car: usize, panel: &str) {
+        let Some(k) = (self.wheels.iter())
+            .position(|w| w.car == car && w.panel == Some(panel) && w.hinge.is_some())
+        else {
+            return;
+        };
+        self.unhinge(world, k);
+        let part = self.wheels.remove(k);
+        self.pin(&[part.body], &world.groups.bodies, &mut world.groups.joints);
+    }
+
+    /// 9A8490 with AEF750: put the joints of car `car`'s loose parts where the
+    /// dents have moved their places; `dents` moves points in place.
+    pub fn follow_dents(
+        &self,
+        joints: &mut [contact_groups::WorldJoint],
+        car: usize,
+        dents: impl FnOnce(&mut [[f32; 4]]),
+    ) {
+        let hinges: Vec<HingeLink> = (self.wheels.iter())
+            .filter(|w| w.car == car)
+            .filter_map(|w| w.hinge)
+            .filter(|h| h.follow != crate::loose_hinge::Follow::Rest)
+            .collect();
+        if hinges.is_empty() {
+            return;
+        }
+        let mut points: Vec<[f32; 4]> =
+            hinges.iter().map(|h| [h.rest[0], h.rest[1], h.rest[2], 1.]).collect();
+        dents(&mut points);
+        for (h, p) in hinges.iter().zip(points) {
+            let shift = crate::loose_hinge::follow(h.follow, h.rest, [p[0], p[1], p[2]]);
+            if let Some(j) = joints.get_mut(h.joint) {
+                for (k, s) in shift.into_iter().enumerate() {
+                    set(&mut j.joint.words, 0xf0 + 4 * k, h.anchor[k] + s);
+                }
+            }
+        }
+    }
+
+    /// Car `car` was put from pose `from` to pose `to` at rest: its loose
+    /// parts go with it.
+    pub fn carry_loose(
+        &self,
+        world: &mut grouped_physical_frame::Output,
+        car: usize,
+        from: &Matrix,
+        to: &Matrix,
+    ) -> Result<(), Error> {
+        for w in self.wheels.iter().filter(|w| w.car == car && w.hinge.is_some()) {
+            let mut spec = (*w.spec).clone();
+            let at = body_pose(&world.groups.bodies[w.body]);
+            // Row vectors: local = (at - from) from^T, then into `to`.
+            spec.pose = std::array::from_fn(|r| {
+                let v: [f32; 3] =
+                    std::array::from_fn(|c| at[r][c] - if r == 3 { from[3][c] } else { 0. });
+                let local: [f32; 3] =
+                    std::array::from_fn(|k| (0..3).map(|c| v[c] * from[k][c]).sum());
+                std::array::from_fn(|c| {
+                    if c == 3 {
+                        return if r == 3 { 1. } else { 0. };
+                    }
+                    (0..3).map(|k| local[k] * to[k][c]).sum::<f32>() + if r == 3 { to[3][c] } else { 0. }
+                })
+            });
+            if grouped_physical_frame::asleep(world, w.body) {
+                grouped_physical_frame::wake(world, w.body);
+            }
+            replace_body(world, w.body, &spec, [0.; 4], [0.; 4])?;
+        }
+        Ok(())
     }
 
     /// Add a detached body panel of car `car` as a dynamic body, as
@@ -3504,14 +3868,21 @@ impl PropWorld {
         Ok(added)
     }
 
-    /// Detached panels for presentation: (car, part, pose at the loss, pose now).
-    pub fn panel_poses(
+    /// The loose and detached parts for presentation: (car, part, whether it
+    /// still hangs on the car, and the frame the car would have if the part
+    /// were at its place on it).
+    pub fn panel_frames(
         &self,
         bodies: &[contact_groups::Body],
-    ) -> Vec<(usize, &'static str, Matrix, Matrix)> {
-        self.wheels
-            .iter()
-            .filter_map(|w| Some((w.car, w.panel?, w.spec.pose, body_pose(bodies.get(w.body)?))))
+    ) -> Vec<(usize, &'static str, bool, Matrix)> {
+        (self.wheels.iter())
+            .filter_map(|w| {
+                let mut frame = body_pose(bodies.get(w.body)?);
+                frame[3] = std::array::from_fn(|c| {
+                    frame[3][c] - (0..3).map(|k| w.local[k] * frame[k][c]).sum::<f32>()
+                });
+                Some((w.car, w.panel?, w.hinge.is_some(), frame))
+            })
             .collect()
     }
 
@@ -3566,6 +3937,7 @@ impl PropWorld {
         self.pending.clear();
         self.base_slots = None;
         self.lost.clear();
+        self.pinned.clear();
         for track in tracks {
             self.arm(track)?;
         }
@@ -3956,6 +4328,33 @@ mod tests {
                     );
                     assert!((h.penetration - (overlap + 0.02)).abs() < 1e-4);
                 }
+            }
+        }
+    }
+
+    /// Two crates (AE8AD0, row 12): they touch as soon as their two margins
+    /// meet, and are pushed apart upwards at any overlap.
+    #[test]
+    fn a_box_piece_meets_another_at_the_sum_of_their_margins() {
+        let mut upper: Matrix = std::array::from_fn(|r| std::array::from_fn(|c| f32::from(r == c)));
+        let crate_ = PieceSpec::loose_panel([0.94, 0.47, 0.6], 0.02, 20., 0.2, upper).unwrap();
+        let shape = &crate_.shapes[0];
+        let lower = shape.block(&upper).unwrap();
+        // 44 even directions, as the original's table has.
+        let directions = std::array::from_fn(|i| {
+            let (y, a) = (1. - (i as f32 + 0.5) / 22., i as f32 * 2.399_963);
+            let r = (1. - y * y).sqrt();
+            [r * a.cos(), y, r * a.sin(), 0.]
+        });
+        let query = convex_distance::ContactSettings { margin: shape.shell, directions };
+        for overlap in [-0.05f32, -0.035, -0.01, 0.02, 0.1] {
+            upper[3] = [0.01, 0.47 - overlap, 0.02, 1.];
+            let hits = box_contacts::contacts(shape.collider(), upper, &lower, &query, 4).unwrap();
+            // Two margins of 0.02 reach 0.04, one would reach 0.02.
+            assert_eq!(hits.is_empty(), overlap < -0.04, "{overlap}");
+            for h in &hits {
+                assert!(h.normal[1].abs() > 0.99, "{overlap} {:?}", h.normal);
+                assert!((h.penetration - (overlap + 0.04)).abs() < 5e-3, "{overlap} {}", h.penetration);
             }
         }
     }
@@ -4780,6 +5179,8 @@ mod tests {
             body: 2,
             token: 9,
             car_clear: None,
+            hinge: None,
+            local: [0.; 3],
         }];
         let mut bodies = vec![[0u32; 0x424 / 4]; 4];
         set(&mut bodies[2], 0x1d0 + 52, -20. - LOST_DEPTH - 1.);
@@ -4795,6 +5196,33 @@ mod tests {
         assert_eq!(f(&bodies[3], 0x1d0 + 48), 1.);
         assert!(!world.is_lost(3) && world.is_lost(2));
         assert_eq!(f(&bodies[2], 0x1d0 + 48), 300.);
+    }
+
+    #[test]
+    fn a_pinned_part_leaves_the_others_their_car_contacts() {
+        let identity: Matrix = std::array::from_fn(|r| std::array::from_fn(|c| f32::from(r == c)));
+        let spec = std::sync::Arc::new(PieceSpec::loose_wheel(0.3, 0.2, 20., identity).unwrap());
+        let part = |body: usize, car_clear| LooseWheel {
+            car: 0,
+            wheel: 0,
+            panel: None,
+            caliper: false,
+            spec: spec.clone(),
+            body,
+            token: body as u32 + 1,
+            car_clear,
+            hinge: None,
+            local: [0.; 3],
+        };
+        let mut world = PropWorld::new(Catalog::default());
+        // A detached panel that still ignores the cars, a lost wheel, a panel.
+        world.wheels = vec![part(1, Some(0.)), part(2, None), part(3, Some(0.))];
+        world.pin(&[1], &[[0u32; 0x424 / 4]; 4], &mut []);
+        assert_eq!(world.colliding(), [2, 3]);
+        let ignores: Vec<bool> = (world.colliding().iter())
+            .map(|body| world.ignores_cars().contains(body))
+            .collect();
+        assert_eq!(ignores, [false, true]);
     }
 
     #[test]
@@ -4862,4 +5290,3 @@ mod tests {
         assert_eq!(f(&body, 0x3b4), 1.);
     }
 }
-

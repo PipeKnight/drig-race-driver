@@ -627,6 +627,8 @@ pub enum Kind {
     /// A car's own tick stage failed and the shared world retired it
     /// (the race goes on without it, MultiRuntime S3).
     Retired,
+    /// A shared step failed and ran again without the bodies it came from.
+    Contained,
 }
 
 impl Kind {
@@ -641,6 +643,7 @@ impl Kind {
             Kind::Crash => "crash",
             Kind::Hang => "hang",
             Kind::Retired => "car-retired",
+            Kind::Contained => "step-contained",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
@@ -654,6 +657,7 @@ impl Kind {
             Kind::Crash,
             Kind::Hang,
             Kind::Retired,
+            Kind::Contained,
         ]
         .into_iter()
         .find(|k| k.name() == s)
@@ -1603,6 +1607,16 @@ impl Session {
                 format!(
                     "car retired: {} (car {i} at tick {})",
                     retirement.error, retirement.tick
+                ),
+            ));
+        }
+        // So it does without the bodies a failed shared step comes from.
+        if let Some(contained) = self.race.as_ref().and_then(|r| r.multi.contained()) {
+            return Some((
+                Kind::Contained,
+                format!(
+                    "shared step failed at tick {}: {}; left out {:?}",
+                    contained.tick, contained.error, contained.left_out
                 ),
             ));
         }

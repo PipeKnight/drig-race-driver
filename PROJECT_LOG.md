@@ -206,6 +206,14 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1757](log/F1757.md) | 2026-12-24 | Playable 97fa75570 with F1710-F1756 |
+| [F1756](log/F1756.md) | 2026-12-23 | Rivals steer away from a car they touch |
+| [F1755](log/F1755.md) | 2026-12-24 | Filter the daylight sky by the amount of light change |
+| [F1754](log/F1754.md) | 2026-12-24 | Row 412: the lamp replay reuses the crowd pass's two-sample layer |
+| [F1753](log/F1753.md) | 2026-12-24 | The first lap counts from GO and the start lights last two seconds |
+| [F1752](log/F1752.md) | 2026-12-23 | A failure in the shared world no longer pauses a race |
+| [F1751](log/F1751.md) | 2026-12-23 | Loose parts hang on the original's joint |
+| [F1750](log/F1750.md) | 2026-12-24 | Box pieces meet cars and pieces through AE8AD0 |
 | [F1749](log/F1749.md) | 2026-12-24 | The race HUD's text, colours and dial follow the original |
 | [F1748](log/F1748.md) | 2026-12-23 | Touch controls, step 2: steering by dragging, by buttons or by a virtual stick |
 | [F1747](log/F1747.md) | 2026-12-23 | Touch controls, step 1: pedals with force from the finger's place |
@@ -258,14 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1700](log/F1700.md) | 2026-12-22 | The garage has its ambience |
 | [F1699](log/F1699.md) | 2026-12-22 | Stalling, the starter and turbo misfires |
 | [F1698](log/F1698.md) | 2026-12-22 | Loose parts rattle and slam, and the rival intro lines were already there |
-| [F1697](log/F1697.md) | 2026-12-22 | AI retire lines and the pull-over side |
-| [F1696](log/F1696.md) | 2026-12-22 | AI cars steer unassisted, as in the original |
-| [F1695](log/F1695.md) | 2026-12-22 | How a retired car leaves the race: classification chain and class places |
-| [F1694](log/F1694.md) | 2026-12-22 | Grid revs and race manager while the grid is held (rows 302, 303, 304) |
-| [F1693](log/F1693.md) | 2026-12-22 | AI track view: progress at the car's front, link by link, and the race offset |
-| [F1692](log/F1692.md) | 2026-12-23 | Phone rows start at half the screen, and what grass, reflections and car batches cost |
-| [F1691](log/F1691.md) | 2026-12-23 | Fill the background of the car liveries at load |
-| [F1690](log/F1690.md) | 2026-12-22 | Row 317: Long Beach pieces through the road narrowed; capture row 43 |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

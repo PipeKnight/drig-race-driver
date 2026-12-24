@@ -77,17 +77,41 @@ fn extract(
     });
 }
 
-/// Everything the raw sky depends on besides the observer's position. On a
-/// day and night timeline a standing clock keeps it; a running one changes the
-/// sun every frame, so every frame filters.
+/// What a kept sky must share with the scene exactly.
 #[derive(PartialEq)]
 struct Key {
     entity: Entity,
     textures: [TextureId; 3],
-    /// Every directional light; a night track has two.
-    suns: Vec<(Vec3, LinearRgba, f32)>,
     medium: AssetId<ScatteringMedium>,
     atmosphere: (Mat4, Vec3, f32, f32),
+}
+
+/// What a raw sky was drawn from. It may drift a little before the sky is
+/// filtered again ([`Source::near`]).
+#[derive(Clone, Debug, PartialEq)]
+struct Source {
+    eye: Vec3,
+    /// Direction and light (colour times illuminance) of every directional
+    /// light; a night track has two.
+    suns: Vec<(Vec3, Vec3)>,
+}
+
+impl Source {
+    /// The bounds in which one filtered sky serves. The light bounds matter
+    /// while a day and night clock runs: in the 12 minute Le Mans race they
+    /// give about two refreshes a second by day, almost none at night and one
+    /// every few frames at dusk and dawn. Each step stays at about 1 % of the
+    /// ambient light, below one display level at mid grey.
+    fn near(&self, other: &Self) -> bool {
+        const TURN: f32 = 0.25 * std::f32::consts::PI / 180.;
+        const LIGHT: f32 = 0.01;
+        near(self.eye, other.eye)
+            && self.suns.len() == other.suns.len()
+            && self.suns.iter().zip(&other.suns).all(|(a, b)| {
+                a.0.distance_squared(b.0) <= TURN * TURN
+                    && (a.1 - b.1).abs().max_element() <= LIGHT * a.1.max(b.1).max_element()
+            })
+    }
 }
 
 // Bevy filters before Core3d writes this frame's raw sky. The first
@@ -95,10 +119,10 @@ struct Key {
 // pass before reuse, and measure travel from the actual source position.
 struct History<K, I = BindGroupId> {
     key: K,
-    previous: Vec3,
-    filtered: Option<Vec3>,
+    previous: Source,
+    filtered: Option<Source>,
     skipped: u32,
-    staged: Option<(I, Vec3, Pending)>,
+    staged: Option<(I, Source, Pending)>,
 }
 
 fn near(a: Vec3, b: Vec3) -> bool {
@@ -108,25 +132,25 @@ fn near(a: Vec3, b: Vec3) -> bool {
 impl<K: PartialEq, I: PartialEq> History<K, I> {
     // None skips the generator. Whole is also the safe fallback if the
     // lighting, texture pool or camera changes while a refresh is pending.
-    fn plan(slot: &mut Option<Self>, key: K, eye: Vec3, group: Option<I>, pairs: bool) -> Option<ProbeStep> {
+    fn plan(slot: &mut Option<Self>, key: K, now: Source, group: Option<I>, pairs: bool) -> Option<ProbeStep> {
         let Some(h) = slot.as_mut().filter(|h| h.key == key) else {
             *slot = Some(Self {
                 key,
-                previous: eye,
+                previous: now,
                 filtered: None,
                 skipped: 0,
                 staged: None,
             });
             return Some(ProbeStep::Whole);
         };
-        let source = std::mem::replace(&mut h.previous, eye);
+        let source = std::mem::replace(&mut h.previous, now.clone());
         // Keep the entire reference kernel and map resolution. Bound the
         // source displacement even at a cut. The atmospheric basis uses
         // position and a world axis, never camera orientation. Temporal
         // still rejects its own image history independently at a cut.
         // Refresh after at most 2 s at 60 FPS even at rest.
         if let Some((id, staged, pending)) = h.staged.take() {
-            if group.as_ref() == Some(&id) && near(staged, source) {
+            if group.as_ref() == Some(&id) && staged.near(&source) {
                 match pending {
                     Pending::Publish | Pending::PublishPairs => {
                         // Charge every frame spent filtering to the source age.
@@ -136,7 +160,7 @@ impl<K: PartialEq, I: PartialEq> History<K, I> {
                         return Some(if pairs { ProbeStep::PublishPairs } else { ProbeStep::Publish });
                     }
                     // The old visible map must remain valid while working on a pair.
-                    _ if h.skipped < 119 && h.filtered.is_some_and(|origin| near(origin, source)) => {
+                    _ if h.skipped < 119 && h.filtered.as_ref().is_some_and(|origin| origin.near(&source)) => {
                         h.skipped += 1;
                         let (step, next) = if matches!(pending, Pending::SecondPair) {
                             (ProbeStep::SecondPair, Pending::LastPair)
@@ -155,25 +179,25 @@ impl<K: PartialEq, I: PartialEq> History<K, I> {
             return Some(ProbeStep::Whole);
         }
         if h.skipped < 119
-            && let Some(origin) = h.filtered
-            && near(origin, source)
+            && let Some(origin) = &h.filtered
+            && origin.near(&source)
         {
             h.skipped += 1;
-            // Core3d will write the cube for `eye` later in this frame. If that
+            // Core3d will write the cube for `now` later in this frame. If that
             // source would leave the reuse bounds on the next frame, start a
             // split refresh now. A jump beyond one full radius needs both
             // filters together, since the staged result could not be published.
             if let Some(id) = group {
                 // Start two frames earlier on Apple silicon. The distance margins
                 // anticipate gradual motion. They never relax the hard reuse limits.
-                if pairs && h.skipped <= 117 && near(origin, eye) && near(source, eye)
-                    && (h.skipped == 117 || (origin.y - eye.y).abs() > 3.5
-                        || origin.distance_squared(eye) > 122.0 * 122.0)
+                if pairs && h.skipped <= 117 && origin.near(&now) && source.near(&now)
+                    && (h.skipped == 117 || (origin.eye.y - now.eye.y).abs() > 3.5
+                        || origin.eye.distance_squared(now.eye) > 122.0 * 122.0)
                 {
                     h.staged = Some((id, source, Pending::SecondPair));
                     return Some(ProbeStep::FirstPair);
                 }
-                if h.skipped == 119 || (!near(origin, eye) && near(source, eye)) {
+                if h.skipped == 119 || (!origin.near(&now) && source.near(&now)) {
                     h.staged = Some((id, source, Pending::Publish));
                     return Some(ProbeStep::Stage);
                 }
@@ -258,10 +282,6 @@ fn reuse(
             map.diffuse_map.texture.id(),
             map.specular_map.texture.id(),
         ],
-        suns: suns
-            .iter()
-            .map(|sun| (sun.transform.back().as_vec3(), sun.color, sun.illuminance))
-            .collect(),
         medium: sky.medium,
         atmosphere: (
             sky.world_to_atmosphere,
@@ -270,14 +290,20 @@ fn reuse(
             sky.outer_radius,
         ),
     };
-    let eye = view.world_from_view.translation();
-    why.say(|| format!("same_light={}", history.as_ref().is_some_and(|h| h.key == key)));
+    let now = Source {
+        eye: view.world_from_view.translation(),
+        suns: suns
+            .iter()
+            .map(|sun| (sun.transform.back().as_vec3(), sun.color.to_vec3() * sun.illuminance))
+            .collect(),
+    };
+    why.say(|| format!("same_scene={}", history.as_ref().is_some_and(|h| h.key == key)));
     static PAIRS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let pairs = *PAIRS.get_or_init(|| {
         cfg!(all(target_os = "macos", target_arch = "aarch64"))
             && crate::dev::var("GRID_METAL_SKY_PAIRS").as_deref() != Ok("0")
     });
-    if let Some(step) = History::plan(&mut history, key, eye, groups.staging_id(), pairs) {
+    if let Some(step) = History::plan(&mut history, key, now, groups.staging_id(), pairs) {
         groups.step = step;
         if matches!(step, ProbeStep::Publish | ProbeStep::PublishPairs) && !*published {
             println!("metal_sky_cache staged=true");
@@ -302,6 +328,12 @@ fn reuse(
 mod tests {
     use super::*;
 
+    impl From<Vec3> for Source {
+        fn from(eye: Vec3) -> Self {
+            Self { eye, suns: Vec::new() }
+        }
+    }
+
     #[test]
     fn only_races_on_supported_backends() {
         use wgpu::Backend::{Dx12, Gl, Metal, Vulkan};
@@ -314,7 +346,7 @@ mod tests {
     }
 
     fn can_reuse<K: PartialEq>(history: &mut Option<History<K>>, key: K, eye: Vec3) -> bool {
-        History::plan(history, key, eye, None, false).is_none()
+        History::plan(history, key, eye.into(), None, false).is_none()
     }
 
     #[test]
@@ -323,7 +355,7 @@ mod tests {
         let mut slot = None;
         for frame in 0..239 {
             let at = Vec3::X * (frame as f32 * 0.1);
-            let step = History::plan(&mut slot, (), at, Some(1), true);
+            let step = History::plan(&mut slot, (), at.into(), Some(1), true);
             let expected = match frame {
                 0 | 1 => Some(Whole),
                 118 | 235 => Some(FirstPair),
@@ -335,7 +367,7 @@ mod tests {
             assert!(step == expected, "frame {frame}");
             if frame == 121 {
                 let h = slot.as_ref().unwrap();
-                assert_eq!(h.filtered, Some(Vec3::X * (117.0 * 0.1)));
+                assert_eq!(h.filtered, Some(Source::from(Vec3::X * (117.0 * 0.1))));
                 assert_eq!(h.skipped, 3);
             }
         }
@@ -354,20 +386,20 @@ mod tests {
             ] {
                 let mut slot = None;
                 for _ in 0..2 {
-                    assert!(History::plan(&mut slot, 0, Vec3::ZERO, Some(1), true) == Some(Whole));
+                    assert!(History::plan(&mut slot, 0, Vec3::ZERO.into(), Some(1), true) == Some(Whole));
                 }
                 // A jump while starting the first pair is already rejected by
                 // the distance check. Test jumps after the first or second pair.
                 if completed == 1 && jump != Vec3::ZERO {
-                    assert!(History::plan(&mut slot, 0, jump, Some(1), true).is_none());
+                    assert!(History::plan(&mut slot, 0, jump.into(), Some(1), true).is_none());
                 } else {
                     for i in 0..completed {
                         let eye = if i + 1 == completed && jump != Vec3::ZERO { jump } else { Vec3::Y * 3.6 };
-                        let step = History::plan(&mut slot, 0, eye, Some(1), true);
+                        let step = History::plan(&mut slot, 0, eye.into(), Some(1), true);
                         assert!(step == Some([FirstPair, SecondPair, LastPair][i]));
                     }
                 }
-                assert!(History::plan(&mut slot, key, jump, group, true) == Some(Whole));
+                assert!(History::plan(&mut slot, key, jump.into(), group, true) == Some(Whole));
                 assert!(slot.unwrap().staged.is_none());
             }
         }
@@ -377,7 +409,7 @@ mod tests {
     fn paired_work_must_not_extend_the_old_maps_reuse_limit() {
         use ProbeStep::*;
         let mut slot = None;
-        let mut step = |y| History::plan(&mut slot, (), Vec3::Y * y, Some(1), true);
+        let mut step = |y: f32| History::plan(&mut slot, (), (Vec3::Y * y).into(), Some(1), true);
         assert!(step(0.) == Some(Whole));
         assert!(step(2.) == Some(Whole));
         assert!(step(3.6) == Some(FirstPair));
@@ -399,19 +431,19 @@ mod tests {
         ] {
             let mut slot = None;
             for frame in 0..120 {
-                let step = History::plan(&mut slot, 0, Vec3::ZERO, Some(1), false);
+                let step = History::plan(&mut slot, 0, Vec3::ZERO.into(), Some(1), false);
                 assert!(if frame < 2 {
                     step == Some(Whole)
                 } else {
                     step.is_none()
                 });
             }
-            assert!(History::plan(&mut slot, 0, moved, Some(1), false) == Some(Stage));
-            let next = History::plan(&mut slot, key, moved, group, false);
+            assert!(History::plan(&mut slot, 0, moved.into(), Some(1), false) == Some(Stage));
+            let next = History::plan(&mut slot, key, moved.into(), group, false);
             assert!(next == Some(if publish { Publish } else { Whole }));
             assert!(slot.as_ref().unwrap().staged.is_none());
             if publish {
-                assert_eq!(slot.as_ref().unwrap().filtered, Some(Vec3::ZERO));
+                assert_eq!(slot.as_ref().unwrap().filtered, Some(Source::from(Vec3::ZERO)));
                 assert_eq!(slot.as_ref().unwrap().skipped, 1);
             }
         }
@@ -423,7 +455,7 @@ mod tests {
         for (axis, radius) in [(Vec3::Y, 4.), (-Vec3::Y, 4.), (Vec3::X, 128.)] {
             for group in [None, Some(1)] {
                 let mut history = None;
-                let mut step = |at: f32| History::plan(&mut history, (), axis * at, group, false);
+                let mut step = |at: f32| History::plan(&mut history, (), (axis * at).into(), group, false);
                 assert!(step(0.) == Some(Whole));
                 assert!(step(0.) == Some(Whole));
                 // The raw cube still belongs to the preceding position.
@@ -435,7 +467,7 @@ mod tests {
                 } else {
                     radius + 0.1
                 };
-                assert_eq!(history.unwrap().filtered, Some(axis * source));
+                assert_eq!(history.unwrap().filtered, Some(Source::from(axis * source)));
             }
         }
     }
@@ -444,7 +476,7 @@ mod tests {
     fn do_not_stage_an_unpublishable_jump() {
         use ProbeStep::*;
         let mut history = None;
-        let mut step = |y| History::plan(&mut history, (), Vec3::Y * y, Some(1), false);
+        let mut step = |y: f32| History::plan(&mut history, (), (Vec3::Y * y).into(), Some(1), false);
         assert!(step(0.) == Some(Whole));
         assert!(step(0.) == Some(Whole));
         assert!(step(5.).is_none());
@@ -463,14 +495,45 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_running_clock_filters_every_frame_and_a_stopped_one_reuses() {
+    /// Frames that filter in one second at 60 FPS, while a light turns and
+    /// brightens at the given rates per second.
+    fn refreshes(degrees: f32, growth: f32) -> usize {
         let mut history = None;
-        for sun in 0..50 {
-            assert!(!can_reuse(&mut history, sun, Vec3::ZERO), "sun {sun}");
-        }
-        assert!(!can_reuse(&mut history, 49, Vec3::ZERO));
-        assert!(can_reuse(&mut history, 49, Vec3::ZERO));
+        let mut frame = |i: i32| {
+            let s = i as f32 / 60.;
+            let angle = 0.5 + (degrees * s).to_radians();
+            let suns = vec![
+                (Vec3::new(angle.cos(), angle.sin(), 0.), Vec3::new(3., 2., 1.) * growth.powf(s)),
+                (Vec3::Y, Vec3::ONE),
+            ];
+            History::<(), u32>::plan(&mut history, (), Source { eye: Vec3::ZERO, suns }, None, false).is_some()
+        };
+        (0..60).for_each(|i| _ = frame(i));
+        (60..120).filter(|&i| frame(i)).count()
+    }
+
+    #[test]
+    fn a_running_clock_filters_as_often_as_its_light_changes() {
+        assert_eq!(refreshes(0., 1.), 0);
+        let (day, dusk) = (refreshes(0.44, 1.003), refreshes(3., 1.35));
+        assert!((1..=3).contains(&day), "day {day}");
+        assert!((12..=40).contains(&dusk), "dusk {dusk}");
+        // A light that changes faster than the bounds filters every frame.
+        assert_eq!(refreshes(30., 1.), 60);
+    }
+
+    #[test]
+    fn a_jump_of_the_light_filters_until_the_new_sky_is_the_source() {
+        let sky = |lux: f32| Source { eye: Vec3::ZERO, suns: vec![(Vec3::Y, Vec3::splat(lux))] };
+        let mut history = None;
+        let mut skip = |lux| History::<(), u32>::plan(&mut history, (), sky(lux), None, false).is_none();
+        assert!(!skip(1.) && !skip(1.) && skip(1.));
+        // The cube drawn with the new light is there one frame later.
+        assert!(skip(9.));
+        assert!(!skip(9.));
+        assert!(skip(9.));
+        let none = Source { eye: Vec3::ZERO, suns: Vec::new() };
+        assert!(!sky(9.).near(&none));
     }
 
     #[test]

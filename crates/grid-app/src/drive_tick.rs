@@ -118,6 +118,14 @@ pub(crate) fn drive_tick(
         }
     }
     let driving = &mut *driving;
+    // The first tick after GO: every first lap counts from here.
+    if !held && trial.as_ref().is_some_and(|t| t.driving() && t.race_time(driving.runtime.ticks).is_none()) {
+        let go = driving.runtime.ticks as f64 * f64::from(grid_tools::source_vehicle::DELTA);
+        let field = driving.opponents.iter_mut().flat_map(|o| &mut o.multi.cars[1..]);
+        for lap in std::iter::once(&mut driving.runtime).chain(field).filter_map(|car| car.lap.as_mut()) {
+            lap.release(go);
+        }
+    }
     let autopilot = if !held
         && let Some(opponents) = &mut driving.opponents
         && let Some(pilot) = match &mut opponents.autopilot {
@@ -353,6 +361,16 @@ pub(crate) fn drive_tick(
             driving.runtime.last_body_contacts = opponents.multi.body_contacts_of(0);
             // A car whose own stage failed is held and out of the race; the
             // rest of the field races on (S3, docs/RUNTIME_LIMITS_AUDIT.md).
+            // A failed shared step ran again without the bodies it came from.
+            if let Some(contained) = opponents.multi.contained() {
+                log_line!(
+                    "drive_step_contained version=1 segment={} tick={} error={:?} left_out={:?}",
+                    driving.segment,
+                    contained.tick,
+                    contained.error.0,
+                    contained.left_out
+                );
+            }
             for &i in opponents.multi.newly_retired() {
                 let Some(retirement) = opponents.multi.retirement(i) else {
                     continue;

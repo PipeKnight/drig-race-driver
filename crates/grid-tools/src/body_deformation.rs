@@ -21,17 +21,31 @@ pub struct Probes {
 /// `points` moved by the car's current lattice, as 0x9A39D0 moves them; `None`
 /// while the lattice is at rest (body +0xC7AD clear) or not usable.
 pub fn moved<const N: usize>(owner: &[u32], points: [[f32; 4]; N]) -> Option<[[f32; 4]; N]> {
+    let mut out = points;
+    move_points(owner, &mut out)?;
+    Some(out)
+}
+
+/// [`moved`] in place; the points stay when it is `None`.
+pub fn move_points(owner: &[u32], points: &mut [[f32; 4]]) -> Option<()> {
     if owner.get(0xc7ac / 4)? >> 8 & 255 == 0 {
         return None;
     }
-    let field = Field::read(owner).ok()?;
-    let grid = field.grid(false);
-    let sampler = grid.prepare().ok()?;
-    let mut out = points;
-    for point in &mut out {
-        *point = sampler.sample(*point).ok()?;
+    if owner.len() != VEHICLE_WORDS || owner[0xc7ac / 4] >> 8 & 255 > 1 {
+        return None;
     }
-    Some(out)
+    let f = |at: usize| f32::from_bits(owner[at / 4]);
+    let grid = Grid {
+        dimensions: std::array::from_fn(|i| owner[0xc714 / 4 + i] as usize),
+        spacing: f(0xc720),
+        minimum: std::array::from_fn(|i| f(0xc730 + i * 4)),
+        positions: &[],
+    };
+    let node = |i: usize| std::array::from_fn(|a| f(0x4880 + i * 80 + a * 4));
+    let out: Vec<[f32; 4]> =
+        points.iter().map(|p| grid.sample_nodes(*p, node).ok()).collect::<Option<_>>()?;
+    points.copy_from_slice(&out);
+    Some(())
 }
 impl Field {
     pub fn read(owner: &[u32]) -> Result<Self, Error> {
@@ -279,6 +293,13 @@ mod tests {
                 bits(field.displacements_at(&probes).unwrap()),
                 bits(field.displacements(&points).unwrap())
             );
+            // Moving points reads the car's words without copying the field.
+            let mut moved = points.clone();
+            assert_eq!(move_points(&owner, &mut moved).is_some(), step != 4);
+            let grid = field.grid(false);
+            for (m, p) in moved.iter().zip(&points).filter(|_| step != 4) {
+                assert_eq!(m.map(f32::to_bits), grid.sample(*p).unwrap().map(f32::to_bits));
+            }
         }
         // Another rest lattice is another layout.
         owner[0x4890 / 4] ^= 1;

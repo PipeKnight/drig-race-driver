@@ -1,0 +1,228 @@
+//! A loose (swinging) body part: its own light body on a world joint to the
+//! car (9DB0E0 -> 9D9F80 and 9AA960; docs/VISUAL_DAMAGE_PARTS_RESEARCH.md
+//! "Loose parts as hinged bodies").
+//!
+//! The joint is the original's own type (`grid_world::joint`): no linear
+//! travel, a plane rotation limit of half the part's range about its middle
+//! and a twist limit of 0.001. The part turns about the x axis of the joint
+//! frame, which is the part node's x axis turned by `turn` about `axis`.
+use crate::{
+    loose_panel::{self, PanelNodes},
+    loose_parts::{Config, EXHAUSTS},
+    loose_wheel::{CarMotion, Spawn},
+};
+use grid_world::{Error, joint, pose::rotation};
+use std::f32::consts::FRAC_PI_2;
+
+type V3 = [f32; 3];
+type Matrix = [[f32; 4]; 4];
+
+/// Density of a loose part (9DB0E0): the light panels hang on without
+/// colliding (9DB0E0 clears byte +0x15 of their shape), the others collide.
+const LIGHT: f32 = 0.6;
+const HEAVY: f32 = 60.;
+/// Twist limit of the joint (request +0x14C, 0x3A83126F).
+const TWIST: f32 = 0.001;
+/// Swing of a door with an upright hinge (9DB0E0: 1.0, 0.05 with car +EE74).
+const DOOR: f32 = 1.;
+/// A door axis with less than this much of it upright is a tilted one: the
+/// door is light, swings 0.4 and never breaks off its joint.
+const UPRIGHT: f32 = 0.8;
+
+/// Where the joint sits, in the part node's space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Pivot {
+    /// The node's origin (9AA960 case 0).
+    Node,
+    /// The left or right end of its bounds, 5 cm in, at mid height and the
+    /// largest z (cases 3 and 4; +X is the car's left).
+    Left,
+    Right,
+}
+
+/// How the joint follows the car's dents every tick (9A8490, the part table
+/// D147A8/D147F8).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Follow {
+    Rest,
+    Dents,
+    /// The front doors: the dent's x and z, the height stays.
+    Level,
+}
+
+/// 9DB0E0's joint for one part.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hinge {
+    pub axis: V3,
+    pub turn: f32,
+    pub low: f32,
+    pub high: f32,
+    pub pivot: Pivot,
+    pub follow: Follow,
+    pub light: bool,
+    /// The joint breaks above this much of the car's mass (9AA960: 0.1 for a
+    /// front door with an upright hinge, else never).
+    pub breaks: Option<f32>,
+}
+
+const X: V3 = [1., 0., 0.];
+const Z: V3 = [0., 0., 1.];
+
+/// The joint of `part`; `None` for a part that never swings. `left`: the
+/// middle rear bumper hangs from its left end.
+pub fn hinge(part: &str, nodes: &PanelNodes, config: &Config, left: bool) -> Option<Hinge> {
+    let light = |axis, turn, low, high, follow| Hinge {
+        axis,
+        turn,
+        low,
+        high,
+        pivot: Pivot::Node,
+        follow,
+        light: true,
+        breaks: None,
+    };
+    let heavy = |axis, turn, low, high, follow| Hinge {
+        light: false,
+        ..light(axis, turn, low, high, follow)
+    };
+    Some(match part {
+        "bonnet" => {
+            let (lo, hi) = nodes.nodes.get(part)?.local;
+            // The bonnet opens away from its node: its own z says which way.
+            let (low, high) = if (lo[2] + hi[2]) * 0.5 <= 0. { (-0.5, 0.) } else { (0., 0.5) };
+            light(Z, 0., low, high, Follow::Rest)
+        }
+        "boot" => heavy(Z, 0., -config.boot_max_angle.to_radians(), 0., Follow::Dents),
+        "door_fl" | "door_fr" => {
+            let side = usize::from(part == "door_fr");
+            let d = nodes.door_axes[side];
+            // The rotation that takes x onto the door's axis.
+            let cross = [0., -d[2], d[1]];
+            let length = (cross[1] * cross[1] + cross[2] * cross[2]).sqrt();
+            if length < 1e-6 {
+                return None;
+            }
+            let upright = d[1].abs() >= UPRIGHT;
+            let swing = if upright { DOOR } else { 0.4 };
+            let (low, high) = if side == 0 { (0., swing) } else { (-swing, 0.) };
+            Hinge {
+                light: !upright,
+                breaks: upright.then_some(0.1),
+                ..light(
+                    cross.map(|v| v / length),
+                    d[0].clamp(-1., 1.).acos(),
+                    low,
+                    high,
+                    Follow::Level,
+                )
+            }
+        }
+        "door_bl" => heavy(Z, FRAC_PI_2, 0., DOOR, Follow::Rest),
+        "door_br" => heavy(Z, FRAC_PI_2, -DOOR, 0., Follow::Rest),
+        "bumper_br" | "bumper_fl" => light(Z, FRAC_PI_2, 0.12, 0.14, Follow::Dents),
+        "bumper_bl" | "bumper_fr" => light(Z, FRAC_PI_2, -0.14, -0.12, Follow::Dents),
+        "bumper_bm" => {
+            let s = std::f32::consts::FRAC_1_SQRT_2;
+            let (low, high, pivot) =
+                if left { (0., 0.4, Pivot::Left) } else { (-0.4, 0., Pivot::Right) };
+            Hinge { pivot, ..heavy([0., s, s], FRAC_PI_2, low, high, Follow::Dents) }
+        }
+        "wing_fl" => light(Z, FRAC_PI_2, -0.05, 0., Follow::Dents),
+        "wing_fr" => light(Z, FRAC_PI_2, 0., 0.05, Follow::Dents),
+        "wing_bl" => light(Z, FRAC_PI_2, -0.05, 0., Follow::Rest),
+        "wing_br" => light(Z, FRAC_PI_2, 0., 0.05, Follow::Rest),
+        p if EXHAUSTS.contains(&p) => {
+            // The table lacks part 31, the plain "exhaust".
+            let follow = if p == "exhaust" { Follow::Rest } else { Follow::Dents };
+            heavy(X, FRAC_PI_2, 0., config.exhaust_swing_multiple * 0.66, follow)
+        }
+        _ => return None,
+    })
+}
+
+/// A loose part ready to join the world.
+pub struct Hung {
+    pub spawn: Spawn,
+    /// The joint constructor's descriptor (A = the part, B = the car).
+    pub descriptor: [u32; joint::DESCRIPTOR / 4],
+    pub hinge: Hinge,
+    /// The joint's place at rest, in the dents' coordinates.
+    pub rest: V3,
+    /// How far the dents had moved it (car axes).
+    pub shift: V3,
+}
+
+fn multiply(a: &Matrix, b: &Matrix) -> Matrix {
+    std::array::from_fn(|r| std::array::from_fn(|c| (0..4).map(|k| a[r][k] * b[k][c]).sum()))
+}
+
+/// The body and joint of `part` coming loose on `car`; `dents` moves a point
+/// of the car as its dents do.
+pub fn hang(
+    nodes: &PanelNodes,
+    part: &str,
+    hinge: Hinge,
+    car: &CarMotion,
+    dents: impl FnOnce(V3) -> V3,
+) -> Result<Hung, Error> {
+    let node = nodes.nodes.get(part).ok_or(Error("loose part without a node"))?;
+    let (lo, hi) = node.local;
+    let place = match hinge.pivot {
+        Pivot::Node => [0.; 3],
+        Pivot::Left => [hi[0] - 0.05, (lo[1] + hi[1]) * 0.5, hi[2]],
+        Pivot::Right => [lo[0] + 0.05, (lo[1] + hi[1]) * 0.5, hi[2]],
+    };
+    let model = grid_formats::scene::transform_point(&node.matrix, place);
+    let rest = [model[0], model[1] - car.lift, model[2]];
+    let shift = follow(hinge.follow, rest, dents(rest));
+    let density = if hinge.light { LIGHT } else { HEAVY };
+    let mut spawn = loose_panel::spawn_as(nodes, part, car, density, shift, None)?;
+    if part == "bumper_bm" {
+        // 9D9F80: a loose middle bumper is 0.8 of the way to a sphere of its
+        // half width.
+        let r = (hi[0] - lo[0]) * 0.5;
+        let sphere = r * r * spawn.spec.mass * 0.4;
+        spawn.spec.inertia = spawn.spec.inertia.map(|i| (sphere - i) * 0.8 + i);
+    }
+    // W: the part node in the world.
+    let mut at_car = loose_panel::rows(&node.matrix);
+    for ((v, o), s) in at_car[3].iter_mut().zip(car.offset).zip(shift) {
+        *v += o + s;
+    }
+    let world = multiply(&at_car, &loose_panel::rows(&car.pose));
+    let axis: [f32; 4] =
+        std::array::from_fn(|c| (0..3).map(|k| hinge.axis[k] * world[k][c]).sum::<f32>());
+    let turned = multiply(&world, &rotation(axis, hinge.turn)?);
+    let middle = multiply(&turned, &rotation(turned[0], -(hinge.low + hinge.high) * 0.5)?);
+    let pivot: [f32; 4] = std::array::from_fn(|c| {
+        (0..3).map(|k| place[k] * world[k][c]).sum::<f32>() + world[3][c]
+    });
+    let mut d = [0u32; joint::DESCRIPTOR / 4];
+    d[0xc / 4] = 1 << 8;
+    for (k, frame) in [&world, &turned, &middle].into_iter().enumerate() {
+        for r in 0..4 {
+            let row = if r == 3 { pivot } else { frame[r] };
+            for (c, v) in row.into_iter().enumerate() {
+                d[(0x10 + 0x40 * k + 0x10 * r) / 4 + c] = v.to_bits();
+            }
+        }
+    }
+    let impulse = hinge.breaks.map_or(f32::MAX, |share| car.mass * share);
+    d[0x128 / 4] = 1;
+    d[0x12c / 4] = ((hinge.high - hinge.low) * 0.5).to_bits();
+    d[0x140 / 4] = 1;
+    d[0x144 / 4] = TWIST.to_bits();
+    d[0x154 / 4] = impulse.to_bits();
+    d[0x158 / 4] = impulse.to_bits();
+    Ok(Hung { spawn, descriptor: d, hinge, rest, shift })
+}
+
+/// 9A8490: the joint's shift for its place `rest`, which the dents move to
+/// `dented`.
+pub fn follow(follow: Follow, rest: V3, dented: V3) -> V3 {
+    match follow {
+        Follow::Rest => [0.; 3],
+        Follow::Dents => std::array::from_fn(|k| dented[k] - rest[k]),
+        Follow::Level => [dented[0] - rest[0], 0., dented[2] - rest[2]],
+    }
+}

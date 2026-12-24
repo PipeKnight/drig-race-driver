@@ -532,13 +532,41 @@ Related Race-behaviour functions read for the same check [V]:
 - 0x78A4D0 offset generation: a random ±deviation, ±1000 while letting a car pass, and no
   new offset while the cornering test fires;
 - 0x78A610 merge (matches the port);
-- 0x789950 contact reaction, which nudges through 0x77BCB0 (±5). It is not part of the
-  start.
+- 0x789950 contact reaction, which nudges through 0x77BCB0 (±5): §8.5.
 
 Since F1693 the port defers the Race offset generation while the cornering test fires and has the
 let-pass ±1000 offset. The let-pass offset does show on the opening straight when the conveyor holds a car back
 there: driver 3 of the Milan capture has it from 3.3 to 5.2 s after the go, with the throttle capped at 0.768
 (F1719).
+
+### 8.5 Contact reaction 0x789950 [V]
+
+The shared race drive 0x797B50 runs after every behaviour's own drive. It calls the lateral PID
+0x7892E0, then **0x789950**, then the limit lines 0x794960. So the reaction applies in Race, Overtake,
+Alongside, Avoid and Recovery alike, and overrides the follow target, the offset and the merge rate
+the behaviour asked for. It reads the contacted_vehicle test (type 17: first touching car and its
+contact type, AI_AVOID_RECOVERY_RESEARCH.md §3.5):
+
+| Type | Follow the touching car at 0.5 m | Requested offset | Condition |
+|---|---|---|---|
+| 1 our front-left corner | yes | + 5 m (away, to the right) | own speed above slowSpeed (vcfg +0x66C, 3 m/s) |
+| 2 our front-right corner | yes | − 5 m | the same |
+| 5 its corner in our nose | yes | unchanged | relative speed above slowSpeed, and the other car's travel within 75° of its heading axis |
+| 7 our left side | no | + 5 m | none |
+| 8 our right side | no | − 5 m | none |
+| 3, 4, 6 rear corners, tail | no | unchanged | |
+
+The shift goes through 0x77BCB0, which also sets the merge rate to **contactOffsetMergeFactor**
+(cfg +0xBF8, shipped 5.0, built-in 1.0) and the limit types to the track limits (3/4). The next
+tick starts from the common setup again, so the reaction lasts as long as the boxes (0.1 m contactZone)
+overlap.
+
+[O] Three recorded Milan races (355,075 samples above 5 m/s, 2.6 % in contact): follow distance 0.5 on
+the touching car in 1,151 of 1,154 samples of types 1 and 2, merge 5.0 in 3,924 of 3,934 samples of
+types 1, 2, 7 and 8, and a request 7.5 m from the planned offset (5 m plus the 2.5 m of Alongside).
+
+Ported in F1756. Before that the port computed the contact but did not react, so
+two touching rivals kept driving side by side.
 
 ## 9. Avoid, block, others (brief)
 

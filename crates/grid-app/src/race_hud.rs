@@ -44,7 +44,8 @@ pub fn lap_info(
         Some(t) => {
             let total = t.target();
             let (lap_number, race) = match t.phase() {
-                Phase::Countdown(_) => (1, None),
+                // The grid shows both clocks at zero [O].
+                Phase::Countdown(_) => (1, Some(0.)),
                 Phase::Running => ((t.completed_laps() as u32 + 1).min(total), Some(t.elapsed())),
                 Phase::Finished(r) => (total, Some(r.seconds)),
             };
@@ -52,7 +53,11 @@ pub fn lap_info(
                 lap: lap_number,
                 total: Some(total),
                 race,
-                current: matches!(t.phase(), Phase::Running).then_some(current).flatten(),
+                current: match t.phase() {
+                    Phase::Countdown(_) => lap.map(|_| 0.),
+                    Phase::Running => current,
+                    Phase::Finished(_) => None,
+                },
                 best,
             }
         }
@@ -178,14 +183,18 @@ impl SplitDisplay {
 /// [`split_rows`], each with its time at the shown split. The first row with
 /// a time shows it as a race clock, the others their difference to it
 /// (0x69F010, 0x69EAB0: `%s%02u:%02u.%02u` with `+` or `-` [D]).
+/// `listed`: a Pro Touge before GO shows the entries in their list order, the
+/// player first whatever the slot, in both runs; a circuit's grid already
+/// shows the places on the road [O, docs/TOUGE.md].
 pub fn position(
+    listed: bool,
     standings: &grid_tools::race::Standings,
     names: &[String],
     player: usize,
     times: &SplitTimes,
     split: Option<usize>,
 ) -> (usize, usize, Vec<Split>) {
-    let order = standings.order();
+    let order = if listed { (0..standings.len()).collect() } else { standings.order() };
     let at = order.iter().position(|&c| c == player).unwrap_or(0);
     let name = |c: usize| names.get(c).cloned().unwrap_or_default();
     let mut base = None;
@@ -895,7 +904,8 @@ fn frame(
     let race = driving.opponents.as_ref().filter(|_| trial.is_some());
     let pro_touge = touge.as_deref().filter(|_| state.touge == Some(crate::touge_event::Format::Pro));
     let split = race.and(state.active_split).filter(|_| pro_touge.is_none());
-    let mut places = race.map(|o| position(&o.standings, &o.names, 0, &o.split_times, split));
+    let before_go = trial.as_ref().is_some_and(|t| matches!(t.state.phase(), grid_tools::time_trial::Phase::Countdown(_)));
+    let mut places = race.map(|o| position(pro_touge.is_some() && before_go, &o.standings, &o.names, 0, &o.split_times, split));
     if let (Some(event), Some((_, _, rows))) = (pro_touge, &mut places) {
         for row in rows {
             row.time = penalty_tag(event.penalty_seconds(usize::from(!row.player)));
@@ -1246,7 +1256,7 @@ mod tests {
         use grid_tools::time_trial::State;
         let mut t = State::new(2, 0.05, 0.1).unwrap();
         let info = lap_info(Some(&t), None);
-        assert_eq!((info.lap, info.total, info.race), (1, Some(2), None));
+        assert_eq!((info.lap, info.total, info.race), (1, Some(2), Some(0.)));
         t.countdown_tick();
         t.countdown_tick();
         let info = lap_info(Some(&t), None);
@@ -1285,10 +1295,14 @@ mod tests {
         let mut times = SplitTimes::default();
         times.record(2, 61.25);
         times.record(0, 62.75);
-        let (pos, total, rows) = position(&standings, &names, 0, &times, Some(0));
+        let (pos, total, rows) = position(false, &standings, &names, 0, &times, Some(0));
         assert_eq!((pos, total), (2, 3));
         let texts: Vec<_> = rows.iter().map(|r| (r.position, r.name.as_str(), r.time.as_str(), r.player)).collect();
         assert_eq!(texts, [(1, "L", "01:01.25", false), (2, "P", "+00:01.50", true), (3, "B", "", false)]);
+        // Before GO of a Pro Touge: the list order, the player first.
+        let (pos, _, rows) = position(true, &standings, &names, 0, &times, None);
+        let listed: Vec<_> = rows.iter().map(|r| (r.position, r.name.as_str())).collect();
+        assert_eq!((pos, listed), (1, vec![(1, "P"), (2, "B"), (3, "L")]));
     }
 
     #[test]

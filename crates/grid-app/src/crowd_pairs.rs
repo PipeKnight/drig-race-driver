@@ -52,6 +52,8 @@ struct State {
     variants: HashMap<CachedRenderPipelineId, ([CachedRenderPipelineId; 2], bool)>,
     targets: Option<Targets>,
     centre: Option<CentreKey>,
+    /// Row 412: the translated two-sample layer, handed on like the centre.
+    pair: Option<CentreKey>,
 }
 
 // Only the centre has stock coverage. Its private alpha is an ownership
@@ -78,13 +80,26 @@ impl CentreKey {
 /// Hand the already consumed centre to the later replay exactly once.
 /// The next crowd draw clears both textures before using them again.
 pub(crate) fn take_centre(input: &MainTransparentPassInput) -> Option<(TextureView, TextureView)> {
+    take_layer(input, 0)
+}
+
+/// Row 412: hand the consumed two-sample layer (one texel larger, drawn with
+/// the half-pixel viewport offset) to the lamp replay exactly once. Its
+/// spectator cards carry their own two-lane coverage, the same lanes the
+/// resolve gave the main image; consumers may use RGB and depth only.
+pub(crate) fn take_pair(input: &MainTransparentPassInput) -> Option<(TextureView, TextureView)> {
+    take_layer(input, 1)
+}
+
+fn take_layer(input: &MainTransparentPassInput, index: usize) -> Option<(TextureView, TextureView)> {
     let key = CentreKey::new(input.world, input.view_entity, input.target, input.depth)?;
     let mut state = input.world.get_resource::<Pipeline>()?.state.lock().ok()?;
-    if state.centre.take()? != key {
+    let slot = if index == 0 { &mut state.centre } else { &mut state.pair };
+    if slot.take()? != key {
         return None;
     }
     let targets = state.targets.as_ref()?;
-    let layer = &targets.layers[0];
+    let layer = &targets.layers[index];
     (targets.extent == input.target.main_texture().size())
         .then(|| (layer.colour.clone(), layer.depth.clone()))
 }
@@ -465,6 +480,7 @@ fn draw(
         return;
     };
     state.centre = None;
+    state.pair = None;
     let mut variants = [
         bevy::platform::collections::HashMap::default(),
         bevy::platform::collections::HashMap::default(),
@@ -606,6 +622,7 @@ fn draw(
     }
     if shareable {
         state.centre = CentreKey::new(world, view_entity, target, depth);
+        state.pair = CentreKey::new(world, view_entity, target, depth);
     }
     if !pipeline.reported.swap(true, Ordering::Relaxed) {
         println!(

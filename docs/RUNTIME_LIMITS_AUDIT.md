@@ -455,7 +455,7 @@ The original design notes for this group follow.
 - `MultiRuntime::tick` contains every per-car stage: controls, vehicle manager, the car's own track contacts and car-pair hull contacts (inside the geometry provider), body events and lap timing.
   - A failing car keeps its previous state. Its world body is held at the last committed kinematics (words 0x1C0..0x230, velocities zeroed) on every later tick. It still collides with the others, and its clock (`Runtime::ticks`) keeps running.
   - The car is exposed through `retirement(i)` and `newly_retired()`.
-  - The world advance and prop pieces still fail the whole tick atomically, as before.
+  - The world advance and prop pieces failed the whole tick atomically until the shared-step containment below.
   - With no failure the tick is byte-identical to before (12-car props test hash `6e19b665dbf510b1` on both builds).
 - grid-app:
   - marks the car `Out::Retired` and logs one `drive_car_retired` line;
@@ -473,6 +473,13 @@ The original design notes for this group follow.
   - The old pause ("Simulation paused ... R resets") remains the fallback in four cases: no reset line, a derby car, a placement error, or a second refused tick within `RECOVERY_WINDOW` (312 ticks, 5 s). The last case means the failure is not the car's state.
   - Test: `player_reset::tests::a_refused_solo_tick_is_recovered_on_the_reset_line` (ignored, needs the game) moves the car 200 km away, past the 1e5 query domain, so the tick is refused. The test then checks the placement, the kept damage, the drive-on, and that a second refusal in the window is not recovered.
   - The soak `Session` still reports the refused tick as a failure (the harness must see it), so `grid-soak replay-log` of a recovered app run stops at that tick.
+- **Shared-step failures in a race (backlog row 192, AUTHORED, modelled on the original).** The original leaves an island it cannot solve out of one step (B7B850 status 1) and goes on. `MultiRuntime::tick` now does the same when the step all cars share fails: it runs the same tick again from the unchanged state and leaves out as little as makes it pass.
+  1. The loose pieces: all of them out of contacts first, then halved down to the smallest set that must stay out. Those pieces stay pinned at their pose until the race resets.
+  2. Otherwise one car: it stands still for this step and keeps its velocity. A car left out for 62 steps in a row is retired like a car whose own stage failed.
+  3. Otherwise the whole step is skipped. Only 312 skipped steps in a row (5 s) return the error and pause the race.
+  - grid-app logs `drive_step_contained version=1 segment= tick= error= left_out=`. `grid-soak` reports each case as `step-contained`, so the defect behind it stays visible.
+  - A tick without a failure runs exactly as before.
+  - Test: `source_vehicle::multi::tests::a_failing_shared_step_leaves_out_only_what_it_comes_from` (ignored, needs the game).
 - Route traps (10 December 2026):
   - `next_brake_line`'s `expect` is unreachable: `ai::track_named` refuses an empty list, and `track_lines` now refuses one too.
   - Unsupported breakable kinds are counted in `Catalog::unported` instead of failing.

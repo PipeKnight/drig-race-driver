@@ -230,9 +230,9 @@ validation planned for the port:
 Evidence: `local/detached-parts/` (ghidra-02..06, scan-01..07).
 
 Other notes: the exhaust query uses id 0x1F only (`exhaust`); the Lacetti's `exhaust_bl` is 0x65 and its
-exhaust loss is 0, so no Lacetti effect. 9FF4F0 also detaches a loose part after a time while car +1648 is
-above a threshold (constants CB093C/CB51B0/CB0D94; bumper_bm and mirrors use their own pair), and on
-car +C8A0 (windscreen smashed) detaches the wipers 0x5C/0x5F; neither is in grid-app `damage_parts` yet.
+exhaust loss is 0, so no Lacetti effect. 9FF4F0 also detaches a loose part after 5 s above a speed (ported:
+VISUAL_DAMAGE_PARTS_RESEARCH.md section 2), and on car +C8A0 (windscreen smashed) detaches the wipers
+0x5C/0x5F, which is not in grid-app `damage_parts` yet.
 
 Port decision: nothing changed. The handling query stays `None`, which equals the original for every
 single-player car whose `exhaust` (0x1F) part does not detach.

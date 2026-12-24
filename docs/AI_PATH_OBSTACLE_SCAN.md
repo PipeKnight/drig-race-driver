@@ -293,7 +293,8 @@ Identical to 0x77B400, but with the record offsets: front +0xD0, rear +0xE0, for
 right +0x40, half width +0xF0 [V].
 
 Corner order for both builders: 0 = front+right, 1 = front−right, 2 = rear+right,
-3 = rear−right [V]. In the docs this is FR, FL, RR, RL, with "right" = the +0x50/+0x40 axis [I].
+3 = rear−right [V]. Here "right" only names the +0x50/+0x40 axis; in the recorded races it is the
+car's **left** [O], so the corners are FL, FR, RL, RR (AI_AVOID_RECOVERY_RESEARCH.md §3.5).
 
 ### 0x774B00 `nearest_order(int out[n], int n, vec4* P, vec4* pts)`
 `__cdecl` [V].
@@ -378,7 +379,7 @@ n == 0 → return 0 (nothing appended)
 n == 1 → t1 in {1..6}: type = t1
          t1 == 7: r = dot(own.fwd, P1-ownBox[2])/len; type = (0.33 > r) ? 3 : 7
          t1 == 8: same r;                               type = (0.33 > r) ? 4 : 8
-         (both use ownBox[2], the rear-right corner)
+         (both use ownBox[2], the rear-left corner)
 n == 2 → switch t1 (jump table 0x784538):
     1: t2==7 ? (r=dot(fwd,P1-P2)/len; r > 0.35 ? 7 : 1) : (t2==5||t2==2 ? 5 : 7)
     2: t2==8 ? (r=dot(fwd,P1-P2)/len; r > 0.35 ? 8 : 2) : (t2==5||t2==1 ? 5 : 8)

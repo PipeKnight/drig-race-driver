@@ -5,6 +5,6 @@
 # on purpose updates the hashes here and names the change in its log entry.
 name	args	env	sha256
 solo	1 11200 ai	-	fe5f23e871c06a6f7287dc359a6456e144b1edb0a52867804f65f48402f7474c
-12-car	12 11200 ai	-	5b838f09dcd0f534e4860b31de5749444cff9936c181a6f1c8eb64d9c84aa416
-12-car-df	12 11200 ai	DF+AI	a527071527ccc39b9aa3ce63711464d6a53ed981f63025fc094492957823c951
-derby-df	--route tracks/usa/detroit/route_8 --demolition --cars stk 12 3000 ai	DF+AI	a129fe83cab08fa0c0d692ff6e119e2c411c3be823fbc721fb53230c1be48d3a
+12-car	12 11200 ai	-	3a4a1994b9b2d6b8193c41b1617024ef6581915325f0e4e1f8d15f2b57c59ab0
+12-car-df	12 11200 ai	DF+AI	b1aa0988208813296181cbf988d101bcabdaf96fe73e6f83854a9886c26b7dac
+derby-df	--route tracks/usa/detroit/route_8 --demolition --cars stk 12 3000 ai	DF+AI	c88d86831b9b60538b8dcbc50285bd4587c56073e193b7dff02cd8f68bf81f95

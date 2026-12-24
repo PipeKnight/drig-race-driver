@@ -139,6 +139,17 @@ pub(crate) fn show_hud(event: Res<LeMansEvent>, lights: Res<crate::vehicle_light
     }
 }
 
+/// `GRID_RACE_CLOCK_AHEAD=SECONDS`, for tests: the day of a time-limited race
+/// runs this much race time ahead (190 = just before dusk in Le Mans 24, 386
+/// = just before dawn). The race itself does not change.
+fn clock_ahead() -> f64 {
+    static AHEAD: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *AHEAD.get_or_init(|| {
+        let set = crate::dev::var("GRID_RACE_CLOCK_AHEAD");
+        set.ok().and_then(|v| v.parse().ok()).filter(|s: &f64| s.is_finite()).unwrap_or(0.)
+    })
+}
+
 /// After each fixed tick: the time of day and the headlights.
 pub(crate) fn tick(
     driving: Res<crate::Driving>,
@@ -161,7 +172,8 @@ pub(crate) fn tick(
         _ => None,
     };
     if !(over && event.reported) {
-        event.time_of_day = time_of_day::day_fraction(clock.unwrap_or(0.), event.scale.filter(|_| clock.is_some()));
+        event.time_of_day =
+            time_of_day::day_fraction(clock.unwrap_or(0.) + clock_ahead(), event.scale.filter(|_| clock.is_some()));
     }
     let t = event.time_of_day;
     let wanted = match event.mode {

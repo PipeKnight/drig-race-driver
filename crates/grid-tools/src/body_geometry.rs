@@ -508,6 +508,32 @@ impl BodyGeometry {
         )
     }
 
+    /// The car hull against a box piece (kind 0) at its world pose: AE8AD0
+    /// with the box as the static side (`box_contacts`), the car's margin
+    /// and the box's summed; `other` is the box's world bounds with its margin.
+    pub fn car_contacts_box_within(
+        &self,
+        placed: &Placed,
+        shape: &grid_world::box_contacts::BoxShape,
+        other: &[[f32; 4]; 2],
+        capacity: usize,
+    ) -> Result<Vec<grid_world::contact_manifold::Contact>, Error> {
+        if capacity == 0 {
+            return Ok(Vec::new());
+        }
+        let (matrix, car) = (placed.matrix, placed.bounds);
+        if (0..3).any(|j| car[0][j] > other[1][j] || car[1][j] < other[0][j]) {
+            return Ok(Vec::new());
+        }
+        grid_world::box_contacts::contacts(
+            self.shape.mesh(),
+            matrix,
+            shape,
+            &self.query,
+            capacity.min(16),
+        )
+    }
+
     /// World points/normals retain the generator's publication orientation.
     /// Material IDs zero select the prototype's explicit shared solver material.
     pub fn contacts(

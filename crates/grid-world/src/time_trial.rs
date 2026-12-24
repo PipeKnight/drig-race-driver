@@ -66,6 +66,12 @@ impl State {
             time_limit: None,
         })
     }
+    /// The same event with another hold before GO, before it has started.
+    pub fn with_hold(mut self, seconds: f64) -> Result<Self, Error> {
+        self.countdown = Self::new(self.target, self.delta, seconds)?.countdown;
+        self.reset();
+        Ok(self)
+    }
     /// The event ends `seconds` after GO whatever the laps (Freestyle drift:
     /// 90 s in the career [D], 1-10 minutes in a free race).
     pub fn with_time_limit(mut self, seconds: f64) -> Result<Self, Error> {

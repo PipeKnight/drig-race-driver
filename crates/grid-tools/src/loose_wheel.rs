@@ -100,6 +100,8 @@ pub struct Spawn {
     pub spec: PieceSpec,
     pub linear: [f32; 4],
     pub angular: [f32; 4],
+    /// A body part's box centre at rest in the car's frame (`spawn_as`).
+    pub local: V3,
 }
 
 /// The car's state when the wheel comes off.
@@ -116,6 +118,9 @@ pub struct CarMotion {
     /// Car +1630..+1638: car-model (NED) coordinates to the physical frame;
     /// the wheel anchors are model coordinates plus this offset.
     pub offset: V3,
+    /// Car +1564: the part of `offset`'s height that the dents' coordinates
+    /// (the collision hull's) do not have.
+    pub lift: f32,
 }
 
 /// Kick of 9DC270 state 4 while a deformation impact is active (+C7A0 = 1):
@@ -224,6 +229,7 @@ pub fn spawn(
     let (linear, angular) = launch(car, &pose_rows, pose[3], kick, spin)
         .ok_or(Error("nonfinite loose wheel launch"))?;
     Ok(Spawn {
+        local: [0.; 3],
         spec,
         linear,
         angular,
@@ -276,6 +282,7 @@ pub fn spawn_caliper(
     let (linear, angular) = launch(car, &pose_rows, pose[3], kick, spin)
         .ok_or(Error("nonfinite loose caliper launch"))?;
     Ok(Spawn {
+        local: [0.; 3],
         spec,
         linear,
         angular,
@@ -343,6 +350,7 @@ mod tests {
             angular: [0., 1., 0.],
             mass: 1140.,
             offset: [0.; 3],
+            lift: 0.,
         };
         let motion = translation([0.; 3]);
         let s = spawn(&nodes(), 2, false, &car, &motion, 50., [0.; 3]).unwrap();
@@ -396,6 +404,7 @@ mod tests {
             angular: [0., 1., 0.],
             mass: 1140.,
             offset: [0.; 3],
+            lift: 0.,
         };
         let motion = translation([0.; 3]);
         let s = spawn_caliper(&nodes(), 2, &car, &motion, 50., [0.; 3]).unwrap();

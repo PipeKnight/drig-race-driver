@@ -120,7 +120,8 @@ impl Layer {
 
 struct Targets {
     private_reference: Option<Layer>,
-    pair: Layer,
+    /// Allocated only while the crowd pass does not hand its two-sample layer on (row 412).
+    private_pair: Option<Layer>,
     writes: TextureView,
     extent: Extent3d,
 }
@@ -129,10 +130,7 @@ impl Targets {
     fn new(device: &RenderDevice, extent: Extent3d) -> Self {
         Self {
             private_reference: None,
-            // A positive half-pixel viewport translation maps the two native
-            // lanes into their texel. Keep the viewport width and height exact.
-            pair: Layer::new(device, Extent3d { width: extent.width + 1, height: extent.height + 1, ..extent },
-                             2, "lamp opaque sample backing"),
+            private_pair: None,
             writes: scratch_texture(device, extent, "lamp lens writes before current span", MASK, 1, USAGE)
                 .create_view(&TextureViewDescriptor::default()),
             extent,
@@ -153,6 +151,9 @@ pub(super) struct Prepared<'a> {
     targets: &'a Targets,
     reference: Layer,
     pub(super) shared: bool,
+    pair: Layer,
+    /// The two-sample layer is the crowd pass's (row 412): its initial opaque draw is skipped.
+    pub(super) shared_pair: bool,
     paint_ranges: Vec<Range<usize>>,
     /// Scissor for the replay: the union of the sampled cover spans' transfer
     /// rectangles. The seed reads the backing only inside its span's rectangle,
@@ -294,15 +295,31 @@ pub(super) fn prepare<'a>(
             Layer::new(device, extent, 1, "lamp opaque reference")
         }).clone(),
     };
+    // Row 412: the crowd pass also drew every opaque and cutout batch into a
+    // two-sample layer of the same size, format and half-pixel offset. Its
+    // spectator cards use their own two-lane coverage (the lanes the resolve
+    // gave the main image) instead of the centre's alpha test; everything else
+    // is the same draw. Reuse it under the same blend conditions as the centre.
+    let pair = if reuse && super::tuning().reuse_pair { crate::crowd_pairs::take_pair(input) } else { None };
+    let shared_pair = pair.is_some();
+    let pair = match pair {
+        Some((colour, depth)) => Layer { colour, depth },
+        // A positive half-pixel viewport translation maps the two native
+        // lanes into their texel. Keep the viewport width and height exact.
+        None => targets.private_pair.get_or_insert_with(|| {
+            Layer::new(device, Extent3d { width: extent.width + 1, height: extent.height + 1, ..extent },
+                       2, "lamp opaque sample backing")
+        }).clone(),
+    };
     let seed_group = device.create_bind_group(
         "lamp opaque backing seed",
         &cache.get_bind_group_layout(&passes.seed_layout),
         &BindGroupEntries::sequential((
             input.target.main_texture_view(), &samples.depth_source, &reference.colour,
-            &reference.depth, &targets.pair.colour, &targets.pair.depth, &targets.writes,
+            &reference.depth, &pair.colour, &pair.depth, &targets.writes,
         )),
     );
-    Some(Prepared { opaque, cutout, pipelines, targets, reference, shared, paint_ranges, rect, seed, seed_group, record_writes })
+    Some(Prepared { opaque, cutout, pipelines, targets, reference, shared, pair, shared_pair, paint_ranges, rect, seed, seed_group, record_writes })
 }
 
 impl Prepared<'_> {
@@ -339,10 +356,10 @@ impl Prepared<'_> {
         clear: bool,
         stock: Option<&[Range<usize>]>,
     ) -> Result<(), DrawError> {
-        for (samples, layer) in [(1, &self.reference), (2, &self.targets.pair)] {
+        for (samples, layer) in [(1, &self.reference), (2, &self.pair)] {
             // Only the initial opaque pass is redundant. Paint is still
             // applied to both layers at each stock boundary.
-            if clear && samples == 1 && self.shared {
+            if clear && (if samples == 1 { self.shared } else { self.shared_pair }) {
                 continue;
             }
             let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
