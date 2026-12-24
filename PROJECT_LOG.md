@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1782](log/F1782.md) | 2026-12-24 | Owner decisions on the loose bonnet and the menu lettering |
 | [F1781](log/F1781.md) | 2026-12-24 | The margin rows show Original without a slider |
 | [F1780](log/F1780.md) | 2026-12-24 | Render-thread profile closes row 480; lamp marking per-vertex projection rejected |
 | [F1779](log/F1779.md) | 2026-12-24 | Release comparison v0.1.3 against the v0.1.4 candidate and crowd layers on the owner's PC |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1725](log/F1725.md) | 2026-12-23 | A loose piece driven through the road in one step is lifted |
 | [F1724](log/F1724.md) | 2026-12-23 | PC Settings pages |
 | [F1723](log/F1723.md) | 2026-12-23 | Controls and own keys in PC Settings |
-| [F1722](log/F1722.md) | 2026-12-23 | Rivals stay in the race at San Francisco and Spa; the avoid leak does not explain close driving |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

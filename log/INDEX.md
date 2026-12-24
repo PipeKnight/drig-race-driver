@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1782](F1782.md) | 2026-12-24 | Owner decisions on the loose bonnet and the menu lettering |
 | [F1781](F1781.md) | 2026-12-24 | The margin rows show Original without a slider |
 | [F1780](F1780.md) | 2026-12-24 | Render-thread profile closes row 480; lamp marking per-vertex projection rejected |
 | [F1779](F1779.md) | 2026-12-24 | Release comparison v0.1.3 against the v0.1.4 candidate and crowd layers on the owner's PC |
