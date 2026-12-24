@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1768](F1768.md) | 2026-12-24 | Cloud archive of refl440 and small worktree evidence |
 | [F1767](F1767.md) | 2026-12-24 | The pit engineer speaks in every discipline |
 | [F1766](F1766.md) | 2026-12-24 | Head-to-heads open on the staged pair |
 | [F1765](F1765.md) | 2026-12-24 | Crowd replay drawn only where spectators and the lamp read it |

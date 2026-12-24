@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1768](log/F1768.md) | 2026-12-24 | Cloud archive of refl440 and small worktree evidence |
 | [F1767](log/F1767.md) | 2026-12-24 | The pit engineer speaks in every discipline |
 | [F1766](log/F1766.md) | 2026-12-24 | Head-to-heads open on the staged pair |
 | [F1765](log/F1765.md) | 2026-12-24 | Crowd replay drawn only where spectators and the lamp read it |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1711](log/F1711.md) | 2026-12-23 | Push gates can run on a helper machine; quiet mode triples time limits |
 | [F1710](log/F1710.md) | 2026-12-23 | Crowd poses, crowd cards and rippling scenery do less work on the main thread |
 | [F1709](log/F1709.md) | 2026-12-22 | The car a career race introduces |
-| [F1708](log/F1708.md) | 2026-12-22 | Twenty contacts per collision pair (row 289) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
