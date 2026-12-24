@@ -24,6 +24,9 @@ pub(crate) enum Intro<'a> {
     Grid,
     Touge(crate::touge_event::Format, Option<&'a [grid::Marker; 2]>),
     DriftGp(&'a [grid::Marker; 2]),
+    /// A career head-to-head: the player and the one rival on the drift intro
+    /// grid, as in a touge (0x5A1F22 → 0x5C54D0).
+    HeadToHead(Option<&'a [grid::Marker; 2]>),
     /// A career Demolition Derby: the front row of the standing grid
     /// (0x5987B2).
     Derby(&'a [grid::Marker; 2]),
@@ -38,7 +41,7 @@ impl Intro<'_> {
     pub(super) fn state(&self) -> &'static str {
         match self {
             Self::Grid => "race_intro",
-            Self::Touge(..) | Self::DriftGp(_) => "race_intro_drift",
+            Self::Touge(..) | Self::DriftGp(_) | Self::HeadToHead(_) => "race_intro_drift",
             Self::Derby(_) => "race_intro_dd",
         }
     }
@@ -46,9 +49,14 @@ impl Intro<'_> {
     fn staged_markers(&self) -> Option<&[grid::Marker; 2]> {
         match self {
             Self::DriftGp(markers) | Self::Derby(markers) => Some(markers),
-            Self::Touge(_, markers) => *markers,
+            Self::Touge(_, markers) | Self::HeadToHead(markers) => *markers,
             Self::Grid => None,
         }
+    }
+
+    /// The player's car and the field's one rival, both loaded.
+    fn loaded_pair(&self) -> bool {
+        matches!(self, Self::Touge(..) | Self::HeadToHead(_))
     }
 }
 
@@ -564,7 +572,7 @@ fn drift_reveal(intro: &Intro<'_>, track: &str) -> Option<&'static str> {
         Intro::Touge(crate::touge_event::Format::Midnight, _) if track == "haruna" => {
             Some("haruna_drift_intro_reveal")
         }
-        Intro::Touge(..) => Some("drift_intro_reveal"),
+        Intro::Touge(..) | Intro::HeadToHead(_) => Some("drift_intro_reveal"),
         // 0x48E4C0 compares bytes (0xA66720); the database names are lowercase.
         Intro::DriftGp(_) if track == "shibuya" => Some("shibuya_drift_intro_reveal"),
         Intro::DriftGp(_) => Some("drift_intro_reveal"),
@@ -675,8 +683,8 @@ fn grid_basis(
     if grid.cars < 2 {
         return Err("reveal requires a front row".into());
     }
-    if matches!(grid.intro, Intro::Touge(..)) && (grid.cars != 2 || grid.player_slot >= 2) {
-        return Err("Touge reveal requires two occupied grid slots".into());
+    if grid.intro.loaded_pair() && (grid.cars != 2 || grid.player_slot >= 2) {
+        return Err("a paired reveal requires two occupied grid slots".into());
     }
     let offset = |key| scalar(intro, key).map(|value| value * 0.01);
     let pair_basis = |player: &grid::Marker, rival: &grid::Marker| -> Result<_, Box<dyn Error>> {
@@ -693,7 +701,7 @@ fn grid_basis(
         let marker = |slot| {
             grid::read_slot(&tree, format!("slot_{slot:02}").as_bytes(), grid.route.subroute())
         };
-        if matches!(grid.intro, Intro::Touge(..)) {
+        if grid.intro.loaded_pair() {
             pair_basis(&marker(grid.player_slot)?, &marker(1 - grid.player_slot)?)?
         } else {
             let [a0, _, _] = marker(0)?.corners.map(Vec3::from_array);
@@ -753,6 +761,10 @@ mod tests {
         assert_eq!(drift_reveal(&drift_gp, "Shibuya"), Some("drift_intro_reveal"));
         assert_eq!(drift_reveal(&drift_gp, "haruna"), Some("drift_intro_reveal"));
         assert_eq!(drift_reveal(&Intro::Derby(&pair), "detroit"), Some("dd_intro_reveal"));
+        // The Haruna clip needs Midnight's state, the Shibuya one a Drift GP.
+        for track in ["haruna", "shibuya"] {
+            assert_eq!(drift_reveal(&Intro::HeadToHead(None), track), Some("drift_intro_reveal"));
+        }
     }
 
     #[test]

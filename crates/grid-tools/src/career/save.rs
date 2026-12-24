@@ -130,6 +130,9 @@ pub fn write(c: &Career) -> Result<String, Error> {
     }
     put(format!("races_won {}", c.races_won));
     put(format!("races_lost {}", c.races_lost));
+    if c.wrecked_races > 0 {
+        put(format!("wrecked_races {}", c.wrecked_races));
+    }
     // The leaderboards in full, as the original's save (0x64A660) [V].
     let lb = &c.leaderboards;
     put(format!("lb_counter {}", lb.counter));
@@ -304,6 +307,7 @@ pub fn read(text: &str) -> Result<Career, Error> {
             }
             "races_won" => c.races_won = num(f.next(), key)?,
             "races_lost" => c.races_lost = num(f.next(), key)?,
+            "wrecked_races" => c.wrecked_races = num(f.next(), key)?,
             "lb_counter" => c.leaderboards.counter = num(f.next(), key)?,
             "lb_best_driver" => c.leaderboards.best_driver = Some(num(f.next(), key)?),
             "lb_driver" | "lb_team" => {

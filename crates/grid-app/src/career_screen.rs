@@ -1132,6 +1132,8 @@ impl InProgress {
     /// `_user` livery (stats+0x60, stats+0x98). The race reports a distance
     /// only when the player wore the team's user livery.
     fn carry_wear(&self, out: &RaceOut, career: &mut Career, cat: &Catalogue) {
+        let wrecked = out.result.order.iter().any(|c| c.entrant == Entrant::Player && !c.undamaged);
+        career.wrecked_races += u32::from(wrecked);
         let Some(vehicle) = cat.vehicles.values().find(|v| v.stem == self.car) else { return };
         // 0x60F950 packs the deformation body into the vehicle history
         // whenever the team owns the model, without the livery test [D].
@@ -1141,7 +1143,6 @@ impl InProgress {
             log_line!("drive_career version=1 event=carried_deformation vehicle={}", vehicle.id);
         }
         let Some(distance) = out.distance_m else { return };
-        let wrecked = out.result.order.iter().any(|c| c.entrant == Entrant::Player && !c.undamaged);
         if career.record_carried_wear(vehicle.id, distance, u32::from(wrecked))
             && let Some(car) = career.cars.iter().find(|c| c.vehicle_id == vehicle.id)
         {
@@ -1408,16 +1409,30 @@ pub fn speech_lines(
     let won_here = e.results.iter().filter(|r| r.position(Entrant::Player) == Some(0)).count();
     let race_wins = career.races_won.max(0) as usize + won_here;
     let event_wins = career.event_results.values().filter(|&&place| place == 0).count();
+    // The touge, drift and derby races before this one (0x60FD5E, by competition format): a
+    // first-time line needs 0. [I] The career keeps finished events, not their race counts, so
+    // each counts once.
+    let run: Vec<i32> = career
+        .event_results
+        .keys()
+        .copied()
+        .chain((own && !e.results.is_empty()).then_some(e.event_id))
+        .filter_map(|id| cat.event(id).map(|event| event.competition_format_id))
+        .collect();
+    let [touge, drift, derby] = [6..=7, 3..=5, 2..=2].map(|formats| run.iter().filter(|&&f| formats.contains(&f)).count());
     let mut lines = format!(
         "speech_final_race = {}
 speech_final_event = {}
 speech_head_to_head = {}
 speech_race_wins = {race_wins}
 speech_event_wins = {event_wins}
+speech_discipline_races = {touge},{drift},{derby}
+speech_wrecked_races = {}
 ",
         on(final_race),
         on(final_event),
-        on(rival.is_some())
+        on(rival.is_some()),
+        career.wrecked_races
     );
     // The standings before this race, by the race's cars (the player first).
     if let Some(points) = points.filter(|_| !e.field.is_empty()) {
@@ -5818,6 +5833,8 @@ speech_final_event = on
 speech_head_to_head = on
 speech_race_wins = 0
 speech_event_wins = 0
+speech_discipline_races = 0,0,0
+speech_wrecked_races = 0
 "
         );
         assert_eq!(
@@ -5827,6 +5844,8 @@ speech_final_event = off
 speech_head_to_head = on
 speech_race_wins = 0
 speech_event_wins = 0
+speech_discipline_races = 0,0,0
+speech_wrecked_races = 0
 "
         );
     }
@@ -6906,6 +6925,7 @@ mod carry_tests {
         // 40 233.6 m = 25 miles → a quarter of the car's maximum dirt.
         e.carry_wear(&result(Some(40_233.6), false), &mut career, &cat);
         assert_eq!(career.cars[0].carry.terminal_damage, 1);
+        assert_eq!(career.wrecked_races, 1, "the race engineer's count of earlier wrecks");
         let line = career_dirt_line(&cat, &career, &e);
         let dirt: f32 = line.strip_prefix("career_dirt = ").and_then(|v| v.trim().parse().ok()).unwrap_or_else(|| panic!("{line:?}"));
         assert!((dirt - 0.2).abs() < 1e-4, "{line}");

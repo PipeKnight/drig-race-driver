@@ -690,7 +690,8 @@ pub struct Settings {
     /// first), `speech_standing_absent` (the best points of the event's
     /// entrants not in this race), `speech_bonus_place`, and the career's
     /// `speech_race_wins` (races won before this one) and `speech_event_wins`
-    /// (events won). The points table is `[game] points`. Without any of them the race is not a
+    /// (events won) and `speech_discipline_races` (touge, drift and derby races before this one,
+    /// `T,D,B`) and `speech_wrecked_races` (earlier races that ended in a wreck). The points table is `[game] points`. Without any of them the race is not a
     /// career race for speech.
     pub career_speech: Option<grid_tools::speech::CareerRace>,
     /// `[game] points`: the event's points table by finishing position
@@ -1088,14 +1089,24 @@ impl Settings {
                             c.standing = value.split(',').filter(|v| !v.trim().is_empty()).map(int).collect::<Result<_, _>>()?
                         }
                         "speech_standing_absent" => c.absent_best = Some(int(value)?),
+                        "speech_discipline_races" => {
+                            let counts: Vec<u32> = value
+                                .split(',')
+                                .map(|v| v.trim().parse().map_err(|_| at("[game] speech_discipline_races needs three counts".into())))
+                                .collect::<Result<_, _>>()?;
+                            let counts = counts.try_into().map_err(|_| at("[game] speech_discipline_races needs three counts".into()))?;
+                            c.discipline_races = Some(counts);
+                        }
                         "speech_bonus_place" => c.bonus_place = int(value)?,
-                        "speech_race_wins" | "speech_event_wins" => {
+                        "speech_race_wins" | "speech_event_wins" | "speech_wrecked_races" => {
                             let wins = value
                                 .trim()
                                 .parse::<u32>()
                                 .map_err(|_| at(format!("[game] {key} needs a count")))?;
                             if key == "speech_race_wins" {
                                 c.race_wins = Some(wins);
+                            } else if key == "speech_wrecked_races" {
+                                c.wrecked_races = wins;
                             } else {
                                 c.event_wins = Some(wins);
                             }

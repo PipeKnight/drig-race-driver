@@ -43,7 +43,8 @@ pub(crate) struct Stage {
 }
 
 /// Two already-loaded actors on the forced cinematic grid shared by
-/// Pro Touge's first intro and combined Results (0x5A1BD0 → 0x5C54D0).
+/// Pro Touge's first intro and combined Results, and by a career
+/// head-to-head's intro (0x5A1BD0 → 0x5C54D0).
 #[derive(Resource)]
 pub(crate) struct LoadedPair {
     pub(crate) markers: [grid::Marker; 2],
@@ -54,7 +55,7 @@ pub(crate) struct LoadedPair {
 impl LoadedPair {
     pub(crate) fn load(root: &Path, route: &Route, driving: &crate::Driving) -> Result<Self, Box<dyn Error>> {
         let player = &driving.runtime;
-        let rival = driving.opponents.as_ref().and_then(|field| field.multi.cars.get(1)).ok_or("Touge rival missing")?;
+        let rival = driving.opponents.as_ref().and_then(|field| field.multi.cars.get(1)).ok_or("the pair's rival is missing")?;
         let bodies = [player.body_extents(), rival.body_extents()];
         let dimensions = [
             2. * bodies[0].half_width.abs().max(bodies[1].half_width.abs()),

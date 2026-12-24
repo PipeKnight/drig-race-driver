@@ -1030,6 +1030,65 @@ mod tests {
         }
     }
 
+    /// Row 569: every head-to-head of the career opens with the drift intro on
+    /// its own race's route, with both cars staged and their panels.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn every_career_head_to_head_opens_on_the_staged_pair() {
+        use crate::hud_sound::Message::{Sample, StopFlagged};
+        use grid_tools::{route::Route, track::Track};
+
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let read = |path: &str| game_fs::read(root.join(path)).unwrap();
+        let (schema, data) = (read("database/schema.bin"), read("database/database.bin"));
+        let routes = crate::career_screen::track_routes(&grid_formats::database::read(&schema, &data).unwrap());
+        let cat = grid_tools::career::Catalogue::load(&root).unwrap();
+        let mut opened = 0;
+        for event in cat.events.values().filter(|event| event.head_to_head) {
+            let path = &routes[&event.races[0].track_model_id];
+            println!("head-to-head {} {} discipline={} format={} races={} route={path}",
+                event.id, event.name, event.discipline_id, event.competition_format_id, event.races.len());
+            let route = Route::new(path).unwrap();
+            let track = Track::read(&read(&route.file("track.jpk"))).unwrap();
+            let grids = read(&route.file("grids.pssg"));
+            let pair = grid_formats::grid::drift_intro_pair(&pssg::read_tree(&grids).unwrap(), [2., 4.8]).unwrap();
+            for player_slot in [0, 1] {
+                let source = Source::load(&root, Some(Grid {
+                    route: &route, track: &track, cars: 2, player_slot, introduces: None,
+                    intro: Intro::HeadToHead(Some(&pair)),
+                })).unwrap();
+                let reveal = source.reveal.as_ref().expect("the reveal loads");
+                assert_eq!(reveal.opening.name, "drift_intro_reveal");
+                assert!(source.intro_panels.is_some() && reveal.panel_lighting().is_some());
+                let mut p = Presentation::new(source);
+                assert!(p.stages_intro_actors() && !p.uses_drift_stage());
+                p.advance(0., true, false, None);
+                p.advance(0.1, true, false, None);
+                assert_eq!((p.phase, p.start_state(0), p.start_state(1)), (Phase::Reveal, 3, 3));
+                let middle = (Vec3::from_array(pair[0].center) + Vec3::from_array(pair[1].center)) * 0.5;
+                let (mut heard, mut frames) = (Vec::new(), 0);
+                while matches!(p.phase, Phase::Reveal | Phase::Approach) && frames < 900 {
+                    let before = p.phase;
+                    p.advance(1. / 30., true, false, None);
+                    heard.extend(p.sounds(before, false));
+                    if let Some(shot) = p.reveal_shot() {
+                        let ahead = (shot.rotation * Vec3::NEG_Z).dot((middle - shot.eye).normalize());
+                        assert!(ahead > 0.6 && shot.eye.distance(middle) < 25., "{path} frame {frames}: {ahead}");
+                    }
+                    frames += 1;
+                }
+                assert_eq!(p.phase, Phase::FadeOut, "{path}");
+                assert_eq!(heard, [Sample("raceintro_cam_move_1shot".into())], "{path}");
+                let before = p.phase;
+                p.advance(0.1, true, false, None);
+                assert_eq!((p.phase, p.stages_intro_actors()), (Phase::Handoff(2), false));
+                assert_eq!(p.sounds(before, false), [StopFlagged]);
+            }
+            opened += 1;
+        }
+        assert!(opened >= 6, "{opened}");
+    }
+
     #[test]
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
     fn drift_gp_releases_the_pair_before_the_common_start() {

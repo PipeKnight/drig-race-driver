@@ -155,7 +155,9 @@ far); our cars the Chevrolet Lacetti (FWD) and BMW 320si (RWD).
   `head_to_head_results` sequence, `Reward_Head_To_Head_Won_Final`).
 - Driver offers [D]: objectives position, beat team, finish without damage, `time_trial`,
   `top_speed` (speed test) with their own stats screens.
-- Engine: not supported (no career layer); a 1-opponent race is close to a head-to-head.
+- Engine: a career head-to-head opens on the staged pair (§7, F1766) and ends with the
+  engineer's head-to-head line. The original's own results scene is not ported (row
+  631).
 
 ## 2. Drift scoring [V]
 
@@ -827,7 +829,7 @@ pre-results scene, or on the grid) was not traced.
   Another branch plays `TougeIntro` (0x4F1390) or, for discipline 2, `DemoDerbyHighlight`
   (0x5A2636). Before all of these, and in the grid
   intro too (0x59E021), an own event with the head-to-head flag (0x637930) takes `Ravenwest_H2H`
-  (0x5A24AE; requested by the port but not heard, row 569). Each goes to 0x47B0A0 on the
+  (0x5A24AE; heard in the port since F1766). Each goes to 0x47B0A0 on the
   object at game +0x50 [I: the cue player]. [D database.bin] The four drivers (Imamura,
   Kumakubo, Tanaka, Hara) start in career Drift GPs 12, 37, 46 and 59 only, so the named intros
   belong to the career GP of row 182. [V] The cues are speech events in

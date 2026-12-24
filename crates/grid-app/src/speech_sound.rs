@@ -49,6 +49,7 @@ pub(crate) struct SpeechSound {
     career: Option<speech::CareerRace>,
     /// The player car's carsetup `openCockpit` (`speech::open_cockpit`).
     open_cockpit: bool,
+    track: Track,
     commands: Sender<Command>,
     /// Codriver and 3DSpeech levels in dB.
     group_db: Arc<[AtomicU32; 2]>,
@@ -64,6 +65,16 @@ pub(crate) struct SpeechSound {
     pub(crate) crowd: Vec<(f32, f32)>,
     /// Each car's damage status (vehicle +0xD234) last frame.
     statuses: Vec<u32>,
+}
+
+/// What the speech needs of the event besides its resources.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Track {
+    /// A Midnight Touge, which has no `TougeEvent`.
+    pub midnight_touge: bool,
+    /// `speech::drift_track`.
+    pub japan: bool,
+    pub downhill: bool,
 }
 
 #[derive(Asset, TypePath)]
@@ -219,6 +230,7 @@ pub(crate) fn install(
     audio_name: Option<&str>,
     career: Option<speech::CareerRace>,
     open_cockpit: bool,
+    track: Track,
 ) -> Result<(), String> {
     let rules = Arc::new(Rules::load(&root)?);
     let (commands, receiver) = channel();
@@ -255,6 +267,7 @@ pub(crate) fn install(
         identities,
         career,
         open_cockpit,
+        track,
         commands,
         group_db,
         ends: 0.,
@@ -397,6 +410,68 @@ impl IntroVoice {
     }
 }
 
+/// A drift event the player drives alone (Drift GP, Freestyle): one entry, without the virtual
+/// rivals, which `numCarsInRace` leaves out (controller type 3) [I: the original's race place of
+/// a car alone on the track is taken as the first].
+fn solo_view(
+    driving: &super::Driving,
+    trial: &super::time_trial::Trial,
+    event: &super::drift_event::DriftEvent,
+    kind: Kind,
+    career: Option<&speech::CareerRace>,
+) -> RaceView {
+    let player = &driving.runtime;
+    let clock = trial.race_time(player.ticks);
+    let run = event.run();
+    let vehicle = &player.state.car.owner.vehicle;
+    let wheels = grid_tools::tyre_audio::wheel_positions(vehicle, &player.state.car.owner.physical);
+    let velocity = player.velocity();
+    let laps = run.map_or(Vec::new(), |s| s.lap_times(0));
+    let car = speech::Car::read(vehicle);
+    // 0x430F50: half the car's physical mass, as in `view`.
+    let mass = f32::from_bits(player.state.car.owner.physical[0x3f0 / 4]);
+    let hit = player.impacts_off_track().iter().any(|x| x.impact >= 0.5 * mass);
+    RaceView {
+        career: career.cloned(),
+        clock: clock.unwrap_or(0.),
+        started: clock.is_some(),
+        over: trial.finished(),
+        track_laps: event.laps,
+        entries: vec![Entry {
+            time: clock.unwrap_or(0.),
+            progress: run.map_or(0., |s| s.laps_covered(0)),
+            laps: laps.len() as u32,
+            speed: (velocity[0] * velocity[0] + velocity[1] * velocity[1] + velocity[2] * velocity[2]).sqrt(),
+            position: 1,
+            finished: trial.finished(),
+            last_lap: laps.last().copied(),
+            terminal: vehicle[0xd234 / 4] != 7,
+            damage: car.total(),
+            racing: !trial.finished(),
+            ..Default::default()
+        }],
+        kind,
+        contacts: if hit { vec![speech::Contact { car: 0, other: None }] } else { Vec::new() },
+        car,
+        off_track: driving.reset_line.as_ref().is_some_and(|line| !line.on_track(&wheels)),
+        wrong_way: super::race_hud::wrong_way(driving),
+        parts_lost: parts_lost(player),
+        teammate_number: -1,
+        ..Default::default()
+    }
+}
+
+/// 0x9FF4F0 reports a part when its detached body is made: the parts detached this tick.
+fn parts_lost(player: &grid_tools::source_vehicle::Runtime) -> Vec<u32> {
+    player
+        .parts()
+        .changes
+        .iter()
+        .filter(|c| c.state == grid_tools::loose_parts::State::Detached)
+        .filter_map(|c| speech::part_id(c.part))
+        .collect()
+}
+
 /// The race as the collector sees it, from the shared-world standings.
 fn view(
     driving: &super::Driving,
@@ -440,6 +515,7 @@ fn view(
                 }),
                 key: ids.entries.get(k).map_or(0, |i| i.key),
                 team: ids.entries.get(k).map_or(0, |i| i.team),
+                driver: ids.entries.get(k).map_or(0, |i| i.driver),
                 // The track order's key: the arc along the racing line every frame, finished
                 // cars included [I: nearest line point; the original's route tracker +0x78].
                 arc: positions.get(k).map_or(0., |&p| o.ai.line.arc(p)),
@@ -483,15 +559,12 @@ fn view(
         // driver object; the AI's test is applied to its wheel anchors].
         off_track: driving.reset_line.as_ref().is_some_and(|line| !line.on_track(&wheels)),
         wrong_way: super::race_hud::wrong_way(driving),
+        // Set by the caller from the event resources.
         drift: None,
-        // 0x9FF4F0 reports a part when its detached body is made: the parts detached this tick.
-        parts_lost: player
-            .parts()
-            .changes
-            .iter()
-            .filter(|c| c.state == grid_tools::loose_parts::State::Detached)
-            .filter_map(|c| speech::part_id(c.part))
-            .collect(),
+        class_place: 0,
+        hour: None,
+        touge_penalties: None,
+        parts_lost: parts_lost(player),
         // Set by the caller from the player car's carsetup (`speech::open_cockpit`).
         open_cockpit: false,
         status_changes: Vec::new(),
@@ -499,6 +572,14 @@ fn view(
         teammate: ids.teammate,
         teammate_number: ids.teammate_number,
     })
+}
+
+/// Classes numbered from 0 in the order of their values (`class_positions` clamps at 5).
+fn dense(sort: &[i32]) -> Vec<i32> {
+    let mut values = sort.to_vec();
+    values.sort_unstable();
+    values.dedup();
+    sort.iter().map(|v| values.binary_search(v).unwrap_or(0) as i32).collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -511,6 +592,7 @@ fn tick(
     le_mans: Option<Res<super::le_mans_event::LeMansEvent>>,
     touge: Option<Res<super::touge_event::TougeEvent>>,
     derby: Option<Res<super::demolition_event::DemolitionEvent>>,
+    classes: Option<Res<super::post_race::CarClasses>>,
     flashback: Option<Res<super::flashback::Flashback>>,
     intro: Option<Res<IntroVoice>>,
 ) {
@@ -562,18 +644,41 @@ fn tick(
         sound.manager.frame(0., &speech::Params::default(), busy, true, &exists)
     } else if fresh {
         let format = drift.as_ref().map(|d| d.format);
+        let day = le_mans.as_deref().filter(|event| event.limit.is_some());
         let kind = Kind {
             drift: drift.is_some(),
             drift_battle: format == Some(grid_tools::virtual_race::Format::DriftBattle),
             drift_freestyle: format == Some(grid_tools::virtual_race::Format::DriftFreestyle),
-            le_mans: le_mans.is_some(),
-            touge: touge.is_some(),
+            // 0x451A20: the 24 Hours, else the `Endurance` discipline (the Le Mans Series, whose
+            // races carry the cars' classes). Another race on the Sarthe is a normal race.
+            le_mans: day.is_some() || classes.as_ref().is_some_and(|c| !c.0.is_empty()),
+            le_mans_24: day.is_some(),
+            touge: touge.is_some() || sound.track.midnight_touge,
+            midnight_touge: sound.track.midnight_touge,
             derby: derby.is_some(),
+            japan: sound.track.japan,
+            downhill: sound.track.downhill,
         };
-        let Some(mut v) = view(&driving, listening.trial.as_deref(), kind, sound.player_slot, &sound.identities, sound.career.as_ref()) else { return };
+        let trial = listening.trial.as_deref();
+        let Some(mut v) = view(&driving, trial, kind, sound.player_slot, &sound.identities, sound.career.as_ref())
+            .or_else(|| Some(solo_view(&driving, trial?, drift.as_deref()?, kind, sound.career.as_ref())))
+        else {
+            return;
+        };
         v.open_cockpit = sound.open_cockpit;
+        if let Some(o) = driving.opponents.as_ref() {
+            // 0x90B5B0: the place within the car's class.
+            let sort: Vec<i32> = match (day, classes.as_ref()) {
+                (Some(event), _) => event.classes.iter().map(|c| c.sort_order).collect(),
+                (None, Some(c)) => c.0.iter().map(|name| c.0.iter().position(|n| n == name).unwrap_or(0) as i32).collect(),
+                _ => Vec::new(),
+            };
+            v.class_place = o.standings.class_positions(&dense(&sort)).first().map_or(0, |p| p + 1);
+        }
+        v.hour = day.map(|event| (event.time_of_day * 24.) as u32);
+        v.touge_penalties = touge.as_ref().map(|event| event.penalties[0].counts[event.run]);
         // 0x438C10 copies the player's drift scorer (car 0) into its record (0x4390F7).
-        v.drift = drift.as_ref().and_then(|d| d.entries.first()).map(|e| (e.scorer.rating as i32, e.scorer.combo_failed));
+        v.drift = drift.as_ref().and_then(|d| d.speech_state());
         // The choreographer's messages since the last speech frame (several ticks can pass).
         if let Some(o) = driving.opponents.as_ref() {
             v.ai_events = o

@@ -100,8 +100,15 @@ pub(crate) fn install_race_audio(
             Ok(bank) => hud_sound::install(app, bank, mix.clone()),
             Err(error) => warn!("HUD audio unavailable; driving continues: {error}"),
         }
-        // Speech needs a race of the shared world (its standings).
-        if driving.opponents.is_some()
+        // Speech needs a race of the shared world (its standings) or a drift event's scorer.
+        let discipline = profile.discipline.as_deref();
+        let drift = discipline.is_some_and(|d| d.starts_with("drift_"));
+        let (japan, downhill) = if drift {
+            grid_tools::read_database(root).ok().and_then(|db| grid_tools::speech::drift_track(&db, route.path())).unwrap_or_default()
+        } else {
+            (false, false)
+        };
+        if (driving.opponents.is_some() || drift)
             && let Err(error) = speech_sound::install(
                 app,
                 root.to_path_buf(),
@@ -120,6 +127,7 @@ pub(crate) fn install_race_audio(
                         false
                     })
                 }),
+                speech_sound::Track { midnight_touge: discipline == Some("midnight_touge"), japan, downhill },
             )
         {
             warn!("Speech unavailable; driving continues: {error}");

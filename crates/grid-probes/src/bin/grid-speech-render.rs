@@ -94,6 +94,7 @@ fn view(green: Option<f64>, ids: &Identities, career: Option<&CareerRace>) -> Ra
                 damage: if (k == 3 || k == 4) && green.is_some() && t >= 70. { 6. } else { 0. },
                 key: ids.entries[k].key,
                 team: ids.entries[k].team,
+                driver: ids.entries[k].driver,
                 // A 1000 m lap: the arc is the lap fraction.
                 arc: (p.fract() * 1000.) as f32,
                 racing: p < LAPS,
@@ -129,6 +130,9 @@ fn view(green: Option<f64>, ids: &Identities, career: Option<&CareerRace>) -> Ra
         off_track: false,
         wrong_way: green.is_some() && (100. ..112.).contains(&t),
         drift: None,
+        class_place: mine,
+        hour: None,
+        touge_penalties: None,
         parts_lost: if hit { vec![part_id("bumper_fm").unwrap()] } else { Vec::new() },
         open_cockpit: false,
         status_changes: if ahead { vec![(4, 3)] } else { Vec::new() },

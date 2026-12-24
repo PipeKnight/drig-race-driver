@@ -962,6 +962,7 @@ mod tests {
         c.leaderboards.best_driver = Some(17);
         assert_eq!(c.guests_due, [true, false, false, false], "event 7 is a rank 1 event");
         c.guests_raced[2] = true;
+        c.wrecked_races = 4;
         c.mod_liveries.insert(9, 20);
         c.leaderboards.drivers.push(leaderboard::Entry { id: -2, value: 5, rank: 1, change: -1 });
         c.leaderboards.drivers.push(leaderboard::Entry { id: 64, value: 9, rank: 0, change: 1 });

@@ -2193,11 +2193,16 @@ fn scene_app(
         let no_intro_discipline = offline_grid && from_menu && career_result.is_none()
             && (drift_format == Some(Format::DriftBattle) || demolition);
         let touge_intro = touge.filter(|_| offline_grid);
-        let touge_pair = if touge_intro.is_some() {
+        // flow.bin `head2head_mode`: a career head-to-head takes the drift intro,
+        // the Shibuya Drift Battle (event 76) too (0x5A1F0F).
+        let head_to_head = offline_grid && touge.is_none() && !demolition && career_result.is_some()
+            && profile.career_speech.as_ref().is_some_and(|race| race.head_to_head)
+            && driving.opponents.as_ref().is_some_and(|field| field.multi.cars.len() == 2);
+        let touge_pair = if touge_intro.is_some() || head_to_head {
             match race_start::drift_stage::LoadedPair::load(&root, &route, &driving) {
                 Ok(pair) => Some(pair),
                 Err(error) => {
-                    warn!("Touge staged pair unavailable for {}: {error}", route.path());
+                    warn!("Staged intro pair unavailable for {}: {error}", route.path());
                     None
                 }
             }
@@ -2213,7 +2218,7 @@ fn scene_app(
         } else {
             None
         };
-        if standard_grid || no_intro_discipline || derby_start || touge_intro.is_some() || drift_gp_start {
+        if standard_grid || head_to_head || no_intro_discipline || derby_start || touge_intro.is_some() || drift_gp_start {
             let reveal = drift_stage.as_ref().map(|stage| race_start::Grid {
                 route: &route,
                 track: driving.runtime.track(),
@@ -2222,15 +2227,17 @@ fn scene_app(
                 introduces: None,
                 intro: race_start::Intro::DriftGp(&stage.markers),
             }).or_else(|| driving.opponents.as_ref()
-                .filter(|_| touge_intro.is_some() || derby_row.is_some()
+                .filter(|_| touge_intro.is_some() || head_to_head || derby_row.is_some()
                     || !demolition && career_result.is_some() && profile.career_grid_reveal)
                 .map(|field| {
                     let cars = field.multi.cars.len();
-                    let introduces = profile.career_introduces.filter(|&(car, _)| touge_intro.is_none() && !demolition && car < cars);
+                    let introduces = profile.career_introduces.filter(|&(car, _)| touge_intro.is_none() && !head_to_head && !demolition && car < cars);
                     race_start::Grid {
                         route: &route, track: driving.runtime.track(), cars, player_slot, introduces,
                         intro: if let Some(format) = touge_intro {
                             race_start::Intro::Touge(format, touge_pair.as_ref().map(|pair| &pair.markers))
+                        } else if head_to_head {
+                            race_start::Intro::HeadToHead(touge_pair.as_ref().map(|pair| &pair.markers))
                         } else if let Some(row) = &derby_row {
                             race_start::Intro::Derby(row)
                         } else {

@@ -17,8 +17,10 @@ pub const LINE_RATE: u32 = 32_000;
 /// Events evaluated [AUTHORED scope: part 1 the race start, position calls and finish; part 2
 /// the player's damage, performance, strategy and rules lines, the accidents and AI events, the
 /// teammate; ReactiveCrowd, whose messages excite the crowd, AUDIO_RESEARCH §31].
-pub const SLICE: [&str; 10] =
-    ["Position", "EndOfRace", "CarDamage", "Performance", "Strategy", "Rules", "CrashesAccidents", "AIEvents", "Teammates", "ReactiveCrowd"];
+pub const SLICE: [&str; 14] = [
+    "Position", "EndOfRace", "CarDamage", "Performance", "Strategy", "Rules", "CrashesAccidents", "AIEvents", "Teammates",
+    "Touge", "Drift", "DD", "LeMans", "ReactiveCrowd",
+];
 /// An absent condition value or second parameter (0xC61C3C00).
 const UNSET: f32 = -10000.;
 /// The silence base after a line starts: now + 2.5 s (0xCB092C, 0x42FFC0).
@@ -182,6 +184,36 @@ params!(
     TeammateSpun = "teammateSpun",
     TeammateRoll = "teammateRoll",
     TeammateEngBlown = "teammateEngBlown",
+    // The discipline events: LeMans, Touge, Drift and DD (§20).
+    Is24HourLeMans = "is24HourLeMans",
+    PlayerPosInClass = "playerPosInClass",
+    HoursInRace = "hoursInRace",
+    IsMidnightTouge = "isMidnightTouge",
+    NumTougesRaced = "numTougesRaced",
+    PlayerOverTook = "playerOverTook",
+    PenTougeMinorImpact = "penTougeMinorImpact",
+    PenTougeMajorImpact = "penTougeMajorImpact",
+    UrecoverableCar = "urecoverableCar",
+    NumDriftsRaced = "numDriftsRaced",
+    PlayerDriftPos = "playerDriftPos",
+    HasCloseDrifted = "hasCloseDrifted",
+    CloseDriftDist = "closeDriftDist",
+    TotalDriftPoints = "totalDriftPoints",
+    IsDrifting = "isDrifting",
+    DriftAngle = "driftAngle",
+    NumSingleDrifts = "numSingleDrifts",
+    NumCombos = "numCombos",
+    DriftCollision = "driftCollision",
+    LastDriftPoints = "lastDriftPoints",
+    IsDriftInJapan = "isDriftInJapan",
+    AiTotalPoints = "AITotalPoints",
+    MaxDriftMultiplier = "maxDriftMultiplier",
+    NumOfDdRaced = "numOfDDRaced",
+    LastTermDriverId = "lastTermDriverID",
+    LastCollidedDriverId = "lastCollidedDriverID",
+    NumTermCarsAtOnce = "numTermCarsAtOnce",
+    NumPiledUpCars = "numPiledUpCars",
+    PileUpTime = "pileUpTime",
 );
 
 /// The numbered getter families of 0x45F590: `AI1…AI20` (race entries 0…19) and `Key1…Key24`
@@ -240,6 +272,8 @@ pub fn voice_number(voice: &str) -> i32 {
 /// A race entry's driver as the car record reads it (0x438C10).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Identity {
+    /// `driver.id`, 0 without a driver.
+    pub driver: i32,
     /// `driver.audio_key_driver_number` (+0x3C), 0 without a driver.
     pub key: i32,
     /// `team.id` of the entry's team (+0x44), 0 without one [I: the port's entry has its
@@ -276,6 +310,7 @@ impl Identities {
             .iter()
             .map(|d| match d.and_then(row) {
                 Some(r) => Identity {
+                    driver: r.int("id").unwrap_or(0),
                     key: r.int("audio_key_driver_number").unwrap_or(0),
                     team: r.int("team_id").unwrap_or(0),
                     name_file: r.text("pit_speech_filename").map(str::to_owned),
@@ -324,11 +359,14 @@ fn param_index(name: &str) -> usize {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Params(pub [f32; PARAMS]);
 impl Default for Params {
-    /// Every value 0, except `numRaceWins` = 1. The port keeps no profile statistics, and with 0
-    /// `firstWinEver` would play at every win [AUTHORED].
+    /// Every value 0, except `numRaceWins` and the counts of touge, drift and derby races = 1.
+    /// The port keeps no profile statistics, and with 0 `firstWinEver` would play at every win
+    /// and the first-time lines at every restart [AUTHORED].
     fn default() -> Self {
         let mut p = Self([0.; PARAMS]);
-        p.set(Param::NumRaceWins, 1.);
+        for count in [Param::NumRaceWins, Param::NumTougesRaced, Param::NumDriftsRaced, Param::NumOfDdRaced] {
+            p.set(count, 1.);
+        }
         p
     }
 }
@@ -1384,6 +1422,8 @@ pub struct Entry {
     /// [`Identity::key`] and [`Identity::team`].
     pub key: i32,
     pub team: i32,
+    /// [`Identity::driver`].
+    pub driver: i32,
     /// Arc length along the racing line (race car +0x78), the key of the track order.
     pub arc: f32,
     /// Racing: the entry's race state (vf 0x50) is 0.
@@ -1396,9 +1436,58 @@ pub struct Kind {
     pub drift: bool,
     pub drift_battle: bool,
     pub drift_freestyle: bool,
+    /// The event's discipline is `Endurance`, or [`Self::le_mans_24`].
     pub le_mans: bool,
+    /// The Le Mans 24 Hours (mode vf 0x98).
+    pub le_mans_24: bool,
+    /// Pro and Midnight Touge.
     pub touge: bool,
+    pub midnight_touge: bool,
     pub derby: bool,
+    /// The drift event's track is in Japan (`country.name_string_id` "japan") and its
+    /// `track_type` is point_to_point ([`drift_track`]).
+    pub japan: bool,
+    pub downhill: bool,
+}
+
+/// The player's drift scorer as 0x438C10 and 0x451A20 read it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DriftState {
+    /// Ratings reached (+0x20) and the combo-failed flag (+0x4C).
+    pub rating: i32,
+    pub failed: bool,
+    /// Banked points (+0x0C) and the points of the current drift (+0x10).
+    pub total: f32,
+    pub current: f32,
+    /// The combo multiplier (+0x18).
+    pub combo: i32,
+    /// Close drifts awarded (+0x48) [I: the original reads the awarded flag +0x45 and clears it;
+    /// the port leaves the scorer alone and watches the count, raised with the flag] and the
+    /// distance of the last (+0x60).
+    pub close_drifts: i32,
+    pub close_distance: f32,
+    /// The wrong-way measure (+0x50); `driftAngle` is its size × 90.
+    pub wrong_way: f32,
+    /// Cars with more banked points (0x6529F0).
+    pub ahead: usize,
+    /// The highest banked points of the field, the player among them (0x452120).
+    pub best_total: f32,
+}
+
+/// `isDriftInJapan` and `isDownhillDrift` of a route (0x451A20: track_model → track →
+/// country.name_string_id "japan" and track_type "point_to_point").
+pub fn drift_track(db: &grid_formats::database::Database, route: &str) -> Option<(bool, bool)> {
+    let parts: Vec<&str> = route.split('/').collect();
+    let [_, folder, file, layout] = parts[..] else { return None };
+    let model = db.table("track_model")?.rows().find(|m| {
+        let eq = |col: &str, v: &str| m.text(col).is_some_and(|t| t.eq_ignore_ascii_case(v));
+        eq("folder_string", folder) && eq("file_string", file) && eq("route_string", layout)
+    })?;
+    let row = |table: &str, id: Option<i32>| db.table(table)?.rows().find(|r| id.is_some() && r.int("id") == id);
+    let track = row("track", model.int("track_id"));
+    let country = track.and_then(|t| row("country", t.int("country_id")));
+    let japan = country.is_some_and(|c| c.text("name_string_id").is_some_and(|n| n.eq_ignore_ascii_case("japan")));
+    Some((japan, model.int("track_type_id") == Some(2)))
 }
 
 /// A contact the collision callback 0x430F50 accepts: its impulse is at least half the physical
@@ -1570,9 +1659,14 @@ pub struct RaceView {
     pub off_track: bool,
     /// The race interface's wrong-way flag (+0x18).
     pub wrong_way: bool,
-    /// The player's drift scorer (0x64DD50, drift races only): ratings reached (+0x20) and the
-    /// combo-failed flag (+0x4C).
-    pub drift: Option<(i32, bool)>,
+    /// The player's drift scorer (0x64DD50, drift races only).
+    pub drift: Option<DriftState>,
+    /// The player's place in its class, from 1 (race entry vf 0x10 + 1).
+    pub class_place: usize,
+    /// The time of day's hour in the Le Mans 24 Hours (0x451F25).
+    pub hour: Option<u32>,
+    /// The player's minor and major touge penalties in this run (0x631180).
+    pub touge_penalties: Option<[u32; 2]>,
     /// Part ids ([`part_id`]) the player's car lost this frame (0x9FF4F0 → 0x417D60).
     pub parts_lost: Vec<u32>,
     /// Car description byte +0xD4 (`isPlayerCarOpenCockpit`), read before the race: the player
@@ -1615,6 +1709,12 @@ pub struct CareerRace {
     pub race_wins: Option<u32>,
     /// `numEventWins` (race history +0x30, 0x60A960): the own career events the player won.
     pub event_wins: Option<u32>,
+    /// `numTougesRaced`, `numDriftsRaced` and `numOfDDRaced` (race history +0xFC…+0x110,
+    /// 0x60FD5E): the races of each kind before this one. `None` keeps the default.
+    pub discipline_races: Option<[u32; 3]>,
+    /// The race history's part of `terminalDamageCount` (+0x54): earlier races that ended in a
+    /// wreck [I: the original adds each race's count of wrecks; a career race here reports one].
+    pub wrecked_races: u32,
 }
 
 /// A car record (0x438C10) with the collector's time in position.
@@ -1648,6 +1748,19 @@ struct Record {
     /// +0x78 `lostCombo`: its combo-failed flag (0x4390F7), copied while the car has a scorer.
     drift_type: f32,
     lost_combo: bool,
+    /// +0x1C…+0x28 and +0x6C: the scorer's banked and current points, the last close drift's
+    /// distance, the angle and the drift place.
+    drift: DriftState,
+    /// +0x77: a close drift was awarded since the last refresh, and the count seen.
+    close: bool,
+    close_seen: Option<i32>,
+    /// +0x48 `maxDriftMultiplier`: the combo of the running drift; at its end +0x64
+    /// `numSingleDrifts` (combo 1) or +0x68 `numCombos` counts up.
+    combo: i32,
+    single_drifts: u32,
+    combos: u32,
+    /// +0x5C.
+    class_place: usize,
 }
 impl Record {
     /// 0x438C10. The previous position changes only when the position does.
@@ -1676,6 +1789,25 @@ impl Record {
         self.key.get_or_insert(e.key);
         self.team.get_or_insert(e.team);
         self.racing = e.racing;
+    }
+
+    /// 0x4390A7: the player's drift scorer; without a scorer the record keeps its values.
+    fn refresh_drift(&mut self, d: &DriftState) {
+        self.drift = *d;
+        self.drift_type = (d.rating - 1) as f32;
+        self.lost_combo = d.failed;
+        self.close = self.close_seen.is_some_and(|seen| d.close_drifts > seen);
+        self.close_seen = Some(d.close_drifts);
+        if d.current > 0. {
+            self.combo = d.combo;
+        } else if self.combo > 0 {
+            if self.combo == 1 {
+                self.single_drifts += 1;
+            } else {
+                self.combos += 1;
+            }
+            self.combo = 0;
+        }
     }
 }
 
@@ -1787,6 +1919,22 @@ pub struct Collector {
     /// Race history `numRaceWins`, `numEventWins` (0x418DA0, 0x418DB0).
     race_wins: Option<u32>,
     event_wins: Option<u32>,
+    discipline_races: Option<[u32; 3]>,
+    /// Block +0x7F, +0x54 and +0xB6F0: the head-to-head, the hour and the hour at the start.
+    head_to_head: bool,
+    hour: u32,
+    start_hour: u32,
+    /// Block +0x10, the highest banked drift points of the field.
+    ai_total: f32,
+    /// Block +0x38 and +0x82: `isDriftInJapan` and `isDownhillDrift`.
+    drift_track: (bool, bool),
+    /// Block +0x30/+0x2C and +0xB6F4/+0xB6F8: minor and major touge penalties, and those reported.
+    penalties: [u32; 2],
+    penalties_seen: [u32; 2],
+    /// +0xB458, +0xB734 and +0xB730.
+    wrecks: u32,
+    last_wrecked_driver: i32,
+    last_hit_driver: i32,
     /// The race's car monitor (`[game+0x2190]`, 0x9E9E80): the times the player's status word
     /// left 7 (+0x98) and last frame's "not 7" (+0x94).
     terminal_count: u32,
@@ -1895,6 +2043,17 @@ impl Default for Collector {
             damage_indicator: false,
             race_wins: None,
             event_wins: None,
+            discipline_races: None,
+            head_to_head: false,
+            hour: 0,
+            start_hour: 0,
+            ai_total: 0.,
+            drift_track: (false, false),
+            penalties: [0; 2],
+            penalties_seen: [0; 2],
+            wrecks: 0,
+            last_wrecked_driver: -1,
+            last_hit_driver: -1,
             terminal_count: 0,
             terminal_edge: false,
             terminal_damage_count: 0,
@@ -1998,6 +2157,13 @@ impl Collector {
         if !grid {
             self.enabled = true;
         }
+        self.hour = 0;
+        self.head_to_head = false;
+        self.ai_total = 0.;
+        self.drift_track = (false, false);
+        self.penalties = [0; 2];
+        self.last_hit_driver = -1;
+        self.last_wrecked_driver = -1;
         self.wrong_way = 0.;
         self.lost = Lost::default();
         // The block clear 0x468B30: `wonChampionship` starts at −1.
@@ -2006,6 +2172,8 @@ impl Collector {
             return;
         }
         self.one_two = -1;
+        self.penalties_seen = [0; 2];
+        self.start_hour = 0;
         self.body = 0.;
         self.sides = [0.; 4];
         self.best = 20;
@@ -2143,6 +2311,7 @@ impl Collector {
         self.counter = self.counter.wrapping_add(1);
         // Race block: refreshed every frame, but only on frames whose counter is not a multiple
         // of 5 once racing.
+        let was_racing = self.in_race;
         if !self.in_race || !self.counter.is_multiple_of(5) {
             self.in_race = v.started && !v.over;
             self.end_race = v.over;
@@ -2152,11 +2321,17 @@ impl Collector {
             self.clock = v.clock as f32;
             self.cars = v.entries.len() as u32;
             self.kind = v.kind;
+            self.hour = v.hour.unwrap_or(0);
+            self.head_to_head = v.career.as_ref().is_some_and(|c| c.head_to_head);
             self.track_laps = v.track_laps;
             self.teammate_number = v.teammate_number;
             if v.started {
                 self.block(v);
             }
+        }
+        // 0x4528D1: the hour at the green light, kept over a flashback.
+        if self.in_race && !was_racing && self.kind.le_mans && !self.flashback {
+            self.start_hour = self.hour;
         }
         let previous_position = self.player.position;
         let Some(&me) = v.entries.get(v.player) else { return };
@@ -2185,7 +2360,9 @@ impl Collector {
                     self.mate_hit_player |= o == v.player;
                 }
             } else {
-                // The car hit's own key driver (+0xB730, the other car's driver, has no getter).
+                // The car hit's own key driver, and `lastCollidedDriverID` (+0xB730): the driver
+                // of the car hit (0x431199 takes the entry index 0x4311E0 reads).
+                self.last_hit_driver = v.entries.get(c.car).map_or(0, |e| e.driver);
                 let n = self.key_of(c.car, v);
                 self.key_collision(n);
             }
@@ -2228,10 +2405,9 @@ impl Collector {
             self.one_two = v.career.as_ref().is_some_and(|c| c.one_two) as i32;
         }
         self.player.off_track = v.off_track;
-        // 0x4390F7: the scorer's state; without a scorer the record keeps its values.
-        if let Some((rating, failed)) = v.drift {
-            self.player.drift_type = (rating - 1) as f32;
-            self.player.lost_combo = failed;
+        self.player.class_place = v.class_place;
+        if let Some(d) = &v.drift {
+            self.player.refresh_drift(d);
         }
         self.car = v.car;
         self.best = self.best.min(me.position as u32);
@@ -2360,6 +2536,15 @@ impl Collector {
         let Some(e) = v.entries.get(i) else { return };
         if let Some(slot) = self.slots.get_mut(i) {
             slot.distance = e.progress.rem_euclid(1.) as f32;
+            // `numTermCarsAtOnce` (+0xB458) counts the wrecks one sweep over the cars finds
+            // before their terminal message has set the slot; `lastTermDriverID` (+0xB734).
+            if i == 0 {
+                self.wrecks = 0;
+            }
+            if e.terminal {
+                self.wrecks += u32::from(!slot.terminal);
+                self.last_wrecked_driver = e.driver;
+            }
             slot.terminal = e.terminal;
             // [I] `AInForcedRetire` from the race state +0x2E64 == 2: its writer is not traced;
             // the disqualification message sets it (0x417CB0).
@@ -2432,10 +2617,22 @@ impl Collector {
         self.damage_indicator = self.no_damage && v.damage_indicator;
         self.race_wins = c.and_then(|c| c.race_wins);
         self.event_wins = c.and_then(|c| c.event_wins);
+        self.discipline_races = c.and_then(|c| c.discipline_races);
+        // 0x4520A0: read in drift races once the race runs, then kept to the next clear.
+        if self.kind.drift {
+            self.drift_track = (self.kind.japan, self.kind.downhill);
+        }
+        // 0x452120: raised by every car's banked points, never lowered before the next clear.
+        if let Some(d) = v.drift {
+            self.ai_total = self.ai_total.max(d.best_total);
+        }
+        if let Some(counts) = v.touge_penalties {
+            self.penalties = counts;
+        }
         // 0x451DD7, every refresh in every mode: the profile history's count (+0x54 of
-        // `[game+0x22F0]`, past races) plus this race's car monitor. [I] The port keeps no
-        // history of past races' terminal damage (FIDELITY_BACKLOG row 311), so it adds 0.
-        self.terminal_damage_count = self.terminal_count;
+        // `[game+0x22F0]`, past races) plus this race's car monitor. [I] The port's history is
+        // the career's; other races add 0.
+        self.terminal_damage_count = self.terminal_count + c.map_or(0, |c| c.wrecked_races);
         if let Some(c) = c
             && c.final_race
             && !c.standing.is_empty()
@@ -2597,6 +2794,48 @@ impl Collector {
         p.flag(TeammateTyreBlown, self.mate_events[1]);
         p.flag(TeammateSpun, self.mate_events[2]);
         p.flag(TeammateRoll, self.mate_events[3]);
+        // The discipline events (§20).
+        p.flag(IsHeadToHead, self.head_to_head);
+        p.flag(Is24HourLeMans, k.le_mans_24);
+        p.set(PlayerPosInClass, self.player.class_place as f32);
+        // 0x419190: the hours since the start, around midnight.
+        p.set(HoursInRace, ((self.hour + 24 - self.start_hour) % 24) as f32);
+        p.flag(IsMidnightTouge, k.midnight_touge);
+        p.flag(PlayerOverTook, self.overtook > 0);
+        // 0x419120 and 0x419140 report a raised count once.
+        for (n, name) in [PenTougeMinorImpact, PenTougeMajorImpact].into_iter().enumerate() {
+            let raised = self.penalties[n] > self.penalties_seen[n];
+            if raised {
+                self.penalties_seen[n] = self.penalties[n];
+            }
+            p.flag(name, raised);
+        }
+        if let Some([touge, drift, derby]) = self.discipline_races {
+            p.set(NumTougesRaced, touge as f32);
+            p.set(NumDriftsRaced, drift as f32);
+            p.set(NumOfDdRaced, derby as f32);
+        }
+        // `urecoverableCar` (+0xB6FD) is only ever cleared. `driftCollision` (0x419430) compares
+        // with +0xB700, which 0x417ED0 zeroes after every refresh, so it never fires.
+        // `numPiledUpCars` restarts with every sweep over the cars and `pileUpTime` with it, so at
+        // 60 Hz the 0.5 s its message asks for is never reached. All four stay 0.
+        let d = &self.player.drift;
+        p.set(PlayerDriftPos, d.ahead as f32);
+        p.flag(HasCloseDrifted, self.player.close);
+        p.set(CloseDriftDist, d.close_distance);
+        p.set(TotalDriftPoints, d.total);
+        p.set(LastDriftPoints, d.current);
+        p.flag(IsDrifting, d.current > 0.);
+        p.set(DriftAngle, d.wrong_way.abs() * 90.);
+        p.set(NumSingleDrifts, self.player.single_drifts as f32);
+        p.set(NumCombos, self.player.combos as f32);
+        p.set(MaxDriftMultiplier, self.player.combo as f32);
+        p.flag(IsDriftInJapan, self.drift_track.0);
+        p.flag(IsDownhillDrift, self.drift_track.1);
+        p.set(AiTotalPoints, self.ai_total);
+        p.set(LastTermDriverId, self.last_wrecked_driver as f32);
+        p.set(LastCollidedDriverId, self.last_hit_driver as f32);
+        p.set(NumTermCarsAtOnce, self.wrecks as f32);
         for n in 1..=KEYS {
             let b = |v: bool| if v { 1. } else { 0. };
             // `Key19Collision` reads +0xB479, key 20's flag (getter 0x41B500).
@@ -2985,13 +3224,94 @@ mod tests {
         let mut v = racing(0.5);
         let p = c.update(&v, 0.1);
         assert_eq!((p.get(Param::CurrentDriftType), p.get(Param::LostCombo)), (0., 0.));
-        v.drift = Some((0, false));
+        let state = |rating, failed| Some(DriftState { rating, failed, ..Default::default() });
+        v.drift = state(0, false);
         assert_eq!(c.update(&v, 0.1).get(Param::CurrentDriftType), -1.);
-        v.drift = Some((3, true));
+        v.drift = state(3, true);
         let p = c.update(&v, 0.1);
         assert_eq!((p.get(Param::CurrentDriftType), p.get(Param::LostCombo)), (2., 1.));
         v.drift = None;
         assert_eq!(c.update(&v, 0.1).get(Param::CurrentDriftType), 2.);
+    }
+
+    /// The discipline parameters (§20): a drift's end counts a single drift or a combo, a close
+    /// drift is reported once, touge penalties once each, the hours from the start's hour.
+    #[test]
+    fn discipline_parameters_follow_their_sources() {
+        let mut c = Collector::default();
+        let mut v = racing(0.5);
+        v.kind = Kind { drift: true, japan: true, ..Default::default() };
+        let mut d = DriftState { current: 300., combo: 1, total: 50., ahead: 2, best_total: 900., wrong_way: -0.5, ..Default::default() };
+        v.drift = Some(d);
+        let p = c.update(&v, 0.1).clone();
+        let get = |n: Param| p.get(n);
+        assert_eq!((get(Param::IsDrifting), get(Param::MaxDriftMultiplier), get(Param::PlayerDriftPos)), (1., 1., 2.));
+        assert_eq!((get(Param::DriftAngle), get(Param::AiTotalPoints), get(Param::IsDriftInJapan)), (45., 900., 1.));
+        d.close_drifts = 1;
+        d.close_distance = 1.5;
+        v.drift = Some(d);
+        assert_eq!(c.update(&v, 0.1).get(Param::HasCloseDrifted), 1.);
+        d.current = 0.;
+        v.drift = Some(d);
+        let p = c.update(&v, 0.1);
+        assert_eq!((p.get(Param::HasCloseDrifted), p.get(Param::NumSingleDrifts), p.get(Param::NumCombos)), (0., 1., 0.));
+        for current in [100., 0.] {
+            d.current = current;
+            d.combo = 3;
+            v.drift = Some(d);
+            c.update(&v, 0.1);
+        }
+        let p = c.update(&v, 0.1);
+        assert_eq!((p.get(Param::NumSingleDrifts), p.get(Param::NumCombos), p.get(Param::MaxDriftMultiplier)), (1., 1., 0.));
+        // A flashback clears the record; the scorer's count is no new close drift.
+        c.flashback();
+        assert_eq!(c.update(&v, 0.1).get(Param::HasCloseDrifted), 0.);
+
+        let mut c = Collector::default();
+        let mut v = racing(0.5);
+        v.kind = Kind { touge: true, ..Default::default() };
+        v.touge_penalties = Some([1, 0]);
+        let mut raised = [0.; 2];
+        for _ in 0..20 {
+            let p = c.update(&v, 0.1);
+            raised[0] += p.get(Param::PenTougeMinorImpact);
+            raised[1] += p.get(Param::PenTougeMajorImpact);
+        }
+        assert_eq!(raised, [1., 0.]);
+
+        let mut c = Collector::default();
+        let mut v = racing(0.5);
+        v.kind = Kind { le_mans: true, le_mans_24: true, ..Default::default() };
+        v.class_place = 2;
+        v.hour = Some(15);
+        assert_eq!(c.update(&v, 0.1).get(Param::HoursInRace), 0.);
+        v.hour = Some(3);
+        c.flashback();
+        c.update(&v, 0.1);
+        let p = c.update(&v, 0.1);
+        assert_eq!((p.get(Param::HoursInRace), p.get(Param::PlayerPosInClass), p.get(Param::Is24HourLeMans)), (12., 2., 1.));
+    }
+
+    /// The driver of the car hit and of the last wreck, and the head-to-head flag.
+    #[test]
+    fn derby_drivers_and_the_head_to_head_are_named() {
+        let mut c = Collector::default();
+        let mut v = racing(0.5);
+        for (k, e) in v.entries.iter_mut().enumerate() {
+            e.driver = 547 + k as i32;
+        }
+        let p = c.update(&v, 0.1);
+        assert_eq!((p.get(Param::LastCollidedDriverId), p.get(Param::IsHeadToHead)), (-1., 0.));
+        v.contacts = vec![Contact { car: 2, other: Some(3) }];
+        v.career = Some(CareerRace { head_to_head: true, ..Default::default() });
+        let p = c.update(&v, 0.1);
+        assert_eq!((p.get(Param::LastCollidedDriverId), p.get(Param::IsHeadToHead)), (549., 1.));
+        v.contacts.clear();
+        v.entries[3].terminal = true;
+        for _ in 0..4 {
+            c.update(&v, 0.1);
+        }
+        assert_eq!(c.update(&v, 0.1).get(Param::LastTermDriverId), 550.);
     }
 
     #[test]
@@ -3113,6 +3433,9 @@ mod tests {
         c.restart();
         v.entries[0].terminal = false;
         assert_eq!(c.update(&v, 0.1).get(Param::TerminalDamageCount), 0.);
+        // Earlier wrecked career races count too (0x451DD7).
+        v.career = Some(CareerRace { wrecked_races: 2, ..Default::default() });
+        assert_eq!(c.update(&v, 0.1).get(Param::TerminalDamageCount), 2.);
     }
 
     #[test]
@@ -3558,6 +3881,143 @@ mod tests {
         assert!(!played.iter().any(|m| m == "dontWorryCarAhead"), "{played:?}");
     }
 
+    /// The lines a scripted race of `seconds` plays; `at` fills the view at each time.
+    fn scripted(seconds: f32, mut at: impl FnMut(f32, &mut RaceView)) -> Vec<String> {
+        let root = std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT");
+        let root = Path::new(&root);
+        let mut manager = Manager::new(std::sync::Arc::new(Rules::load(root).unwrap()), 1);
+        let mut collector = Collector::default();
+        // As the app opens them: 88 recordings differ from the bank's names in letter case.
+        let exists = |line: &Line| grid_formats::game_fs::is_file(line.path(root, "en"));
+        let (dt, mut t, mut ends, mut played) = (1. / 60., 0f32, 0f32, Vec::new());
+        while t < seconds {
+            let mut v = racing(f64::from(t) / 60.);
+            v.clock = f64::from(t);
+            v.entries[1..].iter_mut().for_each(|e| (e.ai, e.racing) = (true, true));
+            at(t, &mut v);
+            let params = collector.update(&v, dt).clone();
+            if let Some(line) = manager.frame(dt, &params, t < ends, false, &exists).play {
+                let bytes = grid_formats::game_fs::read(line.path(root, "en")).unwrap().len();
+                ends = t + bytes as f32 / 2. / LINE_RATE as f32;
+                println!("speech version=1 t={t:.1} message={} file={}", line.message, line.file);
+                played.push(line.message);
+            }
+            t += dt;
+        }
+        played
+    }
+
+    /// The shipped lines of the disciplines (§20) with the parameters the port gives them.
+    #[test]
+    #[ignore = "requires the purchased GRID installation (GRID_GAME_ROOT)"]
+    fn purchased_rules_play_the_discipline_lines() {
+        let has = |played: &[String], names: &[&str]| {
+            for name in names {
+                assert!(played.iter().any(|m| m == name), "{name}: {played:?}");
+            }
+        };
+        let place = |v: &mut RaceView, position: usize| {
+            let old = v.entries[0].position;
+            for e in &mut v.entries {
+                if e.position == position {
+                    e.position = old;
+                }
+            }
+            v.entries[0].position = position;
+        };
+        println!("== Le Mans 24 Hours");
+        let played = scripted(200., |t, v| {
+            v.kind = Kind { le_mans: true, le_mans_24: true, ..Default::default() };
+            v.class_place = if t < 80. { 2 } else { 1 };
+            v.hour = Some((15 + (t / 8.) as u32) % 24);
+        });
+        has(&played, &["leMans2nd", "leMans1st", "leMans6Hours", "leMans12Hours", "leMans18Hours"]);
+        println!("== a head-to-head, won and lost");
+        for (position, line) in [(1, "h2h_win"), (2, "h2h_lose")] {
+            let played = scripted(100., |t, v| {
+                v.entries.truncate(2);
+                v.entries[0].position = 2;
+                place(v, position);
+                v.entries[0].finished = t > 80.;
+                v.career = Some(CareerRace { head_to_head: true, race_wins: Some(3), ..Default::default() });
+            });
+            has(&played, &[line]);
+        }
+        println!("== Pro Touge: a minor and a major penalty");
+        let played = scripted(80., |t, v| {
+            v.entries.truncate(2);
+            v.entries[0].position = 2;
+            v.kind = Kind { touge: true, ..Default::default() };
+            v.touge_penalties = Some([u32::from(t > 20.), u32::from(t > 50.)]);
+        });
+        has(&played, &["tougeMinorImpact", "tougeMajorImpact"]);
+        println!("== a derby: cars 2 and 4 wrecked");
+        let played = scripted(120., |t, v| {
+            v.kind = Kind { derby: true, ..Default::default() };
+            // Eight cars, so no "three left" line is due with the wreck.
+            for k in 4..8 {
+                v.entries.push(Entry { ai: true, racing: true, ..entry(k + 1, k, 0.1) });
+            }
+            for (k, e) in v.entries.iter_mut().enumerate() {
+                e.driver = 548 + k as i32;
+            }
+            v.entries[1].terminal = t > 30.;
+            v.entries[3].terminal = t > 70.;
+        });
+        has(&played, &["bigAccident2"]);
+        for japan in [false, true] {
+            println!("== a drift event alone on the track, japan={japan}");
+            let played = scripted(150., |t, v| {
+                v.entries.truncate(1);
+                v.entries[0].position = 1;
+                v.entries[0].finished = t > 140.;
+                v.over = t > 140.;
+                v.kind = Kind { drift: true, japan, ..Default::default() };
+                let phase = t % 12.;
+                v.drift = Some(DriftState {
+                    rating: if phase < 6. { (phase / 2.) as i32 } else { 0 },
+                    failed: (30. ..30.1).contains(&t),
+                    current: if phase < 6. { phase * 400. } else { 0. },
+                    combo: if phase < 6. { 1 + (t / 40.) as i32 } else { 0 },
+                    total: (t / 12.).floor() * 3000.,
+                    wrong_way: 0.4,
+                    ..Default::default()
+                });
+            });
+            has(&played, if japan { &["driftPointsMsg1", "end"] } else { &["driftPointsMsg", "failCombo"] });
+        }
+        println!("== a Drift Battle in third place, then last");
+        let played = scripted(150., |t, v| {
+            place(v, if t < 90. { 3 } else { 4 });
+            v.kind = Kind { drift: true, drift_battle: true, ..Default::default() };
+            v.drift = Some(DriftState { ahead: 3, total: 4000., ..Default::default() });
+        });
+        has(&played, &["driftLast"]);
+    }
+
+    /// `isDriftInJapan` and `isDownhillDrift` from the shipped database.
+    #[test]
+    #[ignore = "requires the purchased GRID installation (GRID_GAME_ROOT)"]
+    fn purchased_drift_tracks() {
+        let root = std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT");
+        let db = crate::read_database(Path::new(&root)).unwrap();
+        let mut seen = Vec::new();
+        for m in db.table("track_model").unwrap().rows() {
+            let (Some(folder), Some(file), Some(layout)) = (m.text("folder_string"), m.text("file_string"), m.text("route_string")) else { continue };
+            let route = format!("tracks/{folder}/{file}/{layout}");
+            let (japan, downhill) = drift_track(&db, &route).unwrap();
+            seen.push((format!("{folder}/{file}/{layout}").to_lowercase(), japan, downhill));
+        }
+        println!("{seen:?}");
+        let of = |name: &str| seen.iter().find(|(n, ..)| n == name).map(|&(_, j, d)| (j, d));
+        assert_eq!(of("japan/haruna/route_4"), Some((true, true)));
+        assert_eq!(of("usa/washington/route_0"), Some((false, false)));
+        for id in 549..=565 {
+            let d = Identities::load(&db, &[Some(id)], None, false);
+            println!("{id} {:?}", d.entries[0]);
+        }
+    }
+
     /// `isPlayerCarOpenCockpit`: the nine carsetup rows with `openCockpit="true"`, and a closed car.
     #[test]
     #[ignore = "requires the purchased GRID installation (GRID_GAME_ROOT)"]
@@ -3587,7 +4047,8 @@ mod tests {
         assert_eq!(unknown, Vec::<String>::new());
         // The spoken events; ReactiveCrowd's messages have no lines (they excite the crowd).
         let slice: Vec<_> = rules.messages.iter().filter(|m| rules.events[m.event].on && !rules.events[m.event].trigger).collect();
-        assert_eq!(slice.len(), 881);
+        // Four Drift messages are nested in another message, which the reader skips.
+        assert_eq!(slice.len(), 1013);
         assert!(slice.iter().all(|m| m.speech.is_some()));
         let m = |n: &str| &rules.messages[rules.message(n).unwrap()];
         assert_eq!(m("keyDriver22Ahead3s").priority, 0);

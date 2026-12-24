@@ -206,6 +206,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1767](log/F1767.md) | 2026-12-24 | The pit engineer speaks in every discipline |
+| [F1766](log/F1766.md) | 2026-12-24 | Head-to-heads open on the staged pair |
 | [F1765](log/F1765.md) | 2026-12-24 | Crowd replay drawn only where spectators and the lamp read it |
 | [F1764](log/F1764.md) | 2026-12-24 | Wreck page, questions, career pages and Race Day in the menus' one look |
 | [F1763](log/F1763.md) | 2026-12-24 | A brake spin ends like the original's: driver and car checked against the recordings |
@@ -264,8 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1710](log/F1710.md) | 2026-12-23 | Crowd poses, crowd cards and rippling scenery do less work on the main thread |
 | [F1709](log/F1709.md) | 2026-12-22 | The car a career race introduces |
 | [F1708](log/F1708.md) | 2026-12-22 | Twenty contacts per collision pair (row 289) |
-| [F1707](log/F1707.md) | 2026-12-22 | Debris ignores the cars until clear of them for a second (row 309) |
-| [F1706](log/F1706.md) | 2026-12-23 | Barrier sweep on all race routes for the single car hull (row 531) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

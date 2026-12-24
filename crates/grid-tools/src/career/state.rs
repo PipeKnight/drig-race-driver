@@ -150,6 +150,10 @@ pub struct Career {
     pub game_completed: bool,
     pub races_won: i32,
     pub races_lost: i32,
+    /// Races the player ended with a wrecked car (race history +0x54, 0x60F950): earlier
+    /// wrecks for the race engineer's `terminalDamageCount`. [I] The original also counts
+    /// races outside the career.
+    pub wrecked_races: u32,
     /// Races driven per `track_model` (the per-layout record 0x4F8B30 +8,
     /// incremented after every race at 0x61017D) [V]: the race draw's key
     /// on a repeated event.
@@ -216,6 +220,7 @@ impl Career {
             game_completed: false,
             races_won: 0,
             races_lost: 0,
+            wrecked_races: 0,
             layout_races: BTreeMap::new(),
             ebay: super::ebay::Ebay::new(),
             leaderboards: Default::default(),

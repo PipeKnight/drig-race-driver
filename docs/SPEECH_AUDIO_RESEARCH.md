@@ -483,7 +483,8 @@ and the impulse.
   - against a car, +0xB43E = 1;
   - against the player, +0xB43F = 1.
 - Otherwise (an AI car): its own key driver number sets +0xB6EC and `KeynCollision`, and +0xB730
-  = the other car's driver id.
+  (`lastCollidedDriverID`) = its own driver id (corrected in F1767: 0x431199 passes the entry index
+  of the car hit).
 - Finally, if the car hit's entry index i is above 0, `AI(i+1)Collision` is set.
 
 **Per-car update 0x431200.** It handles one entry per frame (counter % entries) and skips entries
@@ -611,8 +612,10 @@ registered, including the ones that stay constant. An unregistered name would re
   `terminalDamRestart` / `terminalDamNoRestart` (`terminalDam` == 1, count > 1, once a race) need.
   [I] The car is taken as the player's, and whether Restart Race builds a new monitor is not
   established. Port: the collector counts the player's departures from 7 every frame, enabled or
-  not, keeps the count through flashbacks and starts again on a restart; the history part is 0
-  (FIDELITY_BACKLOG row 311).
+  not, keeps the count through flashbacks and starts again on a restart. The history part is the
+  career's count of races that ended in a wreck (`Career::wrecked_races`,
+  `[game] speech_wrecked_races`; row 311) [I: the original also counts races outside the career,
+  and every wreck of a race].
 - `newPersonalBest` and `newWorldRecord` (broadcast messages) have no sender in the port.
 
 ## 14. The port, part 2 step 3: accidents and AI events
@@ -839,7 +842,7 @@ publish.
 - `lappedDriver`: the player has just moved up the track order (`playerMovedTrackPos`) past a
   racing car one lap down, now 0.05 to 0.1 laps behind it and above 40 mph, with the player past
   0.1 of the lap.
-- LeMans `leMansCarBehind` reads the same parameters (Le Mans is not in the port's slice).
+- LeMans `leMansCarBehind` reads the same parameters (in the port since F1767, §20).
 
 **The port.**
 - `Entry::arc` and `Entry::racing`; the collector keeps the order, sorts it the same way every
@@ -976,3 +979,64 @@ except −1 at block +0x28, +0x34, +0x38, +0x3C, +0x44 and +0x48.
   and `the_international_head_to_head_is_the_final_career_event` (78 on, 73 off).
 - Render `local/speech-render/render-10` (`career`): `wonChampionshipFirstTime` at the finish
   instead of `playerWonTeam4` and `win`.
+
+## 20. The discipline events: Le Mans, Touge, Drift and Demolition Derby [O static]
+
+`SLICE` has every spoken race event of the file except IntroRace, whose race the port does not
+have. The parameters below are read by the getters the registration 0x45F590 names; the fields are
+collector offsets (race block +0x60, player record +0x10C).
+
+| Parameter | Getter | Field | Value |
+| --- | --- | --- | --- |
+| isHeadToHead | – | block +0x7F | the career event is a head-to-head (0x637930) |
+| isLeMans | 0x419160 | block +0x73 | the 24 Hours (mode vf 0x98), else the discipline is `Endurance` |
+| is24HourLeMans | 0x4191C0 | block +0x74 | mode vf 0x98 |
+| playerPosInClass | 0x418F80 | record +0x5C | class place + 1 (race entry vf 0x10) |
+| hoursInRace | 0x419190 | block +0x54, +0xB6F0 | (hour − hour at the green light + 24) % 24; the hour is the day fraction × 24 (0x451F25); the start's hour is taken when the race begins and kept over a flashback (0x4528D1) |
+| isMidnightTouge | 0x4190F0 | block +0x7A | competition format 6 |
+| penTougeMinorImpact, penTougeMajorImpact | 0x419120, 0x419140 | block +0x30, +0x2C; +0xB6F4, +0xB6F8 | 1 once when the player's count of the running leg rises (0x631180) |
+| playerOverTook | 0x4187B0 | +0xB418 | `carsPlayerOverTook` > 0 |
+| numTougesRaced, numDriftsRaced, numOfDDRaced | 0x4190D0, 0x419220, 0x419490 | block +0x60…+0x68 | race history counts by format: +0xFC midnight and +0x110 pro touge; +0x104, +0x108, +0x10C the drift formats; +0x100 derby (0x60FD5E) |
+| totalDriftPoints, lastDriftPoints | 0x4193D0, 0x4193C0 | record +0x1C, +0x20 | scorer +0x0C, +0x10 |
+| closeDriftDist, driftAngle | 0x419340, 0x419300 | record +0x24, +0x28 | scorer +0x60; its wrong-way measure +0x50 × 90 |
+| isDrifting | 0x4192D0 | record +0x72 | the current drift has points |
+| hasCloseDrifted | 0x419350 | record +0x77 | scorer +0x45, cleared by the read |
+| maxDriftMultiplier | 0x4193F0 | record +0x48 | scorer +0x18 while drifting; at the drift's end 1 counts `numSingleDrifts` (+0x64), more `numCombos` (+0x68) |
+| playerDriftPos | 0x419310 | record +0x6C | cars with more banked points (0x6529F0), so 0 for the best |
+| AITotalPoints | 0x419330 | block +0x10 | the highest banked points of any car, the player among them |
+| isDriftInJapan, isDownhillDrift | 0x4192A0, 0x419460 | block +0x38, +0x82 | the track's country and track type; set once the race runs |
+| lastTermDriverID | 0x419080 | +0xB734 | the driver of the last wreck the per-car update passed |
+| lastCollidedDriverID | 0x419090 | +0xB730 | the driver of the AI car hit last (§10) |
+| numTermCarsAtOnce | 0x418B10 | +0xB458 | wrecks new to one sweep over the cars |
+
+**What cannot play in the original.**
+- `urecoverableCar` (+0xB6FD) has no writer but the clears: `tougeOffTrack` is dead.
+- `driftCollision` (0x419430) compares the time since the last collision with +0xB700, which
+  0x417ED0 zeroes after every refresh: `driftGenCrash` is dead.
+- `numPiledUpCars` restarts with every sweep over the cars and 0x452F87 zeroes `pileUpTime` with it.
+  `bigPileUp` asks for 0.5 s, longer than a sweep at any playable frame rate: dead.
+- `onStartingGrid` is set only by a restart of a running race (§5), so `leMansIntroLMS`,
+  `midnightFirst`, `driftFirst` and `ddFirst` need a restart. `introgrid` also needs
+  `isDriftInJapan`, which that restart clears.
+- `numTermCarsAtOnce`: the terminal message sets the slot before the sweep sees the wreck [I: when
+  the message arrives first], so `accidentMoreThan2` is rare or dead.
+
+- Four messages of `DriftRaceJap` (`driftLessThan1m`, `driftBadAngle`, `driftClippedGrass`,
+  `moreThan2Drifts`) are nested inside `multiplyDrift50` in the file. The port reads the messages
+  of a group only [I: as the original's reader].
+
+**The port.**
+- `speech::DriftState`, `Kind`, `drift_track` and `RaceView::{class_place, hour, touge_penalties}`.
+  The drift scorer is not written: the port watches its close-drift count.
+- `isLeMans` was set for every race on the Sarthe route; it now needs the 24 Hours or a Le Mans
+  Series race. Midnight Touge was treated as a normal race and now counts as a touge.
+- `isHeadToHead` was registered and never set. With it a head-to-head ends with `h2h_win` or
+  `h2h_lose`, and the lines of a full field stay silent.
+- A Drift GP and a Freestyle drift have no opponents in the port's world; the engineer now speaks
+  there too, from one entry (`solo_view`). [I] The race place of a car alone is taken as the first.
+- The career writes `[game] speech_discipline_races` from its finished events; other races keep 1
+  [AUTHORED], so the first-time lines stay silent there.
+
+**Checks.** `purchased_rules_play_the_discipline_lines` plays the shipped rules through scripted
+races of each kind, `purchased_drift_tracks` reads the tracks, and two unit tests cover the
+counters.

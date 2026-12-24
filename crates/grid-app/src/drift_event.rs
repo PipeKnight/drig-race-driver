@@ -144,6 +144,28 @@ impl DriftEvent {
         self.last_tick = tick;
     }
 
+    /// The lone car's standings along the line (a Drift GP, from its first tick).
+    pub(crate) fn run(&self) -> Option<&grid_tools::race::Standings> {
+        self.solo.as_ref().map(|solo| &solo.standings)
+    }
+
+    /// The player's scorer and its place in the field for the race engineer.
+    pub(crate) fn speech_state(&self) -> Option<grid_tools::speech::DriftState> {
+        let s = &self.entries.first()?.scorer;
+        Some(grid_tools::speech::DriftState {
+            rating: s.rating as i32,
+            failed: s.combo_failed,
+            total: s.total,
+            current: s.current,
+            combo: s.combo,
+            close_drifts: s.close_drifts,
+            close_distance: s.last_close_distance,
+            wrong_way: s.wrong_way,
+            ahead: self.entries[1..].iter().filter(|e| e.scorer.total > s.total).count(),
+            best_total: self.entries.iter().map(|e| e.scorer.total).fold(0., f32::max),
+        })
+    }
+
     /// Scorers for a Flashback checkpoint (docs/FLASHBACK.md).
     pub fn checkpoint(&self) -> (Vec<Entry>, u64, u64) {
         (self.entries.clone(), self.segment, self.last_tick)

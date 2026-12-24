@@ -552,7 +552,9 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   - driver offer → `driver_offer_decision_maker`: position, beat-team and
     finish-competition offers use the discipline decision; top-speed and
     time-trial offers take the intro; an invalid offer takes none;
-  - head-to-head → the drift intro; intro mode → the race without the camera.
+  - head-to-head → the drift intro (`StateRaceIntroDrift` with the player and the rival staged on
+    the type-5 pair, 0x5A1F22 → 0x5C54D0; in the port since F1766); intro mode → the race
+    without the camera.
   `race_intro` links `complete` → `pan_frame_delay`, `loop` → `restart_race`, and
   `force_exit`.
 - **Which car, and why** (`0x6B9AD0`, `0x6AEB50`) [D]. A race fills up to 14
@@ -1079,6 +1081,7 @@ choose different lead-ins:
 
 | Discipline | Installed lead-in before the common hand-off |
 |---|---|
+| Career head-to-head | `race_intro_drift` over the player and the rival on the drift intro grid, with the line `Ravenwest_H2H`. |
 | Drift Battle | Ordinary offline branch skips the intro; Career head-to-head can branch earlier to the drift scene. |
 | Drift GP | `StateDriftGPPreResults` stages a separate pair on `grid_drift_intro` before `race_intro_drift`, then restores the standing grid. |
 | Touge | Pro round 1 uses `race_intro_drift` over the occupied standing pair; Pro round 2 skips it. Midnight also uses `race_intro_drift`, with its own reveal selection. |

@@ -22,6 +22,9 @@ enum Driver {
     Pursuit(PursuitDriver),
 }
 
+/// A `GRID_CONTROL_REPLAY` row: the car's controls, and its torque factor and four grips.
+type Replayed = (Option<Controls>, Option<(f32, [f32; 4])>);
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let route = match args.iter().position(|a| a == "--route") {
@@ -594,7 +597,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // replace those cars' controls on those ticks. Five more columns, torque
     // factor and grip RL RR FL FR, also replace the race manager's outputs.
     // `-` as the throttle keeps the driver's own controls on that tick.
-    let control_replay: HashMap<(u64, usize), (Option<Controls>, Option<(f32, [f32; 4])>)> =
+    let control_replay: HashMap<(u64, usize), Replayed> =
         match std::env::var("GRID_CONTROL_REPLAY") {
             Ok(path) => {
                 let mut replay = std::collections::HashMap::new();
