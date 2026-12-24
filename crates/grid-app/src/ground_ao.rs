@@ -385,7 +385,7 @@ fn update(
                 continue;
             };
             (
-                car.pose.to_mat4(),
+                car.drawn_pose(),
                 car.deformation.as_ref().map_or(u32::MAX, |d| d.wheel_fade),
             )
         } else {

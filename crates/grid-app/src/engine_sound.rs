@@ -919,7 +919,7 @@ fn update(
     // Live cars are heard where they are drawn this frame (the interpolated pose the camera
     // follows), not at their last tick (row 154).
     let shown_pose = |car: usize, live: [f32; 16]| match replayed {
-        Some(cars) => cars.get(car).map_or(live, |c| c.pose.to_mat4().to_cols_array()),
+        Some(cars) => cars.get(car).map_or(live, |c| c.drawn_pose().to_cols_array()),
         None => driving.shown_pose(car).map_or(live, |m| m.to_cols_array()),
     };
     let ear = listening.ear(&shown_pose(0, driving.runtime.pose()));

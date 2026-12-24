@@ -132,8 +132,48 @@ pub struct WheelPose {
     pub displacement: f32,
     pub steering: [f32; 2],
     pub phase: f32,
+    /// Sideways shift of the centre and lean of the drawn wheel about the
+    /// car's length ([`WheelLook`]); 0 in the physical pose.
+    pub shift: f32,
+    pub camber: f32,
     pub deformation_translation: [f32; 3],
     pub deformation_orientation: [[f32; 4]; 4],
+}
+
+/// How far a car lets a drawn wheel follow its suspension (0x9FA6E0, read
+/// from the car's `.csv`; the physics uses none of it). Travel is positive
+/// when the wheel comes up into its arch.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WheelLook {
+    /// The highest drawn travel (car +0x1F84 front, +0x1F88 rear).
+    pub limit: f32,
+    /// Per direction of travel, up and down (car +0x12EC.. front, +0x1304..
+    /// rear): the way inwards per metre and per square metre, and the lean
+    /// (rad) per metre.
+    pub up: [f32; 3],
+    pub down: [f32; 3],
+    /// The lean at no travel (wheel +0xEC with car +0x1320 front, +0x131C
+    /// rear); negative leans the top inwards.
+    pub camber: f32,
+}
+
+impl Default for WheelLook {
+    /// A wheel that follows its suspension upright.
+    fn default() -> Self {
+        Self { limit: f32::MAX, up: [0.; 3], down: [0.; 3], camber: 0. }
+    }
+}
+
+impl WheelLook {
+    /// The drawn travel, sideways shift and lean of a wheel at `x` (left is
+    /// positive) with the travel `travel`.
+    pub fn place(&self, x: f32, travel: f32) -> (f32, f32, f32) {
+        let travel = travel.min(self.limit);
+        let [way, square, lean] = if travel < 0. { self.down } else { self.up };
+        let inwards = travel.abs() * way + travel * travel * square;
+        let camber = self.camber - lean * travel;
+        if x >= 0. { (travel, -inwards, -camber) } else { (travel, inwards, camber) }
+    }
 }
 
 fn read(root: &Path, relative: &str, bound: u64) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
@@ -164,6 +204,62 @@ fn accumulate_dirt(old: f32, delta: f32, vehicle: &[u32], rate: impl Fn(u32) -> 
         }
     }
     (old + (total * 0.25) * delta).clamp(0., 1.)
+}
+
+/// The 911's rear wheels, by hand from 0x9FA6E0: 5 cm at most, half of the
+/// travel inwards on either side, and the top leans in.
+#[test]
+fn a_drawn_wheel_stops_at_its_limit_and_goes_inwards() {
+    let look = WheelLook { limit: 0.05, up: [0.5, 0.2, 0.5], down: [0.3, 0., 0.1], camber: -0.02 };
+    let near = |a: (f32, f32, f32), b: (f32, f32, f32)| {
+        (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6 && (a.2 - b.2).abs() < 1e-6
+    };
+    assert!(near(look.place(0.8, 0.12), (0.05, -0.0255, 0.045)), "{:?}", look.place(0.8, 0.12));
+    assert!(near(look.place(-0.8, 0.12), (0.05, 0.0255, -0.045)));
+    assert!(near(look.place(0.8, -0.1), (-0.1, -0.03, 0.01)), "{:?}", look.place(0.8, -0.1));
+    assert!(near(WheelLook::default().place(0.8, 0.12), (0.12, 0., 0.)));
+}
+
+/// The words the look is read from are the car's own: the 911 stops at 5 cm
+/// on both axles, the Zonda at 6 and 10 cm, a Lacetti (0 in its table) not at
+/// all; and no car's wheel goes outwards.
+#[test]
+#[ignore = "requires GRID_GAME_ROOT purchased source"]
+fn every_car_draws_its_wheels_by_its_own_table() {
+    std::thread::Builder::new().stack_size(64 << 20).spawn(drawn_wheels_of_every_car).unwrap().join().unwrap();
+}
+
+#[cfg(test)]
+fn drawn_wheels_of_every_car() {
+    let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+    let route = crate::route::Route::default();
+    for stem in crate::series::RACEABLE {
+        let car = crate::car::Car::new(stem).unwrap();
+        let mut runtime = Runtime::load(&root, &route, &car, "slot_00", 200679).unwrap();
+        let looks: [WheelLook; 4] = std::array::from_fn(|i| runtime.wheel_look(i));
+        assert_eq!((looks[0], looks[2]), (looks[1], looks[3]), "{stem}: left as right");
+        let limits = (looks[2].limit, looks[0].limit);
+        match stem {
+            "911" => assert_eq!(limits, (0.05, 0.05)),
+            "zon" => assert_eq!(limits, (0.06, 0.1)),
+            "lac" => assert_eq!(limits, (1000., 1000.)),
+            _ => assert!(limits.0 > 0. && limits.1 > 0., "{stem} {limits:?}"),
+        }
+        for look in looks {
+            let (_, shift, _) = look.place(1., 0.04);
+            assert!((-0.06..=0.).contains(&shift), "{stem} {look:?}");
+            assert!((-0.2..=0.05).contains(&(look.camber - look.up[2] * 0.04)), "{stem} {look:?}");
+        }
+        for _ in 0..50 {
+            runtime.tick(Controls { throttle: 0., brake: 1., steering: 0., handbrake: true }).unwrap();
+        }
+        for (drawn, physical) in runtime.drawn_wheels().iter().zip(runtime.wheels()) {
+            // Standing still, the drawn wheel stays where the road is.
+            let lifted = drawn.displacement - physical.displacement.min(runtime.wheel_look(0).limit);
+            assert!(lifted.abs() < 0.03, "{stem} {} {}", drawn.displacement, physical.displacement);
+            assert_eq!((physical.shift, physical.camber), (0., 0.));
+        }
+    }
 }
 
 #[test]
@@ -414,6 +510,8 @@ impl Runtime {
                 displacement: f(w + 0x40).min(f(w + 0x4c)),
                 steering: [f(w + 0x20), f(w + 0x24)],
                 phase: f(w + 0x110),
+                shift: 0.,
+                camber: 0.,
                 deformation_translation: std::array::from_fn(|a| {
                     if self.deformation_enabled {
                         f(0x1650 + i * 16 + a * 4)
@@ -434,6 +532,61 @@ impl Runtime {
                 }),
             }
         })
+    }
+
+    /// The drawn placement of wheel `i` (0x9FA6E0).
+    pub fn wheel_look(&self, i: usize) -> WheelLook {
+        let b = &self.state.car.owner.vehicle;
+        let f = |o: usize| f32::from_bits(b[o / 4]);
+        let front = f(0x1990 + i * 0x150 + 8) > 0.;
+        let row = |o: usize| [f(o), f(o + 4), f(o + 8)];
+        let (limit, curves, camber) = if front { (0x1f84, 0x12ec, 0x1320) } else { (0x1f88, 0x1304, 0x131c) };
+        let look = WheelLook {
+            limit: f(limit),
+            up: row(curves),
+            down: row(curves + 12),
+            camber: f(0x1990 + i * 0x150 + 0xec) + f(camber),
+        };
+        let words = look.up.iter().chain(&look.down).chain([&look.limit, &look.camber]);
+        if words.into_iter().all(|v| v.is_finite()) { look } else { WheelLook::default() }
+    }
+
+    /// The travel at which each drawn wheel stands on its road (0x9FA6E0):
+    /// the physical one with the floor lift (wheel +0x40, +0x44) less the way
+    /// that the drawn body's sway (car +0x10) moves the wheel's anchor along
+    /// the body's up axis.
+    pub fn road_travel(&self) -> [f32; 4] {
+        let b = &self.state.car.owner.vehicle;
+        let f = |o: usize| f32::from_bits(b[o / 4]);
+        let pose = self.pose();
+        let turn = |v: [f32; 3], m: &dyn Fn(usize, usize) -> f32| -> [f32; 3] {
+            std::array::from_fn(|c| v[0] * m(0, c) + v[1] * m(1, c) + v[2] * m(2, c))
+        };
+        // As the camera's model frame: rows that are no rotation turn nothing.
+        let rigid = (0..3).all(|r| {
+            let length: f32 = (0..3).map(|c| f(0x10 + r * 16 + c * 4).powi(2)).sum();
+            (length - 1.).abs() < 1e-3
+        });
+        std::array::from_fn(|i| {
+            let w = 0x1990 + i * 0x150;
+            let at = turn([f(w), f(w + 4), f(w + 8)], &|r, c| pose[r * 4 + c]);
+            let swayed = turn(at, &|r, c| f(0x10 + r * 16 + c * 4));
+            let sway: f32 = (0..3).map(|c| (swayed[c] - at[c]) * pose[4 + c]).sum();
+            f(w + 0x40) + f(w + 0x44) - if rigid { sway } else { 0. }
+        })
+    }
+
+    /// The wheels as the original draws them (0x9FA6E0): on the road
+    /// ([`Self::road_travel`]), placed by the car's [`WheelLook`]. For
+    /// drawing only; tyre marks, smoke and the physics keep [`Self::wheels`].
+    pub fn drawn_wheels(&self) -> [WheelPose; 4] {
+        let travel = self.road_travel();
+        let mut wheels = self.wheels();
+        for (i, wheel) in wheels.iter_mut().enumerate() {
+            (wheel.displacement, wheel.shift, wheel.camber) =
+                self.wheel_look(i).place(wheel.anchor[0], travel[i]);
+        }
+        wheels
     }
 
     /// Load purchased source files directly. The selected assisted automatic

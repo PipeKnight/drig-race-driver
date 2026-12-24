@@ -773,6 +773,7 @@ mod tests {
             tick: 0,
             cars: vec![frame::Car {
                 pose: replay_pose,
+                sway: [0., 1., 0., 0.],
                 velocity: Vec3::X * 10.,
                 wheels: [frame::Wheel::default(); 4],
                 geometry: [frame::WheelGeometry {
@@ -780,6 +781,7 @@ mod tests {
                     axis: [0., 1., 0.],
                     deformation_translation: [0.; 3],
                     deformation_orientation: Mat4::IDENTITY.to_cols_array_2d(),
+                    look: Default::default(),
                 }; 4],
                 deformation: None,
                 lost: [None; 4],

@@ -12,8 +12,10 @@ fn phase(physical: f32, radians_per_second: f32, remainder: f32) -> f32 {
     physical + radians_per_second * remainder.clamp(0., DELTA)
 }
 
+/// The wheels as drawn ([`Runtime::drawn_wheels`]), their spin carried on
+/// into the open fixed step.
 pub fn wheels(runtime: &Runtime, remainder: f32) -> [WheelPose; 4] {
-    let mut wheels = runtime.wheels();
+    let mut wheels = runtime.drawn_wheels();
     if runtime.ticks == 0 {
         return wheels;
     }
@@ -136,6 +138,8 @@ mod tests {
                 displacement: 0.,
                 steering: [1., 0.],
                 phase: 0.,
+                shift: 0.,
+                camber: 0.,
                 deformation_translation: [0.; 3],
                 deformation_orientation: bevy::prelude::Mat4::IDENTITY.to_cols_array_2d(),
             });

@@ -250,6 +250,7 @@ fn live(app: &App) -> Live {
             .iter()
             .map(|c| {
                 let pose = Mat4::from_cols_array(&c.pose());
+                let pose = crate::camera::drawn_frame(pose, crate::camera::chassis(c));
                 let motion =
                     crate::wheel_presentation::wheels(c, 0.).map(crate::wheel_motion);
                 std::array::from_fn(|k| pose * motion[k])
@@ -287,9 +288,15 @@ fn check(app: &mut App, lives: &[Live]) {
             assert_eq!(car.pose.to_mat4().to_cols_array(), pose, "tick {} car {i}", l.tick);
             assert_eq!(car.velocity.to_array(), l.velocities[i]);
             for k in 0..4 {
-                let replayed =
-                    car.pose.to_mat4() * wheel_motion(&car.wheels[k], &car.geometry[k]);
-                assert_eq!(replayed, l.wheels[i][k], "tick {} car {i} wheel {k}", l.tick);
+                // As the race drew it, sway and lift of the body included: the
+                // sway is kept as its up axis, so not to the last bit.
+                let replayed = car.drawn_pose() * wheel_motion(&car.wheels[k], &car.geometry[k]);
+                let live = l.wheels[i][k];
+                assert!(
+                    replayed.abs_diff_eq(live, 1e-3),
+                    "tick {} car {i} wheel {k}: {replayed} live {live}",
+                    l.tick
+                );
             }
             // The replayed effects read the race's own inputs
             // (crate::replay_effects).

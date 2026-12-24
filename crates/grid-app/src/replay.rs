@@ -969,7 +969,7 @@ fn terminal_start(oldest: f64, end: f64, wreck: f64) -> f64 {
 
 fn car(runtime: &Runtime, lost: impl Fn(usize) -> Option<Mat4>, parts: Vec<frame::Part>) -> Car {
     let v = runtime.velocity();
-    let wheels = runtime.wheels();
+    let (wheels, road) = (runtime.wheels(), runtime.road_travel());
     let deformation = runtime
         .deformation_enabled
         .then(|| grid_tools::body_deformation::Field::read(&runtime.state.car.owner.vehicle).ok())
@@ -984,18 +984,21 @@ fn car(runtime: &Runtime, lost: impl Fn(usize) -> Option<Mat4>, parts: Vec<frame
         });
     Car {
         pose: Pose::from_mat4(Mat4::from_cols_array(&runtime.pose())),
+        sway: frame::sway(runtime),
         velocity: Vec3::new(v[0], v[1], v[2]),
         wheels: std::array::from_fn(|k| Wheel {
             displacement: wheels[k].displacement,
             steering: wheels[k].steering,
             phase: wheels[k].phase,
             spin: crate::wheel_presentation::angular_speed(runtime, k),
+            road: road[k],
         }),
         geometry: std::array::from_fn(|k| WheelGeometry {
             anchor: wheels[k].anchor,
             axis: wheels[k].axis,
             deformation_translation: wheels[k].deformation_translation,
             deformation_orientation: wheels[k].deformation_orientation,
+            look: runtime.wheel_look(k),
         }),
         deformation,
         lost: std::array::from_fn(|k| lost(k).map(Pose::from_mat4)),
@@ -1084,12 +1087,15 @@ fn caliper_motion(wheel: &Wheel, geometry: &WheelGeometry) -> Mat4 {
 
 /// The live presentation's wheel transform from a replayed wheel.
 pub fn wheel_motion(wheel: &Wheel, geometry: &WheelGeometry) -> Mat4 {
+    let (displacement, shift, camber) = geometry.look.place(geometry.anchor[0], wheel.road);
     crate::wheel_motion(grid_tools::source_vehicle::WheelPose {
         anchor: geometry.anchor,
         axis: geometry.axis,
-        displacement: wheel.displacement,
+        displacement,
         steering: wheel.steering,
         phase: wheel.phase,
+        shift,
+        camber,
         deformation_translation: geometry.deformation_translation,
         deformation_orientation: geometry.deformation_orientation,
     })
@@ -1515,7 +1521,7 @@ pub fn frame_camera(
                 return;
             };
             session.audio_camera = Some(crate::camera::rig_audio_camera(&views.0[index].rig));
-            let sample = crate::camera::Sample::moving(car.pose.to_mat4(), car.velocity, shown.tick, 0);
+            let sample = crate::camera::Sample::moving(car.drawn_pose(), car.velocity, shown.tick, 0);
             let shot = crate::camera::shot(&views.0[index].rig, &mut session.history, &sample, dt, crate::camera::Look::default(), |o| o);
             let fov = cameras.as_ref().map_or(shot.fov, |c| c.fov.apply(views.fov_group(index), shot.fov));
             (shot.eye, shot.rotation, fov, shot.near, None)
@@ -1538,7 +1544,7 @@ pub fn frame_camera(
 pub(crate) fn drawn_pose(replay: Option<&Replay>, driving: &crate::Driving, car: usize) -> Option<Mat4> {
     replay
         .and_then(|r| r.session.as_ref()?.shown.as_ref()?.cars.get(car))
-        .map(|c| c.pose.to_mat4())
+        .map(|c| c.drawn_pose())
         .or_else(|| driving.shown_pose(car))
 }
 
@@ -1726,7 +1732,7 @@ pub fn present(
     // replayed body, from where the live car is drawn.
     let live_pose = |car: usize| driving.shown_pose(car);
     if let (Some(car), Some(live)) = (shown.cars.first(), live_pose(0)) {
-        let pose = car.pose.to_mat4();
+        let pose = car.drawn_pose();
         for (part, mut transform, entity, caliper) in &mut parts {
             let world = damage.as_ref().is_some_and(|d| d.placed_in_world(entity));
             if let Some(t) = part_transform(pose, live, &transform, part.rest, (part.wheel, caliper), part.lost_with_wheel, car, world) {
@@ -1739,7 +1745,7 @@ pub fn present(
             continue;
         };
         let world = damage.as_ref().is_some_and(|d| d.placed_in_world(entity));
-        if let Some(t) = part_transform(car.pose.to_mat4(), live, &transform, part.rest, (part.wheel, caliper), part.lost_with_wheel, car, world) {
+        if let Some(t) = part_transform(car.drawn_pose(), live, &transform, part.rest, (part.wheel, caliper), part.lost_with_wheel, car, world) {
             *transform = t;
         }
     }

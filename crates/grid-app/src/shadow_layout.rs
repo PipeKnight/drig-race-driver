@@ -303,7 +303,7 @@ impl CarFitInputs<'_> {
             .and_then(|r| r.session.as_ref())
             .and_then(|s| s.shown.as_ref())
             .and_then(|s| s.cars.first())
-            .map(|car| car.pose.to_mat4());
+            .map(|car| car.drawn_pose());
         let pose = replay_pose.or_else(|| {
             self.driving.as_deref().map(|driving| {
                 driving.shown_pose(0).unwrap_or_else(|| Mat4::from_cols_array(&driving.runtime.pose()))

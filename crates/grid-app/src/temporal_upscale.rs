@@ -173,7 +173,8 @@ fn wheels(poses: &[WheelPose; 4], ground: &[crate::wheel_ground::Wheel; 4]) -> (
         let pose = &poses[k];
         let centre = Vec3::from_array(pose.anchor)
             + Vec3::from_array(pose.deformation_translation)
-            + Vec3::from_array(pose.axis) * pose.displacement;
+            + Vec3::from_array(pose.axis) * pose.displacement
+            + Vec3::X * pose.shift;
         centre.extend(ground[k].radius)
     });
     (places, Vec4::from_array(tread.map(|speed| (speed / LOOSE_TREAD).min(1.))))
@@ -264,7 +265,7 @@ fn update(
             k => d.opponents.as_ref()?.multi.cars.get(k),
         });
         if let (Some(runtime), Some(ground)) = (runtime, ground.as_ref().and_then(|g| g.cars.get(k))) {
-            (slot.wheels, slot.spin) = wheels(&runtime.wheels(), ground);
+            (slot.wheels, slot.spin) = wheels(&runtime.drawn_wheels(), ground);
         }
     }
     history.panes.clear();
@@ -647,6 +648,8 @@ mod tests {
             displacement: 0.05,
             steering: [1., 0.],
             phase: 0.,
+            shift: 0.,
+            camber: 0.,
             deformation_translation: [0.; 3],
             deformation_orientation: Mat4::IDENTITY.to_cols_array_2d(),
         };

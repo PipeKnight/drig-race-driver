@@ -1037,7 +1037,9 @@ fn reading(runtime: &grid_tools::source_vehicle::Runtime) -> Reading {
     let f = |o: usize| f32::from_bits(owner.vehicle[o / 4]);
     let v = runtime.velocity();
     let pose = Mat4::from_cols_array(&runtime.pose());
-    let wheels = crate::wheel_presentation::wheels(runtime, 0.);
+    // The physical pose: a lost wheel's body starts from it
+    // (`Runtime::spawn_lost_wheels`), and its parts hang on that body.
+    let wheels = runtime.wheels();
     let anchors = wheels.map(|w| Vec3::from_array(w.anchor));
     let wheel_frames = wheels.map(|w| pose * crate::wheel_motion(w));
     let caliper_frames = wheels.map(|w| pose * crate::caliper_motion(w));
@@ -1793,7 +1795,7 @@ fn present(
         for (index, window) in new_shards {
             // A replayed window bursts at the replayed car.
             let shown = replayed.and_then(|s| s.cars.get(index));
-            let pose = shown.map_or(poses[index], |c| c.pose.to_mat4());
+            let pose = shown.map_or(poses[index], |c| c.drawn_pose());
             let velocity = shown.map_or_else(|| damage.cars[index].velocity.unwrap_or_default(), |c| c.velocity);
             let m = damage.car_model.get(index).copied().unwrap_or(0);
             for (k, (point, normal)) in damage.models[m]

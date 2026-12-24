@@ -49,10 +49,22 @@ fn interpolate(b: &[u32], base: usize, phase: f32) -> f32 {
     (1. - fraction) * f(b, base + index * 4) + f(b, base + ((index + 1) % 60) * 4) * fraction
 }
 
+/// The three turning rows of the chassis matrix (body +0x10..+0x3F) of a body
+/// whose up axis is the unit vector `normal` (0x67C200).
+#[allow(clippy::neg_multiply)] // The original's operation, bit for bit.
+pub fn rows(normal: [f32; 4]) -> Result<[[f32; 4]; 3], Error> {
+    let mut side = norm(cross(normal, [0., 0., 1., 0.]))?;
+    let forward = cross(side, normal);
+    if side[0] < 0. {
+        side = side.map(|x| -1. * x);
+    }
+    Ok([side, normal, forward])
+}
+
 /// Execute the whole selected chassis-motion path on a copy, then commit.
 /// Phase 60 is intentionally retained: the original subtracts only above 60
 /// and its first index may therefore read the adjacent owned word.
-#[allow(clippy::assign_op_pattern, clippy::neg_multiply)] // Preserve original operand order.
+#[allow(clippy::assign_op_pattern)] // Preserve original operand order.
 pub fn apply(body: &mut [u32; BODY_WORDS], delta: f32) -> Result<(), Error> {
     if !delta.is_finite() || delta <= 0. || delta > 0.1 || !(1. / delta).is_finite() {
         return Err(Error("invalid chassis delta"));
@@ -174,11 +186,7 @@ pub fn apply(body: &mut [u32; BODY_WORDS], delta: f32) -> Result<(), Error> {
         }
     }
     normal[3] = 0.;
-    let mut chassis_side = norm(cross(normal, [0., 0., 1., 0.]))?;
-    let chassis_forward = cross(chassis_side, normal);
-    if chassis_side[0] < 0. {
-        chassis_side = chassis_side.map(|x| -1. * x);
-    }
+    let [chassis_side, normal, chassis_forward] = rows(normal)?;
     let mut position = normal.map(|x| baseline * x);
     position[3] = 1.;
     for (j, row) in [chassis_side, normal, chassis_forward, position]

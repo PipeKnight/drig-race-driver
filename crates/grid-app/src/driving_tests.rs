@@ -241,7 +241,7 @@ fn wheel_render_remainder_pause_reset_and_source_control() {
         .owner
         .vehicle
         .clone();
-    let front = app.world().resource::<Driving>().runtime.wheels()[2];
+    let front = app.world().resource::<Driving>().runtime.drawn_wheels()[2];
     let hub = Vec3::from_array(front.anchor);
     let [rim, brake] = [true, false].map(|spins| {
         let mut entity = app.world_mut().spawn((
@@ -429,13 +429,14 @@ fn source_wheel_joints_follow_physics_without_feedback() {
         let body_before = runtime.state.car.owner.physical;
         // Render-time samples must never mutate the source wheel clock,
         // even with several display frames per physics step.
+        let drawn = runtime.drawn_wheels();
         for fps in [30_f32, 60., 144., 300.] {
             let shown = wheel_presentation::wheels(&runtime, (1. / fps).min(0.016));
             for (i, wheel) in shown.into_iter().enumerate() {
                 assert!(wheel_motion(wheel).is_finite());
-                assert_eq!(wheel.anchor, runtime.wheels()[i].anchor);
-                assert_eq!(wheel.displacement, runtime.wheels()[i].displacement);
-                assert_eq!(wheel.steering, runtime.wheels()[i].steering);
+                assert_eq!(wheel.anchor, drawn[i].anchor);
+                assert_eq!(wheel.displacement, drawn[i].displacement);
+                assert_eq!(wheel.steering, drawn[i].steering);
             }
         }
         for (i, wheel) in runtime.wheels().into_iter().enumerate() {
@@ -2570,6 +2571,8 @@ fn an_attached_caliper_steers_and_travels_without_the_spin() {
         displacement: 0.,
         steering: [1., 0.],
         phase: 0.,
+        shift: 0.,
+        camber: 0.,
         deformation_translation: [0.; 3],
         deformation_orientation: identity,
     };

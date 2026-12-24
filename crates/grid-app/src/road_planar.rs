@@ -1116,7 +1116,7 @@ fn follow(
         let shown = session.and_then(|session| session.shown.as_ref()?.cars.first());
         let recorded = shown.zip(session.and_then(|session| session.words.first()));
         let (words, pose) = if let Some((car, words)) = recorded {
-            (words.vehicle.as_slice(), car.pose.to_mat4().to_cols_array())
+            (words.vehicle.as_slice(), car.drawn_pose().to_cols_array())
         } else {
             (
                 &runtime.state.car.owner.vehicle[..],

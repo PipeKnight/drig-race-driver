@@ -141,7 +141,7 @@ fn request(
     let wheels = if graphics.smooth_wheel_motion {
         super::wheel_presentation::wheels(&driving.runtime, clock.overstep().as_secs_f32())
     } else {
-        driving.runtime.wheels()
+        driving.runtime.drawn_wheels()
     };
     let phases = wheels.map(|w| w.phase);
     let spins: [f32; 4] =

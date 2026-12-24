@@ -165,7 +165,7 @@ fn track(
         sound.tracker.reset();
     }
     let pose = match listening.replayed() {
-        Some((cars, _)) => cars.first().map(|c| c.pose.to_mat4()),
+        Some((cars, _)) => cars.first().map(|c| c.drawn_pose()),
         None => driving.shown_pose(0),
     }
     .unwrap_or_else(|| Mat4::from_cols_array(&driving.runtime.pose()));

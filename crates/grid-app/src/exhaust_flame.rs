@@ -631,7 +631,7 @@ fn replay(
         let control = engine_sound::replayed_control(&shown.effects, true, driving.segment as u32);
         if (0..session.advanced).fold(false, |flame, _| trigger.tick(control) | flame) {
             let lost = |name: &str| parts.as_ref().is_some_and(|p| p.detached(car, name));
-            flames.start(car, camera, Some(shown.pose.to_mat4()), lost);
+            flames.start(car, camera, Some(shown.drawn_pose()), lost);
         }
     }
 }
@@ -663,7 +663,7 @@ fn present(
     }
     let replayed = listening.replayed().map(|(cars, _)| cars);
     let pose = |car: usize| match replayed {
-        Some(cars) => cars.get(car).map(|c| c.pose.to_mat4()),
+        Some(cars) => cars.get(car).map(|c| c.drawn_pose()),
         None => driving.shown_pose(car),
     };
     let mut slots = std::mem::take(&mut flames.slots);

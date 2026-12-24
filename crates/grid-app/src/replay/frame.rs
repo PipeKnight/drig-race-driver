@@ -14,6 +14,7 @@
 //! writes them raw at least every [`KEY_INTERVAL`] frames and at the start of
 //! every stream chunk (docs/REPLAY.md, "Frame encoding").
 use bevy::math::{Mat3, Mat4, Quat, Vec3, Vec4};
+use grid_tools::source_vehicle::WheelLook;
 
 /// A pose as recorded: the 3x4 part of a rigid transform, column-major.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -69,6 +70,9 @@ pub struct Wheel {
     /// Rotation angle (rad) and spin (rad/s, wheel +0x104).
     pub phase: f32,
     pub spin: f32,
+    /// The travel at which the drawn wheel stands on its road
+    /// (grid_tools::source_vehicle::Runtime::road_travel).
+    pub road: f32,
 }
 
 /// Wheel state that changes only with damage: pivot, axis and the wheel's
@@ -79,6 +83,8 @@ pub struct WheelGeometry {
     pub axis: [f32; 3],
     pub deformation_translation: [f32; 3],
     pub deformation_orientation: [[f32; 4]; 4],
+    /// How the car lets the drawn wheel follow its travel.
+    pub look: WheelLook,
 }
 
 /// The moved nodes of a car's body deformation lattice
@@ -203,7 +209,10 @@ impl Effects {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Car {
+    /// The physical pose; [`Car::drawn_pose`] is the one to draw at.
     pub pose: Pose,
+    /// The drawn body's sway: its up axis and lift ([`sway`]).
+    pub sway: [f32; 4],
     pub velocity: Vec3,
     pub wheels: [Wheel; 4],
     pub geometry: [WheelGeometry; 4],
@@ -214,6 +223,30 @@ pub struct Car {
     pub parts: Vec<Part>,
     pub effects: Effects,
     pub dirt: f32,
+}
+
+/// The sway of the body a car is drawn with (chassis motion, car +0x10): its
+/// up axis in the car's frame and the lift along it.
+pub fn sway(runtime: &grid_tools::source_vehicle::Runtime) -> [f32; 4] {
+    let ([_, up, _], shift, _) = crate::camera::chassis(runtime);
+    let sway = up.extend(shift.dot(up));
+    if sway.is_finite() { sway.to_array() } else { [0.; 4] }
+}
+
+impl Car {
+    /// Where the car's body, wheels and lights are drawn
+    /// (`Driving::shown_pose` of the recorded race).
+    pub fn drawn_pose(&self) -> Mat4 {
+        let pose = self.pose.to_mat4();
+        let [x, y, z, lift] = self.sway;
+        // Lerped between two samples: a unit vector again.
+        let up = Vec3::new(x, y, z).normalize_or_zero();
+        let Ok(rows) = grid_world::vehicle_chassis::rows(up.extend(0.).to_array()) else {
+            return pose;
+        };
+        let rows = rows.map(|r| Vec3::new(r[0], r[1], r[2]));
+        crate::camera::drawn_frame(pose, (rows, up * lift, Vec3::ZERO))
+    }
 }
 
 /// A body part off its rest place: `index` into
@@ -329,7 +362,9 @@ pub struct FrameProps {
 /// starter in 18 and the turbo damage in 19..25.
 const CONTACT_NORMAL_WORD: usize = 82;
 const DAMAGE_WORD: usize = CONTACT_NORMAL_WORD + 4 * 3;
-const WORDS: usize = DAMAGE_WORD + 15;
+const SWAY_WORD: usize = DAMAGE_WORD + 15;
+const ROAD_WORD: usize = SWAY_WORD + 4;
+const WORDS: usize = ROAD_WORD + 4;
 type Words = [u32; WORDS];
 const MASK: usize = WORDS.div_ceil(8);
 /// The mask a key frame leaves: no delta mask can equal it.
@@ -400,7 +435,8 @@ fn words(car: &Car) -> Words {
         .chain(d.suspension)
         .chain(d.brakes)
         .map(f32::to_bits);
-    for v in floats.chain([bits]).chain(wheels).chain(engine).chain(normals).chain(damage) {
+    let drawn = car.sway.into_iter().chain(car.wheels.iter().map(|w| w.road)).map(f32::to_bits);
+    for v in floats.chain([bits]).chain(wheels).chain(engine).chain(normals).chain(damage).chain(drawn) {
         out[n] = v;
         n += 1;
     }
@@ -458,6 +494,7 @@ fn from_words(w: &Words) -> (Pose, Vec3, [Wheel; 4], Effects) {
             steering: [f(b + 1), f(b + 2)],
             phase: f(b + 3),
             spin: f(b + 4),
+            road: f(ROAD_WORD + k),
         }
     });
     (
@@ -714,6 +751,9 @@ impl Encoder {
                         for row in &g.deformation_orientation {
                             w.f32s(row);
                         }
+                        w.f32s(&[g.look.limit, g.look.camber]);
+                        w.f32s(&g.look.up);
+                        w.f32s(&g.look.down);
                     }
                     self.geometry[i] = Some((car.geometry, number));
                 }
@@ -836,6 +876,7 @@ pub fn decode(bytes: &[u8]) -> Option<Frame> {
                 axis: [0.; 3],
                 deformation_translation: [0.; 3],
                 deformation_orientation: [[0.; 4]; 4],
+                look: WheelLook::default(),
             }; 4];
             for g in &mut out {
                 g.anchor = r.f32s()?;
@@ -844,6 +885,8 @@ pub fn decode(bytes: &[u8]) -> Option<Frame> {
                 for row in &mut g.deformation_orientation {
                     *row = r.f32s()?;
                 }
+                let [limit, camber] = r.f32s()?;
+                g.look = WheelLook { limit, camber, up: r.f32s()?, down: r.f32s()? };
             }
             Shared::Inline(out)
         };
@@ -1084,6 +1127,7 @@ fn resolve(
         let (pose, velocity, wheels, effects) = from_words(w);
         cars.push(Car {
             pose,
+            sway: std::array::from_fn(|k| f32::from_bits(w[SWAY_WORD + k])),
             velocity,
             wheels,
             geometry,
@@ -1130,6 +1174,7 @@ fn wheel_lerp(a: &Wheel, b: &Wheel, t: f32, seconds: f32) -> Wheel {
         // angle + spin x time since the sample, not a lerp of wrapped angles.
         phase: if t <= 0. { a.phase } else { a.phase + a.spin * seconds },
         spin: a.spin + (b.spin - a.spin) * t,
+        road: a.road + (b.road - a.road) * t,
     }
 }
 
@@ -1148,6 +1193,7 @@ pub fn interpolate(a: &Snapshot, b: &Snapshot, t: f32, seconds: f32) -> Snapshot
             let s = if jump { 0. } else { t };
             Car {
                 pose: ca.pose.lerp(cb.pose, s),
+                sway: std::array::from_fn(|k| ca.sway[k] + (cb.sway[k] - ca.sway[k]) * s),
                 velocity: ca.velocity.lerp(cb.velocity, s),
                 wheels: std::array::from_fn(|k| wheel_lerp(&ca.wheels[k], &cb.wheels[k], s, seconds)),
                 geometry: ca.geometry,
@@ -1298,6 +1344,7 @@ pub(crate) mod tests {
 
     pub(crate) fn car(x: f32, phase: f32) -> Car {
         Car {
+            sway: [0.01 * x, 1., -0.02, 0.03],
             pose: Pose::from_mat4(
                 Mat4::from_rotation_y(x * 0.01) * Mat4::from_translation(Vec3::new(x, 1., -x)),
             ),
@@ -1307,12 +1354,14 @@ pub(crate) mod tests {
                 steering: [1., 0.],
                 phase,
                 spin: 10.,
+                road: 0.02 * k as f32 - 0.01,
             }),
             geometry: [WheelGeometry {
                 anchor: [0.7, 0.3, 1.2],
                 axis: [0., 1., 0.],
                 deformation_translation: [0.; 3],
                 deformation_orientation: Mat4::IDENTITY.to_cols_array_2d(),
+                look: WheelLook { limit: 0.05, up: [0.5, 0., 0.5], down: [0.5, 0., 0.2], camber: -0.02 },
             }; 4],
             deformation: None,
             lost: [None; 4],

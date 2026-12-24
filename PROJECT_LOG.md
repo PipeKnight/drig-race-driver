@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1796](log/F1796.md) | 2026-12-24 | Drawn wheels follow the original's limits |
 | [F1795](log/F1795.md) | 2026-12-24 | A slow first start shows Loading instead of a plain brown window |
 | [F1794](log/F1794.md) | 2026-12-24 | Loose pieces after a crash cost the simulation a third less |
 | [F1793](log/F1793.md) | 2026-12-24 | Owner wish: shadows from lamps and headlights at night |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1739](log/F1739.md) | 2026-12-23 | Exhaust flames on a backfire and at the rev limiter (row 571) |
 | [F1738](log/F1738.md) |  | A loose door that swings shut latches again (row 570) |
 | [F1737](log/F1737.md) | 2026-12-23 | The original recorded without music: the port's mix matches it (row 217) |
-| [F1736](log/F1736.md) | 2026-12-23 | Row 550: native thin companion culled to the thin parts |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

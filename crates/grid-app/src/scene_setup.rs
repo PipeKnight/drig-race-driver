@@ -564,7 +564,7 @@ pub(crate) fn setup(
             let transform = if moving {
                 let runtime = &driving.as_ref().unwrap().runtime;
                 let caliper = crate::Caliper::of(&part.joint);
-                let motion = pose_part_motion(part.wheel, caliper.as_ref(), runtime.wheels());
+                let motion = pose_part_motion(part.wheel, caliper.as_ref(), runtime.drawn_wheels());
                 Mat4::from_cols_array(&runtime.pose()) * motion * matrix
             } else {
                 matrix
@@ -846,7 +846,7 @@ pub(crate) fn setup(
                     }
                     let runtime = &opponents.multi.cars[car];
                     let caliper = crate::Caliper::of(&part.joint);
-                    let motion = pose_part_motion(part.wheel, caliper.as_ref(), runtime.wheels());
+                    let motion = pose_part_motion(part.wheel, caliper.as_ref(), runtime.drawn_wheels());
                     // Deforming body parts own their mesh per car; others share it.
                     let own = original.as_ref().filter(|_| runtime.deformation_enabled);
                     let opponent_mesh = own.map_or_else(|| mesh.clone(), |m| meshes.add(m.clone()));
@@ -1009,7 +1009,7 @@ pub(crate) fn setup(
                 for &k in &cars {
                     let runtime = &opponents.multi.cars[k];
                     let caliper = crate::Caliper::of(&part.joint);
-                    let motion = pose_part_motion(part.wheel, caliper.as_ref(), runtime.wheels());
+                    let motion = pose_part_motion(part.wheel, caliper.as_ref(), runtime.drawn_wheels());
                     // The material the car's LOD0 part of this name wears.
                     let key = (k, part.material.clone());
                     let Some(material) = occluded_liveries

@@ -688,7 +688,7 @@ fn follow(
         .and_then(|r| r.session.as_ref())
         .and_then(|s| s.shown.as_ref())
         .and_then(|s| s.cars.first())
-        .map(|car| car.pose.to_mat4())
+        .map(|car| car.drawn_pose())
         .or_else(|| driving.as_deref().and_then(|d| d.shown_pose(0)));
     let centre = pose.map(|p| p.transform_point3(Vec3::Y * CENTRE_HEIGHT))
         .or(selection.centre);

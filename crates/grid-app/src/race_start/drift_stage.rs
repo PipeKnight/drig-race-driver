@@ -151,7 +151,7 @@ pub(crate) fn prepare(
     );
     Ok(Some(Stage {
         markers, player_pose, rival_pose, rival_model, rival_driver: rival.driver,
-        rival_wheels: rival_runtime.wheels(),
+        rival_wheels: rival_runtime.drawn_wheels(),
         rival_maximum_steering_angle: rival_runtime.maximum_steering_angle(),
         rival_livery: format!("{}_{:02}", rival.car.stem(), rival.livery),
     }))
