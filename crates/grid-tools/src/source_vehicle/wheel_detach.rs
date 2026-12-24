@@ -73,11 +73,11 @@ fn lose_front_left(stem: &str, route: &str) {
     // Trigger: at the threshold nothing happens, just above it the
     // front-left wheel goes (the front-right zone gets only 0.2 of it).
     assert_eq!(
-        car.detach_wheels(&[front_left_hit(&car, threshold)]),
+        car.detach_wheels(&[front_left_hit(&car, threshold)], &[], &[]),
         [false; 4]
     );
     assert_eq!(car.detached_wheels(), [false; 4]);
-    let lost = car.detach_wheels(&[front_left_hit(&car, threshold * 1.01)]);
+    let lost = car.detach_wheels(&[front_left_hit(&car, threshold * 1.01)], &[], &[]);
     assert_eq!(lost, [false, false, true, false]);
     assert_eq!(car.detached_wheels(), lost);
     // 9DC270 state 4: the wheel becomes a body of the world (loose_wheel).
@@ -157,7 +157,7 @@ fn lose_front_left(stem: &str, route: &str) {
         |car: &Runtime, i: usize| car.state.car.owner.vehicle[(0x3d0 + i * 0x170 + 0x84) / 4] & 255;
     // A wheel detaches once: the same hit again changes nothing.
     assert_eq!(
-        car.detach_wheels(&[front_left_hit(&car, threshold * 2.)]),
+        car.detach_wheels(&[front_left_hit(&car, threshold * 2.)], &[], &[]),
         [false; 4]
     );
 
@@ -256,7 +256,7 @@ fn damage_off_keeps_every_wheel() {
         assists.damage = grid_world::mechanical_damage::Damage::Off;
         car.set_assists(assists).unwrap();
         let hit = front_left_hit(&car, 1e6);
-        assert_eq!(car.detach_wheels(&[hit]), [false; 4]);
+        assert_eq!(car.detach_wheels(&[hit], &[], &[]), [false; 4]);
         assert_eq!(car.detached_wheels(), [false; 4]);
     });
 }
@@ -275,7 +275,7 @@ fn a_shared_world_car_loses_a_wheel_without_retiring() {
         }
         let threshold = 6. * (mass(&multi.cars[1]) * 4.);
         let hit = front_left_hit(&multi.cars[1], threshold * 1.01);
-        let lost = multi.cars[1].detach_wheels(&[hit]);
+        let lost = multi.cars[1].detach_wheels(&[hit], &[], &[]);
         assert_eq!(lost, [false, false, true, false]);
         multi.add_loose_wheels(1, lost).unwrap();
         let loose = multi.dynamic_props().unwrap().wheels[0].clone();
@@ -333,7 +333,7 @@ fn detached_panels_become_bodies_and_end_lying_flat_on_the_road() {
         let mut right = front_left_hit(&car, strength);
         let anchor = car.wheels()[3].anchor;
         right.point = world(&car, [anchor[0] - 0.1, anchor[1] + 0.3, anchor[2] + 0.9]);
-        car.detach_wheels(&[front_left_hit(&car, strength), right]);
+        car.detach_wheels(&[front_left_hit(&car, strength), right], &[], &[]);
         let detached: Vec<_> = car
             .parts()
             .states
@@ -376,6 +376,7 @@ fn detached_panels_become_bodies_and_end_lying_flat_on_the_road() {
                 angular: [0.; 3],
                 mass: f(&car, 0x15a0),
                 offset: centre.map(|c| -c),
+                lift: 0.,
             };
             let s = crate::loose_panel::spawn(&nodes, part, &motion).unwrap();
             let props = car.props.as_mut().unwrap();
@@ -447,7 +448,7 @@ fn a_panel_pinned_against_a_held_car_stops_being_turned() {
         let mut right = front_left_hit(&car, strength);
         let anchor = car.wheels()[3].anchor;
         right.point = world(&car, [anchor[0] - 0.1, anchor[1] + 0.3, anchor[2] + 0.9]);
-        car.detach_wheels(&[front_left_hit(&car, strength), right]);
+        car.detach_wheels(&[front_left_hit(&car, strength), right], &[], &[]);
         car.add_loose_wheels([false; 4]).unwrap();
         assert!(!car.panels().is_empty());
         // 15 s held; from 8 s on no panel may move.
@@ -494,7 +495,7 @@ fn caliper_track(stem: &str) -> (Track, [f32; 3]) {
     let base = 6. * (mass(&car) * 4.);
     let lost = [1.01, 2., 4., 8., 16.]
         .into_iter()
-        .map(|k| car.detach_wheels(&[front_left_hit(&car, base * k)]))
+        .map(|k| car.detach_wheels(&[front_left_hit(&car, base * k)], &[], &[]))
         .find(|lost| lost.iter().any(|&l| l))
         .unwrap_or_default();
     assert_eq!(lost, [false, false, true, false], "{stem}");

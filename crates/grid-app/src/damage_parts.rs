@@ -10,9 +10,11 @@
 //!   field beyond crackCosTheta / smashCosTheta;
 //! - light-cluster smash of 9D1A90: anchor moved more than m_smashLightCluster.
 //!
-//! AUTHORED (original behaviour not ported): hinge pivots and swing dynamics
-//! (the original builds physical hinges in 9DB0E0 -> 9AA960), detached-part
-//! flight, glass shards from the lac.ppts points, window anchor layout and the
+//! A loose part is drawn at its body on the original's joint (9DB0E0 ->
+//! 9AA960, `grid_tools::loose_hinge`), a detached one at its debris body.
+//!
+//! AUTHORED (original behaviour not ported): the swing and the flight of a
+//! part without a body (forced damage), glass shards from the lac.ppts points, window anchor layout and the
 //! crack-map materials standing in for the original `_Cracked` shader input.
 use bevy::{asset::RenderAssetUsages, camera::primitives::Aabb, image::ImageSampler, prelude::*};
 use std::{collections::BTreeMap, path::Path};
@@ -117,16 +119,7 @@ struct Shard {
 #[derive(Component)]
 pub(crate) struct Original(pub(crate) Handle<StandardMaterial>);
 
-/// Whether this tick's impacts loosen an attached `part` (9EC9B0): the
-/// simulation reports no change for a door that fell shut.
-fn loosens(config: &Config, zones: &[f32; ZONES], totals: &[f32; ZONES], mass: f32, part: &str) -> bool {
-    zones.iter().any(|z| *z > 0.)
-        && grid_tools::loose_parts::decide(config, zones, totals, mass, &|p| (p == part).then_some(State::Attached))
-            .iter()
-            .any(|c| c.part == part && c.state == State::Loose)
-}
-
-/// AUTHORED hinge of a loose part, in model space.
+/// AUTHORED hinge of a loose part without a body, in model space.
 #[derive(Clone, Copy)]
 struct Hinge {
     pivot: Vec3,
@@ -485,38 +478,25 @@ struct Part {
     state: State,
     angle: f32,
     rate: f32,
-    /// Seconds since the part came loose.
-    loose_for: f32,
-    /// A loose door that fell shut: drawn attached while the simulation still
-    /// calls it loose, which no rule of the simulation tells apart for a door.
-    latched: bool,
     debris: Option<Debris>,
-    /// A detached part's world body: pose at the loss and now (loose_panel).
-    body: Option<(Mat4, Mat4)>,
-    /// The swing angle and the detached world matrix before the latest tick:
-    /// drawn between them and now, as the cars are (main.rs `ShownPoses`).
-    before: (f32, Option<Mat4>),
+    /// A detached part's world body (loose_panel): where the car's frame
+    /// would be with the part in its place.
+    body: Option<Mat4>,
+    /// A loose part's body on its joint (loose_hinge): the same frame,
+    /// relative to the car's.
+    hung: Option<Mat4>,
+    /// The swing angle, the detached world matrix and the loose part's frame
+    /// before the latest tick: drawn between them and now, as the cars are
+    /// (main.rs `ShownPoses`).
+    before: (f32, Option<Mat4>, Option<Mat4>),
 }
 
 impl Part {
-    /// 9FF4F0: a door that has been loose for 3 s and swings to within 2.5° of
-    /// closed is attached again (9DC270 with state 0).
-    fn latch(&mut self, name: &str) -> bool {
-        self.latched = self.state == State::Loose
-            && name.starts_with("door_")
-            && self.loose_for >= 3.
-            && self.angle.cos() >= 0.99904823;
-        if self.latched {
-            (self.state, self.angle, self.rate, self.loose_for) = (State::Attached, 0., 0., 0.);
-        }
-        self.latched
-    }
-
     /// A detached part's world matrix after the tick: its body, or the
     /// AUTHORED flight without one.
     fn world(&self) -> Option<Mat4> {
         self.debris.map(|d| match self.body {
-            Some((start, now)) => now * start.inverse() * d.origin,
+            Some(frame) => frame,
             None => d.matrix(),
         })
     }
@@ -524,6 +504,25 @@ impl Part {
     fn shown_world(&self, alpha: f32) -> Option<Mat4> {
         let now = self.world()?;
         Some(self.before.1.map_or(now, |before| crate::between_poses(before, now, alpha)))
+    }
+
+    /// Where a loose part is drawn between the ticks, relative to the car.
+    fn shown_hung(&self, alpha: f32) -> Option<Mat4> {
+        let now = self.hung?;
+        Some(self.before.2.map_or(now, |before| crate::between_poses(before, now, alpha)))
+    }
+
+    /// The loose part's body is at `frame` (relative to the car) after a
+    /// tick. Its angle against the car follows, and the angular speed (rad/s)
+    /// it lost when that angle stopped or turned back: a stop of the hinge.
+    fn hang(&mut self, frame: Mat4, dt: f32) -> f32 {
+        let angle = Quat::from_mat4(&frame).normalize().to_axis_angle().1;
+        let angle = angle.min(std::f32::consts::TAU - angle);
+        let first = self.hung.is_none();
+        let rate = if first { 0. } else { (angle - self.angle) / dt };
+        let before = std::mem::replace(&mut self.rate, rate);
+        (self.hung, self.angle) = (Some(frame), angle);
+        if !first && before * rate <= 0. { before.abs() } else { 0. }
     }
 
     fn shown_angle(&self, alpha: f32) -> f32 {
@@ -684,7 +683,10 @@ impl DamageParts {
                 let index = u8::try_from(PARTS.iter().position(|p| p == name)?).ok()?;
                 let shown = match part.state {
                     State::Attached => return None,
-                    State::Loose => frame::PartShown::Loose(part.angle),
+                    State::Loose => match part.hung {
+                        Some(frame) => frame::PartShown::Hung(frame::Pose::from_mat4(frame)),
+                        None => frame::PartShown::Loose(part.angle),
+                    },
                     State::Detached => frame::PartShown::Detached(frame::Pose::from_mat4(part.world()?)),
                 };
                 Some(frame::Part { index, shown })
@@ -1118,7 +1120,7 @@ pub(crate) fn tick(
     // drawn at before it.
     for car in &mut damage.cars {
         for part in car.parts.values_mut() {
-            part.before = (part.angle, part.world());
+            part.before = (part.angle, part.world(), part.hung);
         }
         for wheel in car.wheels.iter_mut().flatten() {
             wheel.before = Some(wheel.matrix());
@@ -1161,11 +1163,11 @@ pub(crate) fn tick(
         Some(o) => (o.multi.dynamic_props(), o.multi.bodies()),
         None => (driving.runtime.dynamic_props(), driving.runtime.bodies()),
     };
-    let panel_bodies: BTreeMap<(usize, &str), (Mat4, Mat4)> = props
-        .map(|p| p.panel_poses(bodies))
+    let panel_bodies: BTreeMap<(usize, &str), (bool, Mat4)> = props
+        .map(|p| p.panel_frames(bodies))
         .unwrap_or_default()
         .into_iter()
-        .map(|(car, part, start, now)| ((car, part), (row_pose(&start), row_pose(&now))))
+        .map(|(car, part, hangs, frame)| ((car, part), (hangs, row_pose(&frame))))
         .collect();
     let caliper_bodies: BTreeMap<(usize, usize), (Mat4, Mat4)> = props
         .map(|p| p.caliper_poses(bodies))
@@ -1262,16 +1264,12 @@ pub(crate) fn tick(
             .chain(forced.parts.iter().copied());
         for (name, state) in states {
             let part = car.parts.entry(name).or_default();
-            if part.latched && state == State::Loose && !loosens(config, &zones, &car.totals, r.mass, name) {
-                continue;
-            }
-            part.latched = false;
             if part.state == state {
                 continue;
             }
             match state {
                 State::Attached => *part = Part::default(),
-                State::Loose => (part.rate, part.loose_for) = (3., 0.),
+                State::Loose => part.rate = 3.,
                 State::Detached => {
                     // 9FF4F0 → 43D850: the part's separation sound, at its
                     // centre (the car's origin without bounds).
@@ -1288,7 +1286,7 @@ pub(crate) fn tick(
                     let centre = (min + max) * 0.5;
                     let hinged = hinge(name, (min, max), config)
                         .map_or(Mat4::IDENTITY, |h| h.matrix(part.angle));
-                    let origin = r.pose * hinged;
+                    let origin = r.pose * part.hung.take().unwrap_or(hinged);
                     let world = origin.transform_point3(centre);
                     let outward = r.pose.transform_vector3(Vec3::new(
                         centre.x.signum() * 1.5,
@@ -1325,8 +1323,10 @@ pub(crate) fn tick(
             }
             part.state = state;
         }
-        // AUTHORED swing: damped spring around a half-open rest angle, driven
-        // by the car's inertial acceleration along the opening direction.
+        // A loose part is where its body hangs. Without one (forced damage) an
+        // AUTHORED swing: a damped spring around a half-open rest angle,
+        // driven by the car's inertial acceleration along the opening
+        // direction.
         for (name, part) in &mut car.parts {
             match part.state {
                 State::Loose => {
@@ -1337,8 +1337,15 @@ pub(crate) fn tick(
                     else {
                         continue;
                     };
-                    let drive = -car.acceleration.dot(h.opening) * 1.5;
-                    let stopped = h.swing(&mut part.angle, &mut part.rate, drive, dt);
+                    let body = panel_bodies.get(&(index, *name)).filter(|(hangs, _)| *hangs);
+                    let (frame, stopped) = if let Some((_, frame)) = body {
+                        let frame = inverse * *frame;
+                        (frame, part.hang(frame, dt))
+                    } else {
+                        let drive = -car.acceleration.dot(h.opening) * 1.5;
+                        let stopped = h.swing(&mut part.angle, &mut part.rate, drive, dt);
+                        (h.matrix(part.angle), stopped)
+                    };
                     // 9FF4F0 → 44E0E0 and the hinge callback 43D870: the sounds of a
                     // part with a body, which only a loose one has here. The stop's
                     // impulse over the part's mass is the speed its centre lost.
@@ -1346,19 +1353,15 @@ pub(crate) fn tick(
                         && let Some(&(min, max)) = layout.bounds.get(*name)
                     {
                         let centre = (min + max) * 0.5;
-                        let at = (r.pose * h.matrix(part.angle)).transform_point3(centre).to_array();
+                        let at = (r.pose * frame).transform_point3(centre).to_array();
                         s.hanging.push((index, id, at));
                         if stopped > 0. {
                             s.slams.push((index, id, stopped * h.reach(centre), at));
                         }
                     }
-                    part.loose_for += dt;
-                    if !forced.parts.iter().any(|(f, _)| f == name) && part.latch(name) {
-                        log_line!("drive_damage_part car={index} tick={ticks} part={name} state=Latched");
-                    }
                 }
                 State::Detached => {
-                    part.body = panel_bodies.get(&(index, *name)).copied();
+                    part.body = panel_bodies.get(&(index, *name)).map(|(_, frame)| *frame);
                     if part.body.is_some() {
                         continue;
                     }
@@ -1416,8 +1419,9 @@ fn cockpit_hidden(slots: crate::cockpit::Slots, windows: &[Glass; 6], housing_lo
     housing_lost || slots.panes().any(|w| windows[w] == Glass::Smashed)
 }
 
-/// A part as drawn: its state, swing angle and detached world frame, from
-/// the live part between the last two ticks or from the replayed car.
+/// A part as drawn: its state, swing angle and frame (a detached part's in the
+/// world, a loose part's relative to the car when it has a body), from the
+/// live part between the last two ticks or from the replayed car.
 fn drawn(
     car: &CarDamage,
     replayed: Option<&frame::Car>,
@@ -1430,6 +1434,7 @@ fn drawn(
             let p = c.parts.iter().find(|p| usize::from(p.index) == index)?;
             Some(match p.shown {
                 frame::PartShown::Loose(angle) => (State::Loose, angle, None),
+                frame::PartShown::Hung(frame) => (State::Loose, 0., Some(frame.to_mat4())),
                 frame::PartShown::Detached(pose) => (State::Detached, 0., Some(pose.to_mat4())),
             })
         }
@@ -1437,7 +1442,13 @@ fn drawn(
             .parts
             .get(name)
             .filter(|p| p.state != State::Attached)
-            .map(|p| (p.state, p.shown_angle(alpha), p.shown_world(alpha))),
+            .map(|p| {
+                let frame = match p.state {
+                    State::Loose => p.shown_hung(alpha),
+                    _ => p.shown_world(alpha),
+                };
+                (p.state, p.shown_angle(alpha), frame)
+            }),
     }
 }
 
@@ -1709,6 +1720,9 @@ fn present(
                     world_placed.push(entity);
                 }
                 world
+            }
+            (Some((_, _, Some(frame))), _) | (None, Some((_, (_, _, Some(frame))))) => {
+                Some(poses[index] * frame)
             }
             (Some((_, angle, _)), _) => layout
                 .bounds
@@ -2110,27 +2124,6 @@ mod tests {
     }
 
     #[test]
-    fn a_loose_door_that_falls_shut_latches_until_the_next_hard_hit() {
-        let loose = |angle, loose_for| Part { state: State::Loose, angle, loose_for, ..Default::default() };
-        assert!(!loose(0.02, 2.99).latch("door_fl"), "too early");
-        assert!(!loose(0.05, 9.).latch("door_fl"), "2.9 degrees open");
-        assert!(!loose(0., 9.).latch("bonnet"), "only doors latch");
-        let mut door = loose(0.04, 3.);
-        assert!(door.latch("door_fl") && door.latched);
-        assert_eq!((door.state, door.angle, door.rate), (State::Attached, 0., 0.));
-        // The next hit on its side opens it again; a light one or one elsewhere does not.
-        let c = config();
-        let hit = |zone: usize, value: f32| {
-            let mut zones = [0.; ZONES];
-            zones[zone] = value;
-            loosens(&c, &zones, &zones, 1000., "door_fl")
-        };
-        use grid_tools::loose_parts::{LEFT_SIDE, RIGHT_SIDE};
-        assert!(hit(LEFT_SIDE, 1e6));
-        assert!(!hit(LEFT_SIDE, 0.) && !hit(LEFT_SIDE, 1.) && !hit(RIGHT_SIDE, 1e6));
-    }
-
-    #[test]
     fn a_lost_wheel_launches_with_the_axle_partner_spin_and_the_impact_kick() {
         let pose = Mat4::from_rotation_y(0.5) * Mat4::IDENTITY;
         let pose = Mat4::from_translation(Vec3::new(5., 1., -3.)) * pose;
@@ -2400,6 +2393,25 @@ mod tests {
         assert!(half.abs_diff_eq(centre(origin).lerp(centre(moved * origin), 0.5), 1e-4));
         wheel.body = None;
         assert_eq!(wheel.matrix(), flight.matrix());
+    }
+
+    /// A loose part with a body is drawn where the body hangs, and only a
+    /// stop or a turn back of its swing is a slam.
+    #[test]
+    fn a_hanging_part_follows_its_body_and_reports_its_stops() {
+        let mut part = Part { state: State::Loose, ..Part::default() };
+        let frame = |angle: f32| {
+            Mat4::from_translation(Vec3::new(0.8, 0.6, 0.9)) * Mat4::from_rotation_y(-angle)
+                * Mat4::from_translation(-Vec3::new(0.8, 0.6, 0.9))
+        };
+        let slams: Vec<f32> = [0., 0.1, 0.3, 0.5, 0.5, 0.45].map(|a| part.hang(frame(a), 0.1)).into();
+        assert_eq!(slams[..4], [0.; 4]);
+        assert!((slams[4] - 2.).abs() < 1e-2, "{slams:?}");
+        assert!(slams[5].abs() < 1e-2, "{slams:?}");
+        assert!((part.angle - 0.45).abs() < 1e-3);
+        part.before = (0.5, None, Some(frame(0.5)));
+        assert!(part.shown_hung(0.).unwrap().abs_diff_eq(frame(0.5), 1e-4));
+        assert!(part.shown_hung(1.).unwrap().abs_diff_eq(frame(0.45), 1e-4));
     }
 
     /// Backlog row 96: the disc left on the hub keeps the wheel motion of

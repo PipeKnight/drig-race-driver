@@ -25,16 +25,9 @@ pub struct Location {
 
 impl Grid<'_> {
     pub fn prepare(&self) -> Result<Sampler<'_>, Error> {
-        if self.dimensions.iter().any(|d| !(2..=16).contains(d))
-            || self.dimensions.iter().product::<usize>() > 400
-            || self.positions.len() != self.dimensions.iter().product::<usize>()
-            || !self.spacing.is_finite()
-            || self.spacing <= 0.
-            || self
-                .minimum
-                .into_iter()
-                .chain(self.positions.iter().flatten().copied())
-                .any(|v| !v.is_finite())
+        self.check_layout()?;
+        if self.positions.len() != self.dimensions.iter().product::<usize>()
+            || self.positions.iter().flatten().any(|v| !v.is_finite())
         {
             return Err(Error("invalid deformation grid input"));
         }
@@ -43,6 +36,57 @@ impl Grid<'_> {
     pub fn sample(&self, point: [f32; 4]) -> Result<[f32; 4], Error> {
         self.prepare()?.sample(point)
     }
+    /// [`Self::sample`] of a lattice that stays where it is: `node` reads the
+    /// position with an index, and `positions` is not used. Only the eight
+    /// nodes around the point are read and checked.
+    pub fn sample_nodes(
+        &self,
+        point: [f32; 4],
+        node: impl Fn(usize) -> [f32; 4],
+    ) -> Result<[f32; 4], Error> {
+        self.check_layout()?;
+        let location = Sampler { grid: *self }.locate(point)?;
+        interpolate(self.dimensions, &location, node)
+    }
+    fn check_layout(&self) -> Result<(), Error> {
+        if self.dimensions.iter().any(|d| !(2..=16).contains(d))
+            || self.dimensions.iter().product::<usize>() > 400
+            || !self.spacing.is_finite()
+            || self.spacing <= 0.
+            || self.minimum.iter().any(|v| !v.is_finite())
+        {
+            return Err(Error("invalid deformation grid input"));
+        }
+        Ok(())
+    }
+}
+/// The lattice's displacement at `location`, added to its point.
+fn interpolate(
+    dimensions: [usize; 3],
+    location: &Location,
+    node: impl Fn(usize) -> [f32; 4],
+) -> Result<[f32; 4], Error> {
+    let Location { point, clamped, cell, fraction } = *location;
+    if cell.iter().zip(dimensions).any(|(&c, d)| c + 1 >= d) {
+        return Err(Error("deformation cell outside bounded grid"));
+    }
+    let node = |x, y, z| node(x + dimensions[0] * (y + dimensions[1] * z));
+    let blend = |a: [f32; 4], b: [f32; 4], t: f32| -> [f32; 4] {
+        std::array::from_fn(|i| t * (b[i] - a[i]) + a[i])
+    };
+    let plane = |z| {
+        blend(
+            blend(node(cell[0], cell[1], z), node(cell[0] + 1, cell[1], z), fraction[0]),
+            blend(node(cell[0], cell[1] + 1, z), node(cell[0] + 1, cell[1] + 1, z), fraction[0]),
+            fraction[1],
+        )
+    };
+    let interpolated = blend(plane(cell[2]), plane(cell[2] + 1), fraction[2]);
+    let result = std::array::from_fn(|i| (interpolated[i] - clamped[i]) + point[i]);
+    if result.iter().any(|v| !v.is_finite()) {
+        return Err(Error("nonfinite deformation grid result"));
+    }
+    Ok(result)
 }
 impl Sampler<'_> {
     /// Where `point` samples: the work of [`Self::sample`] that depends on
@@ -87,36 +131,7 @@ impl Sampler<'_> {
     }
     /// [`Self::sample`] of a point this layout located.
     pub fn sample_at(&self, location: &Location) -> Result<[f32; 4], Error> {
-        let Location { point, clamped, cell, fraction } = *location;
-        if cell.iter().zip(self.grid.dimensions).any(|(&c, d)| c + 1 >= d) {
-            return Err(Error("deformation cell outside bounded grid"));
-        }
-        let grid = &self.grid;
-        let node = |x, y, z| grid.positions[x + grid.dimensions[0] * (y + grid.dimensions[1] * z)];
-        let blend = |a: [f32; 4], b: [f32; 4], t: f32| -> [f32; 4] {
-            std::array::from_fn(|i| t * (b[i] - a[i]) + a[i])
-        };
-        let plane = |z| {
-            blend(
-                blend(
-                    node(cell[0], cell[1], z),
-                    node(cell[0] + 1, cell[1], z),
-                    fraction[0],
-                ),
-                blend(
-                    node(cell[0], cell[1] + 1, z),
-                    node(cell[0] + 1, cell[1] + 1, z),
-                    fraction[0],
-                ),
-                fraction[1],
-            )
-        };
-        let interpolated = blend(plane(cell[2]), plane(cell[2] + 1), fraction[2]);
-        let result = std::array::from_fn(|i| (interpolated[i] - clamped[i]) + point[i]);
-        if result.iter().any(|v| !v.is_finite()) {
-            return Err(Error("nonfinite deformation grid result"));
-        }
-        Ok(result)
+        interpolate(self.grid.dimensions, location, |i| self.grid.positions[i])
     }
 }
 

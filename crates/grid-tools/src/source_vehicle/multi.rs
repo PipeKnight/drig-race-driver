@@ -77,9 +77,45 @@ pub struct MultiRuntime {
     /// Independent per-car stages run on the shared compute pool
     /// ([`crate::parallel`]); results are identical either way.
     pub parallel: bool,
+    /// Cars the current retry of a failed step holds still.
+    sitting_out: Vec<bool>,
+    /// Per car: steps in a row it had to sit out.
+    sat_out: Vec<u32>,
+    /// Steps in a row in which nothing moved.
+    skipped: u32,
+    /// What the last tick left out after its step failed.
+    contained: Option<Contained>,
     #[cfg(test)]
     fail_lap_timing: Option<(usize, u64)>,
+    /// (body, first tick): the shared step fails while this body takes part;
+    /// `usize::MAX`: always.
+    #[cfg(test)]
+    fail_body: Option<(usize, u64)>,
 }
+
+/// A failed shared step the race went on from (see [`MultiRuntime::tick`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Contained {
+    pub tick: u64,
+    pub error: Error,
+    pub left_out: LeftOut,
+}
+
+/// What a contained step ran without.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LeftOut {
+    /// These pieces, wheels or panels (world bodies) are pinned for good.
+    Pieces(Vec<usize>),
+    /// This car was held still for the step.
+    Car(usize),
+    /// Nothing moved.
+    Step,
+}
+
+/// Steps in a row a car may sit out before it is retired (1 s).
+const SIT_OUT_LIMIT: u32 = 62;
+/// Steps in a row that may be skipped whole before the tick fails (5 s).
+const SKIP_LIMIT: u32 = 312;
 
 /// What a car body record touched (see [`MultiRuntime::contact_impacts`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -473,6 +509,10 @@ impl MultiRuntime {
             panel_tipping: Default::default(),
             retired: vec![None; n],
             newly_retired: Vec::new(),
+            sitting_out: vec![false; n],
+            sat_out: vec![0; n],
+            skipped: 0,
+            contained: None,
             ghost: vec![false; n],
             reset_lines,
             reset_tracker: crate::reset_line_crossing::Tracker::new(n),
@@ -480,6 +520,8 @@ impl MultiRuntime {
             parallel: true,
             #[cfg(test)]
             fail_lap_timing: None,
+            #[cfg(test)]
+            fail_body: None,
         })
     }
 
@@ -525,6 +567,11 @@ impl MultiRuntime {
     /// Cars retired by the last tick, in car order.
     pub fn newly_retired(&self) -> &[usize] {
         &self.newly_retired
+    }
+
+    /// What the last tick left out because its shared step failed.
+    pub fn contained(&self) -> Option<&Contained> {
+        self.contained.as_ref()
     }
 
     /// Opt in to breakable route props before the first tick (see
@@ -745,6 +792,9 @@ impl MultiRuntime {
         self.speeds = vec![0.; self.cars.len()];
         self.retired = vec![None; self.cars.len()];
         self.newly_retired.clear();
+        self.sat_out.fill(0);
+        self.skipped = 0;
+        self.contained = None;
         self.ghost = vec![false; self.cars.len()];
         self.panel_tipping.clear();
         self.reset_tracker = crate::reset_line_crossing::Tracker::new(self.cars.len());
@@ -812,6 +862,18 @@ impl MultiRuntime {
         Ok(())
     }
 
+    /// Put car `i`'s world body at the placement `physical`, its loose parts
+    /// with it.
+    fn place(&mut self, i: usize, physical: &contact_groups::Body) -> Result<(), Error> {
+        let from = crate::dynamic_props::body_pose(&self.world.groups.bodies[i]);
+        apply_placement(&mut self.world.groups.bodies[i], physical);
+        let to = crate::dynamic_props::body_pose(&self.world.groups.bodies[i]);
+        match &self.props {
+            Some(props) => props.carry_loose(&mut self.world, i, &from, &to),
+            None => Ok(()),
+        }
+    }
+
     /// [`Runtime::place_at_rest`] for car `i`, on its body in the shared
     /// world. A retired car is refused: it stays held.
     pub fn place_at_rest(
@@ -824,7 +886,7 @@ impl MultiRuntime {
             return Err(Error("no racing car to re-place"));
         }
         let placement = self.cars[i].placement(&self.world.groups.bodies[i], point, heading)?;
-        apply_placement(&mut self.world.groups.bodies[i], &placement.physical);
+        self.place(i, &placement.physical)?;
         self.cars[i].commit_placement(placement);
         self.speeds[i] = 0.;
         Ok(())
@@ -845,7 +907,7 @@ impl MultiRuntime {
         }
         let placement =
             self.cars[i].moving_placement(&self.world.groups.bodies[i], pose, linear, angular)?;
-        apply_placement(&mut self.world.groups.bodies[i], &placement.physical);
+        self.place(i, &placement.physical)?;
         self.cars[i].commit_placement(placement);
         self.speeds[i] = (linear[0] * linear[0] + linear[1] * linear[1] + linear[2] * linear[2]).sqrt();
         Ok(())
@@ -868,22 +930,142 @@ impl MultiRuntime {
     /// from then on, still colliding with the others, and the rest of the
     /// field steps on. This is the port's nearest equivalent to the original
     /// skipping an over-limit island for a step (B7B850 status 1) without
-    /// stopping the race; the original has no per-car retirement. Shared
-    /// stages (the world advance, prop pieces) still fail the whole tick, and
-    /// then every car, the shared world and all query caches stay unchanged.
+    /// stopping the race; the original has no per-car retirement.
+    ///
+    /// When a shared stage fails (the world advance, prop pieces), the tick
+    /// runs again without the bodies the failure comes from
+    /// ([`Self::contain`], [`Self::contained`]), in the same spirit.
     pub fn tick(&mut self, controls: &[Controls]) -> Result<(), Error> {
-        let n = self.cars.len();
-        if controls.len() != n {
+        if controls.len() != self.cars.len() {
             return Err(Error("one control set per car is required"));
         }
+        let rows = self.world.manager.rows.len();
+        match self.step(controls) {
+            Ok(()) => {
+                self.contained = None;
+                self.skipped = 0;
+                self.sat_out.fill(0);
+                Ok(())
+            }
+            Err(error) => {
+                // The failed step took the solver's scratch rows.
+                self.world.manager.rows = vec![[0; 48]; rows];
+                self.contain(controls, error)
+            }
+        }
+    }
+
+    /// The tick after its shared step failed with `error`; every car and the
+    /// shared world are still those of the last tick. AUTHORED: the original
+    /// skips a contact island it cannot solve for the step and goes on. Here
+    /// the same step is tried on copies of the race:
+    ///
+    /// 1. without the contacts of all loose bodies. If that works, the set is
+    ///    halved down to the bodies the failure needs, and those stay pinned;
+    /// 2. with one car held still for this step. It drives on in the next
+    ///    tick, and is retired once it has sat out [`SIT_OUT_LIMIT`] in a row;
+    /// 3. nothing moves in this step, only the clocks run. After
+    ///    [`SKIP_LIMIT`] such steps in a row the error is returned.
+    fn contain(&mut self, controls: &[Controls], error: Error) -> Result<(), Error> {
+        let tick = self.ticks + 1;
+        let attempt = |pieces: &[usize], car: Option<usize>| {
+            let mut trial = self.clone();
+            if let Some(props) = &mut trial.props {
+                props.pin(pieces, &trial.world.groups.bodies, &mut trial.world.groups.joints);
+            }
+            if let Some(car) = car {
+                trial.sitting_out[car] = true;
+            }
+            trial.step(controls).ok()?;
+            trial.sitting_out.fill(false);
+            Some(trial)
+        };
+        let mut bodies = self.props.as_ref().map_or_else(Vec::new, |p| p.suspects());
+        if !bodies.is_empty()
+            && let Some(mut best) = attempt(&bodies, None)
+        {
+            while bodies.len() > 1 {
+                let (first, second) = bodies.split_at(bodies.len() / 2);
+                let Some((half, trial)) = [first, second]
+                    .into_iter()
+                    .find_map(|half| Some((half.to_vec(), attempt(half, None)?)))
+                else {
+                    break;
+                };
+                (bodies, best) = (half, trial);
+            }
+            best.sat_out.fill(0);
+            best.skipped = 0;
+            best.contained = Some(Contained {
+                tick,
+                error,
+                left_out: LeftOut::Pieces(bodies),
+            });
+            *self = best;
+            return Ok(());
+        }
+        for i in 0..self.cars.len() {
+            if self.retired[i].is_some() {
+                continue;
+            }
+            let Some(mut best) = attempt(&[], Some(i)) else {
+                continue;
+            };
+            // It stood still at its pose; it moves on with the velocity it had.
+            best.world.groups.bodies[i][KINEMATICS..][VELOCITIES]
+                .copy_from_slice(&self.world.groups.bodies[i][KINEMATICS..][VELOCITIES]);
+            let steps = self.sat_out[i] + 1;
+            best.sat_out.fill(0);
+            best.sat_out[i] = steps;
+            best.skipped = 0;
+            if steps >= SIT_OUT_LIMIT && best.retired[i].is_none() {
+                let kinematics = held_kinematics(&best.world.groups.bodies[i]);
+                hold(&mut best.world.groups.bodies[i], &kinematics);
+                hold(&mut best.cars[i].state.car.owner.physical, &kinematics);
+                best.retired[i] = Some(Retirement {
+                    tick,
+                    error: error.clone(),
+                    kinematics,
+                });
+                best.newly_retired.push(i);
+            }
+            best.contained = Some(Contained {
+                tick,
+                error,
+                left_out: LeftOut::Car(i),
+            });
+            *self = best;
+            return Ok(());
+        }
+        self.skipped += 1;
+        if self.skipped > SKIP_LIMIT {
+            return Err(error);
+        }
+        self.ticks = tick;
+        self.newly_retired.clear();
+        for car in &mut self.cars {
+            car.ticks += 1;
+            car.lap_events.clear();
+        }
+        self.contained = Some(Contained {
+            tick,
+            error,
+            left_out: LeftOut::Step,
+        });
+        Ok(())
+    }
+
+    /// One step of the shared world. On an error every car, the shared world
+    /// (but its solver rows) and all query caches stay unchanged.
+    fn step(&mut self, controls: &[Controls]) -> Result<(), Error> {
+        let n = self.cars.len();
         let _tick_timer = crate::perf::Timer::start(crate::perf::Stage::WorldTick);
         let tokens: Vec<u32> = (0..n).map(|i| self.token(i)).collect();
         // The one copy of the world per tick: the step consumes it, and on
         // an error `self.world` keeps the last committed bodies and contacts.
         // The solver rows (four per contact slot, megabytes with a few
         // hundred pieces) move into the step instead of being copied: after
-        // a failed tick the world has none and refuses to step again until
-        // `reset` (every caller stops or restarts the event on an error).
+        // a failed step the world has none, and `tick` gives it new ones.
         // The wheel contacts go straight into the copy's pool prefix.
         // The original enables parking (and with it the island focus
         // freeze, row 286) every race frame around the player (row 365).
@@ -917,22 +1099,22 @@ impl MultiRuntime {
         let densities = grid_world::slipstream::densities(
             &(0..n)
                 .map(|i| {
-                    self.retired[i]
-                        .is_none()
+                    (self.retired[i].is_none() && !self.sitting_out[i])
                         .then(|| &self.cars[i].state.car.owner.vehicle[..])
                 })
                 .collect::<Vec<_>>(),
         );
         let stages = {
-            let (cars, geometry, retired, previous, densities) = (
+            let (cars, geometry, retired, sitting_out, previous, densities) = (
                 &self.cars,
                 &self.geometry,
                 &self.retired,
+                &self.sitting_out,
                 &previous,
                 &densities,
             );
             crate::parallel::map(n, self.parallel, |i| {
-                retired[i].is_none().then(|| {
+                (retired[i].is_none() && !sitting_out[i]).then(|| {
                     vehicle_stage(
                         &cars[i],
                         &geometry[i],
@@ -990,6 +1172,15 @@ impl MultiRuntime {
         let ghost = self.ghost.clone();
         let props = self.props.as_ref();
         let moving: Vec<bool> = staged.iter().map(Option::is_some).collect();
+        #[cfg(test)]
+        if let Some((body, from)) = self.fail_body
+            && self.ticks + 1 >= from
+            && (body == usize::MAX || moving.get(body).copied().unwrap_or_else(|| {
+                props.is_some_and(|p| p.colliding().contains(&body))
+            }))
+        {
+            return Err(Error("injected world failure"));
+        }
         let mut recorded = Vec::new();
         let mut piece_contacts = 0;
         let mut statics_normals = vec![[0f32; 3]; n];
@@ -1599,8 +1790,18 @@ impl MultiRuntime {
         for i in 0..n {
             if self.retired[i].is_none() {
                 let impacts = self.impacts(i);
-                let lost = self.cars[i].detach_wheels(&impacts);
+                let broken = (self.props.as_ref())
+                    .map_or_else(Vec::new, |p| p.broken_hinges(&self.world.groups.joints, i));
+                let shut = (self.props.as_ref())
+                    .map_or_else(Vec::new, |p| p.shut_doors(&self.world.groups.bodies, i));
+                let lost = self.cars[i].detach_wheels(&impacts, &broken, &shut);
                 self.add_loose_wheels(i, lost)?;
+                if let Some(props) = &self.props {
+                    let owner = &self.cars[i].state.car.owner.vehicle;
+                    props.follow_dents(&mut self.world.groups.joints, i, |points| {
+                        crate::body_deformation::move_points(owner, points);
+                    });
+                }
             }
         }
         Ok(())
@@ -1621,9 +1822,22 @@ impl MultiRuntime {
     /// Add car `i`'s wheels `lost` this tick and its body parts detached this
     /// tick as bodies of the shared world.
     pub(crate) fn add_loose_wheels(&mut self, i: usize, lost: [bool; 4]) -> Result<(), Error> {
+        let shut = std::mem::take(&mut self.cars[i].parts.pending_shut);
+        if let Some(props) = self.props.as_mut().filter(|_| !shut.is_empty()) {
+            for part in shut {
+                props.latch(&mut self.world, i, part);
+            }
+            // Waking the car restarts its timer and may relink the chain.
+            self.cars[i].state.car.owner.physical = self.world.groups.bodies[i];
+            for (j, car) in self.cars.iter_mut().enumerate() {
+                car.state.car.owner.physical[0x300 / 4] = self.world.groups.bodies[j][0x300 / 4];
+            }
+        }
         let spawns = self.cars[i].loose_wheels(lost, i)?;
-        let panels = self.cars[i].loose_panels()?;
-        if spawns.is_empty() && panels.is_empty() {
+        let hanging =
+            self.cars[i].hanging_poses(self.props.as_ref(), &self.world.groups.bodies, i);
+        let (loose, panels) = self.cars[i].loose_panels(&hanging)?;
+        if spawns.is_empty() && loose.is_empty() && panels.is_empty() {
             return Ok(());
         }
         let props = self
@@ -1646,17 +1860,7 @@ impl MultiRuntime {
                 s.angular,
             )?;
         }
-        for (part, s) in panels {
-            props.add_panel(
-                &mut self.world,
-                &mut self.shapes,
-                i,
-                part,
-                s.spec,
-                s.linear,
-                s.angular,
-            )?;
-        }
+        props.add_parts(&mut self.world, &mut self.shapes, i, loose, panels)?;
         // Appending relinks the chain tail; keep the cars' copies in step.
         for (j, car) in self.cars.iter_mut().enumerate() {
             car.state.car.owner.physical[0x300 / 4] = self.world.groups.bodies[j][0x300 / 4];
@@ -3665,6 +3869,140 @@ mod tests {
                 }
                 eprintln!("fewest asleep while driving through {fewest}");
                 assert!(fewest < slept, "no piece woke");
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    /// A failing shared step no longer stops the race (backlog row 192): the
+    /// piece it comes from is pinned, a car sits out and then retires, and
+    /// only a world that fails without any of them stops, after 5 s.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS"]
+    fn a_failing_shared_step_leaves_out_only_what_it_comes_from() {
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn(|| {
+                let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+                let root = Path::new(&root);
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let table = read("GRID_CONTACT_DIRECTIONS");
+                let events = Some(
+                    crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS"))
+                        .unwrap(),
+                );
+                let route = Route::new("tracks/europe/le_mans/route_0").unwrap();
+                let mut multi =
+                    MultiRuntime::lacetti_on(root, &route, &["slot_00", "slot_01"], &table, events)
+                        .unwrap();
+                multi.enable_dynamic_props(root).unwrap();
+                let props = multi.props.as_mut().unwrap();
+                let wall = le_mans_wall(&props.catalog);
+                props.queue_break(wall);
+                let drive = [Controls {
+                    throttle: 0.6,
+                    ..Default::default()
+                }; 2];
+                for _ in 0..3 {
+                    multi.tick(&drive).unwrap();
+                    assert_eq!(multi.contained(), None);
+                }
+                let error = Error("injected world failure");
+                let pieces = multi.props.as_ref().unwrap().colliding();
+                assert!(pieces.len() > 2);
+                let speed = |m: &MultiRuntime, i: usize| {
+                    let v = m.cars[i].velocity();
+                    (v[0] * v[0] + v[2] * v[2]).sqrt()
+                };
+
+                // One piece: it stays where it is, the rest and the cars go on.
+                let mut piece = multi.clone();
+                let bad = pieces[pieces.len() / 2];
+                let pose = piece.bodies()[bad][0x1c0 / 4..0x210 / 4].to_vec();
+                piece.fail_body = Some((bad, 5));
+                for tick in 4..=60 {
+                    piece.tick(&drive).unwrap();
+                    let expected = (tick == 5).then(|| Contained {
+                        tick: 5,
+                        error: error.clone(),
+                        left_out: LeftOut::Pieces(vec![bad]),
+                    });
+                    assert_eq!(piece.contained().cloned(), expected, "tick {tick}");
+                    if tick == 4 {
+                        continue;
+                    }
+                }
+                let props = piece.props.as_ref().unwrap();
+                assert_eq!(props.pinned().collect::<Vec<_>>(), [bad]);
+                assert_eq!(props.colliding().len(), pieces.len() - 1);
+                let rest = &piece.bodies()[bad];
+                assert!(rest[0x210 / 4..0x230 / 4].iter().all(|&w| w == 0));
+                let moved = (0..3)
+                    .map(|k| (f32::from_bits(rest[0x1c0 / 4 + k]) - f32::from_bits(pose[k])).abs())
+                    .fold(0f32, f32::max);
+                assert!(moved < 0.05, "only the step before the failure moved it: {moved}");
+                assert_eq!(piece.ticks, 60);
+                assert!(speed(&piece, 0) > 3. && speed(&piece, 1) > 3.);
+
+                // One car: it sits out step by step, then it is retired.
+                let mut car = multi.clone();
+                car.fail_body = Some((1, 40));
+                for _ in 4..40 {
+                    car.tick(&drive).unwrap();
+                }
+                let before = speed(&car, 1);
+                assert!(before > 2.);
+                let mut retired = Vec::new();
+                for tick in 40..=180 {
+                    car.tick(&drive).unwrap();
+                    if tick == 40 {
+                        assert!((speed(&car, 1) - before).abs() < 1e-3, "it keeps its velocity");
+                    }
+                    let sits = tick < 40 + u64::from(SIT_OUT_LIMIT);
+                    assert_eq!(
+                        car.contained().map(|c| &c.left_out),
+                        sits.then_some(&LeftOut::Car(1)),
+                        "tick {tick}"
+                    );
+                    retired.extend(car.newly_retired().iter().map(|&i| (tick, i)));
+                }
+                assert_eq!(retired, [(39 + u64::from(SIT_OUT_LIMIT), 1)]);
+                assert_eq!(speed(&car, 1), 0.);
+                assert!(speed(&car, 0) > 8.);
+                assert!(car.cars.iter().all(|c| c.ticks == 180));
+
+                // A car's failure that passes: it drives on.
+                let mut once = multi.clone();
+                once.fail_body = Some((1, 10));
+                for _ in 4..=12 {
+                    once.tick(&drive).unwrap();
+                }
+                once.fail_body = None;
+                for _ in 13..=60 {
+                    once.tick(&drive).unwrap();
+                    assert_eq!(once.contained(), None);
+                }
+                assert!(once.retirement(1).is_none() && speed(&once, 1) > 3.);
+
+                // The whole world: steps are skipped for 5 s, then it stops.
+                let mut world = multi.clone();
+                world.fail_body = Some((usize::MAX, 10));
+                let mut skipped = 0;
+                let stop = loop {
+                    match world.tick(&drive) {
+                        Ok(()) => {
+                            skipped += u32::from(
+                                world.contained().map(|c| &c.left_out) == Some(&LeftOut::Step),
+                            )
+                        }
+                        Err(e) => break e,
+                    }
+                };
+                assert_eq!((stop, skipped), (error, SKIP_LIMIT));
+                world.fail_body = None;
+                world.tick(&drive).unwrap();
+                assert_eq!(world.contained(), None);
             })
             .unwrap()
             .join()

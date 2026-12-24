@@ -19,6 +19,8 @@ pub mod assists;
 pub mod multi;
 pub mod player_reset;
 #[cfg(test)]
+mod loose_hinge_tests;
+#[cfg(test)]
 mod wheel_detach;
 
 pub const DELTA: f32 = 0.016;
@@ -105,6 +107,12 @@ pub struct Runtime {
     /// Time each detached panel's body has been turned over (loose_panel::settle).
     panel_tipping: std::collections::BTreeMap<usize, crate::loose_panel::Tipping>,
 }
+
+/// The bodies of the parts that came loose and of those that detached.
+type PartBodies = (
+    Vec<(&'static str, crate::loose_hinge::Hung)>,
+    Vec<(&'static str, crate::loose_wheel::Spawn)>,
+);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Controls {
@@ -1249,8 +1257,18 @@ impl Runtime {
             }
         }
         let impacts = self.impacts();
-        let lost = self.detach_wheels(&impacts);
+        let broken = (self.props.as_ref())
+            .map_or_else(Vec::new, |p| p.broken_hinges(&self.state.world.groups.joints, 0));
+        let shut = (self.props.as_ref())
+            .map_or_else(Vec::new, |p| p.shut_doors(&self.state.world.groups.bodies, 0));
+        let lost = self.detach_wheels(&impacts, &broken, &shut);
         self.add_loose_wheels(lost)?;
+        if let Some(props) = &self.props {
+            let owner = &self.state.car.owner.vehicle;
+            props.follow_dents(&mut self.state.world.groups.joints, 0, |points| {
+                crate::body_deformation::move_points(owner, points);
+            });
+        }
         self.accumulate_dirt();
         Ok(())
     }
@@ -1259,9 +1277,17 @@ impl Runtime {
     /// detached this tick to the world (creating an empty prop world if
     /// needed).
     pub(crate) fn add_loose_wheels(&mut self, lost: [bool; 4]) -> Result<(), Error> {
+        let shut = std::mem::take(&mut self.parts.pending_shut);
+        if let Some(props) = self.props.as_mut().filter(|_| !shut.is_empty()) {
+            for part in shut {
+                props.latch(&mut self.state.world, 0, part);
+            }
+            self.state.car.owner.physical = self.state.world.groups.bodies[0];
+        }
         let spawns = self.loose_wheels(lost, 0)?;
-        let panels = self.loose_panels()?;
-        if !spawns.is_empty() || !panels.is_empty() {
+        let hanging = self.hanging_poses(self.props.as_ref(), &self.state.world.groups.bodies, 0);
+        let (loose, panels) = self.loose_panels(&hanging)?;
+        if !spawns.is_empty() || !loose.is_empty() || !panels.is_empty() {
             let props = self
                 .props
                 .get_or_insert_with(|| crate::dynamic_props::PropWorld::new(Default::default()));
@@ -1282,17 +1308,7 @@ impl Runtime {
                     s.angular,
                 )?;
             }
-            for (part, s) in panels {
-                props.add_panel(
-                    &mut self.state.world,
-                    &mut self.state.shapes,
-                    0,
-                    part,
-                    s.spec,
-                    s.linear,
-                    s.angular,
-                )?;
-            }
+            props.add_parts(&mut self.state.world, &mut self.state.shapes, 0, loose, panels)?;
             // Appending links the car body (chain tail) to the wheel.
             self.state.car.owner.physical = self.state.world.groups.bodies[0];
         }
@@ -1323,6 +1339,7 @@ impl Runtime {
             angular: g(0x210),
             mass: f(0x15a0),
             offset: [f(0x1630), f(0x1634), f(0x1638)],
+            lift: f(0x1564),
         };
         // +C754 while a deformation impact is active (+C7A0 = 1).
         let strength = (v[0xc7a0 / 4] == 1).then(|| f(0xc754));
@@ -1375,18 +1392,37 @@ impl Runtime {
         Ok(out)
     }
 
-    /// The debris bodies of the body parts detached since the last call
-    /// (9DC270 state 4, loose_panel), taking them from `parts.pending`.
-    /// Empty without body geometry.
+    /// Where the parts waiting to detach hang on their joints now, as car
+    /// `index` of `props`.
+    pub(crate) fn hanging_poses(
+        &self,
+        props: Option<&crate::dynamic_props::PropWorld>,
+        bodies: &[grid_world::contact_groups::Body],
+        index: usize,
+    ) -> Vec<(&'static str, [[f32; 4]; 4])> {
+        (self.parts.pending.iter())
+            .filter_map(|&part| {
+                let body = bodies.get(props?.hanging(index, part)?.body)?;
+                Some((part, crate::dynamic_props::body_pose(body)))
+            })
+            .collect()
+    }
+
+    /// The bodies of the body parts that came loose (9DC270 state 2,
+    /// loose_hinge) and detached (state 4, loose_panel) since the last call,
+    /// taking them from the parts' queues; a detached part starts where it
+    /// was `hanging`. Empty without body geometry.
     pub(crate) fn loose_panels(
         &mut self,
-    ) -> Result<Vec<(&'static str, crate::loose_wheel::Spawn)>, Error> {
+        hanging: &[(&'static str, [[f32; 4]; 4])],
+    ) -> Result<PartBodies, Error> {
         let pending = std::mem::take(&mut self.parts.pending);
+        let pending_loose = std::mem::take(&mut self.parts.pending_loose);
         let Some(nodes) = &self.panel_nodes else {
-            return Ok(Vec::new());
+            return Ok(Default::default());
         };
-        if pending.is_empty() {
-            return Ok(Vec::new());
+        if pending.is_empty() && pending_loose.is_empty() {
+            return Ok(Default::default());
         }
         let v = &self.state.car.owner.vehicle;
         let p = &self.state.car.owner.physical;
@@ -1400,12 +1436,26 @@ impl Runtime {
             mass: f(0x15a0),
             // The part meshes are drawn at the model offset less +1564.
             offset: [f(0x1630), f(0x1634) - f(0x1564), f(0x1638)],
+            lift: f(0x1564),
         };
-        pending
-            .into_iter()
-            .filter(|part| nodes.bounds.contains_key(part))
-            .map(|part| Ok((part, crate::loose_panel::spawn(nodes, part, &car)?)))
-            .collect()
+        let mut loose = Vec::new();
+        for part in pending_loose {
+            let left = self.parts.bumper_left;
+            if let Some(hinge) = crate::loose_hinge::hinge(part, nodes, &self.loose_parts, left) {
+                let dents = |p: [f32; 3]| {
+                    let mut point = [[p[0], p[1], p[2], 1.]];
+                    crate::body_deformation::move_points(v, &mut point);
+                    [point[0][0], point[0][1], point[0][2]]
+                };
+                loose.push((part, crate::loose_hinge::hang(nodes, part, hinge, &car, dents)?));
+            }
+        }
+        let mut detached = Vec::new();
+        for part in pending.into_iter().filter(|part| nodes.bounds.contains_key(part)) {
+            let pose = hanging.iter().find(|h| h.0 == part).map(|h| h.1);
+            detached.push((part, crate::loose_panel::detached(nodes, part, &car, pose)?));
+        }
+        Ok((loose, detached))
     }
 
     /// The car's parts object: part states, zone totals and the changes of
@@ -1433,7 +1483,22 @@ impl Runtime {
     /// sets car +22E4 + i. The next tick's 9BD7F0 copy (vehicle_sync) makes
     /// the suspension, grip, contacts and handling treat the wheel as gone.
     /// Returns the newly detached wheels.
-    pub(crate) fn detach_wheels(&mut self, impacts: &[crate::body_impacts::Impact]) -> [bool; 4] {
+    ///
+    /// Then 9FF4F0's pass over the loose parts: the speed timers and the
+    /// parts whose joint `broken` names and the doors that swung `shut`.
+    pub(crate) fn detach_wheels(
+        &mut self,
+        impacts: &[crate::body_impacts::Impact],
+        broken: &[&'static str],
+        shut: &[&'static str],
+    ) -> [bool; 4] {
+        let lost = self.decide_parts(impacts);
+        let speed = f32::from_bits(self.state.car.owner.vehicle[0x1648 / 4]);
+        self.parts.step_loose(DELTA, speed, broken, shut);
+        lost
+    }
+
+    fn decide_parts(&mut self, impacts: &[crate::body_impacts::Impact]) -> [bool; 4] {
         self.parts.changes.clear();
         let v = &self.state.car.owner.vehicle;
         let flag = |o: usize| (v[o / 4] >> (o % 4 * 8)) & 255 != 0;
@@ -1533,7 +1598,12 @@ impl Runtime {
             .bodies
             .first_mut()
             .ok_or(Error("missing car body"))?;
+        let from = crate::dynamic_props::body_pose(body);
         apply_placement(body, &placement.physical);
+        let to = crate::dynamic_props::body_pose(body);
+        if let Some(props) = &self.props {
+            props.carry_loose(&mut self.state.world, 0, &from, &to)?;
+        }
         self.commit_placement(placement);
         Ok(())
     }
@@ -2343,12 +2413,12 @@ mod tests {
             // driver/publication/query stage, preserving all committed owners.
             runtime.deformation_registration.as_mut().unwrap().bulk.generation[0]+=1.;
             let before=runtime.state.clone();let seed=runtime.deformation_registration.as_ref().unwrap().random_seed;let cache=runtime.cache;
-            let shape_contacts=geometry.contacts(&runtime.track,&runtime.surfaces,&before.world.groups.bodies,64).unwrap();
+            let shape_contacts=geometry.contacts(&runtime.track,&runtime.surfaces,&before.world.groups.bodies[..1],64).unwrap();
             assert!(runtime.tick_with_deforming_body_geometry(controls,&mut geometry).is_err());
             assert_eq!(runtime.state.car.owner.vehicle,before.car.owner.vehicle);assert_eq!(runtime.state.car.owner.physical,before.car.owner.physical);
             assert_eq!(runtime.state.world.groups.contacts,before.world.groups.contacts);assert_eq!(runtime.state.world.manager.rows,before.world.manager.rows);
             assert_eq!(runtime.deformation_registration.as_ref().unwrap().random_seed,seed);assert_eq!(runtime.ticks,0);assert_eq!(runtime.cache.plane,cache.plane);
-            assert_eq!(geometry.contacts(&runtime.track,&runtime.surfaces,&before.world.groups.bodies,64).unwrap(),shape_contacts);
+            assert_eq!(geometry.contacts(&runtime.track,&runtime.surfaces,&before.world.groups.bodies[..1],64).unwrap(),shape_contacts);
             runtime.reset();
             let drive=|runtime:&mut Runtime,geometry:&mut crate::body_geometry::BodyGeometry|{
                 let mut contacts=0;
@@ -2363,14 +2433,14 @@ mod tests {
                         runtime.lap.as_mut().unwrap().next_gate=71;
                         let before=runtime.state.clone();let before_lap=runtime.lap.clone();let cache=runtime.cache;
                         let registration=runtime.deformation_registration.as_ref().unwrap().clone();
-                        let shape_contacts=geometry.contacts(&runtime.track,&runtime.surfaces,&before.world.groups.bodies,64).unwrap();
+                        let shape_contacts=geometry.contacts(&runtime.track,&runtime.surfaces,&before.world.groups.bodies[..1],64).unwrap();
                         assert_eq!(runtime.tick_with_deforming_body_geometry(controls,geometry).err().unwrap().0,"invalid prototype lap interval");
                         assert_eq!(runtime.state.car.owner.vehicle,before.car.owner.vehicle);assert_eq!(runtime.state.car.owner.physical,before.car.owner.physical);
                         assert_eq!(runtime.state.world.groups.contacts,before.world.groups.contacts);assert_eq!(runtime.state.world.manager.rows,before.world.manager.rows);
                         assert_eq!(runtime.lap,before_lap);assert_eq!(runtime.ticks,tick);assert_eq!(runtime.cache.plane,cache.plane);
                         let after=runtime.deformation_registration.as_ref().unwrap();
                         assert_eq!((after.random_seed,after.bulk_calls,after.records),(registration.random_seed,registration.bulk_calls,registration.records));
-                        assert_eq!(geometry.contacts(&runtime.track,&runtime.surfaces,&before.world.groups.bodies,64).unwrap(),shape_contacts);
+                        assert_eq!(geometry.contacts(&runtime.track,&runtime.surfaces,&before.world.groups.bodies[..1],64).unwrap(),shape_contacts);
                         runtime.lap=good_lap;
                     }
                     runtime.tick_with_deforming_body_geometry(controls,geometry).unwrap_or_else(|e|panic!("callback tick {}: {e}",runtime.ticks+1));contacts+=runtime.last_body_contacts;

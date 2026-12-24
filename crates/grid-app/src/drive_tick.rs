@@ -353,6 +353,16 @@ pub(crate) fn drive_tick(
             driving.runtime.last_body_contacts = opponents.multi.body_contacts_of(0);
             // A car whose own stage failed is held and out of the race; the
             // rest of the field races on (S3, docs/RUNTIME_LIMITS_AUDIT.md).
+            // A failed shared step ran again without the bodies it came from.
+            if let Some(contained) = opponents.multi.contained() {
+                log_line!(
+                    "drive_step_contained version=1 segment={} tick={} error={:?} left_out={:?}",
+                    driving.segment,
+                    contained.tick,
+                    contained.error.0,
+                    contained.left_out
+                );
+            }
             for &i in opponents.multi.newly_retired() {
                 let Some(retirement) = opponents.multi.retirement(i) else {
                     continue;

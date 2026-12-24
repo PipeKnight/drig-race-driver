@@ -1,0 +1,255 @@
+//! Loose body parts as hinged bodies (loose_hinge) on a driving car.
+use super::*;
+use crate::loose_parts::State;
+
+fn run(f: fn()) {
+    std::thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(f).unwrap().join().unwrap();
+}
+
+fn vec3(b: &[u32], o: usize) -> [f32; 3] {
+    std::array::from_fn(|k| f32::from_bits(b[o / 4 + k]))
+}
+
+/// The joint's two anchors in the world, and the part's turn against the car:
+/// signed about the joint's axis (car axes), and what is left beside it.
+fn state(car: &Runtime, part: &str, axis: [f32; 3]) -> (f32, f32, f32) {
+    let w = car.props.as_ref().unwrap().hanging(0, part).expect("a hanging part");
+    let groups = &car.state.world.groups;
+    let joint = &groups.joints[w.hinge.unwrap().joint].joint;
+    let at = |body: &[u32], o: usize| -> [f32; 3] {
+        let v = vec3(&joint.words, o);
+        std::array::from_fn(|c| {
+            (0..3).map(|k| v[k] * vec3(body, 0x190 + 16 * k)[c]).sum::<f32>() + vec3(body, 0x1c0)[c]
+        })
+    };
+    let (a, b) = (at(&groups.bodies[w.body], 0xa0), at(&groups.bodies[0], 0xf0));
+    let gap = (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f32>().sqrt();
+    let (p, c) = (&groups.bodies[w.body], &groups.bodies[0]);
+    // Rows of the part in car axes: the rotation from the car to the part.
+    let r: [[f32; 3]; 3] = std::array::from_fn(|i| {
+        std::array::from_fn(|j| {
+            (0..3).map(|k| vec3(p, 0x1d0 + 16 * i)[k] * vec3(c, 0x1d0 + 16 * j)[k]).sum()
+        })
+    });
+    // The joint's range counts the car's turn against the part.
+    let turn = [r[2][1] - r[1][2], r[0][2] - r[2][0], r[1][0] - r[0][1]].map(|v| v * 0.5);
+    let about = (0..3).map(|k| turn[k] * axis[k]).sum::<f32>();
+    let beside = (0..3).map(|k| (turn[k] - about * axis[k]).powi(2)).sum::<f32>().sqrt();
+    (gap, about.clamp(-1., 1.).asin(), beside)
+}
+
+#[test]
+#[ignore = "requires GRID_GAME_ROOT"]
+fn every_car_has_hinges_for_its_swinging_parts() {
+    let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+    let root = Path::new(&root);
+    let (mut turned, mut tilted, mut cars) = (0, Vec::new(), 0);
+    let mut names: Vec<String> = std::fs::read_dir(root.join("cars"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().to_lowercase())
+        .collect();
+    names.sort();
+    for name in &names {
+        let Ok(model) = Car::new(name) else { continue };
+        let Ok(nodes) = crate::loose_panel::PanelNodes::read(root, &model) else { continue };
+        let config = crate::loose_parts::Config::read(root, &model).unwrap();
+        cars += 1;
+        for (part, node) in &nodes.nodes {
+            let m = node.matrix;
+            let identity = (0..3).all(|r| (0..3).all(|c| (m[r * 4 + c] - f32::from(r == c)).abs() < 1e-3));
+            turned += usize::from(!identity);
+            if name == "lac" || !identity {
+                eprintln!("{name} {part} at={:?} local={:?} identity={identity}", &m[12..15], node.local);
+            }
+            let swings = !matches!(*part, "bumper_fm" | "wing_mirror_l" | "wing_mirror_r");
+            let hinge = crate::loose_hinge::hinge(part, &nodes, &config, true);
+            assert_eq!(hinge.is_some(), swings, "{name} {part}");
+        }
+        if nodes.door_axes != [[0., 1., 0.]; 2] {
+            tilted.push((name.clone(), nodes.door_axes));
+        }
+    }
+    eprintln!("cars={cars} turned_nodes={turned} tilted_doors={tilted:?}");
+    assert!(cars >= 40);
+}
+
+/// Hang each swinging part of the Lacetti on its own while the car
+/// accelerates and turns: the joint holds and the part turns only about its
+/// hinge, inside its range. Then a part comes off where it hangs.
+#[test]
+#[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS"]
+fn loose_parts_swing_on_their_joints_and_come_off_in_place() {
+    run(|| {
+        let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+        let root = Path::new(&root);
+        let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        let model = Car::new("lac").unwrap();
+        let route = Route::new(crate::route::DONINGTON).unwrap();
+        let mut start = Runtime::load(root, &route, &model, "slot_00", 200679).unwrap();
+        let geometry = start.prepare_body_geometry(root, &table).unwrap();
+        let nodes = start.panel_nodes.clone().unwrap();
+        let throttle = Controls { throttle: 1., ..Controls::default() };
+        for _ in 0..30 {
+            start.tick_with_body_geometry(throttle, &geometry).unwrap();
+        }
+        let trace = std::env::var_os("HINGE_TRACE").is_some();
+        let mut failures = Vec::new();
+        for part in nodes.nodes.keys() {
+            let Some(h) = crate::loose_hinge::hinge(part, &nodes, &start.loose_parts, false) else {
+                continue;
+            };
+            let mut car = start.clone();
+            *car.parts.states.get_mut(part).unwrap() = State::Loose;
+            car.parts.pending_loose.push(part);
+            // The x axis turned about `axis`, in car axes (the nodes are not
+            // rotated).
+            let turned = grid_world::pose::rotation([h.axis[0], h.axis[1], h.axis[2], 0.], h.turn).unwrap();
+            let axis = [turned[0][0], turned[0][1], turned[0][2]];
+            let before = car.state.world.groups.bodies.len();
+            car.add_loose_wheels([false; 4]).unwrap();
+            assert_eq!(car.state.world.groups.bodies.len(), before + 1);
+            assert_eq!(car.state.world.groups.joints.len(), 1);
+            let mut w = (0f32, f32::MAX, f32::MIN, 0f32);
+            let mut held = 160;
+            // Later the turn ends at the wall.
+            for tick in 0..160 {
+                let steering = if tick < 130 { 0. } else { 0.4 };
+                car.tick_with_body_geometry(Controls { steering, ..throttle }, &geometry).unwrap();
+                if car.parts().state(part) != Some(State::Loose) {
+                    held = tick;
+                    break;
+                }
+                let (gap, angle, beside) = state(&car, part, axis);
+                if trace && (tick < 6 || tick % 10 == 0) {
+                    eprintln!("T {part} {tick} gap={gap:.4} angle={angle:.3} beside={beside:.3} speed={:.1} contacts={}",
+                        car.velocity().iter().map(|v| v * v).sum::<f32>().sqrt(), car.impacts().len());
+                }
+                // The first steps bring a part inside its range.
+                if tick >= 40 {
+                    w = (w.0.max(gap), w.1.min(angle), w.2.max(angle), w.3.max(beside));
+                }
+            }
+            let mass = car.props.as_ref().unwrap().hanging(0, part).map_or(0., |l| l.spec.mass);
+            eprintln!("P {part} light={} mass={mass:.3} range=[{:.3},{:.3}] angle=[{:.3},{:.3}] gap={:.4} beside={:.4} held={held} state={:?}",
+                h.light, h.low, h.high, w.1, w.2, w.0, w.3, car.parts().state(part));
+            // The rear bumper's joints are 0.75 m from the middle of the part
+            // (the corners' node is on the car's centre line, the middle hangs
+            // from one end): with that lever the solver's passes leave it 5 cm
+            // low.
+            let slack: f32 = if part.starts_with("bumper_b") { 0.1 } else { 0.03 };
+            if held < 160 || w.0 > 0.035 || w.3 > slack || w.1 < h.low - slack || w.2 > h.high + slack {
+                failures.push(*part);
+            }
+        }
+        assert!(failures.is_empty(), "{failures:?}");
+        // The joint breaks: the part comes off where it hangs, as the same
+        // world body with its debris mass.
+        let mut car = start;
+        *car.parts.states.get_mut("door_fl").unwrap() = State::Loose;
+        car.parts.pending_loose.push("door_fl");
+        car.add_loose_wheels([false; 4]).unwrap();
+        for _ in 0..60 {
+            car.tick_with_body_geometry(throttle, &geometry).unwrap();
+        }
+        let link = car.props.as_ref().unwrap().hanging(0, "door_fl").unwrap().clone();
+        let at = vec3(&car.state.world.groups.bodies[link.body], 0x1c0);
+        car.state.world.groups.joints[link.hinge.unwrap().joint].joint.words[0x48 / 4] |= 1;
+        let bodies = car.state.world.groups.bodies.len();
+        car.tick_with_body_geometry(Controls::default(), &geometry).unwrap();
+        assert_eq!(car.parts().state("door_fl"), Some(State::Detached));
+        assert_eq!(car.state.world.groups.bodies.len(), bodies);
+        let props = car.props.as_ref().unwrap();
+        assert!(props.hanging(0, "door_fl").is_none());
+        let door = props.wheels.iter().find(|w| w.panel == Some("door_fl")).unwrap();
+        assert_eq!(door.body, link.body);
+        assert!(door.spec.mass > link.spec.mass * 0.99);
+        let now = vec3(&car.state.world.groups.bodies[door.body], 0x1c0);
+        let speed = car.velocity();
+        let moved = (0..3).map(|k| (now[k] - at[k]).powi(2)).sum::<f32>().sqrt();
+        let step = (0..3).map(|k| speed[k] * speed[k]).sum::<f32>().sqrt() * DELTA;
+        assert!(moved < step + 0.1, "it left from its place: {moved} m, a step is {step} m");
+        for _ in 0..200 {
+            car.tick_with_body_geometry(Controls::default(), &geometry).unwrap();
+        }
+    });
+}
+
+/// A loose door that hangs closed is attached again after 3 s (9FF4F0): its
+/// body leaves the race, and the next hit gives it a new one.
+#[test]
+#[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS"]
+fn a_closed_loose_door_latches_after_three_seconds() {
+    run(|| {
+        let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+        let root = Path::new(&root);
+        let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        let model = Car::new("lac").unwrap();
+        let route = Route::new(crate::route::DONINGTON).unwrap();
+        let mut car = Runtime::load(root, &route, &model, "slot_00", 200679).unwrap();
+        let geometry = car.prepare_body_geometry(root, &table).unwrap();
+        let hold = Controls { handbrake: true, ..Controls::default() };
+        for _ in 0..60 {
+            car.tick_with_body_geometry(hold, &geometry).unwrap();
+        }
+        for round in 1..=2 {
+            for part in ["door_fl", "bonnet"] {
+                if car.parts().state(part) == Some(State::Attached) {
+                    *car.parts.states.get_mut(part).unwrap() = State::Loose;
+                    car.parts.pending_loose.push(part);
+                }
+            }
+            car.add_loose_wheels([false; 4]).unwrap();
+            let mut ticks = 0;
+            while car.parts().state("door_fl") == Some(State::Loose) && ticks < 1000 {
+                car.tick_with_body_geometry(hold, &geometry).unwrap();
+                ticks += 1;
+            }
+            eprintln!("round {round}: latched after {ticks} ticks");
+            assert_eq!(car.parts().state("door_fl"), Some(State::Attached));
+            assert!((ticks as f32 + 1.) * DELTA >= crate::loose_parts::LATCH_SECONDS);
+            assert_eq!(car.parts().state("bonnet"), Some(State::Loose), "only doors latch");
+            let props = car.props.as_ref().unwrap();
+            assert!(props.hanging(0, "door_fl").is_none() && props.hanging(0, "bonnet").is_some());
+            assert_eq!(props.panel_frames(&car.state.world.groups.bodies).len(), 1, "no door is drawn");
+            assert_eq!(props.pinned().count(), round);
+            assert_eq!(car.state.world.groups.bodies.len(), 2 + round);
+            for _ in 0..60 {
+                car.tick_with_body_geometry(hold, &geometry).unwrap();
+            }
+        }
+    });
+}
+
+/// A car put back on the road takes its loose parts along.
+#[test]
+#[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS"]
+fn a_replaced_car_keeps_its_loose_parts() {
+    run(|| {
+        let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+        let root = Path::new(&root);
+        let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        let model = Car::new("lac").unwrap();
+        let route = Route::new(crate::route::DONINGTON).unwrap();
+        let mut car = Runtime::load(root, &route, &model, "slot_00", 200679).unwrap();
+        let geometry = car.prepare_body_geometry(root, &table).unwrap();
+        for part in ["bonnet", "boot"] {
+            *car.parts.states.get_mut(part).unwrap() = State::Loose;
+            car.parts.pending_loose.push(part);
+        }
+        car.add_loose_wheels([false; 4]).unwrap();
+        for _ in 0..120 {
+            car.tick_with_body_geometry(Controls { throttle: 1., ..Controls::default() }, &geometry).unwrap();
+        }
+        let p = car.pose();
+        car.place_at_rest([p[12] + p[8] * 5., p[13], p[14] + p[10] * 5.], [-p[8], 0., -p[10]]).unwrap();
+        for part in ["bonnet", "boot"] {
+            let (gap, ..) = state(&car, part, [1., 0., 0.]);
+            assert!(gap < 0.05, "{part}: {gap}");
+        }
+        for _ in 0..60 {
+            car.tick_with_body_geometry(Controls::default(), &geometry).unwrap();
+        }
+        assert!(state(&car, "bonnet", [1., 0., 0.]).0 < 0.05);
+    });
+}

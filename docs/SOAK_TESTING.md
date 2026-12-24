@@ -176,8 +176,9 @@ too). A scenario fails on the first of:
 
 | Kind | Condition |
 |---|---|
-| world-error | the tick returned `Err`: in the app this is "driving paused: ...; R resets" (since F323 only for shared stages) |
+| world-error | the tick returned `Err`: in the app this is "driving paused: ...; R resets" (since F323 only for shared stages, and in a race only after 5 s of skipped steps) |
 | car-retired | a car's own tick stage failed and `MultiRuntime` retired it (F323 S3): the race goes on in the app, but the stage failure is the same bug |
+| step-contained | the step all cars share failed and `MultiRuntime` left out the pieces or the car it came from, or skipped the step: the race goes on in the app, but the failure is the same bug |
 | panic | any panic, with message and source location (overflow panics in the `soak` profile) |
 | non-finite | NaN/inf in the pose, velocity or angular velocity of any world body (cars and prop pieces) |
 | out-of-bounds | a body outside the road-chunk bounds (`Track::bounds`) plus 150 m horizontally, 60 m below, 180 m above |

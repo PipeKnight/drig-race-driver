@@ -8,6 +8,9 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1752](F1752.md) | 2026-12-23 | A failure in the shared world no longer pauses a race |
+| [F1751](F1751.md) | 2026-12-23 | Loose parts hang on the original's joint |
+| [F1750](F1750.md) | 2026-12-24 | Box pieces meet cars and pieces through AE8AD0 |
 | [F1749](F1749.md) | 2026-12-24 | The race HUD's text, colours and dial follow the original |
 | [F1748](F1748.md) | 2026-12-23 | Touch controls, step 2: steering by dragging, by buttons or by a virtual stick |
 | [F1747](F1747.md) | 2026-12-23 | Touch controls, step 1: pedals with force from the finger's place |

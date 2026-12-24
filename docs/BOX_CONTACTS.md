@@ -245,7 +245,7 @@ triangle feature's margin. The candidate bounds widen by it. `Track` passes
 `ROAD_MARGIN` (0.02) for road chunks. Kept at 0: the boundary sheet (its shape margin
 is not established), the authored car-to-car path and the diagnostics.
 
-## Tried and not adopted: AE8AD0 for car against box pieces, summed piece margins
+## AE8AD0 for box pieces: two attempts, then adopted
 
 The original also uses AE8AD0 for a car hull against a broken box piece, and its pair
 query sums the two shape margins (B7F520: mA + mB). Both were implemented and
@@ -328,6 +328,32 @@ temporary switches that turn each half off, is in this worktree's
 - Decision: not adopted. It removes the two board losses of the soak sweep, but it triples
   the derby's wheel-loss retirements, and the damage model must stay as it is. Row 12 stays
   open, blocked by row 11, like the first attempt.
+
+### Third measurement, 24 December 2026: adopted (row 12, F1750)
+
+Two things changed since. Row 11 is settled: the original's step is 16.65 ms in normal play (F1727),
+so the step no longer speaks against its pairing. And the contacts around it were fixed (F1690 margins,
+F1725 the road guard, F1726 the car hulls).
+
+- [V] The same patch on main 8e4615c23, dynamic props, `off` being main:
+
+  | | off | both halves | piece pairs only | car against piece only |
+  |---|---|---|---|---|
+  | Detroit route_8 derby, 20 seeds: retired (lost wheel) | 1 | 0 | 1 | 0 |
+  | the same: disqualified | 9 | 9 | 6 | 7 |
+  | Chaos-prop soak, 160 seeds: failed runs | 0 | 0 | 0 | 0 |
+  | the same: breaks | 651 | 555 | 612 | 682 |
+
+  The soak is `--cars 1 --chaos prop --ticks 8000` on Long Beach route_0 1..60, Donington 1..60 and
+  Nurburgring route_1 1..40. In December's second attempt the derby had 6 retirements against 19.
+- [V] On top of the hinged loose parts (row 27), which are box bodies too, the same derby with 60 seeds:
+  retired 6 with the old paths and 6 with AE8AD0 (3 and 4 lost wheels), disqualified 31 and 31. The first
+  20 seeds alone gave 1 against 4 lost wheels, the other 40 gave 2 against 0. 12 cars on Long Beach,
+  Washington route_0, Spa, Nurburgring and Jarama (6 seeds each, 3,000 ticks): the same retirements
+  (1, 5, 0, 0, 0).
+- So a box piece (kind 0, not round, no zero size) is the static side of AE8AD0 against a car and
+  against any piece, with the two margins summed. The AUTHORED face-axis test is left for prisms and
+  for spheres not marked round; a flat loose panel with a zero size keeps the hull path.
 
 ## Race results and the solo lap (F351)
 

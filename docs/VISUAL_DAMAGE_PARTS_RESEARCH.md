@@ -206,12 +206,11 @@ Only the loader reads the bonnet detach level and flag (displacement search over
 the bonnet never detaches through this path [D]. Correction (F339): the spoiler detach level (+1C88) is also read
 only by the loader, and no rule sets the spoiler ids 0x45/0x46, so the rear spoiler never detaches in
 single player. 9AE8F0/9E2AD0/9AEC60 were displacement collisions (other objects' +1C8C). Also in the
-original but not in this port: the 9FF4F0 timer that detaches a loose part at speed, the wiper
-detach on a smashed windscreen (car +C8A0). The wheel detach flags +22E4, which do change driving, are
+original but not in this port: the wiper detach on a smashed windscreen (car +C8A0). The wheel detach flags +22E4, which do change driving, are
 ported in the simulation since F346 (WHEEL_DETACHMENT.md).
 Details: [MECHANICAL_DAMAGE.md](MECHANICAL_DAMAGE.md) section 5.
 
-### Loose and detached motion [D partial, I]
+### State changes [D partial, I]
 
 `0x9DC270` handles the state change:
 
@@ -221,19 +220,75 @@ Details: [MECHANICAL_DAMAGE.md](MECHANICAL_DAMAGE.md) section 5.
 - Setting state 2 on a detached part re-attaches it and swings it again. 9EC9B0 normally avoids this
   with explicit "not detached" checks.
 
-`0x9DB0E0` builds one hinge per part through `0x9AA960(part, body, frame, axis, a5, lo, hi, …)`.
-The argument meanings are [I]:
+The body and hinge of a loose part are described in the next section.
 
-- doors: ±0.4;
-- bonnet: (−0.5, 0) or (0, 0.5) by orientation;
-- wings: ±0.05;
-- boot: −`m_boot_max_angle` × π/180, i.e. −5° after the clamp;
-- bumper corners: 0.12/0.14 with a5 = π/2;
-- `bumper_bm`: axis (0, 0.707, 0.707), ±0.4;
-- exhausts: 0.66 × `m_exhaust_swing_multiple`;
-- mirrors: `0x9AA1D0(…, 0.4)`.
+### Loose parts as hinged bodies `0x9DC270` → `0x9DB0E0` → `0x9AA960` [D]
 
-The hinge solver and per-part masses were not ported.
+Static reading of the master project; not compared with the running game. A loose part is a body of
+its own on a world joint to the car, the joint class ported in `grid_world::joint`
+([JOINTS_RESEARCH.md](JOINTS_RESEARCH.md)).
+
+**Body** (9DB0E0, 9D9F80). The same rounded box as a detached part's, with another density:
+
+- 0.6 for the bonnet, the bumper corners, the wings, the canopies and a front door whose hinge is
+  tilted (|axis.y| < 0.8). Their shape has collision off (byte +0x15 = 0), so they only swing.
+- 60 for the other doors, the boot, `bumper_bm`, the exhausts and the mirrors. They collide with the
+  world and with other cars, but not with their own car while the joint holds: B38D80 skips a pair
+  that an unbroken joint joins directly. Two loose parts of one car do collide.
+- The mass cap (car +15A0 × 0.015), damping and air resistance are the detached part's. The body
+  starts with the car's velocity at its place and the car's angular velocity.
+- A loose `bumper_bm` is sphericalised by 0.8 with half its width as the radius.
+
+**Joint** (9AA960). A = the part, B = the car, no linear travel. The part turns about the x axis of
+the joint frame, which is the node's x axis turned by a5 about `axis`. The plane limit is half the
+range, taken about the middle of the range; the twist limit is 0.001. The range counts the car's turn
+against the part, so a door's [0, 1] opens outward.
+
+| part | axis | a5 | range (rad) | follows dents |
+| --- | --- | --- | --- | --- |
+| bonnet | z | 0 | [−0.5, 0] or [0, 0.5], by the sign of its middle z in node space | no |
+| boot | z | 0 | [−`m_boot_max_angle`, 0] | yes |
+| front doors | x × d | acos(x·d) | left [0, 1], right [−1, 0]; 0.4 when tilted | x and z only |
+| rear doors | z | π/2 | left [0, 1], right [−1, 0] | no |
+| `bumper_br`, `bumper_fl` | z | π/2 | [0.12, 0.14] | yes |
+| `bumper_bl`, `bumper_fr` | z | π/2 | [−0.14, −0.12] | yes |
+| `bumper_bm` | (0, 0.707, 0.707) | π/2 | left end [0, 0.4], right end [−0.4, 0] | yes |
+| wings | z | π/2 | left [−0.05, 0], right [0, 0.05] | front ones |
+| exhausts | x | π/2 | [0, 0.66 × `m_exhaust_swing_multiple`] | yes, but not `exhaust` |
+
+- d is the direction from the front door's node to `door_fl_fixed` / `door_fr_fixed`, upright
+  without that node (904440, car model +0x300/+0x310). Only `787`, `fmj`, `lam`, `sal` and `spk`
+  have it.
+- The pivot is the node's origin. `bumper_bm` hangs from one end: 5 cm in from it, at mid height and
+  the largest z.
+- Only a front door with an upright hinge breaks off: above car mass × 0.1, linear or angular. Every
+  other joint has FLT_MAX.
+- **Middle rear bumper**: it hangs from its left end when a rear corner is no longer attached, else
+  the end is random; the corner at the other end detaches.
+- **Every tick** (9A8490 → AEF750) the joint's place on the car follows the dents, as the last column
+  says.
+
+**Timer** (9FF4F0). A loose part comes off after more than 5 s in a row above a speed (car +0x1648):
+32 m/s for `bumper_bm`, 5 m/s for a mirror. At or below that speed the time starts again. No other
+part has a timer. A loose part whose joint broke (joint +0x48) detaches. A part that detaches while
+loose starts as debris (density 600) at the pose its loose body had.
+
+Not explained: car +EE74 (door range 0.05), EDE9/EDEA (they negate the door axes), +1C31 (the
+boot's own inertia). The port uses the values these flags leave at zero.
+
+**Port** (F1751): `grid_tools::loose_hinge` holds the table and builds the joint
+descriptor; `PropWorld::add_parts` adds body and joint, turns a loose body into debris in place, moves
+the joints with the dents (`follow_dents`) and carries hanging parts with a car that is put back on
+the road (`carry_loose`). `loose_parts::Parts::step_loose` is the timer pass. The random end of the
+middle bumper comes from the tick's zone bits, so a replay repeats it. grid-app draws a loose part at
+its body, and replays record that frame.
+
+- On the Lacetti every part stays within 0.03 rad of its range while the car accelerates and turns.
+  The rear bumper corners reach 0.23 instead of 0.14 and sag 5 cm: their node lies on the car's
+  centre line, 0.75 m from the part, and the solver's passes do not carry that lever fully. The
+  middle bumper, which hangs from one end, turns up to 0.07 rad off its axis. The port
+  keeps this, since the joint, the limits and the pivot are the original's; whether the original sags
+  as much is not measured.
 
 **Latching again** [D] (F1738). 9FF4F0 adds the tick to each part record's
 timer (+0x5C). For parts 0x16..0x19 (the four doors) in state 2 with a body it compares the
@@ -242,11 +297,11 @@ body's frame with its attached frame: when both the X·X and the Z·Z cosine are
 again and its record is freed, so the rattle ends too. Only doors have this rule. A description
 byte +0xEE74 switches it off (and gives 9DB0E0 0.05 instead of 1.0); no code that sets it was found [I].
 
-Port: `damage_parts` `Part::latch`, on the authored swing, for every car. The simulation keeps
-calling the door loose: its rules never read a door's state except to report a change, so driving
-and the identity figures do not move. While the door is shut, `loosens` asks
-the 9EC9B0 rules each tick whether a new impact opens it. After a Flashback a shut door hangs
-loose again until it swings shut [I: not compared with the original].
+Port: `loose_parts::Parts::step_loose` with `PropWorld::shut_doors`, on the door's real body
+(F1751; F1738 had it in the display code, on the swing it drew). The part is attached
+again for the damage rules too, so the next hit can loosen it. The port cannot take a body out
+of the world, so the old one is pinned out of every contact (`PropWorld::latch`), and a door that comes loose
+again gets a new body. A Flashback restores the door as it was.
 
 ### Detached parts as bodies `0x9DC270` → `0x9DB0E0` → `0x9D9F80` → `0x9A87B0` [D] (F563)
 
@@ -390,8 +445,8 @@ They run per tick for the player and every opponent.
 
 AUTHORED, labelled as such in the code:
 
-- Hinge pivots on part bound edges, with the 9DB0E0 limits as angle ranges.
-- A damped spring swing driven by the car's acceleration.
+- Only for a loose part without a body (forced damage): hinge pivots on part bound edges and a damped
+  spring swing driven by the car's acceleration.
 - Detached parts: drawn at their world body's pose (F565); only a part without a body uses the
   grid-app box of F563.
 - Window anchors: four corners of the glass box plus its centre. These stand in for the six-anchor
@@ -438,10 +493,11 @@ Renders and logs are private, under `local/visual-damage/` in the main checkout.
   comparison.
   The formula and its consumers are verified ports; only the inputs and the rear-hit coupling
   remain (DAMAGE_BEHAVIOUR_CHECK.md "Static check of backlog row 26", CAPTURE_BACKLOG row 20).
-- The 9AA960 hinge semantics and the original loose-part dynamics. Whether the original's detached
+- How far the original's loose parts sag on their joints (the port's do as described in section 2).
+  Whether the original's detached
   panels also rock on the road and how its thin shell keeps them off their edges (F565 settles
   them with an AUTHORED rule).
 - `_Cracked` values; light beam/emissive changes; mirror-swing path; wiper detachment with the windscreen
-  (rule found in F339, not ported); the loose-part detach timer (F339); light pods attached to bumpers
+  (rule found in F339, not ported); light pods attached to bumpers
   (`m_attach_light_pod_*`, zero for the Lacetti).
 - The car +1554 exhaust swing gate, read here as zero.
