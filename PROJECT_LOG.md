@@ -206,6 +206,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1784](log/F1784.md) | 2026-12-24 | Reset Vehicle with a steering wheel no longer takes a rolling car out of the race |
+| [F1783](log/F1783.md) | 2026-12-24 | A loose door that fell shut no longer drops an unseen body below the world |
 | [F1782](log/F1782.md) | 2026-12-24 | Owner decisions on the loose bonnet and the menu lettering |
 | [F1781](log/F1781.md) | 2026-12-24 | The margin rows show Original without a slider |
 | [F1780](log/F1780.md) | 2026-12-24 | Render-thread profile closes row 480; lamp marking per-vertex projection rejected |
@@ -264,8 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1727](log/F1727.md) | 2026-12-23 | The original's tyre stacks at Long Beach: no piece sinks (capture row 43) |
 | [F1726](log/F1726.md) | 2026-12-23 | Car hulls are not convex: contacts no longer missed (rows 576, 577) |
 | [F1725](log/F1725.md) | 2026-12-23 | A loose piece driven through the road in one step is lifted |
-| [F1724](log/F1724.md) | 2026-12-23 | PC Settings pages |
-| [F1723](log/F1723.md) | 2026-12-23 | Controls and own keys in PC Settings |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -351,7 +351,10 @@ pub fn front_heading(b: &[u32]) -> f32 {
     let lateral = dot(rows[0], velocity);
     let t = ((f(b, 0x1648).abs() - 2.) * 0.5).clamp(0., 1.);
     let angle = f(b, 0xe54) * f(b, 0xe30);
-    if t > 0. {
+    // AUTHORED: a car just placed at rest still has its old speed at +1648.
+    // Its velocity has no heading (the original divides 0 by 0 here), so it
+    // counts as standing.
+    if t > 0. && (forward != 0. || lateral != 0.) {
         let heading = (f64::from(lateral) / f64::from(forward)).atan();
         (heading * f64::from(t) + (1. - f64::from(t)) * f64::from(angle)) as f32
     } else {
@@ -1009,5 +1012,26 @@ mod tests {
             .unwrap()
             .join()
             .unwrap();
+    }
+
+    /// The pause menu's Reset Vehicle in a rolling car with a wheel: the car
+    /// is placed at rest while its stored speed is still the old one.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT"]
+    fn source_rolling_car_with_a_wheel_drives_on_after_a_placement() {
+        use crate::source_vehicle::Controls;
+        let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+        let mut r = Runtime::lacetti(std::path::Path::new(&root), "slot_00", 200679).unwrap();
+        r.set_assists(Assists { input: Input::Wheel, ..Assists::default() }).unwrap();
+        for _ in 0..200 {
+            r.tick(Controls { throttle: 1., ..Default::default() }).unwrap();
+        }
+        assert!(speed(&r) > 2.);
+        let p = r.pose();
+        r.place_at_rest([p[12], p[13], p[14]], [p[8], 0., p[10]]).unwrap();
+        for _ in 0..100 {
+            r.tick(Controls { throttle: 1., steering: 0.1, ..Default::default() }).unwrap();
+        }
+        assert!(speed(&r) > 2.);
     }
 }
