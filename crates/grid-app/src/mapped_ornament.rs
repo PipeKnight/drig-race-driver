@@ -611,8 +611,9 @@ fn timeline_limits_supported(limits: &bevy::render::settings::WgpuLimits) -> boo
 /// GRID_MAPPED_BINDLESS=0 keeps per-material groups for comparison.
 fn mapped_bindless_supported(device: &RenderDevice) -> bool {
     use bevy::render::settings::WgpuFeatures;
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| crate::dev::var("GRID_MAPPED_BINDLESS").as_deref() != Ok("0"))
+    use crate::material_slabs::Switch;
+    static SWITCH: Switch = Switch::for_every_gpu("GRID_MAPPED_BINDLESS");
+    SWITCH.on(device)
         && device.limits().max_bindings_per_bind_group > 121
         && MappedLight::bindless_supported(device)
         && (cfg!(all(target_os = "macos", target_arch = "aarch64"))

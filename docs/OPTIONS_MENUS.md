@@ -104,9 +104,24 @@ duplicates) is in the executable only: ActionMap save, assign and load at 0xADAA
   hidden, help line, sliding list, and the `info_item` prompts including button4 = reset to
   defaults.
 - Changes that need a restart follow `pc_restart_prompt`: say so on screen.
-- The original page look is row 424: since the owner's decision of 2026-12-23 (Q69) the pages use
-  the original's fonts and row colours (menu_panel.rs `Look::Original`); the glyph layouts of the
+- The original page look is row 424: since the owner's decisions of 2026-12-23 (Q69 to Q71) all menu lists use
+  the original's fonts and row colours (menu_panel.rs) and its button pictures (button_art.rs); the glyph layouts of the
   front-end `.pssg` files are not drawn yet.
+
+## 7. One screen's text at a time
+
+- The original [D]: `optionsmain` is a `ScreenGarageBase` of its own in the zone `g_zone_options`. The main menu
+  `g_main` links to it and is left; `BACK` enters `g_main` again (`back=true`). So its words and the main menu's are
+  never on the screen together.
+- The port keeps the garage or the race behind the page, and hides the text of every lower screen
+  (`text_layers.rs`, owner decision Q72). Every root that draws text has a `TextLayer`: Hud, Results, Menu (the 3D
+  words), Pages (career and Race Day text pages, questions), Pause (the pause menu, the Options list), Settings
+  (PC Settings, Race Options). `Over` belongs to no screen: the FPS counter,
+  a menu's touch buttons at the edges and the loading cover.
+- The 3D words leave at once, without their way out, and return with the original's `enterback` animation.
+- A question over the results replaces them until it is answered.
+- A new screen needs one component on its root. A unit test names each source file with screen text and no layer, and
+  `GRID_TEXT_LAYERS_CHECK=1` logs the layers whose text is drawn (`overlap=1` when there are two).
 
 ## Open questions
 

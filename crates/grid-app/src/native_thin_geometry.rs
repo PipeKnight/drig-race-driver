@@ -32,6 +32,7 @@ use bevy::{
         Render, RenderApp, RenderSystems,
         batching::{NoAutomaticBatching, gpu_preprocessing::GpuPreprocessingMode},
         camera::TemporalJitter,
+        diagnostic::RecordDiagnostics,
         extract_component::{ExtractComponent, ExtractComponentPlugin},
         render_phase::{BinnedRenderPhase, ViewBinnedRenderPhases},
         render_resource::*,
@@ -44,6 +45,15 @@ use bevy::{
 use crate::{native_dlaa, track_surface::SourcePart};
 use bins::{Held, NativeHeld, Owner, Plan, Prepared, Stamp};
 use view::{Enrollment, OpaqueCompanionGraph};
+
+/// Whether every item of `part` appears in `whole`, in the same order.
+pub(crate) fn in_order<T: PartialEq>(
+    part: impl IntoIterator<Item = T>,
+    whole: impl IntoIterator<Item = T>,
+) -> bool {
+    let mut whole = whole.into_iter();
+    part.into_iter().all(|item| whole.any(|other| other == item))
+}
 
 #[derive(Component, Clone, Copy, ExtractComponent)]
 struct Candidate {
@@ -433,6 +443,10 @@ fn draw_scratch(
             return;
         }
     }
+    // GPU spans for `GRID_GPU_PASSES=1` (`gpu_passes`), named for the
+    // companion so they are not summed into the main camera's passes (row 553).
+    let diagnostics = context.diagnostic_recorder();
+    let diagnostics = diagnostics.as_deref();
     let scene_depth_ready = {
         let mut pass = context.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("opaque scene depth for thin geometry"),
@@ -440,13 +454,17 @@ fn draw_scratch(
             depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
             ..default()
         });
-        opaque.render(&mut pass, world, entity).is_ok()
-            && masks.render(&mut pass, world, entity).is_ok()
+        let span = diagnostics.pass_span(&mut pass, "thin_companion_occluders");
+        let ready = opaque.render(&mut pass, world, entity).is_ok()
+            && masks.render(&mut pass, world, entity).is_ok();
+        span.end(&mut pass);
+        ready
     };
     if !scene_depth_ready {
         return;
     }
-    frame.complete = draw::draw_sample_coverage(
+    let span = diagnostics.time_span(context.command_encoder(), "thin_companion_coverage");
+    let covered = draw::draw_sample_coverage(
         world,
         entity,
         &active.coverage,
@@ -454,9 +472,11 @@ fn draw_scratch(
         frame.coverage.mask(),
         &mut context,
     )
-    .is_ok()
-        && clear
-        && optical::shade(
+    .is_ok();
+    span.end(context.command_encoder());
+    frame.complete = covered && clear && {
+        let span = diagnostics.time_span(context.command_encoder(), "thin_companion_optical");
+        let shaded = optical::shade(
             world,
             entity,
             active.key,
@@ -466,6 +486,9 @@ fn draw_scratch(
             &optical,
             &mut context,
         );
+        span.end(context.command_encoder());
+        shaded
+    };
 }
 
 fn close_scratch(journal: Res<Journal>, mut phases: ResMut<ViewBinnedRenderPhases<Opaque3d>>) {

@@ -33,9 +33,14 @@
 //!   shows CPU time far below its wall time; the switch and fault counts
 //!   tell which (docs/PERFORMANCE.md "Frame hitches").
 //!
+//! `GRID_FRAME_OUTSIDE=1` also times the GPU work before the first and after
+//! the last marker (`outside.rs`).
+//!
 //! CPU parts are always measured (a few `Instant::now` per frame); GPU markers
 //! run only while the counter is shown, and `GRID_FRAME_GPU=0` turns them
 //! off. Independently authored diagnostics; the image is unchanged.
+mod outside;
+
 use bevy::camera::visibility::{CascadesVisibleEntities, VisibleEntities};
 use bevy::core_pipeline::core_3d::{
     AlphaMask3d, Opaque3d, Transparent3d, main_opaque_pass_3d, main_transparent_pass_3d,
@@ -2144,6 +2149,7 @@ pub fn install(app: &mut App) {
             point::<{ P::GraphFinish as usize }>.after(RenderGraphSystems::Finish),
         ),
     );
+    outside::install(render);
     render.add_systems(RenderStartup, gpu_startup);
     let has_gpu = |gpu: Option<Res<FrameGpu>>| gpu.is_some();
     render.add_systems(

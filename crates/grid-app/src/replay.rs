@@ -1033,6 +1033,8 @@ pub fn effects(runtime: &Runtime) -> frame::Effects {
         }),
         shift_time: f(0x1974),
         drive_throttle: f(0x185c),
+        starter: byte(0x1860) != 0,
+        turbo_damage: crate::engine_sound::turbo_damage(b),
         damage: frame::DamageEffects {
             engine: f(0xcdfc),
             brake: f(0xe20),
@@ -1651,6 +1653,7 @@ pub fn present(
     {
         commands.spawn((
             Panel,
+            crate::text_layers::TextLayer::Results,
             Node {
                 position_type: PositionType::Absolute,
                 left: px(24.),

@@ -577,6 +577,7 @@ fn spawn(
     commands
         .spawn((
             Panel,
+            crate::text_layers::TextLayer::Hud,
             Node {
                 position_type: PositionType::Absolute,
                 top: px(18.),

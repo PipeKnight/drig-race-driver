@@ -24,6 +24,9 @@ pub(crate) enum Intro<'a> {
     Grid,
     Touge(crate::touge_event::Format, Option<&'a [grid::Marker; 2]>),
     DriftGp(&'a [grid::Marker; 2]),
+    /// A career Demolition Derby: the front row of the standing grid
+    /// (0x5987B2).
+    Derby(&'a [grid::Marker; 2]),
 }
 
 impl Intro<'_> {
@@ -31,9 +34,18 @@ impl Intro<'_> {
         !matches!(self, Self::Grid)
     }
 
+    /// The `states.bin` scene that plays it.
+    pub(super) fn state(&self) -> &'static str {
+        match self {
+            Self::Grid => "race_intro",
+            Self::Touge(..) | Self::DriftGp(_) => "race_intro_drift",
+            Self::Derby(_) => "race_intro_dd",
+        }
+    }
+
     fn staged_markers(&self) -> Option<&[grid::Marker; 2]> {
         match self {
-            Self::DriftGp(markers) => Some(markers),
+            Self::DriftGp(markers) | Self::Derby(markers) => Some(markers),
             Self::Touge(_, markers) => *markers,
             Self::Grid => None,
         }
@@ -61,6 +73,8 @@ pub(crate) struct Reveal {
     /// Approach time of the `race_intro`/`drift_intro` `end` cue.
     end_time: f32,
     pub(super) introduces: Option<(usize, Reason)>,
+    /// `audio_woosh_fade_time` of `race_intro`, in milliseconds.
+    pub(super) whoosh_fade_ms: u32,
     /// The results scene's two loops (`drift_results_loop_0`/`_1`) and the
     /// one the opening's cue starts (0x59D4F0, [`turn`]).
     loops: Option<([osd::Event; 2], usize)>,
@@ -85,6 +99,7 @@ impl Playback {
         self.scripted_time
     }
 
+    #[cfg(test)]
     pub(super) fn focusing(&self) -> bool {
         self.focus.focusing()
     }
@@ -136,7 +151,7 @@ impl Reveal {
         let route = grid.route;
         let scripted = grid.intro.scripted();
         let results = results_state.is_some();
-        let state = results_state.unwrap_or(if scripted { "race_intro_drift" } else { "race_intro" });
+        let state = results_state.unwrap_or(grid.intro.state());
         let intro = states
             .elements
             .iter()
@@ -334,6 +349,8 @@ impl Reveal {
             zoom: if scripted { zoom::Source::default() } else { zoom::Source::load(intro, layout)? },
             end_time,
             introduces: grid.introduces,
+            whoosh_fade_ms: super::seconds(attribute(intro, "audio_woosh_fade_time"))
+                .map_or(0, |s| (s * 1000.).round() as u32),
             loops,
         })
     }
@@ -363,10 +380,19 @@ impl Reveal {
         self.camera(frame, self.eye, self.target).shot(self.fov, self.near)
     }
 
+    /// The lighting zone of the name panels, from the opening's first cue.
     pub(crate) fn panel_lighting(&self) -> Option<&str> {
         self.opening.sample(self.start, 0.).1.into_iter().find(|cue| {
-            cue.name == "material" && cue.attribute("glyph") == Some("pre_race_info_1")
+            cue.name == "material"
+                && cue.attribute("glyph") == Some("pre_race_info_1")
         })?.attribute("zone")
+    }
+
+    /// The samples the opening's `sfx` keys have fired by `elapsed`.
+    pub(super) fn opening_samples(&self, elapsed: f32) -> impl Iterator<Item = &str> {
+        self.opening.sample(self.start, elapsed).1.into_iter()
+            .filter(|cue| cue.name == "sfx")
+            .filter_map(|cue| cue.attribute("sample"))
     }
 
     /// The opening's cues and the loop its cue starts.
@@ -542,6 +568,8 @@ fn drift_reveal(intro: &Intro<'_>, track: &str) -> Option<&'static str> {
         // 0x48E4C0 compares bytes (0xA66720); the database names are lowercase.
         Intro::DriftGp(_) if track == "shibuya" => Some("shibuya_drift_intro_reveal"),
         Intro::DriftGp(_) => Some("drift_intro_reveal"),
+        // Discipline 2, 0x5A28CA.
+        Intro::Derby(_) => Some("dd_intro_reveal"),
     }
 }
 
@@ -724,6 +752,7 @@ mod tests {
         // The comparison is case-sensitive (0xA66720).
         assert_eq!(drift_reveal(&drift_gp, "Shibuya"), Some("drift_intro_reveal"));
         assert_eq!(drift_reveal(&drift_gp, "haruna"), Some("drift_intro_reveal"));
+        assert_eq!(drift_reveal(&Intro::Derby(&pair), "detroit"), Some("dd_intro_reveal"));
     }
 
     #[test]

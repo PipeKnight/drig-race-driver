@@ -18,7 +18,7 @@
 //! - The race is held while the front end is open; keys and pad, and on a
 //!   phone the touch menu zones, navigate it (P11).
 use crate::input::Actions;
-use crate::menu_panel::{Key, Kind, Line, Look, Owner, Page, Painter, Pointer, Prompt};
+use crate::menu_panel::{Key, Kind, Line, Owner, Page, Painter, Pointer, Prompt};
 use crate::pause_menu::{Labels, Nav, Options, Repeat, View};
 use crate::pc_settings::{self, Category, Context, Entry, Setting, Values};
 use crate::refresh_pace::{Limit, Mode};
@@ -767,7 +767,9 @@ pub struct FrontEnd {
     /// The running race has force feedback (ffb.rs).
     pub feedback_live: bool,
     /// The bindings in use, as Buttons and keys shows them (input_options.rs).
-    pub bound: crate::bindings::Names,
+    pub bound: crate::bindings::Shown,
+    /// Whose symbols the pad has (button_art.rs).
+    pub family: crate::button_art::Family,
     /// The question for a new key is up (bindings.rs); the menu waits.
     capture: Option<crate::bindings::Capture>,
     /// The values when the settings page was opened (Undo).
@@ -805,6 +807,7 @@ impl FrontEnd {
             tunes_known: false,
             feedback_live: false,
             bound: Default::default(),
+            family: Default::default(),
             capture: None,
             undo: Values { video, options: Options::default(), aids: values, input: Default::default() },
             answer: 0,
@@ -1153,12 +1156,18 @@ impl FrontEnd {
         self.answer = 0;
     }
 
+    /// The player's choice of button pictures.
+    pub fn pictures(&self) -> Option<crate::button_art::Family> {
+        self.input.pictures
+    }
+
     /// The question for a new key or button.
     fn question(&self, capture: &crate::bindings::Capture) -> Page {
         let (name, at) = crate::bindings::label(capture.action);
+        let now = crate::button_art::all_words(&self.bound[capture.class as usize][at], self.family);
         Page {
             title: name.into(),
-            question: format!("{}. Esc: keep {}", capture.class.names().1, self.bound[capture.class as usize][at]),
+            question: format!("{}. Esc: keep {now}", capture.class.names().1),
             help: if capture.refused {
                 "This key cannot be used: DRIG needs it itself.".into()
             } else {
@@ -1186,11 +1195,6 @@ impl FrontEnd {
 
     /// What the panel shows.
     pub fn page(&self, labels: &Labels) -> Page {
-        // All of them are settings pages (row 424).
-        Page { look: Look::Original, ..self.plain_page(labels) }
-    }
-
-    fn plain_page(&self, labels: &Labels) -> Page {
         match self.screen {
             Screen::PcSettings => pc_settings::hub(self.row, labels),
             Screen::Settings(category) => {
@@ -1200,7 +1204,13 @@ impl FrontEnd {
                 }
                 for (line, entry) in page.lines.iter_mut().zip(pc_settings::entries(category)) {
                     if let Entry::Row(Setting::Bind(class, action)) = entry {
-                        line.value.clone_from(&self.bound[class as usize][crate::bindings::label(action).1]);
+                        let bound = &self.bound[class as usize][crate::bindings::label(action).1];
+                        line.value = crate::button_art::all_words(bound, self.family);
+                        line.marks.clone_from(bound);
+                        if line.selected && !bound.is_empty() {
+                            // The pictures in words.
+                            page.help = format!("Now: {}. {}", line.value, page.help);
+                        }
                     }
                 }
                 page
@@ -1218,6 +1228,7 @@ impl FrontEnd {
                             kind: if value.is_empty() { Kind::Button } else { Kind::Choice },
                             label,
                             value,
+                            marks: Vec::new(),
                             note: "",
                             enabled,
                             selected,
@@ -2344,7 +2355,8 @@ mod tests {
         assert_eq!(value(&app), (row, "Down".into()));
         assert!(app.world().resource::<FrontEnd>().open);
         let actions = app.world().resource::<Actions>();
-        assert_eq!(crate::bindings::shown(actions.map(), Class::Key, crate::input::Action::Brake), "S");
+        let brake = crate::bindings::shown(actions.map(), Class::Key, crate::input::Action::Brake);
+        assert_eq!(crate::button_art::all_words(&brake, Default::default()), "S");
         // Back for the menu cancels the question only.
         hold(&mut app, KeyCode::Enter, true);
         hold(&mut app, KeyCode::Enter, false);
@@ -2470,6 +2482,38 @@ mod tests {
         app.update();
         assert_eq!(app.world().resource::<crate::refresh_pace::RefreshPace>().target_hz(), Some(97.));
         assert_eq!(app.world().resource::<PauseMenu>().values.music, 50);
+    }
+
+    /// The main menu, its Options list and PC Settings over that: only the
+    /// upper one's text is drawn, in the frame it opens as in all others, and
+    /// Back brings the lower one.
+    #[test]
+    fn only_the_upper_menu_draws_text() {
+        use crate::pause_menu::PauseMenu;
+        use crate::text_layers::{TextLayer, tests::one_text_layer};
+        let mut app = App::new();
+        app.insert_resource(Actions::new(crate::input::ActionMap::keyboard(), crate::input::Pads::Off))
+            .insert_resource(Labels::default());
+        install_options(&mut app, video(), Assists::default());
+        crate::pause_menu::install_menu_options(&mut app, PauseMenu::menu_options(false, Options::default()));
+        app.world_mut().spawn(crate::ViewerCamera);
+        app.world_mut().spawn((Node::default(), TextLayer::Menu, Text::new("GRID WORLD")));
+        app.update();
+        app.update();
+        assert_eq!(one_text_layer(&mut app), Some(TextLayer::Menu));
+        app.world_mut().resource_mut::<FrontEnd>().ask_options_list();
+        app.update();
+        assert_eq!(one_text_layer(&mut app), Some(TextLayer::Pause));
+        app.world_mut().resource_mut::<FrontEnd>().open_settings();
+        app.update();
+        assert_eq!(one_text_layer(&mut app), Some(TextLayer::Settings));
+        app.world_mut().resource_mut::<FrontEnd>().open = false;
+        app.update();
+        app.update();
+        assert_eq!(one_text_layer(&mut app), Some(TextLayer::Pause));
+        app.world_mut().resource_mut::<PauseMenu>().open = false;
+        app.update();
+        assert_eq!(one_text_layer(&mut app), Some(TextLayer::Menu));
     }
 
     /// Row 92: Overall Detail steps the presets, and one option below it

@@ -1019,7 +1019,8 @@ every write or `lea` with a displacement in +0x9700..+0xA2B8 (121 hits), and eve
   the part's centre, not a joint impulse [I]. Per tick, not per frame [I]. Exhausts 0x1F and 0x22 and
   wing 0x57 have no dangling info, as in the original; the port has no spoiler part. Tests:
   `loose_parts_rattle_when_the_car_is_shaken_and_slam_at_their_stop`,
-  `a_swinging_part_reports_the_speed_its_stop_takes`. Not heard.
+  `a_swinging_part_reports_the_speed_its_stop_takes`. Not heard. A loose door that falls shut
+  after 3 s latches and stops rattling (F1738).
 - Port (row 347, F1454): the tumble loop, every car. `Listener::tumble` keeps each car's level
   (454560's steps in the air, 457BE0's −0.05 on the ground, held otherwise), and
   `collision_sound::tick` loops `TUMBLE` (ParticulateGlass) at the carsetup Cockpit offset on
@@ -1302,7 +1303,7 @@ Consequences for the port [I]:
 - the rev limiter is active (+0xD0).
 
 It then repeats on a random timer, (rand % 300)·0.01 + 0.1 s, with a chance that falls as the
-timer runs over. Each start also sets vehicle +0x21DC = 8, and 0xB at the end [I: exhaust flames].
+timer runs over. Each start also sets vehicle +0x21DC = 8, and 0xB at the end: the exhaust flame (§58).
 Its inputs need 4148A0 (+0x304 from the applied throttle, vehicle +0xE1C) and 414970.
 
 **Load path inputs [O].** 009961D0(1) is vehicle +0xE1C, the applied throttle. It is the input of
@@ -1867,7 +1868,7 @@ combo timer, and the port does not show that group.
   factor". Porting needs that codec reverse-engineered first, then the stream manager (start, stop,
   fades, stems).
 - **Speech (large).** `audio/speech/<en|fr|ge|it|sp>/`, 2.5 GiB in total; English has 3814 lines,
-  585 MiB, in 21 folders (garage, highlights, intro, damage, position, rules, teammates 518,
+  589 MiB, in 21 folders (garage, highlights, intro, damage, position, rules, teammates 518,
   performance, accidents, named AI, strategy, end of race, touge, drift, derby, Le Mans, start race,
   AI names 541, player names). The lines are headerless PCM16 mono, which decodes trivially. The
   work is in the triggers: `eventSpeech.bin` (290 KB) and `audioEventSpeech.bin` (148 KB) map race
@@ -3349,10 +3350,30 @@ voice log so that a recording can say which voice made which sound.
   | 1-6 kHz | -21.3 / -21.2 / -21.7 | -25.5 | -5 to -6 dB |
   | above 6 kHz | -38.5 / -38.8 / -39.0 | -40.8 | -3 to -4 dB |
 
-  **Limit [I].** The original played its music at 100 and the port had none, so the missing 1-6 kHz
-  may be the music. The driving differs too. The low-bass difference of 5-6 dB in the bullet above
-  is mostly gone with the camera matched. CAPTURE_BACKLOG row 44 describes the run that settles
-  it: the original without music, in separate parts. `tools/audio_band_compare.py` prints the table.
+  The original played its music at 100 and the port had none. The low-bass difference of 5-6 dB in
+  the bullet above is mostly gone with the camera matched. `tools/audio_band_compare.py` prints the
+  table. The next bullet settles the treble: it was the music.
+- **The original without music [O] (row 217, 2026-12-23).** One run of the original with music 0,
+  effects 100 and speech 100 (Race Day, Touring Cars, Lacetti, Donington Park GP, start 12 of 12,
+  stereo), once in the chase camera and once from the bonnet, driven by a script that also logged
+  speed, throttle and the gap to the nearest car ahead. The levels below are absolute, port minus
+  original, with windows of equal speed and throttle.
+
+  | Player's car on its own, full throttle | full level | bands |
+  |---|---|---|
+  | chase, 30-45 m/s | -0.4 dB | within 0.2 dB, 40-150 Hz -4.7 dB |
+  | chase, 45-60 m/s | +0.1 dB | 40-150 Hz +2.9 dB, 2-3.5 kHz -5.1 dB |
+  | bonnet, 30-45 m/s | +0.6 dB | within 0.6 dB, 40-150 Hz +2.6 dB |
+  | bonnet and chase, 15-30 m/s (few windows) | about +2 dB | |
+
+  With the field, the first 3 s after the start have both cars in the pack: the full level differs
+  by 0.0 dB in the chase camera and +1.5 dB from the bonnet, 150 Hz-1 kHz by +0.6 and +2.2 dB.
+  Over the first 45 s the port is 3.5 dB (chase) and 5.4 dB (bonnet) louder, nearly all of it at
+  100-630 Hz, and equal within 1-2 dB above 1 kHz. **[I]** That is the distance to the field, not
+  the mix: the script in the original fell back (nearest car ahead 28 m after 3 s, more than 125 m
+  from 9 s on), and the port's autopilot had another car within 25 m in nearly every window.
+  Not covered: the car idling on its own, and a longer drive inside the pack. Single bands at one
+  speed still differ by 3-5 dB; they change sign with the speed, so they are no tone error.
 - **The spatial check judged HRTF on the wrong band [O] (row 177, 2026-12-10).** A head-related
   filter gives little level difference between the ears below about 1.5 kHz, where most of the
   engine energy sits; it places those sources by time difference, which a level correlation
@@ -3848,12 +3869,12 @@ clipped samples or failed blocks. Nobody has listened to it.
 - When it can be heard: the simulation holds an idling engine above its minimum, so a stall needs a
   hard stop or spin in gear, or a car that is out. Collisions do no turbo damage with the shipped
   `standard.hdm` (`damageScale` 0, MECHANICAL_DAMAGE.md), so the misfire is probably never heard.
-- A replay has neither the starter nor the turbo damage; it infers the starter from the throttle [I]
-  (backlog row 572).
+- A replay records both for every car (`replay::frame::Effects::starter`, `turbo_damage` in 63rds, the
+  step the mixer reads), in spare bits of the flag word (row 572, F1741).
 
 **The exhaust flame +0x21DC is not a sound.** 0x451260 and 0x414970 write an event there when a
 backfire starts or the limiter cuts, and another at its end. The assets name exhaust emitters
-(`V_Exhaust` in `effects/vehiclepfxconfig.xml`). The reader was not found (backlog row 571).
+(`V_Exhaust` in `effects/vehiclepfxconfig.xml`). The reader and the port are in §58.
 
 ## 55. Race intro, loading screen, garage and results sounds (2026-12-22, row 214)
 
@@ -3886,13 +3907,17 @@ the shipped files, by panel:
 | Panel | Samples | Port |
 | --- | --- | --- |
 | `loading_stats` | `loading_text_in`, `loading_text_out` | played |
-| `drift_intro_reveal` and its track variants | `raceintro_cam_move_1shot` | open, with the race intro |
+| `drift_intro_reveal` and its track variants | `raceintro_cam_move_1shot` | played |
 | `garage_01`-`03`, every zone move | `left_current_screen`, `arrived_at_screen` | played |
 | `prerace_info_*` `show_winner_loser` | the two stingers | played (F1423) |
-| `dd_intro_reveal` | `raceintro_cam_move_1shot` | no such scene |
-| `list_items`, `bank_account_list_items` | fly-ins, `postrace_bank_whooshes` | open |
-| `comp_tree_name`, `new_sponsors`, `sponsor_objective`, `race_licence` | arrows, offers, whacks | open |
-| `car_select`, `options_*`, `driver_offers`, `career_podium`, event slates | screen moves | open |
+| `dd_intro_reveal` | `raceintro_cam_move_1shot` | played |
+| `bank_account_list_items` | `postrace_bank_whooshes` per row | played |
+| `sponsor_objective`, `do_update_info` | `postrace_driveroffer_whack` with `postrace_bank_whooshes` | played |
+| `race_licence` `enter` | `postrace_bank_whooshes` | played |
+| `race_licence`, a new licence | the four `new_license_*` samples | open, row 614 |
+| `car_select` car change; `driver_offers`, event details tabs; `career_podium` | `car_select_left`/`_right`; `tab_slide_down`/`_up`; `podium_lower`/`_raise` | played |
+| `options_*`, tabs inside a panel, `car_region_select`, `comp_tree_name`, event slates | tab, zoom and slate moves | open, row 615 |
+| `list_items`, `new_sponsors` | fly-ins, sponsor offers | no code names these events [I: never played] |
 | `Osd` `drift_countdown_1` | eight ticks of the combo dial | the dial is not shown |
 
 `arrived_at_screen` is mapped to a dummy sample at -48.4 dB, so nobody hears it. The OSD
@@ -3901,13 +3926,32 @@ the start lights, whose sounds the port already plays.
 
 **Port.** `hud_sound::Message::Sample` drives `hud_audio::Player`: the garage sends it from the zone
 move. The results screen plays its cue when it opens. The loading screen is a separate short app and
-opens its own sink. `Player` also keeps the stop flag and the fade per voice for the race intro.
-Nobody has listened to it.
+opens its own sink. `race_start::Presentation::sounds` sends the race intro's samples with the stop
+flag and the fade; the look sound follows `Playback::looking`, the trigger distance.
+`career_screen::panel_sound` plays the career's panels and the counters below. Nobody has listened to
+any of it.
+
+**Counters of the screens after an event [D static, data].** `states.bin` gives each screen a looped
+tick and a last sound (`SFX_tick`, `SFX_complete`, read by 0x48CFA0). The tick starts when the number
+first changes (0x49E2F0). At the end 0x49E510 stops it by name and plays the last sound.
+
+| Screen | Samples | Moments, seconds from the screen's start |
+| --- | --- | --- |
+| Sponsors (0x53EB80) | `postrace_driveroffer_ticks`, `_finish` | row n: whack at 0.573 + 0.6 n, count from 0.6 (n + 1) at 50,000 a second |
+| Driver offer (0x529A20) | the same | whacks at 0.873 and 1.973, the total from 2.9 to 4.4 |
+| Reputation (0x537740) | `postrace_rep_ticker_ticks`, `_finish` | whoosh at 0.677; count from 0.5 for 2.5 s below 1,000 points, 3.5 s below 10,000, else 4.5 s (0x520710) |
+| Bank (0x538F80) | `postrace_bank_ticker_ticks`, `_finish` | row n: whoosh at 0.322 + 0.4 n, count from 0.4 (n + 1), 1.5 s after the last amount |
+
+The port shows these screens as text without the animation, so it counts the moments from the first
+frame the page takes input [I]. Leaving a page during a count stops its loop [I]. The original also
+slows the reputation count near a new licence and changes its sounds there (0x520BB0:
+`postrace_slowmo_bullet`, `postrace_slowmo_tick`, `postrace_sponsor_offer_whoosh`); that is not
+ported (row 614).
 
 **Open.** The race intro's samples (backlog row 214): they join the intro camera after its rework in
-rows 380-381. The panels marked open and the pause menu's Race Positions table (backlog row
-560), the side-toggle and
-dolly-restart shots of 0x5977B0 (row 224), and the list hover sounds `leaderboard_ud_hover`
+rows 380-381. The new licence (row 614). The other panels marked open, the pause menu's Race
+Positions table (row 615), the side-toggle and dolly-restart shots of 0x5977B0 (row 224), and
+the list hover sounds `leaderboard_ud_hover`
 (0x5003C0, 0x507CB0, 0x474AF4) and `v_scroll` (0x474920): the port's results have no list cursor.
 
 ## 56. Garage ambience (2026-12-22, row 218)
@@ -3968,3 +4012,46 @@ at most 5 % of that and the crowd still sounds; a pause and a failure stay silen
 these screens. The port stops the vehicle ticks, and holding an engine at its last RPM would be
 wrong. Whether the original's idle is heard there needs CAPTURE_BACKLOG row 41 (row 274). Nobody
 has listened to the port's result.
+
+## 58. The exhaust flame (2026-12-23, row 571)
+
+Static reading of the unpacked executable and the shipped effect files; the original was not
+recorded.
+
+**When [D static].** The backfire (0x451260) and the limiter cut (0x414970) write 8 to vehicle
++0x21DC when they start and 0xB when they end (§23, §54). The vehicle effects update 0x6758B0 calls
+the reader 0x634C70 for each car nearer to the camera than `ignoreDist` (400 m in
+`effects/tunePfx.xml`), shortened by the share of the particle peak in use. On 8, in any gear but
+neutral, the reader starts the particle system `V_Exhaust` once at every exhaust emitter node of
+the car, then sets the word to 9. In neutral it only sets 9.
+
+**Where [V data, D static].** The nodes are `exhaust_emmitter`, `exhaust_b_emmitter`,
+`exhaust_bl_emmitter`, `exhaust_br_emmitter` and the same names with a `2`, in the high-detail car
+package (prefix `x0_`; a car may lack the prefix). 0x629A00 skips a node whose exhaust part has come
+off (`attached` = 4) and one displaced too far by damage.
+
+**What [V data].** `effects/particle_systems/V_Exhaust.xml`: five emitters for 0.1 to 0.2 s, all
+turned by 180 degrees so that they blow backwards. Two are flames stretched along their flight
+(`Fire1.tga`, four frames shown at 30 and 40 a second), three are camera-facing puffs (`SM41.tga`).
+Particles live 0.06 to 0.13 s. Both groups (`sparks`, `basicAdditive`) are drawn with
+`pfx_additive`: source alpha, one, no lighting. The emitters are relative: their particles move with
+the car.
+
+**Port.** `grid_tools::exhaust_flame::Trigger` runs the engine controller's RPM, shift, throttle,
+backfire and limiter steps once per vehicle tick without sound data, because the mixer stops when the
+sound does. `exhaust_flame.rs` in grid-app starts the system at the car's nodes and draws it, in the race
+and in a replay (from the recorded engine values). The particle rules are those of
+TYRE_SMOKE_RESEARCH.md §4. One mesh holds every car's flames.
+
+**Differences.**
+- The trigger draws its own random numbers, so an opponent's flame and its bang can fall at
+  different moments [port]. The same holds for the player's random backfires.
+- The start distance is always 400 m; displacement by damage does not stop a node.
+- The held smoke `V_Exhaust_Smoke` (0x645440) belongs to the intros. 0x64FCF0 switches it on for
+  every car in the race intro (setup_race_intro 0x59E3EA, not on Shibuya) and in the drift intro
+  (0x59D179), and off in 0x584DF0 [I: the end of the intro]. The value it passes is the intro's
+  `fake_car_speed` (+0xD0, `system/states.bin`: 1.0 in `race_intro`, 0 in the drift intros), and the
+  rate is `smoke_emitter_rate` (3.0 and 2.0) [V data]. The port does not draw it
+  (row 616).
+- A run without an audio device shows no flame unless `GRID_EXHAUST_FLAMES` is set (developer
+  build): the trigger needs the engine bank.

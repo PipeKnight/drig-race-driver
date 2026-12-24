@@ -83,7 +83,7 @@ The default build (no switch) is unchanged and packages no game data. Gradle kee
 - **Menu start on the bundle's event (F451):** `settings.ini`'s saved `[event]` (the last Continue) overrode the drift bundle's `event.ini`, so after an earlier APK the menu opened on the Donington Race. The menu now starts on `event.ini`'s `[event]` when that file is newer than `event-menu.ini` (the last menu profile), that is once after each install; after a Continue the owner's choice is remembered again (unit test `a_newer_bundled_event_ini_sets_the_starting_choice`).
 - **Black screen after Continue (F445):** the race's set-up before its window draws took minutes. Building the Nürburgring's 961 breakable props (11,962 pieces) asked `scene::read_renderable_draws` once per piece, and each call scanned the whole object library (262 s on the desktop i7, in a run with other builds; far longer on the phone, so it looked like a hang). `scene::Renderables` builds the tables once; the set-up of the 8-car drift battle now takes about 25 s on the desktop [V: timestamped run on the bundle's data, same `dynamic_props breakables=961 drawn_pieces=11962` line; asset test `renderables_match_one_scan_per_id_on_the_nurburgring_objects` compares every node id with the old scan]. The screen is still black during set-up (no loading screen); on the phone expect up to about a minute [I].
 - Phone layout [V desktop render, 914 × 411]: the Drift Battle score panel (`Total … ×multiplier`) sits at the top centre over the II and CENTRE zones (the zones are drawn under the HUD; both still respond to a tap there). The FPS counter moved to the right edge under the race position so it no longer covers the score.
-- Drifting by touch: hold GAS with the right thumb, steer by tilting, and pull the car sideways with a tap or hold of HAND (left thumb, next to BRAKE); BRAKE shifts weight forward before a corner. HAND is the original Hand Brake action (record handbrake > 0.5), so it acts exactly like Space or the pad's B. The manual gearbox's GEAR ± zones appear next to GAS if Driver Aids sets it.
+- Drifting by touch: hold GAS with the right thumb, steer by tilting, and pull the car sideways with a tap or hold of HAND (left thumb, next to the left BRAKE); BRAKE shifts weight forward before a corner. HAND is the original Hand Brake action (record handbrake > 0.5), so it acts exactly like Space or the pad's B. The manual gearbox's GEAR ± zones appear above GAS if Driver Aids sets it.
 
 ### Bundle file list (F608)
 
@@ -285,28 +285,48 @@ Each row's help text says the same in plain words. A change is logged as `drive_
 
 Tilt and touch are not original GRID inputs, so the layout and the defaults are AUTHORED. They feed the original action layer (F325) like keyboard keys and a pad stick, so the human record 827D10, assisted steering (+E6C = 1, the keyboard/pad class) and the driver aids are the same as on the desktop. Design: [PLATFORMS_AND_INPUT_RESEARCH.md](PLATFORMS_AND_INPUT_RESEARCH.md) 6.2 and 7.7.
 
-**Holding the phone.** Landscape, screen towards you, like a steering wheel. Turn it clockwise to steer right. Leaning it back or forward does not steer. The neutral angle is taken from the first sensor reading, and again whenever you tap **CENTRE**; hold the phone the way you want "straight" and tap it.
+**Steering** (row 587), `[input] touch_steering`:
+
+| Value | How it steers |
+|---|---|
+| `tilt` (default) | Turn the phone like a wheel (below). |
+| `drag` | Put the left thumb anywhere in the area on the left and pull it sideways. Straight ahead is where it touched first; 14 % of the screen's width is full lock. Past full lock that point follows the thumb, so turning back answers at once. |
+| `buttons` | `<` and `>` in the bottom left corner. They steer like the arrow keys; a thumb rocks from one to the other. |
+| `stick` | A round stick in the bottom left corner. Straight ahead is its middle. |
+
+Drag and stick reach the game like a pad's stick, so its dead zone and saturation apply. A finger that began to steer keeps steering until it lifts, also over other zones; one that began elsewhere never steers.
+
+**Holding the phone for tilt.** Landscape, screen towards you, like a steering wheel. Turn it clockwise to steer right. Leaning it back or forward does not steer. The neutral angle is taken from the first sensor reading, and again whenever you tap **CENTRE**; hold the phone the way you want "straight" and tap it.
 
 **Screen zones** (fractions of the screen; the race HUD draws on top of them):
 
 | Zone | Where | Action |
 |---|---|---|
-| GAS | bottom right, 17 % × 50 % | Accelerate, held (0 or 1) |
-| BRAKE | bottom left, 17 % × 50 % | Brake, held (0 or 1) |
-| HAND | right of BRAKE | Hand Brake, held |
-| GEAR + / GEAR − | left of GAS, only with the manual gearbox | Gear Up / Gear Down, one shift per tap |
+| GAS | bottom right, 17 % × 50 % | Accelerate, 0.2 to 1 by the finger's height |
+| BRAKE | left of GAS, 14 % × 50 %; with tilt also bottom left, 17 % × 50 % | Brake, 0.2 to 1 by the finger's height |
+| HAND | with tilt right of the left BRAKE, otherwise left of the BRAKE beside GAS | Hand Brake, held |
+| GEAR + / GEAR − | above GAS and the BRAKE beside it, only with the manual gearbox | Gear Up / Gear Down, one shift per tap |
 | II | top centre | Pause (opens the pause menu; in the menu it goes back one step) |
 | CENTRE | left of II, only with tilt | re-centre the tilt neutral |
-| VIEW / LOOK | bottom centre | Change View; Look Back while held |
+| VIEW / LOOK | bottom centre; without tilt VIEW is left of II | Change View; Look Back while held |
 
-A thin bar above VIEW/LOOK shows the tilt value. While the pause menu, the post-race screens or a replay own the input, the driving zones are hidden and the menu zones appear at the side edges: UP/DOWN and `<`/`>` on the left, OK and BACK on the right (BACK also leaves a replay). The phone's system Back key is a second Escape (`input::ANDROID_BACK`, F1027): `MainActivity.dispatchKeyEvent` hands Back and a keyboard's Escape from every non-pad device to `PadBridge.systemKey`, which sends them to android_pad.rs as keyboard keys (GameActivity's text input listener `gti.InputConnection` takes key events before winit, so they never arrived; a press and release inside one frame are spread over two frames for the per-frame action sample); with predictive back (default for targetSdk 36 from Android 16, no key event) an `OnBackInvokedCallback` does the same [I: not tried, the phone runs Android 13]. In the race it opens the pause menu, in every menu screen it goes back one step, in the event menu it opens Exit Game, whose Yes closes the game and removes it from the recent-apps list. A finger can slide from one zone to another; the zone under it counts each frame. A finger that is down when the layer changes (OK resumes the race, II pauses it) is ignored until lifted, so OK does not turn into GAS. At most 8 touches count (Bevy issue #16798).
+**Pedals** (row 587, `touch_fingers.rs`; the rules follow the touch controls of GT3 Revisited, no code of theirs is used):
+
+- The higher the finger on a pedal, the more force: 0.2 at its bottom edge, full from the top fifth up. The bar in the pedal shows the force. It reaches the game like a pad's trigger.
+- A quick tap (lifted within 0.2 s) gives full force for 0.15 s.
+- A thumb slides from GAS to the BRAKE beside it and back without lifting. A finger that slips off a pedal's edge onto no other zone keeps the pedal.
+- Two fingers can press gas and brake together; of two fingers on one pedal the stronger one counts.
+- Everything is let go when a touch is cancelled, at pause, when a gamepad takes over, and when the app loses the focus (Bevy itself keeps such touches).
+
+A thin bar above LOOK shows the steering of tilt and drag; the stick's knob shows its own. While the pause menu, the post-race screens or a replay own the input, the driving zones are hidden and the menu zones appear at the side edges: UP/DOWN and `<`/`>` on the left, OK and BACK on the right (BACK also leaves a replay). The phone's system Back key is a second Escape (`input::ANDROID_BACK`, F1027): `MainActivity.dispatchKeyEvent` hands Back and a keyboard's Escape from every non-pad device to `PadBridge.systemKey`, which sends them to android_pad.rs as keyboard keys (GameActivity's text input listener `gti.InputConnection` takes key events before winit, so they never arrived; a press and release inside one frame are spread over two frames for the per-frame action sample); with predictive back (default for targetSdk 36 from Android 16, no key event) an `OnBackInvokedCallback` does the same [I: not tried, the phone runs Android 13]. In the race it opens the pause menu, in every menu screen it goes back one step, in the event menu it opens Exit Game, whose Yes closes the game and removes it from the recent-apps list. A finger can slide from one zone to another; the zone under it counts each frame. A finger that is down when the layer changes (OK resumes the race, II pauses it) is ignored until lifted, so OK does not turn into GAS. At most 8 touches count (Bevy issue #16798).
 
 **Settings** (`[input]` section of `settings.ini`, docs/SETTINGS.md):
 
 | Key | Values | Default |
 |---|---|---|
 | `touch` | `auto`, `on`, `off` | `auto`: on when Android reports a finger touch screen; off on the desktop |
-| `tilt` | `on`, `off` | `on` (with touch). Off: no steering source on the phone yet |
+| `touch_steering` | `tilt`, `drag`, `buttons`, `stick` | `tilt`; `drag` with `tilt = off` |
+| `tilt` | `on`, `off` | `on` (with touch). The older switch; `touch_steering` wins |
 | `tilt_max_angle` | degrees 5..90 | 30: full lock at 30° from neutral |
 | `tilt_neutral` | degrees −90..90, or `auto` | `auto` (captured at start and by CENTRE) |
 | `tilt_smoothing` | seconds 0..1 | 0.05 (one-pole low-pass; 0 = off) |
@@ -319,7 +339,7 @@ The tilt dead zone and saturation are those of the steering bindings: biLower/bi
 
 **Older settings.ini.** The bundled APK copies `settings.ini` only when it is missing, so a phone that installed the F365 bundle keeps its file (with `autopilot = on` and no `[input]`). The controls still start, because `touch = auto` and `tilt = on` are the defaults when the keys are absent; the autopilot line does nothing without `--drive-ticks`.
 
-**Desktop.** `[input] touch = on` shows the zones on the desktop too (Bevy touch events, e.g. a touch monitor); there is no tilt sensor there. With the default `touch = auto` nothing changes on the desktop.
+**Desktop.** `[input] touch = on` shows the zones on the desktop too (Bevy touch events, e.g. a touch monitor); while driving, the left mouse button is a finger too. There is no tilt sensor there. With the default `touch = auto` nothing changes on the desktop.
 
 **Not tested on a phone** (no device was connected): the sensor sign and the landscape inference, the zone sizes under real thumbs, the UI scale, multi-touch throttle + brake, the pause menu by touch, and whether GameActivity delivers touches to Bevy as expected.
 
@@ -336,7 +356,7 @@ Bluetooth and USB pads (Xbox, DualSense, other HID pads Android classifies as ga
 4. `android_pad.rs` (JNI natives `Java_org_reassembly_grid_PadBridge_*`) queues the events; a `PreUpdate` system before Bevy's `InputSystems` turns them into `GamepadConnectionEvent` and raw button/axis events, like bevy_gilrs. Keys: A/B/X/Y → South/East/West/North, L1/R1 → LeftTrigger/RightTrigger, L2/R2 → LeftTrigger2/RightTrigger2 (OR'ed with the analogue triggers), THUMBL/R, START, SELECT and a pad's BACK → Select, MODE, DPAD keys (OR'ed with the hat). Stick Y is negated to Bevy's up-positive convention; input.rs flips it back for the preset as on the desktop.
 5. Entities get `input::ClassifiedPad`: with `device=auto` Android's own classification replaces the desktop name test ("8BitDo Pro 2" would fail "pad"/"controller"), keeping only the wheel guard (wheel makers' vendor ids, "wheel"/"racing"/"pedal"/... in the name).
 
-**Pad takes over from touch.** With `[input] device = auto` (the default) and the phone controls on, a connected accepted pad hides every touch zone and the tilt bar, ignores touches, and silences tilt (`Mobile::tilt_raw` is `None`). On disconnect they come back; fingers down at either change are ignored until lifted. `device = pad` or `keyboard` keeps the zones (no takeover). Log lines: `drive_input_pad android_device=ID entity=... name=... vendor=... product=...` on connect, `drive_input_pad connected=... preset4=used|ignored(...)` from input.rs, `drive_input_pad takeover=on|off`, `drive_input_pad android_device=ID disconnected`.
+**Pad takes over from touch.** With `[input] device = auto` (the default) and the phone controls on, a connected accepted pad hides every touch zone and the tilt bar, ignores touches, and silences tilt (`Mobile::steer_raw` is `None`). On disconnect they come back; fingers down at either change are ignored until lifted. `device = pad` or `keyboard` keeps the zones (no takeover). Log lines: `drive_input_pad android_device=ID entity=... name=... vendor=... product=...` on connect, `drive_input_pad connected=... preset4=used|ignored(...)` from input.rs, `drive_input_pad takeover=on|off`, `drive_input_pad android_device=ID disconnected`.
 
 **Rumble:** the original's XInput motor levels go to the pad's vibrators, or to the phone's vibrator when no pad is connected ([FORCE_FEEDBACK.md](FORCE_FEEDBACK.md) §7.2; `[input] force_feedback`, `feedback_effects`). **Not covered:** pad-specific glyphs in help texts, more than one player, the DualSense touchpad and motion sensors (separate input devices, not pads). Desktop gamepads are unchanged (gilrs; `ClassifiedPad` is never set there).
 

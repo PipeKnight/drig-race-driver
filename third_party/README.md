@@ -276,6 +276,14 @@ Metal readback in `crates/grid-app/tests/metal_upload_ranges.rs` after changes.
     encode loop; `src/command/transfer.rs`: copies; `src/present.rs`: the report hook.
   - Why: row 469 needs to know which objects still get individual draws each frame. With the
     switch off the cost is one cached atomic load per pass.
+- Free command encoders are destroyed at an idle wait (row 566):
+  - `src/command/allocator.rs`: `CommandAllocator::drop_free_encoders`; `src/device/resource.rs`:
+    `Device::maintain` calls it after a `PollType::Wait` without a submission index that left the
+    queue empty. grid-app waits like that between races (`front_end_host::reclaim_devices`).
+  - Why: upstream keeps every encoder it ever made and resets its Vulkan pool without releasing the
+    memory. Each load needs many large encoders at once, and the front end keeps one device for all
+    races, so the driver's share of the heap grew from race to race. The next frame makes the few
+    encoders it needs again.
 - Upgrading wgpu: drop the patch if upstream stops re-merging and re-registering a bind group already
   used in the pass; otherwise copy the new release here and re-apply the marked changes
   (`grep -rn "DRIG patch" third_party/wgpu-core`). After any change here, the coordinator refreshes
@@ -347,6 +355,14 @@ Metal readback in `crates/grid-app/tests/metal_upload_ranges.rs` after changes.
     `changed` may differ, which nothing reads). Summed thread time 1.3-1.8 ms to 0.04-0.20 ms a
     frame, PostUpdate 0.17-0.29 ms shorter (docs/PERFORMANCE.md). `GRID_SPEC_CHECK_PAR=1`
     restores the parallel walk for A/B timing and image checks.
+  - `src/material.rs` (row 462, F1735): `get_mesh_instance_world_from_local`
+    reads the input uniform with a bounds check and `get_unchecked` instead of upstream's `get`,
+    which scans the whole free-index list on every call. The index comes from the entity's live
+    `RenderMeshInstanceGpu`, so it is never on that list; the list keeps every slot freed since
+    start (loading, debris), and each transparent item paid the scan in the queue and in
+    grid-app's re-centring. Upstream main of 22 December 2026 still scans. `r_sort` fell from
+    0.58 to 0.09 ms a frame over a Milan race (server A/B in the log entry).
+    `GRID_WFL_FREE_CHECK=1` restores the scan for A/B timing.
   - `src/medium.rs` and `src/atmosphere/functions.wgsl` (row 506): the scattering medium's two
     lookup tables use `Rgba16Float` on a GPU without `FLOAT32_FILTERABLE` (Adreno 740; upstream's
     `Rgba32Float` tables with a filtering sampler fail validation there and the game quits). The

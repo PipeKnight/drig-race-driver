@@ -1010,6 +1010,7 @@ fn scripted_wreck_restart(post: &mut PostRace, driving: &mut crate::Driving) {
 }
 
 pub(crate) fn install(app: &mut App, variant: Variant, finish_replay: bool, results_mode: ResultsMode) {
+    crate::text_layers::install(app);
     let mut post = PostRace::new(variant);
     post.finish_replay = finish_replay;
     post.results_mode = results_mode;
@@ -1646,6 +1647,7 @@ fn spawn(
     commands
         .spawn((
             Panel,
+            crate::text_layers::TextLayer::Results,
             Node {
                 position_type: PositionType::Absolute,
                 width: percent(100.),
@@ -1886,6 +1888,20 @@ impl PostRace {
                 .join("   ")
         };
         let mut view = View::default();
+        // A question stands alone: the screen it came from is not drawn under
+        // it and returns with No (text_layers.rs).
+        if let Stage::Confirm(confirm, _) = self.stage {
+            let (title, subtitle) = confirm.strings(self.variant);
+            view.title = l(title);
+            view.body = l(subtitle);
+            view.pills = ["overlay_popup_generic_decline", "overlay_popup_generic_accept"]
+                .into_iter()
+                .enumerate()
+                .map(|(i, id)| if i == self.answer { format!("[ {} ]", l(id)) } else { format!("  {}  ", l(id)) })
+                .collect::<Vec<_>>()
+                .join("   ");
+            return view;
+        }
         let player = rows.iter().find(|r| r.car == 0);
         let points = |n: i64| {
             if n == 1 {
@@ -1896,7 +1912,7 @@ impl PostRace {
             }
         };
         match self.stage {
-            Stage::Hidden | Stage::FinishReplay | Stage::DriftScene => {}
+            Stage::Hidden | Stage::FinishReplay | Stage::DriftScene | Stage::Confirm(..) => {}
             // `post_race_stats_drift_scores`: `stat type="drift_total"` [D].
             Stage::Stats if self.drift => {
                 let board = board.cloned();
@@ -1913,7 +1929,7 @@ impl PostRace {
                 view.stat = self.stat_page(rows, labels, board.as_ref());
                 view.pills = format!("Enter/A: {}", l("post_race_stats_buttontext_continue"));
             }
-            Stage::Scoreboard | Stage::Confirm(_, Return::Scoreboard) => {
+            Stage::Scoreboard => {
                 view.title = l("drift_scoreboard_screen_title");
                 if self.results_mode == ResultsMode::RaceDayDrift {
                     view.scoreboard_headings = Some([self.player_name.clone().unwrap_or_else(|| l("default_player_name")), l("free_race_menu_screen_title")]);
@@ -1982,7 +1998,7 @@ impl PostRace {
                 view.pills = format!("Enter/A: {}", l("post_race_stats_buttontext_continue"));
                 view.stat = self.stat_page(rows, labels, None);
             }
-            Stage::Results | Stage::Confirm(_, Return::Results) => {
+            Stage::Results => {
                 view.title = l("post_race_results_screen_title");
                 view.body = l(if self.drift {
                     "post_race_drift_results_table_title"
@@ -2077,7 +2093,7 @@ impl PostRace {
                 view.buttons = self.pills().iter().map(|(_, id)| l(id)).collect();
                 view.button = self.cursor;
             }
-            Stage::Wreck | Stage::Confirm(_, Return::Wreck) => {
+            Stage::Wreck => {
                 view.title = l(match self.variant {
                     Variant::FreeRace => "terminal_damage_screen_title",
                     Variant::TestDrive => "terminal_damage_test_drive_screen_title",
@@ -2094,28 +2110,6 @@ impl PostRace {
                 view.buttons = self.wreck_pills().iter().map(|(_, id)| l(id)).collect();
                 view.button = self.cursor;
             }
-        }
-        if let Stage::Confirm(confirm, _) = self.stage {
-            let (title, subtitle) = confirm.strings(self.variant);
-            let answers = [
-                l("overlay_popup_generic_decline"),
-                l("overlay_popup_generic_accept"),
-            ];
-            view.pills = format!(
-                "{} - {}\n{}",
-                l(title),
-                l(subtitle),
-                answers
-                    .iter()
-                    .enumerate()
-                    .map(|(i, a)| if i == self.answer {
-                        format!("[ {a} ]")
-                    } else {
-                        format!("  {a}  ")
-                    })
-                    .collect::<Vec<_>>()
-                    .join("   ")
-            );
         }
         view
     }
@@ -2180,8 +2174,8 @@ fn present(
             *visibility = want;
         }
     }
-    let results = post.shows_results();
-    let scoreboard = matches!(post.stage, Stage::Scoreboard | Stage::Confirm(_, Return::Scoreboard));
+    let results = post.stage == Stage::Results;
+    let scoreboard = post.stage == Stage::Scoreboard;
     let stats = post.stage == Stage::Stats;
     let art_stage = results || scoreboard || stats;
     if !art_stage
@@ -2306,9 +2300,9 @@ fn present(
                 node.display = drawn(true);
                 view.body.clone()
             }
-            // The art draws the pills; a confirmation keeps its text, and
-            // the stats screen, which has no pills, its Continue hint.
-            Part::Pills if art_on && !matches!(post.stage, Stage::Confirm(..) | Stage::Stats) => String::new(),
+            // The art draws the pills; the stats screen, which has none,
+            // keeps its Continue hint.
+            Part::Pills if art_on && post.stage != Stage::Stats => String::new(),
             Part::Pills => view.pills.clone(),
             Part::Table(cell) => {
                 let (row, column) = (cell / 8, cell % 8);
@@ -2450,6 +2444,20 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// A question over the results shows its own text only.
+    #[test]
+    fn a_question_does_not_carry_the_screen_under_it() {
+        for back in [Return::Results, Return::Scoreboard, Return::Wreck] {
+            let mut post = PostRace::new(Variant::FreeRace);
+            post.stage = Stage::Confirm(Confirm::Restart, back);
+            let view = post.view(&[], &Labels::default());
+            let (title, subtitle) = Confirm::Restart.strings(Variant::FreeRace);
+            assert_eq!((view.title.as_str(), view.body.as_str()), (title, subtitle));
+            assert_eq!(view.pills.matches("overlay_popup_generic").count(), 2);
+            assert!(view.table.is_empty() && view.stats.is_empty() && view.buttons.is_empty());
         }
     }
 

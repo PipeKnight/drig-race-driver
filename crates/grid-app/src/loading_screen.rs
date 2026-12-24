@@ -307,11 +307,12 @@ fn spawn(mut commands: Commands, text: Res<Text2Show>, world: Res<WorldCamera>, 
                 height: percent(100.),
                 ..default()
             },
+            crate::text_layers::TextLayer::Over,
             UiTargetCamera(camera),
         ))
         .with_children(|screen| loading_row(screen, text.0.clone(), Some(ring), ()));
     commands.spawn((
-        StandingsHint, Text::new(hint.0.clone()), TextColor(Color::WHITE),
+        StandingsHint, crate::text_layers::TextLayer::Over, Text::new(hint.0.clone()), TextColor(Color::WHITE),
         Node { position_type: PositionType::Absolute, right: px(32.), bottom: px(88.), ..default() },
         UiTargetCamera(camera), Visibility::Hidden,
     ));

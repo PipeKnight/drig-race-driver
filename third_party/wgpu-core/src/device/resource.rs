@@ -994,6 +994,20 @@ impl Device {
         // Don't hold the locks while calling release_gpu_resources.
         drop(fence);
 
+        // DRIG patch (row 566): a wait for everything is the caller's idle point
+        // (between races); give the encoders' memory back there.
+        if queue_empty
+            && matches!(
+                poll_type,
+                wgt::PollType::Wait {
+                    submission_index: None,
+                    ..
+                }
+            )
+        {
+            self.command_allocator.drop_free_encoders();
+        }
+
         if should_release_gpu_resource {
             self.release_gpu_resources();
         }

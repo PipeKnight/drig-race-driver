@@ -31,7 +31,7 @@ pub(super) fn install(app: &mut App) {
             render.insert_resource(bevy::pbr::generate::StageSky);
         }
         render
-            .init_resource::<StaticRace>()
+            .init_resource::<Race>()
             .add_systems(ExtractSchedule, extract)
             .add_systems(
                 Render,
@@ -43,7 +43,7 @@ pub(super) fn install(app: &mut App) {
 }
 
 #[derive(Resource, Default)]
-struct StaticRace(Option<Entity>);
+struct Race(Option<Entity>);
 
 #[derive(Clone, Copy)]
 enum Pending {
@@ -53,9 +53,8 @@ enum Pending {
     PublishPairs,
 }
 
-fn eligible(backend: wgpu::Backend, mac: bool, driving: bool, timeline: bool) -> bool {
+fn eligible(backend: wgpu::Backend, mac: bool, driving: bool) -> bool {
     driving
-        && !timeline
         && if mac {
             backend == wgpu::Backend::Metal
         } else {
@@ -65,26 +64,28 @@ fn eligible(backend: wgpu::Backend, mac: bool, driving: bool, timeline: bool) ->
 
 fn extract(
     driving: Extract<Option<Res<crate::Driving>>>,
-    timeline: Extract<Option<Res<crate::timeline_lighting::TimelineLighting>>>,
     viewer: Extract<Query<Entity, With<crate::ViewerCamera>>>,
     adapter: Res<RenderAdapterInfo>,
-    mut race: ResMut<StaticRace>,
+    mut race: ResMut<Race>,
 ) {
     race.0 = viewer.single().ok().filter(|_| {
         eligible(
             adapter.backend,
             cfg!(target_os = "macos"),
             driving.is_some(),
-            timeline.is_some(),
         )
     });
 }
 
+/// Everything the raw sky depends on besides the observer's position. On a
+/// day and night timeline a standing clock keeps it; a running one changes the
+/// sun every frame, so every frame filters.
 #[derive(PartialEq)]
 struct Key {
     entity: Entity,
     textures: [TextureId; 3],
-    sun: (Vec3, LinearRgba, f32),
+    /// Every directional light; a night track has two.
+    suns: Vec<(Vec3, LinearRgba, f32)>,
     medium: AssetId<ScatteringMedium>,
     atmosphere: (Mat4, Vec3, f32, f32),
 }
@@ -185,17 +186,35 @@ impl<K: PartialEq, I: PartialEq> History<K, I> {
     }
 }
 
-// Keep the existing MetalFX requirement on macOS. On Windows the viewer
-// can use native resolution or any upscaler, including DLSS.
+// Keep the existing MetalFX requirement on macOS. On Windows and Linux the
+// viewer can use native resolution or any upscaler, including DLSS.
 #[cfg(target_os = "macos")]
 type CameraFilter = With<crate::spatial::Spatial>;
-#[cfg(target_os = "windows")]
+#[cfg(not(target_os = "macos"))]
 type CameraFilter = ();
+
+/// `GRID_SKY_CACHE=trace` prints why the sky is filtered again each time the
+/// reason changes.
+#[derive(Default)]
+struct Why(String);
+
+impl Why {
+    fn say(&mut self, reason: impl FnOnce() -> String) {
+        static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *TRACE.get_or_init(|| crate::dev::var("GRID_SKY_CACHE").as_deref() == Ok("trace")) {
+            let reason = reason();
+            if reason != self.0 {
+                println!("sky_cache_trace {reason}");
+                self.0 = reason;
+            }
+        }
+    }
+}
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn reuse(
     mut commands: Commands,
-    race: Res<StaticRace>,
+    race: Res<Race>,
     mut probes: Query<
         (
             Entity,
@@ -212,26 +231,23 @@ fn reuse(
     mut history: Local<Option<History<Key>>>,
     mut reported: Local<bool>,
     mut published: Local<bool>,
+    mut why: Local<Why>,
 ) {
-    let (Ok((entity, map, view, sky, mut groups)), Ok(sun), Some(p)) =
-        (probes.single_mut(), suns.single(), pipelines)
-    else {
+    let (Ok((entity, map, view, sky, mut groups)), Some(p)) = (probes.single_mut(), pipelines) else {
+        why.say(|| format!("probes={}", probes.iter().count()));
         *history = None;
         return;
     };
+    let filters = [p.downsample_first, p.downsample_second, p.copy, p.radiance, p.irradiance];
     if race.0 != Some(view.retained_view_entity.main_entity.id())
         || view.retained_view_entity.subview_index != 0
         || cache.waiting_pipelines().next().is_some()
-        || [
-            p.downsample_first,
-            p.downsample_second,
-            p.copy,
-            p.radiance,
-            p.irradiance,
-        ]
-        .into_iter()
-        .any(|id| cache.get_compute_pipeline(id).is_none())
+        || filters.into_iter().any(|id| cache.get_compute_pipeline(id).is_none())
     {
+        why.say(|| {
+            let waiting: Vec<_> = cache.waiting_pipelines().take(4).collect();
+            format!("race={} pipelines_waiting={waiting:?}", race.0.is_some())
+        });
         *history = None;
         return;
     }
@@ -242,7 +258,10 @@ fn reuse(
             map.diffuse_map.texture.id(),
             map.specular_map.texture.id(),
         ],
-        sun: (sun.transform.back().as_vec3(), sun.color, sun.illuminance),
+        suns: suns
+            .iter()
+            .map(|sun| (sun.transform.back().as_vec3(), sun.color, sun.illuminance))
+            .collect(),
         medium: sky.medium,
         atmosphere: (
             sky.world_to_atmosphere,
@@ -252,6 +271,7 @@ fn reuse(
         ),
     };
     let eye = view.world_from_view.translation();
+    why.say(|| format!("same_light={}", history.as_ref().is_some_and(|h| h.key == key)));
     static PAIRS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let pairs = *PAIRS.get_or_init(|| {
         cfg!(all(target_os = "macos", target_arch = "aarch64"))
@@ -271,7 +291,7 @@ fn reuse(
         if !*reported {
             #[cfg(target_os = "macos")]
             println!("metal_sky_cache active=true");
-            #[cfg(target_os = "windows")]
+            #[cfg(not(target_os = "macos"))]
             println!("sky_cache active=true");
             *reported = true;
         }
@@ -283,15 +303,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_static_races_on_supported_backends() {
+    fn only_races_on_supported_backends() {
         use wgpu::Backend::{Dx12, Gl, Metal, Vulkan};
         for (mac, backend) in [(true, Metal), (false, Vulkan), (false, Dx12)] {
-            assert!(eligible(backend, mac, true, false));
-            assert!(!eligible(backend, mac, false, false));
-            assert!(!eligible(backend, mac, true, true));
-            assert!(!eligible(backend, !mac, true, false));
+            assert!(eligible(backend, mac, true));
+            assert!(!eligible(backend, mac, false));
+            assert!(!eligible(backend, !mac, true));
         }
-        assert!(!eligible(Gl, false, true, false));
+        assert!(!eligible(Gl, false, true));
     }
 
     fn can_reuse<K: PartialEq>(history: &mut Option<History<K>>, key: K, eye: Vec3) -> bool {
@@ -442,6 +461,16 @@ mod tests {
                 assert_eq!(skip, (2..121).contains(&frame), "frame {frame}");
             }
         }
+    }
+
+    #[test]
+    fn a_running_clock_filters_every_frame_and_a_stopped_one_reuses() {
+        let mut history = None;
+        for sun in 0..50 {
+            assert!(!can_reuse(&mut history, sun, Vec3::ZERO), "sun {sun}");
+        }
+        assert!(!can_reuse(&mut history, 49, Vec3::ZERO));
+        assert!(can_reuse(&mut history, 49, Vec3::ZERO));
     }
 
     #[test]

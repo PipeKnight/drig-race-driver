@@ -6503,6 +6503,10 @@ through `SharedSlot::slabs()`; `material_slabs.rs` holds the switch and the devi
 `GRID_SURFACE_BINDLESS`, `GRID_PLANAR_BINDLESS`, `GRID_CLOTH_BINDLESS` or `GRID_TINT_BINDLESS` restores
 one bind group per material, as DX12, Metal and devices without storage buffer arrays always have.
 
+A tile-based GPU (one that offers lazily allocated memory) keeps one bind group per material too: on an
+Adreno 740 the slabs of these four types cost 4.2 ms of frame on Washington, most of it `Surface`
+([ANDROID_PLAN.md](ANDROID_PLAN.md), series `slabs`). `1` in a switch forces the slabs on there.
+
 Census per frame, 1080p SMAA Enhanced, none → the four types:
 
 | track | material bind groups | indirect calls | bind group changes | dispatches |
@@ -6540,7 +6544,80 @@ Each type on top of `Surface`, three runs each:
 - Shibuya at 1080p, where the graphics card is the limit, none against all types (PackedAo included), three and four quiet runs: 78.4 / 78.3 FPS, `gpu_ms` 9.28 / 9.34, `gpu_ms` times clock 14.33 / 14.30 million cycles. No GPU cost.
 - A power-capped card lowers its clock when the CPU gets faster, so `gpu_ms` rises without more
   work. Compare `gpu_ms` times the clock.
-- `gpu_ms` misses about 3 ms of work per frame there (row 582).
+- `gpu_ms` missed about 3 ms of work per frame there (row 582): 2.5 ms were the sky filter, see the next section.
+
+### The render and crowd savings on the RTX 4070 (F1743) [V]
+
+Windows, Vulkan, RTX 4070 and i7-12700, main at F1713, Enhanced, SMAA, window in front, no vsync, 2,000
+ticks, `GRID_SERIES_SEED=1001`, `-Gpu -Exclusive`, two runs per cell with the order reversed in the second.
+"Old" switches off the four types of F1713 and the crowd, ripple and ornament savings of rows 484, 540,
+541 and 542; "types" has only the four types on; "new" is the default.
+
+| track, size | FPS old | types | new | render thread ms, old → types → new | main ms, old → new | `gpu_ms`, old → new |
+|---|---|---|---|---|---|---|
+| Donington 1080p | 95.5 | 102.7 | 105.2 | 9.54 → 8.80 → 8.58 | 6.54 → 6.21 | 6.38 → 6.59 |
+| Shibuya 1080p | 80.8 | 88.0 | 96.9 | 11.28 → 10.27 → 9.28 | 7.57 → 6.78 | 6.52 → 6.58 |
+| Milan 1080p | 75.2 | 85.0 | 91.9 | 12.21 → 10.72 → 9.85 | 7.95 → 7.00 | 8.42 → 8.43 |
+| Donington 1440p | 89.7 | 88.4 | 90.8 | 10.19 → 10.32 → 10.04 | 6.64 → 6.64 | 9.85 → 10.14 |
+| Shibuya 1440p | 80.1 | 84.8 | 89.1 | 11.41 → 10.66 → 10.13 | 7.75 → 7.17 | 9.81 → 9.87 |
+| Milan 1440p | 70.6 | 70.0 | 72.0 | 13.09 → 13.19 → 12.76 | 8.09 → 7.75 | 12.74 → 12.74 |
+
+At 1080p the render thread sets the frame and all three tracks gain 10 to 22 %. At 1440p the card sets
+it on Donington and Milan; the 1 to 2 % there are inside the spread between equal runs (up to 2.7 %).
+
+Main-thread systems in Milan at 1080p, mean of two runs, ms per frame, old → new: `update_actors`
+0.51 → 0.43, `draw_cards` 0.47 → 0.21, `scenery_ripple::draw` 0.27 → 0.02, `ornament_lod::select`
+0.35 → 0.23, `shadow_proxies` 0.20 → 0.11; `update_cards` stays at 0.09.
+
+### GPU work outside the markers (F1743) [V]
+
+`gpu_ms` runs from the first to the last marker inside the render graph. `GRID_FRAME_OUTSIDE=1`
+(`frame_split/outside.rs`) times the whole frame with five timestamps and prints a line every 64 frames:
+`upload` (queue writes in front of the graph's submission), `wait` (for the window's image), `early`
+(command buffers queued before the graph), `graph` and `tail`. The parts add up to the frame only when
+the graphics card is the limit. Linux build, 1080p, card alone:
+
+| part, ms | Shibuya | Milan |
+|---|---|---|
+| upload | 0.51 | 0.55 |
+| wait | 0.01 | 0.01 |
+| early | 2.48 | 2.50 |
+| graph | 9.91 | 12.74 |
+| tail | 0.07 | 0.07 |
+| frame | 13.08 | 15.91 |
+
+`early` held exactly two command buffers, Bevy's `downsampling_system` and `filtering_system`: the
+daylight cube was filtered again in every frame. `sky_filter.rs` already reused it on Windows and macOS
+(GRAPHICS_ARCHITECTURE.md "Desktop sky cache"), but not on Linux, on a day and night timeline, or with
+more than one directional light. Those three now reuse it as well. Two pairs of 1,800 ticks, order
+reversed, `GRID_SKY_CACHE=0` against the default:
+
+| track (1080p) | FPS, filter every frame | FPS, reuse | `early`, ms |
+|---|---|---|---|
+| Donington | 74.0, 73.0 | 87.2, 90.3 | 2.47 → 0.04 |
+| Shibuya | 75.3, 77.1 | 92.4, 92.2 | 2.50 → 0.04 |
+| Milan | 62.8, 63.2 | 72.8, 73.3 | 2.55 → 0.04 |
+| Le Mans, clock stopped | 68.4, 70.4 | 84.3, 80.6 | 2.48 → 0.02 |
+
+FPS of the Linux build before and after this change do not compare. A Windows player gains only at
+Le Mans and on Haruna's night routes; the FPS there are not measured yet. On the RTX 4070 the filter took
+1.7 ms of GPU time per frame at Le Mans with a stopped clock, before this change, and nothing in Shibuya
+and Milan, where the cache already worked. A running clock (Le Mans 24)
+changes the sun every frame and still filters every frame (row 617).
+
+### `update_actors`: three ideas that did not pay (row 581, F1743) [V]
+
+Sections of `GRID_CROWD_SECTIONS=1`, µs per frame at 720p, Milan / Le Mans: standing rows 90 / 57,
+gather 16 / 9, select 27 / 12, flags 5 / 5, poses 197 / 97, write 33 / 13.
+
+- Skip the poses no actor in view shows: on Donington, Shibuya and one more track about 90 to 100 % of
+  the poses made in a frame are in view.
+- One upload per frame (`GRID_MESH_STREAM_COPY=1`) on the desktop: Donington 113.4 → 111.5 FPS, Shibuya
+  111.5 → 111.0, Milan 96.0 → 94.7; the render thread needs 0.1 to 0.2 ms more CPU.
+- Skinning three axes at once without influences of weight zero, and packing by attribute: the same bits,
+  but only 189.0 → 181.6 µs in Milan and 89.1 → 86.6 µs at Le Mans.
+
+How `poses` divides between choosing poses and waiting for the pool is not measured.
 
 ### Half B after F1563: which thread limits the frame [O]
 

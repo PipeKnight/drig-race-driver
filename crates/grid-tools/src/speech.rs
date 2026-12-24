@@ -1595,6 +1595,9 @@ pub struct CareerRace {
     pub final_race: bool,
     /// `isFinalCareerEvent`: the head-to-head of an international-rank tier (0x637930, 0x637B10).
     pub final_event: bool,
+    /// The event is a head-to-head (0x637930): its race intro speaks
+    /// `Ravenwest_H2H` (0x59E021, 0x5A24AE).
+    pub head_to_head: bool,
     /// The event's points table and each race entry's points before this race; the best points of
     /// the event's entrants not in this race. Empty without standings.
     pub points: Vec<i32>,
@@ -3530,7 +3533,7 @@ mod tests {
         let bank = Bank::parse(&std::fs::read(root.join("audio/audioEventSpeech.bin")).unwrap()).unwrap();
         for cue in [
             "DriftGPIntro", "DriftGPIntro_Youichi", "DriftGPIntro_Madoka",
-            "DriftGPIntro_Nobushige", "DriftGPIntro_Kazuhiro", "TougeIntro",
+            "DriftGPIntro_Nobushige", "DriftGPIntro_Kazuhiro", "TougeIntro", "Ravenwest_H2H", "DemoDerbyHighlight",
         ] {
             let speech = bank.speeches.iter().find(|s| s.name == cue).expect(cue);
             assert!(!speech.variations.is_empty(), "{cue}");

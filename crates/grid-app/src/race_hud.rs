@@ -235,27 +235,26 @@ pub struct Dial {
     pub rpm: f32,
     /// Scale maximum (rpm).
     pub scale: f32,
-    /// Red zone start (rpm).
+    /// Red zone start (rpm): the rev limit, above the scale for some cars.
     pub red: f32,
     pub gear_light: bool,
     pub rev_light: bool,
 }
 
 /// Engine speed words +0x1894 (current) and +0x17A4 (limit) are rad/s [I];
-/// the scale is the smallest display range at or above the limit [I] and the
-/// red zone its last 2000 rpm [I].
+/// the scale is the display range nearest to the limit plus the 2000 rpm red
+/// line, the smaller one of two as near (0x8EE2B0 [D]). The red zone starts
+/// at the limit.
 pub fn dial(engine: f32, limit: f32) -> Dial {
     let to_rpm = 60. / std::f32::consts::TAU;
     let (rpm, max) = (engine.max(0.) * to_rpm, limit.max(0.) * to_rpm);
-    let scale = RPM_RANGES
-        .into_iter()
-        .find(|&r| r >= max)
-        .unwrap_or(RPM_RANGES[2]);
+    let off = |r: f32| (r - (max + RED_LINE)).abs();
+    let scale = RPM_RANGES.into_iter().reduce(|near, r| if off(r) < off(near) { r } else { near }).unwrap_or_default();
     let fraction = if max > 0. { rpm / max } else { 0. };
     Dial {
         rpm,
         scale,
-        red: scale - RED_LINE,
+        red: max,
         gear_light: fraction >= GEAR_LIGHT,
         rev_light: fraction >= REV_LIGHT,
     }
@@ -487,6 +486,7 @@ pub(crate) enum Part {
 struct CarDot(usize);
 
 pub(crate) fn install(app: &mut App, touge: Option<crate::touge_event::Format>) {
+    crate::text_layers::install(app);
     let osd = app.world().contains_resource::<crate::osd_scene::Installed>();
     app.insert_resource(Active)
         .insert_resource(HudState { touge, ..default() })
@@ -536,13 +536,13 @@ fn spawn(
     };
     // osd_left: lap group.
     commands
-        .spawn((Part::LapGroup, absolute(Some(18.), None, Some(230.), None), BackgroundColor(PANEL), UiTargetCamera(camera)))
+        .spawn((Part::LapGroup, crate::text_layers::TextLayer::Hud, absolute(Some(18.), None, Some(230.), None), BackgroundColor(PANEL), UiTargetCamera(camera)))
         .with_children(|p| {
             p.spawn((Part::LapText, Text::new(""), font(20.), TextColor(Color::WHITE)));
         });
     // osd_right: race position group with its split pills.
     commands
-        .spawn((Part::PositionGroup, absolute(None, Some(18.), Some(18.), None), BackgroundColor(PANEL), UiTargetCamera(camera)))
+        .spawn((Part::PositionGroup, crate::text_layers::TextLayer::Hud, absolute(None, Some(18.), Some(18.), None), BackgroundColor(PANEL), UiTargetCamera(camera)))
         .with_children(|p| {
             p.spawn((Part::PositionText, Text::new(""), font(34.), TextColor(Color::WHITE)));
             p.spawn((Part::Splits, Text::new(""), font(17.), TextColor(Color::srgb(0.85, 0.9, 0.95))));
@@ -563,7 +563,7 @@ fn spawn(
         )
     };
     commands
-        .spawn((Part::Dial, absolute(None, Some(18.), None, Some(18.)), BackgroundColor(PANEL), UiTargetCamera(camera)))
+        .spawn((Part::Dial, crate::text_layers::TextLayer::Hud, absolute(None, Some(18.), None, Some(18.)), BackgroundColor(PANEL), UiTargetCamera(camera)))
         .with_children(|p| {
             p.spawn(Node {
                 flex_direction: FlexDirection::Row,
@@ -620,6 +620,7 @@ fn spawn(
     // Central message box (countdown) and the wrong-way pill.
     commands.spawn((
         Part::Message,
+        crate::text_layers::TextLayer::Hud,
         Node {
             position_type: PositionType::Absolute,
             top: percent(30.),
@@ -635,6 +636,7 @@ fn spawn(
     ));
     commands.spawn((
         Part::WrongWay,
+        crate::text_layers::TextLayer::Hud,
         Node {
             position_type: PositionType::Absolute,
             top: px(18.),
@@ -655,6 +657,7 @@ fn spawn(
     commands
         .spawn((
             Part::Minimap,
+            crate::text_layers::TextLayer::Hud,
             Node {
                 position_type: PositionType::Absolute,
                 left: px(18.),
@@ -1073,10 +1076,11 @@ fn update(
             Part::RpmFill => width(node, gauge.rpm / gauge.scale),
             Part::RpmRed => {
                 if let Some(mut n) = node {
-                    let left = percent(gauge.red / gauge.scale * 100.);
+                    let from = (gauge.red / gauge.scale * 100.).min(100.);
+                    let left = percent(from);
                     if n.left != left {
                         n.left = left;
-                        n.width = percent(100. - gauge.red / gauge.scale * 100.);
+                        n.width = percent(100. - from);
                     }
                 }
             }
@@ -1206,13 +1210,16 @@ mod tests {
         let rad = |rpm: f32| rpm / 60. * std::f32::consts::TAU;
         let d = dial(rad(5000.), rad(7000.));
         assert!((d.rpm - 5000.).abs() < 0.5);
-        assert_eq!((d.scale, d.red), (8000., 6000.));
+        assert_eq!(d.scale, 8000.);
+        assert!((d.red - 7000.).abs() < 0.5);
         assert!(!d.gear_light && !d.rev_light);
         let d = dial(rad(6400.), rad(7000.));
         assert!(d.gear_light && !d.rev_light);
         let d = dial(rad(6700.), rad(7000.));
         assert!(d.gear_light && d.rev_light);
-        assert_eq!(dial(rad(1000.), rad(9500.)).scale, 10000.);
+        // Nearest to the limit plus the red line: 11500 and 9800.
+        assert_eq!(dial(rad(1000.), rad(9500.)).scale, 12000.);
+        assert_eq!(dial(rad(1000.), rad(7800.)).scale, 10000.);
         assert_eq!(dial(rad(1000.), rad(15000.)).scale, 12000.);
         assert_eq!(dial(0., 0.).rpm, 0.);
     }

@@ -5,8 +5,9 @@
 //! [D] The scene's node tree, quads, textures, shader parameters,
 //! animations with their named ranges and the `camera_dialcam` camera
 //! (vertical field of view 12.3068 degrees at z 3320) are used as saved.
-//! [I] What each shader family does with its parameters (`osd.wgsl`), the
-//! Euler order (X, Y, Z) and the text layout inside a text node's box.
+//! So are the shader families' arithmetic (`osd.wgsl`) and the text layout
+//! inside a text node's box (docs/RACE_HUD.md §6.8).
+//! [I] The Euler order (X, Y, Z).
 //!
 //! The scene is drawn by an overlay pass ([`overlay`]) at the start of the
 //! frame's render graph, with the scene camera's view, into a transparent
@@ -266,10 +267,12 @@ pub(crate) fn font(f: osd::Font) -> Font {
 /// Advance for a character the font lacks (em, AUTHORED).
 const MISSING: f32 = 0.35;
 
-/// The em size of a text box whose height spans the font's metrics.
-fn em(font: &Font, y0: f32, y1: f32) -> f32 {
-    (y1 - y0).max(1e-3) / (font.ascender - font.descender).max(0.1)
-}
+/// The em of an OSD text as a multiple of its box's height (0xE4E9E4 [D]).
+const EM_PER_HEIGHT: f32 = 1.2;
+
+/// An OSD text wider than its box is squeezed to it; below this share it
+/// loses characters for "..." first (0x8D4310, 0x8D33F0 [D]).
+const SQUEEZE_MIN: f32 = 0.7;
 
 /// The summed advances and kerning of a line (em).
 fn advance(font: &Font, chars: &[char]) -> f32 {
@@ -283,30 +286,119 @@ fn advance(font: &Font, chars: &[char]) -> f32 {
     (0..chars.len()).map(step).sum()
 }
 
-/// How much of a text box's width `text` takes, at most 1 (0x6A87E0 divides
-/// the laid-out width by the box's).
-fn fill(font: &Font, text: &str, [x0, x1, y0, y1]: [f32; 4]) -> f32 {
-    let chars: Vec<char> = text.chars().collect();
-    (advance(font, &chars) * em(font, y0, y1) / (x1 - x0).max(1e-3)).clamp(0., 1.)
+/// Which part of a text box its text keeps in place, from where the box sits
+/// around the node's origin (0x8D0380 across, 0x8D0300 up, 0.2 of its size
+/// [D]): 0 the low edge, 1 the high edge, 0.5 the middle.
+fn anchor(low: f32, high: f32) -> f32 {
+    match (low + high) / extent(low, high) {
+        r if r < -0.2 => 1.,
+        r if r > 0.2 => 0.,
+        _ => 0.5,
+    }
 }
 
-/// Glyph meshes of `text` in a text node's box (local x0..x1, y0..y1) with
-/// the font's metrics: the box spans the font's descender to ascender [I],
-/// glyphs sit on the baseline by their bearings with kerning [D metrics],
-/// aligned left, right or centre by where the box sits around its origin [I].
-fn layout(font: &Font, text: &str, x0: f32, x1: f32, y0: f32, y1: f32) -> osd::Mesh {
-    let em = em(font, y0, y1);
-    let chars: Vec<char> = text.chars().collect();
-    let width = advance(font, &chars) * em;
-    let eps = 1e-2 * (x1 - x0).abs().max(1.);
-    let pen = if x0.abs() < eps {
-        x0
-    } else if x1.abs() < eps {
-        x1 - width
-    } else {
-        (x0 + x1) / 2. - width / 2.
+/// A text box's size; a flat one counts as 1 (0x8D4F40 [D]).
+fn extent(low: f32, high: f32) -> f32 {
+    if high - low < 0.1 { 1. } else { high - low }
+}
+
+/// A line of an OSD text node, set as the original does (0x8D4F40, 0x8D4310,
+/// 0xB0B430 [D]; docs/RACE_HUD.md section 6.8).
+struct Placed {
+    chars: Vec<char>,
+    em: f32,
+    /// Horizontal scale of a line that is too wide for its box.
+    squeeze: f32,
+    width: f32,
+    /// Start and baseline of the line.
+    pen: f32,
+    baseline: f32,
+}
+
+fn place(font: &Font, text: &str, [x0, x1, y0, y1]: [f32; 4]) -> Placed {
+    let em = EM_PER_HEIGHT * extent(y0, y1);
+    let room = extent(x0, x1);
+    let mut chars: Vec<char> = text.chars().collect();
+    let share = |chars: &[char]| room / (advance(font, chars) * em);
+    let (mut squeeze, mut width) = (1., advance(font, &chars) * em);
+    if width > room {
+        let kept = (0..chars.len()).find(|&n| share(&chars[..chars.len() - n]) >= SQUEEZE_MIN);
+        // One character less is not worth the dots: the whole text stays.
+        if let Some(cut) = kept.filter(|&n| n > 1 && chars.len() > 3) {
+            chars.truncate(chars.len() - cut);
+            chars.extend(['.'; 3]);
+        }
+        (squeeze, width) = (share(&chars), room);
+    }
+    let across = anchor(x0, x1);
+    // The baseline: 1 unit above the origin for a box above it, else lower by
+    // the ascender or half of it.
+    let drop = match anchor(y0, y1) {
+        0. => 0.,
+        middle_or_top => middle_or_top * font.ascender * em,
     };
-    glyphs(font, &chars, em, 0., pen, y0 - font.descender * em)
+    Placed { chars, em, squeeze, width, pen: x0 + (x1 - x0) * across - width * across, baseline: 1. - drop }
+}
+
+/// How much of a text box's width `text` takes, at most 1 (0x6A87E0 divides
+/// the laid-out width by the box's).
+fn fill(font: &Font, text: &str, bounds: [f32; 4]) -> f32 {
+    place(font, text, bounds).width / extent(bounds[0], bounds[1])
+}
+
+/// Glyph meshes of `text` in an OSD text node's box (local x0..x1, y0..y1).
+fn layout(font: &Font, text: &str, x0: f32, x1: f32, y0: f32, y1: f32) -> osd::Mesh {
+    let line = place(font, text, [x0, x1, y0, y1]);
+    let mut m = glyphs(font, &line.chars, line.em, 0., line.pen, line.baseline);
+    if line.squeeze != 1. {
+        for p in &mut m.positions {
+            p[0] = line.pen + (p[0] - line.pen) * line.squeeze;
+        }
+    }
+    m
+}
+
+/// A text node under another text node: the original keeps the gap between
+/// the two saved boxes and moves the child whenever a text changes ("LAP",
+/// "1", "/", "3"; bind 0x8D2F40, update 0x8D3240 [D]).
+#[derive(Clone, Debug, PartialEq)]
+struct Link {
+    parent: String,
+    child: String,
+    /// The child's saved x.
+    rest: f32,
+    gap: f32,
+    /// The parts of the parent's and the child's width added to the gap.
+    parent_width: f32,
+    child_width: f32,
+}
+
+impl Link {
+    /// `parent` and `child` are the boxes' x ranges.
+    fn new(ids: [&str; 2], rest: f32, parent: [f32; 2], child: [f32; 2]) -> Self {
+        // To the right: from the parent's right edge to the child's left one;
+        // to the left: the other two.
+        let (a, b) = (anchor(parent[0], parent[1]), anchor(child[0], child[1]));
+        let (parent_width, child_width) = if rest >= 0. { (1. - a, b) } else { (-a, b - 1.) };
+        let gap = rest - parent_width * extent(parent[0], parent[1]) - child_width * extent(child[0], child[1]);
+        Self { parent: ids[0].to_owned(), child: ids[1].to_owned(), rest, gap, parent_width, child_width }
+    }
+
+    /// How far the child stands from its saved x.
+    fn shift(&self, parent: f32, child: f32) -> f32 {
+        self.gap + self.parent_width * parent + self.child_width * child - self.rest
+    }
+}
+
+/// The links of a scene; `span` is a text node's box from left to right.
+fn links(nodes: &[osd::Node], span: impl Fn(&str) -> Option<[f32; 2]>) -> Vec<Link> {
+    nodes
+        .iter()
+        .filter_map(|n| {
+            let parent = &nodes[n.parent?];
+            Some(Link::new([&parent.id, &n.id], n.local[12], span(&parent.id)?, span(&n.id)?))
+        })
+        .collect()
 }
 
 /// Glyph meshes of `text` in a front-end text node (`FETEXTLAYOUT`,
@@ -535,6 +627,8 @@ struct TextNode {
     indices: Vec<u16>,
     text: String,
     want: String,
+    /// The laid-out width of `want`.
+    width: f32,
 }
 
 /// A running or held animation.
@@ -585,6 +679,7 @@ pub struct Osd {
     anim_index: HashMap<String, usize>,
     materials: Vec<MaterialState>,
     texts: HashMap<String, TextNode>,
+    links: Vec<Link>,
     fonts: Vec<Font>,
     shown: HashMap<Entity, bool>,
     /// Added to a node's translation (authored layout moves, the drift ring
@@ -684,10 +779,15 @@ impl Osd {
     }
     /// Sets the text of a text node (by node id).
     pub fn set_text(&mut self, node: &str, text: &str) {
-        if let Some(t) = self.texts.get_mut(node)
-            && t.want != text
-        {
-            t.want = text.to_owned();
+        let Some(t) = self.texts.get_mut(node).filter(|t| t.want != text) else {
+            return;
+        };
+        t.want = text.to_owned();
+        t.width = place(&self.fonts[t.font], text, t.bounds).width;
+        for link in self.links.iter().filter(|l| l.parent == node || l.child == node) {
+            if let (Some(parent), Some(child)) = (self.texts.get(&link.parent), self.texts.get(&link.child)) {
+                self.offsets.entry(child.entity).or_default().0.x = link.shift(parent.width, child.width);
+            }
         }
     }
     /// How much of its box's width a text node's text takes (0 to 1).
@@ -998,6 +1098,8 @@ fn spawn(
         },
         MaterialNode(display.clone()),
         GlobalZIndex(-1000),
+        crate::text_layers::TextLayer::Hud,
+        crate::text_layers::TextPicture,
         Pickable::IGNORE,
         UiTargetCamera(viewer),
     ));
@@ -1035,6 +1137,7 @@ fn spawn(
                             indices: empty.indices,
                             text: String::new(),
                             want: String::new(),
+                            width: 0.,
                         },
                     );
                     handle
@@ -1090,6 +1193,10 @@ fn spawn(
         anim_index.insert(a.owner().to_owned(), anims.len());
         anims.push(Anim { data: a.clone(), time: 0., stop: 0., targets });
     }
+    let links = links(&loaded.nodes, |id| {
+        let t: &TextNode = texts.get(id)?;
+        Some([t.bounds[0], t.bounds[1]])
+    });
     commands.insert_resource(Osd {
         entities: by_id,
         tree: loaded.nodes.iter().map(|n| (n.id.clone(), n.parent, n.bounds)).collect(),
@@ -1099,6 +1206,7 @@ fn spawn(
         anim_index,
         materials: loaded.materials.clone(),
         texts,
+        links,
         fonts: loaded.fonts.clone(),
         shown: HashMap::new(),
         offsets: HashMap::new(),
@@ -1383,22 +1491,62 @@ mod tests {
     #[test]
     fn glyphs_sit_on_the_baseline_by_their_metrics() {
         let f = sample();
-        // A 10-unit box covers descender..ascender: em 10, baseline at y0 + 2.
+        // A 10-unit box above the origin: em 12, the baseline at 1.
         let m = layout(&f, "0.", 0., 100., 0., 10.);
         assert_eq!(m.positions.len(), 8);
-        // '0' top at baseline + 7, left at the bearing.
-        assert!((m.positions[0][1] - 9.).abs() < 1e-4);
-        assert!((m.positions[0][0] - 0.5).abs() < 1e-4);
+        // '0' top at baseline + 0.7 em, left at the bearing.
+        assert!((m.positions[0][1] - 9.4).abs() < 1e-4);
+        assert!((m.positions[0][0] - 0.6).abs() < 1e-4);
         // '.' bottom on the baseline, after the kerned advance 0.5 - 0.1.
-        assert!((m.positions[5][1] - 2.).abs() < 1e-4);
-        assert!((m.positions[4][0] - (4. + 0.5)).abs() < 1e-4);
+        assert!((m.positions[5][1] - 1.).abs() < 1e-4);
+        assert!((m.positions[4][0] - (4.8 + 0.6)).abs() < 1e-4);
         // Right and centre boxes.
         let r = layout(&f, "0", -100., 0., 0., 10.);
-        assert!((r.positions[0][0] - (-5. + 0.5)).abs() < 1e-4);
+        assert!((r.positions[0][0] - (-6. + 0.6)).abs() < 1e-4);
         let c = layout(&f, "0", -50., 50., 0., 10.);
-        assert!((c.positions[0][0] - (-2.5 + 0.5)).abs() < 1e-4);
+        assert!((c.positions[0][0] - (-3. + 0.6)).abs() < 1e-4);
+        // A box around the origin and one below it: half the ascender (9.6)
+        // and all of it lower.
+        assert!((place(&f, "0", [0., 100., -5., 5.]).baseline - (1. - 4.8)).abs() < 1e-4);
+        assert!((place(&f, "0", [0., 100., -10., 0.]).baseline - (1. - 9.6)).abs() < 1e-4);
         // An empty text is a degenerate triangle.
         assert_eq!(layout(&f, "", 0., 1., 0., 1.).indices, [0, 1, 2]);
+    }
+
+    #[test]
+    fn a_line_too_wide_for_its_box_is_squeezed_then_cut() {
+        let f = sample();
+        // Six units a digit; six digits are 36 units.
+        let line = |room: f32| place(&f, "000000", [0., room, 0., 10.]);
+        let text = |p: &Placed| p.chars.iter().collect::<String>();
+        let fits = line(40.);
+        assert_eq!((text(&fits).as_str(), fits.squeeze, fits.width), ("000000", 1., 36.));
+        let tight = line(27.);
+        assert_eq!((text(&tight).as_str(), tight.width), ("000000", 27.));
+        assert!((tight.squeeze - 0.75).abs() < 1e-5);
+        // One digit less would do: the whole text stays, at 0.6667.
+        assert_eq!(text(&line(24.)), "000000");
+        // Two digits less (24 units) fill 0.7 of the room; dots replace them.
+        let cut = line(17.);
+        assert_eq!((text(&cut).as_str(), cut.width), ("0000...", 17.));
+        let m = layout(&f, "000000", 0., 17., 0., 10.);
+        assert!(m.positions.iter().all(|p| p[0] < 17.5));
+        // A short text is only squeezed.
+        assert_eq!(text(&place(&f, "000", [0., 5., 0., 10.])), "000");
+    }
+
+    #[test]
+    fn chained_texts_keep_the_gaps_of_their_saved_boxes() {
+        // "LAP" left of a centred number, as in the scene: a gap of 15.
+        let right = Link::new(["title", "number"], 240., [0., 170.], [-55., 55.]);
+        assert!((right.gap - 15.).abs() < 1e-3);
+        // At the saved widths nothing moves; shorter texts close up.
+        assert!(right.shift(170., 110.).abs() < 1e-3);
+        assert!((240. + right.shift(100., 30.) - (100. + 15. + 15.)).abs() < 1e-3);
+        // The position counts back from its right-aligned total.
+        let left = Link::new(["total", "slash"], -120., [-110., 0.], [-8., 8.]);
+        assert!((left.gap + 2.).abs() < 1e-3);
+        assert!((-120. + left.shift(40., 16.) - (-40. - 2. - 8.)).abs() < 1e-3);
     }
 
     #[test]
@@ -1484,6 +1632,7 @@ mod tests {
             anim_index: HashMap::new(),
             materials: Vec::new(),
             texts: HashMap::new(),
+            links: Vec::new(),
             fonts: Vec::new(),
             shown: HashMap::new(),
             offsets: HashMap::new(),
@@ -1544,6 +1693,7 @@ mod tests {
             anim_index: HashMap::from([("player1".to_owned(), 0)]),
             materials: Vec::new(),
             texts: HashMap::new(),
+            links: Vec::new(),
             fonts: Vec::new(),
             shown: HashMap::new(),
             offsets: HashMap::new(),
@@ -1661,8 +1811,8 @@ mod tests {
         let next = layout(&f, "0:05.617", 0., 105.04, 0., 24.);
         assert_eq!((next.positions.len(), &next.indices), (m.positions.len(), &m.indices));
         assert_ne!(next.positions, m.positions);
-        let em = 24. / (f.ascender - f.descender);
-        let baseline = -f.descender * em;
+        // em 1.2 of the box's height, the baseline 1 unit above the origin.
+        let (em, baseline) = (28.8, 1.);
         // The quads carry atlas padding: the '.' (5th glyph) bottom sits
         // the padding below the baseline, as the '0' (first glyph) does.
         let bottom = |g: usize| m.positions[g * 4..g * 4 + 4].iter().map(|p| p[1]).fold(f32::MAX, f32::min);
@@ -1672,6 +1822,57 @@ mod tests {
         // Starts at the box's left edge and fits its width.
         let right = m.positions.iter().map(|p| p[0]).fold(f32::MIN, f32::max);
         assert!(m.positions[0][0] < 0.5 && right < 105.04 + 2., "{right}");
+        // The recorded original draws "00:17.08" as wide as this box (105 of
+        // 105 units); fitted between ascender and descender it was 74.
+        let width = place(&f, "00:17.08", [0., 105.04, 0., 24.]).width;
+        assert!((width - 105.04).abs() < 3., "{width}");
+    }
+
+    /// A dial light is lit at the end of its animation and dark at the start.
+    /// Its `off` range runs from the dark key to the lit one, so the light is
+    /// sought, never played (race_osd `dial`).
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT purchased source"]
+    fn the_original_dial_lights_are_lit_at_the_end() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let bytes = grid_formats::game_fs::read(root.join("Osd/dial2.pssg")).unwrap();
+        let anims = osd::animations(&grid_formats::pssg::read_tree(&bytes).unwrap()).unwrap();
+        for id in ["light_gear", "light_revs"] {
+            let a = anims.iter().find(|a| a.owner() == id).unwrap();
+            let sum = |t| a.channels.iter().flat_map(|c| &c.components).map(|c| c.sample(t)).sum::<f32>();
+            let end = a.duration();
+            println!("{id} dark {} lit {}", sum(0.), sum(end));
+            assert!(sum(end) > sum(0.) + 0.5);
+            assert!((a.range("off").unwrap().end - end).abs() < 0.01);
+        }
+    }
+
+    /// The counters' chains exist in the original's scene and close up.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT purchased source"]
+    fn the_original_counters_are_chained_texts() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let read = |p: &str| grid_formats::game_fs::read(root.join(p)).unwrap();
+        let bytes = read("Osd/dial2.pssg");
+        let scene = osd::read_scene(&grid_formats::pssg::read_tree(&bytes).unwrap()).unwrap();
+        let fonts = osd::text_fonts(&read("Osd/sceneconfig.xml")).unwrap();
+        let links = links(&scene.nodes, |id| {
+            let n = scene.nodes.iter().find(|n| n.id == id)?;
+            fonts.get(n.name())?;
+            Some([n.bounds[0], n.bounds[3]])
+        });
+        let ids: Vec<[&str; 2]> = links.iter().map(|l| [l.parent.as_str(), l.child.as_str()]).collect();
+        println!("chains {links:?}");
+        for pair in [
+            ["big_lap_title", "big_lap_number"],
+            ["big_lap_number", "big_lap_slash"],
+            ["big_lap_slash", "big_lap_total"],
+            ["pos_total", "pos_slash"],
+            ["pos_slash", "pos_number"],
+        ] {
+            let link = &links[ids.iter().position(|p| *p == pair).unwrap_or_else(|| panic!("{pair:?} in {ids:?}"))];
+            assert!(link.gap.abs() < 20., "{link:?}");
+        }
     }
 }
 

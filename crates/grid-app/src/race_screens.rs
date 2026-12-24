@@ -16,7 +16,7 @@ pub(crate) fn install_player_screens(
     driving: &mut Driving,
     profile: &settings::Settings,
     input_settings: &input::Settings,
-    drive_touch: Option<Option<tilt::Settings>>,
+    drive_touch: Option<touch_controls::Steering>,
     entrants: post_race::ResultEntrants<'_>,
     trial_laps: Option<u32>,
     career_result: &Option<PathBuf>,
@@ -56,11 +56,11 @@ pub(crate) fn install_player_screens(
     input::install(app, actions);
     #[cfg(target_os = "android")]
     android_pad::install(app);
-    if let Some(tilt) = drive_touch {
-        // device=auto: a connected pad hides the touch zones and tilt.
+    if let Some(steering) = drive_touch {
+        // device=auto: a connected pad hides the touch zones and their steering.
         touch_controls::install(
             app,
-            tilt,
+            steering,
             input_settings.device == input::Device::Auto,
         );
     }
@@ -88,6 +88,7 @@ pub(crate) fn install_player_screens(
         transition::install(app, labels.get("loading"), transition::Start::Race);
     }
     front_font::install(app, root);
+    button_art::install(app, root);
     pause_menu::install(app, menu, labels);
     if let Err(error) = race_start::install_intro_panels(app, root, profile, driving) {
         warn!("Staged intro panels unavailable for {}: {error}", route.path());

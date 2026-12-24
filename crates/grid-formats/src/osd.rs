@@ -1507,6 +1507,9 @@ mod tests {
                 let ranges: Vec<String> = a.ranges.iter().map(|r| format!("{}:{:.3}-{:.3}", r.name, r.start, r.end)).collect();
                 let channels: Vec<String> = a.channels.iter().map(|c| format!("{}[{:?}x{}]", c.target, c.semantic, c.components.len())).collect();
                 println!("anim {} dur={:.3} ranges={:?} channels={:?}", a.owner(), a.duration(), ranges, channels);
+                for c in a.channels.iter().filter(|c| c.target.ends_with("#Ramp") || c.target.ends_with("#Feather")) {
+                    println!("  keys {} {:?}", c.target, c.components[0].0);
+                }
             }
             for t in &scene.textures {
                 println!("texture {} {}x{} {:?}", String::from_utf8_lossy(t.id), t.width, t.height, t.format);

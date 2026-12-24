@@ -2656,7 +2656,7 @@ fn spawn(
         .spawn((full.clone(), BackgroundColor(Color::srgba(0., 0., 0., 0.5)), GlobalZIndex(7), Visibility::Hidden, Pickable::IGNORE, UiTargetCamera(viewer)))
         .id();
     let shown = commands
-        .spawn((full, MaterialNode(display.clone()), GlobalZIndex(8), Visibility::Hidden, Pickable::IGNORE, UiTargetCamera(viewer)))
+        .spawn((full, MaterialNode(display.clone()), GlobalZIndex(8), crate::text_layers::TextLayer::Results, crate::text_layers::TextPicture, Visibility::Hidden, Pickable::IGNORE, UiTargetCamera(viewer)))
         .id();
     let matte = std::array::from_fn(|_| commands.spawn((
         Node { position_type: PositionType::Absolute, ..default() },
@@ -2672,6 +2672,7 @@ fn spawn(
         let label = labels.get(key);
         commands.spawn((
             ContinueHint([enter.clone(), a.clone()]),
+            crate::text_layers::TextLayer::Results,
             Node {
                 position_type: PositionType::Absolute,
                 bottom: percent(bottom),

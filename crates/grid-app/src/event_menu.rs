@@ -2149,10 +2149,10 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     #[cfg(target_os = "android")]
     crate::android_pad::install(&mut app);
     if touch {
-        // The P11 menu zones (UP/DOWN, < >, OK, BACK); no tilt here.
+        // The P11 menu zones (UP/DOWN, < >, OK, BACK); the driving layer never shows.
         crate::touch_controls::install(
             &mut app,
-            None,
+            crate::touch_controls::Steering::Buttons,
             input_settings.device == crate::input::Device::Auto,
         );
     }
@@ -2262,6 +2262,7 @@ pub(crate) fn missing_install_app(hosted: bool) -> App {
                     row_gap: px(16.),
                     ..default()
                 },
+                crate::text_layers::TextLayer::Pages,
                 UiTargetCamera(camera),
             )).with_children(|panel| {
                 panel.spawn((
@@ -2346,6 +2347,9 @@ struct RowText(usize);
 struct Help;
 #[derive(Component)]
 struct Panel;
+/// The page's root, whose text layer says if it goes with the 3D words.
+#[derive(Component)]
+struct PageRoot;
 
 /// Room for every selection row, including the Update row and mod livery.
 const ROWS: usize = 12;
@@ -2365,6 +2369,8 @@ fn spawn(mut commands: Commands, camera: Single<Entity, With<crate::ViewerCamera
                 align_items: AlignItems::Center,
                 ..default()
             },
+            PageRoot,
+            crate::text_layers::TextLayer::Menu,
             UiTargetCamera(*camera),
         ))
         .with_children(|screen| {
@@ -2652,7 +2658,7 @@ fn touge_opponent(root: &Path, choice: &Choice) -> Result<grid_tools::series::En
         .opponents.into_iter().next().ok_or_else(|| "missing opponent in the Touge field".into())
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn present(
     menu: Res<Menu>,
     labels: Res<Labels>,
@@ -2663,12 +2669,16 @@ fn present(
         Query<&mut Text, With<Help>>,
     )>,
     mut panel: Single<(&mut Node, &mut GlobalZIndex), (With<Panel>, Without<RowText>)>,
+    mut screen: Single<&mut crate::text_layers::TextLayer, With<PageRoot>>,
     mut shown: Local<Option<(View, bool, Option<crate::garage_menu::RaceDayPreview>)>>,
     mut art: Option<ResMut<crate::garage_menu::Menu>>,
     warmup: Option<Res<crate::pipeline_warmup::Warmup>>,
 ) {
     let mut view = menu.view(&labels);
     let authored = art.is_some() && menu.exit_prompt.is_none() && warmup.is_none_or(|warmup| warmup.ready());
+    // Without the garage's 3D words (a question, or no artwork) the panel is
+    // a text page of its own, and words still leaving must not show under it.
+    screen.set_if_neq(if authored { crate::text_layers::TextLayer::Menu } else { crate::text_layers::TextLayer::Pages });
     let preview = (authored && menu.page == Page::Selection).then(|| {
         let car = &menu.choice.car;
         let liveried = match menu.choice.livery {
@@ -2891,6 +2901,28 @@ env PATH=/x
 
     fn saved_choice_key(event: &[(String, String)]) -> String {
         saved(event).key
+    }
+
+    /// The page is drawn beside the garage's 3D words, which have the same
+    /// text layer, and without them it is a text page over that menu.
+    #[test]
+    fn the_page_draws_its_text_beside_other_text_layers() {
+        use crate::text_layers::{TextLayer, tests::one_text_layer};
+        let mut app = App::new();
+        app.insert_resource(Menu::new(catalog(), &Choice::default()))
+            .insert_resource(Labels::default())
+            .add_systems(Startup, spawn)
+            .add_systems(Update, present);
+        crate::text_layers::install(&mut app);
+        app.world_mut().spawn(crate::ViewerCamera);
+        for _ in 0..3 {
+            app.world_mut().spawn((TextLayer::Menu, Visibility::Hidden));
+        }
+        app.update();
+        app.update();
+        let mut title = app.world_mut().query_filtered::<&Text, With<Title>>();
+        assert!(!title.single(app.world()).unwrap().0.is_empty());
+        assert_eq!(one_text_layer(&mut app), Some(TextLayer::Pages));
     }
 
     fn catalog() -> Catalog {

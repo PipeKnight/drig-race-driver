@@ -34,7 +34,7 @@ impl Class {
             Source::Key(_) => Some(Self::Key),
             Source::PadButton(_) | Source::PadAxis(_) => Some(Self::Pad),
             Source::WheelAxis(_) | Source::WheelButton(_) | Source::WheelPov(_) => Some(Self::Wheel),
-            Source::Unmapped | Source::Touch(_) | Source::Tilt => None,
+            Source::Unmapped | Source::Touch(_) | Source::TouchSteer => None,
         }
     }
 
@@ -150,7 +150,7 @@ pub struct Bound {
 }
 
 impl Bound {
-    fn button(source: Source) -> Self {
+    pub fn button(source: Source) -> Self {
         Self { source, kind: CalibrationType::UniPositive }
     }
 
@@ -170,7 +170,7 @@ impl Bound {
                 let way = WAYS.iter().find(|w| w.0 == self.kind).map_or("+", |w| w.1);
                 format!("Axis{}{way}", WHEEL_AXES[usize::from(a) % 8])
             }
-            Source::Unmapped | Source::Touch(_) | Source::Tilt => "none".into(),
+            Source::Unmapped | Source::Touch(_) | Source::TouchSteer => "none".into(),
         }
     }
 
@@ -320,31 +320,30 @@ impl Bindings {
     }
 }
 
-/// The sources of `class` that `action` has in `map`, as the page shows
-/// them.
-pub fn shown(map: &ActionMap, class: Class, action: Action) -> String {
-    let mut names: Vec<String> = Vec::new();
+/// What `action` has on `class` in `map`, as the page shows it.
+pub fn shown(map: &ActionMap, class: Class, action: Action) -> Vec<Bound> {
+    let mut found = Vec::new();
     for b in map.of(action).iter().filter(|b| Class::of(b.source) == Some(class)) {
-        // Android's Back key has no name.
-        if b.source == Source::Key(crate::input::ANDROID_BACK) {
-            continue;
+        let mut bound = Bound { source: b.source, kind: b.calibration.kind };
+        if !is_axis(b.source) {
+            bound.kind = CalibrationType::UniPositive;
         }
-        let name = Bound { source: b.source, kind: b.calibration.kind }.name();
-        if !names.contains(&name) {
-            names.push(name);
+        // Android's Back key has no name.
+        if b.source != Source::Key(crate::input::ANDROID_BACK) && !found.contains(&bound) {
+            found.push(bound);
         }
     }
-    if names.is_empty() { "--".into() } else { names.join(", ") }
+    found
 }
 
 /// What every row of the page shows, by class and action.
-pub type Names = [[String; ACTIONS.len()]; 3];
+pub type Shown = [[Vec<Bound>; ACTIONS.len()]; 3];
 
-pub fn names(map: &ActionMap) -> Names {
+pub fn all_shown(map: &ActionMap) -> Shown {
     CLASSES.map(|class| ACTIONS.map(|(action, ..)| shown(map, class, action)))
 }
 
-/// `action`'s label, and its place in [`Names`].
+/// `action`'s label, and its place in [`Shown`].
 pub fn label(action: Action) -> (&'static str, usize) {
     let at = index(action);
     (ACTIONS[at].2, at)
@@ -519,6 +518,27 @@ fn wheel() -> ([Option<f32>; 8], Option<Bound>) {
     (std::array::from_fn(|i| state.axes.get(i).copied().flatten()), button.map(Bound::button))
 }
 
+/// Everything of `class` that can be bound.
+#[cfg(test)]
+pub fn all_bounds(class: Class) -> Vec<Bound> {
+    let button = |source| Bound::button(source);
+    match class {
+        Class::Key => KEYS.iter().map(|k| button(Source::Key(k.0))).chain([button(Source::Key(KeyCode::Escape))]).collect(),
+        Class::Pad => BUTTONS
+            .iter()
+            .map(|b| button(Source::PadButton(b.0)))
+            .chain(STICKS.iter().flat_map(|s| {
+                [CalibrationType::BiLower, CalibrationType::BiUpper].map(|kind| Bound { source: Source::PadAxis(s.0), kind })
+            }))
+            .collect(),
+        Class::Wheel => (0..64)
+            .map(|b| button(Source::WheelButton(b)))
+            .chain((0..4).map(|d| button(Source::WheelPov(d))))
+            .chain((0..8).flat_map(|a| WAYS.map(|w| Bound { source: Source::WheelAxis(a), kind: w.0 })))
+            .collect(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -531,19 +551,10 @@ mod tests {
     /// back, in any case.
     #[test]
     fn names_read_back() {
-        let wheel = (0..64)
-            .map(|b| Bound::button(Source::WheelButton(b)))
-            .chain((0..4).map(|d| Bound::button(Source::WheelPov(d))))
-            .chain((0..8).flat_map(|a| WAYS.map(|w| Bound { source: Source::WheelAxis(a), kind: w.0 })));
-        let sticks = STICKS.iter().flat_map(|s| {
-            [CalibrationType::BiLower, CalibrationType::BiUpper].map(|kind| Bound { source: Source::PadAxis(s.0), kind })
-        });
-        let all: Vec<(Class, Bound)> = KEYS
-            .iter()
-            .map(|k| (Class::Key, key(k.0)))
-            .chain(BUTTONS.iter().map(|b| (Class::Pad, Bound::button(Source::PadButton(b.0)))))
-            .chain(sticks.map(|b| (Class::Pad, b)))
-            .chain(wheel.map(|b| (Class::Wheel, b)))
+        let all: Vec<(Class, Bound)> = CLASSES
+            .into_iter()
+            .flat_map(|class| all_bounds(class).into_iter().map(move |b| (class, b)))
+            .filter(|(_, b)| b.source != Source::Key(KeyCode::Escape))
             .collect();
         for (i, (class, bound)) in all.iter().enumerate() {
             let name = bound.name();
@@ -561,6 +572,7 @@ mod tests {
     /// driving actions; the menu keys stay.
     #[test]
     fn a_binding_replaces_and_takes_its_key() {
+        let shown = |map: &ActionMap, class, action| crate::button_art::all_words(&shown(map, class, action), Default::default());
         let mut bindings = Bindings::default();
         bindings.set(Class::Key, Action::Handbrake, Some(key(KeyCode::ArrowUp)));
         bindings.set(Class::Key, Action::Pause, Some(key(KeyCode::KeyO)));

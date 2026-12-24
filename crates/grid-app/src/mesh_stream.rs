@@ -381,8 +381,10 @@ fn resort(
     instances: Res<RenderMeshInstances>,
     meshes: Res<RenderAssets<RenderMesh>>,
     buffers: Option<Res<BatchedInstanceBuffers<MeshUniform, MeshInputUniform>>>,
-    mut known: Local<HashMap<Entity, Vec3>>,
-    mut known_meshes: Local<HashMap<AssetId<Mesh>, Vec3>>,
+    // Row 462: Bevy's fast hashers; both maps are read once per transparent
+    // item of every view, every frame (std SipHash cost more than the move).
+    mut known: Local<bevy::ecs::entity::EntityHashMap<Vec3>>,
+    mut known_meshes: Local<bevy::platform::collections::HashMap<AssetId<Mesh>, Vec3>>,
 ) {
     known.extend(writes.0.centres.iter().copied());
     known_meshes.extend(writes.0.mesh_centres.iter().copied());

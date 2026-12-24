@@ -206,6 +206,24 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1749](log/F1749.md) | 2026-12-24 | The race HUD's text, colours and dial follow the original |
+| [F1748](log/F1748.md) | 2026-12-23 | Touch controls, step 2: steering by dragging, by buttons or by a virtual stick |
+| [F1747](log/F1747.md) | 2026-12-23 | Touch controls, step 1: pedals with force from the finger's place |
+| [F1746](log/F1746.md) | 2026-12-23 | Tile-based GPUs keep one bind group per material |
+| [F1745](log/F1745.md) | 2026-12-23 | Only the upper screen's text is drawn |
+| [F1744](log/F1744.md) | 2026-12-23 | One look for all menu lists and button pictures |
+| [F1743](log/F1743.md) | 2026-12-23 | Reuse the filtered daylight sky on Linux, Le Mans and night tracks |
+| [F1742](log/F1742.md) | 2026-12-23 | Sounds of the race intro and the Demolition Derby intro |
+| [F1741](log/F1741.md) | 2026-12-23 | Sounds of the screens after a career event, the starter in a replay |
+| [F1740](log/F1740.md) | 2026-12-23 | Memory between races stops growing on Windows and Linux (row 566) |
+| [F1739](log/F1739.md) | 2026-12-23 | Exhaust flames on a backfire and at the rev limiter (row 571) |
+| [F1738](log/F1738.md) |  | A loose door that swings shut latches again (row 570) |
+| [F1737](log/F1737.md) | 2026-12-23 | The original recorded without music: the port's mix matches it (row 217) |
+| [F1736](log/F1736.md) | 2026-12-23 | Row 550: native thin companion culled to the thin parts |
+| [F1735](log/F1735.md) | 2026-12-23 | Row 462: free-list scan in transparent sorting removed |
+| [F1734](log/F1734.md) | 2026-12-23 | Row 460: Linux NVIDIA also serves only part of the late pipelines from the app cache |
+| [F1733](log/F1733.md) | 2026-12-23 | Row 553: GPU spans for the native thin companion passes |
+| [F1732](log/F1732.md) | 2026-12-23 | Rows 551 and 552: companion queue, sort and indirect drawing re-assessed after rows 462 and 550 |
 | [F1731](log/F1731.md) | 2026-12-23 | A docs-only push no longer throws away a passed push gate |
 | [F1730](log/F1730.md) | 2026-12-23 | Confirm Washington crowd jumps by shifting detail and fade distances separately |
 | [F1729](log/F1729.md) | 2026-12-23 | Phone: GSR 2 works behind a switch; the whole look holds 30 FPS on Donington, not on Washington |
@@ -248,24 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1692](log/F1692.md) | 2026-12-23 | Phone rows start at half the screen, and what grass, reflections and car batches cost |
 | [F1691](log/F1691.md) | 2026-12-23 | Fill the background of the car liveries at load |
 | [F1690](log/F1690.md) | 2026-12-22 | Row 317: Long Beach pieces through the road narrowed; capture row 43 |
-| [F1689](log/F1689.md) | 2026-12-22 | Row 26: impact magnitude static check |
-| [F1688](log/F1688.md) | 2026-12-22 | Row 25: struck-car body impacts |
-| [F1687](log/F1687.md) | 2026-12-22 | Row 13: hull and boundary margins |
-| [F1686](log/F1686.md) | 2026-12-22 | Row 530: bonus codes traced statically |
-| [F1685](log/F1685.md) | 2026-12-22 | Merge queue no longer rewrites the log references of the commit before it |
-| [F1684](log/F1684.md) | 2026-12-22 | Check both Washington review panes for simultaneous spectator changes |
-| [F1683](log/F1683.md) | 2026-12-22 | Batched push rewrote another entry's references |
-| [F1682](log/F1682.md) | 2026-12-22 | Race-start mix recorded; race tests stop when the race stops (rows 216, 543) |
-| [F1681](log/F1681.md) | 2026-12-22 | Engine load, downshift blip and displayed RPM (row 210) |
-| [F1680](log/F1680.md) | 2026-12-22 | Every rival races at the difficulty the original gives it |
-| [F1679](log/F1679.md) | 2026-12-22 | Rivals drive with their own skills |
-| [F1678](log/F1678.md) | 2026-12-22 | Drift handbrake hint |
-| [F1677](log/F1677.md) | 2026-12-22 | Row 485: native thin companion skips sun cascades |
-| [F1676](log/F1676.md) | 2026-12-22 | Precheck tests go before ordinary gpu runs |
-| [F1675](log/F1675.md) | 2026-12-22 | Suspension travel cap |
-| [F1674](log/F1674.md) | 2026-12-22 | Loose prop pieces and detached car parts make landing sounds (row 385) |
-| [F1673](log/F1673.md) | 2026-12-22 | AI engines get the original's constant pitch offset (row 216) |
-| [F1672](log/F1672.md) | 2026-12-22 | Replays run the tumble and damage loops, the scrape stays silent (row 348) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

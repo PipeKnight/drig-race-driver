@@ -105,13 +105,13 @@ fn intensity(wheel: &Wheel, kick: &Kick, front_factor: f32, distance_factor: f32
 }
 
 #[derive(Clone, Copy)]
-struct Random(u32);
+pub(crate) struct Random(pub(crate) u32);
 impl Random {
-    fn unit(&mut self) -> f32 {
+    pub(crate) fn unit(&mut self) -> f32 {
         self.0 = self.0.wrapping_mul(0x41c6_4e6d).wrapping_add(12_345);
         ((self.0 >> 8) & 0xffff) as f32 / 65_536.
     }
-    fn signed(&mut self) -> f32 {
+    pub(crate) fn signed(&mut self) -> f32 {
         2. * self.unit() - 1.
     }
 }

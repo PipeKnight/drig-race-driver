@@ -30,9 +30,9 @@ struct Layer {
 }
 pub struct Bank {
     layers: [Layer; 6],
-    curves: [f32; CURVE_WORDS],
-    maximum: f32,
-    idle: f32,
+    pub(crate) curves: [f32; CURVE_WORDS],
+    pub(crate) maximum: f32,
+    pub(crate) idle: f32,
     trims: [f32; 2],
     /// carsetup EngineBay and Exhaust emitter offsets in the car frame.
     pub emitters: [[f32; 3]; 2],
@@ -49,7 +49,7 @@ pub struct Bank {
     /// (`engine_audio_whine::Settings::load`).
     pub whine: Option<engine_audio_whine::Settings>,
     /// engine.ini [Physics] gear-shift settings.
-    shift: engine_audio_shift::Settings,
+    pub(crate) shift: engine_audio_shift::Settings,
 }
 fn bounded(path: &Path, limit: usize) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let mut bytes = Vec::new();
@@ -265,6 +265,42 @@ pub fn ai_detune(car: usize) -> f32 {
     ((state >> 16 & 0x7fff) % 200) as f32 * 0.001 - 0.1
 }
 
+/// 451770 after 422A40, once per frame: the gear-shift effects (414750,
+/// 451580, 4150D0), the throttle, the limiter and the load. Shared by the
+/// mixer and the exhaust flame (`exhaust_flame::Trigger`).
+pub(crate) fn loads(
+    c: &mut [u8; CONTROLLER_BYTES],
+    shift: &mut Shift,
+    control: Control,
+    engine: VehicleEngine,
+) -> engine_audio_shift::Effects {
+    let dt = engine.delta as f32;
+    let phase = f(c, 0x2c) + dt;
+    put(c, 0x2c, phase);
+    let effects = shift.frame(control.gear, dt);
+    put(c, 0, effects.scale);
+    put(c, 0x1a0, effects.load);
+    put(c, 0x2f8, effects.pitch);
+    // 4148A0 and 414970 with the applied throttle (`Control::throttle`).
+    engine_audio_load::throttle(c, control.throttle, dt);
+    engine_audio_load::limiter(c, control.gear, dt);
+    // 451580's RPM blend, 422CA0 and 414C70 (docs/AUDIO_RESEARCH.md §54).
+    // The pitch keeps the RPM before the blend (+0xC8).
+    let rpm = shift.blend(f(c, 0x48));
+    put(c, 0x48, rpm);
+    let throttle = shift.blip(f(c, 0xb0));
+    put(c, 0xb0, throttle);
+    engine_audio_load::load(c, control.throttle, control.gear);
+    engine_audio_load::displayed(c, engine.speed / engine.idle, dt);
+    effects
+}
+
+/// 451260's inputs after [`loads`]; +0x20 is +0x48 after 414C70.
+pub(crate) fn exhaust(c: &[u8; CONTROLLER_BYTES], shift: &Shift) -> Exhaust {
+    let (up, since_shift) = shift.since();
+    Exhaust { change: f(c, 0x304), rpm: f(c, 0x48), up, since_shift, limiter: c[0xd0] != 0 }
+}
+
 impl Mixer {
     pub fn new(bank: Arc<Bank>) -> Self {
         let mut result = Self {
@@ -345,6 +381,10 @@ impl Mixer {
                 .copy_from_slice(&(slot as u32).to_le_bytes());
         }
     }
+    #[cfg(test)]
+    pub(crate) fn exhaust(&self) -> Exhaust {
+        exhaust(&self.controller, &self.shift)
+    }
     fn frame(&mut self, control: Control) -> Result<(), &'static str> {
         let engine = VehicleEngine {
             speed: control.normalized_rpm * self.bank.maximum,
@@ -353,27 +393,8 @@ impl Mixer {
             delta: 0.016,
         };
         engine_audio_control::update(&mut self.controller, engine, &self.bank.curves)?;
-        // 451770 after 422A40: the gear-shift effects (414750, 451580,
-        // 4150D0).
         let dt = engine.delta as f32;
-        let phase = f(&self.controller, 0x2c) + dt;
-        put(&mut self.controller, 0x2c, phase);
-        let shift = self.shift.frame(control.gear, dt);
-        put(&mut self.controller, 0, shift.scale);
-        put(&mut self.controller, 0x1a0, shift.load);
-        put(&mut self.controller, 0x2f8, shift.pitch);
-        // 4148A0 and 414970 with the applied throttle (`Control::throttle`).
-        engine_audio_load::throttle(&mut self.controller, control.throttle, dt);
-        engine_audio_load::limiter(&mut self.controller, control.gear, dt);
-        // 451580's RPM blend, 422CA0 and 414C70 (docs/AUDIO_RESEARCH.md §54).
-        // The pitch keeps the RPM before the blend (+0xC8).
-        let c = &mut self.controller;
-        let rpm = self.shift.blend(f(c, 0x48));
-        put(c, 0x48, rpm);
-        let throttle = self.shift.blip(f(c, 0xb0));
-        put(c, 0xb0, throttle);
-        engine_audio_load::load(c, control.throttle, control.gear);
-        engine_audio_load::displayed(c, engine.speed / engine.idle, dt);
+        let shift = loads(&mut self.controller, &mut self.shift, control, engine);
         // 436640: `stall` once when the engine falls below its idle speed;
         // `start` loops while the starter turns it. The original also mutes
         // `start` in a car rotating at 5 rad/s or more, and lifts +0x4C, which
@@ -396,14 +417,8 @@ impl Mixer {
                 mech.start("GearClucks", 1.);
             }
             let (up, since_shift) = self.shift.since();
-            // 451260; +0x20 is +0x48 after 414C70. x = 1: the focused car.
-            let exhaust = Exhaust {
-                change: f(&self.controller, 0x304),
-                rpm: f(&self.controller, 0x48),
-                up,
-                since_shift,
-                limiter: self.controller[0xd0] != 0,
-            };
+            // 451260; x = 1: the focused car.
+            let exhaust = exhaust(&self.controller, &self.shift);
             self.backfire.frame(exhaust, dt, if self.player { 1. } else { 0. }, mech);
             // 44D840 after 451770: the turbo on +0xC8 and +0xB0.
             if self.player {
@@ -559,9 +574,9 @@ impl Mixer {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    fn bank() -> Arc<Bank> {
+    pub(crate) fn bank() -> Arc<Bank> {
         Arc::new(Bank {
             layers: std::array::from_fn(|i| Layer {
                 pcm: (0..32000)

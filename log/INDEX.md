@@ -8,6 +8,24 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1749](F1749.md) | 2026-12-24 | The race HUD's text, colours and dial follow the original |
+| [F1748](F1748.md) | 2026-12-23 | Touch controls, step 2: steering by dragging, by buttons or by a virtual stick |
+| [F1747](F1747.md) | 2026-12-23 | Touch controls, step 1: pedals with force from the finger's place |
+| [F1746](F1746.md) | 2026-12-23 | Tile-based GPUs keep one bind group per material |
+| [F1745](F1745.md) | 2026-12-23 | Only the upper screen's text is drawn |
+| [F1744](F1744.md) | 2026-12-23 | One look for all menu lists and button pictures |
+| [F1743](F1743.md) | 2026-12-23 | Reuse the filtered daylight sky on Linux, Le Mans and night tracks |
+| [F1742](F1742.md) | 2026-12-23 | Sounds of the race intro and the Demolition Derby intro |
+| [F1741](F1741.md) | 2026-12-23 | Sounds of the screens after a career event, the starter in a replay |
+| [F1740](F1740.md) | 2026-12-23 | Memory between races stops growing on Windows and Linux (row 566) |
+| [F1739](F1739.md) | 2026-12-23 | Exhaust flames on a backfire and at the rev limiter (row 571) |
+| [F1738](F1738.md) |  | A loose door that swings shut latches again (row 570) |
+| [F1737](F1737.md) | 2026-12-23 | The original recorded without music: the port's mix matches it (row 217) |
+| [F1736](F1736.md) | 2026-12-23 | Row 550: native thin companion culled to the thin parts |
+| [F1735](F1735.md) | 2026-12-23 | Row 462: free-list scan in transparent sorting removed |
+| [F1734](F1734.md) | 2026-12-23 | Row 460: Linux NVIDIA also serves only part of the late pipelines from the app cache |
+| [F1733](F1733.md) | 2026-12-23 | Row 553: GPU spans for the native thin companion passes |
+| [F1732](F1732.md) | 2026-12-23 | Rows 551 and 552: companion queue, sort and indirect drawing re-assessed after rows 462 and 550 |
 | [F1731](F1731.md) | 2026-12-23 | A docs-only push no longer throws away a passed push gate |
 | [F1730](F1730.md) | 2026-12-23 | Confirm Washington crowd jumps by shifting detail and fade distances separately |
 | [F1729](F1729.md) | 2026-12-23 | Phone: GSR 2 works behind a switch; the whole look holds 30 FPS on Donington, not on Washington |

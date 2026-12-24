@@ -718,6 +718,8 @@ fn spawn(
             },
             MaterialNode(display.clone()),
             GlobalZIndex(-1),
+            crate::text_layers::TextLayer::Pages,
+            crate::text_layers::TextPicture,
             Visibility::Hidden,
             Pickable::IGNORE,
             UiTargetCamera(viewer),

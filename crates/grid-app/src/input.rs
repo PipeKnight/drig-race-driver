@@ -274,10 +274,10 @@ pub enum Source {
     PadAxis(GamepadAxis),
     /// `unmapped` in a preset: a binding that never has a live source.
     Unmapped,
-    /// AUTHORED phone controls (P11): an on-screen touch zone, 0 or 1.
+    /// AUTHORED phone controls (P11): an on-screen touch zone, 0 to 1.
     Touch(crate::touch_controls::Button),
     /// AUTHORED phone tilt as a bi-axis raw value (0.5 + 0.5 tilt).
-    Tilt,
+    TouchSteer,
     /// The DirectInput wheel (`win_con_di_*`, force_feedback/windows.rs): an axis in record order
     /// X, Y, Z, Rx, Ry, Rz, Slider0, Slider1 (raw/65536), a button, or a POV 0 direction (up,
     /// right, down, left) read as a button.
@@ -527,15 +527,16 @@ impl ActionMap {
         (map, missing)
     }
 
-    /// AUTHORED phone controls (P11). Touch zones act as keys with the
-    /// keyboard preset's calibrations (pedals uniPos dz 0 sat 1, buttons the
-    /// constructor defaults), so they give exact 0/1 like the original's
-    /// digital pedals. Tilt is a bi-axis source like the pad stick:
+    /// AUTHORED phone controls (P11). Button zones act as keys with the
+    /// constructor's default calibrations. The pedal zones give 0 to 1 like a
+    /// pad's triggers, with the keyboard preset's calibration (uniPos dz 0
+    /// sat 1), so the whole range of a finger's place on them counts. Tilt,
+    /// drag and the virtual stick are one bi-axis source like the pad stick:
     /// biLower/biUpper with dz 0.05 and sat 1, the values 4CC630 sets for
     /// steering on controller types 1-3; the Advanced Controls overrides
     /// apply on top. Menu Back also exits a replay, like Escape.
-    pub fn touch(tilt: bool) -> Self {
-        use crate::touch_controls::Button as B;
+    pub fn touch(steering: crate::touch_controls::Steering) -> Self {
+        use crate::touch_controls::{Button as B, Steering};
         use Action::*;
         let pedal = Calibration::new(CalibrationType::UniPositive, 0., 1., 0.5);
         let button = Calibration::default();
@@ -544,6 +545,8 @@ impl ActionMap {
             (Accelerate, B::Throttle, pedal),
             (Brake, B::Brake, pedal),
             (Handbrake, B::Handbrake, button),
+            (SteerLeft, B::SteerLeft, button),
+            (SteerRight, B::SteerRight, button),
             (GearUp, B::GearUp, button),
             (GearDown, B::GearDown, button),
             (Pause, B::Pause, button),
@@ -559,15 +562,15 @@ impl ActionMap {
         ] {
             map.bind(action, Source::Touch(b), calibration);
         }
-        if tilt {
+        if steering != Steering::Buttons {
             map.bind(
                 SteerLeft,
-                Source::Tilt,
+                Source::TouchSteer,
                 Calibration::new(CalibrationType::BiLower, 0.05, 1., 0.5),
             );
             map.bind(
                 SteerRight,
-                Source::Tilt,
+                Source::TouchSteer,
                 Calibration::new(CalibrationType::BiUpper, 0.05, 1., 0.5),
             );
         }
@@ -810,7 +813,7 @@ impl Actions {
         self.menu_device
     }
 
-    /// The pointer used a menu (menu_panel.rs); a key or pad button takes
+    /// The pointer used a menu (menu_panel.rs), or a script plays a pad; a key or pad button takes
     /// the prompts back.
     pub(crate) fn point_menu(&mut self, device: MenuDevice) {
         self.menu_device = device;
@@ -1132,8 +1135,8 @@ pub fn sample(
     actions.update_with(|source| match source {
         Source::Key(k) => keys.as_ref().map(|k2| f32::from(k2.pressed(k))),
         Source::Unmapped => None,
-        Source::Touch(b) => mobile.as_ref().map(|m| f32::from(m.held.down(b))),
-        Source::Tilt => mobile.as_ref().and_then(|m| m.tilt_raw()),
+        Source::Touch(b) => mobile.as_ref().map(|m| m.held.value(b)),
+        Source::TouchSteer => mobile.as_ref().and_then(|m| m.steer_raw()),
         #[cfg(windows)]
         Source::WheelAxis(_) | Source::WheelButton(_) | Source::WheelPov(_) => {
             wheel.as_ref().and_then(|w| wheel_raw(w, source))
@@ -1142,6 +1145,11 @@ pub fn sample(
         Source::WheelAxis(_) | Source::WheelButton(_) | Source::WheelPov(_) => None,
         _ => pad.and_then(|p| pad_raw(p, source)),
     }, wheel_on);
+    if let (Some(r), Some(script)) = (&real, diagnostics.menu_presses.as_deref())
+        && menu_script_pad(r.elapsed_secs(), script)
+    {
+        actions.point_menu(MenuDevice::Gamepad);
+    }
     if let Some(action) = held {
         actions.hold(action, was_down);
         if !was_down {
@@ -1209,8 +1217,16 @@ fn menu_press(t: f32, script: &str) -> Option<Action> {
         'x' => Some(MenuButton3),
         'y' => Some(MenuButton4),
         'p' => Some(Pause),
+        // `g`: from here on the prompts are a pad's ([`sample`]).
         _ => None,
     }
+}
+
+/// Whether the script has passed a `g`: it plays a pad from there on.
+fn menu_script_pad(t: f32, script: &str) -> bool {
+    menu_script(script).is_some_and(|(start, step, keys)| {
+        keys.chars().position(|c| c == 'g').is_some_and(|i| t >= start + step * i as f32)
+    })
 }
 
 fn menu_script(script: &str) -> Option<(f32, f32, &str)> {
@@ -1223,7 +1239,7 @@ fn menu_script(script: &str) -> Option<(f32, f32, &str)> {
 
 /// A `menu_presses` value [`menu_press`] can run.
 pub(crate) fn menu_presses_valid(script: &str) -> bool {
-    menu_script(script).is_some_and(|(_, _, keys)| keys.chars().all(|c| "udlrsbxyp.".contains(c)))
+    menu_script(script).is_some_and(|(_, _, keys)| keys.chars().all(|c| "udlrsbxypg.".contains(c)))
 }
 
 /// Bevy's default stick dead zone (+-0.05), change threshold (0.01) and
@@ -1294,6 +1310,20 @@ pub struct Tune {
     pub saturation: Option<f32>,
 }
 
+/// `[input] touch_steering`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TouchSteering {
+    Tilt,
+    Drag,
+    Buttons,
+    Stick,
+}
+
+impl TouchSteering {
+    pub const ALL: [(Self, &str); 4] =
+        [(Self::Tilt, "tilt"), (Self::Drag, "drag"), (Self::Buttons, "buttons"), (Self::Stick, "stick")];
+}
+
 /// Device class: keyboard and pad get assisted steering (+E6C = 1), a wheel
 /// unassisted steering and 828670 shaping (827D10 record +0x33).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1315,7 +1345,9 @@ pub struct Settings {
     /// AUTHORED phone controls (P11). `None` is the default: touch on when
     /// the device has a touch screen (Android), tilt on with touch.
     pub touch: Option<bool>,
+    /// `tilt=off` alone means steering by drag.
     pub tilt: Option<bool>,
+    pub touch_steering: Option<TouchSteering>,
     pub tilt_max_angle: Option<f32>,
     /// `auto` (`None`) captures the neutral from the first reading.
     pub tilt_neutral: Option<f32>,
@@ -1324,6 +1356,10 @@ pub struct Settings {
     /// (default on) and the Advanced Controls `feedback_force`, `feedback_friction` and
     /// `feedback_effects` sliders, 0..10 (default 5).
     pub force_feedback: Option<bool>,
+    /// `button_pictures`: whose symbols the menus show for the pad; `None`
+    /// follows the pad (button_art.rs). For a PlayStation pad that a wrapper
+    /// presents as an Xbox one.
+    pub pictures: Option<crate::button_art::Family>,
     pub feedback: [Option<u8>; 3],
     /// The AUTHORED generic wheel preset's axes and buttons.
     pub wheel: WheelKeys,
@@ -1427,6 +1463,13 @@ impl Settings {
                         settings.tilt = on;
                     }
                 }
+                "touch_steering" => {
+                    let named = TouchSteering::ALL.into_iter().find(|(_, name)| *name == value);
+                    let Some((steering, _)) = named else {
+                        return Err(format!("input setting `{key}` needs tilt, drag, buttons or stick"));
+                    };
+                    settings.touch_steering = Some(steering);
+                }
                 "tilt_max_angle" | "tilt_neutral" | "tilt_smoothing" => {
                     let (range, unit) = match key.as_str() {
                         "tilt_max_angle" => (5. ..=90., "degrees 5..90"),
@@ -1443,6 +1486,15 @@ impl Settings {
                         "tilt_neutral" => settings.tilt_neutral = v,
                         _ => settings.tilt_smoothing = v,
                     }
+                }
+                "button_pictures" => {
+                    use crate::button_art::Family;
+                    settings.pictures = match value.as_str() {
+                        "auto" => None,
+                        "xbox" => Some(Family::Xbox),
+                        "playstation" => Some(Family::PlayStation),
+                        _ => return Err(format!("button_pictures must be auto, xbox or playstation, not `{value}`")),
+                    };
                 }
                 "force_feedback" | "wheel_trace" => {
                     let on = match value.as_str() {
@@ -1566,14 +1618,30 @@ impl Settings {
         self.touch.unwrap_or(touch_screen)
     }
 
-    /// Tilt steering settings when tilt is on (with the touch controls).
-    pub fn tilt_settings(&self) -> Option<crate::tilt::Settings> {
+    /// The player's choice: `touch_steering`, or tilt unless it is off.
+    pub fn touch_steering(&self) -> TouchSteering {
+        let by_tilt = if self.tilt == Some(false) { TouchSteering::Drag } else { TouchSteering::Tilt };
+        self.touch_steering.unwrap_or(by_tilt)
+    }
+
+    /// How the touch controls steer, with the settings of tilt.
+    pub fn steering_by_touch(&self) -> crate::touch_controls::Steering {
+        use crate::touch_controls::Steering;
+        match self.touch_steering() {
+            TouchSteering::Drag => Steering::Drag,
+            TouchSteering::Buttons => Steering::Buttons,
+            TouchSteering::Stick => Steering::Stick,
+            TouchSteering::Tilt => Steering::Tilt(self.tilt_settings()),
+        }
+    }
+
+    pub fn tilt_settings(&self) -> crate::tilt::Settings {
         let base = crate::tilt::Settings::default();
-        self.tilt.unwrap_or(true).then(|| crate::tilt::Settings {
+        crate::tilt::Settings {
             max_angle: self.tilt_max_angle.unwrap_or(base.max_angle),
             neutral: self.tilt_neutral,
             smoothing: self.tilt_smoothing.unwrap_or(base.smoothing),
-        })
+        }
     }
 
     /// 654C20: the Advanced Controls overrides go to every binding of
@@ -1618,6 +1686,10 @@ impl std::fmt::Display for Settings {
         if let Some(v) = self.tilt {
             write!(f, ",tilt={}", on(v))?;
         }
+        if let Some(v) = self.touch_steering {
+            let (_, name) = TouchSteering::ALL[v as usize];
+            write!(f, ",touch_steering={name}")?;
+        }
         for (name, value) in [
             ("tilt_max_angle", self.tilt_max_angle),
             ("tilt_neutral", self.tilt_neutral),
@@ -1630,6 +1702,9 @@ impl std::fmt::Display for Settings {
         // Force feedback and wheel keys only when set, like the phone keys.
         if let Some(v) = self.force_feedback {
             write!(f, ",force_feedback={}", on(v))?;
+        }
+        if let Some(v) = self.pictures {
+            write!(f, ",button_pictures={}", v.name().to_lowercase())?;
         }
         for (name, value) in ["feedback_force", "feedback_friction", "feedback_effects"]
             .iter()
@@ -1691,7 +1766,7 @@ pub fn load(
 ) -> Result<(Actions, String), String> {
     let mut map = ActionMap::keyboard();
     if touch {
-        map.extend(&ActionMap::touch(settings.tilt_settings().is_some()));
+        map.extend(&ActionMap::touch(settings.steering_by_touch()));
     }
     let mut pad = String::from("off");
     if settings.pads() != Pads::Off {
@@ -1892,7 +1967,7 @@ mod tests {
                 Source::PadButton(_) => Some(dpad),
                 Source::Key(_) => key,
                 Source::Unmapped => None,
-                Source::Touch(_) | Source::Tilt => None,
+                Source::Touch(_) | Source::TouchSteer => None,
                 Source::WheelAxis(_) | Source::WheelButton(_) | Source::WheelPov(_) => None,
             });
             (
@@ -2197,21 +2272,30 @@ mod tests {
 
     #[test]
     fn phone_settings_parse_round_trip_and_stay_out_of_the_desktop_line() {
+        use crate::touch_controls::Steering;
         // Defaults print exactly as before P11.
         assert_eq!(Settings::default().to_string(), "device=auto");
         assert!(!Settings::default().touch_active(false));
         assert!(Settings::default().touch_active(true));
         let s = Settings::parse(
-            "touch=on tilt=on tilt_max_angle=25 tilt_neutral=-4.5 tilt_smoothing=0",
+            "touch=on tilt=on touch_steering=tilt tilt_max_angle=25 tilt_neutral=-4.5 tilt_smoothing=0",
         )
         .unwrap();
         assert!(s.touch_active(false));
-        let t = s.tilt_settings().unwrap();
-        assert_eq!((t.max_angle, t.neutral, t.smoothing), (25., Some(-4.5), 0.));
+        let tilt = |max_angle, neutral, smoothing| Steering::Tilt(crate::tilt::Settings { max_angle, neutral, smoothing });
+        assert_eq!(s.steering_by_touch(), tilt(25., Some(-4.5), 0.));
         assert_eq!(Settings::parse(&s.to_string()).unwrap(), s);
-        let d = Settings::default().tilt_settings().unwrap();
-        assert_eq!(d, crate::tilt::Settings::default());
-        assert_eq!(Settings::parse("tilt=off").unwrap().tilt_settings(), None);
+        assert_eq!(Settings::default().steering_by_touch(), Steering::Tilt(crate::tilt::Settings::default()));
+        for (text, steering) in [
+            ("tilt=off", Steering::Drag),
+            ("touch_steering=drag", Steering::Drag),
+            ("touch_steering=buttons", Steering::Buttons),
+            ("tilt=on touch_steering=stick", Steering::Stick),
+        ] {
+            let s = Settings::parse(text).unwrap();
+            assert_eq!(s.steering_by_touch(), steering, "{text}");
+            assert_eq!(Settings::parse(&s.to_string()).unwrap(), s, "{text}");
+        }
         assert!(!Settings::parse("touch=off").unwrap().touch_active(true));
         assert_eq!(Settings::parse("touch=auto").unwrap().touch, None);
         assert_eq!(
@@ -2221,6 +2305,7 @@ mod tests {
         for bad in [
             "tilt=auto",
             "touch=maybe",
+            "touch_steering=wheel",
             "tilt_max_angle=2",
             "tilt_max_angle=120",
             "tilt_neutral=100",
@@ -2233,12 +2318,12 @@ mod tests {
 
     #[test]
     fn touch_zones_drive_like_keys_and_tilt_like_a_pad_stick() {
-        use crate::touch_controls::Button as B;
-        let mut actions = Actions::new(ActionMap::touch(true), Pads::Off);
+        use crate::touch_controls::{Button as B, Steering};
+        let mut actions = Actions::new(ActionMap::touch(Steering::Stick), Pads::Off);
         let run = |actions: &mut Actions, held: &[B], tilt: Option<f32>| {
             actions.update(|s| match s {
                 Source::Touch(b) => Some(f32::from(held.contains(&b))),
-                Source::Tilt => tilt,
+                Source::TouchSteer => tilt,
                 _ => None,
             });
             actions.controls()
@@ -2247,7 +2332,7 @@ mod tests {
         let c = run(&mut actions, &[], None);
         assert_eq!((c.throttle, c.brake, c.handbrake), (0., 0., false));
         assert_eq!(c.steering.to_bits(), 0f32.to_bits());
-        // Pedals and handbrake are exact 0/1.
+        // Full pedals and the handbrake are exact 0/1.
         let c = run(
             &mut actions,
             &[B::Throttle, B::Brake, B::Handbrake],
@@ -2255,6 +2340,9 @@ mod tests {
         );
         assert_eq!((c.throttle, c.brake, c.handbrake), (1., 1., true));
         assert_eq!(c.steering.to_bits(), 0f32.to_bits());
+        // A pedal pressed half way arrives half way.
+        actions.update(|s| (s == Source::Touch(B::Throttle)).then_some(0.5));
+        assert_eq!(actions.controls().throttle, 0.5);
         // Tilt: raw 0.5 + 0.5 t, dz 0.05, sat 1, positive right -> negative
         // (right) port steering.
         let steer = |actions: &mut Actions, t: f32| run(actions, &[], Some(0.5 + 0.5 * t)).steering;
@@ -2280,12 +2368,10 @@ mod tests {
         assert!(actions.pressed(Action::ReplayExit) && actions.pressed(Action::MenuBack));
         run(&mut actions, &[B::GearUp], None);
         assert_eq!(actions.shifts().count(), 0);
-        // Without tilt there are no steering bindings.
-        assert!(
-            ActionMap::touch(false)
-                .of(Action::SteerLeft)
-                .is_empty()
-        );
+        // The steering buttons are full lock, like the arrow keys.
+        let mut actions = Actions::new(ActionMap::touch(Steering::Buttons), Pads::Off);
+        assert_eq!(run(&mut actions, &[B::SteerLeft], None).steering, 1.);
+        assert_eq!(run(&mut actions, &[B::SteerRight], None).steering, -1.);
     }
 
     #[test]

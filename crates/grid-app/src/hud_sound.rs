@@ -32,6 +32,14 @@ pub(crate) enum Message {
     /// Play an effect a front-end animation key names (`sfx` with a
     /// `sample` attribute, `Player::play_named`).
     Sample(String),
+    /// Stop such an effect by its name (0x49E510): a counter's looped tick.
+    StopSample(String),
+    /// The same with the stop flag set: the race intro's camera sounds.
+    Flagged(&'static str),
+    /// Stop an effect by name with a fade in milliseconds (0x470AC0).
+    Fade(&'static str, u32),
+    /// End the flagged voices (`Player::stop_flagged`).
+    StopFlagged,
     /// End every looped voice (`Player::stop_looped`, row 275).
     StopLoops,
 }
@@ -145,6 +153,18 @@ impl Iterator for Decoder {
                             Message::Sample(name) => {
                                 self.player.play_named(&name, true);
                             }
+                            Message::StopSample(name) => {
+                                self.player.stop_named(&name, 0.);
+                            }
+                            Message::Flagged(name) => {
+                                self.player.play_flagged(name);
+                            }
+                            Message::Fade(name, ms) => {
+                                self.player.stop_named(name, ms as f32 / 1000.);
+                            }
+                            Message::StopFlagged => {
+                                self.player.stop_flagged();
+                            }
                             Message::StopLoops => {
                                 self.player.stop_looped();
                             }
@@ -196,7 +216,7 @@ pub(crate) fn install(app: &mut App, bank: Arc<Bank>, table: Option<Arc<Table>>)
 }
 /// `install` without the device playback (the race-start mix test).
 pub(crate) fn install_systems(app: &mut App, bank: Arc<Bank>, table: Option<Arc<Table>>) {
-    sink(app, bank, "lights,drift,flashback,menu,loading,raceout");
+    sink(app, bank, "lights,drift,flashback,menu,loading,intro,raceout");
     app.insert_resource(HudSound {
         table,
         countdown: None,

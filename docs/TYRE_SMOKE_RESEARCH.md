@@ -265,7 +265,12 @@ held `0x8A98B0` / `0x8A99C0` (80 slots), re-request `0x8A9AF0`, stop `0x882EC0`,
    start to end over life.
 9. Texture frame: `frequency` atlases choose a frame once at spawn from the cumulative
    frequencies (Wisps08_32: ~97 % frame 3); UV column = frame % widthInBlocks.
-10. Rendering: InverseView billboards from the camera basis, HorizonAligned flat on the
+   `cycle` atlases start at their first frame. The emitter update (0x89F1B0) adds rate·dt to a
+   carry; its whole part advances every particle of the emitter by that many frames (0x8AB2F3).
+   With `loop` the frame wraps, without it the last frame stays (V_Exhaust, AUDIO_RESEARCH.md §58).
+10. `OrientationAligned` billboards take their height axis from the particle's world velocity and
+    their width axis across it and the view direction.
+    Rendering: InverseView billboards from the camera basis, HorizonAligned flat on the
     ground; corners at ±w, ±h, so the drawn edge is 2 × size (§4.3) [V]. Near-camera fade
     between two unresolved distances; alpha < 0.001 dropped.
 

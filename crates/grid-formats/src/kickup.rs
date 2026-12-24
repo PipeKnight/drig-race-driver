@@ -144,12 +144,18 @@ pub struct Emitter {
     pub id: u32,
     pub name: String,
     pub particle_type: String,
+    /// `model` billboardingType: empty, `InverseView` or `OrientationAligned`.
+    pub billboarding: String,
     pub texture: String,
     /// Atlas frames, grid and normalised selection weights (`frequencies`).
     pub frames: u32,
     pub columns: u32,
     pub rows: u32,
     pub weights: Vec<f32>,
+    /// Frames per second of `properties type="cycle"`; None picks a frame at birth.
+    pub cycle: Option<f32>,
+    /// The cycle starts over after its last frame instead of staying there.
+    pub cycle_loops: bool,
     pub collision: bool,
     pub bounce: f32,
     /// Gravity and drag `influence` in percent; drag `rangeX`.
@@ -157,6 +163,11 @@ pub struct Emitter {
     pub drag: f32,
     pub drag_range: f32,
     pub rate: f32,
+    /// `spawn` number: particles born at once in the emitter's first update.
+    pub burst: u32,
+    /// `parentRelative` emitterRelativeParticles: the particles live in the
+    /// emitter's space and move with it.
+    pub emitter_relative: bool,
     pub life: f32,
     /// Life variance in percent.
     pub life_variance: f32,
@@ -167,6 +178,8 @@ pub struct Emitter {
     pub inherit: f32,
     /// `agescale` initial and final width (defaults 1, emitter defaults 875620).
     pub width: [f32; 2],
+    /// `agescale` initial and final height.
+    pub height: [f32; 2],
     /// `agescale` scaleType as the original's code (parser 8A49A0): 0 absent,
     /// 1 linear, 2 cubicAccelerate, 3 cubicDecelerate, 4 quadraticAccelerate,
     /// 5 quadraticDecelerate.
@@ -180,6 +193,7 @@ pub struct Emitter {
     pub out_time: f32,
     pub colour: [[f32; 3]; 2],
     pub initial_rotation: f32,
+    pub initial_rotation_variance: f32,
     pub spin_variance: f32,
 }
 
@@ -189,6 +203,10 @@ pub struct Birth {
     pub position: [f32; 3],
     /// Degrees.
     pub orientation: [f32; 3],
+    /// Seconds of system age; the emitter spawns while its own age is below
+    /// `end - start`.
+    pub start: f32,
+    pub end: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -244,17 +262,22 @@ pub fn read_systems(doc: &binxml::Document<'_>) -> Result<(Vec<Emitter>, Vec<Sys
                     })?,
                     name: attr(e, "name").unwrap_or("").to_owned(),
                     particle_type: String::new(),
+                    billboarding: String::new(),
                     texture: String::new(),
                     frames: 1,
                     columns: 1,
                     rows: 1,
                     weights: vec![1.],
+                    cycle: None,
+                    cycle_loops: false,
                     collision: false,
                     bounce: 0.,
                     gravity: 0.,
                     drag: 0.,
                     drag_range: 0.,
                     rate: 0.,
+                    burst: 0,
+                    emitter_relative: false,
                     life: 1.,
                     life_variance: 0.,
                     speed: 0.,
@@ -262,6 +285,7 @@ pub fn read_systems(doc: &binxml::Document<'_>) -> Result<(Vec<Emitter>, Vec<Sys
                     divergence: 0.,
                     inherit: 0.,
                     width: [1., 1.],
+                    height: [1., 1.],
                     scale_type: 0,
                     scale_variance: 1.,
                     growth: 1.,
@@ -270,6 +294,7 @@ pub fn read_systems(doc: &binxml::Document<'_>) -> Result<(Vec<Emitter>, Vec<Sys
                     out_time: 0.,
                     colour: [[1.; 3]; 2],
                     initial_rotation: 0.,
+                    initial_rotation_variance: 0.,
                     spin_variance: 0.,
                 };
                 let mut pending = vec![i];
@@ -280,6 +305,8 @@ pub fn read_systems(doc: &binxml::Document<'_>) -> Result<(Vec<Emitter>, Vec<Sys
                             "model" => {
                                 emitter.particle_type =
                                     attr(c, "particleType").unwrap_or("").to_owned();
+                                emitter.billboarding =
+                                    attr(c, "billboardingType").unwrap_or("").to_owned();
                             }
                             "material" => {
                                 if let Some(t) = attr(c, "textureName") {
@@ -293,6 +320,10 @@ pub fn read_systems(doc: &binxml::Document<'_>) -> Result<(Vec<Emitter>, Vec<Sys
                                 emitter.rows = float(c, "heightInBlocks", 1.)? as u32;
                             }
                             "properties" => {
+                                if attr(c, "type") == Some("cycle") {
+                                    emitter.cycle = Some(float(c, "rate", 0.)?);
+                                    emitter.cycle_loops = attr(c, "loop") == Some("true");
+                                }
                                 if let Some(text) = attr(c, "frequencies") {
                                     emitter.weights = text
                                         .split_whitespace()
@@ -312,7 +343,14 @@ pub fn read_systems(doc: &binxml::Document<'_>) -> Result<(Vec<Emitter>, Vec<Sys
                                 }
                                 _ => {}
                             },
-                            "spawn" => emitter.rate = float(c, "rate", 0.)?,
+                            "spawn" => {
+                                emitter.rate = float(c, "rate", 0.)?;
+                                emitter.burst = float(c, "number", 0.)? as u32;
+                            }
+                            "parentRelative" => {
+                                emitter.emitter_relative =
+                                    attr(c, "emitterRelativeParticles") == Some("true");
+                            }
                             "life" => {
                                 emitter.life = float(c, "life", 1.)?;
                                 emitter.life_variance = float(c, "variance", 0.)?;
@@ -327,11 +365,15 @@ pub fn read_systems(doc: &binxml::Document<'_>) -> Result<(Vec<Emitter>, Vec<Sys
                             }
                             "spin" => {
                                 emitter.initial_rotation = float(c, "initialRotation", 0.)?;
+                                emitter.initial_rotation_variance =
+                                    float(c, "initialRotationVariance", 0.)?;
                                 emitter.spin_variance = float(c, "variance", 0.)?;
                             }
                             "agescale" => {
                                 emitter.width =
                                     [float(c, "initialWidth", 1.)?, float(c, "finalWidth", 1.)?];
+                                emitter.height =
+                                    [float(c, "initialHeight", 1.)?, float(c, "finalHeight", 1.)?];
                                 emitter.scale_variance = float(c, "scaleVariance", 1.)?;
                                 emitter.scale_type = match attr(c, "scaleType") {
                                     Some("linear") => 1,
@@ -378,6 +420,8 @@ pub fn read_systems(doc: &binxml::Document<'_>) -> Result<(Vec<Emitter>, Vec<Sys
                                 emitter: float(c, "emitterID", 0.)? as u32,
                                 position: floats(c, "relPosition", [0.; 3])?,
                                 orientation: floats(c, "relOrientation", [0.; 3])?,
+                                start: float(c, "start", 0.)?,
+                                end: float(c, "end", -1.)?,
                             });
                         }
                     }

@@ -69,6 +69,16 @@ impl LoadedPair {
     }
 }
 
+/// The Demolition Derby intro's camera anchor: the front row, grid cars 0 and
+/// 1 (0x5987B2), wherever the player starts. The cars stay on their standing
+/// grid; 0x5A1BD0 stages only the drift and touge pairs.
+pub(crate) fn front_row(root: &Path, route: &Route) -> Result<[grid::Marker; 2], Box<dyn Error>> {
+    let bytes = read(root.join(route.file("grids.pssg")))?;
+    let tree = pssg::read_tree(&bytes)?;
+    let marker = |slot: usize| grid::read_slot(&tree, format!("slot_{slot:02}").as_bytes(), route.subroute());
+    Ok([marker(0)?, marker(1)?])
+}
+
 /// The rival a career Drift GP names (`[drive] drift_rival_car`,
 /// `drift_rival_livery`, the last `opponent_drivers` entry): its last field
 /// driver. Without one, the Race Day free-race field supplies the rival.

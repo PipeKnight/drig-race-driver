@@ -117,6 +117,15 @@ struct Shard {
 #[derive(Component)]
 pub(crate) struct Original(pub(crate) Handle<StandardMaterial>);
 
+/// Whether this tick's impacts loosen an attached `part` (9EC9B0): the
+/// simulation reports no change for a door that fell shut.
+fn loosens(config: &Config, zones: &[f32; ZONES], totals: &[f32; ZONES], mass: f32, part: &str) -> bool {
+    zones.iter().any(|z| *z > 0.)
+        && grid_tools::loose_parts::decide(config, zones, totals, mass, &|p| (p == part).then_some(State::Attached))
+            .iter()
+            .any(|c| c.part == part && c.state == State::Loose)
+}
+
 /// AUTHORED hinge of a loose part, in model space.
 #[derive(Clone, Copy)]
 struct Hinge {
@@ -476,6 +485,11 @@ struct Part {
     state: State,
     angle: f32,
     rate: f32,
+    /// Seconds since the part came loose.
+    loose_for: f32,
+    /// A loose door that fell shut: drawn attached while the simulation still
+    /// calls it loose, which no rule of the simulation tells apart for a door.
+    latched: bool,
     debris: Option<Debris>,
     /// A detached part's world body: pose at the loss and now (loose_panel).
     body: Option<(Mat4, Mat4)>,
@@ -485,6 +499,19 @@ struct Part {
 }
 
 impl Part {
+    /// 9FF4F0: a door that has been loose for 3 s and swings to within 2.5° of
+    /// closed is attached again (9DC270 with state 0).
+    fn latch(&mut self, name: &str) -> bool {
+        self.latched = self.state == State::Loose
+            && name.starts_with("door_")
+            && self.loose_for >= 3.
+            && self.angle.cos() >= 0.99904823;
+        if self.latched {
+            (self.state, self.angle, self.rate, self.loose_for) = (State::Attached, 0., 0., 0.);
+        }
+        self.latched
+    }
+
     /// A detached part's world matrix after the tick: its body, or the
     /// AUTHORED flight without one.
     fn world(&self) -> Option<Mat4> {
@@ -638,6 +665,11 @@ impl DamageParts {
         }
         self.last_tick = saved.last_tick;
         self.reset = true;
+    }
+
+    /// Whether car `car` has lost the part `name`.
+    pub(crate) fn detached(&self, car: usize, name: &str) -> bool {
+        self.cars.get(car).and_then(|c| c.parts.get(name)).is_some_and(|part| part.state == State::Detached)
     }
 
     /// Car `car`'s parts off their rest place after the tick, for the replay
@@ -1230,12 +1262,16 @@ pub(crate) fn tick(
             .chain(forced.parts.iter().copied());
         for (name, state) in states {
             let part = car.parts.entry(name).or_default();
+            if part.latched && state == State::Loose && !loosens(config, &zones, &car.totals, r.mass, name) {
+                continue;
+            }
+            part.latched = false;
             if part.state == state {
                 continue;
             }
             match state {
                 State::Attached => *part = Part::default(),
-                State::Loose => part.rate = 3.,
+                State::Loose => (part.rate, part.loose_for) = (3., 0.),
                 State::Detached => {
                     // 9FF4F0 → 43D850: the part's separation sound, at its
                     // centre (the car's origin without bounds).
@@ -1315,6 +1351,10 @@ pub(crate) fn tick(
                         if stopped > 0. {
                             s.slams.push((index, id, stopped * h.reach(centre), at));
                         }
+                    }
+                    part.loose_for += dt;
+                    if !forced.parts.iter().any(|(f, _)| f == name) && part.latch(name) {
+                        log_line!("drive_damage_part car={index} tick={ticks} part={name} state=Latched");
                     }
                 }
                 State::Detached => {
@@ -2067,6 +2107,27 @@ mod tests {
         // Held against a stop by a steady push it does not keep reporting hard hits.
         let last = (0..600).map(|_| h.swing(&mut angle, &mut rate, 30., 0.01)).last().unwrap();
         assert!(last * 0.8 < 0.3, "{last}");
+    }
+
+    #[test]
+    fn a_loose_door_that_falls_shut_latches_until_the_next_hard_hit() {
+        let loose = |angle, loose_for| Part { state: State::Loose, angle, loose_for, ..Default::default() };
+        assert!(!loose(0.02, 2.99).latch("door_fl"), "too early");
+        assert!(!loose(0.05, 9.).latch("door_fl"), "2.9 degrees open");
+        assert!(!loose(0., 9.).latch("bonnet"), "only doors latch");
+        let mut door = loose(0.04, 3.);
+        assert!(door.latch("door_fl") && door.latched);
+        assert_eq!((door.state, door.angle, door.rate), (State::Attached, 0., 0.));
+        // The next hit on its side opens it again; a light one or one elsewhere does not.
+        let c = config();
+        let hit = |zone: usize, value: f32| {
+            let mut zones = [0.; ZONES];
+            zones[zone] = value;
+            loosens(&c, &zones, &zones, 1000., "door_fl")
+        };
+        use grid_tools::loose_parts::{LEFT_SIDE, RIGHT_SIDE};
+        assert!(hit(LEFT_SIDE, 1e6));
+        assert!(!hit(LEFT_SIDE, 0.) && !hit(LEFT_SIDE, 1.) && !hit(RIGHT_SIDE, 1e6));
     }
 
     #[test]
