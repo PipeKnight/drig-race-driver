@@ -777,6 +777,10 @@ pub(crate) fn slider(values: &Options, field: Field) -> Option<f32> {
         Field::Linearity => values.linearity,
         Field::Tune(group, which) => values.tunes[group][which],
         Field::HudScale | Field::HudMarginX | Field::HudMarginY => {
+            // "Original (8%)" needs the slider's room.
+            if on_original(&values.hud, field) {
+                return None;
+            }
             let (value, range, _) = hud_value(&values.hud, field)?;
             return Some(f32::from(value - range.start()) / f32::from(range.end() - range.start()));
         }
@@ -806,6 +810,15 @@ fn set_hud(hud: &mut HudLayout, field: Field, value: u8) {
     }
 }
 
+/// The row is a margin at the original's distances.
+fn on_original(hud: &HudLayout, field: Field) -> bool {
+    match field {
+        Field::HudMarginX => hud.margin_x == Margin::Original,
+        Field::HudMarginY => hud.margin_y == Margin::Original,
+        _ => false,
+    }
+}
+
 /// Puts `field`'s slider at `at` (0..1), on its nearest step.
 pub(crate) fn slide(values: &mut Options, field: Field, at: f32) {
     let on_step = |step: u8| (at.clamp(0., 1.) * 100. / f32::from(step)).round() as u8 * step;
@@ -826,7 +839,12 @@ pub(crate) fn slide(values: &mut Options, field: Field, at: f32) {
         Field::HudScale | Field::HudMarginX | Field::HudMarginY => {
             if let Some((_, range, step)) = hud_value(&values.hud, field) {
                 let steps = (at.clamp(0., 1.) * f32::from(range.end() - range.start()) / f32::from(step)).round() as u8;
-                set_hud(&mut values.hud, field, range.start() + steps * step);
+                let value = range.start() + steps * step;
+                set_hud(&mut values.hud, field, value);
+                // The slider would vanish under the pointer there.
+                if on_original(&values.hud, field) {
+                    set_hud(&mut values.hud, field, value + 1);
+                }
             }
         }
         _ => {}
@@ -1709,6 +1727,22 @@ fn present(menu: Res<PauseMenu>, labels: Res<Labels>, actions: Option<Res<Action
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_margin_has_a_slider_only_for_its_numbers() {
+        for (field, original) in [(Field::HudMarginX, Margin::SIDE), (Field::HudMarginY, Margin::END)] {
+            let mut o = Options::default();
+            assert_eq!((slider(&o, field), hud_value(&o.hud, field).unwrap().0), (None, original));
+            change(&mut o, field, true);
+            assert_eq!(hud_value(&o.hud, field).unwrap().0, original + 1);
+            for step in 0..=Margin::LAST {
+                slide(&mut o, field, f32::from(step) / f32::from(Margin::LAST));
+                let at = hud_value(&o.hud, field).unwrap().0;
+                assert_eq!(at, if step == original { step + 1 } else { step });
+                assert!(slider(&o, field).is_some());
+            }
+        }
+    }
 
     #[test]
     fn the_pause_effect_fades_in_and_out() {

@@ -1453,6 +1453,7 @@ compute on the stored (sRGB) values, without decoding:
   within 2 pixels [O]. The meshes reach further out than what is seen of them. The minimap's flag
   stands 5 pixels outside its frame, so the frame keeps 0.3 % at 0. The row in PC Settings shows
   "Original (8%)" between 7 and 8 % and "Original (9%)" between 8 and 9 %.
+  There it has no slider, for the words need its room.
 - Scale and shift are applied to the vertices after the projection (`osd.wgsl`, `place`). The layout
   changes, not a rendered picture, so texts are drawn at full resolution at every size, and the reflections and the
   drawing order, which depend on the scene, stay as they were.

@@ -342,6 +342,8 @@ enum What {
     Rail(usize),
     Fill(usize),
     Triangle(usize),
+    /// The room of a line's value; it grows with the value.
+    Cell(usize),
     Value(usize),
     Bar,
     Thumb,
@@ -671,7 +673,10 @@ fn spawn_line(list: &mut ChildSpawnerCommands, owner: Owner, i: usize, image: &H
             TextLayout { linebreak: LineBreak::NoWrap, ..default() },
             Node { flex_grow: 1., ..default() },
         ));
-        line.spawn(text(What::Note(i), 16., colour::TEXT));
+        line.spawn((
+            text(What::Note(i), 16., colour::TEXT),
+            TextLayout { linebreak: LineBreak::NoWrap, ..default() },
+        ));
         line.spawn((button(What::Less(i)), arrow())).with_children(|b| arrows(b, true));
         line.spawn((
             button(What::Track(i)),
@@ -691,9 +696,15 @@ fn spawn_line(list: &mut ChildSpawnerCommands, owner: Owner, i: usize, image: &H
                     BackgroundColor(colour::TEXT),
                 ));
         });
+        // The least width is the cell's: Bevy takes a text's own as its width,
+        // and a longer value would go on in a second row.
         line.spawn((
+            piece(What::Cell(i)),
+            Node { justify_content: JustifyContent::Center, flex_shrink: 0., ..default() },
+        ))
+        .with_child((
             text(What::Value(i), 23., colour::TEXT),
-            TextLayout::justify(Justify::Center),
+            TextLayout { linebreak: LineBreak::NoWrap, ..default() },
             Node::default(),
         ));
         line.spawn((piece(What::Marks(i)), Node { align_items: AlignItems::Center, ..default() }))
@@ -997,18 +1008,11 @@ impl Painter<'_, '_> {
                     }
                     _ => false,
                 },
-                What::Value(i) => {
-                    // Not 0 for the others: Bevy takes a text's minimum as its
-                    // width, and the value would be gone.
-                    next.min_width = match line(i).map(|l| l.kind) {
-                        Some(Kind::Slider(_)) => u(72.),
-                        Some(Kind::Choice) => u(206.),
-                        _ => Val::Auto,
-                    };
-                    // A button's value keeps to one row of letters.
-                    next.flex_shrink = if line(i).is_some_and(|l| l.kind == Kind::Button) { 0. } else { 1. };
+                What::Cell(i) => {
+                    next.min_width = line(i).map_or(Val::Auto, |l| u(cell(l.kind)));
                     line(i).is_some_and(|l| !l.value.is_empty()) && lines[i].is_empty()
                 }
+                What::Value(_) => true,
                 What::Bar => total > VISIBLE,
                 What::Thumb => {
                     let part = |n: usize| n as f32 * 100. / total.max(1) as f32;
@@ -1025,16 +1029,39 @@ impl Painter<'_, '_> {
     }
 }
 
-/// The size of a button's texts: a long one is smaller, for its bar has room
-/// for one row of letters.
-fn fit(line: &Line, wide: bool) -> f32 {
-    // Letters of the condensed face a bar holds at the full size.
-    let room = if wide { 62. } else { 42. };
-    let letters = line.label.chars().count() + line.value.chars().count();
-    match line.kind {
-        Kind::Button => 23. * (room / letters.max(1) as f32).clamp(0.6, 1.),
-        _ => 23.,
+/// The least width of a value's cell.
+fn cell(kind: Kind) -> f32 {
+    match kind {
+        Kind::Slider(_) => 72.,
+        Kind::Choice => 206.,
+        _ => 0.,
     }
+}
+
+/// The room inside a bar, beside a scroll bar.
+pub(crate) fn bar(wide: bool) -> f32 {
+    if wide { 725. } else { 485. }
+}
+
+/// The width that a line's texts, arrows and slider need with the label and
+/// the value at `size`; `text` measures a text at a size.
+pub(crate) fn needs(line: &Line, size: f32, text: impl Fn(&str, f32) -> f32) -> f32 {
+    // The arrows, the slider and the gaps.
+    let fixed = match line.kind {
+        Kind::Slider(_) => 2. * 26. + 130. + 4. * 4.,
+        Kind::Choice => 2. * 26. + 3. * 4.,
+        _ => 4.,
+    };
+    let note = if line.note.is_empty() { 0. } else { text(line.note, 16.) + 4. };
+    text(&line.label, size) + text(&line.value, size).max(cell(line.kind)) + fixed + note
+}
+
+/// The size of a line's texts: a long line is smaller, for its bar has room
+/// for one row of letters.
+pub(crate) fn fit(line: &Line, wide: bool) -> f32 {
+    // The mean letter of the condensed face.
+    let text = |t: &str, size: f32| t.chars().count() as f32 * 0.53 * size;
+    (0..18).map(|i| 23. - 0.5 * i as f32).find(|size| needs(line, *size, text) <= bar(wide)).unwrap_or(13.8)
 }
 
 /// The colour of a line's texts.
@@ -1143,7 +1170,11 @@ pub(crate) mod tests {
         let long = row("Test for BMW Team Deutschland", "Euro Touring Car Series, a long name indeed");
         assert!((13.8..23.).contains(&fit(&long, true)), "{}", fit(&long, true));
         assert!(fit(&long, false) < fit(&long, true));
-        assert_eq!(fit(&Line { kind: Kind::Choice, ..long }, true), 23., "a value between arrows keeps its size");
+        let choice = Line { kind: Kind::Choice, ..row("HUD top and bottom margin", "Original (9%)") };
+        assert_eq!((fit(&choice, true), needs(&choice, 23., |_, _| 0.)), (23., 270.));
+        let slider = Line { kind: Kind::Slider(0.5), ..choice };
+        assert_eq!((fit(&slider, true), needs(&slider, 23., |_, _| 0.)), (23., 270.));
+        assert!(fit(&slider, false) < 23.);
     }
 
     #[derive(Resource, Default)]
@@ -1193,6 +1224,7 @@ pub(crate) mod tests {
         assert_eq!(app.world().get::<Node>(second).unwrap().display, Display::None);
         let value = piece(&mut app, What::Value(0));
         assert_eq!(app.world().get::<Node>(value).unwrap().min_width, Val::Auto);
+        assert_eq!(app.world().get::<TextLayout>(value).unwrap().linebreak, LineBreak::NoWrap);
     }
 
     /// With pictures a binding and the prompts show them; the words stand in
@@ -1217,7 +1249,7 @@ pub(crate) mod tests {
             let node = piece(app, what);
             app.world().get::<Text>(node).unwrap().0.clone()
         };
-        assert_eq!(display(&mut app, What::Value(0)), Display::Flex);
+        assert_eq!(display(&mut app, What::Cell(0)), Display::Flex);
         assert_eq!(display(&mut app, What::Marks(0)), Display::None);
         assert_eq!(text(&mut app, What::PromptText(0)), "Esc: Back");
         app.init_resource::<Assets<Image>>();
@@ -1227,7 +1259,7 @@ pub(crate) mod tests {
             painter.show(Owner::Front, shown, MenuDevice::Keyboard);
         };
         app.world_mut().run_system_once(again).unwrap();
-        assert_eq!(display(&mut app, What::Value(0)), Display::None);
+        assert_eq!(display(&mut app, What::Cell(0)), Display::None);
         for (i, shown) in [true, true, true, false].into_iter().enumerate() {
             let expected = if shown { Display::Flex } else { Display::None };
             assert_eq!(display(&mut app, What::Pic(Place::Line(0), i)), expected, "{i}");

@@ -602,6 +602,50 @@ mod tests {
         }
     }
 
+    /// Every row with every value it can have, measured with the original's
+    /// own letters: one row of letters, inside its bar. A page is as high as
+    /// the window allows and 800/720 of that wide, so it is the same on every
+    /// screen that is at least that wide.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT purchased source"]
+    fn no_value_leaves_its_row() {
+        use crate::menu_panel::{bar, fit, needs};
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let labels = Labels::load(&root);
+        let bytes = grid_formats::game_fs::read(root.join("frontend/fonts/swiss_black1.PSSG")).unwrap();
+        let font = grid_formats::osd::read_font(&grid_formats::pssg::read_tree(&bytes).unwrap()).unwrap();
+        let text = |t: &str, size: f32| -> f32 {
+            // A text with a letter that the face lacks is drawn in Bevy's font.
+            let advance = |c: char| font.glyphs.iter().find(|g| g.code == u32::from(c)).map(|g| g.advance);
+            let own: Option<f32> = t.chars().map(|c| if c == ' ' { advance(c).or(Some(0.3)) } else { advance(c) }).sum();
+            own.unwrap_or(t.chars().count() as f32 * 0.6) * size
+        };
+        let contexts = [Context::default(), Context { auto_rows: Some(1440), feedback: true, ..Context::default() }];
+        let (mut seen, mut least, mut tight) = (std::collections::BTreeSet::new(), 23f32, 0f32);
+        for (row, context) in rows().flat_map(|r| contexts.map(|c| (r, c))) {
+            for up in [false, true] {
+                let mut values = Values::defaults();
+                for _ in 0..60 {
+                    let line = row.line(&values, context, &labels, true);
+                    let size = fit(&line, true);
+                    let width = needs(&line, size, text);
+                    if seen.insert((line.label.clone(), line.value.clone(), line.note)) {
+                        (least, tight) = (least.min(size), tight.max(width));
+                        if size < 23. || width > 0.95 * bar(true) {
+                            println!("{width:.0} at {size}: {} | {} | {}", line.label, line.value, line.note);
+                        }
+                    }
+                    assert!(width <= bar(true), "{width} at {size}: {line:?}");
+                    row.step(&mut values, up);
+                }
+            }
+        }
+        println!("{} rows with values, letters of at least {least}, at most {tight:.0} of {}", seen.len(), bar(true));
+        assert!(seen.len() > 200 && least >= 16., "{} {least}", seen.len());
+        // 5:4, 16:9 and a phone.
+        assert!([5. / 4., 16. / 9., 20. / 9.].iter().all(|aspect| 800. <= 720. * aspect));
+    }
+
     /// Row 427: a slider steps to its ends without wrapping, and any place
     /// under the pointer is one of its steps.
     #[test]
