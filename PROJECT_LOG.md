@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1799](log/F1799.md) | 2026-12-25 | Shibuya's sky beams blend on display values, as in the original |
 | [F1798](log/F1798.md) | 2026-12-24 | Phone display: buttons over the bars, FPS counter, cutout; collision sounds on Android; pale tyre walls and the brightness dips |
 | [F1797](log/F1797.md) | 2026-12-24 | The headwind lifts a loose bonnet and tears it off |
 | [F1796](log/F1796.md) | 2026-12-24 | Drawn wheels follow the original's limits |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1742](log/F1742.md) | 2026-12-23 | Sounds of the race intro and the Demolition Derby intro |
 | [F1741](log/F1741.md) | 2026-12-23 | Sounds of the screens after a career event, the starter in a replay |
 | [F1740](log/F1740.md) | 2026-12-23 | Memory between races stops growing on Windows and Linux (row 566) |
-| [F1739](log/F1739.md) | 2026-12-23 | Exhaust flames on a backfire and at the rev limiter (row 571) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

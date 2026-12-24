@@ -17,6 +17,7 @@ use grid_formats::{material, pssg};
 use std::collections::BTreeMap;
 
 const VERTEX: Handle<Shader> = uuid_handle!("e38bfe84-d805-4a04-be57-c194a7193eec");
+const FRAGMENT: Handle<Shader> = uuid_handle!("5b0c7a64-2f0e-4d53-9a57-0c1be2d8f3a1");
 const STOCK_VERTEX: &str = include_str!("../../../../third_party/bevy_pbr/src/render/mesh.wgsl");
 const UV0: &str = "    out.uv = vertex.uv;";
 
@@ -102,6 +103,10 @@ impl MaterialExtension for Laser {
         VERTEX.into()
     }
 
+    fn fragment_shader() -> ShaderRef {
+        FRAGMENT.into()
+    }
+
     fn enable_prepass() -> bool {
         false
     }
@@ -116,8 +121,9 @@ impl MaterialExtension for Laser {
         _: &MeshVertexBufferLayoutRef,
         _: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        // The source uses ordinary source-alpha colour blending and sets both
-        // separate alpha factors to zero.
+        // The source uses ordinary source-alpha colour blending on display
+        // values, which laser_blend.wgsl multiplies in, and sets both separate
+        // alpha factors to zero.
         if let Some(fragment) = &mut pipeline.fragment {
             for blend in fragment
                 .targets
@@ -125,6 +131,11 @@ impl MaterialExtension for Laser {
                 .flatten()
                 .filter_map(|target| target.blend.as_mut())
             {
+                blend.color = BlendComponent {
+                    src_factor: BlendFactor::One,
+                    dst_factor: BlendFactor::OneMinusSrcAlpha,
+                    operation: BlendOperation::Add,
+                };
                 blend.alpha = BlendComponent {
                     src_factor: BlendFactor::Zero,
                     dst_factor: BlendFactor::Zero,
@@ -157,6 +168,11 @@ pub(crate) fn install(app: &mut App, seconds: Option<f32>) -> Result<(), Box<dyn
     app.world_mut().resource_mut::<Assets<Shader>>().insert(
         VERTEX.id(),
         Shader::from_wgsl(source, "grid_scenery_laser_vertex.wgsl"),
+    )?;
+    crate::display_blend::install(app)?;
+    app.world_mut().resource_mut::<Assets<Shader>>().insert(
+        FRAGMENT.id(),
+        Shader::from_wgsl(include_str!("laser_blend.wgsl"), "grid_scenery_laser_blend.wgsl"),
     )?;
     // Both source colour passes are transparent; there is no separate CSM
     // or depth/motion writer for this mesh.

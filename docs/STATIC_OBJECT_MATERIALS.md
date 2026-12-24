@@ -730,6 +730,20 @@ shifting a scene or material. Compare the forward renderer separately,
 including the atmosphere pass, and preserve the ordinary fallback for
 unresolved inputs.
 
+## Light beams over the sky
+
+Shibuya's `object_laser` cards are the only ones of their kind in the track archives. The original
+draws them with `SRCALPHA`/`INVSRCALPHA` and never sets `SRGBWRITEENABLE`, so the blend runs on
+display values. DRIG's targets are linear. The same opacity there made a faint beam over the black
+sky about twice as bright as in the original's back buffer.
+
+`display_blend.wgsl` converts a card's display colour and opacity into a premultiplied blend
+(`ONE`, `ONE_MINUS_SRC_ALPHA`) of the linear target. The exact result is a curve over the
+background; the function returns the line through it at the display values `dark` and 0.9. The beams
+use `dark = 0`, which is exact over a black sky. A material that can read the scene should instead
+do the sum on display values itself, as the reduced smoke does
+([TYRE_SMOKE_RESEARCH.md](TYRE_SMOKE_RESEARCH.md) section 7.4).
+
 ## Scenery ripple motion
 
 The Milan07, SF08 and SF12 captures contain 11,228, 28,621 and 21,239
