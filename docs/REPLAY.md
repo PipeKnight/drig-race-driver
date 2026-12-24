@@ -483,7 +483,8 @@ manager's update 0x44E860 (docs/AUDIO_RESEARCH.md §7.4):
     returns to the race;
   - `replay::race_tests::replayed_drivers_sit_in_their_cars`: Donington, 4 cars, from tick 900:
     every driver stays within 1 mm of its car's body at the start, 40 % and 80 % of an Instant
-    Replay and a View Replay, and in the live race before and after;
+    Replay and a View Replay, and in the live race before and after; driven in the bumper view, the
+    player's driver is hidden live and shown whole in both replays;
   - `replay::race_tests::view_replay_plays_the_whole_race_from_the_results`: Nürburgring. Retire,
     View Replay from the first frame, laps, Replay Exit back to the results, the race unchanged.
 - Interactive window: [`tools/replay_window_check.py`](../tools/replay_window_check.py) records a

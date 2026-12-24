@@ -196,14 +196,16 @@ pub struct Drivers {
     joints: Vec<(Entity, usize)>,
 }
 
-/// A driver without meshes at the origin of each of `cars` cars; its roots.
+/// A driver at the origin of each of `cars` cars; its roots. The player's has
+/// an empty mesh entity in the headless and the level-2 slot, as children.
 #[cfg(test)]
 pub(crate) fn seat_bare(world: &mut World, cars: usize) -> Vec<Entity> {
     let root = |world: &mut World| world.spawn((Transform::default(), Visibility::default())).id();
     let roots: Vec<Entity> = (0..cars).map(|_| root(world)).collect();
-    let seats = (roots.iter().enumerate())
+    let mut seats: Vec<Seat> = (roots.iter().enumerate())
         .map(|(car, &root)| Seat { car, rest: Mat4::IDENTITY, root, meshes: Vec::new() })
         .collect();
+    seats[0].meshes = [HEADLESS, 2].map(|slot| (slot, world.spawn((Visibility::default(), ChildOf(roots[0]))).id())).into();
     world.insert_resource(Drivers { caps: [0, 0, 1, 5, 99], slots: vec![2, 3, 4], seats, joints: Vec::new() });
     roots
 }
@@ -481,7 +483,12 @@ fn present(
         });
     }
     let levels = levels(&metres, drivers.caps);
-    let own = cameras.as_ref().map_or(crate::camera::OwnCar::Whole, |c| c.own_car());
+    // A replay has its own cameras: it shows the player's driver whole
+    // whatever view the race is driven in.
+    let own = crate::camera::own_car(cameras.as_deref(), replay.as_deref(), cockpit.is_some());
+    let shown_car = replay.as_ref().and_then(|r| r.session.as_ref()?.shown.as_ref()?.cars.first());
+    let headless = replay.as_ref().is_none_or(|r| r.session.is_none())
+        && cameras.as_ref().is_some_and(|c| c.driver_head_hidden());
     let cut = !crate::ornament_lod::fade_enabled()
         || last_eye.is_none_or(|last| last.distance(eye.translation) > crate::ornament_lod::CUT_METRES);
     *last_eye = Some(eye.translation);
@@ -490,7 +497,7 @@ fn present(
     for ((seat, level), fade) in drivers.seats.iter().zip(levels).zip(fades.iter_mut()) {
         let shown = seat.car != 0 || own == crate::camera::OwnCar::Whole;
         let chosen = match level {
-            Some(_) if seat.car == 0 && cameras.as_ref().is_some_and(|c| c.driver_head_hidden()) => Some(HEADLESS),
+            Some(_) if seat.car == 0 && headless => Some(HEADLESS),
             Some(l) => slot(l, &drivers.slots),
             None => None,
         };
@@ -522,7 +529,11 @@ fn present(
     if own != crate::camera::OwnCar::Whole || drivers.joints.is_empty() {
         return;
     }
-    let world = driver.exterior_pose(wheel.map_or(0., |w| w.s));
+    let s = match shown_car {
+        Some(car) => crate::cockpit::steering_with(&driving.runtime.state.car.owner.vehicle, |wheel| car.wheels[wheel].steering),
+        None => wheel.map_or(0., |w| w.s),
+    };
+    let world = driver.exterior_pose(s);
     for &(e, j) in &drivers.joints {
         if let Ok(mut t) = transforms.get_mut(e) {
             *t = Transform::from_matrix(world[j]);

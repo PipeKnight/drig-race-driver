@@ -415,6 +415,8 @@ fn recorded_frames_equal_the_live_race(route: &'static str) {
 /// Every driver sits in its car at every replayed time, in both kinds of
 /// replay and in the live race before and after: the drivers once stayed
 /// where the paused race had their cars, metres from the replayed bodies.
+/// The race is driven in the bumper view, which hides the player's driver; a
+/// replay shows it, with its head.
 #[test]
 #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS"]
 fn replayed_drivers_sit_in_their_cars() {
@@ -452,6 +454,14 @@ fn replayed_drivers_sit_in_their_cars() {
             .add_systems(Update, place.before(control))
             .add_systems(PostUpdate, present);
         crate::exterior_driver::install(&mut app);
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let views = crate::camera::Views::load(&root, "lac").unwrap();
+        app.insert_resource(crate::camera::Cameras::new(views, "bumper", None).on_air());
+        // What shows of the player's driver: itself, its headless and its whole mesh.
+        let shows = |app: &App| {
+            let meshes = app.world().get::<Children>(drivers[0]).unwrap();
+            [drivers[0], meshes[0], meshes[1]].map(|e| *app.world().get::<Visibility>(e).unwrap() != Visibility::Hidden)
+        };
         let at = |app: &App, e: Entity| app.world().get::<Transform>(e).unwrap().to_matrix();
         // The largest distance between a driver and its car's body (m).
         let apart = |app: &App| {
@@ -462,6 +472,7 @@ fn replayed_drivers_sit_in_their_cars() {
         app.world_mut().resource_mut::<Driving>().paused = true;
         frame(&mut app);
         assert!(apart(&app) < 1e-3, "live: {} m", apart(&app));
+        assert_eq!(shows(&app), [false; 3], "the bumper view hides the player's driver");
         let live: Vec<Mat4> = bodies.iter().map(|&b| at(&app, b)).collect();
         for kind in [Kind::Instant, Kind::Full] {
             app.world_mut().resource_mut::<Replay>().request(kind, Origin::PauseMenu);
@@ -474,6 +485,7 @@ fn replayed_drivers_sit_in_their_cars() {
                 for _ in 0..3 {
                     frame(&mut app);
                     assert!(apart(&app) < 1e-3, "{kind:?} at {time}: {} m", apart(&app));
+                    assert_eq!(shows(&app), [true, false, true], "{kind:?} at {time}");
                 }
                 let from_live = |(&b, l): (&Entity, &Mat4)| at(&app, b).w_axis.distance(l.w_axis);
                 moved = bodies[1..].iter().zip(&live[1..]).map(from_live).fold(moved, f32::max);
@@ -483,6 +495,7 @@ fn replayed_drivers_sit_in_their_cars() {
             assert!(replay(&app).session.is_none(), "{kind:?} ends");
             frame(&mut app);
             assert!(apart(&app) < 1e-3, "after {kind:?}: {} m", apart(&app));
+            assert_eq!(shows(&app), [false; 3], "after {kind:?}");
         }
     });
 }

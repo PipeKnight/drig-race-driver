@@ -2185,6 +2185,13 @@ impl Cameras {
         }
     }
 
+    /// With the current view on screen, as after a frame of the race.
+    #[cfg(test)]
+    pub(crate) fn on_air(mut self) -> Self {
+        self.shown = Some(self.current);
+        self
+    }
+
     /// The original pan temporarily shows chase_close for a saved head-cam.
     /// Use the same exterior shot for bumper so the grid can show the car;
     /// preserve the selected view and restore it on the next normal frame.

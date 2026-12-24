@@ -672,6 +672,7 @@ Private notes: worktree camera-dynamics-11a55d `local/cam/cockpit/driver/exterio
   - Materials follow the car material path's rule for the head-cam driver: the diffuse map, roughness 0.7, opaque; the visor too [I: its shader is not decoded].
 - `present`, after `drive_present`, each frame:
   - places each root at its car's drawn pose (`replay::drawn_pose`: the replayed one in a replay) · model offset (the player: `Driver::root`, as the cockpit);
+  - in a replay, shows the player's driver whole whatever view the race is driven in (`camera::own_car`), its hands at the angle of the recorded front wheels (`cockpit::steering_with`);
   - computes the levels with `levels` from the driving camera, the vertical FOV as for the car LOD [I];
   - shows one slot per driver, `_x2` for the player in a DisableDriverHead view;
   - hides the player's exterior driver in the head-cam (the cockpit draws its own) and the bumper views;

@@ -330,6 +330,12 @@ fn attach_animated(
 /// wheel as smoothly as the front wheels. Without a lock: the raw command.
 pub fn steering(vehicle: &[u32]) -> f32 {
     let word = |offset: usize| vehicle.get(offset / 4).copied().map_or(0., f32::from_bits);
+    steering_with(vehicle, |wheel| [0x20, 0x24].map(|o| word(0x1990 + wheel * 0x150 + o)))
+}
+
+/// [`steering`] for given (cos, sin) pairs of the wheels, as a replay records them.
+pub(crate) fn steering_with(vehicle: &[u32], pair: impl Fn(usize) -> [f32; 2]) -> f32 {
+    let word = |offset: usize| vehicle.get(offset / 4).copied().map_or(0., f32::from_bits);
     let raw = -word(0xe30);
     let lock = word(0xe54);
     if lock.is_nan() || lock <= 1e-4 {
@@ -341,7 +347,7 @@ pub fn steering(vehicle: &[u32]) -> f32 {
     let tangent = |i: usize| {
         let wheel = 0x1990 + i * 0x150;
         let toe = if word(wheel) < 0. { -word(wheel + 0xe8) } else { word(wheel + 0xe8) };
-        (word(wheel + 0x24).atan2(word(wheel + 0x20)) + toe + word(0x22a0 + i * 4)).tan()
+        (pair(i)[1].atan2(pair(i)[0]) + toe + word(0x22a0 + i * 4)).tan()
     };
     let (left, right) = (tangent(2), tangent(3));
     // The two wheels' cotangents average to the centre angle's (Ackermann).
