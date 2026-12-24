@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1757](log/F1757.md) | 2026-12-24 | Playable 97fa75570 with F1710-F1756 |
 | [F1756](log/F1756.md) | 2026-12-23 | Rivals steer away from a car they touch |
 | [F1755](log/F1755.md) | 2026-12-24 | Filter the daylight sky by the amount of light change |
 | [F1754](log/F1754.md) | 2026-12-24 | Row 412: the lamp replay reuses the crowd pass's two-sample layer |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1700](log/F1700.md) | 2026-12-22 | The garage has its ambience |
 | [F1699](log/F1699.md) | 2026-12-22 | Stalling, the starter and turbo misfires |
 | [F1698](log/F1698.md) | 2026-12-22 | Loose parts rattle and slam, and the rival intro lines were already there |
-| [F1697](log/F1697.md) | 2026-12-22 | AI retire lines and the pull-over side |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
