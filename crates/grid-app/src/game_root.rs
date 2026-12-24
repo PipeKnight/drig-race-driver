@@ -31,6 +31,7 @@ pub(crate) enum GameInstallNotFound {
     Wrong(PathBuf),
 }
 
+#[cfg(not(target_os = "android"))]
 impl GameInstallNotFound {
     /// What the player reads on that page.
     pub fn advice(&self) -> String {
