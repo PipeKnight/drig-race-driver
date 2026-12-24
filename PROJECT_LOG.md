@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1793](log/F1793.md) | 2026-12-24 | Owner wish: shadows from lamps and headlights at night |
 | [F1792](log/F1792.md) | 2026-12-24 | Android package of v0.1.4 replaced |
 | [F1791](log/F1791.md) | 2026-12-24 | A shallow road contact far from the origin no longer pushes a car through the road |
 | [F1790](log/F1790.md) | 2026-12-24 | Damage icons beside the dial, and a phone's own hints in the pause menu |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1736](log/F1736.md) | 2026-12-23 | Row 550: native thin companion culled to the thin parts |
 | [F1735](log/F1735.md) | 2026-12-23 | Row 462: free-list scan in transparent sorting removed |
 | [F1734](log/F1734.md) | 2026-12-23 | Row 460: Linux NVIDIA also serves only part of the late pipelines from the app cache |
-| [F1733](log/F1733.md) | 2026-12-23 | Row 553: GPU spans for the native thin companion passes |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
