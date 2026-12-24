@@ -118,6 +118,14 @@ pub(crate) fn drive_tick(
         }
     }
     let driving = &mut *driving;
+    // The first tick after GO: every first lap counts from here.
+    if !held && trial.as_ref().is_some_and(|t| t.driving() && t.race_time(driving.runtime.ticks).is_none()) {
+        let go = driving.runtime.ticks as f64 * f64::from(grid_tools::source_vehicle::DELTA);
+        let field = driving.opponents.iter_mut().flat_map(|o| &mut o.multi.cars[1..]);
+        for lap in std::iter::once(&mut driving.runtime).chain(field).filter_map(|car| car.lap.as_mut()) {
+            lap.release(go);
+        }
+    }
     let autopilot = if !held
         && let Some(opponents) = &mut driving.opponents
         && let Some(pilot) = match &mut opponents.autopilot {

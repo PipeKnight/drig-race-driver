@@ -86,12 +86,16 @@ advances at one-second intervals and stops on green; the skip path goes straight
 there. The sequence does not revert to the composite map three seconds later.
 This supersedes F296 and explains the two [red cues](AUDIO_RESEARCH.md).
 
-DRIG keeps the existing race hold and aligns those two seconds to GO. The XML
-duration is not a measurement of the original total hold. A grid presentation or
-restart resets the signal. The other tracks follow the same code and asset order;
-the frame timings above were measured only at Donington.
+**The lights take two seconds on every track** [D]: red at once, red again after one
+second, green after two. The XML's `time` (2, 4 or 5 s) is never used as a hold. The
+recorded Pro Touge at Haruna, whose file says 5 s, confirms it: GO comes 3.4 s after the
+camera pan, 1 s of that is the start sequence's own wait ([TOUGE.md](TOUGE.md) "Run 2").
+With the grid presentation (Race Day and career on the desktop) DRIG holds the same two
+seconds (`start_lights::LIGHTS_SECONDS`). A race without the presentation (settings file,
+phone, headless tools) keeps the XML time as its whole hold, with the red row for the last
+two seconds (AUTHORED). A grid presentation or restart resets the signal.
 
-| Track | DRIG race hold | Lit red cells in the atlas during final 2 s | GO |
+| Track | XML time | Lit red cells in the atlas during the lights | GO |
 |---|---:|---|---|
 | Yokohama Docks | 2 s | 2 lamps | green |
 | Donington | 4 s | 4 lamps | green |

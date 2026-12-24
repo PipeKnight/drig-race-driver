@@ -59,6 +59,16 @@ The event lap count is stored XOR-obfuscated at manager +0x14 [V].
 - this holds for every car, lapped cars included.
 - There is no rule that ends a car's race when the leader finishes [V].
 
+**The first lap's clock.** The lap time is the entry clock +0x30 less the lap's start +0x38
+(0x909150), and the clock runs from GO (0x90E870) [D]. The first crossing of the line moves that
+start only when the entry's mode +0xBAC is 1 (0x90F0E0); with any mode but 0 the lap time also reads
+0 until that crossing. 0x90E930 sets the mode to 0, and its only other writer (0x90ED40) has no
+caller in the image. The recordings agree with mode 0: with the cars standing behind the line, LAP
+and TIME show the same running time (2.48, 4.43 and 8.39 s at San Francisco, 15.18 s at Detroit)
+[O]. So lap 1 holds the way from the grid to the line, on a circuit as on a road course. The port
+calls `lap_timing::State::release` for every car on the first tick after GO; that car's first
+crossing then ends no lap. On the grid both clocks show 00:00.00 [O].
+
 **Race over [V]** (0x90E1B0, called every frame from the manager update 0x913AF0; when it returns true,
 finalisation 0x911F30 runs). The race type at +0xF1B0 is set at 0x669B0D:
 

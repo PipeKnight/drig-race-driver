@@ -210,9 +210,14 @@ pub struct State {
     reverse_finish: bool,
     /// Open course only: the car started past gate 0 (Haruna's forward
     /// grids stand 3.6 m beyond their start gate), so the run begins on its
-    /// first forward movement instead of a crossing (AUTHORED; the
-    /// original's standing-start timer is not traced).
+    /// first forward movement instead of a crossing (AUTHORED, for a run
+    /// without a race start; a race calls [`Self::release`]).
     armed: bool,
+    /// GO before the first lap: that lap counts from here ([`Self::release`]).
+    released: Option<f64>,
+    /// The released car has yet to reach the line of a circuit: that crossing
+    /// ends no lap.
+    to_line: bool,
     pub next_gate: usize,
     pub attempts: u32,
     pub valid_laps: u32,
@@ -237,6 +242,8 @@ impl State {
             splits: vec![None; course.sector_gates.len()],
             reverse_finish: false,
             armed: course.open && course.gates[0].side(position.map(f64::from)) > 0.,
+            released: None,
+            to_line: false,
             next_gate: 0,
             attempts: 0,
             valid_laps: 0,
@@ -245,8 +252,19 @@ impl State {
             best_lap: None,
         })
     }
+    /// The race starts at `when`, the current time: the first lap counts from
+    /// GO and not from the first crossing of the line, on a circuit as on a
+    /// point-to-point run. The original's lap time is the race clock less the
+    /// lap's start (0x909150), and its first crossing moves that start only in
+    /// a mode no race sets (0x90F0E0, entry +0xBAC) [D]; on the grid LAP and
+    /// TIME run together [O]. Does nothing once a lap has begun.
+    pub fn release(&mut self, when: f64) {
+        if self.start.is_none() && self.attempts == 0 {
+            self.released = Some(when);
+        }
+    }
     pub fn elapsed(&self) -> Option<f64> {
-        self.start.map(|t| self.time - t)
+        self.start.or(self.released).map(|t| self.time - t)
     }
     pub fn passed_gates(&self) -> usize {
         self.visited.iter().filter(|&&v| v).count()
@@ -293,6 +311,11 @@ impl State {
         state.previous = to;
         state.time = end_time;
         let mut events = Vec::new();
+        if let Some(when) = state.released.take() {
+            state.armed = false;
+            state.to_line = !course.open;
+            state.begin(course, when, &mut events);
+        }
         let travel = (0..3)
             .map(|i| (to[i] - self.previous[i]).powi(2))
             .sum::<f64>()
@@ -341,6 +364,10 @@ impl State {
                 }
                 if state.start.is_none() {
                     state.begin(course, at, &mut events);
+                    continue;
+                }
+                if std::mem::take(&mut state.to_line) {
+                    state.reverse_finish = false;
                     continue;
                 }
                 if state.reverse_finish && state.next_gate != 0 {
@@ -447,6 +474,11 @@ impl State {
         state.previous = to;
         state.time = end_time;
         let mut events = Vec::new();
+        if let Some(when) = state.released.take() {
+            state.armed = false;
+            state.to_line = !course.open;
+            state.begin(course, when, &mut events);
+        }
         let travel = (0..3)
             .map(|i| (to[i] - self.previous[i]).powi(2))
             .sum::<f64>()
@@ -643,6 +675,47 @@ mod tests {
         // A circuit never arms.
         let circuit = course();
         assert!(!State::new(&circuit, [5., 0., -5.]).unwrap().armed);
+    }
+
+    #[test]
+    fn a_released_first_lap_counts_from_go() {
+        // A circuit's grid stands behind the line: the first crossing ends no
+        // lap, and the lap's time holds the way to it.
+        let c = course();
+        let mut s = State::new(&c, [-3., 0., -5.]).unwrap();
+        step(&mut s, &c, [-3., 0., -5.]);
+        assert_eq!(s.elapsed(), None);
+        let go = s.time;
+        s.release(go);
+        assert_eq!(s.elapsed(), Some(0.));
+        assert_eq!(step(&mut s, &c, [-3., 0., -5.]), [Event::Started { when: go }]);
+        assert!(step(&mut s, &c, [1., 0., -5.]).is_empty());
+        assert_eq!((s.attempts, s.next_gate), (0, 1));
+        finish(&mut s, &c);
+        let lap = s.last_lap.clone().unwrap();
+        assert!(lap.valid && s.valid_laps == 1, "{lap:?}");
+        // Two steps from GO across the line, then to it again in the eighth.
+        assert!((lap.seconds - (0.2 + 0.7 + 0.1 * 5. / 6.)).abs() < 1e-6, "{}", lap.seconds);
+        // The next lap counts from the line; a late release changes nothing.
+        let elapsed = s.elapsed();
+        s.release(s.time);
+        assert_eq!(s.elapsed(), elapsed);
+
+        // A point-to-point run, from either side of its start gate.
+        let c = run();
+        for x0 in [-3_f32, 3.] {
+            let mut s = State::new(&c, [x0, 0., 0.]).unwrap();
+            step(&mut s, &c, [x0, 0., 0.]);
+            s.release(s.time);
+            assert_eq!(step(&mut s, &c, [x0, 0., 0.]).len(), 1);
+            let mut x = x0;
+            while s.last_lap.is_none() {
+                x += 1.;
+                step(&mut s, &c, [x, 0., 0.]);
+            }
+            let lap = s.last_lap.unwrap();
+            assert!(lap.valid && (lap.seconds - (0.1 + f64::from(40. - x0) * 0.1)).abs() < 1e-6, "{x0}: {lap:?}");
+        }
     }
 
     #[test]

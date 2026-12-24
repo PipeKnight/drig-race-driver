@@ -2236,8 +2236,13 @@ fn scene_app(
                         },
                     }
                 }));
-            if let Err(error) = race_start::install(&mut app, &root, reveal) {
-                warn!("Grid presentation unavailable; starting with the route's countdown: {error}");
+            match race_start::install(&mut app, &root, reveal) {
+                Ok(()) => {
+                    if let Some(mut trial) = app.world_mut().get_resource_mut::<time_trial::Trial>() {
+                        trial.state = trial.state.clone().with_hold(start_lights::LIGHTS_SECONDS)?;
+                    }
+                }
+                Err(error) => warn!("Grid presentation unavailable; starting with the route's countdown: {error}"),
             }
         }
         if let Some(pair) = touge_pair {

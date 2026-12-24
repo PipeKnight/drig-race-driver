@@ -3509,6 +3509,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00908F20		func	not ported	docs/RACE_RULES_RESEARCH.md:191		[V]		(0x908F20(0) = the car whose position is 0) is within 20 m of the line.
 0x00908F90	tracker_set_race_listener	func	not ported (achievements/race.rs runs the checks)	docs/LE_MANS.md:116	F1347	[D]		Writes tracker+0xF1E4 = the race listener (app+0x2280 + 8, achievement manager); caller 0x67AB33.
 0x00909000		func	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md:725				not a function entry in the master analysis; `local/ai-choreographer/decomp/c1` (0x401000–0x40C000 and 0x909000–0x90C000: event,
+0x00909150	race_entry_lap_time	func	crates/grid-world/src/lap_timing.rs grid-world::lap_timing::State::elapsed	docs/RACE_RULES_RESEARCH.md		[D]		clock +0x30 less lap start +0x38; 0 before the line unless mode +0xBAC is 0
 0x009091A0		func	not ported	docs/RACE_RULES_RESEARCH.md:49		[V]		not a function entry in the master analysis; | vf 12 (0x9091A0) | +0x30/+0x34 | 64-bit race/finish time [V] |
 0x00909340	along	func	crates/grid-tools/src/ai_driver.rs:481 grid-tools::ai_driver::along	docs/SPEECH_AUDIO_RESEARCH.md:783				Signed distance along the line from arc `from` to arc `to` (0x909340):
 0x009094F0	trackpos_signed_distance	func	crates/grid-tools/src/ai_pacing.rs grid-tools::ai_pacing::track_ahead	docs/REPLAY_DIRECTOR_RESEARCH.md:109 ; docs/AI_RULES_RE_2026_12.md	F1435 F1716	[V]		[ecx] - arg, negated on a reversed route; circuit (route byte +0 set): wrapped to 0..length, else clamped to +-length
@@ -3557,6 +3558,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0090E480	race_entry_ctor	func	not ported	docs/AI_RULES_RE_2026_12.md	F1695	[V]		Vtable 0xD0E898; the places +8, +0xC, +0x10 and the words +0x14, +0x18 start as encoded 0.
 0x0090E870	update_race_entry_clock	func	crates/grid-tools/src/race.rs:429	docs/TOUGE.md	F1610	[D]		For an entry starting the update with status 0, copies a nonzero vehicle race state into entry+0x74, advances +0x30 and writes the live lap timestamp via vf slots +0x2C and +0x88. Future ticks skip a nonzero status.
 0x0090E930	race_entry_reset	func	not ported	docs/AI_RULES_RE_2026_12.md	F1695	[V]		Resets the places and lap words to encoded 0.
+0x0090ED40	race_entry_set_lap_mode	func	not ported	docs/RACE_RULES_RESEARCH.md		[D]		reset, lap index -1 when the first argument is 1, mode +0xBAC; no static caller
 0x0090EDB0		func	not ported	docs/RACE_RULES_RESEARCH.md:57				when the crossing makes laps == event laps (and the race type is not 3), 0x90EDB0 stores the finish
 0x0090EE50		func	not ported	docs/RACE_RULES_RESEARCH.md:47		[V]		not a function entry in the master analysis; | vf 2 (0x90EE50), set by vf 21 | +0x8 | position, 0 = leader [V] |
 0x0090EE90	race_entry_previous_position	func	not ported	docs/AI_RULES_RE_2026_12.md	F1435	[V]		vf+0xC: entry+0xC
@@ -3564,6 +3566,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0090EED0	race_entry_class_position	func	crates/grid-tools/src/ai_pacing.rs grid-tools::ai_pacing::class_places	docs/AI_RULES_RE_2026_12.md	F1435	[V]		vf+0x10: entry+0x10 ^ [0xE5AF88], 0-based place within the class; read by the conveyor 0x403E20
 0x0090EF10		func	not ported	docs/RACE_RULES_RESEARCH.md:48		[V]		not a function entry in the master analysis; | vf 5 (0x90EF10) | +0x18 | laps completed [V] |
 0x0090F0E0	race_lap_add	func	not ported	docs/TOUGE.md	F1655	[D]		adds the completed lap, from 0x912170
+0x0090F490	race_entry_before_line	func	not ported	docs/RACE_RULES_RESEARCH.md		[D]		lap index +0x1C is -1: the start line is not crossed yet
 0x0090F750	race_entry_status	func	not ported	docs/RACE_RULES_RESEARCH.md:51 ; docs/AI_RULES_RE_2026_12.md	F1695	[V]		vf+0x50: entry +0x74: 0 racing, 1 finished, 3 retired (0x913BE0 skips its gates).
 0x0090F790	race_entry_set_lap_fraction	func	not ported	docs/AI_RULES_RE_2026_12.md	F1435 F1695	[V]		vf+0x58; skipped when status 3 (retired): the progress freezes
 0x0090F7E0	race_entry_set_position	func	not ported	docs/AI_RULES_RE_2026_12.md	F1435	[V]		vf+0x54: +0xC = old +8, +8 = new

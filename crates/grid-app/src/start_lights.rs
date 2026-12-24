@@ -116,6 +116,12 @@ pub(crate) const START_LIGHT_TEXTURES: [&str; 6] = [
 pub(crate) const START_SEQUENCE_SECONDS: f64 = 4.0;
 pub(crate) const RED_BEATS: usize = 2;
 
+/// From the start of the lights to GO: two one-second beats on every track
+/// (0x6CE350 sets the interval, 0x6CE070 skips to the red row [D]). The
+/// shipped sequence time is not used by the original; it stays the port's
+/// hold for a race that starts without the grid presentation (AUTHORED).
+pub(crate) const LIGHTS_SECONDS: f64 = RED_BEATS as f64;
+
 /// The live board binds the entire pre-green range in a single advance
 /// and skips to the last two one-second intervals (0x006CE070). Keep the
 /// race clock independent: the earlier part of a longer grid hold is dark.
