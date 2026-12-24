@@ -45,6 +45,7 @@ fn every_car_has_hinges_for_its_swinging_parts() {
     let root = Path::new(&root);
     let (mut turned, mut tilted, mut cars) = (0, Vec::new(), 0);
     let mut moved = Vec::new();
+    let (mut lifted, mut pressed) = (Vec::new(), Vec::new());
     let mut names: Vec<String> = std::fs::read_dir(root.join("cars"))
         .unwrap()
         .flatten()
@@ -56,6 +57,10 @@ fn every_car_has_hinges_for_its_swinging_parts() {
         let Ok(nodes) = crate::loose_panel::PanelNodes::read(root, &model) else { continue };
         let config = crate::loose_parts::Config::read(root, &model).unwrap();
         cars += 1;
+        if nodes.nodes.contains_key("bonnet") {
+            let list = if crate::loose_hinge::faces_wind("bonnet", &nodes) { &mut lifted } else { &mut pressed };
+            list.push(format!("{name}{}", if config.bonnet.is_some() { "" } else { " (never loose)" }));
+        }
         for (part, node) in &nodes.nodes {
             let m = node.matrix;
             let identity = (0..3).all(|r| (0..3).all(|c| (m[r * 4 + c] - f32::from(r == c)).abs() < 1e-3));
@@ -83,6 +88,9 @@ fn every_car_has_hinges_for_its_swinging_parts() {
     }
     eprintln!("cars={cars} turned_nodes={turned} tilted_doors={tilted:?}");
     assert!(cars >= 40);
+    eprintln!("bonnets the wind lifts: {lifted:?}, presses shut: {pressed:?}");
+    // No car's bonnet is hinged at its front today.
+    assert!(lifted.len() >= 25 && lifted.iter().any(|n| n == "lac") && pressed.is_empty());
     // The parts whose node is the model's origin; every other one keeps the
     // original's place.
     eprintln!("moved={moved:?}");
@@ -154,7 +162,9 @@ fn loose_parts_swing_on_their_joints_and_come_off_in_place() {
             // from one end): with that lever the solver's passes leave it 5 cm
             // low.
             let slack: f32 = if part.starts_with("bumper_b") { 0.1 } else { 0.03 };
-            if held < 160 || w.0 > 0.035 || w.3 > slack || w.1 < h.low - slack || w.2 > h.high + slack {
+            // The headwind presses the bonnet against its stop.
+            let stop = if *part == "bonnet" { 0.1 } else { slack };
+            if held < 160 || w.0 > 0.035 || w.3 > slack || w.1 < h.low - stop || w.2 > h.high + stop {
                 failures.push(*part);
             }
         }
@@ -245,6 +255,62 @@ fn a_closed_loose_door_latches_after_three_seconds() {
             }
             assert_eq!(held(&car), before, "round {round}");
         }
+    });
+}
+
+/// Row 656: a bonnet hinged at its front edge is pressed shut by the wind.
+#[test]
+fn only_a_bonnet_hinged_behind_faces_the_wind() {
+    let mut matrix = [0.; 16];
+    (0..4).for_each(|k| matrix[k * 5] = 1.);
+    for (z, lifts) in [([0., 1.2], true), ([-1.2, 0.], false)] {
+        let node = crate::loose_panel::PartNode { matrix, local: ([-0.6, 0., z[0]], [0.6, 0.1, z[1]]) };
+        let nodes = ["bonnet", "boot"].map(|p| (p, node)).into();
+        let nodes = crate::loose_panel::PanelNodes { bounds: Default::default(), nodes, door_axes: [[0., 1., 0.]; 2] };
+        assert_eq!(crate::loose_hinge::faces_wind("bonnet", &nodes), lifts);
+        assert!(!crate::loose_hinge::faces_wind("boot", &nodes));
+    }
+}
+
+/// Row 656: the headwind lifts a loose bonnet to its stop and holds it there
+/// without a swing; on the standing car it lies shut.
+#[test]
+#[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS"]
+fn the_headwind_lifts_a_loose_bonnet() {
+    run(|| {
+        let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+        let root = Path::new(&root);
+        let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        let model = Car::new("lac").unwrap();
+        let route = Route::new(crate::route::DONINGTON).unwrap();
+        let mut car = Runtime::load(root, &route, &model, "slot_00", 200679).unwrap();
+        let geometry = car.prepare_body_geometry(root, &table).unwrap();
+        *car.parts.states.get_mut("bonnet").unwrap() = State::Loose;
+        car.parts.pending_loose.push("bonnet");
+        car.add_loose_wheels([false; 4]).unwrap();
+        let turn = |car: &Runtime| state(car, "bonnet", [1., 0., 0.]).1.abs();
+        for _ in 0..60 {
+            car.tick_with_body_geometry(Controls { handbrake: true, ..Controls::default() }, &geometry).unwrap();
+        }
+        assert!(turn(&car) < 0.05, "standing: {}", turn(&car));
+        let (mut open, mut fast) = (Vec::new(), 0f32);
+        for _ in 0..500 {
+            car.tick_with_body_geometry(Controls { throttle: 1., ..Controls::default() }, &geometry).unwrap();
+            let speed = car.velocity().iter().map(|v| v * v).sum::<f32>().sqrt();
+            // Stop at the first corner's wall.
+            if speed < fast - 1. {
+                break;
+            }
+            fast = fast.max(speed);
+            if speed > 22. {
+                open.push(turn(&car));
+            }
+        }
+        let settled = open.get(60..).unwrap_or_default();
+        eprintln!("fastest {fast} m/s, {} ticks above 22 m/s, turn {:?}", open.len(), settled.iter().step_by(20).collect::<Vec<_>>());
+        assert!(settled.len() > 30);
+        assert!(settled.iter().all(|t| (0.4..0.65).contains(t)));
+        assert!(settled.windows(2).all(|w| (w[1] - w[0]).abs() < 0.02), "it trembles");
     });
 }
 

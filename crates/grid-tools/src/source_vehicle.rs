@@ -1421,6 +1421,7 @@ impl Runtime {
             props.follow_dents(&mut self.state.world.groups.joints, 0, |points| {
                 crate::body_deformation::move_points(owner, points);
             });
+            props.lift_lids(&mut self.state.world.groups.bodies, 0, DELTA);
         }
         self.accumulate_dirt();
         Ok(())
@@ -1647,7 +1648,8 @@ impl Runtime {
     ) -> [bool; 4] {
         let lost = self.decide_parts(impacts);
         let speed = f32::from_bits(self.state.car.owner.vehicle[0x1648 / 4]);
-        self.parts.step_loose(DELTA, speed, broken, shut);
+        let lid = self.panel_nodes.as_ref().is_some_and(|n| crate::loose_hinge::faces_wind("bonnet", n));
+        self.parts.step_loose(DELTA, speed, lid, broken, shut);
         lost
     }
 

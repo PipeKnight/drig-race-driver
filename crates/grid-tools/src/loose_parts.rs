@@ -632,9 +632,13 @@ pub struct Parts {
 /// 9FF4F0's timer: a loose middle rear bumper comes off after this long above
 /// 32 m/s, a loose mirror above 5 m/s; no other part does.
 pub const LOOSE_SECONDS: f32 = 5.;
-fn loose_speed(part: &str) -> Option<f32> {
+fn loose_speed(part: &str, lid: bool) -> Option<f32> {
     match part {
         "bumper_bm" => Some(32.),
+        // AUTHORED (owner's decision of 24 December 2026, row 656): a bonnet
+        // the headwind lifts (`loose_hinge::faces_wind`) tears off as the
+        // middle rear bumper does.
+        "bonnet" if lid => Some(32.),
         "wing_mirror_l" | "wing_mirror_r" => Some(5.),
         _ => None,
     }
@@ -720,13 +724,14 @@ impl Parts {
 
     /// 9FF4F0's pass over the loose parts after the decisions: the speed timer
     /// (`speed` is car +0x1648), the parts whose joint `broken` names, and the
-    /// doors that swung `shut`, which are attached again.
-    pub fn step_loose(&mut self, dt: f32, speed: f32, broken: &[&'static str], shut: &[&'static str]) {
+    /// doors that swung `shut`, which are attached again. `lid`: the headwind
+    /// lifts the bonnet.
+    pub fn step_loose(&mut self, dt: f32, speed: f32, lid: bool, broken: &[&'static str], shut: &[&'static str]) {
         let loose: Vec<&'static str> =
             (self.states.iter()).filter(|(_, s)| **s == State::Loose).map(|(p, _)| *p).collect();
         for part in loose {
             let door = part.starts_with("door_");
-            let time = match loose_speed(part) {
+            let time = match loose_speed(part, lid) {
                 limit if door || limit.is_some_and(|limit| speed > limit) => {
                     let time = self.loose_time.entry(part).or_default();
                     *time += dt;
@@ -794,18 +799,34 @@ mod tests {
         let mut parts = Parts::new(["door_fl", "door_fr", "bonnet"]);
         parts.states.values_mut().for_each(|s| *s = State::Loose);
         let all = ["door_fl", "door_fr", "bonnet"];
-        parts.step_loose(2.99, 90., &[], &all);
+        parts.step_loose(2.99, 90., false, &[], &all);
         assert!(parts.changes.is_empty(), "too early");
-        parts.step_loose(0.02, 90., &[], &["door_fl", "bonnet"]);
+        parts.step_loose(0.02, 90., false, &[], &["door_fl", "bonnet"]);
         assert_eq!(parts.pending_shut, ["door_fl"]);
         let states = all.map(|p| parts.state(p).unwrap());
         assert_eq!(states, [State::Attached, State::Loose, State::Loose]);
         // Coming loose again starts a new timer; the other door latches as
         // soon as it is shut.
         parts.states.insert("door_fl", State::Loose);
-        parts.step_loose(1., 0., &[], &all);
+        parts.step_loose(1., 0., false, &[], &all);
         assert_eq!(parts.pending_shut, ["door_fl", "door_fr"]);
         assert_eq!(parts.state("door_fl"), Some(State::Loose));
+    }
+
+    /// Row 656: a bonnet the headwind lifts tears off after more than 5 s in
+    /// a row above 32 m/s; one hinged at the front never does.
+    #[test]
+    fn a_lifted_bonnet_tears_off_at_speed() {
+        for lid in [true, false] {
+            let mut parts = Parts::new(["bonnet"]);
+            parts.states.insert("bonnet", State::Loose);
+            for speed in [33., 31.9, 33.] {
+                parts.step_loose(4., speed, lid, &[], &[]);
+                assert_eq!(parts.states["bonnet"], State::Loose);
+            }
+            parts.step_loose(1.1, 33., lid, &[], &[]);
+            assert_eq!(parts.states["bonnet"], if lid { State::Detached } else { State::Loose });
+        }
     }
 
     #[test]

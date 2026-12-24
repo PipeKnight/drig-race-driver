@@ -1094,6 +1094,7 @@ pub fn not_a_wheel(name: &str, vendor: Option<u16>) -> Result<(), &'static str> 
 
 /// `PreUpdate`, after Bevy's input systems: sample every device once per
 /// frame, update the actions and queue the frame's gear edges.
+#[allow(clippy::too_many_arguments)]
 pub fn sample(
     keys: Option<Res<ButtonInput<KeyCode>>>,
     pads: Query<(Entity, &Gamepad), With<PlayerPad>>,

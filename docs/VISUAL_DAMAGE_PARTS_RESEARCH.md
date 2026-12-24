@@ -278,7 +278,7 @@ against the part, so a door's [0, 1] opens outward.
 
 **Timer** (9FF4F0). A loose part comes off after more than 5 s in a row above a speed (car +0x1648):
 32 m/s for `bumper_bm`, 5 m/s for a mirror. At or below that speed the time starts again. No other
-part has a timer. A loose part whose joint broke (joint +0x48) detaches. A part that detaches while
+part has a timer; the port gives one to the bonnet (AUTHORED, below). A loose part whose joint broke (joint +0x48) detaches. A part that detaches while
 loose starts as debris (density 600) at the pose its loose body had.
 
 Not explained: car +EE74 (door range 0.05), EDE9/EDEA (they negate the door axes), +1C31 (the
@@ -291,6 +291,10 @@ the road (`carry_loose`). `loose_parts::Parts::step_loose` is the timer pass. Th
 middle bumper comes from the tick's zone bits, so a replay repeats it. grid-app draws a loose part at
 its body, and replays record that frame.
 
+- AUTHORED (F1797, owner's decision of 24 December 2026): the headwind lifts a loose bonnet whose middle lies ahead of
+  its hinge (`loose_hinge::faces_wind`, `PropWorld::lift_lids`), and it tears off after more than 5 s in a row above
+  32 m/s. The original has only the body's own drag at the part's middle, 0.01 x mass x v^2 per axis, which presses a
+  closed bonnet down.
 - On the Lacetti every part stays within 0.03 rad of its range while the car accelerates and turns.
   The rear bumper corners reach 0.23 instead of 0.14 and sag 5 cm: their node lies on the car's
   centre line, 0.75 m from the part, and the solver's passes do not carry that lever fully. The

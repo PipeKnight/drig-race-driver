@@ -1801,6 +1801,7 @@ impl MultiRuntime {
                     props.follow_dents(&mut self.world.groups.joints, i, |points| {
                         crate::body_deformation::move_points(owner, points);
                     });
+                    props.lift_lids(&mut self.world.groups.bodies, i, DELTA);
                 }
             }
         }

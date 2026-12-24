@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1797](F1797.md) | 2026-12-24 | The headwind lifts a loose bonnet and tears it off |
 | [F1796](F1796.md) | 2026-12-24 | Drawn wheels follow the original's limits |
 | [F1795](F1795.md) | 2026-12-24 | A slow first start shows Loading instead of a plain brown window |
 | [F1794](F1794.md) | 2026-12-24 | Loose pieces after a crash cost the simulation a third less |

@@ -35,6 +35,38 @@ const UPRIGHT: f32 = 0.8;
 /// at speed it stood metres beside the car or whirled around it.
 const REACH: f32 = 3.;
 
+/// AUTHORED (owner's decision of 24 December 2026, row 656): the lift of the
+/// headwind on a closed loose lid, as an acceleration per squared speed: it
+/// equals gravity at 17 m/s. The original has the body's own drag only, which
+/// grows with the squared speed too, acts at its middle and presses a closed
+/// lid down; a lift with an upper bound lost against it above 60 m/s.
+const LID_LIFT: f32 = 9.81 / (17. * 17.);
+/// Once the sine of its turn passes this (its stop is at 0.5 rad), the lid is
+/// open and pressed against its stop by [`LID_HELD`] at most. A lift that
+/// fades with the turn acts as a spring: the lid swung five times a second.
+const LID_OPEN: f32 = 0.25;
+const LID_HELD: f32 = 4. * 9.81;
+
+/// Whether the free edge of the lid `part` faces the wind: its middle lies
+/// ahead of its hinge (+Z is the car's front). A bonnet hinged at the front
+/// is pressed shut instead.
+pub fn faces_wind(part: &str, nodes: &PanelNodes) -> bool {
+    part == "bonnet"
+        && nodes.nodes.get(part).is_some_and(|node| {
+            let (lo, hi) = node.local;
+            let at = |p: V3| grid_formats::scene::transform_point(&node.matrix, p)[2];
+            at(std::array::from_fn(|k| (lo[k] + hi[k]) * 0.5)) > at(Pivot::Node.place(node.local))
+        })
+}
+
+/// The lid's upward acceleration at the car's forward speed; `open`: the sine
+/// of its turn.
+pub fn lid_lift(forward: f32, open: f32) -> f32 {
+    let v = forward.max(0.);
+    let lift = LID_LIFT * v * v;
+    if open < LID_OPEN { lift } else { lift.min(LID_HELD) }
+}
+
 /// Where the joint sits, in the part node's space.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Pivot {
@@ -177,6 +209,8 @@ pub struct Hung {
     pub rest: V3,
     /// How far the dents had moved it (car axes).
     pub shift: V3,
+    /// The headwind lifts it ([`faces_wind`]).
+    pub wind: bool,
 }
 
 fn multiply(a: &Matrix, b: &Matrix) -> Matrix {
@@ -237,7 +271,7 @@ pub fn hang(
     d[0x144 / 4] = TWIST.to_bits();
     d[0x154 / 4] = impulse.to_bits();
     d[0x158 / 4] = impulse.to_bits();
-    Ok(Hung { spawn, descriptor: d, hinge, rest, shift })
+    Ok(Hung { spawn, descriptor: d, hinge, rest, shift, wind: faces_wind(part, nodes) })
 }
 
 /// 9A8490: the joint's shift for its place `rest`, which the dents move to

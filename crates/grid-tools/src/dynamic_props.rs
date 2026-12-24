@@ -1601,6 +1601,8 @@ pub struct HingeLink {
     anchor: [f32; 4],
     pub rest: [f32; 3],
     pub follow: crate::loose_hinge::Follow,
+    /// A lid the headwind lifts ([`PropWorld::lift_lids`]).
+    pub wind: bool,
 }
 
 /// A box part leaves with group 0x12 and collides with the cars once it has
@@ -3686,6 +3688,7 @@ impl PropWorld {
                 }),
                 rest: hung.rest,
                 follow: hung.hinge.follow,
+                wind: hung.wind,
             });
             world.groups.joints.push(contact_groups::WorldJoint {
                 joint: made,
@@ -3779,6 +3782,24 @@ impl PropWorld {
         self.unhinge(world, k);
         let part = self.wheels.remove(k);
         self.pin(&[part.body], &world.groups.bodies, &mut world.groups.joints);
+    }
+
+    /// AUTHORED (row 656): the headwind of car `car` lifts its loose lids for
+    /// `dt`, along the lid's own upward axis at its middle. The joint turns
+    /// the push into a swing up to its stop.
+    pub fn lift_lids(&self, bodies: &mut [contact_groups::Body], car: usize, dt: f32) {
+        for w in self.wheels.iter().filter(|w| w.car == car && w.hinge.is_some_and(|h| h.wind)) {
+            let (Some(pose), Some(lid)) = (bodies.get(car).map(body_pose), bodies.get(w.body).map(body_pose)) else {
+                continue;
+            };
+            let velocity: [f32; 4] = std::array::from_fn(|k| f(&bodies[car], 0x220 + 4 * k));
+            let push = crate::loose_hinge::lid_lift(dot3(velocity, pose[2]), dot3(lid[2], pose[1])) * dt;
+            let push = if dot3(lid[1], pose[1]) < 0. { -push } else { push };
+            for (k, up) in lid[1].iter().take(3).enumerate() {
+                let v = f(&bodies[w.body], 0x220 + 4 * k) + push * up;
+                set(&mut bodies[w.body], 0x220 + 4 * k, v);
+            }
+        }
     }
 
     /// 9A8490 with AEF750: put the joints of car `car`'s loose parts where the
