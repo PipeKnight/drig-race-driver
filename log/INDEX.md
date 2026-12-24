@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1758](F1758.md) | 2026-12-24 | Rival mistakes follow the original's trigger order |
 | [F1757](F1757.md) | 2026-12-24 | Playable 97fa75570 with F1710-F1756 |
 | [F1756](F1756.md) | 2026-12-23 | Rivals steer away from a car they touch |
 | [F1755](F1755.md) | 2026-12-24 | Filter the daylight sky by the amount of light change |

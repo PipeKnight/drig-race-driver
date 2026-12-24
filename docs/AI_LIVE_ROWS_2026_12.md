@@ -284,6 +284,13 @@ the same field with varied draws, whose reference car is kept about 130 m back (
   57 % of the time and side by side 13 % (30-120 s), Alongside takes 46 % of the time (original 45 %).
 - [O] Stops start with a scripted brake mistake (kind 4) in both games: 8 of 10 groups of stopping cars in
   the original, 47 of 56 in the port with the reaction.
+- [O] Mistakes, kind 6 (brake lock), per race: original 8.5 (7-10), port 6.2 (2-10, 48 races).
+  Two causes (F1758). The port's trigger order let spin mistakes push brake locks out (ported now:
+  brake locks armed 65 s per race instead of 60, original 68; dropped before they start 25.2 times
+  instead of 20.9, original 25.0). And the port's stand-in for the player lets the field get away at
+  the start: at 400 m the nearest rival is 242 m ahead, in the recordings 108 m, so the first windows
+  find nobody within 200 m. Past 1200 m the counts are 6.9 ± 0.2 and 5.8 ± 0.3; the original's rules,
+  replayed on the positions of both sets, expect 7 % fewer for the port's.
 - **A reference car that races inside the field is not a stand-in for a player who follows.** The
   manager picks its mistakes by the distance to the reference. In 32 port races with the reference in
   the field, mistakes happen at a median of 49 m from it instead of 160 m, 13.7 instead of 8.9 per

@@ -835,9 +835,12 @@ All the 1.0 defaults are one `movss` of 0xCAF888. The port's comment "stays 0"
 - So a pending mistake survives only while its trigger keeps selecting the same car every
   tick: reference inside the arming window, target in (min_ahead, max_ahead), target ≥
   min_speed.
-- The port (ai_pacing.rs ≈1065–1080) aborts only on a different selection. The original
-  therefore aborts at least as often, and "about half of armed mistakes abort" is the
-  original's design, not a port defect.
+- Order in one tick [V]: the running event first; with one in state 3 nothing else runs, so the
+  triggers and their timers stand still. Then every trigger either rolls (event "invalid",
+  0x4059F0) or selects (0x406CF0), never both; the ones after the winner still roll and expire.
+  The recorded trigger +0xBD4 outlives an aborted event and clears when an event ends. Ported in
+  F1758; before that the port left a replaced trigger pending, rolled during a running event
+  and stopped at the first winner.
 - Abort-on-no-selection is ported (2026-12-10, `runner_aborts`): a state-1 event is
   aborted unless the tick selects the same trigger, event and car.
 
