@@ -33,6 +33,8 @@ pub enum TextLayer {
     Pause,
     /// PC Settings and Race Options, with their questions.
     Settings,
+    /// The editor for the touch buttons, opened from PC Settings.
+    Editor,
     /// Belongs to no screen and may stay over any: the FPS counter, a menu's
     /// touch buttons at the screen's edges, and the black loading cover,
     /// which hides everything itself.
@@ -181,7 +183,7 @@ pub(crate) mod tests {
         now.first().copied().flatten()
     }
 
-    const ALL: [TextLayer; 6] = [Hud, Results, Menu, Pages, Pause, Settings];
+    const ALL: [TextLayer; 7] = [Hud, Results, Menu, Pages, Pause, Settings, Editor];
 
     fn app() -> (App, Vec<Entity>) {
         let mut app = App::new();

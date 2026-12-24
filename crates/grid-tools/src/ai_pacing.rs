@@ -449,6 +449,9 @@ pub struct Field {
     records: Vec<Record>,
     triggers: Vec<TriggerState>,
     running: Option<Running>,
+    /// The trigger selected last (manager +0xBD4). It outlives an aborted
+    /// event and clears when an event ends.
+    selected_trigger: Option<usize>,
     slots: Vec<Slot>,
     /// Per car `vehicle_class.lemans_sort_order` (drv+0x2E58; LMP1 1, LMP2
     /// 2, GT1 3, GT2 4, others 0); empty = unclassed.
@@ -672,6 +675,7 @@ impl Field {
             records: Vec::new(),
             triggers: Vec::new(),
             running: None,
+            selected_trigger: None,
             slots: Vec::new(),
             classes: Vec::new(),
             teams: Default::default(),
@@ -775,6 +779,7 @@ impl Field {
     pub fn reset(&mut self, line: &Line, positions: &[[f32; 3]]) {
         self.rng = crate::series::Mt::new(self.seed);
         self.running = None;
+        self.selected_trigger = None;
         self.log.clear();
         self.messages.clear();
         self.records = positions
@@ -1174,49 +1179,50 @@ impl Field {
         let chor = self.data.choreographer.clone();
         let race = self.laps as f32 * self.length as f32;
         let (track_length, open) = (self.length, self.open());
-        let running_trigger = self.running.map(|r| r.trigger);
-        // Roll.
-        for (t, (trigger, ts)) in chor.triggers.iter().zip(&mut self.triggers).enumerate() {
-            if trigger.use_time_limit
-                || ts.pending.is_some()
-                || running_trigger == Some(t)
-                || trigger.events.is_empty()
-                || (trigger.max_events != 0 && ts.count >= trigger.max_events)
-            {
-                continue;
-            }
-            ts.timer -= dt;
-            let gap = ts.last + trigger.min_event_separation - reference;
-            if !(ts.timer < 0. && gap < 0.) {
-                continue;
-            }
-            for c in &mut ts.candidates {
-                c.selected = self.rng.float(0., 1.) < c.current * trigger.chance;
-                c.current = (c.current + 0.1 * c.max).clamp(0., c.max);
-            }
-            for (allowed, &(_, chance)) in ts.allowed.iter_mut().zip(&trigger.positions) {
-                *allowed = self.rng.float(0., 1.) < chance;
-            }
-            let end = if trigger.max_distance > 0. {
-                trigger.max_distance.min(race)
-            } else {
-                race
-            };
-            let start = (trigger.min_race_distance * race).max(trigger.min_distance);
-            if end > start && trigger.max_events > 0 {
-                let step =
-                    ((end - start) / trigger.max_events as f32).max(trigger.min_event_separation);
-                let lo = start + ts.count as f32 * step;
-                ts.window = (lo.clamp(start, end), (lo + step).min(end));
-            }
-            ts.count += 1;
-            let k = self.rng.int(0, trigger.events.len() as i64 - 1) as usize;
-            ts.pending = Some(trigger.events[k]);
+        self.update_event(cars, reference, dt);
+        // A mistake or failure under way stops the triggers and their timers.
+        if self.running.is_some_and(|r| r.state == 3) {
+            return;
         }
-        // Selection.
+        // Each trigger either rolls its next event or looks for a car (0x408AB0),
+        // never both in one tick. The first trigger with a car whose event can
+        // start wins, but the later ones still roll and expire.
         let mut selection = None;
         for (t, (trigger, ts)) in chor.triggers.iter().zip(&mut self.triggers).enumerate() {
             let Some(event) = ts.pending else {
+                if trigger.use_time_limit
+                    || trigger.events.is_empty()
+                    || (trigger.max_events != 0 && ts.count >= trigger.max_events)
+                {
+                    continue;
+                }
+                ts.timer -= dt;
+                let gap = ts.last + trigger.min_event_separation - reference;
+                if !(ts.timer < 0. && gap < 0.) {
+                    continue;
+                }
+                for c in &mut ts.candidates {
+                    c.selected = self.rng.float(0., 1.) < c.current * trigger.chance;
+                    c.current = (c.current + 0.1 * c.max).clamp(0., c.max);
+                }
+                for (allowed, &(_, chance)) in ts.allowed.iter_mut().zip(&trigger.positions) {
+                    *allowed = self.rng.float(0., 1.) < chance;
+                }
+                let end = if trigger.max_distance > 0. {
+                    trigger.max_distance.min(race)
+                } else {
+                    race
+                };
+                let start = (trigger.min_race_distance * race).max(trigger.min_distance);
+                if end > start && trigger.max_events > 0 {
+                    let step = ((end - start) / trigger.max_events as f32)
+                        .max(trigger.min_event_separation);
+                    let lo = start + ts.count as f32 * step;
+                    ts.window = (lo.clamp(start, end), (lo + step).min(end));
+                }
+                ts.count += 1;
+                let k = self.rng.int(0, trigger.events.len() as i64 - 1) as usize;
+                ts.pending = Some(trigger.events[k]);
                 continue;
             };
             if reference > ts.window.1 {
@@ -1258,11 +1264,19 @@ impl Field {
                 }
             }
             if let Some((car, _)) = target
+                && selection.is_none()
                 && speed(cars[car].velocity) >= chor.events[event].min_speed
             {
                 selection = Some((t, event, car));
-                break;
             }
+        }
+        // A trigger that takes over from another re-arms the old one (0x4060D0),
+        // which then waits for its next window.
+        if let Some((trigger, ..)) = selection
+            && let Some(old) = self.selected_trigger.replace(trigger)
+            && old != trigger
+        {
+            self.triggers[old].pending = None;
         }
         // Runner: a pending (state 1) event is aborted when this tick selects
         // another event or none (0x408E50).
@@ -1286,6 +1300,13 @@ impl Field {
         {
             self.start(cars, s);
         }
+    }
+
+    /// First step of the runner 0x408E50: the running event's own update
+    /// (vfunc +0x10), its message, and the end of a finished (4) or failed (2)
+    /// event, which re-arms the trigger selected last (0x406EE0).
+    fn update_event(&mut self, cars: &[Car<'_>], reference: f32, dt: f32) {
+        let chor = self.data.choreographer.clone();
         let Some(mut r) = self.running else {
             return;
         };
@@ -1353,10 +1374,12 @@ impl Field {
                 ts.last = reference;
                 ts.pending = None;
                 self.running = None;
+                self.selected_trigger = None;
             }
             2 => {
                 self.triggers[r.trigger].pending = None;
                 self.running = None;
+                self.selected_trigger = None;
             }
             _ => self.running = Some(r),
         }
@@ -1773,6 +1796,81 @@ mod tests {
         assert!(manager_ticks([false, true].into_iter()));
         assert!(!manager_ticks([false; 12].into_iter()), "nobody racing");
         assert!(!manager_ticks(std::iter::empty()));
+    }
+
+    /// Runner 0x408E50: a trigger that takes over re-arms the one selected
+    /// before it (0x4060D0), and an event under way (state 3) stops the
+    /// triggers and their timers.
+    #[test]
+    fn a_trigger_taking_over_rearms_the_old_one_and_an_event_stops_the_timers() {
+        let (mut field, line, positions) = conveyor_field(8, 7);
+        let trigger = |name: &str, event, ahead: [f32; 2]| ai::Trigger {
+            name: name.into(),
+            priority: 0,
+            min_distance: 1.,
+            max_distance: 0.,
+            min_race_distance: 0.,
+            min_event_separation: 500.,
+            min_time: 0.,
+            min_distance_ahead: ahead[0],
+            max_distance_ahead: ahead[1],
+            select_closest: false,
+            max_events: 10,
+            // Every weight starts at half of 1 - mistakes, so 2 takes every car.
+            chance: 2.,
+            affect_higher_classes: true,
+            use_time_limit: false,
+            events: vec![event],
+            positions: Vec::new(),
+        };
+        let event = |name: &str| ai::Event {
+            name: name.into(),
+            min_speed: 30.,
+            tyre_smoke: false,
+            max_active_time: 60.,
+            message_type: 0,
+            kind: EventKind::BlowTyre,
+        };
+        // Nobody is far enough ahead for the first trigger any more.
+        field.data.choreographer.events = vec![event("major"), event("minor")];
+        field.data.choreographer.triggers =
+            vec![trigger("major", 0, [900., 950.]), trigger("minor", 1, [0., 200.])];
+        field.mistakes = vec![0.; 8];
+        field.reset(&line, &positions);
+        field.selected_trigger = Some(0);
+        let place: Vec<usize> = (0..8).collect();
+        let mut cars: Vec<Car> = positions
+            .iter()
+            .map(|&position| Car {
+                position,
+                velocity: [40., 0., 0., 0.],
+                racing: true,
+                finish: None,
+                damage: 0.,
+                driver: None,
+            })
+            .collect();
+        // One tick arms both triggers without a selection, the next selects.
+        field.events(&mut cars, &place, 100., 0.1);
+        assert!(field.triggers.iter().all(|t| t.pending.is_some()));
+        assert!(field.running.is_none());
+        field.events(&mut cars, &place, 100., 0.1);
+        assert_eq!(field.running.map(|r| (r.trigger, r.state)), Some((1, 3)));
+        assert_eq!(field.selected_trigger, Some(1));
+        assert!(field.triggers[0].pending.is_none(), "the old trigger waits for its next window");
+        // Two seconds of event: no roll, no timer.
+        let timer = field.triggers[0].timer;
+        for _ in 0..15 {
+            field.events(&mut cars, &place, 100., 0.1);
+        }
+        assert_eq!(field.triggers[0].timer, timer);
+        assert!(field.triggers[0].pending.is_none());
+        for _ in 0..10 {
+            field.events(&mut cars, &place, 100., 0.1);
+        }
+        assert!(field.running.is_none());
+        assert_eq!(field.triggers[1].successes, 1);
+        assert_eq!(field.triggers[0].count, 2, "it rolls again after the event");
     }
 
     #[test]

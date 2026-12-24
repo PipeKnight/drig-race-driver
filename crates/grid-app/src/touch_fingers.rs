@@ -23,6 +23,36 @@ const DRAG_RANGE: f32 = 0.14;
 /// The stick's way to full lock, a share of half its zone's width (AUTHORED).
 pub const STICK_REACH: f32 = 0.76;
 
+/// How dragging and the stick answer, both 0 to 1 (`[input] touch_sensitivity`
+/// and `touch_dead_zone`; AUTHORED).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Feel {
+    /// 0 needs twice the way to full lock, 0.5 the standard way, 1 half of it.
+    pub sensitivity: f32,
+    /// The share of the way to full lock around the middle that does nothing.
+    pub dead_zone: f32,
+}
+
+impl Default for Feel {
+    fn default() -> Self {
+        Self { sensitivity: 0.5, dead_zone: 0. }
+    }
+}
+
+impl Feel {
+    /// The largest dead zone: the last tenth of the way must still steer.
+    const WIDEST: f32 = 0.9;
+
+    fn way(self) -> f32 {
+        2f32.powf(1. - 2. * self.sensitivity.clamp(0., 1.))
+    }
+
+    fn steer(self, share: f32) -> f32 {
+        let dead = self.dead_zone.clamp(0., Self::WIDEST);
+        share.signum() * ((share.abs() - dead) / (1. - dead)).clamp(0., 1.)
+    }
+}
+
 /// How far each button is pressed, 0 to 1.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Held([f32; BUTTONS]);
@@ -95,16 +125,21 @@ pub struct Fingers {
     tapped: [f32; BUTTONS],
     /// Steering of the drag area or the stick, -1 (left) to 1 (right).
     steer: f32,
+    pub feel: Feel,
 }
 
 impl Fingers {
+    pub fn new(feel: Feel) -> Self {
+        Self { feel, ..Self::default() }
+    }
+
     pub fn steer(&self) -> f32 {
         self.steer
     }
 
     /// Lets go of everything: focus loss, pause, a gamepad that takes over.
     pub fn clear(&mut self) {
-        *self = Self::default();
+        *self = Self::new(self.feel);
     }
 
     /// One frame: the touches that are down, those lifted since the last frame
@@ -144,17 +179,18 @@ impl Fingers {
             finger.zone = now.or(kept);
         }
         self.steer = 0.;
+        let (drag, reach) = (DRAG_RANGE * self.feel.way(), STICK_REACH * self.feel.way());
         for finger in &mut self.fingers {
             if let Some(zone) = &finger.zone {
                 match zone.button {
                     Button::DragArea => {
                         let x = finger.at.0;
-                        finger.start.0 = finger.start.0.clamp(x - DRAG_RANGE, x + DRAG_RANGE);
-                        self.steer += (x - finger.start.0) / DRAG_RANGE;
+                        finger.start.0 = finger.start.0.clamp(x - drag, x + drag);
+                        self.steer += (x - finger.start.0) / drag;
                     }
                     Button::Stick => {
                         let half = (zone.rect.x1 - zone.rect.x0) / 2.;
-                        self.steer += (finger.at.0 - zone.rect.x0 - half) / (half * STICK_REACH);
+                        self.steer += (finger.at.0 - zone.rect.x0 - half) / (half * reach);
                     }
                     _ => {}
                 }
@@ -162,7 +198,7 @@ impl Fingers {
                 held.press(zone.button, force);
             }
         }
-        self.steer = self.steer.clamp(-1., 1.);
+        self.steer = self.feel.steer(self.steer);
         for (force, left) in held.0.iter_mut().zip(&mut self.tapped) {
             if *left > 0. {
                 *force = 1.;
@@ -253,6 +289,32 @@ mod tests {
         near(steer(middle), 0.);
         near(steer(middle - half * STICK_REACH / 2.), -0.5);
         near(steer(0.9), 1.);
+    }
+
+    #[test]
+    fn sensitivity_and_dead_zone_shape_dragging_and_the_stick() {
+        let mut fingers = Fingers::default();
+        let mut steer = |steering, feel, from: f32, to: f32| {
+            let zones = zones(steering);
+            fingers.clear();
+            fingers.feel = feel;
+            fingers.step(&[at(1, (from, 0.7))], &[], &zones, DT);
+            fingers.step(&[at(1, (to, 0.7))], &[], &zones, DT);
+            fingers.steer()
+        };
+        let feel = |sensitivity, dead_zone| Feel { sensitivity, dead_zone };
+        near(steer(Steering::Drag, feel(1., 0.), 0.2, 0.27), 1.);
+        near(steer(Steering::Drag, feel(0., 0.), 0.2, 0.27), 0.25);
+        // Inside the dead zone nothing; past it the answer starts at 0 and still reaches full lock.
+        near(steer(Steering::Drag, feel(0.5, 0.2), 0.2, 0.22), 0.);
+        near(steer(Steering::Drag, feel(0.5, 0.2), 0.2, 0.116), -0.5);
+        near(steer(Steering::Drag, feel(0.5, 0.2), 0.2, 0.39), 1.);
+        let stick = layout(Steering::Stick).into_iter().find(|z| z.button == Button::Stick).unwrap().rect;
+        let (middle, half) = ((stick.x0 + stick.x1) / 2., (stick.x1 - stick.x0) / 2.);
+        near(steer(Steering::Stick, feel(1., 0.), middle, middle + half * STICK_REACH / 4.), 0.5);
+        near(steer(Steering::Stick, feel(0.5, 0.1), middle, middle + half * STICK_REACH / 20.), 0.);
+        // Even the widest dead zone leaves a way to steer.
+        near(steer(Steering::Drag, feel(0.5, 1.), 0.2, 0.39), 1.);
     }
 
     #[test]

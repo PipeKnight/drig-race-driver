@@ -772,6 +772,8 @@ pub struct FrontEnd {
     pub family: crate::button_art::Family,
     /// The question for a new key is up (bindings.rs); the menu waits.
     capture: Option<crate::bindings::Capture>,
+    /// The touch layout's editor is open (touch_editor.rs); the menu waits.
+    pub(crate) layout_editor: Option<crate::touch_editor::Screen>,
     /// The values when the settings page was opened (Undo).
     undo: Values,
     /// The reset question's answer: 1 is Yes.
@@ -809,6 +811,7 @@ impl FrontEnd {
             bound: Default::default(),
             family: Default::default(),
             capture: None,
+            layout_editor: None,
             undo: Values { video, options: Options::default(), aids: values, input: Default::default() },
             answer: 0,
             perf: Default::default(),
@@ -1102,6 +1105,16 @@ impl FrontEnd {
                             self.capture = Some(crate::bindings::Capture::new(class, action));
                             return None;
                         }
+                    } else if setting == Setting::Input(crate::input_options::Row::Layout) {
+                        if nav.select && setting.off(&values).is_none() {
+                            let input = &self.input;
+                            self.layout_editor = Some(crate::touch_editor::Screen::new(
+                                input.steering_by_touch(),
+                                input.touch_layout,
+                                input.touch_mirrored,
+                            ));
+                            return None;
+                        }
                     } else if let Some(what) = reset {
                         if nav.select {
                             self.ask_reset(what);
@@ -1337,6 +1350,10 @@ pub fn update(
     driving.paused = true;
     *shifts = Default::default();
     let dt = time.map_or(0., |t| t.delta_secs());
+    // The layout editor reads the input itself (touch_editor::run).
+    if front.layout_editor.is_some() {
+        return;
+    }
     if front.listen(|| devices.read(), dt) {
         crate::hud_sound::drain(&mut front.sounds, sink.as_deref());
         return;
@@ -1493,6 +1510,10 @@ pub(crate) fn options_update(
         return;
     }
     let dt = time.map_or(0., |t| t.delta_secs());
+    // The layout editor reads the input itself (touch_editor::run).
+    if front.layout_editor.is_some() {
+        return;
+    }
     if front.listen(|| devices.read(), dt) {
         crate::hud_sound::drain(&mut front.sounds, sink.as_deref());
         return;

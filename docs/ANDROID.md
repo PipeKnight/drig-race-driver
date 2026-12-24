@@ -296,6 +296,12 @@ Tilt and touch are not original GRID inputs, so the layout and the defaults are 
 
 Drag and stick reach the game like a pad's stick, so its dead zone and saturation apply. A finger that began to steer keeps steering until it lifts, also over other zones; one that began elsewhere never steers.
 
+**The player's own layout** (row 587, `touch_layout.rs`, `touch_editor.rs`), in Settings > Controls > Touch and tilt; all of it applies at once, also in a race:
+
+- **Edit touch layout** shows the driving buttons as in a race. Drag one to move it; the panel has its size (60–160 %), its opacity (20–200 % of the standard) and Reset, Cancel and Done, and can itself be dragged out of the way. Without a chosen button Reset takes all back. Every way of steering keeps its own layout. Buttons that overlap get a red edge: the smaller one takes the finger, and any button on the steering area goes before it. With keys or a gamepad `<` and `>` choose a button, and OK lets the directions move it.
+- **Left-handed layout** mirrors the driving buttons; `<` stays left of `>`, and the menu's buttons stay where they are.
+- **Touch sensitivity** (dragging and the stick) sets the way to full lock: 50 % is the standard way, 100 % half of it, 0 % twice as far. **Touch dead zone** is the share of that way around the middle that does nothing; it comes before the action layer's own.
+
 **Holding the phone for tilt.** Landscape, screen towards you, like a steering wheel. Turn it clockwise to steer right. Leaning it back or forward does not steer. The neutral angle is taken from the first sensor reading, and again whenever you tap **CENTRE**; hold the phone the way you want "straight" and tap it.
 
 **Screen zones** (fractions of the screen; the race HUD draws on top of them):
@@ -326,6 +332,10 @@ A thin bar above LOOK shows the steering of tilt and drag; the stick's knob show
 |---|---|---|
 | `touch` | `auto`, `on`, `off` | `auto`: on when Android reports a finger touch screen; off on the desktop |
 | `touch_steering` | `tilt`, `drag`, `buttons`, `stick` | `tilt`; `drag` with `tilt = off` |
+| `touch_sensitivity` | 0..1 | 0.5 |
+| `touch_dead_zone` | 0..1 (the settings page goes to 0.5) | 0 |
+| `touch_mirrored` | `on`, `off` | `off` |
+| `touch_layout` | `standard`, or changed buttons as `steering.button:x:y:size:opacity` with `/` between them (x and y in thousandths of the screen, size and opacity in percent), as the editor writes it | `standard` |
 | `tilt` | `on`, `off` | `on` (with touch). The older switch; `touch_steering` wins |
 | `tilt_max_angle` | degrees 5..90 | 30: full lock at 30° from neutral |
 | `tilt_neutral` | degrees −90..90, or `auto` | `auto` (captured at start and by CENTRE) |

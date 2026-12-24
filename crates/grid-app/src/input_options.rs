@@ -27,13 +27,18 @@ pub enum Row {
     Tune(usize, usize),
     Touch,
     Steering,
+    Sensitivity,
+    DeadZone,
+    Mirrored,
+    /// Opens the layout editor (touch_editor.rs).
+    Layout,
     TiltAngle,
     TiltNeutral,
     TiltSmoothing,
 }
 
 /// (row, label or language id, help line).
-pub const ROWS: [(Row, &str, &str); 17] = [
+pub const ROWS: [(Row, &str, &str); 21] = [
     (
         Row::Device,
         "Input device",
@@ -56,6 +61,10 @@ pub const ROWS: [(Row, &str, &str); 17] = [
         "Steering",
         "Tilt: turn the phone. Drag: pull your left thumb sideways, from wherever it touches. Buttons: left and right. Stick: a round stick on the screen.",
     ),
+    (Row::Sensitivity, "Touch sensitivity", "How far your thumb moves for full steering when you drag or use the stick. More: a shorter way."),
+    (Row::DeadZone, "Touch dead zone", "How far your thumb moves on the drag area or the stick before the car answers."),
+    (Row::Mirrored, "Left-handed layout", "Gas and brake on the left, steering on the right."),
+    (Row::Layout, "Edit touch layout", "Move each button, and change its size and opacity. Every way of steering keeps its own layout."),
     (Row::TiltAngle, "Tilt for full lock", "How far you turn the phone for full steering."),
     (Row::TiltNeutral, "Straight ahead", "Auto: how you hold the phone when the race starts, and again with CENTRE. Or a fixed angle."),
     (Row::TiltSmoothing, "Tilt smoothing", "More smoothing is calmer, less answers faster."),
@@ -63,14 +72,22 @@ pub const ROWS: [(Row, &str, &str); 17] = [
 
 /// The rows of a section that this platform has.
 pub fn section(name: &str) -> Vec<Row> {
-    let phone = cfg!(target_os = "android");
+    let phone = crate::mobile::enabled();
     ROWS.iter()
         .map(|r| r.0)
         .filter(|row| match row {
             Row::Device | Row::Pictures => name == "device",
             Row::Feedback | Row::Strength(_) => name == "feedback",
             Row::Tune(..) => name == "tunes",
-            Row::Touch | Row::Steering | Row::TiltAngle | Row::TiltNeutral | Row::TiltSmoothing => name == "phone" && phone,
+            Row::Touch
+            | Row::Steering
+            | Row::Sensitivity
+            | Row::DeadZone
+            | Row::Mirrored
+            | Row::Layout
+            | Row::TiltAngle
+            | Row::TiltNeutral
+            | Row::TiltSmoothing => name == "phone" && phone,
         })
         .collect()
 }
@@ -83,6 +100,14 @@ const ANGLES: [f32; 2] = [10., 60.];
 const ANGLE_STEP: f32 = 5.;
 const SMOOTHING: [f32; 2] = [0., 0.5];
 const SMOOTHING_STEP: f32 = 0.05;
+const SENSITIVITY: [f32; 2] = [0., 1.];
+const DEAD_ZONE: [f32; 2] = [0., 0.5];
+const TOUCH_STEP: f32 = 0.05;
+
+/// `value`, or nothing when it is the standard one, so that no key is saved.
+fn unless(value: f32, standard: f32) -> Option<f32> {
+    (value != standard).then_some(value)
+}
 
 fn tilt(input: &Settings) -> crate::tilt::Settings {
     input.tilt_settings()
@@ -156,6 +181,15 @@ impl Row {
                 let choices = TouchSteering::ALL.map(|(steering, _)| steering);
                 input.touch_steering = Some(cycle(&choices, input.touch_steering(), up));
             }
+            Row::Sensitivity => {
+                let feel = input.touch_feel();
+                input.touch_sensitivity = unless(stepped(feel.sensitivity, SENSITIVITY, TOUCH_STEP, up), 0.5);
+            }
+            Row::DeadZone => {
+                input.touch_dead_zone = unless(stepped(input.touch_feel().dead_zone, DEAD_ZONE, TOUCH_STEP, up), 0.);
+            }
+            Row::Mirrored => input.touch_mirrored = !input.touch_mirrored,
+            Row::Layout => {}
             Row::TiltAngle => {
                 input.tilt_max_angle = Some(stepped(tilt(input).max_angle, ANGLES, ANGLE_STEP, up));
             }
@@ -176,6 +210,8 @@ impl Row {
         match self {
             Row::Strength(i) => Some(input.feedback_gains()[i]),
             Row::Tune(group, which) => crate::pause_menu::slider(options, Field::Tune(group, which)),
+            Row::Sensitivity => Some(place(input.touch_feel().sensitivity, SENSITIVITY)),
+            Row::DeadZone => Some(place(input.touch_feel().dead_zone, DEAD_ZONE)),
             Row::TiltAngle => Some(place(tilt(input).max_angle, ANGLES)),
             Row::TiltSmoothing => Some(place(tilt(input).smoothing, SMOOTHING)),
             _ => None,
@@ -195,6 +231,8 @@ impl Row {
                     self.tuned(input, options);
                 }
             }
+            Row::Sensitivity => input.touch_sensitivity = unless(placed(at, SENSITIVITY, TOUCH_STEP), 0.5),
+            Row::DeadZone => input.touch_dead_zone = unless(placed(at, DEAD_ZONE, TOUCH_STEP), 0.),
             Row::TiltAngle => input.tilt_max_angle = Some(placed(at, ANGLES, ANGLE_STEP)),
             Row::TiltSmoothing => input.tilt_smoothing = Some(placed(at, SMOOTHING, SMOOTHING_STEP)),
             _ => {}
@@ -220,6 +258,10 @@ impl Row {
             }
             Row::Touch => input.touch = source.touch,
             Row::Steering => (input.touch_steering, input.tilt) = (source.touch_steering, source.tilt),
+            Row::Sensitivity => input.touch_sensitivity = source.touch_sensitivity,
+            Row::DeadZone => input.touch_dead_zone = source.touch_dead_zone,
+            Row::Mirrored => input.touch_mirrored = source.touch_mirrored,
+            Row::Layout => input.touch_layout = source.touch_layout,
             Row::TiltAngle => input.tilt_max_angle = source.tilt_max_angle,
             Row::TiltNeutral => input.tilt_neutral = source.tilt_neutral,
             Row::TiltSmoothing => input.tilt_smoothing = source.tilt_smoothing,
@@ -248,6 +290,10 @@ impl Row {
                 TouchSteering::Stick => "Stick",
             }
             .into(),
+            Row::Sensitivity => format!("{:.0}%", input.touch_feel().sensitivity * 100.),
+            Row::DeadZone => format!("{:.0}%", input.touch_feel().dead_zone * 100.),
+            Row::Mirrored => on(input.touch_mirrored),
+            Row::Layout => if input.touch_layout == Default::default() { "Standard" } else { "Changed" }.into(),
             Row::TiltAngle => format!("{}°", tilt(input).max_angle),
             Row::TiltNeutral => input.tilt_neutral.map_or("Auto".into(), |v| format!("{v}°")),
             Row::TiltSmoothing => format!("{:.2} s", tilt(input).smoothing),
@@ -260,6 +306,14 @@ impl Row {
         match self {
             Row::Feedback | Row::Strength(_) if !has_feedback => Some("Not used on this device."),
             Row::Strength(_) if !input.force_feedback() => Some("Needs force feedback on."),
+            Row::Sensitivity | Row::DeadZone | Row::Mirrored | Row::Layout if input.touch == Some(false) => {
+                Some("Needs touch controls.")
+            }
+            Row::Sensitivity | Row::DeadZone
+                if !matches!(input.touch_steering(), TouchSteering::Drag | TouchSteering::Stick) =>
+            {
+                Some("Needs steering by dragging or the stick.")
+            }
             Row::TiltAngle | Row::TiltNeutral | Row::TiltSmoothing if input.touch_steering() != TouchSteering::Tilt => {
                 Some("Needs steering by tilt.")
             }
@@ -273,6 +327,7 @@ impl Row {
         match self {
             Row::Feedback => feedback,
             Row::Pictures | Row::Strength(_) | Row::Tune(..) => true,
+            Row::Sensitivity | Row::DeadZone | Row::Mirrored | Row::Layout => true,
             Row::Device | Row::Touch | Row::Steering | Row::TiltAngle | Row::TiltNeutral | Row::TiltSmoothing => false,
         }
     }
@@ -293,6 +348,7 @@ pub fn install(app: &mut App, root: &std::path::Path, input: &Settings, touch: b
         front.set_input(*input);
         app.insert_resource(Source { root: root.into(), started: *input, touch })
             .add_systems(Update, apply);
+        crate::touch_editor::install(app);
     }
 }
 
@@ -314,6 +370,7 @@ fn apply(
     mut front: ResMut<FrontEnd>,
     source: Res<Source>,
     actions: Option<ResMut<Actions>>,
+    mobile: Option<ResMut<crate::touch_controls::Mobile>>,
     mut applied: Local<Option<Settings>>,
 ) {
     let Some(mut actions) = actions else {
@@ -329,6 +386,9 @@ fn apply(
         match crate::input::load(&source.root, &now, source.touch) {
             Ok((new, _)) => actions.rebind(new),
             Err(error) => warn!("input settings not applied: {error}"),
+        }
+        if let Some(mut mobile) = mobile {
+            mobile.arrange(input.touch_setup());
         }
         log_line!("drive_input_settings version=1 event=apply {input}");
     }
@@ -351,7 +411,8 @@ mod tests {
                 let (mut input, mut options) = (Settings::default(), Options::default());
                 row.step(&mut input, &mut options, up);
                 let stuck = matches!(row, Row::Tune(0, 1) | Row::Tune(1, 1) | Row::Tune(2, 1)) && up
-                    || matches!(row, Row::Tune(1, 0) | Row::Tune(2, 0)) && !up;
+                    || matches!(row, Row::Tune(1, 0) | Row::Tune(2, 0) | Row::DeadZone) && !up
+                    || row == Row::Layout;
                 assert_eq!(input == Settings::default(), stuck, "{row:?} {up}");
                 assert_eq!(Settings::parse(&input.to_string()).as_ref(), Ok(&input), "{row:?} {up}");
                 let (defaults, base) = (Settings::default(), Options::default());

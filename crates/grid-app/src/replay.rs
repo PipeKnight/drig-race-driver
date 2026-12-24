@@ -1530,6 +1530,18 @@ pub fn frame_camera(
     }
 }
 
+/// Where car `car` (0 the player) is drawn this frame: at the replayed pose
+/// while a replay shows, else where the live race draws it
+/// (`Driving::shown_pose`). Whatever is placed on a car by itself reads this
+/// one: the race is paused under a replay, so its cars stand at another time.
+/// Valid after [`control`], which picks the replayed time.
+pub(crate) fn drawn_pose(replay: Option<&Replay>, driving: &crate::Driving, car: usize) -> Option<Mat4> {
+    replay
+        .and_then(|r| r.session.as_ref()?.shown.as_ref()?.cars.get(car))
+        .map(|c| c.pose.to_mat4())
+        .or_else(|| driving.shown_pose(car))
+}
+
 /// The replay's text panel.
 #[derive(Component)]
 pub struct Panel;

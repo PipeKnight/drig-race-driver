@@ -206,6 +206,12 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1763](log/F1763.md) | 2026-12-24 | A brake spin ends like the original's: driver and car checked against the recordings |
+| [F1762](log/F1762.md) | 2026-12-24 | Alongside spells: rounding flicker, and a stand-in player who keeps up |
+| [F1761](log/F1761.md) | 2026-12-24 | Replayed drivers sit in their cars |
+| [F1760](log/F1760.md) | 2026-12-24 | Pro Touge leg boards from a settings file and Save and Exit between the runs |
+| [F1759](log/F1759.md) | 2026-12-24 | Touch controls, step 3: sensitivity, dead zone, left-handed layout and a layout editor |
+| [F1758](log/F1758.md) | 2026-12-24 | Rival mistakes follow the original's trigger order |
 | [F1757](log/F1757.md) | 2026-12-24 | Playable 97fa75570 with F1710-F1756 |
 | [F1756](log/F1756.md) | 2026-12-23 | Rivals steer away from a car they touch |
 | [F1755](log/F1755.md) | 2026-12-24 | Filter the daylight sky by the amount of light change |
@@ -260,12 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1706](log/F1706.md) | 2026-12-23 | Barrier sweep on all race routes for the single car hull (row 531) |
 | [F1705](log/F1705.md) | 2026-12-22 | Sponsor pages, Hall of Fame and the player's name |
 | [F1704](log/F1704.md) | 2026-12-23 | Phone: the whole look at 540 rows on Washington; plan updated |
-| [F1703](log/F1703.md) | 2026-12-22 | Crowd and ambience go on behind the wreck and results screens |
-| [F1702](log/F1702.md) | 2026-12-22 | The loading screen, garage and results sounds |
-| [F1701](log/F1701.md) | 2026-12-22 | The port's side of the whole-mix comparison is prepared |
-| [F1700](log/F1700.md) | 2026-12-22 | The garage has its ambience |
-| [F1699](log/F1699.md) | 2026-12-22 | Stalling, the starter and turbo misfires |
-| [F1698](log/F1698.md) | 2026-12-22 | Loose parts rattle and slam, and the rival intro lines were already there |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

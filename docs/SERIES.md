@@ -571,7 +571,7 @@ strings, a profile alias kept) since F1338. Each driver races with its own `ai_d
 0x65FCF0, a destructor 0x65CF20 and the vtable 0xCEA080; a scan of the image for other readers of
 the manager's +0x228 found none [V within the manager's methods; I: the list is unused by the race].
 
-Unknown: whether car index follows entry order (0x649C60); 0x663860 and 0x649E90; the
+Unknown: whether car index follows entry order (0x649C60); the rest of 0x663860; the
 cursor order of `vehicle_livery` rows ([I] table order, which reproduces bmw_00/02/03).
 
 ## Verification

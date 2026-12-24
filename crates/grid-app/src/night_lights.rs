@@ -303,7 +303,7 @@ type Lights<'w, 's> = Query<
 fn present(
     night: Res<Night>,
     mut admission: ResMut<Admission>,
-    driving: Option<Res<crate::Driving>>,
+    (driving, replay): (Option<Res<crate::Driving>>, Option<Res<crate::replay::Replay>>),
     lamps: Option<Res<crate::vehicle_lights::State>>,
     event: Option<Res<crate::le_mans_event::LeMansEvent>>,
     camera: Query<&GlobalTransform, With<crate::ViewerCamera>>,
@@ -337,7 +337,7 @@ fn present(
             Source::Street { brightness } => street_weight(brightness, fade),
             Source::Headlight { slot } => {
                 let pose = match (&driving, &night.still) {
-                    (Some(d), _) => d.shown_pose(slot),
+                    (Some(d), _) => crate::replay::drawn_pose(replay.as_deref(), d, slot),
                     (None, Some(s)) if slot == 0 => Some(s.pose),
                     _ => None,
                 };

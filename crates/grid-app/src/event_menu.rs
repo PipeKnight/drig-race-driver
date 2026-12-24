@@ -2152,7 +2152,7 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
         // The P11 menu zones (UP/DOWN, < >, OK, BACK); the driving layer never shows.
         crate::touch_controls::install(
             &mut app,
-            crate::touch_controls::Steering::Buttons,
+            crate::touch_controls::Steering::Buttons.into(),
             input_settings.device == crate::input::Device::Auto,
         );
     }

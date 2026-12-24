@@ -38,7 +38,7 @@ pub(crate) fn start_driving(
     scripted: grid_tools::source_vehicle::Controls,
     handbrake_from: Option<u64>,
     drive_input: &mut Option<input::Actions>,
-    drive_touch: &mut Option<touch_controls::Steering>,
+    drive_touch: &mut Option<touch_controls::Setup>,
     touge_run: &mut Option<touge_event::NextRun>,
 ) -> Result<Driving, Box<dyn std::error::Error>> {
     input_settings.apply_class(&mut driver_aids);
@@ -55,7 +55,7 @@ pub(crate) fn start_driving(
         println!(
             "drive_input {input_settings} pad_preset={pad} touch=on touch_screen={touch_screen} steering={steering:?}"
         );
-        *drive_touch = Some(steering);
+        *drive_touch = Some(input_settings.touch_setup());
     } else {
         println!("drive_input {input_settings} pad_preset={pad}");
     }

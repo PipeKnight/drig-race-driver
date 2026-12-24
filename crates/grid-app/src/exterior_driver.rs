@@ -196,8 +196,37 @@ pub struct Drivers {
     joints: Vec<(Entity, usize)>,
 }
 
+/// A driver without meshes at the origin of each of `cars` cars; its roots.
+#[cfg(test)]
+pub(crate) fn seat_bare(world: &mut World, cars: usize) -> Vec<Entity> {
+    let root = |world: &mut World| world.spawn((Transform::default(), Visibility::default())).id();
+    let roots: Vec<Entity> = (0..cars).map(|_| root(world)).collect();
+    let seats = (roots.iter().enumerate())
+        .map(|(car, &root)| Seat { car, rest: Mat4::IDENTITY, root, meshes: Vec::new() })
+        .collect();
+    world.insert_resource(Drivers { caps: [0, 0, 1, 5, 99], slots: vec![2, 3, 4], seats, joints: Vec::new() });
+    roots
+}
+
+/// The assets [`spawn`] writes to, for a test app without a renderer.
+#[cfg(test)]
+pub(crate) fn init_assets(app: &mut App) {
+    app.init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<StandardMaterial>>()
+        .init_resource::<Assets<Image>>()
+        .init_resource::<Assets<SkinnedMeshInverseBindposes>>()
+        .init_resource::<Assets<body::Material>>();
+}
+
 pub fn install(app: &mut App) {
-    app.add_systems(Update, (spawn, present).chain().after(crate::drive_present));
+    app.add_systems(
+        Update,
+        (spawn, present)
+            .chain()
+            .after(crate::drive_present)
+            .after(crate::replay::control)
+            .after(crate::replay::frame_camera),
+    );
 }
 
 /// The pose of a skinned mesh baked into its vertices: each vertex by the
@@ -417,14 +446,15 @@ fn spawn(
     commands.insert_resource(Drivers { caps: pending.caps, slots, seats, joints });
 }
 
-/// Places every driver on its car, picks the levels and poses the player's.
+/// Places every driver on its car as drawn (a replay's cars stand at the
+/// replayed time), picks the levels and poses the player's.
 #[allow(clippy::too_many_arguments)] // Explicit Bevy resource ownership.
 fn present(
     driving: Option<Res<crate::Driving>>,
     drivers: Option<Res<Drivers>>,
     cockpit: Option<Res<crate::cockpit::Cockpit>>,
     wheel: Option<Res<crate::cockpit::Wheel>>,
-    cameras: Option<Res<crate::camera::Cameras>>,
+    (cameras, replay): (Option<Res<crate::camera::Cameras>>, Option<Res<crate::replay::Replay>>),
     camera: Query<(&Transform, &Projection), With<crate::ViewerCamera>>,
     mut transforms: Query<&mut Transform, Without<crate::ViewerCamera>>,
     mut visibility: Query<&mut Visibility>,
@@ -434,7 +464,7 @@ fn present(
     let (Some(driving), Some(drivers)) = (driving, drivers) else {
         return;
     };
-    let pose = |car: usize| -> Option<Mat4> { driving.shown_pose(car) };
+    let pose = |car: usize| crate::replay::drawn_pose(replay.as_deref(), &driving, car);
     let Ok((eye, Projection::Perspective(lens))) = camera.single() else {
         return;
     };

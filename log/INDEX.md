@@ -8,6 +8,12 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1763](F1763.md) | 2026-12-24 | A brake spin ends like the original's: driver and car checked against the recordings |
+| [F1762](F1762.md) | 2026-12-24 | Alongside spells: rounding flicker, and a stand-in player who keeps up |
+| [F1761](F1761.md) | 2026-12-24 | Replayed drivers sit in their cars |
+| [F1760](F1760.md) | 2026-12-24 | Pro Touge leg boards from a settings file and Save and Exit between the runs |
+| [F1759](F1759.md) | 2026-12-24 | Touch controls, step 3: sensitivity, dead zone, left-handed layout and a layout editor |
+| [F1758](F1758.md) | 2026-12-24 | Rival mistakes follow the original's trigger order |
 | [F1757](F1757.md) | 2026-12-24 | Playable 97fa75570 with F1710-F1756 |
 | [F1756](F1756.md) | 2026-12-23 | Rivals steer away from a car they touch |
 | [F1755](F1755.md) | 2026-12-24 | Filter the daylight sky by the amount of light change |

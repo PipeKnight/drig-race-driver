@@ -16,7 +16,7 @@ pub(crate) fn install_player_screens(
     driving: &mut Driving,
     profile: &settings::Settings,
     input_settings: &input::Settings,
-    drive_touch: Option<touch_controls::Steering>,
+    drive_touch: Option<touch_controls::Setup>,
     entrants: post_race::ResultEntrants<'_>,
     trial_laps: Option<u32>,
     career_result: &Option<PathBuf>,
@@ -56,11 +56,11 @@ pub(crate) fn install_player_screens(
     input::install(app, actions);
     #[cfg(target_os = "android")]
     android_pad::install(app);
-    if let Some(steering) = drive_touch {
+    if let Some(setup) = drive_touch {
         // device=auto: a connected pad hides the touch zones and their steering.
         touch_controls::install(
             app,
-            steering,
+            setup,
             input_settings.device == input::Device::Auto,
         );
     }
@@ -130,7 +130,10 @@ pub(crate) fn install_player_screens(
         profile.osd_fps.unwrap_or(cfg!(target_os = "android")),
     );
     let race_day = from_menu && career_result.is_none();
-    let race_day_touge = race_day && touge == Some(touge_event::Format::Pro);
+    // A settings file's Pro Touge has the same boards; a scripted run has
+    // nobody to press Continue between the legs (touge_event::tick).
+    let own_touge = !from_menu && career_result.is_none() && driving.scripted_ticks.is_none();
+    let race_day_touge = (race_day || own_touge) && touge == Some(touge_event::Format::Pro);
     let midnight = touge == Some(touge_event::Format::Midnight);
     let race_day_drift = race_day
         && matches!(profile.discipline.as_deref(), Some("drift_battle" | "drift_freestyle" | "drift_grand_prix"));

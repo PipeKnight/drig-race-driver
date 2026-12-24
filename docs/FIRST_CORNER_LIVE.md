@@ -707,7 +707,9 @@ Tools (diagnostic, `grid-opponent-race`):
 - `GRID_STATE_INJECT=FILE:TICK` moves cars at that tick to a given pose with given linear and
   angular velocity through the same pose and velocity setters as a re-placement
   (`MultiRuntime::set_moving_state`). Each car keeps its own wheel spin, suspension and gear.
-- `GRID_CONTROL_REPLAY=FILE` replaces cars' controls per tick.
+  Without `:TICK` each row starts with its own tick: a car can be held on a path and let go.
+- `GRID_CONTROL_REPLAY=FILE` replaces cars' controls per tick. Rows may add the torque factor and four
+  grips; `-` as the throttle keeps the driver's own controls.
 - `local/corners2/pin/inject.py` writes both files from a `capture_grid_field.py` capture. The
   capture's c0 is port car 11 and c1..c11 are cars 0..10. Replay row n is the capture row
   nearest T + n × 0.016 s.
