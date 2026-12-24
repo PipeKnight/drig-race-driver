@@ -405,6 +405,7 @@ pub(crate) enum ResultsMode {
     /// circuit win (Derby and timed endurance have their own achievements).
     RaceDayField,
     RaceDayDrift,
+    /// Race Day's Pro Touge, or one from a settings file.
     RaceDayTouge,
     /// An own event's Pro Touge race: the leg boards of flow.xml `c_post_*`.
     CareerTouge { has_next_race: bool },
@@ -693,7 +694,15 @@ impl PostRace {
             Stage::Results | Stage::Confirm(_, Return::Results)
                 if self.shows_touge_legs() && self.touge_round == 0 =>
             {
-                if self.results_replay { &[CONTINUE, VIEW_REPLAY] } else { &[CONTINUE] }
+                // An own event can be left between the legs, as between two
+                // races (flow.xml `c_post_post_race_results_touge_round_1`
+                // links `save_and_exit` to the generic screen's exit [D]).
+                match (matches!(self.results_mode, ResultsMode::CareerTouge { .. }), self.results_replay) {
+                    (true, true) => &[CONTINUE, VIEW_REPLAY, EXIT],
+                    (true, false) => &[CONTINUE, EXIT],
+                    (false, true) => &[CONTINUE, VIEW_REPLAY],
+                    (false, false) => &[CONTINUE],
+                }
             }
             Stage::Results | Stage::Confirm(_, Return::Results) => {
                 self.results_mode.pills(self.results_replay)
@@ -1378,7 +1387,10 @@ pub fn update(
             }
             crate::touge_event::restart_event(&mut driving, trial.as_deref_mut(), Some(&post), touge.as_deref_mut());
         }
-        Command::Exit if post.shows_results() && matches!(post.results_mode, ResultsMode::Career { .. }) => {
+        Command::Exit
+            if post.shows_results()
+                && matches!(post.results_mode, ResultsMode::Career { .. } | ResultsMode::CareerTouge { .. }) =>
+        {
             leave.career_save_exit();
         }
         Command::Continue
@@ -2925,6 +2937,13 @@ mod tests {
         post.results_mode = ResultsMode::CareerTouge { has_next_race: true };
         assert!(post.shows_touge_legs() && post.has_next_career_race() && post.uses_generic_offline_results());
         assert_eq!(post.pills(), &[CONTINUE, VIEW_REPLAY]);
+        // An own event can be left on the first board, not on the second.
+        post.touge_round = 0;
+        assert_eq!(post.pills(), &[CONTINUE, VIEW_REPLAY, EXIT]);
+        post.set_results_replay(false);
+        assert_eq!(post.pills(), &[CONTINUE, EXIT]);
+        post.set_results_replay(true);
+        post.touge_round = 1;
         // The event's points belong to the race, not to a leg.
         for (row, points) in rows.iter_mut().zip([20, 18, 16]) {
             row.points = Some(points);

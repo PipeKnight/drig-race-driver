@@ -310,15 +310,16 @@ pub fn with_competition_format(profile: String, format: i32, race: &EventRace, s
         let p = set(p, "drive", "drift_base_result", base.as_deref());
         set(p, "drive", "discipline", Some(discipline))
     };
-    // A touge pair: the player behind the field's first car
-    // (`grid_position = back`).
+    // A touge pair: the player takes slot 0 of the start grid. The field
+    // puts the player first (0x649E90); a career Pro Touge gives car i slot
+    // i (0x5B60B0), a Midnight Touge the human slot 0 (0x5B6050) [D].
     let touge = |p: String| {
         // The team mate drives only as that one opponent.
         let mate = p.lines().find_map(|l| l.strip_prefix("teammate = ")).unwrap_or("0") == "1";
         let p = set(p, "game", "teammate", Some(if mate { "1" } else { "0" }));
         let p = set(p, "drive", "laps", Some("1"));
         let p = set(p, "drive", "opponents", Some("1"));
-        let p = set(p, "drive", "grid_position", Some("back"));
+        let p = set(p, "drive", "grid_position", Some("front"));
         set(p, "ai", "catchup", Some("touge"))
     };
     match format {
@@ -6860,8 +6861,10 @@ speech_event_wins = 0
         let pro = load(6, 0);
         assert_eq!(pro.discipline.as_deref(), Some("pro_touge"));
         assert_eq!((pro.laps, pro.opponents, pro.grid_position), (Some(1), Some(1), None));
-        assert_eq!(pro.grid_option, crate::settings::GridOption::parse("back"));
         let (down, up) = (load(7, 0), load(7, 1));
+        for pair in [&pro, &down, &up] {
+            assert_eq!(pair.grid_option, crate::settings::GridOption::parse("front"), "the player has slot 0");
+        }
         assert_eq!((down.discipline, down.subroute, up.subroute), (None, Some(0), Some(1)));
         assert_eq!(down.opponents, Some(1));
         assert_eq!(load(2, 0).discipline.as_deref(), Some("demolition_derby"));

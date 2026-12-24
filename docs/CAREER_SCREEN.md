@@ -70,7 +70,7 @@ The standings and sponsor lines are computed before the event is paid (`apply_ev
 | 3 drift battle | `discipline = drift_battle`, the field as opponents |
 | 4 Drift GP | `discipline = drift_grand_prix`; the field becomes virtual rivals (`drift_rivals` = field size, names from `[game] opponent_names`); no opponents, grid or teammate |
 | 5 drift freestyle | as the Drift GP with `discipline = drift_freestyle`, and `time_limit` = the race's `time_limit_seconds` in place of laps |
-| 6 pro touge | `discipline = pro_touge`, 1 lap, 1 opponent (the first field car), `grid_position = back`, `[ai] catchup = touge` |
+| 6 pro touge | `discipline = pro_touge`, 1 lap, 1 opponent (the first field car), `grid_position = front` (the player is entrant 0 and has slot 0 [D]), `[ai] catchup = touge` |
 | 7 midnight touge | as the pro touge without the discipline, plus `[game] subroute` 0 or 1 |
 
 - `drift_base_result` is the sum of the race's `base_results` (database `event_race`), the base of the virtual race's estimates (DISCIPLINES §4.2). A Drift GP or freestyle with no positive sum falls back to the route's free-race pool.

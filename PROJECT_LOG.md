@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1760](log/F1760.md) | 2026-12-24 | Pro Touge leg boards from a settings file and Save and Exit between the runs |
 | [F1759](log/F1759.md) | 2026-12-24 | Touch controls, step 3: sensitivity, dead zone, left-handed layout and a layout editor |
 | [F1758](log/F1758.md) | 2026-12-24 | Rival mistakes follow the original's trigger order |
 | [F1757](log/F1757.md) | 2026-12-24 | Playable 97fa75570 with F1710-F1756 |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1703](log/F1703.md) | 2026-12-22 | Crowd and ambience go on behind the wreck and results screens |
 | [F1702](log/F1702.md) | 2026-12-22 | The loading screen, garage and results sounds |
 | [F1701](log/F1701.md) | 2026-12-22 | The port's side of the whole-mix comparison is prepared |
-| [F1700](log/F1700.md) | 2026-12-22 | The garage has its ambience |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

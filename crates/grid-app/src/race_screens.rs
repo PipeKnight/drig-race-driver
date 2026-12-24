@@ -130,7 +130,10 @@ pub(crate) fn install_player_screens(
         profile.osd_fps.unwrap_or(cfg!(target_os = "android")),
     );
     let race_day = from_menu && career_result.is_none();
-    let race_day_touge = race_day && touge == Some(touge_event::Format::Pro);
+    // A settings file's Pro Touge has the same boards; a scripted run has
+    // nobody to press Continue between the legs (touge_event::tick).
+    let own_touge = !from_menu && career_result.is_none() && driving.scripted_ticks.is_none();
+    let race_day_touge = (race_day || own_touge) && touge == Some(touge_event::Format::Pro);
     let midnight = touge == Some(touge_event::Format::Midnight);
     let race_day_drift = race_day
         && matches!(profile.discipline.as_deref(), Some("drift_battle" | "drift_freestyle" | "drift_grand_prix"));
