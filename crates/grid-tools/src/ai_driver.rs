@@ -1342,6 +1342,7 @@ pub struct Rescue {
     tg_merge: f32,
     target_speed_big: f32,
     contact_zone: f32,
+    contact_merge: f32,
 }
 
 /// Fire priorities (ai_behaviour_fire.xml, docs/AI_AVOID_RECOVERY_RESEARCH.md §4).
@@ -1379,6 +1380,12 @@ const BACKWARDS_BRAKE_SPEED: f32 = 0.5;
 /// (docs/AI_DRIVER_RESEARCH.md §4).
 const BRAKE_LINE_CANCEL_FACTOR: f32 = 0.8;
 const SLOW_SPEED: f32 = 3.;
+/// Contact reaction 0x789950: follow distance (0xCAF88C), sideways shift
+/// (0xCB093C, 0xCF8C6C) and the largest angle between the followed car's
+/// travel and its heading (0xCDFA00).
+const CONTACT_FOLLOW_DISTANCE: f32 = 0.5;
+const CONTACT_NUDGE: f32 = 5.;
+const CONTACT_FOLLOW_ANGLE: f32 = 75.;
 /// The race offset while letting a car pass (0xCF8C70 / 0xCB47E8, 0x78A4D0):
 /// past every limit, so the car moves to the edge.
 const LET_PASS_OFFSET: f32 = 1000.;
@@ -1615,6 +1622,7 @@ impl Parameters {
                 tg_merge: d_or("tgOffsetMergeFactor", 2.5),
                 target_speed_big: d_or("brTargetSpeedBig", 2.),
                 contact_zone: d_or("contactZone", 0.1),
+                contact_merge: d_or("contactOffsetMergeFactor", 1.),
             },
             deviation_small: m("deviation_from_racing_line_small")?,
             deviation_large: m("deviation_from_racing_line_large")?,
@@ -2088,14 +2096,14 @@ fn observable_with(
 
 /// Box corners of a car state or observed record (0x77B400 / 0x77F9F0):
 /// front point + m·forward and rear point − m·forward, ± (half width + m)
-/// along car-right, flattened: front-right, front-left, rear-right, rear-left.
+/// along the +X axis (state +0x50, record +0x40: the car's left, as in the
+/// recorded races), flattened: front-left, front-right, rear-left, rear-right.
 /// The forward axis is used as stored (not flattened or normalised).
 fn box_corners(o: &Other, m: f32) -> [[f32; 3]; 4] {
-    let right = o.left.map(|x| -x);
     let (front, rear) = (o.front(), o.rear());
     let f: [f32; 3] = std::array::from_fn(|k| front[k] + m * o.forward[k]);
     let r: [f32; 3] = std::array::from_fn(|k| rear[k] - m * o.forward[k]);
-    let s = right.map(|x| x * (o.half_width() + m));
+    let s = o.left.map(|x| x * (o.half_width() + m));
     let at = |p: [f32; 3], sign: f32| [p[0] + sign * s[0], 0., p[2] + sign * s[2]];
     [at(f, 1.), at(f, -1.), at(r, 1.), at(r, -1.)]
 }
@@ -2152,16 +2160,15 @@ fn segment_intersect_xz(
 
 /// contact classification 0x783B20 (always returns 0 in the original; its
 /// effect is the contact-list entry): 1–4 an own corner inside the other
-/// box, 5–8 an other corner inside ours (front, rear, right, left face),
+/// box, 5–8 an other corner inside ours (front, rear, left, right face),
 /// refined when two corners are inside.
 fn contact_classify(own: &Other, rec: &Other, margin: f32) -> Option<u8> {
     let (ob, rb) = (box_corners(own, margin), box_corners(rec, margin));
-    let (own_right, rec_right) = (own.left.map(|x| -x), rec.left.map(|x| -x));
     let mut hits: Vec<(u8, [f32; 3])> = Vec::new();
     for (i, &c) in ob.iter().enumerate() {
         let (a, b) = (sub(rb[0], c), sub(rb[3], c));
         if 0. > dot3(rec.forward, a) * dot3(rec.forward, b)
-            && 0. > dot3(rec_right, a) * dot3(rec_right, b)
+            && 0. > dot3(rec.left, a) * dot3(rec.left, b)
         {
             hits.push((i as u8 + 1, c));
         }
@@ -2170,7 +2177,7 @@ fn contact_classify(own: &Other, rec: &Other, margin: f32) -> Option<u8> {
         for &c in &rb {
             let (a, b) = (sub(ob[0], c), sub(ob[3], c));
             let (p1, q1) = (dot3(own.forward, a), dot3(own.forward, b));
-            let (p2, q2) = (dot3(own_right, a), dot3(own_right, b));
+            let (p2, q2) = (dot3(own.left, a), dot3(own.left, b));
             if 0. > p1 * q1 && 0. > p2 * q2 {
                 let (lat, side) = if q2.abs() > p2.abs() {
                     (p2.abs(), 7)
@@ -2266,6 +2273,33 @@ fn contact_classify(own: &Other, rec: &Other, margin: f32) -> Option<u8> {
         },
         [(t, _), ..] => t,
     })
+}
+
+/// Contact reaction 0x789950 of the shared race drive 0x797B50, for the first
+/// car of the contact list: (follow it at [`CONTACT_FOLLOW_DISTANCE`], sideways
+/// shift of the requested offset). A front corner in contact (1, 2) follows and
+/// steers away, a side (7, 8) steers away only, a nose (5) follows only. Rear
+/// contacts (3, 4, 6) do nothing: the car behind reacts.
+fn contact_reaction(own: &Other, speed: f32, other: &Other, kind: u8) -> (bool, f32) {
+    match kind {
+        1 if speed > SLOW_SPEED => (true, CONTACT_NUDGE),
+        2 if speed > SLOW_SPEED => (true, -CONTACT_NUDGE),
+        7 => (false, CONTACT_NUDGE),
+        8 => (false, -CONTACT_NUDGE),
+        5 => {
+            let velocity = |o: &Other| [o.velocity[0], o.velocity[1], o.velocity[2]];
+            let v = velocity(other);
+            let relative = sub(velocity(own), v);
+            // A car sliding sideways across our nose is not followed.
+            let along = dot3(normalize(v), other.forward).abs();
+            let slide = along.min(1.).acos().to_degrees();
+            (
+                dot3(relative, relative).sqrt() > SLOW_SPEED && slide <= CONTACT_FOLLOW_ANGLE,
+                0.,
+            )
+        }
+        _ => (false, 0.),
+    }
 }
 
 /// One path-obstacle entry (0x30 bytes in the original): relative velocity
@@ -4672,6 +4706,19 @@ impl AiDriver {
             request.full_brake = true;
             request.no_steer = true;
         }
+        // Its contact reaction 0x789950, whatever the behaviour asked for: the
+        // shift goes through 0x77BCB0, which also takes the track limits.
+        if let Some((r, kind)) = contact {
+            let (follow, shift) = contact_reaction(&own, speed, &r, kind);
+            if follow {
+                request.follow = Some((r, CONTACT_FOLLOW_DISTANCE));
+            }
+            if shift != 0. {
+                request.desired_offset += shift;
+                request.merge = rs.contact_merge;
+                request.track_limits = true;
+            }
+        }
         // A driver's first tick (0x7978D0 with no previous behaviour: request
         // +0xAE, and 0x797B50 calls 0x7765B0) starts on the car's own offset
         // whatever the behaviour asks for. [I] The port's first tick is the one
@@ -7064,7 +7111,7 @@ mod tests {
         assert_eq!(scan.list.len(), 1);
         // The car beside us: our front-left corner in its box and its rear
         // corner in ours, refined by the length ratio to type 8.
-        assert_eq!(scan.contacts, vec![(1, 8)]);
+        assert_eq!(scan.contacts, vec![(1, 7)]);
     }
 
     #[test]
@@ -7114,6 +7161,42 @@ mod tests {
     }
 
     #[test]
+    fn contact_reaction_steers_away_and_follows_at_the_front() {
+        let car = |v: [f32; 3]| Other {
+            id: 1,
+            position: [0.; 3],
+            velocity: [v[0], v[1], v[2], 0.],
+            forward: [0., 0., 1.],
+            left: [1., 0., 0.],
+            extents: Extents {
+                half_width: 0.9,
+                front: 2.24,
+                rear: -2.24,
+            },
+            human: false,
+            traffic: false,
+        };
+        let own = car([0., 0., 40.]);
+        let react = |speed, v, kind| contact_reaction(&own, speed, &car(v), kind);
+        let same = [0., 0., 39.];
+        // Offsets grow to the right: a car on our left (1, 7) moves us right.
+        assert_eq!(react(40., same, 1), (true, 5.));
+        assert_eq!(react(40., same, 2), (true, -5.));
+        assert_eq!(react(3., same, 1), (false, 0.));
+        assert_eq!(react(3., same, 7), (false, 5.));
+        assert_eq!(react(40., same, 8), (false, -5.));
+        for kind in [3, 4, 6] {
+            assert_eq!(react(40., same, kind), (false, 0.));
+        }
+        // Nose contact: only when closing by more than 3 m/s on a car that
+        // does not slide sideways; a car at rest counts.
+        assert_eq!(react(40., same, 5), (false, 0.));
+        assert_eq!(react(40., [0., 0., 30.], 5), (true, 0.));
+        assert_eq!(react(40., [30., 0., 5.], 5), (false, 0.));
+        assert_eq!(react(40., [0.; 3], 5), (true, 0.));
+    }
+
+    #[test]
     fn contact_classify_corners_and_faces() {
         let car = |position: [f32; 3], forward: [f32; 3]| Other {
             id: 1,
@@ -7137,16 +7220,24 @@ mod tests {
             contact_classify(&own, &car([0.3, 0., 4.5], [0., 0., 1.]), 0.1),
             Some(1 | 2 | 5)
         ));
-        // Nose of a car from our right (-X) into our side: right face.
-        assert_eq!(
-            contact_classify(&own, &car([-2.5, 0., 0.], [1., 0., 0.]), 0.1),
-            Some(7)
-        );
-        // Same from our left: left face.
+        // Nose of a car from our left (+X) into our side: left face.
         assert_eq!(
             contact_classify(&own, &car([2.5, 0., 0.], [-1., 0., 0.]), 0.1),
+            Some(7)
+        );
+        // Same from our right: right face.
+        assert_eq!(
+            contact_classify(&own, &car([-2.5, 0., 0.], [1., 0., 0.]), 0.1),
             Some(8)
         );
+        // Side by side, the other car half a length ahead: our front corner on
+        // its side (1 left, 2 right), and its rear corner for the car ahead.
+        for (x, front, rear) in [(1.9, 1, 3), (-1.9, 2, 4)] {
+            let ahead = car([x, 0., 3.4], [0., 0., 1.]);
+            assert_eq!(contact_classify(&own, &ahead, 0.1), Some(front));
+            let behind = car([x, 0., -3.4], [0., 0., 1.]);
+            assert_eq!(contact_classify(&own, &behind, 0.1), Some(rear));
+        }
         assert_eq!(
             contact_classify(&own, &car([10., 0., 0.], [0., 0., 1.]), 0.1),
             None

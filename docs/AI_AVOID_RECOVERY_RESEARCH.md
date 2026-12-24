@@ -469,14 +469,18 @@ Static analysis (decompile and xrefs on the master project); grid.exe was not ru
 The list is filled geometrically by the scan (0x783B20 → 0x7A45D0 [I that 0x7A45D0 pushes]):
 - The own box comes from 0x77B400 and the other box from 0x77F9F0. Both are inflated by a
   margin and flattened to xz.
-- Corner order: 0 front-right, 1 front-left, 2 rear-right, 3 rear-left (front/rear points
-  ± right·(halfW + margin), front/rear ± forward·margin).
+- Corner order: 0 front-left, 1 front-right, 2 rear-left, 3 rear-right (front/rear points
+  ± axis·(halfW + margin), front/rear ± forward·margin). The axis is own +0x50 / record +0x40,
+  the heading turned towards +X, which is the car's left [O: all 30,140 samples of a recorded race].
 - Types:
   - **1–4**: own corner k is inside the other box;
   - otherwise one of the other car's corners is inside our box, classified by our nearest
-    face: **5 front, 6 rear, 7 right, 8 left**;
+    face: **5 front, 6 rear, 7 left, 8 right**;
   - two-corner cases are refined with 0.33/0.35/0.45 length-ratio thresholds.
-- "Right" is the own +0x50 axis [I naming].
+- [O] In a recorded Milan race the touching car lies on the +0x50 side for types 1, 3 and 7 and on
+  the other side for 2, 4 and 8 (511 of 517 samples). Until F1756 the port and this section
+  had the two sides swapped.
+- The shared drive reacts to this test: AI_OVERTAKING_RESEARCH.md §8.5.
 
 ### 3.6 Others [V]
 
@@ -615,8 +619,8 @@ obstruction contact) or something higher wins.
 
 ### 4.2 recover_tbone (vtable 0xCF8F4C) [V]
 
-- **Score 0x78ACC0**: if contacted_vehicle fired with type ∈ {**1, 2, 5**} (front-right
-  corner, front-left corner, front face).
+- **Score 0x78ACC0**: if contacted_vehicle fired with type ∈ {**1, 2, 5**} (front-left
+  corner, front-right corner, front face).
   - Let `θ = acos(dot(own.fwd, r.fwd))` in degrees, `rel = |own.vel − r.vel|` and
     `vo = |r.vel|`.
   - The score is 18 and **+0x34 = 1.0 s** when any of these hold:

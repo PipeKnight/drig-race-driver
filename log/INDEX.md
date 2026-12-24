@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1756](F1756.md) | 2026-12-23 | Rivals steer away from a car they touch |
 | [F1755](F1755.md) | 2026-12-24 | Filter the daylight sky by the amount of light change |
 | [F1754](F1754.md) | 2026-12-24 | Row 412: the lamp replay reuses the crowd pass's two-sample layer |
 | [F1753](F1753.md) | 2026-12-24 | The first lap counts from GO and the start lights last two seconds |
