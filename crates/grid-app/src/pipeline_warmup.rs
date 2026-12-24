@@ -34,11 +34,21 @@ use bevy::render::{render_resource::PipelineCache, Render, RenderApp, RenderSyst
 use bevy::shader::ShaderDefVal;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Frames without a new or waiting pipeline that end a phase.
 const QUIET_FRAMES: u32 = 8;
-/// Stop waiting for pipelines after this many frames, even if they keep coming.
-const MAX_FRAMES: u32 = 900;
+/// Without a finished pipeline for this long, the ones still waiting count as
+/// never finishing (a missing shader import) and no longer hold the cover.
+const STALLED: Duration = Duration::from_secs(30);
+/// The cover lifts after this long even if pipelines keep coming.
+const LIMIT: Duration = Duration::from_secs(600);
+/// A frame counts at most this much towards [`STALLED`] and [`LIMIT`]: a PC
+/// that slept or a driver that blocked a frame is not a stalled cache.
+const LONGEST_FRAME: Duration = Duration::from_secs(1);
+/// A warm-up that still compiles after this long tells how far it is
+/// ([`Warmup::compiling`]): "Loading" alone looks like a hang.
+const TELL_AFTER: Duration = Duration::from_secs(5);
 /// Milliseconds the render thread pauses after a covered frame while
 /// pipelines compile (`GRID_WARMUP_YIELD_MS`, 0 = off). Rendering under the
 /// cover slowed the background compiles about five times (item 6: the water
@@ -50,8 +60,8 @@ const YIELD_MS: u64 = 20;
 /// The pause after a frame: only under the cover and while a pipeline is
 /// still compiling, so play and offscreen captures with synchronous
 /// compilation never wait.
-fn compile_yield(covered: bool, waiting: bool, ms: u64) -> Option<std::time::Duration> {
-    (covered && waiting && ms > 0).then(|| std::time::Duration::from_millis(ms))
+fn compile_yield(covered: bool, waiting: bool, ms: u64) -> Option<Duration> {
+    (covered && waiting && ms > 0).then(|| Duration::from_millis(ms))
 }
 
 fn env_on(name: &str) -> bool {
@@ -63,11 +73,69 @@ pub fn capture_async() -> bool {
     env_on("GRID_CAPTURE_ASYNC_PIPELINES")
 }
 
-/// Fixed steps the race start waits for the warm-up at most (180 s at 60 Hz).
-/// The warm-up bounds itself ([`MAX_FRAMES`]); this only guards a warm-up that
+/// What the pipeline cache has done since the cover went up. The warm-up is
+/// bounded by progress, not by frames or time: with an empty driver cache on a
+/// loaded PC 900 frames passed with half of the pipelines still compiling, and
+/// the race ran without its track for 70 s (row 622).
+#[derive(Default)]
+struct Progress {
+    total: usize,
+    waiting: usize,
+    finished: usize,
+    /// The warm-up was still compiling after [`TELL_AFTER`].
+    slow: bool,
+    /// Waiting pipelines that count as never finishing.
+    hopeless: usize,
+    /// Frames in a row without a new or waiting pipeline.
+    quiet: u32,
+    /// Time since a pipeline last finished while others wait.
+    idle: Duration,
+    /// Time since the cover went up.
+    covered: Duration,
+}
+
+impl Progress {
+    /// Counts one frame that took `dt`. Returns true when it gives up on the
+    /// pipelines that still wait.
+    fn frame(&mut self, waiting: usize, total: usize, dt: Duration) -> bool {
+        let dt = dt.min(LONGEST_FRAME);
+        self.covered += dt;
+        self.hopeless = self.hopeless.min(waiting);
+        let finished = total.saturating_sub(waiting);
+        self.idle = if finished != self.finished || waiting <= self.hopeless { Duration::ZERO } else { self.idle + dt };
+        self.finished = finished;
+        self.waiting = waiting;
+        self.slow |= self.covered >= TELL_AFTER && waiting > self.hopeless;
+        let stalled = self.idle >= STALLED;
+        if stalled {
+            self.hopeless = waiting;
+            self.idle = Duration::ZERO;
+        }
+        if waiting <= self.hopeless && total == self.total {
+            self.quiet += 1;
+        } else {
+            self.quiet = 0;
+            self.total = total;
+        }
+        stalled
+    }
+
+    /// The limit was reached: nothing holds the cover any more.
+    fn over(&self) -> bool {
+        self.covered >= LIMIT
+    }
+
+    /// A phase may end, now or after `more` further quiet frames.
+    fn settled(&self, more: u32) -> bool {
+        self.quiet + more >= QUIET_FRAMES || self.over()
+    }
+}
+
+/// Fixed steps the race start waits for the warm-up at most (over 10 minutes).
+/// The warm-up bounds itself ([`LIMIT`]); this only guards a warm-up that
 /// never ends. 30 s was too short: from an empty driver cache Le Mans 24 took
 /// 66 s, and the countdown and the first 26 s of the race ran under the cover.
-const START_HOLD_LIMIT: u32 = 10_800;
+const START_HOLD_LIMIT: u32 = 40_000;
 
 /// Window runs: the first drive tick, and with it the countdown, waits until
 /// the warm-up is done, so a slow PC never compiles the warm-up's pipelines
@@ -213,8 +281,7 @@ pub(crate) struct AdvanceWarmup;
 pub struct Warmup {
     phase: Phase,
     frames: u32,
-    quiet: u32,
-    total: usize,
+    progress: Progress,
     /// Keep a static front-end panel visible and interactive over the covered world.
     show_menu: bool,
     cover: Option<Entity>,
@@ -224,9 +291,11 @@ pub struct Warmup {
     /// last gave them (restored at the end).
     shown: HashMap<Entity, Visibility>,
     /// When the cover went up (`ms=` in the phase lines).
-    started: Option<std::time::Instant>,
-    /// Time under the cover while the frame cap still bounds the warm-up.
-    bounded: std::time::Duration,
+    started: Option<Instant>,
+    /// When the last frame was counted.
+    last: Option<Instant>,
+    /// Time under the cover until [`LIMIT`].
+    bounded: Duration,
 }
 
 impl Warmup {
@@ -261,18 +330,30 @@ impl Warmup {
         self.phase == Phase::Restore
     }
 
-    /// Wall time the warm-up spent under the cover within its frame cap.
-    /// Capture budgets leave it out (row 350): the cap, not the clock, bounds
-    /// that part, and on a loaded machine its 900 frames can take minutes.
-    pub fn bounded(&self) -> std::time::Duration {
+    /// Wall time the warm-up spent under the cover within its own bounds.
+    /// Capture budgets leave it out (row 350): it ends by itself when no
+    /// pipeline finishes any more, and on a loaded machine it can take minutes.
+    pub fn bounded(&self) -> Duration {
         self.bounded
     }
 
+    /// A slow warm-up in its first phase.
+    #[cfg(test)]
+    pub(crate) fn slow(finished: usize, waiting: usize) -> Self {
+        Self { phase: Phase::Plain, progress: Progress { slow: true, finished, waiting, ..default() }, ..default() }
+    }
+
+    /// Finished and requested pipelines of a warm-up that takes long, until the
+    /// cover lifts; `None` for a quick start. Later phases request more.
+    pub fn compiling(&self) -> Option<(usize, usize)> {
+        let Progress { slow, finished, waiting, .. } = self.progress;
+        (slow && !self.ready()).then_some((finished, finished + waiting))
+    }
+
     /// Read in Update: this frame's `step` lifts the cover if the frame
-    /// turns out quiet (or the frame limit is reached).
+    /// turns out quiet (or the limit is reached).
     pub fn finishing(&self) -> bool {
-        self.phase == Phase::Restore
-            && (self.quiet + 1 >= QUIET_FRAMES || self.frames >= MAX_FRAMES)
+        self.phase == Phase::Restore && self.progress.settled(1)
     }
 }
 
@@ -381,13 +462,13 @@ fn step(
         None => &mut no_specimens,
     };
     let (waiting, total) = (counters.0[0].load(Ordering::Relaxed), counters.0[1].load(Ordering::Relaxed));
-    if waiting == 0 && total == warm.total {
-        warm.quiet += 1;
-    } else {
-        warm.quiet = 0;
-        warm.total = total;
+    let now = Instant::now();
+    let dt = warm.last.filter(|_| warm.started.is_some()).map_or(Duration::ZERO, |last| now - last);
+    warm.last = Some(now);
+    if warm.progress.frame(waiting, total, dt) {
+        println!("pipeline_warmup event=stalled phase={:?} frame={} pipelines={total} waiting={waiting}", warm.phase, warm.frames);
     }
-    let next = warm.quiet >= QUIET_FRAMES || warm.frames >= MAX_FRAMES;
+    let next = warm.progress.settled(0);
     let before = warm.phase;
     match warm.phase {
         Phase::Scene => {
@@ -478,7 +559,7 @@ fn step(
                     // Exercise those with normal culling, then restore the real
                     // camera before captures, the countdown and the first tick.
                     warm.phase = if cfg!(target_os = "macos") && cockpit.is_some()
-                        && !warm.show_menu && warm.frames < MAX_FRAMES
+                        && !warm.show_menu && !warm.progress.over()
                     {
                         Phase::Cockpit
                     } else {
@@ -540,18 +621,18 @@ fn step(
     }
     warm.frames += 1;
     if warm.phase != Phase::Done
-        && warm.frames <= MAX_FRAMES
+        && !warm.progress.over()
         && let Some(started) = warm.started
     {
         warm.bounded = started.elapsed();
     }
     if warm.phase != before {
-        warm.quiet = 0;
+        warm.progress.quiet = 0;
         let covered = !matches!(warm.phase, Phase::Scene | Phase::Done);
         counters.0[2].store(usize::from(covered), Ordering::Relaxed);
-        let started = *warm.started.get_or_insert_with(std::time::Instant::now);
+        let started = *warm.started.get_or_insert(now);
         println!(
-            "pipeline_warmup phase={:?} frame={} pipelines={total} ms={}",
+            "pipeline_warmup phase={:?} frame={} pipelines={total} ms={} waiting={waiting}",
             warm.phase,
             warm.frames,
             started.elapsed().as_millis()
@@ -924,7 +1005,7 @@ mod tests {
 
     #[test]
     fn render_thread_yields_only_under_the_cover_while_pipelines_compile() {
-        let pause = std::time::Duration::from_millis(YIELD_MS);
+        let pause = Duration::from_millis(YIELD_MS);
         assert_eq!(compile_yield(true, true, YIELD_MS), Some(pause));
         assert_eq!(compile_yield(true, false, YIELD_MS), None, "nothing compiling");
         assert_eq!(compile_yield(false, true, YIELD_MS), None, "cover lifted: play never waits");
@@ -1129,26 +1210,93 @@ mod tests {
     }
 
     #[test]
-    fn capture_budget_leaves_out_only_the_capped_warm_up() {
+    fn a_slow_cache_keeps_the_cover_and_a_stuck_pipeline_holds_it_once() {
+        // Row 622: 525 pipelines, one finished every other frame of 0.12 s.
+        let (total, dt) = (525, Duration::from_millis(120));
+        let mut p = Progress::default();
+        for frame in 0..2 * total {
+            assert!(!p.frame(total - frame / 2, total, dt));
+            assert!(!p.settled(1), "frame {frame}: pipelines still compile");
+        }
+        assert!(p.covered > Duration::from_secs(120));
+        for _ in 0..QUIET_FRAMES {
+            p.frame(0, total, dt);
+        }
+        assert!(p.settled(0));
+
+        // It says how far it is after 5 s, and only while pipelines are missing.
+        let mut warm = Warmup { phase: Phase::Plain, ..default() };
+        for frame in 0..100 {
+            assert_eq!(warm.compiling().is_some(), Duration::from_millis(120) * frame >= TELL_AFTER, "frame {frame}");
+            warm.progress.frame(300 - frame as usize, 312, dt);
+        }
+        assert_eq!(warm.compiling(), Some((111, 312)));
+        warm.progress.frame(0, 312, dt);
+        assert_eq!(warm.compiling(), Some((312, 312)), "it stays until the cover lifts");
+        warm.phase = Phase::Done;
+        assert_eq!(warm.compiling(), None);
+        let mut warm = Warmup { phase: Phase::Plain, ..default() };
+        for _ in 0..100 {
+            warm.progress.frame(0, 312, dt);
+        }
+        assert_eq!(warm.compiling(), None, "a long start with nothing to compile looks as before");
+
+        // Two pipelines never finish: one wait, then they no longer count.
+        let mut p = Progress::default();
+        let stalled = |p: &mut Progress, waiting, total| (0..1000).find(|_| p.frame(waiting, total, dt));
+        assert_eq!(stalled(&mut p, 2, 30), Some(250), "30 s after the last one finished");
+        for _ in 0..QUIET_FRAMES {
+            assert!(!p.frame(2, 30, dt));
+        }
+        assert!(p.settled(0));
+        // The next phase's new pipelines count again, the stuck two do not.
+        p.quiet = 0;
+        for waiting in (3..=12).rev() {
+            assert!(!p.frame(waiting, 40, dt));
+            assert_eq!(p.quiet, 0);
+        }
+        for _ in 0..QUIET_FRAMES {
+            assert!(!p.frame(2, 40, dt));
+        }
+        assert!(p.settled(0));
+
+        // A blocked frame or a sleeping PC is not a stall.
+        let mut p = Progress::default();
+        p.frame(5, 9, dt);
+        assert!(!p.frame(5, 9, Duration::from_secs(3600)));
+        assert!(!p.over());
+        // Pipelines that never stop coming: the limit ends it.
+        let mut p = Progress::default();
+        let frames = (1..20_000).find(|&n| {
+            p.frame(0, n, dt);
+            p.settled(0)
+        });
+        assert_eq!(frames, Some(5000), "600 s");
+    }
+
+    #[test]
+    fn capture_budget_leaves_out_only_the_bounded_warm_up() {
         // Row 350: a pipeline that never compiles keeps the cache busy.
         let counters = Counters::default();
         counters.0[0].store(1, Ordering::Relaxed);
-        let ago = |secs| std::time::Instant::now() - std::time::Duration::from_secs(secs);
+        let ago = |secs| Instant::now() - Duration::from_secs(secs);
+        let nearly = Progress { covered: LIMIT - Duration::from_millis(500), ..default() };
         let mut app = App::new();
         app.insert_resource(counters)
-            .insert_resource(Warmup { phase: Phase::Plain, frames: MAX_FRAMES - 2, started: Some(ago(5)), ..default() })
+            .insert_resource(Warmup { phase: Phase::Plain, progress: nearly, started: Some(ago(5)), ..default() })
             .add_systems(PostUpdate, step);
         let frame = |app: &mut App| app.world_mut().run_schedule(PostUpdate);
         let bounded = |app: &App| app.world().resource::<Warmup>().bounded();
         frame(&mut app);
+        assert!(bounded(&app) >= Duration::from_secs(5), "within its bounds the warm-up is left out");
+        assert_eq!(app.world().resource::<Warmup>().phase, Phase::Plain);
+        app.world_mut().resource_mut::<Warmup>().last = Some(ago(1));
         frame(&mut app);
-        assert!(bounded(&app) >= std::time::Duration::from_secs(5), "under the cap the warm-up is left out");
-        frame(&mut app);
-        assert_eq!(app.world().resource::<Warmup>().phase, Phase::Dither, "the cap ends the phase");
+        assert_eq!(app.world().resource::<Warmup>().phase, Phase::Dither, "the limit ends the phase");
         let capped = bounded(&app);
         app.world_mut().resource_mut::<Warmup>().started = Some(ago(60));
         frame(&mut app);
-        assert_eq!(bounded(&app), capped, "past the cap the capture clock counts again");
+        assert_eq!(bounded(&app), capped, "past the limit the capture clock counts again");
     }
 
     #[test]
@@ -1165,7 +1313,7 @@ mod tests {
             app.insert_resource(Counters::default())
                 .insert_resource(Warmup {
                     phase: Phase::Restore,
-                    frames: MAX_FRAMES,
+                    progress: Progress { covered: LIMIT, ..default() },
                     cover: Some(cover),
                     ..default()
                 })
@@ -1226,7 +1374,7 @@ mod tests {
         app.insert_resource(Counters::default())
             .insert_resource(Warmup {
                 phase: Phase::Restore,
-                quiet: QUIET_FRAMES - 1,
+                progress: Progress { quiet: QUIET_FRAMES - 1, ..default() },
                 cover: Some(cover),
                 ..default()
             })
@@ -1265,7 +1413,7 @@ mod tests {
         app.insert_resource(Counters::default())
             .insert_resource(Warmup {
                 phase: Phase::Restore,
-                quiet: QUIET_FRAMES - 1,
+                progress: Progress { quiet: QUIET_FRAMES - 1, ..default() },
                 cover: Some(cover),
                 ..default()
             })

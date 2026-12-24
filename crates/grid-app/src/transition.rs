@@ -214,6 +214,9 @@ struct LoadingText(String);
 pub(crate) struct Overlay;
 #[derive(Component)]
 struct Loading;
+/// The line under "Loading" while a first start compiles for long.
+#[derive(Component)]
+struct Preparing;
 #[derive(Component)]
 struct Circle;
 /// The loading ring's texture, redrawn each frame while loading.
@@ -330,7 +333,7 @@ pub fn install(app: &mut App, loading: &str, start: Start) {
             Update,
             (
                 advance.before(crate::replay::control).before(crate::post_race::update),
-                (spawn, present.after(crate::post_race::update).after(crate::replay::control)).chain(),
+                (spawn, present.after(crate::post_race::update).after(crate::replay::control), preparing).chain(),
             ).chain(),
         );
     add_window_show(app);
@@ -647,7 +650,38 @@ fn spawn(
         .spawn((Overlay, crate::text_layers::TextLayer::Over, fade_layer(camera, 1.)))
         .with_children(|screen| {
             loading_row(screen, text.0.clone(), ring, (Loading, Visibility::Hidden));
+            // AUTHORED, not in the original: it has no slow first start.
+            screen.spawn((
+                Preparing,
+                Text::default(),
+                TextFont { font_size: FontSize::Px(14.), ..default() },
+                TextColor(Color::srgb(0.6, 0.62, 0.65)),
+                Node {
+                    position_type: PositionType::Absolute,
+                    right: px(56.),
+                    bottom: px(20.),
+                    ..default()
+                },
+            ));
         });
+}
+
+/// Tells how far a slow warm-up is (`pipeline_warmup::Warmup::compiling`).
+fn preparing(
+    fade: Res<Fade>,
+    warmup: Option<Res<crate::pipeline_warmup::Warmup>>,
+    mut line: Query<&mut Text, With<Preparing>>,
+) {
+    let text = warmup
+        .filter(|_| fade.loading)
+        .and_then(|warmup| warmup.compiling())
+        .map(|(finished, all)| format!("Preparing graphics for the first start: {finished} of {all}"))
+        .unwrap_or_default();
+    for mut line in &mut line {
+        if line.0 != text {
+            line.0.clone_from(&text);
+        }
+    }
 }
 
 pub(crate) fn fade_layer(camera: Entity, alpha: f32) -> impl Bundle {
@@ -1133,6 +1167,25 @@ fn parse_go(text: &str) -> Option<(i32, Option<String>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A slow first start tells how far it is, only while "Loading" shows.
+    #[test]
+    fn a_slow_first_start_shows_its_progress_under_loading() {
+        let mut app = App::new();
+        app.insert_resource(Fade::black(Some(Start::Race))).add_systems(Update, preparing);
+        let line = app.world_mut().spawn((Preparing, Text::default())).id();
+        let shown = |app: &mut App| {
+            app.update();
+            app.world().get::<Text>(line).unwrap().0.clone()
+        };
+        assert_eq!(shown(&mut app), "", "no warm-up");
+        app.insert_resource(crate::pipeline_warmup::Warmup::default());
+        assert_eq!(shown(&mut app), "", "a quick start looks as before");
+        app.insert_resource(crate::pipeline_warmup::Warmup::slow(312, 272));
+        assert_eq!(shown(&mut app), "Preparing graphics for the first start: 312 of 584");
+        app.world_mut().resource_mut::<Fade>().loading = false;
+        assert_eq!(shown(&mut app), "");
+    }
 
     /// Every `Last` system, bevy_winit's `changed_windows` among them, sees
     /// the window shown on the frame `handoff_ready` shows it (F773: in Last

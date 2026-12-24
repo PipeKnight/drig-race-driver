@@ -54,25 +54,42 @@ process; Android relaunches the activity). From the first frame with a viewer ca
 4. Quiet again: everything is undone. Ranges the warm-up added are removed unless a fade replaced
    them. Each shown entity gets back the visibility its own system last set: a change by another
    system during the warm-up is recorded through change detection.
-5. Quiet a third time (the removed ranges re-specialize): the cover lifts. After 900 frames it
-   lifts regardless.
+5. Quiet a third time (the removed ranges re-specialize): the cover lifts.
 
-A pipeline that can never compile keeps the cache from going quiet, so the warm-up runs to its
-900-frame cap. Before row 350 this happened in every scene without cars (the render smoke, the
+**What bounds it (row 622, Fnew-the-warm-up-waits-as-long-as-pip-ab3f).** Progress, not frames: the cover stays as long as pipelines finish. When none
+has finished for 30 s while some wait, those count as never finishing and no longer hold any
+phase (`pipeline_warmup event=stalled … waiting=N`); pipelines requested later still do. A last limit
+of 10 minutes ends a warm-up whose pipelines never stop coming. A frame counts at most 1 s towards
+both, so a blocked frame or a sleeping PC is not a stall. Until then the bound was 900 frames: on a
+loaded PC with an empty driver cache they passed in 112 s with pipelines still compiling, and the
+race ran for 70 s without its track. Repeated on one processor core: 73 of 467 waiting at the lift,
+the last one ready 1,002 frames later.
+
+A warm-up that still compiles after 5 s says how far it is, in a line under "Loading" (`Warmup::compiling`,
+`transition::preparing`: "Preparing graphics for the first start: 312 of 584"; the total grows when a later
+phase requests more). Quicker starts look as before. The line is DRIG's own: the original has no bar or
+counter there, only the text and the turning circle.
+
+Open (row new-brown-window-at-a-slow-first-sta-44a0): on a slow first start the window shows the bare clear colour before
+the cover, for about 85 s of 254. `upscaling` clears the window while its blit pipeline is missing.
+`block_on_render_pipeline` should prevent that, but when the shader is not loaded in the first frame it
+returns with an error, and the pipeline is queued again among the scene's, which have no order.
+
+A pipeline that can never compile keeps the cache from going quiet, so such a warm-up lasts 30 s longer. Before row 350 this happened in every scene without cars (the render smoke, the
 scene viewer): the crowd pair passes (`crowd_pairs.wgsl`) import
 `grid_app::encoded_lamp_attachments`, which was registered only by the car lamp, decal and
 windscreen installers, and their two pipelines stayed waiting for the whole run. Every shader
 that imports that module now registers it itself (`encoded_lamp_owner::register_attachments`).
-Offscreen capture budgets leave out the warm-up time spent within the frame cap
-(`Warmup::bounded`): there the cap, not the clock, bounds the run, while time after the cap
+Offscreen capture budgets leave out the warm-up time up to the 10 minutes
+(`Warmup::bounded`): there the warm-up bounds itself, while time after the limit
 counts again and a hang that stops frames meets the caller's own deadline.
 
 The main world reads the render world's cache through a shared counter (`count` in
 `RenderSystems::Cleanup`). `GRID_PIPELINE_WARMUP=0` skips the warm-up (comparison runs).
 
 In window runs the race start waits for the warm-up: the first drive tick, and with it the
-countdown, runs only once the phase is Done (`StartHold`, F889, at most 10800 fixed steps, 180 s; it was 1800 until a cold
-driver cache made Le Mans 24 hit it, F1446), so a slow PC
+countdown, runs only once the phase is Done (`StartHold`, F889, at most 40,000 fixed steps, just over the 10 minutes; it was 1800 until a cold
+driver cache made Le Mans 24 hit it, F1446, then 10,800), so a slow PC
 never compiles warm-up pipelines after GO. Before, the countdown started at once and its first
 seconds passed under the cover; in a slow derby trace run the warm-up ended after GO (F884). One
 line `drive_start_hold event=released held_steps=N reason=warmup_done|limit|ticking` is logged.
