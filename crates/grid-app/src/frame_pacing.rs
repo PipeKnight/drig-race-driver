@@ -205,6 +205,31 @@ fn presented(drawn: Option<Res<Drawn>>) {
     }
 }
 
+/// The clock of `menu_presses` and `window_shots`: real time by default. With
+/// `GRID_SCRIPT_CLOCK=ready` it runs only while the player could act, not
+/// under a loading cover or a fade, and at most 50 ms a frame, so that a slow
+/// machine neither loses a key nor photographs a loading screen.
+#[derive(Resource, Default)]
+pub(crate) struct ScriptClock(pub f32);
+
+fn ready_only() -> bool {
+    static READY: OnceLock<bool> = OnceLock::new();
+    *READY.get_or_init(|| crate::dev::var("GRID_SCRIPT_CLOCK").is_ok_and(|v| v == "ready"))
+}
+
+fn script_clock(
+    mut clock: ResMut<ScriptClock>,
+    time: Res<Time<Real>>,
+    fade: Option<Res<crate::transition::Fade>>,
+    warmup: Option<Res<crate::pipeline_warmup::Warmup>>,
+) {
+    if !ready_only() {
+        clock.0 = time.elapsed_secs();
+    } else if !fade.is_some_and(|f| f.loading || f.alpha() > 0.) && !warmup.is_some_and(|w| w.covers_menu()) {
+        clock.0 += time.delta_secs().min(0.05);
+    }
+}
+
 /// `window_shots` alone, for the front-end screens (event menu, career).
 pub(crate) fn install_window_shots(app: &mut App) {
     install_window_shots_as(app, "");
@@ -214,9 +239,15 @@ pub(crate) fn install_window_shots(app: &mut App) {
 /// screen's of the same time: `window-shot-<screen>-<t>.png`.
 pub(crate) fn install_window_shots_as(app: &mut App, screen: &'static str) {
     if !crate::settings::diagnostics().window_shots.is_empty() {
+        app.init_resource::<ScriptClock>();
+        // The loading screen is an app of its own; its clock stands still.
+        if ready_only() && screen.starts_with("loading") {
+            return;
+        }
+        app.add_systems(PreUpdate, script_clock.before(bevy::input::InputSystems));
         app.add_systems(
             Last,
-            move |commands: Commands, time: Res<Time<Real>>, next: Local<usize>, fade: Option<Res<crate::transition::Fade>>| {
+            move |commands: Commands, time: Res<ScriptClock>, next: Local<usize>, fade: Option<Res<crate::transition::Fade>>| {
                 let covered = fade.is_some_and(|f| f.loading || f.alpha() > 0.);
                 window_shots(screen, commands, time, next, covered)
             },
@@ -224,10 +255,10 @@ pub(crate) fn install_window_shots_as(app: &mut App, screen: &'static str) {
     }
 }
 
-fn window_shots(screen: &str, mut commands: Commands, time: Res<Time<Real>>, mut next: Local<usize>, covered: bool) {
+fn window_shots(screen: &str, mut commands: Commands, clock: Res<ScriptClock>, mut next: Local<usize>, covered: bool) {
     use bevy::render::view::screenshot::{save_to_disk, Screenshot};
     while let Some(&at) = crate::settings::diagnostics().window_shots.get(*next)
-        && time.elapsed_secs() >= at
+        && clock.0 >= at
     {
         let name = if screen.is_empty() { String::new() } else { format!("{screen}-") };
         let path = crate::settings::data_dir().join(format!("window-shot-{name}{at:05.1}.png"));

@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1790](F1790.md) | 2026-12-24 | Damage icons beside the dial, and a phone's own hints in the pause menu |
 | [F1789](F1789.md) | 2026-12-24 | The original at 1280x720 and 2560x1440 for comparisons |
 | [F1788](F1788.md) | 2026-12-24 | San Francisco traffic against seven recordings: no difference proven |
 | [F1787](F1787.md) | 2026-12-24 | Publish DRIG v0.1.4, the Christmas release |

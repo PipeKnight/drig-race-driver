@@ -122,9 +122,11 @@ no reference to it was found. The other level readers are car presentation: engi
 AUDIO_RESEARCH.md §54), brake
 glow (453A70), a total-damage percentage (424650) and the network sync packer (91D4B0).
 
-Port: `mechanical_damage::indicators` (unit-tested) and grid-app `damage_hud`. AUTHORED presentation:
-a panel with the eight labels coloured by stage (yellow, orange, red), hidden while no icon is lit;
-the original dial geometry and animation are not reproduced.
+Port: `mechanical_damage::indicators` (unit-tested); grid-app `race_osd` sets the original's icons beside
+the dial. [D] The name table at 0xE4EDBC binds the eight values to the animations `engine`, `gears`,
+`steering`, `suspension`, `wheel_3`, `wheel_4`, `wheel_1`, `wheel_2` of `Osd/dial2.pssg`; each runs from
+0 to 1 s: clear, yellow at 1/3, red at 1. [I] The stage is the animation's time. Only where that OSD is
+off or cannot be read, `damage_hud` shows an AUTHORED panel with the eight labels coloured by stage.
 
 ## 5. Detached parts and driving (F339)
 

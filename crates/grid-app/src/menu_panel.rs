@@ -737,11 +737,20 @@ pub struct Painter<'w, 's> {
     nodes: Nodes<'w, 's>,
     fonts: Option<Res<'w, crate::front_font::FrontFonts>>,
     art: Option<Res<'w, ButtonArt>>,
+    touch: Option<Res<'w, crate::touch_controls::Mobile>>,
 }
 
 impl Painter<'_, '_> {
     /// Shows `page` on `owner`'s panel, or hides the panel.
-    pub fn show(&mut self, owner: Owner, page: Option<Page>, device: MenuDevice) {
+    pub fn show(&mut self, owner: Owner, mut page: Option<Page>, device: MenuDevice) {
+        // The touch buttons at the screen's edges show their own signs; what
+        // is left has no other button than the prompt itself.
+        if device == MenuDevice::Touch
+            && self.touch.is_some()
+            && let Some(page) = &mut page
+        {
+            page.prompts.retain(|p| matches!(p.key, Key::Button3 | Key::Button4));
+        }
         let want = if page.is_some() { Visibility::Inherited } else { Visibility::Hidden };
         let mut spawned = false;
         let foot = page.as_ref().is_some_and(|p| p.foot);

@@ -3,7 +3,8 @@
 //! per-wheel states), driven by FUN_008EEF60 as ported in
 //! `grid_world::mechanical_damage::indicators`.
 //!
-//! AUTHORED presentation: the original animates icons of Osd/dial2.pssg; this
+//! The original's own icons beside the dial show them (`race_osd`). AUTHORED,
+//! only where that OSD is off or cannot be read: this
 //! panel shows the same eight inputs as text labels coloured by icon stage
 //! (0 hidden, 0.2 yellow, 0.7 orange, 1.0 red). The panel is hidden while no
 //! icon is lit, as the original's `anyDamageIndOn` reports, and whenever the
@@ -19,6 +20,9 @@ pub(crate) struct DamagePanel;
 struct DamageIcon(usize);
 
 pub(crate) fn install(app: &mut App) {
+    if app.world().contains_resource::<crate::osd_scene::Installed>() {
+        return;
+    }
     app.add_systems(Update, (spawn, arrange, update).chain());
 }
 

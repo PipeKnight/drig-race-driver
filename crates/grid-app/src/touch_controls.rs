@@ -616,7 +616,13 @@ pub fn install(app: &mut App, setup: Setup, pad_takeover: bool) {
             PreUpdate,
             update.after(InputSystems).before(crate::input::sample),
         )
-        .add_systems(Update, (ui_scale, spawn, present).chain());
+        .add_systems(Update, (ui_scale, spawn, present).chain())
+        // Until a key or a pad's button is used the menus are a phone's.
+        .add_systems(Startup, |actions: Option<ResMut<crate::input::Actions>>| {
+            if let Some(mut actions) = actions {
+                actions.point_menu(crate::input::MenuDevice::Touch);
+            }
+        });
     #[cfg(target_os = "android")]
     if matches!(setup.steering, Steering::Tilt(_)) {
         crate::android_sensor::install(app);

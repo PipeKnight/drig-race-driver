@@ -14,6 +14,7 @@
 //! animated `dial2.pssg` glyphs. The view is computed by pure functions
 //! ([`lap_info`], [`position`], [`dial`], [`WrongWay`]) so it can be tested.
 use crate::pause_menu::{Labels, PauseMenu};
+use grid_tools::source_vehicle::assists::mechanical_damage::indicators;
 use bevy::prelude::*;
 
 /// Marks that the original-layout HUD is installed; the text HUD then shows
@@ -785,6 +786,8 @@ pub struct HudView {
     pub gauge: Option<Dial>,
     pub throttle: f32,
     pub brake: f32,
+    /// Stages of the damage icons, in the order of `mechanical_damage::ICONS`.
+    pub damage: [f32; 8],
     pub odometer: f64,
     pub countdown: Option<String>,
     pub wrong_way: bool,
@@ -965,6 +968,7 @@ fn frame(
         gauge: Some(dial(word(0x1894), word(0x17a4))),
         throttle: controls.throttle,
         brake: controls.brake,
+        damage: indicators(&driving.runtime.state.car.owner.vehicle).map_or([0.; 8], |i| i.grades),
         odometer: state.odometer,
         countdown: if grid_presentation.is_some_and(|p| !p.lights()) { None } else { countdown },
         wrong_way: state.wrong_way.shown && !finished,

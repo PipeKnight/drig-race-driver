@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1790](log/F1790.md) | 2026-12-24 | Damage icons beside the dial, and a phone's own hints in the pause menu |
 | [F1789](log/F1789.md) | 2026-12-24 | The original at 1280x720 and 2560x1440 for comparisons |
 | [F1788](log/F1788.md) | 2026-12-24 | San Francisco traffic against seven recordings: no difference proven |
 | [F1787](log/F1787.md) | 2026-12-24 | Publish DRIG v0.1.4, the Christmas release |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1733](log/F1733.md) | 2026-12-23 | Row 553: GPU spans for the native thin companion passes |
 | [F1732](log/F1732.md) | 2026-12-23 | Rows 551 and 552: companion queue, sort and indirect drawing re-assessed after rows 462 and 550 |
 | [F1731](log/F1731.md) | 2026-12-23 | A docs-only push no longer throws away a passed push gate |
-| [F1730](log/F1730.md) | 2026-12-23 | Confirm Washington crowd jumps by shifting detail and fade distances separately |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

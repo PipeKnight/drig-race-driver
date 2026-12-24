@@ -658,7 +658,15 @@ fn dial(view: &HudView, osd: &mut Osd, driver: &mut Driver, dt: f32) {
             osd.seek(anim, a + (b - a) * value.clamp(0., 1.));
         }
     }
+    for (anim, stage) in DAMAGE.iter().zip(view.damage) {
+        osd.seek(anim, stage);
+    }
 }
+
+/// The animations of `object/dial_damage` in the order of the icon values
+/// [D: the name table at 0xE4EDBC]: at time 0 the icon is clear, then it
+/// turns from yellow to red at 1 s.
+const DAMAGE: [&str; 8] = ["engine", "gears", "steering", "suspension", "wheel_3", "wheel_4", "wheel_1", "wheel_2"];
 
 /// Per-track minimap camera values: database.bin `track` columns
 /// `minimap_zoom`, `minimap_dist_behind` and `minimap_dist_above` [D], which

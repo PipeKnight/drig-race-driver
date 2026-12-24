@@ -709,7 +709,7 @@ pub struct Actions {
     /// Which connected gamepads may drive.
     pads: Pads,
     state: [State; ACTIONS],
-    menu_down: [u8; 3],
+    menu_down: [u16; 3],
     menu_device: MenuDevice,
     /// A DirectInput wheel is bound (its sources read the device thread's state).
     wheel: bool,
@@ -767,7 +767,11 @@ impl Actions {
     /// instead of B7C120's idle raw, which is full for an inverted pedal.
     fn update_with(&mut self, raw: impl Fn(Source) -> Option<f32>, wheel: bool) {
         let mut menu_down = [0; 3];
-        let menu = Action::MenuLeft as usize..=Action::MenuButton4 as usize;
+        // The menu's actions and the one that opens the pause menu.
+        let menu = |index: usize| match index {
+            i if i == Action::Pause as usize => Some(15),
+            i => i.checked_sub(Action::MenuLeft as usize).filter(|_| i <= Action::MenuButton4 as usize),
+        };
         for (index, (bindings, state)) in self.map.bindings.iter().zip(&mut self.state).enumerate() {
             let mut value = 0f32;
             let mut down = false;
@@ -776,15 +780,20 @@ impl Actions {
                 let sample = raw(binding.source);
                 let v = c.value(sample.unwrap_or_else(|| c.idle()));
                 down |= c.threshold <= v;
-                if sample.is_some() && c.threshold <= v && menu.contains(&index) {
+                if sample.is_some()
+                    && c.threshold <= v
+                    && let Some(bit) = menu(index)
+                {
                     let device = match binding.source {
+                        // A phone's system Back is no keyboard.
+                        Source::Key(ANDROID_BACK) => Some(2),
                         Source::Key(_) => Some(0),
                         Source::PadButton(_) | Source::PadAxis(_) => Some(1),
                         Source::Touch(_) => Some(2),
                         _ => None,
                     };
                     if let Some(device) = device {
-                        menu_down[device] |= 1 << (index - Action::MenuLeft as usize);
+                        menu_down[device] |= 1 << bit;
                     }
                 }
                 if value < v {
@@ -955,6 +964,29 @@ fn menu_hint_follows_new_input_per_device() {
     assert!(!actions.pressed(Action::MenuSelect));
 }
 
+/// The first pause menu already names the buttons of the device that opened
+/// it: the touch button, the pad's Start or the keyboard; and a phone's Back
+/// does not count as a keyboard.
+#[test]
+fn the_pause_button_sets_the_menu_hints() {
+    let mut map = ActionMap::keyboard();
+    let touch = Source::Touch(crate::touch_controls::Button::Pause);
+    let start = Source::PadButton(GamepadButton::Start);
+    map.bind(Action::Pause, touch, Calibration::default());
+    map.bind(Action::Pause, start, Calibration::default());
+    let mut actions = Actions::new(map, Pads::Any);
+    for (source, device) in [
+        (touch, MenuDevice::Touch),
+        (Source::Key(KeyCode::Escape), MenuDevice::Keyboard),
+        (start, MenuDevice::Gamepad),
+        (Source::Key(ANDROID_BACK), MenuDevice::Touch),
+    ] {
+        actions.update(|s| (s == source).then_some(1.));
+        assert_eq!(actions.menu_device(), device, "{source:?}");
+        actions.update(|_| None);
+    }
+}
+
 /// One-shot gear requests of the frame, consumed one per fixed tick, so a
 /// frame with two ticks shifts once and a frame with none keeps its press.
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
@@ -1067,6 +1099,7 @@ pub fn sample(
     pads: Query<(Entity, &Gamepad), With<PlayerPad>>,
     mobile: Option<Res<crate::touch_controls::Mobile>>,
     real: Option<Res<Time<Real>>>,
+    script: Option<Res<crate::frame_pacing::ScriptClock>>,
     mut actions: ResMut<Actions>,
     mut queue: ResMut<ShiftQueue>,
     #[cfg(windows)] mut traced: Local<Option<crate::force_feedback::windows::WheelState>>,
@@ -1127,9 +1160,10 @@ pub fn sample(
     #[cfg(not(windows))]
     let wheel_on = false;
     let diagnostics = crate::settings::diagnostics();
+    let script_time = script.map(|c| c.0).or_else(|| real.as_ref().map(|r| r.elapsed_secs()));
     let held = real.as_ref().and_then(|r| {
         scripted_press(r.elapsed_secs(), &diagnostics.camera_presses)
-            .or_else(|| menu_press(r.elapsed_secs(), diagnostics.menu_presses.as_deref()?))
+            .or_else(|| menu_press(script_time?, diagnostics.menu_presses.as_deref()?))
     });
     let was_down = held.is_some_and(|a| actions.down(a));
     actions.update_with(|source| match source {
@@ -1145,15 +1179,15 @@ pub fn sample(
         Source::WheelAxis(_) | Source::WheelButton(_) | Source::WheelPov(_) => None,
         _ => pad.and_then(|p| pad_raw(p, source)),
     }, wheel_on);
-    if let (Some(r), Some(script)) = (&real, diagnostics.menu_presses.as_deref())
-        && menu_script_pad(r.elapsed_secs(), script)
+    if let (Some(t), Some(script)) = (script_time, diagnostics.menu_presses.as_deref())
+        && menu_script_pad(t, script)
     {
         actions.point_menu(MenuDevice::Gamepad);
     }
     if let Some(action) = held {
         actions.hold(action, was_down);
         if !was_down {
-            let t = real.as_ref().map_or(0., |r| r.elapsed_secs());
+            let t = script_time.unwrap_or(0.);
             match action {
                 Action::ChangeView | Action::LookBack => log_line!(
                     "camera_press action={} t_s={t:.1}",
