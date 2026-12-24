@@ -20,6 +20,12 @@
 //! the block costs nothing. The image is unchanged: it is the same pipeline,
 //! made earlier. Works for every track, car and graphics mode, since the keys
 //! come from the targets that exist, not from a list.
+//!
+//! The pipeline of the interface ([`prewarm_ui`]) is made in the first frame,
+//! before any other is started: the warm-up's black cover and its "Loading"
+//! are drawn with it. Among the scene's hundreds it came up somewhere in the
+//! queue (which has no order), and a slow first start showed the bare clear
+//! colour for a minute and a half (row 637).
 
 use bevy::camera::CompositingSpace;
 use bevy::core_pipeline::blit::{BlitPipeline, BlitPipelineKey};
@@ -35,8 +41,10 @@ use bevy::render::{
     renderer::RenderAdapter,
     texture::GpuImage,
     view::ExtractedWindows,
+    view::ExtractedView,
     Render, RenderApp, RenderSystems,
 };
+use bevy::ui_render::{prelude::UiAntiAlias, UiCameraView, UiPipeline, UiPipelineKey};
 
 /// Output formats and compositing spaces already queued.
 #[derive(Resource, Default)]
@@ -52,7 +60,11 @@ pub fn install(app: &mut App) {
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         render.init_resource::<Queued>().add_systems(
             Render,
-            prewarm.in_set(RenderSystems::Queue),
+            (
+                // The scene's pipelines start in Specialize and later.
+                prewarm_ui.after(RenderSystems::ExtractCommands).before(RenderSystems::PrepareAssets),
+                prewarm.in_set(RenderSystems::Queue),
+            ),
         );
     }
 }
@@ -129,9 +141,53 @@ fn prewarm(
     }
 }
 
+/// The key `queue_uinodes` uses for a camera.
+fn ui_key(target_format: TextureFormat, anti_alias: Option<&UiAntiAlias>) -> UiPipelineKey {
+    UiPipelineKey { target_format, anti_alias: matches!(anti_alias, None | Some(UiAntiAlias::On)) }
+}
+
+/// Compiles the interface's pipeline for each camera that shows any, and waits
+/// for it. A shader that is not loaded yet is tried again in the next frame.
+fn prewarm_ui(
+    mut ready: Local<HashSet<UiPipelineKey>>,
+    cameras: Query<(&UiCameraView, Option<&UiAntiAlias>), With<ExtractedView>>,
+    views: Query<&ExtractedView>,
+    ui: Option<Res<UiPipeline>>,
+    mut cache: ResMut<PipelineCache>,
+    pipelines: Option<ResMut<SpecializedRenderPipelines<UiPipeline>>>,
+) {
+    let (Some(ui), Some(mut pipelines)) = (ui, pipelines) else {
+        return;
+    };
+    for (view, anti_alias) in &cameras {
+        let Ok(view) = views.get(view.0) else {
+            continue;
+        };
+        let key = ui_key(view.target_format, anti_alias);
+        if ready.contains(&key) {
+            continue;
+        }
+        let begin = std::time::Instant::now();
+        let id = pipelines.specialize(&cache, &ui, key);
+        cache.block_on_render_pipeline(id);
+        if cache.get_render_pipeline(id).is_some() {
+            ready.insert(key);
+            println!("ui_prewarm format={:?} ms={:.1}", key.target_format, begin.elapsed().as_secs_f64() * 1e3);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_interface_is_made_with_the_key_its_camera_draws_with() {
+        let format = TextureFormat::Rgba16Float;
+        assert!(ui_key(format, None).anti_alias && ui_key(format, Some(&UiAntiAlias::On)).anti_alias);
+        assert!(!ui_key(format, Some(&UiAntiAlias::Off)).anti_alias);
+        assert!(ui_key(format, None).target_format == format);
+    }
 
     #[test]
     fn colour_targets_get_replace_and_blend_keys_and_depth_or_integer_targets_none() {

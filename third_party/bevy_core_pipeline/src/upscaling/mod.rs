@@ -6,6 +6,7 @@ use bevy_render::{
     camera::ExtractedCamera, render_resource::*, view::ViewTarget, Render, RenderApp,
     RenderStartup, RenderSystems,
 };
+use bevy_shader::ShaderCacheError;
 
 mod node;
 
@@ -107,8 +108,19 @@ fn prepare_view_upscaling_pipelines(
             _ => 0,
         };
 
-        if maybe_pipeline.is_none_or(|ViewUpscalingPipeline(_, cached_key, cached_degrees)| {
-            *cached_key != key || *cached_degrees != degrees
+        // DRIG patch (F1795): asks again until it is
+        // there, unless its shader is broken; before that the window shows only the clear colour.
+        if maybe_pipeline.is_none_or(|ViewUpscalingPipeline(id, cached_key, cached_degrees)| {
+            *cached_key != key
+                || *cached_degrees != degrees
+                || !matches!(
+                    pipeline_cache.get_render_pipeline_state(*id),
+                    CachedPipelineState::Ok(_)
+                        | CachedPipelineState::Err(
+                            ShaderCacheError::ProcessShaderError(_)
+                                | ShaderCacheError::CreateShaderModule(_)
+                        )
+                )
         }) {
             let pipeline = if degrees == 0 {
                 pipelines.specialize(&pipeline_cache, &blit_pipeline, key)

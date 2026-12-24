@@ -1,5 +1,6 @@
 use crate::{blit::BlitPipeline, upscaling::ViewUpscalingPipeline};
 use bevy_camera::{CameraOutputMode, ClearColor, ClearColorConfig};
+use bevy_color::LinearRgba;
 use bevy_ecs::prelude::*;
 use bevy_render::{
     camera::ExtractedCamera,
@@ -41,7 +42,13 @@ pub fn upscaling(
         ClearColorConfig::Custom(color) => Some(color),
         ClearColorConfig::None => None,
     };
-    let converted_clear_color = clear_color.map(Into::into);
+    let pipeline = pipeline_cache.get_render_pipeline(upscaling_target.0);
+    // DRIG patch (F1795): black while the pipeline is missing,
+    // as the loading cover, not the clear colour; one such frame can stay up for seconds.
+    let converted_clear_color = match pipeline {
+        Some(_) => clear_color.map(Into::into),
+        None => clear_color.map(|_| LinearRgba::BLACK),
+    };
 
     // texture to be upscaled to the output texture
     let main_texture_view = target.main_texture_view();
@@ -73,7 +80,7 @@ pub fn upscaling(
         multiview_mask: None,
     };
 
-    let Some(pipeline) = pipeline_cache.get_render_pipeline(upscaling_target.0) else {
+    let Some(pipeline) = pipeline else {
         // DRIG patch (F1605): requesting the output
         // attachment already marked it for present. Consume it even while
         // compiling: Vulkan needs the acquire wait and layout transition too.

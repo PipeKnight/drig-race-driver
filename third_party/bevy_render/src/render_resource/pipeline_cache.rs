@@ -357,13 +357,32 @@ impl PipelineCache {
             self.process_queue();
         }
 
-        let state = &mut self.pipelines[id.id()].state;
-        if let CachedPipelineState::Creating(task) = state {
-            *state = match bevy_tasks::block_on(task) {
-                Ok(p) => CachedPipelineState::Ok(p),
-                Err(e) => CachedPipelineState::Err(e),
-            };
+        // DRIG patch (F1795): compiled here and now. Its
+        // background task can sit behind hundreds of others, and a shader that was not
+        // loaded at the first try left it an error to be queued again in any order.
+        let cached = &mut self.pipelines[id.id()];
+        match &mut cached.state {
+            CachedPipelineState::Ok(_) => return,
+            CachedPipelineState::Creating(task) => {
+                if let Some(Ok(pipeline)) = bevy_tasks::futures::check_ready(task) {
+                    cached.state = CachedPipelineState::Ok(pipeline);
+                    self.drig_finished += 1;
+                    return;
+                }
+            }
+            _ => {}
         }
+        let PipelineDescriptor::RenderPipelineDescriptor(descriptor) = &cached.descriptor else {
+            return;
+        };
+        let descriptor = *descriptor.clone();
+        let background = !mem::replace(&mut self.synchronous_pipeline_compilation, true);
+        let state = self.start_create_render_pipeline(id.id(), descriptor);
+        self.synchronous_pipeline_compilation = !background;
+        if matches!(state, CachedPipelineState::Ok(_)) {
+            self.drig_finished += 1;
+        }
+        self.pipelines[id.id()].state = state;
     }
 
     /// Try to retrieve a compute pipeline GPU object from a cached ID.

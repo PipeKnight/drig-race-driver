@@ -70,10 +70,16 @@ A warm-up that still compiles after 5 s says how far it is, in a line under "Loa
 phase requests more). Quicker starts look as before. The line is DRIG's own: the original has no bar or
 counter there, only the text and the turning circle.
 
-Open (row 637): on a slow first start the window shows the bare clear colour before
-the cover, for about 85 s of 254. `upscaling` clears the window while its blit pipeline is missing.
-`block_on_render_pipeline` should prevent that, but when the shader is not loaded in the first frame it
-returns with an error, and the pipeline is queued again among the scene's, which have no order.
+**The cover itself (row 637, F1795).** It needs two pipelines before anything is visible: the interface's
+(it draws the black cover and "Loading" onto the camera's image) and the window's blit (`upscaling`, which only
+clears the window to the clear colour while its pipeline is missing). Both are now made in the first frame that
+can make them, on the render thread, before the scene's hundreds: `block_on_render_pipeline` compiles an awaited
+pipeline there and then instead of waiting for its background task or returning with the error of a shader that
+is not loaded yet, `upscaling` asks again each frame until its pipeline is ready, and `blit_prewarm::prewarm_ui`
+does the same for the interface (log line `ui_prewarm`). Before that, a slow first start showed the bare clear
+colour for up to 80 s, because a failed pipeline is queued again among the others, which have no order.
+Should the window's pipeline still be missing in a frame, `upscaling` clears to black instead of the scene's
+clear colour, so that frame looks like the cover.
 
 A pipeline that can never compile keeps the cache from going quiet, so such a warm-up lasts 30 s longer. Before row 350 this happened in every scene without cars (the render smoke, the
 scene viewer): the crowd pair passes (`crowd_pairs.wgsl`) import

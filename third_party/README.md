@@ -44,6 +44,18 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
   starts and the first screenshot after each screen change with the Khronos
   validation layer (see `docs/ROBUSTNESS_RESEARCH.md`, Race Day Vulkan losses).
 
+- F1795: `bevy_render/src/render_resource/pipeline_cache.rs`
+  (`block_on_render_pipeline`) compiles the awaited pipeline at once on the
+  calling thread, also when its shader arrived after a first failed try.
+  Upstream waits for a background task that can sit behind hundreds of others,
+  and returns with the error of a shader that is not loaded yet.
+  `bevy_core_pipeline/src/upscaling/mod.rs` asks for the window's blit pipeline
+  again every frame until it is ready (not after a broken shader), and
+  `upscaling/node.rs` clears the window to black instead of the clear colour
+  while it is missing. Check with
+  `crates/grid-app/tests/awaited_pipeline.rs` and a cold start without a driver
+  cache (`docs/PIPELINE_WARMUP.md`, "The cover itself").
+
 - Upstream: crates.io `bevy_render` 0.19.1, crate sha256
   `fc86a32b2eef9859e1e7d323c6d1a9150fe77aa17c30fd05abebc12f645929dc` (the `Cargo.lock`
   checksum), git commit `b56fc29d3016e641754765244b5ba3f9cc504671` of bevyengine/bevy, path
