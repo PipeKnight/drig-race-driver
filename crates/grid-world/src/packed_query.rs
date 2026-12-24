@@ -28,6 +28,8 @@ fn split(b: [f32; 4]) -> [[f32; 4]; 4] {
 impl Mesh<'_> {
     /// Root rectangle culling, child masks computed before ordered recursion,
     /// and leaf hit state shared across the entire query. Caller retains cache.
+    /// A vertex is checked when a leaf names it ([`Cursor::visit`]), not all of
+    /// them per query: a wheel ray meets few of a chunk's thousand.
     pub fn query(
         &self,
         start: [f32; 4],
@@ -43,7 +45,6 @@ impl Mesh<'_> {
                 .into_iter()
                 .chain(start)
                 .chain(end)
-                .chain(self.vertices.iter().flatten().copied())
                 .any(|v| !v.is_finite())
             || (0..3).any(|i| self.bounds[i] >= self.bounds[i + 3])
         {

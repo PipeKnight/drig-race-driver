@@ -1903,6 +1903,12 @@ struct Exclusion {
 }
 
 impl Exclusion {
+    /// The bodies joined directly to `x`. For a car `y` this is all of
+    /// [`Self::excluded`]: a car belongs to no entity.
+    fn joined(&self, x: usize) -> &[usize] {
+        self.links.get(&x).map_or(&[], Vec::as_slice)
+    }
+
     /// B38D80 skips a pair an unbroken joint joins directly; the filter
     /// 0x7B62C0 on either body's shapes skips two pieces of the same entity
     /// joined through unbroken joints (0xAD68F0 walks them).
@@ -2155,14 +2161,17 @@ pub fn continuous_pairs(
             let (first, second) = (&all[a], &all[b]);
             if first.body == second.body
                 || (!first.piece && !second.piece && (ghost(first.body) || ghost(second.body)))
-                || (first.piece
-                    && second.piece
-                    && exclusion.as_ref().is_some_and(|e| e.excluded(first.body, second.body)))
             {
                 continue;
             }
             let (x, y) = (bound(a)?, bound(b)?);
             if (0..3).any(|j| x[1][j] < y[0][j] || y[1][j] < x[0][j]) {
+                continue;
+            }
+            if first.piece
+                && second.piece
+                && exclusion.as_ref().is_some_and(|e| e.excluded(first.body, second.body))
+            {
                 continue;
             }
             for &shape in &first.shapes {
@@ -2928,12 +2937,13 @@ impl PropWorld {
             // returns their error), and the same values for the cars after.
             let round = spec.round_shape(&pose);
             let mut round_bounds = None;
+            let joined = exclusion.joined(piece_body);
             for (c, car) in cars.iter().enumerate() {
                 let room = room0 - out.len();
                 if room == 0 || ignores_cars(part) {
                     break;
                 }
-                if exclusion.excluded(piece_body, car.body) {
+                if joined.contains(&car.body) {
                     continue;
                 }
                 let body = bodies.get(car.body).ok_or(Error("missing car body"))?;

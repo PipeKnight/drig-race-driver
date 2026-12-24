@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1794](F1794.md) | 2026-12-24 | Loose pieces after a crash cost the simulation a third less |
 | [F1793](F1793.md) | 2026-12-24 | Owner wish: shadows from lamps and headlights at night |
 | [F1792](F1792.md) | 2026-12-24 | Android package of v0.1.4 replaced |
 | [F1791](F1791.md) | 2026-12-24 | A shallow road contact far from the origin no longer pushes a car through the road |

@@ -79,6 +79,17 @@ fn joint_rows(joints: &[Joint]) -> usize {
 }
 
 pub fn calculate(input: &Input) -> Result<Output, Error> {
+    correct(input, input.rows.clone())
+}
+
+/// [`calculate`] with the rows moved through instead of copied.
+pub(crate) fn calculate_owned(mut input: Input) -> Result<Output, Error> {
+    let rows = std::mem::take(&mut input.rows);
+    correct(&input, rows)
+}
+
+/// `rows` stands for `input.rows`, which is not read.
+fn correct(input: &Input, mut rows: Vec<physical_response::Row>) -> Result<Output, Error> {
     let contacts = input.two_body_contacts.len() + input.single_body_contacts.len();
     let two_joint_rows = joint_rows(&input.two_body_joints);
     let split = input.two_body_contacts.len() + two_joint_rows;
@@ -86,7 +97,7 @@ pub fn calculate(input: &Input) -> Result<Output, Error> {
     let items = contacts + input.two_body_joints.len() + input.single_body_joints.len();
     if contacts > crate::MAX_WORLD_CONTACTS
         || n > crate::MAX_SOLVER_ROWS
-        || n != input.rows.len()
+        || n != rows.len()
         || input.poses.len() > crate::MAX_WORLD_BODIES
         || input.workspace.len() != input.poses.len()
         || input.iterations > 32
@@ -118,18 +129,10 @@ pub fn calculate(input: &Input) -> Result<Output, Error> {
     }
     // Validate supplied layout even on the bypass branch. This is an adapter
     // precondition, not a claim that the original dereferences bypassed fields.
-    physical_response::calculate(&physical_response::Input {
-        rows: input.rows.clone(),
-        two_body_rows: split,
-        body_count: input.poses.len(),
-        iterations: 0,
-        normalize: false,
-        relaxation: input.relaxation,
-    })?;
+    physical_response::check(&rows, split, input.poses.len(), 0, input.relaxation)?;
     for p in &input.poses {
         physical_pose::calculate(p)?;
     }
-    let mut rows = input.rows.clone();
     let mut span_ends = input.span_ends;
     let mut active = false;
     if items != 0 {
@@ -188,7 +191,7 @@ pub fn calculate(input: &Input) -> Result<Output, Error> {
         );
     }
     let (rows, workspace, poses) = if active {
-        let solved = physical_response::calculate(&physical_response::Input {
+        let solved = physical_response::calculate_owned(physical_response::Input {
             rows,
             two_body_rows: split,
             body_count: input.poses.len(),

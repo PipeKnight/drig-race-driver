@@ -332,8 +332,22 @@ fn run<C: Callbacks>(
             *v *= inverse;
         }
     }
-    let mut step = s.with_rows(rows.take().unwrap_or_else(|| s.rows.clone()));
-    step.bodies = out.step.bodies;
+    // `out.step` still holds `initial`'s copies, and the solver's output
+    // replaces it below: they move into the solver.
+    let mut step = impact_step::Input {
+        parameters: s.parameters,
+        bodies: out.step.bodies,
+        materials: s.materials.clone(),
+        contacts: out.step.contacts,
+        rows: rows.take().unwrap_or_else(|| s.rows.clone()),
+        capacity: s.capacity,
+        iterations: s.iterations,
+        initial_ends: s.initial_ends,
+        workspace: out.step.workspace,
+        cached_pair: s.cached_pair,
+        cached_material: s.cached_material,
+        joints: out.step.joints,
+    };
     step.parameters[1] = 1.;
     step.parameters[2] = 1.;
     step.parameters[3] = minimum;
@@ -401,7 +415,7 @@ fn run<C: Callbacks>(
                 .chain(&single_body_joints)
                 .map(|j| j.words[0x18 / 4] as usize)
                 .sum::<usize>();
-        let result = impact_correction::calculate(&impact_correction::Input {
+        let result = impact_correction::calculate_owned(impact_correction::Input {
             rows: out.step.rows[..n]
                 .iter()
                 .map(main_contact_response::typed)

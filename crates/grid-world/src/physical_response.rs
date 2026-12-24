@@ -34,13 +34,15 @@ pub struct Output {
     pub bodies: Vec<[[f32; 4]; 2]>,
 }
 
+/// Without an early exit, so that the comparison runs on whole vectors.
+fn all_finite<const N: usize>(values: &[[f32; 4]; N]) -> bool {
+    values.iter().flatten().fold(true, |ok, v| ok & v.is_finite())
+}
+
 fn finite(row: &Row) -> bool {
-    row.jacobian
-        .iter()
-        .chain(&row.response)
-        .flatten()
-        .copied()
-        .chain([
+    all_finite(&row.jacobian)
+        & all_finite(&row.response)
+        & [
             row.softness_input,
             row.lower,
             row.upper,
@@ -50,35 +52,45 @@ fn finite(row: &Row) -> bool {
             row.softness,
             row.normalization,
             row.denominator,
-        ])
-        .all(f32::is_finite)
+        ]
+        .iter()
+        .fold(true, |ok, v| ok & v.is_finite())
 }
 
 fn validate(input: &Input) -> Result<(), Error> {
-    if input.rows.len() > crate::MAX_SOLVER_ROWS
-        || input.two_body_rows > input.rows.len()
-        || input.body_count > crate::MAX_WORLD_BODIES
-        || input.iterations > 32
-        || !input.relaxation.is_finite()
-        || input.rows.iter().any(|r| !finite(r) || r.lower > r.upper)
+    check(&input.rows, input.two_body_rows, input.body_count, input.iterations, input.relaxation)
+}
+
+/// The checks of [`calculate`] alone: what it accepts with no iterations and
+/// no normalization.
+pub(crate) fn check(
+    rows: &[Row],
+    two_body_rows: usize,
+    body_count: usize,
+    iterations: usize,
+    relaxation: f32,
+) -> Result<(), Error> {
+    if rows.len() > crate::MAX_SOLVER_ROWS
+        || two_body_rows > rows.len()
+        || body_count > crate::MAX_WORLD_BODIES
+        || iterations > 32
+        || !relaxation.is_finite()
+        || rows.iter().any(|r| !finite(r) || r.lower > r.upper)
     {
         return Err(Error("invalid physical response input"));
     }
-    for (start, end, two) in [
-        (0, input.two_body_rows, true),
-        (input.two_body_rows, input.rows.len(), false),
-    ] {
+    for (start, end, two) in [(0, two_body_rows, true), (two_body_rows, rows.len(), false)] {
         let mut cursor = start;
         while cursor < end {
-            let row = &input.rows[cursor];
+            let row = &rows[cursor];
             let next = cursor
                 .checked_add(row.batch_len)
                 .ok_or(Error("batch overflow"))?;
             if row.batch_len == 0
                 || next > end
-                || row.bodies[0] >= input.body_count
-                || (two && row.bodies[1] >= input.body_count)
-                || input.rows[cursor..next]
+                || row.bodies[0] >= body_count
+                || (two && row.bodies[1] >= body_count)
+                || rows[cursor..next]
                     .iter()
                     .any(|r| r.bodies[0] != row.bodies[0] || (two && r.bodies[1] != row.bodies[1]))
             {
@@ -95,10 +107,21 @@ fn dot(a: [f32; 4], b: [f32; 4]) -> f32 {
     (a[3] * b[3] + a[2] * b[2]) + (a[1] * b[1] + a[0] * b[0])
 }
 
-#[allow(clippy::assign_op_pattern)] // Keep increment * response + cached value order.
 pub fn calculate(input: &Input) -> Result<Output, Error> {
     validate(input)?;
-    let mut rows = input.rows.clone();
+    normalize_and_iterate(input, input.rows.clone())
+}
+
+/// [`calculate`] with the rows moved through instead of copied.
+pub(crate) fn calculate_owned(mut input: Input) -> Result<Output, Error> {
+    validate(&input)?;
+    let rows = std::mem::take(&mut input.rows);
+    normalize_and_iterate(&input, rows)
+}
+
+/// `rows` stands for `input.rows`, already checked.
+#[allow(clippy::assign_op_pattern)] // Keep increment * response + cached value order.
+fn normalize_and_iterate(input: &Input, mut rows: Vec<Row>) -> Result<Output, Error> {
     if input.normalize {
         for (index, row) in rows.iter_mut().enumerate() {
             let divisor = row.denominator + row.softness_input;
@@ -144,46 +167,7 @@ pub(crate) fn iterate(
     body_count: usize,
     iterations: usize,
 ) -> Result<Output, Error> {
-    if rows.len() > crate::MAX_SOLVER_ROWS
-        || body_count > crate::MAX_WORLD_BODIES
-        || iterations > 32
-        || references.len() != rows.len()
-        || ends[3] != rows.len()
-        || ends.windows(2).any(|w| w[0] > w[1])
-        || rows.iter().any(|r| !finite(r) || r.lower > r.upper)
-    {
-        return Err(Error("invalid physical iteration input"));
-    }
-    let mut start = 0;
-    for (span, &end) in ends.iter().enumerate() {
-        let two = span % 2 == 0;
-        let mut cursor = start;
-        while cursor < end {
-            let row = &rows[cursor];
-            let next = cursor
-                .checked_add(row.batch_len)
-                .ok_or(Error("batch overflow"))?;
-            if row.batch_len == 0
-                || next > end
-                || row.bodies[0] >= body_count
-                || (two && row.bodies[1] >= body_count)
-                || rows[cursor..next]
-                    .iter()
-                    .any(|r| r.bodies[0] != row.bodies[0] || (two && r.bodies[1] != row.bodies[1]))
-                || references[cursor..next].iter().any(|r| {
-                    if span >= 2 {
-                        r.is_none_or(|i| i >= ends[1])
-                    } else {
-                        r.is_some()
-                    }
-                })
-            {
-                return Err(Error("invalid physical iteration batch/reference"));
-            }
-            cursor = next;
-        }
-        start = end;
-    }
+    check_spans(&rows, ends, references, body_count, iterations)?;
     let mut bodies = vec![[[0.; 4]; 2]; body_count];
     for _ in 0..iterations {
         let mut start = 0;
@@ -237,7 +221,12 @@ pub(crate) fn iterate(
                             }
                         }
                     }
-                    if !finite(row) || left.iter().chain(&right).flatten().any(|v| !v.is_finite()) {
+                    // The row's other words were checked above and do not change.
+                    if !(row.impulse.is_finite()
+                        & row.cumulative.is_finite()
+                        & all_finite(&left)
+                        & all_finite(&right))
+                    {
                         return Err(Error("nonfinite physical response"));
                     }
                 }
@@ -253,6 +242,57 @@ pub(crate) fn iterate(
         }
     }
     Ok(Output { rows, bodies })
+}
+
+/// The checks of [`iterate`].
+pub(crate) fn check_spans(
+    rows: &[Row],
+    ends: [usize; 4],
+    references: &[Option<usize>],
+    body_count: usize,
+    iterations: usize,
+) -> Result<(), Error> {
+    if rows.len() > crate::MAX_SOLVER_ROWS
+        || body_count > crate::MAX_WORLD_BODIES
+        || iterations > 32
+        || references.len() != rows.len()
+        || ends[3] != rows.len()
+        || ends.windows(2).any(|w| w[0] > w[1])
+        || rows.iter().any(|r| !finite(r) || r.lower > r.upper)
+    {
+        return Err(Error("invalid physical iteration input"));
+    }
+    let mut start = 0;
+    for (span, &end) in ends.iter().enumerate() {
+        let two = span % 2 == 0;
+        let mut cursor = start;
+        while cursor < end {
+            let row = &rows[cursor];
+            let next = cursor
+                .checked_add(row.batch_len)
+                .ok_or(Error("batch overflow"))?;
+            if row.batch_len == 0
+                || next > end
+                || row.bodies[0] >= body_count
+                || (two && row.bodies[1] >= body_count)
+                || rows[cursor..next]
+                    .iter()
+                    .any(|r| r.bodies[0] != row.bodies[0] || (two && r.bodies[1] != row.bodies[1]))
+                || references[cursor..next].iter().any(|r| {
+                    if span >= 2 {
+                        r.is_none_or(|i| i >= ends[1])
+                    } else {
+                        r.is_some()
+                    }
+                })
+            {
+                return Err(Error("invalid physical iteration batch/reference"));
+            }
+            cursor = next;
+        }
+        start = end;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

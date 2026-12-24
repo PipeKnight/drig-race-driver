@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1794](log/F1794.md) | 2026-12-24 | Loose pieces after a crash cost the simulation a third less |
 | [F1793](log/F1793.md) | 2026-12-24 | Owner wish: shadows from lamps and headlights at night |
 | [F1792](log/F1792.md) | 2026-12-24 | Android package of v0.1.4 replaced |
 | [F1791](log/F1791.md) | 2026-12-24 | A shallow road contact far from the origin no longer pushes a car through the road |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1737](log/F1737.md) | 2026-12-23 | The original recorded without music: the port's mix matches it (row 217) |
 | [F1736](log/F1736.md) | 2026-12-23 | Row 550: native thin companion culled to the thin parts |
 | [F1735](log/F1735.md) | 2026-12-23 | Row 462: free-list scan in transparent sorting removed |
-| [F1734](log/F1734.md) | 2026-12-23 | Row 460: Linux NVIDIA also serves only part of the late pipelines from the app cache |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

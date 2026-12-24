@@ -78,9 +78,17 @@ pub fn check(track: &packed_query::Mesh<'_>, materials: &[u8]) -> Checked {
 }
 
 /// Distance beyond which a body's bounds cannot reach a triangle through the
-/// collector's centred overlap test despite f32 rounding (coordinates are
-/// bounded by 1e6, where one ulp is 0.0625).
-const REACH_MARGIN: f32 = 4.;
+/// collector's centred overlap test despite f32 rounding. The test compares
+/// `p - center` with the half extent: the centre and the half extent are a few
+/// ulp of the bounds' largest coordinate off, and the subtraction rounds
+/// relative to the distance itself, so 1e-5 of that coordinate (over 80 ulp)
+/// covers both.
+fn reach_margin(bounds: [V; 2]) -> f32 {
+    let largest = (bounds.iter())
+        .flat_map(|b| &b[..3])
+        .fold(1f32, |m, x| m.max(x.abs()));
+    1e-5 * largest
+}
 
 fn materials_valid(track: &packed_query::Mesh<'_>, materials: &[u8]) -> bool {
     materials.len() == track.triangles.len() && materials.iter().all(|&x| x < 16)
@@ -109,7 +117,7 @@ impl Known {
     /// True when [`calculate_known`] (`decoded` false) or
     /// [`calculate_decoded_known`] provably returns no contacts and no
     /// error with these settings: every check passes and every reachable
-    /// triangle lies more than [`REACH_MARGIN`] beyond the body bounds on
+    /// triangle lies more than [`reach_margin`] beyond the body bounds on
     /// some axis, so no candidate passes the overlap test.
     pub fn misses(&self, settings: &Settings, decoded: bool) -> bool {
         MissTest::new(settings, self.directions, self.bounds).misses(&self.checked, decoded)
@@ -134,8 +142,17 @@ impl MissTest {
                 && settings.correction_bounds == [f32::MAX; 4]
                 && directions
                 && packed_candidates::bounds_valid(bounds),
-            low: std::array::from_fn(|j| bounds[0][j] - REACH_MARGIN),
-            high: std::array::from_fn(|j| bounds[1][j] + REACH_MARGIN),
+            ..Self::swept(bounds)
+        }
+    }
+    /// The test for a continuous sweep, whose candidates come from `bounds`
+    /// alone (`continuous::sweep_packed`, `continuous::sweep_sheet`).
+    pub fn swept(bounds: [V; 2]) -> Self {
+        let margin = reach_margin(bounds);
+        Self {
+            valid: packed_candidates::bounds_valid(bounds),
+            low: std::array::from_fn(|j| bounds[0][j] - margin),
+            high: std::array::from_fn(|j| bounds[1][j] + margin),
         }
     }
     pub fn misses(&self, checked: &Checked, decoded: bool) -> bool {

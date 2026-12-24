@@ -728,6 +728,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // the world, and every body and car record must match the parallel tick.
     let serial_twin = std::env::var_os("GRID_SERIAL_TWIN").is_some();
     let mut twin_checked = (0u64, 0usize);
+    // GRID_BODY_HASH=1: a digest over every body word (cars, loose pieces, lost
+    // parts) of every tick on stderr, to compare two builds.
+    let mut body_hash = std::env::var_os("GRID_BODY_HASH").map(|_| 0xcbf2_9ce4_8422_2325u64);
     let mut maximum_speed = 0f32;
     for _ in 0..ticks {
         // The parked and reference cars stand in for the human player
@@ -983,6 +986,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if let Err(error) = multi.tick(&controls) {
             println!("failure tick={} error={error}", multi.ticks + 1);
             break;
+        }
+        if let Some(hash) = &mut body_hash {
+            for &word in multi.bodies().iter().flatten() {
+                *hash = (*hash ^ u64::from(word)).wrapping_mul(0x100_0000_01b3);
+            }
         }
         if let Some(twin) = &mut twin {
             twin.tick(&controls)?;
@@ -1610,6 +1618,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         println!("drift_results order={order:?}");
     }
     // On stderr: the identity check hashes standard output.
+    if let Some(hash) = body_hash {
+        eprintln!("body_hash ticks={} bodies={} hash={hash:016x}", multi.ticks, multi.bodies().len());
+    }
     if serial_twin {
         eprintln!(
             "serial_twin ticks={} max_bodies={} threads={}",

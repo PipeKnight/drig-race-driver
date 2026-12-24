@@ -41,8 +41,10 @@ impl Cursor {
             let t = triangles
                 .get(index as usize)
                 .ok_or(Error("leaf triangle outside table"))?;
-            if t.iter().any(|&i| i as usize >= vertices.len()) {
-                return Err(Error("leaf vertex outside table"));
+            if t.iter().any(|&i| {
+                (vertices.get(i as usize)).is_none_or(|p| !(p[0].is_finite() & p[1].is_finite() & p[2].is_finite()))
+            }) {
+                return Err(Error("leaf vertex outside table or nonfinite"));
             }
         }
         for &index in order {

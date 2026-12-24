@@ -49,12 +49,6 @@ impl Grid {
         if self.tiles.len() != 1024 || capacity > 25 || low[0] > high[0] || low[1] > high[1] {
             return Err(Error("invalid candidate-grid framing"));
         }
-        // The cap is an authored bound. Production subdivision sizes are separate.
-        for tile in &self.tiles {
-            if tile.exponent > 6 || tile.cells.len() != 1usize << (2 * tile.exponent) {
-                return Err(Error("invalid candidate-grid tile"));
-            }
-        }
         let a = self.coordinates(low)?;
         let b = self.coordinates(high)?;
         let mut ids = Vec::new();
@@ -64,6 +58,12 @@ impl Grid {
         for z in (a[1] >> 11)..=(b[1] >> 11) {
             for x in (a[0] >> 11)..=(b[0] >> 11) {
                 let tile = &self.tiles[(z * 32 + x) as usize];
+                // The cap is an authored bound. Production subdivision sizes are
+                // separate. Only the tiles read are checked: a query runs for
+                // every wheel in every step.
+                if tile.exponent > 6 || tile.cells.len() != 1usize << (2 * tile.exponent) {
+                    return Err(Error("invalid candidate-grid tile"));
+                }
                 let shift = 11 - tile.exponent;
                 let width = 1u32 << tile.exponent;
                 let local_a = [

@@ -417,7 +417,12 @@ impl Track {
         capacity: usize,
         mut sheet: impl FnMut([u8; 4]) -> Result<bool, grid_world::Error>,
     ) -> Result<Vec<grid_world::continuous::Hit>, grid_world::Error> {
-        let [low, high] = swept.bounds(query.margin + ROAD_MARGIN)?;
+        let bounds = swept.bounds(query.margin + ROAD_MARGIN)?;
+        let [low, high] = bounds;
+        // Chunks without a triangle near the hull are skipped before their
+        // surfaces are looked up and their tree is walked, as in
+        // `body_contacts_cached`.
+        let miss = packed_contacts::MissTest::swept(bounds);
         let mut hits = Vec::new();
         for c in self.chunks.iter() {
             if hits.len() == capacity {
@@ -431,12 +436,19 @@ impl Track {
                     "packed body material count exceeds bound",
                 ));
             }
-            let mut sheet_mask = 0;
-            for (j, &key) in c.material_keys.iter().enumerate() {
-                sheet_mask |= u32::from(sheet(key)?) << j;
+            if miss.misses(&c.checked, false) {
+                continue;
             }
+            let sheet_mask = || {
+                let mut mask = 0;
+                for (j, &key) in c.material_keys.iter().enumerate() {
+                    mask |= u32::from(sheet(key)?) << j;
+                }
+                Ok(mask)
+            };
             hits.extend(grid_world::continuous::sweep_packed(
                 swept,
+                bounds,
                 &c.mesh(),
                 &c.material_indices,
                 sheet_mask,
@@ -467,18 +479,23 @@ impl Track {
         if capacity == 0 {
             return Ok(Vec::new());
         }
-        let [low, high] = swept.bounds(query.margin)?;
+        let bounds = swept.bounds(query.margin)?;
+        let [low, high] = bounds;
         if (0..3).any(|j| low[j] > boundary.bounds[j + 3] || high[j] < boundary.bounds[j]) {
             return Ok(Vec::new());
         }
         // Only bits 0..15 are read (material index & 0xf).
-        let mut sheet_mask = 0;
-        for (j, &key) in boundary.material_keys.iter().enumerate().take(16) {
-            sheet_mask |= u32::from(sheet(key)?) << j;
-        }
+        let sheet_mask = || {
+            let mut mask = 0;
+            for (j, &key) in boundary.material_keys.iter().enumerate().take(16) {
+                mask |= u32::from(sheet(key)?) << j;
+            }
+            Ok(mask)
+        };
         let checked = self.boundary_checked.unwrap_or_else(|| boundary.checked());
         grid_world::continuous::sweep_sheet(
             swept,
+            bounds,
             &boundary.mesh(),
             &boundary.material_indices,
             sheet_mask,
@@ -562,5 +579,73 @@ mod tests {
             .collect();
         println!("{} collision archives", files.len());
         assert!(failed.is_empty(), "{failed:#?}");
+    }
+
+    /// The sweep's early-out only skips chunks the full search takes no hit
+    /// from: random hulls near random road triangles, bit for bit.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT"]
+    fn the_road_sweep_equals_a_search_of_every_chunk() {
+        use grid_world::{continuous, convex_distance};
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let query = convex_distance::ContactSettings { margin: 0.05, directions: [[1., 0., 0., 0.]; 44] };
+        let sheet = |key: [u8; 4]| Ok(key[0].is_multiple_of(2));
+        let run = |route: &str| {
+            let path = root.join("tracks").join(route).join("track.jpk");
+            let track = super::Track::read(&grid_formats::game_fs::read(path).unwrap()).unwrap();
+            let mut seed = 1u32;
+            let mut random = |range: f32| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                ((seed >> 8) as f32 / 8_388_608. - 1.) * range
+            };
+            let (mut hits, mut skipped, mut searched) = (0, 0, 0);
+            for i in 0..3000 {
+                let c = &track.chunks[i * 7919 % track.chunks.len()];
+                let p = c.positions[i * 104_729 % c.positions.len()];
+                let mut start = [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]];
+                for j in 0..3 {
+                    start[3][j] = p[j] + random(2.5);
+                }
+                let mut end = start;
+                for v in &mut end[3][..3] {
+                    *v += random(1.2);
+                }
+                let hull = convex_distance::Hull::Cylinder { radius: 0.9, half_height: 0.6 };
+                let swept = continuous::SweptHull::new(hull, start, end);
+                let bounds = swept.bounds(query.margin + super::ROAD_MARGIN).unwrap();
+                let miss = super::packed_contacts::MissTest::swept(bounds);
+                let mut full = Vec::new();
+                for c in track.chunks.iter() {
+                    if (0..3).any(|j| bounds[0][j] > c.bounds[j + 3] || bounds[1][j] < c.bounds[j]) {
+                        continue;
+                    }
+                    let mask = (c.material_keys.iter().enumerate())
+                        .fold(0, |m, (j, &key)| m | u32::from(sheet(key).unwrap()) << j);
+                    let found = continuous::sweep_packed(
+                        &swept, bounds, &c.mesh(), &c.material_indices, || Ok(mask),
+                        super::ROAD_MARGIN, &query, continuous::MAX_RECORDS, Some(&c.checked),
+                    )
+                    .unwrap();
+                    let misses = miss.misses(&c.checked, false);
+                    assert!(!misses || found.is_empty(), "{route} {i}");
+                    skipped += usize::from(misses);
+                    searched += 1;
+                    full.extend(found);
+                }
+                let fast = track.sweep_road(&swept, &query, continuous::MAX_RECORDS, sheet).unwrap();
+                let bits = |h: &[continuous::Hit]| -> Vec<u32> {
+                    h.iter().flat_map(|h| [h.time].into_iter().chain(h.point).chain(h.normal)).map(f32::to_bits).collect()
+                };
+                assert_eq!(bits(&fast), bits(&full), "{route} {i}");
+                hits += full.len();
+            }
+            println!("{route}: {hits} hits, {skipped} of {searched} chunk searches skipped");
+            assert!(hits > 0 && skipped > 0, "{route}");
+        };
+        std::thread::scope(|s| {
+            for route in ["europe/donington/route_0", "usa/detroit/route_9", "japan/haruna/route_0", "europe/le_mans/route_0"] {
+                s.spawn(move || run(route));
+            }
+        });
     }
 }

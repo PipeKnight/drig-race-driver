@@ -384,13 +384,16 @@ fn ray_cast(
 /// in candidate order. A triangle the mesh already touches at the start gives
 /// the B7F740 contact with time 0; otherwise the ray cast's time of impact.
 /// `checked`: [`packed_contacts::check`] of this unchanged chunk, when the
-/// caller holds it (its mesh validity is then not recomputed).
+/// caller holds it (its mesh validity is then not recomputed). `bounds`:
+/// [`SweptHull::bounds`] at `query.margin + shape_margin`. `sheet_mask` is
+/// asked for only when there are candidates.
 #[allow(clippy::too_many_arguments)]
 pub fn sweep_packed(
     swept: &SweptHull<'_>,
+    bounds: [V; 2],
     track: &packed_query::Mesh<'_>,
     materials: &[u8],
-    sheet_mask: u32,
+    sheet_mask: impl FnOnce() -> Result<u32, Error>,
     shape_margin: f32,
     query: &ContactSettings,
     capacity: usize,
@@ -398,6 +401,7 @@ pub fn sweep_packed(
 ) -> Result<Vec<Hit>, Error> {
     sweep_triangles(
         swept,
+        bounds,
         track,
         materials,
         sheet_mask,
@@ -418,9 +422,10 @@ pub fn sweep_packed(
 #[allow(clippy::too_many_arguments)]
 pub fn sweep_sheet(
     swept: &SweptHull<'_>,
+    bounds: [V; 2],
     sheet: &packed_query::Mesh<'_>,
     materials: &[u8],
-    sheet_mask: u32,
+    sheet_mask: impl FnOnce() -> Result<u32, Error>,
     shape_margin: f32,
     query: &ContactSettings,
     capacity: usize,
@@ -428,6 +433,7 @@ pub fn sweep_sheet(
 ) -> Result<Vec<Hit>, Error> {
     sweep_triangles(
         swept,
+        bounds,
         sheet,
         materials,
         sheet_mask,
@@ -447,9 +453,10 @@ pub fn sweep_sheet(
 #[allow(clippy::too_many_arguments)]
 fn sweep_triangles(
     swept: &SweptHull<'_>,
+    bounds: [V; 2],
     track: &packed_query::Mesh<'_>,
     materials: &[u8],
-    sheet_mask: u32,
+    sheet_mask: impl FnOnce() -> Result<u32, Error>,
     shape_margin: f32,
     query: &ContactSettings,
     capacity: usize,
@@ -462,9 +469,12 @@ fn sweep_triangles(
     }
     let (mesh, start, end) = (swept.hull, swept.start, swept.end);
     // B212D0 with the motion: the candidates of the swept bounds [I].
-    let bounds = swept.bounds(query.margin + shape_margin)?;
     let candidates =
         packed_candidates::collect_set(track, bounds, 4096, checked.map(|c| c.mesh), !ray_face)?;
+    if candidates.accepted.is_empty() {
+        return Ok(hits);
+    }
+    let sheet_mask = sheet_mask()?;
     let mut rotation = start;
     rotation[3] = [0., 0., 0., 1.];
     let mut context = convex_distance::Context::new();

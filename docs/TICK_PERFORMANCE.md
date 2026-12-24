@@ -152,6 +152,24 @@ The tick is now spread out:
 
 With deformation, `deformation_world`/`deforming_physical_frame` and their clones add about 25%.
 
+## Many loose pieces (F1794)
+
+After crashes into tyre walls a step carries up to about 300 loose pieces, most of them awake. Scene:
+`grid-opponent-race --route tracks/europe/donington/route_0 ... 12 2000 ai` with `GRID_DYNAMIC_PROPS=1`, car 0 placed in front of
+nine tyre walls in turn (`GRID_STATE_INJECT`) and kept in the race by `GRID_DAMAGE_CAR0=off`.
+
+| part of a step | before | what changed |
+|---|---|---|
+| contacts of the pieces | about 34 % | a road ray checks the grid tiles and vertices it reads (`candidate_grid`, `packed_query`, `leaf_query`), not all of them; bounds before the joint walk |
+| contact solver | about 20 % | `impact_step`, `contact_rows::build` and `main_contact_response::solve` work on the rows in place; `physical_response::check` replaces a trial run on a copy |
+| road search of fast cars | about 20 % | `sweep_road` skips chunks by `MissTest::swept`; the surface lookup runs only when there are candidates |
+
+Instructions of the whole run on one thread, in billions: tyre walls 87.6 to 65.1 (21.0 of it is loading), derby 39.8 to 24.8,
+12-car race 48.8 to 32.7.
+
+The test `the_road_sweep_equals_a_search_of_every_chunk` compares the shorter road search with the full one bit for bit
+(12,000 random hulls on four routes). `GRID_BODY_HASH=1` prints a digest of every body of every tick on stderr.
+
 ## Not done / options
 
 - **Parallel per-car stages.** Done in P12 (18 October 2026, [PERFORMANCE](PERFORMANCE.md)):

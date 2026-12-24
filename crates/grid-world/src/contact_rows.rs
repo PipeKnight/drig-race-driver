@@ -46,8 +46,8 @@ pub struct Input {
     pub cached_material: Material,
 }
 
-pub struct Output {
-    pub rows: [Vec<Row>; 4],
+pub struct Output<R = Vec<Row>> {
+    pub rows: [R; 4],
     /// Counts in each unfinished body batch; final batches are not flushed here.
     pub batch_counts: [u32; 4],
     pub normal_count: u32,
@@ -90,7 +90,7 @@ fn length(v: [f32; 4]) -> Result<f32, Error> {
 fn vector(row: &mut Row, offset: usize, v: [f32; 4]) {
     row[offset..offset + 4].copy_from_slice(&v.map(f32::to_bits));
 }
-fn mixed(input: &Input, output: &mut Output, pair: [usize; 2]) -> Result<Material, Error> {
+fn mixed<R>(input: &Input, output: &mut Output<R>, pair: [usize; 2]) -> Result<Material, Error> {
     let a = input.materials[pair[0]];
     let b = input.materials[pair[1]];
     if pair[0] == pair[1] {
@@ -126,7 +126,11 @@ fn mixed(input: &Input, output: &mut Output, pair: [usize; 2]) -> Result<Materia
     }
     Ok(output.cached_material)
 }
-fn take(output: &mut Output, pool: usize, contact: &Contact) -> usize {
+fn take<R: std::ops::DerefMut<Target = [Row]>>(
+    output: &mut Output<R>,
+    pool: usize,
+    contact: &Contact,
+) -> usize {
     let index = output.cursors[pool];
     if let Some(head) = output.heads[pool] {
         let row = output.rows[pool][head];
@@ -159,16 +163,24 @@ fn angular(input: &Input, c: &Contact, body: usize, v: [f32; 4], y: f32) -> [f32
 /// References at row+A8 are pool-relative tokens: (normal pool+1)<<24 | byte offset.
 pub fn calculate(input: &Input) -> Result<Output, Error> {
     let n = input.contacts.len().max(1);
+    if (input.rows.iter().enumerate()).any(|(p, r)| r.len() != n * if p % 2 == 0 { 1 } else { 3 }) {
+        return Err(Error("invalid contact row input"));
+    }
+    build(input, input.rows.clone())
+}
+
+/// [`calculate`] into the caller's `rows` (`input.rows` is not read): each
+/// pool holds at least one row per contact of its kind, a friction pool three
+/// per contact group.
+pub(crate) fn build<R: std::ops::DerefMut<Target = [Row]>>(
+    input: &Input,
+    rows: [R; 4],
+) -> Result<Output<R>, Error> {
     if input.contacts.len() > crate::MAX_WORLD_CONTACTS
         || input.bodies.is_empty()
         || input.bodies.len() > crate::MAX_WORLD_BODIES
         || input.materials.is_empty()
         || input.materials.len() > 8
-        || input
-            .rows
-            .iter()
-            .enumerate()
-            .any(|(p, r)| r.len() != n * if p % 2 == 0 { 1 } else { 3 })
         || input
             .parameters
             .iter()
@@ -201,7 +213,7 @@ pub fn calculate(input: &Input) -> Result<Output, Error> {
         }
     }
     let mut output = Output {
-        rows: input.rows.clone(),
+        rows,
         batch_counts: [0; 4],
         normal_count: 0,
         cursors: [0; 4],

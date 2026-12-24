@@ -188,52 +188,31 @@ pub(crate) fn validate_rows(input: &Input, rows: &[Row]) -> Result<(), Error> {
 }
 pub fn calculate(input: &Input) -> Result<Output, Error> {
     validate(input)?;
-    solve(input, input.rows.clone())
+    solve(input.clone())
 }
 
 /// [`calculate`] consuming the input, so the row buffer moves instead of
 /// being copied (one call per contact group per tick).
-pub(crate) fn calculate_owned(mut input: Input) -> Result<Output, Error> {
+pub(crate) fn calculate_owned(input: Input) -> Result<Output, Error> {
     validate(&input)?;
-    let rows = std::mem::take(&mut input.rows);
-    solve(&input, rows)
-}
-
-impl Input {
-    /// Every field but the row buffer, which the caller supplies.
-    pub(crate) fn with_rows(&self, rows: Vec<Row>) -> Self {
-        Self {
-            parameters: self.parameters,
-            bodies: self.bodies.clone(),
-            materials: self.materials.clone(),
-            contacts: self.contacts.clone(),
-            rows,
-            capacity: self.capacity,
-            iterations: self.iterations,
-            initial_ends: self.initial_ends,
-            workspace: self.workspace.clone(),
-            cached_pair: self.cached_pair,
-            cached_material: self.cached_material,
-            joints: self.joints.clone(),
-        }
-    }
+    solve(input)
 }
 
 #[allow(clippy::assign_op_pattern)] // Retain original multiply/add operand order.
-fn solve(input: &Input, rows: Vec<Row>) -> Result<Output, Error> {
+fn solve(input: Input) -> Result<Output, Error> {
     let n = input.contacts.len();
     let delta = input.parameters[0] * input.parameters[1];
     let mut out = Output {
         success: true,
         ends: input.initial_ends,
-        bodies: input.bodies.clone(),
-        contacts: input.contacts.clone(),
+        bodies: input.bodies,
+        contacts: input.contacts,
         metadata: vec![[0; 2]; n],
-        rows,
-        workspace: input.workspace.clone(),
+        rows: input.rows,
+        workspace: input.workspace,
         cached_pair: input.cached_pair,
         cached_material: input.cached_material,
-        joints: input.joints.clone(),
+        joints: input.joints,
     };
     if n != 0 || !out.joints.list.is_empty() {
         // B7ACC0 prepares every joint (AF4890) while counting its rows into
@@ -252,7 +231,7 @@ fn solve(input: &Input, rows: Vec<Row>) -> Result<Output, Error> {
         let mut order = Vec::with_capacity(n);
         let mut counts = [0usize; 4];
         for two in [true, false] {
-            let pool: Vec<_> = input
+            let pool: Vec<_> = out
                 .contacts
                 .iter()
                 .enumerate()
@@ -260,11 +239,13 @@ fn solve(input: &Input, rows: Vec<Row>) -> Result<Output, Error> {
                 .map(|(i, _)| i)
                 .collect();
             for (j, &index) in pool.iter().enumerate() {
-                let c = &mut out.contacts[index];
-                c.group_end = pool.get(j + 1).is_none_or(|&next| {
-                    input.contacts[next].bodies[0] != c.bodies[0]
-                        || (two && input.contacts[next].bodies[1] != c.bodies[1])
+                let bodies = out.contacts[index].bodies;
+                let group_end = pool.get(j + 1).is_none_or(|&next| {
+                    let next = out.contacts[next].bodies;
+                    next[0] != bodies[0] || (two && next[1] != bodies[1])
                 });
+                let c = &mut out.contacts[index];
+                c.group_end = group_end;
                 out.metadata[index] = [if c.group_end { 4 } else { 1 }, 1];
                 let p = if two { 2 } else { 0 };
                 counts[p] += 1;
@@ -308,35 +289,37 @@ fn solve(input: &Input, rows: Vec<Row>) -> Result<Output, Error> {
         let mut heads = [None; 4];
         let mut batch_counts = [0; 4];
         if n != 0 {
-            let mut builder_rows: [Vec<Row>; 4] =
-                std::array::from_fn(|p| vec![[0; 48]; n * if p % 2 == 0 { 1 } else { 3 }]);
-            for p in [2, 0, 3, 1] {
-                builder_rows[p][..contact_counts[p]]
-                    .copy_from_slice(&out.rows[offsets[p]..offsets[p] + contact_counts[p]]);
-            }
-            let built = contact_rows::calculate(&contact_rows::Input {
-                parameters: [
-                    time,
-                    input.parameters[6],
-                    input.parameters[7],
-                    input.parameters[3],
-                    input.parameters[9],
-                    input.parameters[10],
+            // The builder writes each pool's contact rows where they lie; the
+            // joints' rows follow them in the normal pools.
+            let (two, rest) = out.rows[..out.ends[3]].split_at_mut(counts[2]);
+            let (one, rest) = rest.split_at_mut(counts[0]);
+            let (two_friction, one_friction) = rest.split_at_mut(counts[3]);
+            let built = contact_rows::build(
+                &contact_rows::Input {
+                    parameters: [
+                        time,
+                        input.parameters[6],
+                        input.parameters[7],
+                        input.parameters[3],
+                        input.parameters[9],
+                        input.parameters[10],
+                    ],
+                    bodies: out.bodies.iter().map(|b| b.contact.clone()).collect(),
+                    materials: input.materials,
+                    contacts: order.iter().map(|&i| out.contacts[i].clone()).collect(),
+                    rows: Default::default(),
+                    cached_pair: input.cached_pair,
+                    cached_material: input.cached_material,
+                },
+                [
+                    &mut one[..contact_counts[0]],
+                    one_friction,
+                    &mut two[..contact_counts[2]],
+                    two_friction,
                 ],
-                bodies: input.bodies.iter().map(|b| b.contact.clone()).collect(),
-                materials: input.materials.clone(),
-                contacts: order.iter().map(|&i| out.contacts[i].clone()).collect(),
-                rows: builder_rows,
-                cached_pair: input.cached_pair,
-                cached_material: input.cached_material,
-            })?;
+            )?;
             out.cached_pair = built.cached_pair;
             out.cached_material = built.cached_material;
-            let built_rows = built.rows;
-            for p in [2, 0, 3, 1] {
-                out.rows[offsets[p]..offsets[p] + contact_counts[p]]
-                    .copy_from_slice(&built_rows[p][..contact_counts[p]]);
-            }
             heads = built.heads;
             batch_counts = built.batch_counts;
         }
@@ -394,7 +377,7 @@ fn solve(input: &Input, rows: Vec<Row>) -> Result<Output, Error> {
             row[42] = index as u32;
             references[i] = Some(index);
         }
-        let bodies = input
+        let bodies = out
             .bodies
             .iter()
             .map(|b| {
@@ -418,18 +401,20 @@ fn solve(input: &Input, rows: Vec<Row>) -> Result<Output, Error> {
                 }
             })
             .collect();
-        let solved = main_contact_response::calculate(&main_contact_response::Input {
-            rows: out.rows[..out.ends[3]].to_vec(),
-            ends: out.ends,
-            references,
-            bodies,
-            softness_scale: time,
-            bias_scale: inverse * input.parameters[2],
-            relaxation: input.parameters[8],
-            iterations: input.iterations,
-        })?;
-        out.rows[..out.ends[3]].copy_from_slice(&solved.rows);
-        out.workspace = solved.bodies;
+        out.workspace = main_contact_response::solve(
+            &main_contact_response::Input {
+                rows: Vec::new(),
+                ends: out.ends,
+                references,
+                bodies,
+                softness_scale: time,
+                bias_scale: inverse * input.parameters[2],
+                relaxation: input.parameters[8],
+                iterations: input.iterations,
+            },
+            &mut out.rows[..out.ends[3]],
+            None,
+        )?;
         let mut normal_indices = [0usize; 2];
         normal_indices[1] = counts[2];
         for index in order {

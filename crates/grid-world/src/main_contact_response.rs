@@ -68,11 +68,27 @@ pub(crate) fn typed(row: &RawRow) -> Row {
 }
 
 pub fn calculate(input: &Input) -> Result<Output, Error> {
-    if input.rows.len() > crate::MAX_SOLVER_ROWS
+    let mut rows = input.rows.clone();
+    let mut stages = [Vec::new(), Vec::new()];
+    let bodies = solve(input, &mut rows, Some(&mut stages))?;
+    let [biased, prepared] = stages;
+    Ok(Output { biased, prepared, rows, bodies })
+}
+
+/// [`calculate`] on the caller's `rows` (`input.rows` is not read): they are
+/// solved in place, and the bodies' velocity changes are returned. `stages`
+/// receives the rows after the bias and after the preparation. After an error
+/// the rows are spoiled.
+pub(crate) fn solve(
+    input: &Input,
+    rows: &mut [RawRow],
+    mut stages: Option<&mut [Vec<RawRow>; 2]>,
+) -> Result<Vec<[[f32; 4]; 2]>, Error> {
+    if rows.len() > crate::MAX_SOLVER_ROWS
         || input.bodies.len() > crate::MAX_WORLD_BODIES
         || input.iterations > 32
-        || input.references.len() != input.rows.len()
-        || input.ends[3] != input.rows.len()
+        || input.references.len() != rows.len()
+        || input.ends[3] != rows.len()
         || input.ends.windows(2).any(|w| w[0] > w[1])
         || [input.softness_scale, input.bias_scale, input.relaxation]
             .iter()
@@ -89,14 +105,14 @@ pub fn calculate(input: &Input) -> Result<Output, Error> {
         return Err(Error("invalid main contact response input"));
     }
     // Validate all batches/references before indexing body operands.
-    physical_response::iterate(
-        input.rows.iter().map(typed).collect(),
+    let mut operands: Vec<Row> = rows.iter().map(typed).collect();
+    physical_response::check_spans(
+        &operands,
         input.ends,
         &input.references,
         input.bodies.len(),
         0,
     )?;
-    let mut rows = input.rows.clone();
     let mut start = 0;
     for (span, &end) in input.ends.iter().enumerate() {
         let two = span % 2 == 0;
@@ -125,7 +141,9 @@ pub fn calculate(input: &Input) -> Result<Output, Error> {
         }
         start = end;
     }
-    let biased = rows.clone();
+    if let Some(stages) = &mut stages {
+        stages[0] = rows.to_vec();
+    }
     start = 0;
     for (span, &end) in input.ends.iter().enumerate() {
         let two = span % 2 == 0;
@@ -161,9 +179,13 @@ pub fn calculate(input: &Input) -> Result<Output, Error> {
         }
         start = end;
     }
-    let prepared = rows.clone();
+    if let Some(stages) = &mut stages {
+        stages[1] = rows.to_vec();
+    }
+    operands.clear();
+    operands.extend(rows.iter().map(typed));
     let solved = physical_response::iterate(
-        rows.iter().map(typed).collect(),
+        operands,
         input.ends,
         &input.references,
         input.bodies.len(),
@@ -173,12 +195,7 @@ pub fn calculate(input: &Input) -> Result<Output, Error> {
         raw[37] = r.impulse.to_bits();
         raw[38] = r.cumulative.to_bits();
     }
-    Ok(Output {
-        biased,
-        prepared,
-        rows,
-        bodies: solved.bodies,
-    })
+    Ok(solved.bodies)
 }
 
 #[cfg(test)]
