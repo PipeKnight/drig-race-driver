@@ -14,11 +14,17 @@ pub struct Mesh {
 /// as convex.
 const CONVEX_TOLERANCE: f32 = 1e-4;
 impl Mesh {
-    /// Whether every point lies behind every face. No shipped car hull is
-    /// convex, dented or not. The support search must not climb such a mesh
-    /// from neighbour to neighbour (`convex_distance::mesh_support_local`).
+    /// Whether every point lies behind every face and belongs to one. No
+    /// shipped car hull is convex, dented or not. The support search must not
+    /// climb any other mesh from neighbour to neighbour
+    /// (`convex_distance::mesh_support_local`).
     pub fn is_convex(&self) -> bool {
         self.convex
+    }
+    /// Whether a face uses point `i`. One shipped car hull (`gtr`) has a point
+    /// without a face; it is no part of the surface and has no neighbours.
+    pub fn on_a_face(&self, i: usize) -> bool {
+        i < self.points && word(&self.bytes, 0x60 + i * 32 + 0x14) != 0
     }
     pub fn point_count(&self) -> usize {
         self.points
@@ -925,7 +931,7 @@ pub fn build(points: &[[f32; 4]], triangles: &[[u32; 3]], fill: u8) -> Result<Me
         bytes: b,
         points: p,
         faces: t,
-        convex: convex(points, triangles),
+        convex: incident.iter().all(|faces| !faces.is_empty()) && convex(points, triangles),
     })
 }
 

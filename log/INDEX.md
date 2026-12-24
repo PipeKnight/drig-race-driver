@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1778](F1778.md) | 2026-12-24 | A hull point without a face no longer takes a car out of the race |
 | [F1777](F1777.md) | 2026-12-24 | Race HUD margins count from the screen edge |
 | [F1776](F1776.md) | 2026-12-24 | Touch buttons with icons, drawn from distances |
 | [F1775](F1775.md) | 2026-12-24 | The warm-up waits as long as pipelines finish |

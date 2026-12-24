@@ -272,15 +272,22 @@ pub(crate) fn mesh_feature(
     let faces = word(b, vertex + 0x14);
     let incidence = word(b, vertex + 0x18);
     let face_start = 0x60 + mesh.point_count() * 48;
-    let mut best = None;
-    for i in 0..faces {
-        let face = (word(b, incidence + i * 4) - face_start) / 32;
-        let score = dot(mesh.face_normal(face).unwrap(), local);
-        if best.is_none_or(|(_, value)| value < score) {
-            best = Some((face, score));
+    let facing = |faces: &mut dyn Iterator<Item = usize>| {
+        let mut best = None;
+        for face in faces {
+            let score = dot(mesh.face_normal(face).unwrap(), local);
+            if best.is_none_or(|(_, value)| value < score) {
+                best = Some((face, score));
+            }
         }
-    }
-    let (face, score) = best.ok_or(Error("mesh support has no incident feature"))?;
+        best
+    };
+    // AUTHORED: the support search returns no point without a face. Should one
+    // come here all the same, the face of the whole mesh that looks most
+    // along the direction stands in: an error would take the car out of the race.
+    let (face, score) = facing(&mut (0..faces).map(|i| (word(b, incidence + i * 4) - face_start) / 32))
+        .or_else(|| facing(&mut (0..mesh.face_count())))
+        .ok_or(Error("mesh support has no incident feature"))?;
     let ids: [usize; 3] = std::array::from_fn(|j| word(b, face_start + face * 32 + 16 + j * 4));
     let mesh_feature = Feature::new(
         transform(mesh.face_normal(face).unwrap(), matrix),
