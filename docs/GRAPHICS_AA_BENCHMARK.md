@@ -45,7 +45,7 @@ The intervals contain the cost of the trace and say nothing about display latenc
   with a visible dent and smoking tyres, and reaches tick 900; so does every tested value from -0.050 to -0.068. The Shibuya
   figures of 21 December show another drive and cannot be compared with later ones.
 
-## Modes
+## Windowed modes
 
 | System | Mode | 3D view at 2560x1440 | Settings |
 | --- | --- | --- | --- |
@@ -63,7 +63,7 @@ frame time, and `summary.json` holds the mean (`mean_rows`). It shows what the p
 of a fixed amount of work. A new Mac player also gets Static reflections and VSync with pacing.
 DLSS exists only on NVIDIA cards.
 
-## Sizes
+## Output sizes
 
 - `1440p`: 2560x1440 real pixels everywhere. `--resolution` asks for points, so a Retina Mac opens a
   1280x720 point window, which fits every MacBook screen. The tool reads the display's scale from the
@@ -71,8 +71,31 @@ DLSS exists only on NVIDIA cards.
 - `mac-default`: 2560x1600 real pixels, DRIG's default 1280x800 point window on a Retina display.
 - `--size WIDTHxHEIGHT` takes any other size in real pixels.
 
-Native rendering on a Mac filters the daylight every frame, while MetalFX reuses it (backlog row 618), so
-SMAA costs more there than the pixel count alone explains.
+### Mac fullscreen at fixed half resolution
+
+On the 14-inch M4 MacBook Pro, the game fills a 3024×1890 surface. All three modes render the scene
+at **1512×945** (half the width and height, one quarter of the pixels). The HUD uses the output size.
+SMAA uses bilinear scaling with MetalFX off. Spatial and Temporal use the same fixed input. Auto height
+is disabled. The comparison covers complete rendering paths. Both MetalFX paths can reuse filtered sky
+lighting on this build, while the path without MetalFX filters it every frame (backlog row 618).
+
+After building, run the Detroit check first. Run the second command only after `DONE`.
+
+```sh
+python3 tools/aa_benchmark.py --game-root "/path/to/Grid" --mac-fullscreen 3024x1890 --scene detroit-fence-with-smoke --mode metalfx-temporal --quick --out local/aa-benchmark/try-fullscreen
+python3 tools/aa_benchmark.py --game-root "/path/to/Grid" --mac-fullscreen 3024x1890
+```
+
+Use the physical size of the game's fullscreen surface on your display. The tool checks the host
+window's mode, the output size and the fixed render size. It also checks the active scaler and its
+input when using MetalFX. A route without an event profile passes its generated settings file
+explicitly so the game uses the same fullscreen host on every track. The 48 runs have their own
+results directory, separate from the windowed tests. Use `--exe /path/to/target/release/grid-app` if
+you selected a different Cargo target directory.
+
+On 25 December 2026, the M4 run at `581469f2` covered 42,198 frames in 48 drives. The largest
+gap between the two passes was 2.50% for average FPS and 15.37% for 1% low. The latter is more
+sensitive to individual slow frames. Treat small differences in 1% low with caution.
 
 ## Build
 
@@ -96,6 +119,10 @@ plain `cargo build --release -p grid-app --bin grid-app` and measure `--mode sma
 cargo build --release --locked -p grid-app --bin grid-app
 ```
 
+If the checkout path contains spaces, set `CARGO_TARGET_DIR` to a path without spaces before building.
+Otherwise the SDL3 linker search path can end at the first space. Pass the resulting executable to
+the benchmark with `--exe`.
+
 ## Run
 
 ```sh
@@ -107,7 +134,7 @@ The program defaults to `target/release/grid-app`; `--exe` names another one. Th
 game in `/Applications/DRIG.app/Contents/Resources/Grid`.
 
 - Expected time: Windows 48 runs, about 27 minutes. A Mac runs both sizes: 112 runs, about 90 minutes;
-  `--size 1440p` alone about 38, and `--quick` halves each. These are estimates until the first run on a Mac.
+  `--size 1440p` alone about 38, and `--quick` halves each. These estimates cover the windowed tests.
 - Nobody may use the machine meanwhile. Charger in, Low Power Mode off, no other programs.
 - The tool brings the window to the front. If the system refuses, it asks for one click on the game window.
 - Ctrl+C stops it. The same command goes on where it stopped; finished runs are kept. Another program,
@@ -115,10 +142,10 @@ game in `/Applications/DRIG.app/Contents/Resources/Grid`.
 - Results: `local/aa-benchmark/<start of the program's hash>/`: `table-<size>.md`, `summary.json`
   (machine, system, graphics driver, tick ranges, both passes) and per run `run.log.gz`, `command.json`, `result.json`.
 
-### For the agent on the Mac
+### Windowed checks for the coordinator on the Mac
 
 1. `git pull` on main, build with the command above, run `--self-test` and `--dry-run`.
 2. Check one combination before the long run: `--scene detroit-fence-with-smoke --mode metalfx-temporal --quick --out local/aa-benchmark/try`.
-   The Mac path was written without a Mac: watch the window size, the focus and the `metalfx` check there.
+   Check the window size, focus and active MetalFX mode in the log.
    A failure prints its reason; the log is `run.log.gz` in the run's folder.
 3. Then the full run. Report `table-*.md`, `summary.json` and the spread. Do not edit the README; the tables go to the coordinator.

@@ -160,6 +160,21 @@ I ran each combination twice at 2560×1440 with the Enhanced profile, Vulkan, VS
 
 Tested on 21 December 2026 with an Intel Core i7-12700, GeForce RTX 4070 (12 GB), 32 GB RAM, Windows 11 Pro build 26320, NVIDIA driver 621.47 and DLSS SDK 310.5.3. [Benchmark method, repeat spread and internal resolutions](docs/GRAPHICS_DLSS_QUALITY.md#rtx-4070-at-25601440)
 
+## SMAA and MetalFX performance on Apple M4
+
+I tested all three modes in fullscreen with a fixed **1512×945** 3D view and **3024×1890** output. Each cell shows **average FPS** and **1% low** in parentheses. With Static reflections, MetalFX Temporal averaged **61.56–72.50 FPS** across these scenes. Spatial had the highest average FPS in every test.
+
+| Scenario | SMAA<br>Static | SMAA<br>Original | MetalFX Spatial<br>Static | MetalFX Spatial<br>Original | MetalFX Temporal<br>Static | MetalFX Temporal<br>Original |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Donington Park, two turns | 40.56<br>(30.10 1% low) | 35.24<br>(27.81 1% low) | 101.19<br>(73.34 1% low) | 82.21<br>(52.32 1% low) | 72.50<br>(52.05 1% low) | 64.15<br>(47.25 1% low) |
+| Detroit, fence and smoke | 32.34<br>(24.99 1% low) | 28.97<br>(24.85 1% low) | 80.84<br>(59.70 1% low) | 68.66<br>(52.62 1% low) | 61.56<br>(47.86 1% low) | 54.82<br>(41.99 1% low) |
+| Shibuya, BMW and smoke | 30.76<br>(25.05 1% low) | 28.22<br>(22.80 1% low) | 83.04<br>(49.55 1% low) | 68.72<br>(46.55 1% low) | 63.11<br>(46.14 1% low) | 53.84<br>(27.80 1% low) |
+| Shibuya, BMW and smoke (repeat) | 30.85<br>(25.05 1% low) | 28.23<br>(22.46 1% low) | 82.92<br>(49.30 1% low) | 69.14<br>(47.47 1% low) | 62.69<br>(41.52 1% low) | 53.87<br>(28.17 1% low) |
+
+SMAA uses bilinear upscaling here. In this build, both MetalFX modes reuse filtered sky lighting while the SMAA path filters it every frame. This also affects the FPS gap. The Windows table above uses different render sizes and an earlier Shibuya driving script.
+
+I ran each combination twice on 25 December 2026 with a MacBook Pro (Apple M4, 10 GPU cores, 32 GB), macOS 15.7.7 and [DRIG `581469f2`](https://github.com/PipeKnight/drig-race-driver/commit/581469f276a9182d1d96ef1ef7a1841966716154). I used Metal and Enhanced graphics with dynamic resolution, VSync and frame pacing off. [Fullscreen benchmark method and repeatability](docs/GRAPHICS_AA_BENCHMARK.md#mac-fullscreen-at-fixed-half-resolution)
+
 ## What you need
 
 - A legally purchased Steam or GOG copy of **Race Driver: GRID** (2008) for PC.

@@ -7,6 +7,7 @@ count. Average FPS is 1000 / mean frame time; 1% low is the same for the slowest
 
   python3 tools/aa_benchmark.py --exe target/release/grid-app --game-root "/path/to/Grid"
   python3 tools/aa_benchmark.py --dry-run --game-root X     commands and expected minutes
+  ... --mac-fullscreen 3024x1890                           fixed 1512x945 input for all three Mac modes
   ... --quick                                               one pass, about half the time
 
 A run is thrown away and repeated when its window lost the focus or has the wrong size, or when
@@ -118,6 +119,9 @@ class Trace:
             if f.get("sim_ticks_per_s") not in (None, "-", "0.0") and " cover=tail" not in line and new:
                 self.windows.append({"first": new[0][1], "last": new[-1][1], "unfocused": int(f["unfocused"]),
                                      "screen": f.get("screen"), "render": f.get("render")})
+        # The host owns the OS window. screen_transition reports the inner scene's virtual window.
+        elif line.startswith("front_end ") and " event=window_shown " in line:
+            self.info["window_mode"] = fields(line).get("mode")
         elif line.startswith("frame_setup "):
             self.setup = fields(line)
         elif line.startswith("drive_script_complete "):
@@ -185,14 +189,21 @@ class Trace:
                              "library beside the program and an NVIDIA RTX card")
         elif "dlss" in info:
             raise Broken("DLSS is active in an SMAA run")
-        if "metalfx" in mode:
+        if mode.get("metalfx", "off") != "off":
             if (info.get("metalfx"), info.get("metalfx_state")) != (mode["metalfx"], "active"):
                 raise Broken(f"MetalFX {mode['metalfx']} is not active: {info.get('metalfx')}={info.get('metalfx_state')}")
         elif info.get("metalfx_state") == "active":
-            raise Broken("MetalFX is active in a native run")
+            raise Broken("MetalFX is active in a run without MetalFX")
         expected = render_size(size, mode["render"])
         drawn = {w["render"] for w in used if w["render"]}
-        if expected and mode["aa"] != "dlss-quality":
+        if mode.get("fullscreen"):
+            if info.get("window_mode") != "fullscreen":
+                raise Broken("the game did not confirm a fullscreen window")
+            if any(w["render"] != size_text(expected) for w in used):
+                raise Broken(f"expected fixed 3D view {size_text(expected)} in every measured window, got {drawn}")
+            if mode["metalfx"] != "off" and info.get("metalfx_input") != size_text(expected):
+                raise Broken(f"unexpected MetalFX input: {info.get('metalfx_input')}")
+        elif expected and mode["aa"] != "dlss-quality":
             for text in drawn:
                 got = tuple(map(int, text.split("x")))
                 if max(abs(a - b) for a, b in zip(got, expected)) > 1:
@@ -579,6 +590,12 @@ def command(config, exe, game_root, scene, mode, reflection, request, data):
     args = [str(ROOT / a) if a.startswith("settings/") else a for a in scene["args"]]
     argv = [str(exe), "--game-root", str(game_root), *config["common_args"], *args, "--car-reflections", reflection,
             "--aa", mode["aa"], "--resolution", size_text(request), "--drive-ticks", str(scene["ticks"]), "--data-dir", str(data)]
+    if mode.get("fullscreen"):
+        # A bare --drive --route opens a developer window that ignores --fullscreen.
+        # An explicit settings file selects the same host as a normal launcher race.
+        if "--settings" not in argv:
+            argv.extend(["--settings", str(Path(data) / "settings.ini")])
+        argv.append("--fullscreen")
     env = dict(config["environment"], **scene["environment"], WGPU_BACKEND=config["platforms"][SYSTEM]["backend"])
     return argv, env
 
@@ -690,6 +707,19 @@ def measure(config, options, folder, scene, mode, reflection, size, state, patie
 
 # ---- everything --------------------------------------------------------------------------
 
+def mac_fullscreen(config, pixels):
+    """Use the same fixed half-size 3D view for all three Mac modes."""
+    name = "mac-fullscreen-" + size_text(pixels)
+    mac = config["platforms"]["darwin"]
+    mac["sizes"] = [name]
+    config["sizes"][name] = {"pixels": pixels, "note": "Fullscreen, fixed 0.5x per axis"}
+    for key in mac["modes"]:
+        mode = config["modes"][key]
+        mode.update(render="1/2", fullscreen=True)
+        mode.setdefault("metalfx", "off")
+    return name
+
+
 def plan(config, options):
     here = config["platforms"][SYSTEM]
     work = []
@@ -762,6 +792,31 @@ def self_test(config):
     for system in config["platforms"].values():
         assert set(system["modes"]) <= set(config["modes"]) and set(system["sizes"]) <= set(config["sizes"])
     assert "Donington" in markdown(config, None, [("smaa", "static")], {config["scenes"][0]["id"]: done})
+    # The fullscreen comparison must never mix native SMAA, auto height or a MetalFX fallback.
+    pixels = [3024, 1890]
+    profile = mac_fullscreen(config, pixels)
+    assert config["platforms"]["darwin"]["sizes"] == [profile]
+    trace.line("front_end version=1 event=window_shown physical=3024x1890 mode=fullscreen")
+    trace.line("screen_transition version=1 event=window_shown physical=3024x1890 mode=windowed")
+    trace.setup.update(physical="3024x1890")
+    for w in trace.windows:
+        w.update(render="1512x945", screen="3024x1890", unfocused=0)
+    for key, fx in [("smaa", "off"), ("metalfx-spatial", "spatial"), ("metalfx-temporal", "temporal")]:
+        mode = config["modes"][key]
+        argv, _ = command(config, "exe", "game", config["scenes"][0], mode, "static", (1512, 945), "data")
+        settings = settings_text(mode, pixels).splitlines()
+        assert "--settings" in argv and "--fullscreen" in argv and "render_height = 945" in settings and f"metalfx = {fx}" in settings
+        if fx != "off":
+            trace.line(f"metalfx {fx}=active input=1512x945 output=3024x1890")
+        trace.check(mode, "static", pixels, 480)
+    for key in ("smaa", "metalfx-spatial", "metalfx-temporal"):
+        if key == "metalfx-temporal":
+            trace.windows[-1]["render"] = "2016x1260"
+        try:
+            trace.check(config["modes"][key], "static", pixels, 480)
+        except Broken:
+            continue
+        raise AssertionError(f"wrong upscaler or render size passed for {key}")
     print("self-test passed")
 
 
@@ -771,7 +826,10 @@ def main():
     parser.add_argument("--exe", type=Path, default=ROOT / "target/release" / ("grid-app.exe" if SYSTEM == "win32" else "grid-app"))
     parser.add_argument("--game-root", type=Path, help="folder of the installed Race Driver: GRID")
     parser.add_argument("--out", type=Path, help="results folder (default local/aa-benchmark/<start of the program's hash>)")
-    parser.add_argument("--size", action="append", metavar="NAME|WxH", help="window size in real pixels: " + ", ".join(config["sizes"]))
+    sizes = parser.add_mutually_exclusive_group()
+    sizes.add_argument("--mac-fullscreen", metavar="WxH",
+                       help="macOS fullscreen output in physical pixels, fixed half-resolution 3D view in every mode")
+    sizes.add_argument("--size", action="append", metavar="NAME|WxH", help="window size in real pixels: " + ", ".join(config["sizes"]))
     parser.add_argument("--scene", action="append", choices=[s["id"] for s in config["scenes"]])
     parser.add_argument("--mode", action="append", choices=list(config["modes"]))
     parser.add_argument("--reflections", action="append", choices=list(config["reflections"]))
@@ -784,6 +842,16 @@ def main():
     options = parser.parse_args()
     if options.self_test:
         return self_test(config)
+    profile = None
+    if options.mac_fullscreen is not None:
+        if SYSTEM != "darwin" or not re.fullmatch(r"[0-9]{3,5}x[0-9]{3,5}", options.mac_fullscreen):
+            parser.error("--mac-fullscreen requires macOS and an output size such as 3024x1890")
+        pixels = [int(v) for v in options.mac_fullscreen.split("x")]
+        if any(v % 2 for v in pixels) or not (320 <= pixels[0] <= 16384 and 480 <= pixels[1] <= 8640):
+            parser.error("--mac-fullscreen needs even dimensions and a supported render height")
+        if not set(options.mode or []) <= set(config["platforms"]["darwin"]["modes"]):
+            parser.error("--mac-fullscreen supports smaa, metalfx-spatial and metalfx-temporal only")
+        profile = mac_fullscreen(config, pixels)
     work = plan(config, options)
     passes = 1 if options.quick else 2
     if options.dry_run:
@@ -806,10 +874,13 @@ def main():
         parser.error("--game-root needs the folder of the installed game")
     options.exe, options.game_root = options.exe.resolve(), options.game_root.resolve()
     sha = hashlib.sha256(options.exe.read_bytes()).hexdigest()
-    out = (options.out or ROOT / "local/aa-benchmark" / sha[:12]).resolve()
+    key = sha[:12] + ("-" + profile if profile else "")
+    out = (options.out or ROOT / "local/aa-benchmark" / key).resolve()
     out.mkdir(parents=True, exist_ok=True)
     stamp = {"exe_sha256": sha, "scenes_sha256": hashlib.sha256(CONFIG.read_bytes()).hexdigest(), "passes": passes,
              "checks": not options.any_machine}
+    if profile:
+        stamp["profile"] = profile
     receipt = out / "started.json"
     if receipt.exists():
         if json.loads(receipt.read_text(encoding="utf-8")) != stamp:
