@@ -140,6 +140,7 @@ pub(crate) fn replayed_input(car: &crate::replay::frame::Car, ai: bool) -> smoke
         rear_coefficient: e.rear_coefficient,
         open_wheel: e.open_wheel,
         ai,
+        staged: e.staged_smoke,
         wheels: std::array::from_fn(|i| {
             let g = &car.geometry[i];
             let w = &e.wheels[i];
@@ -406,6 +407,9 @@ pub(crate) fn tick(
                 .skip(1)
                 .map(|car| smoke::CarInput::read(car, true)),
         );
+        if let Some(car) = opponents.pacing.smoking.and_then(|i| cars.get_mut(i)) {
+            car.staged = true;
+        }
     }
     state.step(&cars);
     if now.1.is_multiple_of(25) {

@@ -462,6 +462,9 @@ pub struct Field {
     pub log: Vec<String>,
     /// The choreographer messages of the last tick.
     pub messages: Vec<Message>,
+    /// The car whose running event has the `tyre_smoke` flag (participant +0x64,
+    /// 0x401690): its kick-up rate is three times the usual (0x6358B0).
+    pub smoking: Option<usize>,
 }
 
 /// Race distance on the progress track. The original's race distance is
@@ -681,6 +684,7 @@ impl Field {
             teams: Default::default(),
             log: Vec::new(),
             messages: Vec::new(),
+            smoking: None,
         };
         field.reset(line, positions);
         field
@@ -782,6 +786,7 @@ impl Field {
         self.selected_trigger = None;
         self.log.clear();
         self.messages.clear();
+        self.smoking = None;
         self.records = positions
             .iter()
             .map(|&p| {
@@ -887,6 +892,8 @@ impl Field {
     pub fn tick(&mut self, line: &Line, cars: &mut [Car<'_>], dt: f32) -> Vec<Option<Output>> {
         self.log.clear();
         self.messages.clear();
+        // 0x408E50 clears every car's flag before the running event sets its own.
+        self.smoking = None;
         let arcs: Vec<Option<f64>> = cars
             .iter()
             .map(|c| c.racing.then(|| self.arc(line, c.position)))
@@ -1344,6 +1351,7 @@ impl Field {
                 r.state = 2;
             }
         }
+        self.smoking = (r.state == 3 && event.tyre_smoke).then_some(r.car);
         if r.state != previous {
             self.log.push(format!(
                 "event={} car={} trigger={} state={}",
@@ -1827,7 +1835,7 @@ mod tests {
         let event = |name: &str| ai::Event {
             name: name.into(),
             min_speed: 30.,
-            tyre_smoke: false,
+            tyre_smoke: true,
             max_active_time: 60.,
             message_type: 0,
             kind: EventKind::BlowTyre,
@@ -1859,6 +1867,9 @@ mod tests {
         assert_eq!(field.running.map(|r| (r.trigger, r.state)), Some((1, 3)));
         assert_eq!(field.selected_trigger, Some(1));
         assert!(field.triggers[0].pending.is_none(), "the old trigger waits for its next window");
+        assert_eq!(field.smoking, None, "the event marks its car from its first own step");
+        field.events(&mut cars, &place, 100., 0.);
+        assert_eq!(field.smoking, field.running.map(|r| r.car));
         // Two seconds of event: no roll, no timer.
         let timer = field.triggers[0].timer;
         for _ in 0..15 {
@@ -1870,6 +1881,7 @@ mod tests {
             field.events(&mut cars, &place, 100., 0.1);
         }
         assert!(field.running.is_none());
+        assert_eq!(field.smoking, None);
         assert_eq!(field.triggers[1].successes, 1);
         assert_eq!(field.triggers[0].count, 2, "it rolls again after the event");
     }
@@ -2093,6 +2105,12 @@ mod tests {
                 ("blow_engine_total", 2),
                 ("brake_lock", 7)
             ]
+        );
+        let smoky: Vec<&str> =
+            chor.events.iter().filter(|e| e.tyre_smoke).map(|e| e.name.as_str()).collect();
+        assert_eq!(
+            smoky,
+            ["powerout_spin", "brake_spin", "blow_tyre_slow", "blow_tyre_fast", "brake_lock"]
         );
         let s5 = ai::catch_up(
             &binxml::read(&grid_formats::game_fs::read(Path::new(&root).join("ai/catchup.xml")).unwrap())

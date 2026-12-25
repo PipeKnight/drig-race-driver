@@ -647,6 +647,7 @@ impl Replay {
         &mut self,
         segment: u64,
         runtimes: &[&Runtime],
+        smoking: Option<usize>,
         props: Option<Props>,
         lost: impl Fn(usize, usize) -> Option<Mat4>,
         parts: impl Fn(usize) -> Vec<frame::Part>,
@@ -690,6 +691,7 @@ impl Replay {
                         // Only the player has damage loops (457BE0).
                         car.effects.damage = frame::DamageEffects::default();
                     }
+                    car.effects.staged_smoke = smoking == Some(i);
                     car
                 })
                 .collect(),
@@ -1028,6 +1030,7 @@ pub fn effects(runtime: &Runtime) -> frame::Effects {
         rear_coefficient: f(0x1008),
         handbrake: byte(0x1640) != 0,
         open_wheel: b[0xeda8 / 4] != 0,
+        staged_smoke: false,
         rpm: engine.normalized_rpm,
         throttle: engine.throttle,
         gear: u8::try_from(engine.gear.min(15)).unwrap_or(0),
@@ -1198,6 +1201,7 @@ pub fn record(
     replay.record(
         driving.segment,
         &runtimes,
+        driving.opponents.as_ref().and_then(|o| o.pacing.smoking),
         props,
         |car, wheel| damage.as_ref().and_then(|d| d.lost_wheel(car, wheel)),
         |car| damage.as_ref().map_or_else(Vec::new, |d| d.shown_parts(car)),

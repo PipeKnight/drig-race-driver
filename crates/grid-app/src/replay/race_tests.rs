@@ -68,7 +68,7 @@ fn arena_replay_openings_look_at_the_occupied_grid() {
             let player = Runtime::load(&root, &route, &car, "slot_00", 200679).unwrap();
             let d = director::Director::load(&root, &route).unwrap();
             let mut replay = Replay::new(stream::Stream::new(stream::Limits::default(), None), Some(d));
-            replay.record(0, &[&player], None, |_, _| None, |_| Vec::new(), &mut Vec::new());
+            replay.record(0, &[&player], None, None, |_, _| None, |_| Vec::new(), &mut Vec::new());
             let Some(director::Activation::Track(i)) = replay.activation(player.ticks) else {
                 panic!("layout {layout}: missing opening shot");
             };
@@ -264,7 +264,10 @@ fn live(app: &App) -> Live {
         smoke: cars
             .iter()
             .enumerate()
-            .map(|(i, c)| grid_tools::tyre_smoke::CarInput::read(c, i > 0))
+            .map(|(i, c)| grid_tools::tyre_smoke::CarInput {
+                staged: o.pacing.smoking == Some(i),
+                ..grid_tools::tyre_smoke::CarInput::read(c, i > 0)
+            })
             .collect(),
     }
 }

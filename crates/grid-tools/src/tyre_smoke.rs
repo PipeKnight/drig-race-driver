@@ -510,7 +510,7 @@ pub struct WheelInput {
     pub excess: f32,
     /// Handbrake applies to this wheel (wheel+FC byte).
     pub handbraked: bool,
-    /// wheel+148 (rear term; meaning not identified).
+    /// Sideways velocity (wheel+148), for the rear wheels' slide term.
     pub rear_term: f32,
     /// Steering direction words (wheel+28, wheel+2C).
     pub steer: [f32; 2],
@@ -535,6 +535,9 @@ pub struct CarInput {
     /// Open-wheel car (body+EDA8 != 0) [I].
     pub open_wheel: bool,
     pub ai: bool,
+    /// A running choreographer event with `tyre_smoke` marks this rival
+    /// (participant +0x64, `ai_pacing::Field::smoking`).
+    pub staged: bool,
     pub wheels: [WheelInput; 4],
 }
 impl CarInput {
@@ -573,6 +576,7 @@ impl CarInput {
             rear_coefficient: f(0x1008),
             open_wheel: b[0xeda8 / 4] != 0,
             ai,
+            staged: false,
             wheels,
         }
     }
@@ -1387,6 +1391,8 @@ pub const REAR_THRESHOLDS: [f32; 2] = [1.7, 9.5];
 pub const FRONT_THRESHOLDS: [f32; 2] = [3.5, 9.0];
 pub const REAR_SPIN_GAIN: f32 = 2.2;
 pub const REAR_SPIN_OFFSET: f32 = 0.17;
+/// A rival's rate while a staged event with `tyre_smoke` runs [V].
+const STAGED_GAIN: f32 = 3.;
 
 /// Intensity outputs of 0x6358B0 for one wheel.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1456,6 +1462,21 @@ pub fn intensity(
         speed: ((speed_term + slip_term) * speed_k).clamp(0., 2.),
         fraction: (fraction + speed_term).clamp(0., 1.),
     }
+}
+
+/// The rate factor of 0x6358B0: the player's follows the particle budget, a
+/// rival's falls with the camera distance and is tripled by a staged event.
+fn level_of_detail(tuning: &Tuning, budget: f32, car: &CarInput, distance: f32) -> f32 {
+    if !car.ai {
+        return (budget + 1.) * 0.5;
+    }
+    let reduction = tuning.reduction_distance * budget;
+    let lod = if reduction > 0. && distance <= reduction {
+        tuning.lod_max - (tuning.lod_max - tuning.lod_min) * distance / reduction
+    } else {
+        tuning.lod_min
+    };
+    if car.staged { lod * STAGED_GAIN } else { lod }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -1529,7 +1550,6 @@ impl Smoke {
             target
         };
         let ignore = tuning.ignore_distance * self.budget;
-        let reduction = tuning.reduction_distance * self.budget;
         self.wheels.resize(cars.len(), Default::default());
         for (c, car) in cars.iter().enumerate() {
             let key =
@@ -1543,13 +1563,7 @@ impl Smoke {
                 }
                 continue;
             }
-            let lod = if !car.ai {
-                (self.budget + 1.) * 0.5
-            } else if reduction > 0. && distance <= reduction {
-                tuning.lod_max - (tuning.lod_max - tuning.lod_min) * distance / reduction
-            } else {
-                tuning.lod_min
-            };
+            let lod = level_of_detail(tuning, self.budget, car, distance);
             // Driver slip (0x6574F0).
             let mut slip: [f32; 4] = std::array::from_fn(|i| {
                 let w = &car.wheels[i];
@@ -1721,9 +1735,8 @@ mod tests {
         assert!(d.iter().zip(expected).all(|(u, v)| (u - v).abs() < 1e-6));
     }
 
-    #[test]
-    fn tarmac_intensity_comes_from_slip_only() {
-        let tuning = Tuning {
+    fn tuning() -> Tuning {
+        Tuning {
             speed_bands: [4., 10., 15.],
             ignore_distance: 400.,
             lod_max: 0.7,
@@ -1733,7 +1746,34 @@ mod tests {
             front_wheel_ai: 0.75,
             max_particle_peak: 100.,
             particle_limit: 12000,
+        }
+    }
+
+    #[test]
+    fn a_staged_event_triples_only_a_rivals_rate() {
+        let tuning = tuning();
+        let car = |ai, staged| CarInput {
+            pose: [0.; 16],
+            velocity: [0.; 3],
+            speed: 0.,
+            mass: 1.,
+            handbrake: false,
+            rear_coefficient: 0.,
+            open_wheel: false,
+            ai,
+            staged,
+            wheels: Default::default(),
         };
+        let lod = |ai, staged, d| level_of_detail(&tuning, 1., &car(ai, staged), d);
+        assert_eq!([lod(false, false, 50.), lod(false, true, 50.)], [1., 1.]);
+        assert!((lod(true, false, 50.) - 0.45).abs() < 1e-6);
+        assert!((lod(true, true, 50.) - 1.35).abs() < 1e-6);
+        assert!((lod(true, true, 300.) - 0.6).abs() < 1e-6);
+    }
+
+    #[test]
+    fn tarmac_intensity_comes_from_slip_only() {
+        let tuning = tuning();
         let tarmac = Kickup {
             effect: "K_Tarmac".into(),
             front: None,

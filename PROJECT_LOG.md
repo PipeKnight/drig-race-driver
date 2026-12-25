@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1815](log/F1815.md) | 2026-12-25 | Rivals' tyre smoke at the start matches the original; staged mistakes triple it |
 | [F1814](log/F1814.md) | 2026-12-25 | Rivals run wide as often as in the original; the rise since v0.1.3 is side-by-side driving |
 | [F1813](log/F1813.md) | 2026-12-25 | Broken props and bodies under lost parts keep their colour |
 | [F1812](log/F1812.md) | 2026-12-25 | The phone's freezes came from the road's contact shadows: uniform buffer |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1758](log/F1758.md) | 2026-12-24 | Rival mistakes follow the original's trigger order |
 | [F1757](log/F1757.md) | 2026-12-24 | Playable 97fa75570 with F1710-F1756 |
 | [F1756](log/F1756.md) | 2026-12-23 | Rivals steer away from a car they touch |
-| [F1755](log/F1755.md) | 2026-12-24 | Filter the daylight sky by the amount of light change |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

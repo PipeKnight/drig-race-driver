@@ -139,7 +139,9 @@ per emitter intensity `0x6358B0`.
   port computes both in `vehicle_force.rs` / `vehicle_propulsion.rs`].
   - ×2 when the handbrake byte body+0x1640 and the wheel's handbrake byte wheel+0xFC are set.
   - Rear wheels (anchor z ≤ 0) add `|wheel+0x148|·0.2·2.2·max(0, (body+0x1008 − 0.12)·2.0833
-    − 0.17)` (2.2 = mgr+0x224, 0.17 = mgr+0x228). wheel+0x148 is not identified [open].
+    − 0.17)` (2.2 = mgr+0x224, 0.17 = mgr+0x228).
+    The function's own debug text names them [V]: wheel+0x148 is "Sideways Vel", body+0x1008 the
+    rear "Slip Angle". So the term belongs to slides and is zero in a straight launch.
   - `0x6587A0` then lifts every rear wheel below `max − half` by `half = (max − min)/2` of
     the rear slips.
 - **load** = wheel+0x138; **speed** = body+0x1648 (same for all wheels); **velocity** = body
@@ -170,6 +172,9 @@ emitter frac (+0x224) = clamp(frac + spdT, 0, 1);  emitter inherit velocity = bo
 - Without contact (wheel+0xC0 = 0) rate and speed are 0. Emitters with base rate ≤ 0 are
   skipped. The emitter named `Drift_effect` runs only on rear wheels while the drift object
   at mgr+0x90 has an entry for the car (drift events) [V; drift mode I].
+- car+0x64 is the choreographer's `tyre_smoke` flag [V]: the runner 0x408E50 clears it on every
+  car each step, the running event's update 0x401690 sets it on its own car. Ported as
+  `ai_pacing::Field::smoking`.
 - With mgr+0x90 active, AI cars with car+0x65 get rate ×0.15 and frac ×0.6 [V].
 - The per-particle copy of frac (particle +0x6C) multiplies the particle alpha [I: the
   renderer's alpha lane reads emitter/particle +0x224-derived scale].
@@ -198,6 +203,12 @@ emitter frac (+0x224) = clamp(frac + spdT, 0, 1);  emitter inherit velocity = bo
 Open-wheel = body+0xEDA8 ≠ 0 [I]. Two slots per wheel: reverse when wheel+0x104 ≤ −0.02.
 Systems are created held (`0x8A99C0`), released with `0x886840(fx, 1)`, and respawned only
 when the material changes.
+
+**Who smokes at a start.** A rival's front wheels never smoke on tarmac, so only rear-driven
+rivals (BMW 320si) smoke at a launch, not front-driven ones (Lacetti). The original's Donington
+field mixes both. With the same `touring` field DRIG's start matches the owner's recording at
+1.10, 1.61, 2.12 and 2.63 s of race time; with 11 Lacetti almost nobody smokes. A test profile
+without `series` or `opponent_cars` fills the grid with the player's model.
 
 ### 3.5 Placement [V; axis meaning partly I]
 
@@ -334,7 +345,7 @@ original) until F319.
 
 ## 5. Open
 
-- wheel+0x148 meaning; car+0x64/+0x65; drift object at mgr+0x90.
+- car+0x65; drift object at mgr+0x90.
 - Exact renderer use of the per-particle frac and lighting sample (TEXCOORD1 via
   mgr+0x3880), queue classification, selected reduced-target configuration, shader
   sampling and near-fade distances. Section 7 narrows saved blend states, depth

@@ -133,6 +133,8 @@ pub struct Effects {
     /// Handbrake byte (`+1640`) and open-wheel car (`+EDA8 != 0`).
     pub handbrake: bool,
     pub open_wheel: bool,
+    /// A staged event triples this rival's tyre smoke.
+    pub staged_smoke: bool,
     /// Low four bits: deflated wheels. High four: detached wheels.
     /// These contact exclusions also select the reflection plane in replay.
     pub wheel_exclusions: u8,
@@ -399,6 +401,7 @@ fn words(car: &Car) -> Words {
     bits |= u32::from(e.gear.min(15)) << 6;
     bits |= u32::from(e.wheel_exclusions) << 10;
     bits |= u32::from(e.starter) << 18 | u32::from(e.turbo_damage.min(63)) << 19;
+    bits |= u32::from(e.staged_smoke) << 25;
     let floats = car
         .pose
         .0
@@ -455,6 +458,7 @@ fn from_words(w: &Words) -> (Pose, Vec3, [Wheel; 4], Effects) {
         rear_coefficient: f(40),
         handbrake: bits & 1 != 0,
         open_wheel: bits & 2 != 0,
+        staged_smoke: bits & 1 << 25 != 0,
         rpm: f(78),
         throttle: f(79),
         shift_time: f(80),
@@ -1374,6 +1378,7 @@ pub(crate) mod tests {
                 rear_coefficient: 0.5,
                 handbrake: phase > 1.,
                 open_wheel: false,
+                staged_smoke: phase > 1.5,
                 rpm: 0.3 + 0.01 * x,
                 throttle: 0.75,
                 gear: 3,
