@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1851](F1851.md) | 2026-12-26 | Whole cars skip the look at their parts |
 | [F1850](F1850.md) | 2026-12-25 | Push gates on the helper machine run Clippy |
 | [F1849](F1849.md) | 2026-12-25 | People in the garages |
 | [F1848](F1848.md) | 2026-12-25 | Spectators' cards written straight into vertex bytes |

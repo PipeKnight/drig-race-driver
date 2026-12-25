@@ -2467,6 +2467,12 @@ keeps Bevy's `check_visibility_cpu_culling` and `check_visibility_ranges`.
 - The test `one_pass_equals_bevys_systems` compares both paths in 100 random scenes.
 - With the phone preset at Donington: 6.5-6.7 % of the main thread's instructions instead of 9.7-9.8 %.
 
+### Car parts per frame (F1851)
+
+`damage_parts::present` first notes for each car whether every part is in its place (live, or in the shown replay frame).
+The draws of such a car skip the look for a loose or lost part and its parents. `Joint` carries its kind of glass (`Pane`),
+worked out from the name at spawn. With the phone preset and 12 cars: 1.6-1.7 M -> 0.5 M instructions a frame.
+
 ## Light clustering and the OSD view (F661)
 
 Task: profile RenderSchedule and MainSchedule and cut the top render-thread costs without changing the
