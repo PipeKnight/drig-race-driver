@@ -236,6 +236,7 @@ classification, which a lap race does not use [I]).
   9-piece hull would not change the floor height that F406 already reproduces. **Verified-equivalent
   for the floor and roof (coordinator's decision, F410): not ported**; the pieces' sides, the vertex
   snap and the 0.02 overlaps between pieces remain unported and are not expected to be measurable.
+  (Later, [F1852](../log/F1852.md): ported for the player's car alone on the road, where they do matter against loose pieces.)
 - The suspension step 0x9F1E10 with its travel stops is already verified 1:1 (docs/SUSPENSION_VEHICLE.md).
 - Body +0x2214 (aero scale) is reset to the same value as the air density in 0xA09CE0 (≈ 1).
 - Diagnostic (temporary build, not kept): with the floor raised a further 0.15 m the LC70 and B06

@@ -13,8 +13,11 @@ const PAIR_CONTACTS: usize = grid_world::MAX_CONTACTS_PER_COLLISION;
 /// shape 0.125 when no other car is within 8 to 10 m (flag car+0x20FB4,
 /// A03030) and 0.02 otherwise, but builds the matching hull pieces with
 /// 0x9E0240 (0.125, 0.02) or (0.02, 0.02), which moves every outer piece face
-/// by `0.02 - margin`. Both variants put the contact surface 0.02 m outside
-/// the pieces, which the port's hull stands for (COLLISION_GAPS_RESEARCH A6).
+/// by `0.02 - margin`. Both variants put the flat contact surface 0.02 m
+/// outside the pieces; they differ in how round the edges are. The player's
+/// car has the 0.125 slabs ([`crate::car_slabs`]) while it is alone, every
+/// other car and the player's near one this single hull
+/// (COLLISION_GAPS_RESEARCH A6).
 pub const HULL_MARGIN: f32 = 0.02;
 
 /// How far the box of `PredictiveWakeUp` runs ahead of the car, in frames of
@@ -71,9 +74,48 @@ pub struct BodyGeometry {
     source_triangles: Vec<[u32; 3]>,
     source_offset: [f32; 4],
     vertical_extents: [f32; 2],
+    /// The rounded slabs of the player's car, each a body geometry of its own
+    /// without slabs; empty for the other cars.
+    slabs: Vec<BodyGeometry>,
+    /// Whether the slabs are the shape in use (car +0x20FB4).
+    round: bool,
 }
 
 impl BodyGeometry {
+    /// The convex shapes the car has now: its slabs or its one hull.
+    pub fn parts(&self) -> &[Self] {
+        if self.round { &self.slabs } else { std::slice::from_ref(self) }
+    }
+
+    /// A car that is not the player's has no slabs (+0xBA0 = 1).
+    pub fn without_slabs(mut self) -> Self {
+        self.slabs = Vec::new();
+        self.round = false;
+        self
+    }
+
+    pub fn is_round(&self) -> bool {
+        self.round
+    }
+
+    /// Choose the shape; a car without slabs keeps its hull.
+    pub fn set_round(&mut self, round: bool) {
+        self.round = round && !self.slabs.is_empty();
+    }
+
+    /// 0xA03030: whether the player's car has the rounded slabs, from the
+    /// squared distance to the nearest other car (`None`: no other car):
+    /// beyond 10 m yes, within 8 m no, between them as before.
+    pub fn round_at(before: bool, nearest: Option<f32>) -> bool {
+        // The search starts from 200.
+        let squared = nearest.map_or(200., |d| d.min(200.));
+        if squared < 64. {
+            false
+        } else {
+            squared > 100. || before
+        }
+    }
+
     /// Atomically rebuild this actual contact geometry, update owned wheels and
     /// publish the reached damage view. This selected independent shape owner
     /// does not emulate the original full car allocator/graphics factory.
@@ -230,6 +272,29 @@ impl BodyGeometry {
             [0., 0., 1., 0.],
             [0., center, 0., 1.],
         ];
+        let vertical = [source.bounds.min[1], source.bounds.max[1]];
+        let slabs = match lift {
+            Some(lift) => crate::car_slabs::build(&doc, &source, lift, crate::car_slabs::ROUND_MARGIN)?
+                .into_iter()
+                .map(|slab| {
+                    let margin = crate::car_slabs::ROUND_MARGIN;
+                    let mesh = collision_mesh::build_from_source(&slab.points, &slab.triangles, offset, vertical, 0)?;
+                    Ok(Self {
+                        shape: Self::shape_of(mesh, margin)?,
+                        local,
+                        query: convex_distance::ContactSettings { margin, directions },
+                        source_points: slab.points,
+                        source_triangles: slab.triangles,
+                        source_offset: offset,
+                        vertical_extents: vertical,
+                        slabs: Vec::new(),
+                        round: false,
+                    })
+                })
+                .collect::<Result<_, Error>>()?,
+            None => Vec::new(),
+        };
+        let round = !slabs.is_empty();
         Ok(Self {
             shape,
             local,
@@ -241,7 +306,22 @@ impl BodyGeometry {
             source_triangles: source.triangles,
             source_offset: offset,
             vertical_extents: [source.bounds.min[1], source.bounds.max[1]],
+            slabs,
+            round,
         })
+    }
+
+    fn shape_of(mesh: collision_mesh::Mesh, margin: f32) -> Result<collision_mesh::MeshShape, Error> {
+        let span = mesh.bytes().len() as u32;
+        mesh.initialize_shape(
+            collision_mesh::ShapeSettings {
+                span,
+                scalar220: margin,
+                layer: 0,
+                flag_c0: false,
+            },
+            0,
+        )
     }
 
     /// Stage active grid sampling and a complete new collision mesh/shape.
@@ -259,17 +339,13 @@ impl BodyGeometry {
             grid,
             0,
         )?;
-        let span = mesh.bytes().len() as u32;
-        let shape = mesh.initialize_shape(
-            collision_mesh::ShapeSettings {
-                span,
-                scalar220: HULL_MARGIN,
-                layer: 0,
-                flag_c0: false,
-            },
-            0,
-        )?;
+        let shape = Self::shape_of(mesh, self.query.margin)?;
+        let mut slabs = self.slabs.clone();
+        for slab in &mut slabs {
+            slab.rebuild_from_deformation(grid)?;
+        }
         self.shape = shape;
+        self.slabs = slabs;
         Ok(())
     }
 
@@ -307,10 +383,13 @@ impl BodyGeometry {
         body: &contact_groups::Body,
     ) -> Result<grid_world::phantom_post::Box, Error> {
         let m = self.pose(body)?;
-        let mesh = self.shape.mesh();
         let mut low = [f32::MAX; 3];
         let mut high = [f32::MIN; 3];
-        for p in (0..mesh.point_count()).filter_map(|i| mesh.point(i)) {
+        let points = |part: &Self| {
+            let mesh = part.shape.mesh();
+            (0..mesh.point_count()).filter_map(|i| mesh.point(i)).collect::<Vec<_>>()
+        };
+        for p in self.parts().iter().flat_map(points) {
             for k in 0..3 {
                 high[k] = if high[k] > p[k] { high[k] } else { p[k] };
                 low[k] = if low[k] < p[k] { low[k] } else { p[k] };
@@ -618,15 +697,20 @@ impl BodyGeometry {
         if bodies.len() != 1 {
             return Err(Error("body geometry requires one owned vehicle"));
         }
-        let fresh = track.body_contacts_cached(
-            self.shape.mesh(),
-            self.pose(&bodies[0])?,
-            &self.query,
-            PAIR_CONTACTS,
-            remaining,
-            |code| surfaces.sheet(code),
-            directions,
-        )?;
+        let parts = self.parts();
+        let mut directions = directions.map(|d| d.parts(parts.len()));
+        let mut fresh = Vec::new();
+        for (k, part) in parts.iter().enumerate() {
+            fresh.extend(track.body_contacts_cached(
+                part.shape.mesh(),
+                part.pose(&bodies[0])?,
+                &part.query,
+                PAIR_CONTACTS,
+                remaining.saturating_sub(fresh.len()),
+                |code| surfaces.sheet(code),
+                directions.as_mut().map(|d| &mut d[k]),
+            )?);
+        }
         Ok(fresh
             .into_iter()
             .map(|hit| {
@@ -925,6 +1009,15 @@ mod tests {
         assert!(FloorLift::new(1., 1., 0.07, 0.).is_err());
     }
 
+    #[test]
+    fn the_players_shape_follows_the_nearest_car() {
+        let at = |before, metres: f32| BodyGeometry::round_at(before, Some(metres * metres));
+        assert!(!at(true, 7.9) && !at(false, 7.9));
+        assert!(at(true, 9.) && !at(false, 9.));
+        assert!(at(false, 10.1) && at(false, 500.));
+        assert!(BodyGeometry::round_at(false, None));
+    }
+
     /// Every shipped car's hull against a post and a wall from all sides:
     /// always an answer, never an error (an error lasting a second retires
     /// the car). Names the hulls with points that no face uses.
@@ -945,6 +1038,7 @@ mod tests {
             let Ok(ned) = grid_formats::game_fs::read(root.join(model.file(".ned"))) else { continue };
             let geometry = BodyGeometry::read_on_track(&ned, [0.; 4], &table, 0.05).unwrap();
             cars += 1;
+            assert_eq!(geometry.parts().len(), 9, "{name}");
             let mesh = geometry.mesh();
             let loose: Vec<_> = (0..mesh.point_count()).filter(|&i| !mesh.on_a_face(i)).map(|i| (i, mesh.point(i).unwrap())).collect();
             if !loose.is_empty() {
@@ -969,9 +1063,11 @@ mod tests {
                                 [s * ct, -st, c * ct, 0.],
                                 [d, 0.1 * (k % 3) as f32, 0.4 * (i % 5) as f32 - 0.8, 1.],
                             ];
-                            match grid_world::box_contacts::contacts(mesh, pose, &shape, geometry.query(), 16) {
-                                Ok(c) => touching += usize::from(!c.is_empty()),
-                                Err(e) => errors.push(format!("{e:?} yaw {yaw} tilt {tilt} d {d}")),
+                            for (part, one) in std::iter::once(&geometry).chain(geometry.parts()).enumerate() {
+                                match grid_world::box_contacts::contacts(one.mesh(), pose, &shape, one.query(), 16) {
+                                    Ok(c) => touching += usize::from(part == 0 && !c.is_empty()),
+                                    Err(e) => errors.push(format!("{e:?} part {part} yaw {yaw} tilt {tilt} d {d}")),
+                                }
                             }
                         }
                     }

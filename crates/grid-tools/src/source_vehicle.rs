@@ -1397,6 +1397,7 @@ impl Runtime {
                         geometry,
                         body: 0,
                         token: 1,
+                        part: 0,
                     }],
                     DELTA,
                 )?;
@@ -2118,11 +2119,7 @@ impl Runtime {
                 &self.track,
                 &self.surfaces,
                 bodies,
-                &[crate::dynamic_props::CarHull {
-                    geometry,
-                    body: 0,
-                    token: 1,
-                }],
+                &crate::dynamic_props::CarHull::parts(geometry, 0, 1).collect::<Vec<_>>(),
                 geometry.query(),
                 remaining - out.len(),
                 true,

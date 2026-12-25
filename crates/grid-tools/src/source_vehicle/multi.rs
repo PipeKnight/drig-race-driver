@@ -501,7 +501,12 @@ impl MultiRuntime {
                 car.enable_deformation_in(root, &mut body, &mut deformations)?;
                 car.register_deformation_callbacks(*limit, bulk.clone(), 1)?;
             }
-            geometry.push(Arc::new(body));
+            geometry.push(Arc::new(if i == 0 {
+                body.set_round(false);
+                body
+            } else {
+                body.without_slabs()
+            }));
             car.body_events = events;
             // Civilian cars run no lap; their jumps onto the road would fail it.
             if i < entries.len() - traffic {
@@ -1249,6 +1254,23 @@ impl MultiRuntime {
             staged.push(None);
             caches.push(car.cache);
         }
+        // 0xA03030, in the player's publication: its shape follows the
+        // distance to the nearest other car.
+        if !self.hidden[0] {
+            let place = |i: usize| -> [f32; 3] {
+                std::array::from_fn(|k| f32::from_bits(self.world.groups.bodies[i][0x200 / 4 + k]))
+            };
+            let own = place(0);
+            let nearest = (1..n)
+                .filter(|&i| !self.hidden[i])
+                .map(|i| place(i).iter().zip(own).map(|(a, b)| (a - b) * (a - b)).sum::<f32>())
+                .min_by(f32::total_cmp);
+            let before = self.geometry[0].is_round();
+            let round = crate::body_geometry::BodyGeometry::round_at(before, nearest);
+            if round != before {
+                published[0].get_or_insert_with(|| (*self.geometry[0]).clone()).set_round(round);
+            }
+        }
         drop(vehicle_timer);
         let wheel_contacts = used;
         let parallel = self.parallel;
@@ -1520,11 +1542,7 @@ impl MultiRuntime {
             piece_contacts = 0;
             if let Some(props) = props.filter(|p| p.has_bodies()) {
                 let hulls: Vec<_> = (0..n)
-                    .map(|i| crate::dynamic_props::CarHull {
-                        geometry: geometry[i],
-                        body: i,
-                        token: tokens[i],
-                    })
+                    .flat_map(|i| crate::dynamic_props::CarHull::parts(geometry[i], i, tokens[i]))
                     .collect();
                 let more = props.contacts(
                     &cars[0].track,
@@ -1609,6 +1627,7 @@ impl MultiRuntime {
                     geometry,
                     body: i,
                     token,
+                    part: 0,
                 })
                 .collect();
             next.release_from_cars(&world.groups.bodies, &hulls, DELTA)?;

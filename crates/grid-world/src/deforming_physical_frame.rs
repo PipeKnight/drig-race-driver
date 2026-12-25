@@ -5,6 +5,23 @@ use crate::{
     deformation_contact_limit as limit, deformation_preparation, impact_frame, impact_step,
 };
 
+/// The contacts one owner's deformation takes per step: the original's
+/// collector stops at 80 (0xB775D0, capacity pushed at 0xB787BE and 0xB788D4)
+/// and leaves the rest of the pool out.
+const OWNER_CONTACTS: usize = 80;
+
+/// Indices of the first [`OWNER_CONTACTS`] contacts, in pool order, whose two
+/// shapes are both not `disabled`.
+fn selection(contacts: &[[u32; 32]], disabled: impl Fn(u32) -> bool) -> Vec<usize> {
+    contacts
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| !disabled(c[0x28 / 4]) && !disabled(c[0x2c / 4]))
+        .map(|(i, _)| i)
+        .take(OWNER_CONTACTS)
+        .collect()
+}
+
 #[derive(Clone)]
 struct Context {
     owner: Vec<u32>,
@@ -57,17 +74,7 @@ impl impact_frame::Callbacks for Context {
             raw[0x3c / 4] = c.previous_impulse.to_bits();
             raw[0x38 / 4] = c.accumulated.to_bits();
         }
-        let selected: Vec<_> = self
-            .contacts
-            .iter()
-            .enumerate()
-            .filter_map(|(i, c)| {
-                let excluded = [c[0x28 / 4], c[0x2c / 4]]
-                    .into_iter()
-                    .any(|id| self.shapes[id as usize - 1].flag230);
-                (!excluded).then_some(i)
-            })
-            .collect();
+        let selected = selection(&self.contacts, |id| self.shapes[id as usize - 1].flag230);
         if selected.is_empty() {
             return Ok(());
         }
@@ -242,4 +249,26 @@ pub(crate) fn finish(
         bulk_invoked: c.bulk_invoked,
         records: c.records,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The player's car on nine pieces reaches more than 80 contacts with the
+    /// road and the barriers; the original leaves the rest out and goes on.
+    #[test]
+    fn an_owner_takes_the_first_eighty_enabled_contacts() {
+        let mut contacts = vec![[0u32; 32]; 100];
+        for (i, c) in contacts.iter_mut().enumerate() {
+            c[0x28 / 4] = 1;
+            c[0x2c / 4] = if i % 10 == 3 { 2 } else { 3 };
+        }
+        let all = selection(&contacts, |_| false);
+        assert_eq!(all, (0..80).collect::<Vec<_>>());
+        let enabled = selection(&contacts, |id| id == 2);
+        assert_eq!((enabled.len(), enabled[3], enabled[79]), (80, 4, 88));
+        assert!(selection(&contacts, |id| id == 1).is_empty());
+        assert_eq!(selection(&contacts[..5], |id| id == 2), [0, 1, 2, 4]);
+    }
 }

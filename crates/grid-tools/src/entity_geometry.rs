@@ -538,10 +538,25 @@ fn round_shape(
 /// B39500 hands AE8AD0 (`box_contacts::contacts_cached`). A box whose bounds
 /// no longer overlap the body's drops out, as its pair ends; one met again
 /// starts cold. [I] The port's bounds test stands in for the broadphase.
+/// A body of several shapes keeps one list for each ([`Self::parts`]).
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct PairDirections(Vec<(usize, [f32; 4])>);
+pub struct PairDirections(Vec<(usize, [f32; 4])>, Vec<PairDirections>);
 
 impl PairDirections {
+    /// The lists of a body of `count` shapes. When their number changes the
+    /// shapes are new ones, so all start cold.
+    pub fn parts(&mut self, count: usize) -> &mut [Self] {
+        if count == 1 {
+            self.1.clear();
+            return std::slice::from_mut(self);
+        }
+        self.0.clear();
+        if self.1.len() != count {
+            self.1 = vec![Self::default(); count];
+        }
+        &mut self.1
+    }
+
     fn get(&self, index: usize) -> [f32; 4] {
         self.0
             .binary_search_by_key(&index, |e| e.0)

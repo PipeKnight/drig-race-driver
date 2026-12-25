@@ -187,8 +187,9 @@ Static reading of the shared master project. [static]
     queries (`ContactSettings.margin`, `ShapeSettings.scalar220`) and for car-to-car
     pairs (`WorldHull::car`, with the bounds widened by the margin as `B212D0` does).
     Detached panels keep margin 0 (`WorldHull::new`): their margin is not established.
-  - The unported slab pieces and the proximity-selected 0.125 corner radius are
-    backlog row 531.
+  - The player's 0.125 variant is ported ([F1852](../log/F1852.md), `car_slabs.rs`; [CAR_COLLISION.md](CAR_COLLISION.md)
+    "The nine pieces"): `BodyGeometry::parts` gives the nine pieces while no other car is near
+    and the one hull otherwise. The rest is backlog row 531.
 - **Boundary sheet.** `boundarylines.cqtc` (string at VA `0xCE18A0`, pushed at
   `5CFF72` in `5CFB30` → `7BB4F0` → callback `5BB0A0`) gets its shape from
   `A73DC0` (mesh shape create, static body via `A74190` at `+0x724`). `A73DC0` reads the

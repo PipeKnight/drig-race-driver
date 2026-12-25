@@ -2245,6 +2245,16 @@ pub struct CarHull<'a> {
     pub geometry: &'a BodyGeometry,
     pub body: usize,
     pub token: u32,
+    /// Which of the car's shapes this is.
+    pub part: usize,
+}
+
+impl<'a> CarHull<'a> {
+    /// A car's shapes as they are now ([`BodyGeometry::parts`]).
+    pub fn parts(geometry: &'a BodyGeometry, body: usize, token: u32) -> impl Iterator<Item = Self> {
+        let hull = move |(part, geometry)| Self { geometry, body, token, part };
+        geometry.parts().iter().enumerate().map(hull)
+    }
 }
 
 /// A solved contact as a hit, without the placeholders the handler ignores
@@ -3029,7 +3039,7 @@ impl PropWorld {
                     placed[c].get_or_init(|| car.geometry.placed(body)).clone()
                 };
                 let boxed = spec.block(&pose);
-                let pair = ((car.body, 0), keys[k]);
+                let pair = ((car.body, car.part), keys[k]);
                 let mut at = from(pair.0, pair.1);
                 let hits = if let Some(shape) = &round {
                     if capacity == 0 {

@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1852](log/F1852.md) | 2026-12-25 | The player's car has the original's rounded nine-piece hull while no other car is near |
 | [F1851](log/F1851.md) | 2026-12-26 | Whole cars skip the look at their parts |
 | [F1850](log/F1850.md) | 2026-12-25 | Push gates on the helper machine run Clippy |
 | [F1849](log/F1849.md) | 2026-12-25 | People in the garages |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1795](log/F1795.md) | 2026-12-24 | A slow first start shows Loading instead of a plain brown window |
 | [F1794](log/F1794.md) | 2026-12-24 | Loose pieces after a crash cost the simulation a third less |
 | [F1793](log/F1793.md) | 2026-12-24 | Owner wish: shadows from lamps and headlights at night |
-| [F1792](log/F1792.md) | 2026-12-24 | Android package of v0.1.4 replaced |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
