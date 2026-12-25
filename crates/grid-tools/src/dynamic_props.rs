@@ -3345,8 +3345,9 @@ impl PropWorld {
         dt: f32,
     ) -> Result<(), Error> {
         let velocity: [f32; 4] = std::array::from_fn(|k| f(body, 0x220 + 4 * k));
+        let speed_squared = dot3(velocity, velocity);
         // NaN breaks nothing, as in the original comparison.
-        if !(dot3(velocity, velocity) > AHEAD_SPEED_SQUARED) {
+        if speed_squared.partial_cmp(&AHEAD_SPEED_SQUARED) != Some(std::cmp::Ordering::Greater) {
             return Ok(());
         }
         let (half, pose) = geometry.box_ahead(before, body, dt)?;

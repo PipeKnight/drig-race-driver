@@ -3104,7 +3104,7 @@ mod tests {
                         &route,
                         &["slot_00", "slot_01"],
                         &table,
-                        events.clone(),
+                        events,
                     )
                     .unwrap();
                     multi.enable_dynamic_props(root).unwrap();
