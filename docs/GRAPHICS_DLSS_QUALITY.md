@@ -118,8 +118,41 @@ information about real-time performance.
 
 ### RTX 4070 at 2560×1440
 
-`tools/aa_benchmark.py` now repeats this measurement on Windows, macOS and Linux:
-[method, builds and commands](GRAPHICS_AA_BENCHMARK.md).
+I measured this table on 25 December 2026 with `tools/aa_benchmark.py`. Its method, builds and commands are in
+[GRAPHICS_AA_BENCHMARK.md](GRAPHICS_AA_BENCHMARK.md).
+
+* Build: main `0c0a97c52` plus the benchmark tool, which does not change the game (executable SHA256 prefix
+  `4053130277d2`, features `dlaa,paint-specular`).
+* Machine: Intel Core i7-12700, GeForce RTX 4070 (12 GB), 32 GB RAM, Windows 11 Pro build 26320, NVIDIA
+  driver 621.47, DLSS SDK 310.5.3.
+* SMAA and DLAA rendered at 2560×1440, DLSS Quality at 1707×960.
+
+| Scenario | SMAA<br>Static | SMAA<br>Original | DLAA<br>Static | DLAA<br>Original | DLSS Quality<br>Static | DLSS Quality<br>Original |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Donington Park, two turns | 131.93<br>(90.41 1% low) | 121.42<br>(85.13 1% low) | 141.50<br>(103.40 1% low) | 124.37<br>(85.97 1% low) | 159.27<br>(119.96 1% low) | 132.44<br>(101.91 1% low) |
+| Detroit, fence and smoke | 99.60<br>(69.98 1% low) | 92.87<br>(23.24 1% low) | 145.54<br>(98.59 1% low) | 130.82<br>(91.68 1% low) | 157.54<br>(110.82 1% low) | 131.27<br>(90.04 1% low) |
+| Shibuya, BMW and smoke | 111.42<br>(66.07 1% low) | 105.92<br>(73.11 1% low) | 132.80<br>(95.62 1% low) | 110.80<br>(80.24 1% low) | 133.48<br>(90.85 1% low) | 111.54<br>(82.10 1% low) |
+| Shibuya, BMW and smoke (repeat) | 112.47<br>(74.89 1% low) | 104.67<br>(73.01 1% low) | 135.37<br>(100.39 1% low) | 110.66<br>(79.09 1% low) | 134.22<br>(92.94 1% low) | 111.44<br>(86.24 1% low) |
+
+* 48 runs with 89,898 counted frames. In table order the tick ranges were 127–1755, 128–689, 128–878 and 128–878.
+* The largest gap between the two passes was 2.93% for average FPS and 21.64% for 1% low, both in Detroit
+  with SMAA and Original. The other cells stayed below 2.5% and 18%.
+* The tool threw away eight runs because other programs used the processor. It measured two combinations again
+  because their passes differed by more than 3%: DLSS Quality with Static at Donington Park and DLAA with
+  Static in the first Shibuya row.
+* From Static to Original the average fell by 4.9% to 18.3%.
+
+**The low of Detroit with SMAA and Original.** Both passes have a few frames of 30–70 ms (five and nine) between
+ticks 235 and 270. In the logged ones the render thread waits 42–62 ms in the driver's submit call.
+I ran the combination four more times: two runs were clean (96.00 FPS, 62.05 1% low), two stalled again at
+ticks 273–307 (93.96, 31.97). Two runs earlier that day were clean too, but single DLAA and DLSS Quality runs then
+had such frames. I kept the first two passes in the table, because the stall is the game's own behaviour until
+proven otherwise. The cause is open (backlog row 736).
+
+The Shibuya rows cannot be compared with the older table below: the
+[steering changed](GRAPHICS_AA_BENCHMARK.md#scene-changes).
+
+#### Earlier table of 21 December 2026
 
 On 21 December 2026 I tested release build `f8ccf2c31` (executable SHA256 prefix
 `3f44e2d492ad`, features `dlaa,paint-specular`) on an Intel Core i7-12700 and
