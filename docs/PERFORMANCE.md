@@ -2441,6 +2441,21 @@ a second. With the passes at 0.1-0.3 ms on the PC and fill-bound, not pursued. T
 (two world cascades and the car's own map, docs/SUN_SHADOWS.md section 3) would roughly halve the
 passes on every device but changes the picture; it needs the owner's decision.
 
+
+### Sun shadow lists in one pass (F1835)
+
+`crates/grid-app/src/sun_lists.rs` fills the caster lists of all cascades in one pass. `GRID_SUN_LISTS=0` keeps
+the four systems it replaces: Bevy's `check_dir_light_mesh_visibility` (removed from `PostUpdate` at the
+start), `source_trees::swap_shadow_twins`, `shadow_cull::cull` and `shadow_layout::car_casters`.
+
+- For each caster: Bevy's tests (shown, layers, range, box against each cascade's frustum without the near
+  plane), then the car layer's rule, the tree twin, and the slice test of F652 only for the cascades that are left.
+- Cascade frusta share the light's axes. The box radius along each direction is computed once per caster, with the same bits.
+- The lists are sorted at the end. `RenderVisibleEntitiesClass::update_cpu_culled_entities` compares them with the
+  frame before in lockstep and needs that; the twin swap had broken it.
+- The test `one_pass_equals_the_four_systems` compares both paths in 60 random scenes.
+- With the phone preset at Donington the lists take about 8.5 % of the main thread's instructions instead of about 15 %.
+
 ## Light clustering and the OSD view (F661)
 
 Task: profile RenderSchedule and MainSchedule and cut the top render-thread costs without changing the
@@ -3911,8 +3926,8 @@ and reports them per window in `frame_stats`:
 - `lap_<name>=mean/max/over2ms`: mean ms per main frame, the largest, frames over 2 ms;
 - `rslow_laps=n:...`: the largest laps of the main frames beside the window's render frames of
   20 ms or more (the main frames after the one drawn, up to the running one);
-- `transform_burst`: with a transform propagation of 3 ms or more (`GRID_TRANSFORM_BURST_MS`, F943),
-  the changed `Transform` and `GlobalTransform` counts by hierarchy root. Below 3 ms it also counts
+- `transform_burst` (only with `GRID_TRANSFORM_BURST_MS=<ms>`; before F1834 it was on from 3 ms): when the
+  `tp` lap takes that long, the changed `Transform` and `GlobalTransform` counts by hierarchy root. Below 3 ms it also counts
   `same`: changed `Transform`s whose value equals the last one seen (written without a change).
 
 Laps: `dt` drive_tick, `dp` drive_present, `dpo`/`dpn` own and opponent dents inside it, `gd`

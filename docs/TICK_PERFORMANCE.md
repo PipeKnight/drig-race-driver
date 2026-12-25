@@ -193,6 +193,22 @@ In the game the name tables alone cut the time from program start to the loaded 
 on another PC with other work running, so compare only the two). Of the instructions left there, 39 % fill the livery backgrounds
 (on several threads) and 14 % are SHA-256.
 
+## Car hulls and the damage grid (F1834)
+
+A profile of 12 cars at Donington (damage and AI, one thread) after F1794: 10.4 % in the search for a hull's farthest point,
+9 % in the damage grid's validity check, 7.9 % in hull bounds, 4.3 % in preparing the other car's hull.
+
+- `deformation_publication::calculate_owned` checks the lattice once and samples through the checked grid.
+- `collision_mesh::Mesh` keeps its points in groups of eight, coordinate by coordinate: all points for `pose_bounds`, the points on
+  a face for `surface_support`. The first of equal maxima wins, as before. Results that are zero (their sign depends on
+  the order) and directions beyond 1e20 (products can overflow) go through the plain loops.
+- `Track::body_contacts_cached` grows one set of bounds by its three margins.
+- `BodyGeometry::car_contacts_hull_with` keeps a car's placement for all its pairs; `WorldHull` builds triangles, materials
+  and checks at the first query that is near enough to read them.
+
+Million instructions per tick: Donington 9.85 to 7.42, Le Mans (16 cars) 14.34 to 10.91, Shibuya 8.81 to 6.94, Detroit 8.74 to
+7.06; output and body digests are the same.
+
 ## Not done / options
 
 - **Parallel per-car stages.** Done in P12 (18 October 2026, [PERFORMANCE](PERFORMANCE.md)):

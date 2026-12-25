@@ -9,6 +9,23 @@ pub struct Mesh {
     points: usize,
     faces: usize,
     convex: bool,
+    lanes: Lanes,
+}
+/// The points in groups of eight, coordinate by coordinate, for loops over all
+/// of them. The last group repeats point 0 (w is 1 for every point).
+#[derive(Clone)]
+struct Lanes {
+    all: Vec<[[f32; 8]; 3]>,
+    /// The points on a face in point order, and their indices.
+    surface: Vec<[[f32; 8]; 3]>,
+    indices: Vec<u8>,
+}
+fn lanes(points: impl Iterator<Item = [f32; 4]>, fill: [f32; 4]) -> Vec<[[f32; 8]; 3]> {
+    let points: Vec<_> = points.collect();
+    points
+        .chunks(8)
+        .map(|c| std::array::from_fn(|j| std::array::from_fn(|i| c.get(i).unwrap_or(&fill)[j])))
+        .collect()
 }
 /// How far a point may lie outside a face's plane (m) for the mesh to count
 /// as convex.
@@ -28,6 +45,45 @@ impl Mesh {
     }
     pub fn point_count(&self) -> usize {
         self.points
+    }
+    /// The first point on a face with the largest `local · point` (w of
+    /// `local` is 0), 0 when none exceeds `f32::MIN`.
+    pub(crate) fn surface_support(&self, local: [f32; 4]) -> usize {
+        // Beyond this a product can overflow, and only the plain search
+        // orders the infinities and NaNs.
+        if !local.iter().all(|v| v.abs() <= 1e20) {
+            return self.surface_support_plain(local);
+        }
+        let score = |[x, y, z]: &[[f32; 8]; 3]| -> [f32; 8] {
+            std::array::from_fn(|i| {
+                (local[0] * x[i] + local[1] * y[i]) + (local[2] * z[i] + local[3])
+            })
+        };
+        let mut best = [f32::MIN; 8];
+        for group in &self.lanes.surface {
+            let next = score(group);
+            for (b, n) in best.iter_mut().zip(next) {
+                *b = if *b < n { n } else { *b };
+            }
+        }
+        let best = best.into_iter().fold(f32::MIN, |a, b| if a < b { b } else { a });
+        for (g, group) in self.lanes.surface.iter().enumerate() {
+            if let Some(i) = score(group).iter().position(|&s| s == best) {
+                return self.lanes.indices.get(g * 8 + i).map_or(0, |&i| usize::from(i));
+            }
+        }
+        0
+    }
+    fn surface_support_plain(&self, local: [f32; 4]) -> usize {
+        let (mut vertex, mut score) = (0, f32::MIN);
+        for i in (0..self.points).filter(|&i| self.on_a_face(i)) {
+            let p = self.point(i).unwrap();
+            let next = (local[0] * p[0] + local[1] * p[1]) + (local[2] * p[2] + local[3] * p[3]);
+            if score < next {
+                (vertex, score) = (i, next);
+            }
+        }
+        vertex
     }
     pub fn face_count(&self) -> usize {
         self.faces
@@ -357,6 +413,7 @@ impl AttachedShape {
             points: self.shape.mesh.points,
             faces: self.shape.mesh.faces,
             convex: self.shape.mesh.convex,
+            lanes: self.shape.mesh.lanes.clone(),
         };
         let id = word(&self.shape.prefix, 0x194) + 1;
         let mut second = mesh.construct_shape(descriptor, [id, 0, 0, 0, 0], 0xcd)?;
@@ -582,6 +639,28 @@ impl Mesh {
         {
             return Err(Error("invalid mesh bounds controls"));
         }
+        // The accumulators' start values.
+        let mut low = [f32::MAX, f32::MAX, f32::MAX, 1.];
+        let mut high = [-f32::MAX, -f32::MAX, -f32::MAX, 1.];
+        for j in 0..4 {
+            let (mut l, mut h) = ([low[j]; 8], [high[j]; 8]);
+            for [x, y, z] in &self.lanes.all {
+                for i in 0..8 {
+                    let v = (z[i] * pose[2][j] + x[i] * pose[0][j]) + (pose[3][j] + y[i] * pose[1][j]);
+                    l[i] = if v < l[i] { v } else { l[i] };
+                    h[i] = if v > h[i] { v } else { h[i] };
+                }
+            }
+            low[j] = l.into_iter().fold(low[j], |a, b| if b < a { b } else { a });
+            high[j] = h.into_iter().fold(high[j], |a, b| if b > a { b } else { a });
+        }
+        // The sign of a zero depends on the original's order.
+        if low.iter().chain(&high).any(|&v| v == 0.) {
+            return Ok(self.pose_bounds_plain(pose));
+        }
+        Ok([low, high])
+    }
+    fn pose_bounds_plain(&self, pose: crate::physical_pose::Matrix) -> [[f32; 4]; 2] {
         let mut lows = [[f32::MAX, f32::MAX, f32::MAX, 1.]; 4];
         let mut highs = [[-f32::MAX, -f32::MAX, -f32::MAX, 1.]; 4];
         // Original four independent accumulators, with remaining vertices in slot0.
@@ -613,7 +692,7 @@ impl Mesh {
                 }
             }
         }
-        Ok([low, high])
+        [low, high]
     }
 }
 
@@ -927,7 +1006,16 @@ pub fn build(points: &[[f32; 4]], triangles: &[[u32; 3]], fill: u8) -> Result<Me
             put(&mut b, f + 0x10 + j * 4, x);
         }
     }
+    let surface: Vec<u8> = (0..p).filter(|&i| !incident[i].is_empty()).map(|i| i as u8).collect();
     Ok(Mesh {
+        lanes: Lanes {
+            all: lanes(points.iter().copied(), points[0]),
+            surface: lanes(
+                surface.iter().map(|&i| points[usize::from(i)]),
+                points[usize::from(surface[0])],
+            ),
+            indices: surface,
+        },
         bytes: b,
         points: p,
         faces: t,
@@ -954,6 +1042,83 @@ fn convex(points: &[[f32; 4]], triangles: &[[u32; 3]]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The lane loops give the bits of the plain ones: 4 to 80 points, points
+    /// without a face, and zeros of both signs.
+    #[test]
+    fn lane_loops_equal_the_plain_loops() {
+        let mut seed = 1u32;
+        let mut random = |n: u32| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 8) % n
+        };
+        let mut without_a_face = 0;
+        for round in 0..4000 {
+            let p = 4 + random(77) as usize;
+            let mut points: Vec<[f32; 4]> = Vec::new();
+            for i in 0..p {
+                let mut v = [0., 0., 0., 1.];
+                for x in &mut v[..3] {
+                    *x = match random(12) {
+                        0 => 0.,
+                        1 => -0.,
+                        _ => random(20001) as f32 * 3e-4 - 3.,
+                    };
+                }
+                v[0] += i as f32 * 1e-3;
+                points.push(v);
+            }
+            let triangles: Vec<_> = (0..4 + random(30))
+                .map(|_| {
+                    let a = random(p as u32);
+                    let b = (a + 1 + random(p as u32 - 2)) % p as u32;
+                    let c = (0..).find(|c| *c != a && *c != b).unwrap();
+                    [a, b, c]
+                })
+                .collect();
+            let Ok(mesh) = build(&points, &triangles, 0) else {
+                continue;
+            };
+            without_a_face += (0..p).filter(|&i| !mesh.on_a_face(i)).count();
+            for _ in 0..4 {
+                let mut value = |scale: f32| match random(10) {
+                    0 => 0.,
+                    1 => -0.,
+                    _ => (random(20001) as f32 * 1e-4 - 1.) * scale,
+                };
+                let mut pose: [[f32; 4]; 4] = Default::default();
+                for row in &mut pose[..3] {
+                    *row = [value(1.), value(1.), value(1.), 0.];
+                }
+                pose[3] = [value(900.), value(9.), value(900.), 1.];
+                if round % 5 == 0 {
+                    pose[3] = [0., -0., 0., 1.];
+                }
+                let bits = |b: [[f32; 4]; 2]| b.map(|v| v.map(f32::to_bits));
+                assert_eq!(
+                    bits(mesh.pose_bounds(pose).unwrap()),
+                    bits(mesh.pose_bounds_plain(pose))
+                );
+                let local = [value(1.), value(1.), value(1.), 0.];
+                assert_eq!(
+                    mesh.surface_support(local),
+                    mesh.surface_support_plain(local)
+                );
+            }
+            for local in [
+                [0.; 4],
+                [f32::NAN, 1., 0., 0.],
+                [f32::INFINITY, 0., 1., 0.],
+                [1e38, -1e38, 1e38, 0.],
+            ] {
+                assert_eq!(
+                    mesh.surface_support(local),
+                    mesh.surface_support_plain(local)
+                );
+            }
+        }
+        assert!(without_a_face > 1000);
+    }
+
     #[test]
     fn active_source_floor_is_raw_before_sampling() {
         let points = [

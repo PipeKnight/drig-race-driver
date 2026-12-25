@@ -474,14 +474,7 @@ fn mesh_support_local(
     // the surface's convex hull. A point without a face never is: the contact
     // needs a face there (B45310), and the climb never reached one either.
     if !mesh.is_convex() {
-        let mut vertex = 0;
-        let mut score = f32::MIN;
-        for i in (0..mesh.point_count()).filter(|&i| mesh.on_a_face(i)) {
-            let next = dot(local, mesh.point(i).unwrap());
-            if score < next {
-                (vertex, score) = (i, next);
-            }
-        }
+        let vertex = mesh.surface_support(local);
         cache[6] = vertex;
         cache[slot] = vertex;
         return Ok(mesh.point(vertex).unwrap());

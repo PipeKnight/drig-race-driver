@@ -1116,7 +1116,10 @@ struct PendingShadows {
 pub(super) fn install_shadow_stream(app: &mut App) {
     app.init_resource::<PendingShadows>().add_systems(
         PostUpdate,
-        stream_shadow_twins.after(swap_shadow_twins).after(super::shadow_cull::cull),
+        stream_shadow_twins
+            .after(bevy::light::SimulationLightSystems::CheckLightVisibility)
+            .after(swap_shadow_twins)
+            .after(super::shadow_cull::cull),
     );
 }
 
@@ -1312,6 +1315,7 @@ pub fn install(app: &mut App) {
     app.add_systems(Update, shadow_twins).add_systems(
         PostUpdate,
         swap_shadow_twins
+            .run_if(|| !super::sun_lists::enabled())
             .after(bevy::light::SimulationLightSystems::CheckLightVisibility)
             .before(super::shadow_cull::cull),
     );

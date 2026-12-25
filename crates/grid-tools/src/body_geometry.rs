@@ -408,10 +408,23 @@ impl BodyGeometry {
         other: &WorldHull,
         capacity: usize,
     ) -> Result<Vec<grid_world::contact_manifold::Contact>, Error> {
+        self.car_contacts_hull_with(body, &Default::default(), other, capacity)
+    }
+
+    /// [`Self::car_contacts_hull`] with the body's [`Self::placed`] kept for
+    /// its next pair.
+    pub fn car_contacts_hull_with(
+        &self,
+        body: &contact_groups::Body,
+        placed: &std::cell::OnceCell<Result<Placed, Error>>,
+        other: &WorldHull,
+        capacity: usize,
+    ) -> Result<Vec<grid_world::contact_manifold::Contact>, Error> {
         if other.count == 0 || other.count > 4096 || capacity == 0 {
             return Ok(Vec::new());
         }
-        self.car_contacts_hull_at(&self.placed(body)?, other, capacity)
+        let placed = placed.get_or_init(|| self.placed(body)).clone()?;
+        self.car_contacts_hull_at(&placed, other, capacity)
     }
 
     /// The car's hull pose and world bounds, the first step of
@@ -443,11 +456,12 @@ impl BodyGeometry {
         if (0..3).any(|j| car[0][j] > bounds[j + 3] || car[1][j] < bounds[j]) {
             return Ok(Vec::new());
         }
+        let packed = other.packed();
         grid_world::packed_contacts::calculate_decoded_known(
             self.shape.mesh(),
             matrix,
-            &other.mesh(),
-            &other.materials,
+            &other.mesh(packed),
+            &packed.materials,
             &grid_world::packed_contacts::Settings {
                 query: convex_distance::ContactSettings {
                     margin: self.query.margin,
@@ -461,7 +475,7 @@ impl BodyGeometry {
                 correction_bounds: [f32::MAX; 4],
             },
             &grid_world::packed_contacts::Known {
-                checked: other.checked,
+                checked: packed.checked,
                 directions: grid_world::packed_contacts::directions_valid(&self.query),
                 bounds: car,
             },
@@ -806,12 +820,17 @@ pub struct WorldHull {
     count: usize,
     bounds: [f32; 6],
     vertices: Vec<[f32; 3]>,
+    /// Built by the first query near enough to read the triangles.
+    packed: std::sync::OnceLock<PackedHull>,
+    /// The shape margin its triangles carry in a query (+0x220).
+    margin: f32,
+}
+
+struct PackedHull {
     triangles: Vec<[u16; 3]>,
     leaves: std::collections::BTreeMap<usize, Vec<u16>>,
     materials: Vec<u8>,
     checked: grid_world::packed_contacts::Checked,
-    /// The shape margin its triangles carry in a query (+0x220).
-    margin: f32,
 }
 
 /// A car hull's pose and world bounds for one step ([`BodyGeometry::placed`]).
@@ -844,36 +863,40 @@ impl WorldHull {
                 vertices.push(*p);
             }
         }
-        let count = other.len();
-        let mut hull = Self {
-            count,
+        Self {
+            count: other.len(),
             bounds,
             vertices,
-            triangles: Vec::new(),
-            leaves: Default::default(),
-            materials: Vec::new(),
-            checked: Default::default(),
+            packed: Default::default(),
             margin: 0.,
-        };
-        // Queries use only hulls of 1..=4096 triangles.
-        if (1..=4096).contains(&count) {
-            hull.triangles = (0..count)
-                .map(|i| [i as u16 * 3, i as u16 * 3 + 1, i as u16 * 3 + 2])
-                .collect();
-            hull.leaves = std::collections::BTreeMap::from([(0, (0..count as u16).collect())]);
-            hull.materials = vec![0; count];
-            hull.checked = grid_world::packed_contacts::check(&hull.mesh(), &hull.materials);
         }
-        hull
     }
 
-    fn mesh(&self) -> grid_world::packed_query::Mesh<'_> {
+    /// Queries use only hulls of 1..=4096 triangles.
+    fn packed(&self) -> &PackedHull {
+        self.packed.get_or_init(|| {
+            let count = self.count;
+            let mut packed = PackedHull {
+                triangles: (0..count)
+                    .map(|i| [i as u16 * 3, i as u16 * 3 + 1, i as u16 * 3 + 2])
+                    .collect(),
+                leaves: std::collections::BTreeMap::from([(0, (0..count as u16).collect())]),
+                materials: vec![0; count],
+                checked: Default::default(),
+            };
+            packed.checked =
+                grid_world::packed_contacts::check(&self.mesh(&packed), &packed.materials);
+            packed
+        })
+    }
+
+    fn mesh<'a>(&'a self, packed: &'a PackedHull) -> grid_world::packed_query::Mesh<'a> {
         grid_world::packed_query::Mesh {
             bounds: self.bounds,
             vertices: &self.vertices,
-            triangles: &self.triangles,
+            triangles: &packed.triangles,
             nodes: &[0x8000],
-            leaves: &self.leaves,
+            leaves: &packed.leaves,
         }
     }
 }

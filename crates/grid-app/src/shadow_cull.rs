@@ -30,14 +30,15 @@ use bevy::math::Vec3A;
 use bevy::prelude::*;
 
 /// Texels of the cascade added around each slice plane.
-const MARGIN_TEXELS: f32 = 10.;
+pub(crate) const MARGIN_TEXELS: f32 = 10.;
 
 pub fn enabled() -> bool {
     crate::dev::var("GRID_SHADOW_CULL").map_or(true, |v| v != "0")
 }
 
 pub fn install(app: &mut App) {
-    if enabled() {
+    crate::sun_lists::install(app);
+    if enabled() && !crate::sun_lists::enabled() {
         app.add_systems(
             PostUpdate,
             cull.after(SimulationLightSystems::CheckLightVisibility),
@@ -167,15 +168,22 @@ fn trace_dropouts(
 
 /// Inward half-space `n . p + w >= 0` of one slice face.
 #[derive(Clone, Copy)]
-struct Plane {
+pub(crate) struct Plane {
     normal: Vec3A,
     w: f32,
+}
+
+impl Plane {
+    /// A box swept along the light crosses this face: it cannot separate.
+    pub(crate) fn crossed_by(&self, light: Vec3A) -> bool {
+        self.normal.dot(light) > 0.
+    }
 }
 
 /// The six faces of a frustum slice from its corners in Bevy's order (near
 /// plane bottom right, top right, top left, bottom left, then the far plane),
 /// oriented so the slice's centre is inside.
-fn slice_planes(corners: &[Vec3A; 8]) -> [Plane; 6] {
+pub(crate) fn slice_planes(corners: &[Vec3A; 8]) -> [Plane; 6] {
     let centre = corners.iter().copied().sum::<Vec3A>() / 8.;
     let face = |a: usize, b: usize, c: usize| {
         let normal = (corners[b] - corners[a])
@@ -201,9 +209,9 @@ fn slice_planes(corners: &[Vec3A; 8]) -> [Plane; 6] {
 /// Whether a box (centre, half axes in world space) swept from where it is
 /// along `light` can come within `margin` of the slice. A face whose normal
 /// points along the light cannot separate: the sweep crosses it.
-fn reaches(planes: &[Plane; 6], light: Vec3A, centre: Vec3A, axes: &[Vec3A; 3], margin: f32) -> bool {
+pub(crate) fn reaches(planes: &[Plane], light: Vec3A, centre: Vec3A, axes: &[Vec3A; 3], margin: f32) -> bool {
     planes.iter().all(|p| {
-        if p.normal.dot(light) > 0. {
+        if p.crossed_by(light) {
             return true;
         }
         let radius: f32 = axes.iter().map(|a| p.normal.dot(*a).abs()).sum();
