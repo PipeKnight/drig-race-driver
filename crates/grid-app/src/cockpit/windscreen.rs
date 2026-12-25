@@ -9,6 +9,7 @@ use bevy::{
 };
 use grid_formats::{material, osd, pssg, texture};
 use std::collections::{BTreeMap, BTreeSet};
+use crate::car_reflection_overlay::Tuning;
 use crate::timeline_lighting::shared_uniform::{self, Shared, SharedSlot};
 
 const MAPS: [&[u8]; 4] = [b"TDiffuseAlphaMap", b"TDiffuseCrackMap", b"TSpecularMap", b"TDustMap"];
@@ -37,7 +38,8 @@ pub(super) struct Prepared {
 }
 
 impl Prepared {
-    pub(super) fn read(tree: &pssg::Tree<'_>) -> Result<Self, Box<dyn std::error::Error>> {
+    pub(super) fn read(tree: &pssg::Tree<'_>, root: &std::path::Path) -> Result<Self, Box<dyn std::error::Error>> {
+        let tuning = Tuning::read(root)?;
         let mut bindings = BTreeMap::<_, BTreeMap<_, _>>::new();
         for binding in material::read_texture_bindings(tree)? {
             if binding.container.is_none() {
@@ -64,6 +66,10 @@ impl Prepared {
             let (Some(environment), Some(phong), Some(fresnel), Some(power)) = (
                 rgb(b"EnvironmentColour"), rgb(b"PhongColour"), scalar(b"FresnelMax"), scalar(b"PhongPower"),
             ) else { continue };
+            // `materials.xml` replaces the saved highlight of the panes too:
+            // power 25.1 where most cars save 10 (CAR_REFLECTIONS.md section 1.6).
+            let name = String::from_utf8_lossy(saved.shader);
+            let (power, fresnel) = tuning.record(&name).map_or((power, fresnel), |r| (r[0], r[8]));
             let cube = map(b"TICEnvironmentMap");
             if cube.is_none() && environment != Vec3::ZERO {
                 continue;
@@ -71,7 +77,7 @@ impl Prepared {
             let maps = [clean, cracked, specular, dust];
             needed.extend(maps);
             needed_cubes.extend(cube);
-            panes.insert(format!("car0/interior/glass/{}", String::from_utf8_lossy(saved.shader)), Inputs {
+            panes.insert(format!("car0/interior/glass/{name}"), Inputs {
                 maps: maps.map(<[u8]>::to_vec),
                 cube: cube.map(<[u8]>::to_vec),
                 controls: Controls {
@@ -224,4 +230,22 @@ pub(crate) fn install(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     app.add_plugins(MaterialPlugin::<Material>::default())
         .add_systems(Update, select_cracked.after(crate::damage_parts::Presented));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT purchased source"]
+    fn the_panes_take_the_tuned_highlight() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        for car in ["sup", "bmw", "cor"] {
+            let bytes = grid_formats::game_fs::read(root.join(format!("interiors/{car}/int_{car}.pssg"))).unwrap();
+            let tree = grid_formats::pssg::read_tree(&bytes).unwrap();
+            let panes = super::Prepared::read(&tree, &root).unwrap().panes;
+            assert!(!panes.is_empty(), "{car}");
+            for (name, pane) in &panes {
+                assert_eq!((pane.controls.phong.w, pane.controls.environment.w), (25.1, 1.), "{car} {name}");
+            }
+        }
+    }
 }

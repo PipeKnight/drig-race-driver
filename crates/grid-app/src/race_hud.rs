@@ -1247,6 +1247,12 @@ mod tests {
         for (limit, face) in [(6800., 8000.), (7500., 10000.), (8000., 10000.), (8500., 10000.), (8700., 10000.)] {
             assert_eq!(dial(0., rad(limit)).scale, face, "{limit}");
         }
+        // More of its pictures, with the shipped limits (rad/s): Plymouth Cuda
+        // 7,200, TVR Tuscan 6,200, Dodge Challenger 6,000, and the Toyota
+        // Corolla's 9,000, which is as near to 12,000 but has the 10 face.
+        for (limit, face) in [(753.98224, 10000.), (649.2625, 8000.), (628.3185, 8000.), (942.47782, 10000.)] {
+            assert_eq!(dial(0., limit).scale, face, "{limit}");
+        }
     }
 
     #[test]

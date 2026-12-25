@@ -51,7 +51,8 @@ fn authored_windscreen(in: VertexOutput) -> vec4f {
     let clean = textureSample(clean_map, pane_sampler, uv);
     let broken = textureSample(cracked_map, pane_sampler, uv);
     let chosen = select(clean, broken, controls.cracked != 0u);
-    let crack_light = select(0.0, saturate(1.0 - 10.0 * (broken.a - clean.a)), controls.cracked != 0u);
+    // 1 on an intact pane, less under the cracks.
+    let crack_light = select(1.0, saturate(1.0 - 10.0 * (broken.a - clean.a)), controls.cracked != 0u);
     // The cockpit mesh belongs to the player car in the app. Row 0 has
     // the track tint/enable, and row 1 is the visible player's dirt state.
     let dust = textureSample(dust_map, pane_sampler, uv).g * display_word(0, 1) * display_word(3, 0);

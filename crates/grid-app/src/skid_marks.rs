@@ -1175,6 +1175,7 @@ pub(crate) fn install(app: &mut App, root: &Path, models:&[grid_tools::car::Car]
     app.world_mut().resource_mut::<Assets<Shader>>().insert(
         LAYER_SHADER.id(), Shader::from_wgsl(include_str!("skid_layers.wgsl"), "grid_skid_layers.wgsl"),
     ).expect("UUID skid layer shader");
+    crate::display_blend::install(app)?;
     app.add_plugins(MaterialPlugin::<SkidMaterial>::default());
     println!("skid_layers geometry=segment-local phase_policy=dual-current-width pool_zero_recycle_preserve_common_floor_fmod source_precision_unverified=true source_shader_parity=false vertices={}", STRIPS * SLOT);
     println!("skid_order mode={mode:?} raster_constant=50 sort_bias={} source_parity=false",

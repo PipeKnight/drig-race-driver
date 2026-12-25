@@ -18,10 +18,16 @@ fn to_linear(rgb: vec3<f32>) -> vec3<f32> {
 // over the background; this is the line through it at the display values `dark`
 // and 0.9. Take the usual darkest background for `dark`: 0 for a night sky.
 fn display_blend(rgb: vec3<f32>, alpha: f32, dark: f32) -> vec4<f32> {
+    return display_blend_between(rgb, alpha, dark, 0.9);
+}
+
+// The same with the line through `dark` and `bright`, for a card whose
+// background has a known range (a tyre mark lies on a road of 0.1 to 0.6).
+fn display_blend_between(rgb: vec3<f32>, alpha: f32, dark: f32, bright: f32) -> vec4<f32> {
     let low = to_linear(vec3<f32>(dark));
-    let high = to_linear(vec3<f32>(0.9));
+    let high = to_linear(vec3<f32>(bright));
     let over_low = to_linear(mix(vec3<f32>(dark), rgb, alpha));
-    let over_high = to_linear(mix(vec3<f32>(0.9), rgb, alpha));
+    let over_high = to_linear(mix(vec3<f32>(bright), rgb, alpha));
     let kept = clamp(dot((over_high - over_low) / (high - low), vec3<f32>(1.0 / 3.0)), 0.0, 1.0);
     return vec4<f32>(max(over_low - kept * low, vec3<f32>(0.0)), 1.0 - kept);
 }

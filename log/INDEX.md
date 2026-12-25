@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1847](F1847.md) | 2026-12-25 | Fresh tyre marks are as dark as in the original |
+| [F1846](F1846.md) | 2026-12-25 | Windscreens add as little light as in the original; Shibuya's cabin is brighter |
 | [F1845](F1845.md) | 2026-12-25 | New Progress section on README and site |
 | [F1844](F1844.md) | 2026-12-25 | A garage's reflection cube rests once it has settled |
 | [F1843](F1843.md) | 2026-12-25 | Seven outdated backlog rows checked against the code |

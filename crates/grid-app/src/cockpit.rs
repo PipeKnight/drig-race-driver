@@ -630,7 +630,7 @@ pub(crate) fn append(
         eprintln!("cockpit_surface stem={stem} unavailable: {error}");
         surface::Prepared::default()
     });
-    let panes = windscreen::Prepared::read(&tree).unwrap_or_else(|error| {
+    let panes = windscreen::Prepared::read(&tree, root).unwrap_or_else(|error| {
         eprintln!("cockpit_windscreen stem={stem} unavailable: {error}");
         windscreen::Prepared::default()
     });

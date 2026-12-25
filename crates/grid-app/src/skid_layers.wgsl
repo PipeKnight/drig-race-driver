@@ -2,6 +2,7 @@
 #import bevy_pbr::pbr_fragment::pbr_input_from_standard_material
 #import bevy_pbr::pbr_functions::alpha_discard
 #import bevy_pbr::mesh_view_bindings::view
+#import grid::display_blend::{display_blend_between, to_display}
 // Forward Blend only; no deferred/prepass/meshlet entry point is supplied.
 #import bevy_pbr::forward_io::{Vertex, VertexOutput, FragmentOutput}
 #import bevy_pbr::pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing}
@@ -102,6 +103,11 @@ fn fragment(
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr);
     out.color = main_pass_post_lighting_processing(pbr, out.color);
+    // The original blends the mark on display values; a linear blend leaves a
+    // dark mark on a mid-grey road too faint. The pipeline blends straight
+    // alpha, so the premultiplied result is divided again.
+    let mark = display_blend_between(to_display(out.color.rgb), saturate(out.color.a), 0.1, 0.6);
+    out.color = vec4<f32>(mark.rgb / max(mark.a, 1.0e-4), mark.a);
 #ifdef OIT_ENABLED
     // Same native OIT terminal as stock pbr.wgsl for this fixed Blend material.
     // Direct colour output would bypass resolve; route then discard instead.
