@@ -29,6 +29,10 @@ newest main commit that has one and prints a banner when it failed, with the fai
 broken main is noticed at the next push instead of six pushes later. It never blocks the push
 (the push may be the fix); without gh or a network it says so in one line.
 
+Stale progress: right after that it asks tools/progress_report.py --stale whether the newest GitHub
+release has been measured, and prints a banner when the README's progress figures and pictures are
+older than it (docs/TOOLCHAIN.md "Release"). It never blocks the push either.
+
 One round:
   0. (once, before any lock) prepush -Precheck: the changed crates' own tests (item 5; Clippy runs in CI).
      It does nothing when the gate's tier is docs or crate or a recorded pass covers it. A failure
@@ -371,6 +375,18 @@ function Show-MainCi {
     Write-Host '================================================================================'
 }
 
+# Stale progress (header): one gh call in the tool, a banner when a release was not measured, never a stop.
+function Show-ProgressState {
+    $tool = Join-Path $repo 'tools\progress_report.py'
+    $launcher = Get-Command py, python3, python -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $launcher -or -not (Test-Path -LiteralPath $tool)) { return }
+    try { $out = @(& $launcher.Source -I $tool --stale 2>$null); $code = $LASTEXITCODE } catch { return }
+    if ($code -ne 3) { return }
+    Write-Host '================================================================================'
+    Write-Host "push_main: $($out -join ' ')"
+    Write-Host '================================================================================'
+}
+
 $lock = $null
 $pending = $null
 $result = 'FAILED'
@@ -379,6 +395,7 @@ $batchFailed = $false
 $retake = $null  # after a moved main: the queue files of the batch whose gate just passed
 try {
     Show-MainCi
+    Show-ProgressState
     if (-not $NoPrecheck) {
         $base0 = Sync-Main
         if (-not $base0) { $result = 'ALREADY ON MAIN: origin/main holds this change; nothing to push' }

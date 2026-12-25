@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1841](log/F1841.md) | 2026-12-25 | Progress measure: 240 original features instead of content, new pictures, one release command |
 | [F1840](log/F1840.md) | 2026-12-25 | Contact shadows test only the cars near the pixel |
 | [F1839](log/F1839.md) | 2026-12-25 | README 1440p table measured again on 25 December |
 | [F1838](log/F1838.md) | 2026-12-25 | Mali-G68 opaque-pass cost model for issue 102 |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1784](log/F1784.md) | 2026-12-24 | Reset Vehicle with a steering wheel no longer takes a rolling car out of the race |
 | [F1783](log/F1783.md) | 2026-12-24 | A loose door that fell shut no longer drops an unseen body below the world |
 | [F1782](log/F1782.md) | 2026-12-24 | Owner decisions on the loose bonnet and the menu lettering |
-| [F1781](log/F1781.md) | 2026-12-24 | The margin rows show Original without a slider |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

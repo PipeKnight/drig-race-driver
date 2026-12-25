@@ -896,9 +896,25 @@ is unchanged; the feature summary stays manual; `-NoTestOrder`); and a draft log
 `local/release/<time>.md` (revisions, merged F range and commits, exe sha256, APK sizes and
 sha256, bundle version, step times) with the step logs in `local/release/<time>/`.
 Since F539 the profile APK carries the drift-nurburgring bundle, like the normal APK (`-ProfileEvent`; earlier releases used the Donington bundle, docs/ANDROID.md "Profile APK").
-After a release is published on GitHub, the coordinator also refreshes the progress figures and
-the history chart (`docs/progress/history.svg`), which only this PC can measure:
-`tools/progress_update.ps1 -Scenarios` (docs/PROGRESS.md section 7, F1038).
+
+**Publishing on GitHub.** The coordinator prepares a draft release (annotated tag pushed, notes,
+files, `SHA256SUMS.txt`) and publishes it with one command, never with the button on the web page or
+a bare `gh release edit`, because the progress figures and pictures can only be measured on this PC
+and must follow every release (owner, 25 December 2026):
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\publish_release.ps1 -Tag v0.1.5 -DryRun   # checks everything, changes nothing
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\publish_release.ps1 -Tag v0.1.5           # publishes, then measures and pushes
+```
+
+It checks the tag and the draft's files, publishes, then runs `tools/progress_update.ps1 -Scenarios`,
+which refreshes `docs/progress`, the figures in docs/PROGRESS.md and the README's Progress section
+(docs/PROGRESS.md section 7, F1038). If the second half fails, run the same command again: a public
+release is left alone. The items of `docs/progress/features.tsv` whose backlog rows have closed since
+the last measurement are listed before the verdict; check their states, best before the release.
+Safety net: every `push_main` asks GitHub for the newest release and prints a banner while it has not
+been measured (`tools/progress_report.py --stale`).
+
 Merges that conflict stop the script before anything changes. Since F532 this includes
 PROJECT_LOG.md in the main checkout, where Codex's commits still prepend `## Gnnn` entries.
 Resolve by hand: keep origin/main's file and turn each local entry into

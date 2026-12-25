@@ -823,6 +823,21 @@ function Invoke-Sanity([string]$Log) {
         $notes.Add("owner_queue.py --check: exit $code")
         if ($code -ne 0) { $problems.Add("docs/OWNER_QUEUE.md check failed: $(($msg | Select-Object -Last 3) -join ' | ')") }
     }
+    # The checklist behind the README's "Original features working" (docs/PROGRESS.md section 4): a
+    # line must name existing entries and rows; a push that closes the last open row of an item is told
+    # so (a note: the item's state may have changed with it).
+    $featureTool = Join-Path $repo 'tools\progress_features.py'
+    $featureChanged = @($classes | Where-Object { $_.Path -in @('docs/progress/features.tsv', 'docs/FIDELITY_BACKLOG.md', 'tools/progress_features.py') }).Count -gt 0
+    if ($featureChanged -and (Test-Path -LiteralPath $featureTool) -and $python) {
+        $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        $msg = & $python -I $featureTool --check 2>&1
+        $code = $LASTEXITCODE
+        $todo = @(& $python -I $featureTool --review 2>&1 | Where-Object { "$_" -like '*are closed;*' })
+        $ErrorActionPreference = $saved
+        $notes.Add("progress_features.py --check: exit $code")
+        if ($code -ne 0) { $problems.Add("docs/progress/features.tsv check failed: $(($msg | Select-Object -Last 3) -join ' | ')") }
+        foreach ($t in @($todo | Select-Object -First 5)) { $notes.Add("features.tsv: $t") }
+    }
     $lines = @($notes) + @($problems)
     if (-not $lines.Count) { $lines = @('sanity: no problems') }
     $lines | Set-Content -LiteralPath $Log -Encoding utf8

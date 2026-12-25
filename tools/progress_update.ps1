@@ -1,12 +1,13 @@
 <#
 .SYNOPSIS
-Measure DRIG progress on a fresh origin/main and push the new figures, badges and history chart.
+Measure DRIG progress on a fresh origin/main and push the new figures, badges and pictures.
 
 .DESCRIPTION
 The figures in docs/progress (and the history chart docs/progress/history.svg) can only be measured on
 the owner's PC: the code numbers need the private Ghidra function list in the main checkout's
 local/re-cache (docs/PROGRESS.md section 7). CI only checks them. This script is the one command that
-refreshes them; the coordinator runs it after each published release (docs/TOOLCHAIN.md "Release").
+refreshes them. tools\publish_release.ps1 runs it right after it publishes a release (docs/TOOLCHAIN.md
+"Release"); push_main warns while a published release has not been measured.
 
     powershell -NoProfile -ExecutionPolicy Bypass -File tools\progress_update.ps1             # measure, commit, push
     powershell -NoProfile -ExecutionPolicy Bypass -File tools\progress_update.ps1 -Scenarios  # also rerun the scenario suite
@@ -18,10 +19,14 @@ Steps:
   2. With -Scenarios: tools\seed_build_dir.ps1, then tools\scenario_progress.py with the game data
      through the build lock (-ScenarioMinutes, default 40), writing local\progress\scenarios-local.json.
      Without it the previous local scenario result stays in progress.json.
-  3. tools\progress_report.py (with --scenarios when step 2 ran), then --check.
-  4. No change under docs/progress or in docs/PROGRESS.md: nothing to commit. Otherwise one commit as
-     the owner and tools\push_main.ps1 (docs tier: seconds), unless -DryRun.
+  3. tools\progress_report.py --releases (with --scenarios when step 2 ran), then --check. It rewrites
+     docs/progress, the figures in docs/PROGRESS.md and, where it has the markers, the README's
+     Progress section.
+  4. No change in those files: nothing to commit. Otherwise one commit as the owner and
+     tools\push_main.ps1 (docs tier: seconds), unless -DryRun.
   5. After -Scenarios tools\prune_build_dirs.ps1 -ForWorktree; git worktree remove, also after a failure.
+Before the verdict it lists the items of docs/progress/features.tsv whose backlog rows closed since the
+last measurement: look at each and edit its line when the state has changed.
 Ends with one verdict line: progress=pushed|unchanged|dry-run|failed, the summary line of the
 report and the path of the full log. Exit 0 unless a step failed.
 #>
@@ -63,7 +68,8 @@ function Invoke-Logged([string]$What, [string]$Exe, [string[]]$Arguments) {
     return @($out)
 }
 
-$verdict = 'failed'; $summary = ''; $made = $false
+$verdict = 'failed'; $summary = ''; $made = $false; $todo = @()
+$files = @('docs/progress', 'docs/PROGRESS.md', 'README.md')
 try {
     Invoke-Logged 'fetch' 'git' @('-C', $main, 'fetch', '--quiet', $Remote, $Branch) | Out-Null
     Invoke-Logged 'worktree' 'git' @('-C', $main, 'worktree', 'add', '--quiet', '--detach', $wt, "$Remote/$Branch") | Out-Null
@@ -71,7 +77,9 @@ try {
     $rev = (& git -C $wt rev-parse --short=12 HEAD).Trim()
     Push-Location -LiteralPath $wt
     try {
-        $reportArgs = @('tools\progress_report.py')
+        $last = [string](Get-Content -Raw -Encoding UTF8 -LiteralPath 'docs\progress\progress.json' | ConvertFrom-Json).date
+        $todo = @(Invoke-Logged 'features review' $py[0] @($py[1], 'tools\progress_features.py', '--review', '--since', $last))
+        $reportArgs = @('tools\progress_report.py', '--releases')
         if ($Scenarios) {
             $json = Join-Path $work 'scenarios-local.json'
             Invoke-Logged 'seed build dir' 'powershell' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'tools\seed_build_dir.ps1') | Out-Null
@@ -82,11 +90,11 @@ try {
         $out = Invoke-Logged 'report' $py[0] (@($py[1]) + $reportArgs)
         $summary = [string](@($out) | Where-Object { "$_" -like 'progress:*' } | Select-Object -Last 1)
         Invoke-Logged 'check' $py[0] @($py[1], 'tools\progress_report.py', '--check') | Out-Null
-        $changed = @(& git status --porcelain -- docs/progress docs/PROGRESS.md)
+        $changed = @(& git status --porcelain -- @files)
         if ($changed.Count -eq 0) {
             $verdict = 'unchanged'
         } else {
-            Invoke-Logged 'add' 'git' @('add', '--', 'docs/progress', 'docs/PROGRESS.md') | Out-Null
+            Invoke-Logged 'add' 'git' (@('add', '--') + $files) | Out-Null
             $date = Get-Date -Format 'yyyy-MM-dd'
             Invoke-Logged 'commit' 'git' @('-c', "user.name=$CommitName", '-c', "user.email=$CommitEmail", 'commit', '--quiet',
                 '-m', "Progress figures for $date at $rev", '-m', 'Measured by tools/progress_update.ps1 (docs/PROGRESS.md section 7).') | Out-Null
@@ -110,6 +118,7 @@ try {
         $ErrorActionPreference = $saved
     }
 }
+foreach ($t in $todo) { Write-Output "$t" }
 Write-Output "progress=$verdict; $summary; log $log"
 if ($verdict -eq 'failed') { exit 1 }
 exit 0

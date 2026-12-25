@@ -1,6 +1,6 @@
 {
   "date": "2026-12-25",
-  "revision": "06d64be07300",
+  "revision": "5881fc5694cf",
   "code": {
     "functions": 31893,
     "bytes": 7372082,
@@ -9,16 +9,16 @@
         "functions": 22246,
         "bytes": 5677316,
         "unknown": {
-          "functions": 18296,
-          "bytes": 3425530
+          "functions": 18275,
+          "bytes": 3414184
         },
         "documented": {
-          "functions": 2234,
-          "bytes": 993727
+          "functions": 2248,
+          "bytes": 998759
         },
         "ported": {
-          "functions": 1202,
-          "bytes": 884011
+          "functions": 1209,
+          "bytes": 890325
         },
         "verified": {
           "functions": 514,
@@ -91,16 +91,16 @@
         "functions": 22246,
         "bytes": 5677316,
         "unknown": {
-          "functions": 18296,
-          "bytes": 3425530
+          "functions": 18275,
+          "bytes": 3414184
         },
         "documented": {
-          "functions": 2234,
-          "bytes": 993727
+          "functions": 2248,
+          "bytes": 998759
         },
         "ported": {
-          "functions": 1202,
-          "bytes": 884011
+          "functions": 1209,
+          "bytes": 890325
         },
         "verified": {
           "functions": 514,
@@ -291,19 +291,19 @@
     "subsystems": {
       "physics": {
         "title": "Physics & vehicle",
-        "functions": 3356,
-        "bytes": 1216100,
+        "functions": 3424,
+        "bytes": 1233906,
         "unknown": {
-          "functions": 2506,
-          "bytes": 630604
+          "functions": 2566,
+          "bytes": 645772
         },
         "documented": {
-          "functions": 574,
-          "bytes": 286772
+          "functions": 580,
+          "bytes": 288912
         },
         "ported": {
-          "functions": 228,
-          "bytes": 222082
+          "functions": 230,
+          "bytes": 222580
         },
         "verified": {
           "functions": 48,
@@ -312,11 +312,11 @@
       },
       "ai": {
         "title": "AI drivers",
-        "functions": 1786,
-        "bytes": 367744,
+        "functions": 1780,
+        "bytes": 362086,
         "unknown": {
-          "functions": 1378,
-          "bytes": 199404
+          "functions": 1372,
+          "bytes": 193746
         },
         "documented": {
           "functions": 203,
@@ -333,11 +333,11 @@
       },
       "race": {
         "title": "Race rules & career",
-        "functions": 4253,
-        "bytes": 787376,
+        "functions": 4199,
+        "bytes": 776359,
         "unknown": {
-          "functions": 3556,
-          "bytes": 533161
+          "functions": 3502,
+          "bytes": 522144
         },
         "documented": {
           "functions": 323,
@@ -354,19 +354,19 @@
       },
       "camera": {
         "title": "Camera & replay",
-        "functions": 1783,
-        "bytes": 639074,
+        "functions": 1777,
+        "bytes": 638644,
         "unknown": {
-          "functions": 1501,
-          "bytes": 374253
+          "functions": 1493,
+          "bytes": 372081
         },
         "documented": {
           "functions": 139,
           "bytes": 100763
         },
         "ported": {
-          "functions": 129,
-          "bytes": 145664
+          "functions": 131,
+          "bytes": 147406
         },
         "verified": {
           "functions": 14,
@@ -375,19 +375,19 @@
       },
       "ui": {
         "title": "UI & front end",
-        "functions": 4881,
-        "bytes": 886943,
+        "functions": 4868,
+        "bytes": 885000,
         "unknown": {
-          "functions": 4332,
-          "bytes": 665754
+          "functions": 4315,
+          "bytes": 659437
         },
         "documented": {
-          "functions": 296,
-          "bytes": 93823
+          "functions": 297,
+          "bytes": 94123
         },
         "ported": {
-          "functions": 197,
-          "bytes": 97208
+          "functions": 200,
+          "bytes": 101282
         },
         "verified": {
           "functions": 56,
@@ -396,11 +396,11 @@
       },
       "audio": {
         "title": "Audio",
-        "functions": 2659,
-        "bytes": 666028,
+        "functions": 2606,
+        "bytes": 659615,
         "unknown": {
-          "functions": 2187,
-          "bytes": 408040
+          "functions": 2134,
+          "bytes": 401627
         },
         "documented": {
           "functions": 178,
@@ -417,15 +417,15 @@
       },
       "render": {
         "title": "Rendering & effects (game side)",
-        "functions": 3201,
-        "bytes": 1019855,
+        "functions": 3265,
+        "bytes": 1027510,
         "unknown": {
-          "functions": 2597,
-          "bytes": 562963
+          "functions": 2654,
+          "bytes": 568026
         },
         "documented": {
-          "functions": 458,
-          "bytes": 273629
+          "functions": 465,
+          "bytes": 276221
         },
         "ported": {
           "functions": 125,
@@ -479,15 +479,286 @@
         }
       }
     },
-    "subsystem_direct_share_bytes": 37.9,
+    "subsystem_direct_share_bytes": 38.1,
     "game": {
-      "documented_pct_bytes": 39.66,
-      "ported_pct_bytes": 22.16,
+      "documented_pct_bytes": 39.86,
+      "ported_pct_bytes": 22.27,
       "verified_pct_bytes": 6.59,
-      "documented_pct_functions": 17.76,
-      "ported_pct_functions": 7.71,
+      "documented_pct_functions": 17.85,
+      "ported_pct_functions": 7.75,
       "verified_pct_functions": 2.31
     }
+  },
+  "features": {
+    "items": 240,
+    "working": 168,
+    "partial": 41,
+    "missing": 31,
+    "pct": 78.5,
+    "groups": {
+      "tracks": {
+        "title": "Tracks and routes",
+        "items": 18,
+        "working": 17,
+        "partial": 1,
+        "missing": 0,
+        "pct": 97.2
+      },
+      "cars": {
+        "title": "Cars and liveries",
+        "items": 21,
+        "working": 19,
+        "partial": 1,
+        "missing": 1,
+        "pct": 92.9
+      },
+      "events": {
+        "title": "Race formats and disciplines",
+        "items": 17,
+        "working": 14,
+        "partial": 3,
+        "missing": 0,
+        "pct": 91.2
+      },
+      "career": {
+        "title": "Career (GRID World)",
+        "items": 23,
+        "working": 10,
+        "partial": 9,
+        "missing": 4,
+        "pct": 63.0
+      },
+      "menus": {
+        "title": "Menus and screens",
+        "items": 23,
+        "working": 8,
+        "partial": 8,
+        "missing": 7,
+        "pct": 52.2
+      },
+      "hud": {
+        "title": "Race HUD",
+        "items": 16,
+        "working": 14,
+        "partial": 1,
+        "missing": 1,
+        "pct": 90.6
+      },
+      "driving": {
+        "title": "Driving, assists and controls",
+        "items": 18,
+        "working": 15,
+        "partial": 3,
+        "missing": 0,
+        "pct": 91.7
+      },
+      "ai": {
+        "title": "Opponents and race rules",
+        "items": 20,
+        "working": 18,
+        "partial": 2,
+        "missing": 0,
+        "pct": 95.0
+      },
+      "damage": {
+        "title": "Damage and debris",
+        "items": 15,
+        "working": 10,
+        "partial": 3,
+        "missing": 2,
+        "pct": 76.7
+      },
+      "look": {
+        "title": "Look and effects",
+        "items": 23,
+        "working": 17,
+        "partial": 5,
+        "missing": 1,
+        "pct": 84.8
+      },
+      "sound": {
+        "title": "Sound and voices",
+        "items": 22,
+        "working": 16,
+        "partial": 2,
+        "missing": 4,
+        "pct": 77.3
+      },
+      "replay": {
+        "title": "Cameras, replay and Flashback",
+        "items": 13,
+        "working": 10,
+        "partial": 3,
+        "missing": 0,
+        "pct": 88.5
+      },
+      "multiplayer": {
+        "title": "Multiplayer",
+        "items": 11,
+        "working": 0,
+        "partial": 0,
+        "missing": 11,
+        "pct": 0.0
+      }
+    },
+    "series": [
+      [
+        "2026-10-06",
+        0.0
+      ],
+      [
+        "2026-10-12",
+        2.1
+      ],
+      [
+        "2026-10-14",
+        2.5
+      ],
+      [
+        "2026-10-15",
+        9.4
+      ],
+      [
+        "2026-10-16",
+        11.7
+      ],
+      [
+        "2026-10-17",
+        17.3
+      ],
+      [
+        "2026-10-18",
+        29.2
+      ],
+      [
+        "2026-10-19",
+        38.1
+      ],
+      [
+        "2026-10-20",
+        41.0
+      ],
+      [
+        "2026-10-26",
+        41.5
+      ],
+      [
+        "2026-10-27",
+        44.0
+      ],
+      [
+        "2026-10-28",
+        44.2
+      ],
+      [
+        "2026-10-30",
+        45.0
+      ],
+      [
+        "2026-10-31",
+        45.6
+      ],
+      [
+        "2026-11-02",
+        45.8
+      ],
+      [
+        "2026-11-03",
+        46.7
+      ],
+      [
+        "2026-11-09",
+        49.0
+      ],
+      [
+        "2026-11-10",
+        54.2
+      ],
+      [
+        "2026-11-17",
+        54.8
+      ],
+      [
+        "2026-11-23",
+        55.0
+      ],
+      [
+        "2026-11-26",
+        55.2
+      ],
+      [
+        "2026-11-30",
+        55.6
+      ],
+      [
+        "2026-12-01",
+        56.7
+      ],
+      [
+        "2026-12-02",
+        59.0
+      ],
+      [
+        "2026-12-03",
+        59.2
+      ],
+      [
+        "2026-12-08",
+        60.8
+      ],
+      [
+        "2026-12-09",
+        61.0
+      ],
+      [
+        "2026-12-10",
+        62.5
+      ],
+      [
+        "2026-12-11",
+        63.1
+      ],
+      [
+        "2026-12-12",
+        64.0
+      ],
+      [
+        "2026-12-16",
+        64.2
+      ],
+      [
+        "2026-12-18",
+        64.6
+      ],
+      [
+        "2026-12-19",
+        65.4
+      ],
+      [
+        "2026-12-20",
+        65.6
+      ],
+      [
+        "2026-12-21",
+        65.8
+      ],
+      [
+        "2026-12-22",
+        70.6
+      ],
+      [
+        "2026-12-23",
+        73.8
+      ],
+      [
+        "2026-12-24",
+        76.5
+      ],
+      [
+        "2026-12-25",
+        78.5
+      ]
+    ]
   },
   "content": {
     "categories": {
@@ -530,10 +801,10 @@
     "pct": 78.9
   },
   "rust": {
-    "files": 729,
-    "lines": 390204,
-    "probe_files": 190,
-    "probe_lines": 23698
+    "files": 732,
+    "lines": 394019,
+    "probe_files": 191,
+    "probe_lines": 23775
   },
   "scenarios": {
     "suite_version": 1,

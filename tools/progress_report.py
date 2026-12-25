@@ -1,4 +1,4 @@
-"""Measure DRIG progress (code, content, scenarios) and write docs/progress: JSON, badges, history, chart.
+"""Measure DRIG progress (original features, code, scenarios) and write docs/progress: JSON, badges, history, charts.
 
 Code numbers need the private local/re-cache/functions.tsv (main checkout, Ghidra master analysis);
 everything written is aggregated: totals per class, group, subsystem and status, never addresses of
@@ -8,7 +8,13 @@ single functions, names, strings or code. docs/PROGRESS.md defines every number.
   py -I tools/progress_report.py --scenarios local/progress/scenarios-local.json
                                                # measure, rewrite docs/progress, append history
   py -I tools/progress_report.py --summary     # Markdown summary of the committed numbers (CI)
-  py -I tools/progress_report.py --check       # badges and chart match the committed JSON (CI)
+  py -I tools/progress_report.py --check       # badges, charts and figures match the committed JSON (CI)
+  py -I tools/progress_report.py --releases    # first add newly published GitHub releases to releases.tsv (needs gh)
+  py -I tools/progress_report.py --stale       # is the newest GitHub release measured yet? (push_main asks)
+
+The original's features come from docs/progress/features.tsv (tools/progress_features.py). A measurement
+stores their totals and their dated series in progress.json, so an edited line shows in the pictures and
+figures from the next measurement on. The pictures are drawn by tools/progress_chart.py.
 
 docs/progress/matching.tsv holds one row per objdiff push (docs/re/OBJDIFF_PILOT.md): exact code
 bytes of the published Neon-library report and its scope. The chart draws it as a percentage; --check
@@ -29,6 +35,8 @@ import bisect
 import csv
 import datetime as dt
 import json
+import re
+import shutil
 import subprocess
 import sys
 from collections import Counter, defaultdict
@@ -37,6 +45,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools" / "re"))
 sys.path.insert(0, str(ROOT / "tools"))
+import progress_chart  # noqa: E402
+import progress_features  # noqa: E402
 import re_common as rc  # noqa: E402
 import subsystems  # noqa: E402
 
@@ -49,11 +59,14 @@ MATCHING_COLUMNS = ["date", "entry", "matched_code", "total_code"]
 MATCHING_LABEL = "Engine code matched"
 SCENARIOS_LABEL = "Gameplay scenarios passed"
 PROGRESS_DOC = ROOT / "docs" / "PROGRESS.md"
+README = ROOT / "README.md"  # its figures are written only when it has the progress:readme markers
+RELEASES = OUT / "releases.tsv"
+RELEASE_TAG = re.compile(r"v\d+\.\d+\.\d+")  # player releases, not previews or packaging updates
 SCENARIO_RUNS = "https://github.com/PipeKnight/drig-race-driver/actions/workflows/scenario-progress.yml"
 STATUSES = ("unknown", "documented", "ported", "verified")
 CONTENT_SCORE = {"working": 1.0, "partial": 0.5, "missing": 0.0}
 HISTORY_COLUMNS = ["date", "revision", "game_bytes", "documented_pct", "ported_pct", "verified_pct",
-                   "content_pct", "scenarios_passed", "scenarios_total", "source"]
+                   "content_pct", "scenarios_passed", "scenarios_total", "source", "features_pct"]
 CLASS_TITLES = {"game": "Game code", "replaced": "Replaced by the engine (Bevy, Rust readers)",
                 "library": "Third-party and runtime libraries", "generated": "Compiler-generated initializers"}
 
@@ -195,6 +208,15 @@ def measure_content() -> dict:
     return {"categories": cats, "pct": round(sum(c["pct"] for c in cats.values()) / len(cats), 1)}
 
 
+def measure_features() -> dict:
+    items = progress_features.read()
+    bad = progress_features.errors(items)
+    if bad:
+        raise SystemExit("features.tsv: " + "; ".join(bad[:5]))
+    today = dt.date.today().isoformat()
+    return {**progress_features.measure(items), "series": [[d, v] for d, v in progress_features.series(items) if d <= today]}
+
+
 def measure_rust() -> dict:
     """Non-blank lines of DRIG's Rust source under crates/, the research probes counted apart."""
     out = {"files": 0, "lines": 0, "probe_files": 0, "probe_lines": 0}
@@ -249,6 +271,8 @@ def badges(p: dict) -> dict[str, dict]:
         "badge-documented.json": {"schemaVersion": 1, "label": "game code documented",
                                   "message": f"{g['documented_pct_bytes']:.1f}%",
                                   "color": color(g["documented_pct_bytes"])},
+        "badge-features.json": {"schemaVersion": 1, "label": "original features",
+                                "message": f"{p['features']['pct']:.0f}% working", "color": color(p["features"]["pct"])},
         "badge-content.json": {"schemaVersion": 1, "label": "content",
                                "message": f"{p['content']['pct']:.0f}% working", "color": color(p["content"]["pct"])},
         "badge-scenarios.json": {"schemaVersion": 1, "label": "scenarios", "message": sc_msg,
@@ -263,7 +287,7 @@ def history_row(p: dict) -> dict:
             "documented_pct": f"{g['documented_pct_bytes']:.2f}", "ported_pct": f"{g['ported_pct_bytes']:.2f}",
             "verified_pct": f"{g['verified_pct_bytes']:.2f}", "content_pct": f"{p['content']['pct']:.1f}",
             "scenarios_passed": str(loc.get("passed", "")), "scenarios_total": str(p["scenarios"]["total"]),
-            "source": "measured"}
+            "source": "measured", "features_pct": f"{p['features']['pct']:.1f}"}
 
 
 def read_history() -> list[dict]:
@@ -389,6 +413,130 @@ def chart(rows: list[dict], matching: list[dict] | None = None) -> str:
     return "\n".join(out) + "\n"
 
 
+def read_releases() -> list[tuple[str, str]]:
+    if not RELEASES.exists():
+        return []
+    with RELEASES.open(encoding="utf-8", newline="") as f:
+        return [(r["tag"], r["date"]) for r in csv.DictReader(f, delimiter="\t")]
+
+
+def published_releases() -> list[tuple[str, str]] | None:
+    """(tag, UTC day) of the published player releases on GitHub, oldest first; None without gh or a network."""
+    gh = shutil.which("gh")
+    if not gh:
+        return None
+    run = subprocess.run([gh, "release", "list", "--limit", "100", "--json", "tagName,publishedAt,isDraft,isPrerelease"],
+                         cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+    if run.returncode:
+        return None
+    return sorted(((r["tagName"], r["publishedAt"][:10]) for r in json.loads(run.stdout)
+                   if not r["isDraft"] and not r["isPrerelease"] and RELEASE_TAG.fullmatch(r["tagName"])),
+                  key=lambda r: (r[1], [int(n) for n in r[0][1:].split(".")]))
+
+
+def sync_releases() -> None:
+    found = published_releases()
+    if not found:
+        raise SystemExit("--releases: gh release list gave nothing (gh, a login and a network are needed)")
+    RELEASES.write_text("tag\tdate\n" + "".join(f"{t}\t{d}\n" for t, d in found), encoding="utf-8", newline="\n")
+
+
+def stale() -> int:
+    """0 when the newest published release is in releases.tsv, which only a measurement after it writes; 3 when not."""
+    found = published_releases()
+    if not found:
+        print("progress: newest release unknown (no answer from gh)")
+        return 0
+    known = {t for t, _ in read_releases()}
+    missing = [f"{t} ({d})" for t, d in found if t not in known]
+    if missing:
+        print(f"progress: NOT REFRESHED SINCE {', '.join(missing)}: the README figures and pictures are older than the release; "
+              "run tools\\progress_update.ps1 -Scenarios (docs/TOOLCHAIN.md \"Release\")")
+        return 3
+    print(f"progress: measured since the newest release {found[-1][0]}")
+    return 0
+
+
+def value_at(points: list, day: str) -> float | None:
+    """The value of a dated series on `day`: its last point up to then."""
+    return next((v for d, v in reversed(points) if d <= day), None)
+
+
+def code_points(history: list[dict], key: str, upto: str) -> list[tuple[str, float]]:
+    return [(r["date"], float(r[key])) for r in history if r.get(key) and r["date"] <= upto]
+
+
+def matching_points(matching: list[dict], start: str, upto: str) -> list[tuple[str, float]]:
+    pts = [(r["date"], round(100 * int(r["matched_code"]) / int(r["total_code"]), 4)) for r in matching if r["date"] <= upto]
+    return [(start, 0.0), (pts[0][0], 0.0)] + pts if pts else []  # nothing was matched before the first row
+
+
+def feature_points(p: dict) -> list[tuple[str, float]]:
+    """The features score on every day: it stays level between two changes instead of sloping."""
+    s = p["features"]["series"]
+    days = range(dt.date.fromisoformat(s[0][0]).toordinal(), dt.date.fromisoformat(p["date"]).toordinal() + 1)
+    return [(d, value_at(s, d)) for d in (dt.date.fromordinal(n).isoformat() for n in days)]
+
+
+def pictures(p: dict, history: list[dict], matching: list[dict]) -> dict[str, str]:
+    g, f, upto = p["code"]["game"], p["features"], p["date"]
+    start = f["series"][0][0]
+    rows = [
+        {"title": "Original features working", "value": f["pct"], "color": "blue", "points": feature_points(p),
+         "note": [f"of {f['items']} things a player of the original meets", f"{f['working']} work, {f['partial']} partly (counted half)"]},
+        {"title": "Original game code studied", "value": g["documented_pct_bytes"], "color": "orange",
+         "points": code_points(history, "documented_pct", upto), "note": ["its behaviour is written down in the docs"]},
+        {"title": "Original game code rewritten in Rust", "value": g["ported_pct_bytes"], "color": "orange",
+         "points": code_points(history, "ported_pct", upto),
+         "second": {"label": "checked", "points": code_points(history, "verified_pct", upto)},
+         "note": [f"dotted: {g['verified_pct_bytes']:.1f}% also checked against the original"]},
+    ]
+    if matching:
+        pts = matching_points(matching, start, upto)
+        rows.append({"title": "Engine library rebuilt byte for byte", "value": pts[-1][1], "color": "aqua", "points": pts,
+                     "note": ["a side study of the original's Neon library;", "DRIG itself does not use this code"]})
+    groups = list(f["groups"].values())
+    out = {}
+    for theme in progress_chart.THEMES:
+        out[f"progress-{theme}.svg"] = progress_chart.progress(rows, read_releases(), upto, theme)
+        out[f"features-{theme}.svg"] = progress_chart.features(groups, f, theme)
+    return out
+
+
+def features_table(p: dict) -> list[str]:
+    out = ["| Group | Original items | Working | Partial | Missing | Score |", "|---|---:|---:|---:|---:|---:|"]
+    for b in sorted(p["features"]["groups"].values(), key=lambda b: (-b["pct"], b["title"])):
+        out.append(f"| {b['title']} | {b['items']} | {b['working']} | {b['partial']} | {b['missing']} | {b['pct']:.0f}% |")
+    f = p["features"]
+    return out + [f"| **All** | {f['items']} | {f['working']} | {f['partial']} | {f['missing']} | **{f['pct']}%** |"]
+
+
+def readme_block(p: dict, history: list[dict], matching: list[dict]) -> str:
+    """The figures of the README's Progress section, with the change since the release before the newest one."""
+    f, g, upto = p["features"], p["code"]["game"], p["date"]
+    releases = [r for r in read_releases() if r[1] <= upto]
+    before = releases[-2] if len(releases) > 1 else None
+
+    def change(points, now, at_release_day=False):
+        if not before:
+            return "–"
+        # code is measured after a release, so its state then is the first row from that day on
+        then = value_at(points, before[1]) if at_release_day else next((v for d, v in points if d >= before[1]), None)
+        return "–" if then is None else f"{now - then:+.1f}"
+
+    head = f"Change since {before[0]}" if before else "Change"
+    out = [f"| Measured {p['date']} | Now | {head} |", "|---|---:|---:|",
+           f"| **Original features working**: {f['working']} of {f['items']} work, {f['partial']} partly | **{f['pct']:.1f}%** | {change(f['series'], f['pct'], True)} |"]
+    for key, title in (("documented", "Original game code studied"), ("ported", "Original game code rewritten in Rust"),
+                       ("verified", "of which checked against the original")):
+        now = g[f"{key}_pct_bytes"]
+        out.append(f"| {title} | {now:.1f}% | {change(code_points(history, key + '_pct', upto), now)} |")
+    if matching:
+        pts = matching_points(matching, f["series"][0][0], upto)
+        out.append(f"| Engine library rebuilt byte for byte | {pts[-1][1]:.1f}% | {change(pts, pts[-1][1], True)} |")
+    return "\n".join(out)
+
+
 def summary(p: dict) -> str:
     c, g = p["code"], p["code"]["game"]
     lines = [f"## DRIG progress ({p['date']}, measured on `{p['revision']}`)", "",
@@ -410,6 +558,7 @@ def summary(p: dict) -> str:
         h = headline(b)
         lines.append(f"| {b['title']} | {b['bytes']:,} | {h['documented_pct_bytes']:.1f}% | "
                      f"{h['ported_pct_bytes']:.1f}% | {h['verified_pct_bytes']:.1f}% |")
+    lines += ["", "### Original features", "", *features_table(p)]
     lines += ["", "### Content", "", "| Category | Items | Working | Partial | Missing | Score |",
               "| --- | ---: | ---: | ---: | ---: | ---: |"]
     for k, b in p["content"]["categories"].items():
@@ -451,7 +600,7 @@ def doc_blocks(p: dict) -> dict[str, str]:
     """The generated parts of docs/PROGRESS.md, between <!-- progress:NAME --> and <!-- /progress:NAME -->."""
     import scenario_progress as sp
     c, game = p["code"], p["code"]["classes"]["game"]
-    sc, content = p["scenarios"], p["content"]
+    sc = p["scenarios"]
     loc = sc.get("local")
 
     code = [f"Measured {p['date']} on `{p['revision']}`.", "",
@@ -459,8 +608,9 @@ def doc_blocks(p: dict) -> dict[str, str]:
     for s, title in (("ported", "**Ported**"), ("verified", "of which **verified**"), ("documented", "**Documented**")):
         code.append(f"| {title} | {count_of(cumulative(game, s, 'bytes'), game['bytes'])} | "
                     f"{count_of(cumulative(game, s, 'functions'), game['functions'])} |")
-    cats = ", ".join(f"{k} {v['pct']}%" for k, v in content["categories"].items())
-    code += ["", f"- Original **content** working: **{content['pct']}%**, the mean of five categories ({cats}; section 4)."]
+    f = p["features"]
+    code += ["", f"- **Original features working**: **{f['pct']}%** of {f['items']} ({f['working']} working, {f['partial']} partial, "
+             f"{f['missing']} missing; section 4)."]
     if loc:
         scen = (f"**{loc['passed']} of {sc['total']}** passed in the last local run with game data "
                 f"({loc['date']}, `{loc['revision']}`)")
@@ -488,11 +638,7 @@ def doc_blocks(p: dict) -> dict[str, str]:
     code += ["", f"Only {c['subsystem_direct_share_bytes']}% of the game bytes have a subsystem from their own "
              "symbols.tsv rows. The rest take it from a neighbour (section 3.4)."]
 
-    cont = [f"Measured {p['date']}:", "", "| Category | Original items | Working | Partial | Missing | Score |",
-            "|---|---:|---:|---:|---:|---:|"]
-    for k, b in content["categories"].items():
-        cont.append(f"| {k} | {b['items']} | {b['working']} | {b['partial']} | {b['missing']} | {b['pct']}% |")
-    cont.append(f"| **Content** (mean of the categories) | | | | | **{content['pct']}%** |")
+    feat = [f"Measured {p['date']}:", "", *features_table(p)]
 
     local_status = (loc or {}).get("scenarios", {})
     head = f"Local run with game data ({loc['date']}, `{loc['revision']}`)" if loc else "Local run with game data"
@@ -505,23 +651,33 @@ def doc_blocks(p: dict) -> dict[str, str]:
             local = local_status.get(s.id, "not recorded").replace("_", " ")
         scen_rows.append(f"| `{s.id}` | {s.description} | {local} | {ci} |")
     scen_rows += ["", f"CI results: [scenario-progress workflow runs]({SCENARIO_RUNS})."]
-    return {"code": "\n".join(code), "content": "\n".join(cont), "scenarios": "\n".join(scen_rows)}
+    return {"code": "\n".join(code), "features": "\n".join(feat), "scenarios": "\n".join(scen_rows)}
 
 
-def apply_blocks(text: str, blocks: dict[str, str]) -> str:
+def apply_blocks(text: str, blocks: dict[str, str], where: str = PROGRESS_DOC.name) -> str:
     for name, body in blocks.items():
         start, end = f"<!-- progress:{name} -->", f"<!-- /progress:{name} -->"
         i, j = text.find(start), text.find(end)
         if i < 0 or j < i:
-            raise SystemExit(f"{PROGRESS_DOC.name}: markers {start} ... {end} are missing")
+            raise SystemExit(f"{where}: markers {start} ... {end} are missing")
         text = text[:i + len(start)] + "\n" + body + "\n" + text[j:]
     return text
 
 
 def derived_files(p: dict, history: list[dict]) -> dict[str, str]:
     files = {name: json.dumps(b, indent=2) + "\n" for name, b in badges(p).items()}
-    files["history.svg"] = chart(history, read_matching())
+    matching = read_matching()
+    files["history.svg"] = chart(history, matching)
+    files.update(pictures(p, history, matching))
     return files
+
+
+def readme_text(p: dict, history: list[dict]) -> str | None:
+    """README.md with fresh figures, or None when it has no generated block."""
+    text = README.read_text(encoding="utf-8")
+    if "<!-- progress:readme -->" not in text:
+        return None
+    return apply_blocks(text, {"readme": readme_block(p, history, read_matching())}, README.name)
 
 
 def revision() -> str:
@@ -532,8 +688,12 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--scenarios", type=Path, help="scenario_progress.py --json output of a local run with game data")
     ap.add_argument("--summary", action="store_true", help="print the Markdown summary of docs/progress/progress.json")
-    ap.add_argument("--check", action="store_true", help="exit 1 if badges or chart differ from progress.json")
+    ap.add_argument("--check", action="store_true", help="exit 1 if badges, charts or figures differ from progress.json")
+    ap.add_argument("--releases", action="store_true", help="refresh releases.tsv from GitHub before measuring")
+    ap.add_argument("--stale", action="store_true", help="exit 3 when a published release has not been measured yet")
     args = ap.parse_args()
+    if args.stale:
+        return stale()
     pj = OUT / "progress.json"
     previous = json.loads(pj.read_text(encoding="utf-8")) if pj.exists() else None
     if args.summary or args.check:
@@ -548,15 +708,21 @@ def main() -> int:
             doc = PROGRESS_DOC.read_text(encoding="utf-8")
             if apply_blocks(doc, doc_blocks(previous)) != doc:
                 bad.append(PROGRESS_DOC.name)
-            stale = matching_check(read_matching())
-            if stale:
-                bad.append(stale)
-            print(("DIFFERS: " + ", ".join(bad)) if bad else "OK: badges, chart and PROGRESS.md figures match progress.json")
+            readme = readme_text(previous, read_history())
+            if readme is not None and readme != README.read_text(encoding="utf-8"):
+                bad.append(README.name)
+            bad += [f"features.tsv: {e}" for e in progress_features.errors(progress_features.read())]
+            unmatched = matching_check(read_matching())
+            if unmatched:
+                bad.append(unmatched)
+            print(("DIFFERS: " + ", ".join(bad)) if bad else "OK: badges, charts and figures match progress.json")
             return 1 if bad else 0
         return 0
 
+    if args.releases:
+        sync_releases()
     p = {"date": dt.date.today().isoformat(), "revision": revision(), "code": measure_code(),
-         "content": measure_content(), "rust": measure_rust(), "scenarios": measure_scenarios(args.scenarios, previous and previous.get("scenarios"))}
+         "features": measure_features(), "content": measure_content(), "rust": measure_rust(), "scenarios": measure_scenarios(args.scenarios, previous and previous.get("scenarios"))}
     OUT.mkdir(parents=True, exist_ok=True)
     pj.write_text(json.dumps(p, indent=2) + "\n", encoding="utf-8", newline="\n")
     history = [r for r in read_history() if r["date"] != p["date"]] + [history_row(p)]
@@ -566,10 +732,13 @@ def main() -> int:
         (OUT / name).write_text(text, encoding="utf-8", newline="\n")
     doc = PROGRESS_DOC.read_text(encoding="utf-8")
     PROGRESS_DOC.write_text(apply_blocks(doc, doc_blocks(p)), encoding="utf-8", newline="\n")
+    readme = readme_text(p, history)
+    if readme is not None:
+        README.write_text(readme, encoding="utf-8", newline="\n")
     g, cls = p["code"]["game"], p["code"]["classes"]
     print(f"progress: game code {100 * cls['game']['bytes'] / p['code']['bytes']:.1f}% of bytes; "
           f"documented {g['documented_pct_bytes']:.2f}%, ported {g['ported_pct_bytes']:.2f}%, "
-          f"verified {g['verified_pct_bytes']:.2f}% (bytes); content {p['content']['pct']}%; "
+          f"verified {g['verified_pct_bytes']:.2f}% (bytes); features {p['features']['pct']}% of {p['features']['items']}; "
           f"wrote {OUT.relative_to(ROOT)}")
     return 0
 

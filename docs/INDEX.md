@@ -1024,13 +1024,20 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [progress/badge-code.json](progress/badge-code.json) badge-code.json — data file
 - [progress/badge-content.json](progress/badge-content.json) badge-content.json — data file
 - [progress/badge-documented.json](progress/badge-documented.json) badge-documented.json — data file
+- [progress/badge-features.json](progress/badge-features.json) badge-features.json — data file
 - [progress/badge-scenarios.json](progress/badge-scenarios.json) badge-scenarios.json — data file
 - [progress/content.tsv](progress/content.tsv) content.tsv — Original GRID content and its state in DRIG, read by tools/progress_report.py (docs/PROGRESS.md section 4).
+- [progress/features-dark.svg](progress/features-dark.svg) features-dark.svg — data file
+- [progress/features-light.svg](progress/features-light.svg) features-light.svg — data file
+- [progress/features.tsv](progress/features.tsv) features.tsv — What a player of the original Race Driver: GRID (2008) meets, and how far it works in DRIG.
 - [progress/history.svg](progress/history.svg) history.svg — data file
 - [progress/history.tsv](progress/history.tsv) history.tsv — data file
 - [progress/matching.tsv](progress/matching.tsv) matching.tsv — data file
+- [progress/progress-dark.svg](progress/progress-dark.svg) progress-dark.svg — data file
+- [progress/progress-light.svg](progress/progress-light.svg) progress-light.svg — data file
 - [progress/progress.json](progress/progress.json) progress.json — data file
-- [PROGRESS.md](PROGRESS.md) Progress measurement — How far DRIG is from the original Race Driver: GRID (2008), in three numbers: how much of the original **game code** is …
+- [progress/releases.tsv](progress/releases.tsv) releases.tsv — data file
+- [PROGRESS.md](PROGRESS.md) Progress measurement — How far DRIG is from the original Race Driver: GRID (2008), in dated figures:
 - [PROJECT_SITE.md](PROJECT_SITE.md) Project website — The project website at https://pipeknight.github.io/drig-race-driver/ (Russian at `/ru/`) is a small static Hugo site …
 - [recomplauncher-achievements-format1.json](recomplauncher-achievements-format1.json) recomplauncher-achievements-format1.json — data file
 - [recomplauncher-achievements-publish.json](recomplauncher-achievements-publish.json) recomplauncher-achievements-publish.json — data file

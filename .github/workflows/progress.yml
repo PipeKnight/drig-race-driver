@@ -1,21 +1,32 @@
 name: DRIG progress
 
 # The code numbers need the private Ghidra function list, so tools/progress_report.py runs locally
-# and commits docs/progress. This job checks that the committed badges and history chart match the
-# committed JSON and publishes the numbers as the job summary (docs/PROGRESS.md).
+# and commits docs/progress. This job checks that the committed badges, pictures and figures match the
+# committed JSON and that docs/progress/features.tsv keeps its rules, and publishes the numbers as the
+# job summary (docs/PROGRESS.md).
 on:
   push:
     branches: [main]
     paths:
       - docs/progress/**
+      - docs/PROGRESS.md
+      - README.md
+      - tools/progress_chart.py
+      - tools/progress_features.py
       - tools/progress_report.py
+      - tools/tests/test_progress_features.py
       - tools/scenario_progress.py
       - .github/workflows/progress.yml
   pull_request:
     branches: [main]
     paths:
       - docs/progress/**
+      - docs/PROGRESS.md
+      - README.md
+      - tools/progress_chart.py
+      - tools/progress_features.py
       - tools/progress_report.py
+      - tools/tests/test_progress_features.py
       - tools/scenario_progress.py
       - .github/workflows/progress.yml
   workflow_dispatch:
@@ -30,7 +41,9 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Check badges and chart against the committed numbers
+      - name: Test the features checklist tool
+        run: python3 -I -m unittest discover -s tools/tests -p test_progress_features.py
+      - name: Check badges, pictures and figures against the committed numbers
         run: python3 -I tools/progress_report.py --check
       - name: Publish the summary
         shell: bash

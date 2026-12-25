@@ -1,36 +1,39 @@
 # Progress measurement
 
-How far DRIG is from the original Race Driver: GRID (2008), in three numbers: how much of the
-original **game code** is documented, ported and verified; how much of the original **content**
-(routes, cars, disciplines, modes) works; and how many fixed **gameplay scenarios** pass. The
-numbers live in [progress/progress.json](progress/progress.json), the README badges read
-`progress/badge-*.json`, and [progress/history.tsv](progress/history.tsv) with
-[progress/history.svg](progress/history.svg) keeps one row per measurement day, reconstructed back to
-the start of the project on 2026-10-06 for the code (section 8). The chart's legend lists, in this
-order: Game code documented, ported and verified; Content working; Gameplay scenarios passed
-(passed / total from the history); and Engine code matched, the share of the Neon engine library's
-(Neon is the name `grid.exe` uses for the core of the engine released as EGO; re/OBJDIFF_PILOT.md, "Scope")
-code that hand-written C++ reproduces byte for byte (objdiff), from
-[progress/matching.tsv](progress/matching.tsv) (section 8). Series measured only from a later day
-(content and scenarios 2026-11-30, engine code 2026-12-07) start at their first measurement; the
-README says so in text, not in the legend.
+How far DRIG is from the original Race Driver: GRID (2008), in dated figures:
 
-![DRIG progress history](progress/history.svg)
+- **Original features working**: how much of what a player of the original meets works in DRIG
+  (section 4). This is the figure for a reader who wants to know what the game can do.
+- **Original game code** studied, rewritten in Rust, and checked against the original (section 3).
+- **Engine library rebuilt byte for byte**: a side study of the original's Neon library
+  ([re/OBJDIFF_PILOT.md](re/OBJDIFF_PILOT.md), "Scope"; section 8). DRIG does not use that code.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="progress/progress-dark.svg">
+  <img alt="DRIG progress: the current figures and their history" src="progress/progress-light.svg">
+</picture>
+
+Each row of the picture has its own scale, written at its right edge; the bar under the name shows
+the figure against 100%. The dashed lines are the releases. The numbers live in
+[progress/progress.json](progress/progress.json), the history in
+[progress/history.tsv](progress/history.tsv), the features in
+[progress/features.tsv](progress/features.tsv) and the badges in `progress/badge-*.json`. The fixed
+gameplay scenarios (section 5) are a regression suite, not a measure of progress.
 
 ## 1. Current numbers
 
 <!-- progress:code -->
-Measured 2026-12-25 on `06d64be07300`.
+Measured 2026-12-25 on `5881fc5694cf`.
 
 | Original game code | By bytes | By functions |
 |---|---:|---:|
-| **Ported** | 1,258,059 of 5,677,316 (22.16%) | 1,716 of 22,246 (7.71%) |
+| **Ported** | 1,264,373 of 5,677,316 (22.27%) | 1,723 of 22,246 (7.75%) |
 | of which **verified** | 374,048 of 5,677,316 (6.59%) | 514 of 22,246 (2.31%) |
-| **Documented** | 2,251,786 of 5,677,316 (39.66%) | 3,950 of 22,246 (17.76%) |
+| **Documented** | 2,263,132 of 5,677,316 (39.86%) | 3,971 of 22,246 (17.85%) |
 
-- Original **content** working: **78.9%**, the mean of five categories (routes 89.1%, cars 88.6%, formats 77.8%, disciplines 88.9%, modes 50.0%; section 4).
+- **Original features working**: **78.5%** of 240 (168 working, 41 partial, 31 missing; section 4).
 - Gameplay **scenarios**: **12 of 12** passed in the last local run with game data (2026-12-25, `06d64be07300`), and CI can pass at most 6 of 12 (section 5).
-- DRIG's **Rust code**: 390,204 non-blank lines in 729 files under `crates/` without the probes, plus 23,698 lines of one-off research probes in `crates/grid-probes`.
+- DRIG's **Rust code**: 394,019 non-blank lines in 732 files under `crates/` without the probes, plus 23,775 lines of one-off research probes in `crates/grid-probes`.
 
 The game code is 77.0% of the 7,372,082 bytes in the executable's 31,893 functions, which is 5,677,316 bytes in 22,246 functions. The rest is not counted:
 
@@ -40,17 +43,17 @@ The game code is 77.0% of the 7,372,082 bytes in the executable's 31,893 functio
 
 | Subsystem (game code) | Bytes | Documented | Ported | Verified |
 |---|---:|---:|---:|---:|
-| Physics & vehicle | 1,216,100 | 48.1% | 24.6% | 6.3% |
-| AI drivers | 367,744 | 45.8% | 27.2% | 21.3% |
-| Race rules & career | 787,376 | 32.3% | 21.9% | 14.6% |
-| Camera & replay | 639,074 | 41.4% | 25.7% | 2.9% |
-| UI & front end | 886,943 | 24.9% | 14.4% | 3.4% |
-| Audio | 666,028 | 38.7% | 29.1% | 2.3% |
-| Rendering & effects (game side) | 1,019,855 | 44.8% | 18.0% | 3.6% |
+| Physics & vehicle | 1,233,906 | 47.7% | 24.2% | 6.2% |
+| AI drivers | 362,086 | 46.5% | 27.6% | 21.7% |
+| Race rules & career | 776,359 | 32.7% | 22.2% | 14.8% |
+| Camera & replay | 638,644 | 41.7% | 26.0% | 2.9% |
+| UI & front end | 885,000 | 25.5% | 14.8% | 3.4% |
+| Audio | 659,615 | 39.1% | 29.4% | 2.4% |
+| Rendering & effects (game side) | 1,027,510 | 44.7% | 17.8% | 3.6% |
 | Input & force feedback | 49,338 | 33.5% | 17.1% | 0.0% |
 | Loading & data | 44,858 | 58.6% | 23.3% | 7.8% |
 
-Only 37.9% of the game bytes have a subsystem from their own symbols.tsv rows. The rest take it from a neighbour (section 3.4).
+Only 38.1% of the game bytes have a subsystem from their own symbols.tsv rows. The rest take it from a neighbour (section 3.4).
 <!-- /progress:code -->
 
 The game share is uncertain within 74.6-81.3% (section 3.5).
@@ -201,38 +204,74 @@ one takes its nearest assigned neighbour's inside the same game run, and a run w
 - symbols.tsv rows exist only where the project needed an address; unknown game code is therefore
   partly code DRIG already reproduces from behaviour without citing addresses.
 
-## 4. Content
+<a id="4-content"></a>
 
-[progress/content.tsv](progress/content.tsv) lists the original content in five categories, one
-row per group of items in the same state, with the evidence (doc section or log entry):
+## 4. Original features working
 
-| Category | Original total | Source of the total |
-|---|---|---|
-| routes | 92 route folders | FLOATING_AUDIT.md, TOUGE.md (the `track_model` table has 99 rows; the 7 extra rows are unexplained) |
-| cars | 44: 43 drivable cars and the traffic car | CAMERA_VIEWS.md (44 cars ship a `cameras.xml`, one is traffic); RACE_HUD.md counts 45 car CSVs, the 45th is unexplained |
-| formats | 9 `competition_format` rows | DISCIPLINES.md section 1.1 |
-| disciplines | 18 `discipline` rows | DISCIPLINES.md section 1.2 |
-| modes | 5: Race Day, GRID World career, Time Trial, test drive, multiplayer | interpretation from the flow.bin prefixes (FRONT_END_FLOW.md) and the main menu; DLC is out of scope |
+[progress/features.tsv](progress/features.tsv) lists what a player of the original meets, one item
+per line in thirteen groups: tracks, cars, race formats and disciplines, career, menus, race HUD,
+driving, opponents and race rules, damage, look, sound, cameras with replay and Flashback, and
+multiplayer. [tools/progress_features.py](../tools/progress_features.py) checks and scores it.
 
-A **working** item is offered in the app and runs; **partial** runs with known gaps, or loads and
-laps but is not offered yet; **missing** does not run. A category scores working = 1, partial = 0.5,
-and the content number is the mean of the five category scores (equal weight, so the five modes
-count as much as the 92 routes). The states come from the docs and the event menu code at the
-time of measurement (2026-11-30, inventory by route, car and discipline); they are claims of the
-cited entries, not a fresh run of every item.
+**The list comes from the original**: its files, database tables, menus, effects and sound banks, as
+the documents in the `source` column describe them. DRIG's own extras (upscaling, mods, Android, ...)
+are not on it. An item is something a player would name, not an internal function.
 
-<!-- progress:content -->
+| State | Counts | Rule |
+|---|---:|---|
+| working | 1 | the normal app with default settings has it, and it does what the original does; small open gaps are allowed and named in the line |
+| partial | 0.5 | it is there, but a player notices a gap, or only some of its cases work, or it needs a flag |
+| missing | 0 | not there |
+
+Every item counts the same, so a group weighs as much as it has items: **score = (working + partial / 2) / items**.
+Which things make one item is a judgement; the groups are kept at comparable detail, and what is
+missing is listed as finely as what works.
+
+**Evidence.** `partial_by` and `working_by` name the log entry that brought the item to that state, and
+the date beside it must be that entry's date (`--check` compares them; entries F139 to F279 carry no
+date of their own and get the newest date stamp in their text or the next dated entry's day). A partial or missing
+item names the open [backlog](FIDELITY_BACKLOG.md) rows that describe its gap. The states are claims
+of the cited entries and rows, read on 25 December 2026, not a fresh run of every item.
+
+**History.** The score of a past day follows from the dates. It is today's list and today's judgement
+applied to that day: a state that later proved wrong is corrected for its whole past, and a newly
+found item counts as missing from the first day on.
+
+**Keeping it current.** A push that changes the state of an item edits its line, with the entry and its
+date, in the same commit (`Fnew-<slug>` works as the entry's name). Two reminders help: `prepush`
+names items whose backlog rows have all closed when the backlog changes, and
+`tools/progress_update.ps1` lists those whose rows closed since the last measurement. By hand:
+`py -I tools/progress_features.py --review`.
+
+This measure replaced "content working" (78.9% from 30 November to 25 December 2026), which counted
+only routes, cars, formats, disciplines and modes and had stopped telling anything. The two are not
+comparable: the new list also asks for the career, the menus, sound, looks, rules and multiplayer.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="progress/features-dark.svg">
+  <img alt="The original's features by group: working, partly working, missing" src="progress/features-light.svg">
+</picture>
+
+<!-- progress:features -->
 Measured 2026-12-25:
 
-| Category | Original items | Working | Partial | Missing | Score |
+| Group | Original items | Working | Partial | Missing | Score |
 |---|---:|---:|---:|---:|---:|
-| routes | 92 | 77 | 10 | 5 | 89.1% |
-| cars | 44 | 35 | 8 | 1 | 88.6% |
-| formats | 9 | 5 | 4 | 0 | 77.8% |
-| disciplines | 18 | 14 | 4 | 0 | 88.9% |
-| modes | 5 | 1 | 3 | 1 | 50.0% |
-| **Content** (mean of the categories) | | | | | **78.9%** |
-<!-- /progress:content -->
+| Tracks and routes | 18 | 17 | 1 | 0 | 97% |
+| Opponents and race rules | 20 | 18 | 2 | 0 | 95% |
+| Cars and liveries | 21 | 19 | 1 | 1 | 93% |
+| Driving, assists and controls | 18 | 15 | 3 | 0 | 92% |
+| Race formats and disciplines | 17 | 14 | 3 | 0 | 91% |
+| Race HUD | 16 | 14 | 1 | 1 | 91% |
+| Cameras, replay and Flashback | 13 | 10 | 3 | 0 | 88% |
+| Look and effects | 23 | 17 | 5 | 1 | 85% |
+| Sound and voices | 22 | 16 | 2 | 4 | 77% |
+| Damage and debris | 15 | 10 | 3 | 2 | 77% |
+| Career (GRID World) | 23 | 10 | 9 | 4 | 63% |
+| Menus and screens | 23 | 8 | 8 | 7 | 52% |
+| Multiplayer | 11 | 0 | 0 | 11 | 0% |
+| **All** | 240 | 168 | 41 | 31 | **78.5%** |
+<!-- /progress:features -->
 
 ## 5. Gameplay scenarios
 
@@ -271,7 +310,9 @@ and closed counts only.
 
 On the owner's PC (needs the private function list and unpacked executable in the main checkout's
 `local/`), one command measures a fresh `origin/main` in a temporary worktree, commits the result as the
-owner and pushes it; the coordinator runs it after each published release (F1038):
+owner and pushes it. `tools/publish_release.ps1` runs it right after it publishes a release
+([TOOLCHAIN.md](TOOLCHAIN.md), "Release"); while a published release has not been measured,
+`push_main` prints a warning with every push:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\progress_update.ps1              # about 20 s
@@ -283,15 +324,16 @@ The steps it runs, also usable by hand:
 ```powershell
 py -I tools/re/derive_code_regions.py            # only when functions.tsv or the signatures changed
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_lock.ps1 -HoldMinutes 40 py -I tools\scenario_progress.py --game-root "C:\Program Files (x86)\Steam\steamapps\common\Grid" --json local\progress\scenarios-local.json
-py -I tools/progress_report.py --scenarios local/progress/scenarios-local.json
+py -I tools/progress_report.py --releases --scenarios local/progress/scenarios-local.json
 py -I tools/progress_backfill.py                 # only to rebuild the reconstructed history (section 8)
 ```
 
-Edit [progress/content.tsv](progress/content.tsv) when a route, car, discipline or mode starts
-working. The report rewrites `docs/progress/` and the generated figures in this page, and replaces
-today's history row; commit the result.
-The [DRIG progress workflow](../.github/workflows/progress.yml) checks that the badges and the chart
-and this page's figures match the committed JSON (`--check`) and publishes `--summary` as the job summary; CI cannot
+The report rewrites `docs/progress/`, the generated figures in this page and, where the README has the
+`progress:readme` markers, its table, and replaces today's history row; commit the result. An edited
+line of [progress/features.tsv](progress/features.tsv) reaches the pictures and figures with the next
+measurement, not before.
+The [DRIG progress workflow](../.github/workflows/progress.yml) checks that the badges, the pictures
+and the figures match the committed JSON and that the features list keeps its rules (`--check`), and publishes `--summary` as the job summary; CI cannot
 measure the code itself because the function list is private.
 
 A chart generated by the report and committed was chosen over a GitHub Pages deployment or a chart
@@ -310,11 +352,14 @@ therefore the same on every day, and a day's numbers say how much of today's gam
 of that day already covered. 2026-10-06, the day the project started with no engine code, is set
 to 0 for the game code series.
 
-- **Not reconstructed:** content and scenarios. The content inventory was first written on
-  2026-11-30 and the scenario suite did not exist earlier, so those cells are empty before
-  2026-11-30, 2026-10-06 included. Nothing is interpolated: the chart draws such a series from its
-  first measurement and labels a lone point with its value; the legend stays short and the README
-  gives the start dates.
+- **Original features working** needs no reconstruction: every item carries its own dates (section 4),
+  so the picture shows the score of every day since 2026-10-06. `features_pct` in history.tsv is what
+  was published on that day; the picture follows today's list.
+- **Not reconstructed:** the former content figure and the scenarios (`content_pct`,
+  `scenarios_passed`), first measured on 2026-11-30. The old chart `progress/history.svg` still draws
+  them.
+- **Releases** in the picture come from [progress/releases.tsv](progress/releases.tsv), read from GitHub
+  with each measurement: published player releases by their UTC day, without previews.
 - **Days without a commit:** such a day gets the state of the last commit before it, which is what
   `main` held that day, not an estimate. Measurements are taken after releases, so the history
   can have gaps of several days (2026-12-02 to 2026-12-15 has no row); the chart joins every
