@@ -347,8 +347,9 @@ much time side by side, and stops, pile-ups and mistakes stayed within the noise
     body's speed is below **2 m/s** (0xCB8DA4);
   - skips floor-like normals with y ≥ **0.1** (0xCAFCD4) for one body class.
 - A car (the Lacetti is well over 700 kg [I that 0xA69370 is mass]) below 2 m/s therefore counts.
-  This matches `MultiRuntime::obstruction(i)` (static contacts plus cars < 2 m/s, floor
-  skipped).
+  So does any other body: the rails of a broken barrier weigh 7000 kg. A formula car (550 kg)
+  does not count. `MultiRuntime::obstruction(i)` left out the loose bodies and counted every car
+  until row 658.
 - **Live**: no AI car touched the stopped player car. The player car stood 20 m off the track,
   and AI collided_obstruction never fired in trace-race-03.
 - The player-slot object registered obstruction contacts with the barriers in the first

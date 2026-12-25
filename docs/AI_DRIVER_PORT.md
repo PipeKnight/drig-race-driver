@@ -473,12 +473,12 @@ Port of docs/AI_AVOID_RECOVERY_RESEARCH.md §7. The authored stuck recovery is d
   - the four wheel positions in world space (on_track);
   - the gearbox reverse state (vehicle +196C = 9);
   - the obstruction sum from `MultiRuntime::obstruction(i)`.
-- The obstruction sum (collided_obstruction feed, 0x4022F0/0x77B1F0) holds the last tick's car
-  body contacts with static geometry, plus car-to-car contacts with a car slower than 2 m/s.
-  - Each contact adds its normal, oriented to push the car (away from the contact point).
-  - Floor-like normals (y ≥ 0.1) are skipped.
-  - Unit weights stand in for the callback magnitude [I]; the test reads only direction and
-    non-zero length.
+- The obstruction sum (collided_obstruction feed, 0x4022F0/0x77B1F0) holds the last tick's solved
+  contacts of the car body with static geometry, plus those with any dynamic body above 700 kg
+  and below 2 m/s: a stopped car, but also a 7000 kg rail of a broken barrier.
+  - Each contact adds its side-signed normal times its solved impact; a contact without force
+    adds nothing.
+  - Floor-like normals (y ≥ 0.1) are skipped on road chunks only (object type 11).
   - With no shared world (autopilot without opponents) the feed is zero.
 - `Line` keeps the ai_track **track** limits (types 3/4) beside the racing limits.
 

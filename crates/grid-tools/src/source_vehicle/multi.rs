@@ -41,18 +41,12 @@ pub struct MultiRuntime {
     last_active: usize,
     /// Contact pool use since the start or the last reset.
     pub pool: PoolUse,
-    /// Per car: summed unit normals (pushing the car) of the last tick's body
-    /// contacts with static geometry, and the car-to-car normals with the
-    /// other car's index (see [`Self::obstruction`]).
-    statics_normals: Vec<[f32; 3]>,
+    /// Per car: the last tick's obstruction sum (see [`Self::obstruction`]).
+    obstructions: Vec<[f32; 3]>,
     /// Per car: track, prop and car body records of the last tick.
     body_counts: Vec<usize>,
     /// Body-to-prop records of the last tick: (contact slot, route prop box).
     prop_slots: Vec<(usize, usize)>,
-    car_normals: Vec<(usize, usize, [f32; 3])>,
-    /// Car speeds at the end of the last tick (the app swaps car 0 out
-    /// between ticks).
-    speeds: Vec<f32>,
     /// Opt-in breakable route props; pieces are bodies after the cars.
     props: Option<crate::dynamic_props::PropWorld>,
     /// Parking around the player (on in the game; tests measuring a pile
@@ -334,25 +328,53 @@ fn body_events(
     Ok(())
 }
 
-/// Body centre (translation row of the physical pose).
-fn body_centre(body: &contact_groups::Body) -> [f32; 3] {
-    std::array::from_fn(|k| f32::from_bits(body[0x1d0 / 4 + 12 + k]))
-}
-
-/// Contact normal oriented to push the car away from the contact point.
-fn pushing_normal(contact: &contact_groups::Contact, centre: [f32; 3]) -> [f32; 3] {
-    let point: [f32; 3] = std::array::from_fn(|k| f32::from_bits(contact[0x50 / 4 + k]));
-    let normal: [f32; 3] = std::array::from_fn(|k| f32::from_bits(contact[0x60 / 4 + k]));
-    let toward: f32 = (0..3).map(|k| normal[k] * (centre[k] - point[k])).sum();
-    if toward < 0. {
-        normal.map(|x| -x)
-    } else {
-        normal
-    }
-}
-
-/// Speed below which another car counts as an obstruction (0x4022F0, 2 m/s).
+/// A dynamic body counts as an obstruction (0x4022F0) above this mass
+/// (0xCAFCD0) and below this speed (0xCB8DA4, m/s): stopped cars, but also the
+/// 7000 kg rails of a broken barrier. Loose tyres do not count.
+const OBSTRUCTION_MASS: f32 = 700.;
 const OBSTRUCTION_SPEED: f32 = 2.;
+/// Contacts with a road chunk count below this upward normal (0xCAFCD4).
+const OBSTRUCTION_FLOOR: f32 = 0.1;
+
+/// Obstruction sum of the car with body index `car` and shape token `token`:
+/// callback 0x4022F0 over its solved body contacts (0xA726B0 passes the
+/// side-signed normal and the solved impact), accumulated as normal x impact
+/// by 0x775FD0. Every static body counts, except a road chunk (object type
+/// 11, 0x958310) touched from above.
+fn obstruction_sum(
+    contacts: &[contact_groups::Contact],
+    bodies: &[contact_groups::Body],
+    car: usize,
+    token: u32,
+    is_road: impl Fn(u32) -> bool,
+) -> [f32; 3] {
+    let mut sum = [0f32; 3];
+    for c in contacts {
+        let Some(hit) = crate::body_impacts::collect(std::slice::from_ref(c), token).pop() else {
+            continue;
+        };
+        let (other_token, other_body) = if c[0x28 / 4] == token {
+            (c[0x2c / 4], c[2])
+        } else {
+            (c[0x28 / 4], c[1])
+        };
+        let counts = match (other_body as usize).checked_sub(1).filter(|&b| b != car) {
+            None => !(is_road(other_token) && hit.normal[1] >= OBSTRUCTION_FLOOR),
+            Some(b) => bodies.get(b).is_some_and(|b| {
+                let f = |o: usize| f32::from_bits(b[o / 4]);
+                let v = [f(0x220), f(0x224), f(0x228)];
+                f(0x3f0) > OBSTRUCTION_MASS
+                    && v.iter().map(|v| v * v).sum::<f32>().sqrt() < OBSTRUCTION_SPEED
+            }),
+        };
+        if counts {
+            for (s, n) in sum.iter_mut().zip(hit.normal) {
+                *s += n * hit.impact;
+            }
+        }
+    }
+    sum
+}
 
 /// Initial contact pool slots for `n` cars: 64 for one or two cars (the
 /// single-car layout), 24 per car above that, up to 256. The pool grows to
@@ -528,11 +550,9 @@ impl MultiRuntime {
             last_car_contacts: 0,
             last_active: 0,
             pool: PoolUse::default(),
-            statics_normals: vec![[0.; 3]; n],
+            obstructions: vec![[0.; 3]; n],
             body_counts: vec![0; n],
             prop_slots: Vec::new(),
-            car_normals: Vec::new(),
-            speeds: vec![0.; n],
             props: None,
             parking: true,
             panel_tipping: Default::default(),
@@ -751,32 +771,12 @@ impl MultiRuntime {
     }
 
     /// Obstruction contact sum of car `i` for the AI's collided_obstruction
-    /// test (callback 0x4022F0 accumulated by 0x77B1F0): the last tick's body
-    /// contacts with static geometry plus contacts with cars slower than
-    /// 2 m/s, as summed unit normals pushing the car. Floor-like normals
-    /// (y >= 0.1) are skipped. Unit weights stand in for the original
-    /// callback magnitude [I]; only the sum's direction and non-zero length
-    /// are read by the test.
+    /// test (callback 0x4022F0, taken once per frame by 0x77B1F0): the last
+    /// tick's solved contacts with static geometry and with slow heavy bodies,
+    /// cars and loose pieces alike, as normals pushing the car times impact.
+    /// The test reads its direction and whether it is zero.
     pub fn obstruction(&self, i: usize) -> [f32; 3] {
-        let mut sum = self.statics_normals.get(i).copied().unwrap_or_default();
-        for &(a, b, normal) in &self.car_normals {
-            let (other, sign) = match (a == i, b == i) {
-                (true, _) => (b, 1.),
-                (_, true) => (a, -1.),
-                _ => continue,
-            };
-            if self
-                .speeds
-                .get(other)
-                .is_some_and(|&s| s < OBSTRUCTION_SPEED)
-                && sign * normal[1] < 0.1
-            {
-                for k in 0..3 {
-                    sum[k] += sign * normal[k];
-                }
-            }
-        }
-        sum
+        self.obstructions.get(i).copied().unwrap_or_default()
     }
 
     /// Car index pairs (first, second) of the last tick's car-to-car contacts.
@@ -872,11 +872,9 @@ impl MultiRuntime {
         self.pool = PoolUse::default();
         self.last_body_contacts = 0;
         self.last_car_contacts = 0;
-        self.statics_normals = vec![[0.; 3]; self.cars.len()];
+        self.obstructions = vec![[0.; 3]; self.cars.len()];
         self.body_counts = vec![0; self.cars.len()];
         self.prop_slots.clear();
-        self.car_normals.clear();
-        self.speeds = vec![0.; self.cars.len()];
         self.retired = vec![None; self.cars.len()];
         self.newly_retired.clear();
         self.sat_out.fill(0);
@@ -945,7 +943,6 @@ impl MultiRuntime {
             if let Some(placement) = placement {
                 apply_placement(&mut self.world.groups.bodies[i], &placement.physical);
                 self.cars[i].commit_placement(placement);
-                self.speeds[i] = 0.;
             }
         }
         self.formation = formation;
@@ -978,7 +975,6 @@ impl MultiRuntime {
         let placement = self.cars[i].placement(&self.world.groups.bodies[i], point, heading)?;
         self.place(i, &placement.physical)?;
         self.cars[i].commit_placement(placement);
-        self.speeds[i] = 0.;
         Ok(())
     }
 
@@ -999,7 +995,6 @@ impl MultiRuntime {
             self.cars[i].moving_placement(&self.world.groups.bodies[i], pose, linear, angular)?;
         self.place(i, &placement.physical)?;
         self.cars[i].commit_placement(placement);
-        self.speeds[i] = (linear[0] * linear[0] + linear[1] * linear[1] + linear[2] * linear[2]).sqrt();
         Ok(())
     }
 
@@ -1275,10 +1270,8 @@ impl MultiRuntime {
         }
         let mut recorded = Vec::new();
         let mut piece_contacts = 0;
-        let mut statics_normals = vec![[0f32; 3]; n];
         let mut body_counts = vec![0; n];
         let mut prop_slots = Vec::new();
-        let mut car_normals = Vec::new();
         let mut contact_failed: Vec<Option<Error>> = vec![None; n];
         let mut provider_calls = 0;
         // Each car's prop pair directions, updated by every collection.
@@ -1340,9 +1333,7 @@ impl MultiRuntime {
             let bodies: &[contact_groups::Body] = bodies;
             let body_timer = crate::perf::Timer::start(crate::perf::Stage::BodyContacts);
             let mut out: Vec<contact_groups::Contact> = Vec::new();
-            statics_normals.iter_mut().for_each(|s| *s = [0.; 3]);
             body_counts.iter_mut().for_each(|c| *c = 0);
-            car_normals.clear();
             recorded.clear();
             prop_slots.clear();
             // A held body needs no static contacts; the others still hit it.
@@ -1399,16 +1390,9 @@ impl MultiRuntime {
                     }
                 };
                 body_counts[i] += fresh.len();
-                let centre = body_centre(&bodies[i]);
                 for (mut c, prop) in fresh {
                     c[1] = i as u32 + 1;
                     c[0x28 / 4] = tokens[i];
-                    let normal = pushing_normal(&c, centre);
-                    if normal[1] < 0.1 {
-                        for k in 0..3 {
-                            statics_normals[i][k] += normal[k];
-                        }
-                    }
                     if let Some(prop) = prop {
                         prop_slots.push((wheel_contacts + out.len(), prop));
                     }
@@ -1516,7 +1500,6 @@ impl MultiRuntime {
                         c[0x50 / 4..0x60 / 4].copy_from_slice(&hit.point.map(f32::to_bits));
                         c[0x60 / 4..0x70 / 4].copy_from_slice(&hit.normal.map(f32::to_bits));
                         c[0x70 / 4] = (u32::from(hit.flipped) << 8) | (1 << 24);
-                        car_normals.push((i, j, pushing_normal(&c, body_centre(&bodies[i]))));
                         out.push(c);
                         car_contacts += 1;
                         body_counts[i] += 1;
@@ -1829,18 +1812,19 @@ impl MultiRuntime {
         let slots = self.world.groups.contacts.len();
         self.pool.peak = self.pool.peak.max(slots);
         self.pool.ticks_grown += u64::from(slots > pool_before.max(pool_slots(n) + former));
-        self.statics_normals = statics_normals;
+        self.obstructions = {
+            let groups = &self.world.groups;
+            let last = active.min(groups.contacts.len());
+            let hits = &groups.contacts[wheel_contacts.min(last)..last];
+            (0..n)
+                .map(|i| {
+                    let road = |t| self.cars[i].track.is_chunk_token(t);
+                    obstruction_sum(hits, &groups.bodies, i, self.token(i), road)
+                })
+                .collect()
+        };
         self.body_counts = body_counts;
         self.prop_slots = prop_slots;
-        self.car_normals = car_normals;
-        self.speeds = self
-            .cars
-            .iter()
-            .map(|c| {
-                let v = c.velocity();
-                (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
-            })
-            .collect();
         // Detached panels standing on an edge are turned over (AUTHORED).
         if let Some(props) = &self.props {
             let _settle_timer = crate::perf::Timer::start(crate::perf::Stage::PanelSettle);
@@ -1978,6 +1962,42 @@ impl MultiRuntime {
 
 #[cfg(test)]
 mod tests {
+    /// 0x4022F0: a broken barrier's 7000 kg rail blocks a car as a wall does,
+    /// a 499 kg tyre bale, a formula car (550 kg) and anything moving do not;
+    /// a contact without force adds nothing, and only the road is a floor.
+    #[test]
+    fn slow_heavy_bodies_and_static_geometry_are_obstructions() {
+        let body = |mass: f32, speed: f32| {
+            let mut b: super::contact_groups::Body = [0; 0x424 / 4];
+            b[0x3f0 / 4] = mass.to_bits();
+            b[0x220 / 4] = speed.to_bits();
+            b
+        };
+        let contact = |a: u32, b: u32, token: u32, n: [f32; 3], impact: f32| {
+            let mut c: super::contact_groups::Contact = [0; 0x80 / 4];
+            (c[1], c[2], c[0x28 / 4], c[0x2c / 4]) = (a, b, 100, token);
+            c[0x3c / 4] = impact.to_bits();
+            c[0x60 / 4..0x6c / 4].copy_from_slice(&n.map(f32::to_bits));
+            c
+        };
+        let sum = |c, other| super::obstruction_sum(&[c], &[body(1500., 0.), other], 0, 100, |t| t == 2);
+        let (back, up) = ([0., 0., -1.], [0., 1., 0.]);
+        let any = body(0., 0.);
+        assert_eq!(sum(contact(1, 2, 7, back, 3.), body(7000., 0.)), [0., 0., -3.]);
+        assert_eq!(sum(contact(1, 2, 7, back, 3.), body(7000., 2.)), [0.; 3]);
+        assert_eq!(sum(contact(1, 2, 7, back, 3.), body(499., 0.)), [0.; 3]);
+        assert_eq!(sum(contact(1, 2, 7, back, 3.), body(550., 0.)), [0.; 3]);
+        assert_eq!(sum(contact(1, 2, 7, back, 0.), body(7000., 0.)), [0.; 3]);
+        assert_eq!(sum(contact(1, 0, 9, back, 3.), any), [0., 0., -3.]);
+        assert_eq!(sum(contact(1, 0, 9, up, 3.), any), [0., 3., 0.]);
+        assert_eq!(sum(contact(1, 0, 2, up, 3.), any), [0.; 3]);
+        assert_eq!(sum(contact(1, 0, 2, back, 3.), any), [0., 0., -3.]);
+        // The car as the second body: the normal turns round.
+        let mut c = contact(2, 1, 0, back, 3.);
+        (c[0x28 / 4], c[0x2c / 4]) = (7, 100);
+        assert_eq!(sum(c, body(7000., 0.)), [0., 0., 3.]);
+    }
+
     use super::*;
 
     #[test]

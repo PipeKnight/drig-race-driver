@@ -1072,6 +1072,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             println!("{line}");
         }
+        // GRID_HOLD_TRACE=body:from:to:every: what holds that body: it and every
+        // body reached through contacts from it, with name, mass, sleep, speed,
+        // joints and the solved contacts.
+        if let Some((body, from, to, every)) = std::env::var("GRID_HOLD_TRACE").ok().and_then(|v| {
+            let p: Vec<u64> = v.split(':').filter_map(|x| x.parse().ok()).collect();
+            (p.len() == 4 && p[3] > 0).then(|| (p[0] as usize, p[1], p[2], p[3]))
+        }) && (from..=to).contains(&multi.ticks)
+            && (multi.ticks - from).is_multiple_of(every)
+        {
+            print!("{}", hold_report(&multi, body));
+        }
         // GRID_SINK_CHECK=D: every tick, pieces whose hull bottom is more than
         // D m below the road (PropWorld::road_depths).
         if let Some(limit) = std::env::var("GRID_SINK_CHECK").ok().and_then(|v| v.parse::<f32>().ok())
@@ -1748,6 +1759,69 @@ fn crash(car: &mut Runtime, impulse: f32, count: u32) -> Result<(), Box<dyn std:
 /// Seconds of closing speed the following reference car (GRID_REFERENCE_GAP)
 /// looks ahead.
 const REFERENCE_FORESIGHT: f64 = 4.;
+
+/// GRID_HOLD_TRACE: `body` and every body reached through contacts from it.
+fn hold_report(multi: &MultiRuntime, body: usize) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    let mut seen = vec![body];
+    let mut next = 0;
+    while next < seen.len() && next < 60 {
+        let i = seen[next];
+        next += 1;
+        let Some(b) = multi.bodies().get(i) else { continue };
+        let f = |o: usize| f32::from_bits(b[o / 4]);
+        let speed = (f(0x220).powi(2) + f(0x224).powi(2) + f(0x228).powi(2)).sqrt();
+        let props = multi.dynamic_props();
+        let name = props
+            .and_then(|p| {
+                let piece = p.pieces.iter().find(|q| q.body == i)?;
+                let b = &p.catalog.breakables[piece.breakable];
+                Some(format!("{}/{}", b.template, b.pieces[piece.spec].renderable))
+            })
+            .unwrap_or_else(|| if i < multi.cars.len() { "car".into() } else { "other".into() });
+        let joints = props.map_or(0, |p| {
+            p.joints.iter().filter(|j| !j.broken && (j.a == i || j.b == Some(i))).count()
+        });
+        let _ = write!(
+            out,
+            "hold tick={} body={i} {} mass={:.0} asleep={} v={speed:.3} at={:.2},{:.2},{:.2} up={:.2} joints={joints}",
+            multi.ticks,
+            name.replace(' ', "_"),
+            f(0x3f0),
+            b[0x400 / 4] == grid_world::contact_groups::ASLEEP,
+            f(0x1c0),
+            f(0x1c4),
+            f(0x1c8),
+            f(0x1e4),
+        );
+        for (a, o, n, p, pen, force, tokens) in multi.contacts_with(i) {
+            let other = if a == i { o } else { Some(a) };
+            let sign = if a == i { 1. } else { -1. };
+            if let Some(o) = other
+                && !seen.contains(&o)
+            {
+                seen.push(o);
+            }
+            let _ = write!(
+                out,
+                " | {} n={:.2},{:.2},{:.2} p={:.2},{:.2},{:.2} pen={pen:.3} f={force:.1}",
+                other.map_or_else(
+                    || format!("s:{}", multi.cars[0].track().shape_name(tokens[1].wrapping_sub(1)).unwrap_or("?")),
+                    |o| o.to_string()
+                ),
+                sign * n[0],
+                sign * n[1],
+                sign * n[2],
+                p[0],
+                p[1],
+                p[2],
+            );
+        }
+        out.push('\n');
+    }
+    out
+}
 
 fn main() {
     let result = std::thread::Builder::new()

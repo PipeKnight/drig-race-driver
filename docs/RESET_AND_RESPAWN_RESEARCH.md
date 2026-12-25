@@ -35,7 +35,7 @@ From docs/AI_AVOID_RECOVERY_RESEARCH.md (F301), re-read for this question:
 | Step | Original | Port |
 |---|---|---|
 | Stopped car ahead | avoid (15) plans around it; ETA < 2 s | ported (F301) |
-| Nose against a slow car or wall | collided_obstruction (callback 0x4022F0: mass > 700, speed < 2 m/s, floor y ≥ 0.1) → recovery 11..19, 2 s reverse/forward toggles | ported; `MultiRuntime::obstruction` counts cars below 2 m/s, so held cars count |
+| Nose against a slow car or wall | collided_obstruction (callback 0x4022F0: mass > 700, speed < 2 m/s, floor y ≥ 0.1) → recovery 11..19, 2 s reverse/forward toggles | ported; `MultiRuntime::obstruction` counts every body above 700 kg and below 2 m/s, so held cars and broken barrier rails count (row 658) |
 | T-bone or head-on contact | recover_tbone (18): 1 s straight reverse | ported |
 | Recovery timeout | `rcRecoveryTimeOut` 10 s → req+0xB0 reset **only if rcResetAllowed** (false) | not needed |
 | Still stuck | retire stuck timer 0x77E3B0: 20 s within 5 m, no racing record (state 0) within 100 m | ported |

@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1804](log/F1804.md) | 2026-12-25 | A broken barrier rail counts as an obstacle, so stuck rivals reverse again |
 | [F1803](log/F1803.md) | 2026-12-25 | Run of the original shows its tyres outside the arch too |
 | [F1802](log/F1802.md) | 2026-12-25 | Midnight Touge has oncoming civilian traffic |
 | [F1801](log/F1801.md) | 2026-12-25 | Hanging parts ride on the road as in the original |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1747](log/F1747.md) | 2026-12-23 | Touch controls, step 1: pedals with force from the finger's place |
 | [F1746](log/F1746.md) | 2026-12-23 | Tile-based GPUs keep one bind group per material |
 | [F1745](log/F1745.md) | 2026-12-23 | Only the upper screen's text is drawn |
-| [F1744](log/F1744.md) | 2026-12-23 | One look for all menu lists and button pictures |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

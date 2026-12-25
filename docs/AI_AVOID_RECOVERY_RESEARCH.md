@@ -901,9 +901,9 @@ would be an AUTHORED deviation to label.
    path is the player-only ResetLinesManager, see
    [RESET_AND_RESPAWN_RESEARCH.md](RESET_AND_RESPAWN_RESEARCH.md).
 2. Exact semantics of own+0xD4 (slip angle assumed) and own+0xC0 (angular velocity assumed).
-3. Which body classes the obstruction callback 0x4022F0 accepts (0x958310 class check,
-   0xA6A1F0, the 700 constant 0xCAFCD0), and whether other cars below 2 m/s count as
-   obstructions.
+3. ~~Which body classes the obstruction callback 0x4022F0 accepts~~ answered: every static body
+   (0xA6A1F0; road chunks, type 11, only with a normal y < 0.1) and every dynamic body above
+   700 kg and below 2 m/s, cars and loose pieces alike (row 658).
 4. Sign conventions of the octant angles `a`/`b` after the side mirror (the table is
    verified, the geometric meaning is [I]).
 5. The racing-normally angle test compares with the reversed track direction. Confirm with a

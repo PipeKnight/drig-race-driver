@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1804](F1804.md) | 2026-12-25 | A broken barrier rail counts as an obstacle, so stuck rivals reverse again |
 | [F1803](F1803.md) | 2026-12-25 | Run of the original shows its tyres outside the arch too |
 | [F1802](F1802.md) | 2026-12-25 | Midnight Touge has oncoming civilian traffic |
 | [F1801](F1801.md) | 2026-12-25 | Hanging parts ride on the road as in the original |
