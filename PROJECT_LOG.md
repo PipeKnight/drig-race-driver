@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1833](log/F1833.md) | 2026-12-25 | The player's car breaks stacks ahead of it above 15 m/s, as the original does |
 | [F1832](log/F1832.md) | 2026-12-25 | Dynamic render height pauses under the warm-up and loading cover and takes back slower steps |
 | [F1831](log/F1831.md) | 2026-12-25 | Rev counter shows the original's face for every car; the speed has three digits |
 | [F1830](log/F1830.md) | 2026-12-25 | Phone freezes: parts ruled out; Washington with GSR 2 |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1776](log/F1776.md) | 2026-12-24 | Touch buttons with icons, drawn from distances |
 | [F1775](log/F1775.md) | 2026-12-24 | The warm-up waits as long as pipelines finish |
 | [F1774](log/F1774.md) | 2026-12-24 | The player's driver in a replay started from the cockpit |
-| [F1773](log/F1773.md) | 2026-12-24 | The pause menu's instant replay has sound |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

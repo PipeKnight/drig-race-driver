@@ -17,7 +17,7 @@
 //! is round against the world, the cars and other cylinder or box pieces
 //! (F549); box against box keeps an authored face-axis test.
 use crate::{
-    body_geometry::BodyGeometry, contact_surfaces::Surfaces, entity_geometry::Props, route::Route,
+    body_geometry::{BodyGeometry, HULL_MARGIN}, contact_surfaces::Surfaces, entity_geometry::Props, route::Route,
     track::Track,
 };
 use grid_formats::{entities, jpk, physparams, pssg};
@@ -369,6 +369,9 @@ struct DepthMemo {
 
 /// (breakable, piece), pose bits, (depth, ground) or none (no road hit).
 type MemoCast = ((usize, usize), [u32; 16], Option<(f32, f32)>);
+
+/// 0xCFAA38: `PredictiveWakeUp` works above 15 m/s.
+const AHEAD_SPEED_SQUARED: f32 = 225.;
 
 fn f(b: &[u32], o: usize) -> f32 {
     f32::from_bits(b[o / 4])
@@ -3320,6 +3323,52 @@ impl PropWorld {
             let explosion = normal.map(|n| explosion * along * n);
             self.pending.push((breakable, explosion, force, along.abs()));
         }
+    }
+
+    /// `PredictiveWakeUp`, 0x7CA8F0: once per frame after the world step
+    /// (0x5F0EE0) and before the queued breaks are applied. Only the player's
+    /// car has the box (car +0xDD4, made while car +0x1554 is 0; 0x995900
+    /// returns the first). While the car is faster than 15 m/s, every
+    /// breakable prop the box touches breaks as if a contact had reached its
+    /// threshold, but with a zero normal: the pieces get no explosion
+    /// velocity, the break has no speed (so no sound of its own), and the car
+    /// loses nothing on the intact prop. The pieces are then loose bodies
+    /// before the car reaches them. A template that says
+    /// `PredictiveWakeUp="off"` is left out; none in the installed game does.
+    /// `before` is the car's body at the start of the frame.
+    pub fn break_ahead(
+        &mut self,
+        track: &Track,
+        geometry: &BodyGeometry,
+        before: &contact_groups::Body,
+        body: &contact_groups::Body,
+        dt: f32,
+    ) -> Result<(), Error> {
+        let velocity: [f32; 4] = std::array::from_fn(|k| f(body, 0x220 + 4 * k));
+        // NaN breaks nothing, as in the original comparison.
+        if !(dot3(velocity, velocity) > AHEAD_SPEED_SQUARED) {
+            return Ok(());
+        }
+        let (half, pose) = geometry.box_ahead(before, body, dt)?;
+        let shape = PieceShape::new(Primitive::Box(half.map(|h| h * 2.)), HULL_MARGIN, false, None)?;
+        let query = convex_distance::ContactSettings {
+            margin: HULL_MARGIN,
+            directions: geometry.query().directions,
+        };
+        for k in track.touched_props(shape.collider(), pose, &query)? {
+            let Some(&breakable) = self.by_box.get(&k) else { continue };
+            let entry = &self.catalog.breakables[breakable];
+            let limit = entry.intact.iter().position(|&b| b == k).and_then(|i| entry.limits.get(i));
+            let Some(&(threshold, _)) = limit else { continue };
+            if threshold == f32::MAX
+                || self.broken[breakable]
+                || self.pending.iter().any(|p| p.0 == breakable)
+            {
+                continue;
+            }
+            self.pending.push((breakable, [0.; 4], threshold, 0.));
+        }
+        Ok(())
     }
 
     pub fn has_pending(&self) -> bool {

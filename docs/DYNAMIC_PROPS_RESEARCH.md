@@ -127,6 +127,31 @@ density x volume (below).
 (`threshold x dt`: 0.8 N s for a board at 60 Hz, 16.7 N s for a tyre wall), then
 meets the new pieces as ordinary dynamic bodies.
 
+## Predictive break (`PredictiveWakeUp`)
+
+The player's car breaks a stack before it touches it. [D] 0x7CA8F0, called once per frame by
+0x5F0EE0 after the world step and before the queued breaks (0x7D64B0):
+
+- **Whose car.** 0x995900 returns the first car whose +0xDD4 is set. The car factory 0xA01960
+  makes that shape only while car +0x1554 is 0, which the port reads as the player's car [I].
+  Rivals break stacks by contact.
+- **When.** The body's speed is above 15 m/s (squared 225, 0xCFAA38).
+- **The box.** A box shape without contacts, with the extents of the car's collision hull
+  points (the same as the box for the phantom posts) and the flag 0x17 of a car shape. Each
+  frame A03220 overwrites its offset in the body with the velocity in the body's axes x dt x
+  1.1 (0xCB5074), so it stands one step ahead of the car: 0.46 m at 26 m/s.
+- **What it breaks.** The box's overlap partners (0xA71DF0 with flag 1, an exact test) that are
+  prop shapes with a threshold below FLT_MAX. The entity template's attribute
+  `PredictiveWakeUp` (parsed by 0x7C0D40 into template +0x2C: `off` 1, `on` 2, anything else 0)
+  must not be `off`. [V] All 808 templates of the installed game say `unknown`.
+- **How.** 0x7C46A0 gets an event with the threshold as its impulse and a zero normal. So the
+  break always happens, the pieces get no explosion velocity, the break message carries no
+  speed (no break sound), and the car loses nothing on the intact prop.
+
+[V] The recordings of F1727 and F1820 show it: at 26 to 30 m/s the pieces appear one to two
+steps before the car reaches them and lie still until then; at 13.8 m/s they appear at the
+contact. Port: `PropWorld::break_ahead`.
+
 ## Body properties used by the pieces (rbDefault)
 
 [V] `sphericalise 0`, `linDamping 1`, `angDamping 1 1 1`, air resistance 0,

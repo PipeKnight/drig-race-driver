@@ -2917,6 +2917,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x007C06B0	quaternion_matrix	func	crates/grid-world/src/joint_template.rs:43 grid-world::joint_template::quaternion_matrix	docs/JOINTS_RESEARCH.md:202	F484			(0x7C7C00 with the props quaternions, 0x7C06B0/0x7C08E0/0x7C0B10), the
 0x007C08E0		func	not ported	docs/JOINTS_RESEARCH.md:202				rotation matrices of the three quaternions (0x7C06B0, 0x7C08E0, 0x7C0B10, one routine:
 0x007C0B10		func	not ported	docs/JOINTS_RESEARCH.md:202				rotation matrices of the three quaternions (0x7C06B0, 0x7C08E0, 0x7C0B10, one routine:
+0x007C0D40	predictive_wake_up_reader	func	not ported	docs/DYNAMIC_PROPS_RESEARCH.md		[D]		TEMPLATEENTITY PredictiveWakeUp into +0x2C: off 1, on 2
 0x007C0F20		func	crates/grid-formats/tests/payloads.rs:1037 grid-formats::crates::grid-formats::tests::payloads (in a_template_without_initial_behaviour_places_an_entity_with_no_components) ; crates/grid-formats/src/entities.rs:230 grid-formats::entities (in read_kind)	docs/TRACK_READERS.md#39-all-checks-of-the-template-check-0x7c0f20-d-survey-o ; docs/TRACK_READERS.md:132 ; docs/DYNAMIC_PROPS_RESEARCH.md:51	F1436	[D]		Seven checks; failure clears template +0x38. Check 7 uses active props +0x48 after shape overrides, admitting the finite balloon bodies.
 0x007C1430		func	not ported	docs/GRAPHICS_OPTIONS.md	F1390	[O]		physics option `environmentalDamage` (high in every preset; not mapped, damage model kept)
 0x007C1DD0	entity_body_request	func	not ported	docs/DYNAMIC_PROPS_RESEARCH.md:103 ; docs/TRACK_READERS.md#finite-initial-bodies	F1630	[D]		Active body properties; defaultAlwaysAllowed forces initial activity and a template with rope ends raises the parking radius to 100.
@@ -2938,7 +2939,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x007C98D0		func	not ported	docs/ROBUSTNESS_RESEARCH.md:47	F402			0x7C98D0, a four-ray ground probe (centre plus three offsets) that stores a height offset
 0x007CA070		func	not ported	docs/ROBUSTNESS_RESEARCH.md:48	F402			and a ground normal. It is called only from 0x7CA070. That function is called from 0x7CA240
 0x007CA240		func	not ported	docs/ROBUSTNESS_RESEARCH.md:48				and a ground normal. It is called only from 0x7CA070. That function is called from 0x7CA240
-0x007CA8F0	entity_fast_body_break_sweep	func	not ported	docs/JOINTS_RESEARCH.md:411		[D]		Frame order [D], 0x5F0EE0: the world step 0xAB7550, then 0x7CA8F0, the entity breaks
+0x007CA8F0	entity_fast_body_break_sweep	func	crates/grid-tools/src/dynamic_props.rs grid-tools::dynamic_props::PropWorld::break_ahead	docs/DYNAMIC_PROPS_RESEARCH.md		[D]		PredictiveWakeUp: above 15 m/s breaks the props the player's box ahead of the car (car +0xDD4) overlaps, with a zero normal
 0x007CB440	basic_entity_build_collision	func	crates/grid-tools/src/entity_geometry.rs:13 grid-tools::entity_geometry ; crates/grid-formats/src/entities.rs:191 grid-formats::entities::read_basic	docs/BARRIER_COLLISION.md:51 ; docs/COLLISION_GAPS_RESEARCH.md:178 ; docs/FIDELITY_BACKLOG.md:77	F680 F653	[V]		original's level setup does (0x7CB440; docs/BARRIER_COLLISION.md). They
 0x007CC1E0	descriptor	func	crates/grid-tools/src/dynamic_props.rs:459 grid-tools::dynamic_props::joint_scale ; crates/grid-world/src/joint_template.rs:81 grid-world::joint_template::REQUEST ; crates/grid-tools/src/route.rs:504 grid-tools::route (in sixth_circuit_sources_load)	docs/JOINTS_RESEARCH.md:47 ; docs/DYNAMIC_PROPS_RESEARCH.md:345	F817 F783 F503	[V]	REQUEST joint_scale	(0x7CC1E0): their dynamic piece is a phantom post (collision
 0x007CD3F0	split_scale	func	crates/grid-tools/src/dynamic_props.rs:436 grid-tools::dynamic_props::split_scale	docs/DYNAMIC_PROPS_RESEARCH.md:333	F783	[D]		The entity placement split as 0x7CD3F0 (`TEMPLATEENTITYINSTANCE` load)
@@ -2969,6 +2970,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x007D6BA0	level_setup_entities	func	crates/grid-formats/src/entities.rs:191 grid-formats::entities::read_basic	docs/BARRIER_COLLISION.md:51 ; docs/TRACK_READERS.md:135	F663 F653	[V]		initial components (0x7CB440, called per basic instance by 0x7D6BA0).
 0x007D75F0	entity_distance_reset	func	not ported	docs/BODY_SLEEPING.md:255	F546	[I]		7D75F0**, called by 5C6B90 with the same point and scale and 1000.0: the entity manager's
 0x007D7B00		func	not ported	docs/BARRIER_COLLISION.md:49 ; docs/JOINTS_RESEARCH.md:306 ; docs/TRACK_READERS.md:132	F663	[D]		0x7D7B00 (level load) walks both lists: each instance's template adds its +0x60 count to
+0x007D8300	shape_behaviour_threshold	func	crates/grid-tools/src/dynamic_props.rs grid-tools::dynamic_props	docs/DYNAMIC_PROPS_RESEARCH.md		[D]		behaviour +0x3C if >= 0, else its props' impulse +0x2C, else 1000
 0x007D8520		func	not ported	docs/DYNAMIC_PROPS_RESEARCH.md:175		[D]		add; `0x7D8520` requires every difference to stay non-negative). If short, `0x7D4770`
 0x007D8600	impulse	func	crates/grid-formats/src/physparams.rs:81 grid-formats::physparams::impulse ; crates/grid-world/src/joint_template.rs:31 grid-world::joint_template	docs/JOINTS_RESEARCH.md:191	F484			`+inf` reads as FLT_MAX (0x7D8600); absent is FLT_MAX.
 0x007D8690	interval	func	crates/grid-world/src/phantom_post.rs:84 grid-world::phantom_post::interval		F506	[D]		0x7D8690: separation of [lo, hi] and [-r, r]; the smaller push out when
@@ -4008,6 +4010,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00992FD0		func	not ported	docs/VEHICLE_FORCE_PIPELINE.md:65				`992FD0` selects remaining nonempty/unmarked rows and unfixed/unsolved variables,
 0x009930A0		func	not ported	docs/VEHICLE_FORCE_PIPELINE.md:60				order and excludes zero coefficients on unfixed variables. `9930A0` fixes a
 0x00993230	vehicle_telemetry_channel_label	func	not ported	docs/WHEEL_HISTORY.md:25		[D]		Copies the requested telemetry label and unit; channel 6 is Track Temperature.
+0x00995900	player_box_ahead	func	not ported	docs/DYNAMIC_PROPS_RESEARCH.md		[D]		first car's shape +0xDD4 (the PredictiveWakeUp box), else 0
 0x009959A0	steering_lock	func	not ported	docs/AI_DRIVER_PORT.md:157 ; docs/FORCE_FEEDBACK.md:84	F598			| +0x1BC | −`9961D0(6)`·`9959A0` = +0xE30·+0xE54 | front wheel angle, rad (steering input × lock), the same product `9AE5A0` uses |
 0x00995D10		func	not ported	docs/SERIES.md:98	F406 G130			starts from a synthetic 16-point car hull built by 0x995D10 from the description extents (body
 0x009960F0		func	not ported	docs/AUDIO_RESEARCH.md:319		[O]		`car+0x20 → +0x24 → 9960F0()` (meaning open).

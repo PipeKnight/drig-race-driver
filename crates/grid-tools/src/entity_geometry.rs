@@ -418,6 +418,24 @@ impl Props {
         Ok(contacts)
     }
 
+    /// The enabled boxes the body touches (within the summed margins), in data
+    /// order: the original's overlap query over a shape's pairs (B390E0).
+    pub fn touched<'m>(
+        &self,
+        mesh: impl Into<grid_world::convex_distance::Hull<'m>>,
+        matrix: grid_world::physical_pose::Matrix,
+        query: &grid_world::convex_distance::ContactSettings,
+        index: Option<&BoxIndex>,
+    ) -> Result<Vec<usize>, Error> {
+        let mesh = mesh.into();
+        let bounds = mesh.world_bounds(matrix, query.margin)?;
+        let known = index.map(|index| KnownBoxes { index });
+        let contacts = self.contacts_known(mesh, matrix, query, bounds, usize::MAX, known, None)?;
+        let mut boxes: Vec<usize> = contacts.into_iter().map(|c| c.0).collect();
+        boxes.dedup();
+        Ok(boxes)
+    }
+
     /// The continuous stage's AE34B0 for one body swept from `start` to
     /// `end` against every enabled box whose bounds overlap the union of
     /// its margin-inflated start and end bounds (B212D0's swept candidates

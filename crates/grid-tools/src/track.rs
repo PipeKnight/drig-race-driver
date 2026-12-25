@@ -225,6 +225,18 @@ impl Track {
     pub fn props_mut(&mut self) -> Option<&mut crate::entity_geometry::Props> {
         self.props.as_mut()
     }
+    /// The enabled route prop boxes a body touches ([`crate::entity_geometry::Props::touched`]).
+    pub fn touched_props<'m>(
+        &self,
+        mesh: impl Into<grid_world::convex_distance::Hull<'m>>,
+        matrix: grid_world::physical_pose::Matrix,
+        query: &grid_world::convex_distance::ContactSettings,
+    ) -> Result<Vec<usize>, grid_world::Error> {
+        match &self.props {
+            Some(props) => props.touched(mesh, matrix, query, self.props_index.as_deref()),
+            None => Ok(Vec::new()),
+        }
+    }
     pub fn has_props(&self) -> bool {
         self.props.is_some()
     }

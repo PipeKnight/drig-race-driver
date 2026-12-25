@@ -17,6 +17,10 @@ const PAIR_CONTACTS: usize = grid_world::MAX_CONTACTS_PER_COLLISION;
 /// the pieces, which the port's hull stands for (COLLISION_GAPS_RESEARCH A6).
 pub const HULL_MARGIN: f32 = 0.02;
 
+/// How far the box of `PredictiveWakeUp` runs ahead of the car, in frames of
+/// its motion (0xCB5074).
+const AHEAD: f32 = f32::from_bits(0x3f8c_cccd);
+
 /// The original's collision floor lift (0x9E0240 at 0x9E0674..0x9E072A [V]):
 /// the operation order and single-precision rounding of the original.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -270,6 +274,14 @@ impl BodyGeometry {
     }
 
     pub fn pose(&self, body: &contact_groups::Body) -> Result<physical_pose::Matrix, Error> {
+        Self::shape_pose(body, self.local)
+    }
+
+    /// The world pose of a shape of the body with local matrix `local`.
+    fn shape_pose(
+        body: &contact_groups::Body,
+        local: physical_pose::Matrix,
+    ) -> Result<physical_pose::Matrix, Error> {
         let matrix = |o: usize| {
             std::array::from_fn(|i| {
                 std::array::from_fn(|j| f32::from_bits(body[o / 4 + i * 4 + j]))
@@ -279,7 +291,7 @@ impl BodyGeometry {
             basis: matrix(0x190),
             offset: std::array::from_fn(|j| f32::from_bits(body[0x230 / 4 + j])),
             local_matrices: [matrix(0x90), matrix(0x150)],
-            shapes: vec![Some(self.local)],
+            shapes: vec![Some(local)],
             group_head: false,
             linear: [0.; 4],
             angular: [0.; 4],
@@ -316,6 +328,30 @@ impl BodyGeometry {
             }),
             half: [half[0], half[1], half[2], 0.],
         })
+    }
+
+    /// The player's `PredictiveWakeUp` box (0xA01960, car +0xDD4): the size of
+    /// [`Self::car_box`], but A03220 replaces its offset in the body each
+    /// frame with the body's velocity in its own axes times `dt` x 1.1 [D].
+    /// `before` is the body the frame started from. Returns the half extents
+    /// and the box's world pose at `body`.
+    pub fn box_ahead(
+        &self,
+        before: &contact_groups::Body,
+        body: &contact_groups::Body,
+        dt: f32,
+    ) -> Result<([f32; 3], physical_pose::Matrix), Error> {
+        let mut local = physical_pose::Matrix::default();
+        for (k, row) in local.iter_mut().enumerate() {
+            row[k] = 1.;
+        }
+        let axes = Self::shape_pose(before, local)?;
+        for k in 0..3 {
+            let along: f32 = (0..3).map(|j| f32::from_bits(before[0x220 / 4 + j]) * axes[k][j]).sum();
+            local[3][k] = along * dt * AHEAD;
+        }
+        let half = self.car_box(body)?.half;
+        Ok(([half[0], half[1], half[2]], Self::shape_pose(body, local)?))
     }
 
     /// Diagnostic: current collision hull points in world coordinates.
