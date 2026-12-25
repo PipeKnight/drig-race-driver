@@ -124,6 +124,8 @@ pub struct Scenario {
     pub ticks: u64,
     /// Expected chaos resets per 10 000 ticks.
     pub reset_rate: f64,
+    /// Expected Reset Vehicle requests (pause menu) per 10 000 ticks.
+    pub place_rate: f64,
     /// Force one chaos mode for the whole run (`None`: weighted mix).
     pub chaos: Option<Mode>,
     /// The player's car model (app `--car`).
@@ -331,6 +333,7 @@ impl Scenario {
                 Profile::Quick => 2.,
                 Profile::Long => 1.5,
             },
+            place_rate: 4.,
             chaos: None,
             car: Car::default(),
             opponent_cars: Vec::new(),
@@ -421,7 +424,8 @@ impl Scenario {
             self.ticks,
             self.reset_rate,
             self.chaos.map_or("mixed", Mode::name)
-        ) + &self.models_field()
+        ) + &(if self.place_rate > 0. { format!(" place_rate={}", self.place_rate) } else { String::new() })
+            + &self.models_field()
             // Absent for every other event, so existing headers keep their form.
             + if self.freestyle { " freestyle=1" } else { "" }
     }
@@ -480,6 +484,11 @@ impl Scenario {
             reset_rate: get("reset_rate")?
                 .parse()
                 .map_err(|e| format!("scenario reset_rate: {e}"))?,
+            // Inputs files written before the requests had none.
+            place_rate: fields
+                .get("place_rate")
+                .map_or(Ok(0.), |v| v.parse())
+                .map_err(|e| format!("scenario place_rate: {e}"))?,
             chaos: match fields.get("chaos").copied() {
                 None | Some("mixed") => None,
                 Some(name) => Some(Mode::parse(name)?),
@@ -529,6 +538,8 @@ pub enum Step {
     Tick(Controls, Option<Shift>),
     /// `R`: reset every car, the AI and the countdown before the next tick.
     Reset,
+    /// The pause menu's Reset Vehicle before the next tick.
+    Place,
 }
 
 pub fn shift_name(shift: Option<Shift>) -> String {
@@ -566,6 +577,7 @@ impl Step {
                 shift_name(*shift)
             ),
             Step::Reset => format!("R\t{note}"),
+            Step::Place => format!("P\t{note}"),
         }
     }
 
@@ -573,6 +585,7 @@ impl Step {
         let f: Vec<&str> = line.split('\t').collect();
         match f.first() {
             Some(&"R") => Ok(Step::Reset),
+            Some(&"P") => Ok(Step::Place),
             Some(&"T") if f.len() >= 6 => {
                 let num = |i: usize| -> Result<f32, String> {
                     f[i].parse().map_err(|e| format!("input `{line}`: {e}"))
@@ -1337,6 +1350,13 @@ impl Session {
         result
     }
 
+    /// The pause menu's Reset Vehicle (grid-app `pause_menu::reset_car`).
+    pub fn place(&mut self) {
+        if self.reset_line.is_some() {
+            self.auto_reset.request();
+        }
+    }
+
     /// `R` (grid-app `drive_actions`).
     pub fn reset(&mut self) {
         self.runtime.reset();
@@ -1799,6 +1819,8 @@ pub struct Decision {
 /// session state, so (scenario, seed) reproduces the run exactly.
 pub struct Chaos {
     rng: Rng,
+    /// Draws the Reset Vehicle requests; apart, so they do not shift the inputs.
+    places: Rng,
     pub mode: Mode,
     left: u32,
     held: Controls,
@@ -1811,6 +1833,8 @@ pub struct Chaos {
     /// Breakable being aimed at and the ticks spent on it; given-up targets.
     aim: Option<(usize, u32)>,
     skipped: Vec<usize>,
+    /// The last step was a Reset Vehicle request; a tick follows.
+    placed: bool,
 }
 
 /// Angle of a world point from the car's forward axis (positive to the left).
@@ -1844,6 +1868,8 @@ impl Chaos {
         };
         Ok(Self {
             rng: Rng::new(seed ^ 0xc4a0_5000_0000_0001),
+            places: Rng::new(seed ^ 0xc4a0_5000_0000_0002),
+            placed: false,
             mode: Mode::Autopilot,
             left: 0,
             held: Controls::default(),
@@ -1984,9 +2010,17 @@ impl Chaos {
         }
     }
 
-    /// The next step: a reset or a tick with the player's inputs.
+    /// The next step: a reset, a Reset Vehicle or a tick with the player's inputs.
     pub fn decide(&mut self, session: &Session) -> Decision {
         let segment_ticks = session.runtime.ticks;
+        let place = !self.placed && segment_ticks > 300 && self.places.chance(session.scenario.place_rate / 10_000.);
+        self.placed = place;
+        if place {
+            return Decision {
+                step: Step::Place,
+                mode: self.mode,
+            };
+        }
         if segment_ticks > 300
             && self
                 .rng
@@ -2160,6 +2194,8 @@ impl Chaos {
 pub struct LogSegment {
     /// (1-based tick index, controls, shift) change points.
     pub inputs: Vec<(u64, Controls, Option<Shift>)>,
+    /// Ticks completed when the pause menu's Reset Vehicle was accepted.
+    pub places: Vec<u64>,
     /// Ticks the app completed in this segment.
     pub ticks: u64,
     /// The failure the app reported at tick `ticks + 1`, if any.
@@ -2300,6 +2336,11 @@ impl AppLog {
                 let c = controls_of(line).ok_or("drive_input without controls")?;
                 let shift = parse_shift(field(line, "shift").unwrap_or("-"))?;
                 current.inputs.push((tick, c, shift));
+            } else if line.starts_with("drive_menu_reset version=2") {
+                if field(line, "accepted") == Some("true") {
+                    let tick = field(line, "tick").and_then(|v| v.parse().ok());
+                    current.places.push(tick.ok_or("drive_menu_reset without tick")?);
+                }
             } else if line.starts_with("drive_sample version=1") {
                 let event = field(line, "event").unwrap_or("");
                 let seg: u64 = field(line, "segment")
@@ -2391,6 +2432,7 @@ impl AppLog {
             laps: self.laps,
             ticks: self.segments.iter().map(|s| s.ticks + 1).sum(),
             reset_rate: 0.,
+            place_rate: 0.,
             chaos: None,
             car: self.car.clone().unwrap_or_default(),
             opponent_cars: self.opponent_cars.clone().unwrap_or_default(),
@@ -2410,6 +2452,9 @@ impl AppLog {
             let mut next = 0;
             let mut controls = Controls::default();
             for tick in 1..=end {
+                if segment.places.contains(&(tick - 1)) {
+                    steps.push(Step::Place);
+                }
                 let mut shift = None;
                 while next < segment.inputs.len() && segment.inputs[next].0 <= tick {
                     controls = segment.inputs[next].1;
@@ -2479,6 +2524,7 @@ mod tests {
                             session.reset();
                             chaos.on_reset();
                         }
+                        Step::Place => session.place(),
                         Step::Tick(controls, shift) => session.step(controls, shift).unwrap(),
                     }
                 }
@@ -2860,6 +2906,7 @@ mod tests {
             ),
             Step::Tick(Controls::default(), Some(Shift::Up)),
             Step::Reset,
+            Step::Place,
         ];
         for s in steps {
             assert_eq!(Step::parse(&s.line("note")).unwrap(), s);
@@ -2887,6 +2934,8 @@ drive_opponents enabled=true count=11 world=shared
 drive_trial_event version=1 type=countdown laps=3 mode=deformation persistent=false
 drive_sample version=1 event=tick segment=0 tick=1 seconds=0.016 wall_seconds=1 throttle=0 brake=0 steering=0 handbrake=true gear=1 wheel_hits=4 pose=[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 5.0, 6.0, 7.0, 1.0] velocity=[0.0, 0.0, 0.0, 0.0]
 drive_sample version=1 event=tick segment=0 tick=3 seconds=0.048 wall_seconds=1 throttle=1 brake=0 steering=0 handbrake=true gear=1
+drive_menu_reset version=2 segment=0 tick=3 accepted=true
+drive_menu_reset version=2 segment=0 tick=3 accepted=false
 drive_sample version=1 event=reset segment=0 tick=4 seconds=0.064 wall_seconds=1 throttle=1 brake=0 steering=0 handbrake=true gear=1
 drive_sample version=1 event=tick segment=1 tick=1 seconds=0.016 wall_seconds=1 throttle=0 brake=0 steering=-1 handbrake=false gear=1
 \x1b[31mERROR\x1b[0m grid_app: driving paused: tick 3: invalid contact-group counts or selector; R resets
@@ -2911,11 +2960,12 @@ drive_sample version=1 event=failure segment=1 tick=2 seconds=0.032 wall_seconds
             .map(|s| match s {
                 Step::Tick(c, _) => c.throttle + c.brake * 10.,
                 Step::Reset => -1.,
+                Step::Place => -2.,
             })
             .collect();
-        // Segment 0: ticks 1-2 idle, 3-4 throttle; reset; segment 1: tick 1-2
-        // steer only, failing tick 3 brakes.
-        assert_eq!(throttle, [0., 0., 1., 1., -1., 0., 0., 10.]);
+        // Segment 0: ticks 1-2 idle, 3-4 throttle with a Reset Vehicle between;
+        // reset; segment 1: tick 1-2 steer only, failing tick 3 brakes.
+        assert_eq!(throttle, [0., 0., 1., -2., 1., -1., 0., 0., 10.]);
     }
 
     #[test]

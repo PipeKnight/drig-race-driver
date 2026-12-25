@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1817](F1817.md) | 2026-12-25 | The soak presses Reset Vehicle at random moments |
 | [F1816](F1816.md) | 2026-12-25 | Loading reads scene files and prepares the damage model faster |
 | [F1815](F1815.md) | 2026-12-25 | Rivals' tyre smoke at the start matches the original; staged mistakes triple it |
 | [F1814](F1814.md) | 2026-12-25 | Rivals run wide as often as in the original; the rise since v0.1.3 is side-by-side driving |

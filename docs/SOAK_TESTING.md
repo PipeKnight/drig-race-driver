@@ -158,7 +158,9 @@ reproduces a run bit for bit. It switches between weighted modes every 1-12 s:
 | stop | brake to a standstill on the line (GRID_STOP_CAR0 style) |
 
 Resets (app R) happen at random after the first 300 ticks of a segment (about 2
-per 10 000 ticks). With a manual gearbox the player shifts with speed and
+per 10 000 ticks). The pause menu's Reset Vehicle (`P` in an inputs file) comes about
+4 times per 10 000 ticks, in whatever the car is doing, drawn from a random stream of
+its own; `replay-log` repeats the requests of an app log. With a manual gearbox the player shifts with speed and
 sometimes requests random gears. `--chaos MODE` forces one mode.
 
 A route without AI waypoints (the Freestyle layout, Yokohama route_3) loads no AI

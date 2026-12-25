@@ -309,6 +309,7 @@ fn main() -> Result<()> {
         laps: Some(3),
         ticks,
         reset_rate: 0.,
+        place_rate: 0.,
         chaos: dents.then_some(Mode::Ram),
         car: Car::new("lac")?,
         opponent_cars: field.clone(),

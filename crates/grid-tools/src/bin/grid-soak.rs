@@ -352,7 +352,7 @@ impl Run<'_> {
             writeln!(file, "# scenario {}", self.scenario.header()).ok()?;
             writeln!(
                 file,
-                "# T throttle brake steering handbrake shift [mode]; R = reset (app R) before the next tick"
+                "# T throttle brake steering handbrake shift [mode]; R = reset (app R), P = Reset Vehicle (pause menu) before the next tick"
             )
             .ok()?;
             Some(file)
@@ -421,6 +421,7 @@ impl Run<'_> {
                         skip_segment = false;
                         outcome.resets += 1;
                     }
+                    Step::Place => session.place(),
                     Step::Tick(controls, shift) => {
                         if skip_segment {
                             continue;
