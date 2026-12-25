@@ -301,7 +301,9 @@ gives some hanging parts lines in the part node's space, from the hinge to the f
 - If the part moves back towards its rest place faster than the speed in the table while the line's end
   is more than 0.3 m from it, 9D7FE0 returns 1 and the part detaches (9AB790 state 4). Only a door can.
 - With a contact callback the hit is reported as an impact (point, normal, sliding speed times the
-  part's mass) for sounds and effects.
+  part's mass). The sounds read the impulse from the part's body (+0x240, flag +0x40C) in their pass
+  over loose bodies ([AUDIO_RESEARCH](AUDIO_RESEARCH.md) §53): the impact of the part's material, by
+  the sliding speed. The effects are in [GROUND_EFFECTS_RESEARCH](GROUND_EFFECTS_RESEARCH.md) §7.
 - Live check (private capture of 24 December 2026, Lacetti at Long Beach, two runs with a hanging `bumper_bm`, two with
   a loose bonnet): between the end of one step and the start of the next the bumper is moved up by more
   than 1 mm in 61 and 66 % of the steps (median 1.3 and 1.5 mm); the bonnet in 1 % and the cars in none. The

@@ -363,7 +363,14 @@ and no place on the minimap.
   - A car's speed is drawn from 13 to 26 m/s; each further car of a group is 1 m/s faster.
   - A car that has passed the start goes when the player does not see it and is more
     than 300 m away. While it is still seen it brakes.
-  - 7 of 10 cars have a horn (0x4066B0), sounded for 0.5 to 5 s while the car avoids another.
+  - 7 of 10 cars have a horn (0x4066B0), pressed for 0.5 to 5 s while the car avoids another. It is
+    silent: the order goes to byte +0x22 of the AI input packet, and the car's reader of that packet
+    (0x828670) uses +0x1C to +0x21 and +0x24 only. The game ships no sound of a car's own horn; its
+    horn samples belong to the city ambience of Milan and the USA.
+- **Sounds.** `audio/carsetup.bin` has no row `tra`. The lookup (0x41EE00) then returns the first
+  row, the Nissan 350Z: its engine, gears and mechanical sounds, at the civilian car's own engine
+  speeds. A race also keeps the banks of at most four car models (0x458DB0); further models use a
+  loaded one, so which engine a civilian car has in the original can depend on the field.
 - **Off the road** (0x9DE090): at (100000, -100000, 0), at rest and without contacts.
   0x401E40 puts a car back on the ground at a place on the route.
 - **Driving.** The driver reads the manager's orders each tick (0x77B8F0): a speed cap,
@@ -385,6 +392,8 @@ and no place on the minimap.
 - In the app `Opponents::race_cars` separates the racers from the traffic for
   standings, laps, map, name tags, speech and achievements. Restart Race draws new
   traffic, and a Flashback rewinds it.
+- A civilian car has the sounds of the first `carsetup.bin` row, like the original. Every car keeps
+  its own bank here: the limit of four models is not ported. The horn order stays without a sound.
 - AUTHORED: "the player sees it" is a rule on the two poses (ahead within 60 degrees
   and 300 m), so that a Flashback replays the same race; a car enters in its lane, not
   in the middle of the road; the cars stand until GO; a car that lost a wheel does not

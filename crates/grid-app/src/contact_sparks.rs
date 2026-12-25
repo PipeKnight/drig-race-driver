@@ -1,0 +1,481 @@
+//! Sparks, dust, grass and splinters where a car or a part it drags touches
+//! something: the original's contact effects (0x65BA10;
+//! docs/GROUND_EFFECTS_RESEARCH.md §7).
+//! `grid_tools::contact_effects` decides which particle system runs where;
+//! `effect_systems` runs and draws it. Presentation only.
+use bevy::prelude::*;
+use grid_formats::kickup;
+use grid_tools::{
+    contact_effects::{Material, Materials, Meeting, SCRAPE_SPEED, Scraper, Surface, decide},
+    dynamic_props::Ride,
+    prop_audio::part_material,
+    source_vehicle::DELTA,
+};
+use std::{collections::HashMap, path::Path};
+
+use crate::{
+    effect_systems::{EffectSystems, Frame, Start, User, axes},
+    engine_sound::Listening,
+    ground_effect_assets as assets,
+    wheel_debris::WheelDebris,
+    wheel_ground::{Wheel, WheelGround},
+};
+
+/// `effects/tunePfx.xml` ignoreDist: no effect starts farther from the camera.
+const IGNORE_DISTANCE: f32 = 400.;
+/// The original's messages per frame (0x65BA10, manager +0x80).
+const CONTACT_LIMIT: usize = 10;
+/// 0x65BA10 starts single effects once per frame of the whole race. AUTHORED:
+/// the frame is that of 60 Hz, whatever the machine shows.
+const PERIOD: f32 = 1. / 60.;
+
+#[derive(Resource)]
+pub(crate) struct ContactSparks {
+    materials: Materials,
+    scraper: Scraper,
+    /// The scrape's serial and its system.
+    scrape: Option<(u64, Option<u64>)>,
+    /// The particle system of a rim on the road, and those that run by car
+    /// and wheel.
+    rim: Option<String>,
+    rims: HashMap<(usize, usize), u64>,
+    ticked: Option<(u64, u64)>,
+    /// Seconds until the next single effects may start ([`PERIOD`]).
+    wait: f32,
+    /// Scripted runs with `GRID_CONTACT_SPARKS` print every start.
+    trace: bool,
+}
+
+impl ContactSparks {
+    fn new(materials: Materials) -> Self {
+        Self {
+            materials,
+            scraper: Scraper::default(),
+            scrape: None,
+            rim: None,
+            rims: HashMap::new(),
+            ticked: None,
+            wait: 0.,
+            trace: false,
+        }
+    }
+
+    fn clear(&mut self, effects: &mut EffectSystems) {
+        self.scraper = Scraper::default();
+        self.scrape = None;
+        self.rims.clear();
+        effects.clear(User::Contact);
+    }
+
+    fn update(&mut self, dt: f32) {
+        self.scraper.update(dt);
+        self.wait = (self.wait - dt).max(-dt);
+    }
+
+    /// The contacts of one tick.
+    fn touch(&mut self, contacts: &[Contact], effects: &mut EffectSystems) {
+        for contact in contacts {
+            let Contact { car, point, meeting, .. } = contact;
+            let decision = decide(&contact.own, &contact.other, meeting);
+            if let Some(effect) = decision.scrape {
+                self.scraper.touch(effect, *point, meeting.normal, meeting.slide());
+            }
+            let place = Vec3::from_array(*point);
+            let normal = Vec3::from_array(meeting.normal);
+            let [own, other] = decision.impacts;
+            // [I] A contact without effects leaves the frame to the next one.
+            if own.or(other).is_none() || self.wait > 0. {
+                continue;
+            }
+            self.wait += PERIOD;
+            if self.trace {
+                println!("contact_hit car={} effects={:?} at={point:?}", car.0, decision.impacts);
+            }
+            let start = |effect, side: f32, velocity| Start {
+                user: User::Contact,
+                effect,
+                frame: Frame::World,
+                place: place + side * 0.01 * normal,
+                turn: axes(Vec3::ZERO, side * normal),
+                velocity: Vec3::from_array(velocity),
+                strength: 1.,
+                rate: None,
+                lasts: false,
+            };
+            let [moves, met] = meeting.velocities;
+            // The car's own rides on with it, the other's keeps the other's way.
+            if let Some(effect) = own {
+                let world = start(effect, -1., moves);
+                let (_, turn, _) = car.1.to_scale_rotation_translation();
+                effects.start(Start {
+                    frame: Frame::Car(car.0),
+                    place: car.1.inverse().transform_point3(world.place),
+                    turn: turn.inverse() * world.turn,
+                    ..world
+                });
+            }
+            if let Some(effect) = other {
+                effects.start(start(effect, 1., met));
+            }
+        }
+        self.follow(!contacts.is_empty(), effects);
+    }
+
+    /// 0x6574F0: a flat wheel on hard ground sparks from its rim. `rate` is that
+    /// of its system by car and wheel, 0 for none.
+    fn roll(&mut self, cars: &[[Wheel; 4]], rate: impl Fn(usize, &Wheel) -> f32, effects: &mut EffectSystems) {
+        let Some(rim) = &self.rim else { return };
+        let mut kept = HashMap::new();
+        for (car, wheels) in cars.iter().enumerate() {
+            for (k, wheel) in wheels.iter().enumerate().filter(|(_, w)| w.rim && w.contact) {
+                let strength = if self.materials.sparks(wheel.code) { rate(car, wheel) } else { 0. };
+                if strength <= 0. {
+                    continue;
+                }
+                let (up, ahead) = (wheel.normal, wheel.forward);
+                let turn = Quat::from_mat3(&Mat3::from_cols(up.cross(ahead), up, ahead));
+                let system = self.rims.get(&(car, k)).copied().filter(|&id| effects.get_mut(id).is_some());
+                let start = Start {
+                    user: User::Contact,
+                    effect: rim,
+                    frame: Frame::World,
+                    place: wheel.point,
+                    turn,
+                    velocity: wheel.velocity,
+                    strength,
+                    rate: None,
+                    lasts: true,
+                };
+                let Some(id) = system.or_else(|| effects.start(start)) else { continue };
+                if let Some(r) = effects.get_mut(id) {
+                    (r.place, r.turn, r.velocity, r.strength) = (start.place, turn, start.velocity, strength);
+                }
+                kept.insert((car, k), id);
+            }
+        }
+        for (wheel, id) in std::mem::replace(&mut self.rims, kept) {
+            if self.rims.get(&wheel) != Some(&id) {
+                effects.stop(id);
+            }
+        }
+    }
+
+    /// The system of the scrape follows it; a scrape that ended stops its own.
+    fn follow(&mut self, touched: bool, effects: &mut EffectSystems) {
+        let running = self.scraper.running.as_ref();
+        if let Some((serial, system)) = self.scrape
+            && running.is_none_or(|s| s.serial != serial)
+        {
+            system.into_iter().for_each(|id| effects.stop(id));
+            self.scrape = None;
+        }
+        let Some(scrape) = running else { return };
+        let place = Vec3::from_array(scrape.point);
+        if let Some((_, system)) = self.scrape {
+            if let Some(r) = system.and_then(|id| effects.get_mut(id)).filter(|_| touched) {
+                r.place = place;
+            }
+            return;
+        }
+        let velocity = Vec3::from_array(scrape.velocity);
+        let [least, full] = SCRAPE_SPEED;
+        let strength = ((velocity.length() - least) / (full - least)).clamp(0., 1.);
+        if self.trace {
+            println!("contact_scrape effect={} strength={strength:.2} at={:?}", scrape.effect, scrape.point);
+        }
+        let system = effects.start(Start {
+            user: User::Contact,
+            effect: &scrape.effect,
+            frame: Frame::World,
+            place,
+            turn: axes(velocity, Vec3::from_array(scrape.normal)),
+            velocity,
+            strength,
+            rate: None,
+            lasts: true,
+        });
+        self.scrape = Some((scrape.serial, system));
+    }
+}
+
+/// One contact with both materials.
+struct Contact {
+    /// The car and the pose of its body.
+    car: (usize, Mat4),
+    own: Material,
+    other: Material,
+    point: [f32; 3],
+    meeting: Meeting,
+}
+
+impl Contact {
+    /// A hanging part on the road (0x65CDE0): its impulse over its mass is
+    /// its speed, and the road has no body.
+    fn of(ride: &Ride, pose: Mat4, materials: &Materials) -> Option<Self> {
+        let own = materials.named(part_material(Some(ride.part), false)?)?;
+        let speed = Vec3::from_array(ride.velocity).length();
+        Some(Self {
+            car: (ride.car, pose),
+            own: own.clone(),
+            other: materials.surface(Surface::Code(ride.road))?.clone(),
+            point: ride.point,
+            meeting: Meeting {
+                normal: ride.normal,
+                velocities: [ride.velocity, [0.; 3]],
+                strengths: [speed; 2],
+            },
+        })
+    }
+}
+
+pub(crate) fn install(app: &mut App, root: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let materials = Materials::load(root).map_err(|e| e.to_string())?;
+    let text = grid_formats::game_fs::read_to_string(root.join("effects/particleMaterials.xml"))?;
+    let rim = (kickup::read_materials(&text)?.into_iter()).find(|k| k.material == "SPRK").map(|k| k.effect);
+    let names: Vec<&str> = materials.effects().into_iter().chain(rim.as_deref()).collect();
+    crate::effect_systems::add(app, root, &names)?;
+    let trace = crate::dev::var_os("GRID_CONTACT_SPARKS").is_some();
+    app.insert_resource(ContactSparks { trace, rim, ..ContactSparks::new(materials) })
+        .add_systems(FixedUpdate, (tick, rims).chain().after(crate::wheel_ground::update))
+        .add_systems(Update, replayed.after(super::replay::control).before(crate::effect_systems::present));
+    Ok(())
+}
+
+type Camera<'w, 's> = Query<'w, 's, &'static GlobalTransform, With<super::ViewerCamera>>;
+
+/// Once per vehicle tick: the contacts of every car near the camera and the
+/// parts that ride on the road.
+fn tick(
+    mut sparks: ResMut<ContactSparks>,
+    mut effects: ResMut<EffectSystems>,
+    driving: Res<super::Driving>,
+    listening: Listening,
+    camera: Camera,
+) {
+    let now = (driving.segment, driving.runtime.ticks);
+    if sparks.ticked == Some(now) || listening.replayed().is_some() {
+        return;
+    }
+    let begun = std::time::Instant::now();
+    if sparks.ticked.is_none_or(|(segment, _)| segment != driving.segment) {
+        sparks.clear(&mut effects);
+    }
+    sparks.ticked = Some(now);
+    sparks.update(DELTA);
+    let camera = camera.single().ok().map(GlobalTransform::translation);
+    let near = |point: [f32; 3]| camera.is_some_and(|c| c.distance(point.into()) < IGNORE_DISTANCE);
+    let contacts = contacts(&driving, &sparks.materials, near);
+    sparks.touch(&contacts, &mut effects);
+    assets::charge(assets::TICK, begun);
+}
+
+/// Once per vehicle tick: the rims of flat wheels.
+fn rims(
+    mut sparks: ResMut<ContactSparks>,
+    mut effects: ResMut<EffectSystems>,
+    (ground, debris): (Res<WheelGround>, Option<Res<WheelDebris>>),
+    listening: Listening,
+    camera: Camera,
+) {
+    if !ground.is_changed() || listening.replayed().is_some() {
+        return;
+    }
+    let (Some(debris), Ok(camera)) = (debris, camera.single()) else { return };
+    let rate = |car: usize, wheel: &Wheel| {
+        let distance = camera.translation().distance(wheel.point);
+        if distance < IGNORE_DISTANCE { debris.rim_rate(wheel, car > 0, distance) } else { 0. }
+    };
+    sparks.roll(&ground.cars, rate, &mut effects);
+}
+
+/// The first contacts of the tick that could show something.
+fn contacts(driving: &super::Driving, materials: &Materials, near: impl Fn([f32; 3]) -> bool) -> Vec<Contact> {
+    let multi = driving.opponents.as_ref().map(|o| &o.multi);
+    let touches = match multi {
+        Some(multi) => multi.touches(&near),
+        None => driving.runtime.touches(&near),
+    };
+    let props = match multi {
+        Some(multi) => multi.dynamic_props(),
+        None => driving.runtime.dynamic_props(),
+    };
+    let rides = props.map_or(&[][..], |p| &p.rides);
+    if touches.is_empty() && rides.is_empty() {
+        return Vec::new();
+    }
+    let pose = |car: usize| driving.pose_of(car).map(|p| Mat4::from_cols_array(&p));
+    let Some(body) = materials.surface(Surface::Code(*b"CAR_")) else { return Vec::new() };
+    let solved = touches.iter().filter_map(|t| {
+        let meeting = Meeting { normal: t.normal, velocities: t.velocities, strengths: t.strengths };
+        if !meeting.matters() {
+            return None;
+        }
+        let surface = match multi {
+            Some(multi) => multi.touched_surface(t),
+            None => driving.runtime.touched_surface(t),
+        };
+        Some(Contact {
+            car: (t.car, pose(t.car)?),
+            own: body.clone(),
+            other: materials.surface(surface?)?.clone(),
+            point: t.point,
+            meeting,
+        })
+    });
+    let hanging = (rides.iter().filter(|r| near(r.point)))
+        .filter_map(|r| Contact::of(r, pose(r.car)?, materials));
+    solved.chain(hanging).take(CONTACT_LIMIT).collect()
+}
+
+/// A replay does not record the contacts.
+fn replayed(mut sparks: ResMut<ContactSparks>, mut effects: ResMut<EffectSystems>, listening: Listening) {
+    if listening.replay_session().is_some() {
+        sparks.clear(&mut effects);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn game() -> std::path::PathBuf {
+        std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required").into()
+    }
+
+    #[test]
+    fn the_axes_follow_the_slide_and_the_normal() {
+        for (slide, normal) in [(Vec3::X, Vec3::Y), (Vec3::new(3., 1., -2.), Vec3::Y), (Vec3::ZERO, -Vec3::Y)] {
+            let q = axes(slide, normal);
+            assert!((q * Vec3::Z).distance(normal) < 1e-5);
+            assert!(slide == Vec3::ZERO || (q * Vec3::X).dot(slide) > 0.);
+        }
+    }
+
+    /// A hanging bumper on tarmac: the shipped sparks burn at its place while
+    /// it slides and end after the last contact.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT"]
+    fn a_sliding_bumper_sparks_until_it_leaves_the_road() {
+        let root = game();
+        let materials = Materials::load(&root).unwrap();
+        let mut effects = EffectSystems::of(&root, &materials.effects());
+        let rules = materials.clone();
+        let contact = |ride: Ride| Contact::of(&ride, Mat4::IDENTITY, &rules).unwrap();
+        let mut sparks = ContactSparks::new(materials);
+        let ride = |tick: usize| Ride {
+            car: 0,
+            part: "bumper_bm",
+            point: [0.3 * tick as f32, 2., 0.],
+            normal: [0., 1., 0.],
+            velocity: [30., 0., 0.],
+            road: *b"TARM",
+        };
+        let mut most = 0;
+        for tick in 0..100 {
+            sparks.update(0.01);
+            sparks.touch(&[contact(ride(tick))], &mut effects);
+            effects.step(0.01, |_| None);
+            most = most.max(effects.particles().count());
+        }
+        assert_eq!(effects.names(), ["Bumper_Sparks"]);
+        assert!(most > 50, "{most}");
+        for p in effects.particles() {
+            // Every direction: those sent down are hidden by the road.
+            assert!(p.position.is_finite() && p.position.distance(Vec3::new(30., 2., 0.)) < 20., "{p:?}");
+        }
+        for _ in 0..200 {
+            sparks.update(0.01);
+            sparks.touch(&[], &mut effects);
+            effects.step(0.01, |_| None);
+        }
+        assert!(effects.is_empty());
+        // A scrape that starts slowly has few sparks, also when it gets faster.
+        for tick in 0..100 {
+            let speed = if tick == 0 { 5.5 } else { 30. };
+            sparks.update(0.01);
+            sparks.touch(&[contact(Ride { velocity: [speed, 0., 0.], ..ride(tick) })], &mut effects);
+            effects.step(0.01, |_| None);
+        }
+        let few = effects.particles().count();
+        assert!((1..most / 5).contains(&few), "{few} of {most}");
+        sparks.clear(&mut effects);
+        assert!(effects.is_empty());
+    }
+
+    /// A car along a concrete wall: its own dust rides with it, one start a
+    /// frame, and the wall's scrape stays where the car touches.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT"]
+    fn a_car_against_a_wall_starts_both_sides_once_a_frame() {
+        let root = game();
+        let materials = Materials::load(&root).unwrap();
+        let mut effects = EffectSystems::of(&root, &materials.effects());
+        let [car, wall] = [*b"CAR_", *b"SHTC"].map(|c| materials.surface(Surface::Code(c)).unwrap().clone());
+        let mut sparks = ContactSparks::new(materials);
+        let contact = |velocity: [f32; 3], strength: f32| Contact {
+            car: (3, Mat4::from_translation(Vec3::new(100., 0., 0.))),
+            own: car.clone(),
+            other: wall.clone(),
+            point: [101., 0.5, 0.],
+            meeting: Meeting { normal: [-1., 0., 0.], velocities: [velocity, [0.; 3]], strengths: [strength; 2] },
+        };
+        // A hit straight on: the car's and the wall's, once until a frame shows.
+        let hit = [contact([12., 0., 0.], 11.), contact([12., 0., 0.], 11.)];
+        sparks.touch(&hit, &mut effects);
+        sparks.touch(&hit, &mut effects);
+        assert_eq!(effects.names(), ["C_Car_Body_L", "C_Car_Floor"]);
+        effects.step(0.01, |k| (k == 3).then(|| Mat4::from_translation(Vec3::new(100., 0., 0.))));
+        for p in effects.particles() {
+            assert!(p.position.distance(Vec3::new(101., 0.5, 0.)) < 3., "{p:?}");
+        }
+        sparks.clear(&mut effects);
+        // Along the wall: the car's small effect and the scrape.
+        sparks.wait = 0.;
+        sparks.touch(&[contact([1., 0., 40.], 1.)], &mut effects);
+        assert_eq!(effects.names(), ["C_Car_Body_S", "C_Car_Floor"]);
+        // A light touch without sliding does nothing.
+        sparks.clear(&mut effects);
+        sparks.wait = 0.;
+        sparks.touch(&[contact([0.1, 0., 0.], 0.1)], &mut effects);
+        assert!(effects.is_empty() && sparks.wait <= 0.);
+    }
+
+    /// A flat wheel: its rim sparks on the road at the wheel's place, not on
+    /// gravel, and ends when the car stops.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT"]
+    fn a_flat_wheel_sparks_on_hard_ground() {
+        let root = game();
+        let materials = Materials::load(&root).unwrap();
+        let mut effects = EffectSystems::of(&root, &["Wheel_Rim"]);
+        let mut sparks = ContactSparks { rim: Some("Wheel_Rim".into()), ..ContactSparks::new(materials) };
+        let wheel = |x: f32, code: &[u8; 4], rim| Wheel {
+            contact: true,
+            code: *code,
+            rim,
+            point: Vec3::new(x, 0., 0.),
+            normal: Vec3::Y,
+            forward: Vec3::Z,
+            velocity: Vec3::Z * 30.,
+            ..default()
+        };
+        let car = |z: f32| {
+            let mut wheels = [wheel(1., b"STDR", false), wheel(2., b"STDR", true), wheel(3., b"LGDR", true), default()];
+            wheels.iter_mut().for_each(|w| w.point.z = z);
+            [wheels]
+        };
+        for tick in 0..100 {
+            sparks.roll(&car(0.3 * tick as f32), |_, _| 1., &mut effects);
+            effects.step(0.01, |_| None);
+        }
+        assert_eq!(effects.names(), ["Wheel_Rim"]);
+        assert!(effects.particles().count() > 5);
+        for p in effects.particles() {
+            assert!((p.position.x - 2.).abs() < 1. && p.position.z > 15., "{p:?}");
+        }
+        sparks.roll(&car(30.), |_, _| 0., &mut effects);
+        assert!(sparks.rims.is_empty());
+        (0..200).for_each(|_| effects.step(0.01, |_| None));
+        assert!(effects.is_empty());
+    }
+}

@@ -206,6 +206,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1855](log/F1855.md) | 2026-12-25 | Particles of every contact of a car, and of a flat wheel's rim |
+| [F1854](log/F1854.md) | 2026-12-25 | Touge car sounds and scraping parts |
 | [F1853](log/F1853.md) | 2026-12-25 | A loose piece that slides under an open kerb is lifted onto it |
 | [F1852](log/F1852.md) | 2026-12-25 | The player's car has the original's rounded nine-piece hull while no other car is near |
 | [F1851](log/F1851.md) | 2026-12-26 | Whole cars skip the look at their parts |
@@ -264,8 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1798](log/F1798.md) | 2026-12-24 | Phone display: buttons over the bars, FPS counter, cutout; collision sounds on Android; pale tyre walls and the brightness dips |
 | [F1797](log/F1797.md) | 2026-12-24 | The headwind lifts a loose bonnet and tears it off |
 | [F1796](log/F1796.md) | 2026-12-24 | Drawn wheels follow the original's limits |
-| [F1795](log/F1795.md) | 2026-12-24 | A slow first start shows Loading instead of a plain brown window |
-| [F1794](log/F1794.md) | 2026-12-24 | Loose pieces after a crash cost the simulation a third less |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

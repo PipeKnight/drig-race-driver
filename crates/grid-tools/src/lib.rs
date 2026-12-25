@@ -14,6 +14,7 @@ pub mod car;
 pub mod car_slabs;
 pub mod collision_audio;
 pub mod prop_audio;
+pub mod contact_effects;
 pub mod crowd_audio;
 pub mod crowd_flags;
 pub mod crowd_selection;

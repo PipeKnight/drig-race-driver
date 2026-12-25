@@ -70,7 +70,6 @@ Presentation only: it reads vehicle state and never feeds physics.
 - **Not modelled:**
   - Drift mode (`Drift_effect` never runs; its 2-particle burst does).
   - car+0x65 (AI rate ×0.15).
-  - Blown-tyre rim sparks.
   - Wet kickup (the original never parses it).
 - **Stopped systems:** emitter-relative particles (Burnout_circles, 0.2 s life) vanish with
   their stopped system.

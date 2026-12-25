@@ -98,6 +98,40 @@ impl Geometry {
             settings,
         )
     }
+    /// The material of the triangle nearest to a point on the surface.
+    pub fn code_at(&self, point: [f32; 3]) -> Option<[u8; 4]> {
+        if let [one] = self.material_keys[..] {
+            return Some(one);
+        }
+        /// How far a contact point lies from its triangle at most (m).
+        const REACH: f32 = 0.5;
+        let mut best: Option<(f32, u8)> = None;
+        for (t, &material) in self.triangles.iter().zip(&self.material_indices) {
+            let Some(corners) = [0, 1, 2]
+                .map(|k| self.positions.get(t[k] as usize))
+                .into_iter()
+                .collect::<Option<Vec<_>>>()
+            else {
+                continue;
+            };
+            let outside = |k: usize| {
+                let (low, high) = corners.iter().fold((f32::MAX, f32::MIN), |(l, h), p| (l.min(p[k]), h.max(p[k])));
+                point[k] < low - REACH || point[k] > high + REACH
+            };
+            if (0..3).any(outside) {
+                continue;
+            }
+            let edge = |i: usize| -> [f32; 3] { std::array::from_fn(|k| corners[i][k] - corners[0][k]) };
+            let (a, b) = (edge(1), edge(2));
+            let n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+            let length = n.iter().map(|x| x * x).sum::<f32>().sqrt();
+            let off = (0..3).map(|k| n[k] * (point[k] - corners[0][k])).sum::<f32>().abs() / length;
+            if off <= REACH && best.is_none_or(|(least, _)| off < least) {
+                best = Some((off, material));
+            }
+        }
+        self.material_keys.get(usize::from(best?.1)).copied()
+    }
     /// Body-query checks of the current tree and materials.
     pub fn checked(&self) -> grid_world::packed_contacts::Checked {
         grid_world::packed_contacts::check(&self.mesh(), &self.material_indices)

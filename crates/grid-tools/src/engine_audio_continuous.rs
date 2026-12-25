@@ -71,16 +71,14 @@ impl Bank {
     pub fn lacetti(root: &Path) -> Result<Arc<Self>, Box<dyn std::error::Error>> {
         Self::load(root, &crate::car::Car::default())
     }
-    /// The car's own bank, selected by its `audio/carsetup.bin` row.
+    /// The bank of the car's `audio/carsetup.bin` row (a civilian car has
+    /// none and takes the first row's), with the car's own engine speeds.
     pub fn load(
         root: &Path,
         car: &crate::car::Car,
     ) -> Result<Arc<Self>, Box<dyn std::error::Error>> {
         let setup_bytes = bounded(&root.join("audio/carsetup.bin"), 4 * 1024 * 1024)?;
         let setup = audio_car_setup::read(&setup_bytes, car.stem())?;
-        if setup.engine_bank != format!("eng_{}", car.stem()) {
-            return Err("continuous engine bank selection".into());
-        }
         let dic = bounded(&root.join("audio/CMSamples.dic"), 16 * 1024 * 1024)?;
         let dictionary = audio_dictionary::read(&dic)?;
         let source = dictionary
@@ -759,7 +757,8 @@ pub(crate) mod tests {
         let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
         // Every raceable car's bank loads (until F519 eleven failed: curves
         // above 1, recordings one frame short).
-        for stem in crate::series::RACEABLE.iter().chain(&["stk"]) {
+        // The civilian car has no carsetup row and takes the first one.
+        for stem in crate::series::RACEABLE.iter().chain(&["stk", "tra"]) {
             let bank = Bank::load(std::path::Path::new(&root), &crate::car::Car::new(stem).unwrap())
                 .unwrap_or_else(|e| panic!("{stem}: {e}"));
             let mut m = Mixer::new(bank);

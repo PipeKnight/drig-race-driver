@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1855](F1855.md) | 2026-12-25 | Particles of every contact of a car, and of a flat wheel's rim |
+| [F1854](F1854.md) | 2026-12-25 | Touge car sounds and scraping parts |
 | [F1853](F1853.md) | 2026-12-25 | A loose piece that slides under an open kerb is lifted onto it |
 | [F1852](F1852.md) | 2026-12-25 | The player's car has the original's rounded nine-piece hull while no other car is near |
 | [F1851](F1851.md) | 2026-12-26 | Whole cars skip the look at their parts |

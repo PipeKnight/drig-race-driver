@@ -9,6 +9,10 @@
 //! groups of touching cars solve without deformation phases.
 use super::*;
 use std::sync::Arc;
+
+mod touches;
+pub use touches::Touch;
+
 use grid_world::{
     body_impact, contact_groups, deformation_callback_state, deformation_contact_limit,
     deformation_world, physical_world, wheel_contacts,
@@ -1901,7 +1905,7 @@ impl MultiRuntime {
         let _parts_timer = crate::perf::Timer::start(crate::perf::Stage::LooseParts);
         for i in 0..n {
             if self.takes_part(i) {
-                if let Some(props) = &self.props {
+                if let Some(props) = &mut self.props {
                     let groups = &mut self.world.groups;
                     let track = &self.cars[i].track;
                     props.rest_on_road(&mut groups.bodies, &mut groups.joints, i, |a, b| track.cut(a, b))?;

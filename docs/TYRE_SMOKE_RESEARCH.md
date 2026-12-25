@@ -323,6 +323,9 @@ full quad edge or the half extent. **It is the half extent: the drawn quad is 2 
     B = `4695B0`(d).
   - **HorizonAligned** (table `0x886E5F`): B = `4695B0`(world up, optionally through the
     node rotation `0x868940`).
+  - **VelocityAligned** (only `Wheel_Rim`): rows as OrientationAligned (width = to the eye × flight,
+    height = flight), multiplied by diag(1, 1, speed). The speed falls on row 2, which the flat
+    quad does not use, so both types look the same [D].
   - `4695B0` is an orthonormal look-at frame: up = (0, 1, 0), or (0, 0, 1) when |d·up| > 0.9;
     row 0 = normalise(d × up), row 1 = normalise(d × row 0), row 2 = d, row 3 = (0, 0, 0, 1).
     Rows 0 and 1 are unit and perpendicular even if d is not.

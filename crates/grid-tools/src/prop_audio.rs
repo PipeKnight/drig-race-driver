@@ -159,7 +159,7 @@ pub fn step(
 /// The physical material's audio name of a part a car lost (9D9F80 gives the
 /// box a material by part id, `car_materials.xml` its `AUDIO` name). Mirrors
 /// and calipers have the plain `CAR_`, which has no row.
-fn part_material(panel: Option<&str>, caliper: bool) -> Option<&'static str> {
+pub fn part_material(panel: Option<&str>, caliper: bool) -> Option<&'static str> {
     let Some(panel) = panel else {
         return (!caliper).then_some("CAR_TYRE");
     };

@@ -176,6 +176,9 @@ pub struct Emitter {
     /// Cone half-angle in degrees.
     pub divergence: f32,
     pub inherit: f32,
+    /// `emitterShape` full length (local Y), width (X) and height (Z) that the
+    /// particles start in; 0 for a point.
+    pub extent: [f32; 3],
     /// `agescale` initial and final width (defaults 1, emitter defaults 875620).
     pub width: [f32; 2],
     /// `agescale` initial and final height.
@@ -284,6 +287,7 @@ pub fn read_systems(doc: &binxml::Document<'_>) -> Result<(Vec<Emitter>, Vec<Sys
                     speed_variation: 0.,
                     divergence: 0.,
                     inherit: 0.,
+                    extent: [0.; 3],
                     width: [1., 1.],
                     height: [1., 1.],
                     scale_type: 0,
@@ -346,6 +350,13 @@ pub fn read_systems(doc: &binxml::Document<'_>) -> Result<(Vec<Emitter>, Vec<Sys
                             "spawn" => {
                                 emitter.rate = float(c, "rate", 0.)?;
                                 emitter.burst = float(c, "number", 0.)? as u32;
+                            }
+                            "emitterShape" if attr(c, "location") != Some("pivot") => {
+                                emitter.extent = [
+                                    float(c, "length", 0.)?,
+                                    float(c, "width", 0.)?,
+                                    float(c, "height", 0.)?,
+                                ];
                             }
                             "parentRelative" => {
                                 emitter.emitter_relative =
