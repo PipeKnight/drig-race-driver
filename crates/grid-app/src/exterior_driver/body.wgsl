@@ -37,6 +37,11 @@ struct Inputs {
 @group(#{MATERIAL_BIND_GROUP}) @binding(104) var normal_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(105) var specular_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(106) var tint_mask: texture_2d<f32>;
+#ifdef GRID_CHARACTER_HEAD
+// character_head_rd4.fx: EdgePaleColour, EdgeDarkColour, TSubSurfaceFallofMap.
+@group(#{MATERIAL_BIND_GROUP}) @binding(110) var<uniform> edges: array<vec4f, 2>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(111) var falloff_map: texture_2d<f32>;
+#endif
 
 #ifdef GRID_DAY_SHADOW_MASK
 @group(0) @binding(39) var day_shadow_mask: texture_2d<f32>;
@@ -122,7 +127,8 @@ fn fragment(in: BodyVertex) -> @location(0) vec4f {
     let diffuse = textureSample(diffuse_map, body_sampler, in.uv);
     let xyz = 2.0 * textureSample(normal_map, body_sampler, in.uv).xwz - vec3f(1.0);
     let normal = normalize(in.tangent * xyz.x + in.binormal * xyz.y + in.normal * xyz.z);
-    let specular = textureSample(specular_map, body_sampler, in.uv).r;
+    let gloss = textureSample(specular_map, body_sampler, in.uv);
+    let specular = gloss.r;
     let mask = textureSample(tint_mask, body_sampler, in.uv).rgb;
     let untinted = saturate(1.0 - dot(mask, vec3f(1.0)));
     let tint = saturate(suit[0].rgb * mask.r + suit[1].rgb * mask.g + suit[2].rgb * mask.b + untinted);
@@ -139,6 +145,22 @@ fn fragment(in: BodyVertex) -> @location(0) vec4f {
     let highlight = pow(saturate(dot(reflect(normalize(ray), normal), sun)), 13.0);
     let glint = body.specular_ao.rgb * (1.6 * specular) * highlight * (0.2 + 0.8 * visible);
     let fog = saturate((length(ray) - 30.0) * body.fog_range.x) * body.fog.w;
-    let code = mix(diffuse.rgb * tint * (direct + fill) + glint, body.fog.rgb, fog);
+    var lit = diffuse.rgb * tint * (direct + fill) + glint;
+#ifdef GRID_CHARACTER_HEAD
+    // fp_new_head: where the gloss map's green marks skin, light scattered at
+    // the edges and three highlight lobes replace the single one. Its cube
+    // reflection (gloss red x blue) is not drawn.
+    let facing = abs(dot(normal, normalize(ray)));
+    let falloff = textureSample(falloff_map, body_sampler, vec2f(1.0 - facing, 0.75)).r;
+    if gloss.g > 0.0 {
+        let sunward = saturate(n_dot_l);
+        let scattered = (edges[0].rgb * sunward + edges[1].rgb * (1.0 - sunward))
+            * falloff * (0.2 + 0.8 * visible) * gloss.g;
+        let along = saturate(dot(reflect(normalize(ray), normal), sun));
+        let lobes = 0.015 * pow(along, 2.0) + 0.5 * pow(along, 5.0) + 0.15 * pow(along, 32.0);
+        lit = diffuse.rgb * tint * (direct + fill) + scattered + 1.6 * specular * body.light.sun.rgb * lobes;
+    }
+#endif
+    let code = mix(lit, body.fog.rgb, fog);
     return vec4f(srgb_to_linear(saturate(code)), diffuse.a);
 }

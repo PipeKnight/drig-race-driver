@@ -1,4 +1,5 @@
-//! Authored `character_body_rd4.fx` colour pass for the installed driver body.
+//! Authored `character_body_rd4.fx` colour pass for the installed driver body,
+//! and `character_head_rd4.fx` ([`Head`]) for the heads of whole-body people.
 use crate::{
     car_reflection_overlay::SourceFinishLight,
     effective_lighting::{PackedLighting, SpecularColour},
@@ -117,7 +118,23 @@ impl Scene {
     }
 }
 
+/// What `character_head_rd4.fx` adds to the body program.
+#[derive(Clone)]
+pub(crate) struct Head {
+    /// `TSubSurfaceFallofMap`; white where the model binds none, with the
+    /// scattering colours black.
+    pub falloff: Handle<Image>,
+    /// `EdgePaleColour` and `EdgeDarkColour`.
+    pub edges: [Vec4; 2],
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct Program {
+    head: bool,
+}
+
 #[derive(Asset, AsBindGroup, TypePath, Clone)]
+#[bind_group_data(Program)]
 pub(crate) struct Body {
     /// Always [`INPUTS`]. The scene inputs follow the clock in that one
     /// texture: writing them into every material would mark every driver
@@ -138,6 +155,18 @@ pub(crate) struct Body {
     tint_mask: Handle<Image>,
     #[texture(109, sample_type = "depth", visibility(fragment))]
     shell_depth: Handle<Image>,
+    /// The head program's edge colours and falloff map; unread by the body.
+    #[uniform(110)]
+    edges: [Vec4; 2],
+    #[texture(111, visibility(fragment))]
+    falloff: Handle<Image>,
+    head: bool,
+}
+
+impl From<&Body> for Program {
+    fn from(body: &Body) -> Self {
+        Self { head: body.head }
+    }
 }
 
 pub(crate) type Material = ExtendedMaterial<StandardMaterial, Body>;
@@ -155,10 +184,13 @@ impl MaterialExtension for Body {
         _: &MaterialExtensionPipeline,
         descriptor: &mut RenderPipelineDescriptor,
         layout: &MeshVertexBufferLayoutRef,
-        _: MaterialExtensionKey<Self>,
+        key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         // Depth and shadow pipelines retain the stock vertex inputs and depth.
         if descriptor.vertex.shader == SHADER {
+            if key.bind_group_data.head && let Some(fragment) = &mut descriptor.fragment {
+                fragment.shader_defs.push("GRID_CHARACTER_HEAD".into());
+            }
             let mut attributes = vec![
                 Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
                 Mesh::ATTRIBUTE_NORMAL.at_shader_location(1),
@@ -208,6 +240,23 @@ pub(crate) fn prepare(
     textures: &mut BTreeMap<String, Handle<Image>>,
     materials: &mut Assets<Material>,
 ) -> Option<Handle<Material>> {
+    let tints = suit
+        .unwrap_or([[255; 3]; 3])
+        .map(|rgb| Vec3::from_array(rgb.map(|value| f32::from(value) / 255.)).extend(0.));
+    prepare_character(bank, names, tints, None, images, textures, materials)
+}
+
+/// The same with the tints as the program takes them, and the head program
+/// where `head` is given.
+pub(crate) fn prepare_character(
+    bank: &BTreeMap<String, Vec<u8>>,
+    names: &[String; 4],
+    tints: [Vec4; 3],
+    head: Option<Head>,
+    images: &mut Assets<Image>,
+    textures: &mut BTreeMap<String, Handle<Image>>,
+    materials: &mut Assets<Material>,
+) -> Option<Handle<Material>> {
     let mut image = |name: &String| -> Option<Handle<Image>> {
         if let Some(handle) = textures.get(name) {
             return Some(handle.clone());
@@ -236,9 +285,8 @@ pub(crate) fn prepare(
         image(&names[2])?,
         image(&names[3])?,
     ];
-    let tints = suit
-        .unwrap_or([[255; 3]; 3])
-        .map(|rgb| Vec3::from_array(rgb.map(|value| f32::from(value) / 255.)).extend(0.));
+    let program = head.is_some();
+    let Head { falloff, edges } = head.unwrap_or(Head { falloff: Handle::default(), edges: [Vec4::ZERO; 2] });
     Some(materials.add(Material {
         base: StandardMaterial {
             opaque_render_method: bevy::material::OpaqueRendererMethod::Forward,
@@ -252,6 +300,9 @@ pub(crate) fn prepare(
             specular,
             tint_mask,
             shell_depth: crate::cockpit::ownership::SHELL_DEPTH,
+            edges,
+            falloff,
+            head: program,
         },
     }))
 }
@@ -265,6 +316,10 @@ fn update(scene: Res<Scene>, mut images: ResMut<Assets<Image>>, mut written: Loc
 }
 
 pub(crate) fn install(app: &mut App) -> Result<(), bevy::asset::InvalidGenerationError> {
+    // The drivers and the crowd's whole-body people both ask for it.
+    if app.is_plugin_added::<MaterialPlugin<Material>>() {
+        return Ok(());
+    }
     app.world_mut().resource_mut::<Assets<Shader>>().insert(
         SHADER.id(),
         Shader::from_wgsl(include_str!("body.wgsl"), "grid_exterior_driver_body.wgsl"),

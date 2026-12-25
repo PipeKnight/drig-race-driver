@@ -282,6 +282,22 @@ impl<'a> BoundClip<'a> {
         bank: &pssg::Tree<'a>,
         body: Option<&BodyChannels>,
     ) -> AnyResult<Self> {
+        let clip = Self::read_skeleton(selected, binding, bank, body.is_some())?;
+        if body.is_some_and(|expected| clip.body_channels() != *expected) {
+            return Err("action does not cover the Base Idle channels".into());
+        }
+        Ok(clip)
+    }
+
+    /// The clip's rotation and translation packets. With `helpers`, Bezier
+    /// tracks of helper joints are checked and left out; otherwise a clip
+    /// that has any is refused.
+    pub(crate) fn read_skeleton(
+        selected: &Selected<'_>,
+        binding: ExplicitClipBinding<'_>,
+        bank: &pssg::Tree<'a>,
+        helpers: bool,
+    ) -> AnyResult<Self> {
         if selected.raw_ordinal != binding.raw_ordinal {
             return Err("explicit binding mismatch".into());
         }
@@ -330,7 +346,7 @@ impl<'a> BoundClip<'a> {
             let (parent_type, leaf_type) = match bank.name(parent) {
                 b"NeAnimPacket_S4" => ("NeAnimPacket_S4", "NeAnimPacketData_S4"),
                 b"NeAnimPacket_L4" => ("NeAnimPacket_L4", "NeAnimPacketData_L4"),
-                b"NeAnimPacket_B1" if body.is_some() => ("NeAnimPacket_B1", "NeAnimPacketData_B1"),
+                b"NeAnimPacket_B1" if helpers => ("NeAnimPacket_B1", "NeAnimPacketData_B1"),
                 _ => return Err("unsupported animation packet".into()),
             };
             let [leaf] = bank.nodes[parent].children.as_slice() else {
@@ -381,11 +397,20 @@ impl<'a> BoundClip<'a> {
             packets.push(packet);
         }
         let clip = Self { packets };
-        if clip.packets.is_empty() || body.is_some_and(|expected| clip.body_channels() != *expected)
-        {
-            return Err("action does not cover the Base Idle channels".into());
+        if clip.packets.is_empty() {
+            return Err("clip has no skeleton packets".into());
         }
         Ok(clip)
+    }
+
+    /// Every channel with its keys, owned: target joint, kind, keys.
+    pub(crate) fn into_tracks(self) -> Vec<(String, anim_packet::Kind, Vec<anim_packet::Key4>)> {
+        (self.packets.into_iter())
+            .flat_map(|packet| {
+                let kind = packet.kind;
+                (packet.channels.into_iter()).map(move |c| (c.target.to_owned(), kind, c.keys))
+            })
+            .collect()
     }
 
     pub(crate) fn key_range(&self) -> AnyResult<(f32, f32)> {

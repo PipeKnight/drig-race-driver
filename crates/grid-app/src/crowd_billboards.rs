@@ -38,6 +38,8 @@ use population::standing_lod;
 mod appearance;
 #[path = "crowd_billboards/standing.rs"]
 mod standing;
+#[path = "crowd_billboards/whole_body.rs"]
+mod whole_body;
 use std::{
     collections::{BTreeMap, VecDeque},
     error::Error,
@@ -113,6 +115,7 @@ pub(crate) struct Prepared {
     walkers: Vec<Walker>,
     skin_only: Vec<Row>,
     flags: Option<flag_render::Prepared>,
+    cast: whole_body::Cast,
 }
 impl Prepared {
     /// The baked poses of a model's detail level.
@@ -457,8 +460,32 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
     let moving_groups = moving.len();
     let mut uncarded_models = Vec::new();
     let mut walkers = Vec::new();
+    // Bodies drawn whole, with every mesh of their model (the garages' staff).
+    let mut cast = whole_body::Cast::default();
+    let mut left_out = 0u64;
+    let whole = whole_body::Source {
+        root,
+        metadata: &metadata,
+        library: library.as_ref(),
+        bank: animation_bank.as_ref(),
+    };
     for (group, path_group) in metadata.groups.iter().zip(moving) {
         let group = group.source;
+        if let Ok(templates) = metadata.moving_templates(group)
+            && templates.first().is_some_and(|template| metadata.whole_body(template))
+        {
+            if !whole_body::enabled() {
+                left_out += u64::from(group.count);
+            } else if let Err(error) = cast.walk(&whole, &templates, path_group.actors) {
+                omitted.push(Omitted {
+                    group: path_group.instance_set.to_vec(),
+                    records: group.count,
+                    moving: true,
+                    reason: error.to_string(),
+                });
+            }
+            continue;
+        }
         let model = (|| -> AnyResult<_> {
             let (library, bank) = library
                 .as_ref()
@@ -520,6 +547,20 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
         let [template, ..] = templates.as_slice() else {
             continue;
         };
+        if metadata.whole_body(template) {
+            prepared_skin_groups.insert(index);
+            if !whole_body::enabled() {
+                left_out += u64::from(g.source.count);
+            } else if let Err(error) = cast.stand(&whole, templates, points) {
+                omitted.push(Omitted {
+                    group: g.source.instance_set.to_vec(),
+                    records: g.source.count,
+                    moving: false,
+                    reason: error.to_string(),
+                });
+            }
+            continue;
+        }
         let Some(variant) = template.variants.first() else {
             continue;
         };
@@ -702,6 +743,8 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
     if rows.len() as u64
         + walkers.len() as u64
         + skin_only.len() as u64
+        + cast.len() as u64
+        + left_out
         + flags.as_ref().map_or(0, |flags| flags.rows.len() as u64)
         + omitted.iter().map(|o| u64::from(o.records)).sum::<u64>()
         != u64::from(source.total_instances)
@@ -772,6 +815,7 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
         walkers,
         skin_only,
         flags,
+        cast,
     })
 }
 
@@ -797,7 +841,7 @@ fn standing_actor(
     Ok(near::bake(root, template, metadata, library, bank, near::Motion::Standing)?
         .map(|body| ActorModel::single(body, colours)))
 }
-fn install(app: &mut App, prepared: Prepared) -> AnyResult<()> {
+fn install(app: &mut App, mut prepared: Prepared) -> AnyResult<()> {
     println!(
         "crowd_population_static region={} atlas={} source={} billboards={} unsupported_static={} unsupported_moving={} choice=shared-standing-appearance orientation=camera-facing animation=upper-edge-sway native_rng=false native_lod=false",
         prepared.region,
@@ -833,6 +877,10 @@ fn install(app: &mut App, prepared: Prepared) -> AnyResult<()> {
             o.moving,
             o.reason
         );
+    }
+    let cast = std::mem::take(&mut prepared.cast);
+    if !cast.is_empty() {
+        whole_body::install(app, cast)?;
     }
     if prepared.rows.is_empty() && prepared.walkers.is_empty()
         && prepared.skin_only.is_empty() && prepared.flags.is_none()
@@ -2802,6 +2850,7 @@ mod tests {
             walkers: Vec::new(),
             skin_only: Vec::new(),
             flags: None,
+            cast: whole_body::Cast::default(),
         };
         let mut fallback = spec;
         fallback.card.uv = [0., 0., 1., 1.];

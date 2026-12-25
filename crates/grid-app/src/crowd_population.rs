@@ -518,6 +518,16 @@ impl Prepared<'_, '_, '_, '_> {
         Ok(attr(selector, "prop")?.eq_ignore_ascii_case("None"))
     }
 
+    /// Whether every mesh of the template's model belongs to one body
+    /// (`renderInstancesAreLODs="0"`), rather than being a detail level.
+    pub(super) fn whole_body(&self, template: &Template) -> bool {
+        template.mesh.is_some()
+            && optional(self.definitions, template.definition_element, "skinData", None)
+                .ok()
+                .flatten()
+                .is_some_and(|(_, skin)| attr(skin, "renderInstancesAreLODs").is_ok_and(|value| value == "0"))
+    }
+
     pub(super) fn moving_time_scale(&self, template: &Template) -> Result<f32, Error> {
         let Some((_, name)) = template
             .map_fields

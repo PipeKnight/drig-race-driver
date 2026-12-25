@@ -2498,6 +2498,30 @@ These tests establish causes for selected visible changes in this shot.
 They do not count every defect, establish complete disappearance of a
 person, or validate a new rendering default.
 
+### The original's people turn their heads (row 707)
+
+[D], static reading only; no frame of the original was compared.
+
+- `0x0075DF70` splits the people near the camera into those left and right of
+  the view. The side with more of them sets one direction for the whole
+  crowd (render context +0x40 forward, +0x50 look) and a strength of
+  `clamp(2 (share - 0.5), 0, 1)` (+0x68). Both move a tenth of the way per
+  frame; when the side changes the strength restarts from zero.
+- `0x007551D0` hands them to every person whose map has `hasHeadLook="1"`
+  (visual +0x19C): the standing, leaning and sitting spectators and the
+  standing marshals; not the walkers, not the garages' staff.
+- `0x00754C00` has two ways to use them. With a blend set it turns the angle
+  between the two directions into -1..1 (+0x50, limited to +0x70 a second and
+  scaled by the +0x68 degrees), a mix of left, middle and right clips. All 27
+  installed selectors have `blendset_none`, so this way is never taken.
+- Without one it stores both directions in a look controller (+0x54, vectors
+  +0xA0 and +0xC0). `0x0074F720` evaluates that controller into a second pose
+  and lays it over the clip with weight `0.8 x strength`.
+
+So the effect is visible: heads turn, together and slowly. The port's
+spectators do not do it (backlog row 756).
+The joint the controller turns and its limits were not traced.
+
 ### How the original changes a person into a card
 
 `0x0075DF70` makes the body and card lists from one distance per person

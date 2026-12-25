@@ -125,6 +125,27 @@ This doc covers what draws behind the GRID World menus and the livery designer, 
 - The car's environment cube (docs/CAR_REFLECTIONS.md) is centred on the car that is driven. In the garage nobody drives, so `install_car_reflections` gives it the parked car's place (`parked`). Without a centre the cube chose no scenery and held only the sky, and every panel facing up reflected white. The packed cube of the race tracks (`packed_far.rs`) draws only their source families, not the garage's surfaces, so the garages sample the working cube. [authored] Nothing the cube shows moves here, so it draws one face a frame and, 240 frames after the start, one face every 30 frames, which still takes in what finishes loading late (`GRID_CAR_REFLECTIONS_STILL=0`: a face every frame).
 - Models other than the player's are spawned at their placed position when nothing is driven (`scene_setup.rs`).
 
+## People (row 692)
+
+- [O] Each garage layout has its own `crowd_standing.bin`, the race tracks' format, with standing people and walkers on closed paths:
+
+  | layout | walking | standing |
+  |---|---|---|
+  | garage 1, route 0 | 1 mechanic | 1 at (0.00, 0.13, -6.62) |
+  | garage 1, route 1 | 1 mechanic | 1 at the bench (-1.19, 0.13, 7.67) |
+  | garage 2 | driver, mechanic | 1 standing, 1 seated at the computer |
+  | garage 3, route 0 | 8 | 4 |
+  | garage 3, route 1 | 8 | 5 |
+
+- [O] The original's garage 1 shows a mechanic at the bench on one of two starts because the two starts are the two routes. Only route 1 places its mechanic where the Options camera looks.
+- [O] Six models, `anims/RDGrid_frontend_{mechanic_01..04,driver_01,secretary_01}.pssg`: 75 joints, 13 000 to 17 000 indices, two to four meshes. Their `skinData` has `renderInstancesAreLODs="0"`, so all meshes are drawn together as one body. A spectator's meshes are detail levels.
+- [O] The clips are in `anims/fe_anims.pssg` (58, packets L4 and S4; the `FE_mec_walk_02*` clips also move Bezier helper joints, which carry no skin). The selector's "Player Performance" default draws uniformly from its list; a clip named twice is twice as likely. No garage clip declares a transition, so the next clip starts without a blend (`0x0076CB90`). A selector without `timeScale` walks at 1 (`0x00759B10`).
+- [O] Coat and head are drawn with the racing driver's programs, `character_instanced.cg` `fp_new_body` and `fp_new_head`; glasses and visor with `character_visor_rd4.fx`. The crowd's colour set gives three tints a person.
+- [D] The definitions' `userColour` is parsed (+0x6D), but no reader was found in the crowd module. [I] The colours are used as authored: with a new profile the original's seated mechanic in garage 2 wears the authored yellow. A profile with other team colours was not compared.
+- [D] The original submits people to the sun shadow maps in the garage's shadow mode only (`0x005CD2F8`).
+- Port: `crowd_billboards/whole_body.rs`. The rule is the data flag above, not a garage. Placement, walking paths, colours and the selector are the crowd's; the material is the driver's (`exterior_driver/body`), the skinning is on the GPU, and no pass is added. They stay out of the car's environment cube. On a computer they cast sun shadows in a garage; the phone never does. `GRID_WHOLE_BODY_PEOPLE=0` leaves them out and `GRID_CROWD_SHADOWS=0` stops the casting.
+- Not ported: the random height and width of up to 5 % (`randomHeightScale`), and the head's and visor's reflection of the environment cube (row 757).
+
 ## What the port needs
 
 These steps are shared by all three garages and every car:

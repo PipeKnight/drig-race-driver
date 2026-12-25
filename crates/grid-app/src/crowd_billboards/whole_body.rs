@@ -1,0 +1,720 @@
+//! People whose definition says `renderInstancesAreLODs="0"`: every mesh of
+//! the model is a part of one body (coat, head, glasses), not a detail level.
+//! They are the mechanics, drivers and the secretary of the garages
+//! (docs/GARAGE_WORLD.md "People"). Placement, walking paths, colours and the
+//! clip selector are the crowd's own; the parts use the racing driver's
+//! character material, as the original does (`character_instanced.cg`), and
+//! are skinned on the GPU: a body has about 13 000 indices.
+//!
+//! Clips follow 0x76CB90: when one ends the selector draws the next, which
+//! starts at once without a blend. The draw is a function of the clock, so a
+//! capture repeats. `GRID_WHOLE_BODY_PEOPLE=0` leaves them out (comparisons).
+
+use super::{
+    AnyResult, CrowdClock, Walker, people_cast, population, source_colours,
+};
+use crate::{
+    crowd_selected_clip::{BoundClip, ExplicitClipBinding, select_template},
+    exterior_driver::body,
+    track_surface::{SOURCE_BINORMAL, SOURCE_TANGENT},
+};
+use bevy::{
+    asset::RenderAssetUsages,
+    camera::primitives::Aabb,
+    light::NotShadowCaster,
+    mesh::{
+        Indices, PrimitiveTopology, VertexAttributeValues,
+        skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
+    },
+    prelude::*,
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+};
+use grid_formats::{
+    anim_packet::{Key4, Kind},
+    crowd_placements::{MovingActor, Standing},
+    material, mesh, pssg, scene, texture,
+};
+use grid_tools::crowd_selection::Library;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
+
+/// The bank's clips are declared for this performance; a selector without it
+/// falls to its own default ("Normal Idle").
+const PERFORMANCE: u32 = 2;
+/// Draws tried to recover a selector's list of children, in file order.
+const DRAWS: u32 = 128;
+/// Keys are a thirtieth of a second apart; no clip is shorter.
+const SHORTEST: f64 = 1. / 30.;
+/// How far skin, clothes and helmets stand out from the joints, metres.
+const FLESH: Vec3 = Vec3::splat(0.35);
+
+pub(super) fn enabled() -> bool {
+    crate::dev::var("GRID_WHOLE_BODY_PEOPLE").as_deref() != Ok("0")
+}
+
+struct Joint {
+    name: String,
+    parent: Option<usize>,
+    rotation: Quat,
+    translation: Vec3,
+}
+
+/// The meshes of one shader, merged.
+struct Part {
+    mesh: Mesh,
+    /// Diffuse, normal, gloss and tint mask.
+    maps: [String; 4],
+    /// Glasses and visors carry no tint.
+    tinted: bool,
+    /// The head program's edge colours and falloff map.
+    head: Option<([Vec4; 2], Option<String>)>,
+}
+
+struct Model {
+    joints: Vec<Joint>,
+    skin: Vec<usize>,
+    inverse_bind: Vec<Mat4>,
+    parts: Vec<Part>,
+    textures: BTreeMap<String, Vec<u8>>,
+    /// Single-channel maps the texture reader does not know: size and texels.
+    falloffs: BTreeMap<String, (u32, Vec<u8>)>,
+}
+
+struct Track {
+    joint: usize,
+    rotation: bool,
+    keys: Vec<Key4>,
+}
+
+struct Clip {
+    name: String,
+    tracks: Vec<Track>,
+    start: f32,
+    seconds: f64,
+    /// Where its joints reach in the body's frame; a clip may walk away and back.
+    reach: (Vec3, Vec3),
+}
+
+#[derive(Clone)]
+enum Place {
+    Standing(Vec3, Quat),
+    Walking(usize),
+}
+
+struct Person {
+    model: usize,
+    colours: [Vec4; 3],
+    /// The selector's children in file order: a clip named twice is twice as likely.
+    clips: Vec<usize>,
+    place: Place,
+    seed: u32,
+}
+
+#[derive(Default, Resource)]
+pub(super) struct Cast {
+    models: Vec<Model>,
+    clips: Vec<Clip>,
+    walkers: Vec<Walker>,
+    people: Vec<Person>,
+    known_models: BTreeMap<String, usize>,
+    known_clips: BTreeMap<(usize, String), usize>,
+}
+
+/// What [`Cast::add`] reads clips with.
+pub(super) struct Source<'r, 'm, 'p, 'layout, 'd, 'def, 'lib, 'tree> {
+    pub root: &'r Path,
+    pub metadata: &'m population::Prepared<'p, 'layout, 'd, 'def>,
+    pub library: Option<&'r Library<'lib>>,
+    pub bank: Option<&'r pssg::Tree<'tree>>,
+}
+
+impl Cast {
+    pub(super) fn is_empty(&self) -> bool {
+        self.people.is_empty()
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.people.len()
+    }
+
+    /// The box the person is culled by, whatever clip plays.
+    fn bounds(&self, person: &Person) -> (Vec3, Vec3) {
+        let (low, high) = person.clips.iter().map(|&clip| self.clips[clip].reach)
+            .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |a, b| (a.0.min(b.0), a.1.max(b.1)));
+        (low - FLESH, high + FLESH)
+    }
+
+    pub(super) fn stand(
+        &mut self,
+        source: &Source<'_, '_, '_, '_, '_, '_, '_, '_>,
+        templates: &[population::Template],
+        points: &[Standing],
+    ) -> AnyResult<()> {
+        let bodies = self.bodies(source, templates)?;
+        for (point, (model, colours, clips)) in points.iter().zip(bodies.iter().cycle()) {
+            // The saved two-vector represents actor local X in world XZ.
+            let [x, z] = point.orientation_pair;
+            let place = Place::Standing(Vec3::from_array(point.position), Quat::from_rotation_y((-z).atan2(x)));
+            self.push(*model, *colours, clips.clone(), place);
+        }
+        Ok(())
+    }
+
+    pub(super) fn walk(
+        &mut self,
+        source: &Source<'_, '_, '_, '_, '_, '_, '_, '_>,
+        templates: &[population::Template],
+        paths: Vec<MovingActor>,
+    ) -> AnyResult<()> {
+        let bodies = self.bodies(source, templates)?;
+        // 0x759B10: a selector without a `timeScale` walks its path at 1.
+        let rate = source.metadata.moving_time_scale(&templates[0]).unwrap_or(1.);
+        for (path, (model, colours, clips)) in paths.into_iter().zip(bodies.iter().cycle()) {
+            let place = Place::Walking(self.walkers.len());
+            self.walkers.push(Walker::new(path, *model, rate));
+            self.push(*model, *colours, clips.clone(), place);
+        }
+        Ok(())
+    }
+
+    fn push(&mut self, model: usize, colours: [Vec4; 3], clips: Vec<usize>, place: Place) {
+        let seed = (self.people.len() as u32 + 1).wrapping_mul(0x9e37_79b9);
+        self.people.push(Person { model, colours, clips, place, seed });
+    }
+
+    #[allow(clippy::type_complexity)] // One body per template: model, colours, clips.
+    fn bodies(
+        &mut self,
+        source: &Source<'_, '_, '_, '_, '_, '_, '_, '_>,
+        templates: &[population::Template],
+    ) -> AnyResult<Vec<(usize, [Vec4; 3], Vec<usize>)>> {
+        if templates.is_empty() {
+            return Err("no person in the group".into());
+        }
+        templates.iter().map(|template| {
+            let colours = source_colours(template.variants.first().ok_or("person without colours")?)?;
+            let model = self.model(source.root, template)?;
+            Ok((model, colours, self.selected(source, template, model)?))
+        }).collect()
+    }
+
+    fn model(&mut self, root: &Path, template: &population::Template) -> AnyResult<usize> {
+        let path = &template.mesh.as_ref().ok_or("person without a model")?.relative_path;
+        if let Some(&known) = self.known_models.get(path) {
+            return Ok(known);
+        }
+        let bytes = grid_formats::game_fs::read(grid_tools::install::resolve_case(root, path))?;
+        self.models.push(read_model(&pssg::read_tree(&bytes)?)?);
+        self.known_models.insert(path.clone(), self.models.len() - 1);
+        Ok(self.models.len() - 1)
+    }
+
+    /// The clips the template's selector can draw.
+    fn selected(
+        &mut self,
+        source: &Source<'_, '_, '_, '_, '_, '_, '_, '_>,
+        template: &population::Template,
+        model: usize,
+    ) -> AnyResult<Vec<usize>> {
+        let (library, bank) = source.library.zip(source.bank).ok_or("missing animation library")?;
+        let mut drawn = Vec::new();
+        for draw in 0..DRAWS {
+            let Some(selected) = select_template(source.metadata, template, library, Some(PERFORMANCE), &mut || draw)? else {
+                return Err("selector draws no clip".into());
+            };
+            let name = selected.candidate.raw_name;
+            let key = (model, name.to_owned());
+            if let Some(&known) = self.known_clips.get(&key) {
+                drawn.push(known);
+                continue;
+            }
+            let binding = ExplicitClipBinding { raw_ordinal: selected.raw_ordinal, clip_id: name.as_bytes() };
+            let bound = BoundClip::read_skeleton(&selected, binding, bank, true)?;
+            let (start, end) = bound.key_range()?;
+            let joints = &self.models[model].joints;
+            let tracks: Vec<_> = (bound.into_tracks().into_iter())
+                .filter_map(|(target, kind, keys)| {
+                    let joint = joints.iter().position(|j| j.name == target)?;
+                    Some(Track { joint, rotation: kind == Kind::S4, keys })
+                })
+                .collect();
+            if tracks.is_empty() {
+                return Err(format!("clip {name} moves no joint of the model").into());
+            }
+            drawn.push(self.clips.len());
+            self.known_clips.insert(key, self.clips.len());
+            let mut clip = Clip {
+                name: name.to_owned(), tracks, start,
+                seconds: f64::from(end - start).max(SHORTEST),
+                reach: (Vec3::INFINITY, Vec3::NEG_INFINITY),
+            };
+            clip.reach = self.models[model].reach(&clip);
+            self.clips.push(clip);
+        }
+        drawn.truncate(cycle_length(&drawn));
+        Ok(drawn)
+    }
+}
+
+/// The length of the list a sequence of consecutive draws goes round.
+fn cycle_length(drawn: &[usize]) -> usize {
+    (1..drawn.len())
+        .find(|&n| drawn.iter().zip(&drawn[n..]).all(|(a, b)| a == b))
+        .unwrap_or(drawn.len())
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn read_model(tree: &pssg::Tree<'_>) -> AnyResult<Model> {
+    let mut joints: Vec<Joint> = Vec::new();
+    let mut index = BTreeMap::new();
+    for i in (0..tree.nodes.len()).filter(|&i| matches!(tree.name(i), b"ROOTNODE" | b"NODE" | b"JOINTNODE")) {
+        let parent = tree.nodes[i].parent.and_then(|p| index.get(&p).copied());
+        let (_, rotation, translation) = Mat4::from_cols_array(&scene::matrix(tree, i)?).to_scale_rotation_translation();
+        index.insert(i, joints.len());
+        joints.push(Joint { name: text(tree.string(i, b"id")?), parent, rotation, translation });
+    }
+    let nodes: Vec<_> = (0..tree.nodes.len()).filter(|&i| tree.name(i) == b"SKINNODE").collect();
+    let &[skin] = nodes.as_slice() else {
+        return Err("expected one skin in a person".into());
+    };
+    let meshes = mesh::read_object_meshes(tree)?;
+    let skin = scene::read_skin(tree, &meshes, tree.string(skin, b"id")?)?;
+    let constants = material::read_constants(tree)?;
+    let bindings = material::read_texture_bindings(tree)?;
+    let map = |shader: &[u8], sampler: &[u8]| {
+        (bindings.iter()).find(|b| b.shader == shader && b.sampler == sampler && b.container.is_none()).map(|b| b.texture)
+    };
+    let mut by_shader: BTreeMap<&[u8], Vec<usize>> = BTreeMap::new();
+    for &(_, shader, source) in &skin.instances {
+        by_shader.entry(shader).or_default().push(source);
+    }
+    let mut parts = Vec::new();
+    let mut needed = BTreeSet::new();
+    let mut falloffs = BTreeMap::new();
+    for (shader, sources) in by_shader {
+        let constants = constants.iter().find(|c| c.shader == shader).ok_or("person's shader without constants")?;
+        let (head, tinted) = match constants.group {
+            b"character_body_rd4.fx" => (None, true),
+            b"character_head_rd4.fx" => {
+                let falloff = map(shader, b"TSubSurfaceFallofMap");
+                // An unbound map reads black: no scattering.
+                let colour = |name: &[u8]| match (falloff, constants.values.get(name).map(Vec::as_slice)) {
+                    (Some(_), Some(&[r, g, b, ..])) => Vec4::new(r, g, b, 0.),
+                    _ => Vec4::ZERO,
+                };
+                if let Some(id) = falloff {
+                    falloffs.insert(text(id), read_single_channel(tree, id)?);
+                }
+                (Some(([colour(b"EdgePaleColour"), colour(b"EdgeDarkColour")], falloff.map(text))), true)
+            }
+            b"character_visor_rd4.fx" => (None, false),
+            other => return Err(format!("unknown person shader {}", text(other)).into()),
+        };
+        let diffuse = map(shader, b"TDiffuseAlphaMap").ok_or("person without a diffuse map")?;
+        let maps = [
+            diffuse,
+            map(shader, b"TNormalMap").ok_or("person without a normal map")?,
+            map(shader, b"TSpecularMap").ok_or("person without a gloss map")?,
+            map(shader, b"TTintColourMask").unwrap_or(diffuse),
+        ];
+        needed.extend(maps);
+        let sources: Vec<_> = sources.into_iter().map(|i| &meshes[i]).collect();
+        parts.push(Part { mesh: merged(&sources)?, maps: maps.map(text), tinted, head });
+    }
+    let needed: Vec<_> = needed.into_iter().collect();
+    let textures = (texture::read_named(tree, &needed)?.into_iter())
+        .map(|t| (text(t.id), t.validated_dds().0))
+        .collect();
+    Ok(Model {
+        skin: skin.joints.iter().map(|j| index.get(j).copied().ok_or("skin joint outside the skeleton")).collect::<Result<_, _>>()?,
+        inverse_bind: skin.inverse_bind.iter().map(Mat4::from_cols_array).collect(),
+        joints,
+        parts,
+        textures,
+        falloffs,
+    })
+}
+
+/// The first level of an uncompressed one-byte texture (`u8`).
+fn read_single_channel(tree: &pssg::Tree<'_>, id: &[u8]) -> AnyResult<(u32, Vec<u8>)> {
+    let node = (0..tree.nodes.len())
+        .find(|&i| tree.name(i) == b"TEXTURE" && tree.string(i, b"id").ok() == Some(id))
+        .ok_or("falloff map absent")?;
+    if tree.string(node, b"texelFormat")? != b"u8" {
+        return Err("falloff map is not one byte a texel".into());
+    }
+    let (width, height) = (tree.integer(node, b"width")?, tree.integer(node, b"height")?);
+    if width != height || !(1..=1024).contains(&width) {
+        return Err("falloff map size".into());
+    }
+    let mut stack = tree.nodes[node].children.clone();
+    while let Some(i) = stack.pop() {
+        if tree.name(i) == b"TEXTUREIMAGEBLOCKDATA" {
+            let texels = tree.nodes[i].data.and_then(|d| d.get(..(width * height) as usize)).ok_or("falloff map is short")?;
+            return Ok((width, texels.to_vec()));
+        }
+        stack.extend(&tree.nodes[i].children);
+    }
+    Err("falloff map without texels".into())
+}
+
+fn merged(sources: &[&mesh::Mesh<'_>]) -> AnyResult<Mesh> {
+    let finite = |v: &[f32; 3]| if v.iter().all(|x| x.is_finite()) { *v } else { [0.; 3] };
+    let (mut p, mut n, mut t, mut b, mut uv) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut joints, mut weights, mut indices) = (Vec::new(), Vec::new(), Vec::new());
+    for source in sources {
+        let count = source.positions.len();
+        let (bound, weight) = source.skin_weights.as_ref().ok_or("person's mesh without joints")?;
+        if [source.normals.len(), source.tangents.len(), source.binormals.len(), source.texcoords.len(), bound.len(), weight.len()]
+            .iter().any(|&len| len != count)
+        {
+            return Err("person's mesh streams differ in length".into());
+        }
+        let first = p.len() as u32;
+        p.extend_from_slice(&source.positions);
+        n.extend(source.normals.iter().map(finite));
+        t.extend(source.tangents.iter().map(finite));
+        b.extend(source.binormals.iter().map(finite));
+        uv.extend_from_slice(&source.texcoords);
+        joints.extend(bound.iter().map(|j| j.map(u16::from)));
+        weights.extend_from_slice(weight);
+        indices.extend(source.indices.iter().map(|&i| first + u32::from(i)));
+    }
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, p);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, n);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_JOINT_INDEX, VertexAttributeValues::Uint16x4(joints));
+    mesh.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, weights);
+    mesh.insert_attribute(SOURCE_TANGENT, t);
+    mesh.insert_attribute(SOURCE_BINORMAL, b);
+    mesh.insert_indices(Indices::U32(indices));
+    Ok(mesh)
+}
+
+impl Track {
+    fn sample(&self, at: f32) -> Vec4 {
+        let after = self.keys.partition_point(|key| key.time <= at);
+        let value = |i: usize| Vec4::from_array(self.keys[i].value);
+        if after == 0 {
+            return value(0);
+        }
+        if after == self.keys.len() {
+            return value(after - 1);
+        }
+        let (a, b) = (self.keys[after - 1], self.keys[after]);
+        let step = (at - a.time) / (b.time - a.time);
+        // Keys are a thirtieth apart: a straight line stands for the arc.
+        let to = if self.rotation && value(after - 1).dot(value(after)) < 0. { -value(after) } else { value(after) };
+        value(after - 1).lerp(to, step)
+    }
+}
+
+impl Model {
+    /// The box round the skin's joints over the whole clip, ten poses a second.
+    fn reach(&self, clip: &Clip) -> (Vec3, Vec3) {
+        let steps = (clip.seconds * 10.).ceil().max(1.) as u32;
+        (0..=steps).fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |bounds, step| {
+            let pose = self.pose(clip, clip.seconds * f64::from(step) / f64::from(steps));
+            self.skin.iter().fold(bounds, |(low, high), &joint| {
+                let at = pose[joint].w_axis.truncate();
+                (low.min(at), high.max(at))
+            })
+        })
+    }
+
+    /// Each skeleton node in the body's frame, `seconds` into the clip.
+    fn pose(&self, clip: &Clip, seconds: f64) -> Vec<Mat4> {
+        let mut local: Vec<_> = self.joints.iter().map(|j| (j.rotation, j.translation)).collect();
+        let at = clip.start + seconds as f32;
+        for track in &clip.tracks {
+            let value = track.sample(at);
+            if track.rotation {
+                local[track.joint].0 = Quat::from_vec4(value).normalize();
+            } else {
+                local[track.joint].1 = value.truncate();
+            }
+        }
+        let mut world: Vec<Mat4> = Vec::with_capacity(local.len());
+        for (joint, (rotation, translation)) in self.joints.iter().zip(local) {
+            let own = Mat4::from_rotation_translation(rotation, translation);
+            world.push(joint.parent.map_or(own, |p| world[p] * own));
+        }
+        world
+    }
+}
+
+/// Which clip a person plays, and since when.
+#[derive(Clone, Copy)]
+struct Playing {
+    random: u32,
+    choice: usize,
+    since: f64,
+}
+
+impl Playing {
+    fn new(seed: u32, choices: usize) -> Self {
+        let mut playing = Self { random: seed, choice: 0, since: 0. };
+        playing.draw(choices);
+        playing
+    }
+
+    fn draw(&mut self, choices: usize) {
+        self.random = self.random.wrapping_mul(214_013).wrapping_add(2_531_011);
+        self.choice = ((self.random >> 16) & 0x7fff) as usize % choices;
+    }
+
+    /// Moves on to `now`; the same `now` always gives the same clip.
+    fn follow(&mut self, seed: u32, now: f64, lengths: &[f64]) {
+        if now < self.since {
+            *self = Self::new(seed, lengths.len());
+        }
+        while now >= self.since + lengths[self.choice] {
+            self.since += lengths[self.choice];
+            self.draw(lengths.len());
+        }
+    }
+}
+
+/// A model's meshes, one a part, and its bind pose.
+type Uploaded = (Vec<Handle<Mesh>>, Handle<SkinnedMeshInverseBindposes>);
+
+struct Figure {
+    root: Entity,
+    parts: Vec<Entity>,
+    joints: Vec<Entity>,
+    playing: Playing,
+    lengths: Vec<f64>,
+}
+
+#[derive(Resource)]
+struct Figures(Vec<Figure>);
+
+pub(super) fn install(app: &mut App, cast: Cast) -> AnyResult<()> {
+    body::install(app)?;
+    println!(
+        "crowd_whole_body people={} walking={} models={} clips={} parts={}",
+        cast.people.len(), cast.walkers.len(), cast.models.len(), cast.clips.len(),
+        cast.people.iter().map(|p| cast.models[p.model].parts.len()).sum::<usize>(),
+    );
+    for clip in &cast.clips {
+        println!("crowd_whole_body clip={} tracks={} seconds={:.2}", clip.name, clip.tracks.len(), clip.seconds);
+    }
+    app.insert_resource(cast)
+        .add_systems(PostStartup, spawn)
+        .add_systems(Update, animate.run_if(bevy::ecs::schedule::common_conditions::resource_exists::<Figures>));
+    Ok(())
+}
+
+/// Whether they throw sun shadows. The original submits its people to the
+/// shadow maps in the garage's shadow mode (0x5CD2F8) and nowhere else;
+/// elsewhere they follow the spectators' rule.
+fn cast_shadows(settings: &crate::graphics::Settings) -> bool {
+    let phone = cfg!(target_os = "android") || crate::mobile::enabled();
+    people_cast(settings.shadow_quality)
+        || settings.garage && !phone && crate::dev::var("GRID_CROWD_SHADOWS").as_deref() != Ok("0")
+}
+
+#[allow(clippy::too_many_arguments)] // Explicit Bevy resource ownership.
+fn spawn(
+    mut commands: Commands,
+    cast: Res<Cast>,
+    settings: Res<crate::graphics::Settings>,
+    light: Option<Res<body::Scene>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<body::Material>>,
+    mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
+) {
+    // Without the scene's light the character material would draw them black.
+    if light.is_none() {
+        warn!("whole-body people skipped: no character light in this scene");
+        return;
+    }
+    let shadows = cast_shadows(&settings);
+    let mut shared: Vec<Option<Uploaded>> = Vec::new();
+    shared.resize_with(cast.models.len(), || None);
+    let mut bound_images: Vec<BTreeMap<String, Handle<Image>>> = vec![BTreeMap::new(); cast.models.len()];
+    let mut figures = Vec::new();
+    for (number, person) in cast.people.iter().enumerate() {
+        let model = &cast.models[person.model];
+        let (parts, inverse) = shared[person.model].get_or_insert_with(|| (
+            model.parts.iter().map(|part| meshes.add(part.mesh.clone())).collect(),
+            bindposes.add(SkinnedMeshInverseBindposes::from(model.inverse_bind.clone())),
+        ));
+        let textures = &mut bound_images[person.model];
+        let root = commands.spawn((Name::new(format!("person/{number}")), Transform::default(), Visibility::default())).id();
+        let joints: Vec<_> = model.skin.iter()
+            .map(|_| commands.spawn((Transform::default(), ChildOf(root))).id())
+            .collect();
+        let bounds = cast.bounds(person);
+        let bounds = Aabb::from_min_max(bounds.0, bounds.1);
+        let mut entities = Vec::new();
+        for (part, mesh) in model.parts.iter().zip(parts.iter()) {
+            let head = part.head.as_ref().map(|(edges, falloff)| body::Head {
+                edges: *edges,
+                falloff: falloff.as_ref().map_or_else(Handle::default, |id| {
+                    textures.entry(id.clone()).or_insert_with(|| {
+                        let (size, texels) = &model.falloffs[id];
+                        images.add(Image::new(
+                            Extent3d { width: *size, height: *size, depth_or_array_layers: 1 },
+                            TextureDimension::D2, texels.clone(), TextureFormat::R8Unorm,
+                            RenderAssetUsages::RENDER_WORLD,
+                        ))
+                    }).clone()
+                }),
+            });
+            let tints = if part.tinted { person.colours } else { [Vec4::ONE; 3] };
+            let Some(material) = body::prepare_character(
+                &model.textures, &part.maps, tints, head, &mut images, textures, &mut materials,
+            ) else {
+                warn!("person/{number}: a texture did not decode");
+                continue;
+            };
+            let mut entity = commands.spawn((
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(material),
+                SkinnedMesh { inverse_bindposes: inverse.clone(), joints: joints.clone() },
+                // The bind pose's bounds do not follow the clip.
+                bounds,
+                Transform::default(),
+                Visibility::Inherited,
+                ChildOf(root),
+                crate::source_trees::NoEnvPass,
+            ));
+            if !shadows {
+                entity.insert(NotShadowCaster);
+            }
+            entities.push(entity.id());
+        }
+        let lengths: Vec<_> = person.clips.iter().map(|&clip| cast.clips[clip].seconds).collect();
+        figures.push(Figure { root, parts: entities, joints, playing: Playing::new(person.seed, lengths.len()), lengths });
+    }
+    println!("crowd_whole_body event=spawn people={} shadows={shadows}", figures.len());
+    commands.insert_resource(Figures(figures));
+}
+
+/// Places everyone and poses those a view draws.
+#[allow(clippy::too_many_arguments)] // Explicit Bevy resource ownership.
+fn animate(
+    cast: Res<Cast>,
+    clock: Option<Res<CrowdClock>>,
+    driving: Option<Res<crate::Driving>>,
+    time: Res<Time>,
+    mut figures: ResMut<Figures>,
+    seen: Query<&ViewVisibility>,
+    mut transforms: Query<&mut Transform>,
+    mut posed: Local<bool>,
+) {
+    // A race's people follow its clock (and its replays'); a garage has none.
+    let now = (driving.and(clock)).map_or_else(|| time.elapsed_secs_f64(), |clock| clock.seconds);
+    for (figure, person) in figures.0.iter_mut().zip(&cast.people) {
+        let place = match person.place {
+            Place::Standing(position, yaw) => Transform::from_translation(position).with_rotation(yaw),
+            Place::Walking(walker) => {
+                let (position, degrees) = cast.walkers[walker].pose(now);
+                Transform::from_translation(position).with_rotation(Quat::from_rotation_y(degrees.to_radians()))
+            }
+        };
+        if let Ok(mut root) = transforms.get_mut(figure.root) {
+            root.set_if_neq(place);
+        }
+        if *posed && !figure.parts.iter().any(|&part| seen.get(part).is_ok_and(|v| v.get())) {
+            continue;
+        }
+        figure.playing.follow(person.seed, now, &figure.lengths);
+        let model = &cast.models[person.model];
+        let clip = &cast.clips[person.clips[figure.playing.choice]];
+        let pose = model.pose(clip, now - figure.playing.since);
+        for (&entity, &joint) in figure.joints.iter().zip(&model.skin) {
+            if let Ok(mut transform) = transforms.get_mut(entity) {
+                *transform = Transform::from_matrix(pose[joint]);
+            }
+        }
+    }
+    *posed = true;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_selectors_list_is_recovered_with_its_repeats() {
+        let list = [4, 4, 5, 4, 4, 6, 4];
+        let drawn: Vec<_> = (0..DRAWS as usize).map(|i| list[i % list.len()]).collect();
+        assert_eq!(cycle_length(&drawn), list.len());
+        assert_eq!(cycle_length(&[3; 128]), 1);
+        assert_eq!(cycle_length(&[0, 1, 2]), 3);
+    }
+
+    #[test]
+    fn the_clock_alone_decides_the_clip() {
+        let lengths = [3.6, 10., 2.];
+        let seed = 77;
+        let mut straight = Playing::new(seed, 3);
+        straight.follow(seed, 500., &lengths);
+        let mut stepped = Playing::new(seed, 3);
+        for frame in 0..=5000 {
+            stepped.follow(seed, f64::from(frame) / 10., &lengths);
+            assert!((0. ..lengths[stepped.choice]).contains(&(f64::from(frame) / 10. - stepped.since)));
+        }
+        assert_eq!((straight.choice, straight.since), (stepped.choice, stepped.since));
+        straight.follow(seed, 0.5, &lengths);
+        let first = Playing::new(seed, 3);
+        assert_eq!((straight.choice, straight.since), (first.choice, first.since));
+    }
+
+    /// Every installed garage's people: read, posed on the floor and within
+    /// the bounds they are culled by.
+    #[test]
+    #[ignore = "needs GRID_GAME_ROOT"]
+    fn installed_garages_have_their_people() {
+        let root = std::path::PathBuf::from(std::env::var("GRID_GAME_ROOT").expect("GRID_GAME_ROOT"));
+        let mut outside = Vec::new();
+        for (track, route, walking, standing) in [
+            ("garage_01", 0, 1, 1), ("garage_01", 1, 1, 1), ("garage_02", 0, 2, 2),
+            ("garage_03", 0, 8, 4), ("garage_03", 1, 8, 5),
+        ] {
+            let route = grid_tools::route::Route::new(&format!("tracks/frontend/{track}/route_{route}")).unwrap();
+            let prepared = super::super::prepare(&root, &route).unwrap();
+            let cast = &prepared.cast;
+            assert_eq!((cast.walkers.len(), cast.people.len()), (walking, walking + standing), "{}", route.path());
+            for person in &cast.people {
+                let model = &cast.models[person.model];
+                let bounds = cast.bounds(person);
+                for clip in std::collections::BTreeSet::from_iter(person.clips.iter().copied()) {
+                    let clip = &cast.clips[clip];
+                    let (mut low, mut high) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
+                    for step in 0..4 {
+                        let pose = model.pose(clip, clip.seconds * f64::from(step) / 4.);
+                        let palette: Vec<_> = model.skin.iter().zip(&model.inverse_bind).map(|(&j, m)| pose[j] * *m).collect();
+                        for part in &model.parts {
+                            let at = |id| part.mesh.attribute(id).unwrap();
+                            let (Some(p), VertexAttributeValues::Uint16x4(j), VertexAttributeValues::Float32x4(w)) = (
+                                at(Mesh::ATTRIBUTE_POSITION).as_float3(), at(Mesh::ATTRIBUTE_JOINT_INDEX), at(Mesh::ATTRIBUTE_JOINT_WEIGHT),
+                            ) else { panic!("streams") };
+                            for ((p, j), w) in p.iter().zip(j).zip(w) {
+                                let q: Vec3 = j.iter().zip(w).map(|(&j, &w)| w * palette[usize::from(j)].transform_point3(Vec3::from_array(*p))).sum();
+                                (low, high) = (low.min(q), high.max(q));
+                            }
+                        }
+                    }
+                    println!("{} {} low={low:.2} high={high:.2}", route.path(), clip.name);
+                    if !(low.cmpge(bounds.0).all() && high.cmple(bounds.1).all() && low.y > -0.1 && high.y < 2.1) {
+                        outside.push(format!("{} low={low:.2} high={high:.2}", clip.name));
+                    }
+                }
+            }
+        }
+        assert!(outside.is_empty(), "{outside:#?}");
+    }
+}
