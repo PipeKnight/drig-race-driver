@@ -1863,7 +1863,7 @@ fn layout_textures(layouts: &[Layout], bundle: &pssg::Tree<'_>) -> Result<HashMa
     Ok(images)
 }
 
-fn bundle_image(bundle: &pssg::Tree<'_>, texture: &texture::Texture<'_>) -> Result<Image, String> {
+pub(crate) fn bundle_image(bundle: &pssg::Tree<'_>, texture: &texture::Texture<'_>) -> Result<Image, String> {
     let wrap = texture::wrap(bundle, texture.id).unwrap_or([texture::Wrap::Repeat; 2]);
     let (dds, _) = texture.validated_dds();
     crate::texture_upload::image_linear_ui(&dds, osd_scene::sampler(wrap), RenderAssetUsages::RENDER_WORLD)
@@ -2101,6 +2101,7 @@ pub(crate) fn install_loading_boards(
                     }
                     let handle = world.resource_mut::<Assets<Fe3dMaterial>>().add(Fe3dMaterial {
                         cull_back_faces: false,
+                        solid: false,
                         sort_bias: layer,
                         reflection: reflection.clone(),
                         dirt: texture(&m.dirt),
@@ -2491,6 +2492,8 @@ struct Live {
     window_size: UVec2,
     size: UVec2,
     overlay: FrameOverlay,
+    /// The room between the touch buttons the board was fitted into.
+    room: Option<(f32, f32)>,
     /// The board the entities were last set up for.
     board: Option<Board>,
     /// The event the drawn screen plays and how long it has run.
@@ -2589,6 +2592,7 @@ fn spawn(
         .map(|m| {
             let authored = Fe3dMaterial {
                 cull_back_faces: false,
+                solid: false,
                 sort_bias: if m.backdrop { f32::NEG_INFINITY } else { 0. },
                 reflection: if m.sharp { sharp.clone() } else { soft.clone() },
                 dirt: texture(&m.dirt),
@@ -2760,6 +2764,7 @@ fn spawn(
         window_size: UVec2::ZERO,
         size: UVec2::ZERO,
         overlay: FrameOverlay::Fitted,
+        room: None,
         board: None,
         play: None,
     });
@@ -2992,6 +2997,36 @@ fn board_fov(screen: Screen, vertical_fov: f32, aspect: f32) -> f32 {
     }
 }
 
+/// Half the width of a screen's board in heights of its picture, and its
+/// centre in widths [M, the port at 2400x1080]; both with a little room.
+/// The statistics were not measured and take the scoreboard's.
+fn board_half(screen: Screen) -> (f32, f32) {
+    match screen {
+        Screen::Results => (0.667, 0.51),
+        Screen::DriftScoreboard | Screen::Stats => (0.765, 0.51),
+    }
+}
+
+/// Where a screen's picture stands, in shares of the window (left, top, width,
+/// height): in the middle, or with its board between the touch buttons.
+/// AUTHORED, the original has no touch buttons.
+fn picture_place(screen: Screen, picture: UVec2, window: UVec2, room: Option<(f32, f32)>) -> [f32; 4] {
+    let share = picture.as_vec2() / window.as_vec2();
+    let middle = |s: Vec2| (Vec2::ONE - s) * 0.5;
+    let Some((from, to)) = room else {
+        let at = middle(share);
+        return [at.x, at.y, share.x, share.y];
+    };
+    let (half, centre) = board_half(screen);
+    let aspect = picture.x as f32 / picture.y as f32;
+    // `board_fov` keeps the scoreboard's width on a narrower window.
+    let half = half / if screen == Screen::DriftScoreboard { aspect.max(16. / 10.) } else { aspect };
+    let share = share * ((to - from) / (2. * half * share.x)).min(1.);
+    let at = middle(share);
+    let left = at.x.min(to - (centre + half) * share.x).max(from - (centre - half) * share.x);
+    [left, at.y, share.x, share.y]
+}
+
 /// Composite Results at its fitted size. Other post-race screens use their
 /// existing full-window view.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -2999,6 +3034,7 @@ fn resize(
     live: Option<ResMut<Live>>,
     post: Res<crate::post_race::PostRace>,
     replay: Option<Res<crate::replay::Replay>>,
+    touch: Option<Res<crate::touch_controls::Mobile>>,
     viewer: Query<&Camera, (With<crate::ViewerCamera>, Without<ResultsCamera>)>,
     ui: Query<&Camera, (With<IsDefaultUiCamera>, Without<ResultsCamera>)>,
     mut images: ResMut<Assets<Image>>,
@@ -3026,18 +3062,20 @@ fn resize(
     } else {
         FrameOverlay::Fitted
     };
-    if window_size == live.window_size && size == live.size && overlay == live.overlay {
+    let screen = live.board.as_ref().map_or(Screen::Results, |board| board.screen);
+    let room = touch.and_then(|touch| touch.menu_room());
+    let place = picture_place(screen, size, window_size, room).map(|share| percent(100. * share));
+    let placed = nodes.get(live.nodes[1]).is_ok_and(|(node, ..)| [node.left, node.top, node.width, node.height] == place);
+    if window_size == live.window_size && size == live.size && overlay == live.overlay && room == live.room && placed {
         return;
     }
     live.window_size = window_size;
+    live.room = room;
     live.overlay = overlay;
     let scale = 100. * size.as_vec2() / window_size.as_vec2();
     let margin = (Vec2::splat(100.) - scale) * 0.5;
     if let Ok((mut node, ..)) = nodes.get_mut(live.nodes[1]) {
-        node.left = percent(margin.x);
-        node.top = percent(margin.y);
-        node.width = percent(scale.x);
-        node.height = percent(scale.y);
+        [node.left, node.top, node.width, node.height] = place;
     }
     let (matte, dim_top, dim_bottom) = match overlay {
         FrameOverlay::OrdinaryResults => {
@@ -3096,7 +3134,11 @@ fn resize(
 }
 
 /// No sun shadow cascades for the art camera (it draws unlit materials).
-fn drop_sun_cascades(art: Query<Entity, With<ResultsCamera>>, mut lights: Query<&mut Cascades>) {
+#[allow(clippy::type_complexity)]
+fn drop_sun_cascades(
+    art: Query<Entity, Or<(With<ResultsCamera>, With<crate::metal_letters::LettersCamera>)>>,
+    mut lights: Query<&mut Cascades>,
+) {
     for camera in &art {
         for mut cascades in &mut lights {
             if cascades.cascades.contains_key(&camera) {
@@ -3109,6 +3151,27 @@ fn drop_sun_cascades(art: Query<Entity, With<ResultsCamera>>, mut lights: Query<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// On a phone the arrow button lay over CONTINUE and the last statistic.
+    #[test]
+    fn a_board_stands_between_the_touch_buttons() {
+        let room = (0.25, 0.88);
+        for window in [UVec2::new(2400, 1080), UVec2::new(1920, 1080), UVec2::new(1280, 800), UVec2::new(1024, 768)] {
+            for screen in SCREENS {
+                let picture = if screen == Screen::Results { results_frame(window) } else { window };
+                let [left, top, width, height] = picture_place(screen, picture, window, None);
+                assert!((2. * left + width - 1.).abs() < 1e-5 && (2. * top + height - 1.).abs() < 1e-5);
+                let [left, _, width, height] = picture_place(screen, picture, window, Some(room));
+                let (half, centre) = board_half(screen);
+                let aspect = picture.x as f32 / picture.y as f32;
+                let half = half / if screen == Screen::DriftScoreboard { aspect.max(1.6) } else { aspect };
+                let (from, to) = (left + (centre - half) * width, left + (centre + half) * width);
+                assert!(from > room.0 - 1e-4 && to < room.1 + 1e-4, "{screen:?} {window}: {from} {to}");
+                let shape = width / height * window.x as f32 / window.y as f32;
+                assert!((shape - aspect).abs() < 1e-3, "{screen:?} {window}: stretched to {shape}");
+            }
+        }
+    }
 
     #[test]
     fn ordinary_results_bands_match_the_reference_window() {

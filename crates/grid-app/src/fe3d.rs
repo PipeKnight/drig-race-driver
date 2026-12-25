@@ -248,6 +248,10 @@ impl Lights {
             d3dir: d3dir.extend(0.),
             d3col: rgb(self.d3_colour).extend(0.),
             glowdirtpattern: Vec4::new(self.g_variance * pulse + self.g_level, self.dirt, self.pattern, 0.),
+            grade: Vec4::ZERO,
+            grade_tint: Vec4::ZERO,
+            letters: Vec4::ZERO,
+            turn: Quat::IDENTITY.into(),
         }
     }
 }
@@ -441,6 +445,18 @@ pub struct Constants {
     pub d3dir: Vec4,
     pub d3col: Vec4,
     pub glowdirtpattern: Vec4,
+    /// The race's colour balance (`fe3d.wgsl` `graded`): contrast,
+    /// brightness, colour, exposure (0: none).
+    pub grade: Vec4,
+    /// Its tint.
+    pub grade_tint: Vec4,
+    /// x: 1 for a reflection cube with linear light (the race's own,
+    /// `car_reflections::SceneryEnvironment`), 0 for the raw texels of a file.
+    /// y: 1 for letters, which see only the corner of the dirt map.
+    pub letters: Vec4,
+    /// How the race camera is turned (a quaternion): the pause menu stands in
+    /// the race's world before it and mirrors what is there.
+    pub turn: Vec4,
 }
 
 // ------------------------------------------------------------------ material
@@ -505,11 +521,17 @@ pub fn values(m: &osd::Material) -> Option<Values> {
 
 /// One front-end material instance.
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
-#[bind_group_data(bool)]
+#[bind_group_data(Sides)]
 pub struct Fe3dMaterial {
     /// Closed panels can draw their underside over the face in this
     /// depth-independent pass. Flat glyphs may be mirrored and stay two-sided.
     pub(crate) cull_back_faces: bool,
+    /// Tests and writes depth and culls the back faces, as every in-game
+    /// `feig3d_*` pass of `shaderpack.pssg` does [D: `depthTestEnable`,
+    /// `LEQUAL`, `depthMaskEnable`, `cullFaceType CW`]. A solid letter needs
+    /// it: its walls follow its front in the file. The flat screens still
+    /// use layers instead (FIDELITY_BACKLOG).
+    pub(crate) solid: bool,
     /// The front end blends without depth testing. Keep geometry sorting
     /// except for explicit background and foreground layers of a panel.
     pub(crate) sort_bias: f32,
@@ -535,9 +557,24 @@ pub struct Fe3dMaterial {
     pub diffuse: Handle<Image>,
 }
 
-impl From<&Fe3dMaterial> for bool {
+/// What of [`Fe3dMaterial`] chooses its pipeline.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Sides {
+    cull: bool,
+    solid: bool,
+}
+
+impl Sides {
+    /// Whether depth is written, and its test. Bevy's depth is reversed:
+    /// nearer is greater.
+    fn depth(self) -> (bool, CompareFunction) {
+        (self.solid, if self.solid { CompareFunction::GreaterEqual } else { CompareFunction::Always })
+    }
+}
+
+impl From<&Fe3dMaterial> for Sides {
     fn from(material: &Fe3dMaterial) -> Self {
-        material.cull_back_faces
+        Self { cull: material.cull_back_faces || material.solid, solid: material.solid }
     }
 }
 
@@ -573,10 +610,11 @@ impl Material for Fe3dMaterial {
             Mesh::ATTRIBUTE_UV_0.at_shader_location(3),
         ])?;
         descriptor.vertex.buffers = vec![vertex];
-        descriptor.primitive.cull_mode = key.bind_group_data.then_some(Face::Back);
+        descriptor.primitive.cull_mode = key.bind_group_data.cull.then_some(Face::Back);
         if let Some(depth) = descriptor.depth_stencil.as_mut() {
-            depth.depth_write_enabled = Some(false);
-            depth.depth_compare = Some(CompareFunction::Always);
+            let (write, compare) = key.bind_group_data.depth();
+            depth.depth_write_enabled = Some(write);
+            depth.depth_compare = Some(compare);
         }
         if let Some(target) = descriptor.fragment.as_mut().and_then(|f| f.targets.first_mut()).and_then(|t| t.as_mut()) {
             target.blend = Some(BlendState {
@@ -644,6 +682,33 @@ pub fn plugin(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A letter's walls follow its front in the font's files (I, O, U, S), so
+    /// a solid material hides what lies behind and what faces away [D].
+    #[test]
+    fn a_solid_material_hides_its_far_sides() {
+        let material = |cull_back_faces, solid| Fe3dMaterial { cull_back_faces, solid, ..blank() };
+        let solid = Sides::from(&material(false, true));
+        assert!(solid.cull && solid.depth() == (true, CompareFunction::GreaterEqual));
+        let flat = Sides::from(&material(false, false));
+        assert!(!flat.cull && flat.depth() == (false, CompareFunction::Always));
+        assert!(Sides::from(&material(true, false)).cull);
+    }
+
+    fn blank() -> Fe3dMaterial {
+        let image = Handle::default;
+        Fe3dMaterial {
+            cull_back_faces: false,
+            solid: false,
+            sort_bias: 0.,
+            reflection: image(),
+            dirt: image(),
+            pattern: image(),
+            values: Values::default(),
+            constants: Constants::default(),
+            diffuse: image(),
+        }
+    }
 
     const XML: &str = r#"<xml>
   <ParameterGroup name="ingame" >

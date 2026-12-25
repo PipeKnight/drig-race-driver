@@ -1380,6 +1380,15 @@ impl Runtime {
                 &recorded,
                 &state.world.groups.bodies,
             );
+            if let Some(geometry) = (rebuilt_geometry.as_ref().map(|(_, g)| g)).or(source_geometry) {
+                next.break_ahead(
+                    &self.track,
+                    geometry,
+                    &self.state.world.groups.bodies[0],
+                    &state.world.groups.bodies[0],
+                    DELTA,
+                )?;
+            }
             next.hold_lost(&mut state.world.groups.bodies, self.track.bounds()[1]);
             if let Some(geometry) = (rebuilt_geometry.as_ref().map(|(_, g)| g)).or(source_geometry) {
                 next.release_from_cars(

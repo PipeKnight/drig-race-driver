@@ -143,6 +143,7 @@ mod camera_spring;
 mod fe_world;
 mod garage_cars;
 mod garage_menu;
+mod metal_letters;
 mod garage_sound;
 mod garage_world;
 mod race_start;

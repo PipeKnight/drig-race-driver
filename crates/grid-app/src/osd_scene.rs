@@ -239,6 +239,25 @@ pub(crate) struct Font {
     glyphs: HashMap<char, Glyph>,
     ascender: f32,
     descender: f32,
+    /// The advance of a space the font lacks.
+    space: f32,
+}
+
+impl Font {
+    /// The height of the line, from the lowest to the highest letter, in em.
+    pub(crate) fn line_height(&self) -> f32 {
+        self.ascender - self.descender
+    }
+
+    pub(crate) fn with_space(mut self, space: f32) -> Self {
+        self.space = space;
+        self
+    }
+
+    /// Whether every letter of `text` has a glyph.
+    pub(crate) fn covers(&self, text: &str) -> bool {
+        text.chars().all(|c| c == ' ' || self.glyphs.contains_key(&c))
+    }
 }
 
 pub(crate) fn font(f: osd::Font) -> Font {
@@ -262,7 +281,7 @@ pub(crate) fn font(f: osd::Font) -> Font {
     Font {
         glyphs,
         ascender: f.ascender,
-        descender: f.descender,
+        descender: f.descender, space: MISSING,
     }
 }
 
@@ -419,11 +438,7 @@ pub(crate) fn text_mesh(font: &Font, text: &str, t: &osd::TextLayout, bounds: &[
     let [_, y0, z0, _, y1, z1] = *bounds;
     let flat = y1 - y0 <= 1e-4 && z1 - z0 > 1e-4;
     let (y0, y1) = if flat { (-z1, -z0) } else { (y0, y1) };
-    let baseline = match t.v_align {
-        0 => y1 - font.ascender * em,
-        1 => y0 - font.descender * em,
-        _ => (y0 + y1) / 2. - (font.ascender + font.descender) * em / 2.,
-    };
+    let baseline = stand(font, em, t.v_align, y0, y1);
     let mut m = glyphs(font, &chars, em, t.tracking, pen, baseline);
     if scale_x < 1. {
         for p in &mut m.positions {
@@ -448,6 +463,22 @@ pub(crate) fn text_span(font: &Font, text: &str, t: &osd::TextLayout, bounds: &[
     [pen, pen + width]
 }
 
+/// The height of the baseline in a box from `y0` to `y1`.
+fn stand(font: &Font, em: f32, v_align: u32, y0: f32, y1: f32) -> f32 {
+    match v_align {
+        0 => y1 - font.ascender * em,
+        1 => y0 - font.descender * em,
+        _ => (y0 + y1) / 2. - (font.ascender + font.descender) * em / 2.,
+    }
+}
+
+/// The height of the baseline of [`text_mesh`]'s upright text, and its em
+/// after fitting.
+pub(crate) fn text_baseline(font: &Font, text: &str, t: &osd::TextLayout, bounds: &[f32; 6]) -> (f32, f32) {
+    let (_, em, ..) = line(font, text, t, bounds);
+    (stand(font, em, t.v_align, bounds[1], bounds[4]), em)
+}
+
 /// The characters of `text` in the layout's case, the em size, the pen's
 /// start, the fitted line width and the remaining horizontal scale.
 fn line(font: &Font, text: &str, t: &osd::TextLayout, bounds: &[f32; 6]) -> (Vec<char>, f32, f32, f32, f32) {
@@ -463,6 +494,7 @@ fn line(font: &Font, text: &str, t: &osd::TextLayout, bounds: &[f32; 6]) -> (Vec
         .enumerate()
         .map(|(i, c)| match font.glyphs.get(c) {
             Some(g) => g.advance + chars.get(i + 1).and_then(|n| g.kerning.get(n)).copied().unwrap_or(0.),
+            None if *c == ' ' => font.space,
             None => MISSING,
         })
         .sum::<f32>()
@@ -504,6 +536,7 @@ fn glyphs(font: &Font, chars: &[char], em: f32, tracking: f32, mut pen: f32, bas
                 out.indices.extend(g.mesh.indices.iter().map(|i| i + base));
                 g.advance + chars.get(i + 1).and_then(|n| g.kerning.get(n)).copied().unwrap_or(0.)
             }
+            None if *c == ' ' => font.space,
             None => MISSING,
         };
         pen += (advance + tracking) * em;
@@ -1850,6 +1883,22 @@ mod tests {
             println!("{id} dark {} lit {}", sum(0.), sum(end));
             assert!(sum(end) > sum(0.) + 0.5);
             assert!((a.range("off").unwrap().end - end).abs() < 0.01);
+        }
+    }
+
+    /// The dial's texture holds the faces 12, 10 and 8 below each other. Each
+    /// range scrolls from the face before to its own, so a face is held at
+    /// its range's end (race_osd `dial`).
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT purchased source"]
+    fn the_original_dial_shows_a_face_at_the_end_of_its_range() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let bytes = grid_formats::game_fs::read(root.join("Osd/dial2.pssg")).unwrap();
+        let anims = osd::animations(&grid_formats::pssg::read_tree(&bytes).unwrap()).unwrap();
+        let a = anims.iter().find(|a| a.owner() == "outer_face").unwrap();
+        for (face, scroll) in [("12", 0.), ("10", 1. / 3.), ("8", 2. / 3.)] {
+            let at = a.channels[0].components[0].sample(a.range(face).unwrap().end);
+            assert!((at - scroll).abs() < 0.01, "{face}: {at}");
         }
     }
 

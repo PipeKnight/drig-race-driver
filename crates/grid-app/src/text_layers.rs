@@ -14,8 +14,12 @@
 //! (garage_menu.rs) read [`Covered`] themselves.
 //!
 //! `GRID_TEXT_LAYERS_CHECK=1` logs every change of the layers whose text is
-//! really drawn, with `overlap=1` when there are two.
+//! really drawn, with `overlap=1` when there are two, and measures the words
+//! themselves: `text_boxes` names every two blocks of text that lie over each
+//! other and every block cut off by its page or the window's edge.
 use bevy::prelude::*;
+use bevy::text::TextLayoutInfo;
+use bevy::ui::{CalculatedClip, ComputedNode, UiGlobalTransform};
 
 /// Whose text a root draws, from the bottom up.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -73,7 +77,7 @@ pub fn install(app: &mut App) {
             .before(bevy::ui::UiSystems::Prepare),
     );
     if std::env::var_os("GRID_TEXT_LAYERS_CHECK").is_some() {
-        app.add_systems(Last, check);
+        app.add_systems(Last, (check, check_boxes));
     }
 }
 
@@ -172,10 +176,159 @@ fn check(
     }
 }
 
+type Laid<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static Text,
+        &'static TextLayoutInfo,
+        &'static ComputedNode,
+        &'static UiGlobalTransform,
+        &'static InheritedVisibility,
+        Option<&'static CalculatedClip>,
+        Option<&'static crate::metal_letters::CastArea>,
+    ),
+>;
+
+/// How far, in physical pixels, letters may reach over a neighbour or an
+/// edge: the soft border of a glyph's picture.
+const TOUCH: f32 = 2.;
+
+/// A block of text and the box around its letters.
+struct Words {
+    text: String,
+    area: Rect,
+    clip: Option<Rect>,
+}
+
+fn words(texts: &Laid) -> Vec<Words> {
+    texts
+        .iter()
+        .filter(|(text, _, node, _, shown, ..)| shown.get() && !node.is_empty() && !text.0.trim().is_empty())
+        .filter_map(|(text, layout, node, at, _, clip, metal)| {
+            if let Some(area) = metal.and_then(|m| m.0) {
+                return Some(Words { text: text.0.clone(), area, clip: None });
+            }
+            let mut area: Option<Rect> = None;
+            for glyph in &layout.glyphs {
+                let r = Rect::from_center_size(glyph.position, glyph.atlas_info.rect.size());
+                area = Some(area.map_or(r, |a| a.union(r)));
+            }
+            let area = area?;
+            let corner = at.transform_point2(Vec2::ZERO) - node.size() * 0.5;
+            Some(Words {
+                text: text.0.clone(),
+                area: Rect::from_corners(area.min + corner, area.max + corner),
+                clip: clip.map(|c| c.clip),
+            })
+        })
+        .collect()
+}
+
+/// What is wrong with the words of one frame: `over` for two blocks that lie
+/// over each other, `cut` for one that its page or the window cuts off.
+fn faults(words: &[Words], window: Vec2) -> Vec<String> {
+    let short = |t: &str| t.chars().take(40).collect::<String>().replace('\n', " / ");
+    let mut found = Vec::new();
+    for (i, a) in words.iter().enumerate() {
+        // Wholly outside its list: scrolled away, not drawn.
+        let seen = |w: &Words| w.clip.map_or(w.area, |c| w.area.intersect(c));
+        if seen(a).is_empty() {
+            continue;
+        }
+        let edge = a.clip.map_or(Rect::from_corners(Vec2::ZERO, window), |c| c.intersect(Rect::from_corners(Vec2::ZERO, window)));
+        if !edge.inflate(TOUCH).contains(a.area.min) || !edge.inflate(TOUCH).contains(a.area.max) {
+            found.push(format!("cut {:?} area={:.0},{:.0},{:.0},{:.0}", short(&a.text), a.area.min.x, a.area.min.y, a.area.max.x, a.area.max.y));
+        }
+        for b in &words[i + 1..] {
+            let common = seen(a).intersect(seen(b));
+            if common.width() > TOUCH && common.height() > TOUCH {
+                found.push(format!("over {:?} {:?} by={:.0}x{:.0}", short(&a.text), short(&b.text), common.width(), common.height()));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// Logs the faults of a page once it has stood still for ten frames.
+fn check_boxes(
+    texts: Laid,
+    cameras: Query<&Camera, With<IsDefaultUiCamera>>,
+    viewer: Query<&Camera, With<crate::ViewerCamera>>,
+    warmup: Option<Res<crate::pipeline_warmup::Warmup>>,
+    mut last: Local<(Vec<String>, u32, Vec<String>)>,
+) {
+    // The black loading cover, which has a text of its own, hides the rest.
+    if warmup.is_some_and(|w| !w.ready()) {
+        return;
+    }
+    let Some(window) = cameras.iter().chain(&viewer).find_map(Camera::physical_target_size) else {
+        return;
+    };
+    let now = faults(&words(&texts), window.as_vec2());
+    let (seen, frames, told) = &mut *last;
+    if *seen != now {
+        (*seen, *frames) = (now, 0);
+        return;
+    }
+    *frames += 1;
+    if *frames == 10 && told != seen {
+        log_line!("text_boxes version=1 window={}x{} faults={}", window.x, window.y, seen.len());
+        for fault in seen.iter() {
+            log_line!("text_boxes fault {fault}");
+        }
+        told.clone_from(seen);
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use TextLayer::*;
+
+    /// For the screens' own tests: an app that lays UI text out as the game
+    /// does, in a window of `size` pixels; and its camera.
+    pub(crate) fn laid_out(size: UVec2) -> (App, Entity) {
+        use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::asset::AssetPlugin::default(),
+            bevy::window::WindowPlugin { primary_window: None, ..default() },
+            bevy::input::InputPlugin,
+            bevy::image::ImagePlugin::default(),
+            TransformPlugin,
+            bevy::picking::PickingPlugin,
+            bevy::picking::InteractionPlugin,
+            bevy::input_focus::InputFocusPlugin,
+            bevy::camera::visibility::VisibilityPlugin,
+            bevy::text::TextPlugin,
+            bevy::ui::UiPlugin,
+        ));
+        app.init_asset::<Mesh>()
+            .init_asset::<TextureAtlasLayout>()
+            .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
+        crate::ui_font::install(&mut app);
+        let target_info = Some(RenderTargetInfo { physical_size: size, scale_factor: 1. });
+        let computed = ComputedCameraValues { target_info, ..default() };
+        let camera = app.world_mut().spawn((Camera2d, Camera { computed, ..default() }, IsDefaultUiCamera)).id();
+        (app, camera)
+    }
+
+    /// The faults of the text on screen in such an app; and how many blocks
+    /// of text were measured.
+    pub(crate) fn text_faults(app: &mut App, size: UVec2) -> (Vec<String>, usize) {
+        app.world_mut()
+            .run_system_cached_with(
+                |In(size): In<UVec2>, texts: Laid| {
+                    let words = words(&texts);
+                    (faults(&words, size.as_vec2()), words.len())
+                },
+                size,
+            )
+            .unwrap()
+    }
 
     /// For the screens' own tests: the layer whose text is drawn. Panics when
     /// the text of two screens, or of a screen without a layer, is drawn.
@@ -256,6 +409,24 @@ pub(crate) mod tests {
         app.world_mut().spawn((Node::default(), Text::new("stray")));
         app.world_mut().spawn((Node::default(), Text::new(" ")));
         assert_eq!(app.world_mut().run_system_cached(drawn).unwrap(), [None, Some(Menu), Some(Pause)]);
+    }
+
+    /// The measuring check: neighbours pass, blocks over each other and cut
+    /// blocks do not, and a line scrolled out of its list is no fault.
+    #[test]
+    fn the_boxes_of_two_texts_may_touch_but_not_overlap() {
+        let at = |text: &str, x: f32, y: f32, clip: Option<Rect>| Words {
+            text: text.into(),
+            area: Rect::new(x, y, x + 100., y + 20.),
+            clip,
+        };
+        let window = Vec2::new(400., 300.);
+        assert!(faults(&[at("a", 10., 10., None), at("b", 10., 29., None), at("c", 111., 10., None)], window).is_empty());
+        let list = Some(Rect::new(0., 0., 400., 100.));
+        assert!(faults(&[at("a", 10., 110., list), at("b", 10., 112., None)], window).is_empty());
+        assert_eq!(faults(&[at("a", 10., 10., None), at("b", 50., 20., None)], window), [r#"over "a" "b" by=60x10"#]);
+        assert_eq!(faults(&[at("a", 330., 10., None)], window), [r#"cut "a" area=330,10,430,30"#]);
+        assert_eq!(faults(&[at("a", 10., 90., list)], window), [r#"cut "a" area=10,90,110,110"#]);
     }
 
     /// Every source file that puts text on a camera names a layer, so a new

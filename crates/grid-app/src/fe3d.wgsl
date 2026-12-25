@@ -31,6 +31,20 @@ struct Constants {
     d3dir: vec4<f32>,
     d3col: vec4<f32>,
     glowdirtpattern: vec4<f32>,
+    // The race's colour balance for letters over its finished picture:
+    // contrast, brightness, colour, exposure (0: none); tint.
+    grade: vec4<f32>,
+    grade_tint: vec4<f32>,
+    // x: 1 for a reflection cube with linear light, 0 for one with raw
+    // (gamma-space) texels. y: 1 for letters, which see only the corner
+    // of the dirt map.
+    letters: vec4<f32>,
+    // How the race camera is turned (a quaternion), for the reflection.
+    turn: vec4<f32>,
+}
+
+fn turned(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
+    return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var reflection: texture_cube<f32>;
@@ -77,11 +91,31 @@ fn vertex(v: Vertex) -> Out {
         length(vec3(model[0].y, model[1].y, model[2].y)),
         length(vec3(model[0].z, model[1].z, model[2].z)),
     );
-    return Out(position_world_to_clip(world.xyz), world.xyz, linear * v.normal, v.normal, rows * v.position, v.bounds, v.uv);
+    // The original's letters all show one point of the dirt map, its corner
+    // [M]: docs/PAUSE_MENU.md section 3.
+    let scaled = select(rows * v.position, vec3(0.0), k.letters.y > 0.0);
+    return Out(position_world_to_clip(world.xyz), world.xyz, linear * v.normal, v.normal, scaled, v.bounds, v.uv);
 }
 
 fn spec(dir: vec3<f32>, r: vec3<f32>) -> f32 {
     return pow(saturate(dot(dir, -r)), m.b.w);
+}
+
+// The colour balance of the race's final merge, as in track_grade.wgsl;
+// without its bloom and vignette.
+fn graded(c: vec3<f32>) -> vec3<f32> {
+    if k.grade.w <= 0.0 {
+        return c;
+    }
+    let luma = vec3(0.2125, 0.7154, 0.0721);
+    let scene = c * k.grade.w;
+    let tinted = mix(vec3(dot(scene, luma)), scene, k.grade.z) * k.grade_tint.rgb;
+    return saturate(tinted * k.grade.x + k.grade.y);
+}
+
+fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
+    let c1 = max(c, vec3(0.0));
+    return select(1.055 * pow(c1, vec3(1.0 / 2.4)) - 0.055, c1 * 12.92, c1 <= vec3(0.0031308));
 }
 
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
@@ -98,7 +132,11 @@ fn fragment(i: Out) -> @location(0) vec4<f32> {
     let fresnel_term = saturate(pow(max(1.0 - nv, 0.0), m.b.z));
     // The original keeps the reflected view direction negated.
     let r = v - 2.0 * nv * n;
-    let env = textureSample(reflection, reflection_sampler, vec3(r.x, -r.y, r.z)).rgb;
+    let mirrored = turned(k.turn, r);
+    var env = textureSample(reflection, reflection_sampler, vec3(mirrored.x, -mirrored.y, mirrored.z)).rgb;
+    if k.letters.x > 0.0 {
+        env = linear_to_srgb(env);
+    }
     let refl = pow(max(env, vec3(1e-6)), vec3(k.ref_min_gamma.w)) * k.ref_max_scale.w;
     let f = saturate(m.b.x + fresnel_term * (m.b.y - m.b.x));
     var specular = refl * f
@@ -155,6 +193,7 @@ fn fragment(i: Out) -> @location(0) vec4<f32> {
     // the per-vertex TEXCOORD1 vector).
     let g = 1.0 - saturate(dot(i.bounds, i.bounds) * 0.33);
     let glow = g * colour.rgb * (1.0 - dirt_amount * m.c.z) * gdp.x + specular * 0.25;
+    // The original's programs end in `mad_sat`: cut at 1 before the merge [D].
     let rgb = saturate(mix(result, glow, m.a.x));
-    return vec4(srgb_to_linear(rgb), saturate(colour.a));
+    return vec4(srgb_to_linear(graded(rgb)), saturate(colour.a));
 }

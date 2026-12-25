@@ -1590,6 +1590,13 @@ impl MultiRuntime {
             drop(clone_timer);
             let detect_timer = crate::perf::Timer::start(crate::perf::Stage::PropDetect);
             next.detect(&world.groups.contacts, &recorded, &world.groups.bodies);
+            next.break_ahead(
+                &self.cars[0].track,
+                geometry[0],
+                &self.world.groups.bodies[0],
+                &world.groups.bodies[0],
+                DELTA,
+            )?;
             drop(detect_timer);
             let clone_timer = crate::perf::Timer::start(crate::perf::Stage::PropClone);
             let mut changed = self.shapes.clone();
@@ -3065,6 +3072,74 @@ mod tests {
                     tested += 1;
                 }
                 assert!(tested > 0);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    /// `PredictiveWakeUp` (0x7CA8F0): the player's car breaks a stack ahead
+    /// of it above 15 m/s, before any contact and without losing speed. The
+    /// same car below 15 m/s and an opponent at any speed break it by a
+    /// contact.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS"]
+    fn only_a_fast_player_breaks_a_stack_before_touching_it() {
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn(|| {
+                let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+                let root = Path::new(&root);
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let table = read("GRID_CONTACT_DIRECTIONS");
+                let events = Some(
+                    crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS"))
+                        .unwrap(),
+                );
+                let route =
+                    Route::new("tracks/europe/nurburgring/route_1").unwrap().with_drift_flags();
+                for (car, speed, ahead) in [(0, 20., true), (0, 12., false), (1, 20., false)] {
+                    let mut multi = MultiRuntime::lacetti_on(
+                        root,
+                        &route,
+                        &["slot_00", "slot_01"],
+                        &table,
+                        events.clone(),
+                    )
+                    .unwrap();
+                    multi.enable_dynamic_props(root).unwrap();
+                    let props = multi.props.as_ref().unwrap();
+                    let stack =
+                        (props.catalog.breakables.iter()).position(|b| b.entity == 2510).unwrap();
+                    let at = props.catalog.breakables[stack].placement;
+                    let start: [f32; 3] = std::array::from_fn(|k| at[12 + k] + 8. * at[8 + k]);
+                    multi.place_at_rest(car, start, [-at[8], -at[9], -at[10]]).unwrap();
+                    let pose =
+                        std::array::from_fn(|k| f32::from_bits(multi.bodies()[car][0x1d0 / 4 + k]));
+                    let linear = [-speed * at[8], -speed * at[9], -speed * at[10], 0.];
+                    multi.set_moving_state(car, pose, linear, [0.; 4]).unwrap();
+                    let speed = |multi: &MultiRuntime| {
+                        (0..3)
+                            .map(|k| f32::from_bits(multi.bodies()[car][0x220 / 4 + k]).powi(2))
+                            .sum::<f32>()
+                            .sqrt()
+                    };
+                    let mut before = speed(&multi);
+                    let mut touched = false;
+                    let broke = (0..80).any(|_| {
+                        before = speed(&multi);
+                        multi.tick(&[Controls::default(); 2]).unwrap();
+                        let props = multi.dynamic_props().unwrap();
+                        touched |= props.hits.iter().any(|h| h.car == car);
+                        props.broken[stack]
+                    });
+                    assert!(broke, "car {car} never broke the stack");
+                    assert_eq!(touched, !ahead, "car {car}: a contact before the break");
+                    if ahead {
+                        let lost = before - speed(&multi);
+                        assert!(lost < 0.2, "car {car} lost {lost} m/s on the intact stack");
+                    }
+                }
             })
             .unwrap()
             .join()

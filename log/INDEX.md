@@ -8,6 +8,12 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1833](F1833.md) | 2026-12-25 | The player's car breaks stacks ahead of it above 15 m/s, as the original does |
+| [F1832](F1832.md) | 2026-12-25 | Dynamic render height pauses under the warm-up and loading cover and takes back slower steps |
+| [F1831](F1831.md) | 2026-12-25 | Rev counter shows the original's face for every car; the speed has three digits |
+| [F1830](F1830.md) | 2026-12-25 | Phone freezes: parts ruled out; Washington with GSR 2 |
+| [F1829](F1829.md) | 2026-12-24 | Menus in the original's metal letters: how the game draws them |
+| [F1828](F1828.md) | 2026-12-25 | Cloud archive of Shibuya, open-code, spatial-audio and AI-row recordings |
 | [F1827](F1827.md) | 2026-12-25 | Every track's scenery gets the original's lighting |
 | [F1826](F1826.md) | 2026-12-25 | Cockpit gauge faces use the original's instrument program |
 | [F1825](F1825.md) | 2026-12-25 | The eye adapts at the same pace at every frame rate |
