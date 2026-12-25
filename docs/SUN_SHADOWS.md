@@ -107,6 +107,32 @@ For cascade `n > 0` with a pass object at CSM +0x38 + 4n, and unless CSM +0xDD8 
 
 Each list comes from that cascade pass's own visibility result (pass +0x170), so the original culls casters per cascade by the pass's own view [I: the cull volume of the pass is not decoded].
 
+### People in race shadow passes
+
+The crowd has everything a shadow caster needs, but the race never submits
+it [D]. `crowd_max_shadow` (`lod_overrides.xml`, 2 by default) reaches the
+crowd actor through `0x00689520`, and `0x00755390` limits the submitted
+details by it for the pass codes 0x401, 0x402, 0x404 and 0x405. The only
+crowd submit for the shadow cascades is the call at `0x005CD2F8` in
+`0x005CCDC0`. It goes to `0x0076B810` for cascades 1 and 2 and requires CSM
+`+0xDD8 == 2`. `garage_world_set_active` (`0x004CD100`, at `0x004CD17F`) is
+the only writer of that value; a race uses 0 outside and 1 in the cockpit.
+One whole captured frame each of Milan07 and SF08 agrees: no draw into a
+shadow map uses a crowd vertex stream [O].
+
+Sun shadows of people in the port's races are therefore an addition at the
+owner's wish (row 491). The run's resolved shadow quality decides
+(`Quality::people_cast`): high and ultra on a computer have them; off, low,
+medium and every level on the phone have none, and then no person is
+submitted to a shadow map (owner, 2026-12-25). The Mac follows the same rule;
+its cost there is not measured.
+They reach as far as the bodies: 30-40 m,
+where the body and its shadow fade together. Cards cast none. A person in
+view casts with the detail that is drawn. People out of view whose shadow
+falls into it cast with their coarsest detail, 400 at most. The shadows cost
+1.0 fps of 100 in Milan and 2.8 of 101 in San Francisco on the owner's PC at
+1080p ([table](CROWD_ANIMATION_RESEARCH.md#how-the-original-changes-a-person-into-a-card)).
+
 ### Focus-car lists for cascade 0
 
 The `0x005CCDC0` setup also visits the two visibility lists using

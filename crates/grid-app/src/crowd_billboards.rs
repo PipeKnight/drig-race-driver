@@ -1074,7 +1074,7 @@ fn spawn(
                 }) {
                     Some((_, _, handle)) => handle.clone(),
                     None => {
-                        let standing = actor.standing.is_some() && (*msaa == Msaa::Off || coverage);
+                        let standing = actor.standing.is_some();
                         let palettes = actor.standing.is_some().then(|| palettes.clone()).flatten();
                         let light = source_light.as_deref().filter(|_| standing)
                             .map(|source| source.standing);
@@ -1513,9 +1513,11 @@ fn update_actors(
         Option<ResMut<super::replay::Replay>>,
     ),
     mut live: ResMut<NearRuntime>,
-    (view, cells): (
-        Single<(&Transform, &Projection, &Msaa, Has<crate::render_scale::SpatialCoverage>), With<super::ViewerCamera>>,
+    (view, cells, suns, graphics): (
+        Single<(&Transform, &Projection), With<super::ViewerCamera>>,
         Query<&CardCell>,
+        Query<(&GlobalTransform, &DirectionalLight), With<super::source_light_trial::SourceSun>>,
+        Res<super::graphics::Settings>,
     ),
     mut actors: Query<
         (
@@ -1529,24 +1531,23 @@ fn update_actors(
 ) {
     let Some(mut models) = models else { return };
     sections.start(actor_sections_enabled());
-    let (camera, projection, msaa, coverage) = *view;
+    let (camera, projection) = *view;
     let eye = camera.translation;
     let dt = time.delta_secs();
     let speed = live.previous_eye.filter(|&(_, segment, replaying)| {
         segment == clock.segment && replaying == clock.replaying && dt > 0.
     }).map_or(0., |(previous, _, _)| eye.distance(previous) / dt);
     live.previous_eye = Some((eye, clock.segment, clock.replaying));
-    live.standing = if *msaa == Msaa::Off || coverage {
-        standing::select(&prepared, &models, camera, projection, speed)
-    } else {
-        standing::Visibility::default()
-    };
+    let cast = people_cast(graphics.shadow_quality);
+    let sweep = suns.iter().find(|(_, light)| cast && light.shadow_maps_enabled)
+        .map_or(Vec3::ZERO, |(sun, _)| shadow_sweep(sun.forward().as_vec3()));
+    live.standing = standing::select(&prepared, &models, camera, projection, speed, sweep);
     sections.mark(0);
     if !*reported_standing && !live.standing.meshes.is_empty() {
         let overlap = live.standing.meshes.keys()
             .filter(|&&id| live.standing.cards[id].is_some_and(|alpha| alpha > 0))
             .count();
-        println!("crowd_standing published={} overlap={overlap} profiles={}", live.standing.meshes.len(),
+        println!("crowd_standing published={} overlap={overlap} profiles={} shadows={cast}", live.standing.meshes.len(),
             prepared.actors.iter().flatten().filter(|model| model.standing.is_some()).count());
         let mut pages = [0; 4];
         let mut fallback = 0;
@@ -1716,7 +1717,7 @@ fn update_actors(
                     }
                 }
             } else {
-                let pair = flags.spawn(installed, &mut commands, &pose, clock.tick);
+                let pair = flags.spawn(installed, &mut commands, &pose, clock.tick, cast);
                 live.flags.insert(index, pair);
             }
             sections.mark(3);
@@ -1776,10 +1777,14 @@ fn update_actors(
                     MeshMaterial3d(model.material.clone()),
                     bevy::mesh::MeshTag(mesh_tag),
                     transform,
-                    bevy::camera::visibility::NoFrustumCulling,
-                    NotShadowCaster,
+                    // Holds every pose, so a new pose never changes it.
+                    Aabb::from_min_max(PERSON_MIN - model.foot_offset, PERSON_MAX - model.foot_offset),
+                    bevy::camera::visibility::NoAutoAabb,
                 ))
                 .id();
+            if !cast {
+                commands.entity(entity).insert(NotShadowCaster);
+            }
             live.bodies.insert(index, entity);
         }
         sections.mark(5);
@@ -1804,6 +1809,36 @@ fn update_actors(
         ));
     }
     sections.finish("crowd_actor_sections", ["standing", "gather", "select", "flags", "poses", "write"]);
+}
+
+/// Space around a person's feet that no gesture leaves, metres.
+const PERSON_MIN: Vec3 = Vec3::new(-1.2, -0.3, -1.2);
+const PERSON_MAX: Vec3 = Vec3::new(1.2, 2.7, 1.2);
+
+/// Whether near people throw sun shadows. The original has the casters and
+/// their detail setting (`crowd_max_shadow`) but submits them only in the
+/// garage's shadow mode (0x5CD2F8), so in its races people throw none; the
+/// owner asked for them with high and ultra shadows on a computer (row 491).
+/// It follows the run's resolved shadow quality. `GRID_CROWD_SHADOWS=0|1`
+/// overrides for tests.
+fn people_cast(quality: super::shadow_layout::Quality) -> bool {
+    static FORCED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    let forced = *FORCED.get_or_init(|| match crate::dev::var("GRID_CROWD_SHADOWS").as_deref() {
+        Ok("0") => Some(false),
+        Ok("1") => Some(true),
+        _ => None,
+    });
+    let phone = cfg!(target_os = "android") || crate::mobile::enabled();
+    forced.unwrap_or_else(|| quality.people_cast(phone))
+}
+
+/// How far light travelling along `down` carries the shadow of a person's
+/// top along level ground, at most 12 m; zero for a sun at or below the horizon.
+fn shadow_sweep(down: Vec3) -> Vec3 {
+    if down.y > -0.02 {
+        return Vec3::ZERO;
+    }
+    (Vec3::new(down.x, 0., down.z) * (PERSON_MAX.y / -down.y)).clamp_length_max(12.)
 }
 
 /// `GRID_CROWD_CARD_WRITE`: `batch` refreshes the moving cells one by one
@@ -2452,12 +2487,49 @@ struct CardLighting {
     initial: BillboardLight,
     standing: BillboardLight,
     timeline: bool,
+    /// The sun `route.clm` was made for.
+    baked: Option<Vec3>,
 }
 
 /// Present when the card lights follow the race clock. The card and standing materials
 /// bind [`CARD_LIGHT`] and [`STANDING_LIGHT`], so the clock writes those two buffers only.
 #[derive(Resource)]
 struct TimelineCards;
+
+/// The sun direction the route's stored shade belongs to. The two files come
+/// from the same layer: a mod that changes only the light keeps the shade the
+/// installation made for its own sun, one that brings `route.clm` too made it
+/// for the sun it ships.
+fn baked_sun(root: &Path, route: &Route, used: &Environment) -> Option<Vec3> {
+    use grid_formats::{game_fs, track_environment};
+    use grid_tools::install::resolve_case;
+    let shade = resolve_case(root, &route.file("route.clm"));
+    let sun = if game_fs::resolve(&shade).as_ref() == shade.as_path() {
+        [route.file("lighting.xml"), route.track_file("lighting.xml")]
+            .iter()
+            .find_map(|file| std::fs::read(resolve_case(root, file)).ok())
+            .and_then(|bytes| track_environment::read_lighting(&bytes).ok())
+            .and_then(|lighting| lighting.sun())
+    } else {
+        used.lighting.sun()
+    };
+    let [height_degrees, rotation_degrees] = sun?;
+    Some(Vec3::from_array(Sun { height_degrees, rotation_degrees }.direction_to_light()))
+}
+
+/// Share of the live sun's shadow in a person's light, 0 to 1, by the angle
+/// between the sun now and the one the stored shade was made for. It rises
+/// from 2 to 8 degrees, so a clock that moves the sun changes nobody at once.
+fn live_shade(baked: Option<Vec3>, now: Vec3) -> f32 {
+    let Some(baked) = baked else { return 1. };
+    let degrees = baked.angle_between(now).to_degrees();
+    if degrees.is_finite() { smoothstep(2., 8., degrees) } else { 0. }
+}
+
+fn smoothstep(low: f32, high: f32, at: f32) -> f32 {
+    let t = ((at - low) / (high - low)).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
 
 fn set_card_sun(
     mut light: BillboardLight,
@@ -2492,7 +2564,7 @@ fn install_card_lighting(
         ..default()
     };
     let timeline = environment.mode() == Mode::Timeline;
-    let initial = if timeline {
+    let mut initial = if timeline {
         let source = app.world().get_resource::<TimelineLighting>()
             .ok_or("crowd lighting timeline unavailable")?;
         let time = super::sky::static_start();
@@ -2519,6 +2591,9 @@ fn install_card_lighting(
         "crowd_card_light source=route.clm shaded={shaded} cards={} timeline={timeline}",
         prepared.rows.len(),
     );
+    let baked = baked_sun(root, route, &environment);
+    initial.fog.w = live_shade(baked, initial.direction.truncate());
+    println!("crowd_card_shade live={:.3} baked_sun={baked:?} sun={:?}", initial.fog.w, initial.direction.truncate());
     let mut standing = initial;
     if timeline {
         let source = app.world().resource::<TimelineLighting>();
@@ -2527,7 +2602,7 @@ fn install_card_lighting(
     let mut buffers = app.world_mut().resource_mut::<Assets<ShaderBuffer>>();
     buffers.insert(CARD_LIGHT.id(), shared_uniform::buffer(&initial))?;
     buffers.insert(STANDING_LIGHT.id(), shared_uniform::buffer(&standing))?;
-    app.insert_resource(CardLighting { initial, standing, timeline });
+    app.insert_resource(CardLighting { initial, standing, timeline, baked });
     if timeline {
         app.add_systems(PostUpdate, follow_card_lighting);
     }
@@ -2541,7 +2616,7 @@ fn set_card_fog(
     if let Some(fog) = fog {
         light.ambient.w = fog.distance;
         light.direction.w = fog.density_cap;
-        light.fog = (Vec3::from_array(fog.colour) * fog.brightness).extend(0.);
+        light.fog = (Vec3::from_array(fog.colour) * fog.brightness).extend(light.fog.w);
     }
     light
 }
@@ -2568,6 +2643,7 @@ fn follow_card_lighting(
     if let Some(timeline) = event.as_deref().and_then(|event| event.timeline.as_ref()) {
         light.sun.w = timeline.value("shadow_strength", time).unwrap_or(light.sun.w);
     }
+    light.fog.w = live_shade(initial.baked, light.direction.truncate());
     let mut standing = light;
     standing.sun.w = source.decal_shadow_strength(time, initial.standing.sun.w);
     shared_uniform::set(&mut buffers, &CARD_LIGHT, &light);
@@ -2594,6 +2670,27 @@ pub(crate) fn install_route(app: &mut App, root: &Path, route: &Route) -> AnyRes
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stored_shade_gives_way_as_the_sun_leaves_its_place() {
+        let at = |degrees: f32| Quat::from_rotation_x(degrees.to_radians()) * Vec3::Y;
+        let live = |degrees| live_shade(Some(at(0.)), at(degrees));
+        assert_eq!(live(0.), 0.);
+        assert_eq!(live(1.9), 0.);
+        assert!((live(5.) - 0.5).abs() < 0.01);
+        assert_eq!(live(8.1), 1.);
+        assert_eq!(live(170.), 1.);
+        assert_eq!(live_shade(None, Vec3::Y), 1.);
+    }
+
+    #[test]
+    fn a_low_sun_carries_a_shadow_further_up_to_a_limit() {
+        assert_eq!(shadow_sweep(Vec3::NEG_Y), Vec3::ZERO);
+        let half = shadow_sweep(Vec3::new(1., -1., 0.).normalize());
+        assert!((half - Vec3::new(PERSON_MAX.y, 0., 0.)).length() < 1e-4);
+        assert!((shadow_sweep(Vec3::new(1., -0.05, 0.).normalize()).length() - 12.).abs() < 1e-3);
+        assert_eq!(shadow_sweep(Vec3::new(1., 0.1, 0.).normalize()), Vec3::ZERO);
+    }
 
     fn billboard_fixture() -> (Prepared, Spec) {
         let spec = Spec {
@@ -3182,9 +3279,14 @@ mod tests {
             let idle_sample = flags.sample(&installed, group, idle, &mut meshes, None).unwrap();
             let idle_pose = flags.pose(&installed, 0, idle_sample).unwrap();
             let mut world = World::new();
-            let mut pair = flags.spawn(&installed, &mut world.commands(), &idle_pose, 0);
+            let mut pair = flags.spawn(&installed, &mut world.commands(), &idle_pose, 0, false);
             world.flush();
             assert_eq!(world.get::<ChildOf>(pair.rod).unwrap().parent(), pair.body);
+            assert!(world.get::<NotShadowCaster>(pair.body).is_some());
+            let caster = flags.spawn(&installed, &mut world.commands(), &idle_pose, 0, true);
+            world.flush();
+            assert!(world.get::<NotShadowCaster>(caster.body).is_none());
+            world.despawn(caster.body);
             assert!(world.get::<near::flag_rod::cloth::Panel>(pair.rod).is_some());
             assert_eq!(world.get::<Visibility>(pair.rod), Some(&Visibility::Hidden));
             assert_eq!(world.get::<Mesh3d>(pair.body).unwrap().id(), idle_pose.mesh.id());

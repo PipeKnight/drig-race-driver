@@ -94,7 +94,7 @@ fn skip_far() -> SkipFar {
 /// `standing_lod::RANGE`. Each rounded step of `standing_lod::distance` is
 /// monotonic, so a row inside the box is at least as far as the box's
 /// nearest point: it is no mesh candidate and its card is `Some(0)` either
-/// way (`far_fade` is 0, and so is `coverage.card`).
+/// way (`far_fade` is 0, and so is `Coverage::card_alone`).
 fn out_of_range(eye: Vec3, min: Vec3, max: Vec3, scale: f32) -> bool {
     let nearest = eye.clamp(min, max);
     let distance = standing_lod::distance((eye - nearest).to_array(), scale);
@@ -107,20 +107,41 @@ pub(super) struct Visibility {
     pub(super) cards: Vec<Option<u8>>,
 }
 
+/// Most people drawn only for the shadow they throw into the view.
+const SHADOW_LIMIT: usize = 400;
+
+/// People out of view whose shadow falls into it, nearest first, with their
+/// coarsest detail. Their cards give way to the body as for anyone else, so a
+/// mirror does not show both.
+fn add_shadow_only(
+    mut found: Vec<(f32, usize, usize, standing_lod::Coverage)>,
+    cards: &mut [Option<u8>],
+    mut submit: impl FnMut(usize, (usize, u8)),
+) {
+    found.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    for (_, actor, slot, coverage) in found.into_iter().take(SHADOW_LIMIT) {
+        submit(actor, (slot, coverage.mesh));
+        cards[actor] = Some(coverage.card_beside_mesh());
+    }
+}
+
+/// `sweep` is how far the sun moves the shadow of a person's top along the
+/// ground, zero without people's shadows.
 pub(super) fn select(
     source: &Prepared,
     models: &NearModels,
     view: &Transform,
     projection: &Projection,
     speed: f32,
+    sweep: Vec3,
 ) -> Visibility {
     match skip_far() {
-        SkipFar::Off => walk(source, models, view, projection, speed, false),
-        SkipFar::Rows => walk(source, models, view, projection, speed, true),
-        SkipFar::On => walk_seats(source, models, view, projection, speed),
+        SkipFar::Off => walk(source, models, view, projection, speed, sweep, false),
+        SkipFar::Rows => walk(source, models, view, projection, speed, sweep, true),
+        SkipFar::On => walk_seats(source, models, view, projection, speed, sweep),
         SkipFar::Check => {
-            let every = walk(source, models, view, projection, speed, false);
-            let skipped = walk_seats(source, models, view, projection, speed);
+            let every = walk(source, models, view, projection, speed, sweep, false);
+            let skipped = walk_seats(source, models, view, projection, speed, sweep);
             check(every.meshes == skipped.meshes && every.cards == skipped.cards);
             skipped
         }
@@ -149,10 +170,12 @@ fn walk(
     view: &Transform,
     projection: &Projection,
     speed: f32,
+    sweep: Vec3,
     skip: bool,
 ) -> Visibility {
     let Projection::Perspective(lens) = projection else { return Visibility::default() };
     let Some(scale) = standing_lod::distance_scale(lens.fov) else { return Visibility::default() };
+    let policy = standing_lod::Policy::current();
     let eye = view.translation;
     let forward = *view.forward();
     let right = *view.right();
@@ -165,6 +188,7 @@ fn walk(
     let mut result = Visibility { meshes: BTreeMap::new(), cards };
     let mut candidates = Vec::new();
     let mut coverages = Vec::new();
+    let mut shadows = Vec::new();
     let mut cell = None;
     let mut cell_in_range = false;
     let near_runs = source.regular_runs.iter()
@@ -186,28 +210,34 @@ fn walk(
             result.cards[actor] = Some((standing_lod::far_fade(distance) * 255.) as u8);
             continue;
         }
-        let coverage = profile.coverage(distance, row.opaque);
+        let coverage = profile.coverage(distance, row.opaque, policy.reach);
         let centre = delta + Vec3::Y;
-        let inside = planes.iter().all(|&plane| {
-            plane.dot(centre) + plane.abs().dot(Vec3::new(0.5, 1., 0.5)) >= 0.
+        let within = |sweep: Vec3| planes.iter().all(|&plane| {
+            plane.dot(centre) + plane.abs().dot(Vec3::new(0.5, 1., 0.5)) + plane.dot(sweep).max(0.) >= 0.
         });
-        if distance < standing_lod::RANGE && coverage.mesh > 0. && inside {
-            // Until it wins a mesh slot, treat this card as a mesh fallback.
-            if candidates.len() < standing_lod::TRAVERSAL_LIMIT {
-                candidates.push(standing_lod::Candidate {
-                    actor: coverages.len(), distance, profile,
-                });
-                coverages.push((actor, coverage));
-            }
-            result.cards[actor] = Some(coverage.card(true));
-        } else {
-            result.cards[actor] = Some(coverage.card(false));
+        let inside = within(Vec3::ZERO);
+        if coverage.mesh > 0 && !inside && sweep != Vec3::ZERO && within(sweep) {
+            shadows.push((distance, actor, profile.slots - 1, coverage));
         }
+        if distance < standing_lod::RANGE && coverage.mesh > 0 && inside
+            && candidates.len() < standing_lod::TRAVERSAL_LIMIT
+        {
+            candidates.push(standing_lod::Candidate {
+                actor: coverages.len(), distance, profile,
+            });
+            coverages.push((actor, coverage));
+        }
+        // A person whose body wins no place, or is out of view, is a whole card.
+        result.cards[actor] = Some(coverage.card_alone());
     }
-    standing_lod::select(&mut candidates, speed, |index, slot| {
+    standing_lod::select(&mut candidates, speed, policy, |index, slot| {
         let (actor, coverage) = coverages[index];
-        result.meshes.insert(actor, (slot, (coverage.mesh * 255.) as u8));
-        result.cards[actor] = Some(coverage.card(false));
+        result.meshes.insert(actor, (slot, coverage.mesh));
+        result.cards[actor] = Some(coverage.card_beside_mesh());
+    });
+    let Visibility { meshes, cards } = &mut result;
+    add_shadow_only(shadows, cards, |actor, body| {
+        meshes.insert(actor, body);
     });
     result
 }
@@ -221,9 +251,11 @@ fn walk_seats(
     view: &Transform,
     projection: &Projection,
     speed: f32,
+    sweep: Vec3,
 ) -> Visibility {
     let Projection::Perspective(lens) = projection else { return Visibility::default() };
     let Some(scale) = standing_lod::distance_scale(lens.fov) else { return Visibility::default() };
+    let policy = standing_lod::Policy::current();
     let eye = view.translation;
     let forward = *view.forward();
     let right = *view.right();
@@ -232,7 +264,7 @@ fn walk_seats(
     let half_width = half_height * lens.aspect_ratio;
     let planes = [forward, forward * half_width + right, forward * half_width - right,
                   forward * half_height + up, forward * half_height - up]
-        .map(|plane| (plane, plane.abs().dot(Vec3::new(0.5, 1., 0.5))));
+        .map(|plane| (plane, plane.abs().dot(Vec3::new(0.5, 1., 0.5)), plane.dot(sweep).max(0.)));
     let profiles: Vec<_> = source.actors.iter().enumerate().map(|(material, model)| {
         let profile = model.as_ref()?.standing.as_ref()?;
         let ready = models.0[material].as_ref().is_some_and(|levels| levels.len() == profile.slots);
@@ -241,6 +273,7 @@ fn walk_seats(
     let mut cards = source.far_cards.clone();
     let mut candidates = Vec::new();
     let mut coverages = Vec::new();
+    let mut shadows = Vec::new();
     for run in &source.regular_runs {
         if out_of_range(eye, run.min, run.max, scale) {
             continue;
@@ -261,25 +294,30 @@ fn walk_seats(
                 cards[actor] = Some((standing_lod::far_fade(distance) * 255.) as u8);
                 continue;
             }
-            let coverage = profile.coverage_with(distance, seat.offset);
-            let candidate = distance < standing_lod::RANGE && coverage.mesh > 0. && {
-                let centre = delta + Vec3::Y;
-                planes.iter().all(|&(plane, reach)| plane.dot(centre) + reach >= 0.)
-            };
-            // Until it wins a mesh slot, treat this card as a mesh fallback.
+            let coverage = profile.coverage_with(distance, seat.offset, policy.reach);
+            let centre = delta + Vec3::Y;
+            let candidate = coverage.mesh > 0
+                && planes.iter().all(|&(plane, reach, _)| plane.dot(centre) + reach >= 0.);
+            if coverage.mesh > 0 && !candidate && sweep != Vec3::ZERO
+                && planes.iter().all(|&(plane, reach, sweep)| plane.dot(centre) + reach + sweep >= 0.)
+            {
+                shadows.push((distance, actor, profile.slots - 1, coverage));
+            }
             if candidate && candidates.len() < standing_lod::TRAVERSAL_LIMIT {
                 candidates.push(standing_lod::Candidate { actor: coverages.len(), distance, profile });
                 coverages.push((actor, coverage));
             }
-            cards[actor] = Some(coverage.card(candidate));
+            // A person whose body wins no place, or is out of view, is a whole card.
+            cards[actor] = Some(coverage.card_alone());
         }
     }
     let mut meshes = Vec::new();
-    standing_lod::select(&mut candidates, speed, |index, slot| {
+    standing_lod::select(&mut candidates, speed, policy, |index, slot| {
         let (actor, coverage) = coverages[index];
-        meshes.push((actor, (slot, (coverage.mesh * 255.) as u8)));
-        cards[actor] = Some(coverage.card(false));
+        meshes.push((actor, (slot, coverage.mesh)));
+        cards[actor] = Some(coverage.card_beside_mesh());
     });
+    add_shadow_only(shadows, &mut cards, |actor, body| meshes.push((actor, body)));
     Visibility { meshes: meshes.into_iter().collect(), cards }
 }
 

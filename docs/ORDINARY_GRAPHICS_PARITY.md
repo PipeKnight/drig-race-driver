@@ -144,8 +144,8 @@ The route still supplies the same `route.clm`. Separate two questions:
    placement retains 15% of the direct term. Ambient, back light, the
    normal, clothing and fog still matter. The shader does not test the
    live street shadow at the person.
-2. **Does a spectator cast a shadow?** Both the standing actor and the
-   card batch have `NotShadowCaster`. Changing the CLM lookup cannot
+2. **Does a spectator cast a shadow?** At the time of this film both the
+   standing actor and the card batch had `NotShadowCaster`. Changing the CLM lookup cannot
    produce a silhouette on a pavement, seat or wall. A view-facing
    rectangle is not a suitable opaque caster.
 
@@ -176,6 +176,26 @@ material names. This does not exclude other geometry, settings or
 routes. In particular it does not establish a Washington reference
 silhouette. Treat adding one as a visual improvement request until
 there is direct evidence for it in the original.
+
+**What the port does now** (rows 490 and 491). The stored flag was made for
+one sun position. While the current sun is within 2 degrees of the route's
+own sun, the flag decides as before, so authored lighting is unchanged.
+From 2 to 8 degrees away the flag gives way to the live sun-shadow map
+(`live_shade` in `crowd_billboards.rs`), sampled once per person by
+`crowd_sun_visibility` in `crowd_preview.wgsl`: 2.3 m above a body's origin
+or 1 m above a card's fragment. A person's own shadow therefore does not
+darken them. The shader looks for the light that casts shadows: Bevy sorts
+lights without shadows first, so in the baseline look the fill light, not the
+sun, has index 0. `crowd_card_shade live=` in the log prints the share: 0.000 on
+Washington, Milan, Donington and Shibuya with their own lighting, 0.176 on
+Le Mans, 1.000 with the moved Washington sun above.
+
+Near bodies and officials also cast sun shadows; cards still do not. The
+original's races never submit people to the shadow maps ([Sun
+shadows](SUN_SHADOWS.md#people-in-race-shadow-passes)), so this part is an
+addition, not parity. It follows `[video] shadows`: on with high and ultra on a
+computer, off below that and always off on the phone (owner, 2026-12-25).
+`GRID_CROWD_SHADOWS=0` or `1` overrides it for tests.
 
 For comparison, hold camera, pose, palette and exposure fixed, vary only
 the sun, and check both the people and what they stand on. Use the

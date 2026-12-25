@@ -67,7 +67,7 @@ Where the executable reads them (`docs/re/symbols.tsv`):
 
 | Setting | Port switch | Off / lowest | Notes |
 |---|---|---|---|
-| shadows | `[video] shadows` quality and screen-space AO | off: no map, no AO; low: no map, AO on; medium: 1024; high: 2048 | `[video] shadows` still wins when set (it also has the owner's 512 and 4096 levels) |
+| shadows | `[video] shadows` quality and screen-space AO | off: no map, no AO; low: no map, AO on; medium: 1024; high: 2048, and spectators cast shadows (computers only) | `[video] shadows` still wins when set (it also has the owner's 512 and 4096 levels) |
 | multisampling | the anti-aliasing filter | off: no filter (`--aa off`) | [I] 2x..8x keep the port's SMAA. Hardware MSAA stays at Bevy's 4 samples; the port switches MSAA only in perf tests |
 | particles | tyre smoke and wheel debris | off: neither | low..ultra: both, at the port's counts (no particle cap yet) |
 | crowd | crowd billboards | off: none | |

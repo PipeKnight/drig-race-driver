@@ -200,6 +200,9 @@ alone on missing or unrecognised values. Shibuya explicitly switches
 shadows off and reflections on. See the [clear-only G428 lighting
 mask](SUN_SHADOWS.md#track-switch-and-clear-only-visibility). A missing
 file, a `LOD` child alone and `crowd_max_shadow` are not sun-shadow vetoes.
+`crowd_max_shadow` limits the crowd details of a shadow pass, but a race never
+submits the crowd to one ([people in race shadow
+passes](SUN_SHADOWS.md#people-in-race-shadow-passes)).
 
 ### 2.2 `route_N/route_overrides.xml` (binary XML) [O]
 

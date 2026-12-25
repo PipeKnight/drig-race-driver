@@ -1227,6 +1227,31 @@ fn automatic_aa_respects_saved_choices_cli_and_multisampling() {
 }
 
 #[test]
+fn spectator_shadows_follow_the_shadow_quality_of_the_run() {
+    let cast = |profile: &settings::Settings, phone| {
+        parse(vec![], profile).unwrap().unwrap().graphics.shadow_quality.people_cast(phone)
+    };
+    for (level, computer) in
+        [("off", false), ("low", false), ("medium", false), ("high", true), ("ultra", true)]
+    {
+        let profile = settings::Settings {
+            shadows: Some(shadow_layout::Quality::parse(level).unwrap()),
+            ..Default::default()
+        };
+        assert_eq!(cast(&profile, false), computer, "[video] shadows = {level}");
+        assert!(!cast(&profile, true), "[video] shadows = {level} on the phone");
+    }
+    for (level, computer) in [("off", false), ("low", false), ("medium", false), ("high", true)] {
+        let mut profile = settings::Settings::default();
+        profile.graphics_options.set("shadows", level).unwrap();
+        assert_eq!(cast(&profile, false), computer, "[graphics] shadows = {level}");
+        // `[video] shadows` wins, also when safe settings turn it off.
+        profile.shadows = Some(shadow_layout::Quality::Off);
+        assert!(!cast(&profile, false));
+    }
+}
+
+#[test]
 fn settings_anti_aliasing_reaches_the_race_unless_multisampling_is_off() {
     use crate::graphics_options::{Choice, Knobs};
     let on = Knobs::default();

@@ -727,7 +727,6 @@ impl MaterialExtension for Tint {
             }
         }
         if key.bind_group_data.standing_coverage
-            && pipeline.multisample.count == 1
             && let Some(fragment) = &mut pipeline.fragment
         {
             fragment.shader_defs.push("GRID_CROWD_STANDING_COVERAGE".into());
@@ -771,6 +770,22 @@ impl MaterialExtension for Tint {
         Ok(())
     }
 }
+/// The change between a near body and its card in the depth, motion and shadow
+/// passes: the rule of `handover_threshold` in crowd_preview.wgsl.
+const HANDOVER: &str = "#ifdef GRID_CROWD_DISTANCE_FADE
+    let handover_cell = vec2<u32>(in.position.xy) & vec2(3u);
+    let handover_rows = vec4<u32>(0x0a020800u, 0x060e040cu, 0x09010b03u, 0x050d070fu);
+    let handover_at = (handover_rows[handover_cell.y] >> (handover_cell.x * 8u)) & 15u;
+    if handover_at + ((u32(round(in.uv_b.y)) & 255u) * 16u + 127u) / 255u < 16u { discard; }
+#endif
+#ifdef GRID_CROWD_STANDING_COVERAGE
+    let handover_cell = vec2<u32>(in.position.xy) & vec2(3u);
+    let handover_rows = vec4<u32>(0x0a020800u, 0x060e040cu, 0x09010b03u, 0x050d070fu);
+    let handover_at = (handover_rows[handover_cell.y] >> (handover_cell.x * 8u)) & 15u;
+    if handover_at >= ((mesh[in.instance_index].tag & 255u) * 16u + 127u) / 255u { discard; }
+    output_color.a = 1.0;
+#endif
+";
 /// Keep the camera depth and motion passes on the same faded card coverage.
 fn install_distance_prepass(mut shaders: ResMut<Assets<Shader>>, mut installed: Local<bool>) {
     use bevy::shader::{ShaderImport, Source};
@@ -789,14 +804,8 @@ fn install_distance_prepass(mut shaders: ResMut<Assets<Shader>>, mut installed: 
         eprintln!("crowd distance coverage could not patch the camera prepass");
         return;
     }
-    let faded = concat!("#ifdef GRID_CROWD_DISTANCE_FADE\n",
-                         "    output_color.a *= f32(u32(round(in.uv_b.y)) & 255u) / 255.0;\n",
-                         "#endif\n",
-                         "#ifdef GRID_CROWD_STANDING_COVERAGE\n",
-                         "    output_color.a = f32(mesh[in.instance_index].tag & 255u) / 255.0;\n",
-                         "#endif\n",
-                         "    let alpha_mode = flags &");
-    shader.source = Source::Wgsl(source.replacen(alpha_mode, faded, 1).into());
+    let handover = format!("{HANDOVER}{alpha_mode}");
+    shader.source = Source::Wgsl(source.replacen(alpha_mode, &handover, 1).into());
     println!("crowd_distance_coverage prepass=true");
 }
 

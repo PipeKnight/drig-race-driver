@@ -1,6 +1,8 @@
 // Crowd tint and the route's encoded lighting for distant spectator cards.
 #import bevy_pbr::{forward_io::{VertexOutput,FragmentOutput},pbr_fragment::pbr_input_from_standard_material,pbr_functions::{apply_pbr_lighting,main_pass_post_lighting_processing,alpha_discard}}
-#import bevy_pbr::mesh_view_bindings::view
+#import bevy_pbr::mesh_view_bindings::{view, lights}
+#import bevy_pbr::mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT
+#import bevy_pbr::shadows::{fetch_directional_shadow, get_cascade_index}
 #ifdef BINDLESS
 #import bevy_pbr::mesh_bindings::mesh
 #import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_2d}
@@ -20,6 +22,7 @@ struct BillboardLight {
     back: vec4<f32>,
     ambient: vec4<f32>,
     direction: vec4<f32>,
+    // w: how far the sun has left the position route.clm was made for, 0 to 1.
     fog: vec4<f32>,
 }
 #ifdef BINDLESS
@@ -50,6 +53,43 @@ struct TintIndices {
 fn display_to_linear(display: vec3<f32>) -> vec3<f32> {
     let c = max(display, vec3(0.0));
     return select(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, c <= vec3(0.04045));
+}
+
+// A near body and its card share one 4x4 threshold pattern. Their two bytes
+// add up to 255 during the change, so each pixel shows exactly one of them.
+// crowd_preview.rs (`HANDOVER`) repeats this rule for depth, motion and shadow.
+fn handover_step(byte: u32) -> u32 {
+    return (byte * 16u + 127u) / 255u;
+}
+fn handover_threshold(position: vec2<f32>) -> u32 {
+    let cell = vec2<u32>(position) & vec2(3u);
+    let rows = vec4<u32>(0x0a020800u, 0x060e040cu, 0x09010b03u, 0x050d070fu);
+    return (rows[cell.y] >> (cell.x * 8u)) & 15u;
+}
+
+// The original shades a person by one stored flag (route.clm), made for the
+// authored sun. Where the sun has moved away from it, the sun's own shadow maps
+// answer for the point `head`, so the light still falls on whole people.
+fn crowd_sun_visibility(stored: f32, light: BillboardLight, head: vec3<f32>) -> f32 {
+    if light.fog.w <= 0.0 {
+        return stored;
+    }
+    // Lights without shadows sort first: the baseline look's fill precedes the sun.
+    var sun = 0u;
+    while sun < lights.n_directional_lights
+        && (lights.directional_lights[sun].flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) == 0u {
+        sun += 1u;
+    }
+    if sun >= lights.n_directional_lights {
+        return stored;
+    }
+    let at = vec4(head, 1.0);
+    let depth = (view.view_from_world * at).z;
+    if get_cascade_index(sun, depth) >= lights.directional_lights[sun].num_cascades {
+        return stored;
+    }
+    let now = fetch_directional_shadow(sun, at, light.direction.xyz, depth, vec2(0.5));
+    return mix(stored, now, light.fog.w);
 }
 
 #ifdef GRID_SOURCE_CARD_COVERAGE
@@ -121,10 +161,15 @@ fn fragment(in:VertexOutput,@builtin(front_facing) front:bool)->CardOutput{
     var pbr=pbr_input_from_standard_material(surface_in,front);
 #ifdef GRID_CROWD_DISTANCE_FADE
     let card_tag = u32(round(in.uv_b.y));
-    pbr.material.base_color.a *= f32(card_tag & 255u) / 255.0;
+    if handover_threshold(in.position.xy) + handover_step(card_tag & 255u) < 16u {
+        discard;
+    }
 #endif
 #ifdef GRID_CROWD_STANDING_COVERAGE
-    pbr.material.base_color.a = f32(standing_tag & 255u) / 255.0;
+    if handover_threshold(in.position.xy) >= handover_step(standing_tag & 255u) {
+        discard;
+    }
+    pbr.material.base_color.a = 1.0;
 #endif
     var owner = 0u;
 #ifdef VERTEX_UVS_B
@@ -168,7 +213,10 @@ fn fragment(in:VertexOutput,@builtin(front_facing) front:bool)->CardOutput{
 #ifdef GRID_CROWD_STANDING_COVERAGE
     if billboard_light.back.w > 0.5 {
         let base = alpha_discard(pbr.material, pbr.material.base_color);
-        let visibility = f32((standing_tag >> 22u) & 1u);
+        // Above the head and the raised arms, so nobody shades themselves.
+        let body = mesh[in.instance_index].world_from_local;
+        let visibility = crowd_sun_visibility(f32((standing_tag >> 22u) & 1u), billboard_light,
+            vec3(body[0].w, body[1].w + 2.3, body[2].w));
         let sun_dot = dot(in.world_normal, billboard_light.direction.xyz);
         let sun_weight = saturate(sun_dot) * mix(1.0, visibility, billboard_light.sun.w);
         let illumination = billboard_light.sun.rgb * sun_weight
@@ -195,7 +243,11 @@ fn fragment(in:VertexOutput,@builtin(front_facing) front:bool)->CardOutput{
 #endif
         let horizontal = pbr.N.xz / max(length(pbr.N.xz), 0.0001);
         let sun_dot = dot(horizontal, billboard_light.direction.xz);
-        let sun_weight = saturate(sun_dot) * mix(1.0, sun_visibility, billboard_light.sun.w);
+        // A card stores no foot point: one metre above each fragment is over
+        // the shoulders for the legs and above the head for the rest.
+        let visibility = crowd_sun_visibility(sun_visibility, billboard_light,
+            pbr.world_position.xyz + vec3(0.0, 1.0, 0.0));
+        let sun_weight = saturate(sun_dot) * mix(1.0, visibility, billboard_light.sun.w);
         let illumination = billboard_light.sun.rgb * sun_weight
             + billboard_light.back.rgb * (0.5 * (1.0 - sun_dot))
             + billboard_light.ambient.rgb;

@@ -102,6 +102,12 @@ impl Quality {
             Self::Ultra => Some(4096),
         }
     }
+
+    /// Whether spectators and officials throw sun shadows: with high and
+    /// ultra on a computer, never on the phone (owner, 2026-12-25).
+    pub fn people_cast(self, phone: bool) -> bool {
+        !phone && matches!(self, Self::High | Self::Ultra)
+    }
 }
 
 pub fn enabled() -> bool {
@@ -1194,6 +1200,19 @@ mod tests {
         assert_eq!(Quality::parse("ultra").unwrap().map_size(), Some(4096));
         assert_eq!(Quality::parse("off").unwrap().map_size(), None);
         assert!(Quality::parse("epic").is_err());
+    }
+
+    #[test]
+    fn people_cast_with_high_and_ultra_on_a_computer_only() {
+        for (level, computer) in
+            [("off", false), ("low", false), ("medium", false), ("high", true), ("ultra", true)]
+        {
+            let quality = Quality::parse(level).unwrap();
+            assert_eq!(quality.people_cast(false), computer, "{level} on a computer");
+            assert!(!quality.people_cast(true), "{level} on the phone");
+        }
+        assert!(Quality::default_for(false).people_cast(false));
+        assert!(!Quality::default_for(true).people_cast(true));
     }
 
     #[test]

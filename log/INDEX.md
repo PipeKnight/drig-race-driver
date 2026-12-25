@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1824](F1824.md) | 2026-12-25 | Spectators: one body or card per pixel, live sunlight, shadows |
 | [F1823](F1823.md) | 2026-12-25 | Benchmark load check no longer rejects good runs on Linux and macOS |
 | [F1822](F1822.md) | 2026-12-25 | The car's shadow disc once is the phone's default |
 | [F1821](F1821.md) | 2026-12-25 | GSR 2 at 100 % sharpness; the phone import accepts language patches |

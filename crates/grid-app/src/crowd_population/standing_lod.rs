@@ -123,17 +123,57 @@ pub(crate) fn distance([x, y, z]: [f32; 3], scale: f32) -> f32 {
     ((scale * scale) * ((x * x + y * y) + z * z)).sqrt()
 }
 
+/// What the port changes in the authored profile. The original fades the card
+/// in over 20-30 m, the body out over 30-40 m, and so draws both between.
+/// Here the card takes exactly the pixels the body gives up over 30-40 m
+/// (`handover_step` in crowd_preview.wgsl).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Policy {
+    /// Multiplies the distances at which a body becomes a card.
+    pub(crate) reach: f32,
+    /// One body detail up to [`STEADY_DETAIL_METRES`], instead of up to three
+    /// changes of shape in the authored distances and speed-keyed quotas.
+    pub(crate) steady: bool,
+}
+
+/// Where a steady body changes to the coarsest detail, before `reach`.
+const STEADY_DETAIL_METRES: f32 = 50.;
+
+impl Policy {
+    /// `GRID_CROWD_REACH=<factor>` and `GRID_CROWD_DETAIL=authored|steady`
+    /// override the defaults; the phone keeps the authored details.
+    pub(crate) fn current() -> Self {
+        static POLICY: std::sync::OnceLock<Policy> = std::sync::OnceLock::new();
+        *POLICY.get_or_init(|| Self {
+            reach: crate::dev::var("GRID_CROWD_REACH").ok()
+                .and_then(|value| value.parse().ok())
+                .filter(|reach: &f32| (0.5..=4.).contains(reach))
+                .unwrap_or(1.),
+            steady: match crate::dev::var("GRID_CROWD_DETAIL").as_deref() {
+                Ok("authored") => false,
+                Ok("steady") => true,
+                _ => !crate::mobile::enabled(),
+            },
+        })
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Coverage {
-    pub(crate) mesh: f32,
-    card: f32,
+    /// The body's share of the pixels, out of 255.
+    pub(crate) mesh: u8,
     far: f32,
 }
 
 impl Coverage {
-    pub(crate) fn card(self, mesh_rejected: bool) -> u8 {
-        let card = if mesh_rejected { self.card.max(self.mesh) } else { self.card };
-        ((card * self.far) * 255.) as u8
+    /// The card's share beside the drawn body: what the body leaves.
+    pub(crate) fn card_beside_mesh(self) -> u8 {
+        (f32::from(255 - self.mesh) * self.far) as u8
+    }
+
+    /// The card's share when no body is drawn.
+    pub(crate) fn card_alone(self) -> u8 {
+        (self.far * 255.) as u8
     }
 }
 
@@ -142,8 +182,8 @@ pub(crate) fn far_fade(distance: f32) -> f32 {
 }
 
 impl Profile {
-    pub(crate) fn coverage(&self, distance: f32, proximity: f32) -> Coverage {
-        self.coverage_with(distance, self.offset(proximity))
+    pub(crate) fn coverage(&self, distance: f32, proximity: f32, reach: f32) -> Coverage {
+        self.coverage_with(distance, self.offset(proximity), reach)
     }
 
     /// The distance offset of an actor at `proximity` from the track.
@@ -155,14 +195,11 @@ impl Profile {
     }
 
     /// [`Self::coverage`] with the actor's [`Self::offset`].
-    pub(crate) fn coverage_with(&self, distance: f32, offset: f32) -> Coverage {
+    pub(crate) fn coverage_with(&self, distance: f32, offset: f32, reach: f32) -> Coverage {
         let p = &self.fade;
-        let biased = (distance - offset).max(0.);
-        Coverage {
-            mesh: ((p.mesh_out - biased) / (p.mesh_out - p.mesh_full)).clamp(0., 1.),
-            card: ((biased - p.card_out) / (p.card_full - p.card_out)).clamp(0., 1.),
-            far: far_fade(distance),
-        }
+        let biased = (distance - offset).max(0.) / reach;
+        let mesh = ((p.mesh_out - biased) / (p.mesh_out - p.mesh_full)).clamp(0., 1.);
+        Coverage { mesh: (mesh * 255.) as u8, far: far_fade(distance) }
     }
 
     fn row(&self, speed: f32) -> Row {
@@ -196,6 +233,7 @@ pub(crate) struct Candidate<'a> {
 pub(crate) fn select(
     candidates: &mut [Candidate<'_>],
     speed: f32,
+    policy: Policy,
     mut submit: impl FnMut(usize, usize),
 ) {
     let len = candidates.len();
@@ -215,6 +253,11 @@ pub(crate) fn select(
     // A scene has a few profiles, so each one's row is made once.
     let mut rows: Vec<(&Profile, Row)> = Vec::new();
     for actor in &candidates[..count] {
+        if policy.steady {
+            let near = actor.distance < STEADY_DETAIL_METRES * policy.reach;
+            submit(actor.actor, if near { 0 } else { actor.profile.slots - 1 });
+            continue;
+        }
         let known = rows.iter().find(|(profile, _)| std::ptr::eq(*profile, actor.profile)).map(|&(_, row)| row);
         let row = known.unwrap_or_else(|| {
             let row = actor.profile.row(speed);
@@ -230,5 +273,79 @@ pub(crate) fn select(
             used[slot] += 1;
             submit(actor.actor, slot);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The installed `generic`/`basic` profile (`anims/crowdDefs.xml`).
+    fn profile() -> Profile {
+        let row = |speed, quotas| Row { speed, distance: [10., 20., 40., 50., 60.], quotas };
+        Profile {
+            fade: Fade {
+                mesh_out: 40., mesh_full: 30., card_full: 30., card_out: 20.,
+                proximity_near: 0., proximity_far: 5., offset_near: 100., offset_far: 0.,
+            },
+            rows: vec![row(0., [100, 100, 100, 1000, 1000]), row(40., [0, 0, 50, 1000, 1000])],
+            slots: 5,
+        }
+    }
+
+    /// `handover_step` of crowd_preview.wgsl.
+    fn step(byte: u8) -> u32 {
+        (u32::from(byte) * 16 + 127) / 255
+    }
+
+    #[test]
+    fn body_and_card_share_every_pixel_once() {
+        for mesh in 0..=255_u8 {
+            let coverage = Coverage { mesh, far: 1. };
+            for threshold in 0..16 {
+                let body = threshold < step(mesh);
+                let card = threshold + step(coverage.card_beside_mesh()) >= 16;
+                assert!(body != card, "mesh {mesh} threshold {threshold}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_person_is_whole_at_every_distance_up_to_the_far_fade() {
+        let profile = profile();
+        for proximity in [0., 2.5, 5.] {
+            for reach in [1., 2.] {
+                for tenth in 0..2100 {
+                    let distance = tenth as f32 / 10.;
+                    let coverage = profile.coverage(distance, proximity, reach);
+                    assert_eq!(coverage.card_alone(), 255);
+                    assert_eq!(step(coverage.mesh) + step(coverage.card_beside_mesh()), 16);
+                }
+            }
+        }
+        assert_eq!(profile.coverage(250., 5., 1.).card_alone(), 0);
+    }
+
+    fn details(distances: &[f32], speed: f32, policy: Policy) -> Vec<Option<usize>> {
+        let profile = profile();
+        let mut candidates: Vec<_> = distances.iter().enumerate()
+            .map(|(actor, &distance)| Candidate { actor, distance, profile: &profile })
+            .collect();
+        let mut chosen = vec![None; distances.len()];
+        select(&mut candidates, speed, policy, |actor, slot| chosen[actor] = Some(slot));
+        chosen
+    }
+
+    #[test]
+    fn a_steady_body_keeps_one_detail_at_any_speed() {
+        let steady = Policy { reach: 1., steady: true };
+        let distances: Vec<_> = (0..200).map(|i| i as f32 * 0.2).collect();
+        for speed in [0., 15., 40., 90.] {
+            assert!(details(&distances, speed, steady).iter().all(|&slot| slot == Some(0)));
+        }
+        assert_eq!(details(&[49.9, 50.1], 0., steady), [Some(0), Some(4)]);
+        // The authored rule changes the same person's detail with the speed.
+        let authored = Policy { reach: 1., steady: false };
+        assert_ne!(details(&[5.], 0., authored), details(&[5.], 40., authored));
     }
 }

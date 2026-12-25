@@ -260,6 +260,7 @@ impl Prepared {
         commands: &mut Commands,
         pose: &Presented<'_>,
         tick: u64,
+        cast: bool,
     ) -> Live {
         let body = commands
             .spawn((
@@ -268,9 +269,11 @@ impl Prepared {
                 MeshMaterial3d(pose.material.clone()),
                 pose.body,
                 NoFrustumCulling,
-                NotShadowCaster,
             ))
             .id();
+        if !cast {
+            commands.entity(body).insert(NotShadowCaster);
+        }
         let mut rod = commands.spawn(self.rods.child(&installed.rods, pose.role, body, pose.hand));
         if !pose.on_duty {
             rod.insert(Visibility::Hidden);

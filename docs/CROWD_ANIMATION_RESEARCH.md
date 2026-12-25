@@ -2498,6 +2498,82 @@ These tests establish causes for selected visible changes in this shot.
 They do not count every defect, establish complete disappearance of a
 person, or validate a new rendering default.
 
+### How the original changes a person into a card
+
+`0x0075DF70` makes the body and card lists from one distance per person
+[D]. With the installed `generic/basic` profile, in scaled distance:
+
+- the card fades in over 20-30 m and the body fades out over 30-40 m, so
+  both are whole at 30 m;
+- its final loop gives a card, with the same card ramp, to every person
+  whose body was admitted;
+- `0x00771010` picks the body detail at 10/20/40/50/60 m. The quotas are
+  100/100/100/1000/1000 at a standing camera and 0/0/50/1000/1000 at 40 m/s,
+  so the same person changes detail with speed as well as with distance.
+
+The fade is coverage, not blending [O]. In the SF08 and Milan07 captures all
+crowd bodies and cards are drawn with alpha test GREATER 127 and
+alpha-to-coverage (`ADAPTIVETESS_Y` = `ATOC`). Blending is switched on, but
+with factors ONE/ZERO. At 2x MSAA a person therefore has three states, with
+steps at alpha 0.25 and 0.75. Doubled people and changes of body detail
+(337 changes of vertex count in the captured frames) are thus the original's
+own behaviour. Its coverage steps only soften the change.
+
+The port drew the same two ramps with one sample per pixel. That left a
+single hard step for each: the card appeared whole at byte 115 while the
+body was still whole, and the body vanished at byte 128.
+
+**What the port does instead** (rows 492 and 493). It keeps the distances at
+which the body goes (30-40 m, track offset included) and drops the overlap:
+
+- The card's share is what the body leaves. Both use one 4x4 threshold
+  pattern (`handover_step`, `handover_threshold` in `crowd_preview.wgsl`,
+  repeated as `HANDOVER` in `crowd_preview.rs` for the depth, motion and
+  shadow passes). For all 256 bytes each pixel of the pattern belongs to
+  exactly one of the two.
+- A person whose body wins no place in the quota is a whole card. Before,
+  such a person could be missing or partly faded.
+- A body keeps its finest detail up to 50 m and has the coarsest beyond, at
+  any speed. `GRID_CROWD_DETAIL=authored` restores the original's details;
+  the phone keeps them. `GRID_CROWD_REACH=<factor>` scales the distances.
+- A spectator joins a running clip at most one 30 Hz key late. The original
+  allows 0.1 s (`0x00763A30`), which skips up to three keys of a gesture.
+
+These are deliberate departures from the original.
+
+**Checks** (F1824). Matched camera flights of the old and new
+builds: Washington, Milan, San Francisco, Donington, Le Mans and Shibuya,
+past people beside the road and past stands, there and back, with DLAA.
+SMAA was flown at the Milan stand, TAA and the baseline look there and in
+Washington with the moved sun. The track grade's motion blur needs a
+single-sample view, so MSAA was off in all of these. It is on (4x) in the
+baseline look with `--motion-shutter 0`, flown at the Milan stand and in
+Washington with the moved sun: people have the same colours and gestures as
+without MSAA. The old build drew them pale and idle there, and its log has no
+`crowd_standing` line. An Instant
+Replay frame at two moments each on Washington and Milan shows the same
+people as before. After the Milan wall hit at tick 890 the same two groups
+turn away and duck at the same tick.
+
+A person still changes pose where the body gives way, because the card shows
+its own fixed pose. The change is now spread over the fade instead of one
+frame. Pixel statistics over whole flights do not separate the two builds:
+camera motion dominates them. The evidence is matched crops of single people.
+
+**Cost** on the owner's PC, 1080p race with 11 rivals, means of
+two runs per arm in alternating order (`GRID_CROWD_DETAIL` and
+`GRID_CROWD_SHADOWS` select the arms of one program):
+
+| | Milan fps | GPU ms | render thread ms | San Francisco fps | GPU ms | render thread ms |
+|---|---|---|---|---|---|---|
+| before | 100.4 | 7.61 | 9.00 | 101.5 | 6.88 | 8.89 |
+| handover and light | 99.8 | 7.69 | 9.07 | 102.2 | 6.86 | 8.86 |
+| + steady body detail | 100.0 | 7.76 | 9.05 | 101.1 | 7.04 | 8.95 |
+| + shadows of people | 99.0 | 7.80 | 9.15 | 98.3 | 7.13 | 9.24 |
+
+Bodies kept to twice the distance (`GRID_CROWD_REACH=2`) cost up to 1.0 ms
+more on the render thread (Milan 1080p), so the original's distance stays.
+
 ### Continuous motion of officials and walkers
 
 In the SF08 reference, the unpropped official `ma_np` at placement 1

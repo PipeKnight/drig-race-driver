@@ -5,7 +5,11 @@ use crate::{crowd_billboards::appearance::draw, mesh_stream::MeshStream};
 use bevy::prelude::*;
 use std::{collections::BTreeMap, sync::Arc};
 
-const JOIN_WINDOW: f64 = 0.1;
+/// How late a spectator may enter a running clip. The original allows 0.1 s
+/// (0x763A30), which skips up to three 30 Hz keys of the gesture in one frame
+/// (row 492). One key hides the step; a later entrant waits in Base Idle for
+/// the next clip, as it already does past the window.
+const JOIN_WINDOW: f64 = 1. / 30.;
 const MAX_SLOTS: usize = 63; // Placement +0x32, six bits, zero reserved.
 // Bound a malformed or unusually large bank independently of the vertex
 // budget. The largest installed group fits in one shared 8 MiB allocation.
@@ -411,10 +415,10 @@ mod tests {
     }
 
     #[test]
-    fn join_window_excludes_exactly_a_tenth_of_a_second() {
+    fn a_late_entrant_skips_less_than_one_key() {
         let mut bank = bank();
         bank.slots = 1;
-        for (elapsed, joins) in [(0.099, true), (0.1, false), (0.101, false)] {
+        for (elapsed, joins) in [(0.033, true), (1. / 30., false), (0.099, false)] {
             let mut group = Group::default();
             group.members.insert(
                 1,
