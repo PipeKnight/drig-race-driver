@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1843](log/F1843.md) | 2026-12-25 | Seven outdated backlog rows checked against the code |
 | [F1842](log/F1842.md) | 2026-12-25 | Camera visibility lists in one pass |
 | [F1841](log/F1841.md) | 2026-12-25 | Progress measure: 240 original features instead of content, new pictures, one release command |
 | [F1840](log/F1840.md) | 2026-12-25 | Contact shadows test only the cars near the pixel |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1786](log/F1786.md) | 2026-12-24 | Owner decisions on graphics work after v0.1.4 |
 | [F1785](log/F1785.md) | 2026-12-24 | The Android app has the icon of DRIG's RecompLauncher page |
 | [F1784](log/F1784.md) | 2026-12-24 | Reset Vehicle with a steering wheel no longer takes a rolling car out of the race |
-| [F1783](log/F1783.md) | 2026-12-24 | A loose door that fell shut no longer drops an unseen body below the world |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

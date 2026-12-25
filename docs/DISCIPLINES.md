@@ -948,7 +948,7 @@ pre-results scene, or on the grid) was not traced.
     its track width and wheelbase to give both wheels a common turning centre.
     The precise conversion in the original is unverified.
 - **Results scene: panels, counters and sounds (traced statically after F1398; counters,
-  sounds and career staging ported since F1423; panels open).**
+  sounds and career staging ported since F1423; the panels since F1610).**
   - Panels [D 0x5A1BD0, 0x58C150, fePersistentDatabase.pssg]. The scene reuses the pre-race info
     panels: `prerace_info_left_root` (#AnimSet!156, magnet `pre_race_info_1.left`, the player) and
     `prerace_info_right_root` (#AnimSet!155, magnet `pre_race_info_2.right`, the rival). Each has
