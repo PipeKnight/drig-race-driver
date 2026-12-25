@@ -258,6 +258,11 @@ impl Line {
         self.at(s).1
     }
 
+    /// The point `s` metres along the line.
+    pub fn point(&self, s: f32) -> [f32; 3] {
+        self.curve(s).0
+    }
+
     /// Whether the line is an open road (point-to-point) rather than a loop.
     pub fn is_open(&self) -> bool {
         self.open
@@ -887,6 +892,9 @@ pub struct AiData {
     /// start line (0x794870 kind 7), when the route ships one that differs
     /// from `optimal` (Shibuya; most routes ship `optimal` only).
     start: Option<Box<AiData>>,
+    /// The same data on the route's `traffic` line, when the config section
+    /// switches trafficBehaviour on (cfg+0xC98; 0x794870 kind 5).
+    traffic: Option<Box<AiData>>,
 }
 
 /// The racing line a car follows (line choice 0x794870).
@@ -895,6 +903,7 @@ enum RacingLine {
     Optimal,
     Start,
     Drift,
+    Traffic,
 }
 
 impl AiData {
@@ -905,6 +914,7 @@ impl AiData {
             RacingLine::Optimal => None,
             RacingLine::Start => self.start.as_deref(),
             RacingLine::Drift => self.drift.as_deref(),
+            RacingLine::Traffic => self.traffic.as_deref(),
         }
         .unwrap_or(self)
     }
@@ -1078,6 +1088,10 @@ impl AiData {
             {
                 driver.extend(values);
             }
+            // `<behaviour default="false">`: what the group does not name is off.
+            if ai::config_defaults_off(&config, section) {
+                switches.values_mut().for_each(|v| *v = 0.);
+            }
             for group in ["behaviour", "behaviourTest"] {
                 if let Ok(values) =
                     ai::config(&config, "ai_driver_config", &[(section, None), (group, None)])
@@ -1120,7 +1134,17 @@ impl AiData {
             switches,
             drift: None,
             start: None,
+            traffic: None,
         };
+        if data.driver.get("trafficBehaviour").is_some_and(|&v| v != 0.) {
+            let (line, brake_lines) =
+                track_lines(&ai::track_named(&track_doc, ai_track, "traffic")?, &class_lines)?;
+            data.traffic = Some(Box::new(Self {
+                line,
+                brake_lines,
+                ..data.clone()
+            }));
+        }
         if data.switch("behaviour_drift") {
             let (line, brake_lines) =
                 track_lines(&ai::track_named(&track_doc, ai_track, "drift")?, &class_lines)?;
@@ -1146,6 +1170,12 @@ impl AiData {
             }));
         }
         Ok(data)
+    }
+
+    /// The line that civilian cars follow (`optimal` where a route has no
+    /// `traffic` line).
+    pub fn traffic_line(&self) -> &Line {
+        &self.on(RacingLine::Traffic).line
     }
 
     /// A `behaviour_*` or `test_*` switch of the driver config.
@@ -1237,6 +1267,13 @@ pub struct Parameters {
     /// rsTimeout (driver config +0xACC/+0xAE0/+0xAF4/+0xB08/+0xB1C; built-in
     /// merge factors 0.25 and 1.0).
     race_start: bool,
+    /// trafficBehaviour (cfg+0xC98): a civilian car of a Midnight Touge. It
+    /// follows the `traffic` line and has only the behaviours that the
+    /// `touge_traffic` section names.
+    touge_traffic: bool,
+    /// avOncomingTraffic: overtake steers clear of traffic that comes toward
+    /// the car (0x77DB90 @0x77DED6).
+    avoid_oncoming: bool,
     rs: [f32; 5],
     /// The drift behaviour and test, when the event's config switches both on.
     pub drift: Option<Drift>,
@@ -1671,6 +1708,8 @@ impl Parameters {
             race_damaged: on("behaviour_race_damaged"),
             controlled_stop: on("behaviour_controlled_stop"),
             race_start: on("behaviour_race_start"),
+            touge_traffic: d_or("trafficBehaviour", 0.) != 0.,
+            avoid_oncoming: d_or("avOncomingTraffic", 0.) != 0.,
             rs: [
                 d_or("rsEndSpeed1", 30.),
                 d_or("rsEndSpeed2", 50.),
@@ -1852,6 +1891,10 @@ impl Other {
             human: false,
             traffic: false,
         }
+    }
+    /// The same record, marked as civilian traffic (state 2).
+    pub fn traffic(self) -> Self {
+        Self { traffic: true, ..self }
     }
     /// The same record, marked as the human player's car (state 0).
     pub fn human(self, human: bool) -> Self {
@@ -2948,6 +2991,23 @@ struct Request {
     flip: bool,
 }
 
+/// The behaviours that `ai_driver_config.xml` `touge_traffic` leaves on.
+const TRAFFIC_BEHAVIOURS: [Behaviour; 6] = [
+    Behaviour::Race,
+    Behaviour::RaceDamaged,
+    Behaviour::Recovery,
+    Behaviour::RecoverTbone,
+    Behaviour::Alongside,
+    Behaviour::Avoid,
+];
+/// Oncoming traffic counts from this many times ovRejectDistance (0xCB0F28).
+const ONCOMING_REACH: f32 = 4.;
+/// 0x77B8F0: the gap a civilian car keeps (0xCB51B0, also how far it looks),
+/// the side distance it looks at and the gap below which it brakes hard.
+const TRAFFIC_FOLLOW_DISTANCE: f32 = 32.;
+const TRAFFIC_FOLLOW_SIDE: f32 = 8.;
+const TRAFFIC_BRAKE_DISTANCE: f32 = 24.;
+
 /// Drive 0x77D200 of lost_control's crash mode. `slip` is the angle between
 /// heading and velocity (rad), `roll` the world Z component of the angular
 /// velocity, which the original compares with crashMaxRollSpeed whatever the
@@ -3130,6 +3190,9 @@ struct GridRev {
 #[derive(Clone)]
 pub struct AiDriver {
     pub parameters: Parameters,
+    /// What the traffic manager asks of a civilian car, set before each
+    /// update (driver +0x3150, applied by 0x77B8F0).
+    pub orders: Option<crate::touge_traffic::Orders>,
     /// Grip input of the speed->distance tables, car state +0x144: 0x402D20
     /// stores 0x9AD500 of the vehicle there every update
     /// ([`crate::source_vehicle::Runtime::ai_table_grip`]).
@@ -3367,6 +3430,7 @@ impl AiDriver {
         Self {
             look_ahead: parameters.la[0],
             parameters,
+            orders: None,
             table_grip: RESET_TABLE_GRIP,
             seed,
             // The original seeds from the clock (QPC x 10000); the port's seed
@@ -3572,7 +3636,9 @@ impl AiDriver {
         // behaviour is switched on, else `optimal`. A kind the route lacks
         // falls back to `optimal`. The context flag param_4+0x1C that also
         // selects the after-start kinds is unidentified [I] and taken as clear.
-        let kind = if self.race.progress < 0. {
+        let kind = if p.touge_traffic {
+            RacingLine::Traffic
+        } else if self.race.progress < 0. {
             RacingLine::Start
         } else if p.drift.is_some() {
             RacingLine::Drift
@@ -3799,6 +3865,18 @@ impl AiDriver {
                 best = along;
                 attempt = Some(*r);
             }
+        }
+        if p.avoid_oncoming {
+            // @0x77DED6: a traffic car that comes toward us is a target from
+            // four times the distance on, when no car ahead qualifies.
+            // AUTHORED order: the original takes whichever its list names last.
+            attempt = attempt.or_else(|| {
+                others.iter().find(|r| {
+                    let along = dot3(sub(r.rear(), own_front), f);
+                    let meeting = (0..3).map(|k| v[k] * r.velocity[k]).sum::<f32>() < 0.;
+                    r.traffic && 0. < along && along < ONCOMING_REACH * tr.ov_reject && meeting
+                }).copied()
+            });
         }
         self.attempt_target = attempt.map(|r| r.id);
 
@@ -4101,6 +4179,7 @@ impl AiDriver {
         ];
         let next = scores
             .iter()
+            .filter(|(b, _)| !p.touge_traffic || TRAFFIC_BEHAVIOURS.contains(b))
             .fold(
                 (Behaviour::Race, 0),
                 |best, &s| if s.1 > best.1 { s } else { best },
@@ -4350,7 +4429,10 @@ impl AiDriver {
                             let room_l = self.offset - limits_ahead[0] + s;
                             let room_r = limits_ahead[1] - self.offset - s;
                             let need = w + tr.ov_safe;
-                            self.overtake.state = if dist > w + tr.ov_desired {
+                            self.overtake.state = if target.traffic {
+                                // Traffic coming toward us (0x78A330).
+                                1
+                            } else if dist > w + tr.ov_desired {
                                 3
                             } else if dist > w + tr.ov_safe {
                                 if s > 0. { 1 } else { 2 }
@@ -4717,6 +4799,19 @@ impl AiDriver {
                 request.desired_offset += shift;
                 request.merge = rs.contact_merge;
                 request.track_limits = true;
+            }
+        }
+        // The traffic manager's orders 0x77B8F0, the same drive's next step.
+        if let Some(orders) = self.orders {
+            request.force_brake |= orders.stop;
+            if orders.max_speed > 0. {
+                request.desired_speed = request.desired_speed.min(orders.max_speed);
+            }
+            if request.follow.is_none()
+                && let Some((r, gap)) = traffic_follow(&own, others)
+            {
+                request.follow = Some((r, TRAFFIC_FOLLOW_DISTANCE));
+                request.force_brake |= gap < TRAFFIC_BRAKE_DISTANCE;
             }
         }
         // A driver's first tick (0x7978D0 with no previous behaviour: request
@@ -5238,6 +5333,23 @@ impl AiDriver {
     }
 }
 
+/// The nearest car that a civilian car of a Midnight Touge has to keep clear
+/// of, and its distance along our nose (0x77B8F0): one of its ends lies ahead
+/// of our centre, it is less than 8 m to the side, and its nearer end less
+/// than 32 m from our front. Racers that come toward it count too.
+fn traffic_follow(own: &Other, others: &[Other]) -> Option<(Other, f32)> {
+    let along = |from: [f32; 3], p: [f32; 3]| dot3(sub(p, from), own.forward);
+    others
+        .iter()
+        .filter(|r| {
+            (along(own.position, r.front()) > 0. || along(own.position, r.rear()) > 0.)
+                && dot3(sub(r.position, own.position), own.left).abs() < TRAFFIC_FOLLOW_SIDE
+        })
+        .map(|r| (*r, along(own.front(), r.front()).min(along(own.front(), r.rear()))))
+        .filter(|&(_, gap)| gap < TRAFFIC_FOLLOW_DISTANCE)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+}
+
 /// The next brake line ahead of the car on link `segment` at arc `arc`:
 /// (id, distance along the line at the planned offset `offset`: what is left
 /// of the car's link plus the whole links up to the brake line's gate, view
@@ -5402,6 +5514,11 @@ impl AiDriver {
     pub fn request_inertia(&self) -> f32 {
         self.inertia
     }
+    /// Avoid or alongside runs: a civilian car sounds its horn (0x4066B0).
+    pub fn alarmed(&self) -> bool {
+        matches!(self.behaviour, Behaviour::Avoid | Behaviour::Alongside)
+    }
+
     /// The packet's reverse byte +0x1E of the last update, for
     /// [`crate::source_vehicle::Runtime::set_ai_packet`].
     pub fn reverse_request(&self) -> bool {

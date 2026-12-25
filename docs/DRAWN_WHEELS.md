@@ -1,6 +1,6 @@
 # How the original draws a wheel in its arch
 
-Row 665, log [F1796](../log/F1796.md). Read from the original's code [D]; no picture or memory sample of its drawn wheels in a bend exists yet.
+Row 665, log [F1796](../log/F1796.md). Read from the original's code [D]. A run of the original confirmed the constants and the tyre at the arch of two cars at small travel, see "The original, seen"; no picture shows it past a limit.
 
 ## The placement (0x9FA6E0)
 
@@ -18,6 +18,14 @@ The physics moves a wheel along its suspension axis. The scene update 0x9FA6E0 p
 `a, b, c` come in four sets: front up (car +0x12EC, column 291 on), front down (+0x12F8), rear up (+0x1304), rear down (+0x1310). Car +0xE78..+0x14D3 is a copy of the car's properties, so these are the properties 0x474..0x4A8.
 
 14 cars have no limit on either axle (tra, c6r, ccg, 350, mop, cor, nsx, tch, cam, sky, lac, c65, df3, fmj). The others stop between 1 cm (r10) and 15 cm, the 911 at 5 cm; 50 cm or more (esp, gto, the rear of the bmw) never acts either. Inwards the wheels go by 0.2 to 0.8 of the travel.
+
+## The original, seen
+
+25 December 2026, two runs at Le Mans, 16 cars, the player in the spk and in the 911 (CAPTURE_BACKLOG row 46):
+
+- **Memory [V].** The limits (spk 4 cm, 911 5 cm), the four sets of `a, b, c` (0.5, 0, 0.5 upwards, 0 downwards, both cars) and the lean at rest (spk -0.05 rear, -0.03 front; 911 -0.02 and -0.04) are the values of the `.csv` columns above. The physical travel does pass the limit: the player's 911 reached 7.0 cm in the second run, 10.7 cm in the first (a crash).
+- **Picture [V].** The replay's camera beside the rear left wheel, on the straight, travel about 1 cm: the lower rear part of the spk's tyre stands outside the arch edge, and the 911's tyre covers the front edge of its arch with a dark gap above. The port shows the same from a similar place.
+- **Not seen:** a front wheel, a wheel past its limit, a hard bend from the side, a kerb. Moments past a limit are in the memory samples only.
 
 ## Port
 
@@ -94,6 +102,6 @@ Dented cars (`dents`: one car rams the others on Donington, the panels follow th
 | cars with a wheel deeper than 1 cm in at least 5 % | 5 | 4 |
 | 911, deepest | 3.0 cm (physical 3.6) | 8.2 cm (physical 5.3) |
 
-These are the moments when one wheel alone is past its limit: a kerb, a crest, the outer wheel of a low race car. The original's code has the same rule (the lift needs both wheels of the axle), so the port keeps it; no picture of the original at such a moment exists yet (CAPTURE_BACKLOG row 46).
+These are the moments when one wheel alone is past its limit: a kerb, a crest, the outer wheel of a low race car. The original's code has the same rule (the lift needs both wheels of the axle), so the port keeps it; no picture of the original shows such a moment (CAPTURE_BACKLOG row 46).
 
 The numbers are for the full-detail body (LOD0). `GRID_WHEEL_ARCH_LOD=1` measures the next level, which cars show from 20 m on; there 3 cm are about two pixels on a screen of 1080 lines. Donington, 3000 ticks at that level: 36 cars before, 11 now.

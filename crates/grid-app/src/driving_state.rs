@@ -262,23 +262,34 @@ pub(crate) struct Opponents {
     /// The player is inside an active yellow flag's zone (the HUD minimap
     /// flag, 0x6BA460).
     pub(crate) yellow_flag: bool,
+    /// The civilian cars of a Midnight Touge: the last cars of `multi`,
+    /// behind the race cars ([`Self::race_cars`]).
+    pub(crate) traffic: Option<grid_tools::touge_traffic::Fleet>,
 }
 
 impl Opponents {
-    /// Positions of every car; car 0 is the player runtime held outside `multi`.
+    /// The cars that race, the player's included: `multi`'s first ones.
+    /// Civilian traffic has no standing, lap or place on the map.
+    pub(crate) fn race_cars(&self) -> usize {
+        self.standings.len()
+    }
+
+    /// Positions of every race car; car 0 is the player runtime held outside `multi`.
     pub(crate) fn positions(&self, player: &grid_tools::source_vehicle::Runtime) -> Vec<[f32; 3]> {
         std::iter::once(player)
             .chain(self.multi.cars.iter().skip(1))
+            .take(self.race_cars())
             .map(|c| {
                 let p = c.pose();
                 [p[12], p[13], p[14]]
             })
             .collect()
     }
-    /// Speed (m/s) of every car; car 0 is the player runtime.
+    /// Speed (m/s) of every race car; car 0 is the player runtime.
     pub(crate) fn speeds(&self, player: &grid_tools::source_vehicle::Runtime) -> Vec<f64> {
         std::iter::once(player)
             .chain(self.multi.cars.iter().skip(1))
+            .take(self.race_cars())
             .map(|c| {
                 let v = c.velocity();
                 f64::from((v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt())

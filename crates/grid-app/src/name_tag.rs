@@ -208,7 +208,7 @@ pub(crate) fn name_tags(
     }
     let race = driving.opponents.as_ref();
     let order = race.map(|r| r.standings.order()).unwrap_or_default();
-    let cars = race.map_or(0, |r| r.multi.cars.len());
+    let cars = race.map_or(0, |r| r.race_cars());
     let rival_car = rival.as_deref().and_then(|r| r.rule.car(&order, cars));
     let wanted = tag_cars(mate.as_deref().map(|m| m.car), rival_car);
     for (i, (tag, car)) in [TEAM_TAG, RIVAL_TAG].into_iter().zip(wanted).enumerate() {

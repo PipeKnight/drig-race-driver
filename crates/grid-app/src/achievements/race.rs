@@ -961,10 +961,12 @@ fn car_contacts(driving: &crate::Driving) -> Vec<(usize, usize)> {
     match &driving.opponents {
         Some(o) => {
             let mut pairs = Vec::new();
-            for k in 0..o.multi.cars.len() {
+            // Civilian cars count towards no achievement (database vehicle 57).
+            for k in 0..o.race_cars() {
                 for (_, contacted) in o.multi.contact_impacts(k) {
                     if let Contacted::Car(j) = contacted
                         && j != k
+                        && j < o.race_cars()
                     {
                         pairs.push((k.min(j), k.max(j)));
                     }

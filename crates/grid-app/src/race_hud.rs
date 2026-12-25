@@ -666,7 +666,7 @@ fn spawn(
     const MAP: f32 = 190.;
     let line = driving.reset_line.as_ref().map(|l| l.points().to_vec()).unwrap_or_default();
     let bounds = map_bounds(&line);
-    let cars = driving.opponents.as_ref().map_or(1, |o| o.multi.cars.len());
+    let cars = driving.opponents.as_ref().map_or(1, |o| o.race_cars());
     commands
         .spawn((
             Part::Minimap,

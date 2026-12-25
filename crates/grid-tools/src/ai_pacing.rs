@@ -1599,6 +1599,7 @@ mod tests {
                 }),
                 events: Vec::new(),
                 triggers: Vec::new(),
+                traffic: None,
             },
         };
         let field = Field::new(

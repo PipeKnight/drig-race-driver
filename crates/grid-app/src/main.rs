@@ -1740,6 +1740,7 @@ fn scene_app(
         let model = &field.models[field.car_model[k]];
         opponent_livery(&root, model, &series_liveries, k, (&player_car, player_livery))
     }).collect();
+    let race_cars = driving.as_ref().and_then(|d| d.opponents.as_ref()).map_or(1, |o| o.race_cars());
     let player_livery_key = if use_hero {
         format!("{}_hero", player_car.stem())
     } else {
@@ -1748,6 +1749,8 @@ fn scene_app(
     let mut result_liveries: Vec<_> = std::iter::once(player_livery_key)
         .chain(opponent_livery_indices.iter().enumerate().map(|(i, index)| {
             let model = &field.models[field.car_model[i + 1]];
+            // Civilian traffic wears the `_user` rows of `civilian_traffic`: the art of 00, a suit of its own.
+            if i + 1 >= race_cars { return format!("{}_user", model.stem()); }
             format!("{}_{index:02}", model.stem())
         })).collect();
     if reference {
@@ -2202,7 +2205,7 @@ fn scene_app(
         // the Shibuya Drift Battle (event 76) too (0x5A1F0F).
         let head_to_head = offline_grid && touge.is_none() && !demolition && career_result.is_some()
             && profile.career_speech.as_ref().is_some_and(|race| race.head_to_head)
-            && driving.opponents.as_ref().is_some_and(|field| field.multi.cars.len() == 2);
+            && driving.opponents.as_ref().is_some_and(|field| field.race_cars() == 2);
         let touge_pair = if touge_intro.is_some() || head_to_head {
             match race_start::drift_stage::LoadedPair::load(&root, &route, &driving) {
                 Ok(pair) => Some(pair),
@@ -2235,7 +2238,7 @@ fn scene_app(
                 .filter(|_| touge_intro.is_some() || head_to_head || derby_row.is_some()
                     || !demolition && career_result.is_some() && profile.career_grid_reveal)
                 .map(|field| {
-                    let cars = field.multi.cars.len();
+                    let cars = field.race_cars();
                     let introduces = profile.career_introduces.filter(|&(car, _)| touge_intro.is_none() && !head_to_head && !demolition && car < cars);
                     race_start::Grid {
                         route: &route, track: driving.runtime.track(), cars, player_slot, introduces,

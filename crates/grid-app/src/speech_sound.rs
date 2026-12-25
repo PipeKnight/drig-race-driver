@@ -526,13 +526,13 @@ fn view(
     // 0x430F50 on every car: a contact whose impulse is at least half the car's physical mass
     // (car +DB0 → +3F0) [I: the port's solved contact impulse].
     let mut contacts = Vec::new();
-    for k in 0..o.multi.cars.len() {
+    for k in 0..o.race_cars() {
         let Some(c) = car(k) else { continue };
         let mass = f32::from_bits(c.state.car.owner.physical[0x3f0 / 4]);
         for (impact, other) in o.multi.contact_impacts(k) {
             if impact.impact >= 0.5 * mass {
                 let other = match other {
-                    grid_tools::source_vehicle::multi::Contacted::Car(j) => Some(j),
+                    grid_tools::source_vehicle::multi::Contacted::Car(j) if j < o.race_cars() => Some(j),
                     _ => None,
                 };
                 contacts.push(speech::Contact { car: k, other });
@@ -690,7 +690,7 @@ fn tick(
         }
         // 0x9E64E0 broadcasts a TerminalDamageMessage when a car's status leaves running (7).
         if let Some(o) = driving.opponents.as_ref() {
-            let statuses: Vec<u32> = (0..o.multi.cars.len())
+            let statuses: Vec<u32> = (0..o.race_cars())
                 .map(|k| if k == 0 { &driving.runtime } else { &o.multi.cars[k] })
                 .map(|c| c.state.car.owner.vehicle[0xd234 / 4])
                 .collect();

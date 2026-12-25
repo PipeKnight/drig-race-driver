@@ -496,6 +496,14 @@ pub fn config(
     Ok(out)
 }
 
+/// Whether `section` of `ai_driver_config.xml` starts its `behaviour` group
+/// with everything off (`default="false"`).
+pub fn config_defaults_off(doc: &Document<'_>, section: &str) -> bool {
+    only(doc, 0, section)
+        .and_then(|s| only(doc, s, "behaviour"))
+        .is_ok_and(|b| optional(&doc.elements[b], "default") == Some("false"))
+}
+
 /// One driver parameter mapping over (difficulty, characteristic value).
 #[derive(Debug, Clone)]
 pub struct Mapping {
@@ -790,6 +798,25 @@ pub struct Choreographer {
     pub events: Vec<Event>,
     /// Sorted by priority (stable).
     pub triggers: Vec<Trigger>,
+    /// Civilian traffic (`touge_traffic`, only `midnight_touge` has it).
+    pub traffic: Option<TougeTraffic>,
+}
+
+/// `touge_traffic` of a choreographer set (0x405410): distances in metres,
+/// speeds in m/s, times in seconds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TougeTraffic {
+    pub min_distance_ahead: f32,
+    pub speed: [f32; 2],
+    pub cull_offset: f32,
+    pub min_separation: f32,
+    pub spawn_time: [f32; 2],
+    pub horn_chance: f32,
+    pub horn_time: [f32; 2],
+    /// `(cars, chance)` on the road at the start.
+    pub initial_placement: Vec<(u32, f32)>,
+    /// `(cars, chance)` of one group during the race.
+    pub race_placement: Vec<(u32, f32)>,
 }
 
 /// Mistake ids (enum 0xCF6F64); the XML names carry a `mistake_` prefix.
@@ -981,12 +1008,41 @@ pub fn choreographer(doc: &Document<'_>, discipline: &str) -> Result<Choreograph
         });
     }
     triggers.sort_by_key(|t| t.priority);
+    let traffic = match named(doc, set, "touge_traffic")?[..] {
+        [] => None,
+        [t] => {
+            let e = &doc.elements[t];
+            let v = |name: &str| number(attr(e, name)?);
+            let table = |name: &str| -> Result<Vec<(u32, f32)>> {
+                named(doc, t, name)?
+                    .into_iter()
+                    .map(|p| {
+                        let p = &doc.elements[p];
+                        Ok((whole(attr(p, "num_cars")?)?, number(attr(p, "chance")?)?))
+                    })
+                    .collect()
+            };
+            Some(TougeTraffic {
+                min_distance_ahead: v("min_distance_ahead")?,
+                speed: [v("min_speed")?, v("max_speed")?],
+                cull_offset: v("cull_offset")?,
+                min_separation: v("min_separation")?,
+                spawn_time: [v("min_spawn_time")?, v("max_spawn_time")?],
+                horn_chance: v("horn_chance")?,
+                horn_time: [v("min_horn_time")?, v("max_horn_time")?],
+                initial_placement: table("initial_placement")?,
+                race_placement: table("race_placement")?,
+            })
+        }
+        _ => return fail(set, "duplicate touge_traffic"),
+    };
     Ok(Choreographer {
         manager,
         rev_length: 10.,
         conveyor,
         events,
         triggers,
+        traffic,
     })
 }
 

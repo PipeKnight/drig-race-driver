@@ -131,8 +131,17 @@ pub(crate) fn start_driving(
     let opponents = opponents
         .map(|n| -> Result<Opponents, Box<dyn std::error::Error>> {
             let table = contacts.as_deref().ok_or("missing CD01")?;
+            // A Midnight Touge has civilian cars, last in the shared world.
+            // They have no grid slot: they load on the first one and leave
+            // the road at once.
+            let traffic = if touge == Some(touge_event::Format::Midnight) {
+                grid_tools::touge_traffic::CARS
+            } else {
+                0
+            };
             let slots: Vec<String> = std::iter::once(player_slot)
                 .chain((0..=n).filter(|&i| i != player_slot))
+                .chain(std::iter::repeat_n(0, traffic))
                 .map(|i| format!("slot_{i:02}"))
                 .collect();
             let refs: Vec<&str> = slots.iter().map(String::as_str).collect();
@@ -148,13 +157,19 @@ pub(crate) fn start_driving(
                         |list| list[i % list.len()].clone(),
                     )
                 }))
+                .chain(
+                    (0..traffic)
+                        .map(|_| CarModel::new(grid_tools::touge_traffic::MODEL))
+                        .collect::<Result<Vec<_>, _>>()?,
+                )
                 .collect();
             let entries: Vec<(&str, &CarModel)> =
                 refs.iter().copied().zip(field.iter()).collect();
-            let mut multi = grid_tools::source_vehicle::multi::MultiRuntime::load_deforming_on(
+            let mut multi = grid_tools::source_vehicle::multi::MultiRuntime::load_with_traffic(
                 root,
                 route,
                 &entries,
+                traffic,
                 table,
                 runtime.body_events,
                 parameters,
@@ -163,7 +178,7 @@ pub(crate) fn start_driving(
             use grid_tools::ai_driver::{AiData, AiDriver, Parameters};
             // Every model's own AI classes and statistics (database vehicle row).
             let mut by_model = BTreeMap::new();
-            for model in &field {
+            for model in &field[..=n] {
                 if !by_model.contains_key(model) {
                     // A Drift Battle reads the drift_battle AI config (docs/DISCIPLINES.md).
                     let data = AiData::load_route(
@@ -176,11 +191,11 @@ pub(crate) fn start_driving(
                 }
             }
             let ai = by_model[player_car].clone();
-            let car_ai: Vec<AiData> = field[1..].iter().map(|m| by_model[m].clone()).collect();
+            let car_ai: Vec<AiData> = field[1..=n].iter().map(|m| by_model[m].clone()).collect();
             // The event's and each car's difficulty; the virtual results below
             // take only the star level of the plain ratio (docs/AI_DRIVER_PORT.md).
             let ratio = ai_settings.difficulty;
-            let cars: Vec<&str> = field.iter().map(|m| m.stem()).collect();
+            let cars: Vec<&str> = field[..=n].iter().map(|m| m.stem()).collect();
             let difficulties = grid_tools::ai_difficulty::Field::load(
                 root,
                 grid_tools::ai_difficulty::Race {
@@ -243,7 +258,7 @@ pub(crate) fn start_driving(
                 let p = runtime.pose();
                 [p[12], p[13], p[14]]
             }];
-            positions.extend(multi.cars.iter().skip(1).map(|c| {
+            positions.extend(multi.cars[1..=n].iter().map(|c| {
                 let p = c.pose();
                 [p[12], p[13], p[14]]
             }));
@@ -318,7 +333,7 @@ pub(crate) fn start_driving(
                 grid_tools::series::lemans_sort_orders(
                     root,
                     std::iter::once(runtime.car())
-                        .chain(multi.cars.iter().skip(1).map(|c| c.car())),
+                        .chain(multi.cars[1..=n].iter().map(|c| c.car())),
                 ),
                 &positions,
             );
@@ -338,7 +353,20 @@ pub(crate) fn start_driving(
             if autopilot.is_some() {
                 println!("drive_autopilot enabled=true scope=scripted-validation");
             }
+            let traffic = match run_finish.filter(|_| traffic > 0) {
+                Some(finish) => {
+                    let seed = ai_seed.traffic();
+                    let mut fleet = grid_tools::touge_traffic::Fleet::load(
+                        root, route, &ai.line, [start, finish], difficulty, seed,
+                    )?;
+                    fleet.start(&mut multi, positions[0], seed)?;
+                    println!("drive_traffic version=1 event=setup cars={traffic} on_road={}", fleet.others(&multi).len());
+                    Some(fleet)
+                }
+                None => None,
+            };
             Ok(Opponents {
+                throttles: vec![0.; multi.cars.len() - 1],
                 multi,
                 drivers,
                 ai_seed,
@@ -348,12 +376,12 @@ pub(crate) fn start_driving(
                 split_times: Default::default(),
                 autopilot,
                 after_finish: None,
-                throttles: vec![0.; n],
                 pacing,
                 ai_messages: Vec::new(),
                 car_ai,
                 flags,
                 yellow_flag: false,
+                traffic,
             })
         })
         .transpose()?;

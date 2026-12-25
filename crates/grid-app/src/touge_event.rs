@@ -373,8 +373,10 @@ pub(crate) fn advance_leg(
             event.smoke_contact = None;
             event.penalties[0].contact(&event.settings, false);
         }
-        if !o.multi.contact_pairs().is_empty() {
-            let hit = damaged(&driving.runtime) || o.multi.cars.iter().skip(1).any(damaged);
+        // Between the two racers; hitting a civilian car is no fault.
+        let racers = o.race_cars();
+        if o.multi.contact_pairs().iter().any(|&(a, b)| a < racers && b < racers) {
+            let hit = damaged(&driving.runtime) || o.multi.cars[1..racers].iter().any(damaged);
             let (a, b) = fault(&Frame::of(&driving.runtime), &Frame::of(&o.multi.cars[1]), &event.settings);
             for (i, on) in [a, b].into_iter().enumerate() {
                 if on {

@@ -192,6 +192,8 @@ struct Field {
     /// the flags raised after the target with the rest of the race.
     flags: Option<grid_tools::race_flags::RaceFlags>,
     yellow_flag: bool,
+    /// The civilian traffic's manager and drivers.
+    traffic: Option<(grid_tools::touge_traffic::Traffic, Vec<grid_tools::ai_driver::AiDriver>)>,
 }
 
 /// Per car (the player's runtime, then the shared world's cars).
@@ -294,6 +296,7 @@ impl Checkpoint {
                 pacing: o.pacing.clone(),
                 flags: o.flags.clone(),
                 yellow_flag: o.yellow_flag,
+                traffic: o.traffic.as_ref().map(|t| (t.manager.clone(), t.drivers.clone())),
             }),
             trial: trial.map(|t| t.checkpoint()),
             damage: damage.map(|d| d.checkpoint()),
@@ -336,6 +339,10 @@ impl Checkpoint {
             o.pacing = f.pacing.clone();
             o.flags = f.flags.clone();
             o.yellow_flag = f.yellow_flag;
+            if let (Some(fleet), Some((manager, drivers))) = (&mut o.traffic, &f.traffic) {
+                fleet.manager = manager.clone();
+                fleet.drivers.clone_from(drivers);
+            }
         }
         let cars = std::iter::once(&mut driving.runtime)
             .chain(driving.opponents.iter_mut().flat_map(|o| o.multi.cars.iter_mut()));

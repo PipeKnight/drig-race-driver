@@ -52,6 +52,11 @@ impl RaceSeed {
         Self { base: PINNED, source: Source::Pinned }
     }
 
+    /// The seed of the civilian traffic, apart from every driver's.
+    pub(crate) fn traffic(self) -> u32 {
+        self.base ^ 0x7452_4146
+    }
+
     /// The base after Restart Race: a fixed base stays, a race base is drawn
     /// anew (a restart is a new start, as a new race is in the original).
     pub(crate) fn restarted(self, fresh: impl FnOnce() -> u32) -> Self {

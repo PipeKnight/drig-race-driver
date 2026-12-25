@@ -226,7 +226,7 @@ before 0x406F50 runs. Every reader of +0xFC in 0x770000–0x7B0000 [V, field sca
 | 0x78B560 path scan @0x78B8F3 | == 0 | same-heading point: player front +0xD0, else rear +0xE0 | F1363 (record state) |
 | 0x77E3B0 retire stuck @0x77E4D2 | == 0 | "player within rtPlayerDistance" blocks the retire | F1363 (record state) |
 | 0x79A530 avoid exclusion @0x79A54E | == 2 | traffic is never "racing" | F1363 (`Other::traffic`) |
-| 0x77DB90 attempt_overtake @0x77DED6 | == 2 | oncoming-traffic target (§7.1) | nothing to act on: the port has no traffic participants |
+| 0x77DB90 attempt_overtake @0x77DED6 | == 2 | oncoming-traffic target (§7.1) | row 602 (`Other::traffic`) |
 
 The former motion-derived `Other::backwards()` had no counterpart in the original (removed, F1363).
 
@@ -340,7 +340,7 @@ with own front `F`, own forward `f` (normalised xz), `d = r.rear − F`:
   `dot(own.vel, r.vel) < 0` [V, @0x77DED6: reached when the record fails the candidate
   tests; 4.0 is 0xCB0F28; it sets +8 and +0xC = r id]. State 2 is midnight-touge traffic
   (§5.1), so this rule targets oncoming traffic; drive 0x78A330 maps such a target to
-  overtake state 1. Not in the port (`attempt_overtake` in ai_driver.rs has no state test).
+  overtake state 1. In the port since row 602 (`attempt_overtake`).
 - When it stops firing it calls +8 (clears +0xC).
 
 ### 7.2 Behaviour state [V]

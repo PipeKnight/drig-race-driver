@@ -223,7 +223,7 @@ Cars that finish drive on past the end of the road; terminal damage there happen
 
 ## 6. Open
 
-- Midnight Touge: verify the direction draw against a live start. Civilian traffic is still absent. The four potential non-racers in [the vehicle data](VEHICLE_TUNING.md) have no standing slots and do not belong on the two-car leaderboard. Their activation, spawn locations and movement need separate verification.
+- Midnight Touge: verify the direction draw and the civilian traffic (§8) against a live start. No recording of the original shows either.
 - `resetlines.cqtc` is read since F806: crossing a final boundary disqualifies the car. The original has no other below-world reset; a car that falls where no boundary exists keeps falling.
 - The app race and freestyle runs were measured before F406 and not rerun.
 - Freestyle HUD and timer display, and a scored arena run in the app; the arenas have no player auto-reset (no AI line).
@@ -335,3 +335,57 @@ There was no car contact in either event, so no penalties.
 
 **F421:** the AI now loads the `pro_touge` section of `ai_driver_config.xml` [D] (`raGenerateRandomOffsets`, `avBufferZone` 5). Headless route 1 with it: car 0 5:12.064 (2:38.672 + 2:33.392), car 1 5:13.952; no contact.
 
+## 8. Civilian traffic of a Midnight Touge (row 602)
+
+Four civilian cars (`tra`) drive toward the racers. They have no standing, no lap
+and no place on the minimap.
+
+### Original [D: read from the code; no run or recording shows it]
+
+- **Cars.** 0x668A70 adds four drivers on the liveries of the table
+  `civilian_traffic`, in table order (0x663650, [VEHICLE_TUNING](VEHICLE_TUNING.md)).
+  The grid builder gives them controller status 4, which the minimap hides (0x6BA460).
+- **Paint.** The table's five liveries (313 to 317) all name the file `tra_user`, with
+  no pattern and white tints [V: database]. The race paints a team design only on the
+  cars of controller status 1 and 2 (0x649C60), so these four stay plain. The body
+  texture of `livery_user` shows the same white car as `livery_00`, which the port loads.
+- **Direction.** 0x407680 gives every AI vehicle type the race's AI track, but the
+  type `traffic` the opposite one. All ten Haruna routes ship a `traffic` line on
+  both tracks, about 2.9 m from the left limit: the cars keep to the left lane and
+  come toward the racers.
+- **Rules:** `touge_traffic` of the `midnight_touge` set in `ai/ai_choreographer.xml`.
+  - At the start (0x406430) all cars leave the road, then a drawn number stands
+    between 300 m ahead of the player and the finish. That stretch has 20 places,
+    each used once, and the cars come in groups of a drawn size.
+  - During the race (0x408160) a timer of 20 to 90 s brings the next group in at the
+    finish, 5 m apart, once enough cars are free. It stops when the player has
+    finished or is within 300 m of the finish.
+  - A car's speed is drawn from 13 to 26 m/s; each further car of a group is 1 m/s faster.
+  - A car that has passed the start goes when the player does not see it and is more
+    than 300 m away. While it is still seen it brakes.
+  - 7 of 10 cars have a horn (0x4066B0), sounded for 0.5 to 5 s while the car avoids another.
+- **Off the road** (0x9DE090): at (100000, -100000, 0), at rest and without contacts.
+  0x401E40 puts a car back on the ground at a place on the route.
+- **Driving.** The driver reads the manager's orders each tick (0x77B8F0): a speed cap,
+  a stop, and a follow rule of its own (the nearest car ahead within 8 m to the side:
+  follow at 32 m, brake under 24 m).
+- **The racers** meet oncoming traffic with an overtake of its own (0x77DED6,
+  [AI_OVERTAKING_RESEARCH](AI_OVERTAKING_RESEARCH.md) §7.1).
+- A single pending car (0x405770) exists in the code, but its number is only ever cleared.
+
+### Port
+
+- `grid_tools::touge_traffic`: `Traffic` holds the rules, `Fleet` the drivers and lines.
+- `MultiRuntime::load_with_traffic` takes the civilian cars as the last cars of the
+  shared world. `leave` and `enter` take them off the road and back. A car off the
+  road has no step, contact, slipstream or reset line. It waits at (50000 + 10 i, -50000, 0),
+  half the original's distance, because the port's contact solver takes places up to 100 km.
+  It has no lap timing. The racers' grid draws do not
+  change, and a race without traffic runs as before.
+- In the app `Opponents::race_cars` separates the racers from the traffic for
+  standings, laps, map, name tags, speech and achievements. Restart Race draws new
+  traffic, and a Flashback rewinds it.
+- AUTHORED: "the player sees it" is a rule on the two poses (ahead within 60 degrees
+  and 300 m), so that a Flashback replays the same race; a car enters in its lane, not
+  in the middle of the road; the cars stand until GO; a car that lost a wheel does not
+  come back; hitting a civilian car gives no penalty.

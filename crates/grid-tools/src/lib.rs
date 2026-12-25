@@ -75,6 +75,7 @@ pub mod street_lights;
 mod standard_car_fields;
 pub mod time_trial;
 pub mod touge;
+pub mod touge_traffic;
 pub mod demolition;
 pub mod track;
 pub mod tyre_audio;

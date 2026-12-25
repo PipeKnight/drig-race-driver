@@ -68,6 +68,11 @@ pub struct MultiRuntime {
     /// Per car: a reset car that other cars pass through (the original's
     /// collision layer 0xE, 0x5EBF90; [`Self::set_ghost`]).
     ghost: Vec<bool>,
+    /// The last cars are civilian traffic: they load off the road and come
+    /// and go during the race ([`Self::enter`], [`Self::leave`]).
+    traffic: usize,
+    /// Per car: off the road (0x9DE090(0): far away, no step, no contact).
+    hidden: Vec<bool>,
     /// The route's reset-line mesh (`resetlines.cqtc`, Haruna only), each
     /// car's last tested position and the last tick's crossings
     /// ([`Self::reset_line_crossings`]).
@@ -429,6 +434,25 @@ impl MultiRuntime {
         events: Option<body_impact::Parameters>,
         deformation: Option<DeformationParameters>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::load_with_traffic(root, route, entries, 0, table, events, deformation)
+    }
+
+    /// [`Self::load_deforming_on`]; the last `traffic` entries are civilian
+    /// cars. They have no grid slot of their own: their entry's slot only
+    /// gives the load a place, they draw nothing from the field's formation
+    /// stream and start off the road.
+    pub fn load_with_traffic(
+        root: &Path,
+        route: &Route,
+        entries: &[(&str, &Car)],
+        traffic: usize,
+        table: &[u8],
+        events: Option<body_impact::Parameters>,
+        deformation: Option<DeformationParameters>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        if traffic >= entries.len() {
+            return Err("traffic without a race car".into());
+        }
         // Up to the routes' 20 grid slots: the Le Mans Series fields have
         // 15-17 cars (docs/SERIES.md, F409).
         if !(1..=20).contains(&entries.len()) {
@@ -442,8 +466,10 @@ impl MultiRuntime {
         // One grid generator for the field, drawn in car order (0x916F20).
         let mut formation = super::Formation::default();
         for (i, (slot, model)) in entries.iter().enumerate() {
+            let mut own = super::Formation::default();
+            let formation = if i < entries.len() - traffic { &mut formation } else { &mut own };
             let mut car =
-                Runtime::load_in_formation(root, route, model, slot, 200679 + i as u32, &mut formation)?;
+                Runtime::load_in_formation(root, route, model, slot, 200679 + i as u32, formation)?;
             let mut body = car.prepare_body_geometry_with(root, table, props.clone())?;
             if let Some((limit, bulk)) = &deformation {
                 car.enable_deformation(root, &mut body)?;
@@ -451,7 +477,10 @@ impl MultiRuntime {
             }
             geometry.push(Arc::new(body));
             car.body_events = events;
-            car.enable_lap_timing(root)?;
+            // Civilian cars run no lap; their jumps onto the road would fail it.
+            if i < entries.len() - traffic {
+                car.enable_lap_timing(root)?;
+            }
             cars.push(car);
         }
         let first = &cars[0];
@@ -485,7 +514,7 @@ impl MultiRuntime {
         world.manager.workspace = vec![[[0.; 4]; 2]; n];
         let reset_lines =
             crate::reset_line_crossing::ResetLines::read_route(root, route)?.map(Arc::new);
-        Ok(Self {
+        let mut multi = Self {
             cars,
             formation,
             geometry,
@@ -514,6 +543,8 @@ impl MultiRuntime {
             skipped: 0,
             contained: None,
             ghost: vec![false; n],
+            traffic,
+            hidden: vec![false; n],
             reset_lines,
             reset_tracker: crate::reset_line_crossing::Tracker::new(n),
             reset_crossings: Vec::new(),
@@ -522,7 +553,63 @@ impl MultiRuntime {
             fail_lap_timing: None,
             #[cfg(test)]
             fail_body: None,
-        })
+        };
+        multi.clear_road()?;
+        Ok(multi)
+    }
+
+    /// Every civilian car off the road, as at the start.
+    fn clear_road(&mut self) -> Result<(), Error> {
+        for i in self.cars.len() - self.traffic..self.cars.len() {
+            self.leave(i)?;
+        }
+        Ok(())
+    }
+
+    /// Civilian cars, the last ones of [`Self::cars`].
+    pub fn traffic(&self) -> std::ops::Range<usize> {
+        self.cars.len() - self.traffic..self.cars.len()
+    }
+
+    /// Whether car `i` is off the road.
+    pub fn hidden(&self, i: usize) -> bool {
+        self.hidden.get(i).copied().unwrap_or(false)
+    }
+
+    /// Take car `i` off the road (0x9DE090(0)): far away, still, out of every
+    /// contact. The original's place is (100000, -100000, 0), the edge of the
+    /// port's contact range (1e5 m); here half as far, 10 m apart per car.
+    pub fn leave(&mut self, i: usize) -> Result<(), Error> {
+        if i >= self.cars.len() || self.retired[i].is_some() {
+            return Err(Error("no such car on the road"));
+        }
+        let mut pose = self.cars[i].pose();
+        pose[12..15].copy_from_slice(&[50_000. + 10. * i as f32, -50_000., 0.]);
+        self.set_moving_state(i, pose, [0.; 4], [0.; 4])?;
+        self.hidden[i] = true;
+        Ok(())
+    }
+
+    /// Put car `i` back on the road, at rest on the ground at `point`, nose
+    /// toward `heading` (0x401E40).
+    pub fn enter(&mut self, i: usize, point: [f32; 3], heading: [f32; 3]) -> Result<(), Error> {
+        self.place_at_rest(i, point, heading)?;
+        self.hidden[i] = false;
+        self.cars[i].pair_directions = Default::default();
+        // Held still for long, its body may have fallen asleep.
+        if grouped_physical_frame::asleep(&self.world, i) {
+            grouped_physical_frame::wake(&mut self.world, i);
+            self.cars[i].state.car.owner.physical = self.world.groups.bodies[i];
+            for (j, car) in self.cars.iter_mut().enumerate() {
+                car.state.car.owner.physical[0x300 / 4] = self.world.groups.bodies[j][0x300 / 4];
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether car `i` takes part in the step.
+    fn takes_part(&self, i: usize) -> bool {
+        self.retired[i].is_none() && !self.hidden[i]
     }
 
     /// Why car `i` is out of the shared world, if it is.
@@ -796,9 +883,12 @@ impl MultiRuntime {
         self.skipped = 0;
         self.contained = None;
         self.ghost = vec![false; self.cars.len()];
+        self.hidden = vec![false; self.cars.len()];
         self.panel_tipping.clear();
         self.reset_tracker = crate::reset_line_crossing::Tracker::new(self.cars.len());
         self.reset_crossings.clear();
+        // Fails only for a retired car, and none is after a reset.
+        let _ = self.clear_road();
     }
 
     /// The reset-line crossings of the last tick (ResetLines 0x7E4DF0). A
@@ -830,7 +920,7 @@ impl MultiRuntime {
             return Err(Error("no such car"));
         }
         let placed = self.geometry[i].placed(&bodies[i])?;
-        for j in (0..self.cars.len()).filter(|&j| j != i) {
+        for j in (0..self.cars.len()).filter(|&j| j != i && !self.hidden[j]) {
             let hull = crate::body_geometry::WorldHull::car(&self.geometry[j].hull_world_triangles(&bodies[j])?);
             if !self.geometry[i].car_contacts_hull_at(&placed, &hull, 1)?.is_empty() {
                 return Ok(true);
@@ -848,7 +938,7 @@ impl MultiRuntime {
     pub fn regrid(&mut self) -> Result<(), Error> {
         let mut formation = self.formation.clone();
         let mut placements = Vec::with_capacity(self.cars.len());
-        for (i, car) in self.cars.iter().enumerate() {
+        for (i, car) in self.cars[..self.cars.len() - self.traffic].iter().enumerate() {
             placements.push(car.regrid_placement(&self.world.groups.bodies[i], &mut formation)?);
         }
         for (i, placement) in placements.into_iter().enumerate() {
@@ -1005,7 +1095,7 @@ impl MultiRuntime {
             return Ok(());
         }
         for i in 0..self.cars.len() {
-            if self.retired[i].is_some() {
+            if !self.takes_part(i) {
                 continue;
             }
             let Some(mut best) = attempt(&[], Some(i)) else {
@@ -1099,22 +1189,23 @@ impl MultiRuntime {
         let densities = grid_world::slipstream::densities(
             &(0..n)
                 .map(|i| {
-                    (self.retired[i].is_none() && !self.sitting_out[i])
+                    (self.takes_part(i) && !self.sitting_out[i])
                         .then(|| &self.cars[i].state.car.owner.vehicle[..])
                 })
                 .collect::<Vec<_>>(),
         );
         let stages = {
-            let (cars, geometry, retired, sitting_out, previous, densities) = (
+            let taking_part: Vec<bool> =
+                (0..n).map(|i| self.takes_part(i) && !self.sitting_out[i]).collect();
+            let (cars, geometry, taking_part, previous, densities) = (
                 &self.cars,
                 &self.geometry,
-                &self.retired,
-                &self.sitting_out,
+                &taking_part,
                 &previous,
                 &densities,
             );
             crate::parallel::map(n, self.parallel, |i| {
-                (retired[i].is_none() && !sitting_out[i]).then(|| {
+                taking_part[i].then(|| {
                     vehicle_stage(
                         &cars[i],
                         &geometry[i],
@@ -1169,7 +1260,8 @@ impl MultiRuntime {
             .map(|(p, g)| p.as_ref().unwrap_or(g))
             .collect();
         let cars = &self.cars;
-        let ghost = self.ghost.clone();
+        // A car off the road meets no other car either.
+        let ghost: Vec<bool> = self.ghost.iter().zip(&self.hidden).map(|(g, h)| *g || *h).collect();
         let props = self.props.as_ref();
         let moving: Vec<bool> = staged.iter().map(Option::is_some).collect();
         #[cfg(test)]
@@ -1772,7 +1864,7 @@ impl MultiRuntime {
         self.reset_crossings.clear();
         if let Some(lines) = &self.reset_lines {
             for i in 0..n {
-                if self.retired[i].is_some() {
+                if !self.takes_part(i) {
                     continue;
                 }
                 let p = self.cars[i].pose();
@@ -1788,7 +1880,7 @@ impl MultiRuntime {
         // or a detached panel becomes a body of the shared world.
         let _parts_timer = crate::perf::Timer::start(crate::perf::Stage::LooseParts);
         for i in 0..n {
-            if self.retired[i].is_none() {
+            if self.takes_part(i) {
                 if let Some(props) = &self.props {
                     let groups = &mut self.world.groups;
                     let track = &self.cars[i].track;
@@ -1965,6 +2057,83 @@ mod tests {
                 }
                 let v = single.velocity();
                 assert!(v[0] * v[0] + v[2] * v[2] > 8. * 8., "BMW launch {v:?}");
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    /// A civilian car off the road changes nothing for the others; on the
+    /// road it is a car like any other, also after a long time away.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS"]
+    fn a_car_off_the_road_meets_nobody_and_comes_back() {
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn(|| {
+                let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+                let root = Path::new(&root);
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let table = read("GRID_CONTACT_DIRECTIONS");
+                let events =
+                    Some(crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS")).unwrap());
+                let car = Car::default();
+                let mut multi = MultiRuntime::load_with_traffic(
+                    root,
+                    &Route::default(),
+                    &[("slot_00", &car), ("slot_00", &car)],
+                    1,
+                    &table,
+                    events,
+                    None,
+                )
+                .unwrap();
+                assert_eq!(multi.traffic(), 1..2);
+                assert!(multi.hidden(1) && !multi.hidden(0));
+                let mut single = Runtime::lacetti(root, "slot_00", 200679).unwrap();
+                let geometry = single.prepare_body_geometry(root, &table).unwrap();
+                single.body_events = events;
+                single.enable_lap_timing(root).unwrap();
+                let drive = Controls { throttle: 1., ..Default::default() };
+                for _ in 0..100 {
+                    single.tick_with_body_geometry(drive, &geometry).unwrap();
+                    multi.tick(&[drive, Controls::default()]).unwrap();
+                }
+                assert_eq!(single.state.car.owner.vehicle, multi.cars[0].state.car.owner.vehicle);
+                let ahead = |multi: &MultiRuntime, metres: f32| {
+                    let p = multi.cars[0].pose();
+                    let f = [p[8], p[9], p[10]];
+                    (std::array::from_fn::<f32, 3, _>(|k| p[12 + k] + f[k] * metres), f)
+                };
+                let (point, heading) = ahead(&multi, 10.);
+                multi.enter(1, point, heading).unwrap();
+                let start = multi.cars[1].pose();
+                let mut contacts = 0;
+                for _ in 0..200 {
+                    multi.tick(&[drive, Controls::default()]).unwrap();
+                    contacts += multi.last_car_contacts;
+                }
+                let p = multi.cars[1].pose();
+                eprintln!("pushed from {:?} to {:?}, car 0 {:?} {:?}, contacts {contacts}, retired {:?} {:?}", &start[12..15], &p[12..15],
+                    &multi.cars[0].pose()[12..15], multi.cars[0].velocity(), multi.retirement(0).map(|r| r.error.0), multi.retirement(1).map(|r| r.error.0));
+                assert!(contacts > 0, "the car on the road is hit");
+                assert!((p[12] - start[12]).hypot(p[14] - start[14]) > 1., "and pushed");
+                multi.leave(1).unwrap();
+                let brake = Controls { brake: 1., ..Default::default() };
+                for _ in 0..900 {
+                    multi.tick(&[brake, Controls::default()]).unwrap();
+                    assert_eq!(multi.last_car_contacts, 0);
+                }
+                assert!(multi.cars[1].pose()[12] > 40_000., "it stays away");
+                let (point, heading) = ahead(&multi, 10.);
+                multi.enter(1, point, heading).unwrap();
+                for _ in 0..200 {
+                    multi.tick(&[brake, drive]).unwrap();
+                }
+                let v = multi.cars[1].velocity();
+                assert!(v[0].hypot(v[2]) > 5., "it drives again {v:?}");
+                multi.reset();
+                assert!(multi.hidden(1));
             })
             .unwrap()
             .join()

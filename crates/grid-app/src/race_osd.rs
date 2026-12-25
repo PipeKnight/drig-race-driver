@@ -920,7 +920,7 @@ pub fn minimap(
         return;
     };
     let view = view.map(|v| *v).unwrap_or_default();
-    let cars = driving.opponents.as_ref().map_or(1, |o| o.multi.cars.len());
+    let cars = driving.opponents.as_ref().map_or(1, |o| o.race_cars());
     if !state.done {
         state.done = true;
         let centre = Vec2::new(bounds[0] + bounds[3], bounds[1] + bounds[4]) / 2.;

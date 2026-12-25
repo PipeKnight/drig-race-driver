@@ -144,8 +144,10 @@ pub(crate) fn drive_tick(
             .cars
             .iter()
             .enumerate()
+            .take(opponents.standings.len())
             .skip(1)
             .map(|(i, c)| Other::of(i as u32 + 1, c))
+            .chain(opponents.traffic.iter().flat_map(|t| t.others(&opponents.multi)))
             .collect();
         let view = View::of(car, opponents.multi.obstruction(0));
         // The car's own finish (race status +2) starts the post-finish
@@ -255,6 +257,7 @@ pub(crate) fn drive_tick(
         // Car 0 of the shared world is the player runtime, held outside it here.
         let cars: Vec<Other> = std::iter::once(&driving.runtime)
             .chain(opponents.multi.cars.iter().skip(1))
+            .take(opponents.standings.len())
             .enumerate()
             .map(|(i, c)| Other::of(i as u32 + 1, c).human(i == 0))
             .collect();
@@ -298,6 +301,9 @@ pub(crate) fn drive_tick(
                 );
             }
         }
+        // Civilian cars come, go and drive; they stand until GO.
+        let civilian = drive_traffic(&mut driving.runtime, opponents, &cars, held, driving.segment);
+        let traffic = opponents.traffic.as_ref().map_or_else(Vec::new, |t| t.others(&opponents.multi));
         for (i, driver) in opponents.drivers.iter_mut().enumerate() {
             let car = &opponents.multi.cars[i + 1];
             all.push(if held {
@@ -317,6 +323,7 @@ pub(crate) fn drive_tick(
                     .enumerate()
                     .filter(|&(j, _)| j != i + 1)
                     .map(|(_, o)| *o)
+                    .chain(traffic.iter().copied())
                     .collect();
                 let view = View::of(car, opponents.multi.obstruction(i + 1));
                 // Race place for the drift test (read only in drift events).
@@ -340,6 +347,7 @@ pub(crate) fn drive_tick(
                 car.set_ai_packet(driver.reverse_request());
             }
         }
+        all.extend(civilian);
         drop(ai_timer);
         std::mem::swap(&mut driving.runtime, &mut opponents.multi.cars[0]);
         let multi_lap = frame_split::Lap::new(frame_split::lap::MULTI);
@@ -382,6 +390,9 @@ pub(crate) fn drive_tick(
                     retirement.tick,
                     retirement.error.0
                 );
+                if i >= opponents.race_cars() {
+                    continue;
+                }
                 opponents
                     .standings
                     .retire(i, grid_tools::race::Out::Retired);
@@ -524,12 +535,12 @@ pub(crate) fn drive_tick(
             // The player finishes through the trial, an opponent with lap
             // timing on its own line crossing (0x912170).
             let external: Vec<usize> = std::iter::once(0)
-                .chain((1..opponents.multi.cars.len()).filter(|&k| opponents.multi.cars[k].lap.is_some()))
+                .chain((1..opponents.race_cars()).filter(|&k| opponents.multi.cars[k].lap.is_some()))
                 .collect();
             opponents
                 .standings
                 .update(&opponents.ai.line, &positions, time, &external);
-            for k in 0..opponents.multi.cars.len() {
+            for k in 0..opponents.race_cars() {
                 // Car 0 of `multi` is the placeholder: the player's events.
                 let events = if k == 0 { &driving.runtime.lap_events } else { &opponents.multi.cars[k].lap_events };
                 for event in events {
@@ -603,6 +614,7 @@ pub(crate) fn drive_tick(
             if let Some(flags) = opponents.flags.as_mut() {
                 let cars: Vec<_> = std::iter::once(&driving.runtime)
                     .chain(opponents.multi.cars.iter().skip(1))
+                    .take(opponents.standings.len())
                     .map(|c| (c.pose(), c.velocity()))
                     .collect();
                 let raised = flags.step(
@@ -696,6 +708,50 @@ pub(crate) fn drive_tick(
             driving.runtime.velocity()
         );
     }
+}
+
+/// One tick of the civilian traffic before the shared world's: its cars'
+/// controls, none without traffic. `racers` are the race cars, the player's
+/// first.
+fn drive_traffic(
+    player: &mut grid_tools::source_vehicle::Runtime,
+    opponents: &mut Opponents,
+    racers: &[grid_tools::ai_driver::Other],
+    held: bool,
+    segment: u64,
+) -> Vec<grid_tools::source_vehicle::Controls> {
+    use grid_tools::source_vehicle::Controls;
+    let racing = opponents.standings.status(0) == grid_tools::race::Status::Racing;
+    let Opponents { traffic: Some(fleet), multi, .. } = opponents else {
+        return Vec::new();
+    };
+    let cars = multi.traffic();
+    if held {
+        return vec![Controls { handbrake: true, ..Default::default() }; cars.len()];
+    }
+    let (tick, pose) = (player.ticks + 1, player.pose());
+    let before: Vec<bool> = cars.clone().map(|i| multi.hidden(i)).collect();
+    let in_view: Vec<bool> = cars
+        .clone()
+        .map(|i| grid_tools::touge_traffic::in_view(&pose, &multi.cars[i].pose()))
+        .collect();
+    std::mem::swap(player, &mut multi.cars[0]);
+    let controls = fleet.tick(multi, racers, racing, |k| in_view[k]);
+    std::mem::swap(player, &mut multi.cars[0]);
+    for (i, was) in cars.clone().zip(before) {
+        if multi.hidden(i) != was {
+            let p = multi.cars[i].pose();
+            log_line!(
+                "drive_traffic version=1 segment={segment} tick={tick} car={i} event={} at={:?}",
+                if was { "enter" } else { "leave" },
+                &p[12..15]
+            );
+        }
+    }
+    controls.unwrap_or_else(|error| {
+        log_line!("drive_traffic version=1 segment={segment} tick={tick} event=refused error={:?}", error.0);
+        vec![Controls::default(); cars.len()]
+    })
 }
 
 type DriveActionScreens<'w> = (
@@ -803,6 +859,14 @@ pub(crate) fn restart(driving: &mut Driving, trial: Option<&mut time_trial::Tria
             pilot.reset();
         }
         opponents.throttles.iter_mut().for_each(|t| *t = 0.);
+        if let Some(fleet) = &mut opponents.traffic {
+            std::mem::swap(&mut driving.runtime, &mut opponents.multi.cars[0]);
+            let started = fleet.start(&mut opponents.multi, positions[0], opponents.ai_seed.traffic());
+            std::mem::swap(&mut driving.runtime, &mut opponents.multi.cars[0]);
+            if let Err(error) = started {
+                log_line!("drive_traffic version=1 segment={} event=refused error={:?}", driving.segment + 1, error.0);
+            }
+        }
     }
     driving.segment += 1;
     driving.last_controls = None;
