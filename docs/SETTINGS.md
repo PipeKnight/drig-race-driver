@@ -115,6 +115,7 @@ Notes:
 - `--assists-file` and `--assists` still **replace** the aids (and `--assists-file` the input settings) wholesale, as before; they do not merge with the settings files.
 - The `GRID_*` diagnostic variables are still read on desktop as the base that `[diagnostics]` overrides, so the research commands recorded in other docs keep working. No runtime code reads environment variables any more except through `settings::Diagnostics::from_env` (tests still use `GRID_GAME_ROOT` and the private-file variables).
 - `GRID_EXHAUST_FLAMES=1` (developer builds) shows the exhaust flames in runs without sound, such as `--render`, and prints the tick and car of every flame (AUDIO_RESEARCH.md §58).
+- `GRID_DAMAGE_SMOKE=CAR,ENGINE,RADIATOR,TURBO[;…]` (developer builds) shows the smoke and steam of damaged parts at the given levels (0 to 1) instead of the cars' own, for pictures; the damage itself stays as it is ([DAMAGE_SMOKE.md](DAMAGE_SMOKE.md)).
 - `GRID_HEAP_ARENAS=N` (developer builds, Linux) sets how many arenas glibc's allocator may use instead of 2; 0 leaves glibc's own limit. `GRID_HEAP_KEEP=1` (Windows and Linux) skips the return of free heap pages between races. Both exist to measure memory between races (row 566).
 - The run log records `settings_file path=…` for every file read, `data_dir path=…`, `game_root path=…` and `drive_private_parameters kind=… source=file|derived-from-grid.exe sha256=…`.
 

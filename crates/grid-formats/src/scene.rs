@@ -925,7 +925,8 @@ pub fn decode_matrix(data: &[u8], offset: usize) -> Result<[f32; 16]> {
 }
 
 /// Compose one ordinary scene node through its affine NODE/RENDERNODE/ROOTNODE
-/// ancestry (grid slots can be RENDERNODEs: Haruna route 9, garages).
+/// ancestry (grid slots can be RENDERNODEs: Haruna route 9, garages), or a
+/// joint of a matrix palette, in its bind pose.
 pub fn node_matrix(tree: &Tree<'_>, node: usize) -> Result<[f32; 16]> {
     if node >= tree.nodes.len() {
         return fail(node, "scene node index outside tree");
@@ -935,7 +936,7 @@ pub fn node_matrix(tree: &Tree<'_>, node: usize) -> Result<[f32; 16]> {
     let mut root = false;
     while let Some(i) = ancestor {
         match tree.name(i) {
-            b"NODE" | b"RENDERNODE" | b"ROOTNODE" => {
+            b"NODE" | b"RENDERNODE" | b"ROOTNODE" | b"MATRIXPALETTEBUNDLENODE" | b"MATRIXPALETTEJOINTNODE" => {
                 transform = compose(&transform, &matrix(tree, i)?);
                 root |= tree.name(i) == b"ROOTNODE";
             }

@@ -19,6 +19,7 @@ pub mod crowd_audio;
 pub mod crowd_flags;
 pub mod crowd_selection;
 pub mod damage_audio;
+pub mod damage_smoke;
 pub mod career;
 pub mod body_geometry;
 pub mod body_impact_parameters;

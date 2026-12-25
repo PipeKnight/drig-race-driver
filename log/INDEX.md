@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1858](F1858.md) | 2026-12-26 | Damaged radiators steam, damaged engines and turbos smoke |
 | [F1857](F1857.md) | 2026-12-26 | Flat cameras get no 3D meshes and no sun shadow lists |
 | [F1856](F1856.md) | 2026-12-25 | Every menu and heading in the original's letters; questions and value rows as the original has them |
 | [F1855](F1855.md) | 2026-12-25 | Particles of every contact of a car, and of a flat wheel's rim |

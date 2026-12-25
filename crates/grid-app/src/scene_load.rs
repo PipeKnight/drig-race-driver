@@ -60,6 +60,9 @@ pub(crate) struct LowLod {
     /// The high package's exhaust emitter nodes, placed like the LOD0 parts:
     /// index into `loose_parts::EXHAUSTS` and matrix (exhaust_flame.rs).
     pub(crate) exhausts: Vec<(usize, Mat4)>,
+    /// The high package's nodes a damaged part smokes from, by name, placed
+    /// the same way (damage_smoke.rs).
+    pub(crate) smoke_nodes: Vec<(&'static str, Mat4)>,
 }
 
 pub(crate) struct Part {
@@ -175,6 +178,7 @@ pub(crate) struct FieldMetadata {
     pub(crate) bounds: shadow_layout::ExteriorBounds,
     pub(crate) frames: planar_frames::Candidates,
     pub(crate) exhausts: Vec<(usize, Mat4)>,
+    pub(crate) smoke_nodes: Vec<(&'static str, Mat4)>,
 }
 
 /// A model joining the reference field retains its high-package metadata
@@ -215,6 +219,7 @@ fn read_package(
     let frames = if let Some((field, player)) = field {
         field.frames = planar_frames::Candidates::read(&tree);
         field.exhausts = crate::exhaust_flame::nodes(&tree);
+        field.smoke_nodes = crate::damage_smoke::nodes(&tree);
         field.bounds = shadow_layout::ExteriorBounds::read(&tree, mesh_path);
         field.bounds.ao = ground_ao::fade::render_bounds(&tree, lod.as_bytes());
         if player && shadow_layout::enabled() {

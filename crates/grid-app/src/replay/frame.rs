@@ -153,8 +153,10 @@ pub struct Effects {
     /// component 1 in 63rds (`+CDF4`, the turbo's misfire).
     pub starter: bool,
     pub turbo_damage: u8,
-    /// What the player's damage loops read (zero for the opponents, which
-    /// have none).
+    /// The radiator's damage level (`+CDF8`) in 63rds, for its steam.
+    pub radiator_damage: u8,
+    /// What the player's damage loops read. The opponents have none: only
+    /// their engine level is kept, for its smoke (damage_smoke.rs).
     pub damage: DamageEffects,
 }
 
@@ -361,7 +363,8 @@ pub struct FrameProps {
 /// throttle (2), the whine's gear change timer and drivetrain throttle (2),
 /// the skid normals (12) and the damage sounds' inputs (15).
 /// The flag bits carry the gear in bits 6..10, wheel exclusions in 10..18, the
-/// starter in 18 and the turbo damage in 19..25.
+/// starter in 18, the turbo damage in 19..25, staged smoke in 25 and the
+/// radiator damage in 26..32.
 const CONTACT_NORMAL_WORD: usize = 82;
 const DAMAGE_WORD: usize = CONTACT_NORMAL_WORD + 4 * 3;
 const SWAY_WORD: usize = DAMAGE_WORD + 15;
@@ -402,6 +405,7 @@ fn words(car: &Car) -> Words {
     bits |= u32::from(e.wheel_exclusions) << 10;
     bits |= u32::from(e.starter) << 18 | u32::from(e.turbo_damage.min(63)) << 19;
     bits |= u32::from(e.staged_smoke) << 25;
+    bits |= u32::from(e.radiator_damage.min(63)) << 26;
     let floats = car
         .pose
         .0
@@ -475,6 +479,7 @@ fn from_words(w: &Words) -> (Pose, Vec3, [Wheel; 4], Effects) {
         wheel_exclusions: (bits >> 10) as u8,
         starter: bits & 1 << 18 != 0,
         turbo_damage: ((bits >> 19) & 63) as u8,
+        radiator_damage: (bits >> 26) as u8,
         wheels: std::array::from_fn(|k| {
             let b = 42 + 9 * k;
             WheelEffects {
@@ -1387,6 +1392,7 @@ pub(crate) mod tests {
                 drive_throttle: 0.6,
                 starter: phase > 2.,
                 turbo_damage: 41,
+                radiator_damage: 63,
                 damage: DamageEffects {
                     engine: 0.4,
                     brake: 0.01 * x,

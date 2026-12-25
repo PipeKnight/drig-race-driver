@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1858](log/F1858.md) | 2026-12-26 | Damaged radiators steam, damaged engines and turbos smoke |
 | [F1857](log/F1857.md) | 2026-12-26 | Flat cameras get no 3D meshes and no sun shadow lists |
 | [F1856](log/F1856.md) | 2026-12-25 | Every menu and heading in the original's letters; questions and value rows as the original has them |
 | [F1855](log/F1855.md) | 2026-12-25 | Particles of every contact of a car, and of a flat wheel's rim |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1801](log/F1801.md) | 2026-12-25 | Hanging parts ride on the road as in the original |
 | [F1800](log/F1800.md) | 2026-12-25 | Tyre smoke is visible through the windscreen and blends on display values |
 | [F1799](log/F1799.md) | 2026-12-25 | Shibuya's sky beams blend on display values, as in the original |
-| [F1798](log/F1798.md) | 2026-12-24 | Phone display: buttons over the bars, FPS counter, cutout; collision sounds on Android; pale tyre walls and the brightness dips |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -688,8 +688,9 @@ impl Replay {
                 .map(|(i, r)| {
                     let mut car = car(r, |w| lost(i, w), parts(i));
                     if i > 0 {
-                        // Only the player has damage loops (457BE0).
-                        car.effects.damage = frame::DamageEffects::default();
+                        // Only the player has damage loops (457BE0); the engine's
+                        // level also makes it smoke.
+                        car.effects.damage = frame::DamageEffects { engine: car.effects.damage.engine, ..Default::default() };
                     }
                     car.effects.staged_smoke = smoking == Some(i);
                     car
@@ -1041,6 +1042,7 @@ pub fn effects(runtime: &Runtime) -> frame::Effects {
         drive_throttle: f(0x185c),
         starter: byte(0x1860) != 0,
         turbo_damage: crate::engine_sound::turbo_damage(b),
+        radiator_damage: (f(0xcdf8).clamp(0., 1.) * 63.).round() as u8,
         damage: frame::DamageEffects {
             engine: f(0xcdfc),
             brake: f(0xe20),

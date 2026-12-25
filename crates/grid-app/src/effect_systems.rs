@@ -194,6 +194,7 @@ struct Source {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum User {
     Contact,
+    Damage,
 }
 
 /// Where a system's `place` and `turn` are given.
