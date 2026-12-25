@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1814](F1814.md) | 2026-12-25 | Rivals run wide as often as in the original; the rise since v0.1.3 is side-by-side driving |
 | [F1813](F1813.md) | 2026-12-25 | Broken props and bodies under lost parts keep their colour |
 | [F1812](F1812.md) | 2026-12-25 | The phone's freezes came from the road's contact shadows: uniform buffer |
 | [F1811](F1811.md) | 2026-12-25 | Canopies come loose and off as in the original |
