@@ -528,11 +528,13 @@ fn encode(
     }
 }
 
+type ViewerAa = (Has<Smaa>, Has<Spatial>);
+
 // Scaled SMAA keeps the independent crowd and lens samples. On Apple
 // silicon the extra passes can drain the Immediate drawable pool in bursts.
 fn immediate_overlap(
     windows: bevy::render::Extract<Query<(Entity, &Window), With<bevy::window::PrimaryWindow>>>,
-    viewers: bevy::render::Extract<Query<(Has<Smaa>, Has<Spatial>), With<crate::ViewerCamera>>>,
+    viewers: bevy::render::Extract<Query<ViewerAa, With<crate::ViewerCamera>>>,
     driving: bevy::render::Extract<Option<Res<crate::Driving>>>,
     scale: bevy::render::Extract<Option<Res<crate::render_scale::RenderScale>>>,
     surfaces: Option<Res<bevy::render::view::window::WindowSurfaces>>,
