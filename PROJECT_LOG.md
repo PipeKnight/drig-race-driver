@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1828](log/F1828.md) | 2026-12-25 | Cloud archive of Shibuya, open-code, spatial-audio and AI-row recordings |
 | [F1827](log/F1827.md) | 2026-12-25 | Every track's scenery gets the original's lighting |
 | [F1826](log/F1826.md) | 2026-12-25 | Cockpit gauge faces use the original's instrument program |
 | [F1825](log/F1825.md) | 2026-12-25 | The eye adapts at the same pace at every frame rate |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1771](log/F1771.md) | 2026-12-24 | Race HUD size and margins for the player |
 | [F1770](log/F1770.md) | 2026-12-24 | Prepare DRIG v0.1.4: version, player change notes, the collected release changes |
 | [F1769](log/F1769.md) | 2026-12-24 | Loose parts without a hinge of their own stay on their car |
-| [F1768](log/F1768.md) | 2026-12-24 | Cloud archive of refl440 and small worktree evidence |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
