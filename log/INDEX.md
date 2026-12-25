@@ -1726,6 +1726,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G513](G0513.md) | 2026-12-25 | Reuse sky lighting on Metal without an upscaler |
 | [G512](G0512.md) | 2026-12-25 | Measure fullscreen SMAA and MetalFX on Apple M4 at fixed half resolution |
 | [G510](G0510.md) | 2026-12-24 | Restore road contact and reflections under the Metal sampler limit and check five tracks |
 | [G509](G0509.md) | 2026-12-24 | Plan platform checks for the frame cost changes in PR 126 |
