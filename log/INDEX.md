@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1860](F1860.md) | 2026-12-25 | Slow phones: up to eight ticks a frame, so the race keeps its speed |
 | [F1859](F1859.md) | 2026-12-25 | Brake and reversing lamps light in every race |
 | [F1858](F1858.md) | 2026-12-26 | Damaged radiators steam, damaged engines and turbos smoke |
 | [F1857](F1857.md) | 2026-12-26 | Flat cameras get no 3D meshes and no sun shadow lists |

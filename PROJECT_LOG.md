@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1860](log/F1860.md) | 2026-12-25 | Slow phones: up to eight ticks a frame, so the race keeps its speed |
 | [F1859](log/F1859.md) | 2026-12-25 | Brake and reversing lamps light in every race |
 | [F1858](log/F1858.md) | 2026-12-26 | Damaged radiators steam, damaged engines and turbos smoke |
 | [F1857](log/F1857.md) | 2026-12-26 | Flat cameras get no 3D meshes and no sun shadow lists |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1803](log/F1803.md) | 2026-12-25 | Run of the original shows its tyres outside the arch too |
 | [F1802](log/F1802.md) | 2026-12-25 | Midnight Touge has oncoming civilian traffic |
 | [F1801](log/F1801.md) | 2026-12-25 | Hanging parts ride on the road as in the original |
-| [F1800](log/F1800.md) | 2026-12-25 | Tyre smoke is visible through the windscreen and blends on display values |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

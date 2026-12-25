@@ -390,6 +390,7 @@ use scene_shadows::*;
 mod frame_services;
 use frame_services::*;
 mod car_surfaces;
+mod catch_up;
 use car_surfaces::*;
 mod scene_environment;
 use scene_environment::*;

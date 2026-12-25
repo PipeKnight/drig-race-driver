@@ -1,34 +1,6 @@
-//! Fixed-tick driving systems moved out of main.rs (FIDELITY_BACKLOG row 143): catch-up cap, the drive tick, driver actions, resets and restarts, derby endpoint and exit logs.
+//! Fixed-tick driving systems moved out of main.rs (FIDELITY_BACKLOG row 143): the drive tick, driver actions, resets and restarts, derby endpoint and exit logs.
 
 use super::*;
-
-/// Default catch-up cap of the interactive app, in fixed ticks per frame.
-pub(crate) const MAX_TICKS_PER_FRAME: u32 = 4;
-
-/// Interactive play: at most `MAX_TICKS_PER_FRAME` fixed ticks per rendered
-/// frame (owner's choice, docs/FRAME_STEPPING.md option 2). Bevy's default
-/// clamp of 250 ms let one slow frame run about 15 catch-up ticks, so a tick
-/// near 16 ms collapsed the frame rate (F540). Beyond the cap the game time
-/// runs slower than the wall clock. The original takes one step of the frame
-/// time per frame instead (A72930); the port keeps its fixed 16 ms tick.
-pub(crate) fn cap_catch_up(app: &mut App) {
-    let ticks = settings::diagnostics()
-        .max_ticks_per_frame
-        .unwrap_or(MAX_TICKS_PER_FRAME);
-    let mut time = app.world_mut().resource_mut::<Time<Virtual>>();
-    // 0: Bevy's own clamp, for comparisons.
-    if ticks > 0 {
-        // A whole number of fixed timesteps (the same Duration as
-        // `Time::<Fixed>::from_seconds(DELTA)`).
-        time.set_max_delta(
-            Duration::from_secs_f64(f64::from(grid_tools::source_vehicle::DELTA)) * ticks,
-        );
-    }
-    println!(
-        "frame_catch_up max_ticks_per_frame={ticks} max_delta_ms={:.1}",
-        time.max_delta().as_secs_f64() * 1000.
-    );
-}
 
 /// The race is frozen and `drive_tick` ticks no car: a single-car event at
 /// the player's finish or retirement, a field race once every car finished or is out. A
@@ -994,7 +966,7 @@ pub(crate) fn install_driving(
         }
     }
     if interactive {
-        cap_catch_up(app);
+        catch_up::cap_catch_up(app);
         // Captures step whole ticks and draw the last one as before.
         app.add_systems(RunFixedMainLoop, shown_alpha.in_set(RunFixedMainLoopSystems::AfterFixedMainLoop));
         // A/B on the same binary. Only Metal on macOS has been measured.
