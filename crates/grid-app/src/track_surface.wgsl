@@ -242,18 +242,23 @@ struct VehicleAoVolume {
     fade_ts: vec4<f32>,
     fade_bytes: vec4<u32>,
 }
-#ifdef BINDLESS
-// naga accepts binding arrays of structs only.
+// `strips`: where strip 0 starts in x and z, and strips per metre. `columns`
+// and `rows`: for 32 strips along x and 32 along z a bit per car that reaches
+// into the strip, four strips in a vector.
 struct VehicleAoVolumes {
     items: array<VehicleAoVolume, 20>,
+    strips: vec4<f32>,
+    columns: array<vec4<u32>, 8>,
+    rows: array<vec4<u32>, 8>,
 }
+#ifdef BINDLESS
 @group(#{MATERIAL_BIND_GROUP}) @binding(122) var<storage> surface_ao_volumes: binding_array<VehicleAoVolumes>;
 #else
 @group(#{MATERIAL_BIND_GROUP}) @binding(111) var dynamic_ao_atlas: texture_2d_array<f32>;
 #ifdef GRID_ROAD_AO_UNIFORM
-@group(#{MATERIAL_BIND_GROUP}) @binding(112) var<uniform> dynamic_ao_volumes: array<VehicleAoVolume, 20>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(112) var<uniform> dynamic_ao_volumes: VehicleAoVolumes;
 #else
-@group(#{MATERIAL_BIND_GROUP}) @binding(112) var<storage, read> dynamic_ao_volumes: array<VehicleAoVolume, 20>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(112) var<storage, read> dynamic_ao_volumes: VehicleAoVolumes;
 #endif
 #endif
 
@@ -269,38 +274,72 @@ fn vehicle_fade(uv: vec2<f32>, bytes: u32) -> f32 {
                + (mix(outer.z, outer.w, p.x) - 1.0) * saturate(p.y - 2.0);
 }
 
-fn vehicle_ao(world_position: vec4<f32>) -> f32 {
-    var result = 1.0;
+// The cars whose box may hold the point: those in both of its strips.
+fn vehicle_ao_cars(world_position: vec4<f32>) -> u32 {
+#ifdef BINDLESS
+    let strips = surface_ao_volumes[slots.ao_volumes].strips;
+#else
+    let strips = dynamic_ao_volumes.strips;
+#endif
+    let cell = (world_position.xz - strips.xy) * strips.zw;
+    if any(cell < vec2(0.0)) || any(cell >= vec2(32.0)) {
+        return 0u;
+    }
+    let at = vec2<u32>(cell);
+#ifdef BINDLESS
+    return surface_ao_volumes[slots.ao_volumes].columns[at.x >> 2u][at.x & 3u]
+        & surface_ao_volumes[slots.ao_volumes].rows[at.y >> 2u][at.y & 3u];
+#else
+    return dynamic_ao_volumes.columns[at.x >> 2u][at.x & 3u] & dynamic_ao_volumes.rows[at.y >> 2u][at.y & 3u];
+#endif
+}
+
+fn vehicle_ao_of(i: u32, world_position: vec4<f32>) -> f32 {
 #ifdef BINDLESS
     let inset = 0.5 / vec2<f32>(textureDimensions(bindless_textures_2d_array[slots.ao_atlas]));
 #else
     let inset = 0.5 / vec2<f32>(textureDimensions(dynamic_ao_atlas));
 #endif
-    for (var i = 0u; i < 20u; i += 1u) {
 #ifdef BINDLESS
-        let volume = surface_ao_volumes[slots.ao_volumes].items[i];
+    let volume = surface_ao_volumes[slots.ao_volumes].items[i];
 #else
-        let volume = dynamic_ao_volumes[i];
+    let volume = dynamic_ao_volumes.items[i];
 #endif
-        if volume.controls.y > 0.0 {
-            let uvh = vec3(dot(volume.u, world_position), dot(volume.v, world_position),
-                dot(volume.height, world_position));
-            if all(uvh >= vec3(0.0)) && all(uvh <= vec3(1.0)) {
-                let uv = clamp(uvh.xy, inset, 1.0 - inset);
+    if volume.controls.y > 0.0 {
+        let uvh = vec3(dot(volume.u, world_position), dot(volume.v, world_position),
+            dot(volume.height, world_position));
+        if all(uvh >= vec3(0.0)) && all(uvh <= vec3(1.0)) {
+            let uv = clamp(uvh.xy, inset, 1.0 - inset);
 #ifdef BINDLESS
-                let atlas = textureSampleLevel(bindless_textures_2d_array[slots.ao_atlas],
-                    bindless_samplers_filtering[slots.first_sampler], uv, i32(volume.controls.x), 0.0).r;
+            let atlas = textureSampleLevel(bindless_textures_2d_array[slots.ao_atlas],
+                bindless_samplers_filtering[slots.first_sampler], uv, i32(volume.controls.x), 0.0).r;
 #else
-                let atlas = textureSampleLevel(dynamic_ao_atlas, first_sampler, uv,
-                    i32(volume.controls.x), 0.0).r;
+            let atlas = textureSampleLevel(dynamic_ao_atlas, first_sampler, uv,
+                i32(volume.controls.x), 0.0).r;
 #endif
-                let falloff = smoothstep(0.0, 1.0, abs(uvh.z * 2.0 - 1.0));
-                let shaped = mix(pow(atlas, 1.0 + 5.0 * falloff), 1.0, falloff * falloff);
-                let fade = vehicle_fade(uvh.xy * volume.fade_ts.xy + volume.fade_ts.zw, volume.fade_bytes.x);
-                result *= mix(1.0, shaped, volume.controls.y * fade);
-            }
+            let falloff = smoothstep(0.0, 1.0, abs(uvh.z * 2.0 - 1.0));
+            let shaped = mix(pow(atlas, 1.0 + 5.0 * falloff), 1.0, falloff * falloff);
+            let fade = vehicle_fade(uvh.xy * volume.fade_ts.xy + volume.fade_ts.zw, volume.fade_bytes.x);
+            return mix(1.0, shaped, volume.controls.y * fade);
         }
     }
+    return 1.0;
+}
+
+fn vehicle_ao(world_position: vec4<f32>) -> f32 {
+    var result = 1.0;
+#ifdef GRID_ROAD_AO_SLOTS
+    // Every slot for every pixel, the former loop, for comparisons.
+    for (var i = 0u; i < 20u; i += 1u) {
+        result *= vehicle_ao_of(i, world_position);
+    }
+#else
+    var cars = vehicle_ao_cars(world_position);
+    while cars != 0u {
+        result *= vehicle_ao_of(firstTrailingBit(cars), world_position);
+        cars &= cars - 1u;
+    }
+#endif
     return result;
 }
 #endif

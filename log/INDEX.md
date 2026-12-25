@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1840](F1840.md) | 2026-12-25 | Contact shadows test only the cars near the pixel |
 | [F1839](F1839.md) | 2026-12-25 | README 1440p table measured again on 25 December |
 | [F1838](F1838.md) | 2026-12-25 | Mali-G68 opaque-pass cost model for issue 102 |
 | [F1837](F1837.md) | 2026-12-25 | Playable build of 61fd049b4 |

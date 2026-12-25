@@ -100,6 +100,9 @@ const AO_TEXTURE_BINDING: u32 = 111;
 const AO_BUFFER_BINDING: u32 = 112;
 const AO_DEF: &str = "GRID_TRACK_DYNAMIC_AO";
 const AO_UNIFORM_DEF: &str = "GRID_ROAD_AO_UNIFORM";
+/// Every road pixel tests all car slots, as before the strips of
+/// `ground_ao::Volumes`: `GRID_ROAD_AO_CELLS=off`, for comparisons.
+const AO_SLOTS_DEF: &str = "GRID_ROAD_AO_SLOTS";
 const INFIELD_BINDING: u32 = 113;
 const INFIELD_DEF: &str = "GRID_SHARED_INFIELD";
 /// Timeline infield lighting shared by every infield surface material.
@@ -805,6 +808,10 @@ impl MaterialExtension for Surface {
         }
         if fragment.shader == SHADER && key.bind_group_data.1 && !def("PREPASS_PIPELINE") {
             fragment.shader_defs.push(AO_DEF.into());
+            static SLOTS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if *SLOTS.get_or_init(|| crate::dev::var("GRID_ROAD_AO_CELLS").as_deref() == Ok("off")) {
+                fragment.shader_defs.push(AO_SLOTS_DEF.into());
+            }
             if key.bind_group_data.8 {
                 fragment.shader_defs.push(AO_UNIFORM_DEF.into());
             }

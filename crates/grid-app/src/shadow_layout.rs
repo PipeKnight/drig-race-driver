@@ -804,6 +804,8 @@ const LAYOUT_FETCH: &str = "fn fetch_directional_shadow(
 // its halves for the phone A/B [research]: 2 at any quality is the world tap
 // alone, 4 the car's disc once alone (world smoothed).
 // 5 soft [research]: 4's car, and the world by four taps one texel out.
+// 6 fast_loop [research]: 3's picture with its taps in loops the compiler
+// cannot unroll, for the driver's freezes (row 668).
 const GRID_FILTER: u32 = GRID_FILTER_VALUEu;
 // Scale of the original's disc radii (1: the original), and of the car's.
 const GRID_SOFT: f32 = GRID_SOFT_VALUE;
@@ -889,6 +891,15 @@ fn grid_cascade(
         // The smooth of nine equal taps leaves the tap.
         return sample_shadow_map_hardware(light_local.xy, light_local.z, array_index);
     }
+    if (!car && GRID_FILTER == 6u) {
+        // One turn; the count comes from the light, so the loop stays.
+        var tap = 0.0;
+        let turns = min((*light).num_cascades, 1u);
+        for (var i = 0u; i < turns; i++) {
+            tap += sample_shadow_map_hardware(light_local.xy, light_local.z, array_index);
+        }
+        return tap;
+    }
     if (!car && GRID_FILTER == 5u) {
         // The tap of filter 2 shows the map's texels as steps. Four of them
         // overlap to a ramp of four texels.
@@ -906,6 +917,16 @@ fn grid_cascade(
     }
     radius *= GRID_SOFT;
     let angle = dot(floor(frag_coord_xy), GRID_ANGLE_STEP);
+    if (car && GRID_FILTER == 6u) {
+        let scale = radius * vec2(sin(angle), cos(angle));
+        var taps = GRID_CAR_TAPS;
+        var sum = sample_shadow_map_hardware(light_local.xy, light_local.z, array_index);
+        let turns = min((*light).num_cascades * 7u, 7u);
+        for (var i = 0u; i < turns; i++) {
+            sum += sample_shadow_map_hardware(light_local.xy + scale * taps[i], light_local.z, array_index);
+        }
+        return sum * 0.125;
+    }
     if (car && GRID_FILTER >= 3u) {
         // One kernel at the pixel's angle: 8 taps instead of 9 x 8.
         return grid_kernel(car, light_local.xy, light_local.z, array_index, angle, radius);
@@ -991,7 +1012,8 @@ const LAYOUT_IMPORT: &str = "sample_shadow_map, sample_shadow_map_pcss, sample_s
 /// original's per-cascade depth offsets (comparisons).
 /// The baked `GRID_FILTER` for a `GRID_SHADOW_FILTER` value: 0 Bevy, 1 high's
 /// smoothed disc, 2 medium's world tap, 3 fast, 4 the car's disc once, 5 as 4
-/// with the world by four overlapping taps (12 compares instead of 108).
+/// with the world by four overlapping taps (12 compares instead of 108), 6
+/// `fast_loop`, 3's picture with its taps in loops.
 fn filter_mode(choice: &str, quality: Quality, mobile: bool) -> u32 {
     match (choice, quality) {
         ("bevy", _) => 0,
@@ -999,6 +1021,7 @@ fn filter_mode(choice: &str, quality: Quality, mobile: bool) -> u32 {
         ("world_tap", _) => 2,
         ("car_once", _) => 4,
         ("soft", _) => 5,
+        ("fast_loop", _) => 6,
         (_, Quality::Medium) => 2,
         ("", _) if mobile => 4,
         (_, _) => 1,
@@ -1235,6 +1258,7 @@ mod tests {
             assert_eq!(mode("world_tap", Quality::Low), 2);
             assert_eq!(mode("car_once", Quality::Low), 4);
             assert_eq!(mode("soft", Quality::Low), 5);
+            assert_eq!(mode("fast_loop", Quality::Low), 6);
         }
     }
 

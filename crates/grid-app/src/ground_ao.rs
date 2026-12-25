@@ -8,6 +8,7 @@ use bevy::{
 
 use bevy::{
     asset::RenderAssetUsages,
+    math::{DMat4, DVec2, DVec3, DVec4},
     prelude::*,
     render::{
         render_resource::{
@@ -23,7 +24,12 @@ use std::{error::Error, path::Path};
 
 const ATLAS_SIZE: u32 = 128;
 const MAX_CARS: usize = 20;
-pub(crate) const BUFFER_BYTES: usize = MAX_CARS * 96;
+pub(crate) const BUFFER_BYTES: usize = MAX_CARS * 96 + 16 + 2 * STRIPS * 4;
+/// Strips along x and along z in which `Volumes` lists its cars.
+const STRIPS: usize = 32;
+/// Metres a car reaches further into the strips than its box, far above the
+/// rounding of the shader's 32-bit positions.
+const STRIP_MARGIN: f64 = 0.1;
 const HALF_HEIGHT: f32 = 0.7;
 
 pub(crate) fn enabled() -> bool {
@@ -53,6 +59,53 @@ struct Volume {
 #[derive(Clone, Debug, Default, PartialEq, ShaderType)]
 struct Volumes {
     entries: [Volume; MAX_CARS],
+    /// x and z where strip 0 starts, and strips per metre in x and z.
+    strips: Vec4,
+    /// A bit per car that reaches into the strip along x, and along z. A road
+    /// pixel tests only the cars in both of its strips, mostly none.
+    columns: [UVec4; STRIPS / 4],
+    rows: [UVec4; STRIPS / 4],
+}
+
+impl Volume {
+    /// The least and greatest x and z of its box, `STRIP_MARGIN` wider.
+    fn footprint(&self) -> Option<[DVec2; 2]> {
+        let world = DMat4::from_cols(self.u.as_dvec4(), self.v.as_dvec4(), self.height.as_dvec4(), DVec4::W)
+            .transpose()
+            .inverse();
+        let corners = (0..8u32).map(|i| {
+            let unit = |bit: u32| f64::from(i >> bit & 1);
+            world.transform_point3(DVec3::new(unit(0), unit(1), unit(2))).xz()
+        });
+        let (min, max) = corners.fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(min, max), p| (min.min(p), max.max(p)));
+        (self.controls.y > 0. && min.is_finite() && max.is_finite())
+            .then(|| [min - STRIP_MARGIN, max + STRIP_MARGIN])
+    }
+}
+
+impl Volumes {
+    /// Lists the cars of `entries` in the strips.
+    fn sort_into_strips(&mut self) {
+        let cars: Vec<_> = (0..MAX_CARS).filter_map(|i| Some((i, self.entries[i].footprint()?))).collect();
+        self.strips = Vec4::ZERO;
+        self.columns = default();
+        self.rows = default();
+        let Some(min) = cars.iter().map(|(_, [min, _])| *min).reduce(DVec2::min) else { return };
+        let max = cars.iter().map(|(_, [_, max])| *max).fold(min, DVec2::max);
+        let start = (min - STRIP_MARGIN).as_vec2();
+        let per_metre = (STRIPS as f64 / (max - min + 2. * STRIP_MARGIN)).as_vec2();
+        self.strips = start.extend(per_metre.x).extend(per_metre.y);
+        for (car, [min, max]) in cars {
+            let strip = |p: DVec2| ((p - start.as_dvec2()) * per_metre.as_dvec2())
+                .floor().clamp(DVec2::ZERO, DVec2::splat(STRIPS as f64 - 1.)).as_uvec2();
+            let (first, last) = (strip(min), strip(max));
+            for (masks, axis) in [(&mut self.columns, 0), (&mut self.rows, 1)] {
+                for at in first[axis]..=last[axis] {
+                    masks[at as usize / 4][at as usize % 4] |= 1 << car;
+                }
+            }
+        }
+    }
 }
 
 impl Shape {
@@ -330,6 +383,7 @@ pub(crate) fn install(
     if let Some(Some(shape)) = shapes.first() {
         last.entries[0] = shape.for_pose(player, strength, u32::MAX);
     }
+    last.sort_into_strips();
     // One fixed array of vec4 rows, shared by the direct road storage
     // binding and the mask's uniform binding on smaller fragment layouts.
     let mut buffer = ShaderBuffer::from(last.clone());
@@ -411,6 +465,7 @@ fn update(
             current.entries[slot] = shape.for_pose(model_pose, ao.strength, rows);
         }
     }
+    current.sort_into_strips();
     if current != ao.last
         && let Some(mut buffer) = buffers.get_mut(&ao.buffer)
     {
@@ -473,5 +528,66 @@ mod tests {
         let storage = ShaderBuffer::from(volumes).data.unwrap();
         assert_eq!(uniform.len(), BUFFER_BYTES);
         assert_eq!(uniform, storage);
+    }
+
+    /// track_surface.wgsl's `vehicle_ao_cars`.
+    fn cars_at(volumes: &Volumes, world: Vec4) -> u32 {
+        let strips = volumes.strips;
+        let cell = (world.xz() - strips.xy()) * strips.zw();
+        if cell.cmplt(Vec2::ZERO).any() || cell.cmpge(Vec2::splat(STRIPS as f32)).any() {
+            return 0;
+        }
+        let at = cell.as_uvec2();
+        let mask = |masks: &[UVec4; STRIPS / 4], at: u32| masks[at as usize / 4][at as usize % 4];
+        mask(&volumes.columns, at.x) & mask(&volumes.rows, at.y)
+    }
+
+    #[test]
+    fn strips_never_miss_a_car_that_holds_the_point() {
+        let shape = Shape {
+            placement: Mat4::from_translation(Vec3::new(0.05, 0.1, -0.2)),
+            min: Vec3::new(-1.3, 0., -2.9),
+            max: Vec3::new(1.3, 0., 2.9),
+            layer: 0,
+            fade_ts: None,
+        };
+        let mut state = 0x9e37_79b9_u32;
+        let mut random = move |from: f32, to: f32| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            from + (to - from) * (state >> 8) as f32 / (1 << 24) as f32
+        };
+        // Cars, metres they are spread over, and their greatest tilt: a lone
+        // car, a grid, a pile-up with cars on each other, a whole circuit.
+        for (cars, spread, tilt) in [(1, 0., 0.1), (20, 80., 0.05), (20, 3., 3.1), (20, 2500., 0.3)] {
+            for _ in 0..40 {
+                let centre = Vec3::new(random(-1500., 1500.), random(-30., 60.), random(-1500., 1500.));
+                let mut volumes = Volumes::default();
+                let poses: Vec<_> = (0..cars).map(|_| Mat4::from_rotation_translation(
+                    Quat::from_euler(EulerRot::YXZ, random(-3.1, 3.1), random(-tilt, tilt), random(-tilt, tilt)),
+                    centre + Vec3::new(random(-spread, spread), random(-1., 1.), random(-spread, spread)),
+                )).collect();
+                for (entry, &pose) in volumes.entries.iter_mut().zip(&poses) {
+                    *entry = shape.for_pose(pose, 0.8, u32::MAX);
+                }
+                volumes.sort_into_strips();
+                for &pose in &poses {
+                    for _ in 0..60 {
+                        let local = Vec3::new(random(-1.6, 1.6), random(-0.9, 0.9), random(-3.4, 3.4));
+                        let world = pose.transform_point3(local).extend(1.);
+                        let listed = cars_at(&volumes, world);
+                        for (car, volume) in volumes.entries.iter().enumerate().filter(|(_, v)| v.controls.y > 0.) {
+                            let uvh = Vec3::new(volume.u.dot(world), volume.v.dot(world), volume.height.dot(world));
+                            let inside = uvh.cmpge(Vec3::ZERO).all() && uvh.cmple(Vec3::ONE).all();
+                            assert!(!inside || listed >> car & 1 == 1, "car {car} of {cars} missed at {world}");
+                        }
+                    }
+                }
+                let away = (centre + Vec3::X * (spread + 10.)).extend(1.);
+                assert_eq!(cars_at(&volumes, away), 0);
+            }
+        }
+        let mut empty = Volumes::default();
+        empty.sort_into_strips();
+        assert_eq!(cars_at(&empty, Vec4::W), 0);
     }
 }
