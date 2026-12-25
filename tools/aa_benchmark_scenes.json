@@ -49,9 +49,9 @@
   },
   "reflections": {"static": "Static", "original": "Original"},
   "platforms": {
-    "win32": {"modes": ["smaa", "dlaa", "dlss-quality"], "sizes": ["1440p"], "backend": "vulkan", "scale": 1, "load_seconds": 17},
-    "linux": {"modes": ["smaa", "dlaa", "dlss-quality"], "sizes": ["1440p"], "backend": "vulkan", "scale": 1, "load_seconds": 17},
-    "darwin": {"modes": ["smaa", "metalfx-spatial", "metalfx-temporal"], "sizes": ["1440p", "mac-default"], "backend": "metal", "scale": 2, "load_seconds": 30}
+    "win32": {"modes": ["smaa", "dlaa", "dlss-quality"], "sizes": ["1440p"], "backend": "vulkan", "scale": 1, "companions": ["dwm", "system", "csrss", "nvdisplay.container", "nvcontainer", "memory compression", "secure system", "registry"], "load_seconds": 17},
+    "linux": {"modes": ["smaa", "dlaa", "dlss-quality"], "sizes": ["1440p"], "backend": "vulkan", "scale": 1, "companions": ["xorg", "xwayland", "kwin_x11", "kwin_wayland", "gnome-shell", "mutter", "openbox"], "load_seconds": 17},
+    "darwin": {"modes": ["smaa", "metalfx-spatial", "metalfx-temporal"], "sizes": ["1440p", "mac-default"], "backend": "metal", "scale": 2, "companions": ["windowserver", "kernel_task", "metalfx", "mtlcompilerservice", "coreaudiod"], "load_seconds": 30}
   },
   "sizes": {
     "1440p": {"pixels": [2560, 1440], "note": "2560x1440 real pixels on every system (a 1280x720 point window on a Retina Mac)"},

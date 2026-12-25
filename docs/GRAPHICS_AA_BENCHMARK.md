@@ -17,10 +17,18 @@ installed game. Scenes, modes and sizes are data: `tools/aa_benchmark_scenes.jso
   (rounded up). Both passes are pooled; the largest gap between the passes is printed.
 - All runs of a scene must end with the same car position and velocity. Otherwise the scene fails.
 - A run is thrown away and repeated, three times at most, when the window lost the focus or has the wrong
-  size, when a compiler or another copy of the game was running, when the processor (above 15 %) or an
-  NVIDIA card (above 20 %) was busy before the start, or when other programs used more than 10 % of the
-  processor on average during the drive (`others_cpu` in `summary.json`). On a Mac also on battery or in
-  Low Power Mode. Work of other programs on the graphics card during a drive is not measured.
+  size, when a compiler or another copy of the game was running, when an NVIDIA card was busy before the
+  start (above 20 %), or when other programs used more than 10 % of the processor before the start or on
+  average during the drive. On a Mac also on battery or in Low Power Mode. Work of other programs on the
+  graphics card during a drive is not measured.
+- The tool looks at the processor time of every process once a second. Not counted as other programs: the
+  game and the tool with everything they start, the shells around the tool, and the system programs that
+  work because of the game (`companions` in the scene file: window manager, graphics driver, kernel).
+  Every rejection and every wait names the three programs with the most processor time. `result.json`
+  keeps them for a good run, `rejected.json` for a thrown away one, and `summary.json` lists all rejections.
+- A scene that other programs disturb is put off, and the next one goes on. With other scenes left the tool
+  waits up to 2 minutes for a quiet machine, for the last one up to 20 (`--patience MINUTES`). It gives a
+  scene up after four rounds; finished runs are kept.
 - When the average FPS of the two passes differs by more than 3 %, both passes of that combination are
   measured again, once. If they still differ, the run ends with `DISTURBED, do not publish`.
 - A mode that did not really run (DLSS missing, MetalFX fell back, another reflection level) fails the scene.

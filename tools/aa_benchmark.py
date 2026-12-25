@@ -35,9 +35,10 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFIG = Path(__file__).with_name("aa_benchmark_scenes.json")
 SYSTEM = "linux" if sys.platform.startswith("linux") else sys.platform
 ATTEMPTS = 3
-QUIET_CPU = 15  # percent of all cores in use before a run
-QUIET_GPU = 20
-OTHERS_CPU = 10  # percent of all cores that other programs may use on average during the drive
+QUIET_GPU = 20  # percent of the graphics card in use before a run
+OTHERS_CPU = 10  # percent of all cores that other programs may use, before a run and on average during the drive
+SHORT_WAIT = 2  # minutes to wait for a quiet machine while other scenes are left to go on with
+ROUNDS = 4  # a scene disturbed by other programs is put off this many times
 MAX_GAP = 3  # percent between the average FPS of both passes; above it both are measured again, once
 STALL_MS = 10_000  # frames go on but the drive does not
 WARMUP_WINDOWS = 2  # one-second windows left out at the start of the drive
@@ -46,6 +47,14 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 class Rejected(Exception):
     """This run does not count; the same run may pass on the next attempt."""
+
+
+class Busy(Rejected):
+    """Other programs disturbed the run or kept it from starting; `programs` names them."""
+
+    def __init__(self, reason, load=None):
+        super().__init__(reason + (f" ({load_text(load)})" if load else ""))
+        self.load = load
 
 
 class Broken(Exception):
@@ -89,7 +98,7 @@ class Trace:
         self.finish = None
         self.stopped = None  # why the drive ended early
         self.moved = 0.0    # time of the last new tick
-        self.load = []      # (seconds, busy core seconds of the machine, core seconds of the game)
+        self.load = None    # what other programs did while the counted ticks ran (load_between)
         self.smoke = 0      # most tyre smoke particles at any tick
         self.errors = []
 
@@ -189,21 +198,13 @@ class Trace:
                 if max(abs(a - b) for a, b in zip(got, expected)) > 1:
                     raise Broken(f"3D view {text}, expected {size_text(expected)}")
 
-    def others(self):
-        """Percent of all cores that other programs used on average while the counted ticks ran, or None."""
-        load = self.load[WARMUP_WINDOWS - 1:]
-        if len(load) < 2 or None in load[0] or None in load[-1]:
-            return None
-        seconds, busy, game = (b - a for a, b in zip(load[0], load[-1]))
-        return max(0.0, 100 * (busy - game) / (seconds * os.cpu_count()))
-
     def result(self):
         used = self.windows[WARMUP_WINDOWS:]
         rows = [int(w["render"].split("x")[1]) for w in used if w["render"]]
         return {"trace": self.frames, "ticks": [used[0]["first"] + 1, used[-1]["last"]],
                 "finish": self.finish, "info": self.info, "setup": self.setup,
                 "input": self.info.get("dlss_input") or self.info.get("metalfx_input") or (used[0]["render"] or ""),
-                "others_cpu": self.others(), "mean_rows": statistics.fmean(rows) if rows else None}
+                "others_cpu": self.load and self.load["others"], "load": self.load, "mean_rows": statistics.fmean(rows) if rows else None}
 
 
 # ---- numbers -----------------------------------------------------------------------------
@@ -262,74 +263,169 @@ def text_of(command):
         return ""
 
 
-def processes():
-    """{pid: lower-case program name without .exe}"""
-    found = {}
-    if SYSTEM == "win32":
-        import csv
-        for row in csv.reader(text_of(["tasklist", "/FO", "CSV", "/NH"]).splitlines()):
-            if len(row) > 1 and row[1].isdigit():
-                found[int(row[1])] = row[0].lower().removesuffix(".exe")
-    else:
-        for line in text_of(["ps", "-A", "-o", "pid=,comm="]).splitlines():
-            pid, _, name = line.strip().partition(" ")
-            if pid.isdigit():
-                found[int(pid)] = name.strip().rsplit("/", 1)[-1].lower()
-    return found
+def snapshot():
+    """(seconds, busy core seconds of the machine without interrupts or None, {pid: (name, parent, core seconds)})
 
-
-def competitors(config, own=()):
-    names = set(config["competitors"])
-    return sorted({n for pid, n in processes().items() if n in names and pid not in own})
-
-
-def cpu_times():
-    """(busy, all) time of the whole machine since its start, in one unit."""
-    if SYSTEM == "win32":
-        idle, kernel, user = (ctypes.c_ulonglong() for _ in range(3))
-        ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user))
-        return kernel.value + user.value - idle.value, kernel.value + user.value  # kernel time contains idle time
-    if SYSTEM == "linux":
-        v = list(map(int, Path("/proc/stat").read_text().split("\n", 1)[0].split()[1:9]))
-        return sum(v) - v[3] - v[4], sum(v)
-    mach = ctypes.CDLL(None)
-    mach.mach_host_self.restype = ctypes.c_uint
-    ticks, count = (ctypes.c_uint * 4)(), ctypes.c_uint(4)
-    if mach.host_statistics(ctypes.c_uint(mach.mach_host_self()), 3, ticks, ctypes.byref(count)):  # HOST_CPU_LOAD_INFO
-        return None
-    return sum(ticks) - ticks[2], sum(ticks)  # user, system, idle, nice
-
-
-def cpu_busy():
-    """Percent of all cores in use over one second, or None."""
-    a = cpu_times()
-    time.sleep(1)
-    b = cpu_times()
-    return 100 * (b[0] - a[0]) / max(1, b[1] - a[1]) if a and b else None
-
-
-def game_seconds(app):
-    """Processor seconds the game has used so far, or None."""
-    if SYSTEM == "win32":
-        made, ended, kernel, user = (ctypes.c_ulonglong() for _ in range(4))
-        ok = ctypes.windll.kernel32.GetProcessTimes(ctypes.c_void_p(int(app._handle)), *map(ctypes.byref, (made, ended, kernel, user)))
-        return (kernel.value + user.value) / 1e7 if ok else None
-    if SYSTEM == "linux":
-        v = Path(f"/proc/{app.pid}/stat").read_text().rsplit(")", 1)[1].split()
-        return (int(v[11]) + int(v[12])) / os.sysconf("SC_CLK_TCK")
-    parts = text_of(["ps", "-o", "time=", "-p", str(app.pid)]).strip().split(":")
-    return sum(float(p) * 60 ** i for i, p in enumerate(reversed(parts))) if parts[0] else None
-
-
-def load_sample(app):
-    """(seconds, busy core seconds of the machine, core seconds of the game)"""
-    now = time.monotonic()
+    Names are lower case and without .exe. The kernel's own work for the graphics card and the disk is
+    charged to `system` (Windows) and `kernel_task` (macOS)."""
     try:
-        times = cpu_times()
-        per_second = 1e7 if SYSTEM == "win32" else os.sysconf("SC_CLK_TCK")
-        return now, times and times[0] / per_second, game_seconds(app)
-    except (OSError, AttributeError, ValueError, IndexError):
-        return now, None, None
+        return {"win32": snapshot_windows, "linux": snapshot_linux}.get(SYSTEM, snapshot_ps)()
+    except (OSError, AttributeError, ValueError, IndexError) as error:
+        print(f"  cannot read the processor time of other programs: {error}", flush=True)
+        return time.monotonic(), None, {}
+
+
+def snapshot_windows():
+    query, size, need = ctypes.windll.ntdll.NtQuerySystemInformation, 1 << 20, ctypes.c_ulong()
+    while True:
+        buffer = ctypes.create_string_buffer(size)
+        status = query(5, buffer, size, ctypes.byref(need)) & 0xFFFFFFFF  # SystemProcessInformation
+        if status != 0xC0000004:  # the buffer is too small
+            break
+        size *= 2
+    now = time.monotonic()
+    if status:
+        raise OSError(f"NtQuerySystemInformation {status:#x}")
+    found, at, start = {}, 0, ctypes.addressof(buffer)
+    number = lambda offset, kind: kind.from_buffer(buffer, at + offset).value
+    while True:
+        pid, length, text = number(80, ctypes.c_uint64), number(56, ctypes.c_uint16), number(64, ctypes.c_uint64)
+        if pid:  # 0 is the idle time
+            name = ctypes.string_at(text, length).decode("utf-16-le", "replace").lower().removesuffix(".exe") if text else "?"
+            found[pid] = name, number(88, ctypes.c_uint64), (number(40, ctypes.c_int64) + number(48, ctypes.c_int64)) / 1e7
+        step = number(0, ctypes.c_uint32)
+        if not step:
+            break
+        at += step
+    cores = (ctypes.c_int64 * 6 * os.cpu_count())()  # idle, kernel with idle, user, dpc, interrupt, count
+    if query(8, cores, ctypes.sizeof(cores), ctypes.byref(need)):  # SystemProcessorPerformanceInformation
+        return now, None, found
+    return now, sum(c[1] + c[2] - c[0] - c[3] - c[4] for c in cores) / 1e7, found
+
+
+def snapshot_linux():
+    tick = os.sysconf("SC_CLK_TCK")
+    user, nice, system = map(int, Path("/proc/stat").read_text().split("\n", 1)[0].split()[1:4])
+    now, found = time.monotonic(), {}
+    for entry in os.listdir("/proc"):
+        if entry.isdigit():
+            try:
+                head, _, tail = Path("/proc", entry, "stat").read_text().rpartition(")")
+            except OSError:
+                continue  # it has ended
+            v = tail.split()
+            found[int(entry)] = head.partition("(")[2].lower(), int(v[1]), (int(v[11]) + int(v[12])) / tick
+    return now, (user + nice + system) / tick, found
+
+
+def snapshot_ps():
+    now, found = time.monotonic(), {}
+    for line in text_of(["ps", "-A", "-o", "pid=,ppid=,time=,comm="]).splitlines():
+        pid, parent, used, name = line.split(None, 3)
+        days, _, clock = used.rpartition("-")
+        seconds = sum(float(p) * 60 ** i for i, p in enumerate(reversed(clock.split(":"))))
+        found[int(pid)] = name.rsplit("/", 1)[-1].lower(), int(parent), seconds + 86400 * int(days or 0)
+    return now, None, found  # what ended between two looks stays unknown on a Mac
+
+
+def load_between(config, shots, game=None):
+    """Who used the processor from the first to the last snapshot, in percent of all cores.
+
+    `others` is what counts against a run. Not in it: the game and this tool with everything they
+    started, the shells around this tool, and the system's own programs that work because of the
+    game (`companions` of the platform: window manager, graphics driver, kernel)."""
+    used, names, parents = {}, {}, {}
+    for old, new in zip(shots, shots[1:]):
+        for pid, (name, parent, seconds) in new[2].items():
+            before = old[2].get(pid)
+            used[pid] = used.get(pid, 0) + max(0.0, seconds - (before[2] if before and before[0] == name else 0))
+    for shot in shots:
+        for pid, (name, parent, _) in shot[2].items():
+            names[pid], parents[pid] = name, parent
+    span = shots[-1][0] - shots[0][0]
+    if len(shots) < 2 or span <= 0 or not used:
+        return None
+
+    def owner(pid):
+        """The game or this tool, whichever started this process, or None."""
+        seen = set()
+        while pid in parents and pid not in seen:
+            if pid in (game, os.getpid()):
+                return pid
+            seen.add(pid)
+            pid = parents[pid]
+        return None
+
+    wrappers, pid = set(), parents.get(os.getpid())
+    while pid in names and names[pid] in ("py", "python", "python3", "powershell", "pwsh", "cmd", "bash", "sh", "nice", "timeout"):
+        wrappers.add(pid)
+        pid = parents[pid]
+    percent, companions = 100 / (span * os.cpu_count()), set(config["platforms"][SYSTEM]["companions"])
+    parts, others = {"game": 0.0, "tool": 0.0, "companions": 0.0}, []
+    for pid, seconds in used.items():
+        share = seconds * percent
+        if owner(pid) is not None and owner(pid) == game:
+            parts["game"] += share
+        elif pid in wrappers or owner(pid):
+            parts["tool"] += share
+        elif names[pid] in companions:
+            parts["companions"] += share
+        else:
+            others.append((share, names[pid], pid))
+    # Programs that started and ended between two looks: only the machine's total has them.
+    ended = 0.0
+    if None not in (shots[0][1], shots[-1][1]):
+        ended = max(0.0, (shots[-1][1] - shots[0][1] - sum(used.values())) * percent)
+    programs = {}
+    for share, name, pid in sorted(others, reverse=True):  # the busiest process gives the pid
+        row = programs.setdefault(name, {"name": name, "pid": pid, "processes": 0, "percent": 0.0})
+        row["percent"] += share
+        row["processes"] += 1
+    top = sorted(programs.values(), key=lambda row: -row["percent"])[:3]
+    for row in top:
+        row["percent"] = round(row["percent"], 1)
+    return {"others": round(sum(v for v, _, _ in others) + ended, 1), "top": top, "short_lived": round(ended, 1),
+            "seconds": round(span, 1), "competitors": sorted({n for _, n, _ in others} & set(config["competitors"])),
+            **{k: round(v, 1) for k, v in parts.items()}}
+
+
+def load_text(load):
+    """The three busiest other programs in words."""
+    rows = [f"{t['name']} [{t['pid']}{' and ' + str(t['processes'] - 1) + ' more' if t['processes'] > 1 else ''}] {t['percent']}%"
+            for t in load["top"]]
+    if load["short_lived"] >= 1:
+        rows.append(f"short-lived programs {load['short_lived']}%")
+    return "most processor time: " + ", ".join(rows)
+
+
+class Watch:
+    """Takes a snapshot every second while the game runs."""
+
+    def __init__(self):
+        self.shots, self.first, self.over = [], None, threading.Event()
+        self.lock = threading.Lock()
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def look(self):
+        with self.lock:
+            self.shots.append(snapshot())
+
+    def run(self):
+        while not self.over.is_set():
+            self.look()
+            self.over.wait(1)
+
+    def counted(self):
+        """The counted part of the drive begins now."""
+        self.look()
+        self.first = len(self.shots) - 1
+
+    def stop(self):
+        self.over.set()
+        self.thread.join()
+        self.look()
+        return self.shots[self.first or 0:]
 
 
 def gpu_busy():
@@ -339,22 +435,29 @@ def gpu_busy():
     return float(out[0]) if out and out[0].isdigit() else None
 
 
-def wait_quiet(config):
-    """Wait up to two minutes until the machine has nothing else to do."""
-    end, told = time.time() + 120, None
+def wait_quiet(config, patience, calm):
+    """Wait up to `patience` minutes until other programs have been idle for `calm` seconds."""
+    end, told = time.time() + 60 * patience, None
+    since, shot = time.time(), snapshot()
     while True:
-        names, cpu, gpu = competitors(config), cpu_busy(), gpu_busy()
-        reason = (f"running: {', '.join(names)}" if names else
-                  f"processor {cpu:.0f}% busy" if cpu is not None and cpu > QUIET_CPU else
-                  f"graphics card {gpu:.0f}% busy" if gpu is not None and gpu > QUIET_GPU else None)
+        time.sleep(1)
+        now = snapshot()
+        load, gpu = load_between(config, [shot, now]), gpu_busy()
+        shot = now
+        reason = (None if not load else f"running: {', '.join(load['competitors'])}" if load["competitors"] else
+                  f"other programs use {load['others']:.0f}% of the processor" if load["others"] > OTHERS_CPU else None)
+        reason = reason or (f"the graphics card is {gpu:.0f}% busy" if gpu is not None and gpu > QUIET_GPU else None)
         if not reason:
-            return
-        if reason != told:
-            print(f"  waiting for a quiet machine ({reason})", flush=True)
-            told = reason
-        if time.time() > end:
-            raise Rejected("the machine is not quiet: " + reason)
-        time.sleep(4)
+            if time.time() - since >= calm:
+                return
+            continue
+        since = time.time()
+        if told is None or since - told > 60:
+            print(f"  waiting for a quiet machine: {reason}" + (f" ({load_text(load)})" if load else ""), flush=True)
+            told = since
+        if since > end:
+            raise Busy("the machine is not quiet: " + reason, load)
+        time.sleep(3)
 
 
 def power_problem():
@@ -482,12 +585,13 @@ def play(config, options, folder, scene, mode, reflection, size, scale):
     argv, extra = command(config, options.exe, options.game_root, scene, mode, reflection, request, data)
     (folder / "command.json").write_text(json.dumps({"argv": argv, "environment": extra}, indent=2), encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GRID_", "WGPU_", "RUST_LOG", "NVSDK_NGX_"))} | extra
-    trace, tries, seen, shown_scale = Trace(), 0, set(), scale
+    trace, tries, shown_scale = Trace(), 0, scale
     with subprocess.Popen(argv, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                           encoding="utf-8", errors="replace", creationflags=NO_WINDOW) as app, \
             gzip.open(folder / "run.log.gz", "wt", encoding="utf-8") as log:
         watchdog = threading.Timer(180 + 0.05 * scene["ticks"], app.kill)
         watchdog.start()
+        watch = Watch()
         try:
             for line in app.stdout:
                 line = re.sub(r"\x1b\[[0-9;]*m", "", line)
@@ -505,37 +609,36 @@ def play(config, options, folder, scene, mode, reflection, size, scale):
                         tries += 1
                         if tries == 4:
                             print("  the game window has no focus: please click it", flush=True)
-                    if trace.windows and len(trace.windows) % 8 == 1:
-                        threading.Thread(target=lambda: seen.update(competitors(config, {app.pid})), daemon=True).start()
-                if line.startswith("frame_stats ") and trace.windows:
-                    trace.load.append(load_sample(app))
+                    if len(trace.windows) == WARMUP_WINDOWS and watch.first is None:
+                        watch.counted()
                 if trace.finish or trace.errors or trace.stopped:
                     break
         finally:
             watchdog.cancel()
+            trace.load = load_between(config, watch.stop(), app.pid)
             if app.poll() is None:
                 app.terminate()
                 try:
                     app.wait(10)
                 except subprocess.TimeoutExpired:
                     app.kill()
-    if seen and not options.any_machine:
-        raise Rejected("another program started: " + ", ".join(sorted(seen)))
     return trace, shown_scale
 
 
-def measure(config, options, folder, scene, mode, reflection, size, state):
+def measure(config, options, folder, scene, mode, reflection, size, state, patience):
+    """The result of one run, and whether it was there already. A disturbed run is repeated."""
     result = folder / "result.json"
     if result.exists():
         return json.loads(result.read_text(encoding="utf-8")), True
     for attempt in range(1, ATTEMPTS + 1):
         if folder.exists():
             folder.rename(folder.with_name(f"{folder.name}-rejected-{time.time_ns()}"))
+        trace = None
         try:
             if not options.any_machine:
                 if problem := power_problem():
                     raise Rejected(problem)
-                wait_quiet(config)
+                wait_quiet(config, patience, state["calm"])
             trace, scale = play(config, options, folder, scene, mode, reflection, size, state["scale"])
             if scale != state["scale"] and trace.setup and trace.setup["physical"] != size_text(size):
                 state["scale"] = scale
@@ -544,14 +647,29 @@ def measure(config, options, folder, scene, mode, reflection, size, state):
                 for window in trace.windows:
                     window["unfocused"] = 0
             trace.check(mode, reflection, size, scene["ticks"], scene.get("smoke", False))
+            load = trace.load
+            if load and not options.any_machine:
+                if load["competitors"]:
+                    raise Busy("another program started: " + ", ".join(load["competitors"]), load)
+                if load["others"] > OTHERS_CPU:
+                    raise Busy(f"other programs used {load['others']:.0f}% of the processor during the drive", load)
             item = trace.result()
-            if not options.any_machine and (item["others_cpu"] or 0) > OTHERS_CPU:
-                raise Rejected(f"other programs used {item['others_cpu']:.0f}% of the processor during the drive")
             result.write_text(json.dumps(item), encoding="utf-8")
+            state["calm"] = 1
             return item, False
         except Rejected as error:
-            print(f"  rejected ({attempt} of {ATTEMPTS}): {error}", flush=True)
-            last = error
+            last, load = error, getattr(error, "load", None) or (trace and trace.load)
+            text = str(error) + (f" ({load_text(load)})" if load and not isinstance(error, Busy) else "")
+            print(f"  rejected ({attempt} of {ATTEMPTS}): {text}", flush=True)
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "rejected.json").write_text(json.dumps({"reason": text, "load": load}, indent=2), encoding="utf-8")
+            state["rejections"].append({"time": time.strftime("%H:%M:%S"), "run": folder.name, "scene": scene["id"], "reason": text, "load": load})
+            if isinstance(error, Busy):
+                state["calm"] = 10  # look longer before the next start
+                if trace is None:
+                    break  # it has waited long enough already
+    if isinstance(last, Busy):
+        raise last
     raise Broken(f"no valid run: {last}")
 
 
@@ -599,8 +717,16 @@ def self_test(config):
     wreck.line("present_frame frame=1 t_ms=1 dt_ms=16.0 tick=604 alpha=0")
     wreck.line("drive_race_result 12. You  Wrecked, 0 laps")
     assert wreck.stopped == "the car is out of the race at tick 604: Wrecked, 0 laps"
-    trace.load = [(t, 5.0 * t, 3.0 * t) for t in range(8)]
-    assert round(trace.others(), 3) == round(200 / os.cpu_count(), 3)
+    # The game (50) with a child, this tool, a companion, a busy stranger, one that starts later, and 1 s of short-lived ones.
+    me, friend = os.getpid(), config["platforms"][SYSTEM]["companions"][0]
+    fixed = {50: ("grid-app", me, 1.0), me: ("python", 7, 1.0), 9: (friend, 1, 1.0), 60: ("rclone", 1, 5.0)}
+    later = {50: ("grid-app", me, 9.0), 51: ("helper", 50, 2.0), me: ("python", 7, 2.0), 9: (friend, 1, 4.0),
+             60: ("rclone", 1, 8.0), 61: ("cargo", 1, 2.0)}
+    load, core = load_between(config, [(0.0, 100.0, fixed), (10.0, 120.0, later)], 50), 10 / os.cpu_count()
+    near = lambda a, seconds: abs(a - seconds * core) <= 0.051
+    assert near(load["game"], 10) and near(load["tool"], 1) and near(load["companions"], 3), load
+    assert near(load["others"], 3 + 2 + 1) and [t["pid"] for t in load["top"]] == [60, 61], load
+    assert load["competitors"] == ["cargo"] and "rclone [60]" in str(Busy("x", load))
     trace.windows[4]["unfocused"] = 3
     for change, expected in ((None, Rejected), ("metalfx-spatial", Broken)):
         try:
@@ -625,6 +751,8 @@ def main():
     parser.add_argument("--scene", action="append", choices=[s["id"] for s in config["scenes"]])
     parser.add_argument("--mode", action="append", choices=list(config["modes"]))
     parser.add_argument("--reflections", action="append", choices=list(config["reflections"]))
+    parser.add_argument("--patience", type=float, default=20, metavar="MINUTES",
+                        help="longest wait for a quiet machine when no other scene is left (default 20)")
     parser.add_argument("--quick", action="store_true", help="one pass instead of two")
     parser.add_argument("--dry-run", action="store_true", help="print the commands and the expected minutes")
     parser.add_argument("--any-machine", action="store_true", help="tool check only: no focus, load or power checks; the numbers mean nothing")
@@ -669,21 +797,24 @@ def main():
     todo = [s for _, _, keys, scenes in work for s in scenes for _ in keys] * passes
     print(f"{len(todo)} runs, about {minutes(config, todo):.0f} minutes. Do not touch the keyboard, the mouse or other "
           f"windows until it is done.\nResults: {out}", flush=True)
-    state = {"scale": config["platforms"][SYSTEM]["scale"]}
-    summary = stamp | {"machine": machine(), "date": time.strftime("%Y-%m-%d"), "sizes": {}, "failures": [], "disturbed": []}
+    state = {"scale": config["platforms"][SYSTEM]["scale"], "calm": 1, "rejections": []}
+    summary = stamp | {"machine": machine(), "date": time.strftime("%Y-%m-%d"), "sizes": {}, "failures": [], "disturbed": [], "rejections": state["rejections"]}
     started, count, fresh = time.time(), 0, 0
     for name, entry, keys, scenes in work:
         order = [(1, k) for k in keys] + [(2, k) for k in reversed(keys)] * (passes - 1)
         part = summary["sizes"][name] = {"pixels": entry["pixels"], "scenes": {}}
-        for scene in scenes:
+        queue = [(scene, 1, count + i * len(order)) for i, scene in enumerate(scenes)]
+        count += len(order) * len(scenes)
+        while queue:
+            scene, turn_of_scene, before = queue.pop(0)
             runs = []
-            before, count = count, count + len(order)
+            patience = min(options.patience, SHORT_WAIT) if queue else options.patience
             try:
                 for turn, (mode, reflection) in order:
                     key = f"{mode}_{reflection}"
                     print(f"[{before + len(runs) + 1}/{len(todo)}] {name} {scene['label']}: {config['modes'][mode]['label']}, {reflection}", flush=True)
                     item, kept = measure(config, options, out / name / scene["id"] / f"{turn}-{key}", scene,
-                                         config["modes"][mode], reflection, entry["pixels"], state)
+                                         config["modes"][mode], reflection, entry["pixels"], state, patience)
                     fresh += not kept
                     runs.append((key, turn, item))
                     summary["program"] = item["info"] | {"display": item["setup"].get("monitor_hz"), "scale": item["setup"]["scale"]}
@@ -698,13 +829,20 @@ def main():
                     runs = [r for r in runs if r[0] != key]
                     for turn in range(1, passes + 1):
                         item, kept = measure(config, options, out / name / scene["id"] / f"{turn}-{key}-again", scene,
-                                             config["modes"][mode], reflection, entry["pixels"], state)
+                                             config["modes"][mode], reflection, entry["pixels"], state, patience)
                         fresh += not kept
                         runs.append((key, turn, item))
                 part["scenes"][scene["id"]] = done = compare(runs, names)
                 for key in names:
                     if done["cells"][key]["spread_fps"] > MAX_GAP:
                         summary["disturbed"].append(f"{name} {scene['label']} {key}: {done['cells'][key]['spread_fps']:.1f}%")
+            except Busy as error:
+                if turn_of_scene < ROUNDS:
+                    print(f"  putting off {scene['label']}; finished runs are kept", flush=True)
+                    queue.append((scene, turn_of_scene + 1, before))
+                else:
+                    summary["failures"].append({"size": name, "scene": scene["id"], "reason": str(error)})
+                    print(f"  FAILED {scene['label']}: {error}", flush=True)
             except Broken as error:
                 summary["failures"].append({"size": name, "scene": scene["id"], "reason": str(error)})
                 print(f"  FAILED {scene['label']}: {error}", flush=True)
