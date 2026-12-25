@@ -157,6 +157,11 @@ fn expected_adapter() -> (Option<wgpu::DeviceType>, &'static str) {
     if cfg!(any(target_os = "android", target_os = "macos", target_os = "ios")) {
         return (None, "platform");
     }
+    // The phone's look on a desktop takes the phone's level: the scenery's
+    // reflective materials bind only with the static map.
+    if crate::mobile::enabled() {
+        return (None, "mobile-preset");
+    }
     // Bevy and wgpu read these in every build, so the player build does too.
     let adapter_override = std::env::var_os("WGPU_ADAPTER_NAME").is_some()
         || std::env::var_os("WGPU_FORCE_FALLBACK_ADAPTER").is_some();

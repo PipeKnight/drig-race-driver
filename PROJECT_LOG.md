@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1830](log/F1830.md) | 2026-12-25 | Phone freezes: parts ruled out; Washington with GSR 2 |
 | [F1829](log/F1829.md) | 2026-12-24 | Menus in the original's metal letters: how the game draws them |
 | [F1828](log/F1828.md) | 2026-12-25 | Cloud archive of Shibuya, open-code, spatial-audio and AI-row recordings |
 | [F1827](log/F1827.md) | 2026-12-25 | Every track's scenery gets the original's lighting |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1773](log/F1773.md) | 2026-12-24 | The pause menu's instant replay has sound |
 | [F1772](log/F1772.md) | 2026-12-24 | Release walk of the menus: a page when GRID is not found, race help and window title |
 | [F1771](log/F1771.md) | 2026-12-24 | Race HUD size and margins for the player |
-| [F1770](log/F1770.md) | 2026-12-24 | Prepare DRIG v0.1.4: version, player change notes, the collected release changes |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
