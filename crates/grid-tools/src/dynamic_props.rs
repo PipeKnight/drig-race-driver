@@ -1589,6 +1589,17 @@ pub struct LooseWheel {
     pub local: [f32; 3],
 }
 
+impl LooseWheel {
+    /// The frame the car would have if this part were at its place on it.
+    pub fn frame(&self, bodies: &[contact_groups::Body]) -> Option<Matrix> {
+        let mut frame = body_pose(bodies.get(self.body)?);
+        frame[3] = std::array::from_fn(|c| {
+            frame[3][c] - (0..3).map(|k| self.local[k] * frame[k][c]).sum::<f32>()
+        });
+        Some(frame)
+    }
+}
+
 /// The joint of a loose (swinging) body part ([`crate::loose_hinge`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HingeLink {
@@ -3982,13 +3993,7 @@ impl PropWorld {
         bodies: &[contact_groups::Body],
     ) -> Vec<(usize, &'static str, bool, Matrix)> {
         (self.wheels.iter())
-            .filter_map(|w| {
-                let mut frame = body_pose(bodies.get(w.body)?);
-                frame[3] = std::array::from_fn(|c| {
-                    frame[3][c] - (0..3).map(|k| w.local[k] * frame[k][c]).sum::<f32>()
-                });
-                Some((w.car, w.panel?, w.hinge.is_some(), frame))
-            })
+            .filter_map(|w| Some((w.car, w.panel?, w.hinge.is_some(), w.frame(bodies)?)))
             .collect()
     }
 

@@ -291,75 +291,100 @@ fn generate(
             let p = track.vertices[index as usize];
             [p[0], p[1], p[2], 1.]
         });
-        let query = context.contact_triangle(
-            mesh,
-            matrix,
-            triangle,
-            settings.shape_margin,
-            result.direction,
-            &settings.query,
-        )?;
-        result.direction = query.direction;
-        if let Some(witnesses) = query.witnesses {
-            let difference = sub(witnesses[0], witnesses[1]);
-            let square = dot(difference, difference);
-            let depth = if square == 0. {
-                0.
-            } else {
-                let seed = reference_seed(square, false)?;
-                let product = seed * square;
-                ((1. - product * seed) * product) * 0.5 + product
-            };
-            if depth <= f32::from_bits(0x3a83_126f) {
-                continue;
-            }
-            let normal = if settings.sheet_mask & (1 << materials[id]) == 0 {
-                contact_manifold::witness_normal(difference, depth, witnesses, query.direction)
-            } else {
-                let n = cross(sub(triangle[0], triangle[1]), sub(triangle[0], triangle[2]));
-                let square = dot(n, n);
-                let seed = reference_seed(square, false)?;
-                let inverse = ((1. - (seed * square) * seed) * seed) * 0.5 + seed;
-                n.map(|x| inverse * x)
-            };
-            let manifold_settings = contact_manifold::Settings {
-                margin: settings.query.margin,
-                shape_margin: settings.shape_margin,
-                normal,
-                fallback_point: witnesses[1],
-                fallback_depth: depth,
-                capacity: settings.contact_capacity - result.contacts.len(),
-            };
-            result.contacts = match mesh {
-                convex_distance::Hull::Mesh(mesh) => {
-                    contact_manifold::calculate_oriented_append(
-                        &mut context,
-                        mesh,
-                        matrix,
-                        triangle,
-                        &manifold_settings,
-                        &result.contacts,
-                        witnesses[0],
-                    )?
-                    .manifold
-                    .contacts
-                }
-                round => crate::round_contacts::round_triangle_append(
-                    round,
-                    matrix,
-                    triangle,
-                    &manifold_settings,
-                    &result.contacts,
-                    witnesses[0],
-                )?,
-            };
+        let answer =
+            triangle_contacts(&mut context, mesh, matrix, triangle, materials[id], settings, result.direction, &result.contacts);
+        let Some((direction, contacts)) = crate::unanswered::or_none(&[&matrix], answer)? else {
+            context = convex_distance::Context::new();
+            continue;
+        };
+        result.direction = direction;
+        if let Some(contacts) = contacts {
+            result.contacts = contacts;
             if result.contacts.len() == settings.contact_capacity {
                 break;
             }
         }
     }
-
     Ok(Some(result))
+}
+
+/// One triangle of the pair: the query's final direction, and all contacts
+/// so far when the triangle touches the body.
+#[allow(clippy::too_many_arguments)]
+fn triangle_contacts(
+    context: &mut convex_distance::Context,
+    mesh: convex_distance::Hull<'_>,
+    matrix: Matrix,
+    triangle: [V; 3],
+    material: u8,
+    settings: &Settings,
+    direction: V,
+    existing: &[contact_manifold::Contact],
+) -> Result<(V, Option<Vec<contact_manifold::Contact>>), Error> {
+    let query = context.contact_triangle(
+        mesh,
+        matrix,
+        triangle,
+        settings.shape_margin,
+        direction,
+        &settings.query,
+    )?;
+    if let Some(witnesses) = query.witnesses {
+        let difference = sub(witnesses[0], witnesses[1]);
+        let square = dot(difference, difference);
+        let depth = if square == 0. {
+            0.
+        } else {
+            let seed = reference_seed(square, false)?;
+            let product = seed * square;
+            ((1. - product * seed) * product) * 0.5 + product
+        };
+        if depth <= f32::from_bits(0x3a83_126f) {
+            return Ok((query.direction, None));
+        }
+        let normal = if settings.sheet_mask & (1 << material) == 0 {
+            contact_manifold::witness_normal(difference, depth, witnesses, query.direction)
+        } else {
+            let n = cross(sub(triangle[0], triangle[1]), sub(triangle[0], triangle[2]));
+            let square = dot(n, n);
+            let seed = reference_seed(square, false)?;
+            let inverse = ((1. - (seed * square) * seed) * seed) * 0.5 + seed;
+            n.map(|x| inverse * x)
+        };
+        let manifold_settings = contact_manifold::Settings {
+            margin: settings.query.margin,
+            shape_margin: settings.shape_margin,
+            normal,
+            fallback_point: witnesses[1],
+            fallback_depth: depth,
+            capacity: settings.contact_capacity - existing.len(),
+        };
+        let contacts = match mesh {
+            convex_distance::Hull::Mesh(mesh) => {
+                contact_manifold::calculate_oriented_append(
+                    context,
+                    mesh,
+                    matrix,
+                    triangle,
+                    &manifold_settings,
+                    existing,
+                    witnesses[0],
+                )?
+                .manifold
+                .contacts
+            }
+            round => crate::round_contacts::round_triangle_append(
+                round,
+                matrix,
+                triangle,
+                &manifold_settings,
+                existing,
+                witnesses[0],
+            )?,
+        };
+        return Ok((query.direction, Some(contacts)));
+    }
+    Ok((query.direction, None))
 }
 
 #[cfg(test)]

@@ -166,10 +166,13 @@ fn part_material(panel: Option<&str>, caliper: bool) -> Option<&'static str> {
     [
         ("bonnet", "CAR_BONNET"),
         ("boot", "CAR_BOOT"),
+        ("canopy_f", "CAR_BONNET"),
+        ("canopy_b", "CAR_BOOT"),
         ("bumper", "CAR_BUMPER"),
         ("door", "CAR_DOOR"),
         ("exhaust", "CAR_EXHAUST"),
         ("wing_mirror", "CAR_"),
+        ("wiper", "CAR_"),
         ("wing", "CAR_WING"),
     ]
     .iter()
@@ -402,7 +405,7 @@ mod tests {
         // the plain one.
         for part in crate::loose_parts::PARTS {
             let material = part_material(Some(part), false).unwrap();
-            assert_eq!(material == "CAR_", part.starts_with("wing_mirror"), "{part}");
+            assert_eq!(material == "CAR_", part.starts_with("wing_mirror") || part.starts_with("wiper"), "{part}");
         }
         assert_eq!(part_material(Some("door_fl"), false), Some("CAR_DOOR"));
         assert_eq!(part_material(None, false), Some("CAR_TYRE"));

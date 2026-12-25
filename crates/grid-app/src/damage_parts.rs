@@ -20,17 +20,9 @@ use bevy::{asset::RenderAssetUsages, camera::primitives::Aabb, image::ImageSampl
 use std::{collections::BTreeMap, path::Path};
 
 use crate::replay::frame;
-use grid_tools::loose_parts::{Config, EXHAUSTS, PARTS, State, WINDOWS, ZONES};
+use grid_tools::loose_parts::{Config, EXHAUSTS, Glass, PARTS, State, WINDOWS, ZONES};
 #[cfg(test)]
 use grid_tools::loose_parts::Rule;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
-enum Glass {
-    #[default]
-    Intact,
-    Cracked,
-    Smashed,
-}
 
 /// Diagnostic damage (AUTHORED, `[diagnostics] damage_force`,
 /// `GRID_DAMAGE_FORCE`): parts and windows of the player car drawn in a
@@ -73,29 +65,10 @@ impl Forced {
     }
 }
 
-/// Original 9D12B0 per-triangle rule: compare each triangle's rest normal
-/// with its deformed normal; anchors are four corners and a centre.
+/// The shared glass rule for Bevy points.
 fn glass_state(rest: &[Vec3; 5], moved: &[Vec3; 5], c: &Config, crack_only: bool) -> Glass {
-    let normal = |p: &[Vec3; 5], [a, b, k]: [usize; 3]| (p[b] - p[a]).cross(p[k] - p[a]);
-    let mut worst = Glass::Intact;
-    for t in [[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]] {
-        let (a, b) = (normal(rest, t), normal(moved, t));
-        if a.length_squared() < 1e-12 || b.length_squared() < 1e-12 {
-            continue;
-        }
-        let cos = a.normalize().dot(b.normalize()).abs();
-        let state = if c.crack_cos <= cos {
-            Glass::Intact
-        } else if c.smash_cos <= cos || crack_only {
-            Glass::Cracked
-        } else {
-            Glass::Smashed
-        };
-        if state > worst {
-            worst = state;
-        }
-    }
-    worst
+    let plain = |p: &[Vec3; 5]| p.map(|v| v.to_array());
+    grid_tools::loose_parts::glass_state(&plain(rest), &plain(moved), c, crack_only)
 }
 
 /// Spawned car draw with its source joint (LOD prefix removed).
@@ -640,9 +613,13 @@ impl DamageParts {
     pub(crate) fn cracked_windows(&self, index: usize) -> [bool; 6] {
         self.cars.get(index).map_or([false; 6], |car| car.windows.map(|w| w == Glass::Cracked))
     }
-    /// Read-only lamp cluster state for the optional signal presentation.
+    /// Read-only lamp cluster state for the optional signal presentation. A
+    /// lamp that left with its bumper or wing is out too [I].
     pub(crate) fn light_smashed(&self, index: usize, joint: &str) -> bool {
         let Some(car) = self.cars.get(index) else { return false; };
+        if self.detached(index, joint) {
+            return true;
+        }
         let Some(model) = self.car_model.get(index).and_then(|i|self.models.get(*i)) else {return false;};
         model.layout.as_ref().is_some_and(|layout|layout.lights.iter().enumerate().any(|(i,(joints,_))|car.lights.get(i)==Some(&true)&&joints.iter().any(|name|name==joint)))
     }
@@ -666,9 +643,14 @@ impl DamageParts {
         self.reset = true;
     }
 
-    /// Whether car `car` has lost the part `name`.
+    /// Whether car `car` has lost the part `name`, or one that carries it.
     pub(crate) fn detached(&self, car: usize, name: &str) -> bool {
-        self.cars.get(car).and_then(|c| c.parts.get(name)).is_some_and(|part| part.state == State::Detached)
+        let Some(c) = self.cars.get(car) else { return false };
+        let off = |part: &str| c.parts.get(part).is_some_and(|p| p.state == State::Detached);
+        match self.car_model.get(car).and_then(|&m| self.models.get(m)) {
+            Some(model) => model.config.carrier(name, off).is_some(),
+            None => off(name),
+        }
     }
 
     /// Car `car`'s parts off their rest place after the tick, for the replay
@@ -1699,45 +1681,31 @@ fn present(
         );
         let interior = interiors.contains(entity);
         let name = followed(interior, joint.0.as_str());
-        // Windows and mirrors ride on their door while it is loose [I].
-        let carrier = match name {
-            "window_fl" => Some("door_fl"),
-            "window_fr" => Some("door_fr"),
-            "wing_mirror_l" if config.mirror_with_door => Some("door_fl"),
-            "wing_mirror_r" if config.mirror_with_door => Some("door_fr"),
-            _ => None,
-        };
         let alpha = driving.shown.alpha;
         let replayed_car = replayed.and_then(|s| s.cars.get(index));
         let own = drawn(car, replayed_car, name, alpha);
-        let carried = carrier
-            .and_then(|door| drawn(car, replayed_car, door, alpha).map(|p| (door, p)))
-            .filter(|(_, p)| p.0 == State::Loose && own.is_none());
         // Its wing mirror is off: the cockpit mirror glass keeps its frame.
         let lost_housing = name != joint.0 && own.is_some_and(|(state, ..)| state == State::Detached);
-        let model = match (own, carried) {
-            _ if lost_housing => None,
-            (Some((State::Detached, _, world)), _) => {
+        // The nearest of the part and its parents (9D6340: a door's window and
+        // mirror, the boot's spoiler, a bumper's or wing's lights) that hangs
+        // or is off carries it.
+        let off = |part: &str| {
+            drawn(car, replayed_car, part, alpha).is_some_and(|(state, ..)| state != State::Attached)
+        };
+        let carrier = config.carrier(name, off).filter(|_| !lost_housing);
+        let model = carrier.and_then(|part| match drawn(car, replayed_car, part, alpha)? {
+            (State::Detached, _, world) => {
                 if world.is_some() {
                     world_placed.push(entity);
                 }
                 world
             }
-            (Some((_, _, Some(frame))), _) | (None, Some((_, (_, _, Some(frame))))) => {
-                Some(poses[index] * frame)
+            (_, _, Some(frame)) => Some(poses[index] * frame),
+            (_, angle, None) => {
+                let h = hinge(part, *layout.bounds.get(part)?, config)?;
+                Some(poses[index] * h.matrix(angle))
             }
-            (Some((_, angle, _)), _) => layout
-                .bounds
-                .get(name)
-                .and_then(|b| hinge(name, *b, config))
-                .map(|h| poses[index] * h.matrix(angle)),
-            (None, Some((door, (_, angle, _)))) => layout
-                .bounds
-                .get(door)
-                .and_then(|b| hinge(door, *b, config))
-                .map(|h| poses[index] * h.matrix(angle)),
-            _ => None,
-        };
+        });
         if let Some(model) = model {
             *transform = Transform::from_matrix(model * rest);
         }
@@ -1917,20 +1885,9 @@ fn layout(parts: &PartQuery, m: usize, car_model: &[usize]) -> Layout {
             }
         }
     }
-    // Window anchors [I]: four corners of the glass box across its long
-    // horizontal axis, plus the centre (the original builds six anchors from
-    // the window node's bounds in 9A4A20).
     let windows = WINDOWS.map(|(name, _)| {
         let (min, max) = *grid.get(name)?;
-        let long_x = (max.x - min.x).abs() >= (max.z - min.z).abs();
-        let swap = |a: Vec3, b: Vec3| {
-            if long_x {
-                Vec3::new(b.x, a.y, a.z)
-            } else {
-                Vec3::new(a.x, a.y, b.z)
-            }
-        };
-        Some([min, swap(min, max), max, swap(max, min), (min + max) * 0.5])
+        Some(grid_tools::loose_parts::glass_anchors(min.to_array(), max.to_array()).map(Vec3::from))
     });
     let lights = light_records()
         .into_iter()
@@ -2071,6 +2028,8 @@ mod tests {
             scalar: 4.,
             bonnet: Some(3.),
             boot: Some(2.5),
+            canopy_swing: [9999.; 2],
+            canopies: [36.; 5],
             boot_max_angle: 5.,
             exhaust: Rule {
                 swing: Some(5.),
@@ -2085,7 +2044,6 @@ mod tests {
             },
             rear_wings: Rule::default(),
             mirrors_detach: Some(5.),
-            mirror_with_door: true,
             front_bumper_detach: Some(2.8),
             rear_bumper_detach: Some(2.5),
             front_bumper_side: Rule {
@@ -2104,6 +2062,8 @@ mod tests {
             rear: -1.2,
             half_width: 0.9,
             roof: 1.4,
+            parents: vec![("window_fl", "door_fl"), ("light_pod_fl", "wing_fl")],
+            mirror_holders: [None; 2],
             wheel_detach: 6.,
             calipers_with_wheels: false,
         }

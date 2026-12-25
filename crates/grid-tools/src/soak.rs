@@ -156,6 +156,8 @@ const QUICK_CARS: [usize; 8] = [12, 1, 12, 6, 2, 12, 9, 4];
 /// Seeds 53..=56 run Circuit de la Sarthe (docs/LE_MANS.md), outside it too;
 /// `--seeds 53..56`.
 pub const QUICK_SEEDS: (u64, u64) = (1, 24);
+/// Quick seeds (12 cars each) that together race every car of the game.
+pub const MODEL_SEEDS: [u64; 4] = [3, 11, 19, 22];
 
 impl Scenario {
     /// Pure function of (seed, profile, availability, max cars).
@@ -334,7 +336,7 @@ impl Scenario {
             opponent_cars: Vec::new(),
             freestyle: false,
         }
-        .with_long_models(seed, profile)
+        .with_all_models(seed, profile)
         .with_derby_models(seed, profile)
     }
 
@@ -349,27 +351,30 @@ impl Scenario {
         self
     }
 
-    /// Long runs also drive the BMW 320si: half the races are a mixed
-    /// Touring_cars field, some solo runs use the BMW. Drawn from their own
-    /// stream, so every other field of a seed stays as before; quick runs
-    /// stay all-Lacetti (pass `--car`/`--opponent-cars` to mix them).
-    fn with_long_models(mut self, seed: u64, profile: Profile) -> Self {
-        if profile != Profile::Long {
+    /// The seeds of [`MODEL_SEEDS`] race twelve different cars each, together
+    /// every car of the game: an error of one car's data shows in no other
+    /// (F1778, `gtr`). The other quick seeds stay all-Lacetti (derby seeds
+    /// all-`stk`). Long runs draw from all cars, from their own stream, so
+    /// every other field of a seed stays as before: half the races have a
+    /// mixed field of up to eleven models, a quarter of the other runs put the
+    /// player in another car.
+    fn with_all_models(mut self, seed: u64, profile: Profile) -> Self {
+        let car = |i: usize| Car::new(crate::car::ALL[i % crate::car::ALL.len()]).unwrap();
+        if profile == Profile::Quick {
+            if let Some(k) = MODEL_SEEDS.iter().position(|&s| s == seed) {
+                self.car = car(12 * k);
+                self.opponent_cars = (1..12).map(|i| car(12 * k + i)).collect();
+            }
             return self;
         }
         let mut rng = Rng::new(seed ^ 0xca75_0000_0000_0000);
-        let bmw = || Car::new(crate::car::BMW).unwrap();
-        if self.cars > 1 && rng.chance(0.5) {
-            if rng.chance(0.5) {
-                self.car = bmw();
+        let mixed = self.cars > 1 && rng.chance(0.5);
+        if mixed || rng.chance(0.25) {
+            let mut any = || car(rng.below(crate::car::ALL.len() as u64) as usize);
+            self.car = any();
+            if mixed {
+                self.opponent_cars = (1..12).map(|_| any()).collect();
             }
-            self.opponent_cars = if rng.chance(0.5) {
-                vec![bmw(), Car::default()]
-            } else {
-                vec![Car::default(), bmw()]
-            };
-        } else if rng.chance(0.25) {
-            self.car = bmw();
         }
         self
     }
@@ -629,6 +634,8 @@ pub enum Kind {
     Retired,
     /// A shared step failed and ran again without the bodies it came from.
     Contained,
+    /// A contact query had no answer; that pair had no contact in the step.
+    PairDropped,
 }
 
 impl Kind {
@@ -644,6 +651,7 @@ impl Kind {
             Kind::Hang => "hang",
             Kind::Retired => "car-retired",
             Kind::Contained => "step-contained",
+            Kind::PairDropped => "pair-dropped",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
@@ -658,6 +666,7 @@ impl Kind {
             Kind::Hang,
             Kind::Retired,
             Kind::Contained,
+            Kind::PairDropped,
         ]
         .into_iter()
         .find(|k| k.name() == s)
@@ -1619,6 +1628,9 @@ impl Session {
                     contained.tick, contained.error, contained.left_out
                 ),
             ));
+        }
+        if let Some((pairs, error)) = grid_world::unanswered::take() {
+            return Some((Kind::PairDropped, format!("contact query without an answer for {pairs} pairs: {error}")));
         }
         let snapshot = self.snapshot();
         self.record_piece_pressing(&snapshot);
@@ -2689,7 +2701,7 @@ mod tests {
     }
 
     #[test]
-    fn long_runs_mix_models_and_quick_runs_stay_lacetti() {
+    fn long_runs_mix_models_and_four_quick_seeds_race_every_car() {
         let available = Available {
             events: true,
             deformation: true,
@@ -2697,10 +2709,24 @@ mod tests {
         };
         let mixed = (1..200)
             .map(|seed| Scenario::generate(seed, Profile::Long, available, 12))
-            .filter(|s| s.field_models().iter().collect::<BTreeSet<_>>().len() == 2)
+            .filter(|s| s.field_models().iter().collect::<BTreeSet<_>>().len() > 1)
             .count();
         assert!((60..140).contains(&mixed), "{mixed}");
-        for seed in 1..=12 {
+        let all: BTreeSet<Car> = crate::car::ALL.iter().map(|c| Car::new(c).unwrap()).collect();
+        let raced: BTreeSet<Car> = (1..200)
+            .flat_map(|seed| Scenario::generate(seed, Profile::Long, available, 12).field_models())
+            .collect();
+        assert_eq!(raced, all);
+        let fixed: BTreeSet<Car> = (MODEL_SEEDS.iter())
+            .flat_map(|&seed| {
+                let s = Scenario::generate(seed, Profile::Quick, available, 12);
+                assert_eq!((s.cars, s.field_models().iter().collect::<BTreeSet<_>>().len()), (12, 12), "{seed}");
+                assert_eq!(Scenario::parse(&s.header()).unwrap(), s);
+                s.field_models()
+            })
+            .collect();
+        assert_eq!(fixed, all);
+        for seed in (QUICK_SEEDS.0..=QUICK_SEEDS.1).filter(|s| !MODEL_SEEDS.contains(s)) {
             let s = Scenario::generate(seed, Profile::Quick, available, 12);
             assert!(s.field_models().iter().all(Car::is_default));
             assert!(!s.header().contains("car="));

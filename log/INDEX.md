@@ -8,6 +8,9 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1811](F1811.md) | 2026-12-25 | Canopies come loose and off as in the original |
+| [F1810](F1810.md) | 2026-12-25 | A contact query without an answer drops only its pair |
+| [F1809](F1809.md) | 2026-12-25 | Lights, windows and spoiler follow the part they sit on; the wipers leave with the windscreen |
 | [F1808](F1808.md) | 2026-12-25 | Playable build of 6034317e7 |
 | [F1807](F1807.md) | 2026-12-25 | Playable build runs the app tests one process each |
 | [F1806](F1806.md) | 2026-12-24 | Garage look |

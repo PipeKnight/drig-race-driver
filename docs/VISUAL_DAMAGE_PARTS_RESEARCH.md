@@ -200,14 +200,16 @@ The setter is `0x9DC270`. State 2 = loose (swinging), 4 = detached, 0 = attached
 | whole rear bumper | rear zone > rear bumper detach × S detaches 12, 13 and 14; else above 0.6 × that, `bumper_bm` goes loose while a rear corner is still attached |
 | rear bumper corners | as the front corners, gated on `bumper_bm` |
 | wheels | zone > wheel detach × S sets the car flags +22E4…+22E7 |
-| canopies | ×2.4 total rules (no Lacetti nodes) |
+| canopies (96 fl, 97 fr, 98 bl, 99 br, 100 b) | detach when the zone > level × S and its total > 2.4 × level × S, with a level per part (+1CC8..+1CD8, `m_canopy_fl` …; default 36, the front two at least 3); else loose above swing level × S (+1CC0 front, +1CC4 rear, default 9999). The front two use the bonnet's zone, the others the boot's; no flag gates them |
 
 Only the loader reads the bonnet detach level and flag (displacement search over the whole program):
 the bonnet never detaches through this path [D]. Correction (F339): the spoiler detach level (+1C88) is also read
 only by the loader, and no rule sets the spoiler ids 0x45/0x46, so the rear spoiler never detaches in
-single player. 9AE8F0/9E2AD0/9AEC60 were displacement collisions (other objects' +1C8C). Also in the
-original but not in this port: the wiper detach on a smashed windscreen (car +C8A0). The wheel detach flags +22E4, which do change driving, are
+single player. 9AE8F0/9E2AD0/9AEC60 were displacement collisions (other objects' +1C8C). A smashed
+windscreen (car +C8A0, set by 9D12B0) detaches the wipers 0x5C and 0x5F in 9FF4F0; the port decides it in
+the simulation (`Runtime::windscreen_smashed`). A car's single `wiper_f` has no part id and stays. The wheel detach flags +22E4, which do change driving, are
 ported in the simulation since F346 (WHEEL_DETACHMENT.md).
+`m_canopies_can_detach_in_terminal` (+1CDC) is written by the loader and by 9C9020 and read nowhere [D].
 Details: [MECHANICAL_DAMAGE.md](MECHANICAL_DAMAGE.md) section 5.
 
 ### State changes [D partial, I]
@@ -254,6 +256,8 @@ against the part, so a door's [0, 1] opens outward.
 | `bumper_br`, `bumper_fl` | z | π/2 | [0.12, 0.14] | yes |
 | `bumper_bl`, `bumper_fr` | z | π/2 | [−0.14, −0.12] | yes |
 | `bumper_bm` | (0, 0.707, 0.707) | π/2 | left end [0, 0.4], right end [−0.4, 0] | yes |
+| `canopy_fl`, `canopy_fr` | z | 0 | [0, 0.05] | no |
+| `canopy_bl`, `canopy_br`, `canopy_b` | z | 0 | [−0.05, 0] | no |
 | wings | z | π/2 | left [−0.05, 0], right [0, 0.05] | front ones |
 | exhausts | x | π/2 | [0, 0.66 × `m_exhaust_swing_multiple`] | yes, but not `exhaust` |
 
@@ -343,6 +347,32 @@ Port: `loose_parts::Parts::step_loose` with `PropWorld::shut_doors`, on the door
 again for the damage rules too, so the next hit can loosen it. The port cannot take a body out
 of the world, so the old one is pinned out of every contact (`PropWorld::latch`), and a door that comes loose
 again gets a new body. A Flashback restores the door as it was.
+
+### Parts that follow another part `0x9D6340` [D, static]
+
+9D6340 builds the car view's part list and a list of (child, parent) part ids, and 9A4470 hangs each child's
+scene node under its parent's. So a child has its parent's pose, swing and loss without a rule of its own.
+
+- Fixed pairs: the front side windows on their doors; tyre, disc and caliper on their wheel; the exhaust emitters
+  on their exhaust.
+- `m_wing_mirror_move_with_door` (+1BA8, default 1): the mirrors on the front doors.
+- Per car, a parent code: `m_heirarchy_spoiler`, `_spoiler2`, `_rear_window`, `_exhaust`, `_exhaust_b`, `_bl`, `_br`,
+  `_bumper_fm` (all three front bumper pieces), the four `m_*_mudflap_parent` and the twelve
+  `m_attach_light_pod_{fl,fr,bl,br}[_2,_3]` (pods and glasses of that cluster). Codes (table 0xE4FCF4): 0 none, 1 boot,
+  2 bumper_fm, 3 bumper_bm, 4 bonnet, 5 spoiler_b, 6-10 canopy bl, br, fl, fr, b, 11-14 wing fl, fr, bl, br, 15-18 bumper
+  fl, fr, bl, br, 19 engine, 20 door_fl, 21 door_fr. The older flags `m_*_with_boot` set code 1.
+- `m_attach_wing_mirror_l` / `_r` (+1BDC / +1BE0) name a part whose loss detaches the mirror as a piece of its own
+  (9DC270): the front door on most cars.
+
+In the 44 shipped cars the light codes are used by 22 cars at the front and 14 at the rear, the spoiler moves with
+the boot on 24 and the rear window with the boot or a canopy on 9.
+
+Port: `loose_parts::Config::{parents, carrier, mirror_holders}`. The drawing takes the nearest changed part of the
+chain (`damage_parts::present`), and a lamp on a lost part is out [I]. What hangs on a canopy goes with it.
+
+The exhaust swing gate car +1554 is a mode of the car's owner: A0E880 and 9973D0 write it from 9F5940, which gives 0
+for a car without the record at +6C and 1 or 2 with it [D]; [I] a car driven over the network. It is 0 in every race
+of the port.
 
 ### Detached parts as bodies `0x9DC270` → `0x9DB0E0` → `0x9D9F80` → `0x9A87B0` [D] (F563)
 
@@ -538,7 +568,4 @@ Renders and logs are private, under `local/visual-damage/` in the main checkout.
   Whether the original's detached
   panels also rock on the road and how its thin shell keeps them off their edges (F565 settles
   them with an AUTHORED rule).
-- `_Cracked` values; light beam/emissive changes; mirror-swing path; wiper detachment with the windscreen
-  (rule found in F339, not ported); light pods attached to bumpers
-  (`m_attach_light_pod_*`, zero for the Lacetti).
-- The car +1554 exhaust swing gate, read here as zero.
+- `_Cracked` values; light beam/emissive changes; mirror-swing path.

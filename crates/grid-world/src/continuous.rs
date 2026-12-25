@@ -485,60 +485,69 @@ fn sweep_triangles(
         });
         let material = *materials.get(id).ok_or(Error("packed material absent"))?;
         let sheet = sheet_mask & (1 << (material & 0xf)) != 0;
-        let face = || {
-            let first = sub(triangle[0], triangle[1]);
-            let second = sub(triangle[0], triangle[2]);
-            cross(first, second)
-        };
-        let overlap = context.contact_triangle(
-            mesh,
-            start,
-            triangle,
-            shape_margin,
-            [1., 0., 0., 0.],
-            query,
-        )?;
-        if let Some(witnesses) = overlap.witnesses {
-            let difference = sub(witnesses[0], witnesses[1]);
-            let length = contact_manifold::witness_length(dot(difference, difference))?;
-            if length <= MIN_DEPTH {
-                continue;
-            }
-            let normal = if sheet {
-                normalize(face())?
-            } else {
-                contact_manifold::witness_normal(difference, length, witnesses, overlap.direction)
+        let mut hit = || -> Result<Option<Hit>, Error> {
+            let face = || {
+                let first = sub(triangle[0], triangle[1]);
+                let second = sub(triangle[0], triangle[2]);
+                cross(first, second)
             };
-            let (normal, witnesses) =
-                contact_manifold::orient(triangle[0], start[3], normal, witnesses)?;
-            hits.push(Hit {
-                time: 0.,
-                point: witnesses[1],
-                normal,
-            });
-        } else if let Some((time, point, cast)) =
-            ray_cast(triangle_support(triangle), mesh, rotation, start[3], end[3])?
-            && 0. < time
-        {
-            let normal = if sheet && ray_face {
-                let n = face();
-                if dot(n, cast) <= 0. {
-                    #[allow(clippy::neg_multiply)] // Original multiply by -1.
-                    n.map(|x| -1. * x)
-                } else {
-                    n
+            let overlap = context.contact_triangle(
+                mesh,
+                start,
+                triangle,
+                shape_margin,
+                [1., 0., 0., 0.],
+                query,
+            )?;
+            Ok(if let Some(witnesses) = overlap.witnesses {
+                let difference = sub(witnesses[0], witnesses[1]);
+                let length = contact_manifold::witness_length(dot(difference, difference))?;
+                if length <= MIN_DEPTH {
+                    return Ok(None);
                 }
+                let normal = if sheet {
+                    normalize(face())?
+                } else {
+                    contact_manifold::witness_normal(difference, length, witnesses, overlap.direction)
+                };
+                let (normal, witnesses) =
+                    contact_manifold::orient(triangle[0], start[3], normal, witnesses)?;
+                Some(Hit {
+                    time: 0.,
+                    point: witnesses[1],
+                    normal,
+                })
+            } else if let Some((time, point, cast)) =
+                ray_cast(triangle_support(triangle), mesh, rotation, start[3], end[3])?
+                && 0. < time
+            {
+                let normal = if sheet && ray_face {
+                    let n = face();
+                    if dot(n, cast) <= 0. {
+                        #[allow(clippy::neg_multiply)] // Original multiply by -1.
+                        n.map(|x| -1. * x)
+                    } else {
+                        n
+                    }
+                } else {
+                    cast
+                };
+                Some(Hit {
+                    time,
+                    point,
+                    normal: normalize(normal)?,
+                })
             } else {
-                cast
-            };
-            hits.push(Hit {
-                time,
-                point,
-                normal: normalize(normal)?,
-            });
-        } else {
+                None
+            })
+        };
+        let answer = hit();
+        let Some(hit) = crate::unanswered::or_none(&[&start, &end], answer)? else {
+            context = convex_distance::Context::new();
             continue;
-        }
+        };
+        let Some(hit) = hit else { continue };
+        hits.push(hit);
         if hits.len() == capacity {
             break;
         }
@@ -648,7 +657,18 @@ pub fn sweep_fixed<'m>(
     query: &ContactSettings,
     direction: &mut V,
 ) -> Result<Option<Hit>, Error> {
-    let mesh = mesh.into();
+    let answer = fixed_hit(mesh.into(), start, end, shape, query, direction);
+    Ok(crate::unanswered::or_none(&[&start, &end], answer)?.flatten())
+}
+
+fn fixed_hit(
+    mesh: convex_distance::Hull<'_>,
+    start: Matrix,
+    end: Matrix,
+    shape: Fixed<'_>,
+    query: &ContactSettings,
+    direction: &mut V,
+) -> Result<Option<Hit>, Error> {
     let mut context = convex_distance::Context::new();
     let touch = match shape {
         Fixed::Box(b) => {

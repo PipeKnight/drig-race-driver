@@ -380,6 +380,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         Err(_) => None,
     };
+    // GRID_PART_TRACE=tick:local/X.tsv: every car's hinged body parts come
+    // loose at the tick; from then on each hanging part's turn (rotation
+    // vector, degrees) and its centre's shift (m) against its place on the
+    // car, in car axes, every tick. GRID_PART_ONLY=part,...: only these.
+    let mut part_trace = match std::env::var("GRID_PART_TRACE") {
+        Ok(v) => {
+            let (tick, path) = v.split_once(':').ok_or("GRID_PART_TRACE=tick:file")?;
+            let mut out = std::io::BufWriter::new(std::fs::File::create(path)?);
+            std::io::Write::write_all(&mut out, b"tick\tcar\tpart\tspeed\trx\try\trz\tx\ty\tz\n")?;
+            Some((tick.parse::<u64>()?, out))
+        }
+        Err(_) => None,
+    };
     // GRID_PACING_TRACE=local/X.tsv: per tick and AI car the race-manager state.
     let mut pacing_trace = match std::env::var("GRID_PACING_TRACE") {
         Ok(path) => {
@@ -1017,6 +1030,41 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 "forced lose_wheel tick={} car={car} wheel={wheel} lost={lost}",
                 multi.ticks
             );
+        }
+        if let Some((tick, out)) = &mut part_trace {
+            use grid_tools::loose_parts::{PARTS, State};
+            if multi.ticks == *tick {
+                // Not the wipers (never loose) and not the parts a loose one takes off.
+                for car in 0..multi.cars.len() {
+                    let only = std::env::var("GRID_PART_ONLY").ok();
+                    let wanted = |p: &str| only.as_ref().is_none_or(|o| o.split(',').any(|x| x == p));
+                    for part in PARTS.iter().filter(|p| !p.starts_with("wiper") && wanted(p)) {
+                        multi.force_part(car, part, State::Loose)?;
+                    }
+                }
+            }
+            for w in multi.dynamic_props().iter().flat_map(|p| &p.wheels).filter(|w| w.hinge.is_some()) {
+                let (Some(part), Some(frame)) = (w.panel, w.frame(multi.bodies())) else { continue };
+                let pose = multi.cars[w.car].pose();
+                let axis = |k: usize| [pose[k * 4], pose[k * 4 + 1], pose[k * 4 + 2]];
+                let dot = |a: [f32; 4], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+                // rel[r][c]: the part's axis r in car axes.
+                let rel: [[f32; 3]; 3] = std::array::from_fn(|r| std::array::from_fn(|c| dot(frame[r], axis(c))));
+                let cos = ((rel[0][0] + rel[1][1] + rel[2][2] - 1.) * 0.5).clamp(-1., 1.);
+                let angle = cos.acos().to_degrees();
+                let v = [rel[1][2] - rel[2][1], rel[2][0] - rel[0][2], rel[0][1] - rel[1][0]];
+                let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-9);
+                let from = [frame[3][0] - pose[12], frame[3][1] - pose[13], frame[3][2] - pose[14], 0.];
+                let shift: [f32; 3] = std::array::from_fn(|c| {
+                    dot(from, axis(c)) + (0..3).map(|k| w.local[k] * rel[k][c]).sum::<f32>() - w.local[c]
+                });
+                let v = v.map(|x| x / n * angle);
+                std::io::Write::write_fmt(out, format_args!(
+                    "{}\t{}\t{part}\t{:.2}\t{:.3}\t{:.3}\t{:.3}\t{:.4}\t{:.4}\t{:.4}\n",
+                    multi.ticks, w.car, f32::from_bits(multi.cars[w.car].state.car.owner.vehicle[0x1648 / 4]),
+                    v[0], v[1], v[2], shift[0], shift[1], shift[2],
+                ))?;
+            }
         }
         // GRID_HANG_CHECK=N: every N ticks, bodies asleep or parked without
         // support and held cars (MultiRuntime::unsupported, 120 ticks ahead).

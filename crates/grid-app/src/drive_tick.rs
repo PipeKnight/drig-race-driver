@@ -362,6 +362,14 @@ pub(crate) fn drive_tick(
                 log_line!("drive_forced_wheel_loss version=1 tick={tick} wheel={wheel} lost={lost}");
             });
         }
+        let tick = opponents.multi.cars[0].ticks;
+        for (part, state) in forced_parts(settings::diagnostics().part_state.as_deref(), tick) {
+            result = result.and_then(|()| {
+                let done = opponents.multi.force_part(0, part, state)?;
+                log_line!("drive_forced_part version=1 tick={tick} part={part} state={state:?} done={done}");
+                Ok(())
+            });
+        }
         std::mem::swap(&mut driving.runtime, &mut opponents.multi.cars[0]);
         if result.is_ok() {
             // The player's own records: the report follows the player's
@@ -378,6 +386,9 @@ pub(crate) fn drive_tick(
                     contained.error.0,
                     contained.left_out
                 );
+            }
+            if let Some((pairs, error)) = grid_world::unanswered::take() {
+                log_line!("drive_pair_dropped version=1 segment={} pairs={pairs} error={:?}", driving.segment, error.0);
             }
             for &i in opponents.multi.newly_retired() {
                 let Some(retirement) = opponents.multi.retirement(i) else {
@@ -1050,8 +1061,35 @@ fn forced_wheel_loss(ticks: u64) -> Option<usize> {
     (tick as u64 == ticks).then_some(wheel)
 }
 
+/// The parts of `[diagnostics] part_state` whose tick is `ticks`.
+fn forced_parts(
+    text: Option<&str>,
+    ticks: u64,
+) -> impl Iterator<Item = (&str, grid_tools::loose_parts::State)> {
+    use grid_tools::loose_parts::State;
+    text.into_iter().flat_map(|t| t.split(',')).filter_map(move |entry| {
+        let (tick, change) = entry.trim().split_once(':')?;
+        let (part, state) = change.split_once('=')?;
+        let state = match state {
+            "loose" => State::Loose,
+            "detached" => State::Detached,
+            _ => return None,
+        };
+        (tick.parse() == Ok(ticks)).then_some((part, state))
+    })
+}
+
 #[cfg(test)]
 mod frozen_tests {
+    #[test]
+    fn forced_parts_change_at_their_tick() {
+        use grid_tools::loose_parts::State;
+        let at = |tick| super::forced_parts(Some("60:bonnet=loose, 60:boot=detached,90:bonnet=detached,x"), tick).collect::<Vec<_>>();
+        assert_eq!(at(60), [("bonnet", State::Loose), ("boot", State::Detached)]);
+        assert_eq!(at(90), [("bonnet", State::Detached)]);
+        assert!(at(61).is_empty());
+    }
+
     /// Backlog row 95: a field race freezes once the standings are over,
     /// finished or not (a wreck, Retire from Race, F); a single-car event at
     /// the player's finish.

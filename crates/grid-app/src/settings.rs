@@ -84,6 +84,11 @@ pub struct Diagnostics {
     /// loose-wheel path (`MultiRuntime::force_wheel_loss`), for offline
     /// lost-wheel checks (AUTHORED diagnostic, F639 row 96).
     pub lose_wheel: Option<String>,
+    /// `tick:part=loose|detached,...`: in a field race these body parts of the
+    /// player car come loose or off at their tick through the simulation
+    /// (`MultiRuntime::force_part`), for clips of their motion (AUTHORED
+    /// diagnostic).
+    pub part_state: Option<String>,
     /// Forced texture path for P8 checks: `rgba8` (CPU BC decode) or `etc2`
     /// (private ETC2 cache); `None` picks BC, ETC2, RGBA8 by GPU support.
     pub texture_fallback: Option<String>,
@@ -197,6 +202,7 @@ impl Default for Diagnostics {
             damage_camera: None,
             damage_force: None,
             lose_wheel: None,
+            part_state: None,
             texture_fallback: None,
             device_profile: None,
             replay_capture: None,
@@ -247,6 +253,7 @@ impl Diagnostics {
             damage_camera: text("GRID_DAMAGE_CAMERA"),
             damage_force: text("GRID_DAMAGE_FORCE"),
             lose_wheel: text("GRID_LOSE_WHEEL"),
+            part_state: text("GRID_PART_STATE"),
             texture_fallback: text("GRID_TEXTURE_FALLBACK")
                 .and_then(|v| texture_path("GRID_TEXTURE_FALLBACK", &v).ok().flatten()),
             device_profile: text("GRID_DEVICE_PROFILE")
@@ -296,6 +303,7 @@ impl Diagnostics {
             "damage_camera" => self.damage_camera = text(),
             "damage_force" => self.damage_force = text(),
             "lose_wheel" => self.lose_wheel = text(),
+            "part_state" => self.part_state = text(),
             "texture_fallback" => self.texture_fallback = texture_path(key, value)?,
             "device_profile" => self.device_profile = device_profile(key, value)?,
             "replay_capture" => {

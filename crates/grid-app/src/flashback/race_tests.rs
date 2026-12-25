@@ -34,10 +34,16 @@ fn with_flashback(app: App, route: &str) -> App {
     app
 }
 
+/// Above this speed (m/s) the scripted driver lifts off. The keys weave blindly
+/// into walls; flat out, the least change of the physics could end a run in a
+/// wreck, and with it the race, before its last tick.
+const LIFT_OFF: f32 = 18.;
+
 /// The player's keys for tick `n`: throttle, weaving, a brake now and then.
+/// They depend on the tick and the state alone, so a restored race gets them again.
 fn keys_for(app: &mut App, n: u64) {
+    let speed = app.world().resource::<Driving>().runtime.state.car.owner.vehicle[0x1648 / 4];
     let mut k = keys(app);
-    k.press(KeyCode::KeyW);
     let set = |k: &mut ButtonInput<KeyCode>, key, on: bool| {
         if on {
             k.press(key);
@@ -45,6 +51,7 @@ fn keys_for(app: &mut App, n: u64) {
             k.release(key);
         }
     };
+    set(&mut k, KeyCode::KeyW, f32::from_bits(speed) <= LIFT_OFF);
     set(&mut k, KeyCode::KeyD, (n / 50).is_multiple_of(4));
     set(&mut k, KeyCode::KeyA, (n / 50) % 4 == 2);
     set(&mut k, KeyCode::KeyS, n % 300 >= 250 && n % 300 < 270);
@@ -190,7 +197,6 @@ fn check(case: &Case) {
     // restarted car has reached rolling contact and accumulated dirt.
     let checks_dirt = case.route == DONINGTON;
     let now = if checks_dirt { 1700 } else { 900 };
-    // The scripted keys wreck the car at Donington near tick 2013.
     let end = now + if checks_dirt { 200 } else { 400 };
     // Reference: the same inputs, never flashed back.
     let mut reference = app_for(case);

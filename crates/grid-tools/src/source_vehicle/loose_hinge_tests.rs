@@ -68,7 +68,7 @@ fn every_car_has_hinges_for_its_swinging_parts() {
             if name == "lac" || !identity {
                 eprintln!("{name} {part} at={:?} local={:?} identity={identity}", &m[12..15], node.local);
             }
-            let swings = !matches!(*part, "bumper_fm" | "wing_mirror_l" | "wing_mirror_r");
+            let swings = !matches!(*part, "bumper_fm" | "wing_mirror_l" | "wing_mirror_r" | "wiper_fl" | "wiper_fr");
             let hinge = crate::loose_hinge::hinge(part, &nodes, &config, true);
             assert_eq!(hinge.is_some(), swings, "{name} {part}");
             if let Some(h) = hinge {
@@ -184,7 +184,9 @@ fn loose_parts_swing_on_their_joints_and_come_off_in_place() {
         let bodies = car.state.world.groups.bodies.len();
         car.tick_with_body_geometry(Controls::default(), &geometry).unwrap();
         assert_eq!(car.parts().state("door_fl"), Some(State::Detached));
-        assert_eq!(car.state.world.groups.bodies.len(), bodies);
+        // The door takes its mirror along, which gets a body of its own.
+        assert_eq!(car.parts().state("wing_mirror_l"), Some(State::Detached));
+        assert_eq!(car.state.world.groups.bodies.len(), bodies + 1);
         let props = car.props.as_ref().unwrap();
         assert!(props.hanging(0, "door_fl").is_none());
         let door = props.wheels.iter().find(|w| w.panel == Some("door_fl")).unwrap();
@@ -266,7 +268,7 @@ fn only_a_bonnet_hinged_behind_faces_the_wind() {
     for (z, lifts) in [([0., 1.2], true), ([-1.2, 0.], false)] {
         let node = crate::loose_panel::PartNode { matrix, local: ([-0.6, 0., z[0]], [0.6, 0.1, z[1]]) };
         let nodes = ["bonnet", "boot"].map(|p| (p, node)).into();
-        let nodes = crate::loose_panel::PanelNodes { bounds: Default::default(), nodes, door_axes: [[0., 1., 0.]; 2] };
+        let nodes = crate::loose_panel::PanelNodes { bounds: Default::default(), nodes, door_axes: [[0., 1., 0.]; 2], windscreen: None };
         assert_eq!(crate::loose_hinge::faces_wind("bonnet", &nodes), lifts);
         assert!(!crate::loose_hinge::faces_wind("boot", &nodes));
     }

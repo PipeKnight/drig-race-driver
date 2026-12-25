@@ -33,6 +33,8 @@ pub struct PanelNodes {
     /// and +0x310, 904440): from the door's node to `door_fl_fixed` /
     /// `door_fr_fixed`, upright without that node.
     pub door_axes: [V3; 2],
+    /// Glass anchors of `window_f` ([`crate::loose_parts::glass_anchors`]).
+    pub windscreen: Option<[V3; 5]>,
 }
 
 /// A body part's scene node: its rest matrix in the car model and its bounds
@@ -55,11 +57,21 @@ impl PanelNodes {
         let mut bounds: BTreeMap<&'static str, (V3, V3)> = BTreeMap::new();
         let mut nodes: BTreeMap<&'static str, PartNode> = BTreeMap::new();
         let empty = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+        let mut windscreen = empty;
         for draw in &draws {
             let joint = String::from_utf8_lossy(draw.joint);
             let Some((_, name)) = joint.split_once('_') else {
                 continue;
             };
+            if name == "window_f" {
+                for p in &sources[draw.source].positions[draw.vertices.clone()] {
+                    let q = scene::transform_point(&draw.transform, *p);
+                    for (j, v) in q.iter().enumerate() {
+                        windscreen.0[j] = windscreen.0[j].min(*v);
+                        windscreen.1[j] = windscreen.1[j].max(*v);
+                    }
+                }
+            }
             let Some(part) = PARTS.iter().find(|p| **p == name) else {
                 continue;
             };
@@ -90,7 +102,9 @@ impl PanelNodes {
             });
             axis.filter(|d| d.iter().all(|v| v.is_finite())).unwrap_or([0., 1., 0.])
         });
-        Ok(Self { bounds, nodes, door_axes })
+        let windscreen = (windscreen.0[0] <= windscreen.1[0])
+            .then(|| crate::loose_parts::glass_anchors(windscreen.0, windscreen.1));
+        Ok(Self { bounds, nodes, door_axes, windscreen })
     }
 }
 

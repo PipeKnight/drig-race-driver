@@ -173,6 +173,18 @@ pub fn contacts_cached<'m>(
     if capacity == 0 {
         return Ok(Vec::new());
     }
+    let answer = answer(mesh, matrix, shape, query, capacity, direction);
+    Ok(crate::unanswered::or_none(&[&matrix], answer)?.unwrap_or_default())
+}
+
+fn answer(
+    mesh: Hull<'_>,
+    matrix: Matrix,
+    shape: &BoxShape,
+    query: &ContactSettings,
+    capacity: usize,
+    direction: &mut V,
+) -> Result<Vec<Contact>, Error> {
     let mut context = Context::new();
     let Touch::Deep(normal, witnesses, depth) =
         witness(&mut context, mesh, matrix, shape, query, direction)?

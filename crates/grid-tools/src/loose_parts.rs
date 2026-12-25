@@ -43,6 +43,50 @@ pub const WINDOWS: [(&str, &str); 6] = [
     ("window_fr", "frontRightWindow"),
 ];
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+pub enum Glass {
+    #[default]
+    Intact,
+    Cracked,
+    Smashed,
+}
+
+/// Window anchors [I]: four corners of the glass box across its long
+/// horizontal axis, plus the centre (the original builds six anchors from the
+/// window node's bounds in 9A4A20).
+pub fn glass_anchors(min: [f32; 3], max: [f32; 3]) -> [[f32; 3]; 5] {
+    let long_x = (max[0] - min[0]).abs() >= (max[2] - min[2]).abs();
+    let swap = |a: [f32; 3], b: [f32; 3]| if long_x { [b[0], a[1], a[2]] } else { [a[0], a[1], b[2]] };
+    [min, swap(min, max), max, swap(max, min), std::array::from_fn(|k| (min[k] + max[k]) * 0.5)]
+}
+
+/// Original 9D12B0 per-triangle rule: compare each triangle's rest normal
+/// with its deformed normal; anchors are four corners and a centre.
+pub fn glass_state(rest: &[[f32; 3]; 5], moved: &[[f32; 3]; 5], c: &Config, crack_only: bool) -> Glass {
+    let normal = |p: &[[f32; 3]; 5], [a, b, k]: [usize; 3]| -> Option<[f32; 3]> {
+        let [u, v]: [[f32; 3]; 2] = [b, k].map(|q| std::array::from_fn(|i| p[q][i] - p[a][i]));
+        let n = [u[1] * v[2] - v[1] * u[2], u[2] * v[0] - v[2] * u[0], u[0] * v[1] - v[0] * u[1]];
+        let square = n.iter().map(|x| x * x).sum::<f32>();
+        (square >= 1e-12).then(|| n.map(|x| x / square.sqrt()))
+    };
+    let mut worst = Glass::Intact;
+    for t in [[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]] {
+        let (Some(a), Some(b)) = (normal(rest, t), normal(moved, t)) else { continue };
+        let cos = (0..3).map(|i| a[i] * b[i]).sum::<f32>().abs();
+        let state = if c.crack_cos <= cos {
+            Glass::Intact
+        } else if c.smash_cos <= cos || crack_only {
+            Glass::Cracked
+        } else {
+            Glass::Smashed
+        };
+        if state > worst {
+            worst = state;
+        }
+    }
+    worst
+}
+
 /// Swing (loose) and detach rule of one part group; `None` when its NED flag
 /// is off.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -59,6 +103,11 @@ pub struct Config {
     pub scalar: f32,
     pub bonnet: Option<f32>,
     pub boot: Option<f32>,
+    /// `m_canopy_front_swing_level` and `m_canopy_rear_swing_level` (+1CC0,
+    /// +1CC4); no flag gates the canopies.
+    pub canopy_swing: [f32; 2],
+    /// `m_canopy_fl`, `_fr`, `_bl`, `_br`, `_b` (+1CC8..+1CD8): detach levels.
+    pub canopies: [f32; 5],
     /// Boot hinge limit in degrees after the loader's clamp to 5.
     pub boot_max_angle: f32,
     pub exhaust: Rule,
@@ -68,7 +117,6 @@ pub struct Config {
     pub front_wings: Rule,
     pub rear_wings: Rule,
     pub mirrors_detach: Option<f32>,
-    pub mirror_with_door: bool,
     pub front_bumper_detach: Option<f32>,
     pub rear_bumper_detach: Option<f32>,
     pub front_bumper_side: Rule,
@@ -88,6 +136,82 @@ pub struct Config {
     /// Collision max X and max Y (description m_cs_left_x / m_cs_roof_y).
     pub half_width: f32,
     pub roof: f32,
+    /// (child, parent) nodes: a child has its parent's pose, swing and loss
+    /// (9D6340 hangs its scene node under the parent's, 9A4470).
+    pub parents: Vec<(&'static str, &'static str)>,
+    /// The parts whose loss takes the left and right mirror off
+    /// (`m_attach_wing_mirror_l`/`_r`, +1BDC/+1BE0, 9DC270).
+    pub mirror_holders: [Option<&'static str>; 2],
+}
+
+/// The part of a parent code (table 0xE4FCF4); 0 is no parent.
+fn holder(code: Option<f32>) -> Option<&'static str> {
+    const PARTS: [&str; 21] = [
+        "boot", "bumper_fm", "bumper_bm", "bonnet", "spoiler_b", "canopy_bl", "canopy_br", "canopy_fl",
+        "canopy_fr", "canopy_b", "wing_fl", "wing_fr", "wing_bl", "wing_br", "bumper_fl", "bumper_fr",
+        "bumper_bl", "bumper_br", "engine", "door_fl", "door_fr",
+    ];
+    PARTS.get((code? as usize).checked_sub(1)?).copied()
+}
+
+/// 9D6340's (child, parent) list for the car's PARTS values.
+fn parents(value: &dyn Fn(&str) -> Option<f32>) -> Vec<(&'static str, &'static str)> {
+    let mut out = vec![("window_fl", "door_fl"), ("window_fr", "door_fr")];
+    if value("m_wing_mirror_move_with_door").unwrap_or(1.) > 0.5 {
+        out.extend([("wing_mirror_l", "door_fl"), ("wing_mirror_r", "door_fr")]);
+    }
+    // The older flags name the boot and win over the codes.
+    let with_boot = |flag: &str, code: &str| match value(flag) {
+        Some(on) if on > 0.5 => Some("boot"),
+        _ => holder(value(code)),
+    };
+    let one: [(&[&'static str], Option<&'static str>); 12] = [
+        (&["spoiler_b"], with_boot("m_spoiler_moves_with_boot", "m_heirarchy_spoiler")),
+        (&["spoiler_b_2"], with_boot("m_spoiler_2_moves_with_boot", "m_heirarchy_spoiler2")),
+        (&["window_b"], with_boot("m_rear_window_moves_with_boot", "m_heirarchy_rear_window")),
+        (&["exhaust"], holder(value("m_heirarchy_exhaust"))),
+        (&["exhaust_b"], holder(value("m_heirarchy_exhaust_b"))),
+        (&["exhaust_bl"], holder(value("m_heirarchy_exhaust_bl"))),
+        (&["exhaust_br"], holder(value("m_heirarchy_exhaust_br"))),
+        (&["bumper_fl", "bumper_fm", "bumper_fr"], holder(value("m_heirarchy_bumper_fm"))),
+        (&["mud_flap_fl"], holder(value("m_front_mudflap_parent"))),
+        (&["mud_flap_bl"], holder(value("m_rear_mudflap_parent"))),
+        (&["mud_flap_fr"], holder(value("m_front_right_mudflap_parent"))),
+        (&["mud_flap_br"], holder(value("m_rear_right_mudflap_parent"))),
+    ];
+    for (children, parent) in one {
+        out.extend(parent.into_iter().flat_map(|p| children.iter().map(move |c| (*c, p))));
+    }
+    // The light clusters: front ones a pod and its glass (0x6B..0x76), rear
+    // ones the plain, brake, reverse and combined pairs (0x77..0x9E).
+    macro_rules! front {
+        ($at:literal) => {[
+            ("", &[concat!("light_pod_", $at), concat!("light_glass_", $at)][..]),
+            ("_2", &[concat!("light_2_pod_", $at), concat!("light_2_glass_", $at)][..]),
+            ("_3", &[concat!("light_3_pod_", $at), concat!("light_3_glass_", $at)][..]),
+        ]};
+    }
+    macro_rules! rear {
+        ($set:literal, $at:literal) => {&[
+            concat!($set, "pod_", $at), concat!($set, "glass_", $at),
+            concat!($set, "brake_pod_", $at), concat!($set, "brake_glass_", $at),
+            concat!($set, "rev_pod_", $at), concat!($set, "rev_glass_", $at),
+            concat!($set, "combi_pod_", $at), concat!($set, "combi_glass_", $at),
+        ][..]};
+    }
+    let clusters = [
+        ("fl", front!("fl")),
+        ("fr", front!("fr")),
+        ("bl", [("", rear!("light_", "bl")), ("_2", rear!("light_2_", "bl")), ("_3", rear!("light_3_", "bl"))]),
+        ("br", [("", rear!("light_", "br")), ("_2", rear!("light_2_", "br")), ("_3", rear!("light_3_", "br"))]),
+    ];
+    for (at, sets) in clusters {
+        for (set, children) in sets {
+            let parent = holder(value(&format!("m_attach_light_pod_{at}{set}")));
+            out.extend(parent.into_iter().flat_map(|p| children.iter().map(move |c| (*c, p))));
+        }
+    }
+    out
 }
 
 impl Config {
@@ -123,6 +247,13 @@ impl Config {
             scalar: value("PARTS", "m_overall_speed_required_scalar").unwrap_or(4.),
             bonnet: level("m_bonnet_swings", "m_bonnet_swing_level"),
             boot: level("m_boot_swings", "m_boot_swing_level"),
+            canopy_swing: ["m_canopy_front_swing_level", "m_canopy_rear_swing_level"]
+                .map(|key| value("PARTS", key).unwrap_or(9999.)),
+            // The loader raises the front two to 3 at least.
+            canopies: CANOPIES.map(|part| {
+                let level = value("PARTS", &format!("m_{part}")).unwrap_or(36.);
+                if part.starts_with("canopy_f") { level.max(3.) } else { level }
+            }),
             boot_max_angle: parts("m_boot_max_angle").min(5.),
             exhaust: rule(
                 "m_exhaust_swings",
@@ -146,7 +277,6 @@ impl Config {
                 "m_rear_wings_detach_level",
             ),
             mirrors_detach: level("m_wing_mirrors_detach", "m_wing_mirrors_detach_level"),
-            mirror_with_door: value("PARTS", "m_wing_mirror_move_with_door").unwrap_or(1.) > 0.5,
             front_bumper_detach: level("m_front_bumper_detaches", "m_front_bumper_detach_level"),
             rear_bumper_detach: level("m_rear_bumper_detaches", "m_rear_bumper_detach_level"),
             front_bumper_side: rule(
@@ -175,7 +305,22 @@ impl Config {
             rear: value("SIDE", "strong_point_rear").unwrap_or(0.),
             half_width: bounds.max[0],
             roof: bounds.max[1],
+            parents: parents(&|key| value("PARTS", key)),
+            mirror_holders: ["m_attach_wing_mirror_l", "m_attach_wing_mirror_r"]
+                .map(|key| holder(value("PARTS", key))),
         })
+    }
+
+    /// The nearest of `part` and its parents that `changed` accepts.
+    pub fn carrier<'a>(&self, part: &'a str, changed: impl Fn(&str) -> bool) -> Option<&'a str> {
+        let mut at = part;
+        for _ in 0..=self.parents.len() {
+            if changed(at) {
+                return Some(at);
+            }
+            at = self.parents.iter().find(|(child, _)| *child == at)?.1;
+        }
+        None
     }
 }
 
@@ -333,7 +478,8 @@ pub fn wheels_to_detach(
 pub const EXHAUSTS: [&str; 4] = ["exhaust", "exhaust_b", "exhaust_bl", "exhaust_br"];
 
 /// Body parts the 9EC9B0 rules move (part names without the LOD prefix).
-pub const PARTS: [&str; 22] = [
+/// Replays store the place in this list: add new parts at the end.
+pub const PARTS: [&str; 29] = [
     "bonnet",
     "boot",
     "bumper_bl",
@@ -356,7 +502,21 @@ pub const PARTS: [&str; 22] = [
     "wing_fr",
     "wing_mirror_l",
     "wing_mirror_r",
+    "wiper_fl",
+    "wiper_fr",
+    "canopy_fl",
+    "canopy_fr",
+    "canopy_bl",
+    "canopy_br",
+    "canopy_b",
 ];
+
+/// Parts 0x60..0x64, in the order of [`Config::canopies`]: the front two
+/// answer to the bonnet's zone, the others to the boot's.
+pub const CANOPIES: [&str; 5] = ["canopy_fl", "canopy_fr", "canopy_bl", "canopy_br", "canopy_b"];
+
+/// Parts 0x5C and 0x5F. A car's single `wiper_f` has no part id.
+const WIPERS: [&str; 2] = ["wiper_fl", "wiper_fr"];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum State {
@@ -464,6 +624,21 @@ pub fn decide(
         && d.not_detached("bonnet")
     {
         d.push("bonnet", State::Loose, zones[BONNET], level * s);
+    }
+    for (parts, levels, swing, zone) in [
+        (&CANOPIES[..2], &c.canopies[..2], c.canopy_swing[0], BONNET),
+        (&CANOPIES[2..], &c.canopies[2..], c.canopy_swing[1], BOOT),
+    ] {
+        for (part, level) in parts.iter().zip(levels) {
+            if level * s < zones[zone] && level * s * 2.4 < totals[zone] {
+                d.push(part, State::Detached, zones[zone], level * s);
+            }
+        }
+        for part in parts {
+            if swing * s < zones[zone] && d.not_detached(part) {
+                d.push(part, State::Loose, zones[zone], swing * s);
+            }
+        }
     }
     if let Some(level) = c.boot
         && level * s < zones[BOOT]
@@ -663,6 +838,25 @@ impl Parts {
         self.states.get(part).copied()
     }
 
+    /// Diagnostics: `part` changes to `to` as a hit would do it. False when
+    /// the car has no such part or it is not in an earlier state.
+    pub fn force(&mut self, part: &str, to: State) -> bool {
+        let Some((&part, state)) = self.states.iter_mut().find(|(p, _)| **p == part) else {
+            return false;
+        };
+        if *state == to || *state == State::Detached || to == State::Attached {
+            return false;
+        }
+        *state = to;
+        match to {
+            State::Detached => self.pending.push(part),
+            State::Loose => self.pending_loose.push(part),
+            State::Attached => {}
+        }
+        self.changes.push(Change { part, state: to, zone: 0., threshold: 0. });
+        true
+    }
+
     /// 9EC9B0's body-part rules for one tick's zones: add them to the totals,
     /// decide, and apply the changes (a detached part never changes again).
     /// Newly detached parts are queued in `pending`.
@@ -696,6 +890,7 @@ impl Parts {
             if bumper {
                 self.hang_bumper(zones);
             }
+            self.detach_mirrors(config);
         }
     }
 
@@ -709,6 +904,28 @@ impl Parts {
         self.bumper_left = !attached("bumper_bl") || !attached("bumper_br") || random;
         let corner = if self.bumper_left { "bumper_br" } else { "bumper_bl" };
         self.detach(corner, 0., 0.);
+    }
+
+    /// 9DC270: a mirror comes off, as its own piece, with the part it is
+    /// attached to.
+    fn detach_mirrors(&mut self, config: &Config) {
+        for (mirror, holder) in ["wing_mirror_l", "wing_mirror_r"].into_iter().zip(config.mirror_holders) {
+            if holder.is_some_and(|h| self.state(h) == Some(State::Detached)) {
+                self.detach(mirror, 0., 0.);
+            }
+        }
+    }
+
+    /// Whether the car still has a wiper on.
+    pub fn has_wipers(&self) -> bool {
+        WIPERS.iter().any(|w| self.state(w).is_some_and(|s| s != State::Detached))
+    }
+
+    /// 9FF4F0 with car +C8A0 set: a smashed windscreen takes the wipers off.
+    pub fn detach_wipers(&mut self) {
+        for wiper in WIPERS {
+            self.detach(wiper, 0., 0.);
+        }
     }
 
     /// Detach `part` now if the car has it and it is still on.
@@ -726,7 +943,16 @@ impl Parts {
     /// (`speed` is car +0x1648), the parts whose joint `broken` names, and the
     /// doors that swung `shut`, which are attached again. `lid`: the headwind
     /// lifts the bonnet.
-    pub fn step_loose(&mut self, dt: f32, speed: f32, lid: bool, broken: &[&'static str], shut: &[&'static str]) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_loose(
+        &mut self,
+        config: &Config,
+        dt: f32,
+        speed: f32,
+        lid: bool,
+        broken: &[&'static str],
+        shut: &[&'static str],
+    ) {
         let loose: Vec<&'static str> =
             (self.states.iter()).filter(|(_, s)| **s == State::Loose).map(|(p, _)| *p).collect();
         for part in loose {
@@ -755,6 +981,7 @@ impl Parts {
                 self.changes.push(Change { part, state: State::Attached, zone: time, threshold: LATCH_SECONDS });
             }
         }
+        self.detach_mirrors(config);
     }
 }
 
@@ -768,6 +995,8 @@ mod tests {
             scalar: 4.,
             bonnet: Some(3.),
             boot: Some(2.5),
+            canopy_swing: [9999.; 2],
+            canopies: [36.; 5],
             boot_max_angle: 5.,
             exhaust: Rule::default(),
             exhaust_swing_multiple: 1.,
@@ -776,7 +1005,6 @@ mod tests {
             front_wings: Rule::default(),
             rear_wings: Rule::default(),
             mirrors_detach: None,
-            mirror_with_door: true,
             front_bumper_detach: None,
             rear_bumper_detach: None,
             front_bumper_side: Rule::default(),
@@ -791,7 +1019,58 @@ mod tests {
             rear: -1.2,
             half_width: 0.9,
             roof: 1.4,
+            parents: Vec::new(),
+            mirror_holders: [None; 2],
         }
+    }
+
+    #[test]
+    fn a_part_has_the_nearest_changed_parent_and_a_lost_door_takes_its_mirror() {
+        let values = [
+            ("m_spoiler_moves_with_boot", 1.),
+            ("m_heirarchy_rear_window", 1.),
+            ("m_attach_light_pod_fl", 11.),
+            ("m_attach_light_pod_br_2", 14.),
+            ("m_attach_light_pod_fr", 99.),
+        ];
+        let c = Config {
+            parents: parents(&|key| values.iter().find(|v| v.0 == key).map(|v| v.1)),
+            mirror_holders: [holder(Some(20.)), None],
+            ..config()
+        };
+        let carried = |part, changed: &str| c.carrier(part, |p| p == changed).is_some();
+        assert!(carried("spoiler_b", "boot") && carried("window_b", "boot") && !carried("window_b", "bonnet"));
+        assert!(carried("light_glass_fl", "wing_fl") && carried("light_2_combi_glass_br", "wing_br"));
+        assert!(carried("wing_mirror_l", "door_fl") && !carried("light_pod_fr", "wing_fr"));
+        assert_eq!(c.carrier("wing_mirror_l", |_| true), Some("wing_mirror_l"), "its own state first");
+        let mut parts = Parts::new(["door_fl", "door_fr", "wing_mirror_l", "wing_mirror_r"]);
+        for door in ["door_fl", "door_fr"] {
+            assert!(parts.force(door, State::Detached));
+        }
+        parts.step_loose(&c, 0.01, 0., false, &[], &[]);
+        assert_eq!(parts.pending, ["door_fl", "door_fr", "wing_mirror_l"]);
+        // Exact cycles do not hang the search.
+        let ring = Config { parents: vec![("boot", "bonnet"), ("bonnet", "boot")], ..config() };
+        assert_eq!(ring.carrier("boot", |_| false), None);
+    }
+
+    #[test]
+    fn a_smashed_windscreen_takes_the_wipers_off_once() {
+        let c = Config { crack_cos: 1f32.to_radians().cos(), smash_cos: 2f32.to_radians().cos(), ..config() };
+        let rest = glass_anchors([-0.6, 0.8, 0.4], [0.6, 1.2, 0.9]);
+        let turned = |deg: f32| {
+            let (s, k) = deg.to_radians().sin_cos();
+            rest.map(|p| [p[0] * k - p[1] * s, p[0] * s + p[1] * k, p[2]])
+        };
+        assert_eq!(glass_state(&rest, &rest, &c, false), Glass::Intact);
+        assert_eq!(glass_state(&rest, &turned(8.), &c, false), Glass::Smashed);
+        assert_eq!(glass_state(&rest, &turned(8.), &c, true), Glass::Cracked);
+        let mut parts = Parts::new(["bonnet", "wiper_fl"]);
+        assert!(parts.has_wipers());
+        parts.detach_wipers();
+        parts.detach_wipers();
+        assert_eq!(parts.pending, ["wiper_fl"]);
+        assert!(!parts.has_wipers() && !Parts::new(["bonnet"]).has_wipers());
     }
 
     #[test]
@@ -799,18 +1078,41 @@ mod tests {
         let mut parts = Parts::new(["door_fl", "door_fr", "bonnet"]);
         parts.states.values_mut().for_each(|s| *s = State::Loose);
         let all = ["door_fl", "door_fr", "bonnet"];
-        parts.step_loose(2.99, 90., false, &[], &all);
+        parts.step_loose(&config(), 2.99, 90., false, &[], &all);
         assert!(parts.changes.is_empty(), "too early");
-        parts.step_loose(0.02, 90., false, &[], &["door_fl", "bonnet"]);
+        parts.step_loose(&config(), 0.02, 90., false, &[], &["door_fl", "bonnet"]);
         assert_eq!(parts.pending_shut, ["door_fl"]);
         let states = all.map(|p| parts.state(p).unwrap());
         assert_eq!(states, [State::Attached, State::Loose, State::Loose]);
         // Coming loose again starts a new timer; the other door latches as
         // soon as it is shut.
         parts.states.insert("door_fl", State::Loose);
-        parts.step_loose(1., 0., false, &[], &all);
+        parts.step_loose(&config(), 1., 0., false, &[], &all);
         assert_eq!(parts.pending_shut, ["door_fl", "door_fr"]);
         assert_eq!(parts.state("door_fl"), Some(State::Loose));
+    }
+
+    /// A canopy comes loose above its swing level and off above its own level
+    /// when the hits so far add up to 2.4 times that.
+    #[test]
+    fn canopies_come_loose_and_off() {
+        let c = Config { canopy_swing: [2., 3.], canopies: [3., 3., 4., 4., 5.], ..config() };
+        let mass = 1000.;
+        let states = |zone: usize, level: f32, total: f32, now: State| {
+            let (mut z, mut t) = ([0.; ZONES], [0.; ZONES]);
+            z[zone] = level * mass * c.scalar;
+            t[zone] = total * mass * c.scalar;
+            let out = decide(&c, &z, &t, mass, &|p| CANOPIES.contains(&p).then_some(now));
+            CANOPIES.map(|p| out.iter().rev().find(|x| x.part == p).map(|x| x.state))
+        };
+        use State::{Attached, Detached, Loose};
+        let (on, off) = (Some(Loose), Some(Detached));
+        assert_eq!(states(BONNET, 1.9, 99., Attached), [None; 5]);
+        assert_eq!(states(BONNET, 2.1, 2.1, Attached), [on, on, None, None, None]);
+        assert_eq!(states(BONNET, 3.1, 7.1, Attached), [on, on, None, None, None]);
+        assert_eq!(states(BONNET, 3.1, 7.3, Loose), [off, off, None, None, None]);
+        assert_eq!(states(BOOT, 4.1, 9.7, Attached), [None, None, off, off, on]);
+        assert_eq!(states(BOOT, 9., 99., Detached), [None; 5], "a lost one stays lost");
     }
 
     /// Row 656: a bonnet the headwind lifts tears off after more than 5 s in
@@ -821,10 +1123,10 @@ mod tests {
             let mut parts = Parts::new(["bonnet"]);
             parts.states.insert("bonnet", State::Loose);
             for speed in [33., 31.9, 33.] {
-                parts.step_loose(4., speed, lid, &[], &[]);
+                parts.step_loose(&config(), 4., speed, lid, &[], &[]);
                 assert_eq!(parts.states["bonnet"], State::Loose);
             }
-            parts.step_loose(1.1, 33., lid, &[], &[]);
+            parts.step_loose(&config(), 1.1, 33., lid, &[], &[]);
             assert_eq!(parts.states["bonnet"], if lid { State::Detached } else { State::Loose });
         }
     }
@@ -912,6 +1214,8 @@ mod tests {
             scalar: 4.,
             bonnet: Some(3.),
             boot: Some(2.5),
+            canopy_swing: [9999.; 2],
+            canopies: [36.; 5],
             boot_max_angle: 5.,
             exhaust: Rule {
                 swing: Some(5.),
@@ -926,7 +1230,6 @@ mod tests {
             },
             rear_wings: Rule::default(),
             mirrors_detach: Some(5.),
-            mirror_with_door: true,
             front_bumper_detach: Some(2.8),
             rear_bumper_detach: Some(2.5),
             front_bumper_side: Rule {
@@ -947,6 +1250,8 @@ mod tests {
             roof: 1.4,
             wheel_detach: 6.,
             calipers_with_wheels: false,
+            parents: Vec::new(),
+            mirror_holders: [None; 2],
         }
     }
 

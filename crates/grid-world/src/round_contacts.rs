@@ -871,6 +871,19 @@ fn shape_contacts(
     if capacity == 0 {
         return Ok(Vec::new());
     }
+    let answer = answer(hull, matrix, shape, query, capacity, dynamic, direction);
+    Ok(crate::unanswered::or_none(&[&matrix], answer)?.unwrap_or_default())
+}
+
+fn answer(
+    hull: Hull<'_>,
+    matrix: Matrix,
+    shape: &RoundShape,
+    query: &ContactSettings,
+    capacity: usize,
+    dynamic: bool,
+    direction: &mut V,
+) -> Result<Vec<Contact>, Error> {
     let settings = query;
     let shape_margin = match shape {
         RoundShape::Cylinder(c) => c.margin,

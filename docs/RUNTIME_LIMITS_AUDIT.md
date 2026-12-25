@@ -478,6 +478,7 @@ The original design notes for this group follow.
   2. Otherwise one car: it stands still for this step and keeps its velocity. A car left out for 62 steps in a row is retired like a car whose own stage failed.
   3. Otherwise the whole step is skipped. Only 312 skipped steps in a row (5 s) return the error and pause the race.
   - grid-app logs `drive_step_contained version=1 segment= tick= error= left_out=`. `grid-soak` reports each case as `step-contained`, so the defect behind it stays visible.
+  - A contact query that fails for one pair of shapes no longer fails the step: only that pair's contacts are left out (`grid_world::unanswered`, F1810). grid-app logs `drive_pair_dropped version=1 segment= pairs= error=`; the soak reports `pair-dropped`.
   - A tick without a failure runs exactly as before.
   - Test: `source_vehicle::multi::tests::a_failing_shared_step_leaves_out_only_what_it_comes_from` (ignored, needs the game).
 - Route traps (10 December 2026):

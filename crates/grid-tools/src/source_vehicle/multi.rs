@@ -1901,6 +1901,21 @@ impl MultiRuntime {
         Ok(lost.iter().any(|l| *l))
     }
 
+    /// Diagnostics: car `i`'s body part `part` comes loose or off now, with
+    /// its body. False when it cannot (no such part, already so, not in the race).
+    pub fn force_part(
+        &mut self,
+        i: usize,
+        part: &str,
+        state: crate::loose_parts::State,
+    ) -> Result<bool, Error> {
+        if i >= self.cars.len() || !self.takes_part(i) || !self.cars[i].parts.force(part, state) {
+            return Ok(false);
+        }
+        self.add_loose_wheels(i, [false; 4])?;
+        Ok(true)
+    }
+
     /// Add car `i`'s wheels `lost` this tick and its body parts detached this
     /// tick as bodies of the shared world.
     pub(crate) fn add_loose_wheels(&mut self, i: usize, lost: [bool; 4]) -> Result<(), Error> {

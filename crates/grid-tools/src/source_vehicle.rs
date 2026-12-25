@@ -1550,8 +1550,9 @@ impl Runtime {
         Ok(out)
     }
 
-    /// Where the parts waiting to detach hang on their joints now, as car
-    /// `index` of `props`.
+    /// Where the parts waiting to detach hang now, on their own joint or
+    /// carried by a part that does (a mirror by its door), as car `index` of
+    /// `props`.
     pub(crate) fn hanging_poses(
         &self,
         props: Option<&crate::dynamic_props::PropWorld>,
@@ -1560,8 +1561,20 @@ impl Runtime {
     ) -> Vec<(&'static str, [[f32; 4]; 4])> {
         (self.parts.pending.iter())
             .filter_map(|&part| {
-                let body = bodies.get(props?.hanging(index, part)?.body)?;
-                Some((part, crate::dynamic_props::body_pose(body)))
+                let props = props?;
+                if let Some(own) = props.hanging(index, part) {
+                    return Some((part, crate::dynamic_props::body_pose(bodies.get(own.body)?)));
+                }
+                let carrier = self.loose_parts.carrier(part, |p| props.hanging(index, p).is_some())?;
+                let mut pose = props.hanging(index, carrier)?.frame(bodies)?;
+                let (lo, hi) = self.panel_nodes.as_ref()?.bounds.get(part)?;
+                let f = |o: usize| f32::from_bits(self.state.car.owner.vehicle[o / 4]);
+                let offset = [f(0x1630), f(0x1634) - f(0x1564), f(0x1638)];
+                pose[3] = std::array::from_fn(|c| {
+                    pose[3][c]
+                        + (0..3).map(|k| ((lo[k] + hi[k]) * 0.5 + offset[k]) * pose[k][c]).sum::<f32>()
+                });
+                Some((part, pose))
             })
             .collect()
     }
@@ -1653,8 +1666,22 @@ impl Runtime {
         let lost = self.decide_parts(impacts);
         let speed = f32::from_bits(self.state.car.owner.vehicle[0x1648 / 4]);
         let lid = self.panel_nodes.as_ref().is_some_and(|n| crate::loose_hinge::faces_wind("bonnet", n));
-        self.parts.step_loose(DELTA, speed, lid, broken, shut);
+        self.parts.step_loose(&self.loose_parts, DELTA, speed, lid, broken, shut);
+        if self.parts.has_wipers() && self.windscreen_smashed() {
+            self.parts.detach_wipers();
+        }
         lost
+    }
+
+    /// The windscreen's glass rule at the car's dents of this tick (9D12B0,
+    /// car +C8A0); an undented car costs one flag read.
+    fn windscreen_smashed(&self) -> bool {
+        use crate::loose_parts::{Glass, WINDOWS, glass_state};
+        let Some(rest) = self.panel_nodes.as_ref().and_then(|n| n.windscreen) else { return false };
+        let points = rest.map(|[x, y, z]| [x, y, z, 1.]);
+        let Some(now) = crate::body_deformation::moved(&self.state.car.owner.vehicle, points) else { return false };
+        let crack_only = WINDOWS.iter().position(|w| w.0 == "window_f").is_some_and(|w| self.loose_parts.crack_only[w]);
+        glass_state(&rest, &now.map(|[x, y, z, _]| [x, y, z]), &self.loose_parts, crack_only) == Glass::Smashed
     }
 
     fn decide_parts(&mut self, impacts: &[crate::body_impacts::Impact]) -> [bool; 4] {

@@ -7,6 +7,15 @@
 pub const LACETTI: &str = "lac";
 /// The other Touring_cars model (BMW 320si), raced alongside the Lacetti.
 pub const BMW: &str = "bmw";
+/// Every car of the game that can race (the folders under `cars/` with a
+/// `<stem>_highLOD.pssg`).
+#[rustfmt::skip]
+pub const ALL: [&str; 44] = [
+    "350", "390", "787", "911", "b05", "b06", "bmw", "bos", "c5r", "c65", "c6r",
+    "cam", "ccg", "ccx", "cha", "cor", "cre", "dbr", "df3", "esp", "fmj", "gto",
+    "gtr", "imp", "je4", "lac", "lam", "lc7", "mop", "nsx", "ply", "r10", "rx7",
+    "s15", "sal", "sky", "soa", "spk", "stk", "sup", "tch", "tra", "vip", "zon",
+];
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Car {
@@ -165,6 +174,24 @@ impl std::fmt::Display for Car {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT"]
+    fn the_list_of_all_cars_is_the_games() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let mut found: Vec<String> = std::fs::read_dir(root.join("cars"))
+            .unwrap()
+            .flatten()
+            .filter(|folder| {
+                let model = format!("{}_highlod.pssg", folder.file_name().to_string_lossy().to_lowercase());
+                (std::fs::read_dir(folder.path()).into_iter().flatten().flatten())
+                    .any(|f| f.file_name().to_string_lossy().to_lowercase() == model)
+            })
+            .map(|folder| folder.file_name().to_string_lossy().to_lowercase())
+            .collect();
+        found.sort();
+        assert_eq!(found, ALL);
+    }
+
     /// Every authored label names its car's `vehicle_model` [D].
     #[test]
     #[ignore = "requires GRID_GAME_ROOT"]

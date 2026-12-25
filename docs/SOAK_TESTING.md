@@ -101,12 +101,12 @@ file, so replays never depend on the generator.
   below a sloped verge; a loose wheel spawned under an armco rail); run them with
   `--seeds 21..24` ([JARAMA.md](JARAMA.md) section 5).
 - Car models (F345):
-  - quick runs stay all-Lacetti, so their results stay comparable with
-    earlier runs; `--car`/`--opponent-cars` mix them;
-  - long runs draw the models from a separate seeded stream, so every other
-    field of a seed is unchanged: half of the races are a mixed BMW 320si +
-    Lacetti field (player model random, opponents `bmw,lac` or `lac,bmw`), and
-    a quarter of the other runs put the player in a BMW;
+  - quick seeds 3, 11, 19 and 22 (`MODEL_SEEDS`) race twelve different cars each,
+    together all 44; the other quick seeds stay all-Lacetti, so their results
+    stay comparable with earlier runs; `--car`/`--opponent-cars` mix them;
+  - long runs draw from all 44 cars from a separate seeded stream, so every other
+    field of a seed is unchanged: half of the races have a mixed field, and a
+    quarter of the other runs put the player in another car;
   - opponents cycle the list as in the app; each car uses its own AI
     statistics;
   - a non-Lacetti field adds `car=... opponent_cars=...` to the scenario
@@ -179,6 +179,7 @@ too). A scenario fails on the first of:
 | world-error | the tick returned `Err`: in the app this is "driving paused: ...; R resets" (since F323 only for shared stages, and in a race only after 5 s of skipped steps) |
 | car-retired | a car's own tick stage failed and `MultiRuntime` retired it (F323 S3): the race goes on in the app, but the stage failure is the same bug |
 | step-contained | the step all cars share failed and `MultiRuntime` left out the pieces or the car it came from, or skipped the step: the race goes on in the app, but the failure is the same bug |
+| pair-dropped | a contact query had no answer (`grid_world::unanswered`): that pair had no contact in the step and the race goes on, but the query needs a look |
 | panic | any panic, with message and source location (overflow panics in the `soak` profile) |
 | non-finite | NaN/inf in the pose, velocity or angular velocity of any world body (cars and prop pieces) |
 | out-of-bounds | a body outside the road-chunk bounds (`Track::bounds`) plus 150 m horizontally, 60 m below, 180 m above |

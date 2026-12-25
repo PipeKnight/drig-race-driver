@@ -2511,25 +2511,43 @@ fn cockpit_side_glass_dents_with_its_wing_mirror() {
             (followed, *g, housing)
         })
         .collect();
-    let mean_shift = |p: &crate::scene_load::Part, field: &grid_tools::body_deformation::Field| {
+    // Each vertex of a draw at rest and its shift by the dents, in car axes.
+    let shifts = |p: &crate::scene_load::Part, field: &grid_tools::body_deformation::Field| -> Vec<(Vec3, Vec3)> {
         let raw = |m: &Mesh| match m.attribute(Mesh::ATTRIBUTE_POSITION) {
             Some(bevy::mesh::VertexAttributeValues::Float32x3(v)) => v.clone(),
             _ => panic!("positions"),
         };
         let dented = body_damage::project(&p.mesh, p.matrices[0], field).unwrap();
-        let (before, after) = (raw(&p.mesh), raw(&dented));
-        let local = before
+        raw(&p.mesh)
             .iter()
-            .zip(&after)
-            .fold(Vec3::ZERO, |a, (b, d)| a + Vec3::from_array(*d) - Vec3::from_array(*b))
-            / before.len() as f32;
-        p.matrices[0].transform_vector3(local)
+            .zip(raw(&dented))
+            .map(|(b, d)| {
+                let b = Vec3::from_array(*b);
+                (p.matrices[0].transform_point3(b), p.matrices[0].transform_vector3(Vec3::from_array(d) - b))
+            })
+            .collect()
     };
+    let mean = |v: &[(Vec3, Vec3)]| v.iter().map(|s| s.1).sum::<Vec3>() / v.len() as f32;
+    // The housing's rim: for every glass vertex the nearest housing vertex.
+    let rest = grid_tools::body_deformation::Field::read(&runtime.state.car.owner.vehicle).unwrap();
+    let rims: Vec<Vec<usize>> = pairs
+        .iter()
+        .map(|(_, glass, housing)| {
+            let housing = shifts(housing, &rest);
+            let nearest = |at: Vec3| {
+                (0..housing.len()).min_by(|&a, &b| {
+                    housing[a].0.distance(at).total_cmp(&housing[b].0.distance(at))
+                })
+            };
+            shifts(glass, &rest).iter().map(|g| nearest(g.0).unwrap()).collect()
+        })
+        .collect();
     // Throttle into the barriers with a little steering: the hits dent both
     // mirror housings and later hits move the dents again.
     let mut last = None;
     let mut housing_moved = vec![0f32; pairs.len()];
     let mut gap = vec![0f32; pairs.len()];
+    let mut whole = vec![0f32; pairs.len()];
     for _ in 0..3000 {
         runtime
             .tick_with_deforming_body_geometry(
@@ -2543,20 +2561,29 @@ fn cockpit_side_glass_dents_with_its_wing_mirror() {
         }
         last = Some(field.key());
         for (k, (_, glass, housing)) in pairs.iter().enumerate() {
-            let (h, g) = (mean_shift(housing, &field), mean_shift(glass, &field));
-            housing_moved[k] = housing_moved[k].max(h.length());
-            gap[k] = gap[k].max((g - h).length());
+            let (h, g) = (shifts(housing, &field), shifts(glass, &field));
+            housing_moved[k] = housing_moved[k].max(mean(&h).length());
+            whole[k] = whole[k].max(mean(&g).distance(mean(&h)));
+            for (g, &r) in g.iter().zip(&rims[k]) {
+                gap[k] = gap[k].max(g.1.distance(h[r].1));
+            }
         }
     }
     for (k, (name, ..)) in pairs.iter().enumerate() {
-        eprintln!("{name}: housing moved up to {:.4} m, glass-housing gap up to {:.4} m", housing_moved[k], gap[k]);
-        // Undented, the glass would stand off its housing by the housing's
-        // whole shift; dented with it, it stays within a few millimetres, or
-        // 13.5 mm at the sharp 46 mm dent this drive gives the right one.
+        eprintln!(
+            "{name}: housing moved up to {:.4} m, its rim against the glass up to {:.4} m, the two means {:.4} m",
+            housing_moved[k], gap[k], whole[k]
+        );
+        // In the original the glass has the housing's node matrix (9E99B0),
+        // so its hinge pose and its loss, but no dents: 9EA560 moves only the
+        // vertices of the exterior model's parts. The glass taking the dents
+        // is the port's own rule (row 178), and an error in it would show as
+        // a gap at the rim. The two means differ without one, when a sharp
+        // dent bends the housing.
         // 1 cm: with the 0.02 shape margins (row 13) the left housing dents
         // 0.0127 m in this drive (0.0418 m without them).
         assert!(housing_moved[k] > 0.01, "{name}: the crash must dent the housing");
-        assert!(gap[k] < 0.4 * housing_moved[k], "{name}");
+        assert!(gap[k] < 0.001, "{name}: the glass leaves its rim");
     }
 }
 

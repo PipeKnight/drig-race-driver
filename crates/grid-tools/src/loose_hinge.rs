@@ -176,6 +176,10 @@ pub fn hinge(part: &str, nodes: &PanelNodes, config: &Config, left: bool) -> Opt
                 )
             }
         }
+        // 0x60 and 0x61, then 0x62 to 0x64; 9DB0E0's table of parts that
+        // follow the dents has none of them.
+        "canopy_fl" | "canopy_fr" => light(Z, 0., 0., 0.05, Follow::Rest),
+        "canopy_bl" | "canopy_br" | "canopy_b" => light(Z, 0., -0.05, 0., Follow::Rest),
         "door_bl" => heavy(Z, FRAC_PI_2, 0., DOOR, Follow::Rest),
         "door_br" => heavy(Z, FRAC_PI_2, -DOOR, 0., Follow::Rest),
         "bumper_br" | "bumper_fl" => light(Z, FRAC_PI_2, 0.12, 0.14, Follow::Dents),
