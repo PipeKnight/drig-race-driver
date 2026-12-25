@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1812](log/F1812.md) | 2026-12-25 | The phone's freezes came from the road's contact shadows: uniform buffer |
 | [F1811](log/F1811.md) | 2026-12-25 | Canopies come loose and off as in the original |
 | [F1810](log/F1810.md) | 2026-12-25 | A contact query without an answer drops only its pair |
 | [F1809](log/F1809.md) | 2026-12-25 | Lights, windows and spoiler follow the part they sit on; the wipers leave with the windscreen |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1755](log/F1755.md) | 2026-12-24 | Filter the daylight sky by the amount of light change |
 | [F1754](log/F1754.md) | 2026-12-24 | Row 412: the lamp replay reuses the crowd pass's two-sample layer |
 | [F1753](log/F1753.md) | 2026-12-24 | The first lap counts from GO and the start lights last two seconds |
-| [F1752](log/F1752.md) | 2026-12-23 | A failure in the shared world no longer pauses a race |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

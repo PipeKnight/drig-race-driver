@@ -21,7 +21,7 @@ use bevy::{
     prelude::*,
     render::{
         render_resource::{
-            AsBindGroup, AsBindGroupError, BindGroupLayout, BindGroupLayoutEntry, BindingType,
+            AsBindGroup, AsBindGroupError, BindGroupLayout, BindGroupLayoutEntry, BindingType, BufferBindingType, BufferUsages,
             BindlessDescriptor, BindlessSlabResourceLimit, ShaderType,
             BlendComponent, BlendFactor, BlendOperation, BlendState, ColorWrites,
             RenderPipelineDescriptor, ShaderStages, SpecializedMeshPipelineError, TextureFormat,
@@ -99,6 +99,7 @@ const NORMAL_SAMPLER: u32 = 110;
 const AO_TEXTURE_BINDING: u32 = 111;
 const AO_BUFFER_BINDING: u32 = 112;
 const AO_DEF: &str = "GRID_TRACK_DYNAMIC_AO";
+const AO_UNIFORM_DEF: &str = "GRID_ROAD_AO_UNIFORM";
 const INFIELD_BINDING: u32 = 113;
 const INFIELD_DEF: &str = "GRID_SHARED_INFIELD";
 /// Timeline infield lighting shared by every infield surface material.
@@ -156,6 +157,27 @@ fn normal_sampler_supported(device: &RenderDevice) -> bool {
     normal_layout_supported(device)
         && device.limits().max_bindings_per_bind_group > NORMAL_SAMPLER
         && fragment_maps_supported(device, 5, 5 + reflection + screen)
+}
+
+/// The cars under which the road darkens, as a uniform buffer instead of a
+/// storage buffer (without bindless slabs). An Adreno 740 hangs for 0.4 s,
+/// about 20 times a minute, while the road's shader reads them from a storage
+/// buffer (row 668). Phones only, if the stage has the binding to spare.
+/// `GRID_ROAD_AO_READ=uniform` or `storage` chooses for a comparison.
+fn ao_uniform(device: &RenderDevice) -> bool {
+    static WISH: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let wish = *WISH.get_or_init(|| match crate::dev::var("GRID_ROAD_AO_READ").as_deref() {
+        Ok("uniform") => true,
+        Ok("storage") => false,
+        _ => cfg!(target_os = "android"),
+    });
+    ao_uniform_fits(wish, &device.limits())
+}
+
+/// The view, mesh and road bindings use up to 17 uniform buffers.
+fn ao_uniform_fits(wish: bool, limits: &bevy::render::settings::WgpuLimits) -> bool {
+    wish && limits.max_uniform_buffers_per_shader_stage >= 24
+        && limits.max_uniform_buffer_binding_size >= super::ground_ao::BUFFER_BYTES as _
 }
 
 fn dynamic_ao_layout_supported(device: &RenderDevice) -> bool {
@@ -244,6 +266,7 @@ pub(crate) struct Surface {
     normal_sampler: bool,
     load_reflection: bool,
     load_contact: bool,
+    ao_uniform: bool,
     bindings: SurfaceBindings,
     alternate_colour: Option<[Handle<Image>; 3]>,
     /// Binds the shared INFIELD_LIGHT buffer (GRID_SHARED_INFIELD): the
@@ -537,7 +560,7 @@ fn surface_bindless_supported(device: &RenderDevice) -> bool {
 }
 
 impl AsBindGroup for Surface {
-    type Data = (bool, bool, bool, bool, bool, bool, bool, bool);
+    type Data = (bool, bool, bool, bool, bool, bool, bool, bool, bool);
     type Param = <SurfaceBindings as AsBindGroup>::Param;
 
     fn label() -> &'static str { "Surface" }
@@ -556,7 +579,7 @@ impl AsBindGroup for Surface {
 
     fn bind_group_data(&self) -> Self::Data {
         (self.bindings.normal.is_some(), self.bindings.dynamic_ao_atlas.is_some(),
-         self.shared, self.bindings.saved_reflection.is_some(), self.bindings.screen_ao.is_some(), self.normal_sampler, self.load_reflection, self.load_contact)
+         self.shared, self.bindings.saved_reflection.is_some(), self.bindings.screen_ao.is_some(), self.normal_sampler, self.load_reflection, self.load_contact, self.ao_uniform)
     }
 
     fn unprepared_bind_group(
@@ -617,6 +640,13 @@ impl AsBindGroup for Surface {
         }
         if !dynamic_ao_layout_supported(device) {
             entries.retain(|entry| !matches!(entry.binding, AO_TEXTURE_BINDING | AO_BUFFER_BINDING));
+        }
+        if ao_uniform(device) {
+            for entry in entries.iter_mut().filter(|entry| entry.binding == AO_BUFFER_BINDING) {
+                if let BindingType::Buffer { ty, .. } = &mut entry.ty {
+                    *ty = BufferBindingType::Uniform;
+                }
+            }
         }
         if !shared_infield_supported(device) {
             entries.retain(|entry| entry.binding != INFIELD_BINDING);
@@ -708,7 +738,7 @@ pub(crate) fn trial_fixture() -> SurfaceMaterial {
 
 #[cfg(test)]
 pub(crate) fn trial_fixture_with_strength(strength: f32) -> SurfaceMaterial {
-    SurfaceMaterial {base: StandardMaterial::default(),extension: Surface { normal_sampler: false, load_reflection: false, load_contact: false, alternate_colour: None, shared: false, bindings: SurfaceBindings {
+    SurfaceMaterial {base: StandardMaterial::default(),extension: Surface { normal_sampler: false, load_reflection: false, load_contact: false, ao_uniform: false, alternate_colour: None, shared: false, bindings: SurfaceBindings {
         first: default(),second: default(),macro_map: default(),skids:default(),normal:None,
         dynamic_ao_atlas:None,dynamic_ao_volumes:default(),infield_light:default(),saved_reflection:None,
         screen_ao:None,
@@ -775,6 +805,9 @@ impl MaterialExtension for Surface {
         }
         if fragment.shader == SHADER && key.bind_group_data.1 && !def("PREPASS_PIPELINE") {
             fragment.shader_defs.push(AO_DEF.into());
+            if key.bind_group_data.8 {
+                fragment.shader_defs.push(AO_UNIFORM_DEF.into());
+            }
         }
         if fragment.shader == SHADER && key.bind_group_data.2 {
             fragment.shader_defs.push(INFIELD_DEF.into());
@@ -1594,7 +1627,9 @@ pub(crate) fn attach(
     });
     let separate_sampler = render_device.as_deref().is_some_and(normal_sampler_supported);
     let load_reflection = saved_reflection.is_some() && !render_device.as_deref().is_some_and(reflection_sampler_supported);
+    let ao_uniform = render_device.as_deref().is_some_and(ao_uniform);
     let load_contact = screen_ao.is_some() && !render_device.as_deref().is_some_and(screen_sampler_supported);
+    println!("track_surface road_cars={}", if ao_uniform { "uniform" } else { "storage" });
     println!("track_surface wet reflection={} contact={} load_reflection={load_reflection} load_contact={load_contact}",
         saved_reflection.is_some(), screen_ao.is_some());
     let mut normal_maps = BTreeMap::new();
@@ -1613,7 +1648,11 @@ pub(crate) fn attach(
     let dynamic_ao = dynamic_ao.as_deref()
         .filter(|_| render_device.as_deref().is_some_and(dynamic_ao_layout_supported));
     let ao_buffer = dynamic_ao.map_or_else(
-        || ao_buffers.add(ShaderBuffer::with_size(super::ground_ao::BUFFER_BYTES, RenderAssetUsages::RENDER_WORLD)),
+        || {
+            let mut buffer = ShaderBuffer::with_size(super::ground_ao::BUFFER_BYTES, RenderAssetUsages::RENDER_WORLD);
+            buffer.buffer_description.usage |= BufferUsages::UNIFORM;
+            ao_buffers.add(buffer)
+        },
         |ao| ao.buffer.clone(),
     );
     let mut handles = BTreeMap::new();
@@ -1683,7 +1722,7 @@ pub(crate) fn attach(
                 // direct volume fallback only if this receiver has no mask.
                 let contact = screen_ao.as_deref().filter(|_| alternate_colour.is_some());
                 let normal_sampler = separate_sampler && normal_map.is_some() && authored(d.encoded_lighting);
-                let mut extension = Surface { normal_sampler, load_reflection, load_contact, alternate_colour, shared: shared_supported, bindings: SurfaceBindings {
+                let mut extension = Surface { normal_sampler, load_reflection, load_contact, ao_uniform, alternate_colour, shared: shared_supported, bindings: SurfaceBindings {
                         normal: normal_map.cloned(),
                         dynamic_ao_atlas: dynamic_ao.filter(|_| contact.is_none()).map(|ao| ao.atlas.clone()),
                         dynamic_ao_volumes: ao_buffer.clone(),
@@ -2217,5 +2256,13 @@ mod shared_infield_tests {
         assert!(shared_infield_limits_supported(&limits, true));
         limits.max_bindings_per_bind_group = 113;
         assert!(!shared_infield_limits_supported(&limits, false));
+    }
+
+    #[test]
+    fn the_roads_cars_are_a_uniform_buffer_only_where_the_stage_has_room() {
+        let mut limits = WgpuLimits { max_uniform_buffers_per_shader_stage: 24, ..WgpuLimits::default() };
+        assert!(super::ao_uniform_fits(true, &limits) && !super::ao_uniform_fits(false, &limits));
+        limits.max_uniform_buffers_per_shader_stage = 12;
+        assert!(!super::ao_uniform_fits(true, &limits));
     }
 }

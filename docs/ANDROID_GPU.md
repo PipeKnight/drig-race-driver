@@ -129,7 +129,8 @@ Words without a screen row (`GRID_PERF_TEST`, `[diagnostics] perf_test`, `androi
 | `no_reflections` | `reflections` + `env_maps` | every reflection path off |
 
 `GRID_HIDE_MATERIALS=crowd,mapped` (a build with dev-tools; on the phone an `env` line in `bench-args.txt`) hides every mesh with one of the named materials,
-for finding the draw that costs time or hangs the GPU: `crowd`, `mapped` (ornaments), `raw`, `front`, `track`, `decal`, `cards` (trees), `smoke`, `skids`, `cloth`, `standard`.
+for finding the draw that costs time or hangs the GPU: `crowd`, `mapped` (ornaments), `raw`, `front`, `track`, `decal`, `cards` (trees), `smoke`, `skids`, `cloth`, `standard`, `skinned`, `props`, `all`.
+Lists parted by `;` take turns every `GRID_HIDE_SECONDS` (15), so `;crowd;;mapped` compares them within one drive, from the same place; the log says `hide_materials turn=`.
 
 Not added:
 

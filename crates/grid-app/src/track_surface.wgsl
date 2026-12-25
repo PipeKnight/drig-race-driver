@@ -250,7 +250,11 @@ struct VehicleAoVolumes {
 @group(#{MATERIAL_BIND_GROUP}) @binding(122) var<storage> surface_ao_volumes: binding_array<VehicleAoVolumes>;
 #else
 @group(#{MATERIAL_BIND_GROUP}) @binding(111) var dynamic_ao_atlas: texture_2d_array<f32>;
+#ifdef GRID_ROAD_AO_UNIFORM
+@group(#{MATERIAL_BIND_GROUP}) @binding(112) var<uniform> dynamic_ao_volumes: array<VehicleAoVolume, 20>;
+#else
 @group(#{MATERIAL_BIND_GROUP}) @binding(112) var<storage, read> dynamic_ao_volumes: array<VehicleAoVolume, 20>;
+#endif
 #endif
 
 // Bilinear clamp on a 2x4 texture. Only the two outer rows can darken;
