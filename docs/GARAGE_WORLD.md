@@ -97,6 +97,34 @@ This doc covers what draws behind the GRID World menus and the livery designer, 
 - [O] The pills' materials are fe3d effects (hud's `fe3d` module: GENERIC, GD, GPD, I, GMPD). The pills, their ring and their colours are in docs/LIVERY_CAROUSEL.md; the port draws them since F816, without this garage scene behind them.
 - [I] The car that shows the livery is the garage world's car at `grid_start_standing_0`. It is seen through the garage zone camera of StateEditGarageCarLivery, not through a model in the front-end database.
 
+## Light and lens (F1806)
+
+- [O] Most of a garage is drawn with two programs of its own: `fe_garage.fx` (226 to 301 uses in `objects.pssg`) and `fe_garage_floor.fx` (9 to 12). Their main pass has no sun or ambient diffuse term. With `o = 1 + s (TOcclusionMap - 1)`, `s = ambientOcclusionScales.z`:
+  - the baked light is `max(2 o.rgb + 0.2 n.z, 0)`, where `n.z` is the blue channel of the normal map, a relief term. The baked map uses the second UV set;
+  - where the shadow mask is dark it becomes `2 o.rgb interiorAmbientShadow`; the baked alpha times `s` cancels the mask;
+  - reflection: cube `(R.x, R.y, -R.z)` times `EnvironmentColour` times `4 saturate(gloss - 0.5)`;
+  - two highlights of power 1.8, times `2 gloss`: `specularColour` along the sun and `fe_back_SpecColour` along the sun with x and z negated;
+  - fog from 30 m. The floor also multiplies by the cars' contact shadow. All values are display values, without decoding.
+- [O] `object_projected.fx` (12 props in each garage, also used by eight race tracks) is the plain sun, back light and ambient formula with `ambientOcclusionScales.w` on the fill.
+- [V] The front-end camera's lens is set in 0x48F080: `tan(fov/2)` times 0.954, times `0.9 / (1 - DEAD_ZONE)` (DEAD_ZONE is 0.1, so one), and beyond 14:9 also times `(14/9) / min(aspect, 2)`. Pictures of the original at 1280x1024 and 2560x1440 agree within the 2 % they can be read to.
+- [O] The picture effect behind the menus is not the one of the garage's `effects.xml`. The `postfx` cues of the front-end events (`feNonPersistentDatabase.pssg`, 232 of them) name it: every `enter_NN` and every settled zone move ends on `fenoblur` (id 13 of `postprocess/effects.xml`), and a travelling camera uses `feblur` (id 15), which differs only in its motion blur (15 against 3 pixels). A move starts with `feblur` at once and blends to `fenoblur` over the cue's 0.3 s. No event names `Effect_0000`; the podium alone uses `FE_pyrbeam`.
+  - [V static] The trigger's handler (0x604DB0) looks the effect up by name; `$(last_effect)` returns to the previous one. A time of 0 sets it at once (0x5E8AB0), otherwise it blends (0x5F9960).
+  - [V static] A track's effect file changes the global effect of the same id and name in place, group by group (0x8AC320: slots +0x44 and +0x48 only take and release a reference). Garages 2 and 3 name the groups `ToneMap` and `Bloom`, which no effect chain uses.
+  - [O] The menu words are drawn before this effect: in the original's own frames their lit parts glow into the room. The black bars and the button hints ("SELECT") come after it.
+- [O] The frame is in display values, so the dust beams (`god_rays.fx`, [LIGHT_SHAFTS.md](LIGHT_SHAFTS.md)) blend there. The same opacity in a linear target is far too bright over a dark wall: a 20 % white beam over 0.1 gives 0.49 instead of 0.28. In garages the port therefore uses `display_blend` (`display_blend.wgsl`, exact over the display values 0.1 and 0.9).
+
+## The cars in the garage (F1806)
+
+- [O] Frames of the original (a new profile, all five layouts): garage 1 shows one car on `slot_00`; garages 2 and 3 show two, with the numbers 07 and 08. All are the Boss 302 in plain orange.
+- [O] The car is `career_global_settings.initial_vehicle_id` (43, `bos`). The `event_driver` row of the garage's event 65 names a GTO, which these frames do not show.
+- [O] The paint is `<default_livery>` in `frontend/persistentdataupdate.xml`: number id 18 ("07"), pattern 53 (`blank.pssg`), colours 48 (217, 145, 38), 61 and 65. [V static] 0x5F6250 builds the livery from the profile values of the same names.
+- [I] The team-mate's number is the next entry of `livery_number`; the code that picks it was not traced. Which of several owned cars the original shows was not traced either: the port takes the newest.
+- Port: `garage_cars.rs` puts the player's team car on `slot_00` and the same model with the next number on `slot_01`, where the garage has one. The middle of the car's hull lies on the middle of the slot's rectangle, mode 2 of 0x915270 ([START_FORMATION.md](START_FORMATION.md) section 2). [O] All four parked places in the original's frames agree with it to about 0.1 m; mode 1, which races use, is 0.3 to 0.6 m off in three of them.
+- The parked cars take the original's paint program on every graphics preset, as the garage's surfaces do. The generic paint of the `baseline` preset leaves out the body's occlusion map (`<car>_main_m1`, green), so the doors were flat and about 1.5 times too bright.
+- The floor (`fe_garage_floor.fx`) takes the parked car's contact shadow (`GroundAo::parked`).
+- The car's environment cube (docs/CAR_REFLECTIONS.md) is centred on the car that is driven. In the garage nobody drives, so `install_car_reflections` gives it the parked car's place (`parked`). Without a centre the cube chose no scenery and held only the sky, and every panel facing up reflected white. The packed cube of the race tracks (`packed_far.rs`) draws only their source families, not the garage's surfaces, so the garages sample the working cube.
+- Models other than the player's are spawned at their placed position when nothing is driven (`scene_setup.rs`).
+
 ## What the port needs
 
 These steps are shared by all three garages and every car:
@@ -108,7 +136,7 @@ These steps are shared by all three garages and every car:
 3. The front-end look: fe_paramcontrol `garage_0N` lights and the `ref_garage_*` cubes (mode 1) through hud's fe3d module. Do not make a second copy of its shaders.
 4. The desktop `--career` host uses the same scene, camera controller and Main/GRID World glyphs as the garage preview (F1058). The scene is selected from the current save's licence count, team flag and reputation through the original phase rules and the database track pool. Activate Main's GRID World item and use Back from its home screen to travel in either direction without rebuilding the app. The authored GRID World links route to the existing Events, Driver Offers, My Team and View Cars pages. Those child pages still use their current layouts; returning from one can stay in zone 2. A pending race result enters the career page directly so rewards can be collected as before. Race Day uses the host's existing event selector. Multiplayer, Options, Extras, original focus colours and subtitles remain open.
 
-Original garage lighting, reflections and displayed car are still open ([FIDELITY_BACKLOG.md](FIDELITY_BACKLOG.md) row 165; L12 of [LEFTOVER_AUDIT_2026-12-02.md](LEFTOVER_AUDIT_2026-12-02.md)). The track renderer supplies the current world, while the menu glyphs use their front-end materials. Record matched images against the original before changing the visual defaults.
+What is still open in the garage's look is in [FIDELITY_BACKLOG.md](FIDELITY_BACKLOG.md) row 165; L12 of [LEFTOVER_AUDIT_2026-12-02.md](LEFTOVER_AUDIT_2026-12-02.md). The track renderer supplies the current world, while the menu glyphs use their front-end materials.
 
 The scene's template bank is read only when `objects.ens` contains a `TEMPLATEENTITYINSTANCE`.
 Phases 1–3 have no instances and ship an empty XML-exported `objecttypes.pssg` (the type

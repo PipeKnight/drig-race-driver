@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1806](log/F1806.md) | 2026-12-24 | Garage look |
 | [F1805](log/F1805.md) | 2026-12-25 | Fewer mesh lookups, smaller instance uploads and longer kept bind groups |
 | [F1804](log/F1804.md) | 2026-12-25 | A broken barrier rail counts as an obstacle, so stuck rivals reverse again |
 | [F1803](log/F1803.md) | 2026-12-25 | Run of the original shows its tyres outside the arch too |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1749](log/F1749.md) | 2026-12-24 | The race HUD's text, colours and dial follow the original |
 | [F1748](log/F1748.md) | 2026-12-23 | Touch controls, step 2: steering by dragging, by buttons or by a virtual stick |
 | [F1747](log/F1747.md) | 2026-12-23 | Touch controls, step 1: pedals with force from the finger's place |
-| [F1746](log/F1746.md) | 2026-12-23 | Tile-based GPUs keep one bind group per material |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

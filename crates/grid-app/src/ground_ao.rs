@@ -89,6 +89,16 @@ pub(crate) struct GroundAo {
     last: Volumes,
 }
 
+impl GroundAo {
+    /// The first car's volume where it was placed: the texture, the rows u, v
+    /// and height, and its layer and strength. For scenes where it stays there.
+    pub(crate) fn parked(&self) -> Option<(Handle<Image>, [Vec4; 3], [f32; 2])> {
+        let volume = &self.last.entries[0];
+        (volume.controls.y > 0.)
+            .then(|| (self.atlas.clone(), [volume.u, volume.v, volume.height], [volume.controls.x, volume.controls.y]))
+    }
+}
+
 #[derive(Resource)]
 pub(crate) struct ScreenMask {
     pub(crate) image: Handle<Image>,

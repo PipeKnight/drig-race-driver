@@ -58,13 +58,15 @@ pub fn install(app: &mut App) {
         PostStartup,
         (merge::<StandardMaterial>, merge::<SurfaceMaterial>, merge::<crate::foundation_backing::RawMaterial>,
             merge::<crate::mapped_ornament::MappedMaterial>,
-            merge::<crate::mapped_ornament::ambient_main::AmbientMaterial>)
+            merge::<crate::mapped_ornament::ambient_main::AmbientMaterial>,
+            merge::<crate::mapped_ornament::garage::GarageMaterial>)
             .chain()
             .after(crate::track_surface::attach)
             // Shaft shading requires each card's original instance transform.
             .after(crate::light_shafts::attach)
             .after(crate::mapped_ornament::attach)
-            .after(crate::mapped_ornament::ambient_main::attach),
+            .after(crate::mapped_ornament::ambient_main::attach)
+            .after(crate::mapped_ornament::garage::attach),
     )
     .add_systems(
         PostUpdate,
@@ -142,7 +144,8 @@ fn merge<M: Material>(
         return;
     };
     let cell_m = cell_metres();
-    let mapped_ornament = std::any::TypeId::of::<M>() == std::any::TypeId::of::<crate::mapped_ornament::MappedMaterial>();
+    let mapped_ornament = std::any::TypeId::of::<M>() == std::any::TypeId::of::<crate::mapped_ornament::MappedMaterial>()
+        || std::any::TypeId::of::<M>() == std::any::TypeId::of::<crate::mapped_ornament::garage::GarageMaterial>();
     let mut groups: HashMap<Key, Vec<Part<M>>> = HashMap::new();
     let (mut blended, mut unsupported) = (0, 0);
     for (entity, name, mesh, material, transform, visibility, tag, reverse_directional) in &parts {

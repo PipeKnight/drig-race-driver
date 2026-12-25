@@ -138,6 +138,7 @@ mod tests {
             object_reversed_csm_materials: Default::default(),
             object_opaque_csm_materials: Default::default(),
             mapped_ornaments: Default::default(),
+            garage_surfaces: Default::default(),
             object_emissive_materials: Default::default(),
             object_laser_materials: Default::default(),
             emissive_time: 0.,

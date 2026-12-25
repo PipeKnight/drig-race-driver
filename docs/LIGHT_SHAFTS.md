@@ -51,6 +51,13 @@ phase and the camera-space fade for the whole card. Thus two cards sharing a mat
 different dust phases, and a card does not fade according to each pixel's distance to the eye.
 Material attachment precedes static batching, so the batcher cannot bake away these instance origins.
 
+### Blending
+
+The original blends on display values. `display_blend.wgsl` (`grid::display_blend`) holds the shared
+functions for a linear target: `display_blend(rgb, alpha, dark)` is the premultiplied line that is
+exact over the display values `dark` and 0.9. The garages use it for these cards; race tracks still
+blend them in linear light and have not been compared with the original.
+
 AUTHORED:
 - `timer` is seconds; the near-plane fade assumes a 0.5 m near plane;
 - the colour is used as linear HDR before the port's tone mapping;

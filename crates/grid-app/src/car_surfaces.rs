@@ -57,7 +57,7 @@ pub(crate) fn install_car_reflections(
     car_reflections_level: car_reflections::Level,
     anchor: Option<Mat4>,
     track_cube: bool,
-    reference: bool,
+    parked: bool,
     drive: bool,
     track: bool,
     collision: bool,
@@ -68,10 +68,11 @@ pub(crate) fn install_car_reflections(
     {
         return Err("--car-reflections replaces --reflections probe; choose one".into());
     }
-    let reference_vehicle = if reference && !drive { anchor } else { None };
+    // Nobody drives a parked car, so its cube is centred where it stands.
+    let reference_vehicle = if parked && !drive { anchor } else { None };
     let forward_track = track && !collision && !headless && !matches!(graphics.reflection_mode, 1 | 2);
     car_reflections::install(
-        app, car_reflections_level, root, route, reference_vehicle, forward_track,
+        app, car_reflections_level, root, route, reference_vehicle, forward_track, graphics.garage,
     );
     if graphics.car_reflections.is_none() && track_cube && !headless {
         app.add_systems(Startup, car_reflections::report_adapter);
@@ -81,7 +82,9 @@ pub(crate) fn install_car_reflections(
         car_reflection_overlay::install_vehicle_display(app, source_route)?;
     }
     if car_reflections_level != car_reflections::Level::Off {
-        let full_source = graphics.enhanced() && graphics.track_grade;
+        // Like the garage's own surfaces, the cars parked in it take the
+        // original's paint program on every preset.
+        let full_source = (graphics.enhanced() || graphics.garage) && graphics.track_grade;
         let source_windows = matches!(graphics.anti_aliasing, 1 | 2)
             && graphics.window_pilot == window_response::Mode::Off;
         car_reflection_overlay::install(app, source_route, full_source, source_windows)?;

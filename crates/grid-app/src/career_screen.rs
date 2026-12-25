@@ -4583,7 +4583,7 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
         // Returning from a race must keep the collected page/reward visible;
         // otherwise the main menu (zone 1) opens, GRID World one choice away.
         let zone = if returning { 2 } else { 1 };
-        match crate::garage_world::prepare(&root, &db, phase, zone)
+        match crate::garage_world::prepare(&root, &db, Some(&screen.career), phase, zone)
             .and_then(|garage| crate::hosted_garage_app(
                 &root, &profile, garage, crate::garage_world::HostedMenu::MainAndCareer,
             ))

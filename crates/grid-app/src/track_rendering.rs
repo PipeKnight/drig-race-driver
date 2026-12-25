@@ -88,7 +88,8 @@ pub(crate) fn install_track_rendering(
         return Err("Stage A requires a 1280x1024 forward enhanced reference capture with track grade, AA off and no ornament owner marker".into());
     }
     if forward_track {
-        if graphics.enhanced() && graphics.track_grade {
+        // The garage's surfaces reflect the static scene map on every preset.
+        if (graphics.enhanced() || !car.garage_surfaces.is_empty()) && graphics.track_grade {
             car_reflections::install_scenery(app, root, route);
             if mapped_ornament::main_view_encoded_filter() {
                 app.add_plugins(bevy::render::extract_component::ExtractComponentPlugin::<
@@ -106,10 +107,17 @@ pub(crate) fn install_track_rendering(
             &car.mapped_ornaments,
             graphics.enhanced() && matches!(graphics.anti_aliasing, 1 | 2),
         )?;
+        if !car.garage_surfaces.is_empty() {
+            mapped_ornament::garage::load(app, root, route, &car.garage_surfaces)?;
+        }
     }
     // objects.pssg's god-ray cards (row 107).
     if track {
-        light_shafts::install(app, root, route)?;
+        // Race tracks keep the linear blend until they have been compared with
+        // the original; GRID_SHAFT_BLEND=display draws them like the garages.
+        let display = !car.garage_surfaces.is_empty()
+            || crate::dev::var("GRID_SHAFT_BLEND").is_ok_and(|value| value == "display");
+        light_shafts::install(app, root, route, display)?;
         let seconds = object_materials::animated_atlas::reference_seconds(parity_pose.is_some())?;
         if !car.object_laser_materials.is_empty() {
             object_materials::laser::install(app, seconds)?;

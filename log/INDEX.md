@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1806](F1806.md) | 2026-12-24 | Garage look |
 | [F1805](F1805.md) | 2026-12-25 | Fewer mesh lookups, smaller instance uploads and longer kept bind groups |
 | [F1804](F1804.md) | 2026-12-25 | A broken barrier rail counts as an obstacle, so stuck rivals reverse again |
 | [F1803](F1803.md) | 2026-12-25 | Run of the original shows its tyres outside the arch too |

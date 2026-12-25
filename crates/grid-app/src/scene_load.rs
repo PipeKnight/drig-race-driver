@@ -13,6 +13,8 @@ pub(crate) struct Car {
     pub(crate) object_reversed_csm_materials: std::collections::BTreeSet<String>,
     pub(crate) object_opaque_csm_materials: std::collections::BTreeSet<String>,
     pub(crate) mapped_ornaments: BTreeMap<String, mapped_ornament::Maps>,
+    /// The front end's garages only (mapped_ornament/garage.rs).
+    pub(crate) garage_surfaces: BTreeMap<String, mapped_ornament::garage::Source>,
     /// Object materials whose original adds an emissive map (object_materials::emissive_materials).
     pub(crate) object_emissive_materials: BTreeMap<String, object_materials::Emissive>,
     pub(crate) object_laser_materials: BTreeMap<String, object_materials::laser::Controls>,
@@ -452,6 +454,7 @@ fn read_package(
         object_reversed_csm_materials: Default::default(),
         object_opaque_csm_materials: Default::default(),
         mapped_ornaments: Default::default(),
+        garage_surfaces: Default::default(),
         object_emissive_materials: Default::default(),
         object_laser_materials: Default::default(),
         emissive_time: 0.,
@@ -737,6 +740,10 @@ pub(crate) fn append_objects(
         Ok(maps) => car.mapped_ornaments.extend(maps),
         Err(error) => eprintln!("mapped_ornament bindings error={error}"),
     }
+    match mapped_ornament::garage::read(&tree) {
+        Ok(surfaces) => car.garage_surfaces.extend(surfaces),
+        Err(error) => eprintln!("garage_surface bindings error={error}"),
+    }
     // A shader table the constants reader rejects keeps the objects drawn
     // without their maps, and says so.
     match object_materials::emissive_materials(&tree) {
@@ -857,6 +864,9 @@ pub(crate) fn append_objects(
         }
         if let Some(maps) = car.mapped_ornaments.get(&name) {
             maps.prepare_mesh(source, &mut mesh);
+        }
+        if let Some(surface) = car.garage_surfaces.get(&name) {
+            surface.prepare_mesh(source, &mut mesh);
         }
         if ripple.contains(draw.material) {
             scenery_ripple::prepare(&mut mesh, &source.colors_argb, &draw.indices);
@@ -1255,6 +1265,7 @@ pub(crate) fn load_collision(root: &Path, route: &Route) -> Result<Car, Box<dyn 
         object_reversed_csm_materials: Default::default(),
         object_opaque_csm_materials: Default::default(),
         mapped_ornaments: Default::default(),
+        garage_surfaces: Default::default(),
         object_emissive_materials: Default::default(),
         object_laser_materials: Default::default(),
         emissive_time: 0.,

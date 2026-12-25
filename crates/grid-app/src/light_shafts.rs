@@ -24,7 +24,8 @@ pub struct Shaft {
     // GodColour * trackLightShaftColour * backlightSunColour.
     #[uniform(100)]
     colour: Vec4,
-    // GodStrength * strength, GodDensity * density, smoke_scale.
+    // GodStrength * strength, GodDensity * density, smoke_scale, 1 to blend
+    // display values (a garage, whose surfaces are shaded in display values).
     #[uniform(101)]
     controls: Vec4,
     // DustSpeedX/Y, distanceStart/EndFadeOut.
@@ -55,7 +56,7 @@ pub(crate) struct Source {
     materials: BTreeMap<String, (Shaft, bool)>,
 }
 
-pub fn install(app: &mut App, root: &Path, route: &Route) -> Result<(), Box<dyn std::error::Error>> {
+pub fn install(app: &mut App, root: &Path, route: &Route, display: bool) -> Result<(), Box<dyn std::error::Error>> {
     let bytes = super::read(&root.join(route.track_file("objects.pssg")))?;
     let tree = pssg::read_tree(&bytes)?;
     let shaders: Vec<_> = material::read_constants(&tree)?
@@ -80,7 +81,7 @@ pub fn install(app: &mut App, root: &Path, route: &Route) -> Result<(), Box<dyn 
                     c(b"GodStrength", 0).unwrap_or(1.) * strength,
                     c(b"GodDensity", 0).unwrap_or(1.) * density,
                     c(b"smoke_scale", 0).unwrap_or(1.),
-                    0.,
+                    f32::from(u8::from(display)),
                 ),
                 motion: Vec4::new(
                     c(b"DustSpeedX", 0).unwrap_or(0.),
@@ -97,6 +98,7 @@ pub fn install(app: &mut App, root: &Path, route: &Route) -> Result<(), Box<dyn 
         "light_shafts prepared materials={} lightShaft_colour={track_colour:?} strength={strength} density={density} sun={sun:?}",
         materials.len()
     );
+    crate::display_blend::install(app)?;
     app.world_mut().resource_mut::<Assets<Shader>>().insert(
         SHADER.id(),
         Shader::from_wgsl(include_str!("light_shafts.wgsl"), "grid_light_shafts.wgsl"),
@@ -122,7 +124,7 @@ pub(crate) fn attach(
         };
         let handle = handles.entry(part.0.clone()).or_insert_with(|| {
             let mut base = standard.get(&base.0).expect("light-shaft base material").clone();
-            base.alpha_mode = AlphaMode::Blend;
+            base.alpha_mode = if shaft.controls.w > 0. { AlphaMode::Premultiplied } else { AlphaMode::Blend };
             base.unlit = true;
             base.cull_mode = if *two_sided { None } else { base.cull_mode };
             base.double_sided = *two_sided;

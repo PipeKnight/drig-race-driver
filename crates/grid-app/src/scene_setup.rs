@@ -503,8 +503,9 @@ pub(crate) fn setup(
             && part.material.split_once('/').map(|x| x.1) != Some("Aerials")
             && (!interior || follows_exterior);
         // The player's model is drawn on the player; other models only on
-        // the opponents that drive them.
-        let player_part = model.is_none_or(|m| m == 0);
+        // the opponents that drive them. In a scene where nobody drives,
+        // every loaded car stands where it was placed (garage_cars.rs).
+        let player_part = driving.is_none() || model.is_none_or(|m| m == 0);
         let ripple = scenery_ripple::Source::take(&mut part.mesh);
         let original = deformable.then(|| part.mesh.clone());
         let draw = forest.as_ref().and_then(|f| f.parts.get(&part.name)).copied();

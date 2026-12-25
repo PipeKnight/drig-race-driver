@@ -302,6 +302,28 @@ pub fn read(
     })
 }
 
+/// The effects of a garage behind the menus. Every way into a menu screen ends
+/// on `fenoblur`; `feblur` replaces it while the camera travels (the `postfx`
+/// cues of the front-end events). The garage's own track file is not shown.
+/// The travelling effect takes the pause slot, which blends in the same way.
+pub fn read_menu(global: &[u8]) -> Result<RaceEffects> {
+    let owned = xml_document::read(global)?;
+    let effects = postprocess::read(&owned.document())?;
+    let load = |id, name| -> Result<RaceEffect> {
+        let mut slots = Slots::default();
+        if !slots.apply(&effects, id, name)? {
+            return fail(0, "menu effect missing");
+        }
+        slots.finish()
+    };
+    let still = load(13, "fenoblur")?;
+    Ok(RaceEffects {
+        exterior: still,
+        interior: still,
+        pause: Some(PauseEffect::Saved(load(15, "feblur")?)),
+    })
+}
+
 /// Saved track metadata selects the dedicated ultra-dark pause profile.
 fn uses_track_pause_tone_map(sources: &PauseSources<'_>) -> Result<bool> {
     let owned = xml_document::read(sources.common)?;
@@ -402,6 +424,22 @@ fn pause_override(sources: PauseSources<'_>) -> Result<PauseOverride> {
 mod tests {
     use super::*;
     use std::{fs, path::PathBuf};
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT and original postprocess data"]
+    fn menu_effects_differ_only_in_their_motion_blur() {
+        let root = PathBuf::from(std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT"));
+        let global = crate::game_fs::read(root.join("postprocess/effects.xml")).unwrap();
+        let menu = read_menu(&global).unwrap();
+        let Some(PauseEffect::Saved(travel)) = menu.pause else {
+            panic!("no travelling effect");
+        };
+        assert_eq!(menu.exterior.motion_blur_length, 3.);
+        assert_eq!(travel.motion_blur_length, 15.);
+        assert_eq!(RaceEffect { motion_blur_length: 3., ..travel }, menu.exterior);
+        assert_eq!(menu.exterior.balance.contrast, 1.4026);
+        assert_eq!(menu.exterior.scene_amount, 0.6753);
+    }
 
     #[test]
     #[ignore = "requires GRID_GAME_ROOT and original postprocess data"]

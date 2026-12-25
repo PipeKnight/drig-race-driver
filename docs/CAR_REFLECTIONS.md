@@ -591,7 +591,7 @@ Backlog row 100's complaint (matte paint that reflects nothing) was the port's d
 - Used where the water's probes are: track scenes with the source land drawn, not collision views. The opt-in local probe (`--reflections probe`) and the paint pilot (`--paint-environment`) replace it; a dynamic level with the probe is still an error.
 - The test `every_track_saves_its_static_env_map` (ignored, needs `GRID_GAME_ROOT`) reads every track's node.
 
-The frontend garages keep their existing environment policy.
+The frontend garages take the dynamic cube (the working one: the packed cube has no garage surfaces), centred on the parked team car (docs/GARAGE_WORLD.md "The cars in the garage").
 
 ### 4.5 Owner's rule: dynamic on a discrete GPU (7 December 2026), measured and held
 

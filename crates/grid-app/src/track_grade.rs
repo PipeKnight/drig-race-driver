@@ -153,6 +153,13 @@ pub fn load(root: &Path, route: &Route) -> Result<RaceEffects, Box<dyn std::erro
     Ok(effects)
 }
 
+/// The picture effects of a garage behind the menus.
+pub fn load_menu(root: &Path) -> Result<RaceEffects, Box<dyn std::error::Error>> {
+    let effects = race_postprocess::read_menu(&grid_formats::game_fs::read(root.join("postprocess/effects.xml"))?)?;
+    println!("graphics_grade chain=Type2 menu={:?}", effects.exterior);
+    Ok(effects)
+}
+
 #[derive(Component, Clone, Copy)]
 pub struct TrackGrade {
     effects: RaceEffects,
@@ -346,6 +353,14 @@ type EffectView<'w> = (
     Option<(&'w Camera, &'w GlobalTransform, &'w PreviousViewData)>,
 );
 
+/// What else sets the picture effect: the pause menu, a Le Mans event and the
+/// garage's camera.
+type MenuState<'w> = (
+    Option<Res<'w, crate::pause_menu::PauseMenu>>,
+    Option<Res<'w, crate::le_mans_event::LeMansEvent>>,
+    Option<Res<'w, crate::garage_world::GarageCamera>>,
+);
+
 #[expect(clippy::too_many_arguments)] // Separate camera, adaptation and image resources.
 fn set_effect(
     mut commands: Commands,
@@ -353,10 +368,7 @@ fn set_effect(
     cameras: Option<Res<crate::camera::Cameras>>,
     replay: Option<Res<crate::replay::Replay>>,
     history: Option<Res<history::History>>,
-    (menu, event): (
-        Option<Res<crate::pause_menu::PauseMenu>>,
-        Option<Res<crate::le_mans_event::LeMansEvent>>,
-    ),
+    (menu, event, garage): MenuState,
     static_timeline: Option<Res<StaticTimeline>>,
     time: Res<Time<Real>>,
     mut share: Local<f32>,
@@ -367,6 +379,9 @@ fn set_effect(
     } else {
         (*share - time.delta_secs() / 0.29).max(0.)
     };
+    if let Some(garage) = &garage {
+        *share = garage.travel_blur();
+    }
     let inside = crate::camera::own_car(cameras.as_deref(), replay.as_deref(), true)
         == crate::camera::OwnCar::Interior;
     // The existing audio camera classification's Internal is exactly the

@@ -151,6 +151,9 @@ pub struct Settings {
     pub source_ibl: bool,
     pub smooth_tyres: bool,
     pub track_grade: bool,
+    /// The scene is one of the front end's garages: indoors, so the authored
+    /// outdoor sky light stays off, but with the original's grade.
+    pub garage: bool,
     pub saved_grade: Option<grid_formats::race_postprocess::RaceEffects>,
     pub postprocess: PostprocessOptions,
     /// Opt-in distance-only adaptation of saved source fog; height formula unknown.
@@ -249,6 +252,7 @@ impl Default for Settings {
             source_ibl: false,
             smooth_tyres: true,
             track_grade: false,
+            garage: false,
             saved_grade: None,
             postprocess: PostprocessOptions::default(),
             saved_fog: None,
@@ -853,6 +857,13 @@ pub fn configure(
             println!("graphics_aa mode={} hdr=true msaa=off depth_prepass=true motion_prepass=true scope=main-view baseline_display=preserved", settings.anti_aliasing);
         }
         configure_type2(commands, camera, settings, super::track_grade::depth_motion());
+        if settings.garage && settings.saved_grade.is_some() {
+            // Type2's motion blur needs a single-sample view.
+            commands.entity(camera).insert(Msaa::Off);
+            if settings.anti_aliasing == 1 && !super::mobile::enabled() {
+                commands.entity(camera).insert(Smaa { preset: SmaaPreset::Ultra });
+            }
+        }
         configure_display(commands, camera, settings);
         return;
     }
@@ -1004,6 +1015,7 @@ fn configure_type2(commands: &mut Commands, camera: Entity, settings: &Settings,
             let mut world = MainPassZeroAlphaMaterial::new::<super::sky::SkyMaterial>()
                 .with::<super::track_surface::SurfaceMaterial>()
                 .with::<super::mapped_ornament::MappedMaterial>()
+                .with::<super::mapped_ornament::garage::GarageMaterial>()
                 .with::<super::track_decals::source_light::DecalMaterial>()
                 .with::<super::crowd_preview::CrowdMaterial>();
             if depth_motion {

@@ -315,6 +315,7 @@ pub fn install(
     route: &grid_tools::route::Route,
     reference_vehicle: Option<Mat4>,
     forward_track: bool,
+    garage: bool,
 ) {
     match level {
         Level::Off => return,
@@ -332,10 +333,14 @@ pub fn install(
     let per_frame = crate::dev::var("GRID_CAR_REFLECTIONS_FACES")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(6usize)
+        // [authored] Nothing the cube shows moves in a garage: a face a frame,
+        // in turn, gives the same picture for a sixth of the views.
+        .unwrap_or(if garage { 1 } else { 6usize })
         .clamp(1, 6);
     let (refmap_size, refmap_dist) = route_refmap(root, route);
-    let ordinary_packed = forward_track && level == Level::Original;
+    // The packed cube draws the race tracks' source families only; in a garage
+    // it would show the sky through the walls and the roof.
+    let ordinary_packed = forward_track && !garage && level == Level::Original;
     let route_mode = ordinary_packed
         .then(|| grid_tools::time_of_day::Mode::for_route(root, route).ok())
         .flatten();

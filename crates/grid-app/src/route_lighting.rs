@@ -49,7 +49,10 @@ pub(crate) fn load_route_lighting(
         graphics.saved_sun = Some(sun);
         // GRID_BASELINE_FILL: linear (default), gamma or off (owner review);
         // linear-bevy is the fill before row 125, at Bevy's 0.45 ambient response.
-        let mode = crate::dev::var("GRID_BASELINE_FILL").unwrap_or_else(|_| "linear".into());
+        // The garages' few generic surfaces stand beside ones shaded in the
+        // original's display space, so they decode the light the same way.
+        let default = if graphics.garage { "gamma" } else { "linear" };
+        let mode = crate::dev::var("GRID_BASELINE_FILL").unwrap_or_else(|_| default.into());
         graphics.baseline_fill = match mode.as_str() {
             "off" => None,
             "linear" | "gamma" => graphics::Fill::from_lighting(&environment.lighting, graphics.sun_illuminance(), mode == "gamma"),
@@ -112,7 +115,11 @@ pub(crate) fn load_route_lighting(
         graphics.saved_fog = Some(grid_formats::track_lighting::Fog::from_lighting(&environment.lighting)?);
     }
     if graphics.track_grade {
-        graphics.saved_grade = Some(track_grade::load(root, route)?);
+        graphics.saved_grade = Some(if graphics.garage {
+            track_grade::load_menu(root)?
+        } else {
+            track_grade::load(root, route)?
+        });
         if graphics.motion_shutter.is_none() && !graphics.type2_zero_motion {
             // `[graphics] motion_blur = off` (row 92) wins over the install's
             // `postprocess blur`, as the original's option writes that key.

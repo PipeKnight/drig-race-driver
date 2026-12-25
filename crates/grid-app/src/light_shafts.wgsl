@@ -8,6 +8,7 @@
     mesh_functions::get_world_from_local,
     mesh_view_bindings as view_bindings,
 }
+#import grid::display_blend::display_blend
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> colour: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var<uniform> controls: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var<uniform> motion: vec4<f32>;
@@ -45,6 +46,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     let near = 0.5 * clamp(1.0 - 0.5 / distance, 0.0, 1.0);
     let alpha = clamp(body * controls.y * in.color.a * fade * facing * near, 0.0, 1.0);
     var out: FragmentOutput;
-    out.color = main_pass_post_lighting_processing(pbr, vec4<f32>(rgb, alpha));
+    var colour_out = vec4<f32>(rgb, alpha);
+    if controls.w > 0.5 {
+        colour_out = display_blend(rgb, alpha, 0.1);
+    }
+    out.color = main_pass_post_lighting_processing(pbr, colour_out);
     return out;
 }

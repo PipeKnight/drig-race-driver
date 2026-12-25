@@ -1,5 +1,6 @@
 //! Authored diffuse and specular lighting for ordinary opaque scenery.
 pub(crate) mod ambient_main;
+pub(crate) mod garage;
 mod bank_views;
 pub(crate) use bank_views::Views;
 

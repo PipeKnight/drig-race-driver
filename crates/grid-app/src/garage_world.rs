@@ -155,6 +155,24 @@ struct Playback {
     dispatched: usize,
 }
 
+/// The share of the travelling picture effect, `feblur`, over the resting one.
+#[derive(Clone, Copy, Default)]
+struct TravelBlur {
+    from: f32,
+    to: f32,
+    started: f32,
+    duration: f32,
+}
+
+impl TravelBlur {
+    fn at(self, now: f32) -> f32 {
+        if self.duration <= 0. {
+            return self.to;
+        }
+        self.from + (self.to - self.from) * ((now - self.started) / self.duration).clamp(0., 1.)
+    }
+}
+
 #[derive(Resource)]
 pub(crate) struct GarageCamera {
     animation: osd::Animation,
@@ -170,8 +188,11 @@ pub(crate) struct GarageCamera {
     blends: Vec<Blend>,
     playback: Option<Playback>,
     fade: Fade,
+    travel_blur: TravelBlur,
     /// The `sfx` cues the zone moves fired, played by [`update_camera`].
     sounds: Vec<String>,
+    /// The cars that stand in the garage; none if the team could not be read.
+    pub(crate) team: Option<crate::garage_cars::Team>,
 }
 
 impl GarageCamera {
@@ -247,12 +268,18 @@ impl GarageCamera {
             blends: Vec::new(),
             playback: None,
             fade: Fade::clear(),
+            travel_blur: TravelBlur::default(),
+            team: None,
             sounds: Vec::new(),
         })
     }
 
     pub(crate) fn zone(&self) -> u8 {
         self.zone
+    }
+
+    pub(crate) fn travel_blur(&self) -> f32 {
+        self.travel_blur.at(self.now)
     }
 
     pub(crate) fn phase(&self) -> i32 {
@@ -318,7 +345,7 @@ impl GarageCamera {
                     self.sounds.extend(cue.attribute("sample").map(str::to_owned));
                     continue;
                 }
-                if !matches!(cue.name.as_str(), "setcamera" | "overlay") {
+                if !matches!(cue.name.as_str(), "setcamera" | "overlay" | "postfx") {
                     continue;
                 }
                 // Locate a cue inside this update, so both clocks agree when a
@@ -334,6 +361,15 @@ impl GarageCamera {
                     }
                 }
                 let started = play.started + hi;
+                if cue.name == "postfx" {
+                    self.travel_blur = TravelBlur {
+                        from: self.travel_blur.at(started),
+                        to: f32::from(cue.attribute("effect") == Some("feblur")),
+                        started,
+                        duration: cue.clock.duration.max(0.),
+                    };
+                    continue;
+                }
                 if cue.name == "overlay" {
                     if let Some(fade) = cue.attribute("fade") {
                         self.fade.advance_exact(started - fade_at);
@@ -411,18 +447,24 @@ pub(crate) fn prepare_preview(
     install: &Path,
     phase: i32,
 ) -> Result<(Route, GarageCamera), Box<dyn Error>> {
-    prepare(install, &grid_tools::read_database(install)?, phase, 1)
+    prepare(install, &grid_tools::read_database(install)?, None, phase, 1)
 }
 
 pub(crate) fn prepare(
     install: &Path,
     database: &Database,
+    career: Option<&Career>,
     phase: i32,
     zone: u8,
 ) -> Result<(Route, GarageCamera), Box<dyn Error>> {
     let route = route_for_phase(database, phase)?;
     let mut camera = GarageCamera::load(install, DATABASE, route.track_name(), zone)?;
     camera.phase = phase;
+    camera.team = Catalogue::from_database(database)
+        .map_err(Box::<dyn Error>::from)
+        .and_then(|catalogue| crate::garage_cars::Team::load(install, &catalogue, career))
+        .inspect_err(|error| eprintln!("garage cars unavailable: {error}"))
+        .ok();
     Ok((route, camera))
 }
 
@@ -432,12 +474,12 @@ pub(crate) fn prepare_race_day(
     install: &Path,
     data: &Path,
 ) -> Result<(Route, GarageCamera), Box<dyn Error>> {
-    let phase = if let Ok(career) = grid_tools::career::save::load(&data.join(crate::career_screen::SAVE)) {
-        career_phase(&career, &Catalogue::load(install)?)
-    } else {
-        1
+    let career = grid_tools::career::save::load(&data.join(crate::career_screen::SAVE)).ok();
+    let phase = match &career {
+        Some(career) => career_phase(career, &Catalogue::load(install)?),
+        None => 1,
     };
-    let (route, mut camera) = prepare(install, &grid_tools::read_database(install)?, phase, 1)?;
+    let (route, mut camera) = prepare(install, &grid_tools::read_database(install)?, career.as_ref(), phase, 1)?;
     if !camera.set_screen_camera("_sub") {
         return Err("Race Day garage has no authored sub-camera or blend".into());
     }
@@ -486,6 +528,16 @@ fn preview_keys(keys: Res<ButtonInput<KeyCode>>, mut garage: ResMut<GarageCamera
     }
 }
 
+/// The vertical view the original draws a front-end camera with (0x48F080):
+/// 0.954 of the authored one and, on screens wider than 14:9, no wider than
+/// 14:9 shows, up to 2:1. Its safe-area factor 0.9 / (1 - 0.1) is one.
+fn screen_fov(authored: f32, aspect: f32) -> f32 {
+    const NARROWING: f32 = 0.954;
+    const WIDEST: f32 = 14. / 9.;
+    let scale = NARROWING * (WIDEST / aspect.min(2.)).min(1.);
+    2. * ((authored * 0.5).tan() * scale).atan()
+}
+
 fn update_camera(
     mut commands: Commands,
     time: Res<Time>,
@@ -504,7 +556,7 @@ fn update_camera(
     for (camera, mut transform, mut projection) in &mut viewer {
         *transform = pose.transform();
         if let Projection::Perspective(lens) = &mut *projection {
-            lens.fov = pose.fov;
+            lens.fov = screen_fov(pose.fov, lens.aspect_ratio);
         }
         if let Ok(mut colour) = overlays.single_mut() {
             colour.0 = Color::srgba(0., 0., 0., alpha);
@@ -522,6 +574,25 @@ fn update_camera(
 mod tests {
     use super::*;
     use std::{path::PathBuf, time::Duration};
+
+    #[test]
+    fn wide_screens_keep_the_horizontal_view_of_14_to_9() {
+        let size = |aspect| (30f32.to_radians()).tan() / (screen_fov(60f32.to_radians(), aspect) * 0.5).tan();
+        // Read off the original at 1280x1024 and 2560x1440: about 1.05 and 1.2.
+        assert!((size(5. / 4.) - 1.0482).abs() < 1e-3);
+        assert!((size(16. / 9.) - 1.1980).abs() < 1e-3);
+        assert_eq!(size(14. / 9.), size(1.));
+        assert_eq!(size(2.), size(21. / 9.));
+    }
+
+    #[test]
+    fn the_travel_blur_fades_from_where_it_stood() {
+        let fade = TravelBlur { from: 1., to: 0., started: 2., duration: 0.3 };
+        assert_eq!(fade.at(1.), 1.);
+        assert!((fade.at(2.15) - 0.5).abs() < 1e-5);
+        assert_eq!(fade.at(9.), 0.);
+        assert_eq!(TravelBlur { from: 0., to: 1., started: 5., duration: 0. }.at(5.), 1.);
+    }
 
     fn near(a: Pose, b: Pose) {
         assert!(
@@ -593,6 +664,7 @@ mod tests {
                 let quarter = camera.cameras["zone_01-02"].sample(0.296875);
                 assert!(camera.enter_zone(2, false));
                 near(camera.advance(0.25), main.blend(quarter, 0.5));
+                assert_eq!(camera.travel_blur(), 1.);
                 let halfway = camera.cameras["zone_01-02"].sample(0.625);
                 near(camera.advance(0.25), halfway);
                 assert!(camera.playback.is_some());
@@ -602,6 +674,7 @@ mod tests {
                 assert!(camera.set_screen_camera("_sub"));
                 let sub = camera.cameras["zone_02_sub"].sample(1.);
                 near(camera.advance(1.5), career.blend(sub, 0.625));
+                assert_eq!(camera.travel_blur(), 0.);
                 near(camera.advance(1.5), sub);
                 assert!(camera.enter_zone(1, false));
                 let quarter = camera.cameras["zone_01-02"].sample(0.703125);
@@ -682,7 +755,7 @@ mod tests {
             else {
                 panic!("perspective")
             };
-            assert!((lens.fov - pose.fov).abs() < 0.0001);
+            assert!((lens.fov - screen_fov(pose.fov, lens.aspect_ratio)).abs() < 0.0001);
         };
         check(&app, main);
         press(&mut app, KeyCode::Digit2);

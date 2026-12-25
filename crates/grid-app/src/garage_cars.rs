@@ -1,0 +1,141 @@
+//! The cars in the garage behind the menus: the player's team car on the
+//! grid's first slot and the team-mate's on the second, where the garage has
+//! one (docs/GARAGE_WORLD.md).
+use super::*;
+use grid_formats::car_decals::Number;
+use grid_tools::career::{Career, TeamLivery, data::Catalogue};
+
+/// The model index of the team-mate's car; the player's is 0.
+const MATE: usize = 1;
+
+/// The team as the garage shows it.
+#[derive(Clone, Debug)]
+pub(crate) struct Team {
+    pub(crate) car: CarModel,
+    design: team_livery::Design,
+    /// The player's number and the team-mate's.
+    numbers: [Number; 2],
+}
+
+impl Team {
+    /// The newest car of `career` in the team's livery. Before the player has
+    /// a team: the career's first car (`career_global_settings`) in the livery
+    /// of a new profile.
+    pub(crate) fn load(root: &Path, catalogue: &Catalogue, career: Option<&Career>) -> Result<Self, Box<dyn std::error::Error>> {
+        let owned = career.and_then(|career| career.cars.last()).map(|car| car.vehicle_id);
+        let vehicle = owned
+            .and_then(|id| catalogue.vehicles.get(&id))
+            .or_else(|| catalogue.vehicles.get(&catalogue.initial_vehicle_id))
+            .ok_or("the career's first car is not in the database")?;
+        let livery = match career.and_then(|career| career.team_livery) {
+            Some(livery) => livery,
+            None => {
+                let xml = read(&root.join("frontend/persistentdataupdate.xml"))?;
+                let new = grid_formats::default_livery::read(std::str::from_utf8(&xml)?)?;
+                TeamLivery { pattern: new.pattern, colours: new.colours, number: new.number }
+            }
+        };
+        let choices = &catalogue.livery_choices;
+        Ok(Self {
+            car: CarModel::new(&vehicle.stem)?,
+            design: team_livery::Design::from_choice(choices, livery).ok_or("the team livery is not in the database")?,
+            numbers: numbers(&choices.numbers, livery.number)?,
+        })
+    }
+
+    /// Paints the player's car, already in `car`, in the team's livery.
+    pub(crate) fn paint_player(&self, root: &Path, car: &mut Car) -> Result<(), Box<dyn std::error::Error>> {
+        self.paint(root, car, 0)
+    }
+
+    /// Parks the team-mate's car on the garage's second slot, if it has one.
+    /// Only the model is registered: `car_model` lists the cars that race.
+    pub(crate) fn park_mate(
+        &self,
+        root: &Path,
+        route: &Route,
+        lod: &str,
+        car: &mut Car,
+        field: &mut Field,
+    ) -> Result<bool, Box<dyn std::error::Error>> {
+        if grid_slot(root, route, "slot_01").is_err() {
+            return Ok(false);
+        }
+        let slot = parked(root, route, &self.car, "slot_01")?;
+        append_car(root, lod, car, slot, &self.car, MATE, None)?;
+        field.models.push(self.car.clone());
+        self.paint(root, car, MATE)?;
+        Ok(true)
+    }
+
+    fn paint(&self, root: &Path, car: &mut Car, m: usize) -> Result<(), Box<dyn std::error::Error>> {
+        let prefix = model_prefix(m);
+        let mut textures = team_livery::load(root, &self.car, &prefix, &self.design)?;
+        let body = textures.get_mut(&format!("{prefix}{}", self.car.texture("main"))).ok_or("the team livery has no body")?;
+        *body = car_numbers::prepared(root, &self.car, body, self.numbers[m])?;
+        car.textures.extend(textures);
+        Ok(())
+    }
+}
+
+/// Where a car stands on a slot: 0x915270's mode 2, the middle of its hull on
+/// the middle of the slot's rectangle, at the marker's height
+/// (docs/START_FORMATION.md section 2). A race's cars line up by their fronts.
+pub(crate) fn parked(root: &Path, route: &Route, car: &CarModel, slot: &str) -> Result<Mat4, Box<dyn std::error::Error>> {
+    let mut place = grid_slot(root, route, slot)?;
+    let hull = grid_formats::car_collision::read(&grid_formats::binxml::read(&read(&root.join(car.file(".ned")))?)?)?;
+    let grids = read(&root.join(route.file("grids.pssg")))?;
+    let marker = grid_formats::grid::read_slot(&pssg::read_tree(&grids)?, slot.as_bytes(), route.subroute())?;
+    let middle = place.transform_vector3(Vec3::Z * (hull.bounds.max[2] + hull.bounds.min[2]) / 2.);
+    let [x, _, z] = marker.center;
+    (place.w_axis.x, place.w_axis.z) = (x - middle.x, z - middle.z);
+    println!("garage_car slot={slot} hull={:?} at={:?}", [hull.bounds.min[2], hull.bounds.max[2]], place.w_axis.truncate().to_array());
+    Ok(place)
+}
+
+/// The team's number and the next one of the table: the original's garages
+/// show 07 and 08 on a new profile.
+fn numbers(table: &[(i32, String)], id: i32) -> Result<[Number; 2], Box<dyn std::error::Error>> {
+    let at = table.iter().position(|n| n.0 == id).ok_or("the team's number is not in the database")?;
+    let number = |i: usize| Number::parse(&table[i % table.len()].1).map_err(Box::<dyn std::error::Error>::from);
+    Ok([number(at)?, number(at + 1)?])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn a_parked_car_stands_in_the_middle_of_its_slot() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let car = CarModel::new("bos").unwrap();
+        for (phase, slot, middle) in [(1, "slot_00", 0.37265), (3, "slot_01", 2.12411), (4, "slot_01", 2.03815)] {
+            let (route, _) = garage_world::prepare_preview(&root, phase).unwrap();
+            let ned = read(&root.join(car.file(".ned"))).unwrap();
+            let hull = grid_formats::car_collision::read(&grid_formats::binxml::read(&ned).unwrap()).unwrap();
+            let place = parked(&root, &route, &car, slot).unwrap();
+            let [rear, front] = [hull.bounds.min[2], hull.bounds.max[2]].map(|z| place.transform_point3(Vec3::Z * z));
+            assert!(((rear.x + front.x) / 2. - middle).abs() < 1e-3, "{phase} {slot} {rear:?} {front:?}");
+        }
+    }
+
+    #[test]
+    fn the_team_mate_takes_the_next_number() {
+        let table = vec![(11, "00".to_owned()), (18, "07".to_owned()), (19, "08".to_owned())];
+        let parse = |text| Number::parse(text).unwrap();
+        assert_eq!(numbers(&table, 18).unwrap(), [parse("07"), parse("08")]);
+        assert_eq!(numbers(&table, 19).unwrap(), [parse("08"), parse("00")], "the last wraps to the first");
+        assert!(numbers(&table, 5).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn a_new_profile_shows_the_first_car_in_the_default_livery() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let team = Team::load(&root, &Catalogue::load(&root).unwrap(), None).unwrap();
+        assert_eq!(team.car.stem(), "bos");
+        assert_eq!(team.design.write(), "blank.pssg,d99126,2a2a2a,fcfcfc");
+        assert_eq!(team.numbers, [Number::parse("07").unwrap(), Number::parse("08").unwrap()]);
+    }
+}

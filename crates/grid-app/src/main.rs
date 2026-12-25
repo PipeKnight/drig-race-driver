@@ -141,6 +141,7 @@ mod loading_stats;
 mod camera_noise;
 mod camera_spring;
 mod fe_world;
+mod garage_cars;
 mod garage_menu;
 mod garage_sound;
 mod garage_world;
@@ -809,6 +810,12 @@ fn scene_app(
         }
         println!("{}", event.log_line());
     }
+    // A garage shows the player's team car on its first grid slot.
+    let garage_team = garage_camera.as_ref().and_then(|garage| garage.team.clone());
+    let garage_car = garage_team.is_some();
+    if let Some(team) = &garage_team {
+        player_car = team.car.clone();
+    }
     let player_livery = choose_player_livery(&root, &player_car, wanted_livery);
     let hero = car_load::hero_livery(&player_car);
     let use_hero = wanted_hero_livery && grid_formats::game_fs::is_file(root.join(&hero));
@@ -857,7 +864,8 @@ fn scene_app(
     if automatic_aa && ordinary_picture && !mobile::enabled() && graphics::native_aa_available() {
         graphics.anti_aliasing = graphics::NativeAaMode::Dlaa as u8;
     }
-    graphics.select_grade(grade_choice, playable_race);
+    graphics.garage = garage_camera.is_some();
+    graphics.select_grade(grade_choice, playable_race || graphics.garage);
     let display_research = research_without_grade || graphics.track_grade;
     let ordinary_display_preferences = graphics::ordinary_display_context(
         drive, output.is_some(), drive_ticks.is_some(), headless, collision, display_research);
@@ -1726,6 +1734,8 @@ fn scene_app(
         Some(Mat4::from_cols_array(&driving.runtime.pose()))
     } else if let Some(fixture) = &parity_pose {
         Some(fixture.vehicle)
+    } else if let Some(team) = &garage_team {
+        Some(garage_cars::parked(&root, &route, &team.car, "slot_00")?)
     } else if reference || start_view {
         Some(grid_slot(&root, &route, "slot_00")?)
     } else {
@@ -1753,7 +1763,7 @@ fn scene_app(
             if i + 1 >= race_cars { return format!("{}_user", model.stem()); }
             format!("{}_{index:02}", model.stem())
         })).collect();
-    if reference {
+    if reference || garage_car {
         let model = if let Some(driving) = &driving {
             model_offset(&driving.runtime)
         } else {
@@ -1805,7 +1815,7 @@ fn scene_app(
                 Ok(p) => exterior_drivers = p,
                 Err(error) => eprintln!("exterior drivers skipped: {error}"),
             }
-        } else {
+        } else if !garage_car {
             let suit = match suit::read(&root, &[focus_suit]) {
                 Ok(suits) => suits.into_iter().next().flatten(),
                 Err(error) => {
@@ -1891,7 +1901,7 @@ fn scene_app(
             None
         })
     });
-    if !use_hero && (reference || !car.track) {
+    if !use_hero && (reference || garage_car || !car.track) {
         livery_origins[0] = car_load::LiveryOrigin::installed(
             &root, &player_car, car.track.then_some(0), player_livery, &car.textures,
         );
@@ -1915,6 +1925,16 @@ fn scene_app(
                 println!("team_livery_applied cars={painted}");
             }
             Err(error) => eprintln!("team livery skipped: {error}"),
+        }
+    }
+    if let Some(team) = &garage_team {
+        if let Err(error) = team.paint_player(&root, &mut car) {
+            eprintln!("garage team livery skipped: {error}");
+        }
+        livery_origins[0] = None;
+        match team.park_mate(&root, &route, &lod, &mut car, &mut field) {
+            Ok(mate) => println!("garage_cars car={} team_mate={mate}", team.car.stem()),
+            Err(error) => eprintln!("garage team-mate's car skipped: {error}"),
         }
     }
     // The owned car's carried dirt starts each run of the race (0x5F87A0 →
@@ -2453,7 +2473,7 @@ fn scene_app(
         car_reflections_level,
         anchor,
         track_cube,
-        reference,
+        reference || garage_car,
         drive,
         track,
         collision,
