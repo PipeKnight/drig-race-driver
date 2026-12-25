@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1837](F1837.md) | 2026-12-25 | Playable build of 61fd049b4 |
 | [F1836](F1836.md) | 2026-12-25 | Faster race loading: livery background fill by border blocks, SHA-256 with CPU instructions |
 | [F1835](F1835.md) | 2026-12-25 | Sun shadow lists in one pass, half the work |
 | [F1834](F1834.md) | 2026-12-25 | Phone main thread: a cheaper simulation tick, and no work for effects that are off |

@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1837](log/F1837.md) | 2026-12-25 | Playable build of 61fd049b4 |
 | [F1836](log/F1836.md) | 2026-12-25 | Faster race loading: livery background fill by border blocks, SHA-256 with CPU instructions |
 | [F1835](log/F1835.md) | 2026-12-25 | Sun shadow lists in one pass, half the work |
 | [F1834](log/F1834.md) | 2026-12-25 | Phone main thread: a cheaper simulation tick, and no work for effects that are off |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1780](log/F1780.md) | 2026-12-24 | Render-thread profile closes row 480; lamp marking per-vertex projection rejected |
 | [F1779](log/F1779.md) | 2026-12-24 | Release comparison v0.1.3 against the v0.1.4 candidate and crowd layers on the owner's PC |
 | [F1778](log/F1778.md) | 2026-12-24 | A hull point without a face no longer takes a car out of the race |
-| [F1777](log/F1777.md) | 2026-12-24 | Race HUD margins count from the screen edge |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
