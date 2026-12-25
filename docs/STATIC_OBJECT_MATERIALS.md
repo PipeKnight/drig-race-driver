@@ -910,6 +910,46 @@ supplies its own scale. This is a defensive case: none of the 400
 local fixed pairs above demonstrated conflicting specular masks for
 one diffuse image within a library.
 
+### Scenery that fell back to the engine's material
+
+`mapped_ornament` gives a scenery material the original's lighting only when it knows the
+material's shader group. Every other object material kept Bevy's own material, which adds a
+physically based highlight and a stronger sun. On distant pale walls that reads as a glow: the
+owner reported a round tower behind the San Francisco start.
+
+A census of the `objects.pssg` of all 15 race tracks, and the disassembled pixel programs, gave:
+
+| Group | Materials | Tracks | What its program does |
+|---|---:|---:|---|
+| `object_lod.fx` | 482 | 11 | `object_simple` with its specular lobe, fixed fill, no reflection. Its fill also has the factor `backlightColour.w`, which is 1 in a recorded San Francisco race |
+| `object_projected.fx` | 122 | 8 | the same without the specular lobe; `horizon_*` buildings |
+| `object_animated_ripple.fx` | 58 | 5 | specular lobe, fill not scaled by `fixedao_scale`; bunting and banners |
+| `object_catseyes.fx` | 37 | 1 (Haruna) | `object_simple` with a reflection, plus 0.15 of the emissive map unlit |
+| `object_emissive_ripple.fx` | 4 | 1 (Shibuya) | the night-emissive program with full fill; `EmissiveTime` is 3 |
+| `object_simple_mesh.fx` with an `EnvironmentColour` | 63 | 12 | the program never reads that colour, so it is no reason to refuse the material |
+| `object_barrier.fx` with an `EnvironmentColour` | 17 with the bent section | 5 | the same |
+
+All of them now take the shared path (`PlainFill`, `EmissiveProgram::Catseyes` and
+`unread_environment` in `mapped_ornament.rs`). Three smaller corrections came out of the same
+comparison:
+
+- Every program that reads the reflection cube doubles the lobe above half mask. The port did so
+  only for glass and the two simple programs; the emissive, night-emissive and normal-mapped ones
+  reflected half as much as they should.
+- `object_simple_emissive` materials without an occlusion map (start-light boards, Milan's
+  balloons, Shibuya's lit cones) use the fixed fill.
+- Under the running clock of Le Mans, barriers and reflectors without an occlusion map take the
+  ordinary fixed-fill path. Before, the clock mode refused them.
+
+`every_scenery_group_has_its_program` reads all tracks and fails on a scenery material without a
+program. Cloth, light shafts, the laser and the animated signs have materials of their own.
+`object_simple_tint.fx` (one Milan Armco material) has no group in the shaderpack. At run time
+`mapped_ornament refused=N ...` names what still keeps the engine's material.
+`GRID_PLAIN_SCENERY=legacy` restores the old selection for matched pictures.
+
+Left out: the forced-night routes of Haruna, which skip all of these programs; Le Mans barriers
+whose maps are in another bank; and the headlights' share of the cat's eyes map.
+
 ### Broken sections run the same pixel programs (row 671)
 
 A tyre wall, an Armco section or a foam post breaks into rigid pieces and one

@@ -513,6 +513,12 @@ fn fragment(
         environment = terms.environment.rgb * sample * reflectivity * probe_weight;
     }
 #endif
+#ifndef GRID_ANIMATED_ATLAS
+    if static_emissive {
+        // Cat's eyes add only a share of their map unlit.
+        emission *= terms.night.x;
+    }
+#endif
     let colour = diffuse * (irradiance + projected) + highlight + environment + emission;
     let range = length(receiver.world_position.xyz - view.world_position.xyz);
     let fog = saturate((range - 30.) * terms.controls.x) * terms.fog.w;

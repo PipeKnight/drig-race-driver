@@ -53,6 +53,9 @@ enum EmissiveProgram {
     SimpleAo,
     SimpleFixed,
     Lod,
+    /// `object_catseyes`: fixed fill, and only 0.15 of the map is added
+    /// unlit. The headlights' share of the map (`CatseyesPower`) is not drawn.
+    Catseyes,
 }
 
 impl EmissiveProgram {
@@ -62,9 +65,44 @@ impl EmissiveProgram {
             b"object_simple_emissive_instanced.fx" => Some(Self::SimpleFixed),
             b"object_lod_emissive.fx" | b"object_lod_emissive_scenery.fx"
             | b"object_lod_emissive_instanced.fx" => Some(Self::Lod),
+            b"object_catseyes.fx" | b"object_catseyes_instanced.fx" => Some(Self::Catseyes),
             _ => None,
         }
     }
+
+    /// Share of the emissive map the program adds to the lit colour.
+    fn gain(self) -> f32 {
+        if self == Self::Catseyes { 0.15 } else { 1. }
+    }
+}
+
+/// Groups that run `object_simple`'s lighting without its reflection, by what
+/// scales their sky and back light (docs/STATIC_OBJECT_MATERIALS.md,
+/// "Scenery that fell back to the engine's material").
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PlainFill {
+    /// `fixedao_scale`: the far levels of buildings and the horizon props.
+    Fixed,
+    /// Nothing: bunting and banners that wave in the wind.
+    Full,
+}
+
+impl PlainFill {
+    fn for_group(group: &[u8]) -> Option<Self> {
+        match group {
+            b"object_lod.fx" | b"object_lod_scenery.fx" | b"object_lod_instanced.fx"
+            | b"object_projected.fx" | b"object_projected_instanced.fx" => Some(Self::Fixed),
+            b"object_animated_ripple.fx" | b"object_animated_ripple_instanced.fx"
+            | b"object_ripple_no_specular.fx" | b"object_ripple_no_specular_instanced.fx" => Some(Self::Full),
+            _ => None,
+        }
+    }
+}
+
+/// Diagnostics: `GRID_PLAIN_SCENERY=legacy` keeps the engine's own material
+/// where it was drawn before these groups were admitted (matched pictures).
+fn legacy_plain_scenery() -> bool {
+    crate::dev::var("GRID_PLAIN_SCENERY").as_deref() == Ok("legacy")
 }
 
 #[derive(Default)]
@@ -82,6 +120,10 @@ pub(crate) struct Maps {
     barrier_diffuse: Option<String>,
     environment: [f32; 3],
     emissive_program: Option<EmissiveProgram>,
+    plain_fill: Option<PlainFill>,
+    /// Reflection mask of a scene pair whose map is in the route's own bank,
+    /// for the clock-driven path, which does not use the pair.
+    clocked_specular: Option<String>,
     packed_emissive_group: Option<String>,
     ripple_power: Option<f32>,
     night_power: Option<f32>,
@@ -109,6 +151,7 @@ pub(crate) fn read_maps(tree: &pssg::Tree<'_>) -> grid_formats::Result<BTreeMap<
         .as_deref() == Ok("legacy-reflective-ao");
     let legacy_glass = crate::dev::var("GRID_ORDINARY_SCENERY_GLASS")
         .as_deref() == Ok("legacy");
+    let legacy_plain = legacy_plain_scenery();
     let mut mapped: BTreeMap<_, Maps> = material::read_constants(tree)?
         .into_iter()
         .filter_map(|record| {
@@ -131,7 +174,9 @@ pub(crate) fn read_maps(tree: &pssg::Tree<'_>) -> grid_formats::Result<BTreeMap<
             let mesh_coverage = group == b"object_simple_mesh.fx";
             let barrier = group == b"object_barrier.fx";
             let glass = !legacy_glass && group == b"glass_simple.fx";
-            let emissive_program = EmissiveProgram::for_group(group);
+            let emissive_program = EmissiveProgram::for_group(group)
+                .filter(|program| !legacy_plain || *program != EmissiveProgram::Catseyes);
+            let plain_fill = PlainFill::for_group(group).filter(|_| !legacy_plain);
             let ripple = matches!(
                 group, b"object_emissive_ripple.fx" | b"object_emissive_ripple_instanced.fx"
             );
@@ -143,10 +188,16 @@ pub(crate) fn read_maps(tree: &pssg::Tree<'_>) -> grid_formats::Result<BTreeMap<
                 | b"object_simple_ao.fx"
                 | b"object_barrier.fx"
                 | b"object_simple_night_emissive.fx" => false,
-                _ if emissive_program.is_some() || ripple => false,
+                _ if emissive_program.is_some() || ripple || plain_fill.is_some() => false,
                 _ => return None,
             };
-            let environment = if mapped || emissive_program == Some(EmissiveProgram::Lod) {
+            // Materials of these groups can carry an EnvironmentColour, but
+            // their pixel programs do not read it (rows 697 and 690).
+            let unread_environment = emissive_program == Some(EmissiveProgram::Lod)
+                || plain_fill.is_some()
+                || (!legacy_plain && (barrier || mesh_coverage))
+                || (legacy_plain && mapped);
+            let environment = if unread_environment {
                 [0.; 3]
             } else {
                 let rgb = record
@@ -186,7 +237,9 @@ pub(crate) fn read_maps(tree: &pssg::Tree<'_>) -> grid_formats::Result<BTreeMap<
             } else {
                 None
             };
-            let packed_emissive_group = (ripple || emissive_program.is_some()).then(|| {
+            // The probe's cheap pass of the cat's eyes is not ported.
+            let packed = ripple || emissive_program.is_some_and(|p| p != EmissiveProgram::Catseyes);
+            let packed_emissive_group = packed.then(|| {
                 std::str::from_utf8(group)
                     .expect("recognized ASCII source group")
                     .trim_end_matches(".fx")
@@ -208,6 +261,7 @@ pub(crate) fn read_maps(tree: &pssg::Tree<'_>) -> grid_formats::Result<BTreeMap<
                     barrier,
                     environment,
                     emissive_program,
+                    plain_fill,
                     packed_emissive_group,
                     ripple_power,
                     night_power,
@@ -253,21 +307,22 @@ pub(crate) fn read_maps(tree: &pssg::Tree<'_>) -> grid_formats::Result<BTreeMap<
             let field = match binding.sampler {
                 b"TDiffuseAlphaMap" if maps.barrier => &mut maps.barrier_diffuse,
                 b"TNormalMap" => &mut maps.normal,
-                b"TOcclusionMap" if !maps.glass && maps.night_power.is_none() && maps.ripple_power.is_none()
+                b"TOcclusionMap" if !maps.glass && maps.plain_fill.is_none() && maps.night_power.is_none() && maps.ripple_power.is_none()
                     && maps.emissive_program.is_none_or(|program| program == EmissiveProgram::SimpleAo) => &mut maps.ao,
-                b"TEmissiveMap" if maps.night_power.is_some() || maps.packed_emissive_group.is_some() => &mut maps.emission,
-                b"TSpecularMap" if maps.ripple_power.is_none() => &mut maps.specular,
+                b"TEmissiveMap" if maps.night_power.is_some() || maps.packed_emissive_group.is_some()
+                    || maps.emissive_program.is_some() => &mut maps.emission,
+                b"TSpecularMap" if maps.ripple_power.is_none() || !legacy_plain => &mut maps.specular,
                 _ => continue,
             };
             *field = Some(String::from_utf8_lossy(binding.texture).into_owned());
         }
     }
-    // Some boards bind only diffuse and emission. They have no UV1
-    // occlusion input, so use the fixed-fill emitter for those draws.
+    // Start-light boards, Milan's balloons and Shibuya's lit cones bind no
+    // occlusion map, so use the fixed-fill emitter for those draws.
     for maps in mapped.values_mut() {
         if maps.emissive_program == Some(EmissiveProgram::SimpleAo)
             && maps.ao.is_none()
-            && maps.emission.as_deref() == Some(crate::start_lights::BOARD_MAP)
+            && (!legacy_plain || maps.emission.as_deref() == Some(crate::start_lights::BOARD_MAP))
         {
             maps.emissive_program = Some(EmissiveProgram::SimpleFixed);
         }
@@ -276,14 +331,15 @@ pub(crate) fn read_maps(tree: &pssg::Tree<'_>) -> grid_formats::Result<BTreeMap<
     // Never pre-load just one half from the unmodified package.
     for maps in mapped.values_mut().filter(|m| m.scene_pair()) {
         maps.barrier_diffuse = None;
-        maps.specular = None;
+        maps.clocked_specular = maps.specular.take().filter(|_| !maps.bank.external());
     }
     Ok(mapped
         .into_iter()
         .filter(|(_, maps)| {
             (!maps.mapped || maps.normal.is_some())
                 && (!maps.reflective_simple() || maps.ao.is_some() || maps.fixed_reflector)
-                && (maps.packed_emissive_group.is_none() || maps.emission.is_some())
+                && ((maps.packed_emissive_group.is_none() && maps.emissive_program.is_none())
+                    || maps.emission.is_some())
                 && (maps.emissive_program != Some(EmissiveProgram::SimpleAo) || maps.ao.is_some())
         })
         .map(|(shader, maps)| (format!("objects/{}", String::from_utf8_lossy(shader)), maps))
@@ -976,6 +1032,7 @@ pub(crate) fn install(
         app.insert_resource(loading);
     }
     let mode = environment.mode();
+    let legacy_plain = legacy_plain_scenery();
     if mode == Mode::ForcedNight
         || mode == Mode::Timeline
             && !app
@@ -1009,11 +1066,14 @@ pub(crate) fn install(
     let expected: std::collections::BTreeSet<_> = maps
         .values()
         .filter(|maps| if maps.ripple_power.is_some() {
-            packed_emissive
+            packed_emissive || (mode == Mode::None && authored_emissive && !legacy_plain)
         } else {
             authored_emissive || maps.emissive_program.is_none()
         })
-        .flat_map(|maps| [&maps.normal, &maps.ao, &maps.specular, &maps.emission, &maps.barrier_diffuse])
+        .flat_map(|maps| [
+            &maps.normal, &maps.ao, &maps.specular, &maps.emission, &maps.barrier_diffuse,
+            if mode == Mode::None { &None } else { &maps.clocked_specular },
+        ])
         .filter_map(Option::as_deref)
         .collect();
     let mut loaded = BTreeMap::new();
@@ -1124,28 +1184,29 @@ pub(crate) fn install(
     let bindings: BTreeMap<_, _> = maps
         .iter()
         .filter_map(|(name, maps)| {
-            // The rigid cheap pass does not imply a main-view ripple
-            // program. Keep wind and the regular colour pass independent.
-            if maps.ripple_power.is_some() || (!maps.mapped && control.as_deref() == Ok("mapped")) {
+            // A waving emitter shows its map at EmissiveTime 3, which the
+            // original sets once (0x96E430), so only where no clock runs.
+            if maps.ripple_power.is_some() && (legacy_plain || !authored_emissive || mode != Mode::None) {
+                return None;
+            }
+            if !maps.mapped && control.as_deref() == Ok("mapped") {
+                return None;
+            }
+            // Under a running clock barriers and reflectors take the ordinary
+            // fixed-fill path: same formula, the maps in their original space.
+            let clocked = (maps.barrier || maps.fixed_reflector) && mode != Mode::None;
+            if clocked && (legacy_plain || maps.bank.external()) {
                 return None;
             }
             let lookup = |name: &Option<String>| loaded.get(name.as_ref()?).cloned();
             let normal = maps.mapped.then(|| lookup(&maps.normal)).flatten();
             let ao = (!maps.mesh_coverage).then(|| lookup(&maps.ao)).flatten();
-            let specular = lookup(&maps.specular);
+            let specular = lookup(if clocked && maps.fixed_reflector { &maps.clocked_specular } else { &maps.specular });
             let emission = lookup(&maps.emission);
             if maps.emissive_program.is_some() && (!authored_emissive || emission.is_none()) {
                 return None;
             }
-            // Only the fixed-light main pass uses the verified no-AO
-            // reflector. Keep clock-driven PBR inputs in their original space.
-            if maps.fixed_reflector && mode != Mode::None {
-                return None;
-            }
-            let encoded_diffuse = if maps.barrier {
-                if mode != Mode::None {
-                    return None;
-                }
+            let encoded_diffuse = if maps.barrier && !clocked {
                 if maps.scene_pair() {
                     if maps.environment != [0.; 3] || maps.ao.is_some() {
                         return None;
@@ -1159,7 +1220,7 @@ pub(crate) fn install(
             } else {
                 None
             };
-            if maps.night_power.is_some() && emission.is_none() {
+            if (maps.night_power.is_some() || maps.ripple_power.is_some()) && emission.is_none() {
                 return None;
             }
             if (maps.mapped && normal.is_none())
@@ -1172,21 +1233,28 @@ pub(crate) fn install(
             let probe = if maps.environment == [0.; 3] {
                 None
             } else {
-                if !maps.fixed_reflector {
+                if !maps.fixed_reflector || clocked {
                     specular.as_ref()?;
                 }
                 Some(cube.as_ref()?.clone())
             };
-            // Both simple programs double the lobe above half mask.
-            let environment_gain = if maps.glass || maps.reflective_simple() { 2. } else { 1. };
+            // Every program that reads the cube doubles the lobe above half mask.
+            let environment_gain = if legacy_plain && !maps.glass && !maps.reflective_simple() { 1. } else { 2. };
             light.environment = (Vec3::from_array(maps.environment) * environment_gain)
                 .extend(f32::from(probe.is_some()));
             if let Some(power) = maps.night_power {
                 light.night = Vec4::new(power, 0., 0., 1.);
-            } else if maps.emissive_program.is_some() {
-                light.night.w = -1.;
+            } else if let Some(power) = maps.ripple_power {
+                light.night = Vec4::new(power, 3., 0., 1.);
+            } else if let Some(program) = maps.emissive_program {
+                light.night = Vec4::new(program.gain(), 0., 0., -1.);
             }
-            light.night.z = if maps.fixed_reflector {
+            if maps.plain_fill == Some(PlainFill::Full) || maps.ripple_power.is_some() {
+                light.controls.z = 1.;
+            }
+            light.night.z = if clocked {
+                0.
+            } else if maps.fixed_reflector {
                 -2.
             } else if probe.is_some() && maps.reflective_simple() {
                 -1.
@@ -1195,7 +1263,7 @@ pub(crate) fn install(
             };
             // The authored barrier uses fixed fill and current screen lighting.
             // Other ornaments use one for a bound AO map and zero for fixed fill.
-            light.controls.w = if maps.barrier { -1. } else { f32::from(ao.is_some()) };
+            light.controls.w = if maps.barrier && !clocked { -1. } else { f32::from(ao.is_some()) };
             light.lobe.w = f32::from(specular.is_some());
             let cheap_program = if maps.cheap_ambient.is_some() {
                 CheapProgram::Ambient
@@ -1220,7 +1288,7 @@ pub(crate) fn install(
                     emission,
                     mesh_coverage: maps.mesh_coverage,
                     encoded_diffuse,
-                    scene_pair: maps.scene_pair(),
+                    scene_pair: maps.scene_pair() && !clocked,
                     cheap_program,
                     loading: loading.filter(|_| legacy_trial).unwrap_or_default(),
                     ambient_addend: maps.cheap_ambient.unwrap_or_default().extend(0.),
@@ -1234,6 +1302,15 @@ pub(crate) fn install(
         bindings.len(),
         maps.len()
     );
+    // These keep the engine's own material: a map is missing, or the clock
+    // cannot drive them.
+    let refused: Vec<_> = maps.iter()
+        .filter(|(name, maps)| maps.cheap_ambient.is_none() && !bindings.contains_key(*name))
+        .map(|(name, _)| name.trim_start_matches("objects/"))
+        .collect();
+    if !refused.is_empty() {
+        println!("mapped_ornament refused={} {}", refused.len(), refused.join(","));
+    }
     if bindings.is_empty() && route_cheap.is_empty() {
         return Ok(());
     }
@@ -1493,10 +1570,7 @@ fn bent_sections_are_lit_like_their_props() {
         for record in material::read_constants(&tree).unwrap() {
             if record.group.ends_with(b"_skin.fx") {
                 let name = format!("objects/{}", String::from_utf8_lossy(record.shader));
-                // A barrier that reflects has no port yet, standing or bent.
-                let reflects = record.group == b"object_barrier_skin.fx"
-                    && record.values[b"EnvironmentColour".as_slice()].iter().any(|v| *v != 0.);
-                assert!(reflects || maps.contains_key(&name), "{}: {name}", track.display());
+                assert!(maps.contains_key(&name), "{}: {name}", track.display());
                 sections += 1;
             }
         }
@@ -1504,12 +1578,53 @@ fn bent_sections_are_lit_like_their_props() {
     assert!(sections > 0);
 }
 
+/// Which scenery groups of all tracks still have no program
+/// of the original here. Cloth, light shafts, the laser and the animated signs
+/// have materials of their own; `object_simple_tint` has no group in the
+/// shaderpack.
+#[cfg(test)]
+#[test]
+#[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+fn every_scenery_group_has_its_program() {
+    let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+    let folders = |dir: std::path::PathBuf| std::fs::read_dir(dir).unwrap()
+        .map(|entry| entry.unwrap().path()).filter(|path| path.is_dir()).collect::<Vec<_>>();
+    let elsewhere: [&[u8]; 8] = [
+        b"cloth.fx", b"cloth_front.fx", b"cloth_back.fx", b"god_rays.fx", b"god_rays_single_sided.fx",
+        b"object_laser.fx", b"object_animated_emissive.fx", b"object_simple_tint.fx",
+    ];
+    let mut left = BTreeMap::<String, usize>::new();
+    let mut admitted = BTreeMap::<String, usize>::new();
+    for track in folders(root.join("tracks")).into_iter().flat_map(folders) {
+        // The garages have their own surfaces (mapped_ornament/garage.rs).
+        if track.parent().unwrap().ends_with("frontend") {
+            continue;
+        }
+        let Ok(bytes) = grid_formats::game_fs::read(track.join("objects.pssg")) else { continue };
+        let tree = pssg::read_tree(&bytes).unwrap();
+        let maps = read_maps(&tree).unwrap();
+        for record in material::read_constants(&tree).unwrap() {
+            let name = format!("objects/{}", String::from_utf8_lossy(record.shader));
+            let group = String::from_utf8_lossy(record.group).into_owned();
+            if maps.contains_key(&name) {
+                *admitted.entry(group).or_default() += 1;
+            } else if !elsewhere.contains(&record.group) {
+                *left.entry(format!("{} {group} {name}", track.file_name().unwrap().display())).or_default() += 1;
+            }
+        }
+    }
+    println!("admitted {admitted:?}");
+    assert!(left.is_empty(), "no program for {left:#?}");
+    assert_eq!((admitted["object_lod.fx"], admitted["object_projected.fx"]), (482, 122));
+}
+
 #[cfg(test)]
 #[test]
 #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
 fn packed_emission_requires_the_actual_maps_and_pass() {
     let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
-    for (track, ao, fixed, ripple) in [("japan/shibuya", 68, 19, 4), ("europe/le_mans", 11, 1, 0)] {
+    // Fixed: 19 boards and signs, and the lit cone without an occlusion map.
+    for (track, ao, fixed, ripple) in [("japan/shibuya", 68, 20, 4), ("europe/le_mans", 11, 1, 0)] {
         let dir = root.join("tracks").join(track);
         let bytes = grid_formats::game_fs::read(dir.join("objects.pssg")).unwrap();
         let maps = read_maps(&pssg::read_tree(&bytes).unwrap()).unwrap();
