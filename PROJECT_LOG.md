@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1818](log/F1818.md) | 2026-12-25 | Benchmark tool for anti-aliasing modes on Windows and macOS |
 | [F1817](log/F1817.md) | 2026-12-25 | The soak presses Reset Vehicle at random moments |
 | [F1816](log/F1816.md) | 2026-12-25 | Loading reads scene files and prepares the damage model faster |
 | [F1815](log/F1815.md) | 2026-12-25 | Rivals' tyre smoke at the start matches the original; staged mistakes triple it |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1761](log/F1761.md) | 2026-12-24 | Replayed drivers sit in their cars |
 | [F1760](log/F1760.md) | 2026-12-24 | Pro Touge leg boards from a settings file and Save and Exit between the runs |
 | [F1759](log/F1759.md) | 2026-12-24 | Touch controls, step 3: sensitivity, dead zone, left-handed layout and a layout editor |
-| [F1758](log/F1758.md) | 2026-12-24 | Rival mistakes follow the original's trigger order |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

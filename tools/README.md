@@ -584,6 +584,8 @@ description is the first header found. Rows with a single file are validators wi
 
 | Topic | What it checks | Files | Doc |
 |---|---|---|---|
+| aa_benchmark | Measure FPS per anti-aliasing mode and car reflection level on Windows, macOS and Linux and print the README table (docs/GRAPHICS_AA_BENCHMARK.md). | [aa_benchmark.py](aa_benchmark.py) | [GRAPHICS_AA_BENCHMARK](../docs/GRAPHICS_AA_BENCHMARK.md) |
+| aa_benchmark_scenes | (no header comment) | [aa_benchmark_scenes.json](aa_benchmark_scenes.json) |  |
 | aa_cost_ab | Anti-aliasing cost A/B: every AA technique on one dlaa-feature grid-app, as stage split, timing or shots (docs/GRAPHICS_AA_COST.md). | [aa_cost_ab.ps1](aa_cost_ab.ps1) | [GRAPHICS_AA_COST](../docs/GRAPHICS_AA_COST.md) |
 | aa_cost_summary | Summarise tools/aa_cost_ab.ps1 runs: per-pass GPU/CPU ms for stage-split runs, frame timing per cell otherwise. | [aa_cost_summary.py](aa_cost_summary.py) | [GRAPHICS_AA_COST](../docs/GRAPHICS_AA_COST.md) |
 | ai_loss_matrix | AI loss matrix: headless races over routes x cars x seeds in parallel, with every loss, stall and Recovery episode (rows 30, 31, 41). | [ai_loss_matrix.py](ai_loss_matrix.py) | [AI_DRIVER_PORT](../docs/AI_DRIVER_PORT.md) |
@@ -593,6 +595,7 @@ description is the first header found. Rows with a single file are validators wi
 | backlog_merge | Number new rows of docs/FIDELITY_BACKLOG.md at push time and resolve its rebase conflicts. | [backlog_merge.py](backlog_merge.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | backlog_merge_test | Self-test of tools/backlog_merge.py: row conflicts are merged or refused, new rows get their numbers. | [backlog_merge_test.py](backlog_merge_test.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | blink_detect | Blink detector for consecutive window frames: large on-screen regions whose brightness jumps for one or a few frames and returns (row 115). | [blink_detect.py](blink_detect.py) | [PIPELINE_WARMUP](../docs/PIPELINE_WARMUP.md) |
+| build_benchmark | Build the Windows program for tools/aa_benchmark.py: developer switches, DLAA and DLSS, runtime library beside it (docs/GRAPHICS_AA_BENCHMARK.md). | [build_benchmark.ps1](build_benchmark.ps1) | [GRAPHICS_AA_BENCHMARK](../docs/GRAPHICS_AA_BENCHMARK.md) |
 | build_dir_lib | Shared functions of prune_build_dirs.ps1 and cap_build_dirs.ps1: map checkouts to their cargo build dirs, measure a build dir and delete one safely. | [build_dir_lib.ps1](build_dir_lib.ps1) | [DISK_USAGE](../docs/DISK_USAGE.md) |
 | build_openal_backend_probe | Builds the 32-bit OpenAL backend probe (tools/probe_openal_backend.cpp) into local\audio\backend-probe-20261202\ (ignored); run the exe with that folder as its argument. | [build_openal_backend_probe.cmd](build_openal_backend_probe.cmd) | [AUDIO_RESEARCH](../docs/AUDIO_RESEARCH.md) |
 | cache_keepalive | Keep a waiting Claude Code session's prompt cache warm: sleep under the 1-hour TTL, then exit. | [cache_keepalive.py](cache_keepalive.py) | [CLAUDE_TOKEN_AUDIT](../docs/CLAUDE_TOKEN_AUDIT.md) |

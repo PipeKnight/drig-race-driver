@@ -118,6 +118,9 @@ information about real-time performance.
 
 ### RTX 4070 at 2560×1440
 
+`tools/aa_benchmark.py` now repeats this measurement on Windows, macOS and Linux:
+[method, builds and commands](GRAPHICS_AA_BENCHMARK.md).
+
 On 21 December 2026 I tested release build `f8ccf2c31` (executable SHA256 prefix
 `3f44e2d492ad`, features `dlaa,paint-specular`) on an Intel Core i7-12700 and
 GeForce RTX 4070 with 32 GB of system RAM, Windows 11 Pro build 26320,

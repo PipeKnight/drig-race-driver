@@ -678,6 +678,7 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [CLEARCOAT_PREPASS.md](CLEARCOAT_PREPASS.md) Clearcoat normal-prepass investigation — 19.1 pinned.
 - [CSP_GRAPHICS_RESEARCH_RU.md](CSP_GRAPHICS_RESEARCH_RU.md) Russian-language edition
 - [DYNAMIC_PROPS_RESEARCH.md](DYNAMIC_PROPS_RESEARCH.md) Dynamic and breakable trackside props (research) — Static research only: purchased Donington data (`route_0/objects.ens`, `objecttypes.pssg`, …
+- [GRAPHICS_AA_BENCHMARK.md](GRAPHICS_AA_BENCHMARK.md) Anti-aliasing benchmark on Windows, macOS and Linux — `tools/aa_benchmark.py` measures average FPS and 1% low for every anti-aliasing mode with Static and Original car …
 - [GRAPHICS_AA_COST.md](GRAPHICS_AA_COST.md) Anti-aliasing cost: SMAA against DLAA (row 420) — Row 420 asked why SMAA is slower than DLAA at the same resolution.
 - [GRAPHICS_ADVANCED_RENDERING.md](GRAPHICS_ADVANCED_RENDERING.md) DLSS, ray tracing and path tracing roadmap — Implementation stages for temporal upscaling, hybrid ray-traced reflections and a path-traced reference renderer.
 - [GRAPHICS_ARCHITECTURE.md](GRAPHICS_ARCHITECTURE.md) Rendering architecture and frame pacing — Keep scene data resident for as long as it stays valid, and measure each change through to the display.

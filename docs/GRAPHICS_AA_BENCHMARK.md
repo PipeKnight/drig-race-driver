@@ -1,0 +1,116 @@
+# Anti-aliasing benchmark on Windows, macOS and Linux
+
+`tools/aa_benchmark.py` measures average FPS and 1% low for every anti-aliasing mode with Static and
+Original car reflections, and prints the table of the README. It needs only Python 3.9 or newer and the
+installed game. Scenes, modes and sizes are data: `tools/aa_benchmark_scenes.json`.
+
+## Method
+
+- Four scenes drive a fixed script in the game's own window: Donington Park (autopilot, 1800 ticks),
+  Detroit derby with fence and smoke (720), Shibuya with a sliding BMW and smoke (900), and the last one
+  again as a repeat (it names the default shutter and grade explicitly).
+- Every combination runs twice, the second pass in opposite order. `--quick` runs one pass.
+- Settings: Enhanced graphics, VSync and frame pacing off, no sound, no frame capture, a fresh data folder per run.
+- The game logs every frame (`GRID_PRESENT_TRACE=1`). The first two one-second windows of a drive are left
+  out. Only ticks that all runs of a scene have measured count.
+- Average FPS is 1000 / mean frame time in ms. 1% low is the same for the slowest 1% of the frames
+  (rounded up). Both passes are pooled; the largest gap between the passes is printed.
+- All runs of a scene must end with the same car position and velocity. Otherwise the scene fails.
+- A run is thrown away and repeated, three times at most, when the window lost the focus or has the wrong
+  size, when a compiler or another copy of the game was running, when the processor (above 15 %) or an
+  NVIDIA card (above 20 %) was busy before the start, or when other programs used more than 10 % of the
+  processor on average during the drive (`others_cpu` in `summary.json`). On a Mac also on battery or in
+  Low Power Mode. Work of other programs on the graphics card during a drive is not measured.
+- When the average FPS of the two passes differs by more than 3 %, both passes of that combination are
+  measured again, once. If they still differ, the run ends with `DISTURBED, do not publish`.
+- A mode that did not really run (DLSS missing, MetalFX fell back, another reflection level) fails the scene.
+- A smoke scene without tyre smoke fails, and so does a drive that ends early. The tool names the reason:
+  the car is out of the race, it stands still, or the game was too slow.
+
+The intervals contain the cost of the trace and say nothing about display latency.
+
+## Scene changes
+
+- 25 December 2026, both Shibuya scenes: steering -0.075 became -0.058. On main `0c0a97c52` the BMW at
+  -0.075 hits a wall at tick 600, loses its rear wheel and is out of the race at tick 604 of 900. On
+  21 December the same hit had left that wheel at 0.81 of 1.0 damage. At -0.058 the car grazes the wall
+  with a visible dent and smoking tyres, and reaches tick 900; so does every tested value from -0.050 to -0.068. The Shibuya
+  figures of 21 December show another drive and cannot be compared with later ones.
+
+## Modes
+
+| System | Mode | 3D view at 2560x1440 | Settings |
+| --- | --- | --- | --- |
+| all | SMAA | 2560x1440 | `--aa smaa`, `render_height = native` |
+| Windows, Linux | DLAA | 2560x1440 | `--aa dlaa` |
+| Windows, Linux | DLSS Quality | 1707x960 | `--aa dlss-quality` |
+| macOS | MetalFX Spatial | 1707x960 | `metalfx = spatial`, `render_height = 960` |
+| macOS | MetalFX Temporal | 1707x960 | `metalfx = temporal`, `render_height = 960` |
+| macOS, second size only | MetalFX Temporal, Auto height | changes while driving | `metalfx = temporal`, `render_height = auto` |
+
+MetalFX has no fixed quality steps in DRIG: the player sets the height of the 3D view
+([SETTINGS.md](SETTINGS.md)). Two thirds is the scale of DLSS Quality, so these columns compare best.
+Auto with Temporal is what a new Mac player gets; its 3D view moves between 945 and 1440 rows with the
+frame time, and `summary.json` holds the mean (`mean_rows`). It shows what the player sees, not the cost
+of a fixed amount of work. A new Mac player also gets Static reflections and VSync with pacing.
+DLSS exists only on NVIDIA cards.
+
+## Sizes
+
+- `1440p`: 2560x1440 real pixels everywhere. `--resolution` asks for points, so a Retina Mac opens a
+  1280x720 point window, which fits every MacBook screen. The tool reads the display's scale from the
+  game's log and corrects the request, also on a scaled Windows desktop.
+- `mac-default`: 2560x1600 real pixels, DRIG's default 1280x800 point window on a Retina display.
+- `--size WIDTHxHEIGHT` takes any other size in real pixels.
+
+Native rendering on a Mac filters the daylight every frame, while MetalFX reuses it (backlog row 618), so
+SMAA costs more there than the pixel count alone explains.
+
+## Build
+
+The program needs the default features: `dev-tools` has the trace, the scripted drive and the other
+switches. A player build (`--no-default-features`, every published release) has none of them, and the tool says so.
+
+**Windows**, with the DLSS SDK configured in `local/dlaa/desktop-dlaa.json`
+([GRAPHICS_DLSS_QUALITY.md](GRAPHICS_DLSS_QUALITY.md)):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_benchmark.ps1
+```
+
+It builds with `--features dlaa,paint-specular`, copies the program and `nvngx_dlss.dll` to
+`local\aa-benchmark\bin-<revision>` and prints the command for the measurement. Without the SDK build
+plain `cargo build --release -p grid-app --bin grid-app` and measure `--mode smaa`.
+
+**macOS** (prerequisites in [MACOS.md](MACOS.md): Xcode Command Line Tools, CMake, Rust 1.99.0):
+
+```sh
+cargo build --release --locked -p grid-app --bin grid-app
+```
+
+## Run
+
+```sh
+python3 tools/aa_benchmark.py --game-root "/path/to/Grid" --dry-run   # commands and expected minutes
+python3 tools/aa_benchmark.py --game-root "/path/to/Grid"
+```
+
+The program defaults to `target/release/grid-app`; `--exe` names another one. The private Mac app has the
+game in `/Applications/DRIG.app/Contents/Resources/Grid`.
+
+- Expected time: Windows 48 runs, about 27 minutes. A Mac runs both sizes: 112 runs, about 90 minutes;
+  `--size 1440p` alone about 38, and `--quick` halves each. These are estimates until the first run on a Mac.
+- Nobody may use the machine meanwhile. Charger in, Low Power Mode off, no other programs.
+- The tool brings the window to the front. If the system refuses, it asks for one click on the game window.
+- Ctrl+C stops it. The same command goes on where it stopped; finished runs are kept. Another program,
+  scene file or number of passes needs another `--out`.
+- Results: `local/aa-benchmark/<start of the program's hash>/`: `table-<size>.md`, `summary.json`
+  (machine, system, graphics driver, tick ranges, both passes) and per run `run.log.gz`, `command.json`, `result.json`.
+
+### For the agent on the Mac
+
+1. `git pull` on main, build with the command above, run `--self-test` and `--dry-run`.
+2. Check one combination before the long run: `--scene detroit-fence-with-smoke --mode metalfx-temporal --quick --out local/aa-benchmark/try`.
+   The Mac path was written without a Mac: watch the window size, the focus and the `metalfx` check there.
+   A failure prints its reason; the log is `run.log.gz` in the run's folder.
+3. Then the full run. Report `table-*.md`, `summary.json` and the spread. Do not edit the README; the tables go to the coordinator.

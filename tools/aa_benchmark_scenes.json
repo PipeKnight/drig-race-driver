@@ -1,0 +1,61 @@
+{
+  "about": "Scenes, modes and window sizes of tools/aa_benchmark.py (docs/GRAPHICS_AA_BENCHMARK.md). Arguments and settings only, no game content.",
+  "common_args": ["--drive", "--graphics", "enhanced", "--body-contacts", "derive", "--body-events", "derive", "--deformation", "derive"],
+  "environment": {"GRID_AUDIO": "off", "GRID_SERIES_SEED": "3875819323", "GRID_PRESENT_TRACE": "1", "RUST_LOG": "warn"},
+  "scenes": [
+    {
+      "id": "donington-full-turns",
+      "label": "Donington Park, two turns",
+      "args": ["--route", "tracks/europe/donington/route_0", "--car", "lac", "--opponents", "1"],
+      "environment": {"GRID_AUTOPILOT": "1"},
+      "ticks": 1800,
+      "camera": "chase_close"
+    },
+    {
+      "id": "detroit-fence-with-smoke",
+      "smoke": true,
+      "label": "Detroit, fence and smoke",
+      "args": ["--settings", "settings/demolition-derby.ini", "--throttle", "1", "--steering", "1", "--handbrake", "500", "--input", "device=keyboard"],
+      "environment": {},
+      "ticks": 720,
+      "camera": "chase_close"
+    },
+    {
+      "id": "shibuya-bmw-smoke",
+      "smoke": true,
+      "label": "Shibuya, BMW and smoke",
+      "args": ["--settings", "settings/race-shibuya.ini", "--car", "bmw", "--opponent-cars", "bmw", "--throttle", "1", "--steering", "-0.058", "--handbrake", "635", "--input", "device=keyboard"],
+      "environment": {"GRID_FREE_LOOK": "-0.50,0.12"},
+      "ticks": 900,
+      "camera": "chase_close"
+    },
+    {
+      "id": "shibuya-bmw-smoke-repeat",
+      "smoke": true,
+      "label": "Shibuya, BMW and smoke (repeat)",
+      "args": ["--settings", "settings/race-shibuya.ini", "--car", "bmw", "--opponent-cars", "bmw", "--throttle", "1", "--steering", "-0.058", "--handbrake", "635", "--input", "device=keyboard", "--grade", "track", "--motion-shutter", "0.05"],
+      "environment": {"GRID_FREE_LOOK": "-0.50,0.12"},
+      "ticks": 900,
+      "camera": "chase_close"
+    }
+  ],
+  "modes": {
+    "smaa": {"label": "SMAA", "aa": "smaa", "render": "native"},
+    "dlaa": {"label": "DLAA", "aa": "dlaa", "render": "native"},
+    "dlss-quality": {"label": "DLSS Quality", "aa": "dlss-quality", "render": "native"},
+    "metalfx-spatial": {"label": "MetalFX Spatial", "aa": "smaa", "metalfx": "spatial", "render": "2/3"},
+    "metalfx-temporal": {"label": "MetalFX Temporal", "aa": "smaa", "metalfx": "temporal", "render": "2/3"},
+    "metalfx-auto": {"label": "MetalFX Temporal, Auto height", "aa": "smaa", "metalfx": "temporal", "render": "auto"}
+  },
+  "reflections": {"static": "Static", "original": "Original"},
+  "platforms": {
+    "win32": {"modes": ["smaa", "dlaa", "dlss-quality"], "sizes": ["1440p"], "backend": "vulkan", "scale": 1, "load_seconds": 17},
+    "linux": {"modes": ["smaa", "dlaa", "dlss-quality"], "sizes": ["1440p"], "backend": "vulkan", "scale": 1, "load_seconds": 17},
+    "darwin": {"modes": ["smaa", "metalfx-spatial", "metalfx-temporal"], "sizes": ["1440p", "mac-default"], "backend": "metal", "scale": 2, "load_seconds": 30}
+  },
+  "sizes": {
+    "1440p": {"pixels": [2560, 1440], "note": "2560x1440 real pixels on every system (a 1280x720 point window on a Retina Mac)"},
+    "mac-default": {"pixels": [2560, 1600], "extra_modes": ["metalfx-auto"], "note": "DRIG's default window, 1280x800 points, on a Retina Mac"}
+  },
+  "competitors": ["cargo", "rustc", "clippy-driver", "rust-lld", "link", "grid-app", "grid", "grid-soak", "grid-race-soak", "grid-opponent-race", "vrcompositor"]
+}
