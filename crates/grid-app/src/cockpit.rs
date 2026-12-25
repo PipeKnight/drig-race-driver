@@ -93,6 +93,14 @@ pub const SLOTS: [(&str, &str); 9] = [
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Slots(u16);
 
+#[cfg(test)]
+impl Cockpit {
+    /// The instrument or surface program that draws a material key.
+    pub(crate) fn face(&self, material: &str) -> Option<surface::Face> {
+        self.surface.face(material)
+    }
+}
+
 impl Slots {
     /// The slots among node ids from a draw's node up to the root.
     pub fn on_path<'a>(ids: impl IntoIterator<Item = &'a [u8]>) -> Slots {

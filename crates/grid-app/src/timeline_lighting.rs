@@ -71,6 +71,11 @@ impl TimelineLighting {
             .clamp(0., 1.)
     }
 
+    /// `ambientOcclusionScales.w` at `time`.
+    pub(crate) fn fixed_ao(&self, time: f64, fallback: f32) -> f32 {
+        self.timeline.value("fixedao_scale", time).filter(|value| value.is_finite()).unwrap_or(fallback)
+    }
+
     /// Packed cheap geometry reads the authored AO controls and EmissiveTime,
     /// independently of the ordinary scene's shadow strength and day weight.
     pub(crate) fn packed_writer_controls(&self, t: f64, authored: [f32; 2]) -> Option<[f32; 3]> {

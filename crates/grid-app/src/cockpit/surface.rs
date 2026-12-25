@@ -1,5 +1,7 @@
-//! Forward colour for the normal-mapped opaque `interior.fx` variants.
-//! Other cockpit programs retain their own materials.
+//! Forward colour for the `interior.fx` and `interior_alpha.fx` variants: the
+//! normal-mapped surfaces and the instrument faces (`int_di_sp_em_en_am`,
+//! `int_sp_em_en`, picked by the bound maps at 0x61AC00). Other cockpit
+//! programs retain their own materials.
 use crate::{
     car_reflection_overlay::{SourceFinishLight, Tuning, finish_light_at},
     effective_lighting, exterior_driver::body,
@@ -45,6 +47,10 @@ struct Inputs {
     phong: Vec4,
     fresnel_ao: Vec4,
     environment: Vec4,
+    /// EmissiveColour x EmissiveFactor, and the live EmissiveMapScale.
+    emission: Vec4,
+    /// ScrollU moves every map of an instrument face.
+    scroll: Vec4,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, ShaderType)]
@@ -59,11 +65,30 @@ pub(crate) struct Light {
 
 #[derive(Clone, Debug)]
 struct Surface {
-    maps: [Vec<u8>; 4],
+    face: Face,
+    /// Diffuse, normal (a face: emission), specular, occlusion.
+    maps: [Option<Vec<u8>>; 4],
     cube: Option<Vec<u8>>,
     phong: Vec4,
     fresnel_ao: Vec4,
     environment: Vec3,
+    emission: Vec4,
+}
+
+/// Which program a material draws with; also its pipeline key.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) enum Face {
+    /// Normal and occlusion maps: `int_di_nm_sp_oc_am`, `..._en_am`.
+    Mapped,
+    /// An instrument face, without a tangent basis. `blend`: interior_alpha.fx,
+    /// which blends and still writes depth.
+    Dial { blend: bool },
+}
+
+impl From<&SurfaceExtension> for Face {
+    fn from(value: &SurfaceExtension) -> Self {
+        value.face
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -89,27 +114,37 @@ impl Prepared {
         let mut needed = BTreeSet::new();
         let mut needed_cubes = BTreeSet::new();
         for saved in material::read_constants(tree)? {
-            if saved.group != b"interior.fx" {
-                continue;
-            }
+            let blend = match saved.group {
+                b"interior.fx" => false,
+                b"interior_alpha.fx" => true,
+                _ => continue,
+            };
             let Some(maps) = bindings.get(saved.shader) else {
                 continue;
             };
-            if maps.contains_key(b"TEmissiveMap".as_slice()) {
-                continue;
-            }
             let map = |name: &[u8]| maps.get(name).copied();
-            let names = [
+            let [diffuse, normal, specular, occlusion, emissive] = [
                 "TDiffuseAlphaMap",
                 "TNormalMap",
                 "TSpecularMap",
                 "TOcclusionMap",
+                "TEmissiveMap",
             ]
             .map(|name| map(name.as_bytes()));
-            let [Some(diffuse), Some(normal), Some(specular), Some(occlusion)] = names else {
-                continue;
+            // The dials without an emissive map take the normal-mapped program
+            // with no normal map bound in the original; the port keeps their
+            // own normal [I].
+            let (face, maps) = match (diffuse, normal, specular, occlusion, emissive) {
+                (Some(_), Some(_), Some(_), Some(_), None) => {
+                    (Face::Mapped, [diffuse, normal, specular, occlusion])
+                }
+                (Some(_), None, _, None, _) | (None, None, _, None, Some(_)) => {
+                    (Face::Dial { blend }, [diffuse, emissive, specular, None])
+                }
+                _ => continue,
             };
             let cube = map(b"TICEnvironmentMap");
+            let maps_ambient = map(b"TICAmbientCubeMap").is_some();
             let scalar = |name: &[u8]| saved.values.get(name).and_then(|v| v.first()).copied();
             let rgb = |name: &[u8]| {
                 saved.values.get(name).and_then(|v| match v.as_slice() {
@@ -129,21 +164,27 @@ impl Prepared {
                         .map(|((min, max), (power, ao))| Vec4::new(min, max, power, ao)),
                 )
             };
-            let (Some((power, fresnel_ao)), Some(phong)) = (controls, rgb(b"PhongColour")) else {
+            let (Some((power, mut fresnel_ao)), Some(phong)) = (controls, rgb(b"PhongColour")) else {
                 continue;
             };
+            if diffuse.is_none() && !maps_ambient {
+                fresnel_ao.x = fresnel_ao.y; // int_sp_em_en reads FresnelMax only
+            }
             let environment = rgb(b"EnvironmentColour").unwrap_or(Vec3::ZERO);
-            let maps = [diffuse, normal, specular, occlusion];
-            needed.extend(maps);
+            let emission = rgb(b"EmissiveColour").unwrap_or(Vec3::ONE) * crate::dash::EMISSIVE_FACTOR;
+            let emission = emission.extend(emissive.and_then(|_| scalar(b"EmissiveMapScale")).unwrap_or(0.));
+            needed.extend(maps.into_iter().flatten());
             needed_cubes.extend(cube);
             surfaces.insert(
-                format!("car0/interior/{name}"),
+                format!("car0/interior/{}{name}", if blend { "alpha/" } else { "" }),
                 Surface {
-                    maps: maps.map(<[u8]>::to_vec),
+                    face,
+                    maps: maps.map(|m| m.map(<[u8]>::to_vec)),
                     cube: cube.map(<[u8]>::to_vec),
                     phong: phong.extend(power),
                     fresnel_ao,
                     environment,
+                    emission,
                 },
             );
         }
@@ -168,13 +209,23 @@ impl Prepared {
         })
     }
 
+    /// Whether a material key draws with one of the ported programs, and as a
+    /// face. A shipped-data check.
+    #[cfg(test)]
+    pub(crate) fn face(&self, material: &str) -> Option<Face> {
+        let surface = self.surfaces.get(material)?;
+        let loaded = surface.maps.iter().flatten().all(|key| self.maps.contains_key(key))
+            && surface.cube.iter().all(|key| self.cubes.contains_key(key));
+        loaded.then_some(surface.face)
+    }
+
     pub(super) fn add_basis(
         &self,
         material: &str,
         source: &grid_formats::mesh::Mesh<'_>,
         mesh: &mut Mesh,
     ) {
-        if self.surfaces.contains_key(material)
+        if self.surfaces.get(material).is_some_and(|s| s.face == Face::Mapped)
             && !source.tangents.is_empty()
             && !source.binormals.is_empty()
             && source
@@ -195,6 +246,7 @@ pub(crate) struct Scene {
     pub(crate) current: Light,
     ambient_shadow: f32,
     shadow_strength: f32,
+    fixed_ao: f32,
 }
 
 impl Scene {
@@ -222,6 +274,7 @@ impl Scene {
         };
         let ambient_shadow = raw.rgb("interior_ambient_shadow").unwrap_or([0.; 3])[0];
         let shadow_strength = raw.scalar("shadow_strength").unwrap_or(1.).clamp(0., 1.);
+        let fixed_ao = raw.scalar("fixedao_scale").unwrap_or(1.);
         Some(Self {
             current: Self::light(
                 effective,
@@ -230,9 +283,11 @@ impl Scene {
                 specular_sun,
                 ambient_shadow,
                 shadow_strength,
+                fixed_ao,
             ),
             ambient_shadow,
             shadow_strength,
+            fixed_ao,
         })
     }
 
@@ -243,10 +298,12 @@ impl Scene {
         specular_sun: [f32; 3],
         ambient_shadow: f32,
         shadow_strength: f32,
+        fixed_ao: f32,
     ) -> Light {
         Light {
             sun: Vec3::from_array(effective.sun).extend(shadow_strength),
-            back: Vec3::from_array(effective.back).extend(0.),
+            // w: ambientOcclusionScales.w, the instrument faces' fill.
+            back: Vec3::from_array(effective.back).extend(fixed_ao),
             ambient: Vec3::from_array(effective.ambient).extend(ambient_shadow),
             sun_direction: Vec3::from_array(sun).extend(0.),
             specular: Vec3::from_array(specular).extend(0.),
@@ -271,12 +328,15 @@ impl Scene {
             specular_sun,
             self.ambient_shadow,
             clock.decal_shadow_strength(t, self.shadow_strength),
+            clock.fixed_ao(t, self.fixed_ao),
         );
     }
 }
 
 #[derive(Asset, AsBindGroup, TypePath, Clone)]
+#[bind_group_data(Face)]
 pub(crate) struct SurfaceExtension {
+    face: Face,
     #[uniform(100)]
     inputs: Inputs,
     #[uniform(101)]
@@ -316,20 +376,61 @@ impl MaterialExtension for SurfaceExtension {
         _: &MaterialExtensionPipeline,
         pipeline: &mut RenderPipelineDescriptor,
         layout: &MeshVertexBufferLayoutRef,
-        _: MaterialExtensionKey<Self>,
+        key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         if pipeline.vertex.shader == SHADER {
-            pipeline.vertex.buffers = vec![layout.0.get_layout(&[
+            let mut attributes = vec![
                 Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
                 Mesh::ATTRIBUTE_NORMAL.at_shader_location(1),
                 Mesh::ATTRIBUTE_UV_0.at_shader_location(2),
-                track_surface::SOURCE_TANGENT.at_shader_location(8),
-                track_surface::SOURCE_BINORMAL.at_shader_location(9),
-            ])?];
-            pipeline.label = Some("grid opaque cockpit".into());
+            ];
+            match key.bind_group_data {
+                Face::Mapped => {
+                    attributes.push(track_surface::SOURCE_TANGENT.at_shader_location(8));
+                    attributes.push(track_surface::SOURCE_BINORMAL.at_shader_location(9));
+                    pipeline.label = Some("grid opaque cockpit".into());
+                }
+                Face::Dial { blend } => {
+                    pipeline.vertex.shader_defs.push("GRID_COCKPIT_DIAL".into());
+                    if let Some(fragment) = &mut pipeline.fragment {
+                        fragment.shader_defs.push("GRID_COCKPIT_DIAL".into());
+                    }
+                    if blend && let Some(depth) = &mut pipeline.depth_stencil {
+                        depth.depth_write_enabled = Some(true);
+                        depth.bias.constant = 0; // the material's bias only sorts
+                    }
+                    pipeline.label = Some("grid cockpit dial".into());
+                }
+            }
+            pipeline.vertex.buffers = vec![layout.0.get_layout(&attributes)?];
         }
         Ok(())
     }
+}
+
+impl SurfaceExtension {
+    /// The backlight's EmissiveMapScale (0x9FE6A0).
+    pub(crate) fn set_emission_scale(&mut self, scale: f32) {
+        self.inputs.emission.w = scale;
+    }
+
+    /// An indicator light's ScrollU (0x99DC90).
+    pub(crate) fn set_scroll(&mut self, u: f32) {
+        self.inputs.scroll.x = u;
+    }
+
+    /// A digital readout replaces a face's emissive map.
+    pub(crate) fn set_emissive_map(&mut self, map: Handle<Image>) {
+        if matches!(self.face, Face::Dial { .. }) {
+            self.normal = map;
+        }
+    }
+}
+
+/// A prepared material, and whether its meshes need the source tangents.
+pub(crate) struct Drawn {
+    pub(crate) material: Handle<Material>,
+    pub(crate) basis: bool,
 }
 
 pub(crate) fn black_cube() -> Image {
@@ -357,7 +458,7 @@ pub(crate) fn prepare(
     scene: &Scene,
     images: &mut Assets<Image>,
     materials: &mut Assets<Material>,
-) -> BTreeMap<String, Handle<Material>> {
+) -> BTreeMap<String, Drawn> {
     let Prepared {
         surfaces,
         maps,
@@ -367,15 +468,26 @@ pub(crate) fn prepare(
     let mut uploaded_cubes = BTreeMap::new();
     let mut result = BTreeMap::new();
     let mut unbound_cube = None;
+    // Reads as an unbound D3D9 texture: opaque black.
+    let unbound = images.add(Image::new_fill(
+        Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        &[0, 0, 0, 255],
+        TextureFormat::Rgba8Unorm,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    ));
     for (name, surface) in surfaces {
-        let mut map = |key: &[u8]| -> Option<Handle<Image>> {
-            if let Some(handle) = uploaded.get(key) {
+        let mut map = |key: Option<&Vec<u8>>| -> Option<Handle<Image>> {
+            let Some(key) = key else {
+                return Some(unbound.clone());
+            };
+            if let Some(handle) = uploaded.get(key.as_slice()) {
                 return Some(Handle::clone(handle));
             }
             let mut sampler = ImageSamplerDescriptor::linear();
             sampler.set_address_mode(ImageAddressMode::Repeat);
             let image = crate::texture_upload::image_linear(
-                maps.get(key)?,
+                maps.get(key.as_slice())?,
                 ImageSampler::Descriptor(sampler),
                 RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
             )
@@ -385,7 +497,7 @@ pub(crate) fn prepare(
             Some(handle)
         };
         let [Some(diffuse), Some(normal), Some(specular), Some(occlusion)] =
-            surface.maps.each_ref().map(|key| map(key))
+            surface.maps.each_ref().map(|key| map(key.as_ref()))
         else {
             continue;
         };
@@ -403,12 +515,17 @@ pub(crate) fn prepare(
                 .get_or_insert_with(|| images.add(black_cube()))
                 .clone(),
         };
+        let blend = surface.face == Face::Dial { blend: true };
         let handle = materials.add(Material {
             base: StandardMaterial {
                 opaque_render_method: bevy::material::OpaqueRendererMethod::Forward,
+                alpha_mode: if blend { AlphaMode::Blend } else { AlphaMode::Opaque },
+                // Before the readouts over the face and everything outside.
+                depth_bias: if blend { -1000. } else { 0. },
                 ..default()
             },
             extension: Shared::new(SurfaceExtension {
+                face: surface.face,
                 inputs: Inputs {
                     phong: surface.phong,
                     fresnel_ao: surface.fresnel_ao,
@@ -417,6 +534,8 @@ pub(crate) fn prepare(
                     } else {
                         0.
                     }),
+                    emission: surface.emission,
+                    scroll: Vec4::ZERO,
                 },
                 light: scene.current,
                 diffuse,
@@ -427,7 +546,7 @@ pub(crate) fn prepare(
                 shell_depth: crate::cockpit::ownership::SHELL_DEPTH,
             }, LIGHT),
         });
-        result.insert(name.clone(), handle);
+        result.insert(name.clone(), Drawn { material: handle, basis: surface.face == Face::Mapped });
     }
     println!(
         "cockpit_surface admitted={} prepared={}",

@@ -202,6 +202,8 @@ struct EffectUniform {
     motion: Vec4,
     /// `previous_from_current_clip` with depth motion, otherwise the identity.
     clip_previous: Mat4,
+    /// x: the adaptation steps of this frame ([`adaptation_steps`]).
+    timing: Vec4,
 }
 
 impl EffectUniform {
@@ -257,8 +259,16 @@ impl From<RaceEffect> for EffectUniform {
             ),
             motion: Vec4::new(effect.motion_partition, effect.motion_blur_length, 0., 0.),
             clip_previous: Mat4::IDENTITY,
+            timing: Vec4::X,
         }
     }
+}
+
+/// FastLumAdapt takes one step per drawn frame, so in the original the eye
+/// follows the frame rate. The original's back buffers after a view change
+/// fit 52 to 56 steps a second; the port takes 60 at every frame rate.
+fn adaptation_steps(frame: f32) -> f32 {
+    (frame * 60.).clamp(0., 6.)
 }
 
 // 7471C0 clamps the reciprocal calculation just below its singularity.
@@ -431,6 +441,7 @@ fn set_effect(
         }
         let mut value = EffectUniform::from(effect);
         value.rotation.w = scale;
+        value.timing.x = adaptation_steps(time.delta_secs());
         value.tone_threshold.w = f32::from(effects.swig_motion_scale.is_none());
         value.motion.z = effects.swig_motion_scale.unwrap_or(0.);
         if value.motion.z > 0. && depth_motion() {
@@ -1279,6 +1290,26 @@ fn draw(
 #[cfg(test)]
 mod motion_mode_tests {
     use super::*;
+
+    /// The adapt program of track_grade.wgsl, for the same jump at several
+    /// frame rates.
+    #[test]
+    fn the_eye_adapts_in_the_same_time_at_every_frame_rate() {
+        let left = |rate: f32| {
+            let steps = adaptation_steps(1. / rate);
+            let (cap, mut speed, mut share) = (0.1_f32, 0_f32, 1_f32);
+            for _ in 0..(0.3 * rate).round() as usize {
+                speed = cap.min(speed + cap * cap * steps);
+                share *= (1. - speed).powf(steps);
+            }
+            share
+        };
+        assert_eq!(adaptation_steps(1. / 60.), 1.);
+        for rate in [30., 40., 120., 165.] {
+            assert!((left(rate) - left(60.)).abs() < 0.05, "{rate}: {} {}", left(rate), left(60.));
+        }
+        assert_eq!(adaptation_steps(5.), 6., "a hitch does not jump");
+    }
     use crate::graphics::{self, Preset, Settings};
 
     fn race_effects() -> RaceEffects {

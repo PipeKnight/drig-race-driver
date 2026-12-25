@@ -475,7 +475,8 @@ pub(crate) fn setup(
             None
         };
         let cockpit_surface = cockpit_surfaces.get(&part.material)
-            .filter(|_| part.mesh.contains_attribute(track_surface::SOURCE_BINORMAL));
+            .filter(|s| !s.basis || part.mesh.contains_attribute(track_surface::SOURCE_BINORMAL))
+            .map(|s| &s.material);
         let windscreen = if part.material.starts_with("car0/interior/glass/")
             && let Some(windscreens) = windscreens.as_mut()
         {

@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1826](F1826.md) | 2026-12-25 | Cockpit gauge faces use the original's instrument program |
+| [F1825](F1825.md) | 2026-12-25 | The eye adapts at the same pace at every frame rate |
 | [F1824](F1824.md) | 2026-12-25 | Spectators: one body or card per pixel, live sunlight, shadows |
 | [F1823](F1823.md) | 2026-12-25 | Benchmark load check no longer rejects good runs on Linux and macOS |
 | [F1822](F1822.md) | 2026-12-25 | The car's shadow disc once is the phone's default |

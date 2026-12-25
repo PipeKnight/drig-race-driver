@@ -14,6 +14,7 @@ struct RaceEffect {
     tone_threshold: vec4<f32>, // luminance threshold, prepared scale, enabled, no blur
     motion: vec4<f32>,       // alpha partition, extent in pixels, shutter, depth motion
     clip_previous: mat4x4<f32>, // previous clip from current clip, static world
+    timing: vec4<f32>,       // adaptation steps of this frame
 }
 @group(0) @binding(0) var src: texture_2d<f32>;
 @group(0) @binding(1) var extra: texture_2d<f32>;
@@ -150,9 +151,12 @@ fn adapt(input: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let previous = textureLoad(history, vec2<i32>(0), 0).xy;
     let amount = min(max(value, fx.exposure.x * fx.rotation.w), fx.exposure.y * fx.rotation.w);
     let delta = amount / (value + 0.0001) - previous.y;
-    let speed = select(0.0, min(fx.exposure.z, previous.x + fx.exposure.z * fx.exposure.z),
+    // The original's step, taken `steps` times: one at 60 frames a second.
+    let steps = fx.timing.x;
+    let speed = select(0.0, min(fx.exposure.z, previous.x + fx.exposure.z * fx.exposure.z * steps),
                        abs(delta) >= 0.01);
-    return vec4(speed, previous.y + speed * delta, 0.0, 0.0);
+    let share = 1.0 - pow(max(1.0 - speed, 0.0), steps);
+    return vec4(speed, previous.y + share * delta, 0.0, 0.0);
 }
 
 @fragment

@@ -421,7 +421,13 @@ The Le Mans clock samples the saved ColourBalance, bloom and ToneMapFast
 curves. The named global handler created by `0xC76620` reads the value at
 E5EBE8, registered by `0x5E8B10` with the daynight manager. The writer at
 `0x9ACFB0` selects the exterior or head-camera luminance factor. FastLumAdapt
-uses that factor to scale its limits before computing exposure. The renderer
+uses that factor to scale its limits before computing exposure. It takes one
+step per drawn frame and gets no frame time: 0x747240 binds the rate as saved
+[D]. Frames recorded from the original after two view changes at Donington fit
+52 to 56 steps a second, so its eye settles in about 0.6 s [V]. DRIG took one
+step per frame too, which was twice as fast at 120 FPS and half as fast at 30.
+It now takes 60 steps a second at every frame rate (`adaptation_steps`; at most
+six per frame, so a hitch does not jump). The renderer
 initializes the prior 1×1 luminance to (0.5, 0.5, 0.5, 1), and bloom history to
 black at one eighth size.
 DRIG keeps that luminance seed while the loading screen covers the race view

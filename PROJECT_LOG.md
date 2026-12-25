@@ -206,6 +206,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1826](log/F1826.md) | 2026-12-25 | Cockpit gauge faces use the original's instrument program |
+| [F1825](log/F1825.md) | 2026-12-25 | The eye adapts at the same pace at every frame rate |
 | [F1824](log/F1824.md) | 2026-12-25 | Spectators: one body or card per pixel, live sunlight, shadows |
 | [F1823](log/F1823.md) | 2026-12-25 | Benchmark load check no longer rejects good runs on Linux and macOS |
 | [F1822](log/F1822.md) | 2026-12-25 | The car's shadow disc once is the phone's default |
@@ -264,8 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1769](log/F1769.md) | 2026-12-24 | Loose parts without a hinge of their own stay on their car |
 | [F1768](log/F1768.md) | 2026-12-24 | Cloud archive of refl440 and small worktree evidence |
 | [F1767](log/F1767.md) | 2026-12-24 | The pit engineer speaks in every discipline |
-| [F1766](log/F1766.md) | 2026-12-24 | Head-to-heads open on the staged pair |
-| [F1765](log/F1765.md) | 2026-12-24 | Crowd replay drawn only where spectators and the lamp read it |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -537,6 +537,17 @@ Backlight (`interior_set_backlight` (0x9FE6A0)):
 
 EmissiveFactor is never set by the code. Its constant-table default is 2.7 [I: whether that default is uploaded].
 
+Which program draws an instrument (0x61AC00 for `interior.fx`, 0x61AF70 for `interior_alpha.fx`) [D]:
+- Each bound map gives one bit: diffuse 1, normal 2, specular 4, occlusion 8, emissive 0x10, environment cube 0x20, ambient cube 0x40. The table is searched in the order `int_em` 0x10, `int_sp_em_en` 0x34, `int_di_nm_sp_oc_en_am` 0x6F, `int_di_nm_sp_oc_am` 0x4F, `int_di_sp_em_en_am` 0x75, `int_di_sp_em` 0x15: an exact match, else the first entry that holds every bound map.
+- Dial faces, shift lights and gear readouts end at `int_di_sp_em_en_am` (or `int_sp_em_en` without a diffuse map). Its colour is
+  diffuse × (sun · sat(N·L) · visible + (back · ½(1 − N·L) + ambient) · ambientOcclusionScales.w)
+  + emissive · EmissiveColour · EmissiveMapScale · EmissiveFactor
+  + (cube · EnvironmentColour + Phong · specularColour · visible) · fresnel · specular.g.
+  It reads neither a normal map nor an occlusion map, and ambientOcclusionScales.w is `fixedao_scale` of the track's lighting file (0.47 to 0.9).
+- So a face is nearly black by day: the reflection is small, tinted by EnvironmentColour and scaled by the green specular channel. There is no separate glass.
+- `interior_alpha.fx` uses the same programs, blends with SRC_ALPHA and still writes depth.
+- ScrollU moves all maps of the face.
+
 ### The port (`dash.rs`)
 
 - `grid_formats::interior` reads the displays, the backlight list and simple fonts.
@@ -545,11 +556,13 @@ EmissiveFactor is never set by the code. Its constant-table default is 2.7 [I: w
 - `dash::prepare` (at load) finds each display's parts, decodes the motec maps, the light's emissive map and the font strips.
   - A display's scene subtree can contain other displays. Of 334 resolved display nodes, one bar subtree (`b06`) contains two `lcd_text.fx` draws for gear and speed before its own `motec.fx` draw. Select the bar shader's draws before reading the bindings or assigning parts. Selecting the first descendant lost one tachometer; assigning the whole subtree would replace both LCDs.
   - All 19 tachometers have the same two emission chains through 1×1. Each 256×128 BC1 chain uses 21,864 of 22,112 bytes. Four allocations have nonzero bytes in the last 248 bytes; the corresponding mip data matches the zero-padded copies exactly. `packed_display_dds` bounds the chain using the packed 2:1 vehicle layout before validating the levels. The original lighting and glass bank path still stops at 8×4.
+- `cockpit/surface.rs` draws the instrument faces with the program above (`Face::Dial`): the same cabin light, shadow mask, cube and `materials.xml` overrides as the normal-mapped surfaces. Until 25 December 2026 every `interior.fx` material with an emissive map and every `interior_alpha.fx` one took Bevy's `StandardMaterial`, whose dielectric reflectance laid a grey-blue veil over the dials of all cockpits (row 699).
+  - Dials without an emissive map take the original's normal-mapped program with no normal map bound; the port keeps the material's own normal there [I].
 - `attach` gives each display its own material:
   - LCD: alpha-blended live glyphs with their own emission colour and scale. The surface highlight uses the green specular channel, Phong colour and power, maximum Fresnel weight and the scene's specular light. The standard material is the fallback when the lighting or panel inputs are unavailable. A backlight switch must keep the display's live image bound;
-  - gear: black base with the readout as emissive texture × 2.7;
+  - gear: the instrument program with the readout as its emissive map;
   - motec: the cockpit light and shadow receivers, with a threshold mask selecting between two face maps and two emission maps. The mask and each map use their own mip chains. When the light or a required input is unavailable, the CPU bar composite remains the base texture;
-  - lights: their emissive map × 2.7.
+  - lights: the instrument program; ScrollU moves all its maps, as in the original.
 - `feed`, before `drive_present`, runs only while the cockpit is shown and the race runs:
   - digital readouts one feed late; a fractional threshold for the bar display (the fallback composite changes on integer mask levels); ScrollU as `uv_transform`;
   - needle and dummy parts rebuilt like the steering wheel.
@@ -557,7 +570,7 @@ EmissiveFactor is never set by the code. Its constant-table default is 2.7 [I: w
   - speed and gear as the original;
   - tach from car +0x1894 [I], the engine speed the HUD also shows, because 0x414C70 (the audio's displayed speed) is not ported;
   - boost, drift_angle and drift_peak are fed 0 (not ported).
-- Backlight (`dash::backlight`): on a change of the rule above (`Mode::ForcedNight`, the Le Mans `Headlights::intensity` > 0, else `Environment::vehicle_lights`), standard materials in the backlight list get their TEmissiveMap × the scale × 2.7; unlit, the file value. Shaders without an emissive map stay dark.
+- Backlight (`dash::backlight`): on a change of the rule above (`Mode::ForcedNight`, the Le Mans `Headlights::intensity` > 0, else `Environment::vehicle_lights`), the instrument faces in the backlight list get the scale as their EmissiveMapScale (a face that kept a standard material: TEmissiveMap × the scale × 2.7); unlit, the file value. Shaders without an emissive map stay dark.
   - The bar display uses its saved emission colour and the switched scale, with the same mask decision for colour and emission. Its threshold and backlight share a per-display buffer, separate from the cockpit light. Of the 19 tachometers and four boost displays, 22 are in the backlight list. The four boost displays also use the interior reflection cube. The [stationary window comparison](SUN_SHADOWS.md#display-material-and-the-direct-light-discrepancy) confirms the direct-light correction both in replay and in a new daytime render. The separate LCD speed digits in batch07 have lower contrast than in the native client. The night controls below cover the bar display only.
   - The file value is 0 in 33 cockpits, so by day nothing changes there; 10 cockpits (911, c6r, ccg, ccx, cre, df3, fmj, je4, spk, stk) save 1 on some backlight shaders and fmj also 10, so those glow by day and dim to 0.3 when lit, as 0x9FE6A0 sets them [D; a capture of the original is open].
   - The system starts once the race runs and skips the first state when it is off and every file value is 0 (the constructor's state, as drawn).
@@ -585,7 +598,9 @@ Checks (the older F627 and F672 comparisons predate the bar material change):
 - The day/night LCD captures distinguish a switch from a saved scale. On `spk`, speed changes from 0 to 0.3 and gear from 1 to 0.3. On `fmj`, revs change from 1 to 0.3 but the unswitched gear stays at 1. Each of these four readouts uses identical glyph bytes in both views. The two RX-7 drift readouts have separate images even when both read `00`. These observations check rendering and switching, not the missing drift or boost feeds.
 - All 22 indexed LCD draws in 12 captures matched their mesh, glyph, specular mip and uniform inputs. The separate whole-frame PNG check matched **11/12** after repeating `b06`. Both daytime `fmj` captures differed from the fleet frame above the instruments, by one RGB8 level at 42 and 33 pixels respectively. The two captures agreed exactly before and after the LCD draws at all 12 rev and four gear pixels, and all three final images agreed at those pixels. The whole-frame check remains negative.
 
-Not verified: the digit orientation against the original's screen (font strip order [I]), EmissiveFactor and the backlight against a capture of the original.
+The Murcielago's cabin at midnight at Le Mans looks like the original's picture from the same car: the display, the gear digit and the warning lights have the same colour and strength, and the Supra's lit dials in Shibuya agree within three levels (pods 73 63 59 in the original, 71 60 56 here). Both confirm the backlight scale 0.3 and EmissiveFactor 2.7 [V].
+
+Not verified: the digit orientation against the original's screen (font strip order [I]).
 
 ## Driver
 

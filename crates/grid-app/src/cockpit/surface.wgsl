@@ -20,6 +20,8 @@ struct Inputs {
     phong: vec4f,
     fresnel_ao: vec4f,
     environment: vec4f,
+    emission: vec4f,
+    scroll: vec4f,
 }
 #endif
 
@@ -40,6 +42,7 @@ struct Light {
 @group(#{MATERIAL_BIND_GROUP}) @binding(111) var bar_glow: texture_2d<f32>;
 #else
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> surface: Inputs;
+// An instrument face (GRID_COCKPIT_DIAL) binds its emissive map here.
 @group(#{MATERIAL_BIND_GROUP}) @binding(104) var normal_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(106) var occlusion_map: texture_2d<f32>;
 #endif
@@ -60,8 +63,10 @@ struct SurfaceVertex {
     @location(1) normal: vec3f,
     @location(2) uv: vec2f,
 #ifndef GRID_BAR_DISPLAY
+#ifndef GRID_COCKPIT_DIAL
     @location(3) tangent: vec3f,
     @location(4) binormal: vec3f,
+#endif
     @location(5) @interpolate(flat) instance: u32,
 #endif
 }
@@ -69,7 +74,9 @@ struct SurfaceVertex {
 @vertex
 fn vertex(input: Vertex,
 #ifndef GRID_BAR_DISPLAY
+#ifndef GRID_COCKPIT_DIAL
           @location(8) tangent: vec3f, @location(9) binormal: vec3f,
+#endif
 #endif
 ) -> SurfaceVertex {
     let model = get_world_from_local(input.instance_index);
@@ -79,8 +86,12 @@ fn vertex(input: Vertex,
     out.normal = (model * vec4f(input.normal, 0.0)).xyz;
     out.uv = input.uv;
 #ifndef GRID_BAR_DISPLAY
+#ifdef GRID_COCKPIT_DIAL
+    out.uv = input.uv + surface.scroll.xy;
+#else
     out.tangent = (model * vec4f(tangent, 0.0)).xyz;
     out.binormal = (model * vec4f(binormal, 0.0)).xyz;
+#endif
     out.instance = input.instance_index;
 #endif
     return out;
@@ -126,11 +137,16 @@ fn fragment(in: SurfaceVertex) -> @location(0) vec4f {
     let normal = normalize(in.normal);
     let ao = 1.0;
 #else
+#ifdef GRID_COCKPIT_DIAL
+    let normal = normalize(in.normal);
+    let ao = 1.0;
+#else
     let tangent_normal = 2.0 * textureSample(normal_map, surface_sampler, in.uv).xyz - 1.0;
     let normal = normalize(in.tangent * tangent_normal.x + in.binormal * tangent_normal.y
                            + normalize(in.normal) * tangent_normal.z);
     let occlusion = textureSample(occlusion_map, surface_sampler, in.uv).g;
     let ao = 1.0 + surface.fresnel_ao.w * (occlusion - 1.0);
+#endif
 #endif
     let specular = textureSample(specular_map, surface_sampler, in.uv).g;
     let sun_cosine = dot(normal, light.sun_direction.xyz);
@@ -142,8 +158,11 @@ fn fragment(in: SurfaceVertex) -> @location(0) vec4f {
 #else
     let visible = mix(light.ambient.w, 1.0, direct);
 #endif
-    let lit = (light.sun.rgb * (saturate(sun_cosine) * visible)
-               + light.back.rgb * (0.5 * (1.0 - sun_cosine)) + light.ambient.rgb) * ao;
+    var fill = light.back.rgb * (0.5 * (1.0 - sun_cosine)) + light.ambient.rgb;
+#ifdef GRID_COCKPIT_DIAL
+    fill *= light.back.w; // ambientOcclusionScales.w
+#endif
+    let lit = (light.sun.rgb * (saturate(sun_cosine) * visible) + fill) * ao;
     let eye_ray = normalize(in.world_position.xyz - view.world_position);
     let reflected = reflect(eye_ray, normal);
 #ifdef GRID_BAR_DISPLAY
@@ -158,7 +177,10 @@ fn fragment(in: SurfaceVertex) -> @location(0) vec4f {
     let local_ray = (get_local_from_world(in.instance) * vec4f(reflected, 0.0)).xyz;
     let env_ray = select(vec3f(0.0, 0.0, 1.0), local_ray * vec3f(-1.0, 1.0, 1.0), surface.environment.w > 0.0);
     let env = textureSample(environment_map, environment_sampler, env_ray).rgb * surface.environment.rgb * surface.environment.w;
-    let colour = diffuse.rgb * lit + (glint + env) * strength;
+    var colour = diffuse.rgb * lit + (glint + env) * strength;
+#ifdef GRID_COCKPIT_DIAL
+    colour += textureSample(normal_map, surface_sampler, in.uv).rgb * surface.emission.rgb * surface.emission.w;
+#endif
 #endif
     return vec4f(srgb_to_linear(saturate(colour)), diffuse.a);
 }

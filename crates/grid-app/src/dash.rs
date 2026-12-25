@@ -10,14 +10,15 @@ use bevy::{
     render::{render_resource::{Extent3d, TextureDimension, TextureFormat}, storage::ShaderBuffer},
 };
 use grid_formats::{interior, material, pssg, scene, texture};
-use std::{collections::BTreeMap, error::Error, path::Path};
+use crate::cockpit::surface;
+use std::{collections::{BTreeMap, BTreeSet}, error::Error, path::Path};
 
 pub(crate) mod lcd;
 pub(crate) mod meter;
 
 /// The emissive factor of the interior programs: never set by the code, the
 /// constant tables' default (docs/COCKPIT.md "Gauges") [I].
-const EMISSIVE_FACTOR: f32 = 2.7;
+pub(crate) const EMISSIVE_FACTOR: f32 = 2.7;
 
 /// The displays of one cockpit, read at load.
 #[derive(Clone, Debug, Default)]
@@ -379,7 +380,9 @@ fn backlight(
     environment: Option<Res<crate::track_environment::TrackEnvironment>>,
     lights: Option<Res<crate::vehicle_lights::State>>,
     parts: Query<(&Name, &MeshMaterial3d<StandardMaterial>), With<crate::cockpit::InteriorPart>>,
+    faces: Query<(&Name, &MeshMaterial3d<surface::Material>), With<crate::cockpit::InteriorPart>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut dials: Option<ResMut<Assets<surface::Material>>>,
     mut lcds: Option<ResMut<Assets<lcd::Material>>>,
     mut images: ResMut<Assets<Image>>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
@@ -419,6 +422,17 @@ fn backlight(
                 lcd::backlight(&mut material, scale);
             }
         }
+        if let Some(dials) = dials.as_deref_mut() {
+            let lit: BTreeSet<_> = faces.iter()
+                .filter(|(name, _)| backlit.parts.iter().any(|p| p == name.as_str()))
+                .map(|(_, material)| material.0.id())
+                .collect();
+            for id in lit {
+                if let Some(mut dial) = dials.get_mut(id) {
+                    dial.extension.set_emission_scale(scale);
+                }
+            }
+        }
         let mut handles: Vec<AssetId<StandardMaterial>> = Vec::new();
         for (name, material) in &parts {
             if backlit.parts.iter().any(|p| p == name.as_str()) && !handles.contains(&material.0.id()) {
@@ -452,6 +466,8 @@ struct Live {
     material: Handle<StandardMaterial>,
     face: Option<meter::Live>,
     lcd: Option<Handle<lcd::Material>>,
+    /// The instrument-face material (`interior.fx`) of a readout or light.
+    dial: Option<Handle<surface::Material>>,
     image: Option<Handle<Image>>,
     /// Digital: the value drawn and the one fed last (drawn one feed late).
     drawn: Option<i32>,
@@ -483,12 +499,16 @@ fn attach(
     mut commands: Commands,
     cockpit: Option<Res<crate::cockpit::Cockpit>>,
     running: Option<Res<Running>>,
-    parts: Query<(Entity, &Name, &MeshMaterial3d<StandardMaterial>), With<crate::cockpit::InteriorPart>>,
+    parts: Query<
+        (Entity, &Name, Option<&MeshMaterial3d<StandardMaterial>>, Option<&MeshMaterial3d<surface::Material>>),
+        With<crate::cockpit::InteriorPart>,
+    >,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
-    scene: Option<Res<crate::cockpit::surface::Scene>>,
+    scene: Option<Res<surface::Scene>>,
     mut faces: Option<ResMut<Assets<meter::Material>>>,
     mut lcds: Option<ResMut<Assets<lcd::Material>>>,
+    mut dials: Option<ResMut<Assets<surface::Material>>>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
     let Some(dash) = cockpit.as_ref().map(|c| &c.dash) else {
@@ -499,12 +519,20 @@ fn attach(
     }
     let mut live = Vec::new();
     for (index, display) in dash.displays.iter().enumerate() {
+        let mut face = None;
         let found: Vec<(Entity, Handle<StandardMaterial>, String)> = parts
             .iter()
-            .filter(|(_, name, _)| display.parts.iter().any(|p| p == name.as_str()))
-            .map(|(e, name, m)| (e, m.0.clone(), name.as_str().to_string()))
+            .filter(|(_, name, ..)| display.parts.iter().any(|p| p == name.as_str()))
+            .map(|(e, name, m, dial)| {
+                face = face.take().or_else(|| dial.map(|d| d.0.clone()));
+                (e, m.map(|m| m.0.clone()).unwrap_or_default(), name.as_str().to_string())
+            })
             .collect();
         let Some((_, original, _)) = found.first() else { continue };
+        // A readout or a light on an instrument face gets its own copy.
+        let mut own_face = face
+            .filter(|_| matches!(display.kind, Kind::Digital { .. } | Kind::Indicator { .. }))
+            .and_then(|handle| dials.as_deref()?.get(&handle).cloned());
         let mut m = materials.get(original).cloned().unwrap_or_default();
         let mut image_handle = None;
         let mut instrument = None;
@@ -527,6 +555,12 @@ fn attach(
                     m.base_color = Color::BLACK;
                     m.base_color_texture = Some(handle.clone());
                     m.alpha_mode = AlphaMode::Blend;
+                } else if let Some(face) = &mut own_face {
+                    // The program combines authored RGB values.
+                    if let Some(mut text) = images.get_mut(&handle) {
+                        text.texture_descriptor.format = TextureFormat::Rgba8Unorm;
+                    }
+                    face.extension.set_emissive_map(handle.clone());
                 } else {
                     // interior.fx emissive variant: TEmissiveMap × 1.0 × 2.7.
                     m.base_color = Color::BLACK;
@@ -558,7 +592,14 @@ fn attach(
             }
             Kind::Indicator { emissive: None } | Kind::Needle { .. } => {}
         }
-        let specialized = instrument.is_some() || panel.is_some();
+        let dial = own_face.zip(dials.as_deref_mut()).map(|(face, dials)| dials.add(face));
+        if let Some(dial) = &dial {
+            for (entity, _, _) in &found {
+                commands.entity(*entity).remove::<MeshMaterial3d<StandardMaterial>>()
+                    .insert(MeshMaterial3d(dial.clone()));
+            }
+        }
+        let specialized = instrument.is_some() || panel.is_some() || dial.is_some();
         let material = if specialized { original.clone() } else { materials.add(m) };
         let needle = matches!(display.kind, Kind::Needle { .. });
         if !needle && !specialized {
@@ -580,6 +621,7 @@ fn attach(
             material,
             face: instrument,
             lcd: panel,
+            dial,
             image: image_handle,
             drawn: Some(0),
             fed: 0,
@@ -609,6 +651,7 @@ fn feed(
     running: Option<ResMut<Running>>,
     mut parts: Query<&mut crate::MovingPart>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut dials: Option<ResMut<Assets<surface::Material>>>,
     mut images: ResMut<Assets<Image>>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
@@ -685,11 +728,17 @@ fn feed(
                 let Some(v) = value else { continue };
                 let x = s.factor.unwrap_or(0.) * v;
                 let on = s.cond_min.unwrap_or(0.) <= x && x <= s.cond_max.unwrap_or(0.);
-                if live.on != Some(on)
-                    && let Some(mut m) = materials.get_mut(&live.material)
-                {
-                    // ScrollU moves every lookup by `shift` (default 0.5).
-                    let u = if on { s.shift.unwrap_or(0.5) } else { 0. };
+                // ScrollU moves every lookup by `shift` (default 0.5).
+                let u = if on { s.shift.unwrap_or(0.5) } else { 0. };
+                if live.on == Some(on) {
+                    continue;
+                }
+                if let Some(dial) = &live.dial {
+                    if let Some(mut m) = dials.as_deref_mut().and_then(|dials| dials.get_mut(dial)) {
+                        m.extension.set_scroll(u);
+                        live.on = Some(on);
+                    }
+                } else if let Some(mut m) = materials.get_mut(&live.material) {
                     m.uv_transform = Affine2::from_translation(Vec2::new(u, 0.));
                     live.on = Some(on);
                 }
@@ -734,6 +783,8 @@ mod tests {
         let (mut cockpits, mut lit) = (0, 0);
         let mut meters = [0; 2];
         let mut readouts = [[0; 2]; 2];
+        let mut faces = [0; 3];
+        let mut generic = BTreeSet::new();
         for stem in stems {
             let mut car = crate::Car {
                 parts: Vec::new(),
@@ -762,6 +813,17 @@ mod tests {
             let Ok(cockpit) = crate::cockpit::append(&root, &stem, &mut car, Mat4::IDENTITY, None, &Default::default()) else { continue };
             let dash = &cockpit.dash;
             cockpits += 1;
+            let materials: BTreeSet<_> = car.parts.iter().map(|p| p.material.as_str())
+                .filter(|m| m.starts_with("car0/interior/")
+                    && !["glass/", "lcd/", "motec/", "mirror/"].iter().any(|k| m["car0/interior/".len()..].starts_with(k)))
+                .collect();
+            for material in materials {
+                match cockpit.face(material) {
+                    Some(surface::Face::Mapped) => faces[0] += 1,
+                    Some(surface::Face::Dial { blend }) => faces[1 + usize::from(blend)] += 1,
+                    None => _ = generic.insert(format!("{stem}:{}", &material["car0/interior/".len()..])),
+                }
+            }
             lit += usize::from(!dash.backlit.is_empty());
             // Every shipped XML sets `emissive_scale` (0.3); n12 ships none and keeps
             // the constructor's 0.15.
@@ -805,6 +867,12 @@ mod tests {
         }
         println!("cockpits {cockpits} with a lit backlight {lit}");
         assert!(cockpits >= 40 && lit > 0);
+        println!("mapped, opaque faces, blended faces {faces:?}");
+        // The driver has its own material; two cabins have maps with an occlusion
+        // map and no normal map.
+        generic.retain(|m| !m.ends_with(":driver/body"));
+        let open = ["bos:Leather", "bos:shiny plastic", "sal:Leather", "sal:shiny plastic"];
+        assert_eq!(generic.iter().map(String::as_str).collect::<Vec<_>>(), open);
         assert_eq!(meters, [19, 4], "tachometers and boost gauges");
         assert_eq!(readouts, [[24, 12], [21, 9]], "LCD readouts by switch and initial emission");
     }
