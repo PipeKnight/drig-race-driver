@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1845](log/F1845.md) | 2026-12-25 | New Progress section on README and site |
 | [F1844](log/F1844.md) | 2026-12-25 | A garage's reflection cube rests once it has settled |
 | [F1843](log/F1843.md) | 2026-12-25 | Seven outdated backlog rows checked against the code |
 | [F1842](log/F1842.md) | 2026-12-25 | Camera visibility lists in one pass |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1788](log/F1788.md) | 2026-12-24 | San Francisco traffic against seven recordings: no difference proven |
 | [F1787](log/F1787.md) | 2026-12-24 | Publish DRIG v0.1.4, the Christmas release |
 | [F1786](log/F1786.md) | 2026-12-24 | Owner decisions on graphics work after v0.1.4 |
-| [F1785](log/F1785.md) | 2026-12-24 | The Android app has the icon of DRIG's RecompLauncher page |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

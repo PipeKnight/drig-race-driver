@@ -15,14 +15,11 @@ All shots are DRIG's own renderer at 1600x900 (scaled to 1280x720), HUD included
 
 ## Progress {#progress}
 
-{{< doc "docs/PROGRESS.md" >}} measures how far DRIG is from the original game, in the style of other decompilation projects, and keeps a dated history:
+How close is DRIG to the original game? The figures are measured after every release; {{< doc "docs/PROGRESS.md" >}} says how and keeps the history:
 
-- **Game code documented, ported and verified**: the share of the original executable's game code (by bytes, and by function count) that is documented, ported to Rust and verified against the original. Code that Bevy and the Rust readers replace (renderer, platform layer, file I/O) and third-party libraries are counted separately and left out of the denominator.
-- **Content working**: the share of the original routes, cars, race formats, disciplines and game modes that work in DRIG.
-- **Gameplay scenarios passed**: the share of the fixed gameplay scenario suite that passes.
-- **Engine code matched**: the share of the Neon engine library's code that compiles byte for byte like the original.
-
-Engine code is measured with objdiff on the Neon library (3,959 functions, about 1 MB of code, [report and scope](https://github.com/PipeKnight/drig-race-driver/blob/main/docs/re/OBJDIFF_PILOT.md#published-report)): hand-written C++ is rebuilt with the original compiler and compared with the original bytes. It covers only that library, not the whole executable, and DRIG's Rust code does not use it. Content and gameplay scenarios are measured since 2026-11-30 and engine code since 2026-12-07; game code goes back to 2026-10-06.
+- **Original features working**: a checklist of what a player of the original meets: tracks, cars, race formats, career, menus, HUD, driving, opponents, damage, look, sound, cameras and multiplayer. Every item names the log entry that proves its state; what works only partly counts half.
+- **Original game code**: the part of the original executable that is the game itself (counted by size), studied, rewritten in Rust and checked against the original. Code that Bevy and the Rust readers replace (renderer, platform layer, file I/O) and third-party libraries are left out.
+- **Engine library rebuilt byte for byte**: a side study of the original's Neon library ([report and scope](https://github.com/PipeKnight/drig-race-driver/blob/main/docs/re/OBJDIFF_PILOT.md#published-report)). It does not cover the whole executable, and DRIG does not use this code.
 
 {{< progress >}}
 

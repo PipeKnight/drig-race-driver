@@ -1,6 +1,6 @@
 {
   "date": "2026-12-25",
-  "revision": "5881fc5694cf",
+  "revision": "d359ab879989",
   "code": {
     "functions": 31893,
     "bytes": 7372082,
@@ -760,49 +760,9 @@
       ]
     ]
   },
-  "content": {
-    "categories": {
-      "routes": {
-        "items": 92,
-        "working": 77,
-        "partial": 10,
-        "missing": 5,
-        "pct": 89.1
-      },
-      "cars": {
-        "items": 44,
-        "working": 35,
-        "partial": 8,
-        "missing": 1,
-        "pct": 88.6
-      },
-      "formats": {
-        "items": 9,
-        "working": 5,
-        "partial": 4,
-        "missing": 0,
-        "pct": 77.8
-      },
-      "disciplines": {
-        "items": 18,
-        "working": 14,
-        "partial": 4,
-        "missing": 0,
-        "pct": 88.9
-      },
-      "modes": {
-        "items": 5,
-        "working": 1,
-        "partial": 3,
-        "missing": 1,
-        "pct": 50.0
-      }
-    },
-    "pct": 78.9
-  },
   "rust": {
-    "files": 732,
-    "lines": 394019,
+    "files": 733,
+    "lines": 394537,
     "probe_files": 191,
     "probe_lines": 23775
   },

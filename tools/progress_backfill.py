@@ -7,12 +7,10 @@ mentions are mined with the current tools/re/mine_symbols.py rules, without the 
 committed symbols.tsv. The rows are measured like progress_report.py: the same private
 local/re-cache/functions.tsv and docs/re/code_regions.tsv, so the denominator never changes.
 
-Content and scenarios are not reconstructed (content.tsv is a hand inventory first made on
-2026-11-30, the scenario suite is newer than most of the history): their cells stay empty, the start
-day included, and the chart draws them from their first measurement. Rows measured by
-progress_report.py are kept; the chart is regenerated.
+Only the code is reconstructed: the features carry their own dates (docs/PROGRESS.md section 4). Rows
+measured by progress_report.py are kept.
 
-  py -I tools/progress_backfill.py              # rewrite the backfilled rows and the chart
+  py -I tools/progress_backfill.py              # rewrite the backfilled rows
   py -I tools/progress_backfill.py --head       # also mine HEAD and compare with the measured method
 """
 from __future__ import annotations
@@ -124,11 +122,10 @@ def main() -> int:
         print("HEAD measured (committed symbols.tsv): documented {documented_pct} ported {ported_pct} verified {verified_pct}".format(**measured[0]))
     history = rows + measured
     pr.write_history(history)
-    (pr.OUT / "history.svg").write_text(pr.chart(history), encoding="utf-8", newline="\n")
     last = rows[-1]
     print(f"backfill: {len(rows)} days {rows[0]['date']}..{last['date']}, {len({r['revision'] for r in rows})} commits "
           f"mined in {time.time() - t0:.0f}s; last: documented {last['documented_pct']}% ported {last['ported_pct']}% "
-          f"verified {last['verified_pct']}%; wrote {(pr.OUT / 'history.tsv').relative_to(ROOT)} and history.svg")
+          f"verified {last['verified_pct']}%; wrote {(pr.OUT / 'history.tsv').relative_to(ROOT)}; run progress_report.py for the pictures")
     return 0
 
 

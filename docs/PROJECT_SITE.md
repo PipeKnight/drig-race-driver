@@ -12,7 +12,7 @@ in the README only (owner, 2026-11-30).
 | --- | --- | --- |
 | Banner and screenshots | `docs/assets/` | Hugo mount to `static/assets` |
 | Progress tiles | `docs/progress/progress.json` | Hugo mount to `data/progress`, read by `site/layouts/_shortcodes/progress.html` |
-| Progress chart | `docs/progress/history.svg` | Hugo mount to `static/progress` |
+| Progress pictures | `docs/progress/progress-*.svg`, `features-*.svg` (light and dark) | Hugo mount to `static/progress` |
 | Gallery titles and notes | `site/data/screenshots.toml` | hand-written from the README table, English and Russian |
 | Page text | `site/content/en/_index.md`, `site/content/ru/_index.md` | condensed from README.md |
 
@@ -26,7 +26,7 @@ points at the file on GitHub; relative Markdown links would break the commit hoo
 ## When it rebuilds
 
 `pages.yml` runs on pushes to `main` that change `site/**`, `docs/assets/**`,
-`docs/progress/progress.json`, `docs/progress/history.svg` or the workflow itself, and on manual
+`docs/progress/progress.json`, `docs/progress/*.svg` or the workflow itself, and on manual
 dispatch. It installs Hugo 0.170.0 (sha256-checked), builds with `hugo build -s site` and deploys
 `site/public`. It shares no concurrency group with `ci.yml` or the progress workflows.
 `tools/prepush.ps1` classifies `site/*` as non-code (tier 0), like `.github/*`.

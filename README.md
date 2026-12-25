@@ -15,10 +15,9 @@
 [![Issues](https://img.shields.io/github/issues/PipeKnight/drig-race-driver?style=flat-square)](https://github.com/PipeKnight/drig-race-driver/issues)
 
 <!-- PROGRESS-BADGES: start (decompilation / parity progress, docs/PROGRESS.md) -->
+[![Original features working](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FPipeKnight%2Fdrig-race-driver%2Fmain%2Fdocs%2Fprogress%2Fbadge-features.json)](docs/PROGRESS.md#4-original-features-working)
 [![Game code ported](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FPipeKnight%2Fdrig-race-driver%2Fmain%2Fdocs%2Fprogress%2Fbadge-code.json)](docs/PROGRESS.md#1-current-numbers)
 [![Game code documented](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FPipeKnight%2Fdrig-race-driver%2Fmain%2Fdocs%2Fprogress%2Fbadge-documented.json)](docs/PROGRESS.md#1-current-numbers)
-[![Content working](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FPipeKnight%2Fdrig-race-driver%2Fmain%2Fdocs%2Fprogress%2Fbadge-content.json)](docs/PROGRESS.md#4-content)
-[![Gameplay scenarios](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FPipeKnight%2Fdrig-race-driver%2Fmain%2Fdocs%2Fprogress%2Fbadge-scenarios.json)](docs/PROGRESS.md#5-gameplay-scenarios)
 <!-- PROGRESS-BADGES: end -->
 
 <br>
@@ -294,26 +293,46 @@ After cloning, install the git hooks once: `py -I tools/hooks/install.py` (or `p
 
 ## Progress
 
-[docs/PROGRESS.md](docs/PROGRESS.md) measures how far DRIG is from the original game, in the style
-of other decompilation projects, and keeps a dated history:
+How close is DRIG to the original game? The first figure answers that for a player, the others for
+people who follow the research. They are measured after every release;
+[docs/PROGRESS.md](docs/PROGRESS.md) says how and keeps the history.
 
-- **Game code documented, ported and verified**: the share of the original executable's game code
-  (by bytes, and by function count) that is documented, ported to Rust and verified against the
-  original. Code that Bevy and the Rust readers replace (renderer, platform layer, file I/O) and
-  third-party libraries are counted separately and left out of the denominator.
-- **Content working**: the share of the original routes, cars, race formats, disciplines and game
-  modes that work in DRIG.
-- **Gameplay scenarios passed**: the share of the fixed scenario suite described below that passes.
-- **Engine code matched**: the share of the Neon engine library's code that compiles byte for byte
-  like the original.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/progress/progress-dark.svg">
+  <img alt="DRIG progress: the current figures and their history" src="docs/progress/progress-light.svg">
+</picture>
 
-Engine code is measured with objdiff on the Neon library (3,959 functions, about 1 MB of code,
-[report and scope](docs/re/OBJDIFF_PILOT.md#published-report)): hand-written C++ is rebuilt with the
-original compiler and compared with the original bytes. It covers only that library, not the whole
-executable, and DRIG's Rust code does not use it. Content and gameplay scenarios are measured since
-2026-11-30 and engine code since 2026-12-07; game code goes back to 2026-10-06.
+<!-- progress:readme -->
+| Measured on 2026-12-25 | Now | Since v0.1.3, in points |
+|---|---:|---:|
+| **Original features working**: 168 of 240 work, 41 partly | **78.5%** | +14.5 |
+| Original game code studied | 39.9% | +3.1 |
+| Original game code rewritten in Rust | 22.3% | +2.1 |
+| of which checked against the original | 6.6% | +0.4 |
+| Engine library rebuilt byte for byte | 5.7% | 0 |
+<!-- /progress:readme -->
 
-![DRIG progress history](docs/progress/history.svg)
+- **Original features working** is a checklist of what a player of the original meets: tracks, cars,
+  race formats, career, menus, HUD, driving, opponents, damage, look, sound, cameras and multiplayer.
+  Every item names the log entry that proves its state; what works only partly counts half.
+  [The list](docs/progress/features.tsv)
+- **Original game code** is the part of the original executable that is the game itself (counted by
+  size). Code that Bevy and the Rust readers replace (renderer, platform layer, file I/O) and
+  third-party libraries are counted separately and left out.
+- **Engine library rebuilt byte for byte** is a side study of the original's Neon library (3,959
+  functions, about 1 MB, [report and scope](docs/re/OBJDIFF_PILOT.md#published-report)): hand-written
+  C++ is built with the original compiler and compared with the original bytes. It does not cover the
+  whole executable, and DRIG does not use this code.
+
+<details>
+<summary>Which features work, group by group</summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/progress/features-dark.svg">
+  <img alt="The original's features by group: working, partly working, missing" src="docs/progress/features-light.svg">
+</picture>
+
+</details>
 
 ## Fidelity backlog progress
 

@@ -52,19 +52,15 @@ import subsystems  # noqa: E402
 
 OUT = ROOT / "docs" / "progress"
 REGIONS = ROOT / "docs" / "re" / "code_regions.tsv"
-CONTENT = OUT / "content.tsv"
 MATCHING = OUT / "matching.tsv"
 MATCH_REPORT = ROOT / "docs" / "re" / "objdiff_pilot" / "report.json"
 MATCHING_COLUMNS = ["date", "entry", "matched_code", "total_code"]
-MATCHING_LABEL = "Engine code matched"
-SCENARIOS_LABEL = "Gameplay scenarios passed"
 PROGRESS_DOC = ROOT / "docs" / "PROGRESS.md"
 README = ROOT / "README.md"  # its figures are written only when it has the progress:readme markers
 RELEASES = OUT / "releases.tsv"
 RELEASE_TAG = re.compile(r"v\d+\.\d+\.\d+")  # player releases, not previews or packaging updates
 SCENARIO_RUNS = "https://github.com/PipeKnight/drig-race-driver/actions/workflows/scenario-progress.yml"
 STATUSES = ("unknown", "documented", "ported", "verified")
-CONTENT_SCORE = {"working": 1.0, "partial": 0.5, "missing": 0.0}
 HISTORY_COLUMNS = ["date", "revision", "game_bytes", "documented_pct", "ported_pct", "verified_pct",
                    "content_pct", "scenarios_passed", "scenarios_total", "source", "features_pct"]
 CLASS_TITLES = {"game": "Game code", "replaced": "Replaced by the engine (Bevy, Rust readers)",
@@ -195,19 +191,6 @@ def headline(bucket: dict) -> dict:
     return out
 
 
-def measure_content() -> dict:
-    cats: dict[str, dict] = {}
-    with CONTENT.open(encoding="utf-8", newline="") as f:
-        for r in csv.DictReader((line for line in f if not line.startswith("#")), delimiter="\t"):
-            c = cats.setdefault(r["category"], {"items": 0, "working": 0, "partial": 0, "missing": 0})
-            n = int(r["count"])
-            c["items"] += n
-            c[r["status"]] += n
-    for c in cats.values():
-        c["pct"] = round(100 * sum(CONTENT_SCORE[s] * c[s] for s in CONTENT_SCORE) / c["items"], 1)
-    return {"categories": cats, "pct": round(sum(c["pct"] for c in cats.values()) / len(cats), 1)}
-
-
 def measure_features() -> dict:
     items = progress_features.read()
     bad = progress_features.errors(items)
@@ -273,10 +256,6 @@ def badges(p: dict) -> dict[str, dict]:
                                   "color": color(g["documented_pct_bytes"])},
         "badge-features.json": {"schemaVersion": 1, "label": "original features",
                                 "message": f"{p['features']['pct']:.0f}% working", "color": color(p["features"]["pct"])},
-        "badge-content.json": {"schemaVersion": 1, "label": "content",
-                               "message": f"{p['content']['pct']:.0f}% working", "color": color(p["content"]["pct"])},
-        "badge-scenarios.json": {"schemaVersion": 1, "label": "scenarios", "message": sc_msg,
-                                 "color": color(100 * (loc["passed"] if loc else sc["ci_runnable"]) / sc["total"])},
     }
 
 
@@ -285,7 +264,7 @@ def history_row(p: dict) -> dict:
     loc = p["scenarios"].get("local", {})
     return {"date": p["date"], "revision": p["revision"], "game_bytes": str(p["code"]["classes"]["game"]["bytes"]),
             "documented_pct": f"{g['documented_pct_bytes']:.2f}", "ported_pct": f"{g['ported_pct_bytes']:.2f}",
-            "verified_pct": f"{g['verified_pct_bytes']:.2f}", "content_pct": f"{p['content']['pct']:.1f}",
+            "verified_pct": f"{g['verified_pct_bytes']:.2f}", "content_pct": "",
             "scenarios_passed": str(loc.get("passed", "")), "scenarios_total": str(p["scenarios"]["total"]),
             "source": "measured", "features_pct": f"{p['features']['pct']:.1f}"}
 
@@ -335,82 +314,6 @@ def matching_check(rows: list[dict]) -> str | None:
         return (f"{MATCHING.name} last row {last['matched_code']}/{last['total_code']} differs from "
                 f"{MATCH_REPORT.name} {m.get('matched_code', 0)}/{m['total_code']}")
     return None
-
-
-def chart(rows: list[dict], matching: list[dict] | None = None) -> str:
-    """A small dependency-free SVG line chart of the history; light and dark friendly."""
-    w, h, l, r, t, b = 640, 260, 44, 180, 16, 34
-    series = [("documented_pct", "Game code documented", "#3b82f6"), ("ported_pct", "Game code ported", "#16a34a"),
-              ("verified_pct", "Game code verified", "#a855f7"), ("content_pct", "Content working", "#f59e0b"),
-              ("scenarios_pct", SCENARIOS_LABEL, "#0891b2")]
-    rows = [{**x, "scenarios_pct": (f"{100 * int(x['scenarios_passed']) / int(x['scenarios_total']):.2f}"
-                                    if x.get("scenarios_total") else "")} for x in rows]  # passed / total
-    points = {key: [(dt.date.fromisoformat(x["date"]).toordinal(), float(x[key])) for x in rows if x[key] != ""]
-              for key, _, _ in series}
-    if matching:  # several pushes on one day share its x position; the line climbs straight up there
-        series.append(("matched_pct", MATCHING_LABEL, "#e11d48"))
-        points["matched_pct"] = [(dt.date.fromisoformat(x["date"]).toordinal(),
-                                  100 * int(x["matched_code"]) / int(x["total_code"])) for x in matching]
-    days = [d for pts in points.values() for d, _ in pts] or [0]
-    d0, d1 = min(days), max(days)
-    span = max(1, d1 - d0)
-    ymax = max([25.0] + [v for pts in points.values() for _, v in pts])
-    ymax = min(100.0, 25.0 * -(-ymax // 25))
-
-    def px(day):
-        return l + (w - l - r) * ((day - d0) / span if d1 > d0 else 0.5)
-
-    def py_(v):
-        return t + (h - t - b) * (1 - v / ymax)
-
-    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" '
-           f'font-family="system-ui,Segoe UI,Helvetica,Arial,sans-serif" font-size="11">',
-           '<style>text{fill:#57606a}.g{stroke:#d0d7de;stroke-width:1}'
-           '@media (prefers-color-scheme:dark){text{fill:#8b949e}.g{stroke:#30363d}}</style>']
-    for k in range(5):
-        v = ymax * k / 4
-        y = py_(v)
-        out.append(f'<line class="g" x1="{l}" x2="{w - r}" y1="{y:.1f}" y2="{y:.1f}"/>'
-                   f'<text x="{l - 6}" y="{y + 4:.1f}" text-anchor="end">{v:.0f}%</text>')
-    if rows:
-        first, last = dt.date.fromordinal(d0), dt.date.fromordinal(d1)
-        ticks = [first] + [dt.date(y, m, 1) for y in range(first.year, last.year + 1) for m in range(1, 13)
-                           if first < dt.date(y, m, 1) <= last and (dt.date(y, m, 1) - first).days >= 10]
-        if d1 > d0 and (last - ticks[-1]).days >= 10:
-            ticks.append(last)
-        for n, day in enumerate(ticks):
-            x = px(day.toordinal())
-            anchor = "start" if n == 0 and len(ticks) > 1 else "end" if n and day == last else "middle"
-            out.append(f'<line class="g" x1="{x:.1f}" x2="{x:.1f}" y1="{h - b}" y2="{h - b + 4}"/>'
-                       f'<text x="{x:.1f}" y="{h - 12}" text-anchor="{anchor}">{day.isoformat()}</text>')
-    ly = t + 14
-    for key, label, col in series:
-        # one solid line through all measurements of a series, however far apart (owner, 2026-12-16)
-        runs = [points[key]] if points[key] else []
-        for run in runs:
-            if len(run) > 1:
-                out.append(f'<polyline fill="none" stroke="{col}" stroke-width="2" points="'
-                           + " ".join(f"{px(d):.1f},{py_(v):.1f}" for d, v in run) + '"/>')
-                out += [f'<circle cx="{px(d):.1f}" cy="{py_(v):.1f}" r="3" fill="{col}"/>' for d, v in run[-1:]]
-            else:  # a lone measurement: a larger dot with its value, so it does not read as a broken line
-                (d, v), = run
-                out.append(f'<circle cx="{px(d):.1f}" cy="{py_(v):.1f}" r="4" fill="{col}"/>'
-                           f'<text x="{px(d) - 7:.1f}" y="{py_(v) + 4:.1f}" text-anchor="end" '
-                           f'style="fill:{col};font-weight:600">{v:g}%</text>')
-        lines = [""]  # a label wider than the legend column wraps at words; the rest is set smaller
-        for word in label.split():
-            if lines[-1] and len(lines[-1]) + 1 + len(word) > (26 if len(lines) == 1 else 28):
-                lines.append(word)
-            else:
-                lines[-1] = f"{lines[-1]} {word}".strip()
-        out.append(f'<rect x="{w - r + 12}" y="{ly - 8}" width="10" height="10" fill="{col}"/>'
-                   f'<text x="{w - r + 27}" y="{ly + 1}">{lines[0]}</text>')
-        for extra in lines[1:]:
-            ly += 13
-            out.append(f'<text x="{w - r + 27}" y="{ly + 1}" font-size="10">{extra}</text>')
-        ly += 18
-    out.append("</svg>")
-    return "\n".join(out) + "\n"
 
 
 def read_releases() -> list[tuple[str, str]]:
@@ -522,10 +425,12 @@ def readme_block(p: dict, history: list[dict], matching: list[dict]) -> str:
             return "–"
         # code is measured after a release, so its state then is the first row from that day on
         then = value_at(points, before[1]) if at_release_day else next((v for d, v in points if d >= before[1]), None)
-        return "–" if then is None else f"{now - then:+.1f}"
+        if then is None:
+            return "–"
+        return "0" if abs(now - then) < 0.05 else f"{now - then:+.1f}"
 
-    head = f"Change since {before[0]}" if before else "Change"
-    out = [f"| Measured {p['date']} | Now | {head} |", "|---|---:|---:|",
+    head = f"Since {before[0]}, in points" if before else "Change"
+    out = [f"| Measured on {p['date']} | Now | {head} |", "|---|---:|---:|",
            f"| **Original features working**: {f['working']} of {f['items']} work, {f['partial']} partly | **{f['pct']:.1f}%** | {change(f['series'], f['pct'], True)} |"]
     for key, title in (("documented", "Original game code studied"), ("ported", "Original game code rewritten in Rust"),
                        ("verified", "of which checked against the original")):
@@ -559,11 +464,6 @@ def summary(p: dict) -> str:
         lines.append(f"| {b['title']} | {b['bytes']:,} | {h['documented_pct_bytes']:.1f}% | "
                      f"{h['ported_pct_bytes']:.1f}% | {h['verified_pct_bytes']:.1f}% |")
     lines += ["", "### Original features", "", *features_table(p)]
-    lines += ["", "### Content", "", "| Category | Items | Working | Partial | Missing | Score |",
-              "| --- | ---: | ---: | ---: | ---: | ---: |"]
-    for k, b in p["content"]["categories"].items():
-        lines.append(f"| {k} | {b['items']} | {b['working']} | {b['partial']} | {b['missing']} | {b['pct']}% |")
-    lines.append(f"| **Mean of categories** | | | | | **{p['content']['pct']}%** |")
     sc = p["scenarios"]
     lines += ["", "### Gameplay scenarios", "",
               f"Suite v{sc['suite_version']}: {sc['total']} scenarios. CI has no game data, so it can pass at most "
@@ -667,7 +567,6 @@ def apply_blocks(text: str, blocks: dict[str, str], where: str = PROGRESS_DOC.na
 def derived_files(p: dict, history: list[dict]) -> dict[str, str]:
     files = {name: json.dumps(b, indent=2) + "\n" for name, b in badges(p).items()}
     matching = read_matching()
-    files["history.svg"] = chart(history, matching)
     files.update(pictures(p, history, matching))
     return files
 
@@ -722,7 +621,7 @@ def main() -> int:
     if args.releases:
         sync_releases()
     p = {"date": dt.date.today().isoformat(), "revision": revision(), "code": measure_code(),
-         "features": measure_features(), "content": measure_content(), "rust": measure_rust(), "scenarios": measure_scenarios(args.scenarios, previous and previous.get("scenarios"))}
+         "features": measure_features(), "rust": measure_rust(), "scenarios": measure_scenarios(args.scenarios, previous and previous.get("scenarios"))}
     OUT.mkdir(parents=True, exist_ok=True)
     pj.write_text(json.dumps(p, indent=2) + "\n", encoding="utf-8", newline="\n")
     history = [r for r in read_history() if r["date"] != p["date"]] + [history_row(p)]

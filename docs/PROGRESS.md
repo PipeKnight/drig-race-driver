@@ -23,7 +23,7 @@ gameplay scenarios (section 5) are a regression suite, not a measure of progress
 ## 1. Current numbers
 
 <!-- progress:code -->
-Measured 2026-12-25 on `5881fc5694cf`.
+Measured 2026-12-25 on `d359ab879989`.
 
 | Original game code | By bytes | By functions |
 |---|---:|---:|
@@ -33,7 +33,7 @@ Measured 2026-12-25 on `5881fc5694cf`.
 
 - **Original features working**: **78.5%** of 240 (168 working, 41 partial, 31 missing; section 4).
 - Gameplay **scenarios**: **12 of 12** passed in the last local run with game data (2026-12-25, `06d64be07300`), and CI can pass at most 6 of 12 (section 5).
-- DRIG's **Rust code**: 394,019 non-blank lines in 732 files under `crates/` without the probes, plus 23,775 lines of one-off research probes in `crates/grid-probes`.
+- DRIG's **Rust code**: 394,537 non-blank lines in 733 files under `crates/` without the probes, plus 23,775 lines of one-off research probes in `crates/grid-probes`.
 
 The game code is 77.0% of the 7,372,082 bytes in the executable's 31,893 functions, which is 5,677,316 bytes in 22,246 functions. The rest is not counted:
 
@@ -71,8 +71,8 @@ edit the text around them, not inside.
 
 DRIG therefore reports a port-progress measure in the style of the last group, weighted by bytes like
 objdiff, and found through reccmp-style address annotations. None of these projects publishes a
-content or scenario measure; those two are DRIG's own, because a behavioural port can cover code
-without the game working.
+measure of what works for a player; the features list is DRIG's own, because a behavioural port can
+cover code without the game working.
 
 ### Measuring machine-code matches separately
 
@@ -203,8 +203,6 @@ one takes its nearest assigned neighbour's inside the same game run, and a run w
   row, which describes the documented claim.
 - symbols.tsv rows exist only where the project needed an address; unknown game code is therefore
   partly code DRIG already reproduces from behaviour without citing addresses.
-
-<a id="4-content"></a>
 
 ## 4. Original features working
 
@@ -356,8 +354,7 @@ to 0 for the game code series.
   so the picture shows the score of every day since 2026-10-06. `features_pct` in history.tsv is what
   was published on that day; the picture follows today's list.
 - **Not reconstructed:** the former content figure and the scenarios (`content_pct`,
-  `scenarios_passed`), first measured on 2026-11-30. The old chart `progress/history.svg` still draws
-  them.
+  `scenarios_passed`), first measured on 2026-11-30.
 - **Releases** in the picture come from [progress/releases.tsv](progress/releases.tsv), read from GitHub
   with each measurement: published player releases by their UTC day, without previews.
 - **Days without a commit:** such a day gets the state of the last commit before it, which is what

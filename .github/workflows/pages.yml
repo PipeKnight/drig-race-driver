@@ -11,7 +11,7 @@ on:
       - site/**
       - docs/assets/**
       - docs/progress/progress.json
-      - docs/progress/history.svg
+      - docs/progress/*.svg
       - .github/workflows/pages.yml
   workflow_dispatch:
 

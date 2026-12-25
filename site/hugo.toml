@@ -25,7 +25,7 @@ enableRobotsTXT = true
   [[module.mounts]]
     source = "../docs/progress"
     target = "static/progress"
-    files = ["history.svg"]
+    files = ["progress-*.svg", "features-*.svg"]
   [[module.mounts]]
     source = "data"
     target = "data"

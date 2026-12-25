@@ -3,7 +3,7 @@
 Measure DRIG progress on a fresh origin/main and push the new figures, badges and pictures.
 
 .DESCRIPTION
-The figures in docs/progress (and the history chart docs/progress/history.svg) can only be measured on
+The figures in docs/progress (and the pictures made from them) can only be measured on
 the owner's PC: the code numbers need the private Ghidra function list in the main checkout's
 local/re-cache (docs/PROGRESS.md section 7). CI only checks them. This script is the one command that
 refreshes them. tools\publish_release.ps1 runs it right after it publishes a release (docs/TOOLCHAIN.md
