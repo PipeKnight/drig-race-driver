@@ -8,6 +8,9 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1836](F1836.md) | 2026-12-25 | Faster race loading: livery background fill by border blocks, SHA-256 with CPU instructions |
+| [F1835](F1835.md) | 2026-12-25 | Sun shadow lists in one pass, half the work |
+| [F1834](F1834.md) | 2026-12-25 | Phone main thread: a cheaper simulation tick, and no work for effects that are off |
 | [F1833](F1833.md) | 2026-12-25 | The player's car breaks stacks ahead of it above 15 m/s, as the original does |
 | [F1832](F1832.md) | 2026-12-25 | Dynamic render height pauses under the warm-up and loading cover and takes back slower steps |
 | [F1831](F1831.md) | 2026-12-25 | Rev counter shows the original's face for every car; the speed has three digits |

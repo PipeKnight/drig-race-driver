@@ -206,6 +206,9 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1836](log/F1836.md) | 2026-12-25 | Faster race loading: livery background fill by border blocks, SHA-256 with CPU instructions |
+| [F1835](log/F1835.md) | 2026-12-25 | Sun shadow lists in one pass, half the work |
+| [F1834](log/F1834.md) | 2026-12-25 | Phone main thread: a cheaper simulation tick, and no work for effects that are off |
 | [F1833](log/F1833.md) | 2026-12-25 | The player's car breaks stacks ahead of it above 15 m/s, as the original does |
 | [F1832](log/F1832.md) | 2026-12-25 | Dynamic render height pauses under the warm-up and loading cover and takes back slower steps |
 | [F1831](log/F1831.md) | 2026-12-25 | Rev counter shows the original's face for every car; the speed has three digits |
@@ -263,9 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1779](log/F1779.md) | 2026-12-24 | Release comparison v0.1.3 against the v0.1.4 candidate and crowd layers on the owner's PC |
 | [F1778](log/F1778.md) | 2026-12-24 | A hull point without a face no longer takes a car out of the race |
 | [F1777](log/F1777.md) | 2026-12-24 | Race HUD margins count from the screen edge |
-| [F1776](log/F1776.md) | 2026-12-24 | Touch buttons with icons, drawn from distances |
-| [F1775](log/F1775.md) | 2026-12-24 | The warm-up waits as long as pipelines finish |
-| [F1774](log/F1774.md) | 2026-12-24 | The player's driver in a replay started from the cockpit |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

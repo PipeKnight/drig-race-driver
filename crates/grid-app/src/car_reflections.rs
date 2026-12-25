@@ -572,13 +572,15 @@ fn spawn(
 /// enough seen from the cube's centre ([`Selection`]), except the focused
 /// car's; a mesh that leaves the default layer leaves the probe. Every mesh
 /// is checked when the centre has moved; otherwise the new and re-layered
-/// ones.
+/// ones. While the Performance test's switch (part of the phone preset) draws
+/// no face, nothing is chosen; every mesh is checked once it does again.
 #[allow(clippy::type_complexity)]
 fn assign_layers(
     mut commands: Commands,
     mut selection: ResMut<Selection>,
     mut removed: RemovedComponents<RenderLayers>,
     sky: Option<Res<crate::sky::VehicleProbeSky>>,
+    test: Option<Res<crate::perf_test::PerfTest>>,
     meshes: Query<
         (
             Entity,
@@ -602,6 +604,12 @@ fn assign_layers(
     let Some(centre) = selection.centre else {
         return;
     };
+    if test.is_some_and(|t| t.active().reflections) {
+        if selection.chosen_at.is_some() {
+            selection.chosen_at = None;
+        }
+        return;
+    }
     let all = selection
         .chosen_at
         .is_none_or(|at| at.distance(centre) >= RESELECT);
@@ -880,6 +888,32 @@ pub(crate) fn save_cube_strip(data: &[u8], size: usize, path: &std::path::Path) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// No layer is chosen while the switch draws no face; the first frame that
+    /// draws them again checks every mesh, also the ones spawned meanwhile.
+    #[test]
+    fn layers_wait_while_no_face_is_drawn() {
+        let mut app = App::new();
+        let centre = Some(Vec3::ZERO);
+        app.insert_resource(Selection { min_size: 0., far: 100., centre, chosen_at: None })
+            .init_resource::<crate::perf_test::PerfTest>()
+            .add_systems(Update, assign_layers);
+        let mesh = |app: &mut App| app.world_mut().spawn((Mesh3d::default(), GlobalTransform::default())).id();
+        let reflected = |app: &App, e: Entity| {
+            app.world().get::<RenderLayers>(e).is_some_and(|l| l.intersects(&RenderLayers::layer(LAYER)))
+        };
+        let first = mesh(&mut app);
+        app.update();
+        assert!(reflected(&app, first));
+        app.world_mut().resource_mut::<crate::perf_test::PerfTest>().switches.reflections = true;
+        let second = mesh(&mut app);
+        app.update();
+        app.update();
+        assert!(!reflected(&app, second));
+        app.world_mut().resource_mut::<crate::perf_test::PerfTest>().switches.reflections = false;
+        app.update();
+        assert!(reflected(&app, first) && reflected(&app, second));
+    }
 
     #[test]
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]

@@ -150,6 +150,8 @@ pub fn calculate_owned(mut next: State, delta: f32) -> Result<State, Error> {
         minimum: vector(b, 0xc730),
         positions: &positions,
     };
+    // The four wheels always sample: one check of the lattice serves every point.
+    let grid = grid.prepare()?;
     for i in 0..LAMP_CLUSTERS {
         let at = lamp_record(i);
         if b[at / 4] == 0 {

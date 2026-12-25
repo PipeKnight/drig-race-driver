@@ -240,11 +240,14 @@ fn laps_beside(drawn: u64) -> [u64; lap::N] {
     out
 }
 
-/// With a transform propagation of 3 ms or more (`GRID_TRANSFORM_BURST_MS`
-/// sets another threshold), logs what changed, by hierarchy root
-/// (`transform_burst`). `same` counts the changed `Transform`s whose value
-/// equals the one they had when last seen changed: writes that dirty the
-/// hierarchy without moving anything (F943), with their roots in `same_roots`.
+/// `GRID_TRANSFORM_BURST_MS=<ms>`: with a [`lap::PROPAGATE`] of that length or
+/// more (0: every frame), logs what changed, by hierarchy root
+/// (`transform_burst`). Off by default: that lap also holds what runs before
+/// the propagation (F887), so a phone passed any useful threshold in every
+/// frame, and the count took about 5 % of its main thread. `same` counts the
+/// changed `Transform`s whose value equals the one they had when last seen
+/// changed: writes that dirty the hierarchy without moving anything (F943),
+/// with their roots in `same_roots`.
 fn transform_burst(
     global: Query<Entity, Changed<GlobalTransform>>,
     local: Query<(Entity, &Transform), Changed<Transform>>,
@@ -253,10 +256,9 @@ fn transform_burst(
     names: Query<&Name>,
     mut seen: Local<std::collections::HashMap<Entity, Transform>>,
 ) {
-    static LIMIT: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
-    let limit = *LIMIT.get_or_init(|| {
-        crate::dev::var("GRID_TRANSFORM_BURST_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(3.)
-    });
+    let Some(limit) = burst_limit() else {
+        return;
+    };
     let ms = LAPS[lap::PROPAGATE].load(Ordering::Relaxed) as f64 * 1e-6;
     let mut same = Vec::new();
     if limit < 3. {
@@ -298,6 +300,11 @@ fn transform_burst(
         "transform_burst ms={ms:.2} global_changed={g} added={} transform_changed={l} same={n} global_roots={gs} transform_roots={ls} same_roots={ss}",
         added.iter().count()
     );
+}
+
+fn burst_limit() -> Option<f64> {
+    static LIMIT: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
+    *LIMIT.get_or_init(|| crate::dev::var("GRID_TRANSFORM_BURST_MS").ok()?.parse().ok())
 }
 
 fn point<const I: usize>() {
@@ -2093,9 +2100,7 @@ pub fn install(app: &mut App) {
             PostUpdate,
             (
                 lap_begin::<{ lap::PROPAGATE }>.before(TransformSystems::Propagate),
-                (lap_end::<{ lap::PROPAGATE }>, transform_burst)
-                    .chain()
-                    .after(TransformSystems::Propagate),
+                lap_end::<{ lap::PROPAGATE }>.after(TransformSystems::Propagate),
                 lap_begin::<{ lap::BOUNDS }>.before(VisibilitySystems::CalculateBounds),
                 lap_end::<{ lap::BOUNDS }>.after(VisibilitySystems::CalculateBounds),
             ),
@@ -2111,6 +2116,9 @@ pub fn install(app: &mut App) {
                     .before(RunFixedMainLoopSystems::AfterFixedMainLoop),
             ),
         );
+    if burst_limit().is_some() {
+        app.add_systems(PostUpdate, transform_burst.after(lap_end::<{ lap::PROPAGATE }>));
+    }
     let Some(render) = app.get_sub_app_mut(RenderApp) else {
         return;
     };

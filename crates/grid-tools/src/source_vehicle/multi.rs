@@ -1443,10 +1443,11 @@ impl MultiRuntime {
                 let built = &built;
                 crate::parallel::map(n, parallel, |i| {
                     (contact_failed[i].is_none() && remaining - out.len() >= PAIR).then(|| {
+                        let placed = std::cell::OnceCell::new();
                         (0..n)
                             .map(|j| match &built[j] {
                                 Some(Ok(hull)) if j > i && !ghost[i] && !ghost[j] => {
-                                    Some(geometry[i].car_contacts_hull(&bodies[i], hull, PAIR))
+                                    Some(geometry[i].car_contacts_hull_with(&bodies[i], &placed, hull, PAIR))
                                 }
                                 _ => None,
                             })

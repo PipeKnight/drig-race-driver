@@ -16,7 +16,7 @@ wgpu = { version = "=29.0.4", default-features = false, features = ["std"] }
 # In-app update (src/update.rs, docs/UPDATES.md): the SHA-256 of a release
 # file and its optional minisign signature, both pure Rust. Built on every
 # target to keep update.rs free of cfg, though Android never updates in-app.
-sha2 = "0.10"
+sha2 = "0.11"
 minisign-verify = "0.3"
 # The release list of GitHub's API (already in the lock through Bevy).
 serde_json = "1"

@@ -290,7 +290,20 @@ impl Track {
             ));
         }
         let room = |used: usize| pair_capacity.min(pool - used);
-        let bounds = mesh.world_bounds(matrix, query.margin)?;
+        // `Hull::world_bounds` at the three margins below, from one transform
+        // of the hull's points.
+        let at_pose = match mesh {
+            grid_world::convex_distance::Hull::Mesh(m) => Some(m.pose_bounds(matrix)),
+            _ => None,
+        };
+        let world_bounds = |margin| match &at_pose {
+            Some(bounds) => {
+                grid_world::collision_mesh::check_margin(margin)?;
+                grid_world::collision_mesh::grow_bounds(bounds.clone()?, margin)
+            }
+            None => mesh.world_bounds(matrix, margin),
+        };
+        let bounds = world_bounds(query.margin)?;
         // Checks and bounds shared by every pair query of this body.
         let directions = packed_contacts::directions_valid(query);
         let known = |checked, bounds| packed_contacts::Known {
@@ -352,7 +365,7 @@ impl Track {
             // B212D0 widens the body's bounds by the sheet's margin.
             let known = known(
                 self.boundary_checked.unwrap_or_else(|| boundary.checked()),
-                mesh.world_bounds(matrix, query.margin + BOUNDARY_MARGIN)?,
+                world_bounds(query.margin + BOUNDARY_MARGIN)?,
             );
             let mut settings = settings(room(contacts.len()), BOUNDARY_MARGIN);
             if !known.misses(&settings, true) {
@@ -368,7 +381,7 @@ impl Track {
                 }));
             }
         }
-        let road_bounds = mesh.world_bounds(matrix, query.margin + ROAD_MARGIN)?;
+        let road_bounds = world_bounds(query.margin + ROAD_MARGIN)?;
         // One settings value for every chunk (the directions are 704 bytes);
         // only the room and the sheet flags change per chunk.
         let mut chunk_settings = settings(0, ROAD_MARGIN);

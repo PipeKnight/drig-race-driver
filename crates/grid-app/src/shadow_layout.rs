@@ -32,7 +32,7 @@ use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::shader::{ShaderImport, Source};
 use grid_formats::{pssg, scene::AuthoredBounds};
 use grid_tools::time_of_day::Mode;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 /// Nearest shadowed view depth (mode table +0x20).
 pub const NEAR: f32 = 0.4;
@@ -184,9 +184,55 @@ pub(crate) struct CarCasters {
     // The cockpit cascade may cull complete rear sections, even when
     // the head camera can see their inner faces.
     pub(crate) exterior: Vec<Entity>,
-    entities: HashSet<Entity>,
+    entities: bevy::ecs::entity::EntityHashSet,
     active: bool,
     cockpit_viewer: Option<Entity>,
+}
+
+/// What `sun_lists` needs of it.
+impl CarCasters {
+    pub(crate) fn owns(&self, entity: Entity) -> bool {
+        self.entities.contains(&entity)
+    }
+
+    pub(crate) fn is_active(&self) -> bool {
+        self.active
+    }
+
+    pub(crate) fn cockpit_viewer(&self) -> Option<Entity> {
+        self.cockpit_viewer
+    }
+
+    /// Forgets the last frame's exterior rosters.
+    pub(crate) fn start(&mut self) {
+        self.envelope.clear();
+        self.exterior.clear();
+        self.envelope_light = None;
+    }
+
+    /// The cockpit view's exterior rosters under the sun `light`: `found` in
+    /// its car cascade, and everything shown.
+    pub(crate) fn set_shell<'a>(
+        &mut self,
+        light: Entity,
+        found: impl Iterator<Item = &'a mut Vec<Entity>>,
+        exterior: &Query<(Entity, &InheritedVisibility, Has<bevy::light::NotShadowCaster>), With<super::cockpit::ownership::ExteriorCaster>>,
+    ) {
+        self.envelope_light = Some(light);
+        let from = self.envelope.len();
+        found.for_each(|found| self.envelope.append(found));
+        self.envelope[from..].sort_unstable();
+        self.exterior.extend(exterior.iter().filter_map(|(e, visible, excluded)| {
+            (self.entities.contains(&e) && visible.get() && !excluded).then_some(e)
+        }));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_for_test(&mut self, entities: Vec<Entity>, active: bool, cockpit: Option<Entity>) {
+        self.entities = entities.into_iter().collect();
+        self.active = active;
+        self.cockpit_viewer = cockpit;
+    }
 }
 
 /// Model-local bake retained from the high/low packages and the same model
@@ -340,7 +386,9 @@ pub fn install(app: &mut App, quality: Quality, track_light_mode: Option<Mode>) 
                     .after(SimulationLightSystems::UpdateDirectionalLightCascades)
                     .before(SimulationLightSystems::UpdateLightFrusta)
                     .after(TransformSystems::Propagate),
-                car_casters.after(SimulationLightSystems::CheckLightVisibility),
+                car_casters
+                    .run_if(|| !crate::sun_lists::enabled())
+                    .after(SimulationLightSystems::CheckLightVisibility),
             ),
         );
     if let Some(mode) = track_light_mode {
@@ -567,7 +615,7 @@ fn car_map(
 /// shadow pass builds its own pipeline variant (signed caster depth), and a
 /// car part whose material changes mid-race (a car-glass pane, row 284)
 /// would otherwise first meet it then (docs/PIPELINE_WARMUP.md).
-fn car_casters(
+pub(crate) fn car_casters(
     mut casters: ResMut<CarCasters>,
     specimens: Query<(), With<crate::pipeline_warmup::WarmSpecimen>>,
     envelope: Query<(Entity, &InheritedVisibility, Has<bevy::light::NotShadowCaster>), With<super::cockpit::ownership::ExteriorCaster>>,
@@ -1049,6 +1097,7 @@ fn patch_shader(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
 
     #[test]
     fn track_world_far_admits_only_default_authored_track_shadows() {

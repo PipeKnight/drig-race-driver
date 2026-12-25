@@ -232,6 +232,7 @@ mod osd_scene;
 mod shadow_cull;
 mod light_clusters;
 mod shadow_layout;
+mod sun_lists;
 mod hud_layout;
 mod race_hud;
 mod race_osd;

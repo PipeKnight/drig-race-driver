@@ -3,9 +3,10 @@
 //! exclusion of the extra exterior draws added for the wide head-cam.
 use bevy::{
     camera::visibility::{VisibilitySystems, VisibleEntities},
+    ecs::entity::EntityHashSet,
     prelude::*,
 };
-use std::{any::TypeId, collections::HashSet};
+use std::any::TypeId;
 
 pub(crate) fn install(app: &mut App) {
     app.add_systems(
@@ -20,7 +21,7 @@ fn filter_player_model(
     parents: Query<&ChildOf>,
     hulls: Query<(Entity, &super::wheel_exposure::Hull)>,
     mut views: Query<&mut VisibleEntities, With<super::ViewerCamera>>,
-    mut roots: Local<HashSet<Entity>>,
+    mut roots: Local<EntityHashSet>,
 ) {
     if !cameras.is_some_and(|c| c.hides_player_model()) {
         return;
@@ -49,7 +50,7 @@ fn filter_cockpit_surround(
         (&Camera, &mut VisibleEntities),
         (With<super::cockpit::MirrorCamera>, Without<super::ViewerCamera>),
     >,
-    mut roots: Local<HashSet<Entity>>,
+    mut roots: Local<EntityHashSet>,
 ) {
     let (Some(cockpit), Ok((camera, mut visible))) = (cockpit, mirrors.single_mut()) else {
         return;
@@ -63,7 +64,7 @@ fn filter_cockpit_surround(
     exclude_owned(&mut visible, &roots, &parents);
 }
 
-fn include_wheel_hulls(roots: &mut HashSet<Entity>, hulls: &Query<(Entity, &super::wheel_exposure::Hull)>) {
+fn include_wheel_hulls(roots: &mut EntityHashSet, hulls: &Query<(Entity, &super::wheel_exposure::Hull)>) {
     // This renderer is world-space with an explicit owner, not a transform child.
     for (entity, hull) in hulls {
         if roots.contains(&hull.source) {
@@ -72,7 +73,7 @@ fn include_wheel_hulls(roots: &mut HashSet<Entity>, hulls: &Query<(Entity, &supe
     }
 }
 
-fn exclude_owned(visible: &mut VisibleEntities, roots: &HashSet<Entity>, parents: &Query<&ChildOf>) {
+fn exclude_owned(visible: &mut VisibleEntities, roots: &EntityHashSet, parents: &Query<&ChildOf>) {
     if roots.is_empty() {
         return;
     }

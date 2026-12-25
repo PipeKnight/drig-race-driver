@@ -62,7 +62,7 @@ impl MaterialExtension for ShadowFade {
 /// cast no shadow before (then it keeps none).
 #[derive(Resource, Default)]
 struct ShadowProxies {
-    proxies: HashMap<Entity, (Entity, bool)>,
+    proxies: bevy::ecs::entity::EntityHashMap<(Entity, bool)>,
     materials: HashMap<AssetId<StandardMaterial>, Option<Handle<ShadowMaterial>>>,
     /// By entity index: a part with this index was given a proxy and not
     /// yet released. A part whose index is unmarked has no proxy, so a part
@@ -832,7 +832,7 @@ pub(crate) fn select(
     let mode = skip_mode();
     let all = mode == Skip::Off || lods.warming != Some(warming);
     lods.warming = Some(warming);
-    let removed: std::collections::HashSet<Entity> =
+    let removed: bevy::ecs::entity::EntityHashSet =
         removed_ranges.read().chain(removed_layers.read()).collect();
     let quiet = |entity: Entity, part: &Ref<OrnamentLevel>, visibility: &Mut<Visibility>, layers: &Option<Mut<RenderLayers>>, range: &Option<Mut<VisibilityRange>>| {
         !all
