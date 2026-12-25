@@ -123,7 +123,25 @@ pub fn scaled_size(physical: UVec2, height: RenderHeight) -> Option<UVec2> {
     }
     let width = (u64::from(physical.x) * u64::from(rows) + u64::from(physical.y) / 2)
         / u64::from(physical.y);
-    Some(UVec2::new(width.max(1) as u32, rows))
+    Some(aligned(UVec2::new(width.max(1) as u32, rows), align()))
+}
+
+/// `GRID_RENDER_ALIGN=N` (issue 102, a test switch for tile-based GPUs): the
+/// render width and height in whole multiples of N pixels, the nearest ones
+/// (1160x540 is 1168x544 at 16 and 1152x544 at 32). 0 or unset: unchanged.
+fn align() -> u32 {
+    static ALIGN: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *ALIGN.get_or_init(|| {
+        crate::dev::var("GRID_RENDER_ALIGN").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+    })
+}
+
+fn aligned(size: UVec2, align: u32) -> UVec2 {
+    if align <= 1 {
+        return size;
+    }
+    let round = |v: u32| ((v + align / 2) / align * align).max(align);
+    UVec2::new(round(size.x), round(size.y))
 }
 
 /// Dynamic render height (`render_height = auto`, F556/F559): between `floor`
@@ -156,9 +174,17 @@ pub fn scaled_size(physical: UVec2, height: RenderHeight) -> Option<UVec2> {
 /// probe's start by more than [`GPU_SHARE`] of its expected gain: the scene
 /// changed, so the probe says nothing about it (a phone's race start at 72 ms
 /// held 720 rows for a minute of 38 ms frames, 26 FPS where 540 rows gave 30).
-/// A frame that got slower by more than the expected gain says the scene
-/// changed, not that the pixels do not matter (F642: −46 ms against 2 ms as
-/// smoke thickened): the probe is inconclusive and the lower height stays.
+/// A frame that got slower by more than the expected gain is taken back like
+/// a step that did not help (issue 102: a phone's step under the pipeline
+/// warm-up measured −32 ms and stayed at the floor). If the scene got heavier
+/// instead (F642: −46 ms against 2 ms as smoke thickened), the hold's check
+/// finds the held height slower than the probed one and steps down again.
+///
+/// The controller pauses while the pipeline warm-up or a loading cover is up
+/// ([`Dynamic::pause`]): a covered frame neither shows the rows nor measures
+/// the scene. Where the GPU's frame time is known ([`Dynamic::set_gpu_ms`]),
+/// a frame whose GPU work is below [`GPU_BOUND_SHARE`] of its busy time is not
+/// bound by the pixels, and the height holds as for a simulation-bound frame.
 ///
 /// Between [`ON_TIME_MS`] and [`LATE_MS`] the height holds. Frames up to
 /// [`NEAR_MS`] that would be on time without their swap-chain wait (the
@@ -199,6 +225,8 @@ pub struct Dynamic {
     verify: Option<FailedProbe>,
     /// Consecutive late frames (the smoothed time has settled).
     late_frames: u32,
+    /// Smoothed GPU time of a frame, ms; 0 where it is not measured.
+    gpu_ms: f32,
     /// The last probe's gain and the gain of a pixel-bound frame, ms (log).
     pub gain: (f32, f32),
     /// The last [`WINDOW`] frame times and busy times (without the
@@ -247,6 +275,9 @@ const CPU_REPORT_SECONDS: f32 = 10.;
 pub const PROBE_SECONDS: f32 = 1.;
 /// A step must gain this share of a pixel-bound frame's gain to stay.
 pub const GPU_SHARE: f32 = 0.5;
+/// Below this share of the busy frame time the GPU is not what makes a frame
+/// late (issue 102: a phone's frame of 63 ms with 22 ms of GPU work).
+pub const GPU_BOUND_SHARE: f32 = 0.5;
 /// Near the refresh period: a display synchronised to it shows most frames
 /// at [`TARGET_MS`] and the rest a period later, so a mean below this
 /// measures the share of missed refreshes, which does not follow the pixel
@@ -299,12 +330,42 @@ impl Dynamic {
             held: 0.,
             verify: None,
             late_frames: 0,
+            gpu_ms: 0.,
             gain: (0., 0.),
             frames: [0.; WINDOW],
             busy: [0.; WINDOW],
             filled: 0,
             at: 0,
         }
+    }
+
+    /// The newest frame's GPU time, ms (0: not measured); call before [`Self::update`].
+    pub fn set_gpu_ms(&mut self, ms: f32) {
+        if ms <= 0. {
+            self.gpu_ms = 0.;
+        } else if self.gpu_ms == 0. {
+            self.gpu_ms = ms;
+        } else {
+            self.gpu_ms += (ms - self.gpu_ms) * SMOOTHING;
+        }
+    }
+
+    /// A frame under the pipeline warm-up or a loading cover: no decision,
+    /// and after it the warm-up period and the frame window start again.
+    /// A probe that was running is taken back; returns whether one was.
+    pub fn pause(&mut self) -> bool {
+        let back = self.probe.take().map(|(from, _, _)| from).filter(|from| *from > self.rows);
+        if let Some(from) = back {
+            self.rows = from.min(self.ceiling);
+        }
+        self.warm = 0.;
+        self.since_change = 0.;
+        self.good_for = 0.;
+        self.cpu_held = 0.;
+        self.late_frames = 0;
+        self.filled = 0;
+        self.at = 0;
+        back.is_some()
     }
 
     /// The same controller for frames of `target_ms` instead of 60 FPS.
@@ -422,11 +483,11 @@ impl Dynamic {
             // step can gain at most how late the frame was.
             let expected = (before * (1. - pixels)).min((before - self.target_ms).max(0.));
             self.gain = (before - self.recent_ms, expected);
-            // Slower by more than the step could gain: inconclusive, it stays.
-            // So does a faster step from frames just above the refresh period:
-            // their mean counts missed refreshes, not the work (F885).
-            let inconclusive = self.gain.0 < -self.gain.1
-                || (before <= near_ms && self.gain.0 >= NEAR_SHARE * self.gain.1);
+            // A faster step from frames just above the refresh period is
+            // inconclusive: their mean counts missed refreshes, not the work
+            // (F885). A slower one is taken back (issue 102); the hold's check
+            // below steps down again if the scene got heavier.
+            let inconclusive = before <= near_ms && self.gain.0 >= NEAR_SHARE * self.gain.1;
             let on_time = self.recent_ms <= late_ms;
             if !inconclusive && !on_time && self.gain.0 < GPU_SHARE * self.gain.1 {
                 self.rows = from.min(ceiling);
@@ -479,7 +540,9 @@ impl Dynamic {
         let display_bound = frame <= near_ms && busy <= on_time_ms;
         let late = frame > late_ms && !display_bound;
         self.late_frames = if late { self.late_frames + 1 } else { 0 };
-        let cpu_bound = self.work_ms > CPU_SHARE * self.frame_ms || self.work_ms > cpu_ms;
+        let gpu_light = self.gpu_ms > 0. && self.gpu_ms < GPU_BOUND_SHARE * self.busy_ms;
+        let cpu_bound =
+            self.work_ms > CPU_SHARE * self.frame_ms || self.work_ms > cpu_ms || gpu_light;
         self.good_for = if frame < on_time_ms { self.good_for + dt } else { 0. };
         if self.late_frames >= LATE_FRAMES
             && !cpu_bound
@@ -957,8 +1020,15 @@ fn work_end(mut work: ResMut<Work>) {
     }
 }
 
-fn adjust_height(mut scale: ResMut<RenderScale>, mut work: ResMut<Work>, time: Res<Time<Real>>) {
+fn adjust_height(
+    mut scale: ResMut<RenderScale>,
+    mut work: ResMut<Work>,
+    time: Res<Time<Real>>,
+    fade: Option<Res<crate::transition::Fade>>,
+    warmup: Option<Res<crate::pipeline_warmup::Warmup>>,
+) {
     let work_ms = std::mem::take(&mut work.ms);
+    let covered = fade.is_some_and(|f| f.loading) || warmup.is_some_and(|w| !w.ready());
     if scale.height != RenderHeight::Auto || scale.hold || scale.screen.y == 0 {
         return;
     }
@@ -977,11 +1047,18 @@ fn adjust_height(mut scale: ResMut<RenderScale>, mut work: ResMut<Work>, time: R
         );
     }
     let from = d.rows;
+    if covered {
+        if d.pause() {
+            println!("render_dynamic version=5 rows={} from={from} reason=covered", d.rows);
+        }
+        return;
+    }
     let wait_ms = crate::frame_split::last_acquire_ms();
+    d.set_gpu_ms(crate::frame_split::last_gpu_ns() as f32 / 1e6);
     if let Some(reason) = d.update(time.delta_secs() * 1000., work_ms, wait_ms, ceiling) {
         println!(
-            "render_dynamic version=5 rows={} from={from} reason={reason} frame_ms={:.1} work_ms={:.1} probe_gain_ms={:.2} pixel_gain_ms={:.2} floor={} ceiling={ceiling} busy_ms={:.2}",
-            d.rows, d.frame_ms, d.work_ms, d.gain.0, d.gain.1, d.floor, d.busy_ms
+            "render_dynamic version=5 rows={} from={from} reason={reason} frame_ms={:.1} work_ms={:.1} probe_gain_ms={:.2} pixel_gain_ms={:.2} floor={} ceiling={ceiling} busy_ms={:.2} gpu_ms={:.2}",
+            d.rows, d.frame_ms, d.work_ms, d.gain.0, d.gain.1, d.floor, d.busy_ms, d.gpu_ms
         );
     }
 }
@@ -1155,6 +1232,14 @@ mod tests {
     /// A frame bound by the pixel count: `ms` at 720 rows.
     fn pixel_bound(ms: f32) -> impl Fn(u32) -> f32 {
         move |rows| ms * (rows as f32 / 720.).powi(2)
+    }
+
+    #[test]
+    fn render_align_rounds_to_whole_tiles() {
+        assert_eq!(aligned(UVec2::new(1160, 540), 16), UVec2::new(1168, 544));
+        assert_eq!(aligned(UVec2::new(1160, 540), 32), UVec2::new(1152, 544));
+        assert_eq!(aligned(UVec2::new(1547, 720), 0), UVec2::new(1547, 720));
+        assert_eq!(aligned(UVec2::new(5, 3), 16), UVec2::new(16, 16));
     }
 
     #[test]
@@ -1402,28 +1487,77 @@ mod tests {
     }
 
     /// F642: as smoke thickened, a probe measured −46 ms against 2 ms
-    /// expected and went back to native. A frame slower by more than the
-    /// expected gain is inconclusive: the step stays.
+    /// expected. The slower step is taken back (issue 102), and the hold's
+    /// check finds the held height slower than the probed one by more than the
+    /// pixels promised, so the height goes down again and on to the floor.
     #[test]
-    fn dynamic_height_keeps_a_step_when_the_scene_gets_slower() {
+    fn dynamic_height_steps_down_again_when_the_scene_gets_slower() {
         let mut d = Dynamic::new(480, 720);
         assert!(run(&mut d, 2.9, 30., 1.).is_empty());
         let mut reasons = Vec::new();
         let mut t = 0.;
-        while t < 3000. {
+        let mut heavy = false;
+        while t < 6000. {
             // 30 ms frames until the first step, then a heavier scene: 60 ms
             // at 540 rows, still bound by the pixels.
-            let ms = if d.rows == 720 { 30. } else { 60. * (d.rows as f32 / 540.).powi(2) };
+            heavy |= d.rows < 720;
+            let ms = if heavy { 60. * (d.rows as f32 / 540.).powi(2) } else { 30. };
             t += ms;
             if let Some(reason) = d.update(ms, 1., 0., 720) {
                 reasons.push((reason, d.rows));
             }
         }
-        assert_eq!(reasons.first(), Some(&("late", 552)), "{reasons:?}");
-        assert!(reasons.iter().all(|(r, _)| *r != "ineffective"), "{reasons:?}");
-        // The next step, to the floor, gained what the pixels promised.
+        let steps: Vec<_> = reasons.iter().map(|(r, _)| *r).collect();
+        assert_eq!(&steps[..3], &["late", "ineffective", "verify_late"], "{reasons:?}");
         assert_eq!(d.rows, 480, "{reasons:?}");
-        assert!(d.gain.0 > GPU_SHARE * d.gain.1, "{:?}", d.gain);
+    }
+
+    /// Issue 102: a Mali phone stepped 720 -> 552 -> 540 under the pipeline
+    /// warm-up's cover, measured the second step 32 ms slower and stayed at
+    /// the floor for the race. Under a cover nothing is decided, a running
+    /// probe is taken back, and a slower step returns to where it started.
+    #[test]
+    fn dynamic_height_pauses_under_a_cover_and_takes_back_a_slower_step() {
+        let mut d = Dynamic::new(540, 720);
+        assert!(run(&mut d, 2.9, 63., 0.6).is_empty());
+        assert_eq!(run(&mut d, 1.5, 63., 0.6), vec![552]);
+        // The cover comes up mid-probe: the probe is taken back.
+        assert!(d.pause());
+        assert_eq!(d.rows, 720);
+        // Covered frames decide nothing; afterwards the warm-up period runs again.
+        assert!(!d.pause());
+        assert!(run(&mut d, 2.9, 63., 0.6).is_empty());
+        // A step that makes the frame slower than before is taken back.
+        let worse = |rows: u32| if rows < 720 { 95. } else { 63. };
+        let seen = run_with(&mut d, 2.5, worse, 0.6);
+        assert_eq!(seen, vec![552, 720], "{seen:?}");
+        assert!(d.gain.0 < -20., "{:?}", d.gain);
+    }
+
+    /// Issue 102: where the GPU time is measured, a late frame with light GPU
+    /// work (63 ms frames, 22 ms of GPU) keeps its height; a GPU-bound one
+    /// still drops.
+    #[test]
+    fn dynamic_height_holds_when_the_gpu_is_not_the_limit() {
+        let mut d = Dynamic::new(540, 720);
+        let mut seen = Vec::new();
+        for _ in 0..200 {
+            d.set_gpu_ms(22.);
+            let from = d.rows;
+            if d.update(63., 0.6, 0., 720).is_some() && d.rows != from {
+                seen.push(d.rows);
+            }
+        }
+        assert!(seen.is_empty(), "{seen:?}");
+        for _ in 0..60 {
+            d.set_gpu_ms(58. * (d.rows as f32 / 720.).powi(2));
+            let from = d.rows;
+            let ms = 63. * (d.rows as f32 / 720.).powi(2);
+            if d.update(ms, 0.6, 0., 720).is_some() && d.rows != from {
+                seen.push(d.rows);
+            }
+        }
+        assert_eq!(seen.first(), Some(&552), "{seen:?}");
     }
 
     /// The owner's MacBook M4 (F885, build f8b67a22): frames at the refresh

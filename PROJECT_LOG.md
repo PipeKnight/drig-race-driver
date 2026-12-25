@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1832](log/F1832.md) | 2026-12-25 | Dynamic render height pauses under the warm-up and loading cover and takes back slower steps |
 | [F1831](log/F1831.md) | 2026-12-25 | Rev counter shows the original's face for every car; the speed has three digits |
 | [F1830](log/F1830.md) | 2026-12-25 | Phone freezes: parts ruled out; Washington with GSR 2 |
 | [F1829](log/F1829.md) | 2026-12-24 | Menus in the original's metal letters: how the game draws them |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1775](log/F1775.md) | 2026-12-24 | The warm-up waits as long as pipelines finish |
 | [F1774](log/F1774.md) | 2026-12-24 | The player's driver in a replay started from the cockpit |
 | [F1773](log/F1773.md) | 2026-12-24 | The pause menu's instant replay has sound |
-| [F1772](log/F1772.md) | 2026-12-24 | Release walk of the menus: a page when GRID is not found, race help and window title |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

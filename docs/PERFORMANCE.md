@@ -1166,7 +1166,8 @@ Detroit Derby, F640) showed three faults with dense tyre smoke:
 - Frames up to 250 ms count (was 100 ms): the smoke held 87–102 ms frames for seconds.
 - Logs are `render_dynamic version=3`; `event=range` adds `scale_factor`.
 - Not verified on a Mac: unit tests only (`dynamic_height_hidpi_range`,
-  `dynamic_height_steps_by_the_frame_time`, `dynamic_height_keeps_a_step_when_the_scene_gets_slower`).
+  `dynamic_height_steps_by_the_frame_time`, `dynamic_height_keeps_a_step_when_the_scene_gets_slower`,
+  renamed in issue 102).
 
 **Frames at the refresh period (F885):** the owner's MacBook M4 log (build f8b67a22, 2523 × 1440
 ceiling) showed the controller holding the worst height for the whole race:
@@ -1202,6 +1203,22 @@ ceiling) showed the controller holding the worst height for the whole race:
   unchanged.
 - Not verified on a Mac: unit tests only. The controller still sees only the frame time and the
   fixed-step work. The render thread's acquire wait is not an input.
+
+**Warm-up, loading cover and GPU share (issue 102, F1832):** a
+Mali-G68 MC4 player log showed a step down while the pipeline warm-up still skipped draws behind the
+loading cover; the probe measured 32 ms slower, which F642 had made inconclusive, and the height went
+on to the floor. Later frames were 63 ms with 22 ms of GPU work.
+- While the warm-up is not ready or a loading cover is up, the controller pauses: a running probe is
+  taken back, and the warm-up period and the frame window start again (`reason=covered`).
+- A probe that made the frame slower by more than the expected gain is `ineffective` again. A scene
+  that really got heavier is caught by the hold's `verify_late` check, which steps down again.
+- Where `frame_split` reads the GPU time back, a frame whose GPU time is below `GPU_BOUND_SHARE` (0.5)
+  of its busy time holds the height like a simulation-bound frame. Logs add `gpu_ms`.
+- `GRID_RENDER_ALIGN=N` (test switch) rounds the render size to multiples of N (16: 1160 × 540 →
+  1168 × 544).
+- Unit tests only (`dynamic_height_pauses_under_a_cover_and_takes_back_a_slower_step`,
+  `dynamic_height_holds_when_the_gpu_is_not_the_limit`,
+  `dynamic_height_steps_down_again_when_the_scene_gets_slower`); not verified on a phone.
 
 ### Compute threads on the desktop (F573)
 
