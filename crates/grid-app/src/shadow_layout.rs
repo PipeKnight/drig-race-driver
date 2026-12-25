@@ -927,10 +927,10 @@ const LAYOUT_IMPORT: &str = "sample_shadow_map, sample_shadow_map_pcss, sample_s
 /// disc once without the smooth (docs/ANDROID_GPU.md 10) [research]. It was
 /// the mobile default from F961 (−4.4 heavy GPU ms) until the owner's APK
 /// 31a276ca: every phone run with it shows ~400 ms present stalls and flashing
-/// frames, none of the 118 runs with filter 1 do, so all builds take the
-/// quality's filter again. `GRID_SHADOW_FILTER=original` is that default.
-/// `world_tap` and `car_once` are the two halves of `fast` for the phone A/B
-/// that finds which one the driver stalls on (L25) [research].
+/// frames, none of the 118 runs with filter 1 do. The phone now takes its
+/// half `car_once` by default (4.3 GPU ms less, no visible change); the
+/// desktop keeps the quality's filter, and `GRID_SHADOW_FILTER=original`
+/// gives that on the phone too. `world_tap` is the other half [research].
 /// `GRID_SHADOW_SOFT` scales the disc radii and
 /// `GRID_SHADOW_CAR_SOFT` the car's again [research].
 /// `GRID_SHADOW_BIAS=bevy` keeps Bevy's depth and normal bias instead of the
@@ -938,7 +938,7 @@ const LAYOUT_IMPORT: &str = "sample_shadow_map, sample_shadow_map_pcss, sample_s
 /// The baked `GRID_FILTER` for a `GRID_SHADOW_FILTER` value: 0 Bevy, 1 high's
 /// smoothed disc, 2 medium's world tap, 3 fast, 4 the car's disc once, 5 as 4
 /// with the world by four overlapping taps (12 compares instead of 108).
-fn filter_mode(choice: &str, quality: Quality) -> u32 {
+fn filter_mode(choice: &str, quality: Quality, mobile: bool) -> u32 {
     match (choice, quality) {
         ("bevy", _) => 0,
         ("fast", _) => 3,
@@ -946,6 +946,7 @@ fn filter_mode(choice: &str, quality: Quality) -> u32 {
         ("car_once", _) => 4,
         ("soft", _) => 5,
         (_, Quality::Medium) => 2,
+        ("", _) if mobile => 4,
         (_, _) => 1,
     }
 }
@@ -953,7 +954,7 @@ fn filter_mode(choice: &str, quality: Quality) -> u32 {
 fn filter(quality: Quality) -> Filter {
     let choice = crate::dev::var("GRID_SHADOW_FILTER").unwrap_or_default();
     let scale = |name| crate::dev::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(1.0_f32);
-    let mode = filter_mode(&choice, quality);
+    let mode = filter_mode(&choice, quality, crate::mobile::enabled());
     let bias = u32::from(!crate::dev::var("GRID_SHADOW_BIAS").is_ok_and(|v| v == "bevy"));
     (mode, scale("GRID_SHADOW_SOFT"), scale("GRID_SHADOW_CAR_SOFT"), bias)
 }
@@ -1161,19 +1162,25 @@ mod tests {
     }
 
     #[test]
-    fn every_build_takes_the_quality_filter_and_fast_stays_a_switch() {
-        // The phone no longer defaults to fast (present stalls on Adreno 740).
+    fn the_phone_smooths_the_car_once_and_fast_stays_a_switch() {
+        // The phone does not default to fast (present stalls on Adreno 740).
         for q in [Quality::Low, Quality::High, Quality::Ultra] {
-            assert_eq!(filter_mode("", q), 1);
-            assert_eq!(filter_mode("original", q), 1);
+            assert_eq!(filter_mode("", q, false), 1);
+            assert_eq!(filter_mode("", q, true), 4);
+            for mobile in [false, true] {
+                assert_eq!(filter_mode("original", q, mobile), 1);
+            }
         }
-        assert_eq!(filter_mode("", Quality::Medium), 2);
-        assert_eq!(filter_mode("original", Quality::Medium), 2);
-        assert_eq!(filter_mode("fast", Quality::High), 3);
-        assert_eq!(filter_mode("bevy", Quality::High), 0);
-        assert_eq!(filter_mode("world_tap", Quality::Low), 2);
-        assert_eq!(filter_mode("car_once", Quality::Low), 4);
-        assert_eq!(filter_mode("soft", Quality::Low), 5);
+        for mobile in [false, true] {
+            let mode = |choice, quality| filter_mode(choice, quality, mobile);
+            assert_eq!(mode("", Quality::Medium), 2);
+            assert_eq!(mode("original", Quality::Medium), 2);
+            assert_eq!(mode("fast", Quality::High), 3);
+            assert_eq!(mode("bevy", Quality::High), 0);
+            assert_eq!(mode("world_tap", Quality::Low), 2);
+            assert_eq!(mode("car_once", Quality::Low), 4);
+            assert_eq!(mode("soft", Quality::Low), 5);
+        }
     }
 
     #[test]

@@ -515,6 +515,11 @@ never the shader. GPU median (`gpu_ms`): default 53.5/52.1, `world_tap` 46.8/46.
 the 2026-11-25 logs (1a741c53: `gpu_ms` 21.9, `g_transp` 1.35; here `g_transp` 31–36): not explained, not bisected.
 Before a halve becomes a phone default it needs zoomed crops against filter 1 and a longer stall count.
 
+**`car_once` is the phone's default since 25 December 2026** ([F1822](../log/F1822.md)): 37.3 instead of 32.9 FPS on Donington, 22.6 instead
+of 26.9 GPU ms, no visible change in matched crops, 5 stalls in 565 s against 4 in 765 s with filter 1. The owner accepts
+the look of `fast` too, but it had 13 stalls in 569 s. `GRID_SHADOW_FILTER=original` gives filter 1. A player who sets the
+shadows to medium keeps filter 2 as on the desktop.
+
 `-RenderHeight auto` on the phone (lean, 200 s, APK 28491de6): rows fall to 480 in the first 15 s and stay there
 (184 of 196 rows at 1026×480), so a player on auto gets the bench's fixed 480 (FPS 35.3, heavy GPU 25.39, the
 same as fixed-480 lean). Every step came from load and countdown hitches (frame_ms 45–75 with work_ms about 2),
