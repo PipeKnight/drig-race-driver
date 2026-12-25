@@ -76,8 +76,8 @@ DLSS exists only on NVIDIA cards.
 On the 14-inch M4 MacBook Pro, the game fills a 3024×1890 surface. All three modes render the scene
 at **1512×945** (half the width and height, one quarter of the pixels). The HUD uses the output size.
 SMAA uses bilinear scaling with MetalFX off. Spatial and Temporal use the same fixed input. Auto height
-is disabled. The comparison covers complete rendering paths. Both MetalFX paths can reuse filtered sky
-lighting on this build, while the path without MetalFX filters it every frame (backlog row 618).
+is disabled. All three paths can reuse the filtered sky lighting in a race, including
+SMAA with MetalFX off (G513, backlog row 618).
 
 After building, run the Detroit check first. Run the second command only after `DONE`.
 
@@ -93,9 +93,43 @@ explicitly so the game uses the same fullscreen host on every track. The 48 runs
 results directory, separate from the windowed tests. Use `--exe /path/to/target/release/grid-app` if
 you selected a different Cargo target directory.
 
-On 25 December 2026, the M4 run at `581469f2` covered 42,198 frames in 48 drives. The largest
-gap between the two passes was 2.50% for average FPS and 15.37% for 1% low. The latter is more
-sensitive to individual slow frames. Treat small differences in 1% low with caution.
+The [M4 results](../README.md#smaa-and-metalfx-performance-on-apple-m4) from 25 December 2026
+cover 46,551 frames in 48 accepted drives on `e7f8eb4f`. One attempt exceeded the background CPU
+limit and the tool repeated it. Each accepted drive logged `metal_sky_cache active=true` and
+`metal_sky_cache staged=true`. The largest gap between passes was 2.10% for average FPS and
+22.59% for 1% low (Detroit, SMAA with Original reflections). Treat small differences in lows
+with caution.
+
+#### Effect of sky lighting reuse
+
+I repeated the SMAA tests with Static reflections twice with `GRID_SKY_CACHE=0` on the same binary.
+I compared only the ticks shared by the four drives in each row. This gives slightly different
+intervals from the six-column README table. The earlier `581469f2` build also predates a scenery
+lighting change, so the control here isolates the cache more closely.
+
+| Scene | Ticks | Cache off, FPS | Cache on, FPS | Mean frame time saved |
+| --- | ---: | ---: | ---: | ---: |
+| Donington Park, two turns | 130–1764 | 40.87 | 67.59 | 9.67 ms |
+| Detroit, fence and smoke | 130–694 | 32.53 | 47.42 | 9.65 ms |
+| Shibuya, BMW and smoke | 132–885 | 30.89 | 46.14 | 10.69 ms |
+| Shibuya, BMW and smoke (repeat) | 132–886 | 30.87 | 46.34 | 10.81 ms |
+
+On Donington with **Original** reflections and SMAA (ticks 129–1762), average FPS rose from
+35.52 to 55.89 and p95 frame time fell from 31.44 to 22.78 ms. The slowest frames got worse.
+The 1% low fell from 27.54 to 26.22 FPS and p99 rose from 34.84 to 36.92 ms.
+Two passes per setting establish the difference in this sample. Its cause is still open.
+
+For the control, set `GRID_SKY_CACHE` to `"0"` in the `environment` object of a temporary copy of
+`tools/aa_benchmark_scenes.json`, point the runner's `CONFIG` at that file and use a separate
+`--out` with `--mode smaa --reflections static`. The runner filters inherited `GRID_*` variables.
+
+I checked image quality separately in SMAA using one simulation tick per frame with interpolation
+off. I compared 43 pairs of 3024×1890 screenshots with matching car and camera poses. These covered
+elevation changes and camera switches at Donington, Detroit and night Shibuya. Four pairs used native
+rendering and 39 used the fixed half-size view. No pair had a mean absolute RGB difference above
+0.008 levels on a 0–255 scale. At most 0.011% of pixels in any pair changed by more than eight levels
+in any channel. I saw no visible lighting regression in the samples. Individual frames cannot rule out
+flicker between captures.
 
 ## Build
 
