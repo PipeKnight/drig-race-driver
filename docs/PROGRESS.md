@@ -20,17 +20,17 @@ README says so in text, not in the legend.
 ## 1. Current numbers
 
 <!-- progress:code -->
-Measured 2026-12-16 on `38e3b54a76aa`.
+Measured 2026-12-25 on `06d64be07300`.
 
 | Original game code | By bytes | By functions |
 |---|---:|---:|
-| **Ported** | 1,142,149 of 5,677,316 (20.12%) | 1,515 of 22,246 (6.81%) |
-| of which **verified** | 353,581 of 5,677,316 (6.23%) | 475 of 22,246 (2.14%) |
-| **Documented** | 2,088,387 of 5,677,316 (36.78%) | 3,618 of 22,246 (16.26%) |
+| **Ported** | 1,258,059 of 5,677,316 (22.16%) | 1,716 of 22,246 (7.71%) |
+| of which **verified** | 374,048 of 5,677,316 (6.59%) | 514 of 22,246 (2.31%) |
+| **Documented** | 2,251,786 of 5,677,316 (39.66%) | 3,950 of 22,246 (17.76%) |
 
 - Original **content** working: **78.9%**, the mean of five categories (routes 89.1%, cars 88.6%, formats 77.8%, disciplines 88.9%, modes 50.0%; section 4).
-- Gameplay **scenarios**: **12 of 12** passed in the last local run with game data (2026-12-16, `38e3b54a76aa`), and CI can pass at most 6 of 12 (section 5).
-- DRIG's **Rust code**: 330,723 non-blank lines in 641 files under `crates/` without the probes, plus 23,266 lines of one-off research probes in `crates/grid-probes`.
+- Gameplay **scenarios**: **12 of 12** passed in the last local run with game data (2026-12-25, `06d64be07300`), and CI can pass at most 6 of 12 (section 5).
+- DRIG's **Rust code**: 390,204 non-blank lines in 729 files under `crates/` without the probes, plus 23,698 lines of one-off research probes in `crates/grid-probes`.
 
 The game code is 77.0% of the 7,372,082 bytes in the executable's 31,893 functions, which is 5,677,316 bytes in 22,246 functions. The rest is not counted:
 
@@ -40,17 +40,17 @@ The game code is 77.0% of the 7,372,082 bytes in the executable's 31,893 functio
 
 | Subsystem (game code) | Bytes | Documented | Ported | Verified |
 |---|---:|---:|---:|---:|
-| Physics & vehicle | 1,249,930 | 46.4% | 23.6% | 6.1% |
-| AI drivers | 356,122 | 43.8% | 25.1% | 19.0% |
-| Race rules & career | 857,053 | 28.0% | 18.6% | 13.4% |
-| Camera & replay | 631,113 | 38.4% | 23.7% | 2.9% |
-| UI & front end | 886,592 | 22.9% | 11.9% | 3.3% |
-| Audio | 660,846 | 37.5% | 27.5% | 2.4% |
-| Rendering & effects (game side) | 944,959 | 40.5% | 15.2% | 3.0% |
-| Input & force feedback | 58,626 | 28.2% | 14.4% | 0.0% |
-| Loading & data | 32,075 | 62.4% | 32.6% | 10.9% |
+| Physics & vehicle | 1,216,100 | 48.1% | 24.6% | 6.3% |
+| AI drivers | 367,744 | 45.8% | 27.2% | 21.3% |
+| Race rules & career | 787,376 | 32.3% | 21.9% | 14.6% |
+| Camera & replay | 639,074 | 41.4% | 25.7% | 2.9% |
+| UI & front end | 886,943 | 24.9% | 14.4% | 3.4% |
+| Audio | 666,028 | 38.7% | 29.1% | 2.3% |
+| Rendering & effects (game side) | 1,019,855 | 44.8% | 18.0% | 3.6% |
+| Input & force feedback | 49,338 | 33.5% | 17.1% | 0.0% |
+| Loading & data | 44,858 | 58.6% | 23.3% | 7.8% |
 
-Only 35.1% of the game bytes have a subsystem from their own symbols.tsv rows. The rest take it from a neighbour (section 3.4).
+Only 37.9% of the game bytes have a subsystem from their own symbols.tsv rows. The rest take it from a neighbour (section 3.4).
 <!-- /progress:code -->
 
 The game share is uncertain within 74.6-81.3% (section 3.5).
@@ -222,7 +222,7 @@ time of measurement (2026-11-30, inventory by route, car and discipline); they a
 cited entries, not a fresh run of every item.
 
 <!-- progress:content -->
-Measured 2026-12-16:
+Measured 2026-12-25:
 
 | Category | Original items | Working | Partial | Missing | Score |
 |---|---:|---:|---:|---:|---:|
@@ -243,7 +243,7 @@ its score is capped by game data, not a regression. progress.json also records t
 passed, failed, not run, and the status of each scenario).
 
 <!-- progress:scenarios -->
-| Scenario | Check | Local run with game data (2026-12-16, `38e3b54a76aa`) | CI |
+| Scenario | Check | Local run with game data (2026-12-25, `06d64be07300`) | CI |
 |---|---|---|---|
 | `lap-timing` | Three laps, best lap and finish time | passed | runs on every push |
 | `lapped-opponent` | A lapped opponent still owes the full race distance | passed | runs on every push |

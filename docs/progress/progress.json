@@ -1,6 +1,6 @@
 {
-  "date": "2026-12-16",
-  "revision": "38e3b54a76aa",
+  "date": "2026-12-25",
+  "revision": "06d64be07300",
   "code": {
     "functions": 31893,
     "bytes": 7372082,
@@ -9,20 +9,20 @@
         "functions": 22246,
         "bytes": 5677316,
         "unknown": {
-          "functions": 18628,
-          "bytes": 3588929
+          "functions": 18296,
+          "bytes": 3425530
         },
         "documented": {
-          "functions": 2103,
-          "bytes": 946238
+          "functions": 2234,
+          "bytes": 993727
         },
         "ported": {
-          "functions": 1040,
-          "bytes": 788568
+          "functions": 1202,
+          "bytes": 884011
         },
         "verified": {
-          "functions": 475,
-          "bytes": 353581
+          "functions": 514,
+          "bytes": 374048
         }
       },
       "generated": {
@@ -69,20 +69,20 @@
         "functions": 5298,
         "bytes": 1059040,
         "unknown": {
-          "functions": 4983,
-          "bytes": 915003
+          "functions": 4962,
+          "bytes": 906382
         },
         "documented": {
-          "functions": 280,
-          "bytes": 91956
+          "functions": 299,
+          "bytes": 100211
         },
         "ported": {
-          "functions": 27,
-          "bytes": 7869
+          "functions": 28,
+          "bytes": 8187
         },
         "verified": {
-          "functions": 8,
-          "bytes": 44212
+          "functions": 9,
+          "bytes": 44260
         }
       }
     },
@@ -91,20 +91,20 @@
         "functions": 22246,
         "bytes": 5677316,
         "unknown": {
-          "functions": 18628,
-          "bytes": 3588929
+          "functions": 18296,
+          "bytes": 3425530
         },
         "documented": {
-          "functions": 2103,
-          "bytes": 946238
+          "functions": 2234,
+          "bytes": 993727
         },
         "ported": {
-          "functions": 1040,
-          "bytes": 788568
+          "functions": 1202,
+          "bytes": 884011
         },
         "verified": {
-          "functions": 475,
-          "bytes": 353581
+          "functions": 514,
+          "bytes": 374048
         }
       },
       "generated/initializers": {
@@ -231,12 +231,12 @@
         "functions": 1240,
         "bytes": 262307,
         "unknown": {
-          "functions": 1107,
-          "bytes": 231540
+          "functions": 1101,
+          "bytes": 228498
         },
         "documented": {
-          "functions": 123,
-          "bytes": 28471
+          "functions": 129,
+          "bytes": 31513
         },
         "ported": {
           "functions": 10,
@@ -251,32 +251,32 @@
         "functions": 2330,
         "bytes": 472229,
         "unknown": {
-          "functions": 2193,
-          "bytes": 368611
+          "functions": 2179,
+          "bytes": 363227
         },
         "documented": {
-          "functions": 117,
-          "bytes": 55254
+          "functions": 129,
+          "bytes": 60272
         },
         "ported": {
-          "functions": 12,
-          "bytes": 4152
+          "functions": 13,
+          "bytes": 4470
         },
         "verified": {
-          "functions": 8,
-          "bytes": 44212
+          "functions": 9,
+          "bytes": 44260
         }
       },
       "replaced/renderer": {
         "functions": 1728,
         "bytes": 324504,
         "unknown": {
-          "functions": 1683,
-          "bytes": 314852
+          "functions": 1682,
+          "bytes": 314657
         },
         "documented": {
-          "functions": 40,
-          "bytes": 8231
+          "functions": 41,
+          "bytes": 8426
         },
         "ported": {
           "functions": 5,
@@ -291,124 +291,124 @@
     "subsystems": {
       "physics": {
         "title": "Physics & vehicle",
-        "functions": 3417,
-        "bytes": 1249930,
+        "functions": 3356,
+        "bytes": 1216100,
         "unknown": {
-          "functions": 2581,
-          "bytes": 669410
+          "functions": 2506,
+          "bytes": 630604
         },
         "documented": {
-          "functions": 564,
-          "bytes": 285938
+          "functions": 574,
+          "bytes": 286772
         },
         "ported": {
-          "functions": 225,
-          "bytes": 218512
+          "functions": 228,
+          "bytes": 222082
         },
         "verified": {
-          "functions": 47,
-          "bytes": 76070
+          "functions": 48,
+          "bytes": 76642
         }
       },
       "ai": {
         "title": "AI drivers",
-        "functions": 1733,
-        "bytes": 356122,
+        "functions": 1786,
+        "bytes": 367744,
         "unknown": {
-          "functions": 1359,
-          "bytes": 200295
+          "functions": 1378,
+          "bytes": 199404
         },
         "documented": {
-          "functions": 198,
-          "bytes": 66391
+          "functions": 203,
+          "bytes": 68243
         },
         "ported": {
-          "functions": 54,
-          "bytes": 21620
+          "functions": 51,
+          "bytes": 21682
         },
         "verified": {
-          "functions": 122,
-          "bytes": 67816
+          "functions": 154,
+          "bytes": 78415
         }
       },
       "race": {
         "title": "Race rules & career",
-        "functions": 4478,
-        "bytes": 857053,
+        "functions": 4253,
+        "bytes": 787376,
         "unknown": {
-          "functions": 3830,
-          "bytes": 616904
+          "functions": 3556,
+          "bytes": 533161
         },
         "documented": {
-          "functions": 320,
-          "bytes": 80895
+          "functions": 323,
+          "bytes": 82197
         },
         "ported": {
-          "functions": 133,
-          "bytes": 44551
+          "functions": 177,
+          "bytes": 57403
         },
         "verified": {
-          "functions": 195,
-          "bytes": 114703
+          "functions": 197,
+          "bytes": 114615
         }
       },
       "camera": {
         "title": "Camera & replay",
-        "functions": 1810,
-        "bytes": 631113,
+        "functions": 1783,
+        "bytes": 639074,
         "unknown": {
-          "functions": 1538,
-          "bytes": 388504
+          "functions": 1501,
+          "bytes": 374253
         },
         "documented": {
-          "functions": 136,
-          "bytes": 93166
+          "functions": 139,
+          "bytes": 100763
         },
         "ported": {
-          "functions": 123,
-          "bytes": 131209
+          "functions": 129,
+          "bytes": 145664
         },
         "verified": {
-          "functions": 13,
-          "bytes": 18234
+          "functions": 14,
+          "bytes": 18394
         }
       },
       "ui": {
         "title": "UI & front end",
-        "functions": 4891,
-        "bytes": 886592,
+        "functions": 4881,
+        "bytes": 886943,
         "unknown": {
-          "functions": 4387,
-          "bytes": 683686
+          "functions": 4332,
+          "bytes": 665754
         },
         "documented": {
-          "functions": 297,
-          "bytes": 97229
+          "functions": 296,
+          "bytes": 93823
         },
         "ported": {
-          "functions": 153,
-          "bytes": 76661
+          "functions": 197,
+          "bytes": 97208
         },
         "verified": {
-          "functions": 54,
-          "bytes": 29016
+          "functions": 56,
+          "bytes": 30158
         }
       },
       "audio": {
         "title": "Audio",
-        "functions": 2580,
-        "bytes": 660846,
+        "functions": 2659,
+        "bytes": 666028,
         "unknown": {
-          "functions": 2142,
-          "bytes": 413338
+          "functions": 2187,
+          "bytes": 408040
         },
         "documented": {
-          "functions": 179,
-          "bytes": 66043
+          "functions": 178,
+          "bytes": 64366
         },
         "ported": {
-          "functions": 236,
-          "bytes": 165886
+          "functions": 271,
+          "bytes": 178043
         },
         "verified": {
           "functions": 23,
@@ -417,32 +417,32 @@
       },
       "render": {
         "title": "Rendering & effects (game side)",
-        "functions": 3038,
-        "bytes": 944959,
+        "functions": 3201,
+        "bytes": 1019855,
         "unknown": {
-          "functions": 2554,
-          "bytes": 562673
+          "functions": 2597,
+          "bytes": 562963
         },
         "documented": {
-          "functions": 372,
-          "bytes": 238905
+          "functions": 458,
+          "bytes": 273629
         },
         "ported": {
-          "functions": 92,
-          "bytes": 114716
+          "functions": 125,
+          "bytes": 146516
         },
         "verified": {
-          "functions": 20,
-          "bytes": 28665
+          "functions": 21,
+          "bytes": 36747
         }
       },
       "input": {
         "title": "Input & force feedback",
-        "functions": 263,
-        "bytes": 58626,
+        "functions": 227,
+        "bytes": 49338,
         "unknown": {
-          "functions": 209,
-          "bytes": 42073
+          "functions": 173,
+          "bytes": 32785
         },
         "documented": {
           "functions": 33,
@@ -459,15 +459,15 @@
       },
       "data": {
         "title": "Loading & data",
-        "functions": 36,
-        "bytes": 32075,
+        "functions": 100,
+        "bytes": 44858,
         "unknown": {
-          "functions": 28,
-          "bytes": 12046
+          "functions": 66,
+          "bytes": 18566
         },
         "documented": {
-          "functions": 4,
-          "bytes": 9561
+          "functions": 30,
+          "bytes": 15824
         },
         "ported": {
           "functions": 3,
@@ -479,14 +479,14 @@
         }
       }
     },
-    "subsystem_direct_share_bytes": 35.1,
+    "subsystem_direct_share_bytes": 37.9,
     "game": {
-      "documented_pct_bytes": 36.78,
-      "ported_pct_bytes": 20.12,
-      "verified_pct_bytes": 6.23,
-      "documented_pct_functions": 16.26,
-      "ported_pct_functions": 6.81,
-      "verified_pct_functions": 2.14
+      "documented_pct_bytes": 39.66,
+      "ported_pct_bytes": 22.16,
+      "verified_pct_bytes": 6.59,
+      "documented_pct_functions": 17.76,
+      "ported_pct_functions": 7.71,
+      "verified_pct_functions": 2.31
     }
   },
   "content": {
@@ -530,10 +530,10 @@
     "pct": 78.9
   },
   "rust": {
-    "files": 641,
-    "lines": 330723,
-    "probe_files": 189,
-    "probe_lines": 23266
+    "files": 729,
+    "lines": 390204,
+    "probe_files": 190,
+    "probe_lines": 23698
   },
   "scenarios": {
     "suite_version": 1,
@@ -545,7 +545,7 @@
       "passed": 12,
       "failed": 0,
       "not_run": 0,
-      "revision": "38e3b54a76aa",
+      "revision": "06d64be07300",
       "scenarios": {
         "lap-timing": "passed",
         "lapped-opponent": "passed",
@@ -560,7 +560,7 @@
         "traffic-jarama": "passed",
         "donington-race": "passed"
       },
-      "date": "2026-12-16"
+      "date": "2026-12-25"
     }
   }
 }
