@@ -488,7 +488,12 @@ before dropping any of these changes.
   (`grep -rn "DRIG patch (F927)" third_party`). After any change here, the coordinator refreshes the
   shared build seed (`tools/build_seed.ps1`).
 
-### wgpu-hal paired Metal presentation
+### wgpu-hal Metal presentation
+
+- G514. In Immediate mode, scaled SMAA can wait for the preceding GPU completion
+  after committing the next present. The wait is per surface and bounded. See
+  [Donington traces](../docs/GRAPHICS_ARCHITECTURE.md#immediate-presentation-on-apple-silicon-g514).
+  The FIFO clock below keeps its own history.
 
 - G497. Detect one then three 120 Hz refreshes in contiguous presentation callbacks.
   Allow the next pair to finish one refresh earlier. Keep the usual bounds when

@@ -19,6 +19,8 @@ impl super::Surface {
         Self {
             #[cfg(target_os = "macos")]
             cadence: Mutex::new(None),
+            #[cfg(target_os = "macos")]
+            immediate: Mutex::new(None),
             render_layer: Mutex::new(layer),
             swapchain_format: RwLock::new(None),
             extent: RwLock::new(wgt::Extent3d::default()),
@@ -32,6 +34,15 @@ impl super::Surface {
         let mut history = self.cadence.lock();
         if enabled != history.is_some() {
             *history = enabled.then(Default::default);
+        }
+    }
+
+    /// DRIG: the caller selects only uncapped views with three drawables.
+    #[cfg(target_os = "macos")]
+    pub fn set_immediate_overlap(&self, enabled: bool) {
+        let mut state = self.immediate.lock();
+        if enabled != state.is_some() {
+            *state = enabled.then(Default::default);
         }
     }
 
@@ -77,7 +88,10 @@ impl crate::Surface for super::Surface {
     ) -> Result<(), crate::SurfaceError> {
         log::debug!("build swapchain {config:?}");
         #[cfg(target_os = "macos")]
-        self.set_paired_presentation(false);
+        {
+            self.set_paired_presentation(false);
+            self.set_immediate_overlap(false);
+        }
 
         let caps = &device.shared.private_texture_format_caps;
         *self.swapchain_format.write() = Some(config.format);
@@ -124,6 +138,8 @@ impl crate::Surface for super::Surface {
     }
 
     unsafe fn unconfigure(&self, _device: &super::Device) {
+        #[cfg(target_os = "macos")]
+        self.set_immediate_overlap(false);
         *self.swapchain_format.write() = None;
     }
 

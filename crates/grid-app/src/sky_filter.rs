@@ -210,13 +210,6 @@ impl<K: PartialEq, I: PartialEq> History<K, I> {
     }
 }
 
-// Keep the existing MetalFX requirement on macOS. On Windows and Linux the
-// viewer can use native resolution or any upscaler, including DLSS.
-#[cfg(target_os = "macos")]
-type CameraFilter = With<crate::spatial::Spatial>;
-#[cfg(not(target_os = "macos"))]
-type CameraFilter = ();
-
 /// `GRID_SKY_CACHE=trace` prints why the sky is filtered again each time the
 /// reason changes.
 #[derive(Default)]
@@ -247,7 +240,8 @@ fn reuse(
             &ExtractedAtmosphere,
             &mut GeneratorBindGroups,
         ),
-        (CameraFilter, With<AtmosphereProbeBindGroups>),
+        // The probe belongs to the race view regardless of its output scaler.
+        With<AtmosphereProbeBindGroups>,
     >,
     suns: Query<&ExtractedDirectionalLight>,
     pipelines: Option<Res<GeneratorPipelines>>,
