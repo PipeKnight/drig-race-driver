@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1808](log/F1808.md) | 2026-12-25 | Playable build of 6034317e7 |
 | [F1807](log/F1807.md) | 2026-12-25 | Playable build runs the app tests one process each |
 | [F1806](log/F1806.md) | 2026-12-24 | Garage look |
 | [F1805](log/F1805.md) | 2026-12-25 | Fewer mesh lookups, smaller instance uploads and longer kept bind groups |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1751](log/F1751.md) | 2026-12-23 | Loose parts hang on the original's joint |
 | [F1750](log/F1750.md) | 2026-12-24 | Box pieces meet cars and pieces through AE8AD0 |
 | [F1749](log/F1749.md) | 2026-12-24 | The race HUD's text, colours and dial follow the original |
-| [F1748](log/F1748.md) | 2026-12-23 | Touch controls, step 2: steering by dragging, by buttons or by a virtual stick |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
