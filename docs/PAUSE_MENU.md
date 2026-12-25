@@ -163,13 +163,91 @@ Leaving a settings screen autosaves the profile (`*_st_*_autosave`) [D].
   - `drive_menu_reset version=2 accepted=…` and the job's `drive_reset version=2 event=start|place|end|disqualified …`;
   - the existing `drive_sample event=pause|resume|reset|retire`.
 
+### The metal letters
+
+The heading and the entries are the original's own art (`metal_letters.rs`), on the shared panel
+(`menu_panel.rs`, `Page::metal`):
+
+- [D] Data: `fePersistentDatabase.pssg` has one screen per number of entries,
+  `screen/in_game_2_button` to `in_game_8_button`, below `pause_root`. `pause_mainmenu_free_race` in
+  `system/states.bin` names `in_game_5_button`. Each has a node `text=title` (font `microgramma2`,
+  height 7, material `in_game_titles`) and a gadget `in_game_button` per entry (`text=header`,
+  `microgramma1`, height 3.8, material `main_menu_text`), 3 units apart. Both materials are
+  `fe3d_genericGD.fx`.
+- [D] Each text has a `depth` next to its `height`: 10 for the heading, 7 for the entries. The builder
+  0x4A31C0 makes the glyphs `height` large, sets the z of their matrix to `depth` (`0x4B4440` on row
+  3), then moves each letter forward by its own thickness (its box's z extent, `0x4B1C40`). So the
+  fonts' 0.27 become 2.7 units behind a heading of 7 and 1.89 behind an entry of 3.8 (0.39 and 0.50
+  em), the back stands on the text's plane and the face in front of it. `clampuniform` makes the depth
+  smaller with the letters, `clampwidth` does not touch it. Depth 0 leaves the glyphs as the font has
+  them.
+- [D] The fonts are solid glyph models, 0.27 em deep. The letters' outline, bevel and gradient are
+  that model under the lights and a reflection cube, not a drawn effect.
+- [D] The gadget's `activate` (0.21 s) moves an entry 2.24 units forward and turns its colour from
+  grey 0.15 to (0.93, 0.71, 0); `deactivate` turns it back.
+- [D] The light is the `ingame` group of `fe_paramcontrol.xml`. `update_lighting_pause` takes its
+  zone `default`, `update_lighting_pause_dark` its zone `default_notonemap`. [M] With `default` the
+  letters have the original's fall from bright on the left to dark on the right and its nearly black
+  sides, with the other they do not.
+- [D] The dirt map lies on each letter for itself: the vertex program takes the letter's own file
+  coordinates times the lengths of its instance matrix's rows, the pixel program adds an offset from
+  the instance stream and divides by `DirtScale` (80). `dirt_Level` (0.7) is read straight into the
+  constant (0x4D71D4 to +0x1A8, 0x4DFC00); the zone change 0x4D0100 does not touch it. [M] A
+  picture from the original's back buffer (San Francisco, 2560x1440) shows no grain and no blotch on
+  any letter. Its four grey rows and the gold one are the port's faces without dirt times 0.66 to
+  0.73 in every channel, and nearly nothing is added. The corner of `dirt_map_01`, four texels of
+  opacity 0.6, gives 1 - 0.7 * 0.7 * 0.6 = 0.71. So a letter sees one point of the map, its corner,
+  and the port draws it so. [I] The front end is drawn in the race's world at 1/100 of its own size
+  (0x4EDA90 multiplies the camera's place by 0.01), so the instance's rows are that short.
+- [D] The letters' programs end in `mad_sat`: their light is cut at 1. [M] They are part of the
+  race's picture before its final merge. In San Francisco they get its colour balance; at Le Mans at
+  night every grey face that is not nearly black is brighter by one factor (red 1.65, green 1.37,
+  blue 1.19), and the letters glow. [I] That is the exposure, bloom and tint of the night. The port lays its letters into the scene right
+  before the merge (`track_grade::overlay`), so exposure, bloom, softening, colour balance and
+  vignette are the race's own. A page with a veil over the race keeps its letters above the finished
+  picture and takes only the colour balance (`fe3d.wgsl` `graded`). No value is fitted to a picture.
+  Desktop screenshots of the original are too bright (96 becomes 148); only its back buffer is a
+  reference for brightness.
+- [D] The heading mirrors its surroundings also from the front (`FresnelMin` 0.4; the entries -0.2).
+  0x4DCFA0 chooses the cube by a mode: 0 the front end's stored one, 1 the garage's, 2 the live map
+  the cars use (+0x138, as 0x602FE0 binds it), 3 the track's fixed one (`static_env_map`). The pause
+  world sends mode 3 (0x58ADF0, 0x58B0C0). The port takes the same map
+  (`car_reflections::SceneryEnvironment`). The pause
+  world stands in the race's world before the race camera, turned with it (`MovePauseWorldToCamera`,
+  0x583E10, 0x4DCDF0), and the letters' normals carry that turn, so the heading mirrors what the race
+  camera looks at [D]. The port turns the reflected ray the same way (`fe3d.wgsl` `turned`). [M] With it the
+  bright sky on the N and U, the nearly black sides of PAUSE and the streaks on them come out as in the
+  original's pictures of San Francisco and Le Mans; without it white buildings stood there.
+- [D] Every in-game front-end pass (`feig3d_*` in `shaderpack.pssg`) tests depth (`LEQUAL`), writes
+  it and culls the far sides (`cullFaceType CW`). A letter needs it: in the font's files the walls of
+  C, I, J, O, R, S and U (and G in `microgramma2`) follow the front, in the other letters the front
+  is last. Without the depth test only the first group is drawn wrong.
+- [M] Measured in the original at 2560x1440: a node's height is the letters' em, its tracking (0.1)
+  a length in the node's units, and a gap between words is 0.28 em (the fonts have no space).
+- [D] The camera: 0x597430 plays the clip named after the paused view (`%s_back`, below 14:9
+  `%s_back_43`), and 0x4EDA90 takes the place of the menu's `camera1` but the lens of the race camera
+  (the node's own 42.65 degrees only with the flags +0x6D or +0x79). For `chase_close`, the view a
+  race starts in, the menu stands 4 x 52.596 units away under 52 degrees; `chase_far` has 4 x 47.342
+  and 55, `bumper` 4 x 44.377 and 60. [M] Checked with the original's picture at 2560x1440 (at 1080
+  lines): side of the heading's P 29.2 pixels computed, about 29 measured; of an O 20.7 and 21; the
+  chosen entry's step forward 1.046 and 1.045; two rows 131.0 and 131.6. `chase_far` would give 32.5,
+  23.0, 1.052 and 136.9. Below 14:9 `chase_close_back_43` leaves the menu 4 x 69.66 units away, so the
+  whole menu is 0.748 as large; at 1280x1024 the heading then is 536 of 800 pixels wide, 543 in the
+  original [M]. The button hints keep their place in the overlay's view (2.2 % from the edge at 5:4,
+  11.6 % at 16:9).
+- The panel's layout gives each word its place, takes the clicks and scrolls. So other pages can use
+  the same letters.
+- The black bars, the see-through strips and the button help in the lower one follow the window's
+  shape (`transition::bar_fit`): [M] at 1280x1024 the whole height of the overlay camera shows, at
+  2560x1440 seven eighths of it. A window wider than 14:9 keeps the width, up to 2:1 [D 0x48F080 for the
+  front end's cameras; that the overlay's camera is one of them is [I] from these two shapes].
+
 AUTHORED presentation:
 
-- a centred panel in the look of the settings pages (docs/SETTINGS.md): title, subtitle
-  (confirmations), dark bars with the selected one yellow, unavailable rows dimmed, and the prompts
-  with button pictures;
+- Sound, Screen, Advanced and Sponsor Objectives keep the look of the settings pages
+  (docs/SETTINGS.md): dark bars with the chosen one yellow, and unavailable rows dimmed;
 - slider steps of 10 % (volume) and 5 % (controls);
-- none of the original's animated glyphs, paused-world camera or audio ducking.
+- none of the original's slide of the whole menu, paused-world camera or audio ducking.
 
 **The pause art (2026-11-10; bloom ported in F784).** What the original shows behind the
 menu is a post-process change, not a picture:
@@ -201,7 +279,9 @@ Port (F784, `pause_menu::pause_bloom`): the race camera's bloom intensity times
 1 − 0.6 × share, share going 0 → 1 in 0.3 s when the menu opens and back in 0.29 s when it closes
 (by real time, linear [I]).
 
-The ToneMapFast override (2026-11-10) stays open, blocked on backlog row 77. In the original,
+Superseded: the Type2 merge is ported (`track_grade.rs`), and the pause effect is blended into its
+values there. The merge itself has no exposure term, but the motion blur before it (`Swig`) has
+already multiplied the picture by the exposure. State of 2026-11-10: in the original,
 lumMin, lumMax and adaptMax only clamp and pace the FastLumAdapt adapted luminance (`type4.xml`:
 FastLuminanceFromX4, FastLumAdapt). That luminance feeds the softening `inExposure`, the motion
 blur `lum_in` and the no-blur merge's exposure. The ordinary Type2 merge (`CheapFinalMerge`) has

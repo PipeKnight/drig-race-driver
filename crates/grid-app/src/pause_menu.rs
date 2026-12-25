@@ -1128,6 +1128,7 @@ impl PauseMenu {
                 .collect(),
             prompts: view.prompts,
             wide: !fields.is_empty() || !selectable,
+            metal: fields.is_empty() && selectable,
             ..default()
         }
     }
@@ -1725,8 +1726,26 @@ fn present(menu: Res<PauseMenu>, labels: Res<Labels>, actions: Option<Res<Action
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// Every page of the pause menu, for the test of the panel's layout.
+    pub(crate) fn every_page(labels: &Labels) -> Vec<Page> {
+        let mut menu = PauseMenu::new(Variant::FreeRace, true, true, Options::default());
+        menu.settings_item = true;
+        menu.can_retire_event = true;
+        let questions = [Confirm::Restart, Confirm::RetireRace, Confirm::RetireEvent, Confirm::FinishTestDrive, Confirm::ResetCar, Confirm::Exit];
+        let setups = [Setup::Sound, Setup::Screen, Setup::Advanced];
+        [Screen::Main, Screen::Options, Screen::RetireChoice]
+            .into_iter()
+            .chain(questions.map(Screen::Confirm))
+            .chain(setups.map(Screen::Setup))
+            .map(|screen| {
+                menu.screen = screen;
+                menu.page(labels)
+            })
+            .collect()
+    }
 
     #[test]
     fn a_margin_has_a_slider_only_for_its_numbers() {

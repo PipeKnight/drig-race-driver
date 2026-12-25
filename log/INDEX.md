@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1829](F1829.md) | 2026-12-24 | Menus in the original's metal letters: how the game draws them |
 | [F1828](F1828.md) | 2026-12-25 | Cloud archive of Shibuya, open-code, spatial-audio and AI-row recordings |
 | [F1827](F1827.md) | 2026-12-25 | Every track's scenery gets the original's lighting |
 | [F1826](F1826.md) | 2026-12-25 | Cockpit gauge faces use the original's instrument program |

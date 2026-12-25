@@ -26,13 +26,41 @@
 use crate::bindings::Bound;
 use crate::button_art::{self, ButtonArt, Family, Pic};
 use crate::input::{Actions, MenuDevice, Source};
+use crate::metal_letters::{Cast, Ground, Letters, Style};
 use crate::pause_menu::{Labels, Nav};
 use crate::text_layers::TextLayer;
+use crate::transition::{BarFit, bar_fit};
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::input::touch::Touches;
 use bevy::prelude::*;
 use bevy::ui::{FocusPolicy, RelativeCursorPosition};
 use bevy::window::PrimaryWindow;
+
+/// The original's menu of metal letters in 1/720 of the window's height,
+/// from its nodes under `pause_root`'s camera [D]: em, widest word, room for
+/// the heading; the step from one entry to the next is 3 units at scale 4.
+/// [M] The letters' sizes are 0.4 to 0.6 % below what the camera gives
+/// (102.5 and 55.3), as the ends of the words in the original's picture say.
+const HEADING_EM: f32 = 101.9;
+const HEADING_ROOM: f32 = 816.;
+const HEADING_BOX: f32 = 66.;
+const ENTRY_EM: f32 = 55.1;
+const ENTRY_ROOM: f32 = 725.;
+const ENTRY_PITCH: f32 = 43.7;
+/// Twice the way from the window's centre to the words' left end, the gap
+/// under the heading and the room under the menu. [M] The places of six rows
+/// in the original's pause menu at 2560x1440, matched by their outlines.
+const FRAME_METAL: f32 = 772.;
+const GAP_METAL: f32 = 8.4;
+const UNDER_METAL: f32 = 17.;
+/// How much smaller the whole menu is on a window narrower than 14:9: there
+/// the original plays the clip `chase_close_back_43`, which puts the menu
+/// 69.66 instead of 52.596 units away (0x597430) [D]. The letters' faces are
+/// 1.89 before that.
+const NARROW_METAL: f32 = (52.596 - 1.89) / (69.66 - 1.89);
+/// The way from the window's centre to the button hints in heights of the
+/// overlay's whole view; 11.6 % from the left edge at 16:9.
+const HINTS_LEFT: f32 = 0.5974;
 
 /// Lines a page shows at once.
 pub const VISIBLE: usize = 12;
@@ -209,6 +237,9 @@ pub struct Page {
     /// Without the veil and on its own dark ground: the race HUD shows beside
     /// it while its size and margins are set.
     pub beside: bool,
+    /// A menu whose entries the original writes in metal letters, without
+    /// bars behind them and without the veil: the pause menu and its lists.
+    pub metal: bool,
 }
 
 impl Page {
@@ -262,6 +293,10 @@ struct Slot {
     family: Option<Family>,
     /// `first` the nodes show.
     drawn: Option<usize>,
+    /// The metal letters were ready.
+    metal: bool,
+    /// The bars for the window's shape.
+    bars: Option<(BarFit, f32)>,
     /// Wheel travel below one line.
     wheel: f32,
 }
@@ -347,8 +382,12 @@ enum What {
     Value(usize),
     Bar,
     Thumb,
-    /// Behind the prompts.
+    /// The see-through strip at the bottom of the picture, behind the prompts.
     Strip,
+    /// The original's black bars and the strip under the upper one.
+    TopBar,
+    TopStrip,
+    BottomBar,
     /// A prompt's pictures and its text.
     Prompt(usize),
     PromptText(usize),
@@ -494,7 +533,7 @@ pub(crate) mod colour {
     pub const DARK_LETTERS: Color = Color::srgb(0.16, 0.16, 0.16);
     pub const PROMPT: Color = Color::srgb(0.6, 0.6, 0.595);
     /// The strip under the picture that holds the prompts.
-    pub const STRIP: Color = Color::srgba(0.02, 0.02, 0.012, 0.85);
+    pub const STRIP: Color = Color::srgba(0., 0., 0., 0.93);
 }
 
 /// A white triangle pointing right, smooth at its edges; the arrows beside a
@@ -527,6 +566,7 @@ pub fn spawn(commands: &mut Commands, camera: Entity, owner: Owner, z: i32, arro
     commands
         .spawn((
             Root(owner),
+            Ground,
             match owner {
                 Owner::Pause => TextLayer::Pause,
                 Owner::Front => TextLayer::Settings,
@@ -557,7 +597,12 @@ pub fn spawn(commands: &mut Commands, camera: Entity, owner: Owner, z: i32, arro
                 },
             ))
             .with_children(|frame| {
-                frame.spawn(text(What::Title, 50., colour::TITLE));
+                frame.spawn((
+                    text(What::Title, 50., colour::TITLE),
+                    TextLayout { linebreak: LineBreak::NoWrap, ..default() },
+                    Cast::default(),
+                    Node::default(),
+                ));
                 frame.spawn((text(What::Question, 20., colour::HELP), Node::default()));
                 frame.spawn((text(What::Body, 18., colour::HELP), Node::default()));
                 frame
@@ -586,32 +631,51 @@ pub fn spawn(commands: &mut Commands, camera: Entity, owner: Owner, z: i32, arro
                         ));
                     });
                 frame.spawn((text(What::Help, 18., colour::HELP), Node::default()));
-                frame
-                    .spawn((
-                        piece(What::Strip),
-                        Node {
-                            flex_direction: FlexDirection::Row,
-                            align_items: AlignItems::Center,
-                            column_gap: u(24.),
-                            min_height: u(33.),
-                            padding: UiRect::axes(u(10.), u(3.)),
-                            ..default()
-                        },
-                        BackgroundColor(colour::STRIP),
+            });
+            for (what, top, bottom, tint) in [
+                (What::TopBar, px(0.), Val::Auto, Color::BLACK),
+                (What::TopStrip, Val::Auto, Val::Auto, colour::STRIP),
+                (What::BottomBar, Val::Auto, px(0.), Color::BLACK),
+            ] {
+                root.spawn((
+                    piece(what),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: px(0.),
+                        right: px(0.),
+                        top,
+                        bottom,
+                        ..default()
+                    },
+                    BackgroundColor(tint),
+                ));
+            }
+            root.spawn((
+                piece(What::Strip),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(0.),
+                    right: px(0.),
+                    align_items: AlignItems::Center,
+                    column_gap: u(12.),
+                    padding: UiRect::left(percent(11.6)),
+                    ..default()
+                },
+                BackgroundColor(colour::STRIP),
+            ))
+            .with_children(|bar| {
+                for i in 0..PROMPTS {
+                    bar.spawn((
+                        piece(What::Prompt(i)),
+                        Interaction::default(),
+                        Node { align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
+                        BackgroundColor(Color::NONE),
                     ))
-                    .with_children(|bar| {
-                        for i in 0..PROMPTS {
-                            bar.spawn((
-                                piece(What::Prompt(i)),
-                                Interaction::default(),
-                                Node { align_items: AlignItems::Center, ..default() },
-                            ))
-                            .with_children(|prompt| {
-                                spawn_pics(prompt, owner, Place::Prompt(i), PROMPT_PICS);
-                                prompt.spawn((text(What::PromptText(i), 19., colour::PROMPT), Node::default()));
-                            });
-                        }
+                    .with_children(|prompt| {
+                        spawn_pics(prompt, owner, Place::Prompt(i), PROMPT_PICS);
+                        prompt.spawn((text(What::PromptText(i), 20., colour::PROMPT), Node::default()));
                     });
+                }
             });
         });
 }
@@ -670,6 +734,7 @@ fn spawn_line(list: &mut ChildSpawnerCommands, owner: Owner, i: usize, image: &H
     .with_children(|line| {
         line.spawn((
             text(What::Label(i), 23., colour::TEXT),
+            Cast::default(),
             TextLayout { linebreak: LineBreak::NoWrap, ..default() },
             Node { flex_grow: 1., ..default() },
         ));
@@ -714,7 +779,7 @@ fn spawn_line(list: &mut ChildSpawnerCommands, owner: Owner, i: usize, image: &H
 }
 
 type Texts<'w, 's> =
-    Query<'w, 's, (&'static Piece, &'static mut Text, &'static mut TextColor, &'static mut TextFont)>;
+    Query<'w, 's, (&'static Piece, &'static mut Text, &'static mut TextColor, &'static mut TextFont, Option<&'static mut Cast>)>;
 type Nodes<'w, 's> =
     Query<
         'w,
@@ -737,7 +802,9 @@ pub struct Painter<'w, 's> {
     nodes: Nodes<'w, 's>,
     fonts: Option<Res<'w, crate::front_font::FrontFonts>>,
     art: Option<Res<'w, ButtonArt>>,
+    letters: Option<Res<'w, Letters>>,
     touch: Option<Res<'w, crate::touch_controls::Mobile>>,
+    windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
 }
 
 impl Painter<'_, '_> {
@@ -745,16 +812,14 @@ impl Painter<'_, '_> {
     pub fn show(&mut self, owner: Owner, mut page: Option<Page>, device: MenuDevice) {
         // The touch buttons at the screen's edges show their own signs; what
         // is left has no other button than the prompt itself.
-        if device == MenuDevice::Touch
-            && self.touch.is_some()
-            && let Some(page) = &mut page
-        {
+        let touch = device == MenuDevice::Touch && self.touch.is_some();
+        if touch && let Some(page) = &mut page {
             page.prompts.retain(|p| matches!(p.key, Key::Button3 | Key::Button4));
         }
         let want = if page.is_some() { Visibility::Inherited } else { Visibility::Hidden };
         let mut spawned = false;
         let foot = page.as_ref().is_some_and(|p| p.foot);
-        let veil = if foot || page.as_ref().is_some_and(|p| p.top || p.beside) { Color::NONE } else { colour::VEIL };
+        let veil = if foot || page.as_ref().is_some_and(|p| p.top || p.beside || p.metal) { Color::NONE } else { colour::VEIL };
         for (root, mut visibility, mut background, mut layer) in &mut self.roots {
             if root.0 == owner {
                 spawned = true;
@@ -778,7 +843,11 @@ impl Painter<'_, '_> {
         };
         let same = slot.page.as_ref() == Some(&page);
         let family = self.art.as_ref().map(|a| a.family);
-        if same && slot.device == device && slot.family == family && slot.drawn == Some(slot.first) {
+        let ready = self.letters.is_some();
+        let aspect = self.windows.iter().next().map_or(16. / 9., |w| w.width() / w.height().max(1.));
+        let bars = bar_fit(aspect);
+        let small = if page.metal { metal_scale(aspect) } else { 1. };
+        if same && slot.bars == Some((bars, aspect)) && slot.metal == ready && slot.device == device && slot.family == family && slot.drawn == Some(slot.first) {
             return;
         }
         let chosen = |p: &Page| p.lines.iter().position(|l| l.selected);
@@ -794,11 +863,18 @@ impl Painter<'_, '_> {
         slot.first = slot.first.min(page.lines.len().saturating_sub(VISIBLE));
         slot.drawn = Some(slot.first);
         slot.device = device;
+        slot.metal = ready;
+        slot.bars = Some((bars, aspect));
         slot.family = family;
         let first = slot.first;
         slot.page = Some(page);
         let page = slot.page.as_ref().unwrap();
         let line = |i: usize| page.lines.get(first + i);
+        let letters = self.letters.as_deref();
+        // The other pages keep their flat headings for now: the owner decides
+        // whether they get these letters too.
+        let heading = letters.filter(|_| page.metal);
+        let entries = page.metal && letters.is_some_and(|l| page.lines.iter().all(|line| l.cover(Style::Entry, &line.label)));
         let fonts = self.fonts.as_deref();
         let art = self.art.as_deref();
         // Each place's pictures, and whether one starts another binding.
@@ -823,22 +899,33 @@ impl Painter<'_, '_> {
         let lines: Vec<_> = (0..VISIBLE).map(|i| line(i).map_or(Vec::new(), |l| row(&l.marks, LINE_PICS))).collect();
         let prompts: Vec<_> =
             (0..PROMPTS).map(|i| page.prompts.get(i).map_or(Vec::new(), |p| row(&p.key.marks(device), PROMPT_PICS))).collect();
+        let hints = if touch {
+            1.
+        } else {
+            let long = page.prompts.iter().zip(&prompts).map(|(p, pics)| {
+                let letters = if pics.is_empty() { p.shown(device) } else { p.text.clone() }.chars().count();
+                letters as f32 * 0.53 * 20. + pics.len() as f32 * 25. + 12.
+            });
+            hint_scale(long.sum(), aspect)
+        };
         let pic = |place: Place, i: usize| match place {
             Place::Line(at) => lines[at].get(i),
             Place::Prompt(at) => prompts[at].get(i),
         };
-        for (piece, mut text, mut colour, mut font) in &mut self.texts {
+        // The key pictures shrink with the hints they belong to.
+        let at = |place: Place| if matches!(place, Place::Prompt(_)) { hints } else { 1. };
+        for (piece, mut text, mut colour, mut font, cast) in &mut self.texts {
             if piece.owner != owner {
                 continue;
             }
             let (new, tint, size) = match piece.what {
-                What::Title => (page.title.clone(), colour::TITLE, 50.),
-                What::Question => (page.question.clone(), colour::HELP, 20.),
-                What::Body => (page.body.clone(), colour::HELP, 18.),
-                What::Help => (page.help.clone(), colour::HELP, 18.),
+                What::Title => (page.title.clone(), colour::TITLE, title_size(&page.title, page.wide)),
+                What::Question => (page.question.clone(), colour::HELP, 20. * small),
+                What::Body => (page.body.clone(), colour::HELP, 18. * small),
+                What::Help => (page.help.clone(), colour::HELP, 18. * small),
                 What::PromptText(i) => {
                     let shown = page.prompts.get(i).map(|p| if prompts[i].is_empty() { p.shown(device) } else { p.text.clone() });
-                    (shown.unwrap_or_default(), colour::PROMPT, 19.)
+                    (shown.unwrap_or_default(), colour::PROMPT, 20. * hints)
                 }
                 What::Label(i) => {
                     let Some(l) = line(i) else { continue };
@@ -857,31 +944,59 @@ impl Painter<'_, '_> {
                         let written = art.and_then(|a| a.get(name)).is_some_and(|(_, letters)| letters);
                         let light = ["lb", "rb", "lt", "rt", "ps_plate", "ps_trigger"].contains(name);
                         let tint = if light { colour::DARK_LETTERS } else { colour::LETTERS };
-                        let size = if letters.len() == 1 { 17. } else { 14. };
+                        let size = if letters.len() == 1 { 17. } else { 14. } * at(place);
                         (if written { (*letters).to_owned() } else { String::new() }, tint, size)
                     }
-                    Some((Pic::Cap(name), _)) => (name.clone(), colour::LETTERS, 17.),
+                    Some((Pic::Cap(name), _)) => (name.clone(), colour::LETTERS, 17. * at(place)),
                     Some((Pic::Word(word), _)) => {
                         let tint = match place {
                             Place::Line(at) => line(at).map_or(colour::TEXT, tint_of),
                             Place::Prompt(_) => colour::PROMPT,
                         };
-                        ((*word).to_owned(), tint, 17.)
+                        ((*word).to_owned(), tint, 17. * at(place))
                     }
                     None => continue,
                 },
                 _ => continue,
             };
             // Titles and headers in the wide face, the rest in the condensed
-            // one. Capitals, as the original sets them, but for sentences.
-            let sentence = matches!(piece.what, What::Help | What::Question);
-            let new = if fonts.is_some() && !sentence { new.to_uppercase() } else { new };
+            // one, all in capitals as the original sets them.
+            let new = if fonts.is_some() { new.to_uppercase() } else { new };
             let wide = match piece.what {
                 What::Title => true,
                 What::Label(i) => line(i).is_some_and(|l| l.kind == Kind::Header),
                 _ => false,
             };
             let face = fonts.map(|f| if wide { &f.title } else { &f.text }).filter(|f| f.covers(&new));
+            // The metal word stands on this text's box; the text itself keeps
+            // the room and is not seen.
+            let mut tint = tint;
+            let mut size = size;
+            if let Some(mut cast) = cast {
+                let word = match piece.what {
+                    What::Title if heading.is_some_and(|l| l.cover(Style::Heading, &new)) => {
+                        let (em, room) = (HEADING_EM * small, HEADING_ROOM * small);
+                        Cast { text: new.clone(), style: Style::Heading, em, room, ..default() }
+                    }
+                    What::Label(i) if entries => {
+                        let l = line(i);
+                        Cast {
+                            text: new.clone(),
+                            style: Style::Entry,
+                            em: ENTRY_EM * small,
+                            room: ENTRY_ROOM * small,
+                            chosen: l.is_some_and(|l| l.selected),
+                            dim: l.is_some_and(|l| !l.enabled),
+                        }
+                    }
+                    _ => Cast::default(),
+                };
+                if !word.text.is_empty() {
+                    tint = Color::NONE;
+                    size = if word.style == Style::Heading { word.em * 0.7 } else { 23. * small };
+                }
+                cast.set_if_neq(word);
+            }
             let source = face.map_or_else(FontSource::default, |f| FontSource::Handle(f.font.clone()));
             let size = FontSize::Vh(size / 7.2);
             if text.0 != new {
@@ -901,6 +1016,7 @@ impl Painter<'_, '_> {
             let mut next = node.clone();
             let chosen_line = |i: usize| line(i).is_some_and(|l| l.selected);
             let tint = match piece.what {
+                What::Line(_) if entries => Some(Color::NONE),
                 What::Line(i) => Some(match line(i) {
                     Some(l) if l.selected => colour::CHOSEN.with_alpha(if l.enabled { 1. } else { 0.55 }),
                     Some(l) if l.kind == Kind::Header => Color::NONE,
@@ -916,6 +1032,7 @@ impl Painter<'_, '_> {
                 What::Fill(i) => Some(if chosen_line(i) { colour::CHOSEN_TEXT } else { colour::TEXT }),
                 What::Rail(i) if chosen_line(i) => Some(colour::CHOSEN_TEXT.with_alpha(0.3)),
                 What::Rail(_) => Some(Color::srgba(1., 1., 1., 0.16)),
+                What::Prompt(_) => Some(if touch { colour::STRIP } else { Color::NONE }),
                 What::Pic(place, i) => Some(match pic(place, i) {
                     Some((Pic::Cap(_), _)) => colour::CAP,
                     _ => Color::NONE,
@@ -945,23 +1062,60 @@ impl Painter<'_, '_> {
             }
             let shown = match piece.what {
                 What::Frame => {
-                    next.width = u(if page.wide { 800. } else { 560. });
+                    next.width = u(if page.metal { FRAME_METAL * small } else if page.wide { 800. } else { 560. });
                     // Below the letterbox bar.
-                    let bar = Val::Vh(100. * crate::transition::bar_shares(0.).0);
+                    let bar = Val::Vh(100. * bars.top);
                     next.align_self = match (page.top, page.foot) {
                         (true, _) => AlignSelf::FlexStart,
                         (_, true) => AlignSelf::FlexEnd,
                         _ => AlignSelf::Auto,
                     };
-                    next.margin.top = if page.top { bar } else { px(0.) };
+                    next.margin.top = match () {
+                        _ if page.top => bar,
+                        _ => px(0.),
+                    };
                     let compact = page.top || page.foot;
-                    next.padding = UiRect::axes(u(22.), u(if compact { 6. } else { 22. }));
-                    next.row_gap = u(if compact { 2. } else { 5. });
+                    next.padding = UiRect::axes(u(if page.metal { 0. } else { 22. }), u(if compact { 6. } else { 22. }));
+                    next.row_gap = u(if page.metal { GAP_METAL * small } else if compact { 2. } else { 5. });
+                    next.margin.bottom = match () {
+                        _ if page.metal => u(UNDER_METAL * small),
+                        // Above the touch prompts, which are taller than the strip.
+                        _ if page.foot => {
+                            let prompts = if touch && !page.prompts.is_empty() { 0.15 } else { 0. };
+                            Val::Vh(100. * (bars.bottom + bars.strip.max(prompts)))
+                        }
+                        // A page stands in the middle of the room above its
+                        // prompts, so that a long one does not reach them.
+                        _ if !page.top && !page.prompts.is_empty() => {
+                            Val::Vh(100. * (bars.bottom + if touch { bars.strip.max(0.14) } else { bars.strip }))
+                        }
+                        _ => px(0.),
+                    };
                     true
                 }
-                What::Strip => !page.prompts.is_empty(),
+                What::TopBar | What::TopStrip | What::BottomBar | What::Strip => {
+                    let (share, place) = match piece.what {
+                        What::TopBar => (bars.top, None),
+                        What::BottomBar => (bars.bottom, None),
+                        What::TopStrip => (bars.strip, Some((&mut next.top, bars.top))),
+                        _ => (bars.strip, Some((&mut next.bottom, bars.bottom))),
+                    };
+                    if let Some((side, at)) = place {
+                        *side = Val::Vh(100. * at);
+                    }
+                    next.height = Val::Vh(100. * share);
+                    if piece.what == What::Strip {
+                        // Right of the touch buttons, and growing upwards.
+                        next.padding.left = percent(if touch { 26. } else { 100. * hints_left(aspect) });
+                        next.align_items = if touch { AlignItems::FlexEnd } else { AlignItems::Center };
+                    }
+                    page.metal || piece.what == What::Strip && !page.prompts.is_empty()
+                }
                 What::Rail(_) | What::Triangle(_) => true,
-                What::Question => !page.question.is_empty(),
+                What::Question => {
+                    next.margin = UiRect::vertical(u(if page.metal { 6. * small } else { 0. }));
+                    !page.question.is_empty()
+                }
                 What::Body => !page.body.is_empty(),
                 What::Help => {
                     let room = page.wide && !page.snug;
@@ -969,7 +1123,14 @@ impl Painter<'_, '_> {
                     next.min_height = if room { u(80.) } else { Val::Auto };
                     room || !page.help.is_empty()
                 }
-                What::Prompt(i) => i < page.prompts.len(),
+                What::Prompt(i) => {
+                    // As large as the small touch buttons (touch_controls.rs).
+                    next.min_width = if touch { Val::Vw(10.) } else { Val::Auto };
+                    next.min_height = if touch { Val::Vh(14.) } else { Val::Auto };
+                    next.padding = UiRect::horizontal(u(if touch { 14. } else { 0. }));
+                    next.border_radius = BorderRadius::all(u(if touch { 8. } else { 0. }));
+                    i < page.prompts.len()
+                }
                 What::PromptText(i) => {
                     next.margin.left = u(if prompts[i].is_empty() { 0. } else { 6. });
                     true
@@ -977,7 +1138,7 @@ impl Painter<'_, '_> {
                 What::Marks(i) => !lines[i].is_empty(),
                 What::Pic(place, i) => match pic(place, i) {
                     Some((pic, first)) => {
-                        let side = u(27.);
+                        let side = u(if matches!(place, Place::Prompt(_)) { 19. * hints } else { 27. });
                         let cap = matches!(pic, Pic::Cap(_));
                         next.height = side;
                         next.width = if matches!(pic, Pic::Art(..)) { side } else { Val::Auto };
@@ -1000,9 +1161,13 @@ impl Painter<'_, '_> {
                 What::Line(i) => {
                     // The bars stand apart; the chosen one is a little wider.
                     let out = if chosen_line(i) { -5. } else { 0. };
-                    next.height = u(31.);
+                    next.height = u(if entries { ENTRY_PITCH * small } else { 31. });
                     next.margin = UiRect { left: u(out), right: u(out), bottom: u(2.), top: px(0.) };
                     next.padding = UiRect::horizontal(u(10. - out));
+                    if entries {
+                        next.margin = UiRect::ZERO;
+                        next.padding = UiRect::ZERO;
+                    }
                     line(i).is_some()
                 }
                 What::Note(i) => line(i).is_some_and(|l| !l.note.is_empty()),
@@ -1029,7 +1194,10 @@ impl Painter<'_, '_> {
                     next.height = percent(part(VISIBLE.min(total)));
                     true
                 }
-                What::Title => !page.title.is_empty(),
+                What::Title => {
+                    next.height = if heading.is_some() { u(HEADING_BOX * small) } else { Val::Auto };
+                    !page.title.is_empty()
+                }
                 What::Label(_) => true,
             };
             next.display = if shown { Display::Flex } else { Display::None };
@@ -1063,6 +1231,37 @@ pub(crate) fn needs(line: &Line, size: f32, text: impl Fn(&str, f32) -> f32) -> 
     };
     let note = if line.note.is_empty() { 0. } else { text(line.note, 16.) + 4. };
     text(&line.label, size) + text(&line.value, size).max(cell(line.kind)) + fixed + note
+}
+
+/// The size of a plain title: a long one gets smaller, as the metal headings
+/// do, so that it stays within its page's frame.
+fn title_size(title: &str, wide: bool) -> f32 {
+    // The mean letter of the wide face.
+    let long = title.chars().count() as f32 * 0.75;
+    (if wide { 756. } else { 516. } / long.max(1.)).min(50.)
+}
+
+/// The size of a metal menu on a window of `aspect`.
+fn metal_scale(aspect: f32) -> f32 {
+    if aspect < 14. / 9. { NARROW_METAL } else { 1. }
+}
+
+/// Where the button hints begin, as a share of the window's width. They keep
+/// their place in the overlay's view, so a narrow window has them nearer to
+/// its edge. [M] 2.2 % at 5:4 in the original.
+fn hints_left(aspect: f32) -> f32 {
+    let height = 31. / bar_fit(aspect).strip / 951.7;
+    0.5 - HINTS_LEFT / (height * aspect)
+}
+
+/// The size of the button hints on a window of `aspect`. They belong to the
+/// overlay and get smaller with it ([`bar_fit`]); a row that is still too
+/// long, `long` units at full size, is fitted to the window.
+fn hint_scale(long: f32, aspect: f32) -> f32 {
+    let overlay = (bar_fit(aspect).strip / bar_fit(16. / 9.).strip).min(1.);
+    // Right of the strip's own margin, with a little room at the end.
+    let room = 720. * aspect * (1. - hints_left(aspect) - 0.02);
+    overlay.min(room / long.max(1.)).max(0.5)
 }
 
 /// The size of a line's texts: a long line is smaller, for its bar has room
@@ -1173,6 +1372,27 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn hints_get_smaller_with_the_overlay_and_with_long_words() {
+        assert_eq!(hint_scale(500., 16. / 9.), 1.);
+        assert_eq!(hint_scale(500., 2400. / 1080.), 1.);
+        assert!((hint_scale(500., 1.25) - 0.875).abs() < 0.001, "{}", hint_scale(500., 1.25));
+        let long = 1300.;
+        assert!(long * hint_scale(long, 1.25) <= 720. * 1.25 * 0.96);
+    }
+
+    /// [M] The original's pause menu at 1280x1024: the heading's words 543 of
+    /// 800 pixels wide, rows 29 apart, the hints 18 from the edge.
+    #[test]
+    fn a_narrow_window_has_the_original_s_smaller_menu() {
+        assert_eq!((metal_scale(16. / 9.), metal_scale(1.6), metal_scale(2400. / 1080.)), (1., 1., 1.));
+        let page = 640. / 720. * metal_scale(1.25);
+        assert!((HEADING_ROOM * page - 543.).abs() < 8., "{}", HEADING_ROOM * page);
+        assert!((ENTRY_PITCH * page - 29.).abs() < 0.5, "{}", ENTRY_PITCH * page);
+        assert!((hints_left(16. / 9.) - 0.116).abs() < 0.001, "{}", hints_left(16. / 9.));
+        assert!((hints_left(1.25) * 800. - 18.).abs() < 2., "{}", hints_left(1.25) * 800.);
+    }
+
+    #[test]
     fn a_long_row_gets_smaller_letters() {
         let row = |label: &str, value: &str| Line { value: value.into(), ..Line::button(label, false) };
         assert_eq!(fit(&row("Select Car", ""), true), 23.);
@@ -1212,6 +1432,98 @@ pub(crate) mod tests {
     fn piece(app: &mut App, what: What) -> Entity {
         let mut pieces = app.world_mut().query::<(Entity, &Piece)>();
         pieces.iter(app.world()).find(|(_, p)| p.what == what).unwrap().0
+    }
+
+    #[derive(Resource)]
+    struct Shown(Page);
+
+    /// The four shapes a player's window has: two wide, 5:4 and a phone's.
+    const WINDOWS: [UVec2; 4] = [UVec2::new(1280, 720), UVec2::new(1920, 1080), UVec2::new(1280, 1024), UVec2::new(2400, 1080)];
+
+    /// Every page of PC Settings with every row chosen, its question, and the
+    /// pause menu's pages: no text lies over another or is cut off, in any
+    /// shape of window.
+    #[test]
+    fn no_text_of_a_page_lies_over_another() {
+        use crate::pc_settings;
+        let labels = Labels::default();
+        let values = pc_settings::Values::defaults();
+        let mut pages = Vec::new();
+        for row in 0..pc_settings::CATEGORIES.len() {
+            pages.push(pc_settings::hub(row, &labels));
+            let category = pc_settings::CATEGORIES[row].0;
+            let count = pc_settings::page(category, 0, &values, default(), &labels).lines.len();
+            pages.extend((0..count).map(|at| pc_settings::page(category, at, &values, default(), &labels)));
+            pages.push(pc_settings::reset_question(Some(category), 1, &labels));
+        }
+        pages.extend(crate::pause_menu::tests::every_page(&labels));
+        // The garage's notice under a page of its own art.
+        pages.push(Page {
+            title: String::new(),
+            lines: Vec::new(),
+            body: "Traction control reduces wheel-spin and improves cornering.".into(),
+            prompts: vec![Prompt::new(Key::Back, "Back"), Prompt::new(Key::Button3, "Undo")],
+            foot: true,
+            ..page(Vec::new())
+        });
+        // The last window is a phone, where the prompts are touch buttons.
+        let phone = (WINDOWS[WINDOWS.len() - 1], MenuDevice::Touch);
+        let mut all: Vec<String> = Vec::new();
+        for (size, device) in WINDOWS.map(|size| (size, MenuDevice::Keyboard)).into_iter().chain([phone]) {
+            let (mut app, camera) = crate::text_layers::tests::laid_out(size);
+            if device == MenuDevice::Touch {
+                app.insert_resource(crate::touch_controls::Mobile::new(crate::touch_controls::Steering::Drag.into()));
+            }
+            app.init_resource::<Panels>().insert_resource(Shown(pages[0].clone())).add_systems(
+                PostUpdate,
+                (move |mut painter: Painter, shown: Res<Shown>| {
+                    painter.show(Owner::Front, Some(shown.0.clone()), device);
+                })
+                .before(bevy::ui::UiSystems::Prepare),
+            );
+            let mut window = Window::default();
+            window.resolution.set_physical_resolution(size.x, size.y);
+            app.world_mut().spawn((window, PrimaryWindow));
+            spawn(&mut app.world_mut().commands(), camera, Owner::Front, 1, Handle::default());
+            app.world_mut().flush();
+            app.update();
+            for page in &pages {
+                app.world_mut().resource_mut::<Shown>().0 = page.clone();
+                app.update();
+                app.update();
+                let (faults, blocks) = crate::text_layers::tests::text_faults(&mut app, size);
+                assert!(blocks >= 2, "{}: only {blocks} blocks of text at {size}", page.title);
+                all.extend(faults.iter().map(|f| format!("{} at {size}, {device:?}: {f}", page.title)));
+                if device != MenuDevice::Touch {
+                    continue;
+                }
+                let mut prompts = app.world_mut().query::<(&Piece, &ComputedNode, &UiGlobalTransform)>();
+                let rects = |world: &World, nodes: &mut QueryState<(&Piece, &ComputedNode, &UiGlobalTransform)>, wanted: fn(What) -> bool| {
+                    nodes
+                        .iter(world)
+                        .filter(|(piece, node, _)| wanted(piece.what) && node.size().min_element() > 0.)
+                        .map(|(_, node, at)| Rect::from_center_size(at.translation, node.size()))
+                        .collect::<Vec<_>>()
+                };
+                let texts = rects(app.world(), &mut prompts, |what| matches!(what, What::Body | What::Help));
+                for button in rects(app.world(), &mut prompts, |what| matches!(what, What::Prompt(_))) {
+                    for text in &texts {
+                        assert!(text.intersect(button).is_empty(), "{}: {text:?} under {button:?}", page.title);
+                    }
+                }
+                for (piece, node, at) in prompts.iter(app.world()) {
+                    if !matches!(piece.what, What::Prompt(_)) || node.size().x == 0. {
+                        continue;
+                    }
+                    let (window, half) = (size.as_vec2(), node.size() / 2.);
+                    let (min, max) = ((at.translation - half) / window, (at.translation + half) / window);
+                    assert!(max.x - min.x > 0.099 && max.y - min.y > 0.139, "{}: {min} {max}", page.title);
+                    assert!(min.x > 0.25 && max.x < 0.88 && max.y <= 1., "{}: {min} {max}", page.title);
+                }
+            }
+        }
+        all.dedup();
+        assert!(all.is_empty(), "{} faults: {:#?}", all.len(), &all[..all.len().min(40)]);
     }
 
     /// The first page may come before the viewer camera and the panel; the

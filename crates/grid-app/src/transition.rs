@@ -275,6 +275,40 @@ pub fn bar_shares(frame: f32) -> (f32, f32) {
     (top_bar / height, bottom_bar / height)
 }
 
+/// The overlay's bars on a window of `aspect`, as shares of its height: the
+/// black ones at the top and at the bottom, and the see-through strip inside
+/// each (`scroller_bg`, 31 units [D]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BarFit {
+    pub top: f32,
+    pub bottom: f32,
+    pub strip: f32,
+}
+
+/// The widest window that shows the overlay camera's whole height; a wider
+/// one keeps its width, but no window counts as wider than 2:1 [D 0x48F080,
+/// the front end's cameras]. [M] The overlay follows it: the original shows
+/// 951.7 units at 1280x1024 (F1106) and 832.8, seven eighths, at 2560x1440.
+const FULL_HEIGHT_ASPECT: f32 = 14. / 9.;
+const WIDEST_ASPECT: f32 = 2.;
+
+pub fn bar_fit(aspect: f32) -> BarFit {
+    bar_fit_at(aspect, 0.)
+}
+
+/// [`bar_fit`] while the bars slide, at their clip's `frame`.
+fn bar_fit_at(aspect: f32, frame: f32) -> BarFit {
+    let full = 2. * VIEW_HALF_HEIGHT;
+    let shown = full * (FULL_HEIGHT_ASPECT / aspect.min(WIDEST_ASPECT)).min(1.);
+    let (top, bottom) = bar_shares(frame);
+    let cut = (full - shown) / 2.;
+    BarFit {
+        top: ((top * full - cut) / shown).max(0.),
+        bottom: ((bottom * full - cut) / shown).max(0.),
+        strip: 31. / shown,
+    }
+}
+
 /// The bars' state, on a screen that shows them ([`borders`]). They are on
 /// when the screen opens (the overlay's set-up posts `border_on`,
 /// FUN_004A49E0, through FUN_004964C0) and slide off once the screen is
@@ -868,10 +902,13 @@ fn present(
     mut loading: Query<&mut Visibility, (With<Loading>, Without<Overlay>)>,
     rings: Query<&RingImage>,
     mut images: Option<ResMut<Assets<Image>>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
     mut bars: Query<(&Bar, &mut Node)>,
 ) {
     if let Some(borders) = borders {
-        let (top, bottom) = bar_shares(borders.frame());
+        // The pages place their texts by the same rule (`menu_panel.rs`).
+        let aspect = windows.iter().next().map_or(16. / 9., |w| w.width() / w.height().max(1.));
+        let BarFit { top, bottom, .. } = bar_fit_at(aspect, borders.frame());
         for (bar, mut node) in &mut bars {
             let height = percent(100. * if bar.top { top } else { bottom });
             if node.height != height {
@@ -1167,6 +1204,45 @@ fn parse_go(text: &str) -> Option<(i32, Option<String>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The two windows the original was measured in, and a phone.
+    #[test]
+    fn the_bars_follow_the_shape_of_the_window() {
+        let near = |a: f32, b: f32| (a - b).abs() < 0.0012;
+        let square = bar_fit(1280. / 1024.);
+        assert!(near(square.top, 141.64 / 1024.) && near(square.top + square.strip, 175. / 1024.), "{square:?}");
+        assert!(near(square.bottom, 1. - 871.4 / 1024.), "{square:?}");
+        let wide = bar_fit(16. / 9.);
+        assert!(near(wide.top, 124.5 / 1440.) && near(wide.bottom, 1. - 1297.5 / 1440.), "{wide:?}");
+        let phone = bar_fit(2400. / 1080.);
+        assert_eq!(phone, bar_fit(2.), "nothing changes beyond 2:1");
+        assert!(phone.top > 0. && phone.top < wide.top && phone.strip > wide.strip, "{phone:?}");
+        for aspect in [1.25, 16. / 9., 2.2] {
+            let gone = bar_fit_at(aspect, BARS_OFF);
+            assert_eq!((gone.top, gone.bottom), (0., 0.), "{aspect}");
+        }
+    }
+
+    /// The garage's bars and the texts above them follow one rule. The bars
+    /// ignored the window's shape and covered the notices at 16:9.
+    #[test]
+    fn the_bars_on_the_screen_are_those_the_pages_leave_room_for() {
+        for size in [UVec2::new(1920, 1080), UVec2::new(1280, 1024), UVec2::new(2400, 1080)] {
+            let mut app = App::new();
+            app.insert_resource(Borders::on())
+                .insert_resource(Fade::clear())
+                .init_resource::<Time<Real>>()
+                .add_systems(Update, present);
+            let mut window = Window::default();
+            window.resolution.set_physical_resolution(size.x, size.y);
+            app.world_mut().spawn((window, PrimaryWindow));
+            let bar = [true, false].map(|top| app.world_mut().spawn((Bar { top }, Node::default())).id());
+            app.update();
+            let fit = bar_fit(size.x as f32 / size.y as f32);
+            let height = bar.map(|bar| app.world().get::<Node>(bar).unwrap().height);
+            assert_eq!(height, [percent(100. * fit.top), percent(100. * fit.bottom)], "{size}");
+        }
+    }
 
     /// A slow first start tells how far it is, only while "Loading" shows.
     #[test]

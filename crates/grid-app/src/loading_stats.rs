@@ -570,6 +570,7 @@ pub fn install(
         .iter()
         .map(|l| Fe3dMaterial {
             cull_back_faces: false,
+            solid: false,
             sort_bias: 0.,
             reflection: reflection.clone(),
             dirt: image(&l.dirt),
@@ -914,6 +915,7 @@ mod tests {
             .map(|_| {
                 app.world_mut().resource_mut::<Assets<Fe3dMaterial>>().add(Fe3dMaterial {
                     cull_back_faces: false,
+                    solid: false,
                     sort_bias: 0.,
                     reflection: Handle::default(),
                     dirt: Handle::default(),

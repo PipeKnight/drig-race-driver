@@ -1,6 +1,8 @@
 //! Source Type2 bloom, luminance adaptation and final merge for the race view.
 #[path = "track_grade/history.rs"]
 pub(crate) mod history;
+#[path = "track_grade/overlay.rs"]
+pub(crate) mod overlay;
 #[cfg(target_os = "macos")]
 pub(crate) mod thin;
 
@@ -179,6 +181,14 @@ impl TrackGrade {
             swig_motion_scale,
             postprocess,
         }
+    }
+
+    /// The colour balance of the picture outside the car, for what is drawn
+    /// over the finished picture: contrast, brightness, colour; and the tint.
+    pub fn overlay_balance(&self) -> (Vec3, Vec3) {
+        let b = self.effects.exterior.balance;
+        let amount = if self.postprocess.no_tint { 0. } else { b.tint_amount };
+        (Vec3::new(b.contrast, b.brightness, b.colour), Vec3::ONE.lerp(Vec3::from_array(b.tint_rgb), amount))
     }
 
     /// The player's tint, bloom and vignette switches (picture.rs).
@@ -484,6 +494,7 @@ pub fn install(app: &mut App) {
         app.add_systems(PostUpdate, sampleable_depth);
     }
     history::install(app);
+    overlay::install(app);
     // Offscreen views install Type2 without the window scaler.
     #[cfg(target_os = "macos")]
     if let Some(render) = app.get_sub_app_mut(RenderApp) {

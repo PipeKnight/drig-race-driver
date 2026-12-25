@@ -835,6 +835,10 @@ Front-end materials (`fe3d`, shared by every screen that draws front-end package
   with the instance streams of `frontend/fe_shadersetup.xml` (`DiffuseColour`, `Alpha`,
   `GlowAmount`). Textures hold raw (gamma-space) values (`Rgba8Unorm`); the shader converts only its
   result for the target.
+- [D] Pass states in `shaderpack.pssg`: every `fei3d_*`, `feig3d_*` and `feigd3d_*` generic pass tests
+  depth (`LEQUAL`), writes it and culls `CW`; `feir3d_*` (garage) culls nothing. The port's flat
+  screens still draw without depth, in fixed layers; only the solid letters use the original's
+  states (`Fe3dMaterial::solid`, row 723).
 - Lighting comes from `frontend/fe_paramcontrol.xml`, read as `FE::MaterialLibrary` does: zones
   0x4D04B0, values 0x4D6EE0, defaults 0x4CFA70 (used for every value a zone leaves out), zone change
   ease 0x4D0100, constant registration 0x4D0960. The global constants are built as 0x4DFC00 does,

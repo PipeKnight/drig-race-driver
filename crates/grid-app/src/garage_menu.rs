@@ -347,17 +347,17 @@ fn row_piece(
 }
 
 /// Shared focus events of the authored `main_menu_button` gadget.
-struct FocusArt {
-    default: f32,
-    activate: osd::Event,
-    deactivate: osd::Event,
-    header: [osd::Curve; 3],
-    diffuse: [osd::Curve; 3],
-    glow: osd::Curve,
+pub(crate) struct FocusArt {
+    pub(crate) default: f32,
+    pub(crate) activate: osd::Event,
+    pub(crate) deactivate: osd::Event,
+    pub(crate) header: [osd::Curve; 3],
+    pub(crate) diffuse: [osd::Curve; 3],
+    pub(crate) glow: osd::Curve,
 }
 
 impl FocusArt {
-    fn read(animation: &osd::Animation) -> MenuResult<Self> {
+    pub(crate) fn read(animation: &osd::Animation) -> MenuResult<Self> {
         let channel = |name| animation.channels.iter().find(|channel| channel.target == name)
             .map(|channel| channel.components.as_slice())
             .ok_or_else(|| format!("no garage focus channel {name}"));
@@ -376,17 +376,17 @@ impl FocusArt {
         })
     }
 
-    fn xyz(curves: &[osd::Curve; 3], frame: f32) -> Vec3 {
+    pub(crate) fn xyz(curves: &[osd::Curve; 3], frame: f32) -> Vec3 {
         Vec3::from_array(curves.each_ref().map(|curve| curve.sample(frame)))
     }
 
-    fn frame(&self, cue: &mut Option<FocusCue>, selected: bool, now: f32) -> f32 {
+    pub(crate) fn frame(&self, cue: &mut Option<FocusCue>, selected: bool, now: f32) -> f32 {
         FocusCue::frame(cue, selected, now, self.default, &self.activate, &self.deactivate)
     }
 }
 
 #[derive(Clone, Copy)]
-struct FocusCue {
+pub(crate) struct FocusCue {
     selected: bool,
     from: f32,
     started: f32,
@@ -852,6 +852,7 @@ pub(crate) fn install(
             };
             let mut render_material = fe3d::Fe3dMaterial {
                 cull_back_faces: text.race_row.as_ref().is_some_and(|piece| piece.backplate),
+                solid: false,
                 // The card's text is a foreground layer. Centre depth varies
                 // with the camera angle and can put the opaque map over it.
                 sort_bias: match &text.card {

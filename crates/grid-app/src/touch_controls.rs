@@ -299,6 +299,18 @@ impl Mobile {
         self.placed.iter().filter(driving).map(drawn).chain(bar).collect()
     }
 
+    /// The left and right end of the room between the menus' touch buttons, in
+    /// shares of the window's width; `None` while none is on the screen.
+    pub fn menu_room(&self) -> Option<(f32, f32)> {
+        if self.off || self.pad {
+            return None;
+        }
+        let menu = self.placed.iter().map(|p| &p.zone).filter(|z| z.layer == Layer::Menu && z.button != Button::Pause);
+        Some(menu.fold((0., 1.), |(left, right): (f32, f32), zone| {
+            if zone.rect.x0 + zone.rect.x1 < 1. { (left.max(zone.rect.x1), right) } else { (left, right.min(zone.rect.x0)) }
+        }))
+    }
+
     /// Bi-axis raw steering (tilt, drag or stick) for the action layer; `None`
     /// before the first tilt reading and while a gamepad has taken over.
     pub fn steer_raw(&self) -> Option<f32> {
@@ -466,6 +478,15 @@ fn text_layer(zone: &Zone) -> crate::text_layers::TextLayer {
     }
 }
 
+/// The race's buttons lie below the race HUD, the menus' above the pages and
+/// the black bars, which reach over the lowest ones on a phone.
+fn height(zone: &Zone) -> i32 {
+    match text_layer(zone) {
+        crate::text_layers::TextLayer::Over => crate::transition::BARS_Z + 2,
+        _ => -1,
+    }
+}
+
 /// The left mouse button as a finger.
 const MOUSE: u64 = u64::MAX;
 
@@ -531,7 +552,7 @@ fn spawn(
                     align_items: AlignItems::Center,
                     ..default()
                 },
-                GlobalZIndex(button_z(false)),
+                GlobalZIndex(height(zone)),
                 Visibility::Hidden,
                 UiTargetCamera(camera),
             ))
@@ -588,11 +609,12 @@ fn present(
     let Some(mut arts) = arts else { return };
     let visible = |show: bool| if show { Visibility::Inherited } else { Visibility::Hidden };
     let drag = mobile.fingers.drag().filter(|_| !mobile.off);
-    let height = GlobalZIndex(button_z(borders.is_some_and(|b| !b.off())));
+    let bars = button_z(borders.is_some_and(|b| !b.off()));
     for (node, mut visibility, mut z) in &mut zones {
-        z.set_if_neq(height);
         // The old zones of this frame may outlast a shorter new layout.
         let Some(placed) = mobile.placed.get(node.0) else { continue };
+        // The pause menu has black bars of its own, without `Borders`.
+        z.set_if_neq(GlobalZIndex(height(&placed.zone).max(bars)));
         visibility.set_if_neq(visible(!mobile.off && shown(&placed.zone, mobile.layer, mobile.manual)));
     }
     for (art, picture) in &pictures {
@@ -698,6 +720,30 @@ mod tests {
         let bar = 1. - crate::transition::bar_shares(0.).1;
         assert!(ALL.map(layout).iter().flatten().any(|z| z.layer == Layer::Menu && z.rect.y1 > bar));
         assert!(button_z(true) > crate::transition::BARS_Z && button_z(false) < 0);
+    }
+
+    #[test]
+    fn a_menu_has_the_room_between_its_buttons() {
+        for steering in ALL {
+            let mut mobile = Mobile::new(steering.into());
+            assert_eq!(mobile.menu_room(), Some((0.25, 0.88)));
+            mobile.pad = true;
+            assert_eq!(mobile.menu_room(), None);
+        }
+    }
+
+    #[test]
+    fn the_buttons_of_a_menu_lie_above_the_black_bars() {
+        let mut menu = 0;
+        for steering in ALL {
+            for placed in &Mobile::new(steering.into()).placed {
+                let zone = &placed.zone;
+                let over = zone.layer == Layer::Menu && zone.button != Button::Pause;
+                assert_eq!(height(zone) > crate::transition::BARS_Z, over, "{}", zone.label);
+                menu += usize::from(over);
+            }
+        }
+        assert!(menu >= 8, "{menu}");
     }
 
     #[test]

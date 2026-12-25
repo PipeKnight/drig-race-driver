@@ -10,7 +10,7 @@
 //! (ui_font.rs).
 //!
 //! - Titles: `microgramma1`, the wide face of the screen titles; labels,
-//!   values and prompts: `swiss_black1`, the condensed face of the option
+//!   values and prompts: `swiss_black0`, the condensed face of the option
 //!   rows, both in capitals as on the original's Race Options screen [O].
 //! - An outline is the border of a glyph's front faces: triangle edges
 //!   shared by two of them cancel. Curves stay as fine as the mesh has them.
@@ -44,15 +44,16 @@ pub struct FrontFonts {
 }
 
 /// Loads the faces from the installation at `root`; without them the menus
-/// keep the default font.
+/// keep the default font. With them come the metal letters.
 pub fn install(app: &mut App, root: &Path) {
+    crate::metal_letters::install(app, root);
     let load = |name: &str| {
         let read = |ext: &str| grid_formats::game_fs::read(root.join(format!("frontend/fonts/{name}.{ext}")));
         let bytes = read("PSSG").or_else(|_| read("pssg")).map_err(|e| e.to_string())?;
         let tree = pssg::read_tree(&bytes).map_err(|e| e.to_string())?;
         osd::read_font(&tree).map_err(|e| e.to_string())
     };
-    let (title, text) = match (load("microgramma1"), load("swiss_black1")) {
+    let (title, text) = match (load("microgramma1"), load("swiss_black0")) {
         (Ok(title), Ok(text)) => (title, text),
         (Err(error), _) | (_, Err(error)) => {
             warn!("front-end fonts unavailable, menus use the default font: {error}");
@@ -62,6 +63,11 @@ pub fn install(app: &mut App, root: &Path) {
     let Some(mut fonts) = app.world_mut().get_resource_mut::<Assets<Font>>() else {
         return;
     };
+    // Text that names no font (the race's key help, notes) gets the condensed
+    // face too, in place of ui_font.rs's.
+    if let Err(error) = fonts.insert(AssetId::default(), Font::from_bytes(truetype(&text, "DRIG plain"))) {
+        warn!("plain text keeps the engine's font: {error}");
+    }
     let mut face = |font: &osd::Font, name: &str| Face {
         font: fonts.add(Font::from_bytes(truetype(font, name))),
         chars: chars(font),
@@ -71,7 +77,23 @@ pub fn install(app: &mut App, root: &Path) {
 }
 
 fn chars(font: &osd::Font) -> BTreeSet<char> {
-    font.glyphs.iter().filter_map(|g| char::from_u32(g.code)).chain([' ']).collect()
+    let own: BTreeSet<char> = font.glyphs.iter().filter_map(|g| char::from_u32(g.code)).chain([' ']).collect();
+    let borrowed: Vec<char> = stand_ins(&own).into_iter().map(|(other, _)| other).collect();
+    own.into_iter().chain(borrowed).collect()
+}
+
+/// Signs the faces lack and what is drawn for them (AUTHORED).
+const STAND_INS: [(char, char); 8] =
+    [('\u{a0}', ' '), ('×', 'X'), ('·', '-'), ('•', '-'), ('→', '>'), ('←', '<'), ('−', '-'), ('—', '-')];
+
+/// The characters a face lacks, each with the one drawn for it: capitals for
+/// small letters, as the game writes its menus, and [`STAND_INS`].
+fn stand_ins(own: &BTreeSet<char>) -> Vec<(char, char)> {
+    own.iter()
+        .flat_map(|&big| big.to_lowercase().map(move |small| (small, big)))
+        .chain(STAND_INS)
+        .filter(|(other, drawn)| other != drawn && !own.contains(other) && own.contains(drawn))
+        .collect()
 }
 
 type Point = (i16, i16);
@@ -187,7 +209,10 @@ pub fn truetype(font: &osd::Font, family: &str) -> Vec<u8> {
         .map(|g| (g.code, (unit(g.advance).max(0) as u16, outline(g))))
         .collect();
     glyphs.entry(32).or_insert((unit(SPACE) as u16, Vec::new()));
-    let index: BTreeMap<u32, u16> = glyphs.keys().zip(1u16..).map(|(c, i)| (*c, i)).collect();
+    let mut index: BTreeMap<u32, u16> = glyphs.keys().zip(1u16..).map(|(c, i)| (*c, i)).collect();
+    for (other, drawn) in stand_ins(&glyphs.keys().filter_map(|c| char::from_u32(*c)).collect()) {
+        index.insert(u32::from(other), index[&u32::from(drawn)]);
+    }
     let count = glyphs.len() as u16 + 1;
 
     let (mut glyf, mut loca, mut hmtx) = (Vec::new(), vec![0u32, 0], Table::default().u16s(&[unit(SPACE) as u16, 0]));
@@ -251,7 +276,7 @@ pub fn truetype(font: &osd::Font, family: &str) -> Vec<u8> {
     let mut groups: Vec<[u32; 3]> = Vec::new();
     for (&c, &i) in &index {
         match groups.last_mut() {
-            Some(g) if g[1] + 1 == c => g[1] = c,
+            Some(g) if g[1] + 1 == c && g[2] + (c - g[0]) == u32::from(i) => g[1] = c,
             _ => groups.push([c, c, u32::from(i)]),
         }
     }
@@ -386,7 +411,7 @@ mod tests {
         let mut context = app.world_mut().resource_mut::<bevy::text::FontCx>();
         assert!(context.collection.family_id("Ring").is_some(), "registered under its name");
         drop(handle);
-        assert!(Face { chars: chars(&font), ..default() }.covers("A B"));
+        assert!(Face { chars: chars(&font), ..default() }.covers("A b"));
         assert!(!Face { chars: chars(&font), ..default() }.covers("Ä"));
     }
 
