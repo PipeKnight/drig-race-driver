@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1823](log/F1823.md) | 2026-12-25 | Benchmark load check no longer rejects good runs on Linux and macOS |
 | [F1822](log/F1822.md) | 2026-12-25 | The car's shadow disc once is the phone's default |
 | [F1821](log/F1821.md) | 2026-12-25 | GSR 2 at 100 % sharpness; the phone import accepts language patches |
 | [F1820](log/F1820.md) | 2026-12-25 | Loose pieces keep their contact directions; tyre stacks against the original |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1766](log/F1766.md) | 2026-12-24 | Head-to-heads open on the staged pair |
 | [F1765](log/F1765.md) | 2026-12-24 | Crowd replay drawn only where spectators and the lamp read it |
 | [F1764](log/F1764.md) | 2026-12-24 | Wreck page, questions, career pages and Race Day in the menus' one look |
-| [F1763](log/F1763.md) | 2026-12-24 | A brake spin ends like the original's: driver and car checked against the recordings |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

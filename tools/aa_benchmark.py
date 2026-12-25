@@ -257,7 +257,8 @@ def markdown(config, size, keys, scenes):
 
 def text_of(command):
     try:
-        return subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=20,
+        return subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20,
+                              env=dict(os.environ, LC_ALL="C"),  # a decimal point and English words in every country
                               creationflags=NO_WINDOW).stdout
     except (OSError, subprocess.TimeoutExpired):
         return ""
@@ -271,7 +272,8 @@ def snapshot():
     try:
         return {"win32": snapshot_windows, "linux": snapshot_linux}.get(SYSTEM, snapshot_ps)()
     except (OSError, AttributeError, ValueError, IndexError) as error:
-        print(f"  cannot read the processor time of other programs: {error}", flush=True)
+        if not hasattr(snapshot, "told"):  # once; a failed look is left out
+            snapshot.told = print(f"  cannot read the processor time of other programs: {error}", flush=True)
         return time.monotonic(), None, {}
 
 
@@ -319,13 +321,20 @@ def snapshot_linux():
 
 
 def snapshot_ps():
-    now, found = time.monotonic(), {}
-    for line in text_of(["ps", "-A", "-o", "pid=,ppid=,time=,comm="]).splitlines():
-        pid, parent, used, name = line.split(None, 3)
-        days, _, clock = used.rpartition("-")
-        seconds = sum(float(p) * 60 ** i for i, p in enumerate(reversed(clock.split(":"))))
-        found[int(pid)] = name.rsplit("/", 1)[-1].lower(), int(parent), seconds + 86400 * int(days or 0)
-    return now, None, found  # what ended between two looks stays unknown on a Mac
+    # What ended between two looks stays unknown on a Mac.
+    return time.monotonic(), None, read_ps(text_of(["ps", "-A", "-o", "pid=,ppid=,time=,comm="]))
+
+
+def read_ps(text):
+    """Rows such as `  412     1  12:03.45 /System/Library/.../WindowServer`; minutes may exceed 59."""
+    found = {}
+    for line in text.splitlines():
+        row = re.match(r"\s*(\d+)\s+(\d+)\s+(?:(\d+)-)?([\d:]+(?:[.,]\d+)?)\s*(.*)", line)
+        if row:
+            pid, parent, days, clock, name = row.groups()
+            seconds = sum(float(p) * 60 ** i for i, p in enumerate(reversed(clock.replace(",", ".").split(":"))))
+            found[int(pid)] = name.strip().rsplit("/", 1)[-1].lower() or "?", int(parent), seconds + 86400 * int(days or 0)
+    return found
 
 
 def load_between(config, shots, game=None):
@@ -334,16 +343,22 @@ def load_between(config, shots, game=None):
     `others` is what counts against a run. Not in it: the game and this tool with everything they
     started, the shells around this tool, and the system's own programs that work because of the
     game (`companions` of the platform: window manager, graphics driver, kernel)."""
+    shots = [shot for shot in shots if shot[2]]  # without looks that failed
     used, names, parents = {}, {}, {}
+    known = {pid: row[2] for pid, row in shots[0][2].items()} if shots else {}
     for old, new in zip(shots, shots[1:]):
+        most = (new[0] - old[0]) * os.cpu_count()  # nobody can use more between two looks
         for pid, (name, parent, seconds) in new[2].items():
-            before = old[2].get(pid)
-            used[pid] = used.get(pid, 0) + max(0.0, seconds - (before[2] if before and before[0] == name else 0))
+            # A smaller time means a new program with an old pid. The name proves nothing: Linux threads change
+            # theirs. A program that one look has missed goes on from where it was seen last.
+            before = known.get(pid, 0.0)
+            used[pid] = used.get(pid, 0) + min(most, seconds - before if seconds >= before else seconds)
+            known[pid] = seconds
     for shot in shots:
         for pid, (name, parent, _) in shot[2].items():
             names[pid], parents[pid] = name, parent
-    span = shots[-1][0] - shots[0][0]
-    if len(shots) < 2 or span <= 0 or not used:
+    span = shots[-1][0] - shots[0][0] if shots else 0
+    if span <= 0 or not used:
         return None
 
     def owner(pid):
@@ -357,7 +372,7 @@ def load_between(config, shots, game=None):
         return None
 
     wrappers, pid = set(), parents.get(os.getpid())
-    while pid in names and names[pid] in ("py", "python", "python3", "powershell", "pwsh", "cmd", "bash", "sh", "nice", "timeout"):
+    while pid in names and names[pid] in ("py", "python", "python3", "powershell", "pwsh", "cmd", "bash", "zsh", "sh", "nice", "timeout"):
         wrappers.add(pid)
         pid = parents[pid]
     percent, companions = 100 / (span * os.cpu_count()), set(config["platforms"][SYSTEM]["companions"])
@@ -368,9 +383,9 @@ def load_between(config, shots, game=None):
             parts["game"] += share
         elif pid in wrappers or owner(pid):
             parts["tool"] += share
-        elif names[pid] in companions:
+        elif names[pid] in companions or names[pid].split("/")[0] in companions:  # kworker/3:1-events
             parts["companions"] += share
-        else:
+        elif share > 0 or names[pid] in config["competitors"]:
             others.append((share, names[pid], pid))
     # Programs that started and ended between two looks: only the machine's total has them.
     ended = 0.0
@@ -465,7 +480,7 @@ def power_problem():
         return None
     if "Battery Power" in text_of(["pmset", "-g", "batt"]):
         return "the Mac runs on battery: plug the charger in"
-    if re.search(r"lowpowermode\s+1", text_of(["pmset", "-g"])):
+    if re.search(r"\b(low)?powermode\s+1\b", text_of(["pmset", "-g"])):
         return "Low Power Mode is on: turn it off in System Settings > Battery"
     return None
 
@@ -719,13 +734,22 @@ def self_test(config):
     assert wreck.stopped == "the car is out of the race at tick 604: Wrecked, 0 laps"
     # The game (50) with a child, this tool, a companion, a busy stranger, one that starts later, and 1 s of short-lived ones.
     me, friend = os.getpid(), config["platforms"][SYSTEM]["companions"][0]
-    fixed = {50: ("grid-app", me, 1.0), me: ("python", 7, 1.0), 9: (friend, 1, 1.0), 60: ("rclone", 1, 5.0)}
-    later = {50: ("grid-app", me, 9.0), 51: ("helper", 50, 2.0), me: ("python", 7, 2.0), 9: (friend, 1, 4.0),
+    fixed = {70: ("kworker/1:0-events", 2, 500.0), 50: ("grid-app", me, 1.0), me: ("python", 7, 1.0), 9: (friend, 1, 1.0), 60: ("rclone", 1, 5.0)}
+    later = {70: ("kworker/1:0-mm", 2, 500.0), 50: ("grid-app", me, 9.0), 51: ("helper", 50, 2.0), me: ("python", 7, 2.0), 9: (friend, 1, 4.0),
              60: ("rclone", 1, 8.0), 61: ("cargo", 1, 2.0)}
-    load, core = load_between(config, [(0.0, 100.0, fixed), (10.0, 120.0, later)], 50), 10 / os.cpu_count()
+    load, core = load_between(config, [(0.0, 100.0, fixed), (5.0, None, {}), (10.0, 120.0, later)], 50), 10 / os.cpu_count()
     near = lambda a, seconds: abs(a - seconds * core) <= 0.051
     assert near(load["game"], 10) and near(load["tool"], 1) and near(load["companions"], 3), load
     assert near(load["others"], 3 + 2 + 1) and [t["pid"] for t in load["top"]] == [60, 61], load
+    rows = read_ps("    1     0   0:12.34 /sbin/launchd\n  412     1 123:03,50 /System/My Files/WindowServer\n"
+                   "  500     1   0:00.00 (bash)\n  501     1   0:00.01 \nnonsense\n  502     1 1-02:00:01 x\n")
+    assert rows == {1: ("launchd", 0, 12.34), 412: ("windowserver", 1, 7383.5), 500: ("(bash)", 1, 0.0),
+                    501: ("?", 1, 0.01), 502: ("x", 1, 93601.0)}, rows
+    # Missed by one look, then there again with its whole life of 900 s: only the 1 s since the first look counts.
+    shots = [(0.0, None, {5: ("a", 1, 899.0), 6: ("b", 1, 1.0)}), (1.0, None, {6: ("b", 1, 1.0)}),
+             (2.0, None, {5: ("a", 1, 900.0), 6: ("b", 1, 1.0)})]
+    assert abs(load_between(config, shots)["others"] - 50 / os.cpu_count()) <= 0.051
+    assert load_between(config, [shots[0], (1.0, None, {})]) is None and load_between(config, []) is None
     assert load["competitors"] == ["cargo"] and "rclone [60]" in str(Busy("x", load))
     trace.windows[4]["unfocused"] = 3
     for change, expected in ((None, Rejected), ("metalfx-spatial", Broken)):
