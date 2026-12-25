@@ -6193,6 +6193,15 @@ Developer release builds carry no system names (player builds do since row 514).
 same settings and environment (`GRID_PERF_TIMING` adds systems), prints
 `main_system_name <schedule>/#<index> <path>` and exits.
 
+`GRID_RENDER_SYSTEMS=<frames>` (`main_systems/render.rs`, also off by default) does the same for the render
+world's `Render` schedule and prints a timeline instead of a ranking:
+- `render_systems window=N frames= systems=`, then
+- `render_system window=N name=Render/#<index> start_ms= end_ms= ms= runs= system=` in the order the systems
+  start, without those below 0.01 ms. Start and end are means from the start of the schedule. Systems
+  whose times overlap ran at the same time; a section of `frame_stats` lasts until its last system ends, and
+  its markers are in the list as `grid_app::frame_split::*`. `system` has a name only with
+  `--features names`.
+
 ### Attribution, 1080p windowed, Enhanced, no vsync, seed 1001 [O]
 
 Release exe of 1ff739094 plus the diagnostic, under the gpu lock, two runs per track in ABBA
@@ -6659,6 +6668,20 @@ it does not wait for the card):
 
 Submitting and encoding are almost half of it.
 
+At 2560x1440 the card is the limit at Le Mans and the saving shows in full: 14 % more FPS (order filter,
+reuse, filter, reuse; no other load on the card):
+
+| Le Mans, clock stopped, 1440p | filter every frame | reuse |
+|---|---|---|
+| FPS | 69.9, 68.8 | 79.1, 79.4 |
+| 1 % low | 56, 50 | 65, 62 |
+| `early`, ms | 1.69, 1.70 | 0.03, 0.03 |
+| `gpu_ms` (marked passes only) | 11.60, 11.90 | 11.70, 11.59 |
+| waiting for an image, ms | 1.71, 1.96 | 0.55, 0.42 |
+
+The render thread takes 11.4 ms per frame there with the cache: encode 2.9, submit 2.2, meshes 1.8,
+prepare 1.7, bind 0.8. Both it and the card would have to come below 10 ms for 100 FPS.
+
 ### Le Mans 24 against the ordinary Le Mans race (rows 172, 173, 174, 181, F1755) [V]
 
 Linux build, 1080p, Enhanced, two exclusive pairs, medians in ms per frame. The night runs start the clock
@@ -6930,6 +6953,30 @@ F1710. Milan, mean ms per frame, order old, new, new, old in one binary on an ot
   draws. One that comes into view is rebuilt in that frame.
 - `GRID_CROWD_SECTIONS=1` prints the parts of `update_actors`. The `check` values compare both paths
   (`different=0`). FPS did not change in these runs, where the graphics card was the limit.
+
+### Mesh lookups, instance uploads and bind groups (F1805) [V]
+
+Windows, Vulkan, RTX 4070 and i7-12700, 2560x1440, Enhanced, SMAA, no vsync, 2,000 ticks, `-Gpu -Exclusive`, one program
+with switches, three runs per side in alternating order. Medians in ms per frame:
+
+| track | FPS | render thread | prepare | bind | encode | meshes | submit | `gpu_ms` |
+|---|---|---|---|---|---|---|---|---|
+| Le Mans | 91.9 → 97.7 | 9.61 → 8.88 | 1.67 → 1.06 | 0.68 → 0.60 | 2.16 → 2.00 | 1.61 → 1.60 | 2.31 → 2.22 | 8.91 → 8.93 |
+| Donington | 107.7 → 109.4 | 8.26 → 8.09 | 1.19 → 1.02 | 0.61 → 0.58 | 2.03 → 1.95 | 1.43 → 1.42 | 2.00 → 2.04 | 8.02 → 8.05 |
+| Milan | 82.8 → 83.2 | 10.96 → 10.87 | 1.31 → 1.12 | 0.76 → 0.66 | 2.84 → 2.80 | 2.00 → 1.90 | 2.24 → 2.14 | 11.17 → 11.20 |
+
+Equal runs differ by up to 10 % in FPS (another program disturbed one old run at Le Mans); `prepare` and `bind` are lower in every new run than in every old one.
+
+- **Uploads.** 256 elements per page and a limit of 15 % sent the whole instance buffer in every frame (2.7 to 5.2 MB).
+  With pages of 16, equal values left out and a limit of 50 % it is 0.4 to 0.5 MB. The scatter pass had an encoder and a
+  submission of its own, which cost the render thread 0.14 to 0.23 ms in `encode`; now it goes with the frame.
+- **Lookups.** `MeshAllocator` keeps the place of each mesh. Alone, measured before: `encode` -0.15 to -0.25 ms, `meshes` -0.09
+  to -0.14 ms.
+- **Bind groups.** 20 to 65 "bin unpacking" bind groups were made anew per frame, because reflection faces and shadow
+  levels that are not drawn in every frame came back after the two frames an entry was kept.
+
+What the timeline still shows on the way to the end of a frame (Linux build, 1080p, Le Mans / Milan / Donington, ms):
+extract commands 0.30 / 0.29 / 0.23, view bind groups 0.26 / 0.27 / 0.26, the copy of the reflection faces 0.11 / 0.12 / 0.10.
 
 ## Anti-aliasing cost, SMAA against DLAA (row 420, F1593)
 

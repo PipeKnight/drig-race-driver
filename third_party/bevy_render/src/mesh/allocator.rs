@@ -2,6 +2,8 @@
 
 use alloc::borrow::Cow;
 use bevy_mesh::Indices;
+use bevy_platform::collections::HashMap;
+use core::ops::Range;
 
 use bevy_app::{App, Plugin};
 use bevy_asset::AssetId;
@@ -54,6 +56,24 @@ pub struct MeshAllocator {
     /// WebGL 2. On this platform, we must give each vertex array its own
     /// buffer, because we can't adjust the first vertex when we perform a draw.
     general_vertex_slabs_supported: bool,
+
+    /// DRIG patch (F1805): where each
+    /// allocated mesh lies, so that a draw needs one lookup here instead of one
+    /// per class in [`SlabAllocator::key_to_slab`] and one in the slab. An allocation keeps its slab and offset until it is freed;
+    /// only the slab's buffer can change, and that is read when asked for.
+    located: HashMap<AssetId<Mesh>, LocatedMesh>,
+
+    /// The number of meshes in `located` that have morph targets.
+    #[cfg(feature = "morph")]
+    morphed: usize,
+}
+
+/// The slabs of a mesh, and the ranges of its data that is on the GPU.
+#[derive(Clone, PartialEq, Debug)]
+struct LocatedMesh {
+    slabs: MeshSlabs,
+    vertices: Option<Range<u32>>,
+    indices: Option<Range<u32>>,
 }
 
 /// Tunable parameters that customize the behavior of the allocator.
@@ -234,6 +254,9 @@ impl FromWorld for MeshAllocator {
         Self {
             slab_allocator,
             general_vertex_slabs_supported,
+            located: HashMap::default(),
+            #[cfg(feature = "morph")]
+            morphed: 0,
         }
     }
 }
@@ -267,10 +290,77 @@ impl MeshAllocator {
     ///
     /// If the mesh wasn't allocated, returns None.
     pub fn mesh_vertex_slice(&self, mesh_id: &AssetId<Mesh>) -> Option<MeshBufferSlice<'_>> {
-        self.slab_allocation_slice(
-            &MeshAllocationKey::new(*mesh_id, ElementClass::Vertex),
-            *self.mesh_id_to_vertex_slab(mesh_id)?,
-        )
+        let mesh = self.located.get(mesh_id)?;
+        self.slab_slice(mesh.slabs.vertex_slab_id, mesh.vertices.clone()?)
+    }
+
+    /// DRIG patch: [`Self::mesh_vertex_slice`] and [`Self::mesh_index_slice`] in one lookup.
+    pub fn mesh_slices(
+        &self,
+        mesh_id: &AssetId<Mesh>,
+    ) -> Option<(MeshBufferSlice<'_>, Option<MeshBufferSlice<'_>>)> {
+        let mesh = self.located.get(mesh_id)?;
+        let vertices = self.slab_slice(mesh.slabs.vertex_slab_id, mesh.vertices.clone()?)?;
+        let indices = mesh
+            .slabs
+            .index_slab_id
+            .zip(mesh.indices.clone())
+            .and_then(|(slab_id, range)| self.slab_slice(slab_id, range));
+        Some((vertices, indices))
+    }
+
+    /// DRIG patch: the slab of the mesh's morph targets, without a lookup while no mesh
+    /// has any.
+    #[cfg(feature = "morph")]
+    pub fn mesh_morph_target_slab(&self, mesh_id: &AssetId<Mesh>) -> Option<MeshSlabId> {
+        if self.morphed == 0 {
+            return None;
+        }
+        self.located.get(mesh_id)?.slabs.morph_target_slab_id
+    }
+
+    /// DRIG patch: reads a mesh's place from the slab allocator.
+    fn locate(&self, mesh_id: &AssetId<Mesh>) -> Option<LocatedMesh> {
+        let range = |class, slab_id| {
+            self.slab_allocation_slice(&MeshAllocationKey::new(*mesh_id, class), slab_id)
+                .map(|slice| slice.range)
+        };
+        let slabs = MeshSlabs {
+            vertex_slab_id: *self.mesh_id_to_vertex_slab(mesh_id)?,
+            index_slab_id: self.mesh_id_to_index_slab(mesh_id).copied(),
+            #[cfg(feature = "morph")]
+            morph_target_slab_id: self.mesh_id_to_morph_target_slab(mesh_id).copied(),
+        };
+        Some(LocatedMesh {
+            slabs,
+            vertices: range(ElementClass::Vertex, slabs.vertex_slab_id),
+            indices: slabs
+                .index_slab_id
+                .and_then(|slab_id| range(ElementClass::Index, slab_id)),
+        })
+    }
+
+    /// Brings `located` up to date for one mesh after it was allocated,
+    /// uploaded or freed.
+    fn update_located(&mut self, mesh_id: &AssetId<Mesh>) {
+        let new = self.locate(mesh_id);
+        #[cfg(feature = "morph")]
+        let morphed = |mesh: &Option<LocatedMesh>| {
+            usize::from(
+                mesh.as_ref()
+                    .is_some_and(|mesh| mesh.slabs.morph_target_slab_id.is_some()),
+            )
+        };
+        #[cfg(feature = "morph")]
+        let added = morphed(&new);
+        let _old = match new {
+            Some(new) => self.located.insert(*mesh_id, new),
+            None => self.located.remove(mesh_id),
+        };
+        #[cfg(feature = "morph")]
+        {
+            self.morphed = self.morphed + added - morphed(&_old);
+        }
     }
 
     /// Returns the buffer and range within that buffer of the index data for
@@ -278,10 +368,8 @@ impl MeshAllocator {
     ///
     /// If the mesh has no index data or wasn't allocated, returns None.
     pub fn mesh_index_slice(&self, mesh_id: &AssetId<Mesh>) -> Option<MeshBufferSlice<'_>> {
-        self.slab_allocation_slice(
-            &MeshAllocationKey::new(*mesh_id, ElementClass::Index),
-            *self.mesh_id_to_index_slab(mesh_id)?,
-        )
+        let mesh = self.located.get(mesh_id)?;
+        self.slab_slice(mesh.slabs.index_slab_id?, mesh.indices.clone()?)
     }
 
     /// Returns the buffer and range within that buffer of the morph target data
@@ -303,12 +391,7 @@ impl MeshAllocator {
     /// index buffer, the corresponding element in the returned tuple will be
     /// None.
     pub fn mesh_slabs(&self, mesh_id: &AssetId<Mesh>) -> Option<MeshSlabs> {
-        Some(MeshSlabs {
-            vertex_slab_id: self.mesh_id_to_vertex_slab(mesh_id).cloned()?,
-            index_slab_id: self.mesh_id_to_index_slab(mesh_id).cloned(),
-            #[cfg(feature = "morph")]
-            morph_target_slab_id: self.mesh_id_to_morph_target_slab(mesh_id).cloned(),
-        })
+        self.located.get(mesh_id).map(|mesh| mesh.slabs)
     }
 
     /// Returns the number of index allocations that this mesh allocator
@@ -426,6 +509,7 @@ impl MeshAllocator {
             self.copy_mesh_index_data(mesh_id, mesh, render_device, render_queue);
             #[cfg(feature = "morph")]
             self.copy_mesh_morph_target_data(mesh_id, mesh, render_device, render_queue);
+            self.update_located(mesh_id);
         }
     }
 
@@ -514,7 +598,7 @@ impl MeshAllocator {
             .chain(extracted_meshes.modified.iter())
             .chain(extracted_meshes.added.iter());
 
-        for mesh_id in meshes_to_free {
+        for mesh_id in meshes_to_free.clone() {
             deallocation_stage.free(&MeshAllocationKey::new(*mesh_id, ElementClass::Vertex));
             deallocation_stage.free(&MeshAllocationKey::new(*mesh_id, ElementClass::Index));
             #[cfg(feature = "morph")]
@@ -522,6 +606,10 @@ impl MeshAllocator {
         }
 
         deallocation_stage.commit();
+
+        for mesh_id in meshes_to_free {
+            self.update_located(mesh_id);
+        }
     }
 }
 
@@ -640,6 +728,69 @@ mod tests {
         MeshAllocator {
             slab_allocator: SlabAllocator::new(),
             general_vertex_slabs_supported,
+            located: HashMap::default(),
+            #[cfg(feature = "morph")]
+            morphed: 0,
+        }
+    }
+
+    /// The place kept per mesh must equal the slab allocator's own answer
+    /// while meshes come, go, change their layout, grow slabs and get slabs of
+    /// their own.
+    #[test]
+    fn the_kept_place_of_a_mesh_equals_the_slab_allocators() {
+        let (render_device, render_queue) = create_dummy_device();
+        for general in [true, false] {
+            let settings = small_slab_settings();
+            let mut layouts = MeshVertexBufferLayouts::default();
+            let mut meshes = mesh_allocator(general);
+            let small = || {
+                let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+                mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0f32; 3]; 8]);
+                mesh.insert_indices(Indices::U16((0..7).collect()));
+                mesh
+            };
+            for frame in 0..60u128 {
+                let id = mesh_id(1 + (frame * 7) % 23);
+                let mut extracted = match frame % 5 {
+                    0 => extracted_mesh(id, full_mesh()),
+                    1 => modified_mesh(id, test_mesh()),
+                    2 => ExtractedAssets::<RenderMesh>::default(),
+                    _ => extracted_mesh(id, small()),
+                };
+                if frame % 5 == 2 {
+                    extracted.removed.insert(mesh_id(1 + (frame * 3) % 23));
+                }
+                meshes.free_meshes(&extracted);
+                meshes.allocate_meshes(&settings, &extracted, &mut layouts, &render_device, &render_queue);
+                let mut morphed = 0;
+                for id in (1..=23).map(mesh_id) {
+                    let vertex = MeshAllocationKey::new(id, ElementClass::Vertex);
+                    let index = MeshAllocationKey::new(id, ElementClass::Index);
+                    let slow = |key: &MeshAllocationKey| {
+                        let slice = meshes.slab_allocation_slice(key, *meshes.key_to_slab.get(key)?)?;
+                        Some((slice.buffer.id(), slice.range))
+                    };
+                    let place = |s: MeshBufferSlice| (s.buffer.id(), s.range);
+                    assert_eq!(meshes.mesh_vertex_slice(&id).map(place), slow(&vertex));
+                    assert_eq!(meshes.mesh_index_slice(&id).map(place), slow(&index));
+                    assert_eq!(
+                        meshes.mesh_slices(&id).map(|(v, i)| (place(v), i.map(place))),
+                        slow(&vertex).map(|v| (v, slow(&index)))
+                    );
+                    assert_eq!(meshes.mesh_slabs(&id), meshes.locate(&id).map(|m| m.slabs));
+                    #[cfg(feature = "morph")]
+                    {
+                        let slab = meshes.mesh_id_to_morph_target_slab(&id).copied();
+                        assert_eq!(meshes.mesh_morph_target_slab(&id), slab);
+                        morphed += usize::from(slab.is_some());
+                    }
+                }
+                #[cfg(feature = "morph")]
+                assert_eq!(meshes.morphed, morphed);
+                let _ = morphed;
+            }
+            assert!(meshes.located.len() > 10);
         }
     }
 

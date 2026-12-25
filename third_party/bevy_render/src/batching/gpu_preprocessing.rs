@@ -308,11 +308,13 @@ where
             buffer: AtomicSparseBufferVec::new(
                 BufferUsages::STORAGE,
                 // DRIG G498. The Apple silicon direct upload path tracks
-                // 32 inputs per dirty bit. Keep compute scatter pages unchanged.
+                // 32 inputs per dirty bit. The compute scatter pages hold 16
+                // (F1805;
+                // upstream 256): the moved instances lie apart.
                 if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
                     5
                 } else {
-                    8
+                    4
                 },
                 Arc::from("instance input uniform buffer"),
             ),

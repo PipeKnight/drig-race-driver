@@ -30,6 +30,18 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
   after removals. Keep private tables for holes and multiple offsets.
   `bin_buffer_upload.rs` exercises growth, removal and slot reuse.
 
+- F1805: cheaper draws and smaller uploads per frame.
+  - `src/mesh/allocator.rs` keeps where each allocated mesh lies (`located`), so a draw needs one
+    lookup instead of up to five (`mesh_slices`, `mesh_morph_target_slab`; callers in bevy_pbr
+    `src/render/mesh.rs`). `src/slab_allocator.rs` gains `slab_slice`.
+  - `src/render_resource/sparse_buffer_vec.rs`: `set` leaves out a value that is already there; a page is
+    copied in one piece; up to half of a buffer goes through the scatter pass (upstream 15 %); the pass
+    is submitted with the frame's other command buffers, first in line, instead of on its own; until its
+    pipeline is compiled, buffers are uploaded whole (upstream loses those changes). The pages of the
+    instance input and culling buffers hold 16 elements instead of 256, except on Apple silicon Macs.
+  - Tests: the allocator's `the_kept_place_of_a_mesh_equals_the_slab_allocators`,
+    `crates/grid-app/tests/sparse_scatter.rs`.
+
 - G491. On Apple silicon Macs, `src/render_resource/sparse_buffer_vec.rs`
   uploads dirty pages directly in at most eight writes. See
   `metal_upload_ranges.rs` for the range planner. All targets retain a
@@ -317,8 +329,9 @@ Metal readback in `crates/grid-app/tests/metal_upload_ranges.rs` after changes.
     entry, the binding index and a clone of the bound buffer (with offset and size), sampler or
     texture view. A clone keeps its resource alive, so a reallocated buffer, another range or a new
     view always gives a new key, and a bind group is never handed out for other resources. Entries
-    not used in the last two frames are dropped (Bevy swaps two preprocessing buffer sets, so a
-    bind group returns every other frame). Binding arrays, acceleration structures and external
+    not used in the last 64 frames are dropped (F1805; it was two): Bevy swaps two
+    preprocessing buffer sets, so a bind group returns every other frame, and those of views that are
+    not drawn in every frame return later still. A hit clones and allocates nothing. Binding arrays, acceleration structures and external
     textures bypass the cache. `CachingRenderDevice` wraps `RenderDevice` for the callers.
   - `src/render/gpu_preprocess.rs`: `prepare_preprocess_bind_groups` creates its bind groups
     (bin unpacking, frustum culling, indirect parameters, reset of indirect batch sets) through

@@ -1450,16 +1450,19 @@ impl RenderMeshInstanceGpuBuilder {
         };
         self.shared.material_bindings_index = mesh_material_binding_id;
 
-        let (first_vertex_index, vertex_count) =
-            match mesh_allocator.mesh_vertex_slice(&self.shared.asset_id.into()) {
-                Some(mesh_vertex_slice) => (
-                    mesh_vertex_slice.range.start,
-                    mesh_vertex_slice.range.end - mesh_vertex_slice.range.start,
-                ),
-                None => (0, 0),
-            };
+        // DRIG patch (one lookup for both slices, as in `DrawMesh`).
+        let (vertex_slice, index_slice) = mesh_allocator
+            .mesh_slices(&self.shared.asset_id.into())
+            .map_or((None, None), |(vertices, indices)| (Some(vertices), indices));
+        let (first_vertex_index, vertex_count) = match vertex_slice {
+            Some(mesh_vertex_slice) => (
+                mesh_vertex_slice.range.start,
+                mesh_vertex_slice.range.end - mesh_vertex_slice.range.start,
+            ),
+            None => (0, 0),
+        };
         let (mesh_is_indexed, first_index_index, index_count) =
-            match mesh_allocator.mesh_index_slice(&self.shared.asset_id.into()) {
+            match index_slice {
                 Some(mesh_index_slice) => (
                     true,
                     mesh_index_slice.range.start,
@@ -1648,7 +1651,10 @@ impl Default for MeshCullingDataBuffer {
     fn default() -> Self {
         Self(AtomicSparseBufferVec::new(
             BufferUsages::STORAGE,
-            8,
+            // DRIG patch (F1805):
+            // pages of 16 instead of 256 elements. The moved instances lie apart,
+            // so most of a large page is data that did not change.
+            if cfg!(all(target_os = "macos", target_arch = "aarch64")) { 8 } else { 4 },
             Arc::from("mesh culling data buffer"),
         ))
     }
@@ -4389,10 +4395,9 @@ impl<P: PhaseItem, const I: usize> RenderCommand<P> for SetMeshBindGroup<I> {
             MorphIndices::Storage { .. } => {
                 current_morph_index = None;
                 prev_morph_index = None;
-                morph_bind_group_key = match mesh_allocator
-                    .mesh_slabs(&mesh_asset_id)
-                    .and_then(|mesh_slabs| mesh_slabs.morph_target_slab_id)
-                {
+                // DRIG patch (F1805):
+                // no lookup while no mesh has morph targets.
+                morph_bind_group_key = match mesh_allocator.mesh_morph_target_slab(&mesh_asset_id) {
                     Some(morph_target_slab_id) => {
                         MeshMorphBindGroupKey::Storage(morph_target_slab_id)
                     }
@@ -4529,7 +4534,11 @@ impl<P: PhaseItem> RenderCommand<P> for DrawMesh {
         let Some(gpu_mesh) = meshes.get(mesh_asset_id) else {
             return RenderCommandResult::Skip;
         };
-        let Some(vertex_buffer_slice) = mesh_allocator.mesh_vertex_slice(&mesh_asset_id) else {
+        // DRIG patch (F1805):
+        // one lookup for both slices.
+        let Some((vertex_buffer_slice, index_buffer_slice)) =
+            mesh_allocator.mesh_slices(&mesh_asset_id)
+        else {
             return RenderCommandResult::Skip;
         };
 
@@ -4545,8 +4554,7 @@ impl<P: PhaseItem> RenderCommand<P> for DrawMesh {
                 index_format,
                 count,
             } => {
-                let Some(index_buffer_slice) = mesh_allocator.mesh_index_slice(&mesh_asset_id)
-                else {
+                let Some(index_buffer_slice) = index_buffer_slice else {
                     return RenderCommandResult::Skip;
                 };
 

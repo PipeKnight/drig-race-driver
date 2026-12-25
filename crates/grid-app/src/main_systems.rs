@@ -51,6 +51,9 @@
 //! applies. Systems added to a schedule after setup (Bevy's automatic
 //! `ApplyDeferred` sync points among them) are not wrapped. Independently
 //! authored diagnostics; the simulation is unchanged.
+//!
+//! `GRID_RENDER_SYSTEMS=<frames>` does the same for the render world's
+//! `Render` schedule, in the order the systems start (`main_systems/render.rs`).
 use bevy::app::{FixedMain, FixedMainScheduleOrder, Main, MainScheduleOrder};
 use bevy::ecs::change_detection::{CheckChangeTicks, Tick};
 use bevy::ecs::query::FilteredAccessSet;
@@ -68,6 +71,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
+mod render;
+
 /// Frames per printed window for `GRID_MAIN_SYSTEMS=1`.
 const WINDOW: u64 = 600;
 /// Systems printed per window.
@@ -84,7 +89,11 @@ thread_local! {
 
 /// Frames per window from `GRID_MAIN_SYSTEMS` (`1`: `WINDOW`), `None` off.
 fn window_frames() -> Option<u64> {
-    let frames: u64 = crate::dev::var("GRID_MAIN_SYSTEMS").ok()?.trim().parse().ok()?;
+    frames_from("GRID_MAIN_SYSTEMS")
+}
+
+fn frames_from(name: &str) -> Option<u64> {
+    let frames: u64 = crate::dev::var(name).ok()?.trim().parse().ok()?;
     match frames {
         0 => None,
         1 => Some(WINDOW),
@@ -92,14 +101,15 @@ fn window_frames() -> Option<u64> {
     }
 }
 
-/// Whether `GRID_MAIN_SYSTEMS` is set to a frame count (`1`: 600).
-pub fn enabled() -> bool {
-    window_frames().is_some()
-}
-
-/// Wrap the main and fixed schedules' systems when setup ends.
+/// Wrap the systems when setup ends: `GRID_MAIN_SYSTEMS` the main and fixed
+/// schedules, `GRID_RENDER_SYSTEMS` the render schedule.
 pub fn install(app: &mut App, revision: &'static str) {
-    app.add_plugins(MainSystemsPlugin { revision });
+    if window_frames().is_some() {
+        app.add_plugins(MainSystemsPlugin { revision });
+    }
+    if let Some(window) = frames_from("GRID_RENDER_SYSTEMS") {
+        app.add_plugins(render::RenderSystemsPlugin { revision, window });
+    }
 }
 
 struct MainSystemsPlugin {
@@ -111,7 +121,9 @@ impl Plugin for MainSystemsPlugin {
 
     fn cleanup(&self, app: &mut App) {
         MAIN_THREAD.with(|m| m.set(true));
-        let (table, names) = wrap(app.world_mut(), self.revision);
+        let labels = labels(app.world());
+        let window = window_frames().unwrap_or(WINDOW);
+        let (table, names) = wrap(app.world_mut(), self.revision, &labels, window);
         println!("{}", start_line(&table));
         // Added after the wrap, so the index of every wrapped system stays
         // that of a build without this diagnostic's own system.
@@ -139,6 +151,8 @@ struct Slot {
     /// Sum over runs of the time from its main schedule's start to the end
     /// of the run.
     end_ns: AtomicU64,
+    /// The same sum to the start of the run.
+    start_ns: AtomicU64,
 }
 
 #[derive(Resource)]
@@ -252,6 +266,7 @@ impl Slot {
             main_ns: AtomicU64::new(0),
             runs: AtomicU64::new(0),
             end_ns: AtomicU64::new(0),
+            start_ns: AtomicU64::new(0),
         }
     }
 }
@@ -292,8 +307,12 @@ fn labels(world: &World) -> Vec<InternedScheduleLabel> {
 
 /// Wraps every not yet built system of the schedules in `labels`. Returns
 /// the shared table and the (`schedule/#index`, Bevy name) pairs.
-fn wrap(world: &mut World, revision: &'static str) -> (Arc<Table>, Vec<(String, String)>) {
-    let labels = labels(world);
+fn wrap(
+    world: &mut World,
+    revision: &'static str,
+    labels: &[InternedScheduleLabel],
+    window: u64,
+) -> (Arc<Table>, Vec<(String, String)>) {
     let mut schedules_counts = Vec::new();
     let mut names = Vec::new();
     let mut targets = Vec::new();
@@ -305,12 +324,11 @@ fn wrap(world: &mut World, revision: &'static str) -> (Arc<Table>, Vec<(String, 
             slots.push(Slot::new(format!("{label:?}")));
         }
     }
-    let window = window_frames().unwrap_or(WINDOW);
     let Some(mut schedules) = world.get_resource_mut::<Schedules>() else {
         let table = Table::new(revision, schedules_counts, slots, schedule_slots, window);
         return (Arc::new(table), names);
     };
-    for &schedule_label in &labels {
+    for &schedule_label in labels {
         let Some(schedule) = schedules.get_mut(schedule_label) else {
             continue;
         };
@@ -439,6 +457,8 @@ impl System for Timed {
         self.add(from, true);
         if !self.frame {
             let start = self.table.schedule_start.load(Ordering::Relaxed);
+            let began = from.saturating_duration_since(self.table.base).as_nanos() as u64;
+            self.table.slots[self.slot].start_ns.fetch_add(began.saturating_sub(start), Ordering::Relaxed);
             let end = self.table.since_base().saturating_sub(start);
             self.table.slots[self.slot].end_ns.fetch_add(end, Ordering::Relaxed);
         }
@@ -648,7 +668,8 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<Count>()
             .add_systems(Update, |mut c: ResMut<Count>| c.0 += 1);
-        let (table, names) = wrap(app.world_mut(), "test");
+        let labels = labels(app.world());
+        let (table, names) = wrap(app.world_mut(), "test", &labels, WINDOW);
         assert!(names.iter().any(|(n, _)| n == "Update/#0"), "{names:?}");
         // The first frame runs the original `run_main`, the next two the
         // timed copy of it; each schedule is timed from the second frame.
@@ -688,7 +709,8 @@ mod tests {
                     }
                 },
             );
-        wrap(app.world_mut(), "test");
+        let labels = labels(app.world());
+        wrap(app.world_mut(), "test", &labels, WINDOW);
         for _ in 0..5 {
             app.update();
         }

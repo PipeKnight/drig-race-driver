@@ -167,6 +167,9 @@ nine tyre walls in turn (`GRID_STATE_INJECT`) and kept in the race by `GRID_DAMA
 Instructions of the whole run on one thread, in billions: tyre walls 87.6 to 65.1 (21.0 of it is loading), derby 39.8 to 24.8,
 12-car race 48.8 to 32.7.
 
+On an i7-12700 with all threads (2,000 ticks, eight runs per side, medians) the step falls from 1.70 to 1.27 ms at the tyre
+walls (solver 0.64 to 0.43, sweep 0.26 to 0.11) and from 0.93 to 0.60 ms in the derby (sweep 0.30 to 0.09).
+
 The test `the_road_sweep_equals_a_search_of_every_chunk` compares the shorter road search with the full one bit for bit
 (12,000 random hulls on four routes). `GRID_BODY_HASH=1` prints a digest of every body of every tick on stderr.
 

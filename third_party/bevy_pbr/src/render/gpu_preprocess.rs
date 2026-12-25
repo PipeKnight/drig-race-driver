@@ -52,7 +52,7 @@ use bevy_render::{
     render_phase::GpuRenderBinnedMeshInstance,
     render_resource::{
         binding_types::{storage_buffer, storage_buffer_read_only, texture_2d, uniform_buffer},
-        BindGroup, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries,
+        BindGroup, BindGroupEntries, BindGroupLayout, BindGroupLayoutDescriptor, BindGroupLayoutEntries,
         BindingResource, Buffer, BufferBinding, BufferVec, CachedComputePipelineId,
         ComputePassDescriptor, ComputePipelineDescriptor, DynamicBindGroupLayoutEntries,
         PartialBufferVec, PipelineCache, RawBufferVec, ShaderStages, ShaderType,
@@ -2825,6 +2825,10 @@ fn create_bin_unpacking_bind_groups(
         return;
     };
 
+    // DRIG patch: one layout lookup (it clones and hashes the descriptor) for all jobs.
+    let layout = pipeline_cache
+        .get_bind_group_layout(&preprocess_pipelines.bin_unpacking.bind_group_layout);
+
     // We run the bin unpacking shader once per phase, so loop over all phases.
     for phase_type_id in indirect_parameters_buffers.keys() {
         let bin_unpacking_buffers_key = BinUnpackingBuffersKey {
@@ -2872,8 +2876,7 @@ fn create_bin_unpacking_bind_groups(
                         .map(|job| {
                             create_bin_unpacking_bind_group(
                                 render_device,
-                                preprocess_pipelines,
-                                pipeline_cache,
+                                &layout,
                                 job,
                                 bin_unpacking_metadata_buffer,
                                 indexed_work_item_buffer,
@@ -2890,8 +2893,7 @@ fn create_bin_unpacking_bind_groups(
                         .map(|job| {
                             create_bin_unpacking_bind_group(
                                 render_device,
-                                preprocess_pipelines,
-                                pipeline_cache,
+                                &layout,
                                 job,
                                 bin_unpacking_metadata_buffer,
                                 non_indexed_work_item_buffer,
@@ -2910,8 +2912,7 @@ fn create_bin_unpacking_bind_groups(
 /// mesh indexed-ness) combination.
 fn create_bin_unpacking_bind_group(
     render_device: CachingRenderDevice, // DRIG patch (F874)
-    preprocess_pipelines: &PreprocessPipelines,
-    pipeline_cache: &PipelineCache,
+    layout: &BindGroupLayout,
     job: &BinUnpackingJob,
     bin_unpacking_metadata_buffer: &Buffer,
     work_item_buffer: &Buffer,
@@ -2923,8 +2924,7 @@ fn create_bin_unpacking_bind_group(
         } else {
             "bin unpacking non-indexed bind group"
         },
-        &pipeline_cache
-            .get_bind_group_layout(&preprocess_pipelines.bin_unpacking.bind_group_layout),
+        layout,
         &BindGroupEntries::sequential((
             // @group(0) @binding(0) var<uniform>
             // bin_unpacking_metadata:

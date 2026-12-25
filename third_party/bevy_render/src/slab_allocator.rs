@@ -895,6 +895,21 @@ where
         self.slabs.get(&slab_id).and_then(|slab| slab.buffer())
     }
 
+    /// DRIG patch (F1805): the buffer of a
+    /// slab with a range that [`Self::slab_allocation_slice`] gave earlier for
+    /// an allocation that still exists.
+    pub(crate) fn slab_slice(
+        &self,
+        slab_id: SlabId<I>,
+        range: Range<u32>,
+    ) -> Option<SlabAllocationBufferSlice<'_, I>> {
+        Some(SlabAllocationBufferSlice {
+            buffer: self.buffer_for_slab(slab_id)?,
+            range,
+            phantom: PhantomData,
+        })
+    }
+
     /// Given a slab and the key of data located with it, returns the buffer
     /// and range of that data within the slab.
     pub fn slab_allocation_slice(

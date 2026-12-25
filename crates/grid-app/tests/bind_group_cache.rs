@@ -7,7 +7,7 @@
 //! Needs a GPU adapter, so it is ignored by default and runs in prepush's full
 //! tier (`--include-ignored`).
 
-use bevy::pbr::drig_bind_group_cache::{BindGroupCache, CachingRenderDevice};
+use bevy::pbr::drig_bind_group_cache::{BindGroupCache, CachingRenderDevice, KEEP_FRAMES};
 use bevy::render::render_resource::{
     binding_types::{storage_buffer_read_only_sized, texture_2d},
     BindGroup, BindGroupEntries, BindGroupLayout, BindGroupLayoutEntries, BindingResource, Buffer,
@@ -147,11 +147,22 @@ fn cached_bind_group_only_for_identical_inputs() {
     let stats = cache.stats();
     assert_eq!((stats.hits, stats.created), (5, 8), "{stats:?}");
 
-    // Entries unused for two whole frames are dropped, then created anew.
-    cache.begin_frame();
-    cache.begin_frame();
-    assert_eq!(cache.stats().entries, 1, "only the bind group used last frame is kept");
-    cache.begin_frame();
+    // A bind group that comes back within KEEP_FRAMES still hits: views that
+    // are not drawn in every frame.
+    for _ in 0..KEEP_FRAMES {
+        cache.begin_frame();
+    }
+    assert_eq!(bind(device, &layout_a, &buffer_a, 0, None, &view_a).id(), first.id());
+    assert_eq!(cache.stats().created, 8);
+
+    // Entries unused for longer are dropped, then created anew.
+    for _ in 0..KEEP_FRAMES {
+        cache.begin_frame();
+    }
+    assert_eq!(cache.stats().entries, 1, "only the bind group used last is kept");
+    for _ in 0..KEEP_FRAMES {
+        cache.begin_frame();
+    }
     assert_eq!(cache.stats().entries, 0);
     drop(first);
     let again = bind(device, &layout_a, &buffer_a, 0, None, &view_a);

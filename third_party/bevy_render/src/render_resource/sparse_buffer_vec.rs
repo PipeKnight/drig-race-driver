@@ -6,7 +6,7 @@ mod metal_upload_ranges;
 
 use alloc::sync::{Arc, Weak};
 use core::{
-    iter, slice,
+    slice,
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -39,7 +39,7 @@ use crate::{
         AtomicPod, BindGroup, BindGroupEntries, Buffer, PipelineCache, RawBufferVec,
         SpecializedComputePipeline, SpecializedComputePipelines, UniformBuffer,
     },
-    renderer::{RenderDevice, RenderGraph, RenderGraphSystems, RenderQueue},
+    renderer::{PendingCommandBuffers, RenderDevice, RenderGraph, RenderGraphSystems, RenderQueue},
     ExtractSchedule, RenderApp,
 };
 
@@ -94,10 +94,10 @@ const SPARSE_BUFFER_UPDATE_WORKGROUP_SIZE: u32 = 256;
 /// The fraction of the buffer that may be changed before we fall back to full
 /// reupload.
 ///
-/// This is set to 15% by default. This was obtained experimentally by testing
-/// very large scenes and roughly matches the values used by other engines that
-/// perform sparse buffer updates.
-const SPARSE_UPLOAD_THRESHOLD: f64 = 0.15;
+/// DRIG patch (F1805): 50% instead of
+/// upstream's 15%. A page is now copied in one piece and holds 16 elements, so
+/// staging costs little more per byte than the full upload.
+const SPARSE_UPLOAD_THRESHOLD: f64 = 0.5;
 
 /// The WebGPU limit on the number of workgroups that can be dispatched.
 const MAX_WORKGROUPS: u32 = 65535;
@@ -207,12 +207,18 @@ fn update_sparse_buffers(
     pipeline_cache: Res<PipelineCache>,
     mut diagnostics: Option<ResMut<DiagnosticsRecorder>>,
     render_device: Res<RenderDevice>,
-    render_queue: Res<RenderQueue>,
+    mut pending: ResMut<PendingCommandBuffers>,
 ) {
     // Bail if we have nothing to do.
     if sparse_buffer_update_jobs.is_empty() {
         return;
     }
+
+    let Some(compute_pipeline) =
+        pipeline_cache.get_compute_pipeline(sparse_buffer_update_bind_groups.pipeline_id)
+    else {
+        return;
+    };
 
     // We need to create a command encoder since this pass isn't associated with
     // a view.
@@ -226,12 +232,6 @@ fn update_sparse_buffers(
         .map(|diagnostics| diagnostics.time_span(&mut command_encoder, "sparse buffer update"));
 
     command_encoder.push_debug_group("sparse buffer update");
-
-    let Some(compute_pipeline) =
-        pipeline_cache.get_compute_pipeline(sparse_buffer_update_bind_groups.pipeline_id)
-    else {
-        return;
-    };
 
     // Process each sparse buffer update job.
     for sparse_buffer_update_job in sparse_buffer_update_jobs.iter() {
@@ -268,14 +268,30 @@ fn update_sparse_buffers(
         time_span.end(&mut command_encoder);
     }
 
-    render_queue.submit([command_encoder.finish()]);
+    // DRIG patch: with the frame's other command buffers, first in line. A
+    // submission of its own costs the render thread more than the pass.
+    pending.push([command_encoder.finish()]);
 }
 
 /// A system that clears out the sparse buffer update jobs in preparation for a
 /// new frame.
-fn clear_sparse_buffer_jobs(mut sparse_buffer_update_jobs: ResMut<SparseBufferUpdateJobs>) {
+fn clear_sparse_buffer_jobs(
+    mut sparse_buffer_update_jobs: ResMut<SparseBufferUpdateJobs>,
+    sparse_buffer_update_bind_groups: Res<SparseBufferUpdateBindGroups>,
+    pipeline_cache: Res<PipelineCache>,
+) {
     sparse_buffer_update_jobs.clear();
+    // DRIG patch: see [`SCATTER_READY`].
+    let ready = pipeline_cache
+        .get_compute_pipeline(sparse_buffer_update_bind_groups.pipeline_id)
+        .is_some();
+    SCATTER_READY.store(ready, Ordering::Relaxed);
 }
+
+/// DRIG patch: the scatter pipeline is compiled. A staged page counts as clean
+/// even when the pass cannot run, so its data would be lost: buffers are
+/// uploaded whole until then.
+static SCATTER_READY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 impl FromWorld for SparseBufferUpdatePipelines {
     fn from_world(world: &mut World) -> Self {
@@ -565,6 +581,12 @@ where
     /// partially-overwritten values if [`Self::get`] or similar methods are
     /// called while the write operation is occurring.
     pub fn set(&self, index: u32, value: T) {
+        // DRIG patch: a value that is already there needs no upload.
+        if bytemuck::bytes_of(&T::read_from_blob(&self.values[index as usize]))
+            == bytemuck::bytes_of(&value)
+        {
+            return;
+        }
         value.write_to_blob(&self.values[index as usize]);
         self.note_changed_index(index);
     }
@@ -678,7 +700,7 @@ where
     /// because it was resized or because too much data changed for a sparse
     /// update to be worthwhile.
     fn should_perform_full_reupload(&self, render_device: &RenderDevice) -> bool {
-        if self.needs_full_reupload {
+        if self.needs_full_reupload || !SCATTER_READY.load(Ordering::Relaxed) {
             return true;
         }
 
@@ -758,22 +780,21 @@ where
                 let page_size = self.staging_buffers.page_size();
                 let page_start = page as usize * page_size;
                 let page_end = page_start + page_size;
-                for value_index in page_start..page_end {
-                    match self.values.get(value_index) {
-                        Some(blob) => {
-                            let value = T::read_from_blob(blob);
-                            self.staging_buffers
-                                .source_data
-                                .extend(bytemuck::cast_slice(&[value]).iter().copied());
-                        }
-                        None => {
-                            self.staging_buffers.source_data.extend(iter::repeat_n(
-                                0,
-                                self.staging_buffers.element_word_size as usize,
-                            ));
-                        }
-                    }
-                }
+                // DRIG patch: in one piece instead of value by value. Past the
+                // end of the vector the page is filled with zeros.
+                let count = self.values.len();
+                let values = &self.values[page_start.min(count)..page_end.min(count)];
+                // SAFETY: a blob is a transparent array of initialized atomics,
+                // and `&mut self` prevents concurrent writes.
+                let bytes = unsafe {
+                    slice::from_raw_parts(values.as_ptr().cast::<u8>(), size_of_val(values))
+                };
+                let page_words = page_size * self.staging_buffers.element_word_size as usize;
+                let source = self.staging_buffers.source_data.values_mut();
+                let start = source.len();
+                source.resize(start + page_words, 0);
+                bytemuck::cast_slice_mut::<u32, u8>(&mut source[start..])[..bytes.len()]
+                    .copy_from_slice(bytes);
 
                 // Make sure we're aligned up to a full page.
                 debug_assert_eq!(
