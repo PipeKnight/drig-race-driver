@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1850](log/F1850.md) | 2026-12-25 | Push gates on the helper machine run Clippy |
 | [F1849](log/F1849.md) | 2026-12-25 | People in the garages |
 | [F1848](log/F1848.md) | 2026-12-25 | Spectators' cards written straight into vertex bytes |
 | [F1847](log/F1847.md) | 2026-12-25 | Fresh tyre marks are as dark as in the original |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1793](log/F1793.md) | 2026-12-24 | Owner wish: shadows from lamps and headlights at night |
 | [F1792](log/F1792.md) | 2026-12-24 | Android package of v0.1.4 replaced |
 | [F1791](log/F1791.md) | 2026-12-24 | A shallow road contact far from the origin no longer pushes a car through the road |
-| [F1790](log/F1790.md) | 2026-12-24 | Damage icons beside the dial, and a phone's own hints in the pause menu |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

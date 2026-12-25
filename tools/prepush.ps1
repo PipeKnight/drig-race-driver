@@ -152,6 +152,9 @@ answer, and when the change needs Windows (Get-WindowsReason): dependencies, man
 toolchain; sound, input and force feedback files; functions that hold Windows-only code. Helper
 steps carry " @helper" in their command, so a pass there never covers a local step; a local pass
 covers the helper's step. The coordinator runs -Full -Local on main once a day.
+A gate or precheck on the helper also runs CI's Linux Clippy (`clippy --release --workspace --all-targets
+-- -D warnings`) beside its other steps; a finding stops the push. It does not see code that only
+Windows or Android compiles: CI's other two Clippy jobs do.
 
 Time limits (docs/TOOLCHAIN.md "Build lock"): every step but
 sanity has a deadline of about twice its longest passing run in 225 gates (2026-11-23), at least
@@ -549,6 +552,10 @@ if ($tier -ge 1 -and @($steps | Where-Object { $helperKinds -contains $_.Kind })
     Write-Host "prepush: helper machine $(if ($helper) { 'runs the cargo, render and soak steps' } else { "not used: $noHelper" })"
 }
 if ($helper) {
+    # Clippy runs beside the builds and the tests there, so it costs a gate little: CI's Linux command. Cargo checks
+    # only the changed crates and the ones that depend on them. Listed first, so its failure is the reported one.
+    foreach ($s in @($steps | Where-Object { $_.Name -eq 'clippy-crates' -or $_.Name -eq 'clippy-workspace' })) { [void]$steps.Remove($s) }
+    $steps.Insert(1, [pscustomobject]@{ Name = 'clippy-workspace'; Kind = 'cargo'; Command = 'clippy --release --workspace --all-targets -- -D warnings'; Lock = 'build'; Minutes = 20; Needs = '' })
     $here = New-Object System.Collections.Generic.List[object]; $there = New-Object System.Collections.Generic.List[object]
     foreach ($s in $steps) {
         if ($helperKinds -notcontains $s.Kind) { $here.Add($s); continue }
@@ -631,7 +638,8 @@ function Test-StepCovered($s, $Record) {
     if (-not $Record -or $s.Kind -eq 'sanity') { return $false }
     $passed = @($Record.passed)
     if ($passed -contains "$($s.Name)`t$($s.Command)" -or $passed -contains "$($s.Name)`t$($s.Command -replace ' @helper$', '')") { return $true }
-    $names = @($passed | ForEach-Object { ($_ -split "`t", 2)[0] })
+    # A helper's pass does not cover a local step under another name either.
+    $names = @($passed | Where-Object { $s.Command -like '* @helper' -or $_ -notlike '* @helper' } | ForEach-Object { ($_ -split "`t", 2)[0] })
     switch ($s.Name) {
         'clippy-crates' { return ($names -contains 'clippy-workspace') }
         'test-grid-formats' { return ($names -contains 'test-workspace') }

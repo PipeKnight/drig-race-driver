@@ -189,7 +189,8 @@ were 47 % and 58 % of the gate time. The Clippy steps were 5-7 min of build-lock
 gate (Windows about 100 s, Android about 90 s, Linux 130-225 s). A crate with no local test
 step (grid-probes, settings, a minor grid-tools CLI) keeps its own Clippy, so it still compiles
 before the push; `prepush.ps1 -Clippy` (or `GRID_PREPUSH_CLIPPY=1`) runs all three locally, for
-a change that touches `cfg(windows)`, `cfg(target_os = ...)` or other platform code.
+a change that touches `cfg(windows)`, `cfg(target_os = ...)` or other platform code. A gate on the
+helper machine does run the Linux Clippy, beside its other steps ("Helper machine for push gates").
 
 CI does not replace `tools/prepush.ps1`: it runs none of the asset tests or identity checks, which
 are where simulation regressions show. It catches a change that breaks the build, Clippy (since
@@ -233,8 +234,8 @@ Exit code 0 when every check passed.
 | Tier | Runs | Chosen for |
 |---|---|---|
 | docs | no cargo: `git diff --check` (conflict markers fail, whitespace is listed), relative Markdown links on added lines must exist (links into `local/` are skipped), changed `.ps1` files must parse, changed `.py` files must parse, `tools/log_entry.py check` when that tool exists, `tools/fidelity_progress.py` (the table check of the "Fidelity backlog items" workflow) when `docs/FIDELITY_BACKLOG.md` or that tool changed (F1036), no text file under `third_party/` may contain CR (F877) | `docs/`, `log/`, `*.md`, LICENSE, .git* files, `.github/` (the CI workflow, no cargo input), launchers `*.cmd` (the build gate smoke-runs them), `android/` (no cargo check covers it: build an APK), `tools/` scripts that no Rust code names (comments do not count) |
-| crate | that crate's release tests with `--include-ignored` (a crate without a local test step gets `cargo clippy --release -p CRATE --all-targets -- -D warnings` instead; other Clippy runs in CI since F1462); for grid-app also the render smoke (below) | `crates/grid-app/**` and `settings/**` (grid-app's tests read the profiles); `crates/grid-probes/**` (Clippy only); grid-tools binaries other than grid-opponent-race and grid-soak; grid-formats `tests/`/`examples/` |
-| workspace | the whole release test suite and the render smoke (workspace Clippy only with `-Clippy`) | grid-formats modules the simulation cannot reach; a `tools/` file named by Rust code outside comments |
+| crate | that crate's release tests with `--include-ignored` (a crate without a local test step gets `cargo clippy --release -p CRATE --all-targets -- -D warnings` instead; other Clippy runs in CI since F1462, and beside the tests on the helper machine); for grid-app also the render smoke (below) | `crates/grid-app/**` and `settings/**` (grid-app's tests read the profiles); `crates/grid-probes/**` (Clippy only); grid-tools binaries other than grid-opponent-race and grid-soak; grid-formats `tests/`/`examples/` |
+| workspace | the whole release test suite and the render smoke (on this PC workspace Clippy only with `-Clippy`) | grid-formats modules the simulation cannot reach; a `tools/` file named by Rust code outside comments |
 | full | workspace + `cargo build --release -p grid-tools --bin grid-opponent-race --bin grid-soak`, the identity check against `tools/identity.tsv`, `grid-soak quick` | `crates/grid-world/**`, the grid-tools library and its race/soak binaries, sim-reachable grid-formats modules and `lib.rs`, the root Cargo.toml, rust-toolchain, `.cargo/`, `tools/identity.tsv`, and any path the table does not name |
 
 **Dependency changes (F994 item 2).** `third_party/<crate>/**` (the vendored patches),
@@ -335,7 +336,17 @@ helper program with its arguments; it is private to the PC and optional. prepush
 
 The compile, test, render smoke and soak steps then run there, without this PC's build and gpu
 locks. The identity check stays here, because `tools/identity.tsv` holds Windows hashes; it runs at
-the same time. A missing result fails the gate. The whole gate stays on this PC when:
+the same time. A missing result fails the gate.
+
+Every gate and precheck on the helper also runs CI's Linux Clippy, `cargo clippy --release --workspace
+--all-targets -- -D warnings` (`clippy-workspace`), beside the builds and the tests. Cargo checks only the
+changed crates and the ones that depend on them. The helper runs a `clippy-*` step in its own target
+folder, since cargo locks a target folder for one command; when it fails, the helper ends the
+running build and skips the rest, and the push stops with Clippy's findings. Code that only
+Windows or Android compiles is not seen there: CI's other two Clippy jobs check it after the push. A gate on
+this PC runs no Clippy, as before (F1462).
+
+The whole gate stays on this PC when:
 
 - `-Local` or `GRID_GATE_HELPER=0` is given, no helper is configured or it does not answer;
 - the change touches dependencies, manifests, build scripts, the toolchain or `.cargo`;
