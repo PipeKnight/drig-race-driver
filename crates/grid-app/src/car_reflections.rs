@@ -215,6 +215,8 @@ pub struct Cube {
     pub image: Handle<Image>,
     pub size: u32,
     faces: Vec<Handle<Image>>,
+    /// No face is drawn in this frame, so there is nothing to copy.
+    resting: bool,
     /// Copies submitted; the cube holds the scene from the second one on.
     pub copies: Arc<AtomicU64>,
 }
@@ -244,6 +246,8 @@ const RESELECT: f32 = 2.;
 struct Rotation {
     per_frame: usize,
     frame: usize,
+    /// Nothing the cube shows moves: draw it rarely once it has settled.
+    still: bool,
     /// Face choice by motion (`GRID_REFL_ORDER=motion`) and cut detection.
     scheduler: slice::Scheduler,
 }
@@ -402,6 +406,7 @@ pub fn install(
         image,
         size,
         faces,
+        resting: false,
         copies: Arc::default(),
     })
     .insert_resource(Selection {
@@ -413,6 +418,7 @@ pub fn install(
     .insert_resource(Rotation {
         per_frame,
         frame: 0,
+        still: garage && crate::dev::var("GRID_CAR_REFLECTIONS_STILL").as_deref() != Ok("0"),
         // The working cube's downward face sees the road.
         scheduler: slice::Scheduler::new(0.5),
     })
@@ -670,6 +676,22 @@ fn drawn(face: usize, frame: usize, per_frame: usize) -> bool {
     (face + 6 - frame * per_frame % 6) % 6 < per_frame
 }
 
+/// Frames after which the cube of a still scene has settled: the scene has
+/// loaded and every face has been drawn many times.
+const SETTLED: usize = 240;
+/// [authored] A settled cube still draws a face this often, every face within
+/// a few seconds, and so takes in what finished loading late.
+const REFRESH: usize = 30;
+
+/// The turn of a still scene's cube: every frame until it has settled, then
+/// every [`REFRESH`] frames; `None` rests.
+fn still_turn(frame: usize) -> Option<usize> {
+    match frame.checked_sub(SETTLED) {
+        None => Some(frame),
+        Some(after) => after.is_multiple_of(REFRESH).then_some(after / REFRESH),
+    }
+}
+
 /// Centre the faces on the focused car and keep the probe's sun, exposure,
 /// sky lighting and fog those of the scene.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -693,6 +715,7 @@ fn follow(
     test: Option<Res<crate::perf_test::PerfTest>>,
     environment: Res<crate::car_reflection_overlay::Environment>,
     levers: Res<slice::Levers>,
+    mut cube: ResMut<Cube>,
 ) {
     // The Performance test's `reflections` switch: no face is drawn.
     let off = test.is_some_and(|t| t.active().reflections);
@@ -714,17 +737,20 @@ fn follow(
         selection.centre = centre;
     }
     let view = viewer.single().ok();
-    let frame = rotation.frame;
+    let turn = if rotation.still { still_turn(rotation.frame) } else { Some(rotation.frame) };
     rotation.frame += 1;
     let per_frame = rotation.per_frame;
     let (step, cut) = rotation.scheduler.moved(centre);
-    let mask = if per_frame < 6 && levers.motion_order {
-        rotation.scheduler.pick(per_frame, step, cut)
-    } else if cut {
-        0b111111
-    } else {
-        (0..6).filter(|&face| drawn(face, frame, per_frame)).fold(0, |mask, face| mask | 1 << face)
+    let mask = match turn {
+        None if !cut => 0,
+        _ if per_frame < 6 && levers.motion_order => rotation.scheduler.pick(per_frame, step, cut),
+        _ if cut => 0b111111,
+        turn => (0..6).filter(|&face| drawn(face, turn.unwrap_or(0), per_frame)).fold(0, |mask, face| mask | 1 << face),
     };
+    let resting = mask == 0;
+    if cube.resting != resting {
+        cube.resting = resting;
+    }
     for (entity, face, mut camera, mut transform, mut exposure) in &mut faces {
         let drawn = !off && !idle && mask & 1 << face.0 != 0;
         if camera.is_active != drawn {
@@ -781,7 +807,7 @@ fn copy_faces(
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
 ) {
-    let Some(cube) = cube else {
+    let Some(cube) = cube.filter(|cube| !cube.resting) else {
         return;
     };
     let Some(target) = images.get(&cube.image) else {
@@ -1018,6 +1044,15 @@ mod tests {
         assert!(!default_layers(Some(&RenderLayers::layer(LAYER))));
         assert!(!default_layers(Some(&crate::car_batch::hidden_layer())));
         assert!(!default_layers(Some(&RenderLayers::from_layers(&[0, 3]))));
+    }
+
+    #[test]
+    fn a_still_cube_rests_but_keeps_taking_every_face() {
+        assert!((0..SETTLED).all(|frame| still_turn(frame) == Some(frame)));
+        let turns: Vec<_> = (SETTLED..SETTLED + 6 * REFRESH).filter_map(still_turn).collect();
+        assert_eq!(turns, [0, 1, 2, 3, 4, 5]);
+        let faces: Vec<_> = turns.iter().flat_map(|&turn| (0..6).filter(move |&face| drawn(face, turn, 1))).collect();
+        assert_eq!(faces, [0, 1, 2, 3, 4, 5]);
     }
 
     #[test]

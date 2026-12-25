@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1844](F1844.md) | 2026-12-25 | A garage's reflection cube rests once it has settled |
 | [F1843](F1843.md) | 2026-12-25 | Seven outdated backlog rows checked against the code |
 | [F1842](F1842.md) | 2026-12-25 | Camera visibility lists in one pass |
 | [F1841](F1841.md) | 2026-12-25 | Progress measure: 240 original features instead of content, new pictures, one release command |
