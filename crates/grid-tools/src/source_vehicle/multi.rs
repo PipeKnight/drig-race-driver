@@ -487,14 +487,16 @@ impl MultiRuntime {
         let props = crate::entity_geometry::Props::read_route(root, route)?;
         // One grid generator for the field, drawn in car order (0x916F20).
         let mut formation = super::Formation::default();
+        let mut deformations = crate::source_deformation::Field::default();
+        let mut track = None;
         for (i, (slot, model)) in entries.iter().enumerate() {
             let mut own = super::Formation::default();
             let formation = if i < entries.len() - traffic { &mut formation } else { &mut own };
             let mut car =
-                Runtime::load_in_formation(root, route, model, slot, 200679 + i as u32, formation)?;
+                Runtime::load_in_formation(root, route, model, slot, 200679 + i as u32, formation, &mut track)?;
             let mut body = car.prepare_body_geometry_with(root, table, props.clone())?;
             if let Some((limit, bulk)) = &deformation {
-                car.enable_deformation(root, &mut body)?;
+                car.enable_deformation_in(root, &mut body, &mut deformations)?;
                 car.register_deformation_callbacks(*limit, bulk.clone(), 1)?;
             }
             geometry.push(Arc::new(body));

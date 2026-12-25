@@ -173,6 +173,26 @@ walls (solver 0.64 to 0.43, sweep 0.26 to 0.11) and from 0.93 to 0.60 ms in the 
 The test `the_road_sweep_equals_a_search_of_every_chunk` compares the shorter road search with the full one bit for bit
 (12,000 random hulls on four routes). `GRID_BODY_HASH=1` prints a digest of every body of every tick on stderr.
 
+## Loading a race (F1816)
+
+`grid-opponent-race`, 12 cars, loading and one tick, billions of instructions over all threads:
+
+| track | before | name tables | and one damage grid per model | and one track per field |
+|---|---|---|---|---|
+| Donington | 21.0 | 7.8 | 5.1 | 3.2 |
+| Milan | 17.7 | 7.0 | 4.3 | 2.5 |
+| Le Mans | 21.2 | 7.1 | 4.4 | 3.2 |
+| Shibuya | 9.5 | 4.7 | 2.0 | 1.3 |
+| Detroit | 16.2 | 7.8 | 5.0 | 2.4 |
+
+- `pssg::Tree` finds element and attribute names by ID in a table. It searched the whole schema for every attribute of a node.
+- `source_deformation::Field` reads the files of a model once per field and builds the damage grid once per set of start words.
+- The first car of a field decodes `track.jpk`; the others share its geometry. Peak memory with 16 cars: 225 to 145 MB.
+
+In the game the name tables alone cut the time from program start to the loaded race from 21.7–23.5 to 8.4–8.9 s at Milan (Linux build
+on another PC with other work running, so compare only the two). Of the instructions left there, 39 % fill the livery backgrounds
+(on several threads) and 14 % are SHA-256.
+
 ## Not done / options
 
 - **Parallel per-car stages.** Done in P12 (18 October 2026, [PERFORMANCE](PERFORMANCE.md)):

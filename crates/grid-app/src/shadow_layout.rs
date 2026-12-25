@@ -1343,8 +1343,8 @@ mod tests {
             .into_iter()
             .flat_map(f32::to_be_bytes)
             .collect();
-        let tree = pssg::Tree {
-            framing: pssg::Pssg {
+        let tree = pssg::Tree::new(
+            pssg::Pssg {
                 declared_size: 0,
                 schema: [(1, b"NODE".as_slice()), (2, b"BOUNDINGBOX".as_slice())]
                     .into_iter()
@@ -1356,7 +1356,7 @@ mod tests {
                 root_attributes: vec![],
                 root_payload: 0..0,
             },
-            nodes: vec![
+            vec![
                 pssg::Node {
                     id: 1, offset: 0, parent: None,
                     attributes: vec![], children: vec![1], data: None,
@@ -1366,7 +1366,7 @@ mod tests {
                     attributes: vec![], children: vec![], data: Some(&endpoint_bytes),
                 },
             ],
-        };
+        );
         let authored = grid_formats::scene::read_authored_bounds(&tree).unwrap().unwrap();
         let mut app = App::new();
         app.insert_resource(DirectionalLightShadowMap { size: 2048 })

@@ -615,11 +615,12 @@ impl Runtime {
         slot: &str,
         seed: u32,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        Self::load_in_formation(root, route, model, slot, seed, &mut Formation::default())
+        Self::load_in_formation(root, route, model, slot, seed, &mut Formation::default(), &mut None)
     }
 
     /// As [`Self::load`], drawing the slot's lateral offset from the field's
-    /// shared `formation`.
+    /// shared `formation`. The field's first car reads the route's `track`,
+    /// the others share its geometry.
     pub fn load_in_formation(
         root: &Path,
         route: &Route,
@@ -627,6 +628,7 @@ impl Runtime {
         slot: &str,
         seed: u32,
         formation: &mut Formation,
+        track: &mut Option<Track>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         if !slot.starts_with("slot_")
             || slot.len() > 32
@@ -750,7 +752,13 @@ impl Runtime {
         for o in [0x32c, 0x334, 0x338, 0x33c, 0x340] {
             physical[o / 4] = 0;
         }
-        let track = Track::read(&read(root, &route.file("track.jpk"), 256 * 1024 * 1024)?)?;
+        let track = match track {
+            Some(track) => track.clone(),
+            None => {
+                let bytes = read(root, &route.file("track.jpk"), 256 * 1024 * 1024)?;
+                track.insert(Track::read(&bytes)?).clone()
+            }
+        };
         let surfaces = Surfaces::read(&read(root, "surface_materials.xml", 16 * 1024 * 1024)?)?;
         let grid_bytes = read(root, &route.file("grids.pssg"), 256 * 1024 * 1024)?;
         let markers = pssg::read_tree(&grid_bytes)?;
@@ -1018,13 +1026,22 @@ impl Runtime {
         root: &Path,
         geometry: &mut crate::body_geometry::BodyGeometry,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        self.enable_deformation_in(root, geometry, &mut Default::default())
+    }
+
+    /// The same for a car of a field.
+    pub(crate) fn enable_deformation_in(
+        &mut self,
+        root: &Path,
+        geometry: &mut crate::body_geometry::BodyGeometry,
+        field: &mut crate::source_deformation::Field,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         if self.ticks != 0 || self.deformation_enabled || !self.track.has_boundary() {
             return Err("invalid source deformation startup boundary".into());
         }
-        let prepared = crate::source_deformation::load(root, self.car.stem())?;
         let mut next = self.state.clone();
         next.car.owner.vehicle =
-            crate::source_deformation::initialize_existing(&prepared, &next.car.owner.vehicle)?;
+            field.initialize(root, self.car.stem(), &next.car.owner.vehicle)?;
         let mut staged_geometry = geometry.clone();
         next.car.owner = staged_geometry.publish_deformation(&next.car.owner, 0.)?;
         next.car
@@ -2792,7 +2809,7 @@ mod tests {
             let ned=read(root,"cars/lac/lac.ned",16*1024*1024).unwrap();
             let offset=std::array::from_fn(|j|f32::from_bits(runtime.state.car.owner.vehicle[0x1630/4+j]));
             let mut geometry=crate::body_geometry::BodyGeometry::read(&ned,offset,&table).unwrap();
-            let prepared=crate::source_deformation::load(root,"lac").unwrap();let d=&prepared.construction.initialized;
+            let prepared=crate::source_deformation::load(root,"lac").unwrap();let d=&prepared.construction().unwrap().initialized;
             let dimensions:[usize;3]=std::array::from_fn(|i|d[0xa414/4+i] as usize);
             let spacing=f32::from_bits(d[0xa420/4]);let minimum=std::array::from_fn(|i|f32::from_bits(d[0xa430/4+i]));
             let positions:Vec<[f32;4]>=(0..dimensions.iter().product::<usize>()).map(|i|std::array::from_fn(|a|f32::from_bits(d[(0x2580+i*80)/4+a]))).collect();

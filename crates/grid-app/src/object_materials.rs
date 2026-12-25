@@ -751,20 +751,20 @@ mod sidedness_tests {
         ];
         let encoded: Vec<_> = inputs.iter().flat_map(|(id, group)| [*id, *group])
             .map(|s| { let mut b = (s.len() as u32).to_be_bytes().to_vec(); b.extend_from_slice(s.as_bytes()); b }).collect();
-        let tree = pssg::Tree {
-            framing: pssg::Pssg {
+        let tree = pssg::Tree::new(
+            pssg::Pssg {
                 declared_size: 0, attribute_count: 2, root_id: 1,
                 root_offset: 0, root_attributes: vec![], root_payload: 0..0,
                 schema: vec![pssg::ElementDefinition { id: 1, name: b"SHADERINSTANCE",
                     attributes: vec![pssg::AttributeDefinition { id: 1, name: b"id" },
                         pssg::AttributeDefinition { id: 2, name: b"shaderGroup" }] }],
             },
-            nodes: encoded.as_chunks::<2>().0.iter().map(|pair| pssg::Node {
+            encoded.as_chunks::<2>().0.iter().map(|pair| pssg::Node {
                 id: 1, offset: 0, parent: None, children: vec![], data: None,
                 attributes: vec![pssg::Attribute { id: 1, value: &pair[0] },
                     pssg::Attribute { id: 2, value: &pair[1] }],
             }).collect(),
-        };
+        );
         let materials = two_sided_materials(&tree).unwrap();
         assert_eq!(materials, BTreeSet::from(["objects/arbitrary_panel".into(), "objects/closed_building".into()]));
         assert_eq!(glass_materials(&tree).unwrap(), BTreeSet::from(["objects/glass".into()]));

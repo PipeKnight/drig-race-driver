@@ -34,28 +34,45 @@ pub struct Node<'a> {
 pub struct Tree<'a> {
     pub framing: Pssg<'a>,
     pub nodes: Vec<Node<'a>>,
+    /// The schema's element and attribute names by ID.
+    names: [Names<'a>; 2],
+}
+
+/// An ID names one element or attribute and is at most the declared count
+/// ([`inspect`] refuses any other file), so a table replaces a search.
+type Names<'a> = Vec<Option<&'a [u8]>>;
+
+fn names<'a>(ids: impl Iterator<Item = (u32, &'a [u8])>) -> Names<'a> {
+    let mut names = Vec::new();
+    for (id, name) in ids {
+        let id = id as usize;
+        if names.len() <= id {
+            names.resize(id + 1, None);
+        }
+        names[id] = Some(name);
+    }
+    names
 }
 
 impl<'a> Tree<'a> {
+    pub fn new(framing: Pssg<'a>, nodes: Vec<Node<'a>>) -> Self {
+        let schema = &framing.schema;
+        let names = [
+            names(schema.iter().map(|e| (e.id, e.name))),
+            names(schema.iter().flat_map(|e| &e.attributes).map(|a| (a.id, a.name))),
+        ];
+        Self { framing, nodes, names }
+    }
+
     pub fn name(&self, node: usize) -> &[u8] {
-        self.framing
-            .schema
-            .iter()
-            .find(|e| e.id == self.nodes[node].id)
-            .unwrap()
-            .name
+        self.names[0][self.nodes[node].id as usize].unwrap()
     }
 
     pub fn attribute(&self, node: usize, name: &[u8]) -> Result<&'a [u8]> {
         let n = &self.nodes[node];
         let mut found = None;
         for a in &n.attributes {
-            let matches = self
-                .framing
-                .schema
-                .iter()
-                .flat_map(|e| &e.attributes)
-                .any(|d| d.id == a.id && d.name == name);
+            let matches = self.names[1].get(a.id as usize).copied().flatten() == Some(name);
             if matches && found.replace(a.value).is_some() {
                 return fail(n.offset, "duplicate named attribute");
             }
@@ -219,7 +236,7 @@ pub fn read_tree(bytes: &[u8]) -> Result<Tree<'_>> {
             pending.extend(children.into_iter().rev());
         }
     }
-    Ok(Tree { framing, nodes })
+    Ok(Tree::new(framing, nodes))
 }
 #[derive(Debug)]
 pub struct Pssg<'a> {

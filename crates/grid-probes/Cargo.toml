@@ -24,6 +24,11 @@ gilrs = "0.11"
 # Its window for the guided test (the version Bevy uses).
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 
+# winit builds on Linux only with a window system named. Without grid-app in the
+# same command (Clippy of this crate alone) nothing else names one.
+[target.'cfg(target_os = "linux")'.dependencies]
+winit = { version = "0.30", default-features = false, features = ["x11"] }
+
 # Every probe: no unit-test harness (none has a #[test]). A new probe works
 # without an entry here; add one to keep `cargo test --workspace` lean.
 

@@ -18,6 +18,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Path::new(&args[0]),
         args[1].to_str().ok_or("invalid model")?,
     )?;
+    let construction = prepared.construction()?;
     let mut bytes = b"DS01".to_vec();
     bytes.extend((prepared.bounds.selected_joints as u32).to_le_bytes());
     bytes.extend((prepared.bounds.excluded_aerials as u32).to_le_bytes());
@@ -30,9 +31,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         bytes.extend(v.to_bits().to_le_bytes());
     }
     for stage in [
-        prepared.construction.reset,
-        prepared.construction.layout,
-        prepared.construction.initialized,
+        construction.reset,
+        construction.layout,
+        construction.initialized,
         prepared.settings,
     ] {
         for v in stage {
