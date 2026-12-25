@@ -102,7 +102,7 @@ with caution.
 
 #### Effect of sky lighting reuse
 
-I repeated the SMAA tests with Static reflections twice with `GRID_SKY_CACHE=0` on the same binary.
+On the earlier G513 build (`e7f8eb4f`), I repeated the SMAA tests with Static reflections twice with `GRID_SKY_CACHE=0` on the same binary.
 I compared only the ticks shared by the four drives in each row. This gives slightly different
 intervals from the six-column README table. The earlier `581469f2` build also predates a scenery
 lighting change, so the control here isolates the cache more closely.
@@ -117,7 +117,7 @@ lighting change, so the control here isolates the cache more closely.
 On Donington with **Original** reflections and SMAA (ticks 129–1762), average FPS rose from
 35.52 to 55.89 and p95 frame time fell from 31.44 to 22.78 ms. The slowest frames got worse.
 The 1% low fell from 27.54 to 26.22 FPS and p99 rose from 34.84 to 36.92 ms.
-Two passes per setting establish the difference in this sample. Its cause is still open.
+The [G514 follow-up](#donington-with-original-reflections) below isolates the presentation delay.
 
 For the control, set `GRID_SKY_CACHE` to `"0"` in the `environment` object of a temporary copy of
 `tools/aa_benchmark_scenes.json`, point the runner's `CONFIG` at that file and use a separate
@@ -130,6 +130,20 @@ rendering and 39 used the fixed half-size view. No pair had a mean absolute RGB 
 0.008 levels on a 0–255 scale. At most 0.011% of pixels in any pair changed by more than eight levels
 in any channel. I saw no visible lighting regression in the samples. Individual frames cannot rule out
 flicker between captures.
+
+#### Donington with Original reflections
+
+The [Metal trace](GRAPHICS_ARCHITECTURE.md#immediate-presentation-on-apple-silicon-g514)
+showed uneven display intervals when the drawable pool ran dry. With G514 the engine commits
+the current present before waiting up to 32 ms for the preceding GPU completion. The change
+leaves the sky filter, reflections, sample coverage and scaling intact.
+
+I ran two pairs in ABBA order with the same executable. A set
+`GRID_METAL_IMMEDIATE_OVERLAP=0` in the benchmark environment. B used the default.
+Over ticks 129–1765 the 1% low rose from 26.26 to 37.59 FPS and p99 fell from 36.41 to
+24.79 ms. Average FPS stayed close at 55.38 and 55.27. The two A means differed by
+more than 3%, so I kept this diagnostic series separate from the README results.
+These are engine intervals. The trace above measures display intervals separately.
 
 ## Build
 

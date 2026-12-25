@@ -82,8 +82,52 @@ impl History {
     }
 }
 
+// DRIG: do not let an uncapped view exhaust the drawable pool.
+// Each callback owns just its sender. A late completion cannot release
+// a different frame, even after reconfiguration or a timeout.
+#[derive(Default)]
+pub(super) struct Immediate {
+    previous: Option<std::sync::mpsc::Receiver<()>>,
+}
+
+impl Immediate {
+    pub(super) fn advance(
+        &mut self,
+    ) -> (std::sync::mpsc::SyncSender<()>, Option<std::sync::mpsc::Receiver<()>>) {
+        let (signal, done) = std::sync::mpsc::sync_channel(1);
+        (signal, self.previous.replace(done))
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc::TryRecvError;
+
+    #[test]
+    fn immediate_waits_only_for_the_preceding_commit() {
+        let mut h = super::Immediate::default();
+        let (first, empty) = h.advance();
+        assert!(empty.is_none());
+        let (second, previous) = h.advance();
+        let previous = previous.unwrap();
+        second.try_send(()).unwrap();
+        assert_eq!(previous.try_recv(), Err(TryRecvError::Empty));
+        first.try_send(()).unwrap();
+        assert_eq!(previous.try_recv(), Ok(()));
+        assert_eq!(h.advance().1.unwrap().try_recv(), Ok(()));
+    }
+
+    #[test]
+    fn dropped_waits_and_surface_resets_isolate_late_completions() {
+        let mut h = super::Immediate::default();
+        let (late, _) = h.advance();
+        let (pending, _) = h.advance();
+        assert!(late.try_send(()).is_err());
+        h = super::Immediate::default();
+        assert!(pending.try_send(()).is_err());
+        assert!(h.advance().1.is_none());
+    }
+
     use super::*;
 
     #[test]

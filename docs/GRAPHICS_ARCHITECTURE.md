@@ -1962,6 +1962,48 @@ Run 5,400 ticks per drive, in order IG, IA, IK, DK, DA, DG, DG, IG, IY, DY, DL, 
 
 The stock Le Mans run again had zero bulk tree rebuilds. The stress run streamed 37,210 updates with a maximum of 225. Check dawn and dusk separately on the next pass. Washington, Le Mans and this Donington run still miss the display p99 target. Camera input landed within one tick throughout. That checks the input schedule only. See the [Shibuya contact controls](ROAD_MATERIAL_RESPONSE.md#vehicle-contact-and-reflections-on-sampler-limited-devices-g510) for image validation.
 
+#### Immediate presentation on Apple silicon (G514)
+
+I saw slow frames after enabling G513 with SMAA and Original car reflections.
+On Donington the cache sped up most frames. In the slowest intervals Metal
+sometimes held the next drawable for close to 30 ms, followed by a short
+frame. The pipeline trace showed no new requests or sky history resets
+during the measured turns.
+
+I traced GPU completion of the present command and the drawable's
+`presentedTime` by drawable ID in a temporary build (`e6543164b718`).
+Two pairs in reverse order used ticks 131–1759 of the Donington drive.
+All times below are in milliseconds. The last column counts display
+intervals longer than 33⅓ ms.
+
+| Submission policy | Intervals | GPU completion interval p99 | GPU completion to display p99 | Display interval p99 | Long intervals |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Let drawable acquisition block | 2,917 | 29.41 | 21.92 | 37.44 | 80 |
+| Commit the current frame, then wait for the preceding completion | 2,990 | 22.53 | 1.92 | 22.51 | 0 |
+
+Only nine of the control GPU completion intervals exceeded 33⅓ ms. This
+locates most of the outliers between GPU completion and display. It does
+not identify an internal compositor policy. Waiting for the **current**
+command to reach scheduled status instead cut the mean to 41.09 FPS.
+Using two drawables cut it to 40.22 FPS. Reusing the scene centre sample
+also helped but changed coverage on the Lacetti's rear lights. I kept
+the original rendering passes and samples.
+
+The release path registers a completion callback before committing each
+present. After commit it waits at most 32 ms for the **previous** signal.
+This keeps two frames overlapped without depending on the next drawable
+to throttle bursts. A timeout or disconnected sender falls back to the
+usual acquisition. There is no wait for scanout. Each surface owns its
+own pending receiver and drops it on deactivation or reconfiguration.
+A late callback cannot complete a later frame.
+
+The opt-in requires a focused race window, scaled SMAA without MetalFX,
+AutoNoVsync and the default two frames of latency on Apple silicon.
+FIFO presentation and its paired clock are independent. Compare with
+`GRID_METAL_IMMEDIATE_OVERLAP=0` in a developer build. See the
+[release controls](GRAPHICS_AA_BENCHMARK.md#donington-with-original-reflections)
+for engine frame intervals without the temporary Metal probes.
+
 ### 5. Acquire the drawable later only if the trace warrants it
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.

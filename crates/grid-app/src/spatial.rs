@@ -528,6 +528,26 @@ fn encode(
     }
 }
 
+// Scaled SMAA keeps the independent crowd and lens samples. On Apple
+// silicon the extra passes can drain the Immediate drawable pool in bursts.
+fn immediate_overlap(
+    windows: bevy::render::Extract<Query<(Entity, &Window), With<bevy::window::PrimaryWindow>>>,
+    viewers: bevy::render::Extract<Query<(Has<Smaa>, Has<Spatial>), With<crate::ViewerCamera>>>,
+    driving: bevy::render::Extract<Option<Res<crate::Driving>>>,
+    scale: bevy::render::Extract<Option<Res<crate::render_scale::RenderScale>>>,
+    surfaces: Option<Res<bevy::render::view::window::WindowSurfaces>>,
+) {
+    let (Ok((entity, window)), Some(surfaces)) = (windows.single(), surfaces) else {
+        return;
+    };
+    let active = window.focused
+        && window.present_mode == bevy::window::PresentMode::AutoNoVsync
+        && driving.is_some()
+        && matches!(viewers.single(), Ok((true, false)))
+        && scale.as_ref().is_some_and(|s| s.render.y > 0 && s.render.y < s.screen.y);
+    surfaces.set_immediate_overlap(entity, active);
+}
+
 // Match the existing automatic half-refresh pace. Never impose a new cap.
 fn paired_presentation(
     windows: bevy::render::Extract<Query<(Entity, &Window), With<bevy::window::PrimaryWindow>>>,
@@ -553,6 +573,11 @@ pub(crate) fn install(app: &mut App) {
     app.insert_resource(configured());
     app.add_systems(PostUpdate, select_aerial.after(prepare_camera));
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
+        if cfg!(target_arch = "aarch64")
+            && crate::dev::var("GRID_METAL_IMMEDIATE_OVERLAP").as_deref() != Ok("0")
+        {
+            render.add_systems(bevy::render::ExtractSchedule, immediate_overlap);
+        }
         if crate::dev::var("GRID_METAL_PAIRED_PRESENT").as_deref() != Ok("0") {
             render.add_systems(bevy::render::ExtractSchedule, paired_presentation);
         }

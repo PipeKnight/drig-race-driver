@@ -507,6 +507,8 @@ pub struct Device {
 pub struct Surface {
     #[cfg(target_os = "macos")]
     cadence: Mutex<Option<Arc<Mutex<cadence::History>>>>,
+    #[cfg(target_os = "macos")]
+    immediate: Mutex<Option<cadence::Immediate>>,
     render_layer: Mutex<Retained<CAMetalLayer>>,
     swapchain_format: RwLock<Option<wgt::TextureFormat>>,
     extent: RwLock<wgt::Extent3d>,
@@ -643,7 +645,31 @@ impl crate::Queue for Queue {
                 command_buffer.presentDrawable(&texture.drawable);
             }
 
+            #[cfg(target_os = "macos")]
+            let previous = if !texture.present_with_transaction {
+                let pending = _surface.immediate.lock().as_mut().map(cadence::Immediate::advance);
+                pending.and_then(|(signal, previous)| {
+                    let block = block2::RcBlock::new(move |_: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+                        let _ = signal.try_send(());
+                    });
+                    // SAFETY: Metal copies the typed block before commit. It
+                    // owns its sender and never calls back into the queue.
+                    unsafe { command_buffer.addCompletedHandler(block2::RcBlock::as_ptr(&block)) };
+                    previous
+                })
+            } else {
+                None
+            };
+
             command_buffer.commit();
+
+            // Overlap this frame with the previous one. Wait only after
+            // commit, outside the surface mutex, and never for scanout.
+            // Fall back to nextDrawable on a missing or delayed callback.
+            #[cfg(target_os = "macos")]
+            if let Some(done) = previous {
+                let _ = done.recv_timeout(core::time::Duration::from_millis(32));
+            }
 
             if texture.present_with_transaction {
                 command_buffer.waitUntilScheduled();

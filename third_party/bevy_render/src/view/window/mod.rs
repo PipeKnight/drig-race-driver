@@ -227,6 +227,18 @@ impl WindowSurfaces {
         }
     }
 
+    /// DRIG: keep FIFO and explicit single-frame latency untouched.
+    #[cfg(target_os = "macos")]
+    pub fn set_immediate_overlap(&self, window: Entity, enabled: bool) {
+        let Some(data) = self.surfaces.get(&window) else {
+            return;
+        };
+        // SAFETY: the guard and all native references stay inside this call.
+        if let Some(surface) = unsafe { data.surface.as_hal::<wgpu::hal::api::Metal>() } {
+            surface.set_immediate_overlap(enabled && data.configuration.desired_maximum_frame_latency == 2);
+        }
+    }
+
     fn remove(&mut self, window: &Entity) {
         self.surfaces.remove(window);
         self.configured_windows.remove(window);

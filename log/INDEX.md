@@ -1738,6 +1738,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G514](G0514.md) | 2026-12-25 | Bound Metal drawable waits for scaled SMAA without VSync |
 | [G513](G0513.md) | 2026-12-25 | Reuse sky lighting on Metal without an upscaler |
 | [G512](G0512.md) | 2026-12-25 | Measure fullscreen SMAA and MetalFX on Apple M4 at fixed half resolution |
 | [G510](G0510.md) | 2026-12-24 | Restore road contact and reflections under the Metal sampler limit and check five tracks |
