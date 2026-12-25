@@ -910,6 +910,32 @@ supplies its own scale. This is a defensive case: none of the 400
 local fixed pairs above demonstrated conflicting specular masks for
 one diffuse image within a library.
 
+### Broken sections run the same pixel programs (row 671)
+
+A tyre wall, an Armco section or a foam post breaks into rigid pieces and one
+bent section, which is skinned to the pieces' bodies (docs/DYNAMIC_PROPS_RESEARCH.md,
+"Port"). The bent section has its own shader group:
+
+| Bent section | Standing prop | Used by |
+|---|---|---|
+| `object_simple_skin.fx` | `object_simple.fx` | tyre walls of seven tracks, some Armco, Milan's cushions |
+| `object_barrier_skin.fx` | `object_barrier.fx` | Armco and tyre walls of twelve tracks |
+| `object_simple_night_emissive_skin.fx` | `object_simple_night_emissive.fx` | foam posts of nine tracks |
+
+In `shaderpack.pssg` each pair differs only in its vertex programs. The pixel
+programs of the main pass (mask 1) and of the cheap passes (16, 32) are
+byte-identical, with the same alpha test, blending and culling. So the original
+draws a prop in the same colours before and after a hit.
+
+The port admitted only the rigid names, and its pipeline refused skinned
+meshes. The bent section fell back to the engine's own material: a black tyre
+wall turned pale grey and flat. `mapped_ornament::rigid_family` now maps the
+three names, the pipeline accepts skinned meshes without a source tangent basis
+(no `_skin` group of the game has one), and the standing prop, its rigid pieces
+and its bent section take their vertex channels from one function,
+`dynamic_props::prepare_mesh`. Giving the section the channels alone, without
+the material, changes nothing (the experiment of F1798).
+
 ### Keeping cutout depth while correcting material coordinates
 
 The LOD0 lamps-off replay separates the RGB/material coordinates from

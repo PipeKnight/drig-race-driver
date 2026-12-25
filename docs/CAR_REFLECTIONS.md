@@ -832,3 +832,35 @@ Each view costs a fixed amount of render-schedule CPU, so the cost does not depe
 - As in 4.8, these runs are bound by render-thread CPU (row 452).
 
 **Platforms.** As 4.8: only where `original` reflections run (the discrete-GPU desktop default). Android and macOS default to `static`, which this change does not touch.
+
+### 4.10 The recesses without the layer (row 670)
+
+The overlay draws the original's whole car program, not only the mirror image.
+Where it is not drawn (the phone's look, `--car-reflections off`, the
+Performance test's `reflections`), the parts used to show their colour maps as
+they are. Those maps are nearly white in the engine bay, behind the bumpers and
+on the rims. The packed map darkens them, and it was read only by the overlay.
+
+`car_baked_shading.rs` applies the terms that do not depend on the light once,
+at load, to each colour map that has its own packed map (`lac_main.tga` and
+`lac_main_m1.tga`):
+
+- [O] the occlusion `1 + OcclusionMapScale * (green - 1)`;
+- [O] the metal gate `saturate((alpha - 0.3) * 8)`; [AUTHORED] its darkening
+  `saturate(n·v + falloff)` as the mean over what a viewer sees of a round part;
+- [O] the share `mix(FresnelMin, FresnelMax, t) * saturate(2 * alpha)` that the
+  reflection replaces; [AUTHORED] t = 0.15 and surroundings of 0.3 of a lit white.
+
+[AUTHORED] Body paint takes only the occlusion. It mostly mirrors the sky, which
+gives back about what the other two terms take away; with them the 350Z's roof
+turned olive.
+
+Both maps use the same UVs, and the program multiplies encoded values. One atlas
+holds the paint, the bare and the shiny metal, so each texel takes the terms of
+the material whose triangles cover it. Glass, lamps and materials without the
+program keep their texels. The sun's tint and highlight, the dust, the scratches
+and the mirror image stay out.
+
+The maps keep their size and format, so a frame costs nothing. On the phone only
+the levels that it uploads are computed. With the layer drawn the maps are left
+alone. `GRID_BAKED_CAR_SHADING=0` turns it off for comparisons.

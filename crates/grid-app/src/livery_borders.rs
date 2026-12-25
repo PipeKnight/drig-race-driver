@@ -70,14 +70,14 @@ fn is_body(key: &str) -> bool {
     crate::part_model(key).is_some() && key.ends_with("_main.tga")
 }
 
-struct Header {
-    size: (u32, u32),
-    levels: u32,
-    format: Format,
+pub(crate) struct Header {
+    pub(crate) size: (u32, u32),
+    pub(crate) levels: u32,
+    pub(crate) format: Format,
 }
 
 /// The classic DDS envelopes the car packages and `car_numbers` produce.
-fn header(dds: &[u8]) -> Option<Header> {
+pub(crate) fn header(dds: &[u8]) -> Option<Header> {
     let word = |i: usize| Some(u32::from_le_bytes(dds.get(i..i + 4)?.try_into().ok()?));
     let format = match (dds.get(84..88)?, word(80)?) {
         (b"DXT1", 4) => Format::Bc1,
@@ -96,7 +96,7 @@ fn header(dds: &[u8]) -> Option<Header> {
 
 /// The texels under the meshes' UV triangles, 255 or 0. `None` when the
 /// background cannot be told apart: no UVs, or a triangle over many tiles.
-fn coverage(meshes: &[&Mesh], (w, h): (u32, u32)) -> Option<Vec<u8>> {
+pub(crate) fn coverage(meshes: &[&Mesh], (w, h): (u32, u32)) -> Option<Vec<u8>> {
     let mut mask = vec![0; w as usize * h as usize];
     for mesh in meshes {
         let Some(VertexAttributeValues::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else {
@@ -358,7 +358,7 @@ fn to_565(c: [f32; 3]) -> u16 {
 
 /// One four-colour BC1 block (also BC3's colour half): end points along the
 /// colours' main axis, then one least-squares step.
-fn encode(texels: &[[u8; 3]; 16]) -> [u8; 8] {
+pub(crate) fn encode(texels: &[[u8; 3]; 16]) -> [u8; 8] {
     let colours = texels.map(|t| t.map(f32::from));
     if texels.iter().all(|t| *t == texels[0]) {
         return best(texels, colours[0], colours[0]).0;

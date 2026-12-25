@@ -1120,12 +1120,7 @@ pub(crate) fn append_entities(
             } else {
                 mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, source.normals.clone());
             }
-            if let Some(maps) = car.mapped_ornaments.get(&material) {
-                maps.prepare_mesh(source, &mut mesh);
-            }
-            if let Some(emissive) = car.object_emissive_materials.get(&material) {
-                emissive.prepare_mesh(source, &mut mesh);
-            }
+            dynamic_props::prepare_mesh(car, &material, source, &mut mesh);
             for placement in placements {
                 if let Some(b) = placement.breakable {
                     draw_count += 1;

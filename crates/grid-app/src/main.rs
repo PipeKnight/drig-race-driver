@@ -261,6 +261,7 @@ mod tree_cards;
 mod speech_sound;
 mod reverb_sound;
 mod voice_out;
+mod car_baked_shading;
 mod car_batch;
 mod car_lod;
 mod static_batch;
@@ -2607,6 +2608,9 @@ fn scene_app(
     )?;
     // After the last use of the liveries' shipped bytes (the masks compare them).
     livery_borders::apply(&mut car, reflection_masks.low_liveries_mut());
+    let layer_drawn = car_reflections_level != car_reflections::Level::Off
+        && !app.world().get_resource::<perf_test::PerfTest>().is_some_and(|test| test.active().reflections);
+    car_baked_shading::apply(&mut car, &field, layer_drawn);
     if let Some(live) = picture_live {
         app.insert_resource(live);
     }

@@ -77,6 +77,18 @@ pub(crate) fn draw_mesh(source: &mesh::Mesh<'_>, indices: Vec<u16>) -> Mesh {
     mesh
 }
 
+/// The vertex channels that `material`'s own lighting and emission read. The
+/// intact prop, its rigid pieces and its bent sections all pass through here,
+/// so that a hit changes the shape of a prop and not its look (row 671).
+pub(crate) fn prepare_mesh(car: &Car, material: &str, source: &mesh::Mesh<'_>, mesh: &mut Mesh) {
+    if let Some(maps) = car.mapped_ornaments.get(material) {
+        maps.prepare_mesh(source, mesh);
+    }
+    if let Some(emissive) = car.object_emissive_materials.get(material) {
+        emissive.prepare_mesh(source, mesh);
+    }
+}
+
 /// The source mesh and draw of a piece part's name (`PIECE` b/s/source/draw
 /// id). Pieces with the same source and indices have the same mesh
 /// ([`draw_mesh`]).
@@ -138,6 +150,7 @@ pub(crate) fn append_pieces(
                         continue;
                     };
                     let mut mesh = draw_mesh(source, source.indices.clone());
+                    prepare_mesh(car, &material, source, &mut mesh);
                     mesh.insert_attribute(
                         Mesh::ATTRIBUTE_JOINT_INDEX,
                         VertexAttributeValues::Uint16x4(bound.iter().map(|j| j.map(u16::from)).collect()),
@@ -193,9 +206,7 @@ pub(crate) fn append_pieces(
                 let matrix =
                     Mat4::from_cols_array(&scene::compose(&draw.transform, &breakable.placement));
                 let mut mesh = draw_mesh(source, draw.indices);
-                if let Some(maps) = car.mapped_ornaments.get(&material) {
-                    maps.prepare_mesh(source, &mut mesh);
-                }
+                prepare_mesh(car, &material, source, &mut mesh);
                 car.parts.push(Part {
                     name: format!("{PIECE}{b}/{s}/{}/{}", draw.source, String::from_utf8_lossy(draw.id)),
                     material,

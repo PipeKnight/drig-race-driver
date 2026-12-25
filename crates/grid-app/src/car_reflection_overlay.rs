@@ -143,6 +143,14 @@ const GENERAL_MAPS: [&str; 11] = [
     "wheel_tm_m1", "tread_tm_m1", "tread_tm_nm", "lights_m1", "lights_nm", "main_sc",
     "lights_on", "glass_m1", "tread_tm", "lights", "susp",
 ];
+
+impl GeneralMap {
+    /// The map's name after the car's.
+    pub(crate) fn suffix(self) -> &'static str {
+        GENERAL_MAPS[self as usize]
+    }
+}
+
 pub(crate) type GeneralBanks<T> = Vec<[[Option<T>; 2]; GENERAL_MAPS.len()]>;
 
 /// A tuned material's sun terms (0x9E7360 submits them from its record):
@@ -388,6 +396,21 @@ impl Controls {
             Some(SourceSurface::Disc) => Some(GeneralMap::LowDiscDiffuse),
             _ => None,
         }
+    }
+
+    /// What the program does to the colour map at every angle and in every
+    /// light, for `car_baked_shading`; `None` without a packed map.
+    pub(crate) fn baked(self, role: &str) -> Option<crate::car_baked_shading::Shade> {
+        let occlusion = self.paint?;
+        // Tyres, discs and the matte underbody have no metal term. Body paint
+        // mostly mirrors the sky, which gives back what the terms take away.
+        let metal = self.source_surface.is_none() && self.ordinary_source_finish(role);
+        let paint = self.lighting.filter(|_| metal);
+        Some(crate::car_baked_shading::Shade::new(
+            occlusion,
+            self.floors.x,
+            paint.map(|l| (l.metallic.z, self.min, self.max, self.colour.max_element())),
+        ))
     }
 
     /// From a shader instance's constants and, for a tuned material, its

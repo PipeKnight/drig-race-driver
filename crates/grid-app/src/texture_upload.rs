@@ -750,6 +750,22 @@ pub(crate) fn mip_skip() -> Option<&'static MipSkip> {
 static SKIPPED: AtomicU64 = AtomicU64::new(0);
 static SKIPPED_BYTES: AtomicU64 = AtomicU64::new(0);
 
+/// How many top levels a chain loses to `skip`.
+fn levels_to_skip(skip: &MipSkip, (w, h): (u32, u32), levels: u32, (bw, bh): (u32, u32)) -> u32 {
+    let mut n = skip.levels_for(w.max(h)).min(levels.saturating_sub(1));
+    while n > 0
+        && ((w.min(h) >> n) < MIP_SKIP_FLOOR || !(w >> n).is_multiple_of(bw) || !(h >> n).is_multiple_of(bh))
+    {
+        n -= 1;
+    }
+    n
+}
+
+/// The top levels of a block-compressed world texture that are never uploaded.
+pub(crate) fn skipped_levels(w: u32, h: u32, levels: u32) -> u32 {
+    mip_skip().map_or(0, |skip| levels_to_skip(skip, (w, h), levels, (4, 4)))
+}
+
 /// Drops the top mip levels that `skip` gives a single 2D image, as many as
 /// its chain, [`MIP_SKIP_FLOOR`] and whole blocks at the new size allow, when
 /// the GPU draws it (an image kept only in the main world is read by the CPU
@@ -767,13 +783,7 @@ fn skip_mips(image: &mut Image, skip: &MipSkip) -> usize {
     {
         return 0;
     }
-    let short = size.width.min(size.height);
-    let mut n = skip.levels_for(size.width.max(size.height)).min(desc.mip_level_count.saturating_sub(1));
-    while n > 0
-        && ((short >> n) < MIP_SKIP_FLOOR || !(size.width >> n).is_multiple_of(bw) || !(size.height >> n).is_multiple_of(bh))
-    {
-        n -= 1;
-    }
+    let n = levels_to_skip(skip, (size.width, size.height), desc.mip_level_count, (bw, bh));
     if n == 0 {
         return 0;
     }

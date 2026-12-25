@@ -91,6 +91,19 @@ pub(crate) struct Maps {
     specular: Option<String>,
 }
 
+/// The family whose pixel programs a group runs. The original draws a bent
+/// damage section (tyre wall, Armco, foam post) with a `_skin` group: its own
+/// vertex programs, the byte-identical pixel programs and states of the rigid
+/// family (shaderpack, docs/STATIC_OBJECT_MATERIALS.md "Broken sections").
+pub(crate) fn rigid_family(group: &[u8]) -> &[u8] {
+    match group {
+        b"object_simple_skin.fx" => b"object_simple.fx",
+        b"object_barrier_skin.fx" => b"object_barrier.fx",
+        b"object_simple_night_emissive_skin.fx" => b"object_simple_night_emissive.fx",
+        _ => group,
+    }
+}
+
 pub(crate) fn read_maps(tree: &pssg::Tree<'_>) -> grid_formats::Result<BTreeMap<String, Maps>> {
     let legacy_ao = crate::dev::var("GRID_MAPPED_ORNAMENT")
         .as_deref() == Ok("legacy-reflective-ao");
@@ -99,9 +112,10 @@ pub(crate) fn read_maps(tree: &pssg::Tree<'_>) -> grid_formats::Result<BTreeMap<
     let mut mapped: BTreeMap<_, Maps> = material::read_constants(tree)?
         .into_iter()
         .filter_map(|record| {
+            let group = rigid_family(record.group);
             // Both ambient passes use the saved addend, independently of reflective AO.
             if matches!(
-                record.group,
+                group,
                 b"object_simple_ambient.fx" | b"object_simple_ambient_instanced.fx"
             ) {
                 let [r, g, b] = record.values.get(b"EnvironmentColour".as_slice())?.as_slice() else {
@@ -113,15 +127,15 @@ pub(crate) fn read_maps(tree: &pssg::Tree<'_>) -> grid_formats::Result<BTreeMap<
                     Maps { cheap_ambient: Some(addend), ..Default::default() },
                 ));
             }
-            let night = record.group == b"object_simple_night_emissive.fx";
-            let mesh_coverage = record.group == b"object_simple_mesh.fx";
-            let barrier = record.group == b"object_barrier.fx";
-            let glass = !legacy_glass && record.group == b"glass_simple.fx";
-            let emissive_program = EmissiveProgram::for_group(record.group);
+            let night = group == b"object_simple_night_emissive.fx";
+            let mesh_coverage = group == b"object_simple_mesh.fx";
+            let barrier = group == b"object_barrier.fx";
+            let glass = !legacy_glass && group == b"glass_simple.fx";
+            let emissive_program = EmissiveProgram::for_group(group);
             let ripple = matches!(
-                record.group, b"object_emissive_ripple.fx" | b"object_emissive_ripple_instanced.fx"
+                group, b"object_emissive_ripple.fx" | b"object_emissive_ripple_instanced.fx"
             );
-            let mapped = match record.group {
+            let mapped = match group {
                 b"glass_simple.fx" if glass => false,
                 b"object_simple_mesh.fx" if mesh_coverage => false,
                 b"object_simple_dxt5nm.fx" | b"object_simple_dxt5nm_ao.fx" => true,
@@ -173,7 +187,7 @@ pub(crate) fn read_maps(tree: &pssg::Tree<'_>) -> grid_formats::Result<BTreeMap<
                 None
             };
             let packed_emissive_group = (ripple || emissive_program.is_some()).then(|| {
-                std::str::from_utf8(record.group)
+                std::str::from_utf8(group)
                     .expect("recognized ASCII source group")
                     .trim_end_matches(".fx")
                     .to_owned()
@@ -181,10 +195,10 @@ pub(crate) fn read_maps(tree: &pssg::Tree<'_>) -> grid_formats::Result<BTreeMap<
             Some((
                 record.shader,
                 Maps {
-                    plain_simple: matches!(record.group, b"object_simple.fx" | b"object_simple_ao.fx"),
-                    fixed_reflector: record.group == b"object_simple.fx" && environment != [0.; 3],
+                    plain_simple: matches!(group, b"object_simple.fx" | b"object_simple_ao.fx"),
+                    fixed_reflector: group == b"object_simple.fx" && environment != [0.; 3],
                     mapped,
-                    vehicle_ao: match record.group {
+                    vehicle_ao: match group {
                         b"object_simple.fx" | b"object_simple_ao.fx" => Some(GeometryKind::Plain),
                         b"object_simple_dxt5nm.fx" => Some(GeometryKind::Mapped),
                         _ => None,
@@ -803,19 +817,19 @@ impl MaterialExtension for MappedExtension {
                 .any(|def| matches!(def, ShaderDefVal::Bool(key, true) if key == name))
         };
         if !(has("VERTEX_POSITIONS") && has("VERTEX_NORMALS") && has("VERTEX_UVS_A"))
-            || [
-                "PREPASS_PIPELINE",
-                "SKINNED",
-                "MORPH_TARGETS",
-                "MESHLET_MESH_MATERIAL_PASS",
-            ]
-            .into_iter()
-            .any(has)
+            || ["PREPASS_PIPELINE", "MORPH_TARGETS", "MESHLET_MESH_MATERIAL_PASS"]
+                .into_iter()
+                .any(has)
         {
             return Ok(());
         }
         let has_basis =
             layout.0.contains(SOURCE_TANGENT.id) || layout.0.contains(SOURCE_BINORMAL.id);
+        // A skinned section uses the engine's bent normal. The source basis
+        // has its own vertex program, which does not bend.
+        if has_basis && has("SKINNED") {
+            return Ok(());
+        }
         if !has_basis {
             fragment
                 .shader_defs
@@ -1436,6 +1450,58 @@ pub(crate) fn attach(
         handles.len(),
         shared.supported,
     );
+}
+
+/// Row 671: a bent section keeps the look of the prop it came from. Its group
+/// has the rigid family's pixel programs, and no track has one that falls back
+/// to the engine's own material.
+#[cfg(test)]
+#[test]
+#[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+fn bent_sections_are_lit_like_their_props() {
+    let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+    let bytes = grid_formats::game_fs::read(root.join("shaderpack/shaderpack.pssg")).unwrap();
+    let pack = &pssg::read_tree(&bytes).unwrap();
+    let nodes = |name: &'static [u8]| (0..pack.nodes.len()).filter(move |&i| pack.name(i) == name);
+    let code = |program: &[u8]| {
+        let program = program.strip_prefix(b"#").unwrap();
+        let program = nodes(b"SHADERPROGRAM").find(|&i| pack.string(i, b"id").unwrap() == program).unwrap();
+        (0..pack.nodes.len())
+            .find(|&i| pack.nodes[i].data.is_some()
+                && pack.nodes[i].parent.and_then(|p| pack.nodes[p].parent) == Some(program))
+            .and_then(|i| pack.nodes[i].data).unwrap().to_vec()
+    };
+    let pixels = |group: &str| {
+        let group = nodes(b"SHADERGROUP").find(|&i| pack.string(i, b"id").unwrap() == group.as_bytes()).unwrap();
+        nodes(b"SHADERGROUPPASS").filter(|&i| pack.nodes[i].parent == Some(group)).map(|i| {
+            (pack.integer(i, b"passConfigMask").unwrap(), code(pack.string(i, b"fragmentProgram").unwrap()))
+        }).collect::<BTreeMap<_, _>>()
+    };
+    let families = ["object_simple", "object_barrier", "object_simple_night_emissive"];
+    for family in families {
+        let skin = format!("{family}_skin");
+        assert_eq!(rigid_family(format!("{skin}.fx").as_bytes()), format!("{family}.fx").as_bytes());
+        assert_eq!(pixels(&skin), pixels(family), "{skin}");
+    }
+    let mut sections = 0;
+    let folders = |dir: std::path::PathBuf| std::fs::read_dir(dir).unwrap()
+        .map(|entry| entry.unwrap().path()).filter(|path| path.is_dir()).collect::<Vec<_>>();
+    for track in folders(root.join("tracks")).into_iter().flat_map(folders) {
+        let Ok(bytes) = grid_formats::game_fs::read(track.join("objects.pssg")) else { continue };
+        let tree = pssg::read_tree(&bytes).unwrap();
+        let maps = read_maps(&tree).unwrap();
+        for record in material::read_constants(&tree).unwrap() {
+            if record.group.ends_with(b"_skin.fx") {
+                let name = format!("objects/{}", String::from_utf8_lossy(record.shader));
+                // A barrier that reflects has no port yet, standing or bent.
+                let reflects = record.group == b"object_barrier_skin.fx"
+                    && record.values[b"EnvironmentColour".as_slice()].iter().any(|v| *v != 0.);
+                assert!(reflects || maps.contains_key(&name), "{}: {name}", track.display());
+                sections += 1;
+            }
+        }
+    }
+    assert!(sections > 0);
 }
 
 #[cfg(test)]
