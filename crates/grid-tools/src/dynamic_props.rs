@@ -342,6 +342,20 @@ pub struct PropWorld {
     first_break: usize,
 }
 
+/// One collision shape of a body in the piece queries: (body, shape number).
+type ShapeKey = (usize, usize);
+
+/// The distance direction (world space) kept from the tick before for each
+/// pair with a piece, as [`crate::entity_geometry::PairDirections`] keeps a
+/// car's (the broadphase pair's +0x10, B39500): piece shapes against route
+/// boxes, against each other and against the cars. A pair whose bounds part
+/// drops out; a pair at rest (asleep) keeps its direction.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PieceDirections {
+    boxes: BTreeMap<ShapeKey, crate::entity_geometry::PairDirections>,
+    pairs: BTreeMap<(ShapeKey, ShapeKey), [f32; 4]>,
+}
+
 /// A piece's road cast (`PropWorld::depths`) is a function of its collider,
 /// its pose bits (+0x1D0..+0x210) and the static road chunks alone, so an
 /// asleep piece's cast is looked up instead of repeated every tick: by world
@@ -2704,6 +2718,7 @@ impl PropWorld {
         directions: &convex_distance::ContactSettings,
         remaining: usize,
         parallel: bool,
+        kept: &mut std::sync::Arc<PieceDirections>,
     ) -> Result<Vec<contact_groups::Contact>, Error> {
         let parts = self.parts();
         let exclusion = self.exclusion();
@@ -2721,6 +2736,10 @@ impl PropWorld {
         // One entry per collision shape (part index, shape, world pose): a
         // body with several shapes (0xB11520) collides through each, and its
         // own shapes never pair.
+        let last = kept.clone();
+        let last = &*last;
+        let keys: Vec<ShapeKey> =
+            parts.iter().flat_map(|p| (0..p.0.shapes.len()).map(move |s| (p.1, s))).collect();
         let shapes: Vec<(usize, &PieceShape, Matrix)> = (parts.iter().enumerate())
             .flat_map(|(k, p)| {
                 let pose = poses[k];
@@ -2779,26 +2798,41 @@ impl PropWorld {
             (0..cars.len()).map(|_| std::sync::OnceLock::new()).collect();
         let placed = &placed[..];
         // Shape `k`'s contacts with `room0` pool slots left before it.
-        let piece = |k: usize, room0: usize| -> Result<Vec<contact_groups::Contact>, Error> {
+        type Found = (
+            Vec<contact_groups::Contact>,
+            Option<crate::entity_geometry::PairDirections>,
+            Vec<((ShapeKey, ShapeKey), [f32; 4])>,
+        );
+        let piece = |k: usize, room0: usize| -> Result<Found, Error> {
             let (part, spec, pose) = shapes[k];
             let (_, piece_body, piece_token) = parts[part];
             let mut out = Vec::new();
+            let mut pairs = Vec::new();
+            let from = |a: ShapeKey, b: ShapeKey| last.pairs.get(&(a, b)).copied().unwrap_or_default();
             let query = convex_distance::ContactSettings {
                 margin: spec.shell,
                 directions: directions.directions,
             };
             let room = room0 - out.len();
             if room == 0 {
-                return Ok(out);
+                return Ok((out, None, pairs));
             }
             let fixed = bodies
                 .get(piece_body)
                 .is_some_and(|b| byte(b, COLLIDES_WITH_FIXED) != 0)
                 && !asleep(piece_body);
+            let mut boxes = last.boxes.get(&keys[k]).cloned().unwrap_or_default();
             let track_hits = if fixed {
-                track.body_contacts(spec.collider(), pose, &query, TRACK_CONTACTS, room, |code| {
-                    surfaces.sheet(code)
-                })?
+                let sheet = |code| surfaces.sheet(code);
+                track.body_contacts_cached(
+                    spec.collider(),
+                    pose,
+                    &query,
+                    TRACK_CONTACTS,
+                    room,
+                    sheet,
+                    Some(&mut boxes),
+                )?
             } else {
                 Vec::new()
             };
@@ -2882,44 +2916,78 @@ impl PropWorld {
                     matches!(s.collider(), convex_distance::Hull::Cylinder { .. })
                 };
                 let block = |s: &PieceShape, pose: &Matrix| s.block(pose);
+                let (this, other) = (keys[k], keys[j]);
                 let (hits, order) = if let (true, Some(shape @ RoundShape::Cylinder(_))) =
                     (cylinder(spec), other_spec.round_shape(&other_pose))
                 {
-                    let hits = round_contacts::pair_contacts(spec.collider(), pose, &shape, &query, capacity)?;
+                    let mut at = from(this, other);
+                    let hits = round_contacts::pair_contacts_cached(
+                        spec.collider(),
+                        pose,
+                        &shape,
+                        &query,
+                        capacity,
+                        &mut at,
+                    )?;
+                    pairs.push(((this, other), at));
                     (hits, false)
                 } else if let (true, Some(shape)) = (cylinder(spec), block(other_spec, &other_pose)) {
-                    let hits = box_contacts::contacts(spec.collider(), pose, &shape, &query, capacity)?;
+                    let mut at = from(this, other);
+                    let hits = box_contacts::contacts_cached(
+                        spec.collider(),
+                        pose,
+                        &shape,
+                        &query,
+                        capacity,
+                        &mut at,
+                    )?;
+                    pairs.push(((this, other), at));
                     (hits, false)
                 } else if let (Some(shape), true) = (block(spec, &pose), cylinder(other_spec)) {
                     let query = convex_distance::ContactSettings {
                         margin: other_spec.shell,
                         directions,
                     };
-                    let hits = box_contacts::contacts(
+                    let mut at = from(other, this);
+                    let hits = box_contacts::contacts_cached(
                         other_spec.collider(),
                         other_pose,
                         &shape,
                         &query,
                         capacity,
+                        &mut at,
                     )?;
+                    pairs.push(((other, this), at));
                     (hits, true)
                 } else if let Some(shape) = block(other_spec, &other_pose) {
                     // A piece against a box piece: AE8AD0 with the box as the
                     // static side and its B3D890 face, margins summed.
-                    let hits = box_contacts::contacts(spec.collider(), pose, &shape, &query, capacity)?;
+                    let mut at = from(this, other);
+                    let hits = box_contacts::contacts_cached(
+                        spec.collider(),
+                        pose,
+                        &shape,
+                        &query,
+                        capacity,
+                        &mut at,
+                    )?;
+                    pairs.push(((this, other), at));
                     (hits, false)
                 } else if let Some(shape) = block(spec, &pose) {
                     let query = convex_distance::ContactSettings {
                         margin: other_spec.shell,
                         directions,
                     };
-                    let hits = box_contacts::contacts(
+                    let mut at = from(other, this);
+                    let hits = box_contacts::contacts_cached(
                         other_spec.collider(),
                         other_pose,
                         &shape,
                         &query,
                         capacity,
+                        &mut at,
                     )?;
+                    pairs.push(((other, this), at));
                     (hits, true)
                 } else {
                     let margin = spec.shell.max(other_spec.shell);
@@ -2958,17 +3026,21 @@ impl PropWorld {
                     placed[c].get_or_init(|| car.geometry.placed(body)).clone()
                 };
                 let boxed = spec.block(&pose);
+                let pair = ((car.body, 0), keys[k]);
+                let mut at = from(pair.0, pair.1);
                 let hits = if let Some(shape) = &round {
                     if capacity == 0 {
                         Vec::new()
                     } else {
-                        let at = place(placed)?;
+                        let place_at = place(placed)?;
                         let bounds = match round_bounds {
                             Some(bounds) => bounds,
                             None => *round_bounds
                                 .insert(crate::body_geometry::BodyGeometry::round_bounds(shape)?),
                         };
-                        car.geometry.car_contacts_round_within(&at, shape, &bounds, capacity)?
+                        let hits = car.geometry.car_contacts_round_within(&place_at, shape, &bounds, capacity, &mut at)?;
+                        pairs.push((pair, at));
+                        hits
                     }
                 } else if let Some(shape) = &boxed {
                     // A car against a box piece: AE8AD0 with the box as the
@@ -2977,9 +3049,11 @@ impl PropWorld {
                     if capacity == 0 {
                         Vec::new()
                     } else {
-                        let at = place(placed)?;
+                        let place_at = place(placed)?;
                         let bounds = spec.collider().world_bounds(pose, spec.shell)?;
-                        car.geometry.car_contacts_box_within(&at, shape, &bounds, capacity)?
+                        let hits = car.geometry.car_contacts_box_within(&place_at, shape, &bounds, capacity, &mut at)?;
+                        pairs.push((pair, at));
+                        hits
                     }
                 } else if spec.triangles.is_empty() || spec.triangles.len() > 4096 || capacity == 0 {
                     Vec::new()
@@ -3008,18 +3082,32 @@ impl PropWorld {
                     ));
                 }
             }
-            Ok(out)
+            Ok((out, fixed.then_some(boxes), pairs))
+        };
+        // The directions of this collection; pairs at rest keep theirs.
+        let mut next = PieceDirections::default();
+        let resting = |key: ShapeKey| asleep(key.0);
+        next.boxes.extend(last.boxes.iter().filter(|e| resting(*e.0)).map(|(k, v)| (*k, v.clone())));
+        next.pairs.extend(last.pairs.iter().filter(|(k, _)| resting(k.0) && resting(k.1)).map(|(k, v)| (*k, *v)));
+        let mut keep = |k: usize, boxes: Option<_>, pairs: Vec<_>| {
+            if let Some(boxes) = boxes {
+                next.boxes.insert(keys[k], boxes);
+            }
+            next.pairs.extend(pairs.into_iter().filter(|p: &(_, [f32; 4])| p.1 != [0.; 4]));
         };
         if parallel && shapes.len() >= PARALLEL_PIECES && crate::parallel::threads() > 1 {
             let lists = crate::parallel::map(shapes.len(), true, |k| piece(k, remaining));
             let total = lists
                 .iter()
-                .try_fold(0usize, |n, l| l.as_ref().ok().map(|l| n + l.len()));
+                .try_fold(0usize, |n, l| l.as_ref().ok().map(|l| n + l.0.len()));
             if total.is_some_and(|n| n + POOL_SLACK <= remaining) {
                 let mut out = Vec::with_capacity(total.unwrap_or(0));
-                for list in lists {
-                    out.extend(list?);
+                for (k, list) in lists.into_iter().enumerate() {
+                    let (list, boxes, pairs) = list?;
+                    out.extend(list);
+                    keep(k, boxes, pairs);
                 }
+                *kept = std::sync::Arc::new(next);
                 return Ok(out);
             }
         }
@@ -3029,8 +3117,11 @@ impl PropWorld {
             if room0 == 0 {
                 break;
             }
-            out.extend(piece(k, room0)?);
+            let (list, boxes, pairs) = piece(k, room0)?;
+            out.extend(list);
+            keep(k, boxes, pairs);
         }
+        *kept = std::sync::Arc::new(next);
         Ok(out)
     }
 

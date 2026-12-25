@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1820](F1820.md) | 2026-12-25 | Loose pieces keep their contact directions; tyre stacks against the original |
 | [F1819](F1819.md) | 2026-12-25 | Anti-aliasing benchmark names the programs that disturb it |
 | [F1818](F1818.md) | 2026-12-25 | Benchmark tool for anti-aliasing modes on Windows and macOS |
 | [F1817](F1817.md) | 2026-12-25 | The soak presses Reset Vehicle at random moments |

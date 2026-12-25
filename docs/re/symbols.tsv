@@ -899,6 +899,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004D3A70	fe_trigger_camera_shake	func	not ported	docs/RACE_HUD.md:1066	F1379	[D]		Front-end trigger `camera_shake`
 0x004D4C50	free_race_minutes	func	not ported	docs/LE_MANS.md	F1369	[V]		getter of free_race_times.minutes by the option id
 0x004D4F40	free_race_start	func	crates/grid-app/src/event_menu.rs grid-app::event_menu::le_mans_drive	docs/LE_MANS.md	F1369	[V]		free race start: reads the chosen minutes (0x4D4C50) and calls 0x67B790
+0x004D50B0	race_day_car_open	func	not ported	docs/EVENT_MENU.md		[V]		rank <= licence of the region or of International (0x639150), or bonus all_race_day, own car, bonus car
 0x004D5420		func	not ported	docs/FLASHBACK.md:50		[D]		options 0x4D5420 and a career state 0x58ABC0) [D]:
 0x004D5730	results_driver_flag_file_string	func	not ported	docs/RACE_HUD.md:1154	F1080	[D]		localizes `first_name_string_id` and `surname_string_id`. `0x4D5730` resolves
 0x004D6300	is_team_mate	func	crates/grid-tools/src/career/state.rs:759 grid-tools::career::state::leaderboard_hire	docs/CAREER_RESEARCH.md:499	F1134	[V]		mate (0x4D6300) and before the team takes a team mate (0x4DBE90;
@@ -960,6 +961,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004E6DF0	career_apply_slot_to_livery_editor	func	not ported	docs/CAREER_SCREEN.md:243	F808	[V]		Not ported: the logo variant per slot (root +0x4A4, clamped to the sponsor's `num_logos` by 0x4CB560), the logos on the car (0x4E6DF0 hands each slot to `Liv...
 0x004E6EE0	career_place_in_slot	func	crates/grid-tools/src/career/state.rs:856 grid-tools::career::state::place_in_slot	docs/CAREER_SCREEN.md:239	F808	[V]	place_in_slot	Places a received offer in designer slot `slot` (0x4E6EE0): the
 0x004E86D0	reset_loading_event	func	not ported	docs/FRONT_END_FLOW.md	F1442	[D]		clears the loading-event record at game+0xA0 (+0xC = 7, +0x10 teammate flag)
+0x004E9950	race_day_discipline_list	func	not ported	docs/EVENT_MENU.md		[V]		free_race_discipline rows by sort_order
+0x004E9B80	race_day_car_list	func	not ported	docs/EVENT_MENU.md		[V]		free_race_restrictions rows of a discipline, gated by 0x4D50B0 and count_towards_achievement
 0x004EA3B0	race_day_player_liveries	func	crates/grid-app/src/event_menu.rs	docs/EVENT_MENU.md	F1281	[D]		Builds the player combo in resident vehicle_livery order, with vehicle/discipline and custom-team gates.
 0x004EA770	fact_slots_init	func	crates/grid-app/src/loading_stats.rs:40 grid-app::loading_stats::Slot	docs/FRONT_END_FLOW.md:283	F821	[V]	SLOTS Slot loading_stats_Slot	Which facts [D 0x4EA770, 0x4EF1A0, 0x4E4ED0, 0x4D6D40]: the 38 slots of
 0x004EC080	fill_loading_driver_standings	func	not ported	docs/FRONT_END_FLOW.md	F1442	[D]		driver standings for the loading page; ORs is_team_mate (0x4D6300) into loading-event +0x10
@@ -1102,6 +1105,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00542560	post_race_stats_enter	func	crates/grid-app/src/post_race.rs:1227 grid-app::post_race ; crates/grid-app/src/results_art.rs:151 grid-app::results_art (in def)	docs/RACE_HUD.md:959	F826	[D]		two stats or more (ScreenPostRaceStats +0x1CA, 0x542560 [D]); the
 0x005426F0	on_stats_time	func	crates/grid-app/src/post_race.rs:507 grid-app::post_race::on_stats_time ; crates/grid-app/src/results_art.rs:2741 grid-app::results_art	docs/RACE_HUD.md:968 ; docs/FIDELITY_BACKLOG.md:230	F1094 F826	[V]		results (ScreenPostRaceStats 0x5426F0 sends `per_set_pause` after
 0x00542A00		func	crates/grid-app/src/replay.rs:287 grid-app::replay	docs/FLASHBACK.md:89	F366	[D]		not a function entry in the master analysis; 0x542A00: 0x937150 and 0x4CAD80).
+0x005433A0	IBVehicleCombo::refresh	func	not ported	docs/EVENT_MENU.md		[V]		vtable slot +0x84, calls 0x4E9B80
 0x00543640	IBLiveryCombo::refresh	func	crates/grid-app/src/event_menu.rs	docs/EVENT_MENU.md	F1281	[D]		Vtable 0xCD5090+0x84 calls 0x4EA3B0 for the selected vehicle and discipline.
 0x00546ED0	rank_hire	func	crates/grid-app/src/career_screen.rs:1985 grid-app::career_screen::rank_hire ; crates/grid-tools/src/career/state.rs:755 grid-tools::career::state::leaderboard_hire	docs/CAREER_RESEARCH.md:499 ; docs/CAREER_SCREEN.md:203 ; docs/FIDELITY_BACKLOG.md:120	F1134	[V]	leaderboard_hire	not a function entry in the master analysis; Driver Rankings' button4, 0x546ED0): the drivers on show from row
 0x00547050	rejection_line	func	crates/grid-tools/src/career/state.rs:793 grid-tools::career::state::rejection_line	docs/CAREER_RESEARCH.md:503 ; docs/LEFTOVER_AUDIT_2026-12-02.md:85	F1134	[V]		not a function entry in the master analysis; 0x547050) [V]: 1 once every licence is held (0x4DA670: countdown 0),
@@ -1113,10 +1117,12 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0054E430	results_screen_slot33	func	not ported	docs/RACE_HUD.md	F1442	[D]		shared slot 33 of every ScreenPostRaceResults subclass
 0x0054E580	sponsor_update_page_fill	func	crates/grid-app/src/career_screen.rs LoadingStandings::sponsors	docs/FRONT_END_FLOW.md	F1705	[D]		sponsor verdict page: logo, reward or Failed, tick or cross, total
 0x00550E00	results_screen_enter	func	not ported	docs/RACE_HUD.md:1095				Generic Results controls.** Native enter `0x550E00` calls `0x54DD70`
+0x005528C0	race_day_drop_empty_disciplines	func	not ported	docs/EVENT_MENU.md		[V]		removes disciplines whose car list is empty
 0x00553D40		func	not ported	docs/COCKPIT.md:17		[D]		`<mirrors enabled>` is never read: only the options menu (0x553D40) refers to the category. So the mirror is built and rendered at every preset, "off" includ...
 0x005552B0	post_race_stats_load	func	not ported	docs/RACE_HUD.md:959	F826			0xCD3078; load 0x5552B0, enter 0x542560, exit 0x51D820, message handler 0x5426F0, trigger handler
 0x005554F0		func	not ported	docs/CAREER_RESEARCH.md:232				Bank screen** `ScreenRewardsBankAccount` (factory near 0x571400, constructor 0x5554F0, vtable
 0x00555620		func	crates/grid-app/src/career_screen.rs:1227 grid-app::career_screen (in payout_text)	docs/CAREER_RESEARCH.md:233 ; docs/CAREER_SCREEN.md:143	F494	[V]		The bank screen's rows (0x555620) [V]: prize, sponsorship, team
+0x00556B70	IBDisciplineCombo::refresh	func	not ported	docs/EVENT_MENU.md		[V]		vtable slot +0x84, calls 0x4E9950 and 0x5528C0
 0x00559FA0	release_counted_reference	func	not ported	docs/RACE_HUD.md:1001	F1032	[V]		`release_counted_reference` (0x559FA0) is an atomic reference release rather than a slide dispatch.
 0x0055A040	build_race_intro_distance_message	func	not ported	docs/FRONT_END_FLOW.md:457		[D]		The cue payload constructor (`0x55A040`) receives the same camera path with the
 0x0055F930	return_false_stub	func	not ported	docs/FLASHBACK.md §2.1	F1443	[D]		shared xor al,al; ret: base race class 0xCE9320 vfunc +0x7C

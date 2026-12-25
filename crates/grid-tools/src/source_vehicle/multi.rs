@@ -49,6 +49,8 @@ pub struct MultiRuntime {
     prop_slots: Vec<(usize, usize)>,
     /// Opt-in breakable route props; pieces are bodies after the cars.
     props: Option<crate::dynamic_props::PropWorld>,
+    /// The kept contact directions of the pairs with a piece.
+    piece_directions: std::sync::Arc<crate::dynamic_props::PieceDirections>,
     /// Parking around the player (on in the game; tests measuring a pile
     /// near the player switch it off).
     parking: bool,
@@ -556,6 +558,7 @@ impl MultiRuntime {
             body_counts: vec![0; n],
             prop_slots: Vec::new(),
             props: None,
+            piece_directions: Default::default(),
             parking: true,
             panel_tipping: Default::default(),
             retired: vec![None; n],
@@ -859,6 +862,7 @@ impl MultiRuntime {
     }
 
     pub fn reset(&mut self) {
+        self.piece_directions = Default::default();
         for car in &mut self.cars {
             car.reset();
         }
@@ -1278,6 +1282,7 @@ impl MultiRuntime {
         let mut provider_calls = 0;
         // Each car's prop pair directions, updated by every collection.
         let mut directions: Vec<_> = cars.iter().map(|c| c.pair_directions.clone()).collect();
+        let mut piece_directions = self.piece_directions.clone();
         let mut provider = |bodies: &mut [contact_groups::Body], remaining: usize| {
             let provider_started = crate::perf::enabled().then(std::time::Instant::now);
             // A second call collects again after a wake (B184F0); the
@@ -1528,6 +1533,7 @@ impl MultiRuntime {
                     geometry[0].query(),
                     remaining - out.len(),
                     parallel,
+                    &mut piece_directions,
                 )?;
                 piece_contacts = more.len();
                 out.extend(more);
@@ -1802,6 +1808,7 @@ impl MultiRuntime {
         for (car, cached) in self.cars.iter_mut().zip(directions) {
             car.pair_directions = cached;
         }
+        self.piece_directions = piece_directions;
         let pool_before = self.world.groups.contacts.len();
         self.world = world;
         self.ticks += 1;

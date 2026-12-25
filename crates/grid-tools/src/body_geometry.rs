@@ -456,7 +456,7 @@ impl BodyGeometry {
         if capacity == 0 {
             return Ok(Vec::new());
         }
-        self.car_contacts_round_within(placed, shape, &Self::round_bounds(shape)?, capacity)
+        self.car_contacts_round_within(placed, shape, &Self::round_bounds(shape)?, capacity, &mut [0.; 4])
     }
 
     /// The world bounds of a round shape (its hull at its pose with its
@@ -491,6 +491,7 @@ impl BodyGeometry {
         shape: &grid_world::round_contacts::RoundShape,
         other: &[[f32; 4]; 2],
         capacity: usize,
+        direction: &mut [f32; 4],
     ) -> Result<Vec<grid_world::contact_manifold::Contact>, Error> {
         if capacity == 0 {
             return Ok(Vec::new());
@@ -499,12 +500,13 @@ impl BodyGeometry {
         if (0..3).any(|j| car[0][j] > other[1][j] || car[1][j] < other[0][j]) {
             return Ok(Vec::new());
         }
-        grid_world::round_contacts::contacts(
+        grid_world::round_contacts::contacts_cached(
             self.shape.mesh(),
             matrix,
             shape,
             &self.query,
             capacity.min(grid_world::MAX_CONTACTS_PER_COLLISION),
+            direction,
         )
     }
 
@@ -517,6 +519,7 @@ impl BodyGeometry {
         shape: &grid_world::box_contacts::BoxShape,
         other: &[[f32; 4]; 2],
         capacity: usize,
+        direction: &mut [f32; 4],
     ) -> Result<Vec<grid_world::contact_manifold::Contact>, Error> {
         if capacity == 0 {
             return Ok(Vec::new());
@@ -525,12 +528,13 @@ impl BodyGeometry {
         if (0..3).any(|j| car[0][j] > other[1][j] || car[1][j] < other[0][j]) {
             return Ok(Vec::new());
         }
-        grid_world::box_contacts::contacts(
+        grid_world::box_contacts::contacts_cached(
             self.shape.mesh(),
             matrix,
             shape,
             &self.query,
             capacity.min(16),
+            direction,
         )
     }
 

@@ -92,6 +92,8 @@ pub struct Runtime {
     /// The body's cached direction with each route prop box it overlaps
     /// (the broadphase pairs' +0x10, `entity_geometry::PairDirections`).
     pub(crate) pair_directions: crate::entity_geometry::PairDirections,
+    /// The same for the pairs with a prop piece or a lost part.
+    piece_directions: std::sync::Arc<crate::dynamic_props::PieceDirections>,
     /// `collision_main` bounds of the car's `.ned` (description extents).
     hull: car_collision::Bounds,
     /// The car's NED loose-part levels; the wheel rule changes driving.
@@ -875,6 +877,7 @@ impl Runtime {
             ai_packet: None,
             props: None,
             pair_directions: Default::default(),
+            piece_directions: Default::default(),
             hull: shape.bounds,
             loose_parts,
             wheel_nodes: None,
@@ -1216,6 +1219,7 @@ impl Runtime {
         };
         // Updated by every contact collection of this tick; kept on success.
         let directions = std::cell::RefCell::new(self.pair_directions.clone());
+        let piece_directions = std::cell::RefCell::new(self.piece_directions.clone());
         let output = match geometry {
             Some(Geometry::Deforming(geometry)) => {
                 let resource = std::cell::RefCell::new(geometry.clone());
@@ -1278,6 +1282,7 @@ impl Runtime {
                         remaining,
                         &mut recorded,
                         &mut directions.borrow_mut(),
+                        &mut piece_directions.borrow_mut(),
                     )?;
                     body_contacts = contacts.len();
                     Ok(contacts)
@@ -1339,6 +1344,7 @@ impl Runtime {
                         remaining,
                         &mut recorded,
                         &mut directions.borrow_mut(),
+                        &mut piece_directions.borrow_mut(),
                     )?;
                     body_contacts = contacts.len();
                     Ok(contacts)
@@ -1401,6 +1407,7 @@ impl Runtime {
         }
         self.last_active_contacts = output.active_contacts;
         self.pair_directions = directions.into_inner();
+        self.piece_directions = piece_directions.into_inner();
         self.state = state;
         if let Some(registration) = next_registration {
             self.deformation_registration = Some(registration);
@@ -1766,6 +1773,7 @@ impl Runtime {
         }
         self.cache = self.initial_cache;
         self.pair_directions = Default::default();
+        self.piece_directions = Default::default();
         self.ticks = 0;
         self.dirt = self.start_dirt;
         self.last_body_contacts = 0;
@@ -2061,6 +2069,7 @@ impl Runtime {
         remaining: usize,
         recorded: &mut Vec<(usize, crate::dynamic_props::PropContact)>,
         directions: &mut crate::entity_geometry::PairDirections,
+        piece_directions: &mut std::sync::Arc<crate::dynamic_props::PieceDirections>,
     ) -> Result<Vec<grid_world::contact_groups::Contact>, Error> {
         let Some(props) = &self.props else {
             return Ok(geometry
@@ -2108,6 +2117,7 @@ impl Runtime {
                 geometry.query(),
                 remaining - out.len(),
                 true,
+                piece_directions,
             )?;
             out.extend(more);
         }

@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1820](log/F1820.md) | 2026-12-25 | Loose pieces keep their contact directions; tyre stacks against the original |
 | [F1819](log/F1819.md) | 2026-12-25 | Anti-aliasing benchmark names the programs that disturb it |
 | [F1818](log/F1818.md) | 2026-12-25 | Benchmark tool for anti-aliasing modes on Windows and macOS |
 | [F1817](log/F1817.md) | 2026-12-25 | The soak presses Reset Vehicle at random moments |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1763](log/F1763.md) | 2026-12-24 | A brake spin ends like the original's: driver and car checked against the recordings |
 | [F1762](log/F1762.md) | 2026-12-24 | Alongside spells: rounding flicker, and a stand-in player who keeps up |
 | [F1761](log/F1761.md) | 2026-12-24 | Replayed drivers sit in their cars |
-| [F1760](log/F1760.md) | 2026-12-24 | Pro Touge leg boards from a settings file and Save and Exit between the runs |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

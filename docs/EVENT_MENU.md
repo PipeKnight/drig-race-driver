@@ -59,6 +59,26 @@ promise that every AI entrant finishes.
 - A route or car whose folder is missing is left out. On the phone's data subset that leaves Race and Time Trial at Donington with the Lacetti. That subset has no `database/`, so the series and drift disciplines are absent, and venue and layout names fall back to folder names (AUTHORED).
 - AUTHORED rows: Opponents (the original fills the grid from the pool), Direction (the original draws the direction, [Touge](TOUGE.md)) and the lap range 1–10 (the original's lap choices are not decoded). The Direction preference survives the race. Random draws once at launch, so a restart keeps the actual direction. The preview waits for a fixed choice before showing a direction-specific best.
 
+### Which cars and classes the original opens
+
+[V], static. The discipline list (`0x556B70` → `0x4E9950`) takes every
+`free_race_discipline` row in `sort_order`; `0x5528C0` then drops each
+discipline whose car list is empty. The car list (`0x5433A0` → `0x4E9B80`)
+goes through the `free_race_restrictions` rows of the discipline and keeps a
+car when both of these hold:
+
+- `0x4D50B0` opens it: `career_rank_id` is at or below the player's licence in
+  `career_region_id`, or at or below the International licence. `0x639150`
+  never returns less than Rookie, so every rank 1 car is open in a new
+  profile, whatever its region. The bonus `all_race_day` opens everything, and
+  so does a car of the player's own or one unlocked by a bonus code.
+- `count_towards_achievement` is set (not asked in `Le_Mans` and
+  `le_mans_series`).
+
+So a new profile has no Prototype, GT1, GT2 or Prestige: all their rows have
+rank 2 or 3.
+DRIG offers all of them.
+
 ### Player liveries
 
 `IBLiveryCombo` (`0x543640` → `0x4EA3B0`) reads `vehicle_livery` in
