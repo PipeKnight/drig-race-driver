@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1831](log/F1831.md) | 2026-12-25 | Rev counter shows the original's face for every car; the speed has three digits |
 | [F1830](log/F1830.md) | 2026-12-25 | Phone freezes: parts ruled out; Washington with GSR 2 |
 | [F1829](log/F1829.md) | 2026-12-24 | Menus in the original's metal letters: how the game draws them |
 | [F1828](log/F1828.md) | 2026-12-25 | Cloud archive of Shibuya, open-code, spatial-audio and AI-row recordings |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1774](log/F1774.md) | 2026-12-24 | The player's driver in a replay started from the cockpit |
 | [F1773](log/F1773.md) | 2026-12-24 | The pause menu's instant replay has sound |
 | [F1772](log/F1772.md) | 2026-12-24 | Release walk of the menus: a page when GRID is not found, race help and window title |
-| [F1771](log/F1771.md) | 2026-12-24 | Race HUD size and margins for the player |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

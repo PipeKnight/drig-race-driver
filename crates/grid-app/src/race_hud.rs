@@ -1242,6 +1242,11 @@ mod tests {
         assert_eq!(dial(rad(1000.), rad(7800.)).scale, 10000.);
         assert_eq!(dial(rad(1000.), rad(15000.)).scale, 12000.);
         assert_eq!(dial(0., 0.).rpm, 0.);
+        // The faces in pictures of the original: Lamborghini Murcielago,
+        // Toyota Supra, Nissan Skyline, Chevrolet Lacetti, Spyker C8.
+        for (limit, face) in [(6800., 8000.), (7500., 10000.), (8000., 10000.), (8500., 10000.), (8700., 10000.)] {
+            assert_eq!(dial(0., rad(limit)).scale, face, "{limit}");
+        }
     }
 
     #[test]

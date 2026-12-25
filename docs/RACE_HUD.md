@@ -277,8 +277,8 @@ the repository. Private evidence: worktree `local/race-hud-look/` (`dial2-tree.t
 - Shaders (`osd.wgsl`) and text: as the original computes them, section 6.8. For contrast over sky,
   generated glyph meshes get a dark edge (AUTHORED): four offset instances under the face in the
   same sorted draw. Offsets use the current target size, not the glyph's distance from the camera.
-- Values to times [I]: speed and odometer digits at digit/6 s (the atlas steps), leading speed zeros
-  hidden (AUTHORED), seven odometer drums with tenths on the red one; the needle at rpm/scale of its
+- Values to times [I]: speed and odometer digits at digit/6 s (the atlas steps), three speed digits
+  with leading zeros [O], seven odometer drums with tenths on the red one; the needle at rpm/scale of its
   240 degree sweep; the red zone from the rev limit (section 6.8);
   pedals over `start`.
 - Shown: lap group (LAP n / total, RACE, LAP, BEST, PB pill after a new best), position number,
@@ -1424,7 +1424,9 @@ compute on the stored (sRGB) values, without decoding:
 - **Dial scale and red zone** (0x8EE2B0, 0x8EFEF0). The face is the range (8000, 10000 or 12000)
   nearest to the rev limit + 2000. `redzone` is sought to 2 (1 − limit / range) + 0.1; its `Ramp`
   runs linearly from 0 to 1 and `dial_redzone`'s green over 135 degrees from 12 o'clock, so the red
-  starts at the car's rev limit. The port used to pick the smallest range above the limit and to
+  starts at the car's rev limit. The ranges `12`, `10` and `8` of `outer_face` each end at their own
+  face (scrollY 0, 1/3 and 2/3) [V], and the original plays the range to its end; the port held the
+  start and so showed the next larger face until 25 December 2026. The port used to pick the smallest range above the limit and to
   mark its last 2000 rpm.
 - **Shift and gear lights** (0x8F06F5, 0x8F0745). `light_gear` and `light_revs` are sought to the end
   when on and to the start when off. The port used to play their `off` range, which runs from the

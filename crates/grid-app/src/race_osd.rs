@@ -32,14 +32,11 @@ pub fn aspect_range(aspect: f32) -> String {
     format!("{aspect:1.2}").chars().take(3).collect()
 }
 
-/// Digits of `value` right-aligned in `places` (leading zeros blank).
-pub fn digits(value: u32, places: usize) -> Vec<Option<u32>> {
-    let s = value.to_string();
-    let s = if s.len() > places { "9".repeat(places) } else { s };
-    let pad = places - s.len();
-    (0..places)
-        .map(|i| (i >= pad).then(|| s.as_bytes()[i - pad] as u32 - u32::from(b'0')))
-        .collect()
+/// The speedometer's digits, with leading zeros: the original shows "000" at
+/// rest and "062" at 62 mph [O].
+pub fn digits(value: u32) -> [u32; 3] {
+    let v = value.min(999);
+    [v / 100, v / 10 % 10, v % 10]
 }
 
 /// Needle blur (0x69CFC0 [D]): a smoothed needle value follows the needle
@@ -612,10 +609,14 @@ fn dial(view: &HudView, osd: &mut Osd, driver: &mut Driver, dt: f32) {
     let Some(g) = view.gauge else {
         return;
     };
-    // Face for the display range, needle over the 240 degree sweep.
+    // Face for the display range, needle over the 240 degree sweep. The
+    // original plays the face's range (0x8EFEF0): the dial has scrolled to
+    // the face at the range's end, and still shows the larger one at its start.
     if driver.faces != Some(g.scale) {
         let face = format!("{}", (g.scale / 1000.).round() as u32);
-        osd.hold("outer_face", &face);
+        if let Some(end) = osd.range_end("outer_face", &face) {
+            osd.seek("outer_face", end);
+        }
         driver.faces = Some(g.scale);
     }
     let sweep = osd.duration("needle");
@@ -634,12 +635,10 @@ fn dial(view: &HudView, osd: &mut Osd, driver: &mut Driver, dt: f32) {
             driver.lights[i] = Some(on);
         }
     }
-    // Gear digit, speed digits (leading zeros hidden), unit and odometer.
+    // Gear digit, speed digits, unit and odometer.
     osd.hold("gear", if view.gear.len() == 1 { &view.gear } else { "9" });
-    for (i, d) in digits(view.speed.round().max(0.) as u32, 3).into_iter().enumerate() {
-        let anim = format!("speedo_{}", i + 1);
-        osd.show(&anim, d.is_some());
-        osd.seek(&anim, d.unwrap_or(0) as f32 / 6.);
+    for (i, d) in digits(view.speed.round().max(0.) as u32).into_iter().enumerate() {
+        osd.seek(&format!("speedo_{}", i + 1), d as f32 / 6.);
     }
     if driver.mph != Some(view.mph) {
         osd.hold("mph_kmh", if view.mph { "mph" } else { "kmh" });
@@ -1098,11 +1097,11 @@ mod tests {
     }
 
     #[test]
-    fn speed_digits_blank_leading_zeros() {
-        assert_eq!(digits(7, 3), [None, None, Some(7)]);
-        assert_eq!(digits(145, 3), [Some(1), Some(4), Some(5)]);
-        assert_eq!(digits(0, 3), [None, None, Some(0)]);
-        assert_eq!(digits(1234, 3), [Some(9), Some(9), Some(9)]);
+    fn the_speed_has_three_digits() {
+        assert_eq!(digits(0), [0, 0, 0]);
+        assert_eq!(digits(62), [0, 6, 2]);
+        assert_eq!(digits(145), [1, 4, 5]);
+        assert_eq!(digits(1234), [9, 9, 9]);
     }
 
     #[test]

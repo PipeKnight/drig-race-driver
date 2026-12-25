@@ -1886,6 +1886,22 @@ mod tests {
         }
     }
 
+    /// The dial's texture holds the faces 12, 10 and 8 below each other. Each
+    /// range scrolls from the face before to its own, so a face is held at
+    /// its range's end (race_osd `dial`).
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT purchased source"]
+    fn the_original_dial_shows_a_face_at_the_end_of_its_range() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let bytes = grid_formats::game_fs::read(root.join("Osd/dial2.pssg")).unwrap();
+        let anims = osd::animations(&grid_formats::pssg::read_tree(&bytes).unwrap()).unwrap();
+        let a = anims.iter().find(|a| a.owner() == "outer_face").unwrap();
+        for (face, scroll) in [("12", 0.), ("10", 1. / 3.), ("8", 2. / 3.)] {
+            let at = a.channels[0].components[0].sample(a.range(face).unwrap().end);
+            assert!((at - scroll).abs() < 0.01, "{face}: {at}");
+        }
+    }
+
     /// The counters' chains exist in the original's scene and close up.
     #[test]
     #[ignore = "requires GRID_GAME_ROOT purchased source"]
