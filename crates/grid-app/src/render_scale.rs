@@ -680,6 +680,9 @@ pub enum Filter {
     /// Bilinear with a bounded high-pass, after a temporal upscaler (macOS).
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     TemporalSharpen,
+    /// The output of GSR 2, which holds square roots of the colours, with a
+    /// high-pass that leaves out single pixels.
+    Reconstructed,
     Gsr,
 }
 
@@ -687,7 +690,7 @@ impl Filter {
     /// The definition that selects it in `scene_upscale.wgsl`.
     fn upscale_def(self) -> Option<&'static str> {
         match self {
-            Self::Bilinear | Self::TemporalSharpen => None,
+            Self::Bilinear | Self::TemporalSharpen | Self::Reconstructed => None,
             Self::Gsr => Some("DRIG_UPSCALE_GSR"),
         }
     }
@@ -732,6 +735,11 @@ impl UiMaterial for SceneDisplay {
             if crate::dev::var("GRID_METALFX_SHARPEN").as_deref() != Ok("1") {
                 fragment.shader_defs.push("DRIG_TEMPORAL_SOFT".into());
             }
+        }
+        if key.bind_group_data == Filter::Reconstructed
+            && let Some(fragment) = &mut descriptor.fragment
+        {
+            fragment.shader_defs.push("DRIG_RECONSTRUCTED".into());
         }
         for target in descriptor.fragment.iter_mut().flat_map(|f| f.targets.iter_mut().flatten()) {
             target.blend = None;

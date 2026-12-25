@@ -217,6 +217,24 @@ Series `slabs` and `slabs2`, 23 December, Washington, 12 Vipers, 540 rows, defau
 - They do save draws on the phone too (15 direct opaque draws instead of 66), but the frame there waits for the GPU.
 - Since then a tile-based GPU keeps one bind group per material for these types. M points to about 1 ms more from the mapped ornaments; that is two runs, not three, so they stay as they are (row 621).
 
+### A second phone with a weak GPU
+
+The plan so far aims at one fast phone. A player's Mali-G68 phone (four GPU cores) gives the other end. Medians of 150 race seconds with v0.1.4, Donington, 12 cars, 1160×540, phone default look, thermal status 0:
+
+| Worker | Time per frame | Parts |
+|---|---:|---|
+| GPU | 80 ms | opaque 64, shadow maps 6.7, post 4.3, transparent 2.2, HUD 1.3, stretch 0.8 |
+| Main thread | 61 ms | 36 of it are 4 simulation steps of 9 ms |
+| Render thread | 37 ms of CPU time | `r_encode` 14.7, `r_submit` 10.4 |
+| **Frame** | **87 ms, 11.5 FPS** | between 7.8 and 14.6 FPS; no single freeze stands out |
+
+- **The race runs in slow motion.** At most 4 steps are run per frame, so below 15.6 FPS a second of play takes longer than a second. Here 46 of 62.5 steps were run, 73 % of the real speed.
+- **It is mostly pixels.** After the race the opaque pass draws about a quarter of the objects and still costs 68 ms. On the Adreno 740 fewer rows gained little (row 202); a saving per pixel counts for much more here.
+- The first start took 91 s from the choice of the race to the first step, 60 s of it the warm-up of 179 pipelines. No cache existed yet; how fast its second start is, is not known.
+- **First goal here: 20 FPS and full game speed.** That needs a frame of at most 50 ms: 30 ms less on the GPU and 11 ms less on the main thread.
+
+One phone and one race: the figures say where to look, not what other Mali phones do.
+
 ## 3. What the look costs
 
 Measured in frame time against the phone default, which already contains the Type2 grade and the motion blur. Costs of parts do not add up exactly.
@@ -269,9 +287,23 @@ How it works here:
 
 Judged on matched desktop frames of the phone profile, two ticks a frame (tyre smoke at the Washington start, a car passing close on each track): no trails behind smoke, glass or cars; edges, lettering and road lines a little sharper; the blur as with bilinear. A fine dotted fringe is left on some car outlines, visible when looked at closely. Not looked at on the phone's own screen yet.
 
-The owner watched the recording on 23 December: GSR 2 looks better than bilinear, and a little more sharpness is wanted. GSR 2 has no sharpness parameter of its own, so that belongs into the final stretch, after the history is stored.
+The owner watched the recording on 23 December: GSR 2 looks better than bilinear, and a little more sharpness is wanted. On 25 December they compared 0, 100 and 200 % in motion and chose 100 %.
 
-Still open: that sharpening and its cost, where the 2 ms go, and savings that pay for them on Washington. It becomes the default once 30 FPS holds there with it. Two passes keep away from a jittered camera and were not needed in the tested profile: the lamp decals (`encoded_lamp_owner.rs`) and the crowd edge replay.
+**Sharpness.** GSR 2 has no such parameter of its own, so the final stretch does it, after the history is stored: the difference between the mean of the nearest pixels and of those 2.5 pixels away is added, less at strong edges and never past the brightness around the pixel. Single pixels do not count, because moving edges keep a pattern of them. It is on whenever GSR 2 is on.
+
+Series `gsr2s` (Washington, 12 Vipers, 540 rows, phone default look, build `185969a52`), three alternating runs each, thermal status 0:
+
+| Setup | FPS | Frame ms | GPU ms |
+|---|---|---:|---:|
+| Bilinear | 28.7 / 28.6 / 28.9 | 34.8 | 31.3 |
+| GSR 2 | 27.2 / 26.9 / 27.0 | 37.0 | 33.8 |
+| GSR 2, sharpness 100 % | 26.3 / 26.0 / 26.4 | 38.1 | 34.4 |
+| Cheaper history, no sharpness | 26.7 / 26.8 / 26.8 | 37.4 | 33.6 |
+| **Cheaper history, sharpness 100 %** (kept) | 26.9 / 26.7 / 27.2 | 37.1 | 33.8 |
+
+The cheaper history holds square roots in 10 bits instead of 16-bit floats and is read with one linear sample instead of five. In 62 matched moving desktop frames of Donington it keeps 2.5 % less detail (a second run of the same setup differs by 0.1 %); side by side the crops look the same.
+
+Still open: savings that pay for it on Washington. It becomes the default once 30 FPS holds there with it. Two passes keep away from a jittered camera and were not needed in the tested profile: the lamp decals (`encoded_lamp_owner.rs`) and the crowd edge replay.
 
 **Which GSR 2** (read in Qualcomm's public repository on 22 December, `sgsr/v2`). The licence is BSD 3-Clause, the same as the GSR 1 already in `LICENSES/`. There are three variants. The two-pass fragment one fits best:
 
@@ -290,7 +322,7 @@ These times are the vendor's, on a newer GPU at full clock. The fragment variant
 | The crowd edge replay on the phone | It redraws the opaque scene and costs about 22 GPU ms (`F` against `N`, and F1389) |
 | Lazy state tracking in wgpu (`GRID_WGPU_LAZY_TRANSIT`), fewer log lines | No gain in three runs each (`s2`, T and G) |
 | Thread pinning, ADPF hints, thermal governor, 120 Hz pacing, pre-rotation | Measured neutral, worse, or refused by the phone ([ANDROID_CPU.md](ANDROID_CPU.md) section 5, [ANDROID_GPU.md](ANDROID_GPU.md) section 10, row 153) |
-| The fast shadow filter | Saved about 4 GPU ms, but came with present stalls of about 0.4 s and was reverted (F997) |
+| The fast shadow filter (`fast`) | 41 instead of 33 FPS on Donington, 8.8 GPU ms less (25 December, three races each). But the present stalls of about 0.4 s that ended it in F997 are back, 13 in 569 s, and shadow edges of buildings turn into steps. Its half for the car's own shadow (`car_once`) gives 37 FPS and looks the same; that one is still being tested |
 | FSR 1 (EASU and RCAS) instead of the bilinear stretch | 2.5 GPU ms and 2.6 ms of frame in every run, and in still pictures hard to tell from bilinear (`s10`). The owner sees no fault in either bilinear or GSR 1, so the cheaper bilinear is the default and GSR 1 stays a switch |
 | Cheaper static car reflections: opponents only within 40 m, or no shadow look-up (row 525) | At most about 0.5 GPU ms and no faster frame (`s7`) |
 | Size cull of small objects | No gain once warm (F961) |

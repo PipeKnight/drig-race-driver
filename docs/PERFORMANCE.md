@@ -6095,7 +6095,8 @@ of every platform.
 
 ### Frame hitches (`frame_hitch`)
 
-Each main frame of 50 ms or more (`HITCH_NS`, at most 300 lines per run) prints one line
+Each main frame of 50 ms or more (`HITCH_NS`, at most 300 lines per run) that also takes 1.5 times
+as long as the usual frame before it prints one line
 (`frame_split.rs`):
 
 | field | meaning |

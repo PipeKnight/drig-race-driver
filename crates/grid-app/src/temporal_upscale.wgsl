@@ -10,8 +10,8 @@
 // linear here and the filter wants display-encoded values, so a square root
 // and a square stand in for the curve; the old colour is limited in brightness
 // and colour differences, not in red, green and blue; the colour kernel widens
-// with speed; the history is read with a Catmull-Rom filter; cars take their
-// motion from a box each.
+// with speed; the history holds square roots, so that 10 bits are enough, and
+// is read with one linear sample; cars take their motion from a box each.
 struct CarBox {
     clip_from_box: mat4x4<f32>,
     box_from_clip: mat4x4<f32>,
@@ -176,38 +176,16 @@ fn pane_motion(in: BoxVarying) -> @location(0) vec4<f32> {
 // Display-encoded brightness and two colour differences. The box that limits
 // the old colour is then narrow in colour beside a grey road, and a car that
 // just moved off a white line leaves no tint on it.
-fn enc(c: vec3<f32>) -> vec3<f32> {
-    let e = sqrt(max(c, vec3(0.0)));
+fn enc(c: vec3<f32>) -> vec3<f32> { return axes(sqrt(max(c, vec3(0.0)))); }
+
+fn axes(e: vec3<f32>) -> vec3<f32> {
     return vec3(dot(e, vec3(0.25, 0.5, 0.25)), 0.5 * (e.r - e.b), dot(e, vec3(-0.25, 0.5, -0.25)));
 }
 
+// The square root of the colour: what the history holds, in 10 bits.
 fn dec(c: vec3<f32>) -> vec3<f32> {
     let base = c.x - c.z;
-    let e = max(vec3(base + c.y, c.x + c.z, base - c.y), vec3(0.0));
-    return e * e;
-}
-
-// The history between texels, by the Catmull-Rom filter in five linear samples
-// (the four corners, the smallest weights, are left out). A linear lookup
-// softens the picture a little more in every frame that moves.
-fn history_at(uv: vec2<f32>, size: vec2<f32>) -> vec3<f32> {
-    let at = uv * size;
-    let base = floor(at - 0.5) + 0.5;
-    let f = at - base;
-    let w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
-    let w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
-    let w2 = f * (0.5 + f * (2.0 - 1.5 * f));
-    let w3 = f * f * (-0.5 + 0.5 * f);
-    let w12 = w1 + w2;
-    let p0 = (base - 1.0) / size;
-    let p12 = (base + w2 / w12) / size;
-    let p3 = (base + 2.0) / size;
-    var sum = vec4(textureSampleLevel(history, linear_sampler, p12, 0.0).rgb, 1.0) * w12.x * w12.y;
-    sum += vec4(textureSampleLevel(history, linear_sampler, vec2(p0.x, p12.y), 0.0).rgb, 1.0) * w0.x * w12.y;
-    sum += vec4(textureSampleLevel(history, linear_sampler, vec2(p3.x, p12.y), 0.0).rgb, 1.0) * w3.x * w12.y;
-    sum += vec4(textureSampleLevel(history, linear_sampler, vec2(p12.x, p0.y), 0.0).rgb, 1.0) * w12.x * w0.y;
-    sum += vec4(textureSampleLevel(history, linear_sampler, vec2(p12.x, p3.y), 0.0).rgb, 1.0) * w12.x * w3.y;
-    return sum.rgb / sum.w;
+    return max(vec3(base + c.y, c.x + c.z, base - c.y), vec3(0.0));
 }
 
 fn lanczos(base: f32) -> f32 {
@@ -228,7 +206,9 @@ fn resolve(in: Varying) -> @location(0) vec4<f32> {
     let mda = textureLoad(motion, texel, 0);
     let before = in.uv - mda.xy;
     let edge = mda.z;
-    let old = enc(history_at(saturate(before), out_size));
+    // One linear sample. A Catmull-Rom filter in five keeps 2.5 % more detail
+    // in motion, which nobody sees after the sharpening, and costs more time.
+    let old = axes(textureSampleLevel(history, linear_sampler, saturate(before), 0.0).rgb);
 
     let speed = length(2.0 * mda.xy * out_size);
     let kernel = 0.5 * mix(wide, max(1.0, 0.3 + 0.3 * wide), 0.25 * edge);

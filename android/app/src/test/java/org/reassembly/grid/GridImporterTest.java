@@ -193,6 +193,50 @@ public class GridImporterTest {
     }
 
     @Test
+    public void aLanguagePatchNeverStopsTheImport() throws Exception {
+        game.put("language/language_eng.lng", bytes("LNGT english"));
+        GridImporter.Manifest manifest = manifest("v1");
+        File picked = copyGame(temp.newFolder("picked"), false);
+        File language = new File(picked, "language/language_eng.lng");
+        byte[] patched = bytes("LNGT a longer text of a localisation patch");
+        Files.write(language.toPath(), patched);
+        File data = temp.newFolder("data");
+        assertTrue(GridImporter.check(GridImporter.locate(new FileTree(picked)), manifest).ok());
+        assertTrue(GridImporter.copy(GridImporter.locate(new FileTree(picked)), manifest, data, false,
+                NO_PROGRESS).isEmpty());
+        assertArrayEquals(patched, read(new File(data, "Grid/language/language_eng.lng")));
+        assertEquals(0, GridImporter.remainingBytes(data, manifest));
+
+        // Without the file at all.
+        assertTrue(language.delete());
+        assertTrue(GridImporter.check(GridImporter.locate(new FileTree(picked)), manifest).ok());
+        assertTrue(GridImporter.copy(GridImporter.locate(new FileTree(picked)), manifest,
+                temp.newFolder("other"), false, NO_PROGRESS).isEmpty());
+    }
+
+    @Test
+    public void aFileOfAnotherSizeIsUsedOnlyWhenAccepted() throws Exception {
+        String route = "tracks/europe/donington/route_0/route.xml";
+        GridImporter.Manifest manifest = manifest("v1");
+        File picked = copyGame(temp.newFolder("picked"), false);
+        byte[] modded = bytes("<route>of a mod</route>");
+        Files.write(new File(picked, route).toPath(), modded);
+        File data = temp.newFolder("data");
+        GridImporter.Check check = GridImporter.check(GridImporter.locate(new FileTree(picked)), manifest);
+        assertFalse(check.ok());
+        assertTrue(check.usable());
+        assertTrue(GridImporter.copy(GridImporter.locate(new FileTree(picked)), manifest, data, true,
+                NO_PROGRESS).isEmpty());
+        assertArrayEquals(modded, read(new File(data, "Grid/" + route)));
+
+        // grid.exe itself must have a known size.
+        Files.write(new File(picked, "grid.exe").toPath(), bytes("MZ"));
+        assertFalse(GridImporter.check(GridImporter.locate(new FileTree(picked)), manifest).usable());
+        assertTrue(new File(picked, route).delete());
+        assertFalse(GridImporter.check(GridImporter.locate(new FileTree(picked)), manifest).usable());
+    }
+
+    @Test
     public void anInterruptedImportResumesWithoutCopyingFinishedFilesAgain() throws Exception {
         GridImporter.Manifest manifest = manifest("v1");
         FileTree tree = new FileTree(copyGame(temp.newFolder("picked"), false));

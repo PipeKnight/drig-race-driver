@@ -50,7 +50,8 @@ use std::sync::{
 const SHADER: Handle<Shader> = uuid_handle!("3c1de0b7-64a5-4f0c-9b52-8a7e2f5d1960");
 const MAX_CARS: usize = 16;
 const MOTION_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
-const OUTPUT_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
+/// Square roots of the display colours: half the size of 16-bit floats.
+const OUTPUT_FORMAT: TextureFormat = TextureFormat::Rgb10a2Unorm;
 /// The box that takes a car's motion, in the car's frame (metres; AUTHORED:
 /// a saloon with room for wings and mirrors).
 const CAR_BOX: Vec3 = Vec3::new(1.2, 0.95, 2.7);
@@ -292,20 +293,24 @@ fn present(
 ) {
     let Ok(mut history) = views.single_mut() else { return };
     history.write ^= 1;
-    let image = if history.ready.load(Ordering::Acquire) {
-        &history.outputs[history.write]
+    let (image, filter) = if history.ready.load(Ordering::Acquire) {
+        (&history.outputs[history.write], Filter::Reconstructed)
     } else {
-        &history.input
+        (&history.input, Filter::Bilinear)
     };
     for node in &shown {
         if displays.get(&node.0).is_some_and(|d| &d.image != image)
             && let Some(mut display) = displays.get_mut(&node.0)
         {
             display.image = image.clone();
-            display.filter = Filter::Bilinear;
+            display.filter = filter;
         }
     }
 }
+
+/// The two passes; the GPU split counts them as the 3D camera's post work.
+#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Passes;
 
 #[derive(Resource)]
 struct Pipelines {
@@ -603,7 +608,7 @@ pub(crate) fn install(app: &mut App) {
         render
             .init_resource::<SpecializedMeshPipelines<PanePipeline>>()
             .add_systems(RenderStartup, initialize)
-            .add_systems(Core3d, draw.after(upscaling));
+            .add_systems(Core3d, draw.in_set(Passes).after(upscaling));
     }
 }
 

@@ -282,6 +282,7 @@ final class GridImporter {
         final Manifest manifest;
         final List<String> missing = new ArrayList<>();
         final List<String> wrongSize = new ArrayList<>();
+        boolean wrongExecutable;
 
         Check(Manifest manifest) {
             this.manifest = manifest;
@@ -290,6 +291,19 @@ final class GridImporter {
         boolean ok() {
             return missing.isEmpty() && wrongSize.isEmpty();
         }
+
+        /** Only files of another size, as a mod has them; the player may use them as they are. */
+        boolean usable() {
+            return missing.isEmpty() && !wrongExecutable;
+        }
+    }
+
+    /**
+     * Text files that localisation patches replace. The game starts with any
+     * of them, and without them, so they never stop an import.
+     */
+    static boolean optional(String path) {
+        return path.toLowerCase(Locale.ROOT).startsWith("language/");
     }
 
     static Check check(Resolver resolver, Manifest manifest) throws IOException {
@@ -301,6 +315,9 @@ final class GridImporter {
         Manifest selected = manifest.forExecutableSize(exeSize);
         Check check = new Check(selected);
         for (Entry entry : selected.entries) {
+            if (optional(entry.path)) {
+                continue;
+            }
             Node node = resolver.find(entry.path);
             if (node == null) {
                 check.missing.add(entry.path);
@@ -308,6 +325,7 @@ final class GridImporter {
             }
             long foundSize = entry.path.equals(EXE) ? exeSize : node.size;
             if (foundSize >= 0 && foundSize != entry.size) {
+                check.wrongExecutable |= entry.path.equals(EXE);
                 String expected = Long.toString(entry.size);
                 if (entry.path.equals(EXE) && selected.executables.size() > 1) {
                     List<Long> sizes = new ArrayList<>(selected.executables.keySet());
@@ -412,15 +430,20 @@ final class GridImporter {
             boolean acceptMismatches) {
         String sha = done.get(entry.path);
         File target = new File(new File(dataDir, GRID), entry.path);
-        return sha != null && (acceptMismatches || sha.equals(entry.sha256))
-                && target.isFile() && target.length() == entry.size;
+        if (sha == null || !target.isFile()) {
+            return false;
+        }
+        return sha.equals(entry.sha256) ? target.length() == entry.size
+                : acceptMismatches || optional(entry.path);
     }
 
     /**
      * Copies every manifest file not yet in the journal, checking its
      * SHA-256 on the way. Returns the paths whose content differs from the
      * manifest (not copied) unless {@code acceptMismatches}; an empty list
-     * means every file is in place. Does not write the marker
+     * means every file is in place. Files of another size count as other
+     * contents too, except grid.exe. {@link #optional} files are taken as
+     * they are, or left out. Does not write the marker
      * ({@link #finish}).
      */
     static List<String> copy(Resolver resolver, Manifest manifest, File dataDir,
@@ -449,6 +472,11 @@ final class GridImporter {
                     continue;
                 }
                 Node node = resolver.find(entry.path);
+                boolean optional = optional(entry.path);
+                if (node == null && optional) {
+                    doneBytes += entry.size;
+                    continue;
+                }
                 if (node == null) {
                     throw new IOException(entry.path + " is no longer in the picked folder");
                 }
@@ -457,6 +485,8 @@ final class GridImporter {
                 if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
                     throw new IOException("cannot create " + parent);
                 }
+                boolean accepted = optional || acceptMismatches;
+                boolean anySize = accepted && !entry.path.equals(EXE);
                 File part = new File(target.getPath() + ".part");
                 MessageDigest digest = sha256();
                 long copiedBytes = 0;
@@ -467,19 +497,21 @@ final class GridImporter {
                         out.write(buffer, 0, read);
                         digest.update(buffer, 0, read);
                         copiedBytes += read;
-                        if (copiedBytes > entry.size) {
+                        if (copiedBytes > entry.size && !anySize) {
                             break;
                         }
-                        progress.update(doneBytes + copiedBytes, total, entry.path);
+                        progress.update(doneBytes + Math.min(copiedBytes, entry.size), total, entry.path);
                     }
                 }
-                if (copiedBytes != entry.size) {
+                // An accepted file may have its own size, but must arrive whole.
+                long whole = !anySize ? entry.size : node.size >= 0 ? node.size : copiedBytes;
+                if (copiedBytes != whole) {
                     part.delete();
                     throw new IOException(entry.path + ": read " + copiedBytes
-                            + " bytes, expected " + entry.size);
+                            + " bytes, expected " + whole);
                 }
                 String sha = hex(digest.digest());
-                if (!sha.equals(entry.sha256) && !acceptMismatches) {
+                if (!sha.equals(entry.sha256) && !accepted) {
                     part.delete();
                     mismatches.add(entry.path);
                     doneBytes += entry.size;

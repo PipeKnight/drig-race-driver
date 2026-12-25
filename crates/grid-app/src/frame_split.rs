@@ -27,7 +27,7 @@
 //!   bytes, the figure the soak memory cap reads), `-` where the system
 //!   gives none (row 176).
 //! - Hitches: a `frame_hitch` line for each main frame of `HITCH_NS` or more
-//!   (at most `HITCH_LINES` per run) with that frame's split, the main and
+//!   that also stands out from the frames before it (at most `HITCH_LINES` per run) with that frame's split, the main and
 //!   render threads' CPU time beside their wall time, and the process
 //!   counters across the frame. A thread that waited or was descheduled
 //!   shows CPU time far below its wall time; the switch and fault counts
@@ -805,8 +805,9 @@ fn main_end(
         let mut h = HITCH.lock().unwrap_or_else(|e| e.into_inner());
         let before = std::mem::replace(&mut h.process, process);
         let render = h.render.take();
+        let hitch = frame.is_some_and(|frame| stands_out(frame, &mut h.usual));
         if let Some(frame) = frame
-            && frame >= HITCH_NS
+            && hitch
             && h.lines < HITCH_LINES
         {
             h.lines += 1;
@@ -1825,6 +1826,16 @@ const HITCH_NS: u64 = 50_000_000;
 /// At most this many `frame_hitch` lines per run.
 const HITCH_LINES: u32 = 300;
 
+/// A slow frame, and at least half as long again as the usual frame before it.
+/// Else a phone whose every frame takes 80 ms spends all lines before the race.
+fn stands_out(frame: u64, usual: &mut u64) -> bool {
+    let hitch = frame >= HITCH_NS && frame >= *usual + *usual / 2;
+    // One long stall must not hide the next one.
+    let step = frame.min(usual.saturating_mul(2).max(HITCH_NS));
+    *usual = if *usual == 0 { step } else { (*usual * 15 + step) / 16 };
+    hitch
+}
+
 static LAST_EXTRACT_NS: AtomicU64 = AtomicU64::new(0);
 
 /// The slowest render frame since the last main frame ended.
@@ -1840,11 +1851,14 @@ struct HitchState {
     process: Option<Usage>,
     render: Option<RenderHitch>,
     lines: u32,
+    /// Running mean of the main frames, ns.
+    usual: u64,
 }
 static HITCH: Mutex<HitchState> = Mutex::new(HitchState {
     process: None,
     render: None,
     lines: 0,
+    usual: 0,
 });
 
 /// One slow main frame (`frame_hitch`). Times in ns.
@@ -2195,7 +2209,7 @@ pub fn install(app: &mut App) {
             view_marker::<K_C3_POST>
                 .after(Core3dSystems::MainPass)
                 .before(Core3dSystems::EarlyPostProcess),
-            view_marker::<K_C3_END>.after(upscaling),
+            view_marker::<K_C3_END>.after(upscaling).after(crate::temporal_upscale::Passes),
         ),
     );
     render.add_systems(
@@ -2243,6 +2257,22 @@ mod tests {
             assert!(!create.is_send());
             assert!(!create.is_exclusive());
         }
+    }
+
+    #[test]
+    fn a_hitch_stands_out_from_the_frames_before_it() {
+        let ms = |ms: u64| ms * 1_000_000;
+        let count = |usual_ms: u64, frames: &[u64]| {
+            let mut usual = 0;
+            for _ in 0..60 {
+                stands_out(ms(usual_ms), &mut usual);
+            }
+            frames.iter().filter(|&&f| stands_out(ms(f), &mut usual)).count()
+        };
+        // 60 FPS: every frame of 50 ms counts, also several in a row.
+        assert_eq!(count(16, &[49, 50, 60, 430, 430, 430]), 5);
+        // 11 FPS: the ordinary frames do not, the stalls do.
+        assert_eq!(count(87, &[90, 110, 95, 182, 87, 465, 484]), 3);
     }
 
     #[test]

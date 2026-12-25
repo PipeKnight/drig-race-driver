@@ -749,6 +749,7 @@ const LAYOUT_FETCH: &str = "fn fetch_directional_shadow(
 // 3 fast [research]: medium's world tap, the car's disc once unsmoothed;
 // its halves for the phone A/B [research]: 2 at any quality is the world tap
 // alone, 4 the car's disc once alone (world smoothed).
+// 5 soft [research]: 4's car, and the world by four taps one texel out.
 const GRID_FILTER: u32 = GRID_FILTER_VALUEu;
 // Scale of the original's disc radii (1: the original), and of the car's.
 const GRID_SOFT: f32 = GRID_SOFT_VALUE;
@@ -833,6 +834,16 @@ fn grid_cascade(
     if (!car && (GRID_FILTER == 2u || GRID_FILTER == 3u)) {
         // The smooth of nine equal taps leaves the tap.
         return sample_shadow_map_hardware(light_local.xy, light_local.z, array_index);
+    }
+    if (!car && GRID_FILTER == 5u) {
+        // The tap of filter 2 shows the map's texels as steps. Four of them
+        // overlap to a ramp of four texels.
+        let texel = 1.0 / vec2<f32>(textureDimensions(view_bindings::directional_shadow_textures));
+        var soft = sample_shadow_map_hardware(light_local.xy + vec2(-texel.x, -texel.y), light_local.z, array_index);
+        soft += sample_shadow_map_hardware(light_local.xy + vec2(texel.x, -texel.y), light_local.z, array_index);
+        soft += sample_shadow_map_hardware(light_local.xy + vec2(-texel.x, texel.y), light_local.z, array_index);
+        soft += sample_shadow_map_hardware(light_local.xy + vec2(texel.x, texel.y), light_local.z, array_index);
+        return soft * 0.25;
     }
     var radius = select(GRID_CAR_RADIUS, 0.0016, cockpit_car) * GRID_CAR_SOFT;
     if (!car) {
@@ -925,13 +936,15 @@ const LAYOUT_IMPORT: &str = "sample_shadow_map, sample_shadow_map_pcss, sample_s
 /// `GRID_SHADOW_BIAS=bevy` keeps Bevy's depth and normal bias instead of the
 /// original's per-cascade depth offsets (comparisons).
 /// The baked `GRID_FILTER` for a `GRID_SHADOW_FILTER` value: 0 Bevy, 1 high's
-/// smoothed disc, 2 medium's world tap, 3 fast, 4 the car's disc once.
+/// smoothed disc, 2 medium's world tap, 3 fast, 4 the car's disc once, 5 as 4
+/// with the world by four overlapping taps (12 compares instead of 108).
 fn filter_mode(choice: &str, quality: Quality) -> u32 {
     match (choice, quality) {
         ("bevy", _) => 0,
         ("fast", _) => 3,
         ("world_tap", _) => 2,
         ("car_once", _) => 4,
+        ("soft", _) => 5,
         (_, Quality::Medium) => 2,
         (_, _) => 1,
     }
@@ -1160,6 +1173,7 @@ mod tests {
         assert_eq!(filter_mode("bevy", Quality::High), 0);
         assert_eq!(filter_mode("world_tap", Quality::Low), 2);
         assert_eq!(filter_mode("car_once", Quality::Low), 4);
+        assert_eq!(filter_mode("soft", Quality::Low), 5);
     }
 
     #[test]

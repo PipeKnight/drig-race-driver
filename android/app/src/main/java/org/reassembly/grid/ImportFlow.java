@@ -428,13 +428,21 @@ final class ImportFlow {
                 return;
             }
             GridImporter.Check check = GridImporter.check(resolver, manifest);
-            if (!check.ok()) {
+            if (!check.ok() && !(acceptMismatches && check.usable())) {
                 java.util.List<String> items = new java.util.ArrayList<>();
                 for (String path : check.missing) {
                     items.add("missing: " + path);
                 }
                 for (String path : check.wrongSize) {
                     items.add("different size: " + path);
+                }
+                if (check.usable()) {
+                    post(a -> problemList(a, "Some game files are changed",
+                            "These files have another size than in the supported installation. A mod or "
+                                    + "a patch may have changed them; you can use them as they are. If you "
+                                    + "changed nothing, the copy did not finish: copy the GRID folder again.",
+                            items, true));
+                    return;
                 }
                 post(a -> problemList(a, "Some game files are missing",
                         "The folder has grid.exe but lacks files the game needs, or has files of "
