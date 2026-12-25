@@ -2040,7 +2040,6 @@ fn update_cards(
 /// them, once the views have marked what they draw. A cell nobody draws can
 /// wait: its bounds hold for every card direction, and it gets the cards of
 /// the frame it is first drawn in, also while paused.
-#[expect(clippy::too_many_arguments)] // Disjoint scene inputs and the stream.
 fn draw_cards(
     prepared: Res<Prepared>,
     clock: Res<CrowdClock>,
