@@ -71,7 +71,10 @@ try {
     }
     $taskLock=Enter-BuildLock -Purpose 'update_prototype' -HoldMinutes 60  # 2 x 1797 s, the longest prototype step of a release
     if((Invoke-TaskCargo (Join-Path $taskEvidence 'source-tests.txt') 'test -p grid-tools --lib --release --offline source_driving -- --ignored') -ne 0){throw "Source driving checks failed; see $taskEvidence"}
-    if((Invoke-TaskCargo (Join-Path $taskEvidence 'app-tests.txt') 'test -p grid-app --release --offline -- --ignored') -ne 0){throw "App checks failed; see $taskEvidence"}
+    # One process per test, as in the push gate: a test that records the files its race opens must not see those of a test beside it.
+    $taskNextest=(Get-Command cargo-nextest -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $env:USERPROFILE '.cargo\bin\cargo-nextest.exe'))
+    $taskAppTests=if($taskNextest){'nextest run -p grid-app --release --offline --no-fail-fast --run-ignored only'}else{'test -p grid-app --release --offline -- --ignored'}
+    if((Invoke-TaskCargo (Join-Path $taskEvidence 'app-tests.txt') $taskAppTests) -ne 0){throw "App checks failed; see $taskEvidence"}
     if($taskDlaa){
         if((Invoke-TaskCargo (Join-Path $taskEvidence 'feature-clippy.txt') 'clippy -p grid-app --release --offline --features dlaa,paint-specular --all-targets -- -D warnings') -ne 0){throw "DLAA Clippy failed; see $taskEvidence"}
         if((Invoke-TaskCargo (Join-Path $taskEvidence 'feature-app-tests.txt') 'test -p grid-app --release --offline --features dlaa,paint-specular -- --include-ignored') -ne 0){throw "DLAA app checks failed; see $taskEvidence"}

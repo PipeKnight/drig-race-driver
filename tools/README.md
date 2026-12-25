@@ -675,7 +675,7 @@ description is the first header found. Rows with a single file are validators wi
 | trace_bundle_files | Lists the GRID files grid-app reads for one bundled Android event (F608, docs/ANDROID.md "Bundle file list"): a desktop run of the event menu and the race, set up as the … | [trace_bundle_files.ps1](trace_bundle_files.ps1) | [FIDELITY_BACKLOG](../docs/FIDELITY_BACKLOG.md) |
 | trace_compare | Compare frame-trace logs (frame_stats windows) side by side: FPS, frame-time percentiles, dips by cause, refresh pacing, dynamic resolution, countdown, loading stalls … | [trace_compare.py](trace_compare.py) | [CAR_REFLECTIONS](../docs/CAR_REFLECTIONS.md) |
 | vendor_times | Shared functions: which third_party crates match the build-dir seed, and fixed file times for them. | [vendor_times.ps1](vendor_times.ps1) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
-| video_brightness | Mean brightness of every frame of a video, and its short dips: for a phone's screen recording (adb screenrecord). | [video_brightness.py](video_brightness.py) | [FIDELITY_BACKLOG](../docs/FIDELITY_BACKLOG.md) |
+| video_brightness | Mean brightness of every frame of a video, and its short dips: for a phone's screen recording (adb screenrecord). | [video_brightness.py](video_brightness.py) | [ANDROID](../docs/ANDROID.md) |
 | window_check | Interactive window check of the replay and Flashback: records a race, plays it back with the replayed effects, jumps in and races on (F-entry of the replay effects). | [replay_window_check.py](replay_window_check.py) | [REPLAY](../docs/REPLAY.md) |
 
 ## Candidates to retire
