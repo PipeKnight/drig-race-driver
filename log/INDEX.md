@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1842](F1842.md) | 2026-12-25 | Camera visibility lists in one pass |
 | [F1841](F1841.md) | 2026-12-25 | Progress measure: 240 original features instead of content, new pictures, one release command |
 | [F1840](F1840.md) | 2026-12-25 | Contact shadows test only the cars near the pixel |
 | [F1839](F1839.md) | 2026-12-25 | README 1440p table measured again on 25 December |

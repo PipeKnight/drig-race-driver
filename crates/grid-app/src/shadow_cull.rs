@@ -36,7 +36,14 @@ pub fn enabled() -> bool {
     crate::dev::var("GRID_SHADOW_CULL").map_or(true, |v| v != "0")
 }
 
+/// `GRID_SHADOW_TRACE=1` reads the lists and Bevy's range table.
+pub(crate) fn traced() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::dev::var("GRID_SHADOW_TRACE").is_ok_and(|v| v == "1"))
+}
+
 pub fn install(app: &mut App) {
+    crate::camera_lists::install(app);
     crate::sun_lists::install(app);
     if enabled() && !crate::sun_lists::enabled() {
         app.add_systems(
@@ -44,7 +51,7 @@ pub fn install(app: &mut App) {
             cull.after(SimulationLightSystems::CheckLightVisibility),
         );
     }
-    if crate::dev::var("GRID_SHADOW_TRACE").is_ok_and(|v| v == "1") {
+    if traced() {
         app.add_systems(
             PostUpdate,
             trace_dropouts

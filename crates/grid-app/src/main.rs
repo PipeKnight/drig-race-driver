@@ -84,6 +84,7 @@ mod body_occlusion;
 #[cfg(feature = "paint-specular")]
 mod body_specular;
 mod camera;
+mod camera_lists;
 mod cine;
 mod route_audit;
 mod route_cloth_cache;

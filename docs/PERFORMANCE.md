@@ -2456,6 +2456,17 @@ start), `source_trees::swap_shadow_twins`, `shadow_cull::cull` and `shadow_layou
 - The test `one_pass_equals_the_four_systems` compares both paths in 60 random scenes.
 - With the phone preset at Donington the lists take about 8.5 % of the main thread's instructions instead of about 15 %.
 
+### Camera lists in one pass (F1842)
+
+`crates/grid-app/src/camera_lists.rs` fills the `VisibleEntities` of all active cameras in one pass. `GRID_CAMERA_LISTS=0`
+keeps Bevy's `check_visibility_cpu_culling` and `check_visibility_ranges`.
+
+- `VisibilityRange` is tested where the entity is visited. Bevy's `VisibleEntityRanges` is filled only while something reads
+  it: a point or spot light with a shadow map, `GRID_SUN_LISTS=0` or `GRID_SHADOW_TRACE=1`.
+- The frustum test gives Bevy's result (sphere, then box; near plane, no far plane) with one centre per box.
+- The test `one_pass_equals_bevys_systems` compares both paths in 100 random scenes.
+- With the phone preset at Donington: 6.5-6.7 % of the main thread's instructions instead of 9.7-9.8 %.
+
 ## Light clustering and the OSD view (F661)
 
 Task: profile RenderSchedule and MainSchedule and cut the top render-thread costs without changing the

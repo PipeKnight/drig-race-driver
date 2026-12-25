@@ -20,7 +20,7 @@ use crate::source_trees::{ShadowTwin, TwinOf};
 use bevy::camera::primitives::{Aabb, CascadesFrusta, Frustum};
 use bevy::camera::visibility::{
     CascadesVisibleEntities, NoCpuCulling, NoFrustumCulling, RenderLayers, SetViewVisibility,
-    VisibilityRange, VisibilitySystems, VisibleEntityRanges,
+    VisibilityRange, VisibilitySystems,
 };
 use bevy::ecs::schedule::ScheduleCleanupPolicy;
 use bevy::light::{
@@ -168,7 +168,7 @@ fn collect(
             &InheritedVisibility,
             &mut ViewVisibility,
             Option<&RenderLayers>,
-            (Option<&Aabb>, Option<&GlobalTransform>, Has<VisibilityRange>, Has<NoFrustumCulling>),
+            (Option<&Aabb>, Option<&GlobalTransform>, Option<&VisibilityRange>, Has<NoFrustumCulling>),
             Option<&ShadowTwin>,
             (Has<WarmSpecimen>, Has<FocusCaster>, Has<ComponentCaster>, Has<ExteriorCaster>),
         ),
@@ -183,11 +183,10 @@ fn collect(
     mut twins: Query<(&mut ViewVisibility, Option<&Aabb>, Option<&GlobalTransform>, Has<NoFrustumCulling>), (With<TwinOf>, Without<DirectionalLight>)>,
     exterior: Query<(Entity, &InheritedVisibility, Has<NotShadowCaster>), With<ExteriorCaster>>,
     cameras: Query<(&GlobalTransform, &Projection)>,
-    ranges: Option<Res<VisibleEntityRanges>>,
+    eyes: Query<&GlobalTransform, With<Camera>>,
     mut queues: Local<Parallel<Queue>>,
     mut frusta: Local<Frusta>,
 ) {
-    let ranges = ranges.as_deref();
     if let Some(car) = car.as_deref_mut() {
         car.start();
     }
@@ -210,6 +209,8 @@ fn collect(
                 }
                 _ => Vec::new(),
             };
+            // Where Bevy measures the ranges from; none is in range of no camera.
+            let eye = eyes.get(*view).ok().map(GlobalTransform::translation_vec3a);
             let all = ((1u64 << view_frusta.len()) - 1) as u32;
             let owned = car.as_deref();
             let cockpit = owned.is_some_and(|c| c.cockpit_viewer() == Some(*view));
@@ -225,11 +226,13 @@ fn collect(
                     queue.lists.resize_with(view_frusta.len(), Vec::new);
                     queue
                 },
-                |queue, (entity, shown, mut view_visibility, layers, (aabb, place, ranged, unculled), twin, (specimen, focus, component, outside))| {
+                |queue, (entity, shown, mut view_visibility, layers, (aabb, place, range, unculled), twin, (specimen, focus, component, outside))| {
                     if !shown.get() || !mask.intersects(layers.unwrap_or_default()) {
                         return;
                     }
-                    if ranged && ranges.is_some_and(|r| !r.entity_is_in_range_of_view(entity, *view)) {
+                    if let Some(range) = range
+                        && !eye.zip(place).is_some_and(|(eye, place)| crate::camera_lists::in_range(range, place, aabb, eye))
+                    {
                         return;
                     }
                     let bounds = aabb.zip(place).map(|(aabb, place)| (*aabb, place.affine()));
@@ -365,6 +368,7 @@ mod tests {
         let mut app = App::new();
         // The same resources in both: the entities get the same numbers.
         app.init_resource::<CarCasters>()
+            .init_resource::<bevy::camera::visibility::VisibleEntityRanges>()
             .insert_resource(Setup { cull: true, layout: crate::shadow_layout::enabled() });
         if one_pass {
             app.add_systems(Update, collect);
@@ -372,6 +376,7 @@ mod tests {
             app.add_systems(
                 Update,
                 (
+                    bevy::camera::visibility::check_visibility_ranges,
                     check_dir_light_mesh_visibility,
                     crate::source_trees::swap_shadow_twins,
                     crate::shadow_cull::cull,
@@ -387,6 +392,7 @@ mod tests {
         let views = std::array::from_fn(|_| {
             world
                 .spawn((
+                    Camera::default(),
                     GlobalTransform::from(Transform::from_xyz(random(100) as f32 - 50., 2., random(100) as f32 - 50.).with_rotation(turn(&mut random))),
                     Projection::Perspective(PerspectiveProjection::default()),
                 ))
@@ -438,6 +444,10 @@ mod tests {
             let mut entity = world.spawn((Mesh3d(Handle::default()), global, shown, ViewVisibility::default()));
             if random(12) != 0 {
                 entity.insert(aabb);
+            }
+            if random(5) == 0 {
+                let from = random(30) as f32;
+                entity.insert(VisibilityRange { start_margin: from..from, end_margin: from + 60.0..from + 70., use_aabb: random(2) == 0 });
             }
             match random(20) {
                 0 => _ = entity.insert(NotShadowCaster),
