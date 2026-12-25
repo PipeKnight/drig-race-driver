@@ -94,11 +94,13 @@ results directory, separate from the windowed tests. Use `--exe /path/to/target/
 you selected a different Cargo target directory.
 
 The [M4 results](../README.md#smaa-and-metalfx-performance-on-apple-m4) from 25 December 2026
-cover 46,551 frames in 48 accepted drives on `e7f8eb4f`. One attempt exceeded the background CPU
-limit and the tool repeated it. Each accepted drive logged `metal_sky_cache active=true` and
-`metal_sky_cache staged=true`. The largest gap between passes was 2.10% for average FPS and
-22.59% for 1% low (Detroit, SMAA with Original reflections). Treat small differences in lows
-with caution.
+cover 46,757 frames in 48 accepted drives on `81ff2e17`. The tool repeated two pairs
+in the second Shibuya scene because their average FPS differed by more than 3%.
+It used both replacement passes for SMAA and Spatial with Original reflections.
+Each accepted drive logged `metal_sky_cache active=true` and `metal_sky_cache staged=true`.
+The largest gap between accepted passes was 2.98% for average FPS and 21.54% for
+1% low (Spatial with Original reflections on the Shibuya repeat). Treat small
+differences in lows with caution.
 
 #### Effect of sky lighting reuse
 
@@ -144,6 +146,32 @@ Over ticks 129–1765 the 1% low rose from 26.26 to 37.59 FPS and p99 fell from 
 24.79 ms. Average FPS stayed close at 55.38 and 55.27. The two A means differed by
 more than 3%, so I kept this diagnostic series separate from the README results.
 These are engine intervals. The trace above measures display intervals separately.
+
+For the final comparison I ran two more controls for each switch and used the two
+default passes from the M4 table. I pooled only ticks 130–1762, shared by all six
+drives on `81ff2e17`. The table above in the README uses ticks 129–1759 across
+all six modes for Donington. Each percentile here is the nearest rank.
+
+| Sky cache | Wait for preceding completion | Frames | Average FPS | 1% low FPS | p95 ms | p99 ms | Over 33⅓ ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| On | Off | 2,962 | 56.67 | 26.67 | 22.59 | 35.85 | 1.92% |
+| Off | On | 1,866 | 35.71 | 28.62 | 30.87 | 32.38 | 0.64% |
+| On | On | 2,961 | 56.67 | 39.65 | 20.78 | 23.66 | 0.00% |
+
+With the cache active, the two control lows were 26.68 and 26.65 FPS.
+Both default passes improved on them at 40.89 and 38.53 FPS. The longest
+default interval in this sample was 30.38 ms. For a repeat, use
+`--scene donington-full-turns --mode smaa --reflections original`.
+Set only the switch being tested to `"0"` in the temporary configuration
+as in the sky cache control. Leave both unset for the default runs.
+
+In separate drives I compared 22 pairs of fullscreen captures with the wait
+off and on. I matched the tick, car and camera poses with interpolation off
+and excluded the live timing HUD area. The largest mean absolute RGB difference
+was 0.083 levels or less out of 255. At most 0.045% of pixels in any pair
+differed by more than eight levels in any channel. The largest cluster at
+tick 265 was on moving flags. At tick 701 I saw no loss of detail on the
+spoiler or rear light. This checks sampled frames, not every frame in motion.
 
 ## Build
 

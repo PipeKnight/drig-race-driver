@@ -162,18 +162,18 @@ Tested on 25 December 2026 with an Intel Core i7-12700, GeForce RTX 4070 (12 GB)
 
 ## SMAA and MetalFX performance on Apple M4
 
-I tested all three modes in fullscreen with a fixed **1512×945** 3D view and **3024×1890** output. Each cell shows **average FPS** and **1% low** in parentheses. MetalFX Spatial led in average FPS in every scene. With Static reflections, MetalFX Temporal averaged **62.92–71.80 FPS**.
+I tested all three modes in fullscreen with a fixed **1512×945** 3D view and **3024×1890** output. Each cell shows **average FPS** and **1% low** in parentheses. MetalFX Spatial led in average FPS in every scene. With Static reflections, MetalFX Temporal averaged **62.75–72.34 FPS**.
 
 | Scenario | SMAA<br>Static | SMAA<br>Original | MetalFX Spatial<br>Static | MetalFX Spatial<br>Original | MetalFX Temporal<br>Static | MetalFX Temporal<br>Original |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Donington Park, two turns | 67.60<br>(46.86 1% low) | 55.88<br>(26.22 1% low) | 99.75<br>(69.46 1% low) | 81.27<br>(48.63 1% low) | 71.80<br>(51.91 1% low) | 63.01<br>(46.73 1% low) |
-| Detroit, fence and smoke | 47.45<br>(36.89 1% low) | 41.75<br>(30.08 1% low) | 83.84<br>(61.15 1% low) | 70.24<br>(46.20 1% low) | 63.81<br>(47.71 1% low) | 56.00<br>(40.91 1% low) |
-| Shibuya, BMW and smoke | 46.07<br>(29.43 1% low) | 40.57<br>(31.33 1% low) | 82.63<br>(48.61 1% low) | 68.40<br>(47.94 1% low) | 62.92<br>(47.32 1% low) | 54.18<br>(30.01 1% low) |
-| Shibuya, BMW and smoke (repeat) | 46.26<br>(30.74 1% low) | 40.64<br>(31.33 1% low) | 83.55<br>(46.87 1% low) | 69.22<br>(47.55 1% low) | 63.57<br>(44.89 1% low) | 54.20<br>(29.08 1% low) |
+| Donington Park, two turns | 66.85<br>(45.26 1% low) | 56.67<br>(39.65 1% low) | 99.43<br>(72.06 1% low) | 82.38<br>(51.04 1% low) | 72.34<br>(51.42 1% low) | 63.77<br>(44.32 1% low) |
+| Detroit, fence and smoke | 47.83<br>(38.68 1% low) | 41.66<br>(31.68 1% low) | 84.67<br>(60.76 1% low) | 70.39<br>(44.30 1% low) | 63.83<br>(48.12 1% low) | 56.54<br>(43.89 1% low) |
+| Shibuya, BMW and smoke | 45.74<br>(34.28 1% low) | 41.06<br>(32.12 1% low) | 84.61<br>(49.95 1% low) | 69.34<br>(48.02 1% low) | 62.75<br>(49.46 1% low) | 54.71<br>(28.58 1% low) |
+| Shibuya, BMW and smoke (repeat) | 45.85<br>(34.78 1% low) | 40.95<br>(32.09 1% low) | 82.57<br>(48.85 1% low) | 69.17<br>(43.50 1% low) | 63.24<br>(50.48 1% low) | 54.33<br>(27.98 1% low) |
 
 SMAA uses bilinear upscaling here. All three modes now reuse filtered sky lighting. The Windows table above uses different render sizes and an earlier Shibuya driving script.
 
-I ran each combination twice on 25 December 2026 with a MacBook Pro (Apple M4, 10 GPU cores, 32 GB), macOS 15.7.7 and [DRIG `e7f8eb4f`](https://github.com/PipeKnight/drig-race-driver/commit/e7f8eb4f9c8c5197fcf2873b93f01dc2af604435). I used Metal and Enhanced graphics with dynamic resolution, VSync and frame pacing off. [Fullscreen benchmark method and repeatability](docs/GRAPHICS_AA_BENCHMARK.md#mac-fullscreen-at-fixed-half-resolution)
+I ran each combination twice on 25 December 2026 with a MacBook Pro (Apple M4, 10 GPU cores, 32 GB), macOS 15.7.7 and [DRIG `81ff2e17`](https://github.com/PipeKnight/drig-race-driver/commit/81ff2e17ce84521756f85e02b8b8e00adf1501b5). I used Metal and Enhanced graphics with dynamic resolution, VSync and frame pacing off. [Fullscreen benchmark method and repeatability](docs/GRAPHICS_AA_BENCHMARK.md#mac-fullscreen-at-fixed-half-resolution)
 
 ## What you need
 
