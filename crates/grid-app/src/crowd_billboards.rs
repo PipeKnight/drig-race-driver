@@ -1285,7 +1285,8 @@ fn make_batch(
     authored_coverage: &[Option<u8>],
 ) -> Result<Batch, &'static str> {
     let mut batch = Batch::default();
-    let frame = CardFrame { source, eye, seconds, distance_scale, authored_coverage };
+    let turns = Turns::new();
+    let frame = CardFrame { source, eye, seconds, distance_scale, authored_coverage, turns: &turns };
     fill_cards(&mut batch, rows.iter().copied(), spec, &frame)?;
     Ok(batch)
 }
@@ -1294,12 +1295,16 @@ fn cell_indices(vertices: usize) -> Vec<u32> {
     (0..vertices).step_by(4).flat_map(|i| crowd_preview::card_indices(i as u32)).collect()
 }
 
+/// The sway of every card of `Prepared::appearance_cards` at one time.
+type Turns = std::sync::OnceLock<Vec<Vec2>>;
+
 struct CardFrame<'a> {
     source: &'a Prepared,
     eye: Vec3,
     seconds: f64,
     distance_scale: Option<f32>,
     authored_coverage: &'a [Option<u8>],
+    turns: &'a Turns,
 }
 
 fn card_coverage(frame: &CardFrame, row: usize) -> f32 {
@@ -1312,19 +1317,19 @@ fn card_coverage(frame: &CardFrame, row: usize) -> f32 {
     )
 }
 
-// Reuse attribute storage across cells once the largest cell fits.
-// No stream lock is held during geometry generation or validation.
-fn fill_cards(
-    batch: &mut Batch,
+/// Gives `out` the corners and the light value of every card of `rows` that
+/// is not faded out.
+fn each_card(
     rows: impl Iterator<Item = usize>,
-    spec: &Spec,
+    fallback: &Spec,
     frame: &CardFrame,
+    mut out: impl FnMut(crowd_preview::Corners, [f32; 2]),
 ) -> Result<(), &'static str> {
-    let CardFrame { source, eye, seconds, .. } = *frame;
-    batch.p.clear();
-    batch.n.clear();
-    batch.uv.clear();
-    batch.light_uv.clear();
+    let CardFrame { source, eye, seconds, turns, .. } = *frame;
+    let turns = turns.get_or_init(|| {
+        source.appearance_cards.iter().map(|card| card.as_ref().map_or(Vec2::X, |c| c.rotation(seconds))).collect()
+    });
+    let own = fallback.rotation(seconds);
     let witness = owner_witness() != 0;
     for index in rows {
         let row = &source.rows[index];
@@ -1334,18 +1339,16 @@ fn fill_cards(
         if coverage == 0. {
             continue;
         }
-        let (spec, palette) = card_appearance(source, row, spec);
-        let horizontal = Vec3::new(delta.x, 0., delta.z);
-        let forward = horizontal.try_normalize().unwrap_or(Vec3::Z);
-        let camera_point = if horizontal.length_squared() < 1e-8 {
-            position + forward
+        let (spec, palette) = card_appearance(source, row, fallback);
+        let turn = if std::ptr::eq(spec, fallback) { own } else { turns[palette as usize] };
+        // Straight above a person the card faces along Z.
+        let camera_point = if Vec3::new(delta.x, 0., delta.z).length_squared() < 1e-8 {
+            position + Vec3::new(delta.x, 0., delta.z).try_normalize().unwrap_or(Vec3::Z)
         } else {
             eye
         };
         let scale = row.standing_scale.unwrap_or(spec.card.instance_scale);
-        crowd_preview::card_vertices(
-            batch, position, &spec.card, camera_point, scale, spec.rotation(seconds),
-        )?;
+        let corners = crowd_preview::card_corners(position, &spec.card, camera_point, scale, turn)?;
         let shade = if witness {
             if index >= 100_000 || !matches!(row.sun_visibility, 0. | 1.) {
                 return Err("unsupported crowd owner marker input");
@@ -1357,9 +1360,84 @@ fn fill_cards(
         let coverage_byte = (coverage * 255.).round() as u32;
         // The entire integer is exact in f32 and identical on all four
         // vertices, so coverage and palette survive interpolation separately.
-        batch.light_uv.extend([[shade, ((palette << 8) | coverage_byte) as f32]; 4]);
+        out(corners, [shade, ((palette << 8) | coverage_byte) as f32]);
     }
     Ok(())
+}
+
+// Reuse attribute storage across cells once the largest cell fits.
+// No stream lock is held during geometry generation or validation.
+fn fill_cards(
+    batch: &mut Batch,
+    rows: impl Iterator<Item = usize>,
+    spec: &Spec,
+    frame: &CardFrame,
+) -> Result<(), &'static str> {
+    batch.p.clear();
+    batch.n.clear();
+    batch.uv.clear();
+    batch.light_uv.clear();
+    each_card(rows, spec, frame, |card, light| {
+        batch.p.extend(card.p);
+        batch.n.extend(card.n);
+        batch.uv.extend(card.uv);
+        batch.light_uv.extend([light; 4]);
+    })
+}
+
+/// The bytes `fill_cards`, `pad_cards` to `cards` and `pack_cards` give, written
+/// at once into `bytes`. After an error they hold no usable cards.
+fn write_cards(
+    bytes: &mut Vec<u8>,
+    rows: impl Iterator<Item = usize>,
+    spec: &Spec,
+    frame: &CardFrame,
+    layout: &super::mesh_stream::VertexLayout,
+    cards: usize,
+) -> Result<(), &'static str> {
+    let offsets = card_offsets(layout);
+    // Every byte is written below: a buffer of the right size needs no clearing.
+    let size = cards * 4 * layout.stride;
+    if bytes.len() != size {
+        bytes.clear();
+        bytes.resize(size, 0);
+    }
+    let mut free = bytes.chunks_exact_mut(4 * layout.stride);
+    each_card(rows, spec, frame, |card, light| {
+        if let Some(to) = free.next() {
+            put_card(to, layout.stride, offsets, &card, light);
+        }
+    })?;
+    for to in free {
+        put_card(to, layout.stride, offsets, &NO_CARD, [0.; 2]);
+    }
+    Ok(())
+}
+
+/// A zero-area card at the origin.
+const NO_CARD: crowd_preview::Corners =
+    crowd_preview::Corners { p: [[0.; 3]; 4], n: [[0., 1., 0.]; 4], uv: [[0.; 2]; 4] };
+
+fn put_card(
+    to: &mut [u8],
+    stride: usize,
+    [p, n, uv, light_uv]: [usize; 4],
+    card: &crowd_preview::Corners,
+    light: [f32; 2],
+) {
+    use super::mesh_stream::put;
+    for (i, to) in to.chunks_exact_mut(stride).enumerate() {
+        put(to, p, card.p[i]);
+        put(to, n, card.n[i]);
+        put(to, uv, card.uv[i]);
+        put(to, light_uv, light);
+    }
+}
+
+/// Where a card vertex has its position, normal, UV and light value.
+fn card_offsets(layout: &super::mesh_stream::VertexLayout) -> [usize; 4] {
+    [Mesh::ATTRIBUTE_POSITION, Mesh::ATTRIBUTE_NORMAL, Mesh::ATTRIBUTE_UV_0, Mesh::ATTRIBUTE_UV_1]
+        .map(|attribute| layout.offset(attribute).expect("card attribute"))
 }
 
 const NEAR_DISTANCE: f32 = 20.;
@@ -1884,7 +1962,8 @@ fn update_cards(
     mut meshes: ResMut<Assets<Mesh>>,
     stream: Option<Res<super::mesh_stream::MeshStream>>,
 ) {
-    let f = CellFrame::new(&prepared, &clock, &live, *view);
+    let turns = Turns::new();
+    let f = CellFrame::new(&prepared, &clock, &live, *view, &turns);
     let stream = stream.as_deref();
     if let (true, Some(stream)) = (card_write() != CardWrite::Batch, stream) {
         let shared = &*meshes;
@@ -1919,17 +1998,17 @@ fn draw_cards(
     clock: Res<CrowdClock>,
     live: Res<NearRuntime>,
     view: Single<(&Transform, &Projection), With<super::ViewerCamera>>,
-    scratches: Local<bevy::utils::Parallel<Batch>>,
     mut cells: Query<(&Mesh3d, &mut CardCell, &ViewVisibility)>,
     meshes: Res<Assets<Mesh>>,
     stream: Option<Res<super::mesh_stream::MeshStream>>,
 ) {
     let (mode, Some(stream)) = (card_write(), stream) else { return };
-    let f = CellFrame::new(&prepared, &clock, &live, *view);
+    let turns = Turns::new();
+    let f = CellFrame::new(&prepared, &clock, &live, *view, &turns);
     let check = mode == CardWrite::Check;
     cells.par_iter_mut().for_each(|(mesh, mut cell, seen)| {
         if cell.stale && (mode != CardWrite::Seen || seen.get()) {
-            scratches.scope(|batch| pack_cell(&f, &meshes, mesh, &mut cell, batch, check));
+            pack_cell(&f, &meshes, mesh, &mut cell, check);
         }
     });
     for (mesh, mut cell, _) in &mut cells {
@@ -1954,6 +2033,7 @@ impl<'a> CellFrame<'a> {
         clock: &CrowdClock,
         live: &'a NearRuntime,
         (camera, projection): (&Transform, &Projection),
+        turns: &'a Turns,
     ) -> Self {
         let distance_scale = card_distance_scale(projection);
         Self {
@@ -1964,6 +2044,7 @@ impl<'a> CellFrame<'a> {
                 seconds: clock.seconds,
                 distance_scale,
                 authored_coverage: &live.standing.cards,
+                turns,
             },
             live,
             fade_end: distance_scale.map(|scale| CARD_FADE_END / scale),
@@ -1980,26 +2061,16 @@ impl<'a> CellFrame<'a> {
 
 /// Packs a planned cell's cards into its own bytes; `check` also packs them
 /// from a fresh batch and compares.
-fn pack_cell(
-    f: &CellFrame,
-    meshes: &Assets<Mesh>,
-    mesh: &Mesh3d,
-    cell: &mut CardCell,
-    batch: &mut Batch,
-    check: bool,
-) {
+fn pack_cell(f: &CellFrame, meshes: &Assets<Mesh>, mesh: &Mesh3d, cell: &mut CardCell, check: bool) {
     cell.stale = false;
     let cards = cell.rows.len() * 4;
     let Some(asset) = meshes.get(&mesh.0).filter(|m| m.count_vertices() == cards) else { return };
     let spec = &f.cards.source.specs[cell.material];
+    let layout = super::mesh_stream::VertexLayout::of(asset);
     let kept = cell.rows.iter().copied().filter(|&row| f.keeps(row));
-    if fill_cards(batch, kept, spec, &f.cards).is_err() {
+    if write_cards(&mut cell.bytes, kept, spec, &f.cards, &layout, cell.rows.len()).is_err() {
         return;
     }
-    pad_cards(batch, cell.rows.len());
-    let layout = super::mesh_stream::VertexLayout::of(asset);
-    cell.bytes.clear();
-    pack_cards(batch, &layout, &mut cell.bytes);
     cell.pending = true;
     if check {
         let rows: Vec<_> = cell.rows.iter().copied().filter(|&row| f.keeps(row)).collect();
@@ -2170,13 +2241,7 @@ fn pad_cards(batch: &mut Batch, cards: usize) {
 /// cell's asset (POSITION, NORMAL, UV_0, UV_1 in `layout`'s order).
 fn pack_cards(batch: &Batch, layout: &super::mesh_stream::VertexLayout, bytes: &mut Vec<u8>) {
     use super::mesh_stream::put;
-    let at = |attribute| layout.offset(attribute).expect("card attribute");
-    let (p, n, uv, light) = (
-        at(Mesh::ATTRIBUTE_POSITION),
-        at(Mesh::ATTRIBUTE_NORMAL),
-        at(Mesh::ATTRIBUTE_UV_0),
-        at(Mesh::ATTRIBUTE_UV_1),
-    );
+    let [p, n, uv, light] = card_offsets(layout);
     let start = bytes.len();
     bytes.resize(start + batch.p.len() * layout.stride, 0);
     for (k, vertex) in (start..bytes.len()).step_by(layout.stride).enumerate() {
@@ -2809,6 +2874,7 @@ mod tests {
             seconds: 0.5,
             distance_scale: Some(1.),
             authored_coverage: &[Some(128)],
+            turns: &Turns::new(),
         };
         let mut scratch = Batch::default();
         fill_cards(&mut scratch, [0, 0].into_iter(), &spec, &frame).unwrap();
@@ -2833,8 +2899,110 @@ mod tests {
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, expected.uv);
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, expected.light_uv);
         let mut bytes = vec![];
-        pack_cards(&scratch, &crate::mesh_stream::VertexLayout::of(&mesh), &mut bytes);
+        let layout = crate::mesh_stream::VertexLayout::of(&mesh);
+        pack_cards(&scratch, &layout, &mut bytes);
         assert_eq!(bytes, mesh.create_packed_vertex_buffer_data());
+        let mut written = vec![7; 3];
+        for (stale, frame) in [(3, &frame), (8 * layout.stride, &frame)] {
+            assert_eq!(written.len(), stale);
+            write_cards(&mut written, [0].into_iter(), &spec, frame, &layout, 2).unwrap();
+            assert_eq!(written, bytes);
+        }
+        assert!(write_cards(&mut written, [0].into_iter(), &spec, &invalid, &layout, 2).is_err());
+    }
+
+    /// The cards of 3,000 random people, written at once, have the bits the
+    /// first version gave: a sway per person, four corners each on its own.
+    #[test]
+    fn written_cards_equal_the_first_version() {
+        fn first_version(p: Vec3, s: &crowd_preview::Spec, eye: Vec3, scale: [f32; 2], turn: Vec2) -> Vec<f32> {
+            let d = eye - p;
+            let len = d.x.hypot(d.z);
+            let right = Vec3::new(-d.z / len, 0., d.x / len);
+            let forward = Vec3::new(d.x / len, 0., d.z / len);
+            let half_width = s.dimensions[0] * 0.5;
+            let mut out = Vec::new();
+            for (x, y, u, v) in [
+                (-half_width, 0., s.uv[2], s.uv[3]),
+                (-half_width, s.dimensions[1], s.uv[2], s.uv[1]),
+                (half_width, 0., s.uv[0], s.uv[3]),
+                (half_width, s.dimensions[1], s.uv[0], s.uv[1]),
+            ] {
+                let corner = Vec2::new(x, y);
+                let corner = if y == 0. { corner } else { turn.rotate(corner) };
+                let at = p + right * corner.x * scale[0] + Vec3::Y * corner.y * scale[1];
+                let normal = (forward + right * (4. * x.signum())).normalize();
+                out.extend(at.to_array().into_iter().chain(normal.to_array()).chain([u, v]));
+            }
+            out
+        }
+        let mut state = 11u32;
+        let mut random = |n: u32| {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            (state >> 8) % n
+        };
+        let (mut source, _) = billboard_fixture();
+        let spec = |r: &mut dyn FnMut(u32) -> u32| Spec {
+            card: crowd_preview::Spec {
+                uv: std::array::from_fn(|_| r(1000) as f32 / 1000.),
+                dimensions: [0.3 + r(100) as f32 / 100., 1. + r(100) as f32 / 100.],
+                colours: [Vec4::ONE; 3],
+                instance_scale: [0.8 + r(50) as f32 / 100., 0.8 + r(50) as f32 / 100.],
+            },
+            phase_degrees: f64::from(r(360)),
+            speed_degrees: f64::from(r(300)),
+            max_radians: r(300) as f32 / 1000.,
+        };
+        let fallback = spec(&mut random);
+        source.appearance_cards = (0..40).map(|i| (i % 5 != 0).then(|| spec(&mut random))).collect();
+        let row = source.rows[0].clone();
+        source.rows = (0..3000)
+            .map(|_| {
+                let mut row = row.clone();
+                row.position = Vec3::new(random(4000) as f32 / 10. - 200., random(100) as f32 / 10., random(4000) as f32 / 10. - 200.);
+                row.standing_appearance = random(45) << 10;
+                row.standing_scale = (random(2) == 0).then(|| [0.7 + random(60) as f32 / 100., 0.7 + random(60) as f32 / 100.]);
+                row.sun_visibility = random(2) as f32;
+                row
+            })
+            .collect();
+        let authored: Vec<_> = (0..3000).map(|_| (random(3) == 0).then(|| random(256) as u8)).collect();
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0f32; 3]; 4]);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0f32; 3]; 4]);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0f32; 2]; 4]);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, vec![[0f32; 2]; 4]);
+        let layout = crate::mesh_stream::VertexLayout::of(&mesh);
+        for (eye, seconds) in [(Vec3::new(3., 2., 1.), 0.), (Vec3::new(-80., 6., 40.), 12.37), (source.rows[5].position + Vec3::Y, 731.9)] {
+            let frame = CardFrame {
+                source: &source, eye, seconds, distance_scale: Some(1.), authored_coverage: &authored, turns: &Turns::new(),
+            };
+            let mut expected = Vec::new();
+            for (i, row) in source.rows.iter().enumerate() {
+                let coverage = card_coverage(&frame, i);
+                if coverage == 0. {
+                    continue;
+                }
+                let (spec, palette) = card_appearance(&source, row, &fallback);
+                let d = eye - row.position;
+                let flat = Vec3::new(d.x, 0., d.z);
+                let at = if flat.length_squared() < 1e-8 { row.position + flat.try_normalize().unwrap_or(Vec3::Z) } else { eye };
+                let scale = row.standing_scale.unwrap_or(spec.card.instance_scale);
+                let light = [row.sun_visibility, ((palette << 8) | (coverage * 255.).round() as u32) as f32];
+                for vertex in first_version(row.position, &spec.card, at, scale, spec.rotation(seconds)).chunks(8) {
+                    expected.extend(vertex.iter().chain(&light).flat_map(|v| v.to_le_bytes()));
+                }
+            }
+            assert!(expected.len() > 1000 * 160 && expected.len() < 3000 * 160);
+            for _ in 0..3000 - expected.len() / 160 {
+                for _ in 0..4 {
+                    expected.extend([0f32, 0., 0., 0., 1., 0., 0., 0., 0., 0.].iter().flat_map(|v| v.to_le_bytes()));
+                }
+            }
+            let mut written = Vec::new();
+            write_cards(&mut written, 0..3000, &fallback, &frame, &layout, 3000).unwrap();
+            assert!(written == expected, "eye {eye}");
+        }
     }
 
     #[test]

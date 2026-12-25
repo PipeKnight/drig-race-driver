@@ -6998,6 +6998,10 @@ F1710. Milan, mean ms per frame, order old, new, new, old in one binary on an ot
 - `GRID_CROWD_SECTIONS=1` prints the parts of `update_actors`. The `check` values compare both paths
   (`different=0`). FPS did not change in these runs, where the graphics card was the limit.
 
+F1848: `draw_cards` writes a card straight into the cell's vertex bytes (`write_cards`) instead of
+through four lists, and works out the sway once per kind of card and frame. Same bytes. With the phone preset
+6.3 % -> 4.6 % of the main thread's instructions at Donington and 5.8 % -> 3.5 % at Milan.
+
 ### Mesh lookups, instance uploads and bind groups (F1805) [V]
 
 Windows, Vulkan, RTX 4070 and i7-12700, 2560x1440, Enhanced, SMAA, no vsync, 2,000 ticks, `-Gpu -Exclusive`, one program

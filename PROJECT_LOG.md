@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1848](log/F1848.md) | 2026-12-25 | Spectators' cards written straight into vertex bytes |
 | [F1847](log/F1847.md) | 2026-12-25 | Fresh tyre marks are as dark as in the original |
 | [F1846](log/F1846.md) | 2026-12-25 | Windscreens add as little light as in the original; Shibuya's cabin is brighter |
 | [F1845](log/F1845.md) | 2026-12-25 | New Progress section on README and site |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1791](log/F1791.md) | 2026-12-24 | A shallow road contact far from the origin no longer pushes a car through the road |
 | [F1790](log/F1790.md) | 2026-12-24 | Damage icons beside the dial, and a phone's own hints in the pause menu |
 | [F1789](log/F1789.md) | 2026-12-24 | The original at 1280x720 and 2560x1440 for comparisons |
-| [F1788](log/F1788.md) | 2026-12-24 | San Francisco traffic against seven recordings: no difference proven |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

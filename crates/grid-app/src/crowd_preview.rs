@@ -884,6 +884,30 @@ pub(crate) fn card_vertices(
     instance_scale: [f32; 2],
     top_rotation: Vec2,
 ) -> Result<(), &'static str> {
+    // Nothing of a refused card gets into the batch.
+    let card = card_corners(position, s, eye, instance_scale, top_rotation)?;
+    let first = u32::try_from(batch.p.len()).map_err(|_| "crowd vertex index overflow")?;
+    first.checked_add(3).ok_or("crowd vertex index overflow")?;
+    batch.p.extend(card.p);
+    batch.n.extend(card.n);
+    batch.uv.extend(card.uv);
+    Ok(())
+}
+
+/// A card's four corners: left bottom and top, right bottom and top.
+pub(crate) struct Corners {
+    pub(crate) p: [[f32; 3]; 4],
+    pub(crate) n: [[f32; 3]; 4],
+    pub(crate) uv: [[f32; 2]; 4],
+}
+
+pub(crate) fn card_corners(
+    position: Vec3,
+    s: &Spec,
+    eye: Vec3,
+    instance_scale: [f32; 2],
+    top_rotation: Vec2,
+) -> Result<Corners, &'static str> {
     let d = eye - position;
     let len = d.x.hypot(d.z);
     if !position.is_finite() || !eye.is_finite() || !d.is_finite() || !len.is_finite() {
@@ -908,41 +932,28 @@ pub(crate) fn card_vertices(
     }
     // The upper pair rotates about the foot centre in unscaled card space.
     // UVs and the lower corners stay fixed.
-    let first = u32::try_from(batch.p.len()).map_err(|_| "crowd vertex index overflow")?;
-    first.checked_add(3).ok_or("crowd vertex index overflow")?;
     let half_width = s.dimensions[0] * 0.5;
-    let mut positions = [[0.; 3]; 4];
-    let mut normals = [[0.; 3]; 4];
-    let mut uvs = [[0.; 2]; 4];
-    for (i, (x, y, u, v)) in [
-        (-half_width, 0., s.uv[2], s.uv[3]),
-        (-half_width, s.dimensions[1], s.uv[2], s.uv[1]),
-        (half_width, 0., s.uv[0], s.uv[3]),
-        (half_width, s.dimensions[1], s.uv[0], s.uv[1]),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let corner = Vec2::new(x, y);
-        let corner = if y == 0. { corner } else { top_rotation.rotate(corner) };
-        let position = position
+    let at = |corner: Vec2| {
+        position
             + right * corner.x * instance_scale[0]
-            + Vec3::Y * corner.y * instance_scale[1];
+            + Vec3::Y * corner.y * instance_scale[1]
+    };
+    let side = |x: f32| {
         // Authored curved-normal approximation, not source backlight/fog.
         let normal = (forward + right * (4. * x.signum())).normalize();
-        // Finite basis alone does not prevent scaled corner/addition overflow.
-        // Validate all outputs before appending any partial card to the batch.
-        if !position.is_finite() || !normal.is_finite() {
-            return Err("nonfinite static crowd card vertex");
-        }
-        positions[i] = position.to_array();
-        normals[i] = normal.to_array();
-        uvs[i] = [u, v];
+        [at(Vec2::new(x, 0.)), at(top_rotation.rotate(Vec2::new(x, s.dimensions[1]))), normal]
+    };
+    let (left, right) = (side(-half_width), side(half_width));
+    // Finite basis alone does not prevent scaled corner/addition overflow.
+    if !left.iter().chain(&right).all(|v| v.is_finite()) {
+        return Err("nonfinite static crowd card vertex");
     }
-    batch.p.extend(positions);
-    batch.n.extend(normals);
-    batch.uv.extend(uvs);
-    Ok(())
+    let [[a, b, m], [c, d, n]] = [left, right].map(|side| side.map(|v| v.to_array()));
+    Ok(Corners {
+        p: [a, b, c, d],
+        n: [m, m, n, n],
+        uv: [[s.uv[2], s.uv[3]], [s.uv[2], s.uv[1]], [s.uv[0], s.uv[3]], [s.uv[0], s.uv[1]]],
+    })
 }
 fn spawn(
     mut commands: Commands,
