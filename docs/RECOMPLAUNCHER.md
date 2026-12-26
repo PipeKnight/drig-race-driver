@@ -18,6 +18,11 @@ Written to the launcher's agent guide and manifest schema `https://recomplaunche
 | `prepare` | `--check-game-copy DIR`, the headless data check on Set Up (same `program` list as `start`) |
 | `start.program` | `DRIG-v<ver>-windows-x86_64.exe`, `DRIG-v<ver>-x86_64.AppImage`, `drig` (tarball) |
 
+**Launcher Support box.** Since 25 December 2026 a game's page rates four things: Easy Setup (`start` and the
+`game` input), Straight to Game (`"opens": "game"` in `start`), Game Settings (`settings`) and Cloud
+Saves (`saves`). DRIG has all four: Play opens its own menu without another window before it. Only the
+manifest inside a release's packages counts, so v0.1.4 and older show three of four.
+
 `--game-root` with a value selects the player start (`player::start` returns `Start::Menu`), the
 same as a plain double-click. The caches (`texture-cache`, `graphics`, `replay-cache`) live in the
 data folder too but are not saves: they rebuild from the game files.

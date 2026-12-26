@@ -649,6 +649,12 @@ mod tests {
         let launcher = r#""args": ["--game-root", "{input:game}", "--data-dir", "{data}"]"#;
         assert!(text.contains(launcher), "start.args changed");
         let manifest: serde_json::Value = serde_json::from_str(text).unwrap();
+        // The four rows of the launcher's "Launcher Support" box (docs/RECOMPLAUNCHER.md):
+        // Easy Setup, Straight to Game (Play opens our menu), Game Settings, Cloud Saves.
+        assert_eq!(manifest["inputs"][0]["role"], "game");
+        assert_eq!(manifest["start"]["opens"], "game");
+        assert!(!manifest["settings"].as_array().unwrap().is_empty());
+        assert!(!manifest["saves"].as_array().unwrap().is_empty());
         let prepare = &manifest["prepare"];
         let args_with_spaces = ["--check-game-copy".to_owned(), "D:/My Games/GRID".to_owned()];
         assert_eq!(prepare["args"], serde_json::json!(["--check-game-copy", "{input:game}"]));
