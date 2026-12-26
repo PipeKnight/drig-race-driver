@@ -29,6 +29,8 @@ installed game. Scenes, modes and sizes are data: `tools/aa_benchmark_scenes.jso
 - A scene that other programs disturb is put off, and the next one goes on. With other scenes left the tool
   waits up to 2 minutes for a quiet machine, for the last one up to 20 (`--patience MINUTES`). It gives a
   scene up after four rounds; finished runs are kept.
+- A game without a first frame for 150 s, or without a new one for 60 s after that, is ended and started again.
+  On Windows the stacks of its threads are saved as `hang.dmp` in the run's folder first.
 - When the average FPS of the two passes differs by more than 3 %, both passes of that combination are
   measured again, once. If they still differ, the run ends with `DISTURBED, do not publish`.
 - A mode that did not really run (DLSS missing, MetalFX fell back, another reflection level) fails the scene.
