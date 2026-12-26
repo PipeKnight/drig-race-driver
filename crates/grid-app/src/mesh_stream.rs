@@ -125,6 +125,54 @@ fn count(mesh: AssetId<Mesh>, bytes: usize) {
 #[derive(Resource, Default)]
 struct RenderWrites(Writes);
 
+/// The latest sort centre sent for each entity and mesh asset ([`resort`]).
+/// Row 462: Bevy's fast hashers; both maps are read once per transparent item
+/// of every view, every frame (std SipHash cost more than the move).
+#[derive(Resource, Default)]
+struct Centres {
+    entities: bevy::ecs::entity::EntityHashMap<Vec3>,
+    meshes: bevy::platform::collections::HashMap<AssetId<Mesh>, Vec3>,
+    frames: u32,
+    dropped: usize,
+}
+
+/// Frames between two searches for centres of things that are gone (row 609).
+const PRUNE_FRAMES: u32 = 1800;
+
+/// Drops the centres of despawned entities and unloaded meshes.
+fn prune(
+    mut centres: ResMut<Centres>,
+    entities: Extract<&bevy::ecs::entity::Entities>,
+    assets: Extract<Option<Res<Assets<Mesh>>>>,
+    meshes: Option<Res<RenderAssets<RenderMesh>>>,
+) {
+    centres.frames += 1;
+    if !centres.frames.is_multiple_of(PRUNE_FRAMES) {
+        return;
+    }
+    let all = centres.entities.len() + centres.meshes.len();
+    centres.entities.retain(|&entity, _| entities.contains_spawned(entity));
+    centres.meshes.retain(|&mesh, _| {
+        assets.as_ref().is_none_or(|a| a.contains(mesh)) || meshes.as_ref().is_some_and(|m| m.get(mesh).is_some())
+    });
+    centres.dropped += all - centres.entities.len() - centres.meshes.len();
+}
+
+/// The sizes of everything here that lives longer than a frame, for
+/// `GRID_ASSET_COUNTS`: sort centres and the bytes the render side's staging
+/// buffer has room for (the main side's changes places with it every frame).
+pub(crate) fn table_report(world: &World) -> Option<String> {
+    let (centres, writes) = (world.get_resource::<Centres>()?, world.get_resource::<RenderWrites>()?);
+    Some(format!(
+        "entity_centres={} mesh_centres={} dropped={} bytes={} bytes_capacity={}",
+        centres.entities.len(),
+        centres.meshes.len(),
+        centres.dropped,
+        writes.0.bytes.len(),
+        writes.0.bytes.capacity(),
+    ))
+}
+
 impl MeshStream {
     /// Queue `mesh`'s whole vertex buffer: `fill` appends exactly the packed
     /// bytes (vertex count × [`VertexLayout::stride`]).
@@ -228,7 +276,8 @@ pub(crate) fn install(app: &mut App) {
         render
             .init_resource::<RenderWrites>()
             .init_resource::<Scratch>()
-            .add_systems(ExtractSchedule, extract)
+            .init_resource::<Centres>()
+            .add_systems(ExtractSchedule, (extract, prune))
             .add_systems(
                 Render,
                 (
@@ -374,18 +423,16 @@ fn upload(
 /// every item's distance from its stored centre: writes each mesh item's
 /// world centre from the entity's current transform, as Bevy's queue does
 /// (`queue_material_meshes`), with the latest streamed local centre where one
-/// was sent (`known`) and the prepared asset's otherwise.
+/// was sent ([`Centres`]) and the prepared asset's otherwise.
 fn resort(
     writes: Res<RenderWrites>,
     mut phases: ResMut<ViewSortedRenderPhases<Transparent3d>>,
     instances: Res<RenderMeshInstances>,
     meshes: Res<RenderAssets<RenderMesh>>,
     buffers: Option<Res<BatchedInstanceBuffers<MeshUniform, MeshInputUniform>>>,
-    // Row 462: Bevy's fast hashers; both maps are read once per transparent
-    // item of every view, every frame (std SipHash cost more than the move).
-    mut known: Local<bevy::ecs::entity::EntityHashMap<Vec3>>,
-    mut known_meshes: Local<bevy::platform::collections::HashMap<AssetId<Mesh>, Vec3>>,
+    mut centres: ResMut<Centres>,
 ) {
+    let Centres { entities: known, meshes: known_meshes, .. } = &mut *centres;
     known.extend(writes.0.centres.iter().copied());
     known_meshes.extend(writes.0.mesh_centres.iter().copied());
     for phase in phases.values_mut() {
@@ -1037,6 +1084,46 @@ fn pad_vertices(mesh: &mut Mesh, count: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Centres of a despawned entity and of an unloaded mesh go; those of
+    /// living, disabled and not yet prepared ones stay.
+    #[test]
+    fn centres_of_things_that_are_gone_are_dropped() {
+        use bevy::{ecs::entity_disabling::Disabled, render::MainWorld};
+        let mut main = MainWorld::default();
+        let entities = [main.spawn_empty().id(), main.spawn(Disabled).id(), main.spawn_empty().id()];
+        let mut assets = Assets::<Mesh>::default();
+        let new = || Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+        let meshes = [assets.add(new()), assets.add(new())].map(|h| h.id());
+        assets.remove(meshes[1]);
+        main.insert_resource(assets);
+        main.despawn(entities[2]);
+        // The same place in the entity list, used again.
+        let again = main.spawn_empty().id();
+        let mut render = World::new();
+        render.insert_resource(main);
+        render.insert_resource(Centres {
+            entities: entities.into_iter().map(|e| (e, Vec3::ONE)).collect(),
+            meshes: meshes.into_iter().map(|m| (m, Vec3::ONE)).collect(),
+            ..default()
+        });
+        let mut schedule = bevy::ecs::schedule::Schedule::default();
+        schedule.add_systems(prune);
+        for _ in 1..PRUNE_FRAMES {
+            schedule.run(&mut render);
+        }
+        assert_eq!(render.resource::<Centres>().entities.len(), 3);
+        schedule.run(&mut render);
+        let centres = render.resource::<Centres>();
+        let mut left: Vec<Entity> = centres.entities.keys().copied().collect();
+        left.sort();
+        let mut expected = entities[..2].to_vec();
+        expected.sort();
+        assert_eq!(left, expected);
+        assert!(!left.contains(&again));
+        assert_eq!(centres.meshes.keys().copied().collect::<Vec<_>>(), [meshes[0]]);
+        assert_eq!(centres.dropped, 2);
+    }
 
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     #[test]
