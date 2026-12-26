@@ -21,7 +21,7 @@ use bevy::{
     shader::ShaderRef,
 };
 use grid_formats::track_lighting::ParticleLight;
-use grid_tools::tyre_smoke::{self as smoke, Library, Smoke, Sprite};
+use grid_tools::tyre_smoke::{self as smoke, Library, SMOKE_TEXTURES, Smoke, Sprite};
 use std::sync::Arc;
 
 #[cfg(feature = "dlaa")]
@@ -31,6 +31,19 @@ mod native_thin_reduced_assets;
 pub(crate) use native_thin_reduced_assets::ThinSmokeMaterials;
 
 const SHADER: Handle<Shader> = uuid_handle!("6d1f3b52-0c47-4a8e-9b1e-5f2a7c9d4e31");
+
+/// Textures only other effects smoke with (`effect_systems`): the radiator's
+/// steam is the one `smokeHalf` texture the tyres do not use. One frame each.
+const GUEST_TEXTURES: [&str; 1] = ["Smoke08.tga"];
+
+/// The smoke meshes, one per texture: what the boundary replays into the
+/// reduced buffer.
+pub(crate) const GROUPS: usize = SMOKE_TEXTURES.len() + GUEST_TEXTURES.len();
+
+/// The texture of each group: the tyre smoke's, then the guests'.
+pub(crate) fn textures(library: &Library) -> Vec<&str> {
+    library.texture_names().into_iter().chain(GUEST_TEXTURES).collect()
+}
 
 /// An unlit material whose fragment applies the original particle light.
 pub(crate) type SmokeMaterial = ExtendedMaterial<StandardMaterial, SmokeLight>;
@@ -226,7 +239,7 @@ impl TyreSmoke {
 
     /// The smoke's index of a particle texture.
     pub(crate) fn texture(&self, name: &str) -> Option<usize> {
-        self.smoke.library().texture_names().iter().position(|t| *t == name)
+        textures(self.smoke.library()).iter().position(|t| *t == name)
     }
 
     /// The smoke group meshes (Performance test, `perf_test`).
@@ -253,7 +266,7 @@ pub(crate) fn install(
     light: ParticleLight,
 ) {
     let loaded = Library::load(root).and_then(|library| {
-        let textures = smoke::load_textures(root, &library.texture_names())?;
+        let textures = smoke::load_textures(root, &textures(&library))?;
         Ok((Arc::new(library), textures))
     });
     match loaded {
@@ -340,7 +353,7 @@ fn setup(
     let Some((library, textures, light)) = pending.0.take() else {
         return;
     };
-    for name in library.texture_names() {
+    for name in self::textures(&library) {
         let (dds, _) = &textures[name];
         let image = match super::texture_upload::image(
             dds,

@@ -713,6 +713,35 @@ mod tests {
         }
     }
 
+    /// Every shipped camera-facing smoke has a group of the tyre smoke, which
+    /// limits its brightness, blends it on display values and fades it at
+    /// surfaces. A texture that is not the tyres' is drawn whole.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT"]
+    fn all_half_smoke_has_a_group() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let library = grid_tools::tyre_smoke::Library::load(&root).unwrap();
+        let own = library.texture_names().len();
+        let groups = crate::tyre_smoke::textures(&library);
+        assert_eq!(groups.len(), crate::tyre_smoke::GROUPS);
+        let names: Vec<String> = std::fs::read_dir(root.join("effects/particle_systems"))
+            .unwrap()
+            .filter_map(|f| Some(f.unwrap().file_name().to_str()?.strip_suffix(".xml")?.to_owned()))
+            .filter(|n| ["V_", "C_"].iter().any(|p| n.starts_with(p)) || ["Bumper_Sparks", "Metal_Sprk_Col", "Wheel_Rim"].contains(&n.as_str()))
+            .collect();
+        let effects = EffectSystems::of(&root, &names.iter().map(String::as_str).collect::<Vec<_>>());
+        let mut guests = 0;
+        for (slot, (texture, _)) in effects.sheets.iter().enumerate().filter(|(_, s)| s.1 == Draw::Smoke) {
+            let group = groups.iter().position(|g| g == texture).unwrap_or_else(|| panic!("{texture} has no group"));
+            if group >= own {
+                guests += 1;
+                let looks = effects.systems.values().flatten().filter(|s| s.look.slot == slot);
+                assert!(looks.into_iter().all(|s| (s.look.columns, s.look.rows) == (1, 1)), "{texture}");
+            }
+        }
+        assert_eq!(guests, 1);
+    }
+
     /// The glow of the bumper's sparks is drawn with the tyre smoke, in the
     /// stored colours.
     #[test]

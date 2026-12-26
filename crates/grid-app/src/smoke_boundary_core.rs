@@ -26,7 +26,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 type Key = (Entity, MainEntity);
-const GROUPS: usize = 5;
+use crate::tyre_smoke::GROUPS;
 
 /// Span metadata follows EXACT SortedRenderPhase::render_range skip rules.
 #[derive(Clone, Copy, Debug)]
@@ -36,7 +36,7 @@ pub(crate) struct Entry {
 }
 pub(crate) fn plan_batches(entries: &[Entry]) -> Result<Vec<Range<usize>>, &'static str> {
     if entries.iter().filter(|e| e.selected).count() != GROUPS {
-        return Err("need exactly five owned logical groups");
+        return Err("need exactly the owned logical groups");
     }
     let mut covered = vec![false; entries.len()];
     let mut heads = Vec::new();
@@ -263,7 +263,7 @@ fn selected(main: MainEntity, groups: &[MainEntity]) -> bool {
     groups.contains(&main)
 }
 /// Caller: AFTER PhaseSort/all original G267 audit, BEFORE PrepareResourcesBatchPhases;
-/// main-view only, five exact owned mesh IDs, source pipeline readiness prevalidated.
+/// main-view only, the exact owned mesh IDs, source pipeline readiness prevalidated.
 pub(crate) fn barrier(
     phase: &mut SortedRenderPhase<Transparent3d>,
     groups: &[MainEntity],
@@ -640,19 +640,20 @@ mod tests {
         }
     }
     #[test]
-    fn isolated_groups_and_grouped_indirect_heads_cover_exactly_five() {
+    fn isolated_groups_and_grouped_indirect_heads_cover_exactly_the_groups() {
         assert_eq!(
             plan_batches(&[
                 e(false, 1),
                 e(true, 2),
                 e(true, 0),
                 e(false, 1),
-                e(true, 3),
+                e(true, 4),
+                e(true, 0),
                 e(true, 0),
                 e(true, 0)
             ])
             .unwrap(),
-            vec![1..3, 4..7]
+            vec![1..3, 4..8]
         );
     }
     #[test]
@@ -665,6 +666,7 @@ mod tests {
                 e(true, 1),
                 e(true, 1),
                 e(true, 1),
+                e(true, 1),
             ],
             vec![
                 e(true, 2),
@@ -673,10 +675,12 @@ mod tests {
                 e(true, 1),
                 e(true, 1),
                 e(true, 1),
+                e(true, 1),
             ],
-            vec![e(true, 0), e(true, 1), e(true, 1), e(true, 1), e(true, 1)],
+            vec![e(true, 0), e(true, 1), e(true, 1), e(true, 1), e(true, 1), e(true, 1)],
             vec![
                 e(true, usize::MAX),
+                e(true, 0),
                 e(true, 0),
                 e(true, 0),
                 e(true, 0),
@@ -720,14 +724,14 @@ mod tests {
         let mut world = World::new();
         let camera = world.spawn_empty().id();
         let other: MainEntity = world.spawn_empty().id().into();
-        let groups: Vec<MainEntity> = (0..5).map(|_| world.spawn_empty().id().into()).collect();
+        let groups: Vec<MainEntity> = (0..GROUPS).map(|_| world.spawn_empty().id().into()).collect();
         let registry = DrawFunctions::<Transparent3d>::default();
         let standard = registry.write().add_with::<StandardFixture, _>(NoopDraw);
         let marked = registry.write().add_with::<MarkedFixture, _>(NoopDraw);
         let ids = Ids { standard, marked };
         let mut phase = SortedRenderPhase::default();
-        for (index, main) in [groups[0], other, groups[1], groups[2], groups[3], groups[4]]
-            .into_iter()
+        for (index, main) in groups[..1].iter().chain([&other]).chain(&groups[1..])
+            .copied()
             .enumerate()
         {
             phase.add_retained(Transparent3d {
@@ -773,10 +777,10 @@ mod tests {
                 .values()
                 .filter(|i| i.draw_function == ids.marked)
                 .count(),
-            5
+            GROUPS
         );
         prepare_and_mask(&mut phase, &mut frame, view, &proof).unwrap();
-        assert_eq!(frame.owned.items.len(), 5);
+        assert_eq!(frame.owned.items.len(), GROUPS);
         assert!(
             phase
                 .items

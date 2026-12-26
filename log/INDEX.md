@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1870](F1870.md) | 2026-12-26 | The radiator's steam is a faint haze by day, as in the original |
 | [F1869](F1869.md) | 2026-12-26 | The career guide's voice: rules, play counts and save (part 1) |
 | [F1868](F1868.md) | 2026-12-25 | Career race options first race and test drive |
 | [F1867](F1867.md) | 2026-12-26 | Career Le Mans field, rivals and team mate |

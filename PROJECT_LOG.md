@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1870](log/F1870.md) | 2026-12-26 | The radiator's steam is a faint haze by day, as in the original |
 | [F1869](log/F1869.md) | 2026-12-26 | The career guide's voice: rules, play counts and save (part 1) |
 | [F1868](log/F1868.md) | 2026-12-25 | Career race options first race and test drive |
 | [F1867](log/F1867.md) | 2026-12-26 | Career Le Mans field, rivals and team mate |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1813](log/F1813.md) | 2026-12-25 | Broken props and bodies under lost parts keep their colour |
 | [F1812](log/F1812.md) | 2026-12-25 | The phone's freezes came from the road's contact shadows: uniform buffer |
 | [F1811](log/F1811.md) | 2026-12-25 | Canopies come loose and off as in the original |
-| [F1810](log/F1810.md) | 2026-12-25 | A contact query without an answer drops only its pair |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

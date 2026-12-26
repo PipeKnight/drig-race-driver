@@ -1,7 +1,8 @@
-//! Shared strict diagnostic and automatic main-view five-group smoke transaction.
+//! Shared strict diagnostic and automatic main-view smoke-group transaction.
 //! Automatic attachment capabilities do not require DLAA, enhanced lighting or a route whitelist.
 use super::{Audit, core};
 use super::attachments::Capability;
+use crate::tyre_smoke::GROUPS;
 use crate::ground_skid_pass::{self as native_pipe, Profile};
 use bevy::{
     camera::{MainPassResolutionOverride, NormalizedRenderTarget, RenderTarget},
@@ -268,7 +269,7 @@ fn install_kind(app:&mut App,kind:LiveKind,scope:&'static str)->std::io::Result<
                 .in_set(Core3dSystems::MainPass),
         );
         println!(
-            "smoke_boundary mode=grouped-live scope={scope} groups=5 screenshot_ledger=false native_aa=false positive_fragments=unknown"
+            "smoke_boundary mode=grouped-live scope={scope} groups={GROUPS} screenshot_ledger=false native_aa=false positive_fragments=unknown"
         );
     } else {
         let mut install = Schedule::new(NativeLateInstall);
@@ -282,10 +283,10 @@ fn install_kind(app:&mut App,kind:LiveKind,scope:&'static str)->std::io::Result<
             .resource_mut::<RenderScheduleOrder>()
             .insert_before(Render, NativeLateInstall);
         if kind==LiveKind::Automatic {
-            println!("smoke_boundary mode=automatic groups=5 screenshot_ledger=false attachment_selection=actual-view native_aa=not-required positive_fragments=unknown");
+            println!("smoke_boundary mode=automatic groups={GROUPS} screenshot_ledger=false attachment_selection=actual-view native_aa=not-required positive_fragments=unknown");
         } else {
         println!(
-            "smoke_boundary mode=grouped-live profile=NativeDlaaHdr1 groups=5 screenshot_ledger=false native_aa=true admission=internal_only positive_fragments=unknown"
+            "smoke_boundary mode=grouped-live profile=NativeDlaaHdr1 groups={GROUPS} screenshot_ledger=false native_aa=true admission=internal_only positive_fragments=unknown"
         );
         }
     }
@@ -364,7 +365,7 @@ fn extract(
     };
     snapshot.sprites = smoke.drawn();
     let handles = smoke.mesh_handles();
-    if handles.len() != 5
+    if handles.len() != GROUPS
         || handles
             .iter()
             .enumerate()
@@ -372,7 +373,7 @@ fn extract(
     {
         return;
     }
-    let ids: [AssetId<Mesh>; 5] = std::array::from_fn(|i| handles[i].id());
+    let ids: [AssetId<Mesh>; GROUPS] = std::array::from_fn(|i| handles[i].id());
     let valid = owners.as_ref().is_some_and(|cached| {
         cached.meshes == ids
             && cached
@@ -384,15 +385,15 @@ fn extract(
     if !valid {
         // One pass over every mesh entity: each smoke mesh needs exactly one owner.
         *owners = None;
-        let mut found = [Entity::PLACEHOLDER; 5];
-        let mut counts = [0u32; 5];
+        let mut found = [Entity::PLACEHOLDER; GROUPS];
+        let mut counts = [0u32; GROUPS];
         for (entity, mesh) in &meshes {
             if let Some(j) = ids.iter().position(|id| *id == mesh.id()) {
                 counts[j] += 1;
                 found[j] = entity;
             }
         }
-        if counts != [1; 5] {
+        if counts != [1; GROUPS] {
             return;
         }
         *owners = Some(SmokeOwners { meshes: ids, entities: found });
@@ -402,13 +403,13 @@ fn extract(
     }
 }
 
-/// The five smoke meshes' owner entities from the last full scan. They stay
+/// The smoke meshes' owner entities from the last full scan. They stay
 /// valid while each still holds its mesh and no changed `Mesh3d` (spawned,
 /// inserted or replaced) names one of the meshes on another entity; before,
 /// every frame scanned every mesh entity once per smoke mesh.
 struct SmokeOwners {
-    meshes: [AssetId<Mesh>; 5],
-    entities: [Entity; 5],
+    meshes: [AssetId<Mesh>; GROUPS],
+    entities: [Entity; GROUPS],
 }
 fn normalize_target(
     target: &RenderTarget,
@@ -626,7 +627,7 @@ fn barrier(
         state.fail("live barrier found active transaction");
         return;
     }
-    if snapshot.groups.len() != 5 {
+    if snapshot.groups.len() != GROUPS {
         state.fallback(0);
         return;
     }
@@ -680,7 +681,7 @@ fn barrier(
         .values()
         .filter(|i| snapshot.groups.contains(&i.main_entity()))
         .collect();
-    if selected.len() != 5
+    if selected.len() != GROUPS
         || snapshot.groups.iter().any(|group| {
             selected
                 .iter()
@@ -860,7 +861,7 @@ impl NativeReadiness<'_, '_> {
         else {
             return Err("native_mesh_material_resources_absent");
         };
-        // Only straightforward public gates for the five owned source meshes.
+        // Only straightforward public gates for the owned source meshes.
         // Skin/morph/lightmap/indirect internals are not rewritten or guessed here.
         for item in phase
             .items
@@ -1272,7 +1273,7 @@ fn finalize(
         if core::restore(phase, &mut route.frame, &proof).is_err() {
             state.fail("live masked frame missing replay/restoration");
         }
-        let restored = ranges.len() == 5
+        let restored = ranges.len() == GROUPS
             && ranges.iter().all(|(key, range)| {
                 phase
                     .items
@@ -1300,15 +1301,15 @@ fn finalize(
         stats.last_unsupported_capability=None;
         if !stats.first_reported {
             if profile.0==LiveKind::Automatic {
-                println!("smoke_boundary_live event=first_replayed frame={} segment={} tick={} groups=5 restored=true terminal=true positive_fragments=unknown screenshot_ledger=false mode=automatic capability={capability:?} reduced={reduced}",snapshot.frame,snapshot.segment,snapshot.tick);
+                println!("smoke_boundary_live event=first_replayed frame={} segment={} tick={} groups={GROUPS} restored=true terminal=true positive_fragments=unknown screenshot_ledger=false mode=automatic capability={capability:?} reduced={reduced}",snapshot.frame,snapshot.segment,snapshot.tick);
             } else if profile.0 == LiveKind::Strict(Profile::Baseline4) {
                 println!(
-                    "smoke_boundary_live event=first_replayed frame={} segment={} tick={} groups=5 restored=true terminal=true positive_fragments=unknown screenshot_ledger=false size={size:?} target={:?} samples=4 format=Rgba8UnormSrgb depth=Depth32Float",
+                    "smoke_boundary_live event=first_replayed frame={} segment={} tick={} groups={GROUPS} restored=true terminal=true positive_fragments=unknown screenshot_ledger=false size={size:?} target={:?} samples=4 format=Rgba8UnormSrgb depth=Depth32Float",
                     snapshot.frame, snapshot.segment, snapshot.tick, snapshot.target
                 );
             } else {
                 println!(
-                    "smoke_boundary_live event=first_replayed frame={} segment={} tick={} groups=5 restored=true terminal=true positive_fragments=unknown screenshot_ledger=false size={size:?} target={:?} samples=1 format=Rgba16Float depth=Depth32Float profile=NativeDlaaHdr1",
+                    "smoke_boundary_live event=first_replayed frame={} segment={} tick={} groups={GROUPS} restored=true terminal=true positive_fragments=unknown screenshot_ledger=false size={size:?} target={:?} samples=1 format=Rgba16Float depth=Depth32Float profile=NativeDlaaHdr1",
                     snapshot.frame, snapshot.segment, snapshot.tick, snapshot.target
                 );
             }
@@ -1487,7 +1488,7 @@ mod tests {
         let mut world = World::new();
         let camera = world.spawn_empty().id();
         let other: MainEntity = world.spawn_empty().id().into();
-        let groups: Vec<MainEntity> = (0..5).map(|_| world.spawn_empty().id().into()).collect();
+        let groups: Vec<MainEntity> = (0..GROUPS).map(|_| world.spawn_empty().id().into()).collect();
         let registry = DrawFunctions::<Transparent3d>::default();
         let ids = {
             let mut draws = registry.write();
@@ -1497,8 +1498,8 @@ mod tests {
         };
         let view = RetainedViewEntity::new(camera.into(), None, 0);
         let mut phase = SortedRenderPhase::default();
-        for (index, main) in [groups[0], other, groups[1], groups[2], groups[3], groups[4]]
-            .into_iter()
+        for (index, main) in groups[..1].iter().chain([&other]).chain(&groups[1..])
+            .copied()
             .enumerate()
         {
             phase.add_retained(Transparent3d {

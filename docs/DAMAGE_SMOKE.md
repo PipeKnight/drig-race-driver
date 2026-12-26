@@ -51,7 +51,15 @@ nearer than the effect distance (`tunePfx.xml` ignoreDist, 400 m), player and op
   systems in `effect_systems.rs`, the particle player shared with the sparks of contacts
   (GROUND_EFFECTS_RESEARCH.md section 7). A replay records the engine level of every car
   (`DamageEffects::engine`) and the radiator level in 63rds in the flag bits.
-- `V_Engine` has a texture and shader of the tyre smoke and is drawn with it; the others have a mesh each.
+- `smokeHalf` emitters (all of `V_Engine`, `Smoke_Main` of `V_Radiator`) are drawn as guests of the tyre smoke:
+  the reduced buffer limits their light to white, blends on display values and fades them within 0.4 m of a surface.
+  The steam's texture `Smoke08` has a group of its own there (`tyre_smoke::GUEST_TEXTURES`, F1870). With a mesh of its
+  own, as at first, the steam had a glaring core. `Cover` (additive) and
+  `V_Turbo`'s two (`basicDepthAlphaBlendHalf`, `litDepth`) have a mesh each; the turbo's still blend in linear
+  light (row 678).
+- Compared with the original (Supra standing, Washington and Shibuya, radiator level 0.35 and engine level 1, cockpit
+  and chase view): by day a faint low haze from the cockpit, next to nothing above
+  the roof. At night from the cockpit DRIG still has a small white core the original lacks (row 769); engine smoke practically invisible.
 - The systems last, so they do not count against the player's limit of 80: at most three per car. Without
   damage the frame costs a check of the levels.
 - `GRID_DAMAGE_SMOKE=CAR,ENGINE,RADIATOR,TURBO[;…]` (developer builds) shows the given levels instead of

@@ -1,6 +1,6 @@
 //! Reduced-resolution tyre smoke buffer (F645), after the original's
 //! pfx_half_smoke path (docs/TYRE_SMOKE_RESEARCH.md §7, docs/SMOKE_RENDER_COST.md).
-//! Where the automatic boundary (smoke_boundary/live.rs) replays the five
+//! Where the automatic boundary (smoke_boundary/live.rs) replays the
 //! smoke groups, they draw at half width and height into a colour and
 //! transmittance target, tested against and faded in front of the nearest
 //! scene depth under each texel (the original's soft fade, tyre_smoke.wgsl),
