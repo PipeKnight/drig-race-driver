@@ -10,6 +10,12 @@
 //!
 //! The map stays for point and spot lights with shadow maps, which read it.
 //! `GRID_CAMERA_LISTS=0` keeps Bevy's systems (comparisons).
+//!
+//! A flat camera (one without `Camera3d`, such as the one that shows the
+//! scaled picture and the HUD) draws no 3D mesh and no shadow. It gets no
+//! plain 3D meshes in its list and no sun cascades; otherwise its box of the
+//! world kept thousands of meshes marked visible that no view draws.
+//! `GRID_FLAT_VIEWS=1` fills both as Bevy does.
 use bevy::camera::primitives::{Aabb, Frustum, Sphere};
 use bevy::camera::visibility::{
     check_visibility_cpu_culling, check_visibility_ranges, NoCpuCulling, NoFrustumCulling,
@@ -17,6 +23,7 @@ use bevy::camera::visibility::{
     VisibleEntities,
 };
 use bevy::ecs::schedule::ScheduleCleanupPolicy;
+use bevy::light::{Cascades, SimulationLightSystems};
 use bevy::math::{Affine3A, Vec3A, Vec4};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -27,7 +34,34 @@ fn enabled() -> bool {
     crate::dev::var("GRID_CAMERA_LISTS").map_or(true, |v| v != "0")
 }
 
+/// Whether flat cameras are filled as Bevy does.
+fn flat_filled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::dev::var("GRID_FLAT_VIEWS").is_ok_and(|v| v == "1"))
+}
+
+/// Takes the sun cascades of flat cameras away before anything is listed for
+/// them; Bevy builds some for every active camera.
+fn drop_flat_cascades(
+    flat: Query<Entity, (With<Camera>, Without<Camera3d>)>,
+    mut lights: Query<&mut Cascades>,
+) {
+    for mut cascades in &mut lights {
+        if flat.iter().any(|camera| cascades.cascades.contains_key(&camera)) {
+            cascades.cascades.retain(|view, _| !flat.contains(*view));
+        }
+    }
+}
+
 pub(crate) fn install(app: &mut App) {
+    if !flat_filled() {
+        app.add_systems(
+            PostUpdate,
+            drop_flat_cascades
+                .after(SimulationLightSystems::UpdateDirectionalLightCascades)
+                .before(SimulationLightSystems::UpdateLightFrusta),
+        );
+    }
     if !enabled() {
         return;
     }
@@ -74,6 +108,8 @@ struct View {
     planes: [Vec4; 5],
     frustum: Frustum,
     culls: bool,
+    /// Draws no 3D mesh.
+    flat: bool,
 }
 
 impl View {
@@ -105,6 +141,7 @@ fn collect(
         Option<&RenderLayers>,
         &Camera,
         Has<NoCpuCulling>,
+        Has<Camera3d>,
     )>,
     mut scene: Query<
         (
@@ -123,8 +160,8 @@ fn collect(
 ) {
     let views: Vec<_> = cameras
         .iter()
-        .filter(|(.., camera, _)| camera.is_active)
-        .map(|(entity, _, frustum, place, layers, _, unculled)| View {
+        .filter(|(.., camera, _, _)| camera.is_active)
+        .map(|(entity, _, frustum, place, layers, _, unculled, solid)| View {
             entity,
             layers: layers.cloned().unwrap_or_default(),
             default_layer: layers.is_none_or(|l| l.intersects(&RenderLayers::default())),
@@ -132,6 +169,7 @@ fn collect(
             planes: std::array::from_fn(|i| frustum.half_spaces[i].normal_d()),
             frustum: *frustum,
             culls: !unculled,
+            flat: !solid && !flat_filled(),
         })
         .collect();
     if views.is_empty() {
@@ -148,10 +186,11 @@ fn collect(
             if !shown.get() {
                 return;
             }
+            let solid = classes.is_some_and(|c| c.as_slice() == [TypeId::of::<Mesh3d>()]);
             let mut moved = None;
             let mut visible = false;
             for (view, queue) in views.iter().zip(queue.iter_mut()) {
-                if !layers.map_or(view.default_layer, |l| view.layers.intersects(l)) {
+                if view.flat && solid || !layers.map_or(view.default_layer, |l| view.layers.intersects(l)) {
                     continue;
                 }
                 if range.is_some_and(|range| !in_range(range, place, aabb, view.position)) {
@@ -200,9 +239,17 @@ mod tests {
     use super::*;
     use bevy::camera::visibility::VisibleEntityRanges;
 
+    /// What every second camera of a scene is.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Second {
+        Solid,
+        Flat,
+        Off,
+    }
+
     /// A random scene of 800 entities and up to four cameras; the same seed
     /// gives the same entities.
-    fn scene(seed: u32, one_pass: bool) -> App {
+    fn scene(seed: u32, one_pass: bool, second: Second) -> App {
         let mut state = seed.wrapping_mul(2654435761).wrapping_add(7);
         let mut random = move |n: u32| {
             state = state.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -223,11 +270,14 @@ mod tests {
             let projection = Mat4::perspective_infinite_reverse_rh(0.6 + random(100) as f32 / 100., 1.6, 0.1);
             let frustum = Frustum(bevy::math::primitives::ViewFrustum::from_clip_from_world(&(projection * place.to_matrix().inverse())));
             let mut camera = world.spawn((
-                Camera { is_active: i == 0 || random(4) != 0, ..default() },
+                Camera { is_active: (i == 0 || random(4) != 0) && (i % 2 == 0 || second != Second::Off), ..default() },
                 VisibleEntities::default(),
                 frustum,
                 GlobalTransform::from(place),
             ));
+            if i % 2 == 0 || second != Second::Flat {
+                camera.insert(Camera3d::default());
+            }
             match random(6) {
                 0 => _ = camera.insert(RenderLayers::layer(3)),
                 1 => _ = camera.insert(RenderLayers::from_layers(&[0, 3])),
@@ -305,7 +355,7 @@ mod tests {
     fn one_pass_equals_bevys_systems() {
         let mut listed = 0;
         for seed in 0..100 {
-            let (mut new, mut old) = (scene(seed, true), scene(seed, false));
+            let (mut new, mut old) = (scene(seed, true, Second::Solid), scene(seed, false, Second::Solid));
             for _ in 0..2 {
                 new.update();
                 old.update();
@@ -315,6 +365,59 @@ mod tests {
             }
         }
         assert!(listed > 10_000, "{listed}");
+    }
+
+    /// A flat camera lists what Bevy lists for it without the plain 3D
+    /// meshes, and marks none of them; the other cameras see the same.
+    #[test]
+    fn a_flat_camera_sees_no_plain_3d_mesh() {
+        let mut left_out = 0;
+        for seed in 0..100 {
+            let mut new = scene(seed, true, Second::Flat);
+            let (mut old, mut without) = (scene(seed, false, Second::Flat), scene(seed, false, Second::Off));
+            for app in [&mut new, &mut old, &mut without] {
+                app.update();
+            }
+            let (new, mut bevy, solid_only) = (result(&mut new), result(&mut old), result(&mut without));
+            let world = old.world_mut();
+            let solid: std::collections::HashSet<Entity> = world
+                .query::<(Entity, &VisibilityClass)>()
+                .iter(world)
+                .filter(|(_, c)| c.len() == 1 && c[0] == TypeId::of::<Mesh3d>())
+                .map(|(e, _)| e)
+                .collect();
+            for (camera, lists) in &mut bevy.0 {
+                if !world.entity(*camera).contains::<Camera3d>() {
+                    for (_, list) in lists.iter_mut() {
+                        left_out += list.len();
+                        list.retain(|e| !solid.contains(e));
+                        left_out -= list.len();
+                    }
+                    lists.retain(|(_, list)| !list.is_empty());
+                }
+            }
+            bevy.1.retain(|e| !solid.contains(e) || solid_only.1.contains(e));
+            assert_eq!(new, bevy, "scene {seed}");
+        }
+        assert!(left_out > 1000, "{left_out}");
+    }
+
+    /// Only cameras with `Camera3d` keep their cascades.
+    #[test]
+    fn a_flat_camera_gets_no_cascades() {
+        let mut world = World::new();
+        let solid = world.spawn(Camera3d::default()).id();
+        let flat = world.spawn(Camera2d).id();
+        let mut cascades = Cascades::default();
+        for view in [solid, flat] {
+            cascades.cascades.insert(view, Vec::new());
+        }
+        let light = world.spawn(cascades).id();
+        for _ in 0..2 {
+            world.run_system_cached(drop_flat_cascades).unwrap();
+            let kept = &world.get::<Cascades>(light).unwrap().cascades;
+            assert_eq!(kept.keys().copied().collect::<Vec<_>>(), [solid]);
+        }
     }
 
     /// Bevy's systems leave the schedule, and its table is filled only while
