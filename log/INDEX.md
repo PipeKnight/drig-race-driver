@@ -1763,6 +1763,12 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G520](G0520.md) | 2026-12-26 | Break repeated long and short Metal display intervals on macOS |
+| [G519](G0519.md) | 2026-12-26 | Reduce Metal submissions and stage the first rough sky mip |
+| [G518](G0518.md) | 2026-12-26 | Gather the DAY shadow tent and share scene depth on macOS |
+| [G517](G0517.md) | 2026-12-26 | Skip directional caster lists for the scaled display camera |
+| [G516](G0516.md) | 2026-12-26 | Measure ProMotion pacing and Washington light shafts on Metal |
+| [G515](G0515.md) | 2026-12-25 | Warm the fallback draws of damaged lamps on Metal |
 | [G514](G0514.md) | 2026-12-25 | Bound Metal drawable waits for scaled SMAA without VSync |
 | [G513](G0513.md) | 2026-12-25 | Reuse sky lighting on Metal without an upscaler |
 | [G512](G0512.md) | 2026-12-25 | Measure fullscreen SMAA and MetalFX on Apple M4 at fixed half resolution |

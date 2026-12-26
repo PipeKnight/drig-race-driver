@@ -38,6 +38,8 @@ struct Pipelines {
     wedge: Pass,
     tent: Pass,
     no_signed_casters: TextureView,
+    #[cfg(target_os = "macos")]
+    tent_sampler: Sampler,
 }
 
 pub(super) fn install(app: &mut App) -> Result<(), InvalidGenerationError> {
@@ -71,12 +73,16 @@ fn initialize(mut commands: Commands, cache: Res<PipelineCache>, device: Res<Ren
             fragment: Some(FragmentState {
                 shader: SHADER,
                 entry_point: Some(entry.into()),
+                shader_defs: if cfg!(target_os = "macos") {
+                    vec!["GRID_DAY_METAL".into()]
+                } else {
+                    Vec::new()
+                },
                 targets: vec![Some(ColorTargetState {
                     format: FORMAT,
                     blend: None,
                     write_mask: ColorWrites::ALL,
                 })],
-                ..default()
             }),
             ..default()
         });
@@ -104,6 +110,8 @@ fn initialize(mut commands: Commands, cache: Res<PipelineCache>, device: Res<Ren
                 ShaderStages::FRAGMENT,
                 (
                     (0, texture_2d(TextureSampleType::Depth)),
+                    #[cfg(target_os = "macos")]
+                    (6, texture_2d(TextureSampleType::Depth)),
                     (1, texture_2d_array(TextureSampleType::Depth)),
                     (2, uniform_buffer_sized(false, NonZeroU64::new(PARAM_BYTES as u64))),
                     (4, texture_2d(TextureSampleType::Float { filterable: false })),
@@ -115,13 +123,23 @@ fn initialize(mut commands: Commands, cache: Res<PipelineCache>, device: Res<Ren
             "smooth_mask",
             &BindGroupLayoutEntries::with_indices(
                 ShaderStages::FRAGMENT,
-                ((
-                    3,
-                    texture_2d(TextureSampleType::Float { filterable: false }),
-                ),),
+                (
+                    (3, texture_2d(TextureSampleType::Float { filterable: cfg!(target_os = "macos") })),
+                    #[cfg(target_os = "macos")]
+                    (5, binding_types::sampler(SamplerBindingType::Filtering)),
+                ),
             ),
         ),
         no_signed_casters,
+        #[cfg(target_os = "macos")]
+        tent_sampler: device.create_sampler(&SamplerDescriptor {
+            label: Some("DAY tent clamp"),
+            min_filter: FilterMode::Linear,
+            mag_filter: FilterMode::Linear,
+            address_mode_u: AddressMode::ClampToEdge,
+            address_mode_v: AddressMode::ClampToEdge,
+            ..default()
+        }),
     });
 }
 
@@ -444,7 +462,12 @@ pub(super) fn prepare<'a>(
 }
 
 impl Ready<'_> {
-    pub(super) fn record(self, ctx: &mut RenderContext, targets: &Targets) {
+    pub(super) fn record(
+        self,
+        ctx: &mut RenderContext,
+        targets: &Targets,
+        #[cfg(target_os = "macos")] scene_depth: &TextureView,
+    ) {
         let device = ctx.render_device();
         let params = device.create_buffer_with_data(&BufferInitDescriptor {
             label: Some("DAY shadow parameters"),
@@ -458,6 +481,8 @@ impl Ready<'_> {
                 .get_bind_group_layout(&self.pipelines.wedge.layout),
             &BindGroupEntries::with_indices((
                 (0, &targets.receiver_view),
+                #[cfg(target_os = "macos")]
+                (6, scene_depth),
                 (1, self.atlas),
                 (2, params.as_entire_buffer_binding()),
                 (4, self.signed_casters),
@@ -468,7 +493,11 @@ impl Ready<'_> {
             &self
                 .cache
                 .get_bind_group_layout(&self.pipelines.tent.layout),
-            &BindGroupEntries::with_indices(((3, &targets.wedge),)),
+            &BindGroupEntries::with_indices((
+                (3, &targets.wedge),
+                #[cfg(target_os = "macos")]
+                (5, &self.pipelines.tent_sampler),
+            )),
         );
         for (label, pass, target, group) in [
             ("DAY current wedge", &self.pipelines.wedge, &targets.wedge, &wedge_group),

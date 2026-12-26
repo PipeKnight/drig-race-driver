@@ -264,6 +264,18 @@ impl WarmSpecimens {
         self.open
     }
 
+    fn stock_optic(&mut self, mesh: Mesh3d, stock: MeshMaterial3d<StandardMaterial>, lamp: bool) {
+        use bevy::light::NotShadowCaster;
+        if lamp {
+            // Damage can expose the stock pod after the fade too. A specimen
+            // queued at the end of Plain draws once without a range. On the
+            // next update Dither sees Fades and adds the range to that mesh.
+            self.add_bundle((mesh, stock, NotShadowCaster, Fades));
+        } else {
+            self.add_bundle((mesh, stock, NotShadowCaster, crate::ornament_lod::fade_range(false, 0)));
+        }
+    }
+
     /// Whether specimens are still taken.
     pub fn open(&self) -> bool { self.open }
 }
@@ -439,7 +451,7 @@ fn step(
     probes: Option<Res<crate::water_probe::Capture>>,
     cockpit: Option<Res<crate::cockpit::Cockpit>>,
     optics: Query<
-        (&Mesh3d, &MeshMaterial3d<StandardMaterial>),
+        (&Mesh3d, &MeshMaterial3d<StandardMaterial>, Has<crate::car_reflection_overlay::lamp_linear_trial::Source>),
         (With<Fades>, With<crate::car_reflection_overlay::lamp_linear_trial::Draw>),
     >,
     overlays: Query<(
@@ -572,12 +584,9 @@ fn step(
                     // without changing the real car or its shadow casters.
                     if cfg!(target_os = "macos") {
                         let mut seen = std::collections::HashSet::new();
-                        for (mesh, stock) in &optics {
+                        for (mesh, stock, lamp) in &optics {
                             if seen.insert((mesh.id(), stock.id())) {
-                                specimens.add_bundle((
-                                    mesh.clone(), stock.clone(), bevy::light::NotShadowCaster,
-                                    crate::ornament_lod::fade_range(false, 0),
-                                ));
+                                specimens.stock_optic(mesh.clone(), stock.clone(), lamp);
                             }
                         }
                         // A hidden opponent level keeps its reflection child on
@@ -1168,6 +1177,49 @@ mod tests {
         assert!(app.world().resource::<Warmup>().ready());
         assert_eq!(covers(&mut app), 0);
     }
+    #[test]
+    fn one_stock_lamp_draws_plain_then_dithered_under_the_cover() {
+        let mut app = App::new();
+        app.init_resource::<Counters>()
+            .init_resource::<Warmup>()
+            .init_resource::<WarmSpecimens>()
+            .add_systems(PostUpdate, step);
+        app.world_mut().spawn(crate::ViewerCamera);
+        let real = app.world_mut().spawn(Mesh3d::default()).id();
+        let mut lamp = None;
+        let mut faded = false;
+        for _ in 0..(QUIET_FRAMES * 4 + 2) {
+            app.world_mut().run_schedule(PostUpdate);
+            let mut query = app.world_mut().query_filtered::<
+                (Entity, Has<VisibilityRange>, Has<bevy::light::NotShadowCaster>), With<WarmSpecimen>,
+            >();
+            let phase = app.world().resource::<Warmup>().phase;
+            if phase == Phase::Done {
+                assert!(query.iter(app.world()).next().is_none());
+                break;
+            }
+            if phase != Phase::Dither {
+                continue;
+            }
+            if let Ok((entity, ranged, shadowless)) = query.single(app.world()) {
+                assert!(shadowless);
+                if let Some(first) = lamp {
+                    assert_eq!(entity, first);
+                    assert!(ranged);
+                    faded = true;
+                } else {
+                    assert!(!ranged);
+                    lamp = Some(entity);
+                }
+            } else {
+                app.world_mut().resource_mut::<WarmSpecimens>()
+                    .stock_optic(Mesh3d::default(), MeshMaterial3d::default(), true);
+            }
+        }
+        assert!(faded && app.world().resource::<Warmup>().ready());
+        assert!(app.world().get::<VisibilityRange>(real).is_none());
+    }
+
     #[test]
     fn hidden_opponent_overlays_warm_once_without_moving_the_real_parts() {
         use crate::car_reflection_overlay::Overlay;

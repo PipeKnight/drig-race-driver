@@ -1306,7 +1306,19 @@ impl Queue {
                         // DRIG patch (F943): with `GRID_WGPU_LAZY_TRANSIT=1` the Transit command
                         // buffer is opened by the first step below that records into it, and is
                         // left out when none does.
-                        if !crate::command::lazy_transit() {
+                        // Metal transitions emit no commands. Still open Transit on
+                        // demand for real buffer or texture initialization below.
+                        #[cfg(all(target_os = "macos", feature = "std"))]
+                        let implicit_transitions = {
+                            static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                            self.device.backend() == wgt::Backend::Metal
+                                && *ENABLED.get_or_init(|| {
+                                    std::env::var("GRID_METAL_IMPLICIT_TRANSITIONS").as_deref() != Ok("0")
+                                })
+                        };
+                        #[cfg(not(all(target_os = "macos", feature = "std")))]
+                        let implicit_transitions = false;
+                        if !implicit_transitions && !crate::command::lazy_transit() {
                             if let Err(e) = baked.encoder.ensure_transit_open() {
                                 break 'error Err(e.into());
                             }
@@ -1333,6 +1345,7 @@ impl Queue {
                             &mut trackers,
                             &baked.trackers,
                             &snatch_guard,
+                            implicit_transitions,
                         ) {
                             break 'error Err(e.into());
                         }

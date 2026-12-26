@@ -272,17 +272,24 @@ fn record(
         {
             return Err("no current mask bind group");
         }
-        let encoder = ctx.command_encoder();
-        encoder.push_debug_group("DAY copy real prepass into private receiver");
-        encoder.copy_texture_to_texture(depth_copy(src), depth_copy(&targets.receiver), extent);
-        encoder.pop_debug_group();
-        if !windows.items.is_empty() {
+        // A reversed-Z GreaterEqual replay stores max(scene, windows).
+        // On macOS we can take that max in the wedge shader instead of
+        // copying the whole scene depth and loading it into the window pass.
+        let separate = cfg!(target_os = "macos")
+            && src.usage().contains(TextureUsages::TEXTURE_BINDING);
+        if !separate {
+            let encoder = ctx.command_encoder();
+            encoder.push_debug_group("DAY copy real prepass into private receiver");
+            encoder.copy_texture_to_texture(depth_copy(src), depth_copy(&targets.receiver), extent);
+            encoder.pop_debug_group();
+        }
+        if !windows.items.is_empty() || separate {
             let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
                 label: Some("DAY mask authored exterior window depth"),
                 depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                     view: &targets.receiver_view,
                     depth_ops: Some(Operations {
-                        load: LoadOp::Load,
+                        load: if separate { LoadOp::Clear(0.) } else { LoadOp::Load },
                         store: StoreOp::Store,
                     }),
                     stencil_ops: None,
@@ -293,7 +300,12 @@ fn record(
                 .render(&mut pass, world, entity)
                 .map_err(|_| "private window replay failed")?;
         }
-        ready.record(&mut ctx, targets);
+        ready.record(
+            &mut ctx,
+            targets,
+            #[cfg(target_os = "macos")]
+            if separate { depth.view() } else { &targets.receiver_view },
+        );
         commands.entity(entity).insert(DayShadowMaskFrame(frame.0));
         Ok(())
     })();

@@ -175,3 +175,83 @@ fn adjacent_render_passes_preserve_clears_and_discard_fixups() {
     device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
     assert_eq!(&*result.slice(..).get_mapped_range(), &[0u8, 255, 0, 255, 0, 0, 0, 0, 0, 0, 255, 255]);
 }
+
+// An unrelated pass may share a buffer after a discard. Sampling the
+// discarded texture later still needs a pre-pass, even without Load.
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn discarded_view_sampled_after_an_unrelated_pass_is_zero() {
+    use wgpu::*;
+    let (device, queue) = device_and_queue();
+    let size = Extent3d { width: 1, height: 1, depth_or_array_layers: 1 };
+    let format = TextureFormat::Rgba8Unorm;
+    let texture = || device.create_texture(&TextureDescriptor {
+        label: None, size, format, dimension: TextureDimension::D2, mip_level_count: 1, sample_count: 1,
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let (discarded, other, output) = (texture(), texture(), texture());
+    let source = discarded.create_view(&Default::default());
+    let other_view = other.create_view(&Default::default());
+    let target = output.create_view(&Default::default());
+    let shader = device.create_shader_module(ShaderModuleDescriptor {
+        label: None,
+        source: ShaderSource::Wgsl(r"
+            @group(0) @binding(0) var src: texture_2d<f32>;
+            @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+                let p = array(vec2f(-1,-1), vec2f(3,-1), vec2f(-1,3));
+                return vec4f(p[i], 0, 1);
+            }
+            @fragment fn fs() -> @location(0) vec4f {
+                return textureLoad(src, vec2i(0), 0);
+            }".into()),
+    });
+    let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+        label: None, layout: None,
+        vertex: VertexState {
+            module: &shader, entry_point: Some("vs"), buffers: &[], compilation_options: Default::default(),
+        },
+        primitive: Default::default(), depth_stencil: None, multisample: Default::default(),
+        fragment: Some(FragmentState {
+            module: &shader, entry_point: Some("fs"), targets: &[Some(format.into())],
+            compilation_options: Default::default(),
+        }),
+        multiview_mask: None, cache: None,
+    });
+    let group = device.create_bind_group(&BindGroupDescriptor {
+        layout: &pipeline.get_bind_group_layout(0), label: None,
+        entries: &[BindGroupEntry { binding: 0, resource: BindingResource::TextureView(&source) }],
+    });
+    let result = device.create_buffer(&BufferDescriptor {
+        label: None, size: 12, usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ, mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    for (offset, store) in [(0, StoreOp::Store), (4, StoreOp::Discard), (8, StoreOp::Store)] {
+        for (view, op, draw) in [(&source, store, false), (&other_view, StoreOp::Store, false), (&target, StoreOp::Store, true)] {
+            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view, depth_slice: None, resolve_target: None,
+                    ops: Operations { load: LoadOp::Clear(if draw { Color::RED } else { Color::GREEN }), store: op },
+                })],
+                ..Default::default()
+            });
+            if draw {
+                pass.set_pipeline(&pipeline);
+                pass.set_bind_group(0, &group, &[]);
+                pass.draw(0..3, 0..1);
+            }
+        }
+        encoder.copy_texture_to_buffer(
+            output.as_image_copy(),
+            TexelCopyBufferInfo {
+                buffer: &result,
+                layout: TexelCopyBufferLayout { offset, ..Default::default() },
+            },
+            size,
+        );
+    }
+    queue.submit([encoder.finish()]);
+    result.slice(..).map_async(MapMode::Read, |r| r.expect("map"));
+    device.poll(PollType::wait_indefinitely()).expect("poll");
+    assert_eq!(&*result.slice(..).get_mapped_range(), &[0u8, 255, 0, 255, 0, 0, 0, 0, 0, 255, 0, 255]);
+}

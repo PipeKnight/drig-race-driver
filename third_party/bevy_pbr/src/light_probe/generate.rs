@@ -582,6 +582,8 @@ pub struct GeneratorBindGroups {
     pub copy: BindGroup,
     pub step: ProbeStep,
     staged: Option<(Texture, BindGroup)>,
+    #[cfg(target_os = "macos")]
+    staged_mip: Option<(Texture, BindGroup)>,
 }
 
 impl GeneratorBindGroups {
@@ -779,6 +781,8 @@ pub fn prepare_generated_environment_map_bind_groups(
         // Create radiance map bind groups for each mip level
         let num_mips = mip_count as usize;
         let mut radiance_bind_groups = Vec::with_capacity(num_mips);
+        #[cfg(target_os = "macos")]
+        let mut staged_mip = None;
 
         for mip in 0..num_mips {
             // Calculate roughness from 0.0 (mip 0) to 0.889 (mip 8)
@@ -814,6 +818,38 @@ pub fn prepare_generated_environment_map_bind_groups(
             );
 
             radiance_bind_groups.push(bind_group);
+
+            // The first rough mip is the largest importance-sampled dispatch.
+            // Keep it private until both lighting maps can change together.
+            #[cfg(target_os = "macos")]
+            if mip == 1 && stage.is_some() && drig_key.is_some() && base_size <= 512
+                && env_map_light.specular_map.texture.usage().contains(TextureUsages::COPY_DST)
+                && std::env::var("GRID_METAL_STAGE_MIP").as_deref() != Ok("0")
+            {
+                let texture = render_device.create_texture(&TextureDescriptor {
+                    label: Some("DRIG staged specular mip"),
+                    size: Extent3d { width: base_size / 2, height: base_size / 2, depth_or_array_layers: 6 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: TextureDimension::D2,
+                    format: TextureFormat::Rgba16Float,
+                    usage: TextureUsages::STORAGE_BINDING | TextureUsages::COPY_SRC,
+                    view_formats: &[],
+                });
+                let view = create_storage_view(&texture, 0, &render_device);
+                let group = render_device.create_bind_group(
+                    Some("DRIG private radiance mip 1"),
+                    &pipeline_cache.get_bind_group_layout(&layouts.radiance),
+                    &BindGroupEntries::sequential((
+                        &textures.environment_map.default_view,
+                        &samplers.linear,
+                        &view,
+                        &radiance_constants_buffer,
+                        &stbn_texture_view,
+                    )),
+                );
+                staged_mip = Some((texture, group));
+            }
         }
 
         // Create irradiance bind group
@@ -900,6 +936,8 @@ pub fn prepare_generated_environment_map_bind_groups(
             copy: copy_bind_group,
             step: ProbeStep::Whole,
             staged,
+            #[cfg(target_os = "macos")]
+            staged_mip,
         };
         // DRIG patch (F874)
         match drig_key {
@@ -1099,8 +1137,16 @@ pub fn filtering_system(
         // Consume a split request once, even if prepare cannot replace the
         // groups on the next frame (for example during an asset reload).
         let step = core::mem::take(&mut bind_groups.step);
-        // Radiance convolution pass
-        if matches!(step, ProbeStep::Whole | ProbeStep::Publish | ProbeStep::PublishPairs) {
+        // The intermediate mip chain is frozen from Stage or FirstPair.
+        // Prepare mip 1 one frame early. Whole always recomputes every mip,
+        // including after an interrupted update or a changed binding.
+        #[cfg(target_os = "macos")]
+        let private = bind_groups.staged_mip.as_ref().filter(|_| bind_groups.staged.is_some());
+        #[cfg(not(target_os = "macos"))]
+        let private: Option<&(Texture, BindGroup)> = None;
+        let early = private.is_some() && matches!(step, ProbeStep::Stage | ProbeStep::LastPair);
+        let publish = private.is_some() && matches!(step, ProbeStep::Publish | ProbeStep::PublishPairs);
+        if early || matches!(step, ProbeStep::Whole | ProbeStep::Publish | ProbeStep::PublishPairs) {
             let mut compute_pass =
                 ctx.command_encoder()
                     .begin_compute_pass(&ComputePassDescriptor {
@@ -1116,6 +1162,10 @@ pub fn filtering_system(
 
             // Process each mip at different roughness levels
             for (mip, bind_group) in bind_groups.radiance.iter().enumerate() {
+                if (early && mip != 1) || (publish && mip == 1) {
+                    continue;
+                }
+                let bind_group = if early { &private.unwrap().1 } else { bind_group };
                 compute_pass.set_bind_group(0, bind_group, &[]);
 
                 // Calculate dispatch size based on mip level
@@ -1127,6 +1177,14 @@ pub fn filtering_system(
             }
 
             pass_span.end(&mut compute_pass);
+        }
+
+        if let Some((texture, _)) = private.filter(|_| publish) {
+            let mut destination = env_map_light.specular_map.texture.as_image_copy();
+            destination.mip_level = 1;
+            ctx.command_encoder().copy_texture_to_texture(
+                texture.as_image_copy(), destination, texture.size(),
+            );
         }
 
         // DRIG G482/G494. Each face has 4 x 4 workgroups. Tile the first
@@ -1247,6 +1305,10 @@ pub fn generate_environment_map_light(
         // Set up for mipmaps
         specular.texture_descriptor.usage =
             TextureUsages::TEXTURE_BINDING | TextureUsages::STORAGE_BINDING;
+        #[cfg(target_os = "macos")]
+        if base_size <= 512 {
+            specular.texture_descriptor.usage |= TextureUsages::COPY_DST;
+        }
         specular.texture_descriptor.mip_level_count = mip_count;
 
         // When setting mip_level_count, we need to allocate appropriate data size

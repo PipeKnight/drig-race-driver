@@ -186,7 +186,8 @@ fn assign(
 #[allow(clippy::type_complexity)]
 fn warm_specimens(
     added: Query<
-        (&Mesh3d, &MeshMaterial3d<StandardMaterial>, &PaneDraw, Option<&RenderLayers>, Has<NotShadowCaster>),
+        (&Mesh3d, &MeshMaterial3d<StandardMaterial>, &PaneDraw, Option<&RenderLayers>, Has<NotShadowCaster>,
+            Has<crate::car_reflection_overlay::lamp_linear_trial::Source>),
         Added<PaneDraw>,
     >,
     specimens: Option<ResMut<crate::pipeline_warmup::WarmSpecimens>>,
@@ -198,7 +199,7 @@ fn warm_specimens(
     if !specimens.open() {
         return;
     }
-    for (mesh, source, pane, layers, shadowless) in &added {
+    for (mesh, source, pane, layers, shadowless, lamp) in &added {
         if !seen.insert((mesh.id(), source.id())) {
             continue;
         }
@@ -207,7 +208,13 @@ fn warm_specimens(
         let copy = (mesh.clone(), MeshMaterial3d(pane.0.clone()), layers);
         if shadowless {
             specimens.add_bundle((source, NotShadowCaster));
-            specimens.add_bundle((copy, NotShadowCaster));
+            // The authored cover hides this pipeline during the normal LOD
+            // warm-up. Damage can expose the pane slab halfway through a fade.
+            if cfg!(target_os = "macos") && lamp {
+                specimens.add_bundle((copy, NotShadowCaster, crate::pipeline_warmup::Fades));
+            } else {
+                specimens.add_bundle((copy, NotShadowCaster));
+            }
         } else {
             specimens.add_bundle(source);
             specimens.add_bundle(copy);

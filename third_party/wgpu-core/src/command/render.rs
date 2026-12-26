@@ -1905,7 +1905,7 @@ pub(super) fn encode_render_pass(
 
     // DRIG: a pre-pass would have to be inserted *between* these passes.
     // Prove it will be empty before appending. Metal transitions are no-ops,
-    // and excluding both pending and new discards rules out clear fixups.
+    // and excluding new discards and reads of pending discards rules out clear fixups.
     // Each pass still gets a fresh MTLRenderCommandEncoder and its own
     // load/store actions, bindings, validation and resource tracking.
     #[cfg(all(target_os = "macos", feature = "std"))]
@@ -1918,12 +1918,31 @@ pub(super) fn encode_render_pass(
         && parent_state.raw_encoder.is_open
         && timestamp_writes.is_none()
         && occlusion_query_set.is_none()
-        && !parent_state.texture_memory_actions.has_discards()
         && color_attachments.iter().flatten().all(|a| a.store_op == StoreOp::Store)
         && depth_stencil_attachment.as_ref().is_none_or(|a| {
             a.depth.store_op() == StoreOp::Store && a.stencil.store_op() == StoreOp::Store
         })
-        && base.commands.iter().all(direct_render_command);
+        && base.commands.iter().all(direct_render_command)
+        && {
+            let actions = &parent_state.texture_memory_actions;
+            static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            // The attachment loads and the bind groups flushed in this
+            // pass are the only possible consumers. Check whole textures,
+            // conservatively including unrelated layers and unused bindings.
+            !actions.has_discards() || (
+                *ENABLED.get_or_init(|| std::env::var("GRID_METAL_JOIN_DISJOINT").as_deref() != Ok("0"))
+                && color_attachments.iter().flatten().all(|a| {
+                    !actions.discarded_texture(&a.view.parent)
+                        && a.resolve_target.as_ref().is_none_or(|v| !actions.discarded_texture(&v.parent))
+                })
+                && depth_stencil_attachment.as_ref().is_none_or(|a| !actions.discarded_texture(&a.view.parent))
+                && base.commands.iter().all(|cmd| match cmd {
+                    ArcRenderCommand::SetBindGroup { bind_group: Some(group), .. } =>
+                        group.used_texture_ranges.iter().all(|a| !actions.discarded_texture(&a.texture)),
+                    _ => true,
+                })
+            )
+        };
     #[cfg(not(all(target_os = "macos", feature = "std")))]
     let append = false;
 
