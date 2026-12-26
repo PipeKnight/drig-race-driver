@@ -84,7 +84,7 @@ Early and experimental, but you can already race. What works today:
 - **AI opponents** that follow the original racing lines, overtaking and drift logic.
 - **Damage.** Body contacts, collision damage, wheel detachment, mechanical and handling damage.
 - **Audio.** Engine, gear changes, tyres and collisions.
-- **Career.** GRID World with its events, fields, payouts, head-to-heads, driver offers, eBay Motors and the Le Mans selection events. Start it with `--career`; it is not in the main menu yet, and its window is fixed at 1280x800 for now.
+- **Career.** GRID World with its events, fields, payouts, head-to-heads, driver offers, eBay Motors and the Le Mans selection events. Open it with GRID World in the main menu.
 - **Front end.** The Race Day menu, pause menu, HUD, results screens and the options for sound, screen and wheel controls. Every screen fades through the loading screen into the next.
 - **Replays and Flashback.** Instant Replay with the race cameras and slow motion, and Flashback to rewind and jump back in. Some replay sounds are still missing.
 - **Records.** Time Trial records are saved.
@@ -144,18 +144,18 @@ Watch the grandstand railings and the roof antenna as the Lacetti turns into Red
 
 ## Anti-aliasing and DLSS performance at 1440p
 
-**Original** updates reflections on the cars as they move. It is the default on this RTX 4070. **Static** captures the sky once when the track loads. Switching from Static to Original reduced average FPS by **5–18%** across these tests. With Original, DLAA and DLSS Quality averaged within 1 FPS of each other in Detroit and Shibuya. At Donington Park DLSS Quality was 8 FPS faster.
+**Original** updates reflections on the cars as they move. It is the default on this RTX 4070. **Static** captures the sky once when the track loads. Switching from Static to Original reduced average FPS by **4–18%** across these tests. With Original, DLAA and DLSS Quality averaged within 1 FPS of each other in Shibuya. At Donington Park DLSS Quality was 8 FPS faster.
 
 Each cell shows **average FPS** and **1% low** in parentheses. Higher is better for both.
 
 | Scenario | SMAA<br>Static | SMAA<br>Original | DLAA<br>Static | DLAA<br>Original | DLSS Quality<br>Static | DLSS Quality<br>Original |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Donington Park, two turns | 131.93<br>(90.41 1% low) | 121.42<br>(85.13 1% low) | 141.50<br>(103.40 1% low) | 124.37<br>(85.97 1% low) | 159.27<br>(119.96 1% low) | 132.44<br>(101.91 1% low) |
-| Detroit, fence and smoke | 99.60<br>(69.98 1% low) | 92.87<br>(23.24 1% low) | 145.54<br>(98.59 1% low) | 130.82<br>(91.68 1% low) | 157.54<br>(110.82 1% low) | 131.27<br>(90.04 1% low) |
+| Detroit, fence and smoke | 102.91<br>(72.33 1% low) | 99.12<br>(63.70 1% low) | 141.24<br>(89.15 1% low) | 124.86<br>(78.74 1% low) | 151.46<br>(97.49 1% low) | 125.58<br>(84.46 1% low) |
 | Shibuya, BMW and smoke | 111.42<br>(66.07 1% low) | 105.92<br>(73.11 1% low) | 132.80<br>(95.62 1% low) | 110.80<br>(80.24 1% low) | 133.48<br>(90.85 1% low) | 111.54<br>(82.10 1% low) |
 | Shibuya, BMW and smoke (repeat) | 112.47<br>(74.89 1% low) | 104.67<br>(73.01 1% low) | 135.37<br>(100.39 1% low) | 110.66<br>(79.09 1% low) | 134.22<br>(92.94 1% low) | 111.44<br>(86.24 1% low) |
 
-I ran each combination twice at 2560×1440 with the Enhanced profile, Vulkan, VSync off and frame pacing off. I compared the same driving intervals and calculated 1% low from the mean frame time of the slowest 1% of frames. Both sets of Shibuya runs used the same motion blur settings. The 23 FPS low in Detroit with SMAA and Original comes from a few frames of 30–70 ms. They appeared in four of the eight runs I made of that combination that day, and I have not found the cause yet.
+I ran each combination twice at 2560×1440 with the Enhanced profile, Vulkan, VSync off and frame pacing off. I compared the same driving intervals and calculated 1% low from the mean frame time of the slowest 1% of frames. Both sets of Shibuya runs used the same motion blur settings. I measured Detroit again with a newer build on 26 December, after fixing stalls of 30–70 ms that had pulled its 1% low with SMAA and Original down to 23 FPS. The GPU timers of DRIG's own FPS counter caused them. The other rows are from 25 December.
 
 Tested on 25 December 2026 with an Intel Core i7-12700, GeForce RTX 4070 (12 GB), 32 GB RAM, Windows 11 Pro build 26320, NVIDIA driver 621.47 and DLSS SDK 310.5.3. [Benchmark method, repeat spread and internal resolutions](docs/GRAPHICS_DLSS_QUALITY.md#rtx-4070-at-25601440)
 
@@ -170,7 +170,7 @@ I tested all three modes in fullscreen with a fixed **1512×945** 3D view and **
 | Shibuya, BMW and smoke | 45.74<br>(34.28 1% low) | 41.06<br>(32.12 1% low) | 84.61<br>(49.95 1% low) | 69.34<br>(48.02 1% low) | 62.75<br>(49.46 1% low) | 54.71<br>(28.58 1% low) |
 | Shibuya, BMW and smoke (repeat) | 45.85<br>(34.78 1% low) | 40.95<br>(32.09 1% low) | 82.57<br>(48.85 1% low) | 69.17<br>(43.50 1% low) | 63.24<br>(50.48 1% low) | 54.33<br>(27.98 1% low) |
 
-SMAA uses bilinear upscaling here. All three modes now reuse filtered sky lighting. The Windows table above uses different render sizes and an earlier Shibuya driving script.
+SMAA uses bilinear upscaling here. All three modes now reuse filtered sky lighting. The Windows table above uses different render sizes.
 
 I ran each combination twice on 25 December 2026 with a MacBook Pro (Apple M4, 10 GPU cores, 32 GB), macOS 15.7.7 and [DRIG `81ff2e17`](https://github.com/PipeKnight/drig-race-driver/commit/81ff2e17ce84521756f85e02b8b8e00adf1501b5). I used Metal and Enhanced graphics with dynamic resolution, VSync and frame pacing off. [Fullscreen benchmark method and repeatability](docs/GRAPHICS_AA_BENCHMARK.md#mac-fullscreen-at-fixed-half-resolution)
 
