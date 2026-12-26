@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1897](log/F1897.md) | 2026-12-26 | Row 788: the light loops and tree cards do not cause the phone freezes |
 | [F1896](log/F1896.md) | 2026-12-26 | The mesh streaming forgets the sort centres of things that are gone |
 | [F1895](log/F1895.md) | 2026-12-26 | The main menu's Options are the original's garage screens |
 | [F1894](log/F1894.md) | 2026-12-26 | Smoke and steam get the original's light, by day and at night |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1840](log/F1840.md) | 2026-12-25 | Contact shadows test only the cars near the pixel |
 | [F1839](log/F1839.md) | 2026-12-25 | README 1440p table measured again on 25 December |
 | [F1838](log/F1838.md) | 2026-12-25 | Mali-G68 opaque-pass cost model for issue 102 |
-| [F1837](log/F1837.md) | 2026-12-25 | Playable build of 61fd049b4 |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
