@@ -106,3 +106,4 @@ Rules:
 | Q80 | 2026-12-24 | Work through the remaining visible differences from the original's picture, the most noticeable in play first. | after Q75, Q78 and Q79 | open | graphics rows of the backlog |
 | Q81 | 2026-12-24 | Some day: moving shadows from street lamps and headlights on night tracks, Shibuya for example. The original has none. | later, after Q80 | open | row 660 |
 | Q82 | 2026-12-26 | New Year release v0.1.5 on 31 December ("Следующий релиз будем делать 31-го декабря - новогодний"), with New Year greetings in the release text. It carries the `opens` line for RecompLauncher's 4/4 rating, which counts only from the release packages. | 31 December | open | docs/RECOMPLAUNCHER.md |
+| Q83 | 2026-12-26 | Orthodox Christmas release on 7 January 2027, the one after v0.1.5 ("А потом ещё релиз 7-го января - в честь ортодоксального рождества"), with Christmas greetings in the release text. | 7 January 2027 | open | after Q82 |
