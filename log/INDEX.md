@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1880](F1880.md) | 2026-12-26 | Spectators turn their heads to the player's car |
 | [F1879](F1879.md) | 2026-12-26 | The career's pages speak with the guide's voice |
 | [F1878](F1878.md) | 2026-12-26 | The benchmark tool no longer deadlocks with the game |
 | [F1877](F1877.md) | 2026-12-26 | Desktop FPS matrix of 26 December against F1549 |

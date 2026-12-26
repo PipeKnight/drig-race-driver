@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1880](log/F1880.md) | 2026-12-26 | Spectators turn their heads to the player's car |
 | [F1879](log/F1879.md) | 2026-12-26 | The career's pages speak with the guide's voice |
 | [F1878](log/F1878.md) | 2026-12-26 | The benchmark tool no longer deadlocks with the game |
 | [F1877](log/F1877.md) | 2026-12-26 | Desktop FPS matrix of 26 December against F1549 |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1823](log/F1823.md) | 2026-12-25 | Benchmark load check no longer rejects good runs on Linux and macOS |
 | [F1822](log/F1822.md) | 2026-12-25 | The car's shadow disc once is the phone's default |
 | [F1821](log/F1821.md) | 2026-12-25 | GSR 2 at 100 % sharpness; the phone import accepts language patches |
-| [F1820](log/F1820.md) | 2026-12-25 | Loose pieces keep their contact directions; tyre stacks against the original |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

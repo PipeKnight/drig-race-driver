@@ -2519,27 +2519,64 @@ person, or validate a new rendering default.
 
 ### The original's people turn their heads (row 707)
 
-[D], static reading only; no frame of the original was compared.
+[D], static reading only; no frame of the original in motion was compared.
 
-- `0x0075DF70` splits the people near the camera into those left and right of
-  the view. The side with more of them sets one direction for the whole
-  crowd (render context +0x40 forward, +0x50 look) and a strength of
-  `clamp(2 (share - 0.5), 0, 1)` (+0x68). Both move a tenth of the way per
-  frame; when the side changes the strength restarts from zero.
-- `0x007551D0` hands them to every person whose map has `hasHeadLook="1"`
-  (visual +0x19C): the standing, leaning and sitting spectators and the
-  standing marshals; not the walkers, not the garages' staff.
-- `0x00754C00` has two ways to use them. With a blend set it turns the angle
-  between the two directions into -1..1 (+0x50, limited to +0x70 a second and
-  scaled by the +0x68 degrees), a mix of left, middle and right clips. All 27
-  installed selectors have `blendset_none`, so this way is never taken.
-- Without one it stores both directions in a look controller (+0x54, vectors
-  +0xA0 and +0xC0). `0x0074F720` evaluates that controller into a second pose
-  and lays it over the clip with weight `0.8 x strength`.
+**Who decides.** `0x0075DF70` lets the people whose bodies are drawn vote once
+per frame. A person votes when
 
-So the effect is visible: heads turn, together and slowly. The port's
-spectators do not do it (backlog row 756).
-The joint the controller turns and its limits were not traced.
+- the point 1.7 m above the placement lies within the camera's field of view
+  angle of its forward direction, and
+- the player's car (`0x00608C1E` takes the local human car, `0x00A69880` the
+  centre of its body) lies ahead of the person.
+
+Each vote is the direction to the car and the person's own forward. The votes
+are summed for each side of the route; `0x00756A60` marks the side once, from
+the route point nearest to the middle of the person's group. A side weighs
+`1/d^2`, with `d` the distance of its nearest voter. The heavier side gives
+the whole crowd one direction to the car (render context +0x40), one forward
+(+0x50) and a strength of `clamp(2 (share - 0.5), 0, 1)` (+0x68). All three
+move a tenth of the way per drawn frame. When the side changes, the
+directions jump and the strength restarts from zero. The two directions are
+kept within 75 degrees of each other.
+
+**Who follows.** `0x007551D0` hands them to every person whose map has
+`hasHeadLook="1"` (visual +0x19C): the standing, leaning and sitting
+spectators and the standing marshals; not the walkers, not the garages'
+staff. The clip must allow it too (`headlookat` in `crowd_hla.xml`, passed to
+`0x0074F530`); all 184 installed clips do.
+
+**What turns.** `0x00763160` gives each person a `NeAnimLookAt` node for the
+joint `Bip_01 Head` (constructor `0x0076C460`, 0xF0 bytes, evaluator
+`0x00752C60`). `0x00754C00` stores the direction to the car (+0xC0) and the
+forward (+0xA0) in it. The evaluator
+
+- takes the direction as it is up to 60 degrees from the forward, and beyond
+  that mixes the two linearly with the share `60 / angle`;
+- expresses it in the frame of the forward, so the crowd shares one turn;
+- builds the head from it: Z axis away from the car, X axis up, no roll.
+
+`0x0074F720` lays this rotation over the clip's head with weight
+`0.8 x strength`, from 0.01 on.
+
+`0x00754C00` has a second way, for a selector with a blend set: a mix of left,
+middle and right clips. All 27 installed selectors have `blendset_none`, so it
+is never taken.
+
+**The port** (row 756) does the same: `head_look.rs` in `crowd_billboards/`
+holds the vote, `crowd_pose/head.rs` the turn. Differences:
+
+- a tenth per drawn frame is taken as a tenth per 1/60 s, so the speed does
+  not depend on the frame rate;
+- a restart, a cut or a seek starts anew instead of sweeping over;
+- the flag marshals follow the look but do not vote;
+- cards do not turn their heads, as in the original;
+- the phone leaves the heads as the clips have them: its cores are slow and
+  nobody sees a head turn on its screen.
+
+`GRID_CROWD_HEADS=0|1` leaves or turns the heads on either. Only the vertices
+that hang from the head joint are skinned anew. No level of detail is left
+out: the distant ones cost 0.02 ms a frame of 0.19 ms in Milan and of 0.10 ms
+in Shibuya.
 
 ### How the original changes a person into a card
 

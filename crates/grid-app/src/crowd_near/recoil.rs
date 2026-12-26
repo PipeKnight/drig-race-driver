@@ -1,6 +1,6 @@
 //! Close standing actors share one streamed pose per rig, detail and
 //! reaction variant. Keep joint palettes, not a second full bank of meshes.
-use super::{Baked, Motion, PoseSource, actions::Choice, sample_clip_frame};
+use super::{Baked, Look, Motion, PoseSource, actions::Choice, sample_clip_frame};
 use crate::{
     crowd_billboards::{ActorModel, CrowdClock, Prepared},
     crowd_recoil::Feed,
@@ -127,7 +127,7 @@ pub(in crate::crowd_billboards) fn reserve<'a>(
         for level in levels {
             if count == 0 {
                 level.recoil = None;
-                if level.actions.is_none() {
+                if level.actions.is_none() && level.head.is_none() {
                     level.rig = None;
                 }
             } else if let Some(bank) = &mut level.recoil {
@@ -282,9 +282,12 @@ pub(in crate::crowd_billboards) fn record(
     }
 }
 
+/// Age of the reaction, the gesture it broke off and where the head looks.
+pub(super) type Sample = (f64, Option<Choice>, Option<Look>);
+
 pub(super) struct Slot {
     handle: Handle<Mesh>,
-    sample: Option<(f64, Option<Choice>)>,
+    sample: Option<Sample>,
 }
 
 impl Baked {
@@ -339,12 +342,13 @@ impl Baked {
         age: f64,
         actor: usize,
         outgoing: Option<Choice>,
+        look: Option<Look>,
     ) -> Option<super::VertexBuffers> {
         let (_, clip) = self.recoil_sample(age, actor)?;
         let (palette, base, weight) = self.response_palette(clip, age, outgoing);
-        let mut frame = self.rig.as_ref()?.deform_palette(&palette).ok()?;
+        let mut frame = self.rig.as_ref()?.deform_palette(&self.looking(palette, look)).ok()?;
         if weight < 1. {
-            super::mix_frame(&mut frame, &self.idle.frames[base], weight);
+            super::mix_frame(&mut frame, &self.cycle_frame(&self.idle, base as f64, look), weight);
         }
         Some(frame)
     }
@@ -397,17 +401,18 @@ impl super::PoseMeshes {
     pub(in crate::crowd_billboards) fn response(
         &mut self,
         body: &Baked,
-        (age, outgoing): (f64, Option<Choice>),
+        sample: Sample,
         actor: usize,
         meshes: &mut Assets<Mesh>,
         stream: Option<&MeshStream>,
     ) -> Option<Handle<Mesh>> {
+        let (age, outgoing, look) = sample;
         let slot = self.recoil.get_mut(body.response_slot(age, outgoing, actor)?)?;
-        if slot.sample != Some((age, outgoing)) {
-            let key = super::PoseKey::Response(age, outgoing);
-            let make = || body.response_frame(age, actor, outgoing);
+        if slot.sample != Some(sample) {
+            let key = super::PoseKey::Response(age, outgoing, look);
+            let make = || body.response_frame(age, actor, outgoing, look);
             self.ready.publish(meshes, &slot.handle, key, stream, make)?;
-            slot.sample = Some((age, outgoing));
+            slot.sample = Some(sample);
         }
         Some(slot.handle.clone())
     }
@@ -416,12 +421,11 @@ impl super::PoseMeshes {
     pub(super) fn response_mesh(
         &self,
         body: &Baked,
-        age: f64,
-        outgoing: Option<Choice>,
+        sample: Sample,
         actor: usize,
     ) -> Option<AssetId<Mesh>> {
-        let slot = self.recoil.get(body.response_slot(age, outgoing, actor)?)?;
-        (slot.sample != Some((age, outgoing))).then(|| slot.handle.id())
+        let slot = self.recoil.get(body.response_slot(sample.0, sample.1, actor)?)?;
+        (slot.sample != Some(sample)).then(|| slot.handle.id())
     }
 }
 

@@ -38,6 +38,8 @@ use population::standing_lod;
 mod appearance;
 #[path = "crowd_billboards/standing.rs"]
 mod standing;
+#[path = "crowd_billboards/head_look.rs"]
+mod head_look;
 #[path = "crowd_billboards/whole_body.rs"]
 mod whole_body;
 use std::{
@@ -114,6 +116,8 @@ pub(crate) struct Prepared {
     actors: Vec<Option<ActorModel>>,
     walkers: Vec<Walker>,
     skin_only: Vec<Row>,
+    /// Side of the route of every row, then of every `skin_only` row.
+    sides: Vec<bool>,
     flags: Option<flag_render::Prepared>,
     cast: whole_body::Cast,
 }
@@ -751,6 +755,8 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
     {
         return Err("billboard source accounting differs".into());
     }
+    let cells: Vec<_> = source.cells.iter().map(|cell| cell.bounds).collect();
+    let sides = head_look::sides(root, route, &cells, rows.iter().chain(&skin_only));
     let (diffuse, tint) = atlas(root, &resource.relative_path)?;
     let flash_dds = if let Some(resource) = metadata.dataset_resources.get("camFlash")
         && rows.iter().any(|row| row.has_camera)
@@ -804,7 +810,7 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
         omitted,
         flash_dds,
         flash_cells,
-        regular_cells: source.cells.iter().map(|cell| cell.bounds).collect(),
+        regular_cells: cells,
         regular_rows,
         regular_runs,
         regular_seats,
@@ -814,6 +820,7 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
         actors,
         walkers,
         skin_only,
+        sides,
         flags,
         cast,
     })
@@ -1589,13 +1596,17 @@ struct NearLevel {
     material: Handle<CrowdMaterial>,
 }
 
+/// The phase and the look a flag official's mesh shows.
+type FlagShown = (crate::replay::flag_phase::Pose, Option<crate::crowd_pose::Look>);
+
 #[derive(Resource, Default)]
 struct NearRuntime {
     bodies: BTreeMap<usize, Entity>,
     actions: near::actions::Schedule,
     flags: BTreeMap<usize, flag_render::Live>,
-    flag_samples: BTreeMap<usize, (crate::replay::flag_phase::Pose, flag_render::Sample)>,
+    flag_samples: BTreeMap<usize, (FlagShown, flag_render::Sample)>,
     standing: standing::Visibility,
+    heads: head_look::Follow,
     previous_eye: Option<(Vec3, u64, bool)>,
 }
 
@@ -1644,7 +1655,7 @@ fn make_poses(models: &mut NearModels, jobs: Vec<(usize, usize, near::PoseJob)>,
 #[expect(clippy::too_many_arguments, clippy::type_complexity)] // Disjoint scene inputs and actor components.
 fn update_actors(
     mut commands: Commands,
-    (prepared, clock): (Res<Prepared>, Res<CrowdClock>),
+    (prepared, clock, driving): (Res<Prepared>, Res<CrowdClock>, Option<Res<super::Driving>>),
     models: Option<ResMut<NearModels>>,
     specimens: Option<ResMut<crate::pipeline_warmup::WarmSpecimens>>,
     (reactions, mut meshes, stream): (
@@ -1795,6 +1806,17 @@ fn update_actors(
     for level in models.0.iter_mut().flatten().flatten() {
         level.frames.begin();
     }
+    let near_people = candidates.iter().filter_map(|&(_, index)| {
+        let seat = if index < first_walker { index } else { first_walker + index.checked_sub(first_skin)? };
+        (index < first_flag).then_some(seat)
+    });
+    let car = driving.as_deref().and_then(|driving| super::replay::drawn_pose(replay.as_deref(), driving, 0));
+    let look = live.heads.update(
+        head_look::voters(&prepared, near_people),
+        (camera, if let Projection::Perspective(lens) = projection { lens.fov } else { 0. }),
+        car.map(|pose| pose.w_axis.truncate()),
+        (clock.segment, clock.seconds, dt),
+    );
     let mut jobs = Vec::new();
     let near_actors: Vec<_> = candidates.iter().map(|&(_, index)| {
         if index >= first_flag {
@@ -1820,6 +1842,7 @@ fn update_actors(
             // clip by the same time, so the steps fit the way walked.
             seconds: clock.seconds,
             alternate: walker.is_some() && phase(index) >= std::f32::consts::PI,
+            look,
         };
         if ahead && let Some(job) = model.frames.plan(level, posing, index) {
             jobs.push((group, slot, job));
@@ -1835,7 +1858,7 @@ fn update_actors(
             };
             let group = flags.group(row);
             let choice = flag_choices.entry(group).or_insert_with(|| {
-                let pose = replay.crowd_flag_pose(flags.role(row), clock.seconds)?;
+                let pose = (replay.crowd_flag_pose(flags.role(row), clock.seconds)?, look);
                 if let Some(&(last, sample)) = live.flag_samples.get(&group)
                     && pose == last
                 {
@@ -2864,6 +2887,7 @@ mod tests {
             actors: Vec::new(),
             walkers: Vec::new(),
             skin_only: Vec::new(),
+            sides: vec![false],
             flags: None,
             cast: whole_body::Cast::default(),
         };
@@ -3387,7 +3411,7 @@ mod tests {
                         let mut sample = |t| {
                             let choice = at(t, &mut schedule);
                             let handle =
-                                poses.action_pose(level, choice, &mut meshes, None).unwrap();
+                                poses.action_pose(level, (choice, None), &mut meshes, None).unwrap();
                             let pos = meshes
                                 .get(&handle)
                                 .unwrap()
@@ -3412,7 +3436,7 @@ mod tests {
                         if active {
                             assert_eq!(level.flash_hands(1., Some(choice), Some(0.), 0), posed);
                             let incoming = poses
-                                .response(level, (0., Some(choice)), 0, &mut meshes, None)
+                                .response(level, (0., Some(choice), None), 0, &mut meshes, None)
                                 .unwrap();
                             let pos = meshes.get(&incoming).unwrap()
                                 .attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
@@ -3422,11 +3446,11 @@ mod tests {
                         }
                     }
                     if !active { continue; }
-                    let mut pose = |age| poses.response(level, (age, None), 0, &mut meshes, None);
+                    let mut pose = |age| poses.response(level, (age, None, None), 0, &mut meshes, None);
                     let first = pose(0.).unwrap();
                     assert_eq!(pose(0.35), Some(first.clone()));
                     assert!(pose(61.).is_none());
-                    let idle = poses.cycle(level, 0., false, &mut meshes, None).clone();
+                    let idle = poses.cycle(level, (0., None), false, &mut meshes, None).clone();
                     let pos = |handle: &Handle<Mesh>| {
                         meshes.get(handle).unwrap().attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap()
                     };
@@ -3540,7 +3564,7 @@ mod tests {
             let group = flags.group(0);
             let idle = replay.crowd_flag_pose(flags.role(0), 0.).unwrap();
             assert_eq!((idle.phase, idle.fraction), (Phase::Idle, 0.));
-            let idle_sample = flags.sample(&installed, group, idle, &mut meshes, None).unwrap();
+            let idle_sample = flags.sample(&installed, group, (idle, None), &mut meshes, None).unwrap();
             let idle_pose = flags.pose(&installed, 0, idle_sample).unwrap();
             let mut world = World::new();
             let mut pair = flags.spawn(&installed, &mut world.commands(), &idle_pose, 0, false);
@@ -3556,7 +3580,7 @@ mod tests {
             assert_eq!(world.get::<Mesh3d>(pair.body).unwrap().id(), idle_pose.mesh.id());
             assert_eq!(*world.get::<Transform>(pair.rod).unwrap(), idle_pose.hand);
             let action = crate::replay::flag_phase::Pose { phase: Phase::Start, fraction: 0.5 };
-            let next_sample = flags.sample(&installed, group, action, &mut meshes, None).unwrap();
+            let next_sample = flags.sample(&installed, group, (action, None), &mut meshes, None).unwrap();
             let next = flags.pose(&installed, 0, next_sample).unwrap();
             assert_eq!(idle_pose.mesh.id(), next.mesh.id());
             assert_ne!(idle_pose.hand, next.hand);
@@ -3594,7 +3618,7 @@ mod tests {
                     let frames = &bank.clips[id].frames;
                     let mut sample = |fraction| {
                         let shown = crate::replay::flag_phase::Pose { phase, fraction };
-                        let frame = flags.sample(&installed, index, shown, &mut meshes, None).unwrap();
+                        let frame = flags.sample(&installed, index, (shown, None), &mut meshes, None).unwrap();
                         let pose = flags.pose(&installed, row, frame).unwrap();
                         let vertices = meshes.get(pose.mesh).unwrap().attribute(Mesh::ATTRIBUTE_POSITION)
                             .unwrap().as_float3().unwrap().to_vec();
@@ -3657,14 +3681,38 @@ mod tests {
         }
     }
 
+    /// Every installed person whose map has `hasHeadLook` has a head joint
+    /// with the axes 0x752C60 assumes, and a full look puts it on the target.
+    #[test]
+    #[ignore = "requires purchased GRID_GAME_ROOT, CPU only"]
+    fn purchased_people_can_turn_their_heads() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        for route in ["tracks/usa/detroit/route_8", "tracks/europe/milan/route_0", "tracks/japan/shibuya/route_0"] {
+            let prepared = prepare(&root, &Route::new(route).unwrap()).unwrap();
+            assert_eq!(prepared.sides.len(), prepared.rows.len() + prepared.skin_only.len());
+            let right = prepared.sides.iter().filter(|&&right| right).count();
+            println!("heads {route} people={} right={right}", prepared.sides.len());
+            let mut turned = 0;
+            for body in prepared.actors.iter().flatten().flat_map(|m| std::iter::once(&m.body).chain(&m.other_lods)) {
+                turned += usize::from(body.check_head());
+            }
+            assert!(turned > 0, "{route}");
+        }
+    }
+
     /// Poses made ahead by [`make_poses`] leave the same handles, vertices
     /// and stream writes as poses made in the actor loop.
     fn check_ahead(body: &near::Baked, choices: [Option<near::actions::Choice>; 2], reacting: bool) {
         use crate::mesh_stream::MeshStream;
-        let frame = |seconds: f64, choice, age| near::Posing { choice, age, seconds, alternate: false };
+        let frame = |seconds: f64, choice, age| near::Posing { choice, age, seconds, alternate: false, look: None };
+        let look = |x| Some(crate::crowd_pose::Look { towards: Vec3::new(x, 0., 1.), weight: 0.8 });
+        let looking = |x, choice| near::Posing { look: look(x), ..frame(0.4, choice, None) };
         let mut frames = vec![
             // Two actors share one cycle; the third needs it at another time.
             vec![frame(0.3, None, None), frame(0.3, None, None), frame(0.7, None, None)],
+            // Heads turn, turn further and turn back in one unchanged pose.
+            vec![looking(0.5, choices[0]), looking(0.5, None)],
+            vec![looking(1., choices[0]), looking(1., None)],
             vec![frame(0.4, choices[0], None), frame(0.4, choices[1], None), frame(0.4, None, None)],
             vec![frame(0.4, choices[0], None)],
         ];
@@ -3707,7 +3755,7 @@ mod tests {
         let mut meshes = Assets::default();
         let mut poses = body.meshes(&mut meshes);
         let mut sample = |t| {
-            let handle = poses.cycle(body, t, alternate, &mut meshes, None);
+            let handle = poses.cycle(body, (t, None), alternate, &mut meshes, None);
             let pos = meshes
                 .get(handle)
                 .unwrap()

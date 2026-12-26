@@ -1,7 +1,7 @@
 //! Shared pose banks for nearby spectators and officials.
 use crate::{
     crowd_population::{Prepared as Metadata, Template},
-    crowd_pose::{PoseChannel, PosePolicy, Source, VertexBuffers},
+    crowd_pose::{Head, Look, PoseChannel, PosePolicy, Source, VertexBuffers},
     crowd_preview::{shader_texture, unique_texture},
     crowd_selected_clip::{self, BoundClip, ExplicitClipBinding},
 };
@@ -32,6 +32,8 @@ const MAX_VARIANTS: usize = 24;
 struct Clip {
     frames: Vec<VertexBuffers>,
     hands: Vec<Hands>,
+    /// The joints of every frame, only for people who turn their heads.
+    palettes: Arc<Vec<Vec<[f32; 16]>>>,
     duration: f32,
     raw_ordinal: usize,
     channels: crowd_selected_clip::BodyChannels,
@@ -53,6 +55,8 @@ pub(super) struct Baked {
     idle: Clip,
     alternate_walk: Option<Clip>,
     rig: Option<Source>,
+    /// Present for the maps with `hasHeadLook`.
+    head: Option<Head>,
     actions: Option<Arc<actions::Bank>>,
     recoil: Option<recoil::Bank>,
     pub(super) diffuse: Vec<u8>,
@@ -74,9 +78,9 @@ pub(super) struct PoseMeshes {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum PoseKey {
     /// Place within a walk or idle cycle, in frames.
-    Cycle(f64),
-    Action(actions::Choice),
-    Response(f64, Option<actions::Choice>),
+    Cycle(f64, Option<Look>),
+    Action(actions::Choice, Option<Look>),
+    Response(f64, Option<actions::Choice>, Option<Look>),
 }
 
 /// Poses made ahead of the actor loop, by mesh (row 541). `None` is a pose
@@ -128,9 +132,9 @@ pub(super) struct Made {
 impl PoseJob<'_> {
     pub(super) fn run(&self, assets: &Assets<Mesh>) -> Made {
         let frame = match self.key {
-            PoseKey::Cycle(at) => self.body.cycle_clip(self.alternate).map(|clip| clip.blend(at)),
-            PoseKey::Action(choice) => self.body.action_frame(choice),
-            PoseKey::Response(age, outgoing) => self.body.response_frame(age, self.actor, outgoing),
+            PoseKey::Cycle(at, look) => self.body.cycle_clip(self.alternate).map(|clip| self.body.cycle_frame(clip, at, look)),
+            PoseKey::Action(choice, look) => self.body.action_frame(choice, look),
+            PoseKey::Response(age, outgoing, look) => self.body.response_frame(age, self.actor, outgoing, look),
         };
         let swap = frame.map(|frame| {
             let centre = sort_centre(&frame);
@@ -147,6 +151,8 @@ pub(super) struct Posing {
     pub(super) age: Option<f64>,
     pub(super) seconds: f64,
     pub(super) alternate: bool,
+    /// Where the crowd looks; only a body with a [`Head`] follows it.
+    pub(super) look: Option<Look>,
 }
 
 impl Clip {
@@ -165,30 +171,41 @@ impl Clip {
 
 struct Cycle {
     meshes: Vec<Handle<Mesh>>,
-    shown: Option<f64>,
+    /// Place and look each mesh shows.
+    shown: Vec<Option<(f64, Option<Look>)>>,
 }
 
 impl Cycle {
+    /// The mesh for `seconds` and the place it is to show. A cycle of still
+    /// frames has a mesh for each; any other streams through one mesh. All
+    /// actors of one walk variant share its clock. A long idle or a slowed
+    /// path must not hold one of the 48 samples for 0.2 s.
+    fn target(&self, clip: &Clip, seconds: f64) -> (usize, f64) {
+        let count = clip.frames.len();
+        let t = clip.place(seconds);
+        if self.meshes.len() == count {
+            let frame = (t as usize).min(count - 1);
+            (frame, frame as f64)
+        } else {
+            (0, t)
+        }
+    }
+
     fn show(
         &mut self,
-        clip: &Clip,
-        seconds: f64,
+        body: &Baked,
+        (clip, seconds, look): (&Clip, f64, Option<Look>),
         assets: &mut Assets<Mesh>,
         stream: Option<&crate::mesh_stream::MeshStream>,
         ready: &mut Ready,
     ) -> &Handle<Mesh> {
-        let count = clip.frames.len();
-        let t = clip.place(seconds);
-        if self.meshes.len() == count {
-            return &self.meshes[(t as usize).min(count - 1)];
+        let (mesh, at) = self.target(clip, seconds);
+        if self.shown[mesh] != Some((at, look)) {
+            let key = PoseKey::Cycle(at, look);
+            ready.publish(assets, &self.meshes[mesh], key, stream, || Some(body.cycle_frame(clip, at, look)));
+            self.shown[mesh] = Some((at, look));
         }
-        // All actors of one walk variant share its clock. A long idle
-        // or a slowed path must not hold one of the 48 samples for 0.2 s.
-        if self.shown != Some(t) {
-            ready.publish(assets, &self.meshes[0], PoseKey::Cycle(t), stream, || Some(clip.blend(t)));
-            self.shown = Some(t);
-        }
-        &self.meshes[0]
+        &self.meshes[mesh]
     }
 }
 
@@ -201,7 +218,7 @@ impl PoseMeshes {
     pub(super) fn cycle(
         &mut self,
         body: &Baked,
-        seconds: f64,
+        (seconds, look): (f64, Option<Look>),
         alternate: bool,
         assets: &mut Assets<Mesh>,
         stream: Option<&crate::mesh_stream::MeshStream>,
@@ -209,9 +226,9 @@ impl PoseMeshes {
         if alternate
             && let (Some(walk), Some(clip)) = (&mut self.alternate_walk, &body.alternate_walk)
         {
-            return walk.show(clip, seconds, assets, stream, &mut self.ready);
+            return walk.show(body, (clip, seconds, look), assets, stream, &mut self.ready);
         }
-        self.idle.show(&body.idle, seconds, assets, stream, &mut self.ready)
+        self.idle.show(body, (&body.idle, seconds, look), assets, stream, &mut self.ready)
     }
 
     /// Shows one actor's pose and returns its mesh: the reaction, else the
@@ -224,13 +241,14 @@ impl PoseMeshes {
         assets: &mut Assets<Mesh>,
         stream: Option<&crate::mesh_stream::MeshStream>,
     ) -> Handle<Mesh> {
-        let Posing { choice, age, seconds, alternate } = posing;
+        let Posing { choice, age, seconds, alternate, .. } = posing;
+        let look = posing.look.filter(|_| body.head.is_some());
         let streamed = if let Some(age) = age {
-            self.response(body, (age, choice), actor, assets, stream)
+            self.response(body, (age, choice, look), actor, assets, stream)
         } else {
-            choice.and_then(|choice| self.action_pose(body, choice, assets, stream))
+            choice.and_then(|choice| self.action_pose(body, (choice, look), assets, stream))
         };
-        streamed.unwrap_or_else(|| self.cycle(body, seconds, alternate, assets, stream).clone())
+        streamed.unwrap_or_else(|| self.cycle(body, (seconds, look), alternate, assets, stream).clone())
     }
 
     /// Drops poses made ahead that no actor took.
@@ -241,21 +259,22 @@ impl PoseMeshes {
     /// The pose the first actor posed so would publish, if its mesh does not
     /// show it yet and no job makes one for that mesh already.
     pub(super) fn plan<'a>(&mut self, body: &'a Baked, posing: Posing, actor: usize) -> Option<PoseJob<'a>> {
-        let Posing { choice, age, seconds, alternate } = posing;
+        let Posing { choice, age, seconds, alternate, .. } = posing;
+        let look = posing.look.filter(|_| body.head.is_some());
         let mut alternate_clip = false;
         let (mesh, key) = if let Some(age) = age {
-            (self.response_mesh(body, age, choice, actor)?, PoseKey::Response(age, choice))
+            (self.response_mesh(body, (age, choice, look), actor)?, PoseKey::Response(age, choice, look))
         } else if let Some(choice) = choice {
-            (self.action_mesh(choice)?, PoseKey::Action(choice))
+            (self.action_mesh(choice, look)?, PoseKey::Action(choice, look))
         } else {
             alternate_clip = alternate && self.alternate_walk.is_some() && body.alternate_walk.is_some();
             let cycle = if alternate_clip { self.alternate_walk.as_ref()? } else { &self.idle };
             let clip = body.cycle_clip(alternate_clip)?;
-            let at = clip.place(seconds);
-            if cycle.meshes.len() == clip.frames.len() || cycle.shown == Some(at) {
+            let (mesh, at) = cycle.target(clip, seconds);
+            if cycle.shown[mesh] == Some((at, look)) {
                 return None;
             }
-            (cycle.meshes[0].id(), PoseKey::Cycle(at))
+            (cycle.meshes[mesh].id(), PoseKey::Cycle(at, look))
         };
         if self.ready.0.contains_key(&mesh) {
             return None;
@@ -272,6 +291,29 @@ impl PoseMeshes {
 impl Baked {
     fn cycle_clip(&self, alternate: bool) -> Option<&Clip> {
         if alternate { self.alternate_walk.as_ref() } else { Some(&self.idle) }
+    }
+
+    /// The cycle at `at` frames, with the head turned to `look`.
+    fn cycle_frame(&self, clip: &Clip, at: f64, look: Option<Look>) -> VertexBuffers {
+        let mut frame = clip.blend(at);
+        // Only what hangs from the head joint is skinned anew.
+        let _ = look.and_then(|look| {
+            let (rig, head) = self.rig.as_ref().zip(self.head.as_ref())?;
+            let count = clip.palettes.len();
+            let i = (at as usize).min(count.checked_sub(1)?);
+            let mut palette = between(&clip.palettes[i], &clip.palettes[(i + 1) % count], (at - i as f64) as f32);
+            head.turn(&mut palette, look);
+            rig.deform_head(head, &palette, &mut frame).ok()
+        });
+        frame
+    }
+
+    /// A palette with the head turned to `look`.
+    fn looking(&self, mut palette: Vec<[f32; 16]>, look: Option<Look>) -> Vec<[f32; 16]> {
+        if let Some((head, look)) = self.head.as_ref().zip(look) {
+            head.turn(&mut palette, look);
+        }
+        palette
     }
 
     pub(super) fn frame_vertices(&self) -> usize {
@@ -300,6 +342,37 @@ impl Baked {
         Some((Vec3::Y.cross(across).normalize(), planted[planted.len() / 2]))
     }
 
+    /// Whether this person turns the head; checks the joint and the turn.
+    #[cfg(test)]
+    pub(super) fn check_head(&self) -> bool {
+        let Some((head, rig)) = self.head.as_ref().zip(self.rig.as_ref()) else { return false };
+        let rest = &self.idle.palettes[0];
+        let [front, up] = head.faces(rest);
+        println!("head front={front:.2} up={up:.2}");
+        assert!(front.z > 0.5 && up.y > 0.5, "{front} {up}");
+        // To the side the clip does not look at.
+        let towards = Vec3::new(-0.6 * front.x.signum(), -0.2, 1.).normalize();
+        let mut palette = rest.clone();
+        head.turn(&mut palette, Look { towards, weight: 1. });
+        let [front, up] = head.faces(&palette);
+        assert!(front.abs_diff_eq(towards, 1e-3) && up.y > 0.9, "{front} {up}");
+        // The body below the neck stays.
+        let (a, b) = (rig.deform_palette(rest).unwrap(), rig.deform_palette(&palette).unwrap());
+        let moved = |i: &usize| a.positions[*i] != b.positions[*i];
+        let count = (0..a.positions.len()).filter(moved).count();
+        assert!(count > 0 && count < a.positions.len(), "{count} of {}", a.positions.len());
+        let far = (0..a.positions.len()).map(|i| Vec3::from(a.positions[i]).distance(b.positions[i].into())).fold(0., f32::max);
+        assert!((0.03..0.4).contains(&far), "{far}");
+        // Skinning the head alone gives what skinning everything gives.
+        let mut only = rig.deform_palette(rest).unwrap();
+        rig.deform_head(head, &palette, &mut only).unwrap();
+        assert_eq!((only.positions, only.normals), (b.positions.clone(), b.normals.clone()));
+        // Idle frames with and without a look agree when nothing turns.
+        let still = self.cycle_frame(&self.idle, 0., Some(Look { towards, weight: 0. }));
+        assert!(still.positions.iter().zip(&a.positions).all(|(a, b)| Vec3::from(*a).distance((*b).into()) < 1e-4));
+        true
+    }
+
     #[cfg(test)]
     pub(super) fn has_animated_idle(&self) -> bool {
         self.idle
@@ -320,7 +393,7 @@ impl Baked {
 
     pub(super) fn meshes(&self, assets: &mut Assets<Mesh>) -> PoseMeshes {
         let mut cycle = |clip: &Clip| {
-            // Keep the tiny Base Idle stills as static handles. Animated
+            // Keep the tiny Base Idle stills as separate handles. Animated
             // cycles retain the bounded CPU samples and stream one mesh.
             let frames = if clip.frames.len() <= 2 {
                 &clip.frames[..]
@@ -329,7 +402,7 @@ impl Baked {
             };
             Cycle {
                 meshes: upload_frames(frames.iter(), &self.uv, &self.indices, assets),
-                shown: None,
+                shown: (0..frames.len()).map(|frame| Some((frame as f64, None))).collect(),
             }
         };
         let idle = cycle(&self.idle);
@@ -382,7 +455,7 @@ fn blend(a: &VertexBuffers, b: &VertexBuffers, weight: f32) -> VertexBuffers {
     frame
 }
 
-fn publish_frame(
+pub(super) fn publish_frame(
     assets: &mut Assets<Mesh>,
     mesh: &Handle<Mesh>,
     frame: VertexBuffers,
@@ -533,22 +606,30 @@ fn bake_rig(
     let sample = |performance, require_motion, exclude| {
         pose_source.sample(performance, require_motion, exclude)
     };
-    let Some(idle) = sample(2, matches!(motion, Motion::Walking), None) else {
+    let Some(mut idle) = sample(2, matches!(motion, Motion::Walking), None) else {
         return Ok(None);
     };
+    // The detail levels of one person share the joints.
+    if let Some(first) = previous && first.idle.palettes == idle.palettes {
+        idle.palettes = first.idle.palettes.clone();
+    }
     let (actions, alternate_walk) = match motion {
         Motion::Standing => (pose_source.actions(previous, &idle.channels), None),
         Motion::StandingIdle => (None, None),
         Motion::Walking => (None, sample(2, true, Some(idle.raw_ordinal))),
     };
     let clips = pose_source.reactions(motion, idle.raw_ordinal);
-    let keep_rig = actions.is_some() || !clips.is_empty();
+    // 0x75BDF2 reads the attribute; the clips' own `headlookat` is set on
+    // every one of the 184 installed clips.
+    let head = turns_head(template).then(|| rig.head()).flatten();
+    let keep_rig = actions.is_some() || !clips.is_empty() || head.is_some();
     let mut rig = rig;
     let uv = std::mem::take(&mut rig.uv);
     let indices = std::mem::take(&mut rig.indices);
     Ok(Some(Baked {
         recoil: recoil::Bank::new(clips, &rig),
         rig: keep_rig.then_some(rig),
+        head,
         idle,
         alternate_walk,
         actions,
@@ -558,6 +639,11 @@ fn bake_rig(
         uv,
         indices,
     }))
+}
+
+/// Whether the people of this map look at passing cars.
+fn turns_head(template: &Template) -> bool {
+    crate::crowd_billboards::field(&template.map_fields, "hasHeadLook").is_ok_and(|value| value == "1")
 }
 
 fn foot_offset(neutral: &VertexBuffers) -> AnyResult<Vec3> {
@@ -616,13 +702,18 @@ impl PoseSource<'_, '_, '_, '_, '_, '_, '_, '_> {
         let mut result = None;
         self.visit_clips(performance, exclude, None, |ordinal, name, clip, left, duration, count| {
             let mut origins = Vec::with_capacity(count);
+            let mut palettes = Vec::new();
             let frames = (0..count)
                 .map(|i| -> AnyResult<VertexBuffers> {
                     let coordinate = left + duration * i as f32 / count as f32;
                     sample_clip_frame(clip, coordinate, |channels| {
                         let palette = self.rig.sample_palette(self.prior, channels)?;
                         origins.push(hands(self.rig, &palette));
-                        self.rig.deform_palette(&palette)
+                        let frame = self.rig.deform_palette(&palette);
+                        if turns_head(self.template) {
+                            palettes.push(palette);
+                        }
+                        frame
                     })
                 })
                 .collect::<AnyResult<Vec<_>>>();
@@ -641,6 +732,7 @@ impl PoseSource<'_, '_, '_, '_, '_, '_, '_, '_> {
                 result = Some(Clip {
                     frames,
                     hands: origins,
+                    palettes: Arc::new(palettes),
                     duration,
                     raw_ordinal: ordinal,
                     channels: clip.body_channels(),
@@ -716,10 +808,12 @@ fn interpolate(palettes: &[Vec<[f32; 16]>], phase: f64) -> Vec<[f32; 16]> {
     let last = palettes.len() - 1;
     let t = phase * last as f64;
     let i = (t as usize).min(last - 1);
-    let weight = (t - i as f64) as f32;
-    palettes[i]
-        .iter()
-        .zip(&palettes[i + 1])
+    between(&palettes[i], &palettes[i + 1], (t - i as f64) as f32)
+}
+
+fn between(a: &[[f32; 16]], b: &[[f32; 16]], weight: f32) -> Vec<[f32; 16]> {
+    a.iter()
+        .zip(b)
         .map(|(a, b)| std::array::from_fn(|j| a[j] + weight * (b[j] - a[j])))
         .collect()
 }
