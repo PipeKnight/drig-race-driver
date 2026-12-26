@@ -3822,8 +3822,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0091CEE0	set_time_scale	func	not ported	docs/FLASHBACK.md:146		[D]		time scale 0x91CEE0 to the constant at 0xCAFCD4, else 1.0.
 0x0091D4B0		func	not ported	docs/MECHANICAL_DAMAGE.md:122				glow (453A70), a total-damage percentage (424650) and the network sync packer (91D4B0).; also the replay vehicle record's damage block
 0x0091D620	vehicle_record_damage_read	func	crates/grid-app/src/replay/frame.rs grid-app::replay::frame	docs/REPLAY.md §2.7		[D]		reads the damage-level block written by 0x91D4B0
-0x0091DE40	vehicle_record_inputs_write	func	crates/grid-app/src/replay/frame.rs grid-app::replay::frame	docs/REPLAY.md §2.7		[D]		writes throttle, brake and handbrake; read by 0x91DF40
-0x0091DF40		func	not ported	docs/DRIVING_ASSISTS_RESEARCH.md:96				A scripted controller, not the race AI: writes record +1F = 1 (assisted steering). The race AI writes 0 (0x794432, docs/AI_STEERING_CLASS.md).
+0x0091DE40	vehicle_record_inputs_write	func	crates/grid-app/src/replay/frame.rs grid-app::replay::frame	docs/REPLAY.md §2.7		[D]		4 bytes per car: throttle (8 bits), brake and handbrake (4 bits each), gear +196C, two flags; read by 0x91DF40
+0x0091DF40	vehicle_record_inputs_read	func	crates/grid-app/src/replay/frame.rs grid-app::replay::frame	docs/REPLAY.md §2.7		[D]		playback: writes the brake to +E20 and the gear to +196C, which the lamp code 0x9024C0 reads
 0x00920D30		func	not ported	docs/MECHANICAL_DAMAGE.md:148	F339	[D]		| 920D30/920E90/920F00/920F70/921080, 928680 | stored id | position of a part's debris body (+64) | no (camera/effects [I]) |
 0x00921450		func	not ported	docs/REPLAY_DIRECTOR_RESEARCH.md:157				from 0x92DB00 (a vtable method referenced at 0xD0F1AC; base 0x921450).
 0x00922780		func	not ported	docs/REPLAY_DIRECTOR_RESEARCH.md:167				set); per vehicle it calls 0x940A40 and 0x922780 (the camera slots at +0x30 and the TERMINAL

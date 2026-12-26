@@ -657,7 +657,7 @@ fn deformation_wheel_presentation_keeps_pivots_and_reset() {
         replay::stream::Stream::new(replay::stream::Limits::default(), None),
         None,
     );
-    recording.record(0, &[&runtime], None, None, |_, _| None, |_| Vec::new(), &mut Vec::new());
+    recording.record(0, &[&runtime], None, None, |_, _| None, |_| Vec::new(), &mut Vec::new(), &mut Vec::new());
     let mut damaged = false;
     for _ in 0..600 {
         runtime
@@ -688,7 +688,7 @@ fn deformation_wheel_presentation_keeps_pivots_and_reset() {
         assert_eq!(runtime.state.car.owner.vehicle, before);
     }
     assert!(damaged);
-    recording.record(0, &[&runtime], None, None, |_, _| None, |_| Vec::new(), &mut Vec::new());
+    recording.record(0, &[&runtime], None, None, |_, _| None, |_| Vec::new(), &mut Vec::new(), &mut Vec::new());
     let before = runtime.state.car.owner.vehicle.clone();
     let field = grid_tools::body_deformation::Field::read(&before).unwrap();
     let mut changed = 0;
@@ -1641,7 +1641,7 @@ fn replay_crowd_windows(root: &Path) {
             tick,
             cars: vec![car],
             props: None,
-            shots: Vec::new(),
+            touches: Vec::new(), shots: Vec::new(),
         };
         let bytes = encoder.encode(&sample, recording.next());
         assert!(recording.push(tick, &bytes));

@@ -416,7 +416,7 @@ night/source-radiometry acceptance await actual final validation.
 
 ## Default in every race (F1859, 25 December 2026)
 
-Main, brake and reversing lamps now follow the car in every driven race, day or night, for the player and the opponents (`lamp_signals::Mode::of_race`). The statements above that the signals are optional, off by default or limited to one car describe the pilot of October. Open: lamps in replays.
+Main, brake and reversing lamps now follow the car in every driven race, day or night, for the player and the opponents (`lamp_signals::Mode::of_race`). The statements above that the signals are optional, off by default or limited to one car describe the pilot of October. Replays show them since F1882 (REPLAY.md 3.2).
 
 Measured against the original on 26 December 2026 (its run of that night, Toyota Supra, chase view, the brake key held for 1.1 s; mean 8-bit RGB inside the four inner red lamps, two reversing lamps):
 

@@ -6,7 +6,7 @@
 use bevy::prelude::*;
 use grid_formats::kickup;
 use grid_tools::{
-    contact_effects::{Material, Materials, Meeting, SCRAPE_SPEED, Scraper, Surface, decide},
+    contact_effects::{Decision, Materials, Meeting, SCRAPE_SPEED, Scraper, Surface, decide},
     dynamic_props::Ride,
     prop_audio::part_material,
     source_vehicle::DELTA,
@@ -17,6 +17,7 @@ use crate::{
     effect_systems::{EffectSystems, Frame, Start, User, axes},
     engine_sound::Listening,
     ground_effect_assets as assets,
+    replay::{PendingTouches, Replay, SEEK_TICKS, frame::Touch, tick_at},
     wheel_debris::WheelDebris,
     wheel_ground::{Wheel, WheelGround},
 };
@@ -40,6 +41,8 @@ pub(crate) struct ContactSparks {
     rim: Option<String>,
     rims: HashMap<(usize, usize), u64>,
     ticked: Option<(u64, u64)>,
+    /// The time an open replay showed last.
+    replayed: Option<f64>,
     /// Seconds until the next single effects may start ([`PERIOD`]).
     wait: f32,
     /// Scripted runs with `GRID_CONTACT_SPARKS` print every start.
@@ -55,6 +58,7 @@ impl ContactSparks {
             rim: None,
             rims: HashMap::new(),
             ticked: None,
+            replayed: None,
             wait: 0.,
             trace: false,
         }
@@ -72,15 +76,16 @@ impl ContactSparks {
         self.wait = (self.wait - dt).max(-dt);
     }
 
-    /// The contacts of one tick.
-    fn touch(&mut self, contacts: &[Contact], effects: &mut EffectSystems) {
+    /// The contacts of one tick, with the pose of the car's body at each.
+    fn touch(&mut self, contacts: &[Touch], pose: impl Fn(&Touch) -> Option<Mat4>, effects: &mut EffectSystems) {
         for contact in contacts {
-            let Contact { car, point, meeting, .. } = contact;
-            let decision = decide(&contact.own, &contact.other, meeting);
+            let Touch { tick, car, point, ref meeting, .. } = *contact;
+            let [Some(first), Some(second)] = contact.materials.map(|m| self.materials.at(m)) else { continue };
+            let decision = decide(first, second, meeting);
             if let Some(effect) = decision.scrape {
-                self.scraper.touch(effect, *point, meeting.normal, meeting.slide());
+                self.scraper.touch(effect, point, meeting.normal, meeting.slide());
             }
-            let place = Vec3::from_array(*point);
+            let place = Vec3::from_array(point);
             let normal = Vec3::from_array(meeting.normal);
             let [own, other] = decision.impacts;
             // [I] A contact without effects leaves the frame to the next one.
@@ -89,7 +94,7 @@ impl ContactSparks {
             }
             self.wait += PERIOD;
             if self.trace {
-                println!("contact_hit car={} effects={:?} at={point:?}", car.0, decision.impacts);
+                println!("contact_hit tick={tick} car={car} effects={:?} at={point:?}", decision.impacts);
             }
             let start = |effect, side: f32, velocity| Start {
                 user: User::Contact,
@@ -104,12 +109,12 @@ impl ContactSparks {
             };
             let [moves, met] = meeting.velocities;
             // The car's own rides on with it, the other's keeps the other's way.
-            if let Some(effect) = own {
+            if let Some((effect, body)) = own.zip(pose(contact)) {
                 let world = start(effect, -1., moves);
-                let (_, turn, _) = car.1.to_scale_rotation_translation();
+                let (_, turn, _) = body.to_scale_rotation_translation();
                 effects.start(Start {
-                    frame: Frame::Car(car.0),
-                    place: car.1.inverse().transform_point3(world.place),
+                    frame: Frame::Car(car.into()),
+                    place: body.inverse().transform_point3(world.place),
                     turn: turn.inverse() * world.turn,
                     ..world
                 });
@@ -198,34 +203,28 @@ impl ContactSparks {
     }
 }
 
-/// One contact with both materials.
-struct Contact {
-    /// The car and the pose of its body.
-    car: (usize, Mat4),
-    own: Material,
-    other: Material,
-    point: [f32; 3],
-    meeting: Meeting,
+/// A hanging part on the road (0x65CDE0): its impulse over its mass is its
+/// speed, and the road has no body.
+fn riding(ride: &Ride, tick: u64, materials: &Materials) -> Option<Touch> {
+    let own = materials.index(Surface::Named(part_material(Some(ride.part), false)?))?;
+    let speed = Vec3::from_array(ride.velocity).length();
+    Some(Touch {
+        tick,
+        car: ride.car.try_into().ok()?,
+        materials: [own, materials.index(Surface::Code(ride.road))?],
+        point: ride.point,
+        meeting: Meeting {
+            normal: ride.normal,
+            velocities: [ride.velocity, [0.; 3]],
+            strengths: [speed; 2],
+        },
+    })
 }
 
-impl Contact {
-    /// A hanging part on the road (0x65CDE0): its impulse over its mass is
-    /// its speed, and the road has no body.
-    fn of(ride: &Ride, pose: Mat4, materials: &Materials) -> Option<Self> {
-        let own = materials.named(part_material(Some(ride.part), false)?)?;
-        let speed = Vec3::from_array(ride.velocity).length();
-        Some(Self {
-            car: (ride.car, pose),
-            own: own.clone(),
-            other: materials.surface(Surface::Code(ride.road))?.clone(),
-            point: ride.point,
-            meeting: Meeting {
-                normal: ride.normal,
-                velocities: [ride.velocity, [0.; 3]],
-                strengths: [speed; 2],
-            },
-        })
-    }
+/// The first contacts near the camera that could show something.
+fn first_near(contacts: impl Iterator<Item = Touch>, camera: Option<Vec3>) -> Vec<Touch> {
+    let near = |t: &Touch| camera.is_some_and(|c| c.distance(t.point.into()) < IGNORE_DISTANCE);
+    contacts.filter(near).take(CONTACT_LIMIT).collect()
 }
 
 pub(crate) fn install(app: &mut App, root: &Path) -> Result<(), Box<dyn std::error::Error>> {
@@ -245,12 +244,13 @@ type Camera<'w, 's> = Query<'w, 's, &'static GlobalTransform, With<super::Viewer
 
 /// Once per vehicle tick: the contacts of every car near the camera and the
 /// parts that ride on the road.
-fn tick(
+pub(crate) fn tick(
     mut sparks: ResMut<ContactSparks>,
     mut effects: ResMut<EffectSystems>,
     driving: Res<super::Driving>,
     listening: Listening,
     camera: Camera,
+    pending: Option<ResMut<PendingTouches>>,
 ) {
     let now = (driving.segment, driving.runtime.ticks);
     if sparks.ticked == Some(now) || listening.replayed().is_some() {
@@ -263,9 +263,14 @@ fn tick(
     sparks.ticked = Some(now);
     sparks.update(DELTA);
     let camera = camera.single().ok().map(GlobalTransform::translation);
-    let near = |point: [f32; 3]| camera.is_some_and(|c| c.distance(point.into()) < IGNORE_DISTANCE);
-    let contacts = contacts(&driving, &sparks.materials, near);
-    sparks.touch(&contacts, &mut effects);
+    let contacts = contacts(&driving, &sparks.materials);
+    let shown = first_near(contacts.iter().copied(), camera);
+    sparks.touch(&shown, |t| driving.pose_of(t.car.into()).map(|p| Mat4::from_cols_array(&p)), &mut effects);
+    // For the replay, whose camera may stand anywhere.
+    if let Some(mut pending) = pending {
+        let room = PendingTouches::LIMIT.saturating_sub(pending.0.len());
+        pending.0.extend(contacts.into_iter().filter(|t| shows(&sparks.materials, t)).take(room));
+    }
     assets::charge(assets::TICK, begun);
 }
 
@@ -281,19 +286,15 @@ fn rims(
         return;
     }
     let (Some(debris), Ok(camera)) = (debris, camera.single()) else { return };
-    let rate = |car: usize, wheel: &Wheel| {
-        let distance = camera.translation().distance(wheel.point);
-        if distance < IGNORE_DISTANCE { debris.rim_rate(wheel, car > 0, distance) } else { 0. }
-    };
-    sparks.roll(&ground.cars, rate, &mut effects);
+    sparks.roll(&ground.cars, |car, wheel| rim_rate(&debris, car, wheel, camera.translation()), &mut effects);
 }
 
-/// The first contacts of the tick that could show something.
-fn contacts(driving: &super::Driving, materials: &Materials, near: impl Fn([f32; 3]) -> bool) -> Vec<Contact> {
+/// The contacts of the tick that could show something.
+fn contacts(driving: &super::Driving, materials: &Materials) -> Vec<Touch> {
     let multi = driving.opponents.as_ref().map(|o| &o.multi);
     let touches = match multi {
-        Some(multi) => multi.touches(&near),
-        None => driving.runtime.touches(&near),
+        Some(multi) => multi.touches(|_| true),
+        None => driving.runtime.touches(|_| true),
     };
     let props = match multi {
         Some(multi) => multi.dynamic_props(),
@@ -303,8 +304,8 @@ fn contacts(driving: &super::Driving, materials: &Materials, near: impl Fn([f32;
     if touches.is_empty() && rides.is_empty() {
         return Vec::new();
     }
-    let pose = |car: usize| driving.pose_of(car).map(|p| Mat4::from_cols_array(&p));
-    let Some(body) = materials.surface(Surface::Code(*b"CAR_")) else { return Vec::new() };
+    let tick = driving.runtime.ticks;
+    let Some(body) = materials.index(Surface::Code(*b"CAR_")) else { return Vec::new() };
     let solved = touches.iter().filter_map(|t| {
         let meeting = Meeting { normal: t.normal, velocities: t.velocities, strengths: t.strengths };
         if !meeting.matters() {
@@ -314,24 +315,74 @@ fn contacts(driving: &super::Driving, materials: &Materials, near: impl Fn([f32;
             Some(multi) => multi.touched_surface(t),
             None => driving.runtime.touched_surface(t),
         };
-        Some(Contact {
-            car: (t.car, pose(t.car)?),
-            own: body.clone(),
-            other: materials.surface(surface?)?.clone(),
+        Some(Touch {
+            tick,
+            car: t.car.try_into().ok()?,
+            materials: [body, materials.index(surface?)?],
             point: t.point,
             meeting,
         })
     });
-    let hanging = (rides.iter().filter(|r| near(r.point)))
-        .filter_map(|r| Contact::of(r, pose(r.car)?, materials));
-    solved.chain(hanging).take(CONTACT_LIMIT).collect()
+    let hanging = rides.iter().filter_map(|r| riding(r, tick, materials));
+    solved.chain(hanging).collect()
 }
 
-/// A replay does not record the contacts.
-fn replayed(mut sparks: ResMut<ContactSparks>, mut effects: ResMut<EffectSystems>, listening: Listening) {
-    if listening.replay_session().is_some() {
+/// Whether a contact starts or feeds an effect; a replay needs no other.
+fn shows(materials: &Materials, touch: &Touch) -> bool {
+    let [Some(own), Some(other)] = touch.materials.map(|m| materials.at(m)) else { return false };
+    decide(own, other, &touch.meeting) != Decision::default()
+}
+
+/// A replay runs the recorded contacts and the wheels of each tick it plays,
+/// as [`tick`] and [`rims`] did in the race. The particles are random, so the
+/// systems are the same and not their sparks.
+fn replayed(
+    mut sparks: ResMut<ContactSparks>,
+    mut effects: ResMut<EffectSystems>,
+    replay: Option<Res<Replay>>,
+    driving: Res<super::Driving>,
+    debris: Option<Res<WheelDebris>>,
+    camera: Camera,
+) {
+    let session = replay.as_ref().and_then(|r| r.session.as_ref());
+    let time = session.map(|s| s.player.time);
+    let last = std::mem::replace(&mut sparks.replayed, time);
+    let Some((session, time)) = session.zip(time) else {
+        // The live race starts afresh.
+        if last.is_some() {
+            sparks.clear(&mut effects);
+        }
+        return;
+    };
+    let far = SEEK_TICKS as f64 * f64::from(DELTA);
+    if last.is_none_or(|last| time < last || time - last > far) {
         sparks.clear(&mut effects);
     }
+    let Some(shown) = session.shown.as_ref().filter(|_| session.advanced > 0) else { return };
+    let camera = camera.single().ok().map(GlobalTransform::translation);
+    // The shown car is up to a tick past a contact's own.
+    let pose = |t: &Touch| {
+        let car = shown.cars.get(usize::from(t.car))?;
+        let since = (time - t.tick as f64 * f64::from(DELTA)) as f32;
+        Some(Mat4::from_translation(-car.velocity * since) * car.pose.to_mat4())
+    };
+    let to = tick_at(time);
+    for tick in to + 1 - u64::from(session.advanced)..=to {
+        sparks.update(DELTA);
+        let contacts = first_near(session.touched.iter().filter(|t| t.tick == tick).copied(), camera);
+        sparks.touch(&contacts, pose, &mut effects);
+    }
+    let (Some(debris), Some(camera)) = (debris, camera) else { return };
+    let surfaces = driving.runtime.surfaces();
+    let wheels: Vec<_> = (shown.cars.iter())
+        .map(|c| crate::wheel_ground::replayed(c, |token| surfaces.code_with_height_offset(token)))
+        .collect();
+    sparks.roll(&wheels, |car, wheel| rim_rate(&debris, car, wheel, camera), &mut effects);
+}
+
+fn rim_rate(debris: &WheelDebris, car: usize, wheel: &Wheel, camera: Vec3) -> f32 {
+    let distance = camera.distance(wheel.point);
+    if distance < IGNORE_DISTANCE { debris.rim_rate(wheel, car > 0, distance) } else { 0. }
 }
 
 #[cfg(test)]
@@ -360,7 +411,8 @@ mod tests {
         let materials = Materials::load(&root).unwrap();
         let mut effects = EffectSystems::of(&root, &materials.effects());
         let rules = materials.clone();
-        let contact = |ride: Ride| Contact::of(&ride, Mat4::IDENTITY, &rules).unwrap();
+        let contact = |ride: Ride| riding(&ride, 1, &rules).unwrap();
+        let still = |_: &Touch| Some(Mat4::IDENTITY);
         let mut sparks = ContactSparks::new(materials);
         let ride = |tick: usize| Ride {
             car: 0,
@@ -373,7 +425,7 @@ mod tests {
         let mut most = 0;
         for tick in 0..100 {
             sparks.update(0.01);
-            sparks.touch(&[contact(ride(tick))], &mut effects);
+            sparks.touch(&[contact(ride(tick))], still, &mut effects);
             effects.step(0.01, |_| None);
             most = most.max(effects.particles().count());
         }
@@ -385,7 +437,7 @@ mod tests {
         }
         for _ in 0..200 {
             sparks.update(0.01);
-            sparks.touch(&[], &mut effects);
+            sparks.touch(&[], still, &mut effects);
             effects.step(0.01, |_| None);
         }
         assert!(effects.is_empty());
@@ -393,7 +445,7 @@ mod tests {
         for tick in 0..100 {
             let speed = if tick == 0 { 5.5 } else { 30. };
             sparks.update(0.01);
-            sparks.touch(&[contact(Ride { velocity: [speed, 0., 0.], ..ride(tick) })], &mut effects);
+            sparks.touch(&[contact(Ride { velocity: [speed, 0., 0.], ..ride(tick) })], still, &mut effects);
             effects.step(0.01, |_| None);
         }
         let few = effects.particles().count();
@@ -410,19 +462,20 @@ mod tests {
         let root = game();
         let materials = Materials::load(&root).unwrap();
         let mut effects = EffectSystems::of(&root, &materials.effects());
-        let [car, wall] = [*b"CAR_", *b"SHTC"].map(|c| materials.surface(Surface::Code(c)).unwrap().clone());
+        let sides = [*b"CAR_", *b"SHTC"].map(|c| materials.index(Surface::Code(c)).unwrap());
+        let there = |_: &Touch| Some(Mat4::from_translation(Vec3::new(100., 0., 0.)));
         let mut sparks = ContactSparks::new(materials);
-        let contact = |velocity: [f32; 3], strength: f32| Contact {
-            car: (3, Mat4::from_translation(Vec3::new(100., 0., 0.))),
-            own: car.clone(),
-            other: wall.clone(),
+        let contact = |velocity: [f32; 3], strength: f32| Touch {
+            tick: 1,
+            car: 3,
+            materials: sides,
             point: [101., 0.5, 0.],
             meeting: Meeting { normal: [-1., 0., 0.], velocities: [velocity, [0.; 3]], strengths: [strength; 2] },
         };
         // A hit straight on: the car's and the wall's, once until a frame shows.
         let hit = [contact([12., 0., 0.], 11.), contact([12., 0., 0.], 11.)];
-        sparks.touch(&hit, &mut effects);
-        sparks.touch(&hit, &mut effects);
+        sparks.touch(&hit, there, &mut effects);
+        sparks.touch(&hit, there, &mut effects);
         assert_eq!(effects.names(), ["C_Car_Body_L", "C_Car_Floor"]);
         effects.step(0.01, |k| (k == 3).then(|| Mat4::from_translation(Vec3::new(100., 0., 0.))));
         for p in effects.particles() {
@@ -431,12 +484,12 @@ mod tests {
         sparks.clear(&mut effects);
         // Along the wall: the car's small effect and the scrape.
         sparks.wait = 0.;
-        sparks.touch(&[contact([1., 0., 40.], 1.)], &mut effects);
+        sparks.touch(&[contact([1., 0., 40.], 1.)], there, &mut effects);
         assert_eq!(effects.names(), ["C_Car_Body_S", "C_Car_Floor"]);
         // A light touch without sliding does nothing.
         sparks.clear(&mut effects);
         sparks.wait = 0.;
-        sparks.touch(&[contact([0.1, 0., 0.], 0.1)], &mut effects);
+        sparks.touch(&[contact([0.1, 0., 0.], 0.1)], there, &mut effects);
         assert!(effects.is_empty() && sparks.wait <= 0.);
     }
 

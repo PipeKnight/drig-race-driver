@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1882](log/F1882.md) | 2026-12-26 | Replays show car lamps, sparks and scrapes |
 | [F1881](log/F1881.md) | 2026-12-26 | The original never blinds its drivers by smoke: row 583 closed |
 | [F1880](log/F1880.md) | 2026-12-26 | Spectators turn their heads to the player's car |
 | [F1879](log/F1879.md) | 2026-12-26 | The career's pages speak with the guide's voice |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1825](log/F1825.md) | 2026-12-25 | The eye adapts at the same pace at every frame rate |
 | [F1824](log/F1824.md) | 2026-12-25 | Spectators: one body or card per pixel, live sunlight, shadows |
 | [F1823](log/F1823.md) | 2026-12-25 | Benchmark load check no longer rejects good runs on Linux and macOS |
-| [F1822](log/F1822.md) | 2026-12-25 | The car's shadow disc once is the phone's default |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

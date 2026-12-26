@@ -53,8 +53,18 @@ impl State {
         self.epoch = Some((segment, tick));
         Ok(())
     }
-    fn value(&self, slot: usize, role: Role) -> Option<f32> {
-        let f = self.slots.get(slot)?.0;
+    /// The level of a lamp. In a replay `replayed` holds the shown car's
+    /// brake and reverse gear (`replay::frame::Effects::lamps`). The main
+    /// lamps stay those of the held race, as its sky and headlight beams do;
+    /// the original does not record them either.
+    fn value(&self, slot: usize, role: Role, replayed: Option<[f32; 2]>) -> Option<f32> {
+        let mut f = self.slots.get(slot)?.0;
+        // Without an epoch the levels are a diagnostic mode's constants.
+        if let Some([brake, reverse]) = replayed
+            && self.epoch.is_some()
+        {
+            f = [f[0], brake * Fades::CAPS[1], reverse * Fades::CAPS[2]];
+        }
         Some(match role {
             Role::Front | Role::Rear => f[0],
             Role::Brake => f[1],
@@ -248,6 +258,13 @@ impl LampDamage<'_> {
         self.replay.as_ref().is_some_and(|replay| replay.session.is_some())
     }
 
+    /// The brake and reverse gear of a car in the frame a replay shows.
+    fn replayed(&self, slot: usize) -> Option<[f32; 2]> {
+        let session = self.replay.as_ref()?.session.as_ref()?;
+        let car = session.shown.as_ref().and_then(|shown| shown.cars.get(slot));
+        Some(car.map_or([0.; 2], |car| car.effects.lamps))
+    }
+
     fn source_smashed(&self, receiver: &Receiver) -> Option<bool> {
         if self.replaying() {
             return None;
@@ -290,10 +307,8 @@ pub(crate) fn project(
     // Changes by other systems only: this system's own writes do not count.
     let records_changed = atlas.is_changed()
         || registries.reflective.as_ref().is_some_and(|reflective| reflective.is_changed());
-    // Replays hold no lamp state: replay_guard keeps the lamps dark.
-    let replaying = damage.replaying();
     let level = |receiver: &Receiver| {
-        state.value(receiver.slot, receiver.role).filter(|_| !replaying).map(|level| {
+        state.value(receiver.slot, receiver.role, damage.replayed(receiver.slot)).map(|level| {
             // Only a lit lamp needs its damage looked up.
             let broken = level != 0. && damage.smashed(receiver);
             signed(level, receiver.reachable, broken).emission()
@@ -435,18 +450,6 @@ pub(crate) fn project(
     }
 }
 
-pub(crate) fn replay_guard(
-    replay: Option<Res<crate::replay::Replay>>,
-    parts: Query<(Entity, &MeshMaterial3d<StandardMaterial>), With<Receiver>>,
-    owners: Res<Owners>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
-    if replay.is_some_and(|r| r.session.is_some()) {
-        for (entity, handle) in &parts {
-            dark_owned(entity, &handle.0, &owners, &mut materials);
-        }
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -843,6 +846,62 @@ mod tests {
             assert!(batches.iter().any(|(car, m)| *car == slot && m == handle));
         }
         // No substitute classifier: this App actually installs the production car_batch systems.
+    }
+    /// A replay shows the brake and reverse gear of its own time for the
+    /// player and an opponent, the held race's main lamps, and leaves the live
+    /// levels as they were. Paused, rewound or slow: only the shown frame counts.
+    #[test]
+    fn a_replay_lights_the_lamps_of_the_shown_frame() {
+        use crate::replay::{Kind, Origin, Replay, frame, stream};
+
+        let mut replay = Replay::new(stream::Stream::new(stream::Limits::default(), None), None);
+        let mut encoder = frame::Encoder::default();
+        for tick in [3, 5] {
+            let bytes = encoder.encode(&frame::tests::snapshot(tick), replay.stream.next());
+            replay.stream.push(tick, &bytes);
+        }
+        let mut app = app();
+        // The live race: the main lamps and the player's brake are on.
+        let mut state = State::default();
+        state.advance(0, 0, &[[false; 3]; 2]).unwrap();
+        for tick in 1..=4 {
+            state.advance(0, tick, &[[true, true, false], [true, false, false]]).unwrap();
+        }
+        app.insert_resource(state).insert_resource(replay);
+        let mut lamps = Vec::new();
+        for slot in 0..2 {
+            for role in [Role::Brake, Role::Reverse, Role::Rear, Role::Combi] {
+                let base = source(&mut app);
+                let receiver = Receiver { role, ..receiver(slot, "actual_high") };
+                lamps.push(app.world_mut().spawn((receiver, MeshMaterial3d(base))).id());
+            }
+        }
+        let shown = |app: &mut App| -> Vec<f32> {
+            app.update();
+            let materials = app.world().resource::<Assets<StandardMaterial>>();
+            lamps.iter().map(|&e| materials.get(&current(app, e)).unwrap().emissive.red).collect()
+        };
+        let near = |a: Vec<f32>, b: [f32; 8]| {
+            assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6), "{a:?} instead of {b:?}");
+        };
+        let live = [0.7, 0., 0.7, 1.4, 0., 0., 0.7, 0.7];
+        near(shown(&mut app), live);
+
+        let views = crate::camera::Views::fallback();
+        assert!(app.world_mut().resource_mut::<Replay>().start(Kind::Instant, Origin::Race, false, &views));
+        near(shown(&mut app), [0., 0., 0.7, 0.7, 0., 0., 0.7, 0.7]);
+        for (player, other) in [([0., 1.], [1., 0.]), ([1., 0.], [0., 0.]), ([0.5, 0.], [0., 0.])] {
+            let mut frame = frame::tests::snapshot(3);
+            frame.cars.truncate(2);
+            frame.cars[0].effects.lamps = player;
+            frame.cars[1].effects.lamps = other;
+            app.world_mut().resource_mut::<Replay>().session.as_mut().unwrap().shown = Some(frame);
+            let car = |[brake, reverse]: [f32; 2]| [0.7 * brake, reverse, 0.7, 0.7 + 0.7 * brake];
+            let (a, b) = (car(player), car(other));
+            near(shown(&mut app), [a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3]]);
+        }
+        app.world_mut().resource_mut::<Replay>().session = None;
+        near(shown(&mut app), live);
     }
     /// A settled part takes the short way: nothing is written while it is
     /// steady, and its level, its bank image and a swapped material still arrive.

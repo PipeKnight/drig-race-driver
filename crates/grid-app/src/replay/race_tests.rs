@@ -68,7 +68,7 @@ fn arena_replay_openings_look_at_the_occupied_grid() {
             let player = Runtime::load(&root, &route, &car, "slot_00", 200679).unwrap();
             let d = director::Director::load(&root, &route).unwrap();
             let mut replay = Replay::new(stream::Stream::new(stream::Limits::default(), None), Some(d));
-            replay.record(0, &[&player], None, None, |_, _| None, |_| Vec::new(), &mut Vec::new());
+            replay.record(0, &[&player], None, None, |_, _| None, |_| Vec::new(), &mut Vec::new(), &mut Vec::new());
             let Some(director::Activation::Track(i)) = replay.activation(player.ticks) else {
                 panic!("layout {layout}: missing opening shot");
             };
@@ -228,6 +228,8 @@ struct Live {
     /// What the ground effects and the tyre smoke read of each car.
     ground: Vec<[crate::wheel_ground::Wheel; 4]>,
     smoke: Vec<grid_tools::tyre_smoke::CarInput>,
+    /// What the lamp signals read of each car: brake and reverse gear.
+    lamps: Vec<[f32; 2]>,
 }
 
 fn live(app: &App) -> Live {
@@ -267,6 +269,13 @@ fn live(app: &App) -> Live {
             .map(|(i, c)| grid_tools::tyre_smoke::CarInput {
                 staged: o.pacing.smoking == Some(i),
                 ..grid_tools::tyre_smoke::CarInput::read(c, i > 0)
+            })
+            .collect(),
+        lamps: cars
+            .iter()
+            .map(|c| {
+                let brake = f32::from_bits(c.state.car.owner.vehicle[0xe20 / 4]);
+                [f32::from(brake > 0.), f32::from(c.reverse_gear())]
             })
             .collect(),
     }
@@ -315,6 +324,7 @@ fn check(app: &mut App, lives: &[Live]) {
                 "smoke tick {} car {i}",
                 l.tick
             );
+            assert_eq!(car.effects.lamps, l.lamps[i], "lamps tick {} car {i}", l.tick);
         }
         assert_eq!(s.props.as_ref().map(|p| p.pieces.len()), l.pieces);
         // Exactly the sample, also through the interpolating reader.
@@ -362,7 +372,21 @@ fn recorded_frames_equal_the_live_race(route: &'static str) {
         let mut app = with_replay(race_app_with(route, &["lac", "bmw"], 2, true), route);
         let lives = run(&mut app, 1600);
         check(&mut app, &lives);
+        for car in 0..2 {
+            let braking = lives.iter().filter(|l| l.lamps[car][0] > 0.).count();
+            assert!(braking > 0 && braking < lives.len(), "{route}: car {car} brakes in {braking} samples");
+        }
+        // What the lamps and contacts add to the recording.
+        let mut plain = Encoder::default();
+        let mut r = app.world_mut().resource_mut::<Replay>();
+        let plain: usize = r.stream.frames().map(|f| {
+            let mut s = r.snapshot(f).unwrap();
+            s.touches.clear();
+            s.cars.iter_mut().for_each(|c| c.effects.lamps = [0.; 2]);
+            plain.encode(&s, f as u32).len()
+        }).sum();
         let r = replay(&app);
+        eprintln!("replay_size route={route} bytes={} without_lamps_and_contacts={plain}", r.stream.memory_bytes());
         // 30 Hz of simulation time: 12 samples per 25 ticks.
         let frames = r.stream.frames().len() as u64;
         assert_eq!(frames, 1600 * 12 / 25 + 1, "{route}");
@@ -878,7 +902,7 @@ fn collision_shots_play_back_from_the_frames_crossed() {
             tick,
             cars: vec![frame::tests::car(1., 0.)],
             props: None,
-            shots: vec![shot(k as u8)],
+            touches: Vec::new(), shots: vec![shot(k as u8)],
         };
         let bytes = encoder.encode(&snapshot, r.stream.next());
         r.stream.push(tick, &bytes);
@@ -896,6 +920,34 @@ fn collision_shots_play_back_from_the_frames_crossed() {
 /// The replayed words give the tyre driver and the gear whine what the live
 /// car's words gave them: wheel positions from the pose and the anchors,
 /// the gear, shift time, throttle and the driven wheels' speed.
+/// Contacts carry their own tick: however a replay steps over the frames, each
+/// is found once and at its tick, also those kept by the frame after the shown one.
+#[test]
+fn recorded_contacts_play_once_at_their_own_tick() {
+    let mut r = Replay::new(stream::Stream::new(stream::Limits::default(), None), None);
+    let mut encoder = Encoder::default();
+    let touch = frame::tests::snapshot(5).touches[0];
+    let mut last = 0;
+    for tick in 1..=60 {
+        if !sample_due((last > 0).then_some(last), tick) {
+            continue;
+        }
+        let touches = (last + 1..=tick).map(|tick| frame::Touch { tick, ..touch }).collect();
+        let bytes = encoder.encode(&Snapshot { touches, ..frame::tests::snapshot(tick) }, r.stream.next());
+        r.stream.push(tick, &bytes);
+        last = tick;
+    }
+    assert!(last >= 58);
+    for step in 1..=7 {
+        let mut played = Vec::new();
+        for after in (0..last).step_by(step as usize) {
+            played.extend(r.touches_between(after, (after + step).min(last)));
+        }
+        assert_eq!(played, (1..=last).map(|tick| frame::Touch { tick, ..touch }).collect::<Vec<_>>(), "step {step}");
+    }
+    assert!(r.touches_between(20, 20).is_empty());
+}
+
 #[test]
 fn replayed_words_feed_the_tyre_and_whine_models() {
     let mut vehicle = vec![0u32; 0x2000 / 4];

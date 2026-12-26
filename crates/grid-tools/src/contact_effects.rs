@@ -42,6 +42,8 @@ pub struct Material {
 pub struct Materials {
     named: HashMap<String, Material>,
     surfaces: HashMap<[u8; 4], String>,
+    /// The names in order, for [`Materials::index`].
+    names: Vec<String>,
 }
 
 /// What a contact met: a physical material's code or a particle material.
@@ -64,7 +66,7 @@ impl Materials {
     }
 
     fn of(materials: &Node, surfaces: &Node) -> Self {
-        let named = materials
+        let named: HashMap<_, _> = materials
             .all("PARTICLE")
             .filter_map(|p| {
                 let common = effect(p.attr("effectName"));
@@ -85,7 +87,9 @@ impl Materials {
                 Some((code, m.child("PARTICLE")?.attr("name")?.to_owned()))
             })
             .collect();
-        Self { named, surfaces }
+        let mut names: Vec<String> = named.keys().cloned().collect();
+        names.sort_unstable();
+        Self { named, surfaces, names }
     }
 
     pub fn named(&self, name: &str) -> Option<&Material> {
@@ -94,11 +98,27 @@ impl Materials {
 
     /// The particle material of a surface; 0x65CA30 leaves out `PAFX`.
     pub fn surface(&self, surface: Surface) -> Option<&Material> {
+        self.named(self.name(&surface)?)
+    }
+
+    fn name<'a>(&'a self, surface: &'a Surface) -> Option<&'a str> {
+        const SILENT: [u8; 4] = *b"PAFX";
         match surface {
-            Surface::Code(code) if code == *b"PAFX" => None,
-            Surface::Code(code) => self.named(self.surfaces.get(&code)?),
-            Surface::Named(name) => self.named(name),
+            Surface::Code(SILENT) => None,
+            Surface::Code(code) => self.surfaces.get(code).map(String::as_str),
+            Surface::Named(name) => Some(name),
         }
+    }
+
+    /// The number of a surface's material, the same in a race and its replay.
+    pub fn index(&self, surface: Surface) -> Option<u16> {
+        let name = self.name(&surface)?;
+        self.names.binary_search_by(|n| n.as_str().cmp(name)).ok()?.try_into().ok()
+    }
+
+    /// The material with the number of [`Materials::index`].
+    pub fn at(&self, index: u16) -> Option<&Material> {
+        self.named(self.names.get(usize::from(index))?)
     }
 
     /// Whether a flat wheel's rim sparks on this surface.

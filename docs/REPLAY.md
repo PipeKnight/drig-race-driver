@@ -216,6 +216,11 @@ manager's update 0x44E860 (docs/AUDIO_RESEARCH.md §7.4):
   record +0xA0 add blocks for the damage levels (0x91D4B0, read 0x91D620), the deformation and
   the inputs (0x91DE40, read 0x91DF40: throttle, brake, handbrake). Playback puts all of it back
   into the vehicle and its body (0xA69840, 0xA69860).
+- **Car lamps in a replay (row 770) [D].** The inputs block is 4 bytes for every car: throttle (8
+  bits), brake and handbrake (4 bits each), the gear byte +196C and two flags. 0x91DF40 writes the
+  brake back to +E20 and the gear to +196C, which are what the lamp code 0x9024C0 reads (it is called
+  from the scene update of a car, 0xA18460). Its fades take the absolute value of the time step, so
+  they also run in a rewind. No main lamp request was found in the vehicle's record.
 - So the per-car audio update 457BE0 finds in a replay what it reads in a race, except contacts:
   tumble, landing and the player's damage and suspension sounds play, the scrape stays silent.
 - The mix mode around a replay is the flow's (AUDIO_RESEARCH §33): a replay from the pause menu
@@ -265,12 +270,17 @@ manager's update 0x44E860 (docs/AUDIO_RESEARCH.md §7.4):
     effects word. The replay restores both masks before selecting wheels
     for the reflected road plane. Older recordings decode as intact rather
     than inheriting the live car's punctures or missing wheels;
-  - lost wheels' world frames.
+  - lost wheels' world frames;
+  - whether the car brakes (+E20 > 0) and is in reverse gear (+196C == 9), one word (F1882).
+
+  It also holds the contacts since the previous sample that start or feed an effect
+  (`frame::Touch`: tick, car, both materials, point, normal, velocities, strengths), whatever their
+  distance from the race's camera (F1882).
 
   For the dynamic props it holds the broken flags and every live piece's body pose.
 - Encoding (AUTHORED layout, in the spirit of the original's tagged records): little-endian, one
   frame per sample. Wheel geometry, deformation and broken flags are written when they change,
-  otherwise referenced by the number of the frame holding them. Each car's 78 per-frame words
+  otherwise referenced by the number of the frame holding them. Each car's per-frame words
   (pose, velocities, wheel state, effect inputs) are predicted from the car's last three frames:
   linear (`2a − b`) when that predicted the previous frame's word better than repeating it, else
   a repeat; floats are compared in an order-preserving integer map. Only the residuals are
@@ -279,7 +289,8 @@ manager's update 0x44E860 (docs/AUDIO_RESEARCH.md §7.4):
   zero) starts every chunk and comes every `KEY_INTERVAL` = 64 frames, so a reader can start at
   any key frame; the decoder keeps the history and is reset on a cut. Measured on race.ini (12
   cars, tick 900): about 1.7 kB a frame (735466 bytes for 433 frames), 1.9 kB after a jump-in cut,
-  against 4.09 kB raw.
+  against 4.09 kB raw. With what was added since, 2.5 to 3.0 kB (26 December 2026: twelve cars at
+  Donington and in Detroit), so memory holds 40 to 49 s; the lamps take next to nothing, a contact about 40 bytes (F1882).
 - Buffers [D sizes]:
   - the newest frames stay in memory up to 0x380000 bytes;
   - older 1 MiB chunks (AUTHORED size) go to a private spool, `<data dir>/replay-cache/replay.spool`,
@@ -394,6 +405,15 @@ manager's update 0x44E860 (docs/AUDIO_RESEARCH.md §7.4):
   loops and the player's damage and suspension sounds are regenerated from the recorded cars,
   whose player record holds the damage levels, brake and steering for it; the scrape stays
   silent, as in the original (row 348, §2.7).
+- Car lamps (row 770, F1882): `lamp_signals::runtime::project` takes the brake and reversing lamps
+  from the shown frame, between two samples in proportion (33 ms; the lamps' own fade takes 35 ms), so a
+  pause, a rewind and slow motion need no state. The main lamps stay those of the held race, as the
+  replay's sky and headlight beams do [I].
+- Contact effects (row 761, F1882): `contact_sparks::replayed` runs the race's rules once for
+  every tick the replay plays, on the recorded contacts near the replay's camera, and the rims of
+  flat wheels from the recorded wheels. A step back, a jump of more than 60 ticks and the end of the
+  replay clear them; fast forward plays the last 8 ticks of a frame. The systems that start are the
+  race's, their particles are random.
 - Tyre sound and gear whine (F803): the replay keeps a copy of each car's live vehicle and
   physical words taken when it starts (`ReplayedWords`) and writes the replayed state over it
   every frame: pose, velocity, mass, gear, time since the shift, drivetrain throttle, and per
@@ -540,8 +560,8 @@ returned focus for cloth visibility. A race restart clears the histories.
   cues, replay music and backfires are not; bank 0x33 is not identified. Capture-only: whether the role is 1 on playback (recorded collisions
   audible), how the cap of 15 recorded messages shows in a long race, and whether a replayed
   Crashed message sets the Crashed mix.
-- Not replayed: the port has no collision sparks; tyre smoke, skid marks and wheel debris are
-  replayed (`replay_effects.rs`), and since F796 damage parts, glass, lights and shards too.
+- Tyre smoke, skid marks and wheel debris are replayed (`replay_effects.rs`), since F796 damage
+  parts, glass, lights and shards, since F1882 the car lamps and the contact effects.
 - Replay Save has no consumer in the PC executable (§3.2).
 - Terminal-damage replay (round 3, corrected in round 4): the wreck screen's Replay runs a
   terminal session (`Replay::request_terminal`): the director takes each zone's first `TERMINAL`

@@ -642,7 +642,7 @@ mod tests {
                 dirt: 0.,
             }],
             props: None,
-            shots: Vec::new(),
+            touches: Vec::new(), shots: Vec::new(),
         };
         let mut encoder = frame::Encoder::default();
         let mut stream = stream::Stream::new(stream::Limits::default(), None);

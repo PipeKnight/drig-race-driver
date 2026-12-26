@@ -210,12 +210,6 @@ pub(crate) fn install(app: &mut App, track_grade: bool) -> Result<(),String> {
         .add_systems(
             Update,
             runtime::project.after(crate::damage_parts::Presented),
-        )
-        .add_systems(
-            PostUpdate,
-            runtime::replay_guard
-                .after(crate::replay::present)
-                .before(bevy::transform::TransformSystems::Propagate),
         );
     Ok(())
 }
