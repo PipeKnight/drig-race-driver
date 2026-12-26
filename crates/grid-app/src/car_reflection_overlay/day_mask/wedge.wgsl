@@ -20,6 +20,9 @@ struct WedgeParams {
 }
 
 @group(0) @binding(0) var receiver_depth: texture_depth_2d;
+#ifdef GRID_DAY_METAL
+@group(0) @binding(6) var scene_depth: texture_depth_2d;
+#endif
 @group(0) @binding(1) var caster_depth: texture_depth_2d_array;
 @group(0) @binding(2) var<uniform> params: WedgeParams;
 @group(0) @binding(4) var signed_casters: texture_2d<f32>;
@@ -109,7 +112,12 @@ fn fullscreen(@builtin(vertex_index) vertex: u32) -> @builtin(position) vec4f {
 fn wedge(@builtin(position) raster: vec4f) -> @location(0) vec4f {
     let pixel = vec2i(raster.xy);
     let extent = vec2f(textureDimensions(receiver_depth));
+#ifdef GRID_DAY_METAL
+    // The copy fallback binds the completed receiver at both slots.
+    let depth = max(textureLoad(receiver_depth, pixel, 0), textureLoad(scene_depth, pixel, 0));
+#else
     let depth = textureLoad(receiver_depth, pixel, 0);
+#endif
     if depth <= 0.0 {
         return vec4f(1.0, 0.0, 0.0, 0.0);
     }
@@ -143,9 +151,33 @@ fn wedge(@builtin(position) raster: vec4f) -> @location(0) vec4f {
 
 // Separate pipeline/layout, reading only the stored UNORM wedge.
 @group(0) @binding(3) var wedge_mask: texture_2d<f32>;
+#ifdef GRID_DAY_METAL
+@group(0) @binding(5) var tent_sampler: sampler;
+#endif
 
 @fragment
 fn smooth_mask(@builtin(position) raster: vec4f) -> @location(0) vec4f {
+#ifdef GRID_DAY_METAL
+    // Four overlapping 2×2 gathers at texel corners cover the 3×3 tent.
+    // WGSL returns bottom left, bottom right, top right, top left. Clamp
+    // at the image edges. Keep the 1-2-1 weights and the original row
+    // order with explicit fma, even for weight 1. Reassociating the sum
+    // can shift the final UNORM value by one level on Metal.
+    let uv = floor(raster.xy) / vec2f(textureDimensions(wedge_mask));
+    let a = textureGather(0, wedge_mask, tent_sampler, uv);
+    let b = textureGather(0, wedge_mask, tent_sampler, uv, vec2i(1, 0));
+    let c = textureGather(0, wedge_mask, tent_sampler, uv, vec2i(0, 1));
+    let d = textureGather(0, wedge_mask, tent_sampler, uv, vec2i(1, 1));
+    var result = a.w;
+    result = fma(2.0, a.z, result);
+    result = fma(1.0, b.z, result);
+    result = fma(2.0, a.x, result);
+    result = fma(4.0, a.y, result);
+    result = fma(2.0, b.y, result);
+    result = fma(1.0, c.x, result);
+    result = fma(2.0, c.y, result);
+    result = fma(1.0, d.y, result);
+#else
     let pixel = vec2i(raster.xy);
     let extent = vec2i(textureDimensions(wedge_mask));
     var result = 0.0;
@@ -156,5 +188,6 @@ fn smooth_mask(@builtin(position) raster: vec4f) -> @location(0) vec4f {
             result += weight * textureLoad(wedge_mask, tap, 0).r;
         }
     }
+#endif
     return vec4f(result * 0.0625, 0.0, 0.0, 0.0);
 }

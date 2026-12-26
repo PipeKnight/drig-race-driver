@@ -1749,6 +1749,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G518](G0518.md) | 2026-12-26 | Gather the DAY shadow tent and share scene depth on macOS |
 | [G517](G0517.md) | 2026-12-26 | Skip directional caster lists for the scaled display camera |
 | [G516](G0516.md) | 2026-12-26 | Measure ProMotion pacing and Washington light shafts on Metal |
 | [G515](G0515.md) | 2026-12-25 | Warm the fallback draws of damaged lamps on Metal |
