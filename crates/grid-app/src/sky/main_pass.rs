@@ -29,6 +29,8 @@ struct SceneSky {
 struct EarlySky {
     view: Option<RetainedViewEntity>,
     phase: SortedRenderPhase<Transparent3d>,
+    /// Drawn this frame at the end of the opaque pass ([`tail`]).
+    drawn: std::sync::atomic::AtomicBool,
 }
 
 pub(super) fn install(app: &mut App) {
@@ -52,6 +54,39 @@ pub(super) fn install(app: &mut App) {
                 .in_set(Core3dSystems::MainPass),
         )
         .add_systems(Render, restore.in_set(RenderSystems::Cleanup));
+    // The sky goes at the end of the opaque pass rather than into a pass of
+    // its own (issue 102: one load and store of colour and depth less).
+    if sky_in_opaque_pass() {
+        render.insert_resource(bevy::core_pipeline::core_3d::MainOpaquePassTail(tail));
+    }
+}
+
+/// `GRID_SKY_OWN_PASS=1` keeps the separate pass, `=0` draws the sky inside
+/// the opaque pass. Android keeps the separate pass by default until the
+/// phone's freeze comparison of row 788 is complete (owner: nothing that may
+/// add freezes on the phone lands unproven).
+fn sky_in_opaque_pass() -> bool {
+    match crate::dev::var("GRID_SKY_OWN_PASS").as_deref() {
+        Ok("1") => false,
+        Ok("0") => true,
+        _ => !cfg!(target_os = "android"),
+    }
+}
+
+fn tail<'w>(
+    world: &'w World,
+    entity: Entity,
+    view: &ExtractedView,
+    pass: &mut bevy::render::render_phase::TrackedRenderPass<'w>,
+) {
+    let early = world.resource::<EarlySky>();
+    if early.view != Some(view.retained_view_entity) || crate::ornament_phase_witness::stage_a_armed(world) {
+        return;
+    }
+    match early.phase.render(pass, world, entity) {
+        Err(error) => error!("source sky transmission draw failed: {error:?}"),
+        Ok(()) => early.drawn.store(true, std::sync::atomic::Ordering::Relaxed),
+    }
 }
 
 fn extract(
@@ -133,6 +168,13 @@ fn draw(
     let entity = view.entity();
     let (view, camera, target, depth) = view.into_inner();
     if early.view != Some(view.retained_view_entity) {
+        return;
+    }
+    if early.drawn.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        if !*reported {
+            println!("source_sky main_transmission_background=true in_opaque_pass=true");
+            *reported = true;
+        }
         return;
     }
     stage_a.copy::<0>(entity, view, target, &mut context);

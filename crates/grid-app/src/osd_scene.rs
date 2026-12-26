@@ -1997,6 +1997,13 @@ mod tests {
 }
 
 
+/// `GRID_OSD_MSAA_STORE=1` stores the overlay's MSAA samples as before issue
+/// 102 (reference); by default only the resolved image is kept.
+fn msaa_kept() -> bool {
+    static KEPT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *KEPT.get_or_init(|| crate::dev::var("GRID_OSD_MSAA_STORE").is_ok_and(|v| v == "1"))
+}
+
 /// The OSD overlay pass: draws the scene's visible mesh nodes into the OSD
 /// image at the start of the frame's render graph (before
 /// `camera_driver`), with the scene camera's view. It replaces the former
@@ -2237,11 +2244,13 @@ pub(crate) mod overlay {
                     sample_count: SAMPLES,
                     dimension: TextureDimension::D2,
                     format: FORMAT,
-                    // The private MSAA attachment only lives until resolve.
-                    usage: if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-                        TextureUsages::RENDER_ATTACHMENT | TextureUsages::TRANSIENT
-                    } else {
+                    // The private MSAA attachment only lives until resolve: on
+                    // tile GPUs (Apple silicon, Mali, Adreno) it need not leave
+                    // tile memory (G507 on macOS, issue 102 everywhere).
+                    usage: if super::msaa_kept() {
                         TextureUsages::RENDER_ATTACHMENT
+                    } else {
+                        TextureUsages::RENDER_ATTACHMENT | TextureUsages::TRANSIENT
                     },
                     view_formats: &[],
                 },
@@ -2387,12 +2396,9 @@ pub(crate) mod overlay {
                 ops: Operations {
                     load: LoadOp::Clear(LinearRgba::NONE.into()),
                     // Keep the resolved image, including a transparent clear on
-                    // empty frames. A single-sample pass writes that image directly.
-                    store: if cfg!(all(target_os = "macos", target_arch = "aarch64")) && resolve_target.is_some() {
-                        StoreOp::Discard
-                    } else {
-                        StoreOp::Store
-                    },
+                    // empty frames. A single-sample pass writes that image directly;
+                    // with MSAA only the resolve is kept (4x the bytes otherwise).
+                    store: if resolve_target.is_some() && !super::msaa_kept() { StoreOp::Discard } else { StoreOp::Store },
                 },
             })],
             depth_stencil_attachment: None,

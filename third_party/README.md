@@ -483,6 +483,14 @@ Two changes for weak tile GPUs (Mali-G68 in issue 102), with a reference switch 
 On upgrade, re-apply the guards with the anchors unchanged, update both pinned hashes, and check that
 bit 51 is still free in `MeshPipelineKey`.
 
+### The sky inside the opaque pass (issue 102)
+
+- `bevy_core_pipeline/src/core_3d/main_opaque_pass_3d_node.rs`: the optional resource
+  `MainOpaquePassTail` draws after the skybox inside the opaque pass. grid-app's sky (`sky/main_pass.rs`)
+  uses it instead of its own load/store pass before the transmissive pass on the desktop. Android keeps
+  the separate pass by default until the phone's freeze comparison (backlog row 788) is complete;
+  `GRID_SKY_OWN_PASS=1` or `=0` forces either way. Without the resource the node is unchanged.
+
 ## wgpu-hal 29.0.4 and bevy_core_pipeline 0.19.1 (Vulkan pre-rotation, F927)
 
 - Upstream: crates.io `wgpu-hal` 29.0.4, crate sha256

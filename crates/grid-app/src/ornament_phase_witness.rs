@@ -124,6 +124,12 @@ fn snapshot<const STAGE: usize>(
     copy::<STAGE>(&state, frame.0, &assets, target, &mut context, None);
 }
 
+/// Whether the stage A readbacks are armed: they copy the target between the
+/// opaque pass and the sky, so the sky keeps its own pass then.
+pub(crate) fn stage_a_armed(world: &World) -> bool {
+    world.get_resource::<Witness>().is_some_and(|state| state.stage_a && !state.failed())
+}
+
 #[derive(SystemParam)]
 pub(crate) struct StageA<'w, 's> {
     witness: Option<Res<'w, Witness>>,
