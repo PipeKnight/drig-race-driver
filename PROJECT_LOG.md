@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1893](log/F1893.md) | 2026-12-26 | Brake spins start only while the brake line brakes: row 630 |
 | [F1892](log/F1892.md) | 2026-12-26 | Lamp lane seeds read the scene depth directly |
 | [F1891](log/F1891.md) | 2026-12-26 | The phone's interface, ornaments and car shadow look only at what changed |
 | [F1890](log/F1890.md) | 2026-12-26 | The Progress section shows how DRIG's own Rust code grew |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1836](log/F1836.md) | 2026-12-25 | Faster race loading: livery background fill by border blocks, SHA-256 with CPU instructions |
 | [F1835](log/F1835.md) | 2026-12-25 | Sun shadow lists in one pass, half the work |
 | [F1834](log/F1834.md) | 2026-12-25 | Phone main thread: a cheaper simulation tick, and no work for effects that are off |
-| [F1833](log/F1833.md) | 2026-12-25 | The player's car breaks stacks ahead of it above 15 m/s, as the original does |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

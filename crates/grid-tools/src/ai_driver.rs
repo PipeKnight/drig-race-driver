@@ -25,7 +25,7 @@
 //! (docs/AI_MISTAKES_PACING_RESEARCH.md).
 //!
 //! Selected scope, not recovered or not yet ported: block/draft (data-gated
-//! off), visibility_loss (no smoke value), start-line reaction. The random offset generator is an authored LCG (the original RNG
+//! off), visibility_loss (never fires with the shipped data, row 583), start-line reaction. The random offset generator is an authored LCG (the original RNG
 //! stream is not identified). Characteristic values default to 1.0 (the live
 //! player-slot set); the difficulty default is the live Normal value 0.606.
 use crate::source_vehicle::Controls;
@@ -5071,12 +5071,8 @@ impl AiDriver {
             Some((BRAKE_LIGHT, _)) => line_brake.min(p.faults.factors[1]),
             _ => line_brake,
         };
-        // brake_spin activates while braking for a line with 8..12 m/s excess (0x77A110).
-        if request_line.is_some() && self.lines.active == request_line {
-            let excess = speed - line_target;
-            if BRAKE_SPIN_EXCESS[0] < excess && excess < BRAKE_SPIN_EXCESS[1] {
-                self.activate_mistake(&[BRAKE_SPIN]);
-            }
+        if brake_spin_starts(line_brake, request.full_brake, speed - line_target) {
+            self.activate_mistake(&[BRAKE_SPIN]);
         }
         // Follow brake (0x77A1E0): inside the follow distance along our heading.
         if let Some((_, along, _)) = followed
@@ -5473,6 +5469,14 @@ fn drift_request_line(written: bool, distance: f32, b: &ai::BrakeData) -> Option
 /// brake_lock slot order: drawn index 0..3 -> request +0xC0, +0xC4, +0xB8,
 /// +0xBC, i.e. wheels FL, FR, RL, RR in the rear-first wheel order (§2.4).
 const LOCK_WHEEL: [usize; 4] = [2, 3, 0, 1];
+
+/// brake_spin activates while the car brakes for a line at 8..12 m/s over its target
+/// (0x77A110). The original's flag (brake object +0x16) is cleared before the brake of
+/// every tick (0x7929DD) and set when the line asks for any brake (0x7889B0). Full
+/// brake (+0xB2) skips the line (0x78E8A0), so it leaves the flag clear.
+fn brake_spin_starts(line_brake: f32, full_brake: bool, excess: f32) -> bool {
+    line_brake > 0. && !full_brake && BRAKE_SPIN_EXCESS[0] < excess && excess < BRAKE_SPIN_EXCESS[1]
+}
 
 /// Random mistake type (0x787620): the type whose factor is the smallest one
 /// strictly greater than `r`; ties keep the lower id.
@@ -6760,6 +6764,15 @@ mod tests {
         // Ties keep the lower id: brake_spin before powerout_spin.
         assert_eq!(pick(0.97), Some(BRAKE_SPIN));
         assert_eq!(pick(1.0), None);
+    }
+
+    #[test]
+    fn brake_spin_needs_the_line_to_brake_this_tick() {
+        assert!(super::brake_spin_starts(0.01, false, 10.));
+        assert!(!super::brake_spin_starts(0., false, 10.));
+        assert!(!super::brake_spin_starts(1., true, 10.));
+        assert!(!super::brake_spin_starts(1., false, 8.));
+        assert!(!super::brake_spin_starts(1., false, 12.));
     }
 
     #[test]

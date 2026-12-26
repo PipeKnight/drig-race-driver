@@ -256,7 +256,7 @@ live `drivercfg.bin` byte +0xCAC = 0. The live `req+0xB4` is 0 on all 12 drivers
 |---|---|
 | 0x7888AB brake-line trigger 0x7886C0 | 2 or 3 when the trigger distance is reached |
 | 0x7889C7 same, while braking | 0, 1 or 6 once the brake-line brake is > ~0 |
-| 0x77A152 handbrake byte 0x77A110 | 4 if brake-line braking is active this tick (brake-line object +0x16) and `speed − line target ∈ (8, 12) m/s` (.data 0xE4D0C0/0xE4D0BC) |
+| 0x77A152 handbrake byte 0x77A110 | 4 if brake-line braking is active this tick (brake-line object +0x16: cleared at 0x7929DD before every brake, set at 0x7889B0 when the line asks for any brake, so full brake +0xB2 leaves it clear) and `speed − line target ∈ (8, 12) m/s` (.data 0xE4D0C0/0xE4D0BC) |
 | 0x77A491 throttle limiter 0x77A450 | 5 if the governor's "past the brake line / in corner" flag (brake-line object +0x15, set while the held line target applies, cleared when no line and not cornering) is set, the previous throttle > 0.6 (0xE4D0C8) and speed > 10 m/s (0xE4D0C4) |
 
 ### 2.5 Effects [V]
