@@ -54,10 +54,8 @@ impl State {
         Ok(())
     }
     /// The level of a lamp. In a replay `replayed` holds the shown car's
-    /// brake and reverse gear (`replay::frame::Effects::lamps`). The main
-    /// lamps stay those of the held race, as its sky and headlight beams do;
-    /// the original does not record them either.
-    fn value(&self, slot: usize, role: Role, replayed: Option<[f32; 2]>) -> Option<f32> {
+    /// main lamps, brake and reverse gear.
+    fn value(&self, slot: usize, role: Role, replayed: Option<[f32; 3]>) -> Option<f32> {
         let f = self.shown(slot, replayed)?;
         Some(match role {
             Role::Front | Role::Rear => f[0],
@@ -67,13 +65,13 @@ impl State {
         })
     }
     /// The main, brake and reversing levels behind [`Self::value`].
-    fn shown(&self, slot: usize, replayed: Option<[f32; 2]>) -> Option<[f32; 3]> {
+    fn shown(&self, slot: usize, replayed: Option<[f32; 3]>) -> Option<[f32; 3]> {
         let mut f = self.slots.get(slot)?.0;
         // Without an epoch the levels are a diagnostic mode's constants.
-        if let Some([brake, reverse]) = replayed
+        if let Some(on) = replayed
             && self.epoch.is_some()
         {
-            f = [f[0], brake * Fades::CAPS[1], reverse * Fades::CAPS[2]];
+            f = std::array::from_fn(|i| on[i] * Fades::CAPS[i]);
         }
         Some(f)
     }
@@ -256,6 +254,7 @@ pub(crate) struct LampDamage<'w> {
     driving: Option<Res<'w, crate::Driving>>,
     fallback: Option<Res<'w, crate::damage_parts::DamageParts>>,
     replay: Option<Res<'w, crate::replay::Replay>>,
+    lights: Option<Res<'w, crate::vehicle_lights::State>>,
 }
 
 impl LampDamage<'_> {
@@ -263,11 +262,15 @@ impl LampDamage<'_> {
         self.replay.as_ref().is_some_and(|replay| replay.session.is_some())
     }
 
-    /// The brake and reverse gear of a car in the frame a replay shows.
-    fn replayed(&self, slot: usize) -> Option<[f32; 2]> {
+    /// The main lamps, brake and reverse gear of a car in the frame a replay
+    /// shows. The main lamps are not recorded, as in the original; they
+    /// follow the shown time of day (`le_mans_event::show`).
+    fn replayed(&self, slot: usize) -> Option<[f32; 3]> {
         let session = self.replay.as_ref()?.session.as_ref()?;
         let car = session.shown.as_ref().and_then(|shown| shown.cars.get(slot));
-        Some(car.map_or([0.; 2], |car| car.effects.lamps))
+        let [brake, reverse] = car.map_or([0.; 2], |car| car.effects.lamps);
+        let main = self.lights.as_ref().is_some_and(|l| l.lamp_request(slot).unwrap_or(false));
+        Some([f32::from(main), brake, reverse])
     }
 
     fn source_smashed(&self, slot: usize, cluster: u8) -> Option<bool> {
@@ -948,7 +951,8 @@ mod tests {
         for tick in 1..=4 {
             state.advance(0, tick, &[[true, true, false], [true, false, false]]).unwrap();
         }
-        app.insert_resource(state).insert_resource(replay);
+        let lights = |on| crate::vehicle_lights::State::new(grid_tools::time_of_day::Mode::None, 2, Some(on));
+        app.insert_resource(state).insert_resource(replay).insert_resource(lights(true));
         let mut lamps = Vec::new();
         for slot in 0..2 {
             for role in [Role::Brake, Role::Reverse, Role::Rear, Role::Combi] {
@@ -981,6 +985,9 @@ mod tests {
             let (a, b) = (car(player), car(other));
             near(shown(&mut app), [a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3]]);
         }
+        // The main lamps are those of the shown time of day.
+        app.insert_resource(lights(false));
+        near(shown(&mut app), [0.35, 0., 0., 0.35, 0., 0., 0., 0.]);
         app.world_mut().resource_mut::<Replay>().session = None;
         near(shown(&mut app), live);
     }

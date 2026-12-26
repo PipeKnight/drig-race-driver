@@ -89,7 +89,13 @@ pub(crate) fn install_race_events(
         app.insert_resource(le_mans_event::LeMansEvent::new(race_limit, mode, classes, timeline))
             .add_systems(Startup, le_mans_event::spawn_hud)
             .add_systems(Update, le_mans_event::show_hud)
-            .add_systems(FixedUpdate, le_mans_event::tick.after(drive_tick));
+            .add_systems(FixedUpdate, le_mans_event::tick.after(drive_tick))
+            .add_systems(
+                RunFixedMainLoop,
+                le_mans_event::show
+                    .after(replay::control)
+                    .in_set(RunFixedMainLoopSystems::AfterFixedMainLoop),
+            );
     }
     Ok(mode)
 }

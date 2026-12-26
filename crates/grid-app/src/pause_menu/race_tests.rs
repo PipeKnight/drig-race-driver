@@ -1407,9 +1407,16 @@ fn shared_activation_real_timeline_off_on_off_matches_event_only_and_freezes_dur
             .to_vec();
         let mut phase = 0;
         let mut paused_during_fade = false;
+        // The light of every tick: time of day, intensity, beam of each car.
+        let light = |day: f64, h: &grid_tools::time_of_day::Headlights| {
+            (day, h.intensity(), h.street_light_fade(), (0..slots).map(|i| h.car(i)).collect::<Vec<_>>())
+        };
+        let mut seen = std::collections::BTreeMap::new();
         for _ in 0..3000 {
             event_only.update();
             shared.update();
+            let (day, state) = (shared.world().resource::<LeMansEvent>().time_of_day, shared.world().resource::<State>());
+            seen.insert(ticks(&shared), light(day, &state.headlights));
             assert_eq!(ticks(&event_only), ticks(&shared));
             let a = event_only.world().resource::<State>();
             let b = shared.world().resource::<State>();
@@ -1469,6 +1476,50 @@ fn shared_activation_real_timeline_off_on_off_matches_event_only_and_freezes_dur
             "must observe a genuinely changing projector fade, not a static endpoint"
         );
         assert_eq!(digest(&event_only), digest(&shared));
+        // A replay shows the light each tick had, and gives the race's back.
+        {
+            use crate::replay::{Kind, Origin, Replay, frame, seconds, stream};
+            let same = |a: &(f64, f64, f64, Vec<Option<f64>>), b: &(f64, f64, f64, Vec<Option<f64>>)| {
+                let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+                near(a.0, b.0) && near(a.1, b.1) && near(a.2, b.2)
+                    && a.3.iter().zip(&b.3).all(|(a, b)| a.is_some() == b.is_some() && near(a.unwrap_or(0.), b.unwrap_or(0.)))
+            };
+            let now = |app: &App| light(app.world().resource::<LeMansEvent>().time_of_day, &app.world().resource::<State>().headlights);
+            let last = ticks(&shared);
+            let mut replay = Replay::new(stream::Stream::new(stream::Limits::default(), None), None);
+            let mut encoder = frame::Encoder::default();
+            for tick in (0..=last).step_by(2) {
+                let bytes = encoder.encode(&frame::tests::snapshot(tick), replay.stream.next());
+                replay.stream.push(tick, &bytes);
+            }
+            let live = now(&shared);
+            assert!(replay.start(Kind::Full, Origin::Results, true, &crate::camera::Views::fallback()));
+            shared.insert_resource(replay);
+            shared.world_mut().run_system_cached(crate::le_mans_event::show).unwrap();
+            assert_eq!(now(&shared), live, "the first frame still shows the race");
+            shared.world_mut().resource_mut::<Replay>().session.as_mut().unwrap().shown = Some(frame::tests::snapshot(2));
+            // Back and forth over the race.
+            let mut order: Vec<u64> = seen.keys().copied().filter(|t| *t > 0).collect();
+            order.sort_by_key(|t| (t % 7, t % 2 == 0, *t));
+            for tick in order {
+                shared.world_mut().resource_mut::<Replay>().session.as_mut().unwrap().player.time = seconds(tick) + 1e-6;
+                shared.world_mut().run_system_cached(crate::le_mans_event::show).unwrap();
+                assert!(same(&now(&shared), &seen[&tick]), "tick {tick}: {:?} instead of {:?}", now(&shared), seen[&tick]);
+            }
+            shared.world_mut().resource_mut::<Replay>().session = None;
+            shared.world_mut().run_system_cached(crate::le_mans_event::show).unwrap();
+            assert_eq!(now(&shared), live);
+
+            // A Flashback goes back to a tick and runs on from there.
+            let lit = *seen.iter().find(|(_, l)| l.3.iter().any(Option::is_some)).unwrap().0;
+            for tick in [lit - 40, lit + 60, lit + 61, last, lit - 200] {
+                shared.world_mut().resource_mut::<Driving>().runtime.ticks = tick;
+                shared.world_mut().run_system_cached(crate::le_mans_event::tick).unwrap();
+                assert!(same(&now(&shared), &seen[&tick]), "flashback to {tick}");
+            }
+            shared.world_mut().resource_mut::<Driving>().runtime.ticks = last;
+            shared.world_mut().run_system_cached(crate::le_mans_event::tick).unwrap();
+        }
         assert_eq!(
             shared.world().resource::<State>().headlights.delays().len(),
             slots

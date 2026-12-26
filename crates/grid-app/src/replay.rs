@@ -1196,11 +1196,12 @@ pub fn install(
                 .after(crate::collision_sound::tick)
                 .after(crate::contact_sparks::tick),
         )
+        // Before all of `Update`, so that a frame reads one replay time.
         .add_systems(
-            Update,
+            RunFixedMainLoop,
             control
-                .before(crate::pause_menu::update)
-                .before(crate::post_race::update),
+                .after(crate::shown_alpha)
+                .in_set(RunFixedMainLoopSystems::AfterFixedMainLoop),
         )
         .add_systems(Update, frame_camera.in_set(crate::engine_sound::PlaceView).after(crate::drive_present).after(control))
         .add_systems(

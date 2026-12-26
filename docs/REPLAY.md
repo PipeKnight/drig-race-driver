@@ -407,8 +407,8 @@ manager's update 0x44E860 (docs/AUDIO_RESEARCH.md §7.4):
   silent, as in the original (row 348, §2.7).
 - Car lamps (row 770, F1882): `lamp_signals::runtime::project` takes the brake and reversing lamps
   from the shown frame, between two samples in proportion (33 ms; the lamps' own fade takes 35 ms), so a
-  pause, a rewind and slow motion need no state. The main lamps stay those of the held race, as the
-  replay's sky and headlight beams do [I].
+  pause, a rewind and slow motion need no state. The main lamps are lit as the replay's time of day
+  asks (LE_MANS.md 3.4).
 - Contact effects (row 761, F1882): `contact_sparks::replayed` runs the race's rules once for
   every tick the replay plays, on the recorded contacts near the replay's camera, and the rims of
   flat wheels from the recorded wheels. A step back, a jump of more than 60 ticks and the end of the

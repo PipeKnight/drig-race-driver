@@ -292,6 +292,15 @@ Sarthe lap races, where the clock stays at 15:00) and logs it. AUTHORED: the
 per-car delays come from a fixed generator. The beams and street lights
 are drawn by the shared night-light pass (docs/NIGHT_LIGHTS.md).
 
+In a replay `le_mans_event::show` gives the time of day of the shown moment,
+as the original's clock does (0x90D5A0 takes the replay's), and everything
+that follows the clock follows it: sky, sun, headlight beams, main lamps,
+street and pit lights, dash and exposure. The fades of the headlights depend
+on what came before, so the race keeps a short list of when they were
+switched and works out their state at any tick from it. The same list serves
+the Flashback. The race's own time of day comes back when the replay ends
+(row 792).
+
 The shared timeline lighting follows the saved height and rotation in
 the baseline and enhanced scene. Source 0x00741520 writes the timeline angles
 to the fields also initialized by 0x0072BB40. The mode-1 call at 0x00735250

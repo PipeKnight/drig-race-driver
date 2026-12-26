@@ -14,7 +14,7 @@
 //!   `1440:00.000`). The Class column comes from the series event
 //!   (`post_race::CarClasses`, F413).
 use bevy::prelude::*;
-use grid_tools::time_of_day::{self, Mode, Timeline};
+use grid_tools::time_of_day::{self, Headlights, Mode, Timeline};
 
 #[derive(Resource)]
 pub(crate) struct LeMansEvent {
@@ -28,15 +28,48 @@ pub(crate) struct LeMansEvent {
     /// progress adjustment.
     pub classes: Vec<grid_tools::series::LeMansClass>,
     pub timeline: Option<Timeline>,
-    /// Current time of day (day fraction).
+    /// Current time of day (day fraction), in a replay that of the shown
+    /// moment ([`show`]).
     pub time_of_day: f64,
+    /// The race's own time of day and headlights while a replay shows others.
+    held: Option<(f64, Headlights)>,
+    /// When the headlights were switched in this race.
+    switches: Vec<Switch>,
+    /// The highest tick `switches` covers. The clock depends on the tick
+    /// alone, so they stay right when a Flashback runs ticks again.
+    known: u64,
     lights_on: Option<bool>,
     last_hour: Option<u32>,
     last_tick: u64,
     reported: bool,
 }
 
+/// The headlights at the tick that switched them on or off.
+#[derive(Clone)]
+struct Switch {
+    tick: u64,
+    wanted: bool,
+    headlights: Headlights,
+}
+
 impl LeMansEvent {
+    /// The time of day at `race_time` (s from GO, `None` before it).
+    pub(crate) fn day_at(&self, race_time: Option<f64>) -> f64 {
+        let clock = self.limit.and_then(|limit| race_time.map(|t| t.min(limit)));
+        time_of_day::day_fraction(clock.unwrap_or(0.) + clock_ahead(), self.scale.filter(|_| clock.is_some()))
+    }
+
+    /// The headlights at a tick of this race.
+    pub(crate) fn headlights_at(&self, tick: u64, race_time: Option<f64>) -> Option<Headlights> {
+        let switch = self.switches.iter().rev().find(|s| s.tick <= tick).or(self.switches.first())?;
+        let mut headlights = switch.headlights.clone();
+        let since = tick.saturating_sub(switch.tick) as f64 * f64::from(grid_tools::source_vehicle::DELTA);
+        if since > 0. {
+            headlights.step(switch.wanted, race_time.unwrap_or(0.), since);
+        }
+        Some(headlights)
+    }
+
     pub fn new(
         limit: Option<f64>,
         mode: Mode,
@@ -50,6 +83,9 @@ impl LeMansEvent {
             classes,
             timeline,
             time_of_day: time_of_day::day_fraction(0., None),
+            held: None,
+            switches: Vec::new(),
+            known: 0,
             lights_on: None,
             last_hour: None,
             last_tick: 0,
@@ -150,6 +186,59 @@ fn clock_ahead() -> f64 {
     })
 }
 
+impl LeMansEvent {
+    /// Gives the race its own light back.
+    fn release(&mut self, lights: &mut crate::vehicle_lights::State) {
+        if let Some((time_of_day, headlights)) = self.held.take() {
+            self.time_of_day = time_of_day;
+            lights.headlights = headlights;
+        }
+    }
+}
+
+/// A replay shows the light of its own moment: the original's time of day
+/// takes the replay's clock [V 0x90D5A0]. Everything that follows the day
+/// reads it from here, after `replay::control` and before `Update`. The
+/// headlights are those the race had; the original's fade runs on with the
+/// shown frames instead, so after a jump it needs up to 9 s.
+pub(crate) fn show(
+    replay: Option<Res<crate::replay::Replay>>,
+    trial: Option<Res<crate::time_trial::Trial>>,
+    mut event: ResMut<LeMansEvent>,
+    mut lights: ResMut<crate::vehicle_lights::State>,
+) {
+    let session = replay.as_ref().and_then(|r| r.session.as_ref());
+    // On its first frame a session still shows the race.
+    let Some(session) = session.filter(|s| s.shown.is_some()) else {
+        if event.held.is_some() {
+            event.release(&mut lights);
+            log_line!(
+                "drive_time_of_day version=1 event=replay_end clock={} intensity={:.3}",
+                time_of_day::clock_text(event.time_of_day),
+                lights.headlights.intensity()
+            );
+        }
+        return;
+    };
+    let tick = crate::replay::tick_at(session.player.time);
+    let race_time = trial.as_ref().and_then(|t| t.race_time(tick));
+    let day = event.day_at(race_time);
+    let headlights = event.headlights_at(tick, race_time).unwrap_or_else(|| lights.headlights.clone());
+    let entered = event.held.is_none();
+    if entered {
+        event.held = Some((event.time_of_day, lights.headlights.clone()));
+    }
+    event.time_of_day = day;
+    lights.headlights = headlights;
+    if entered {
+        log_line!(
+            "drive_time_of_day version=1 event=replay tick={tick} clock={} intensity={:.3}",
+            time_of_day::clock_text(day),
+            lights.headlights.intensity()
+        );
+    }
+}
+
 /// After each fixed tick: the time of day and the headlights.
 pub(crate) fn tick(
     driving: Res<crate::Driving>,
@@ -159,21 +248,18 @@ pub(crate) fn tick(
 ) {
     let ticks = driving.runtime.ticks;
     let advanced = ticks.saturating_sub(event.last_tick);
-    let restarted = ticks < event.last_tick || lights.segment_changed(driving.segment);
+    let new_segment = lights.segment_changed(driving.segment);
+    let restarted = ticks < event.last_tick || new_segment;
     event.last_tick = ticks;
     if advanced == 0 && !restarted {
         return;
     }
+    event.release(&mut lights);
     let race_time = trial.as_ref().and_then(|t| t.race_time(ticks));
     // The race clock stops when the race is over.
     let over = driving.opponents.as_ref().is_some_and(|o| o.standings.over());
-    let clock = match (event.limit, race_time) {
-        (Some(limit), Some(t)) => Some(t.min(limit)),
-        _ => None,
-    };
     if !(over && event.reported) {
-        event.time_of_day =
-            time_of_day::day_fraction(clock.unwrap_or(0.) + clock_ahead(), event.scale.filter(|_| clock.is_some()));
+        event.time_of_day = event.day_at(race_time);
     }
     let t = event.time_of_day;
     let wanted = match event.mode {
@@ -187,6 +273,20 @@ pub(crate) fn tick(
     };
     let since_start = race_time.unwrap_or(0.);
     lights.advance(driving.segment, ticks, wanted, since_start);
+    if new_segment {
+        event.switches.clear();
+    } else if ticks <= event.known
+        && let Some(headlights) = event.headlights_at(ticks, race_time)
+    {
+        lights.headlights = headlights;
+    }
+    if new_segment || ticks > event.known {
+        event.known = ticks;
+        if event.switches.last().is_none_or(|s| s.wanted != wanted) {
+            let headlights = lights.headlights.clone();
+            event.switches.push(Switch { tick: ticks, wanted, headlights });
+        }
+    }
     let on = lights.headlights.intensity() > 0.;
     let hour = (t * 24.) as u32;
     if event.lights_on != Some(on) || event.last_hour != Some(hour) {
