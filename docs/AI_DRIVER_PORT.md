@@ -716,7 +716,7 @@ Mechanics:
 AUTHORED where not recovered (most items are now recovered statically; see
 docs/AI_MISTAKES_PACING_RESEARCH.md §2.9 and its port plan §7.7. The port still runs the
 authored versions listed here):
-- visibility_loss is not ported: no smoke value exists in the simulation;
+- visibility_loss is not ported: it never fires with the shipped data (row 583);
 - block and draft stay off as in the data;
 - the brake_lock wheel and wobble draws use the driver's MT19937 (authored seed); the choreographer
   uses its own seeded MT19937.

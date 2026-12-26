@@ -542,9 +542,20 @@ Each tick:
 - The AI's own damage value own+0x11C is always level 3 of the vehicle (0x401080), so contact
   damage counts too once the gate is set.
 
-visibility_loss: unchanged (test 0x77E8A0, drive 0x77EDB0, own+0x140 from 0x645940). The value
-is a float of an effects emitter ([I] tyre smoke density). The port's simulation has no such
-value, so the behaviour stays unported.
+visibility_loss never fires in the shipped game (row 583) [V static, D data, O recordings]:
+- own+0x140 is not a smoke amount. 0x645940 returns material+0x230 of the ground under wheel 0:
+  `visionBlocking` of the `<PARTICLE>` in `effects/particleMaterials.xml` (parser 0x5BBDC0, default
+  0.5; copied per frame by the wheel inputs 0x6574F0 to wheel state
+  +0x178 = per-car effect record +0x188). It ignores its argument and takes the first car of the
+  effect list that has a body, so all drivers would read the same car.
+- The file names the attribute twice, `DEFAULT` and `PAFX`, both 0.0. Every other material has 0.5.
+- The test 0x77E8A0 needs value > `visibility_loss_tolerance_ratio` (`comiss`, `jbe` out). All four
+  limits of that mapping are 0.5, and the evaluator 0x7A7A00 computes `(b - a)·t + a`, which is
+  exactly 0.5 at any difficulty and characteristic. 0.5 > 0.5 is false.
+- In 14 recorded races of the original (San Francisco, Milan, Detroit 8) no driver ever has this behaviour.
+- For a changed file only: value falls from the material's at speed·vlDropoffStartTime (0.5 s) to 0
+  at speed·vlDropoffEndTime (1 s), with the speed of the car ahead, and must still beat the tolerance
+  (0x40BB00). Drive 0x78CC10 as in the table of §5. Not ported.
 
 ## 3. Drafting
 
@@ -862,7 +873,7 @@ Sizes are rough Rust estimates for `ai_driver.rs` plus the boundary.
 | retire damage branch (10) | retire +0xD (damage > damage_retirement_ratio, gated as above) or failures | 0x78B300 | 0x79C6E0 → 0x79A090 retire point at rtRetirementSpeed 15, stopping brake 0x788A90 | S–M, ~80 |
 | controlled_stop (20) | stop 0x77E7D0 (view invalid / mode names) and +0xC slow (on) | 0x78AA50 | 0x78AA90: force brake, req+0x98 = view+0xE0, no-steer when slow | XS, ~20 (the port has force brake / no-steer) |
 | lost_control (21) | 0x77ED50 failure bytes, speed > 20 m/s; or spun and spinning fast (on) | 0x78B180 | 0x776B80: crash 0x77D200 / spin reverse / wobble 0x77CF10 (AI_AVOID_RECOVERY §4.4) | M–L, ~200; needs failure bytes and inertia factor |
-| visibility_loss (6) | 0x77E8A0: a record ahead within vlViewHalfWidth (3 m) of our nose line and closer than speed·vlDropoffEndTime (1 s), whose `+0xF8` (own+0x140 from 0x645940, an effects value [I: tyre smoke]) > visibility_loss_tolerance_ratio (`map[40]`) (**on**) | 0x78CBD0 | 0x78CC10: offset = view+0xE0 ± dt·tgOffsetMergeFactor, merge tgOffsetMergeFactor; side re-chosen by 0x77EDB0 every 1 s or on target change (activate 0x7776F0) | M, ~90 + a smoke source (choreographer `tyre_smoke` [I]) |
+| visibility_loss (6) | 0x77E8A0: a record ahead within vlViewHalfWidth (3 m) of our nose line and closer than speed·vlDropoffEndTime (1 s), whose `+0xF8` (own+0x140 from 0x645940, `visionBlocking` of the ground material, §2.9) > visibility_loss_tolerance_ratio (`map[40]`) (**on**) | 0x78CBD0 | 0x78CC10: offset = view+0xE0 ± dt·tgOffsetMergeFactor, merge tgOffsetMergeFactor; side re-chosen by 0x77EDB0 every 1 s or on target change (activate 0x7776F0) | none: never fires with the shipped data (row 583) |
 | block (7) | 0x77D8D0 (**off**): not the backward conveyor car (drv+0x316C), \|κ\| < blMaxTrackCurvature (0.01), a car behind closing by < blMaxSpeedDifference, distance in (blMinDistance 1, min(blMaxDistance 20, blDistanceSpeedFactor·v)) | 0x788E70 (hold 1 s) | 0x792B90 modes 0x77B690 / mirror 0x788F10 (AI_OVERTAKING §9) | M, ~120; data-gated off |
 | draft (4) | 0x77E0F0 (**off**) | 0x789D90 | 0x789DD0 (§3) | S, ~50; data-gated off |
 | let-pass (race 1) | race drive 0x77C2C0 | – | throttle cap × 0.8 near a car behind (§4.2) | XS once the conveyor exists |
@@ -948,8 +959,7 @@ These are fields the ported vehicle already consumes (`wheel_history` grip_scale
    until engine damage is modelled; DAMAGE_BEHAVIOUR_CHECK notes damage does not yet cost
    power).
 3. controlled_stop.
-4. visibility_loss once a smoke value exists (AUTHORED: the choreographer's `tyre_smoke`
-   flag of the car ahead).
+4. visibility_loss: nothing to port, it never fires with the shipped data (row 583).
 5. block and draft behind their (false) test flags.
 
 ### 7.6 Validation (headless `grid-opponent-race`, plus unit tests)
@@ -1070,7 +1080,7 @@ Ported later (row 37):
 3. Settled: the catch-up `user` names (AI_CHOREOGRAPHER_PORT.md §1).
 4. The conveyor slot count, slot setup, 0x4027B0 threshold rule and the place convention
    (0- or 1-based).
-5. own+0x140 / 0x645940 (visibility value) and whether tyre smoke from events feeds it.
+5. Answered: own+0x140 / 0x645940 is `visionBlocking` of the ground material, not smoke (row 583).
 6. Answered ([AI_RULES_RE_2026_12.md](AI_RULES_RE_2026_12.md) §2): 0x9C7E30 resets a reduced-mechanics record; VP
    feeds the rail pace of far cars in fields of more than 12 (port: row 359).
 7. Lap length answered ([AI_RULES_RE_2026_12.md](AI_RULES_RE_2026_12.md) §1.3): route+0x70, the circuit's
