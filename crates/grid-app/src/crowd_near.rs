@@ -284,6 +284,22 @@ impl Baked {
             * self.uv.len()
     }
 
+    /// Which way the body faces, from its hands, and how fast the lowest
+    /// point of its soles moves along Z, metres a clip second (median).
+    #[cfg(test)]
+    pub(super) fn gait(&self, alternate: bool) -> Option<(Vec3, f32)> {
+        let clip = self.cycle_clip(alternate)?;
+        let across: Vec3 = clip.hands.iter().map(|[left, right]| right.unwrap() - left.unwrap()).sum();
+        let step = clip.duration / clip.frames.len() as f32;
+        let mut planted: Vec<_> = clip.frames.windows(2).map(|pair| {
+            let both = pair[0].positions.iter().zip(&pair[1].positions);
+            let (a, b) = both.min_by(|p, q| (p.0[1] + p.1[1]).total_cmp(&(q.0[1] + q.1[1]))).unwrap();
+            (b[2] - a[2]) / step
+        }).collect();
+        planted.sort_by(f32::total_cmp);
+        Some((Vec3::Y.cross(across).normalize(), planted[planted.len() / 2]))
+    }
+
     #[cfg(test)]
     pub(super) fn has_animated_idle(&self) -> bool {
         self.idle

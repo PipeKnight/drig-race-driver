@@ -1078,8 +1078,27 @@ time and cursors via 0x00955060 and 0x00986930. The update at 0x00760820 advance
 signed delta times rate and wraps strictly beyond the greater channel end.
 0x00757320 linearly interpolates position and follows the shortest degree yaw
 arc. 0x00750D90 writes XYZ and packs -cos(yaw) low and +sin(yaw) high. The
-purchased spectator rate is 0.547 and the marshal rate is 0.33. The reference
-path heading survey corroborates positive Y rotation for skins facing local -Z.
+purchased spectator rate is 0.547 and the marshal rate is 0.33.
+
+Which way a walker faces: that pair is the body's X axis in world XZ, as for a
+standing person, and 0x0075DF70 completes the matrix with the Z axis
+`(-z, x)`, here `(-sin, 0, -cos)`. The skins face their local +Z (hands, hips
+and toes of every installed walking clip), so a walker with yaw 0 faces world
+-Z: half a turn from a plain rotation by the yaw. The paths agree. All 201
+installed walkers move towards -Z of their yaw for at least 98.9% of the way,
+leaving out the jump of Detroit's walkers back to their start. Until 26
+December 2026 the port took the skins to face -Z and turned them by the yaw
+alone, so every walker went backwards, in the races and in the garages.
+`Walker::place` now stores the pair as the original does and `facing` reads
+it, the one function for standing people, walkers and flag marshals.
+
+The rate belongs to the path only. 0x00760820 multiplies it into the path's
+time; the animation job 0x0076D420 passes one time step to every actor, and
+0x0074F720 and 0x00ACAC50 add it unscaled to the clip. The data agree: a
+walking spectator gets on at 1.65 * 0.547 = 0.90 m/s and the planted foot goes
+back at 0.72 to 0.93 m/s in the clip's own time. The port had slowed the clip
+by the rate too, so the feet slid at half speed. The marshals' clips step at
+0.82 m/s for a way of 0.55 m/s: they slide in the original as well.
 
 The race renderer resolves each walker through the route animation data. It
 uses the HLA Base Idle branch and its two source walking clips for each role.
@@ -2604,7 +2623,8 @@ In the SF08 reference, the unpropped official `ma_np` at placement 1
 used the 62-vertex detail during frames 3881–4035. The largest vertex
 displacement exceeded 3 mm on all 154 adjacent steps (median 19.23 mm).
 Previously the 48-sample limit held `mar_np_s1_int_04` for about 97 ms
-per sample. With a path rate of 0.33, `mar_np_s1_wlk_02` held for 194 ms.
+per sample. With a path rate of 0.33, which the port then also applied to
+the clip, `mar_np_s1_wlk_02` held for 194 ms.
 
 Compare held and interpolated positions of the head, hands and feet
 against continuous evaluation of the source channels. At 60 Hz, offset

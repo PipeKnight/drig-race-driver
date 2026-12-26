@@ -58,8 +58,7 @@ impl Prepared {
             }
             for point in &group.placements {
                 let position = Vec3::from_array(point.position);
-                let [x, z] = point.orientation_pair;
-                let yaw = Quat::from_rotation_y((-z).atan2(x));
+                let yaw = super::facing(point.orientation_pair);
                 let body = Transform::from_translation(position + yaw * bank.foot_offset)
                     .with_rotation(yaw);
                 if !body.to_matrix().is_finite() {

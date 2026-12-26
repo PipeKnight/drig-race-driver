@@ -8,6 +8,9 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1863](F1863.md) | 2026-12-26 | Walkers in races step as fast as they get on |
+| [F1862](F1862.md) | 2026-12-26 | Walkers face the way they walk |
+| [F1861](F1861.md) | 2026-12-26 | Frame cost of the people in the garages |
 | [F1860](F1860.md) | 2026-12-25 | Slow phones: up to eight ticks a frame, so the race keeps its speed |
 | [F1859](F1859.md) | 2026-12-25 | Brake and reversing lamps light in every race |
 | [F1858](F1858.md) | 2026-12-26 | Damaged radiators steam, damaged engines and turbos smoke |

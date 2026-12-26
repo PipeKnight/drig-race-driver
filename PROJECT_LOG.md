@@ -206,6 +206,9 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1863](log/F1863.md) | 2026-12-26 | Walkers in races step as fast as they get on |
+| [F1862](log/F1862.md) | 2026-12-26 | Walkers face the way they walk |
+| [F1861](log/F1861.md) | 2026-12-26 | Frame cost of the people in the garages |
 | [F1860](log/F1860.md) | 2026-12-25 | Slow phones: up to eight ticks a frame, so the race keeps its speed |
 | [F1859](log/F1859.md) | 2026-12-25 | Brake and reversing lamps light in every race |
 | [F1858](log/F1858.md) | 2026-12-26 | Damaged radiators steam, damaged engines and turbos smoke |
@@ -263,9 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1806](log/F1806.md) | 2026-12-24 | Garage look |
 | [F1805](log/F1805.md) | 2026-12-25 | Fewer mesh lookups, smaller instance uploads and longer kept bind groups |
 | [F1804](log/F1804.md) | 2026-12-25 | A broken barrier rail counts as an obstacle, so stuck rivals reverse again |
-| [F1803](log/F1803.md) | 2026-12-25 | Run of the original shows its tyres outside the arch too |
-| [F1802](log/F1802.md) | 2026-12-25 | Midnight Touge has oncoming civilian traffic |
-| [F1801](log/F1801.md) | 2026-12-25 | Hanging parts ride on the road as in the original |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

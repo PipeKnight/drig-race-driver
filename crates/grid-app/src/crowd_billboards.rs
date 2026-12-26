@@ -1522,6 +1522,16 @@ impl Walker {
         }
     }
 
+    /// Place and rotation of the body. 0x750D90 stores the path's yaw as the
+    /// pair `(-cos, sin)`: at yaw 0 a walker faces -Z, half a turn from a
+    /// plain rotation by the yaw.
+    fn place(&self, seconds: f64) -> (Vec3, Quat) {
+        let (position, degrees) = self.pose(seconds);
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        (position, facing([-cos, sin]))
+    }
+
+    /// The path's own position and yaw in degrees.
     fn pose(&self, seconds: f64) -> (Vec3, f32) {
         // A global race/replay clock keeps the port deterministic after seeking.
         // Original paths integrate the deltas of their admitted culling updates.
@@ -1549,6 +1559,12 @@ impl Walker {
         }
         (position, a.degrees + turn * t)
     }
+}
+
+/// How a body stands for the pair a placement keeps: its X axis in world XZ.
+/// 0x75DF70 completes the matrix with the Z axis, the way it faces, `(-z, x)`.
+fn facing([x, z]: [f32; 2]) -> Quat {
+    Quat::from_rotation_y((-z).atan2(x))
 }
 
 fn path_span<T>(keys: &[T], seconds: f32, time: impl Fn(&T) -> f32) -> (&T, &T, f32) {
@@ -1713,7 +1729,7 @@ fn update_actors(
     let walker_poses: Vec<_> = prepared
         .walkers
         .iter()
-        .map(|walker| walker.pose(clock.seconds))
+        .map(|walker| walker.place(clock.seconds))
         .collect();
     for (index, (walker, &(position, _))) in prepared.walkers.iter().zip(&walker_poses).enumerate()
     {
@@ -1786,14 +1802,12 @@ fn update_actors(
         }
         let walker = (first_walker..first_skin).contains(&index).then(|| index - first_walker);
         let (group, position, yaw) = if let Some(walker) = walker {
-            let (position, degrees) = walker_poses[walker];
-            (prepared.walkers[walker].model, position, Quat::from_rotation_y(degrees.to_radians()))
+            let (position, yaw) = walker_poses[walker];
+            (prepared.walkers[walker].model, position, yaw)
         } else {
             let row = index.checked_sub(first_skin)
                 .map_or_else(|| &prepared.rows[index], |skin| &prepared.skin_only[skin]);
-            // The saved two-vector represents actor local X in world XZ.
-            let [x, z] = row.orientation;
-            (row.material, row.position, Quat::from_rotation_y((-z).atan2(x)))
+            (row.material, row.position, facing(row.orientation))
         };
         let (slot, alpha) = live.standing.meshes.get(&index).copied().unwrap_or((0, 255));
         let model = models.0[group].as_mut().and_then(|levels| levels.get_mut(slot))?;
@@ -1802,7 +1816,9 @@ fn update_actors(
         let posing = near::Posing {
             choice,
             age,
-            seconds: walker.map_or(clock.seconds, |w| clock.seconds * f64::from(prepared.walkers[w].rate)),
+            // A walker's rate is the path's alone: 0x0076D420 advances every
+            // clip by the same time, so the steps fit the way walked.
+            seconds: clock.seconds,
             alternate: walker.is_some() && phase(index) >= std::f32::consts::PI,
         };
         if ahead && let Some(job) = model.frames.plan(level, posing, index) {
@@ -1887,7 +1903,7 @@ fn update_actors(
             if let Some(walker) = walker {
                 println!(
                     "crowd_walker_visible index={walker} source_cell={} seconds={:.3} position={position:?} yaw={:.3}",
-                    prepared.walkers[walker].path.cell, clock.seconds, walker_poses[walker].1
+                    prepared.walkers[walker].path.cell, clock.seconds, prepared.walkers[walker].pose(clock.seconds).1
                 );
             }
             let entity = commands
@@ -3164,6 +3180,38 @@ mod tests {
     }
 
     #[test]
+    fn a_walker_faces_along_its_path() {
+        // A path whose yaw is 0 leads towards -Z in the original's data.
+        let ahead = |degrees: f32| {
+            let key = crowd_placements::YawKey { seconds: 0., degrees };
+            let position = crowd_placements::PositionKey { seconds: 0., position: [0.; 3] };
+            Walker::new(MovingActor { cell: 0, positions: vec![position], yaws: vec![key] }, 0, 1.).place(0.).1 * Vec3::Z
+        };
+        assert!(ahead(0.).abs_diff_eq(-Vec3::Z, 1e-6));
+        assert!(ahead(90.).abs_diff_eq(-Vec3::X, 1e-6));
+        // The same pair on a standing person gives the same way.
+        assert!((facing([-1., 0.]) * Vec3::Z).abs_diff_eq(-Vec3::Z, 1e-6));
+    }
+
+    /// How much of the way walked the body faces along it: 1 is always
+    /// ahead, -1 backwards. Also the way's length and the time of walking.
+    pub(super) fn walked_ahead(walker: &Walker) -> (f32, f32, f32) {
+        let (mut ahead, mut length, mut time) = (0., 0., 0.);
+        let step = 0.1 / f64::from(walker.rate);
+        for i in 0..(walker.period / 0.1) as u32 {
+            let ((a, yaw), (b, _)) = (walker.place(f64::from(i) * step), walker.place(f64::from(i + 1) * step));
+            let way = (b - a).with_y(0.);
+            // Detroit's paths jump back 150 m to their start in 0.2 s.
+            if (0.02..0.5).contains(&way.length()) {
+                ahead += way.dot(yaw * Vec3::Z);
+                length += way.length();
+                time += 0.1;
+            }
+        }
+        (ahead / length, length, time)
+    }
+
+    #[test]
     fn flash_uses_placement_axes_and_draws_only_for_two_available_hands() {
         let base = Vec3::new(1., 2., 3.);
         let mut state = 1;
@@ -3571,8 +3619,7 @@ mod tests {
                     assert_eq!(sample(0.5 / (frames.len() - 1) as f64), half);
                 }
                 let point = &group.placements[0];
-                let [x, z] = point.orientation_pair;
-                let yaw = Quat::from_rotation_y((-z).atan2(x));
+                let yaw = facing(point.orientation_pair);
                 let body = Transform::from_translation(
                     Vec3::from_array(point.position) + yaw * bank.foot_offset,
                 ).with_rotation(yaw);
@@ -3655,7 +3702,7 @@ mod tests {
         assert!(!body.has_animated_idle() || ahead.2 > 0);
     }
 
-    fn check_cycle(body: &near::Baked, alternate: bool, rate: f64) {
+    fn check_cycle(body: &near::Baked, alternate: bool) {
         check_ahead(body, [None; 2], false);
         let mut meshes = Assets::default();
         let mut poses = body.meshes(&mut meshes);
@@ -3668,12 +3715,12 @@ mod tests {
                 .unwrap();
             (handle.id(), pos.as_float3().unwrap().to_vec())
         };
-        let at = 0.6 * rate;
+        let at = 0.6;
         let before = sample(at);
-        let between = sample(at + rate / 60.);
+        let between = sample(at + 1. / 60.);
         assert_eq!(before.0, between.0);
         assert_ne!(before.1, between.1);
-        assert_eq!(sample(at + rate / 60.), between);
+        assert_eq!(sample(at + 1. / 60.), between);
         assert_eq!(sample(at), before);
     }
 
@@ -3695,7 +3742,7 @@ mod tests {
             );
             for row in &prepared.skin_only {
                 let body = &prepared.actors[row.material].as_ref().unwrap().body;
-                check_cycle(body, false, 1.);
+                check_cycle(body, false);
                 assert!(
                     body.has_animated_idle(),
                     "{route}: missing authored marshal idle"
@@ -3751,9 +3798,20 @@ mod tests {
             );
             for actor in prepared.walkers {
                 let model = prepared.actors[actor.model].as_ref().unwrap();
+                let (ahead, length, time) = walked_ahead(&actor);
                 for alternate in [false, true] {
-                    check_cycle(&model.body, alternate, f64::from(actor.rate));
+                    check_cycle(&model.body, alternate);
+                    // The body faces +Z and its planted feet go back under it.
+                    let (front, planted) = model.body.gait(alternate).unwrap();
+                    println!("walker {route} rate={} ahead={ahead:.2} length={length:.1} speed={:.2} front={front:.2} planted={planted:.2}", actor.rate, length / time);
+                    assert!(front.z > 0.8, "{route}: the body does not face +Z: {front}");
+                    assert!(planted < -0.3, "{route}: the planted feet go forward: {planted}");
+                    // The marshals' own clips step faster than they get on.
+                    let slide = -planted / (length / time * actor.rate);
+                    let fits = if actor.rate == 0.547 { 0.75..1.1 } else { 0.75..1.6 };
+                    assert!(fits.contains(&slide), "{route}: the feet slide: {slide}");
                 }
+                assert!(ahead > 0.8, "{route}: walks {ahead} ahead");
                 assert!(
                     model.body.has_animated_action(),
                     "{route}: second walking clip missing"

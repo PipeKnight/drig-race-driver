@@ -2457,7 +2457,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00750010	crowd_pose_consume_demand	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md#attachment-demand-and-consumption		[D]		Process enabled pose attachments, mark +0x341 and clear count and refresh.
 0x00750950	organism_set_night	func	not ported	docs/NIGHT_LIGHTS.md:139	F1440	[D]		OrganismPlugin: on lamp-fade crossing, loops organisms and calls 0x74FAB0 with the night bool
 0x00750AA0	crowd_action_update_phases	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md#attachment-demand-and-consumption		[D]		Advance or retire a three-phase action and promote a queued action.
-0x00750D90	crowd_path_apply_position_packed_yaw	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:1080		[A]		arc. 0x00750D90 writes XYZ and packs -cos(yaw) low and +sin(yaw) high. The
+0x00750D90	crowd_path_apply_position_packed_yaw	func	crates/grid-app/src/crowd_billboards.rs grid-app::crowd_billboards::Walker::place	docs/CROWD_ANIMATION_RESEARCH.md:1080		[A]		writes a walker's XYZ and packs -cos(yaw) low, +sin(yaw) high: the X axis of a body that faces +Z
 0x00751970	crowd_expand_billboard_vertices	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:121		[A]		Targeted shared-cache analysis of `0x00759280` identifies the stance table used by the bounded stream writer at `0x00751970`. The table supplies packed half-...
 0x00751F90	crowd_interpolate_excitement_thresholds	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md#spectator-slot-selection		[D]		Interpolate the sorted cumulative thresholds or copy the endpoint row.
 0x007521A0	crowd_interpolate_lod_tables	func	crates/grid-app/src/crowd_population/standing_lod.rs grid-app::crowd_population::standing_lod	docs/CROWD_ANIMATION_RESEARCH.md#spectator-slot-selection		[D]		Interpolate speed-keyed 21-field LOD rows, with truncation for five quotas.
@@ -2471,7 +2471,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00756E70	query	func	crates/grid-tools/src/crowd_audio.rs:126 grid-tools::crowd_audio::query	docs/AUDIO_RESEARCH.md:1917	F667	[O]		0x756E70: the cells with people whose box lies within `radius` of `q`, as (squared
 0x007571D0	crowd_reset_group_actions	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md#spectator-slot-selection		[D]		Immediate reset clears active groups and seeks to the endpoint with performance 4.
 0x007572E0	crowd_update_group_actions	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md#attachment-demand-and-consumption		[D]		Iterate actions through 0x750AA0.
-0x00757320	crowd_path_sample_position_yaw	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:1079		[A]		0x00757320 linearly interpolates position and follows the shortest degree yaw
+0x00757320	crowd_path_sample_position_yaw	func	crates/grid-app/src/crowd_billboards.rs grid-app::crowd_billboards::Walker::pose	docs/CROWD_ANIMATION_RESEARCH.md:1079		[A]		linearly interpolates position and follows the shortest degree yaw
 0x007576C0	crowd_flag_cloth_world	func	not ported	docs/GARAGE_WORLD.md#people-row-692		[D]		cloth world of the crowd flags (manager +0x3D24), not a team colour
 0x00757760	crowd_measure_view_speed	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md#spectator-slot-selection		[D]		Previous view distance over absolute delta drives LOD interpolation.
 0x00757980	crowd_flag_posed_edge	func	crates/grid-app/src/crowd_near/flag_cloth.rs	docs/CROWD_ANIMATION_RESEARCH.md:1155		[D]		Keep the first posed attachment; use the template span along the posed direction.
@@ -2518,7 +2518,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0076C890	crowd_select_flagged_pair_from_range	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:433		[D]		| `0x0076C890` | `crowd_select_flagged_pair_from_range`: same range configuration with an auxiliary controller flag; not a recovered speed parameter. |
 0x0076CB90	crowd_select_actor_state_pair	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md#spectator-slot-selection		[D]		Check remaining time, Danger latch and pending transition before candidate lookup.
 0x0076CE00	crowd_configure_named_blend_payloads	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:797		[D]		[D, selected source paths] Animation-data setup `0x0076CE00` reads the actor
-0x0076D420		func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:516	G346			not a function entry in the master analysis; `plugin callback arg1 -> plugin+A4 -> scheduler arg5 -> job+0C -> 76D420 -> 74F720 -> ACAC50`.
+0x0076D420	crowd_animation_job	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:516	G346			Selects and advances the clip of every actor with one unscaled time step; not a function entry in the master analysis.
 0x0076D455		label	not ported	docs/CROWD_ANIMATION_RESEARCH.md#spectator-slot-selection		[A]		Job calls the actor state selector before evaluation with the same delta.
 0x0076D4AA		func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:146				not a function entry in the master analysis; The ordinary flash job at `0x0076D4AA` passes its time step and camera
 0x0076D520	HlaResourceRead	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md	G377	[D]		constructs resource and stores object plus +8 interface

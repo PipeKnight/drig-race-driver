@@ -11,7 +11,7 @@
 //! capture repeats. `GRID_WHOLE_BODY_PEOPLE=0` leaves them out (comparisons).
 
 use super::{
-    AnyResult, CrowdClock, Walker, people_cast, population, source_colours,
+    AnyResult, CrowdClock, Walker, facing, people_cast, population, source_colours,
 };
 use crate::{
     crowd_selected_clip::{BoundClip, ExplicitClipBinding, select_template},
@@ -154,9 +154,7 @@ impl Cast {
     ) -> AnyResult<()> {
         let bodies = self.bodies(source, templates)?;
         for (point, (model, colours, clips)) in points.iter().zip(bodies.iter().cycle()) {
-            // The saved two-vector represents actor local X in world XZ.
-            let [x, z] = point.orientation_pair;
-            let place = Place::Standing(Vec3::from_array(point.position), Quat::from_rotation_y((-z).atan2(x)));
+            let place = Place::Standing(Vec3::from_array(point.position), facing(point.orientation_pair));
             self.push(*model, *colours, clips.clone(), place);
         }
         Ok(())
@@ -620,8 +618,8 @@ fn animate(
         let place = match person.place {
             Place::Standing(position, yaw) => Transform::from_translation(position).with_rotation(yaw),
             Place::Walking(walker) => {
-                let (position, degrees) = cast.walkers[walker].pose(now);
-                Transform::from_translation(position).with_rotation(Quat::from_rotation_y(degrees.to_radians()))
+                let (position, yaw) = cast.walkers[walker].place(now);
+                Transform::from_translation(position).with_rotation(yaw)
             }
         };
         if let Ok(mut root) = transforms.get_mut(figure.root) {
@@ -671,6 +669,105 @@ mod tests {
         straight.follow(seed, 0.5, &lengths);
         let first = Playing::new(seed, 3);
         assert_eq!((straight.choice, straight.since), (first.choice, first.since));
+    }
+
+    const STEP: f64 = 1. / 30.;
+
+    /// Everyone who walks in a garage walks forwards: the hips face along the
+    /// way, the foot in the air overtakes the planted one, and that one stays
+    /// where it stands.
+    #[test]
+    #[ignore = "needs GRID_GAME_ROOT"]
+    fn installed_garage_walkers_walk_forwards() {
+        let root = std::path::PathBuf::from(std::env::var("GRID_GAME_ROOT").expect("GRID_GAME_ROOT"));
+        let mut wrong = Vec::new();
+        for (track, route) in [("garage_01", 0), ("garage_02", 0), ("garage_03", 0), ("garage_03", 1)] {
+            let route = grid_tools::route::Route::new(&format!("tracks/frontend/{track}/route_{route}")).unwrap();
+            let prepared = super::super::prepare(&root, &route).unwrap();
+            let cast = &prepared.cast;
+            for person in &cast.people {
+                let Place::Walking(walker) = person.place else { continue };
+                let walker = &cast.walkers[walker];
+                let model = &cast.models[person.model];
+                let joint = |name: &str| model.joints.iter().position(|j| j.name == name).unwrap_or_else(|| panic!("no {name}"));
+                let [hips, feet] = ["Thigh", "Foot"].map(|part| ["L", "R"].map(|side| joint(&format!("Bip01 {side} {part}"))));
+                let (ahead, length, time) = super::super::tests::walked_ahead(walker);
+                for clip in std::collections::BTreeSet::from_iter(person.clips.iter().copied()) {
+                    let clip = &cast.clips[clip];
+                    let at = |t: f64| -> [Vec3; 4] {
+                        let pose = model.pose(clip, t);
+                        [hips[0], hips[1], feet[0], feet[1]].map(|j| pose[j].w_axis.truncate())
+                    };
+                    let (mut front, mut lifted, mut planted, mut steps) = (Vec3::ZERO, 0., 0., 0.);
+                    for i in 0..(clip.seconds / STEP) as u32 {
+                        let (a, b) = (at(f64::from(i) * STEP), at(f64::from(i + 1) * STEP));
+                        front += Vec3::Y.cross(a[1] - a[0]);
+                        let (down, up) = if a[2].y < a[3].y { (2, 3) } else { (3, 2) };
+                        planted += (b[down].z - a[down].z) / STEP as f32;
+                        lifted += (b[up].z - a[up].z) / STEP as f32;
+                        steps += 1.;
+                    }
+                    let (front, lifted, planted) = (front.normalize(), lifted / steps, planted / steps);
+                    let line = format!("{} {} ahead={ahead:.2} length={length:.1} speed={:.2} front={front:.2} lifted={lifted:.2} planted={planted:.2}",
+                        route.path(), clip.name, length / time);
+                    println!("walker {line}");
+                    if !(ahead > 0.8 && front.z > 0.8 && lifted > 0.3 && planted < -0.3) {
+                        wrong.push(line);
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// Nobody jumps: the largest step of a joint within a thirtieth of a
+    /// second, inside each clip, where one follows another and as played.
+    #[test]
+    #[ignore = "needs GRID_GAME_ROOT"]
+    fn installed_garage_clips_run_on_without_a_jump() {
+        let root = std::path::PathBuf::from(std::env::var("GRID_GAME_ROOT").expect("GRID_GAME_ROOT"));
+        for (track, route) in [("garage_01", 0), ("garage_01", 1), ("garage_02", 0), ("garage_03", 0), ("garage_03", 1)] {
+            let route = grid_tools::route::Route::new(&format!("tracks/frontend/{track}/route_{route}")).unwrap();
+            let prepared = super::super::prepare(&root, &route).unwrap();
+            let cast = &prepared.cast;
+            for person in &cast.people {
+                let model = &cast.models[person.model];
+                let places = |clip: usize, t: f64| -> Vec<Vec3> {
+                    let pose = model.pose(&cast.clips[clip], t);
+                    model.skin.iter().map(|&j| pose[j].w_axis.truncate()).collect()
+                };
+                let apart = |a: &[Vec3], b: &[Vec3]| a.iter().zip(b).map(|(a, b)| a.distance(*b)).fold(0., f32::max);
+                let clips = std::collections::BTreeSet::from_iter(person.clips.iter().copied());
+                for &clip in &clips {
+                    let seconds = cast.clips[clip].seconds;
+                    let poses: Vec<_> = (0..=(seconds / STEP).round() as u32).map(|i| places(clip, f64::from(i) * STEP)).collect();
+                    let steps: Vec<_> = poses.windows(2).map(|p| apart(&p[0], &p[1])).collect();
+                    let still = steps.split(|&s| s > 5e-4).map(<[f32]>::len).max().unwrap();
+                    let next: Vec<_> = clips.iter()
+                        .map(|&n| format!("{}:{:.3}", cast.clips[n].name, apart(&places(clip, seconds), &places(n, 0.))))
+                        .collect();
+                    println!("seam {} {} seconds={seconds:.2} largest={:.3} still_frames={still} next={}", route.path(),
+                        cast.clips[clip].name, steps.iter().copied().fold(0., f32::max), next.join(" "));
+                }
+                // Two minutes as `animate` plays them.
+                let lengths: Vec<_> = person.clips.iter().map(|&clip| cast.clips[clip].seconds).collect();
+                let mut playing = Playing::new(person.seed, lengths.len());
+                let mut last: Option<(usize, Vec<Vec3>)> = None;
+                for frame in 0..3600 {
+                    let now = f64::from(frame) * STEP;
+                    playing.follow(person.seed, now, &lengths);
+                    let clip = person.clips[playing.choice];
+                    let pose = places(clip, now - playing.since);
+                    if let Some((before, old)) = last.replace((clip, pose.clone())) {
+                        // This one authored clip ends 0.21 m from every clip
+                        // its selector can draw next, itself included.
+                        let limit = if cast.clips[before].name == "254_secretary_seated_02_part2" { 0.25 } else { 0.18 };
+                        let step = apart(&old, &pose);
+                        assert!(step < limit, "{}: {step} m at {now:.2} s", cast.clips[clip].name);
+                    }
+                }
+            }
+        }
     }
 
     /// Every installed garage's people: read, posed on the floor and within
