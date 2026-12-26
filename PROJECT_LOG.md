@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1926](log/F1926.md) | 2026-12-26 | Rivals stuck on tyre heaps follow scripted mistakes |
 | [F1925](log/F1925.md) | 2026-12-27 | The APK's file check races as a phone does |
 | [F1924](log/F1924.md) | 2026-12-27 | Walking spectators and marshals have their own sizes |
 | [F1923](log/F1923.md) | 2026-12-27 | Derby and Touge races follow the race manager's own rules for their format |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1869](log/F1869.md) | 2026-12-26 | The career guide's voice: rules, play counts and save (part 1) |
 | [F1868](log/F1868.md) | 2026-12-25 | Career race options first race and test drive |
 | [F1867](log/F1867.md) | 2026-12-26 | Career Le Mans field, rivals and team mate |
-| [F1866](log/F1866.md) | 2026-12-26 | The FPS counter's GPU markers no longer stall the driver |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
