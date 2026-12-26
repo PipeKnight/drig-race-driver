@@ -35,7 +35,7 @@ pub(crate) fn install_player_screens(
     }
     // The original separates Career, Race Day and Test Drive pause menus.
     let mut menu = pause_menu::PauseMenu::new(
-        if trial_laps.is_some() {
+        if trial_laps.is_some() && !profile.career_rules.is_some_and(|rules| rules.test_drive()) {
             pause_menu::Variant::FreeRace
         } else {
             pause_menu::Variant::TestDrive
@@ -45,8 +45,11 @@ pub(crate) fn install_player_screens(
         pause_menu::initial_options(profile, Some(&actions)),
     );
     menu.career = career_result.is_some();
+    let rules = profile.career_rules.unwrap_or_default();
+    menu.pro_mode = menu.career && rules.pro_mode();
     menu.sponsors = career_result
         .as_deref()
+        .filter(|_| !rules.first_race())
         .and_then(std::path::Path::parent)
         .and_then(|dir| career_screen::pause_sponsors(dir, root));
     // The original autosaves its profile when a settings screen is
@@ -155,8 +158,7 @@ pub(crate) fn install_player_screens(
     } else if standard_grid && profile.time_limit.is_none() {
         if career_result.is_some() {
             profile.career_results_more_races.map_or(post_race::ResultsMode::Other, |has_next_race| {
-                // Career's Pro Mode selection is not exposed yet.
-                post_race::ResultsMode::Career { has_next_race, pro_mode: false }
+                post_race::ResultsMode::Career { has_next_race, pro_mode: rules.pro_mode() }
             })
         } else if from_menu && profile.race_day_circuit_results {
             post_race::ResultsMode::RaceDay
@@ -172,6 +174,7 @@ pub(crate) fn install_player_screens(
     let mut post = app.world_mut().resource_mut::<post_race::PostRace>();
     post.race_day_drift_gp = race_day && profile.discipline.as_deref() == Some("drift_grand_prix");
     post.player_name = profile.player_name.clone();
+    post.wreck_rules = (rules.pro_mode(), rules.first_race());
     if field_presentation {
         match post_race::ResultsCamera::load(
             root, route, driving.runtime.track(), format!("slot_{player_slot:02}").as_bytes(),

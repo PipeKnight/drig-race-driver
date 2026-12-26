@@ -128,6 +128,8 @@ pub struct Leaderboards {
     /// (99999 = none in the original) [V 0x59B3B0]. [I] Kept in the career
     /// save; where the original stores it was not traced.
     pub best_driver: Option<u32>,
+    /// The same for the player's team (`best_team_leaderboard_pos`) [V].
+    pub best_team: Option<u32>,
 }
 
 /// The Driver Rankings speech (`StateDriverLeaderboardSpeech`
@@ -143,6 +145,15 @@ pub const DRIVER_MILESTONES: [(u32, &str); 4] = [
     (9, "Leaderboard_Driver_Top_10"),
     (19, "Leaderboard_Driver_Top_20"),
     (49, "Leaderboard_Driver_Top_50"),
+];
+
+/// The Team Rankings' milestones (`speech_team_leaderboard`); that state has
+/// no climbing line (`speech=UNUSED`) [D].
+pub const TEAM_MILESTONES: [(u32, &str); 4] = [
+    (0, "Leaderboard_Team_Top"),
+    (9, "Leaderboard_Team_Top_10"),
+    (19, "Leaderboard_Team_Top_20"),
+    (49, "Leaderboard_Team_Top_50"),
 ];
 
 /// What one update adds (the arguments of 0x665560 / 0x665890).
@@ -337,22 +348,13 @@ impl Leaderboards {
     /// the best place then becomes the current one. Without a climb the
     /// best place stays.
     pub fn driver_speech(&mut self) -> Option<&'static str> {
-        let current = self.player_place()?;
-        let Some(best) = self.best_driver else {
-            self.best_driver = Some(current);
-            return None;
-        };
-        if current >= best {
-            return None;
-        }
-        self.best_driver = Some(current);
-        // The walk stops at the first milestone the current place reaches.
-        if let Some(&(place, speech)) = DRIVER_MILESTONES.iter().find(|(m, _)| current <= *m)
-            && place < best
-        {
-            return Some(speech);
-        }
-        (best - current >= MIN_GAIN_FOR_SPEECH).then_some(DRIVER_CLIMBING_SPEECH)
+        climb(self.player_place()?, &mut self.best_driver, &DRIVER_MILESTONES, Some(DRIVER_CLIMBING_SPEECH))
+    }
+
+    /// The same on entering Team Rankings, with milestones only [V].
+    pub fn team_speech(&mut self) -> Option<&'static str> {
+        let current = self.player_team()?.rank;
+        climb(current, &mut self.best_team, &TEAM_MILESTONES, None)
     }
 
     /// Season end (0x665BA0): every team's earnings, place and change return
@@ -366,6 +368,30 @@ impl Leaderboards {
             e.change = 0;
         }
     }
+}
+
+/// 0x59B3B0, shared by both rankings.
+fn climb(
+    current: u32,
+    kept: &mut Option<u32>,
+    milestones: &[(u32, &'static str)],
+    climbing: Option<&'static str>,
+) -> Option<&'static str> {
+    let Some(best) = *kept else {
+        *kept = Some(current);
+        return None;
+    };
+    if current >= best {
+        return None;
+    }
+    *kept = Some(current);
+    // The walk stops at the first milestone the current place reaches.
+    if let Some(&(place, speech)) = milestones.iter().find(|(m, _)| current <= *m)
+        && place < best
+    {
+        return Some(speech);
+    }
+    climbing.filter(|_| best - current >= MIN_GAIN_FOR_SPEECH)
 }
 
 #[cfg(test)]

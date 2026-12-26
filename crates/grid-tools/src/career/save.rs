@@ -45,6 +45,9 @@ pub fn write(c: &Career) -> Result<String, Error> {
     }
     let mut lines = vec![format!("{MAGIC} {VERSION}")];
     let mut put = |s: String| lines.push(s);
+    put(format!("first_race_done {}", c.first_race_done as u8));
+    let o = c.race_options;
+    put(format!("race_options {} {} {}", o.star_level, o.pro_mode as u8, o.head_camera as u8));
     put(format!("money {}", c.money));
     put(format!(
         "reputation {}",
@@ -144,6 +147,25 @@ pub fn write(c: &Career) -> Result<String, Error> {
             put(format!("{key} {} {} {} {}", e.id, e.value, e.rank, e.change));
         }
     }
+    let g = &c.guide;
+    for (message, n) in &g.played {
+        put(format!("guide_played {message} {n}"));
+    }
+    if (g.balance, g.biggest_win) != (0, 0) {
+        put(format!("guide_money {} {}", g.balance, g.biggest_win));
+    }
+    for (rank, region) in &g.hints {
+        put(format!("guide_hint {rank} {region}"));
+    }
+    for &podium in &g.podiums {
+        put(format!("guide_podium {}", podium as u8));
+    }
+    if g.own_events > 0 {
+        put(format!("guide_events {}", g.own_events));
+    }
+    if let Some(best) = lb.best_team {
+        put(format!("lb_best_team {best}"));
+    }
     super::ebay::write(&c.ebay, &mut put);
     let mut body = lines.join("\n");
     body.push('\n');
@@ -196,10 +218,22 @@ pub fn read(text: &str) -> Result<Career, Error> {
         return Err(Error(format!("unsupported version {version}")));
     }
     let mut c = Career::new();
+    let mut first_race = None;
     for line in lines {
         let (key, rest) = line.split_once(' ').unwrap_or((line, ""));
         let mut f = rest.split(' ');
         match key {
+            "first_race_done" => first_race = Some(flag(f.next(), key)?),
+            "race_options" => {
+                c.race_options = super::state::RaceOptions {
+                    star_level: num(f.next(), key)?,
+                    pro_mode: flag(f.next(), key)?,
+                    head_camera: flag(f.next(), key)?,
+                };
+                if c.race_options.star_level > 5 {
+                    return Err(Error(format!("{key}: difficulty outside 0 to 5")));
+                }
+            }
             "money" => c.money = num(f.next(), key)?,
             "reputation" => {
                 for r in &mut c.reputation {
@@ -310,6 +344,21 @@ pub fn read(text: &str) -> Result<Career, Error> {
             "wrecked_races" => c.wrecked_races = num(f.next(), key)?,
             "lb_counter" => c.leaderboards.counter = num(f.next(), key)?,
             "lb_best_driver" => c.leaderboards.best_driver = Some(num(f.next(), key)?),
+            "lb_best_team" => c.leaderboards.best_team = Some(num(f.next(), key)?),
+            "guide_played" => {
+                let message = f.next().unwrap_or("").to_string();
+                c.guide.played.insert(message, num(f.next(), key)?);
+            }
+            "guide_money" => {
+                c.guide.balance = num(f.next(), key)?;
+                c.guide.biggest_win = num(f.next(), key)?;
+            }
+            "guide_hint" => {
+                let rank = num(f.next(), key)?;
+                c.guide.hints.insert((rank, num(f.next(), key)?));
+            }
+            "guide_podium" => c.guide.podiums.push(flag(f.next(), key)?),
+            "guide_events" => c.guide.own_events = num(f.next(), key)?,
             "lb_driver" | "lb_team" => {
                 let e = super::leaderboard::Entry {
                     id: num(f.next(), key)?,
@@ -331,6 +380,7 @@ pub fn read(text: &str) -> Result<Career, Error> {
             }
         }
     }
+    c.first_race_done = first_race.unwrap_or_else(|| c.has_progress());
     c.ebay.loaded();
     Ok(c)
 }
@@ -362,6 +412,29 @@ mod tests {
         let text = write(&c).unwrap();
         assert!(text.contains("\nevent_win 7 3\n"), "{text}");
         assert_eq!(read(&text).unwrap(), c);
+    }
+
+    /// A save from before the first race and the race options: a career under
+    /// way is past its first race, an untouched one starts with it.
+    #[test]
+    fn older_saves_know_whether_the_first_race_is_over() {
+        let old = |c: &Career| {
+            let text = write(c).unwrap();
+            let body = &text[..text.rfind("checksum ").unwrap()];
+            let body: String = body
+                .lines()
+                .filter(|l| !l.starts_with("first_race_done") && !l.starts_with("race_options"))
+                .map(|l| format!("{l}\n"))
+                .collect();
+            read(&format!("{body}checksum {:016x}\n", fnv1a(body.as_bytes()))).unwrap()
+        };
+        let mut c = Career::new();
+        assert!(!old(&c).first_race_done);
+        c.money = 100;
+        assert!(old(&c).first_race_done);
+        // Written now, the flag is what it is, and the options come back.
+        c.race_options = super::super::state::RaceOptions { star_level: 5, pro_mode: true, head_camera: true };
+        assert_eq!(read(&write(&c).unwrap()).unwrap(), c);
     }
 
     /// A save written before the carry (row 144) ends its car line at the

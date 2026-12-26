@@ -194,7 +194,7 @@ pub(crate) fn start_driving(
             let car_ai: Vec<AiData> = field[1..=n].iter().map(|m| by_model[m].clone()).collect();
             // The event's and each car's difficulty; the virtual results below
             // take only the star level of the plain ratio (docs/AI_DRIVER_PORT.md).
-            let ratio = ai_settings.difficulty;
+            let ratio = ai_settings.level_ratio();
             let cars: Vec<&str> = field[..=n].iter().map(|m| m.stem()).collect();
             let difficulties = grid_tools::ai_difficulty::Field::load(
                 root,
@@ -202,7 +202,7 @@ pub(crate) fn start_driving(
                     event: career_event,
                     format: ai_format.unwrap_or("single_race"),
                 },
-                ratio,
+                ai_settings.difficulty,
                 &cars,
                 &player_aids,
                 opponent_drivers,

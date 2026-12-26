@@ -157,6 +157,8 @@ mod hud_sound;
 mod geometry_ray;
 mod graphics;
 mod graphics_options;
+#[allow(dead_code, reason = "the career's pages call it once the menu rework has landed")]
+mod guide_voice;
 mod ground_ao;
 mod graphics_benchmark;
 mod hide_materials;
@@ -815,6 +817,8 @@ fn scene_app(
             series_liveries = event.opponents.iter().map(|e| e.livery_index).collect();
             opponent_drivers = event.opponents.iter().map(|e| e.driver).collect();
             car_classes = event.classes.clone();
+        } else if let Some(cars) = &opponent_cars {
+            car_classes = grid_tools::series::lemans_classes(&root, name, &player_car, cars)?;
         }
         println!("{}", event.log_line());
     }
@@ -2438,7 +2442,11 @@ fn scene_app(
         reset_fade::install(&mut app);
         if app.world().contains_resource::<input::Actions>() {
             replay::install(&mut app, &root, &route, other_route.as_ref());
-            flashback::install(&mut app, ai_settings.difficulty, &root, graphics.postprocess);
+            let manager = profile.career_rules.map_or_else(
+                || grid_tools::flashback::Manager::new(ai_settings.star_level(), 2, false),
+                |rules| rules.flashbacks(),
+            );
+            flashback::install(&mut app, manager, &root, graphics.postprocess);
             replay_effects::install(&mut app);
         }
     }
@@ -2581,7 +2589,7 @@ fn scene_app(
         if !drive {
             return Err("--career-result requires a race".into());
         }
-        app.insert_resource(career_screen::ResultPath::new(path))
+        app.insert_resource(career_screen::ResultPath::new(path, profile.career_rules))
             .init_resource::<career_screen::TopSpeed>()
             .insert_resource(career_screen::RaceDistance::new(user_livery))
             .add_systems(Update, (career_screen::track_top_speed, career_screen::track_race_distance))

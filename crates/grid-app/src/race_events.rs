@@ -41,7 +41,7 @@ pub(crate) fn install_race_events(
             root,
             route,
             (format, cars, trial_laps.unwrap_or(1)),
-            ai_settings.difficulty,
+            ai_settings.level_ratio(),
             &performances,
             rivals,
         )?;

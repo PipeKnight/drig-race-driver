@@ -982,8 +982,8 @@ except −1 at block +0x28, +0x34, +0x38, +0x3C, +0x44 and +0x48.
 
 ## 20. The discipline events: Le Mans, Touge, Drift and Demolition Derby [O static]
 
-`SLICE` has every spoken race event of the file except IntroRace, whose race the port does not
-have. The parameters below are read by the getters the registration 0x45F590 names; the fields are
+`SLICE` has every spoken race event of the file; IntroRace, the career's first race, came with
+[F1868](../log/F1868.md). The parameters below are read by the getters the registration 0x45F590 names; the fields are
 collector offsets (race block +0x60, player record +0x10C).
 
 | Parameter | Getter | Field | Value |

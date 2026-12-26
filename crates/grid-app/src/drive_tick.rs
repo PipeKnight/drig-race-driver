@@ -756,11 +756,14 @@ pub(crate) fn drive_actions(
     // A replay owns the keys while it plays, the front end before the race.
     if replay.is_some_and(|r| r.owns_input())
         || front.is_some_and(|f| f.open)
-        || pause.is_some_and(|menu| menu.retiring)
+        || pause.as_ref().is_some_and(|menu| menu.retiring)
     {
         return;
     }
-    if input.just_pressed(KeyCode::KeyR) && !post.as_ref().is_some_and(|p| p.shows_touge_legs() && p.active()) {
+    // Pro Mode has no restart: the original takes it off its menus (0x54C870,
+    // 0x54F3C0) and has no key for it.
+    let may_restart = !pause.is_some_and(|menu| menu.pro_mode);
+    if may_restart && input.just_pressed(KeyCode::KeyR) && !post.as_ref().is_some_and(|p| p.shows_touge_legs() && p.active()) {
         touge_event::restart_event(&mut driving, trial.as_deref_mut(), post.as_deref(), touge.as_deref_mut());
     }
     // F after the player's finish: "Finish Race" ends the race now; cars
@@ -1015,6 +1018,10 @@ pub(crate) fn install_driving(
     car_lod::load(root, profile.graphics_options.knobs().car_lod_quality);
     car_batch::install(app);
     camera::install(app, root, field.models[0].stem(), profile.fov());
+    if profile.career_rules.is_some_and(|rules| rules.head_camera()) {
+        let locked = app.world_mut().resource_mut::<camera::Cameras>().lock_head_cam();
+        println!("drive_camera event=head_camera_only locked={locked}");
+    }
     player_view_visibility::install(app);
     cockpit::install(app);
     track_environment::install(app, root, route);

@@ -442,6 +442,10 @@ pub const WRECK_PILLS: [(Pill, &str); 3] = [
     (Pill::Retire, "terminal_damage_retire_button_header"),
     (Pill::Replay, "terminal_damage_replay_button_header"),
 ];
+/// `intro_terminal_damage`: the career's first race has no Retire [D].
+pub const FIRST_RACE_WRECK_PILLS: [(Pill, &str); 2] = [WRECK_PILLS[0], WRECK_PILLS[2]];
+/// Pro Mode hides Restart (0x54F3C0) [D].
+pub const PRO_MODE_WRECK_PILLS: [(Pill, &str); 2] = [WRECK_PILLS[1], WRECK_PILLS[2]];
 pub const TEST_DRIVE_WRECK_PILLS: [(Pill, &str); 3] = [
     (Pill::Restart, "pause_mainmenu_button_restart_test_drive"),
     (Pill::Retire, "pause_mainmenu_button_finish_test_drive"),
@@ -548,6 +552,8 @@ pub struct PostRace {
     pub(crate) race_day_drift_gp: bool,
     drift_gp_replay_pending: bool,
     pub(crate) results_mode: ResultsMode,
+    /// The career race is in Pro Mode, or the career's first race.
+    pub(crate) wreck_rules: (bool, bool),
     /// `[game] player_name`.
     pub(crate) player_name: Option<String>,
     results_replay: bool,
@@ -597,6 +603,7 @@ impl PostRace {
             race_day_drift_gp: false,
             drift_gp_replay_pending: false,
             results_mode: ResultsMode::Other,
+            wreck_rules: (false, false),
             player_name: None,
             results_replay: false,
             touge_round: 0,
@@ -684,6 +691,8 @@ impl PostRace {
 
     pub fn wreck_pills(&self) -> &'static [(Pill, &'static str)] {
         match self.variant {
+            Variant::FreeRace if self.wreck_rules.1 => &FIRST_RACE_WRECK_PILLS,
+            Variant::FreeRace if self.wreck_rules.0 => &PRO_MODE_WRECK_PILLS,
             Variant::FreeRace => &WRECK_PILLS,
             Variant::TestDrive => &TEST_DRIVE_WRECK_PILLS,
         }

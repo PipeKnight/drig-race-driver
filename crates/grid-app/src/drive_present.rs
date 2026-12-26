@@ -661,8 +661,12 @@ pub(crate) fn drive_present(
     // On a touch screen no key helps: the box then shows only what happened
     // (owner request), and `driving_overlay_visibility` hides it when empty.
     let touch = mobile.is_some_and(|m| !m.pad);
-    let keys =
-        if touch { String::new() } else { bindings::race_keys(actions.as_deref().map(input::Actions::map)) };
+    let restart = !menu.as_ref().is_some_and(|menu| menu.pro_mode);
+    let keys = if touch {
+        String::new()
+    } else {
+        bindings::race_keys(actions.as_deref().map(input::Actions::map), restart)
+    };
     let status = if let Some(failure) = &driving.failure {
         format!("Simulation paused: {failure}")
     } else if driving.paused {

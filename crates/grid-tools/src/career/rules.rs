@@ -91,8 +91,8 @@ pub struct Classified {
     pub entrant: Entrant,
     /// Took the chequered flag (status finished, docs/RACE_RULES_RESEARCH.md §1).
     pub finished: bool,
-    /// The race result's no-damage flag (+0x10) was clear. What sets it was
-    /// not traced [open]; the port's choice is in the caller.
+    /// The race result's damage flag (+0x10) was clear: no HUD damage icon
+    /// was lit when the results opened (0x640FD0) [D].
     pub undamaged: bool,
 }
 

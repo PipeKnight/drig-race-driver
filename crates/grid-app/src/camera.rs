@@ -1887,6 +1887,8 @@ pub struct Cameras {
     pub clock: Clock,
     /// The FOV setting (owner deviation, row 103); the original's in tests.
     pub fov: Fov,
+    /// Held on the head camera ([`Cameras::lock_head_cam`]).
+    locked: bool,
 }
 
 /// The views a FOV offset applies to.
@@ -1975,6 +1977,14 @@ impl Views {
 }
 
 impl Cameras {
+    /// Holds the head camera (the career's Locked to Head Camera, the race
+    /// parameter `fixHeadCamera` 0x62C8C0): Change View does nothing and the
+    /// player's saved view stays. No lock on a car without that view.
+    pub(crate) fn lock_head_cam(&mut self) -> bool {
+        self.locked = self.cut_to("head-cam").is_some();
+        self.locked
+    }
+
     pub fn new(views: Views, saved: &str, profile: Option<PathBuf>) -> Self {
         let current = views.restore(saved);
         let n = views.0.len();
@@ -1991,6 +2001,7 @@ impl Cameras {
             profile,
             clock: Clock::Tick,
             fov: Fov::ORIGINAL,
+            locked: false,
         }
     }
 
@@ -2004,7 +2015,7 @@ impl Cameras {
     /// next visible one, placed with `sample`'s pose; `car` is the car's
     /// collision box for the lift. A press during a blend is dropped.
     pub fn change_view(&mut self, sample: &Sample, car: Option<&grid_world::phantom_post::Box>) -> Option<Transition> {
-        if self.transition.is_some() {
+        if self.locked || self.transition.is_some() {
             return None;
         }
         self.back_cleared = true;
@@ -2228,7 +2239,7 @@ impl Cameras {
 
     /// Writes the original's saved name (0x584E70) to the profile file.
     pub fn save(&self) -> std::io::Result<()> {
-        let Some(path) = &self.profile else {
+        let Some(path) = self.profile.as_ref().filter(|_| !self.locked) else {
             return Ok(());
         };
         std::fs::write(

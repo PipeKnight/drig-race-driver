@@ -592,7 +592,7 @@ fn grade(world: &mut World, balance: Option<Balance>) {
 
 pub fn install(
     app: &mut App,
-    ai_difficulty: f32,
+    manager: Manager,
     root: &std::path::Path,
     postprocess: crate::graphics::PostprocessOptions,
 ) {
@@ -619,7 +619,6 @@ pub fn install(
             );
         }
     }
-    let manager = Manager::new(rules::star_level(ai_difficulty), 2, false);
     log_line!(
         "drive_flashback version=1 event=install maximum={} max_award={} checkpoint_ticks={CHECKPOINT_TICKS}",
         manager.maximum,

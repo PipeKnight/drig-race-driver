@@ -1,0 +1,214 @@
+//! The guide's voice behind the career's pages (docs/CAREER_GUIDE_SPEECH.md):
+//! a page that opens names its speech state, `grid_tools::career::guide`
+//! picks the line, and the race engineer's manager plays it, after the
+//! player's name, on the Codriver group. Presentation only.
+use crate::speech_sound::{self, Command, LANGUAGE, SpeechSource};
+use bevy::prelude::*;
+use grid_tools::{
+    audio_mix::{self, Table},
+    career::{Career, Catalogue, guide::{Guide, Moment}},
+    speech::{LINE_RATE, Line, Manager, Params, Rules},
+};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, atomic::Ordering, mpsc::Sender},
+};
+
+/// What every page of the career's screen may use.
+#[derive(Resource)]
+pub(crate) struct GuideVoice {
+    root: PathBuf,
+    guide: Guide,
+    manager: Manager,
+    commands: Sender<Command>,
+    /// Seconds left of the line playing [I: taken from its length, as the
+    /// race's voice does, so a run without a device still goes on].
+    playing: f32,
+    /// The open page's state: it holds the page back; it stops on leaving.
+    blocking: bool,
+    stops: bool,
+}
+
+/// Nothing without the installation's speech files. Without an audio device
+/// the rules still run, as they keep the career's best places and counts.
+pub(crate) fn install(app: &mut App, root: &Path, speech: u8, audio_name: Option<&str>, career: &Career) {
+    let device = !crate::frame_pacing::audio_off() && app.is_plugin_added::<bevy::audio::AudioPlugin>();
+    let level = match Table::load(root) {
+        // The front end's mix, as the garage's ambience.
+        Ok(table) => {
+            let trim = audio_mix::slider_db(f32::from(speech) / 100.);
+            table.group_db(audio_mix::NORMAL, audio_mix::Camera::FrontEnd, speech_sound::CODRIVER, trim)
+        }
+        Err(error) => {
+            warn!("Audio group mix unavailable; no guide's voice: {error}");
+            return;
+        }
+    };
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(1, |t| t.subsec_nanos());
+    match voice(root, level, audio_name, career, seed) {
+        Ok((voice, source)) => {
+            if device {
+                speech_sound::queue_source(app, source);
+            }
+            app.insert_resource(voice).add_systems(Update, play);
+            log_line!("guide_voice version=1 event=queued device={device} level={level:.1} audio_name={}", audio_name.unwrap_or("off"));
+        }
+        Err(error) => warn!("The guide's voice is unavailable: {error}"),
+    }
+}
+
+fn voice(
+    root: &Path,
+    level: f32,
+    audio_name: Option<&str>,
+    career: &Career,
+    seed: u32,
+) -> Result<(GuideVoice, SpeechSource), String> {
+    let mut manager = Manager::new(Arc::new(Rules::load(root)?), seed);
+    manager.set_guide_player_name(audio_name);
+    for (message, total) in &career.guide.played {
+        manager.set_total(message, *total);
+    }
+    let (commands, source, group_db) = speech_sound::source();
+    group_db[0].store(level.to_bits(), Ordering::Relaxed);
+    let voice = GuideVoice {
+        root: root.to_owned(),
+        guide: Guide::load(root)?,
+        manager,
+        commands,
+        playing: 0.,
+        blocking: false,
+        stops: false,
+    };
+    Ok((voice, source))
+}
+
+impl GuideVoice {
+    /// A page opened: its speech state `id` says what it has to say. Whether
+    /// the career changed and needs saving.
+    pub(crate) fn open(&mut self, id: &str, cat: &Catalogue, career: &mut Career, moment: &Moment) -> bool {
+        self.leave();
+        let Some(state) = self.guide.state(id) else { return false };
+        (self.blocking, self.stops) = (state.blocking(), state.stops_on_exit());
+        if self.blocking {
+            // 0x57EFA0: a page that waits for its line starts it at once.
+            self.silence();
+        }
+        let before = career.guide.clone();
+        let boards = (career.leaderboards.best_driver, career.leaderboards.best_team);
+        let line = self.guide.line(id, cat, career, moment);
+        let queued = line.as_ref().is_some_and(|line| self.manager.post(line));
+        log_line!("guide_voice version=1 event=open state={id} line={} queued={queued}", line.as_deref().unwrap_or("none"));
+        before != career.guide || boards != (career.leaderboards.best_driver, career.leaderboards.best_team)
+    }
+
+    /// The page is left (0x57EF30).
+    pub(crate) fn leave(&mut self) {
+        if std::mem::take(&mut self.stops) {
+            self.silence();
+        }
+        self.blocking = false;
+    }
+
+    /// The open page waits for its introduction to end (0x57F010).
+    pub(crate) fn holds_page(&self) -> bool {
+        self.blocking && (self.manager.busy() || self.playing > 0.)
+    }
+
+    /// Stops the voice and forgets what is queued (0x470B60).
+    pub(crate) fn silence(&mut self) {
+        self.manager.silence();
+        self.playing = 0.;
+        let _ = self.commands.send(Command::Stop);
+    }
+
+    /// The play counts into the career, before it is saved; whether one rose.
+    pub(crate) fn store(&self, career: &mut Career) -> bool {
+        let played = self.manager.totals().map(|(message, n)| (message.to_string(), n)).collect();
+        std::mem::replace(&mut career.guide.played, played) != career.guide.played
+    }
+
+    fn frame(&mut self, delta: f32) {
+        self.playing = (self.playing - delta).max(0.);
+        let root = &self.root;
+        let exists = |line: &Line| grid_formats::game_fs::is_file(line.path(root, LANGUAGE));
+        let out = self.manager.frame(delta, &Params::default(), self.playing > 0., false, &exists);
+        if out.stop {
+            self.playing = 0.;
+            let _ = self.commands.send(Command::Stop);
+        }
+        let Some(line) = out.play else { return };
+        let path = line.path(root, LANGUAGE);
+        match grid_formats::game_fs::read(&path) {
+            Ok(bytes) => {
+                let samples: Arc<[i16]> = bytes.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
+                self.playing = samples.len() as f32 / LINE_RATE as f32;
+                let _ = self.commands.send(Command::Play(samples, false));
+                log_line!("guide_voice version=1 event=play message={} file={}/{}", line.message, line.folder, line.file);
+            }
+            Err(error) => warn!("speech line {}: {error}", path.display()),
+        }
+    }
+}
+
+fn play(mut voice: ResMut<GuideVoice>, time: Res<Time>, fade: Option<Res<crate::transition::Fade>>) {
+    // The screen ends: so does its voice [I].
+    if fade.is_some_and(|f| f.leaving()) {
+        if voice.playing > 0. || voice.manager.busy() {
+            voice.silence();
+        }
+        return;
+    }
+    voice.frame(time.delta_secs());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::audio::Decodable;
+    use std::time::Duration;
+
+    /// The whole path the player gets: the page, the system, the messages
+    /// and the decoder.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn a_page_is_heard_once_and_holds_until_its_line_has_ended() {
+        let root = PathBuf::from(std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT"));
+        let cat = Catalogue::load(&root).unwrap();
+        let mut career = Career::new();
+        let (voice, source) = voice(&root, 0., Some("M_46"), &career, 1).unwrap();
+        let mut decoder = source.decoder();
+        let mut app = App::new();
+        app.init_resource::<Time>().insert_resource(voice).add_systems(Update, play);
+        let rate = grid_tools::engine_audio::RATE as usize;
+        let mut step = |app: &mut App| {
+            app.world_mut().resource_mut::<Time>().advance_by(Duration::from_secs_f32(1. / 30.));
+            app.update();
+            (0..rate / 30 * 2).map(|_| decoder.next().unwrap().abs()).fold(0., f32::max)
+        };
+        let mut hear = |app: &mut App| {
+            let (mut loudest, mut frames) = (0f32, 0);
+            while frames < 5 || app.world().resource::<GuideVoice>().holds_page() {
+                loudest = loudest.max(step(app));
+                frames += 1;
+                assert!(frames < 30 * 60, "the page never opens");
+            }
+            (loudest, frames)
+        };
+        let open = |app: &mut App, career: &mut Career| {
+            app.world_mut().resource_mut::<GuideVoice>().open("speech_intro_driver_offers", &cat, career, &Moment::default())
+        };
+        open(&mut app, &mut career);
+        let (loudest, frames) = hear(&mut app);
+        assert!(loudest > 0.05 && frames > 30, "{loudest} after {frames} frames");
+        assert!(app.world().resource::<GuideVoice>().store(&mut career));
+        assert_eq!(career.guide.played.get("Driver_Offers_Intro"), Some(&1));
+        // The second visit opens at once and is silent.
+        open(&mut app, &mut career);
+        let (loudest, frames) = hear(&mut app);
+        assert!(loudest < 0.01 && frames == 5, "{loudest} after {frames} frames");
+        assert!(!app.world().resource::<GuideVoice>().store(&mut career));
+    }
+}

@@ -194,6 +194,10 @@ impl DriverAids {
         }
     }
 
+    pub(crate) fn values(&self) -> Assists {
+        self.values
+    }
+
     pub(crate) fn focused(&self) -> usize {
         self.row
     }

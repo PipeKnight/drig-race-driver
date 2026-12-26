@@ -206,6 +206,9 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1869](log/F1869.md) | 2026-12-26 | The career guide's voice: rules, play counts and save (part 1) |
+| [F1868](log/F1868.md) | 2026-12-25 | Career race options first race and test drive |
+| [F1867](log/F1867.md) | 2026-12-26 | Career Le Mans field, rivals and team mate |
 | [F1866](log/F1866.md) | 2026-12-26 | The FPS counter's GPU markers no longer stall the driver |
 | [F1865](log/F1865.md) | 2026-12-26 | Changed vertices are packed by attribute, and the per-system timer reaches all systems |
 | [F1864](log/F1864.md) | 2026-12-26 | Issue 102: the road shader skips dead lighting on every platform |
@@ -263,9 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1812](log/F1812.md) | 2026-12-25 | The phone's freezes came from the road's contact shadows: uniform buffer |
 | [F1811](log/F1811.md) | 2026-12-25 | Canopies come loose and off as in the original |
 | [F1810](log/F1810.md) | 2026-12-25 | A contact query without an answer drops only its pair |
-| [F1809](log/F1809.md) | 2026-12-25 | Lights, windows and spoiler follow the part they sit on; the wipers leave with the windscreen |
-| [F1808](log/F1808.md) | 2026-12-25 | Playable build of 6034317e7 |
-| [F1807](log/F1807.md) | 2026-12-25 | Playable build runs the app tests one process each |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

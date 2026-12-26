@@ -507,6 +507,20 @@ impl LiveryChoices {
     }
 }
 
+/// A `lemans_restrictions` row [D]: a rival of the Le Mans field met by a
+/// player in `player_vehicle_id` (`career::field::lemans_field`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeMansRival {
+    pub player_vehicle_id: i32,
+    /// The 24 Hours' field, else the Le Mans Series'.
+    pub lemans_24: bool,
+    pub driver_id: i32,
+    /// `entrant_vehicle_livery_id`: the car and its livery.
+    pub livery_id: i32,
+    /// The hired team mate takes this seat.
+    pub teammate_replace: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Catalogue {
     pub ranks: Vec<Rank>,
@@ -530,6 +544,11 @@ pub struct Catalogue {
     pub named_slots: Vec<NamedSlot>,
     /// `event_legend` rows by event id, table order [D].
     pub legends: BTreeMap<i32, Vec<EventLegend>>,
+    /// `lemans_restrictions` rows, table order [D].
+    pub lemans_rivals: Vec<LeMansRival>,
+    /// `vehicle_class.lemans_sort_order` by class id (LMP1 1, LMP2 2, GT1 3,
+    /// GT2 4) [D].
+    pub lemans_class_order: BTreeMap<i32, i32>,
     pub team_mates: Vec<TeamMate>,
     /// Hireable drivers in `driver` row order.
     pub hireable: Vec<Hireable>,
@@ -953,6 +972,22 @@ impl Catalogue {
                 .or_default()
                 .push(EventLegend { driver_id: int(&r, "driver_id")?, wins: int(&r, "event_wins")?.max(0) as u32 });
         }
+        let lemans_rivals = table(db, "lemans_restrictions")?
+            .rows()
+            .map(|r| {
+                Ok(LeMansRival {
+                    player_vehicle_id: int(&r, "player_vehicle_id")?,
+                    lemans_24: int(&r, "lemans_24")? != 0,
+                    driver_id: int(&r, "driver_id")?,
+                    livery_id: int(&r, "entrant_vehicle_livery_id")?,
+                    teammate_replace: int(&r, "teammate_replace")? != 0,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let lemans_class_order = table(db, "vehicle_class")?
+            .rows()
+            .filter_map(|r| Some((r.int("id")?, r.int("lemans_sort_order")?)))
+            .collect();
         let drivers = table(db, "driver")?;
         let mut team_mates = Vec::new();
         for r in table(db, "team_mate")?.rows() {
@@ -1055,6 +1090,8 @@ impl Catalogue {
             venues,
             named_slots,
             legends,
+            lemans_rivals,
+            lemans_class_order,
             team_mates,
             hireable,
             fee_ranges,

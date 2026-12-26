@@ -638,6 +638,24 @@ fn restart_race_resets_cars_damage_ai_timing_and_props() {
 /// ignored until the placement, the car lands at rest on the tracker line
 /// at its own trackpos (the race clock is past the early window), stays out
 /// of car-to-car collisions for the tail and then collides again.
+/// The R key restarts a race, but not one in the career's Pro Mode.
+#[test]
+#[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS"]
+fn the_restart_key_is_dead_in_pro_mode() {
+    big_stack(|| {
+        let mut app = race_app();
+        drive_to(&mut app, 300);
+        app.world_mut().resource_mut::<PauseMenu>().pro_mode = true;
+        tap(&mut app, KeyCode::KeyR);
+        assert!(app.world().resource::<Driving>().runtime.ticks >= 300);
+        // This harness does not expire the key's edge by itself.
+        keys(&mut app).clear_just_pressed(KeyCode::KeyR);
+        app.world_mut().resource_mut::<PauseMenu>().pro_mode = false;
+        tap(&mut app, KeyCode::KeyR);
+        assert!(app.world().resource::<Driving>().runtime.ticks < 300);
+    });
+}
+
 #[test]
 #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS"]
 fn pause_menu_reset_vehicle_runs_the_reset_job() {

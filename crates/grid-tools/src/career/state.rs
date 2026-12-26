@@ -92,9 +92,32 @@ pub struct OwnedCar {
     pub carry: super::carry::Carry,
 }
 
+/// The career's race options (`event_options`, ScreenPreEventOptions), which
+/// the original keeps in the profile as `difficulty`, `pro_mode` and
+/// `head_camera` [D 0x5945B0]: one choice for every event, last chosen first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RaceOptions {
+    /// Difficulty star level 0..5 (Basic .. Ninja).
+    pub star_level: usize,
+    /// No restarts and no Flashbacks.
+    pub pro_mode: bool,
+    /// Locked to the head camera.
+    pub head_camera: bool,
+}
+
+impl Default for RaceOptions {
+    fn default() -> Self {
+        Self { star_level: 1, pro_mode: false, head_camera: false }
+    }
+}
+
 /// The career's state between events.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Career {
+    /// The first race was finished (profile value `done_first_career_race`,
+    /// 0x4C7250 / 0x4C72C0) [V]: until then GRID World starts that race.
+    pub first_race_done: bool,
+    pub race_options: RaceOptions,
     /// Bank balance (main_career +0x15EC) [V].
     pub money: i64,
     /// Reputation per region: europe, united_states, japan, international,
@@ -173,6 +196,8 @@ pub struct Career {
     /// section 5). [AUTHORED] port addition: the original has no mods;
     /// without an entry the player races in the team livery.
     pub mod_liveries: BTreeMap<i32, usize>,
+    /// What the guide's voice remembers (docs/CAREER_GUIDE_SPEECH.md).
+    pub guide: super::guide::Memory,
 }
 
 /// What the leaderboard's Hire driver button does ([`Career::leaderboard_hire`]).
@@ -189,6 +214,8 @@ impl Career {
     /// money and no team and earns it with driver offers (0x674610) [V].
     pub fn new() -> Self {
         Self {
+            first_race_done: false,
+            race_options: RaceOptions::default(),
             money: 0,
             reputation: [0; 5],
             last_licence_region: None,
@@ -224,7 +251,19 @@ impl Career {
             layout_races: BTreeMap::new(),
             ebay: super::ebay::Ebay::new(),
             leaderboards: Default::default(),
+            guide: Default::default(),
         }
+    }
+
+    /// Anything earned or owned: a save from before the first race existed
+    /// in the port must not send its player back to it (AUTHORED).
+    pub(super) fn has_progress(&self) -> bool {
+        self.money != 0
+            || self.team_founded
+            || self.reputation.iter().any(|&r| r != 0)
+            || self.races_won + self.races_lost > 0
+            || !(self.cars.is_empty() && self.completed_offers.is_empty() && self.event_results.is_empty()
+                && self.layout_races.is_empty())
     }
 
     /// Counts one race driven on a layout (0x61017D) [V].
@@ -1171,6 +1210,7 @@ fn apply_event_outcome(
                 payout.unlocked_cars = career.unlock_all_cars(catalogue);
             }
         }
+        career.guide.finished(payout.position.or((!retired).then_some(1)));
         career.count_in_season(SeasonEntry::Event(event.id));
         career.season_earnings += payout.money();
         career.season_event_wins += u32::from(payout.position == Some(0));
@@ -1262,6 +1302,7 @@ fn apply_event_outcome(
             career.update_head_to_head(catalogue, tier.id);
         }
     }
+    career.guide.finished(payout.position);
     career.count_in_season(SeasonEntry::Event(event.id));
     career.add_reputation(catalogue, tier.region, payout.reputation());
     career.season_earnings += payout.money();
@@ -1311,6 +1352,7 @@ pub fn apply_driver_offer(
         payout.driver_offer_reputation = offer.objective_reputation_bonus;
     }
     career.add_reputation(catalogue, tier.region, payout.reputation());
+    career.guide.finished(races.last().and_then(|r| r.position(Entrant::Player)));
     career.completed_offers.insert(offer_id);
     career.count_in_season(SeasonEntry::DriverOffer(offer_id));
     career.season_earnings += payout.money();

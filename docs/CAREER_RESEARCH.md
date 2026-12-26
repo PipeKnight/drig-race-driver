@@ -368,8 +368,9 @@ The win and the unlock [V, 20 October 2026; research notes `H2H_REWARD.md`]:
 - **Objectives** (0x639820 / 0x66E3A0, evaluators 0x655960, 0x655A10, 0x655AC0, 0x655B60):
   - finishing place: finished and `pos ≤ objective_details − 1`;
   - finish: finished;
-  - the "no damage" variants also need the result's no-damage flag (+0x10). What sets that flag was
-    not traced.
+  - the "no damage" variants also need the result's damage flag (+0x10) clear. It is set when any damage icon of the HUD's
+    dial is lit as the results open: 0x583B00 → 0x670D00 → 0x650A30 → 0x640FD0 → 0x8EEF60, for the
+    player and the hired team mate only [D].
 - **Pay** (0x66DB80, 0x652010, 0x642570): per race and per slot, `money_reward × (2 in the major slot)
   × (player met + teammate met)`.
   - The teammate's car carries the same sponsors and earns for them too ("pays double" is the major
@@ -646,7 +647,7 @@ AUTHORED or [I] in the port:
 2. Answered in §14.1: tier availability (granted licences). Still open: the initial licence value
    (-1 or 0) and the "Licences" fact formula.
 3. The writer of event record +0x64 (head-to-head unlock); the `head_to_head_rewards` car branch.
-4. The no-damage flag threshold; 0x652200 (record +0x5C) in the event money.
+4. Answered in §5.1: the no-damage flag. Still open: 0x652200 (record +0x5C) in the event money.
 5. Driver-offer slot rotation after a failed offer; whether offer races also pay the event pot.
 6. Answered in §7: N, 0x62CEB0 and the update. Still open: the meaning of the 0.25 factor, the init trigger and
    the FUN_007f7d80 filter.
@@ -701,9 +702,13 @@ Static research (agent pass, `local/career/notes/DRAW_FIELD.md` with every addre
     same candidate rule and draw), each in the car's first livery whose file string contains `_hero`
     (0x62BD60).
   - [I] The port takes the first `primary_key` team, the same row in the shipped data.
-- **The player's car and livery in an own-team field** [I]: the player entry (0x664030) sets neither
-  vehicle nor livery; the setter was not traced. The port gives the player the car chosen on Select
-  Car, in the team livery (F798), a driver offer's livery, or a mod livery chosen for the model
+- **The player's car and livery in an own-team field** [V 0x649C60]: the player entry (0x664030) sets
+  neither vehicle nor livery. After the field of an own-team event is built, 0x676A80 calls 0x649C60,
+  which writes the career's one livery id (field manager +0x18) into the entries of kind 2 (player) and
+  kind 1 (hired team mate), +0x20, and paints the team livery on both when its file string ends in
+  `_user`. So **the team mate drives the player's car model**, whatever model the seat had. The step is
+  skipped for head-to-heads and driver offers. The port gives the player the car chosen on Select Car,
+  in the team livery (F798), a driver offer's livery, or a mod livery chosen for the model
   (docs/MODS.md section 5); the race profile carries it as `livery = N`.
 - **Race offers** (0x674020): the offer event's `event_driver` field. The player takes the offer's
   livery and overwrites the lowest-index car of `driver_offer.team_id` (key teams allowed). That
@@ -711,8 +716,26 @@ Static research (agent pass, `local/career/notes/DRAW_FIELD.md` with every addre
 - **Other formats:**
   - Test offers: the player alone.
   - Head-to-head: the rows plus the player.
-  - `use_lemans_selection` events and offers: `lemans_restrictions` rows for the player's vehicle
-    (0x663860).
+  - `use_lemans_selection` events and offers: the Le Mans field below.
+- **Le Mans field** [V 0x676A80 → 0x663860] (port: `career::field::lemans_field`):
+  - The player, then one car per `lemans_restrictions` row with the player's `player_vehicle_id` and the
+    race's `lemans_24`, in table order: `driver_id` in `entrant_vehicle_livery_id`. No draw, no car
+    limit, no legend substitution and no guest cars.
+  - Own-team event: with a hired team mate (0x649E60, 0x6494D0(0)) the row with `teammate_replace` gives
+    the mate its seat; 0x649C60 then puts the mate in the player's car. Without one the row's own driver races.
+    [D] Each of the 13 cars that can be bought for these events has one such row per kind.
+  - Driver offer: called with the offer's vehicle and livery. The row in that livery is left out (the
+    player drives the car), and the own team mate does not race. [D] In each of the 6 beat-rival
+    offers of these events the rival team has a car in the field.
+  - An own-team event compares the rows with the team's own livery instead. That is a `_user` livery,
+    which no row names [D], so none is left out.
+- **Le Mans grid** [V 0x5D7630 → 0x5BDCF0] (port: `career::field::lemans_grid`), for own-team events and
+  offers alike:
+  - The cars start in field order. Then n passes over the slots each swap a neighbouring pair when
+    `int(0, 10)` (0xA68410) is above 5.
+  - A stable bubble sort by `vehicle_class.lemans_sort_order` (car +0x2E58) follows.
+  - The player gets no slot of their own: `player_grid_position_base` of the pool row and the free
+    race's grid option (0x5BDF10) do not count. So the player starts anywhere within the class.
 - **Grid** (0x5C7D40):
   - the player's slot from the current layout's pool row (§RACE_RULES 5);
   - named drivers from `event_driver_grid_position` (same formula);

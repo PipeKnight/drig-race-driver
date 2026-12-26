@@ -350,8 +350,9 @@ pub fn label(action: Action) -> (&'static str, usize) {
 }
 
 /// The race's help line, with the player's own keys. An action without a key
-/// is left out; the mouse look and R cannot be changed.
-pub fn race_keys(map: Option<&ActionMap>) -> String {
+/// is left out; the mouse look and R cannot be changed. `restart`: the race
+/// may be restarted (not in Pro Mode).
+pub fn race_keys(map: Option<&ActionMap>, restart: bool) -> String {
     let named = |action: Action, what: &str| {
         let mut keys: Vec<String> = Vec::new();
         for binding in map.into_iter().flat_map(|map| map.of(action)) {
@@ -372,7 +373,7 @@ pub fn race_keys(map: Option<&ActionMap>) -> String {
         named(Action::LookBack, "look back"),
         Some("RMB: look around".into()),
         named(Action::Pause, "pause"),
-        Some("R: restart".into()),
+        restart.then(|| "R: restart".into()),
     ]
     .into_iter()
     .flatten()
@@ -591,12 +592,13 @@ mod tests {
         bind(Action::Pause, Source::Key(crate::input::ANDROID_BACK));
         // No key for the view.
         bind(Action::ChangeView, Source::PadButton(GamepadButton::Select));
-        assert_eq!(race_keys(Some(&map)), "H: handbrake | RMB: look around | Esc/P: pause | R: restart");
-        assert_eq!(race_keys(None), "RMB: look around | R: restart");
+        assert_eq!(race_keys(Some(&map), true), "H: handbrake | RMB: look around | Esc/P: pause | R: restart");
+        assert_eq!(race_keys(None, true), "RMB: look around | R: restart");
+        assert_eq!(race_keys(None, false), "RMB: look around");
 
         // The keys of a fresh install.
         assert_eq!(
-            race_keys(Some(&ActionMap::keyboard())),
+            race_keys(Some(&ActionMap::keyboard()), true),
             "Space: handbrake | C: view | End: look back | RMB: look around | Esc/P: pause | R: restart"
         );
         // No key the player can choose shows the program's own name for it.
@@ -604,7 +606,7 @@ mod tests {
             let Source::Key(code) = bound.source else { unreachable!("a key") };
             let mut map = ActionMap::default();
             map.bind(Action::Handbrake, bound.source, Calibration::default());
-            let help = race_keys(Some(&map));
+            let help = race_keys(Some(&map), true);
             let name = help.split(": handbrake").next().unwrap();
             assert!(help.contains(": handbrake") && !name.is_empty() && name.len() <= 12, "{code:?}: {help}");
             let raw = format!("{code:?}");

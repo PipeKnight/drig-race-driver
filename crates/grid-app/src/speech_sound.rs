@@ -24,14 +24,14 @@ use std::{
 
 const RATE: u32 = grid_tools::engine_audio::RATE;
 /// 0x42FFC0 plays a line with group 14, a PA line with 15 [I: Codriver and 3DSpeech].
-const CODRIVER: usize = 14;
+pub(crate) const CODRIVER: usize = 14;
 const PA: usize = 15;
 /// The installation's speech language [AUTHORED: the port has no language option].
-const LANGUAGE: &str = "en";
+pub(crate) const LANGUAGE: &str = "en";
 /// The manager's generator seed [AUTHORED: the original's state is not reproducible].
 const SEED: u32 = 5489;
 
-enum Command {
+pub(crate) enum Command {
     Play(Arc<[i16]>, bool),
     Stop,
 }
@@ -199,7 +199,10 @@ impl Decodable for SpeechSource {
 pub(crate) fn list_files(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let profile = crate::settings::load(args)?;
     let root = crate::game_root(profile.root.clone())?;
-    let names = audio_name(&profile).map(speech::player_name_lines).into_iter().flatten();
+    let names = audio_name(&profile)
+        .map(|name| speech::player_name_lines(name).into_iter().chain(speech::guide_name_lines(name)))
+        .into_iter()
+        .flatten();
     for line in Rules::load(&root)?.playable_lines().into_iter().chain(names) {
         let path = line.path(std::path::Path::new(""), LANGUAGE);
         if grid_formats::game_fs::is_file(root.join(&path)) {
@@ -233,13 +236,7 @@ pub(crate) fn install(
     track: Track,
 ) -> Result<(), String> {
     let rules = Arc::new(Rules::load(&root)?);
-    let (commands, receiver) = channel();
-    let group_db = Arc::new([AtomicU32::new(audio_mix::SILENT.to_bits()), AtomicU32::new(audio_mix::SILENT.to_bits())]);
-    let source = SpeechSource {
-        commands: std::sync::Mutex::new(Some(receiver)),
-        group_db: group_db.clone(),
-        playback: None,
-    };
+    let (commands, source, group_db) = source();
     let lines = rules.messages.iter().filter(|m| rules.events[m.event].on).count();
     let mut manager = Manager::new(rules, SEED);
     manager.set_ai_names(identities.entries.iter().map(|i| i.name_file.clone()).collect());
@@ -283,10 +280,22 @@ pub(crate) fn install(
     Ok(())
 }
 
+/// A voice of its own: its commands, the source to queue and the level of its two groups.
+pub(crate) fn source() -> (Sender<Command>, SpeechSource, Arc<[AtomicU32; 2]>) {
+    let (commands, receiver) = channel();
+    let group_db = Arc::new([AtomicU32::new(audio_mix::SILENT.to_bits()), AtomicU32::new(audio_mix::SILENT.to_bits())]);
+    let source = SpeechSource {
+        commands: std::sync::Mutex::new(Some(receiver)),
+        group_db: group_db.clone(),
+        playback: None,
+    };
+    (commands, source, group_db)
+}
+
 #[derive(Resource)]
 struct PendingSource(Vec<SpeechSource>);
 
-fn queue_source(app: &mut App, source: SpeechSource) {
+pub(crate) fn queue_source(app: &mut App, source: SpeechSource) {
     if let Some(mut pending) = app.world_mut().get_resource_mut::<PendingSource>() {
         pending.0.push(source);
     } else {

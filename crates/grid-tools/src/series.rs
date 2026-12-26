@@ -656,7 +656,32 @@ pub fn lemans_class(db: &Database, car: &Car) -> Result<LeMansClass, Box<dyn std
     })
 }
 
-/// The Le Mans Series grid (0x5BDF10 [V]): car indices in slot order.
+/// [`class_key`] of the player's car, then of each opponent.
+fn class_keys<'a>(
+    db: &Database,
+    player: &'a Car,
+    opponents: impl Iterator<Item = &'a Car>,
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    std::iter::once(player).chain(opponents).map(|c| class_key(db, c)).collect()
+}
+
+/// The race of a Le Mans field the caller built (`career::field::lemans_field`):
+/// the classes of its cars. Empty for another series.
+pub fn lemans_classes(
+    root: &std::path::Path,
+    name: &str,
+    player: &Car,
+    opponents: &[Car],
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    if name == "le_mans_series" || is_le_mans_24(name) {
+        class_keys(&crate::read_database(root)?, player, opponents.iter())
+    } else {
+        Ok(Vec::new())
+    }
+}
+
+/// The free race's Le Mans Series grid (0x5BDF10 [V]; a career race has
+/// `career::field::lemans_grid`): car indices in slot order.
 /// `keys[i]` is car i's class sort key; car 0 is the player. Each slot i
 /// swaps with slot `genrand() % n` (one draw per car, a naive shuffle), then
 /// a stable bubble sort by key (strict >), then the player moves to the
@@ -706,7 +731,8 @@ pub struct Event {
     /// Series, 0x5BDF10); `None` keeps the caller's grid position.
     pub player_slot: Option<usize>,
     /// Le Mans Series: each car's class name key ([`class_key`]), the player
-    /// first, then the opponents in grid order; empty otherwise.
+    /// first, then the opponents in grid order; empty otherwise, and when the
+    /// caller keeps its own cars ([`lemans_classes`]).
     pub classes: Vec<String>,
     pub seed: u32,
 }
@@ -755,7 +781,8 @@ impl Event {
             Some(car) => return Err(format!("{car} is not a {name} car").into()),
             None => series.cars[0].clone(),
         };
-        if name == "le_mans_series" || is_le_mans_24(name) {
+        let lemans = name == "le_mans_series" || is_le_mans_24(name);
+        if lemans && fill {
             // The whole recovered field and grid (0x663860, 0x5BDF10); the
             // pool's max_cars and the caller's opponent count do not apply.
             let field = build_lemans_field_for(&db, &player, is_le_mans_24(name))?;
@@ -773,10 +800,7 @@ impl Event {
                 .map(|&c| field[c].clone())
                 .collect();
             Self::check_raceable(&player, &opponents)?;
-            let classes = std::iter::once(&player)
-                .chain(opponents.iter().map(|e| &e.car))
-                .map(|c| class_key(&db, c))
-                .collect::<Result<Vec<_>, _>>()?;
+            let classes = class_keys(&db, &player, opponents.iter().map(|e| &e.car))?;
             return Ok(Self {
                 series: name.into(),
                 layout,
@@ -788,9 +812,10 @@ impl Event {
                 seed,
             });
         }
-        let opponent_count = opponents
-            .unwrap_or(layout.max_cars - 1)
-            .min(layout.max_cars - 1);
+        // A Le Mans field has no car limit (0x663860); a career race brings
+        // its own (`career::field::lemans_field`).
+        let limit = if lemans { usize::MAX } else { layout.max_cars - 1 };
+        let opponent_count = opponents.unwrap_or(layout.max_cars - 1).min(limit);
         let opponents = if fill {
             let field = build_field(&db, name, layout.max_cars, &player, seed)?;
             let mut rest: Vec<Entry> = field

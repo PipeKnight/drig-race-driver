@@ -40,6 +40,10 @@ use std::{fmt, path::Path};
 pub struct Settings {
     /// AI difficulty 0..1 for the parameter mappings (live Normal 0.606).
     pub difficulty: f32,
+    /// The difficulty's star level where the ratio alone does not tell it: a
+    /// career rank has its own `difficulty.ai_ratio` row per level (rank 4
+    /// Basic is 0.575, nearer to rank 2's Normal). `None`: the nearest level.
+    pub star: Option<usize>,
     /// catchup.xml `user` config name, `None` = off.
     pub catch_up: Option<String>,
     /// Choreographer manager (conveyor, race-start factors, grip assist,
@@ -60,11 +64,11 @@ pub const DEFAULT_CATCH_UP: &str = "rd_2_star";
 /// Normal is level 1, so `rd_2_star`
 /// (docs/AI_CHOREOGRAPHER_PORT.md §1).
 pub fn race_day_catch_up(difficulty: f32, touge: bool) -> String {
-    format!(
-        "rd_{}_star{}",
-        crate::flashback::star_level(difficulty) + 1,
-        if touge { "_touge" } else { "" }
-    )
+    race_day_config(crate::flashback::star_level(difficulty), touge)
+}
+
+fn race_day_config(level: usize, touge: bool) -> String {
+    format!("rd_{}_star{}", level + 1, if touge { "_touge" } else { "" })
 }
 
 /// The catch-up config of a career head-to-head (0x5D5530, game mode 0 with
@@ -72,16 +76,18 @@ pub fn race_day_catch_up(difficulty: f32, touge: bool) -> String {
 /// `_touge` suffix. Every other career event selects `gw_%d_star[_touge]`,
 /// whose configs are the same as `rd_%d_star[_touge]` in the data.
 pub fn head_to_head_catch_up(difficulty: f32) -> String {
-    format!(
-        "gw_{}_star_h2h",
-        crate::flashback::star_level(difficulty) + 1
-    )
+    head_to_head_config(crate::flashback::star_level(difficulty))
+}
+
+fn head_to_head_config(level: usize) -> String {
+    format!("gw_{}_star_h2h", level + 1)
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             difficulty: NORMAL_DIFFICULTY,
+            star: None,
             catch_up: Some(race_day_catch_up(NORMAL_DIFFICULTY, false)),
             choreographer: true,
             mistakes: true,
@@ -96,7 +102,7 @@ impl Settings {
     pub fn parse(spec: &str) -> Result<Self, String> {
         let mut out = Self::default();
         // `on`, `touge` and `h2h` follow the final difficulty.
-        let mut auto: Option<fn(f32) -> String> = Some(|d| race_day_catch_up(d, false));
+        let mut auto: Option<fn(usize) -> String> = Some(|level| race_day_config(level, false));
         for item in spec
             .lines()
             .map(|l| {
@@ -129,20 +135,29 @@ impl Settings {
                             .ok_or("AI difficulty must be 0..1 or normal")?,
                     }
                 }
+                "star" => {
+                    out.star = Some(
+                        value
+                            .parse()
+                            .ok()
+                            .filter(|s: &usize| *s < crate::flashback::AI_RATIOS.len())
+                            .ok_or("AI star must be 0..5")?,
+                    )
+                }
                 "catchup" => {
                     auto = None;
                     out.catch_up = match value {
                         "off" | "none" | "false" | "0" => None,
                         "on" | "true" | "1" => {
-                            auto = Some(|d| race_day_catch_up(d, false));
+                            auto = Some(|level| race_day_config(level, false));
                             None
                         }
                         "touge" => {
-                            auto = Some(|d| race_day_catch_up(d, true));
+                            auto = Some(|level| race_day_config(level, true));
                             None
                         }
                         "h2h" => {
-                            auto = Some(head_to_head_catch_up);
+                            auto = Some(head_to_head_config);
                             None
                         }
                         name if !name.is_empty()
@@ -159,9 +174,20 @@ impl Settings {
             }
         }
         if let Some(config) = auto {
-            out.catch_up = Some(config(out.difficulty));
+            out.catch_up = Some(config(out.star_level()));
         }
         Ok(out)
+    }
+
+    /// The difficulty's star level 0..5.
+    pub fn star_level(&self) -> usize {
+        self.star.unwrap_or_else(|| crate::flashback::star_level(self.difficulty))
+    }
+
+    /// The ratio whose nearest level is [`Self::star_level`], for the rules
+    /// that read the level from a ratio (drift and sector virtual races).
+    pub fn level_ratio(&self) -> f32 {
+        self.star.map_or(self.difficulty, |s| crate::flashback::AI_RATIOS[s])
     }
 }
 
@@ -175,7 +201,8 @@ impl fmt::Display for Settings {
             self.catch_up.as_deref().unwrap_or("off"),
             on(self.choreographer),
             on(self.mistakes)
-        )
+        )?;
+        self.star.map_or(Ok(()), |s| write!(f, ",star={s}"))
     }
 }
 

@@ -181,8 +181,9 @@ car, badge and time. Only the timed event scales the race clock.
 
 0x663860 takes the `lemans_24` value to match: free race `Le_Mans` passes 1
 (0x677009), `le_mans_series` 0 (0x677040), career events with
-`use_lemans_selection` the career +0x50 byte. Both use the class-sorted grid
-0x5BDF10. DBR9 24 h field [D]: 16 cars (dbr ×4, 911 ×3, c6r ×2, two Audi R10
+`use_lemans_selection` the career +0x50 byte. The free races use the
+class-sorted grid 0x5BDF10, the career its own 0x5BDCF0
+(CAREER_RESEARCH.md section 12.2). DBR9 24 h field [D]: 16 cars (dbr ×4, 911 ×3, c6r ×2, two Audi R10
 LMP1s, four Courage C65 LMP2s, lam); Spyker 17.
 
 ### 2.6 Port

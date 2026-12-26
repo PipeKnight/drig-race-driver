@@ -4,6 +4,7 @@ pub mod carry;
 pub mod data;
 pub mod ebay;
 pub mod field;
+pub mod guide;
 pub mod intro;
 pub mod leaderboard;
 pub mod rules;
@@ -13,6 +14,7 @@ pub mod state;
 pub use data::{Catalogue, Event, LiveryChoices, Region};
 pub use rules::{Classified, Entrant, Flashbacks, RaceResult, RaceSettings};
 pub use state::{
+    RaceOptions,
     Career, LeaderboardHire, Payout, SeasonEntry, SeasonState, SeasonTotals, SponsorPay, TeamLivery, apply_driver_offer,
     apply_event, apply_event_in_classes, apply_retired_event,
 };
@@ -661,6 +663,7 @@ mod tests {
         assert_eq!(f.len(), 12);
         let mate = f.iter().find(|x| x.entrant == Entrant::TeamMate).unwrap();
         assert_eq!(mate.team_id, f[0].team_id);
+        assert_eq!(mate.livery_id, 999, "in the player's model and livery");
         let legend_or_overwritten = f.iter().any(|x| x.driver_id == Some(50)) || f[0].team_id == 102;
         assert!(legend_or_overwritten);
         assert!(f.iter().filter(|x| x.driver_id == Some(3)).count() == 1, "only as the team mate");
@@ -1111,6 +1114,75 @@ mod tests {
             let g = field::grid(&cat, &f, Some(39), 14, 2, &mut rng);
             assert!(g.iter().position(|&k| k == i).unwrap() < 3);
         }
+    }
+
+    /// The Le Mans fields (0x663860) of every selection event, for each of its
+    /// cars: named rivals of several classes, the team mate in the flagged
+    /// seat, the grid sorted by class.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn le_mans_fields_follow_the_restriction_rows() {
+        let cat = catalogue();
+        let mut alone = Career::new();
+        alone.team_founded = true;
+        let mut paired = alone.clone();
+        paired.team_mate = Some(state::HiredTeamMate { driver_id: 9, winnings_percentage: 20 });
+        let mut events = 0;
+        for event in cat.events.values().filter(|e| e.use_lemans_selection) {
+            events += 1;
+            assert_eq!(field::is_lemans_24(&cat, event), (13..=16).contains(&event.id), "event {}", event.id);
+            // The second DBR9 (54) cannot be bought.
+            for &vehicle_id in event.vehicles.iter().filter(|&v| cat.vehicles[v].purchasable) {
+                assert!(cat.vehicles[&vehicle_id].can_enter_le_mans, "event {} vehicle {vehicle_id}", event.id);
+                let own = field::LeMansCar::own(&cat, vehicle_id);
+                assert!(cat.liveries[&own.livery_id].1.ends_with("_user"), "vehicle {vehicle_id}");
+                let entry = field::Entry::Event(event.id);
+                let f = field::lemans_field(&cat, &alone, entry, own);
+                assert!((13..=17).contains(&f.len()), "event {} vehicle {vehicle_id}: {} cars", event.id, f.len());
+                assert_eq!((f[0].entrant, f[0].livery_id), (Entrant::Player, own.livery_id));
+                for c in &f[1..] {
+                    let d = &cat.drivers[&c.driver_id.unwrap()];
+                    assert!(!d.surname.is_empty() && c.team_id == d.team_id && cat.liveries.contains_key(&c.livery_id));
+                }
+                // The team mate takes one rival's seat in the player's model.
+                let g = field::lemans_field(&cat, &paired, entry, own);
+                assert_eq!(g.len(), f.len());
+                let changed: Vec<usize> = (0..f.len()).filter(|&i| f[i] != g[i]).collect();
+                assert_eq!(changed.len(), 1, "event {} vehicle {vehicle_id}", event.id);
+                let mate = &g[changed[0]];
+                assert_eq!((mate.entrant, mate.driver_id, mate.livery_id), (Entrant::TeamMate, Some(9), own.livery_id));
+                // The grid: classes in order, the player anywhere in theirs.
+                let keys = field::lemans_keys(&cat, &g);
+                assert!(keys.iter().all(|k| (1..=4).contains(k)), "{keys:?}");
+                assert!(keys.iter().any(|k| *k != keys[0]), "several classes");
+                let mut slots = std::collections::BTreeSet::new();
+                for seed in 0..40 {
+                    let grid = field::lemans_grid(&keys, &mut crate::series::Mt::new(seed));
+                    assert!(grid.windows(2).all(|w| keys[w[0]] <= keys[w[1]]));
+                    let mut seen = grid.clone();
+                    seen.sort_unstable();
+                    assert_eq!(seen, (0..g.len()).collect::<Vec<_>>());
+                    slots.insert(grid.iter().position(|&i| i == 0).unwrap());
+                }
+                assert!(slots.len() > 1, "event {} vehicle {vehicle_id}: always slot {slots:?}", event.id);
+            }
+        }
+        assert_eq!(events, 8);
+        // The driver offers of these events: nobody else in the offer's
+        // livery, no own team mate, and a rival team that is on the grid.
+        let mut offers = 0;
+        for o in cat.driver_offers.values().filter(|o| cat.event(o.event_id).is_some_and(|e| e.use_lemans_selection)) {
+            offers += 1;
+            let own = field::LeMansCar { vehicle_id: 0, livery_id: 0 };
+            let f = field::lemans_field(&cat, &paired, field::Entry::Offer(o.id), own);
+            assert!(f.len() >= 13, "offer {}: {} cars", o.id, f.len());
+            assert_eq!(f.iter().filter(|c| c.livery_id == o.vehicle_livery_id).count(), 1, "offer {}", o.id);
+            assert!(f.iter().all(|c| c.entrant != Entrant::TeamMate));
+            if o.objective == OfferObjective::BeatRival {
+                assert!(f.iter().any(|c| c.team_id == o.objective_team_id), "offer {}: no rival", o.id);
+            }
+        }
+        assert_eq!(offers, 21);
     }
 
     #[test]

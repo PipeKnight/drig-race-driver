@@ -549,7 +549,8 @@ uniformly drawn entry. No opponent-count option exists on this path.
 `grid_order` "random" is never read. [V] 0x5BE470 and 0x5C2AC0 (RACE_RULES_RESEARCH §5) belong to
 the **career** grid (0x5C7D40): there the remaining AI cars sort by
 `n − 1 − trunc((n − 1) · clamp(skill + U(−0.2, 0.2), 0, 1))` (ranked by 0x5B6340), and 0x5BDF10
-(Le Mans series) shuffles, sorts and places the player in their class group.
+(the free race's Le Mans series) shuffles, sorts and places the player in their class group. A career
+Le Mans race has its own grid, 0x5BDCF0 (CAREER_RESEARCH.md section 12.2).
 
 Data worked through [D]: Touring keeps vehicles 9 (BMW) and 10 (Lacetti); 55 and 58 do not count
 towards achievements and have no eligible livery. A 12-car field is BMW ×3 (bmw_00, bmw_02, bmw_03),

@@ -6,7 +6,7 @@
 # GRID_CAREER_AUTO picks GRID World there after 3 s. -Entry career starts
 # with --career (GRID World is still entered from the main menu; the
 # processes front end and -PagesOnly always use it). GRID_CAREER_AUTO=offer
-# then walks GRID World -> Driver Offers -> the first offer -> take it,
+# then walks GRID World -> Driver Offers -> the first offer -> Race Options -> Go To Race,
 # GRID_AUTOPILOT drives the race, GRID_RESULTS_CONTINUE leaves the results,
 # and the screen that comes back pages through the rewards and quits.
 # -FrontEnd host (default) checks screens attached to one window; processes
@@ -76,6 +76,7 @@ $pages = @(
     @('screen fades in', 'reason=screen_open'),
     @('driver offers page', 'drive_career version=1 event=page page=driveroffers'),
     @('offer details page', 'drive_career version=1 event=page page=offerdetails'),
+    @('race options page', 'drive_career version=1 event=page page=race_options'),
     @('offer taken', 'drive_career version=1 event=offer_taken '),
     @('screen fades out', 'reason=career_go')
 )

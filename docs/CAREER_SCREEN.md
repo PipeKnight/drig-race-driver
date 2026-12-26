@@ -96,8 +96,8 @@ The standings and sponsor lines are computed before the event is paid (`apply_ev
    - A team mate who is one of the event's drivers gives that seat to an `event_legend` driver.
    - AUTHORED: an AI car whose model the port cannot race drives the player's model in livery 0.
    - Ravenwest guest cars (F1134, CAREER_RESEARCH §12.2): once a rank has a finished event, the drivers of the first `primary_key` team take over a team's cars in `_hero` liveries until an event with them in the field is finished.
-   - Not ported: Le Mans selection fields. In the original a Le Mans field (0x663860) gives every AI car its `lemans_restrictions.driver_id`, so the team-sum rule of F793 applies to it too [D static]; the port does not build these fields (`career::field`), so this has not been checked in a run (F1000; L12 of [LEFTOVER_AUDIT_2026-12-02.md](LEFTOVER_AUDIT_2026-12-02.md)).
-   - The AI is the free race's: `difficulty 0.606` (Normal) and `catchup = on` (F439), except that an own head-to-head event writes `catchup = h2h`. An own event also writes `[game] career_event`: with `opponent_drivers` and `teammate` it gives Ravenwest and a hired team mate in his favourite discipline their higher difficulty (AI_CHOREOGRAPHER_PORT.md §2.1, F1718).
+   - A Le Mans selection event has its own field and grid ("Le Mans selection events" below).
+   - The AI races at the chosen difficulty ("Race options, first race and test drive" below) with `catchup = on` (F439), except that an own head-to-head event writes `catchup = h2h`. An own event also writes `[game] career_event`: with `opponent_drivers` and `teammate` it gives Ravenwest and a hired team mate in his favourite discipline their higher difficulty (AI_CHOREOGRAPHER_PORT.md §2.1, F1718).
 3. **Grid** (F474, [V 0x5C7D40]): `career::field::grid` per race.
    - The player's slot from the race's pool row (`player_grid_position_base/range`).
    - Named drivers from `event_driver_grid_position`.
@@ -106,7 +106,7 @@ The standings and sponsor lines are computed before the event is paid (`apply_ev
 4. **Race profile** `<data dir>/career-race.ini`: `route`, `car`, then the opponents in grid order (they take the free slots in car order):
    - `opponent_cars`, plus the new keys `opponent_liveries` (package index per car) and `opponent_names` (the drivers' names on the HUD and results);
    - `laps`, `opponents` (field − 1), `grid_position`, the AI and `[private]` sections.
-   - The race opens with its usual Race Options front end (Driver Aids). The two new keys apply only when present, so other profiles are unchanged.
+   - The two new keys apply only when present, so other profiles are unchanged.
 5. **Result**: when the race leaves to the menu (results Continue or Exit, Retire, Retire from Race), `career_screen::write_result` (Bevy `Last`, on the BACK_TO_MENU exit) writes `<data dir>/career-race.result`:
    - the classification in `post_race::table` order;
    - the player's driver aids at the end of the race.
@@ -117,8 +117,8 @@ The standings and sponsor lines are computed before the event is paid (`apply_ev
 
 Mapping to `career` types:
 - `RaceResult`: car 0 is `Entrant::Player`. AI car k is `Entrant::Ai { driver: k, team: k }`: each AI car is its own team (AUTHORED; the career field's drivers and teams are not traced), so the Team Win Bonus is paid when the player leads the event standings.
-- A car that is out (retired, wrecked, stopped, disqualified) is classified at its place with `finished = false`. `undamaged` is false only for a wrecked car (AUTHORED; the original's no-damage flag is not traced).
-- `RaceSettings`: traction control on unless Off, steering assist = Stability Control, braking assist on unless Off, manual gears = manual gearbox (25 % and 50 % count as on). The star level is the race difficulty's: the level whose `ai_ratio` is nearest 0.606 (`flashback::star_level`, as F439's catch-up), which is Normal, level 1. Its `rep_bonus_factor` is −0.1 [D], so F has −10 points (AUTHORED: the career's own difficulty choice is not ported). No head camera, no pro mode: neither exists in the port.
+- A car that is out (retired, wrecked, stopped, disqualified) is classified at its place with `finished = false`. `undamaged` is false when any damage icon of the HUD's dial is lit at the end of the race [D]: the result's flag +0x10 is the driver record's +0x1A8, which 0x650A30 sets from 0x640FD0 → 0x8EEF60 (docs/MECHANICAL_DAMAGE.md §4) when the results open (StatePostRace, 0x583B00). The original asks only for the player and the hired team mate (record +0x1C 2 and 1); any other driver counts as undamaged and has no such goal. A wreck is a separate line of the result (`wrecked`).
+- `RaceSettings`: traction control on unless Off, steering assist = Stability Control, braking assist on unless Off, manual gears = manual gearbox (25 % and 50 % count as on). The star level, Pro Mode and head camera are the player's choice on Race Options. Normal, level 1, has a `rep_bonus_factor` of −0.1 [D], so F has −10 points at that level.
 
 ## New career and driver offers (Arc 1, F464)
 
@@ -135,15 +135,15 @@ Driver offers on the home page, after the open events:
   - its one `driver_offer_track` race is a lap race on a surveyed layout.
   - Others are not listed. On F463's main a new career has four: 2 (Lacetti, Washington), 15 (Porsche 911 at Jarama, finish 3rd or better), 16 (BMW 320si time trial at the Nürburgring) and 25 (350Z, Yokohama, beat a rival team).
 - **Row text:** "Race/Test for TEAM: EVENT - OBJECTIVE (fee, bonus) [car]". The team and event names are `db_*` language strings when present. The objective is in English (AUTHORED wording after `db_race_offer_*`).
-- **Race offers:** since F474 the offer event's `event_driver` field [V 0x674020]. The player takes the lowest-index car of `driver_offer.team_id`, in the offer's livery; that team's other cars are AI team mates; the own team mate does not race. The grid slot comes from `driver_offer_track` `player_grid_position_base/range`. An offer of a Le Mans selection event (e.g. 15, lms_gt2) keeps the F464 field of the event's raceable cars (AUTHORED; `lemans_restrictions` not ported).
+- **Race offers:** since F474 the offer event's `event_driver` field [V 0x674020]. The player takes the lowest-index car of `driver_offer.team_id`, in the offer's livery; that team's other cars are AI team mates; the own team mate does not race. The grid slot comes from `driver_offer_track` `player_grid_position_base/range`. An offer of a Le Mans selection event (e.g. 15, lms_gt2) has the Le Mans field of the offer's car.
 - **Test offers** (time trial, speed test): the port's Time Trial (no opponents) on the layout. AUTHORED: the original's test session is a separate mode.
 - **Objective** (`rules::offer_objective_met`, [V] objective classes):
   - finishing place, including Le Mans: `place ≤ objective`;
-  - no damage: finished and not wrecked (AUTHORED damage rule, as for sponsors);
-  - beat rival: every car of `objective_team_id` must finish behind (the field's teams since F474); AUTHORED only in the Le Mans selection fallback, where AI cars 1 and 2 drive for the rival team (`RIVAL_CARS`);
+  - no damage: finished without a lit damage icon (as for sponsors);
+  - beat rival: every car of `objective_team_id` must finish behind (the field's teams since F474);
   - time trial: the player's best lap below `target_time_secs[star level]`;
   - speed test: the top speed at least `target_speed_mph[star level]`. AUTHORED: sampled once per frame from the player's velocity (`TopSpeed`).
-  - The star level is the race difficulty's (Normal = 1).
+  - The star level is the chosen difficulty's.
 - **Pay** (`career::apply_driver_offer`) [V 0x674940, 0x652270]:
   - race offers pay the appearance fee `per_race_wage × races` (each offer has one race [D]);
   - with the objective met, `objective_money_bonus` and `objective_reputation_bonus` to the offer tier's region;
@@ -152,6 +152,82 @@ Driver offers on the home page, after the open events:
 - **Files:** the event file has an `offer ID` line, and `best`/`top` lines after the race. The race result file adds `best SECONDS` and `top MPH`.
 
 AUTHORED: an event's car is lent to the player. Buying a car (`Career::buy_car`) has no screen yet, and the `bos` is not an entry car of any raceable rookie event.
+
+## Race options, first race and test drive ([F1868](../log/F1868.md))
+
+### What the original does
+
+Sources: `system/flow.bin` and `states.bin` (screen ids below), the database, and static reads of the
+unpacked executable.
+
+**Race Options** (`event_options`, ScreenPreEventOptions [D]).
+- It opens before every own event, driver offer (`do_event_options`), head-to-head
+  (`h2h_event_options`, without the reputation figure) and Le Mans entry (`event_options_lm`), after
+  the car is chosen. It does not open again between the races of one event.
+- Rows on show: Difficulty, Pro Mode, Locked to Head Camera, Driver Assists, Go To Race (the default).
+  Grid Position and Realistic Damage exist on the page but are hidden (`visible=false`).
+- The choices are profile values (`difficulty`, `pro_mode`, `head_camera`), so the next event opens
+  with the last ones.
+- Difficulty: Basic to Extreme, and Ninja once the final head-to-head is won. `ai_ratio` comes from the
+  `difficulty` row of the event tier's rank and the star level: Normal is 0.575, 0.606, 0.642 and 0.675
+  from rank 1 to rank 4 [D].
+- The final head-to-head holds its difficulty (`IBDisableDifficultyInFinalHeadToHead`;
+  `StateH2HSetupEventOptions difficulty=4`) [D]. [I] The held level is that 4, Extreme.
+- Pro Mode counts in game mode 0 only (0x4CAD50) [D]. It leaves no Flashbacks and pays the whole
+  Flashback Bonus (FLASHBACK.md), hides `restart` and `exit_confirm` (Quit to Garage) in the pause menu
+  (0x54C870), `restart` on the wreck screen (0x54F3C0) and the Exit pill of the results (0x54DD70). The port's own
+  restart key R does nothing in Pro Mode.
+- Reputation: +20 % for Pro Mode, +10 % for the head camera, and the row's `rep_bonus_factor`
+  (CAREER_RESEARCH.md §3.2).
+
+**First race**, "Licence Qualifier".
+- The main menu's career button asks `is_first_career_race` (0x57B660 → 0x4C7250). Until
+  `done_first_career_race` is set, 0x4C72A0 sets game mode 6 and clears the retired flag (+0x28E0), and
+  the flow goes straight to the race: no options page and no introduction of the cars [D].
+- Class of mode 6: constructor 0x63F9D0, vtable 0xCE91C8. Start 0x6467E0 takes the layout from the
+  event's `event_track_pool` row; 0x65F950 builds the field: `vehicle_livery` `vip_hero` for the player,
+  then one car per `event_driver` row in that row's livery; laps 0x65FBF0 [D].
+- Data: event 82 `first_race_event`, tier 43 (rank 1), San Francisco Grand Prix (`usa/san_fran`
+  Route_0), one lap, grid position 5 of 10, nine named drivers, no prize money and no reputation pot.
+- The difficulty is Normal whatever the profile holds (0x57FF90) [D].
+- StatePostRaceExit::enter (0x584AF0, at 0x584D5E → 0x4C72C0) sets `done_first_career_race` unless the
+  player retired (StateRetireRace::enter 0x585E00 sets the flag). After retiring the flow returns to
+  the main menu (0x57BBC0) and the race starts again next time [D].
+- Pause menu `pause_mainmenu_intro_race`: the career's without Sponsor Objectives. Wreck screen
+  `intro_terminal_damage`: Restart and Replay only [D].
+- The main menu's subtitle reads "Begin your career" until then (0x5000A0).
+
+**Test Drive** (`select_track`, ScreenTestTrackSelect) from the car page (`view_vehicle_buttons`):
+Track Region, Track Select, Track Type, Ghost Car, Track Leaderboard, Driver Assists, Continue, with the
+personal best and the world record of the layout. It runs in game mode 4 (constructor 0x666150, event 80
+`testdrive`): alone, without Flashbacks, with the pause menu `pause_mainmenu_test_drive` [D].
+
+### The port
+
+`career_screen/options.rs`.
+- **Pages.** `Page::Options`, `Page::Aids` and `Page::TestTrack` are lists of the career screen like
+  the others. Choosing a car or accepting an offer opens Race Options. Driver Assists are the ones Race
+  Day edits, saved in `settings.ini`.
+- **Save.** `first_race_done` and `race_options STAR PRO HEAD`. A save without the first key is past its
+  first race when it has earned, owned or driven anything (AUTHORED).
+- **Race profile.** `[game] career_mode` (`event`, `first_race`, `test_drive`), `career_rank`,
+  `career_star`, `career_pro_mode`, `career_head_camera`, and `[ai] difficulty` with the rank's own
+  ratio plus `[ai] star`. The star is named because the ratio does not tell it at rank 4: Basic is
+  0.575 there, nearer to rank 2's Normal. The race no longer opens on its own options panel.
+- **Race.** `Rules::flashbacks` sets the Flashbacks, `Cameras::lock_head_cam` holds the view (a car
+  without a head camera keeps its views), and the result file reports the real settings, so the payout
+  counts them.
+- **First race.** Its result is not paid; `end_first_race` sets the flag when the player finished. The
+  engineer speaks the `IntroRace` lines.
+- **Test Drive.** The race gets no `--career-result`, so it cannot touch an event in progress, and the
+  player returns to the car's page. The car wears its livery, dirt and dents. The layouts are every
+  circuit of the three regions (AUTHORED: the original's track list was not traced).
+
+Not in the port: the film before the first race (row 741), the garage presentation after it (row
+772), the ghost car (row 62), and the times and leaderboard on the track
+page (row 773).
+
+Diagnostics: `GRID_CAREER_AUTO=first` starts the first race; the other values skip it.
 
 ## Points, standings and bank lines (F475)
 
@@ -195,13 +271,14 @@ AUTHORED: an event's car is lent to the player. Buying a car (`Career::buy_car`)
 
 ## Le Mans selection events (F507)
 
-- `use_lemans_selection` events are offered: the Le Mans Series (31, 35, 50, 51) and, while Le Mans is pending, the Le Mans 24 Hours (13–16, time-limited, 720 s). `lemans_series` picks the field: the 24 Hours rows (`lemans_24` = 1) for `le_mans`-region tiers, else the Le Mans Series rows [I: the original passes the career +0x50 byte to 0x663860].
-- `lemans_plan` builds the field with `series::Event::prepare_on_grid` (0x663860 field, 0x5BDF10 class-sorted grid) once per race, with seed + race index (AUTHORED; the original seeds from the clock). The event's field is the player and the first race's cars ("Car N", AUTHORED names); later races map their grid onto it by model and livery. No team mate drives in these fields (AUTHORED: the series field has no entry for one).
-- The race profile (`lemans_profile`) names the series and the seed (`[game] series`, `series_seed`) and the AI names, so grid-app rebuilds the same field with its classes, the results' Class column and, for the 24 Hours, the time limit (docs/LE_MANS.md). The event file keeps `lemans SERIES SEED`.
-- The player's car: the offer's car if its series field builds on every drawn layout, else the first event car that does (AUTHORED; the original lets the player pick an eligible owned car).
+- `use_lemans_selection` events are offered: the Le Mans Series (31, 35, 50, 51) and, while Le Mans is pending, the Le Mans 24 Hours (13–16, time-limited, 720 s). `lemans_series` picks the field: the 24 Hours rows (`lemans_24` = 1) for `le_mans`-region tiers, else the Le Mans Series rows (`career::field::is_lemans_24`) [I: the original passes the career +0x50 byte to 0x663860].
+- The field and the grids (`career::field::lemans_field`, `lemans_grid`; CAREER_RESEARCH.md §12.2) [V 0x663860, 0x5BDCF0]: the player and the `lemans_restrictions` rows of the player's car, each rival with name, team and livery. The hired team mate takes the seat of the row marked `teammate_replace` in an own-team event, in the player's car model. Each race of the event draws its own grid: sorted by class, the player anywhere in theirs.
+- Before (until F1867) the career used the free race's field and grid: rivals were "Car N", nobody drove for the own team, and the player always started at the front of the class.
+- The race profile is the ordinary field profile plus `[game] series`. The series gives the race its classes, the results' Class column and, for the 24 Hours, the time limit (docs/LE_MANS.md); the cars, liveries, names and the grid come from the profile. The event file keeps `lemans SERIES`; an older file's seed is read over.
+- The player's car: any car of the event the team owns, or the driver offer's car.
 - Payout by class position (routine B for 13–16, routine A with class positions for the Series) with each car's model class.
-- Shipped data (test `le_mans_selection_events_build_their_fields`): every one of the eight events builds a multi-class field of 15–17 cars (13 spk, 14 sal, 15 b05, 16 lc7 at Le Mans route_0; 31 spk, 35 c5r, 50 c65, 51 lc7 on 3–4 European layouts).
-- In the app (F507, unattended, muted): event 31 in the Spyker. Each race rebuilt the career's 16-car grid from the profile's seed (player slot 10), and the results showed the Class column (LMP1, LMP2, GT1, GT2).
+- Shipped data (test `le_mans_selection_events_build_their_fields`): every one of the eight events builds its field for each of its cars, 13 to 17 cars of several classes.
+- In the app (F507, unattended, muted; with the older field): event 31 in the Spyker. Each race rebuilt the career's 16-car grid from the profile's seed (player slot 10), and the results showed the Class column (LMP1, LMP2, GT1, GT2).
   - The player finished 5th and 9th overall, then wrecked on lap 1 of race 3.
   - With 17 points against 13 for the best other GT2 car, the payout was class position 1: prize 150,000, the class team win 150,000, and a Flashback Bonus of 24,000 (2 finished races × 12,000).
 - Unattended checks: with `GRID_RESULTS_CONTINUE`, a scripted race now retires from the wreck screen and confirms (post_race diagnostics), so a wrecked career race still reports its result.
@@ -267,7 +344,7 @@ Two home-page rows once the team exists: "Team mate: NAME" and "Sponsors: N rece
 - Not ported: the logo variant per slot (root +0x4A4, clamped to the sponsor's `num_logos` by 0x4CB560), the logos on the car (0x4E6DF0 hands each slot to `LiveryEditorPlugin`), the carousel's 3D pills and flip animation (`replace_sponsor`, 0x509550).
 - Tests: `sponsor_designer_slots_place_swap_and_clear` (grid-tools), `the_sponsor_designer_lists_slots_replacements_remove_and_swap` (grid-app, purchased data).
 
-**Per-race sponsor pay**: after each race of an own-team event, the event page lists each placed sponsor's objective for the player and the team mate, and the money that race earned (`Career::sponsor_pay`, [V 0x66DB80, 0x652010]: `money_reward × 2 in the major slot × (player met + team mate met)`). The money is paid with the event, as Sponsorship Money on the payout page. The no-damage objectives use the port's damage rule: a car still classified counts as undamaged (AUTHORED; the original's no-damage flag is not traced).
+**Per-race sponsor pay**: after each race of an own-team event, the event page lists each placed sponsor's objective for the player and the team mate, and the money that race earned (`Career::sponsor_pay`, [V 0x66DB80, 0x652010]: `money_reward × 2 in the major slot × (player met + team mate met)`). The money is paid with the event, as Sponsorship Money on the payout page. The no-damage objectives fail when a damage icon of the HUD is lit at the end of the race [D].
 
 ## Window and race hand-off
 
@@ -310,5 +387,3 @@ A win also pays the rookie Team Win Bonus of 20,000 (§3.1), because each AI car
 ## Not done
 
 - Test offers cannot run unattended: the scripted autopilot exists only in races with opponents. The livery designer's car preview in the garage (the pill carousels are drawn since F816), its Undo, the sponsor designer's 3D carousel, logo variants and logos on the car, the leaderboard speech's audio (the line is chosen and logged), and the original's career look (3D garage backdrop, tiles, car turntable, the bar shutters of the transitions).
-- Le Mans selection fields (`lemans_restrictions`; the original gives each AI car its `driver_id`, F793, unverified in a run since F1000); where the original sets the player's car and livery in an own-team field (not traced).
-- Flashback limits per difficulty and pro mode's restart ban (§8).

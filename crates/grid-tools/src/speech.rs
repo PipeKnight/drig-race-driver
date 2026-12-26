@@ -17,9 +17,9 @@ pub const LINE_RATE: u32 = 32_000;
 /// Events evaluated [AUTHORED scope: part 1 the race start, position calls and finish; part 2
 /// the player's damage, performance, strategy and rules lines, the accidents and AI events, the
 /// teammate; ReactiveCrowd, whose messages excite the crowd, AUDIO_RESEARCH §31].
-pub const SLICE: [&str; 14] = [
+pub const SLICE: [&str; 15] = [
     "Position", "EndOfRace", "CarDamage", "Performance", "Strategy", "Rules", "CrashesAccidents", "AIEvents", "Teammates",
-    "Touge", "Drift", "DD", "LeMans", "ReactiveCrowd",
+    "Touge", "Drift", "DD", "LeMans", "ReactiveCrowd", "IntroRace",
 ];
 /// An absent condition value or second parameter (0xC61C3C00).
 const UNSET: f32 = -10000.;
@@ -627,12 +627,12 @@ impl Rules {
         };
         Self::parse(&read("eventSpeech.bin")?, Bank::parse(&read("audioEventSpeech.bin")?)?)
     }
-    /// Every line the [`SLICE`] events can play: each message's long version
+    /// Every line the [`SLICE`] events and the menus' guide (the external event) can play: each message's long version
     /// and variations (`try_start`). The bundled APKs carry these files, as a
     /// run plays only some of them (F608).
     pub fn playable_lines(&self) -> Vec<Line> {
         let mut lines: Vec<Line> = Vec::new();
-        for msg in self.messages.iter().filter(|m| self.events[m.event].on) {
+        for msg in self.messages.iter().filter(|m| self.events[m.event].on || self.events[m.event].external) {
             let Some(s) = msg.speech else { continue };
             let speech = &self.bank.speeches[s];
             for file in speech.long.iter().chain(&speech.variations) {
@@ -910,8 +910,49 @@ impl Manager {
     pub fn set_player_name(&mut self, name: Option<&str>) {
         self.player_names = name.map(player_name_lines);
     }
+    /// The same for the menus' guide: `Names_Player/man/Man_{Hello,WD,Hi}_` (0x465690 with 1).
+    pub fn set_guide_player_name(&mut self, name: Option<&str>) {
+        self.player_names = name.map(guide_name_lines);
+    }
     pub fn rules(&self) -> &Rules {
         &self.rules
+    }
+    /// Queues a message of the menus' external `FE_SPEECH` event by name (0x45EEA0): not when a
+    /// play count is used up or the queue is full. Whether it was queued.
+    pub fn post(&mut self, message: &str) -> bool {
+        let Some(m) = self.rules.message(message) else { return false };
+        let (msg, played) = (self.msg(m), self.state[m]);
+        if msg.max_total != 0 && played.total >= msg.max_total
+            || msg.max_race != 0 && played.race >= msg.max_race
+            || self.queue.len() as u32 >= self.rules.settings.max_in_queue
+        {
+            return false;
+        }
+        self.state[m].queued_at = self.now;
+        self.insert(m);
+        true
+    }
+    /// Something is queued, loading or waiting to play (0x4242D0): with the voice itself, what a
+    /// blocking page waits for.
+    pub fn busy(&self) -> bool {
+        self.pending || self.loaded || self.line_ready || !self.queue.is_empty()
+    }
+    /// Forgets the queue and the line on its way (0x470B60); the caller stops the voice.
+    pub fn silence(&mut self) {
+        self.queue.clear();
+        self.stop(true);
+        self.pending = false;
+        self.line_ready = false;
+        self.player_name = None;
+    }
+    /// Each played message's total count: the profile's save keeps it (0x437B50, 0x437C60).
+    pub fn totals(&self) -> impl Iterator<Item = (&str, u16)> {
+        self.rules.messages.iter().zip(&self.state).filter(|(_, s)| s.total > 0).map(|(m, s)| (m.name.as_str(), s.total))
+    }
+    pub fn set_total(&mut self, message: &str, total: u16) {
+        if let Some(m) = self.rules.message(message) {
+            self.state[m].total = total;
+        }
     }
     /// Names of the queued messages, front first (diagnostics).
     pub fn queued(&self) -> Vec<&str> {
@@ -1381,6 +1422,16 @@ pub fn player_name_lines(name: &str) -> [Line; 3] {
     })
 }
 
+/// The guide's player-name phrases by nameToSay 0-2 (0x465690 with 1).
+pub fn guide_name_lines(name: &str) -> [Line; 3] {
+    ["Hello_", "WD_", "Hi_"].map(|kind| Line {
+        message: String::new(),
+        folder: "Names_Player/man".into(),
+        file: format!("Man_{kind}{name}"),
+        pa: false,
+    })
+}
+
 /// 0xA68410 int(lo, hi): `hi` when the bounds meet, else `lo + genrand() % (hi - lo)`.
 fn int_between(rng: &mut Mt, lo: u32, hi: u32) -> u32 {
     if lo == hi { hi } else { rng.range(lo, hi) }
@@ -1692,6 +1743,8 @@ pub struct CareerRace {
     /// The event is a head-to-head (0x637930): its race intro speaks
     /// `Ravenwest_H2H` (0x59E021, 0x5A24AE).
     pub head_to_head: bool,
+    /// `inIntroRace`: the career's first race (game mode 6, 0x451A20).
+    pub intro_race: bool,
     /// The event's points table and each race entry's points before this race; the best points of
     /// the event's entrants not in this race. Empty without standings.
     pub points: Vec<i32>,
@@ -1920,6 +1973,7 @@ pub struct Collector {
     race_wins: Option<u32>,
     event_wins: Option<u32>,
     discipline_races: Option<[u32; 3]>,
+    intro_race: bool,
     /// Block +0x7F, +0x54 and +0xB6F0: the head-to-head, the hour and the hour at the start.
     head_to_head: bool,
     hour: u32,
@@ -2045,6 +2099,7 @@ impl Default for Collector {
             event_wins: None,
             discipline_races: None,
             head_to_head: false,
+            intro_race: false,
             hour: 0,
             start_hour: 0,
             ai_total: 0.,
@@ -2159,6 +2214,7 @@ impl Collector {
         }
         self.hour = 0;
         self.head_to_head = false;
+        self.intro_race = false;
         self.ai_total = 0.;
         self.drift_track = (false, false);
         self.penalties = [0; 2];
@@ -2323,6 +2379,7 @@ impl Collector {
             self.kind = v.kind;
             self.hour = v.hour.unwrap_or(0);
             self.head_to_head = v.career.as_ref().is_some_and(|c| c.head_to_head);
+            self.intro_race = v.career.as_ref().is_some_and(|c| c.intro_race);
             self.track_laps = v.track_laps;
             self.teammate_number = v.teammate_number;
             if v.started {
@@ -2796,6 +2853,7 @@ impl Collector {
         p.flag(TeammateRoll, self.mate_events[3]);
         // The discipline events (§20).
         p.flag(IsHeadToHead, self.head_to_head);
+        p.flag(InIntroRace, self.intro_race);
         p.flag(Is24HourLeMans, k.le_mans_24);
         p.set(PlayerPosInClass, self.player.class_place as f32);
         // 0x419190: the hours since the start, around midnight.
@@ -4048,7 +4106,8 @@ mod tests {
         // The spoken events; ReactiveCrowd's messages have no lines (they excite the crowd).
         let slice: Vec<_> = rules.messages.iter().filter(|m| rules.events[m.event].on && !rules.events[m.event].trigger).collect();
         // Four Drift messages are nested in another message, which the reader skips.
-        assert_eq!(slice.len(), 1013);
+        // IntroRace has 21.
+        assert_eq!(slice.len(), 1034);
         assert!(slice.iter().all(|m| m.speech.is_some()));
         let m = |n: &str| &rules.messages[rules.message(n).unwrap()];
         assert_eq!(m("keyDriver22Ahead3s").priority, 0);

@@ -78,6 +78,10 @@ const CAREER_RACE: [Button; 7] = [
     button(Link::SponsorObjectives, "pause_mainmenu_button_sponsor_objectives"),
 ];
 
+/// The career race's menu in Pro Mode: 0x54C870 hides `restart` and
+/// `exit_confirm` (Quit to Garage) [D].
+const CAREER_RACE_PRO: [Button; 5] = [CAREER_RACE[0], CAREER_RACE[1], CAREER_RACE[3], CAREER_RACE[4], CAREER_RACE[6]];
+
 /// `pause_mainmenu_test_drive`, itemflow order [D].
 pub const TEST_DRIVE: [Button; 6] = [
     button(Link::Back, "pause_mainmenu_button_continue"),
@@ -372,6 +376,8 @@ pub struct PauseMenu {
     pub save_to: Option<std::path::PathBuf>,
     /// Career owns the event and can keep it open when leaving this race.
     pub(crate) career: bool,
+    /// The career race is in Pro Mode.
+    pub(crate) pro_mode: bool,
     /// The placed sponsors in slot order (major, then minor), for a career
     /// race of the player's own team; `None` has no Sponsor Objectives
     /// button (driver offers, the intro race).
@@ -413,6 +419,7 @@ impl PauseMenu {
             repeat: Repeat::default(),
             save_to: None,
             career: false,
+            pro_mode: false,
             sponsors: None,
             sounds: Vec::new(),
             darken: None,
@@ -426,6 +433,9 @@ impl PauseMenu {
 
     pub fn buttons(&self) -> &'static [Button] {
         match self.variant {
+            Variant::FreeRace if self.career && self.pro_mode => {
+                &CAREER_RACE_PRO[..CAREER_RACE_PRO.len() - usize::from(self.sponsors.is_none())]
+            }
             Variant::FreeRace if self.career && self.sponsors.is_some() => &CAREER_RACE,
             Variant::FreeRace if self.career => &CAREER_RACE[..CAREER_RACE.len() - 1],
             Variant::FreeRace => &FREE_RACE,
@@ -2387,6 +2397,13 @@ pub(crate) mod tests {
         assert_eq!(screen("pause_mainmenu_career_race"), career);
         assert_eq!(screen("pause_mainmenu_driver_offers"), career[..career.len() - 1]);
         assert_eq!(screen("pause_mainmenu_intro_race"), career[..career.len() - 1]);
+        // Pro Mode: the same without restart and exit_confirm (0x54C870).
+        let mut pro = PauseMenu::new(Variant::FreeRace, false, false, Options::default());
+        (pro.career, pro.pro_mode, pro.sponsors) = (true, true, Some(Vec::new()));
+        let hidden = |b: &&Button| !matches!(b.link, Link::Restart | Link::QuitToGarage);
+        assert_eq!(pro.buttons(), CAREER_RACE.iter().filter(hidden).copied().collect::<Vec<_>>());
+        pro.sponsors = None;
+        assert_eq!(pro.buttons().len(), 4);
         let options = |id: &str| {
             screen(id)
                 .into_iter()
