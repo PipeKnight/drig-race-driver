@@ -5,7 +5,8 @@
 //! its entities up again: Bevy's `check_dir_light_mesh_visibility`,
 //! `source_trees::swap_shadow_twins`, `shadow_cull::cull` and
 //! `shadow_layout::car_casters`. The lists hold the same casters and the same
-//! entities are marked visible. One thing differs: they are sorted after the
+//! entities are marked visible for scene cameras. Skip the 2D display camera
+//! that only presents the scaled image and UI. Lists are sorted after the
 //! twins took their parts' places. The render world compares each list with
 //! the frame before in lockstep and needs them sorted; out of order, one
 //! caster less made it queue the casters behind the next twin again.
@@ -182,6 +183,7 @@ fn collect(
     >,
     mut twins: Query<(&mut ViewVisibility, Option<&Aabb>, Option<&GlobalTransform>, Has<NoFrustumCulling>), (With<TwinOf>, Without<DirectionalLight>)>,
     exterior: Query<(Entity, &InheritedVisibility, Has<NotShadowCaster>), With<ExteriorCaster>>,
+    displays: Query<(), (With<crate::render_scale::DisplayCamera>, With<Camera2d>, Without<Camera3d>)>,
     cameras: Query<(&GlobalTransform, &Projection)>,
     eyes: Query<&GlobalTransform, With<Camera>>,
     mut queues: Local<Parallel<Queue>>,
@@ -200,6 +202,13 @@ fn collect(
         let mask = mask.unwrap_or_default();
         let forward = Vec3A::from(transform.forward().as_vec3());
         for (view, view_frusta) in &light_frusta.frusta {
+            // Bevy builds cascades for every active camera, including the
+            // scaled window's UI camera. It has no 3D shadow pass. Drop
+            // any old lists before visiting the scene or marking casters.
+            if displays.contains(*view) {
+                visible.entities.remove(view);
+                continue;
+            }
             let lists = visible.entities.entry(*view).or_default();
             lists.resize(view_frusta.len(), default());
             frusta.set(view_frusta);
@@ -518,6 +527,31 @@ mod tests {
             }
         }
         assert!(casters > 10_000 && twins > 1_000 && shells > 10, "{casters} {twins} {shells}");
+    }
+
+    #[test]
+    fn scaled_display_skips_only_its_own_caster_lists() {
+        use crate::render_scale::DisplayCamera;
+
+        let mut scene = scene(17, true);
+        let [viewer, display] = scene.views;
+        let lists = |app: &App, view| {
+            app.world().get::<CascadesVisibleEntities>(scene.sun).unwrap().entities.get(&view)
+                .map(|lists| lists.iter().map(|list| list.entities.clone()).collect::<Vec<_>>())
+        };
+        scene.app.update();
+        let original = lists(&scene.app, viewer).unwrap();
+        assert!(original.iter().any(|list| !list.is_empty()));
+        assert!(lists(&scene.app, display).is_some());
+
+        scene.app.world_mut().entity_mut(display).insert((DisplayCamera, Camera2d));
+        scene.app.update();
+        assert!(lists(&scene.app, display).is_none());
+        assert_eq!(lists(&scene.app, viewer).unwrap(), original);
+
+        scene.app.world_mut().entity_mut(display).remove::<DisplayCamera>();
+        scene.app.update();
+        assert!(lists(&scene.app, display).is_some());
     }
 
     /// In the app's own schedule the pass takes the place of Bevy's system.
