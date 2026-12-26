@@ -12,7 +12,7 @@ use bevy::{
 };
 use grid_tools::{
     audio_mix::{self, FilterGroup, Table},
-    collision_audio::{AI, Bank, Car, EXTRA_SLOTS, Heights, LOOP_SLOTS, Listener, Mixer, PANEL_COLL, Play, TUMBLE, TUMBLE_SLOTS, WHEEL_OFF, WORLD_COLL, contacts_of},
+    collision_audio::{AI, Bank, Car, EXTRA_SLOTS, Heights, LOOP_SLOTS, Listener, Mixer, PANEL_COLL, Play, TUMBLE, TUMBLE_SLOTS, WORLD_COLL, contacts_of},
     damage_audio::{self, Condition, Damage, Failures, Place},
     extra_damage_audio::{self as extra, Extra, Touching},
     source_vehicle::{DELTA, Runtime, multi::Contacted},
@@ -742,7 +742,7 @@ pub(crate) fn tick(
             sound.failures.resize_with(k + 1, Failures::default);
         }
         let condition = Condition::vehicle(&runtime.state.car.owner.vehicle);
-        let burst = if extra_on { extra::burst(&sound.bank) } else { WHEEL_OFF };
+        let burst = if extra_on { extra::burst(&sound.bank) } else { damage_audio::BURST };
         for shot in sound.failures[k].step(&sound.bank, &mut sound.listener, condition, k == 0, burst) {
             let position = on.at(shot.place).to_array();
             plays.push(Play { variety: shot.variety, volume_db: shot.volume_db, pitch: shot.pitch, position, group: shot.group });

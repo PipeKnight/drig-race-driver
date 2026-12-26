@@ -4177,7 +4177,7 @@ Nothing calls it.
 | bumper, door, wing, bonnet: painted | the road material's own scrape info (`CarScrapeSideRoad`, on grass `CarScrapeSideOther`) | |
 | chrome bumper | `CarScrapeSideMetal`, on grass and loose ground `CarScrapeSideOther` | |
 | exhaust | `RimScraping`, on grass and loose ground `CarScrapeSideOther` | |
-| a tyre bursts | `dam_tyreblow` | 0 dB, 1; a lost wheel keeps `dam_wheelsep` |
+| a tyre bursts | `dam_tyreblow` | +6 dB, 1: at 0 dB the engine hid it at 1 to 3 kHz; a lost wheel keeps `dam_wheelsep` at 0 dB |
 | a flat tyre turns | `FlappingWheels` once a turn (0x448BC0), at least 60 ms apart | -18 to -4 dB, 0.9 to 1.1, over 0.5 to 15 m/s |
 | a flat tyre rolls on a hard surface | `RimRolling` | -22 to -8 dB, 0.8 to 1.25, over 2 to 40 m/s |
 | its wheel slides (car speed less rolling speed) | `RimScraping` | -16 to -2 dB, 0.9 to 1.1, over 2 to 20 m/s |

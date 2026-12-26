@@ -17,6 +17,8 @@ use std::path::Path;
 
 /// The unused burst sample, a variety of its own: the shipped `TyreBlow` names the flap sample.
 pub const BURST: &str = "dam_tyreblow";
+/// Its level [AUTHORED, §60]: at 0 dB the engine hides its attack at 1 to 3 kHz.
+const BURST_DB: f32 = 6.;
 const FLAP: &str = "FlappingWheels";
 const RIM_ROLL: &str = "RimRolling";
 const RIM_SCRAPE: &str = "RimScraping";
@@ -260,11 +262,11 @@ fn own_or<'a>(bank: &Bank, own: &'a str, shipped: &'a str) -> &'a str {
     if bank.varieties.contains_key(own) { own } else { shipped }
 }
 
-/// The variety of a tyre that bursts; a bank without the sample (an older import on a phone) keeps
-/// the original's.
-pub fn burst(bank: &Bank) -> &'static str {
+/// The variety and the level of a tyre that bursts; a bank without the sample (an older import on a
+/// phone) keeps the original's.
+pub fn burst(bank: &Bank) -> (&'static str, f32) {
     let name = own_or(bank, "tyre_burst", BURST);
-    if bank.varieties.contains_key(name) { name } else { crate::collision_audio::WHEEL_OFF }
+    if bank.varieties.contains_key(name) { (name, BURST_DB) } else { crate::damage_audio::BURST }
 }
 
 /// The own steam in place of the shipped one.
@@ -472,7 +474,7 @@ mod tests {
         add_own(&mut bank, "tyre_burst_2.wav", &wav(16, 1, &[0, 0x40, 0, 0xc0])).unwrap();
         assert_eq!(&*bank.sounds[0].pcm, [0.5, -0.5]);
         assert_eq!(&*bank.sounds[1].pcm, [0.5, -0.5]);
-        assert_eq!((burst(&bank), bank.varieties["tyre_burst"].samples.len()), ("tyre_burst", 2));
+        assert_eq!((burst(&bank), bank.varieties["tyre_burst"].samples.len()), (("tyre_burst", BURST_DB), 2));
         let mut input = Input::default();
         input.touching.slide(Material::Body, 10., false, false);
         assert_eq!(Extra::default().frame(&bank, &input, true, DT).loops[0].variety, "drag_plastic_loop");
@@ -493,7 +495,9 @@ mod tests {
             assert_eq!(of(stem), [false; 2], "{stem}");
         }
         let bank = Bank::load(&root).unwrap();
-        assert_eq!(burst(&bank), BURST);
+        assert_eq!(burst(&bank), (BURST, BURST_DB));
+        // A bank without the sample bursts as the original does.
+        assert_eq!(burst(&Bank::default()), crate::damage_audio::BURST);
         for info in [ROAD, SOFT, STEEL, RIM_SCRAPE, RIM_ROLL, FLAP] {
             assert_eq!(bank.varieties[&bank.infos[info].variety].samples.len(), 1, "{info}");
         }

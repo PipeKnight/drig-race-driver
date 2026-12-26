@@ -141,7 +141,7 @@ fn views(bank: &std::sync::Arc<Bank>, table: &Table, engine: &EngineBank, ears: 
         Some(alone("tyre_burst", audio_mix::WHEELS, WHEELS[1], false, WHEEL_OFF.into(), 0., 1.)),
         info("BumperDangling", f32::MAX).map(|(v, (db, p))| alone("bumper_rattle", PANEL_COLL, [0., 0.4, -2.2], false, v, db, p)),
         // The extra damage sounds (§60) at their loudest.
-        Some(alone("extra_burst", audio_mix::WHEELS, WHEELS[1], false, extra::burst(bank).into(), 0., 1.)),
+        Some(alone("extra_burst", audio_mix::WHEELS, WHEELS[1], false, extra::burst(bank).0.into(), extra::burst(bank).1, 1.)),
         loudest(extra::Material::Body).map(|(v, db, p)| alone("extra_drag_body", PANEL_COLL, [0., 0.2, -2.1], true, v, db, p)),
         loudest(extra::Material::Steel).map(|(v, db, p)| alone("extra_drag_steel", PANEL_COLL, [0., 0.2, -2.1], true, v, db, p)),
         loudest(extra::Material::Pipe).map(|(v, db, p)| alone("extra_drag_pipe", PANEL_COLL, [0., 0.2, -2.1], true, v, db, p)),

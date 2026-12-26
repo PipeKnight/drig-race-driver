@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1908](log/F1908.md) | 2026-12-27 | The tyre burst is heard over the engine |
 | [F1907](log/F1907.md) | 2026-12-26 | Bare metal on the phone shows its ribs and the sun's warmth |
 | [F1906](log/F1906.md) | 2026-12-26 | Phone round of 26 December: contact shadows confirmed, freezes stay without scrcpy |
 | [F1905](log/F1905.md) | 2026-12-27 | The crowd pass draws the scene again only where it is read |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1851](log/F1851.md) | 2026-12-26 | Whole cars skip the look at their parts |
 | [F1850](log/F1850.md) | 2026-12-25 | Push gates on the helper machine run Clippy |
 | [F1849](log/F1849.md) | 2026-12-25 | People in the garages |
-| [F1848](log/F1848.md) | 2026-12-25 | Spectators' cards written straight into vertex bytes |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

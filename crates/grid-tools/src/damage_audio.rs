@@ -426,6 +426,9 @@ impl Condition {
     }
 }
 
+/// The variety and the level of a tyre that bursts in the original (4334B0).
+pub const BURST: (&str, f32) = (WHEEL_OFF, 0.);
+
 /// One car's one-shots at the moment something fails (457BE0's calls 433380,
 /// 4334B0, 4335C0 and, for the player, 43BED0): a tyre bursts, a wheel comes
 /// off, the engine fails for good, and a change of gear in a gearbox damaged
@@ -438,28 +441,28 @@ pub struct Failures {
     last: Option<Condition>,
 }
 impl Failures {
-    /// `burst` is the variety of a tyre that bursts: [`WHEEL_OFF`] in the
-    /// original.
-    pub fn step(&mut self, bank: &Bank, listener: &mut Listener, now: Condition, player: bool, burst: &str) -> Vec<Shot> {
+    /// `burst` is the variety and the level of a tyre that bursts: [`BURST`]
+    /// in the original.
+    pub fn step(&mut self, bank: &Bank, listener: &mut Listener, now: Condition, player: bool, burst: (&str, f32)) -> Vec<Shot> {
         let mut out = Vec::new();
         let Some(last) = self.last.replace(now) else { return out };
         let own = |group: usize| if player { group } else { AI };
         // 421B70 plays both at 0 dB and pitch 1, without a cooldown.
-        let plain = |variety: &str, place: Place, group: usize| Shot {
+        let plain = |(variety, volume_db): (&str, f32), place: Place, group: usize| Shot {
             variety: variety.into(),
-            volume_db: 0.,
+            volume_db,
             pitch: 1.,
             place,
             group: own(group),
         };
-        for (was, is, variety) in [(last.off, now.off, WHEEL_OFF), (last.flat, now.flat, burst)] {
+        for (was, is, variety) in [(last.off, now.off, (WHEEL_OFF, 0.)), (last.flat, now.flat, burst)] {
             for i in (0..4).filter(|&i| is[i] && !was[i]) {
                 out.push(plain(variety, Place::Wheel(i), WHEELS));
             }
         }
         let blown = |c: &Condition| c.terminal && c.engine >= 1.;
         if blown(&now) && !blown(&last) {
-            out.push(plain(ENGINE_BLOW, Place::EngineBay, ENGINE));
+            out.push(plain((ENGINE_BLOW, 0.), Place::EngineBay, ENGINE));
         }
         // 43BED0.
         if player
@@ -579,8 +582,8 @@ mod tests {
         let broken = Condition::vehicle(&words);
         for player in [true, false] {
             let mut car = Failures::default();
-            assert!(car.step(&bank, &mut listener, sound, player, WHEEL_OFF).is_empty());
-            let shots = car.step(&bank, &mut listener, broken, player, WHEEL_OFF);
+            assert!(car.step(&bank, &mut listener, sound, player, BURST).is_empty());
+            let shots = car.step(&bank, &mut listener, broken, player, BURST);
             let got: Vec<_> = shots.iter().map(|s| (s.variety.as_str(), s.place, s.group)).collect();
             let of = |g: usize| if player { g } else { AI };
             let mut want = vec![
@@ -594,20 +597,26 @@ mod tests {
             }
             assert_eq!(got, want);
             assert_eq!((shots[0].volume_db, shots[0].pitch), (0., 1.));
-            assert!(car.step(&bank, &mut listener, broken, player, WHEEL_OFF).is_empty());
+            assert!(car.step(&bank, &mut listener, broken, player, BURST).is_empty());
             listener.tick(1.);
-            let shifted = car.step(&bank, &mut listener, Condition { gear: 3, ..broken }, player, WHEEL_OFF);
+            let shifted = car.step(&bank, &mut listener, Condition { gear: 3, ..broken }, player, BURST);
             assert_eq!(shifted.len(), usize::from(player));
             // Put right (a flashback) and broken again.
-            assert!(car.step(&bank, &mut listener, Condition { gear: 3, ..sound }, player, WHEEL_OFF).is_empty());
-            assert_eq!(car.step(&bank, &mut listener, Condition { gearbox: 0., ..broken }, player, WHEEL_OFF).len(), 3);
+            assert!(car.step(&bank, &mut listener, Condition { gear: 3, ..sound }, player, BURST).is_empty());
+            assert_eq!(car.step(&bank, &mut listener, Condition { gearbox: 0., ..broken }, player, BURST).len(), 3);
         }
+        // Another burst has its own level; a lost wheel and the engine keep theirs.
+        let mut car = Failures::default();
+        car.step(&bank, &mut listener, sound, false, ("bang", 6.));
+        let shots = car.step(&bank, &mut listener, broken, false, ("bang", 6.));
+        let got: Vec<_> = shots.iter().map(|s| (s.variety.as_str(), s.volume_db)).collect();
+        assert_eq!(got, [(WHEEL_OFF, 0.), ("bang", 6.), (ENGINE_BLOW, 0.)]);
         // A car that is damaged before its first tick is not heard to fail.
-        assert!(Failures::default().step(&bank, &mut listener, broken, true, WHEEL_OFF).is_empty());
+        assert!(Failures::default().step(&bank, &mut listener, broken, true, BURST).is_empty());
         // Terminal without a dead engine is no engine failure.
         let mut car = Failures::default();
-        car.step(&bank, &mut listener, sound, true, WHEEL_OFF);
-        assert!(car.step(&bank, &mut listener, Condition { terminal: true, engine: 0.9, ..sound }, true, WHEEL_OFF).is_empty());
+        car.step(&bank, &mut listener, sound, true, BURST);
+        assert!(car.step(&bank, &mut listener, Condition { terminal: true, engine: 0.9, ..sound }, true, BURST).is_empty());
     }
 
     #[test]
