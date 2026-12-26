@@ -1207,6 +1207,17 @@ fn plan(
         .ok_or("no visible cover")
 }
 
+/// `GRID_LAMP_DIRECT_DEPTH=0` keeps the per-span scene depth copy off macOS.
+#[cfg(not(target_os = "macos"))]
+fn direct_depth() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = crate::dev::var("GRID_LAMP_DIRECT_DEPTH").as_deref() != Ok("0");
+        println!("lamp_direct_depth version=1 allowed={on}");
+        on
+    })
+}
+
 fn attachment(view: &TextureView, clear: bool) -> RenderPassColorAttachment<'_> {
     RenderPassColorAttachment {
         view,
@@ -1576,8 +1587,20 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
             && crate::spatial::uses_scene_sample(input.world, input.view_entity)
             && input.depth.texture.usage().contains(TextureUsages::TEXTURE_BINDING)
     };
+    // Elsewhere the lane seeds read the scene depth directly whenever it can be
+    // sampled: the lane pass has its own depth attachment, so the scene depth
+    // holds exactly what the per-span snapshot copy would (issue 102, desktop
+    // matrix F1877: about 13 full-screen depth copies a frame on Milan).
+    // `GRID_LAMP_DIRECT_DEPTH=0` keeps the copy.
     #[cfg(not(target_os = "macos"))]
-    let direct = false;
+    let direct = direct_depth()
+        && input.depth.texture.usage().contains(TextureUsages::TEXTURE_BINDING)
+        && input.depth.texture.sample_count() == 1
+        && input.depth.texture.format() == DEPTH;
+    if direct {
+        static FIRST: std::sync::Once = std::sync::Once::new();
+        FIRST.call_once(|| println!("lamp_direct_depth active=true"));
+    }
     let sample_bindings = if has_lanes {
         let (sample, seed, merge) = sample_passes.expect("prepared lane pipelines");
         let target = scratch.samples.as_ref().expect("prepared lane targets");
@@ -1621,8 +1644,9 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
             if crate::spatial::uses_scene_sample(input.world, input.view_entity) {
                 return None;
             }
+            let depth = if direct { input.depth.view() } else { &targets.depth_source };
             opaque_backing::prepare(backing_state, &input, sample.backing.as_ref()?, pipelines,
-                                    ctx.render_device(), extent, targets, &spans, backing_rect)
+                                    ctx.render_device(), extent, depth, &spans, backing_rect)
         });
     // GPU spans for `GRID_GPU_PASSES=1` (`gpu_passes`); no recorder otherwise.
     let diagnostics = ctx.diagnostic_recorder();

@@ -1,6 +1,6 @@
 //! Reproduce the opaque input to the lens pass without changing the primary view.
 use super::{
-    DEPTH, MAIN, MASK, SHADER, USAGE, MainTransparentPassInput, Range, SampleScratch, Span,
+    DEPTH, MAIN, MASK, SHADER, USAGE, MainTransparentPassInput, Range, Span,
     attachment, scratch_texture, transfer,
 };
 use bevy::{
@@ -172,7 +172,8 @@ pub(super) fn prepare<'a>(
     cache: &'a PipelineCache,
     device: &RenderDevice,
     extent: Extent3d,
-    samples: &SampleScratch,
+    // The scene depth itself, or the per-span snapshot copy (`direct`).
+    depth: &TextureView,
     spans: &[Span],
     rect: Option<IRect>,
 ) -> Option<Prepared<'a>> {
@@ -318,7 +319,7 @@ pub(super) fn prepare<'a>(
         "lamp opaque backing seed",
         &cache.get_bind_group_layout(&passes.seed_layout),
         &BindGroupEntries::sequential((
-            input.target.main_texture_view(), &samples.depth_source, &reference.colour,
+            input.target.main_texture_view(), depth, &reference.colour,
             &reference.depth, &pair.colour, &pair.depth, &targets.writes,
         )),
     );
