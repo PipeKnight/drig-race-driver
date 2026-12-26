@@ -1,4 +1,15 @@
-//! Resolve spectator coverage from two actual opaque scene lanes before transparent draws.
+//! Two-sample edges for the spectators, resolved right after the opaque pass.
+//!
+//! The scene itself is drawn a second time only where somebody reads it:
+//! 1. the centre layer, which only the lamp replay reads, is a copy of the main
+//!    image and its depth;
+//! 2. the spectators alone mark the pixels they touch (`owner`, `lanes`);
+//! 3. a fullscreen draw puts the near depth on every other pixel of the
+//!    two-sample layer, except in the areas the lamp replay asked for, and
+//!    the prepass batches put the scene's depth on the rest;
+//! 4. the opaque and cutout batches fill the two-sample layer, so the depth
+//!    test rejects every hidden or unread fragment before it is shaded;
+//! 5. the resolve writes the mean of the two lanes into the main image.
 use bevy::{
     asset::uuid_handle,
     camera::{
@@ -8,7 +19,7 @@ use bevy::{
     math::{Affine3A, URect, Vec3A},
     core_pipeline::{
         core_3d::{AlphaMask3d, MainTransparentPassInput, Opaque3d, main_opaque_pass_3d, main_transparent_pass_3d},
-        prepass::DeferredPrepass,
+        prepass::{AlphaMask3dPrepass, DeferredPrepass, Opaque3dPrepass},
         schedule::{Core3d, Core3dSystems},
     },
     pbr::{DrawMaterial, MainPassZeroAlphaMaterial, main_transmissive_pass_3d},
@@ -16,8 +27,9 @@ use bevy::{
     render::{
         RenderApp, RenderStartup,
         camera::{ExtractedCamera, TemporalJitter},
+        diagnostic::RecordDiagnostics,
         extract_component::{ExtractComponent, ExtractComponentPlugin},
-        render_phase::{DrawFunctions, ViewBinnedRenderPhases},
+        render_phase::{BinnedPhaseItem, BinnedRenderPhase, DrawFunctions, TrackedRenderPass, ViewBinnedRenderPhases},
         render_resource::*,
         renderer::{RenderAdapter, RenderContext, RenderDevice, ViewQuery},
         view::{ExtractedView, ViewDepthTexture, ViewTarget},
@@ -35,6 +47,7 @@ use std::{
 const SHADER: Handle<Shader> = uuid_handle!("d7af8795-9713-408c-a75f-68c64048bc3d");
 const COLOUR: TextureFormat = TextureFormat::Rgba16Float;
 const DEPTH: TextureFormat = TextureFormat::Depth32Float;
+const OWNER: TextureFormat = TextureFormat::R8Unorm;
 const DRAW_SAMPLE: TextureUsages =
     TextureUsages::RENDER_ATTACHMENT.union(TextureUsages::TEXTURE_BINDING);
 
@@ -46,26 +59,41 @@ pub(crate) static SKIP: AtomicBool = AtomicBool::new(false);
 #[derive(Resource)]
 struct Pipeline {
     resolve: CachedRenderPipelineId,
-    merge: CachedRenderPipelineId,
+    close: CachedRenderPipelineId,
+    open: CachedRenderPipelineId,
+    copy_depth: CachedRenderPipelineId,
     resolve_layout: BindGroupLayoutDescriptor,
-    merge_layout: BindGroupLayoutDescriptor,
+    close_layout: BindGroupLayoutDescriptor,
+    copy_layout: BindGroupLayoutDescriptor,
     state: Mutex<State>,
     reported: AtomicBool,
 }
 
+/// The replay pipelines of one stock pipeline.
+#[derive(Clone, Copy)]
+struct Variant {
+    pair: CachedRenderPipelineId,
+    /// A spectator's coverage at one and at two samples.
+    owner: Option<[CachedRenderPipelineId; 2]>,
+    /// Its colour does not depend on the attachment's private alpha.
+    shareable: bool,
+}
+
 #[derive(Default)]
 struct State {
-    variants: HashMap<CachedRenderPipelineId, ([CachedRenderPipelineId; 2], bool)>,
+    variants: HashMap<CachedRenderPipelineId, Variant>,
+    /// The two-sample depth pipeline of each prepass pipeline (`None`: left out).
+    depth_variants: HashMap<CachedRenderPipelineId, Option<CachedRenderPipelineId>>,
     targets: Option<Targets>,
     centre: Option<CentreKey>,
     /// Row 412: the translated two-sample layer, handed on like the centre.
     pair: Option<CentreKey>,
-    /// The pixels both layers hold this frame (`None`: the whole target).
-    drawn: Option<URect>,
+    /// The rectangles in which the two-sample layer holds every pixel this frame.
+    opened: Vec<URect>,
 }
 
-// Only the centre has stock coverage. Its private alpha is an ownership
-// flag, so consumers may use RGB and depth only, after both resolves.
+// The two-sample layer's private alpha is an ownership flag, so consumers may
+// use RGB and depth only, after the resolve.
 #[derive(PartialEq, Eq)]
 struct CentreKey {
     frame: u32,
@@ -85,32 +113,45 @@ impl CentreKey {
     }
 }
 
-/// Hand the already consumed centre to the later replay exactly once.
-/// The next crowd draw clears both textures before using them again.
-/// `need` is the consumer's scissor (`None`: the whole target); the layer is
-/// handed on only when the crowd replay drew all of it.
-pub(crate) fn take_centre(input: &MainTransparentPassInput, need: Option<URect>) -> Option<(TextureView, TextureView)> {
-    take_layer(input, 0, need)
+/// Hand the centre, the main image and depth as the opaque pass left them, to
+/// the later replay exactly once. It covers the whole target.
+pub(crate) fn take_centre(input: &MainTransparentPassInput, _need: Option<URect>) -> Option<(TextureView, TextureView)> {
+    let mut state = input.world.get_resource::<Pipeline>()?.state.lock().ok()?;
+    let key = state.centre.take()?;
+    take_layer(input, &state, key, 0)
 }
 
 /// Row 412: hand the consumed two-sample layer (one texel larger, drawn with
 /// the half-pixel viewport offset) to the lamp replay exactly once. Its
 /// spectator cards carry their own two-lane coverage, the same lanes the
 /// resolve gave the main image; consumers may use RGB and depth only.
-pub(crate) fn take_pair(input: &MainTransparentPassInput, need: Option<URect>) -> Option<(TextureView, TextureView)> {
-    take_layer(input, 1, need)
-}
-
-fn take_layer(input: &MainTransparentPassInput, index: usize, need: Option<URect>) -> Option<(TextureView, TextureView)> {
-    let key = CentreKey::new(input.world, input.view_entity, input.target, input.depth)?;
+/// `need` are the rectangles the consumer reads (none: the whole target); the
+/// layer is handed on only when the crowd replay drew all of them.
+pub(crate) fn take_pair(
+    input: &MainTransparentPassInput,
+    need: impl IntoIterator<Item = URect>,
+) -> Option<(TextureView, TextureView)> {
+    let mut need: Vec<_> = need.into_iter().collect();
+    if need.is_empty() {
+        need.push(whole(input.target.main_texture().size()));
+    }
     let mut state = input.world.get_resource::<Pipeline>()?.state.lock().ok()?;
-    let drawn = state.drawn;
-    let slot = if index == 0 { &mut state.centre } else { &mut state.pair };
-    if slot.take()? != key {
+    let held = holds(&state.opened, &need);
+    consumer_need(need, held);
+    let key = state.pair.take()?;
+    if !held {
         return None;
     }
-    consumer_need(need, holds(drawn, need));
-    if !holds(drawn, need) {
+    take_layer(input, &state, key, 1)
+}
+
+fn take_layer(
+    input: &MainTransparentPassInput,
+    state: &State,
+    key: CentreKey,
+    index: usize,
+) -> Option<(TextureView, TextureView)> {
+    if key != CentreKey::new(input.world, input.view_entity, input.target, input.depth)? {
         return None;
     }
     let targets = state.targets.as_ref()?;
@@ -119,19 +160,18 @@ fn take_layer(input: &MainTransparentPassInput, index: usize, need: Option<URect
         .then(|| (layer.colour.clone(), layer.depth.clone()))
 }
 
-/// Whether a layer drawn over `drawn` holds every pixel of `need` (`None`: the whole target).
-fn holds(drawn: Option<URect>, need: Option<URect>) -> bool {
-    match (drawn, need) {
-        (None, _) => true,
-        (Some(_), None) => false,
-        (Some(drawn), Some(need)) => need.is_empty() || drawn.union(need) == drawn,
-    }
+fn whole(extent: Extent3d) -> URect {
+    URect::new(0, 0, extent.width, extent.height)
+}
+
+/// Whether a layer drawn in the rectangles `drawn` holds every one of `need`.
+fn holds(drawn: &[URect], need: &[URect]) -> bool {
+    need.iter().all(|need| need.is_empty() || drawn.iter().any(|drawn| drawn.union(*need) == *drawn))
 }
 
 /// Where the spectators are on screen, from the main world (`crowd_area`).
-/// The replays resolve coverage only where a lane holds a spectator, so both
-/// layers and both resolve draws are scissored to this rectangle; a card
-/// outside it would just keep the main pass's single-sample edge.
+/// The resolve and the spectators' marks are scissored to this rectangle; a
+/// card outside it would just keep the main pass's single-sample edge.
 #[derive(Clone, Copy, Component, ExtractComponent, Default, PartialEq, Debug)]
 pub(crate) enum CrowdArea {
     /// A spectator crosses the near plane, or the scissor is off.
@@ -163,23 +203,40 @@ fn widen_for_consumer() -> bool {
     *ON.get_or_init(|| crate::dev::var("GRID_CROWD_SCISSOR").ok().as_deref() != Some("spectators"))
 }
 
-/// Pixels added around the consumer's last rectangle: how far it may move in a frame.
+/// Which prepass batches (opaque, cutout) fill the two-sample depth first, and
+/// the names of the GPU spans: `GRID_CROWD_DEPTH=0` none, `=opaque` the opaque
+/// ones, `=ab` all of them every other frame, timed apart.
+fn depth_first(world: &World) -> ([bool; 2], [&'static str; 2]) {
+    static MODE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let spans = ["crowd_depth", "crowd_pair"];
+    match MODE.get_or_init(|| crate::dev::var("GRID_CROWD_DEPTH").ok()).as_deref() {
+        Some("0") => ([false; 2], spans),
+        Some("opaque") => ([true, false], spans),
+        Some("ab") if world.get_resource::<bevy::diagnostic::FrameCount>().is_some_and(|f| f.0 % 2 == 0) => {
+            ([false; 2], ["crowd_depth_off", "crowd_pair_off"])
+        }
+        Some("ab") => ([true; 2], ["crowd_depth_on", "crowd_pair_on"]),
+        _ => ([true; 2], spans),
+    }
+}
+
+/// Pixels added around the consumer's last rectangles: how far they may move in a frame.
 const CONSUMER_MARGIN_PX: u32 = 32;
 
-/// The rectangle the lamp replay last asked of the layers (`Some(None)`:
-/// the whole target; `None`: no request yet) and how often they held it.
+/// The rectangles the lamp replay last asked of the two-sample layer (none:
+/// no request yet) and how often it held them.
 #[derive(Default)]
 struct Consumer {
-    last: Option<Option<URect>>,
+    last: Vec<URect>,
     held: u32,
     refused: u32,
 }
 
-static CONSUMER: Mutex<Consumer> = Mutex::new(Consumer { last: None, held: 0, refused: 0 });
+static CONSUMER: Mutex<Consumer> = Mutex::new(Consumer { last: Vec::new(), held: 0, refused: 0 });
 
-fn consumer_need(need: Option<URect>, held: bool) {
+fn consumer_need(need: Vec<URect>, held: bool) {
     let Ok(mut consumer) = CONSUMER.lock() else { return };
-    consumer.last = Some(need);
+    consumer.last = need;
     if held {
         consumer.held += 1;
     } else {
@@ -187,21 +244,26 @@ fn consumer_need(need: Option<URect>, held: bool) {
     }
 }
 
-/// The layers' rectangle: the spectators' joined with what the consumer
-/// needed last frame plus a margin, so the lamp keeps reusing the layers. A
-/// consumer needing more this frame is refused by [`holds`] and replays its own.
-fn layer_rect(spectators: Option<URect>, consumer: Option<Option<URect>>, extent: Extent3d) -> Option<URect> {
-    let spectators = spectators?;
-    let need = match consumer {
-        None => return Some(spectators),
-        Some(None) => return None,
-        Some(Some(need)) => need,
-    };
-    let size = UVec2::new(extent.width, extent.height);
+/// Where the two-sample layer is drawn in full: what the consumer needed last
+/// frame plus a margin, so the lamp keeps reusing the layer. A consumer needing
+/// more this frame is refused by [`holds`] and replays its own.
+fn opened_rects(consumer: &[URect], extent: Extent3d) -> Vec<URect> {
+    let whole = whole(extent);
     let margin = UVec2::splat(CONSUMER_MARGIN_PX);
-    let need = URect::from_corners(need.min.saturating_sub(margin), (need.max + margin).min(size));
-    let rect = spectators.union(need);
-    (rect.size() != size).then_some(rect)
+    let grown = |need: &URect| {
+        URect { min: need.min.saturating_sub(margin), max: need.max + margin }.intersect(whole)
+    };
+    let mut rects: Vec<_> = consumer.iter().filter(|need| !need.is_empty()).map(grown).collect();
+    if rects.contains(&whole) {
+        rects = vec![whole];
+    }
+    rects
+}
+
+/// The rectangle holding the spectators and the opened rectangles.
+fn layer_rect(spectators: Option<URect>, opened: &[URect], extent: Extent3d) -> Option<URect> {
+    let rect = opened.iter().fold(spectators?, |rect, opened| rect.union(*opened));
+    (rect != whole(extent)).then_some(rect)
 }
 
 type Spectators<'w, 's> = Query<
@@ -413,7 +475,7 @@ fn prepare(
     if !device
         .features()
         .contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
-        || ![COLOUR, DEPTH].into_iter().all(|format| {
+        || ![COLOUR, DEPTH, OWNER].into_iter().all(|format| {
             let caps = adapter.get_texture_format_features(format);
             caps.allowed_usages.contains(DRAW_SAMPLE)
                 && caps
@@ -428,51 +490,88 @@ fn prepare(
         &[
             binding(0, false, false),
             binding(1, true, false),
-            binding(2, false, false),
-            binding(3, true, false),
-            binding(4, false, true),
-            binding(5, true, true),
+            binding(2, false, true),
+            binding(3, true, true),
         ],
     );
-    let merge_layout =
-        BindGroupLayoutDescriptor::new("crowd 2x merge", &[binding(0, false, false)]);
-    let pass = |entry: &'static str, layout: &BindGroupLayoutDescriptor, defs, write_mask| {
-        cache.queue_render_pipeline(RenderPipelineDescriptor {
-            label: Some(entry.into()),
-            layout: vec![layout.clone()],
-            vertex: VertexState {
-                shader: SHADER,
-                entry_point: Some("fullscreen".into()),
-                ..default()
-            },
-            fragment: Some(FragmentState {
-                shader: SHADER,
-                shader_defs: defs,
-                entry_point: Some(entry.into()),
-                targets: vec![Some(ColorTargetState {
-                    format: COLOUR,
-                    blend: None,
-                    write_mask,
-                })],
-            }),
-            ..default()
+    let close_layout = BindGroupLayoutDescriptor::new(
+        "crowd 2x close",
+        &[binding(0, false, false), binding(1, false, true)],
+    );
+    let copy_layout = BindGroupLayoutDescriptor::new("crowd depth copy", &[binding(0, true, false)]);
+    let vertex = |entry: &'static str| VertexState {
+        shader: SHADER,
+        entry_point: Some(entry.into()),
+        ..default()
+    };
+    let fragment = |entry: &'static str, define: &'static str, targets| {
+        Some(FragmentState {
+            shader: SHADER,
+            shader_defs: vec![define.into()],
+            entry_point: Some(entry.into()),
+            targets,
         })
     };
+    let depth_only = |samples: u32| {
+        (
+            Some(DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(true),
+                // One direction only: a farther value over a nearer one would
+                // cost the GPU its coarse depth rejection.
+                depth_compare: Some(CompareFunction::GreaterEqual),
+                stencil: default(),
+                bias: default(),
+            }),
+            MultisampleState { count: samples, ..default() },
+        )
+    };
+    let (two_sample_depth, two_samples) = depth_only(2);
+    let (one_sample_depth, one_sample) = depth_only(1);
     commands.insert_resource(Pipeline {
-        resolve: pass(
-            "resolve_pair",
-            &resolve_layout,
-            vec!["GRID_CROWD_PAIR_RESOLVE".into()],
-            ColorWrites::ALL,
-        ),
-        merge: pass(
-            "merge_pair",
-            &merge_layout,
-            Vec::new(),
-            ColorWrites::ALL - ColorWrites::ALPHA,
-        ),
+        resolve: cache.queue_render_pipeline(RenderPipelineDescriptor {
+            label: Some("resolve_pair".into()),
+            layout: vec![resolve_layout.clone()],
+            vertex: vertex("fullscreen"),
+            fragment: fragment(
+                "resolve_pair",
+                "GRID_CROWD_PAIR_RESOLVE",
+                vec![Some(ColorTargetState {
+                    format: COLOUR,
+                    blend: None,
+                    write_mask: ColorWrites::ALL - ColorWrites::ALPHA,
+                })],
+            ),
+            ..default()
+        }),
+        close: cache.queue_render_pipeline(RenderPipelineDescriptor {
+            label: Some("crowd_pair_close".into()),
+            layout: vec![close_layout.clone()],
+            vertex: vertex("fullscreen_near"),
+            fragment: fragment("close_unread", "GRID_CROWD_PAIR_CLOSE", Vec::new()),
+            depth_stencil: two_sample_depth,
+            multisample: two_samples,
+            ..default()
+        }),
+        open: cache.queue_render_pipeline(RenderPipelineDescriptor {
+            label: Some("crowd_pair_open".into()),
+            vertex: vertex("fullscreen"),
+            fragment: fragment("keep_open", "GRID_CROWD_PAIR_OPEN", vec![Some(ColorTargetState { format: OWNER, blend: None, write_mask: ColorWrites::ALL })]),
+            multisample: two_samples,
+            ..default()
+        }),
+        copy_depth: cache.queue_render_pipeline(RenderPipelineDescriptor {
+            label: Some("crowd_copy_depth".into()),
+            layout: vec![copy_layout.clone()],
+            vertex: vertex("fullscreen"),
+            fragment: fragment("copy_depth", "GRID_CROWD_COPY_DEPTH", Vec::new()),
+            depth_stencil: one_sample_depth,
+            multisample: one_sample,
+            ..default()
+        }),
         resolve_layout,
-        merge_layout,
+        close_layout,
+        copy_layout,
         state: Mutex::default(),
         reported: AtomicBool::new(false),
     });
@@ -485,60 +584,58 @@ struct Layer {
 
 struct Targets {
     extent: Extent3d,
+    /// The centre (1x) and the pair (2x, one texel larger).
     layers: [Layer; 2],
-    depth_copy: Texture,
-    depth_view: TextureView,
-    resolved: TextureView,
+    centre_colour: Texture,
+    centre_depth: Texture,
+    /// 1 where the main image shows a spectator.
+    owner: TextureView,
+    /// 1 on the lanes a spectator covers, whatever stands in front, and in
+    /// the opened rectangles.
+    lanes: TextureView,
 }
 
 impl Targets {
     fn new(device: &RenderDevice, extent: Extent3d) -> Self {
-        let texture = |label, size, format, sample_count| {
-            device
-                .create_texture(&TextureDescriptor {
-                    label: Some(label),
-                    size,
-                    mip_level_count: 1,
-                    sample_count,
-                    dimension: TextureDimension::D2,
-                    format,
-                    usage: DRAW_SAMPLE,
-                    view_formats: &[],
-                })
-                .create_view(&default())
+        // Vulkan's (.25,.25)/(.75,.75) with a .5 viewport offset
+        // are the native −.25/+ .25 sites around the integer raster centre.
+        let texture = |label, format, pair: bool, usage| {
+            let offset = u32::from(pair);
+            device.create_texture(&TextureDescriptor {
+                label: Some(label),
+                size: Extent3d {
+                    width: extent.width + offset,
+                    height: extent.height + offset,
+                    ..extent
+                },
+                mip_level_count: 1,
+                sample_count: 1 + offset,
+                dimension: TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            })
         };
-        let layers = std::array::from_fn(|i| {
-            // Vulkan's (.25,.25)/(.75,.75) with a .5 viewport offset
-            // are the native −.25/+ .25 sites around the integer raster centre.
-            let offset = i as u32;
-            let size = Extent3d {
-                width: extent.width + offset,
-                height: extent.height + offset,
-                ..extent
-            };
-            let samples = 1 + offset;
-            Layer {
-                colour: texture("crowd opaque colour and owner", size, COLOUR, samples),
-                depth: texture("crowd opaque depth", size, DEPTH, samples),
-            }
-        });
-        let depth_copy = device.create_texture(&TextureDescriptor {
-            label: Some("crowd source depth copy"),
-            size: extent,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: TextureDimension::D2,
-            format: DEPTH,
-            usage: TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
-        let depth_view = depth_copy.create_view(&default());
+        let copied = DRAW_SAMPLE | TextureUsages::COPY_DST;
+        let centre_colour = texture("crowd centre colour", COLOUR, false, copied);
+        let centre_depth = texture("crowd centre depth", DEPTH, false, copied);
+        let view = |label, format, pair| texture(label, format, pair, DRAW_SAMPLE).create_view(&default());
         Self {
             extent,
-            layers,
-            depth_copy,
-            depth_view,
-            resolved: texture("crowd resolved colour", extent, COLOUR, 1),
+            layers: [
+                Layer {
+                    colour: centre_colour.create_view(&default()),
+                    depth: centre_depth.create_view(&default()),
+                },
+                Layer {
+                    colour: view("crowd opaque colour and owner", COLOUR, true),
+                    depth: view("crowd opaque depth", DEPTH, true),
+                },
+            ],
+            centre_colour,
+            centre_depth,
+            owner: view("crowd owner", OWNER, false),
+            lanes: view("crowd lanes", OWNER, true),
         }
     }
 }
@@ -557,10 +654,8 @@ fn crowd_role(desc: &RenderPipelineDescriptor) -> Option<(bool, bool)> {
     Some((card, standing))
 }
 
-fn replay_variant(
-    desc: &RenderPipelineDescriptor,
-    two_samples: bool,
-) -> Option<RenderPipelineDescriptor> {
+/// The main pass's opaque draw at two samples, with the owner flag in alpha.
+fn pair_variant(desc: &RenderPipelineDescriptor) -> Option<RenderPipelineDescriptor> {
     if desc.multisample.count != 1
         || desc.multisample.alpha_to_coverage_enabled
         || desc
@@ -600,27 +695,84 @@ fn replay_variant(
             .map_or(BlendComponent::REPLACE, |blend| blend.color),
         alpha: replace_alpha,
     });
+    fragment.shader_defs.retain(|d| {
+        !matches!(
+            crate::foundation_backing::def_name(d),
+            "GRID_PAINT_INTEGER_PHASE" | "GRID_POD_INTEGER_UV"
+        )
+    });
+    two_lanes(fragment, card);
+    desc.multisample.count = 2;
+    Some(desc)
+}
+
+/// A card covers its two lanes by the original's alpha steps.
+fn two_lanes(fragment: &mut FragmentState, card: bool) {
+    if card {
+        fragment
+            .shader_defs
+            .retain(|d| crate::foundation_backing::def_name(d) != "ALPHA_TO_COVERAGE");
+        fragment.shader_defs.extend(
+            [
+                "GRID_CROWD_PAIR_CARD",
+                "GRID_SOURCE_CARD_COVERAGE",
+                "GRID_CARD_COVERAGE_2",
+            ]
+            .map(ShaderDefVal::from),
+        );
+    }
+}
+
+/// A spectator's coverage alone: at one sample against the finished scene
+/// depth, at two samples without one, so that no lane it may own is missed.
+/// The scene's depth on the two lanes, from a prepass pipeline. `None` for a
+/// spectator, whose lanes come from its own coverage in the colour draw.
+fn depth_variant(desc: &RenderPipelineDescriptor) -> Option<RenderPipelineDescriptor> {
+    let depth = desc.depth_stencil.as_ref()?;
+    let spectator = desc.fragment.as_ref().is_some_and(|fragment| {
+        fragment.shader_defs.iter().any(|d| crate::foundation_backing::def_name(d).starts_with("GRID_CROWD"))
+    });
+    if spectator || depth.format != DEPTH || desc.multisample.count != 1 || desc.multisample.alpha_to_coverage_enabled {
+        return None;
+    }
+    let mut desc = desc.clone();
+    if let Some(fragment) = &mut desc.fragment {
+        // It still discards what the prepass discards.
+        fragment.targets.clear();
+    }
+    desc.multisample.count = 2;
+    Some(desc)
+}
+
+fn pipelines_of<P: BinnedPhaseItem>(
+    phase: &BinnedRenderPhase<P>,
+    pipeline: impl Fn(&P::BatchSetKey) -> CachedRenderPipelineId,
+) -> HashSet<CachedRenderPipelineId> {
+    phase
+        .multidrawable_meshes
+        .keys()
+        .chain(phase.batchable_meshes.keys().map(|(key, _)| key))
+        .chain(phase.unbatchable_meshes.keys().map(|(key, _)| key))
+        .map(pipeline)
+        .collect()
+}
+
+fn owner_variant(desc: &RenderPipelineDescriptor, two_samples: bool) -> Option<RenderPipelineDescriptor> {
+    let (card, _) = crowd_role(desc)?;
+    let mut desc = desc.clone();
+    let fragment = desc.fragment.as_mut()?;
+    fragment.shader_defs.push("GRID_CROWD_OWNER_MASK".into());
+    fragment.targets = vec![Some(ColorTargetState {
+        format: OWNER,
+        blend: None,
+        write_mask: ColorWrites::ALL,
+    })];
     if two_samples {
+        two_lanes(fragment, card);
         desc.multisample.count = 2;
-        fragment.shader_defs.retain(|d| {
-            !matches!(
-                crate::foundation_backing::def_name(d),
-                "GRID_PAINT_INTEGER_PHASE" | "GRID_POD_INTEGER_UV"
-            )
-        });
-        if card {
-            fragment
-                .shader_defs
-                .retain(|d| crate::foundation_backing::def_name(d) != "ALPHA_TO_COVERAGE");
-            fragment.shader_defs.extend(
-                [
-                    "GRID_CROWD_PAIR_CARD",
-                    "GRID_SOURCE_CARD_COVERAGE",
-                    "GRID_CARD_COVERAGE_2",
-                ]
-                .map(ShaderDefVal::from),
-            );
-        }
+        desc.depth_stencil = None;
+    } else {
+        desc.depth_stencil.as_mut()?.depth_write_enabled = Some(false);
     }
     Some(desc)
 }
@@ -679,21 +831,22 @@ fn draw(
         return;
     };
     let consumer = if widen_for_consumer() {
-        CONSUMER.lock().ok().and_then(|c| c.last)
+        CONSUMER.lock().map(|c| c.last.clone()).unwrap_or_default()
     } else {
-        None
+        Vec::new()
     };
-    let layers = layer_rect(scissor, consumer, extent);
+    let opened = opened_rects(&consumer, extent);
+    let layers = layer_rect(scissor, &opened, extent);
     scissor_stat(Some(scissor), Some(layers), extent);
     let device = ctx.render_device();
     if extent.width.max(extent.height) >= device.limits().max_texture_dimension_2d {
         return;
     }
     let cache = world.resource::<PipelineCache>();
-    let (Some(resolve), Some(merge)) = (
-        cache.get_render_pipeline(pipeline.resolve),
-        cache.get_render_pipeline(pipeline.merge),
-    ) else {
+    let [Some(resolve), Some(close), Some(open), Some(copy_depth)] =
+        [pipeline.resolve, pipeline.close, pipeline.open, pipeline.copy_depth]
+            .map(|id| cache.get_render_pipeline(id))
+    else {
         return;
     };
     let Some(opaque) = world
@@ -749,49 +902,87 @@ fn draw(
     };
     state.centre = None;
     state.pair = None;
-    state.drawn = layers;
-    let mut variants = [
+    state.opened.clone_from(&opened);
+    let mut pair_pipelines = bevy::platform::collections::HashMap::default();
+    let mut owner_pipelines = [
         bevy::platform::collections::HashMap::default(),
         bevy::platform::collections::HashMap::default(),
     ];
+    let mut spectators = HashSet::new();
     let mut ready = true;
     let mut shareable = true;
     for id in ids {
-        let (keys, compatible) = if let Some(entry) = state.variants.get(&id) {
-            *entry
+        let variant = if let Some(variant) = state.variants.get(&id) {
+            *variant
         } else {
             let desc = cache.get_render_pipeline_descriptor(id);
-            let (Some(centre), Some(pair)) =
-                (replay_variant(desc, false), replay_variant(desc, true))
-            else {
+            let Some(pair) = pair_variant(desc) else {
                 return;
             };
-            let owner = crowd_role(desc).is_some_and(|(card, standing)| card || standing);
-            let compatible = desc.fragment.as_ref()
-                .and_then(|f| f.targets.first()?.as_ref())
-                .is_some_and(|t| independent_rgb(t.blend, owner));
-            let keys = [
-                cache.queue_render_pipeline(centre),
-                cache.queue_render_pipeline(pair),
-            ];
-            state.variants.insert(id, (keys, compatible));
-            (keys, compatible)
+            let spectator = crowd_role(desc).is_some_and(|(card, standing)| card || standing);
+            let owner = if spectator {
+                let (Some(one), Some(two)) = (owner_variant(desc, false), owner_variant(desc, true)) else {
+                    return;
+                };
+                Some([one, two].map(|desc| cache.queue_render_pipeline(desc)))
+            } else {
+                None
+            };
+            let variant = Variant {
+                shareable: desc.fragment.as_ref()
+                    .and_then(|f| f.targets.first()?.as_ref())
+                    .is_some_and(|t| independent_rgb(t.blend, spectator)),
+                pair: cache.queue_render_pipeline(pair),
+                owner,
+            };
+            state.variants.insert(id, variant);
+            variant
         };
-        shareable &= compatible;
-        for (map, key) in variants.iter_mut().zip(keys) {
-            if let (Some(stock), Some(replay)) = (
-                cache.get_render_pipeline(id),
-                cache.get_render_pipeline(key),
-            ) {
+        shareable &= variant.shareable;
+        let mut replace = |map: &mut bevy::platform::collections::HashMap<_, _>, replay| {
+            if let (Some(stock), Some(replay)) = (cache.get_render_pipeline(id), cache.get_render_pipeline(replay)) {
                 map.insert(stock.id(), replay);
             } else {
                 ready = false;
+            }
+        };
+        replace(&mut pair_pipelines, variant.pair);
+        if let Some(owner) = variant.owner {
+            spectators.insert(id);
+            for (map, id) in owner_pipelines.iter_mut().zip(owner) {
+                replace(map, id);
             }
         }
     }
     if !ready {
         return;
     }
+    let (depth_first, span_names) = depth_first(world);
+    let opaque_depth = depth_first[0]
+        .then(|| world.get_resource::<ViewBinnedRenderPhases<Opaque3dPrepass>>()?.get(&view.retained_view_entity))
+        .flatten();
+    let cutout_depth = depth_first[1]
+        .then(|| world.get_resource::<ViewBinnedRenderPhases<AlphaMask3dPrepass>>()?.get(&view.retained_view_entity))
+        .flatten();
+    let mut depth_ids = HashSet::new();
+    if let Some(phase) = opaque_depth {
+        depth_ids.extend(pipelines_of(phase, |key| key.pipeline));
+    }
+    if let Some(phase) = cutout_depth {
+        depth_ids.extend(pipelines_of(phase, |key| key.pipeline));
+    }
+    let mut depth_pipelines = bevy::platform::collections::HashMap::default();
+    // Depth first is only a saving: a batch without its pipeline is left out.
+    depth_ids.retain(|&id| {
+        let variant = *state.depth_variants.entry(id).or_insert_with(|| {
+            depth_variant(cache.get_render_pipeline_descriptor(id)).map(|desc| cache.queue_render_pipeline(desc))
+        });
+        let pipelines = cache.get_render_pipeline(id).zip(variant.and_then(|id| cache.get_render_pipeline(id)));
+        if let Some((stock, variant)) = pipelines {
+            depth_pipelines.insert(stock.id(), variant);
+        }
+        pipelines.is_some()
+    });
     if state
         .targets
         .as_ref()
@@ -800,40 +991,136 @@ fn draw(
         state.targets = Some(Targets::new(device, extent));
     }
     let targets = state.targets.as_ref().expect("paired targets allocated");
-    for (i, (layer, variants)) in targets.layers.iter().zip(variants).enumerate() {
+    let [centre, pair] = &targets.layers;
+    // GPU spans for `GRID_GPU_PASSES=1` (`gpu_passes`); no recorder otherwise.
+    let diagnostics = ctx.diagnostic_recorder();
+    let diagnostics = diagnostics.as_deref();
+    let scissored = |pass: &mut TrackedRenderPass, rect: Option<URect>| match rect {
+        Some(rect) => pass.set_scissor_rect(rect.min.x, rect.min.y, rect.width(), rect.height()),
+        None => pass.set_scissor_rect(0, 0, extent.width, extent.height),
+    };
+
+    // 1. The centre, for the lamp replay: the image before the resolve.
+    let handed_on = !opened.is_empty();
+    let sampled_depth = depth.texture.usage().contains(TextureUsages::TEXTURE_BINDING);
+    let timed = diagnostics.time_span(ctx.command_encoder(), "crowd_copy");
+    if handed_on {
+        ctx.command_encoder().copy_texture_to_texture(
+            target.main_texture().as_image_copy(),
+            targets.centre_colour.as_image_copy(),
+            extent,
+        );
+    }
+    if depth.texture.usage().contains(TextureUsages::COPY_SRC) {
+        if handed_on || !sampled_depth {
+            ctx.command_encoder().copy_texture_to_texture(
+                depth.texture.as_image_copy(),
+                targets.centre_depth.as_image_copy(),
+                extent,
+            );
+        }
+    } else if handed_on {
+        let group = ctx.render_device().create_bind_group(
+            "crowd depth copy",
+            &cache.get_bind_group_layout(&pipeline.copy_layout),
+            &BindGroupEntries::sequential((depth.view(),)),
+        );
         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
-            label: Some(if i == 0 {
-                "crowd centre ownership"
-            } else {
-                "crowd paired ownership and colour"
-            }),
-            color_attachments: &[Some(colour_attachment(&layer.colour, true))],
-            depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
-                view: &layer.depth,
-                depth_ops: Some(Operations {
-                    load: LoadOp::Clear(0.0),
-                    store: StoreOp::Store,
-                }),
+            label: Some("crowd depth copy"),
+            depth_stencil_attachment: Some(depth_attachment(&centre.depth, LoadOp::Clear(0.0))),
+            ..default()
+        });
+        pass.set_render_pipeline(copy_depth);
+        pass.set_bind_group(0, &group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+    timed.end(ctx.command_encoder());
+    let scene_depth = if sampled_depth { depth.view() } else { &centre.depth };
+
+    // 2. The spectators alone, against the finished scene and on both lanes.
+    let timed = diagnostics.time_span(ctx.command_encoder(), "crowd_owner");
+    for (i, pipelines) in owner_pipelines.into_iter().enumerate() {
+        let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+            label: Some(["crowd owner", "crowd lanes"][i]),
+            color_attachments: &[Some(colour_attachment([&targets.owner, &targets.lanes][i], true))],
+            depth_stencil_attachment: (i == 0).then_some(RenderPassDepthStencilAttachment {
+                view: depth.view(),
+                depth_ops: None,
                 stencil_ops: None,
             }),
             ..default()
         });
-        pass.set_pipeline_variants(variants);
+        pass.set_pipeline_variants(pipelines);
         if i == 1 {
-            pass.set_viewport(
-                0.5,
-                0.5,
-                extent.width as f32,
-                extent.height as f32,
-                0.0,
-                1.0,
-            );
-            pass.set_scissor_rect(0, 0, extent.width, extent.height);
+            pass.set_viewport(0.5, 0.5, extent.width as f32, extent.height as f32, 0.0, 1.0);
         }
-        // The pair's texel p holds the lanes of pixel p, so one rectangle serves both layers.
-        if let Some(rect) = layers {
-            pass.set_scissor_rect(rect.min.x, rect.min.y, rect.width(), rect.height());
+        scissored(&mut pass, scissor);
+        if let Err(error) = opaque
+            .render_where(&mut pass, world, view_entity, &|key| spectators.contains(&key.pipeline))
+            .and_then(|()| cutout.render_where(&mut pass, world, view_entity, &|key| spectators.contains(&key.pipeline)))
+        {
+            warn!("crowd owner replay declined: {error:?}");
+            return;
         }
+        if i == 1 {
+            // The areas the lamp replay reads stay open as well.
+            pass.set_viewport(0.0, 0.0, extent.width as f32, extent.height as f32, 0.0, 1.0);
+            pass.set_render_pipeline(open);
+            for rect in &opened {
+                scissored(&mut pass, Some(*rect));
+                pass.draw(0..3, 0..1);
+            }
+        }
+    }
+    timed.end(ctx.command_encoder());
+
+    // 3. The near depth on every pixel nobody reads, the scene's on the rest.
+    let timed = diagnostics.time_span(ctx.command_encoder(), span_names[0]);
+    let close_group = ctx.render_device().create_bind_group(
+        "crowd 2x close",
+        &cache.get_bind_group_layout(&pipeline.close_layout),
+        &BindGroupEntries::sequential((&targets.owner, &targets.lanes)),
+    );
+    {
+        let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+            label: Some("crowd paired depth"),
+            depth_stencil_attachment: Some(depth_attachment(&pair.depth, LoadOp::Clear(0.0))),
+            ..default()
+        });
+        scissored(&mut pass, layers);
+        if opened != [whole(extent)] {
+            pass.set_render_pipeline(close);
+            pass.set_bind_group(0, &close_group, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        pass.set_pipeline_variants(depth_pipelines);
+        pass.set_viewport(0.5, 0.5, extent.width as f32, extent.height as f32, 0.0, 1.0);
+        let opaque = opaque_depth.map_or(Ok(()), |phase| {
+            phase.render_where(&mut pass, world, view_entity, &|key| depth_ids.contains(&key.pipeline))
+        });
+        let cutout = cutout_depth.map_or(Ok(()), |phase| {
+            phase.render_where(&mut pass, world, view_entity, &|key| depth_ids.contains(&key.pipeline))
+        });
+        if let Err(error) = opaque.and(cutout) {
+            warn!("crowd depth replay declined: {error:?}");
+            return;
+        }
+    }
+    timed.end(ctx.command_encoder());
+
+    // 4. The scene.
+    let timed = diagnostics.time_span(ctx.command_encoder(), span_names[1]);
+    {
+        let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+            label: Some("crowd paired ownership and colour"),
+            color_attachments: &[Some(colour_attachment(&pair.colour, true))],
+            depth_stencil_attachment: Some(depth_attachment(&pair.depth, LoadOp::Load)),
+            ..default()
+        });
+        pass.set_pipeline_variants(pair_pipelines);
+        pass.set_viewport(0.5, 0.5, extent.width as f32, extent.height as f32, 0.0, 1.0);
+        // The pair's texel p holds the lanes of pixel p.
+        scissored(&mut pass, layers);
         if let Err(error) = opaque
             .render(&mut pass, world, view_entity)
             .and_then(|()| cutout.render(&mut pass, world, view_entity))
@@ -842,67 +1129,41 @@ fn draw(
             return;
         }
     }
+    timed.end(ctx.command_encoder());
 
-    let [centre, pair] = &targets.layers;
-    let scene_depth = if depth
-        .texture
-        .usage()
-        .contains(TextureUsages::TEXTURE_BINDING)
-    {
-        depth.view()
-    } else {
-        let mut source = depth.texture.as_image_copy();
-        source.aspect = TextureAspect::DepthOnly;
-        let mut copy = targets.depth_copy.as_image_copy();
-        copy.aspect = TextureAspect::DepthOnly;
-        ctx.command_encoder()
-            .copy_texture_to_texture(source, copy, extent);
-        &targets.depth_view
-    };
+    // 5. The mean of the two lanes.
     let resolve_group = ctx.render_device().create_bind_group(
         "crowd 2x resolve",
         &cache.get_bind_group_layout(&pipeline.resolve_layout),
         &BindGroupEntries::sequential((
-            target.main_texture_view(),
+            &targets.owner,
             scene_depth,
-            &centre.colour,
-            &centre.depth,
             &pair.colour,
             &pair.depth,
         )),
     );
-    let merge_group = ctx.render_device().create_bind_group(
-        "crowd 2x merge",
-        &cache.get_bind_group_layout(&pipeline.merge_layout),
-        &BindGroupEntries::sequential((&targets.resolved,)),
-    );
-    for (shader, group, attachment) in [
-        (
-            resolve,
-            &resolve_group,
-            colour_attachment(&targets.resolved, true),
-        ),
-        (merge, &merge_group, target.get_color_attachment()),
-    ] {
+    let timed = diagnostics.time_span(ctx.command_encoder(), "crowd_resolve");
+    {
         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("crowd paired resolve"),
-            color_attachments: &[Some(attachment)],
+            color_attachments: &[Some(target.get_color_attachment())],
             ..default()
         });
-        pass.set_render_pipeline(shader);
-        pass.set_bind_group(0, group, &[]);
-        if let Some(rect) = scissor {
-            pass.set_scissor_rect(rect.min.x, rect.min.y, rect.width(), rect.height());
-        }
+        pass.set_render_pipeline(resolve);
+        pass.set_bind_group(0, &resolve_group, &[]);
+        scissored(&mut pass, scissor);
         pass.draw(0..3, 0..1);
     }
-    if shareable {
+    timed.end(ctx.command_encoder());
+    if handed_on {
         state.centre = CentreKey::new(world, view_entity, target, depth);
-        state.pair = CentreKey::new(world, view_entity, target, depth);
+        if shareable {
+            state.pair = CentreKey::new(world, view_entity, target, depth);
+        }
     }
     if !pipeline.reported.swap(true, Ordering::Relaxed) {
         println!(
-            "crowd_paired_coverage samples=2 independent_depth=true centre_verified_in_shader=true"
+            "crowd_paired_coverage samples=2 independent_depth=true centre=copied"
         );
     }
 }
@@ -923,21 +1184,28 @@ fn scissor_rect_covers_the_spectators_with_a_margin() {
 fn layers_cover_the_consumers_last_rect_with_a_margin() {
     let extent = Extent3d { width: 1000, height: 500, depth_or_array_layers: 1 };
     let crowd = URect::new(100, 100, 200, 200);
-    assert_eq!(layer_rect(None, Some(Some(crowd)), extent), None);
-    assert_eq!(layer_rect(Some(crowd), None, extent), Some(crowd));
-    assert_eq!(layer_rect(Some(crowd), Some(None), extent), None);
-    let lamp = URect::new(10, 300, 400, 490);
-    assert_eq!(layer_rect(Some(crowd), Some(Some(lamp)), extent), Some(URect::new(0, 100, 432, 500)));
-    assert_eq!(layer_rect(Some(crowd), Some(Some(URect::new(20, 20, 990, 480))), extent), None);
+    let all = whole(extent);
+    assert_eq!(opened_rects(&[], extent), []);
+    assert_eq!(opened_rects(&[all], extent), [all]);
+    let lamps = [URect::new(10, 300, 400, 490), URect::new(600, 200, 620, 210), URect::new(5, 5, 5, 5)];
+    let lamps = opened_rects(&lamps, extent);
+    assert_eq!(lamps, [URect::new(0, 268, 432, 500), URect::new(568, 168, 652, 242)]);
+    assert_eq!(opened_rects(&[lamps[1], URect::new(20, 20, 990, 480)], extent), [all]);
+    // The whole target as soon as one of the two is.
+    assert_eq!(layer_rect(None, &lamps, extent), None);
+    assert_eq!(layer_rect(Some(crowd), &[all], extent), None);
+    assert_eq!(layer_rect(Some(crowd), &[], extent), Some(crowd));
+    assert_eq!(layer_rect(Some(crowd), &lamps[..1], extent), Some(URect::new(0, 100, 432, 500)));
 }
 
 #[test]
 fn layers_are_handed_on_only_when_they_hold_the_consumer_rect() {
-    assert!(holds(None, None));
-    assert!(holds(None, Some(URect::new(0, 0, 5, 5))));
-    assert!(!holds(Some(URect::new(0, 0, 10, 10)), None));
-    assert!(holds(Some(URect::new(0, 0, 10, 10)), Some(URect::new(2, 2, 8, 8))));
-    assert!(!holds(Some(URect::new(0, 0, 10, 10)), Some(URect::new(2, 2, 12, 8))));
+    let drawn = [URect::new(0, 0, 10, 10), URect::new(20, 0, 30, 10)];
+    assert!(!holds(&[], &[URect::new(0, 0, 5, 5)]));
+    assert!(holds(&drawn, &[URect::new(2, 2, 8, 8), URect::new(20, 0, 30, 10), URect::new(15, 5, 15, 5)]));
+    assert!(!holds(&drawn, &[URect::new(2, 2, 8, 8), URect::new(2, 2, 12, 8)]));
+    // Across the gap between two of them.
+    assert!(!holds(&drawn, &[URect::new(5, 0, 25, 10)]));
 }
 
 #[test]
@@ -952,6 +1220,14 @@ fn private_alpha_must_not_affect_centre_rgb() {
         assert!(!independent_rgb(Some(blend), false));
         blend.color = BlendComponent { dst_factor: factor, ..BlendComponent::REPLACE };
         assert!(!independent_rgb(Some(blend), false));
+    }
+}
+
+fn depth_attachment(view: &TextureView, load: LoadOp<f32>) -> RenderPassDepthStencilAttachment<'_> {
+    RenderPassDepthStencilAttachment {
+        view,
+        depth_ops: Some(Operations { load, store: StoreOp::Store }),
+        stencil_ops: None,
     }
 }
 

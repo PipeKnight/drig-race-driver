@@ -171,6 +171,15 @@ fn fragment(in:VertexOutput,@builtin(front_facing) front:bool)->CardOutput{
     }
     pbr.material.base_color.a = 1.0;
 #endif
+#ifdef GRID_CROWD_OWNER_MASK
+    // The coverage alone, by the rules of the outputs below (crowd_pairs.rs).
+#ifdef GRID_CROWD_PAIR_CARD
+    let shape = pbr.material.base_color.a;
+#else
+    let shape = alpha_discard(pbr.material, pbr.material.base_color).a;
+#endif
+    return card_output(vec4(vec3(1.0), shape));
+#else
     var owner = 0u;
 #ifdef VERTEX_UVS_B
     var sun_visibility = in.uv_b.x;
@@ -262,4 +271,5 @@ fn fragment(in:VertexOutput,@builtin(front_facing) front:bool)->CardOutput{
     pbr.material.base_color=alpha_discard(pbr.material,pbr.material.base_color);
     var out:FragmentOutput;out.color=apply_pbr_lighting(pbr);
     return owner_output(main_pass_post_lighting_processing(pbr,out.color), owner);
+#endif
 }

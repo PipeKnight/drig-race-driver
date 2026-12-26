@@ -188,6 +188,13 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
     otherwise re-apply it and check that no render system inside a camera schedule pushes to
     `PendingCommandBuffers` directly (such a buffer would jump ahead of the view's commands).
 
+### Drawing part of a binned phase
+
+`bevy_render/src/render_phase/mod.rs` adds `BinnedRenderPhase::render_where`. It draws only the
+meshes whose batch set key passes a filter, with the batches the phase already prepared.
+`render` calls it with a filter that keeps everything. The crowd pass (`crowd_pairs.rs`) uses it
+to draw the spectators alone. Reapply it when upgrading Bevy.
+
 ### Scalar storage in a bindless slab (G496)
 
 `bevy_render/src/render_resource/bindless.rs` adds `SharedBuffer`. Like `Buffer`, the material
