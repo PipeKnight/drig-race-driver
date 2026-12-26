@@ -71,7 +71,9 @@ pub fn install(app: &mut App, cards: Cards) {
     }
     app.world_mut()
         .resource_mut::<Assets<Shader>>()
-        .insert(SHADER.id(), Shader::from_wgsl(include_str!("tree_cards.wgsl"), "grid_tree_cards.wgsl"))
+        .insert(SHADER.id(), Shader::from_wgsl_with_defs(include_str!("tree_cards.wgsl"), "grid_tree_cards.wgsl",
+            // GRID_TREE_CARD_LEGACY=1 keeps the two lighting calls (reference).
+            if crate::dev::var("GRID_TREE_CARD_LEGACY").is_ok_and(|v| v == "1") { Vec::new() } else { vec!["GRID_CARD_ONE_LIGHTING".into()] }))
         .expect("tree card shader");
     app.insert_resource(cards)
         .add_plugins(MaterialPlugin::<CardMaterial>::default())

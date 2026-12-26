@@ -464,6 +464,25 @@ the rendered region of depth and colour textures. On upgrade, check the
 [scaled and native window cases](../docs/GRAPHICS_DLSS_QUALITY.md#pre-upscale-lighting-and-coverage-checks)
 before dropping any of these changes.
 
+### Scenes without local lights (issue 102)
+
+Two changes for weak tile GPUs (Mali-G68 in issue 102), with a reference switch in grid-app:
+
+- `bevy_pbr/src/render/pbr_functions.wgsl` wraps the clustered point and spot loops of
+  `apply_pbr_lighting` in `#ifndef NO_CLUSTERED_LIGHTS`. The comment lines `// Point lights
+  (direct)`, `// Spot lights (direct)` and `// directional lights (direct)` stay outside the
+  guards, because grid-app's night lights and source projector patch the file at those anchors
+  and pin its SHA-256 (`night_lights.rs`, `source_projector.rs`).
+- `bevy_pbr/src/render/mesh.rs`: the view key bit `NO_CLUSTERED_LIGHTS` (1 << 51, a free bit
+  between the DRIG bits and `BaseMeshPipelineKey`; a const assertion checks the overlap) and the
+  render-world resource `ClusteredLightsUnused`. grid-app (`light_clusters.rs`) decides it only
+  while the loading cover or the pipeline warm-up runs, so a light that appears during a race never
+  causes new pipelines; such a light logs `clustered_lights event=missed` and stays unlit until the
+  next cover. `GRID_CLUSTERED_LIGHTS=keep` keeps the loops.
+
+On upgrade, re-apply the guards with the anchors unchanged, update both pinned hashes, and check that
+bit 51 is still free in `MeshPipelineKey`.
+
 ## wgpu-hal 29.0.4 and bevy_core_pipeline 0.19.1 (Vulkan pre-rotation, F927)
 
 - Upstream: crates.io `wgpu-hal` 29.0.4, crate sha256

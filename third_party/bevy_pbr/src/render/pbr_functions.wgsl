@@ -464,7 +464,11 @@ fn apply_pbr_lighting(
     let contact_shadow_enabled = contact_shadow_steps > 0u;
 #endif
 
+    // DRIG patch (issue 102): without point or spot lights in the scene both
+    // clustered loops would run no iteration; compile them out. The comment
+    // lines stay outside the guards (night_lights.rs patches at them).
     // Point lights (direct)
+#ifndef NO_CLUSTERED_LIGHTS
     for (var i: u32 = clusterable_object_index_ranges.first_point_light_index_offset;
             i < clusterable_object_index_ranges.first_spot_light_index_offset;
             i = i + 1u) {
@@ -522,7 +526,9 @@ fn apply_pbr_lighting(
 #endif
     }
 
+#endif  // NO_CLUSTERED_LIGHTS
     // Spot lights (direct)
+#ifndef NO_CLUSTERED_LIGHTS
     for (var i: u32 = clusterable_object_index_ranges.first_spot_light_index_offset;
             i < clusterable_object_index_ranges.first_reflection_probe_index_offset;
             i = i + 1u) {
@@ -593,6 +599,7 @@ fn apply_pbr_lighting(
 #endif
     }
 
+#endif  // NO_CLUSTERED_LIGHTS
     // directional lights (direct)
     let n_directional_lights = view_bindings::lights.n_directional_lights;
     for (var i: u32 = 0u; i < n_directional_lights; i = i + 1u) {

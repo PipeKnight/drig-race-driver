@@ -34,7 +34,8 @@ pub(crate) const SOURCE_PROJECTOR_TAG: u32 = 0x47524944;
 const IMPORT_PATH: &str = "bevy_pbr::lighting";
 const ADAPTER_MARKER: &str = "// GRID_SOURCE_PROJECTOR_AGGREGATE_V2";
 // Filled from exact installed Bevy0.19.1 source before proposal delivery.
-const FUNCTIONS_SHA256: &str = "13a5344ef4e0fa967e05978489d0909dd0c1862cf7a989ce0882dbc8de9a55dd";
+// Issue 102: with the NO_CLUSTERED_LIGHTS guards (anchors unchanged).
+const FUNCTIONS_SHA256: &str = "94aec8682cc48e6223f935464e86d0c0ec4438560518b93f1057bcb8a7710299";
 const SUPPORTED_SHA256: &str = "ec609c97f380d1d18d180763ffffb253a1349a4ab4739435bccf7ca829f4c8b2";
 
 #[derive(Component, Clone)]
@@ -616,11 +617,10 @@ mod tests {
         );
     }
     #[test]
-    #[ignore = "requires explicit installed Bevy primary shader directory; no native/GPU work"]
+    #[ignore = "reads the vendored Bevy shaders; only with the source-projector feature run; no native/GPU work"]
     fn pinned_primary_pair_anchors_preserve_native_code_and_split_lobes() {
-        let dir = std::path::PathBuf::from(
-            crate::dev::var_os("GRID_BEVY_SHADER_DIR").expect("set primary shader path"),
-        );
+        // The vendored bevy_pbr that the build compiles (DRIG patches; the pin follows it).
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../third_party/bevy_pbr/src/render");
         let l = grid_formats::game_fs::read_to_string(dir.join("pbr_lighting.wgsl")).unwrap();
         let f = grid_formats::game_fs::read_to_string(dir.join("pbr_functions.wgsl")).unwrap();
         let (pl, pf) = patch_pair(&l, &f, true, params()).unwrap();
@@ -708,9 +708,8 @@ mod actual_shader_asset_ecs_tests {
         }
     }
     fn primary(name: &str) -> String {
-        let dir = std::path::PathBuf::from(
-            crate::dev::var_os("GRID_BEVY_SHADER_DIR").expect("GRID_BEVY_SHADER_DIR required"),
-        );
+        // The vendored bevy_pbr that the build compiles (DRIG patches; the pin follows it).
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../third_party/bevy_pbr/src/render");
         grid_formats::game_fs::read_to_string(dir.join(name)).unwrap()
     }
     fn wgsl(shader: &Shader) -> &str {

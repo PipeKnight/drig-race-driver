@@ -362,6 +362,13 @@ pub struct ViewKeyCache(HashMap<RetainedViewEntity, MeshPipelineKey>);
 #[derive(Component, Clone, Copy, Default, ExtractComponent)]
 pub struct JitterKeepsPipelines;
 
+/// DRIG patch (issue 102): set by the app once per scene, behind its loading
+/// cover, when no point or spot light can be shown until the next cover. Views
+/// then get [`MeshPipelineKey::NO_CLUSTERED_LIGHTS`] and the clustered light
+/// loops compile out. Absent or false keeps them.
+#[derive(Resource, Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct ClusteredLightsUnused(pub bool);
+
 pub fn check_views_need_specialization(
     mut view_key_cache: ResMut<ViewKeyCache>,
     mut dirty_specializations: ResMut<DirtySpecializations>,
@@ -393,7 +400,18 @@ pub fn check_views_need_specialization(
             Has<ContactShadows>,
         ),
     )>,
+    // DRIG patch (issue 102): the app's decision, and any visible point or spot light.
+    unused: Option<Res<ClusteredLightsUnused>>,
+    local_lights: Query<(), With<crate::ExtractedPointLight>>,
+    mut warned: Local<bool>,
 ) {
+    let no_local_lights = unused.is_some_and(|u| u.0);
+    if no_local_lights && !local_lights.is_empty() && !*warned {
+        // The decision missed a light: it is not drawn, and switching the
+        // key here would compile pipelines in the middle of a race.
+        bevy_log::error!("clustered_lights version=1 event=missed lights={}", local_lights.iter().count());
+        *warned = true;
+    }
     for (
         view,
         camera,
@@ -455,6 +473,10 @@ pub fn check_views_need_specialization(
 
         if has_contact_shadows {
             view_key |= MeshPipelineKey::CONTACT_SHADOWS;
+        }
+
+        if no_local_lights {
+            view_key |= MeshPipelineKey::NO_CLUSTERED_LIGHTS;
         }
 
         if view.invert_culling {
@@ -3105,6 +3127,10 @@ bitflags::bitflags! {
         const MAIN_PASS_ENCODED_ENV_FILTER = 1 << 48;
         const MAIN_PASS_AMBIENT_ORNAMENT = 1 << 49;
         const FIRST_CASCADE_SIGNED_DEPTH_WITNESS = 1 << 50;
+        // DRIG patch (issue 102): a view key bit outside the packed fields. No
+        // point or spot light is extracted, so the clustered light loops
+        // compile out (`NO_CLUSTERED_LIGHTS`).
+        const NO_CLUSTERED_LIGHTS = 1 << 51;
 
         const ALL_RESERVED_BITS =
             Self::BLEND_RESERVED_BITS.bits() |
@@ -3289,6 +3315,19 @@ const_assert_eq!(
     0
 );
 
+const_assert_eq!(
+    MeshPipelineKey::NO_CLUSTERED_LIGHTS.bits()
+        & (((MeshPipelineKey::LAST_FLAG.bits() << 1) - 1)
+            | MeshPipelineKey::ALL_RESERVED_BITS.bits()
+            | MeshPipelineKey::MAIN_PASS_ZERO_ALPHA.bits()
+            | MeshPipelineKey::STATIC_SCENERY_CHEAP.bits()
+            | MeshPipelineKey::MAIN_PASS_ENCODED_ENV_FILTER.bits()
+            | MeshPipelineKey::MAIN_PASS_AMBIENT_ORNAMENT.bits()
+            | MeshPipelineKey::FIRST_CASCADE_SIGNED_DEPTH_WITNESS.bits()
+            | BaseMeshPipelineKey::all().bits()),
+    0
+);
+
 fn is_skinned(layout: &MeshVertexBufferLayoutRef) -> bool {
     layout.0.contains(Mesh::ATTRIBUTE_JOINT_INDEX)
         && layout.0.contains(Mesh::ATTRIBUTE_JOINT_WEIGHT)
@@ -3452,6 +3491,10 @@ impl SpecializedMeshPipeline for MeshPipeline {
 
         if key.contains(MeshPipelineKey::CONTACT_SHADOWS) {
             shader_defs.push("CONTACT_SHADOWS".into());
+        }
+
+        if key.contains(MeshPipelineKey::NO_CLUSTERED_LIGHTS) {
+            shader_defs.push("NO_CLUSTERED_LIGHTS".into());
         }
 
         let vertex_buffer_layout = layout.0.get_layout(&vertex_attributes)?;

@@ -48,7 +48,8 @@ const MARKER: &str = "// GRID_NIGHT_LIGHTS_V1";
 const VEHICLE_RECEIVER: Handle<Shader> = uuid_handle!("57bd7a25-6e17-4ec5-8512-787dec08b00f");
 /// The Bevy 0.19.1 sources the patch was written against (source_projector.rs
 /// pins the same pair).
-const FUNCTIONS_SHA256: &str = "13a5344ef4e0fa967e05978489d0909dd0c1862cf7a989ce0882dbc8de9a55dd";
+// The vendored pbr_functions.wgsl with the issue 102 NO_CLUSTERED_LIGHTS guards.
+const FUNCTIONS_SHA256: &str = "94aec8682cc48e6223f935464e86d0c0ec4438560518b93f1057bcb8a7710299";
 const LIGHTING_SHA256: &str = "ec609c97f380d1d18d180763ffffb253a1349a4ab4739435bccf7ca829f4c8b2";
 /// Lights further than this from the camera in x or z are not drawn (0x72C460).
 const CULL: f32 = 500.;
@@ -748,24 +749,10 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "reads the Bevy 0.19.1 shader sources (GRID_BEVY_SHADER_DIR or the cargo registry)"]
     fn installed_bevy_shaders_take_the_patch_once() {
-        // GRID_BEVY_SHADER_DIR, else bevy_pbr 0.19.1 as cargo unpacked it.
-        let dir = crate::dev::var_os("GRID_BEVY_SHADER_DIR")
-            .map(std::path::PathBuf::from)
-            .or_else(|| {
-                let home = std::env::var_os("CARGO_HOME").map(std::path::PathBuf::from).or_else(|| {
-                    std::env::var_os("USERPROFILE")
-                        .or_else(|| std::env::var_os("HOME"))
-                        .map(|h| std::path::PathBuf::from(h).join(".cargo"))
-                })?;
-                std::fs::read_dir(home.join("registry/src"))
-                    .ok()?
-                    .flatten()
-                    .map(|e| e.path().join("bevy_pbr-0.19.1/src/render"))
-                    .find(|d| d.join("pbr_functions.wgsl").is_file())
-            })
-            .expect("set GRID_BEVY_SHADER_DIR: bevy_pbr 0.19.1 not found in the cargo registry");
+        // The vendored bevy_pbr that the build compiles: it carries DRIG patches, so
+        // the registry copy (and GRID_BEVY_SHADER_DIR, which names it) differs.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../third_party/bevy_pbr/src/render");
         let l = grid_formats::game_fs::read_to_string(dir.join("pbr_lighting.wgsl")).unwrap();
         let f = grid_formats::game_fs::read_to_string(dir.join("pbr_functions.wgsl")).unwrap();
         let (pl, pf) = patch_pair(&l, &f).unwrap();

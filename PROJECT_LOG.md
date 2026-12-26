@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1875](log/F1875.md) | 2026-12-26 | Issue 102: cheaper tree cards, no light loops without lights |
 | [F1874](log/F1874.md) | 2026-12-26 | Material checks look up a mesh only when one was added |
 | [F1873](log/F1873.md) | 2026-12-26 | Issue 102: one shared sun-shadow fetch on the road costs more in the Mali model |
 | [F1872](log/F1872.md) | 2026-12-26 | Drift boards and the wreck page stand as in the original, with its pause effect behind the results |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1818](log/F1818.md) | 2026-12-25 | Benchmark tool for anti-aliasing modes on Windows and macOS |
 | [F1817](log/F1817.md) | 2026-12-25 | The soak presses Reset Vehicle at random moments |
 | [F1816](log/F1816.md) | 2026-12-25 | Loading reads scene files and prepares the damage model faster |
-| [F1815](log/F1815.md) | 2026-12-25 | Rivals' tyre smoke at the start matches the original; staged mistakes triple it |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

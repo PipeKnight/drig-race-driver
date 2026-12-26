@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1875](F1875.md) | 2026-12-26 | Issue 102: cheaper tree cards, no light loops without lights |
 | [F1874](F1874.md) | 2026-12-26 | Material checks look up a mesh only when one was added |
 | [F1873](F1873.md) | 2026-12-26 | Issue 102: one shared sun-shadow fetch on the road costs more in the Mali model |
 | [F1872](F1872.md) | 2026-12-26 | Drift boards and the wreck page stand as in the original, with its pause effect behind the results |
