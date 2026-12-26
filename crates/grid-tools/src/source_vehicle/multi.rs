@@ -3098,6 +3098,66 @@ mod tests {
             .unwrap();
     }
 
+    /// The pavement of Yokohama Docks near (-253, -9) lies 0.1 m above the
+    /// road, with no triangle between them. A piece whose step ends under its
+    /// edge is lifted onto it; one that was below it before the step is not.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS"]
+    fn a_piece_that_slides_under_an_open_kerb_is_lifted_onto_it() {
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn(|| {
+                let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+                let root = Path::new(&root);
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let table = read("GRID_CONTACT_DIRECTIONS");
+                let events = Some(
+                    crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS"))
+                        .unwrap(),
+                );
+                let route = Route::new("tracks/japan/yokohama_docks/route_0").unwrap();
+                let mut multi =
+                    MultiRuntime::lacetti_on(root, &route, &["slot_00", "slot_01"], &table, events)
+                        .unwrap();
+                multi.enable_dynamic_props(root).unwrap();
+                let props = multi.props.as_mut().unwrap();
+                let any = (props.catalog.breakables.iter())
+                    .position(|b| !b.pieces.is_empty() && b.pieces.iter().all(|p| p.collides()))
+                    .unwrap();
+                props.queue_break(any);
+                for _ in 0..3 {
+                    multi.tick(&[Controls::default(); 2]).unwrap();
+                }
+                let props = multi.props.as_ref().unwrap();
+                let track = multi.cars[0].track();
+                let piece = props.road_depths(track, multi.bodies())[0].body;
+                let (road, under) = ([-253., 2.21, -9.15, 1.], [-253., 2.2, -8.9, 1.]);
+                for (from, lifted) in [(road, true), (under, false)] {
+                    let mut bodies = multi.bodies().to_vec();
+                    let b = &mut bodies[piece];
+                    grid_world::continuous::apply(b, under).unwrap();
+                    for (k, v) in from.iter().enumerate() {
+                        b[0x2a0 / 4 + k] = v.to_bits();
+                    }
+                    b[0x224 / 4] = (-1f32).to_bits();
+                    props.lift_sunk(track, &mut bodies, false).unwrap();
+                    let (y, v) = (bodies[piece][0x1c4 / 4], bodies[piece][0x224 / 4]);
+                    let (y, v) = (f32::from_bits(y), f32::from_bits(v));
+                    if lifted {
+                        assert!(y > 2.25 && v == 0., "y {y} v {v}");
+                        let depths = props.road_depths(track, &bodies);
+                        let d = depths.iter().find(|d| d.body == piece).unwrap();
+                        assert!((d.ground - 2.26).abs() < 0.01 && d.depth < 0.011, "{d:?}");
+                    } else {
+                        assert!(y == under[1] && v == -1., "y {y} v {v}");
+                    }
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
     /// `PredictiveWakeUp` (0x7CA8F0): the player's car breaks a stack ahead
     /// of it above 15 m/s, before any contact and without losing speed. The
     /// same car below 15 m/s and an opponent at any speed break it by a

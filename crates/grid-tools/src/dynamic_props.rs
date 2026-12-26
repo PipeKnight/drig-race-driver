@@ -284,6 +284,27 @@ fn crossed_road(track: &Track, body: &contact_groups::Body, centre: [f32; 4]) ->
     Some(point[1] - (n[0] * (centre[0] - point[0]) + n[2] * (centre[2] - point[2])) / n[1])
 }
 
+/// AUTHORED: the highest open step in the road (m) that [`passed_ledge`]
+/// closes. The kerb it was found at is 0.10 m high.
+const LEDGE_HEIGHT: f32 = 0.25;
+
+/// The height of the ground sheet close above `centre`, which has no road
+/// below it, when the committed step of `body` started over road: the piece
+/// went under the edge of a kerb whose side is open in the track's data. A
+/// piece that was below a sheet before (under a bridge) gets none.
+fn passed_ledge(track: &Track, body: &contact_groups::Body, centre: [f32; 4]) -> Option<f32> {
+    let from: [f32; 3] = std::array::from_fn(|k| f(body, 0x2a0 + 4 * k));
+    let mut cache = grid_world::rectangle_cull::Cache::default();
+    let mut cast = |x: f32, z: f32, start: f32, end: f32| -> Option<(f32, f32)> {
+        let hit = track.query([x, start, z, 1.], [x, end, z, 1.], &mut cache).ok()?.hit?.contact;
+        Some((start + (end - start) * hit.fraction, hit.normal[1]))
+    };
+    cast(from[0], from[2], from[1] + ROAD_CAST_LIFT, from[1] - 100.)?;
+    cast(centre[0], centre[2], centre[1], centre[1] + LEDGE_HEIGHT)
+        .filter(|&(_, up)| up >= 0.5)
+        .map(|(ground, _)| ground)
+}
+
 /// [`PropWorld::road_depths`]: one body's hull bottom against the road.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RoadDepth {
@@ -2601,9 +2622,13 @@ impl PropWorld {
             let (start, end) = (top + ROAD_CAST_LIFT, centre[1] - 100.);
             let hit = track
                 .query([centre[0], start, centre[2], 1.], [centre[0], end, centre[2], 1.], &mut cache)
-                .ok()
-                .and_then(|q| q.hit)?;
-            let ground = start + (end - start) * hit.contact.fraction;
+                .ok()?
+                .hit;
+            let ground = match hit {
+                Some(hit) => start + (end - start) * hit.contact.fraction,
+                None if stepped && !asleep(&bodies[body]) => passed_ledge(track, &bodies[body], centre)?,
+                None => return None,
+            };
             Some((ground - lowest, ground))
         };
         let computed = crate::parallel::map(runs, runs > 1, |r| {
@@ -2648,7 +2673,8 @@ impl PropWorld {
     /// This holds also when the step carried the centre itself through the
     /// road ([`crossed_road`]): a thin piece between others can be driven
     /// half a metre down at once, and the one-sided road then pushes it
-    /// further down (F1725).
+    /// further down (F1725). A piece that the step carried under the open side
+    /// of a kerb is lifted onto the kerb ([`passed_ledge`]).
     /// Call after each committed step, after [`Self::hold_lost`]. With
     /// `parallel` the depths come from the compute pool (same values).
     pub fn lift_sunk(
