@@ -206,6 +206,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1884](log/F1884.md) | 2026-12-26 | A bumper part leaning on another lies down instead of wandering over the road |
+| [F1883](log/F1883.md) | 2026-12-26 | Loose pieces keep up to twenty contacts per pair, as the original does |
 | [F1882](log/F1882.md) | 2026-12-26 | Replays show car lamps, sparks and scrapes |
 | [F1881](log/F1881.md) | 2026-12-26 | The original never blinds its drivers by smoke: row 583 closed |
 | [F1880](log/F1880.md) | 2026-12-26 | Spectators turn their heads to the player's car |
@@ -264,8 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1827](log/F1827.md) | 2026-12-25 | Every track's scenery gets the original's lighting |
 | [F1826](log/F1826.md) | 2026-12-25 | Cockpit gauge faces use the original's instrument program |
 | [F1825](log/F1825.md) | 2026-12-25 | The eye adapts at the same pace at every frame rate |
-| [F1824](log/F1824.md) | 2026-12-25 | Spectators: one body or card per pixel, live sunlight, shadows |
-| [F1823](log/F1823.md) | 2026-12-25 | Benchmark load check no longer rejects good runs on Linux and macOS |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

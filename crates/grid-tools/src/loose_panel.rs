@@ -188,7 +188,9 @@ pub(crate) fn spawn_as(
 /// panel is a thin shell that does not stand. While a panel's body touches
 /// the track, moves slowly and its broadest face is tilted more than 20
 /// degrees from level, it is turned over its support edge (a rotation about
-/// the lowest corner that every other corner rises from, up to `TIP_RATE`),
+/// the lowest corner that every other corner rises from, up to `TIP_RATE`; a
+/// panel that leans on a car or another loose body slides its foot out from
+/// under itself instead, see [`leaning`]),
 /// woken if asleep; the world's contacts and gravity do the rest. It is
 /// left alone after `GIVE_UP` s of that, or sooner when `STALL` s of turning
 /// have not raised its face by `PROGRESS` (a panel wedged against a wall or
@@ -207,6 +209,9 @@ const STALL: f32 = 2.;
 const MOVED: f32 = 0.2;
 /// Rise of |broadest face normal . up| that counts as progress.
 const PROGRESS: f32 = 0.05;
+/// The most the pivot of a leaning panel lies above the point it leans on (m):
+/// on a flat support it would be out of reach, and the panel only slides off.
+const LADDER: f32 = 0.5;
 /// Corner above the track below it by less than this touches it (the road
 /// contact margin is 0.02).
 const TOUCH: f32 = 0.05;
@@ -358,9 +363,11 @@ pub fn settle(
             grouped_physical_frame::wake(world, w.body);
             woke = true;
         }
-        let b = &mut world.groups.bodies[w.body];
+        let b = &world.groups.bodies[w.body];
         let (linear, angular) = (word(b, 0x220), word(b, 0x210));
         let turn = axis.map(|v| v * TIP * delta);
+        let pivot = leaning(&world.groups.contacts, w.body, turn, centre, pivot, side).unwrap_or(pivot);
+        let b = &mut world.groups.bodies[w.body];
         // The pivot keeps still: v -= turn x r.
         let cross = [
             turn[1] * pivot[2] - turn[2] * pivot[1],
@@ -373,6 +380,45 @@ pub fn settle(
         }
     }
     woke
+}
+
+/// The pivot of a panel that leans on a car or another loose body, which stops
+/// its turn about the `edge` it stands on (points relative to its centre;
+/// `side` is horizontal, across the edge). Turned about that edge it pushed the
+/// body it leans on ahead of it, and two bumper parts crossed the road. It lies
+/// down as a ladder does, its foot sliding away from what it leans on: about
+/// the point above its foot from which the leaning point moves along the
+/// support, not into it. `None` when nothing is in the way.
+fn leaning(
+    contacts: &[grid_world::contact_groups::Contact],
+    body: usize,
+    turn: [f32; 3],
+    centre: [f32; 3],
+    edge: [f32; 3],
+    side: [f32; 3],
+) -> Option<[f32; 3]> {
+    let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let id = body as u32 + 1;
+    contacts
+        .iter()
+        .filter(|c| c[1] != 0 && c[2] != 0 && (c[1] == id || c[2] == id))
+        .filter_map(|c| {
+            let read = |o: usize| -> [f32; 3] { std::array::from_fn(|j| f32::from_bits(c[o / 4 + j])) };
+            // The normal pushes the first body.
+            let sign = if c[1] == id { 1. } else { -1. };
+            let normal = read(0x60).map(|v| v * sign);
+            let point: [f32; 3] = std::array::from_fn(|j| read(0x50)[j] - centre[j]);
+            let into = -dot(cross(turn, std::array::from_fn(|j| point[j] - edge[j])), normal);
+            (into > 0.).then_some((into, point, normal))
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, point, normal)| {
+            let across = dot(normal, side);
+            let out = dot(std::array::from_fn(|j| edge[j] - point[j]), side);
+            let rise = if across.abs() < 1e-3 { LADDER } else { (out / across * normal[1]).clamp(0., LADDER) };
+            [edge[0], point[1] + rise, edge[2]]
+        })
 }
 
 /// How a detached panel's body lies ([`poses`]).

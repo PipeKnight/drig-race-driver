@@ -609,7 +609,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // GRID_CONTROL_REPLAY=FILE: rows `tick car throttle brake steering`
     // replace those cars' controls on those ticks. Five more columns, torque
     // factor and grip RL RR FL FR, also replace the race manager's outputs.
-    // `-` as the throttle keeps the driver's own controls on that tick.
+    // `-` as the throttle keeps the driver's own controls on that tick. Rows
+    // without the five columns are a player's: the car then gets no AI packet.
     let control_replay: HashMap<(u64, usize), Replayed> =
         match std::env::var("GRID_CONTROL_REPLAY") {
             Ok(path) => {
@@ -873,8 +874,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Driver::Pursuit(p) => p.controls(car.pose(), car.velocity()),
             });
         }
-        for (car, driver) in multi.cars.iter_mut().zip(&drivers) {
-            if let Driver::Ai(ai) = driver {
+        let tick = multi.ticks;
+        for (i, (car, driver)) in multi.cars.iter_mut().zip(&drivers).enumerate() {
+            // Pedals replayed without the race manager's columns are a
+            // player's: no reverse request and no AI gearbox or steering.
+            let player = matches!(control_replay.get(&(tick, i)), Some((Some(_), None)));
+            if let Driver::Ai(ai) = driver
+                && !player
+            {
                 car.set_ai_packet(ai.reverse_request());
             }
         }

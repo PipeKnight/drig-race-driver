@@ -33,11 +33,12 @@ use std::{collections::BTreeMap, path::Path};
 const BREAK_TOLERANCE: f32 = 1.01;
 /// Descriptor +0xEC set by 0x7B8F40 (0x00CB1104).
 const DESCRIPTOR_EC: f32 = 50.;
-/// Authored contact budgets per piece pair (the original's broadphase and
-/// pool sizes are not recovered); a piece gets `TRACK_CONTACTS` from each
-/// track source (props, boundary, every road chunk).
-const TRACK_CONTACTS: usize = 8;
-const PAIR_CONTACTS: usize = 4;
+/// Contacts of a piece per collision (another piece, a car, each track source
+/// of `Track::body_contacts`): the original's `maxContactsPerCollision`, as
+/// for the cars. With the former authored 4 per piece pair the list of two
+/// leaning tyres could fill before their deepest point: they rested 0.2 m
+/// inside each other and jumped apart once the point got in.
+const PIECE_CONTACTS: usize = grid_world::MAX_CONTACTS_PER_COLLISION;
 /// Spare pool slots after the parallel piece contacts for them to equal the
 /// serial ones: the largest capacity of one call (`Track::body_contacts`
 /// allows [`grid_world::MAX_CONTACTS_PER_COLLISION`]).
@@ -1558,7 +1559,7 @@ fn pressing_at(
             shape.collider(),
             shape.pose(&pose),
             &query,
-            TRACK_CONTACTS,
+            PIECE_CONTACTS,
             grid_world::MAX_WORLD_CONTACTS,
             |code| surfaces.sheet(code),
         )?;
@@ -2887,7 +2888,7 @@ impl PropWorld {
                     spec.collider(),
                     pose,
                     &query,
-                    TRACK_CONTACTS,
+                    PIECE_CONTACTS,
                     room,
                     sheet,
                     Some(&mut boxes),
@@ -2969,7 +2970,7 @@ impl PropWorld {
                 // face; any piece against a box piece likewise (row 12); the
                 // other pairs (prisms and spheres not marked round) keep the
                 // AUTHORED face-axis test.
-                let capacity = room.min(PAIR_CONTACTS);
+                let capacity = room.min(PIECE_CONTACTS);
                 let directions = directions.directions;
                 let cylinder = |s: &PieceShape| {
                     matches!(s.collider(), convex_distance::Hull::Cylinder { .. })
@@ -3078,7 +3079,7 @@ impl PropWorld {
                     continue;
                 }
                 let body = bodies.get(car.body).ok_or(Error("missing car body"))?;
-                let capacity = room.min(TRACK_CONTACTS);
+                let capacity = room.min(PIECE_CONTACTS);
                 // The car's pose and bounds as `car_contacts_*` compute them
                 // first, once per car; skipped where those return before them.
                 let place = |placed: &[std::sync::OnceLock<Result<crate::body_geometry::Placed, Error>>]| {
@@ -4673,6 +4674,61 @@ mod tests {
         }
     }
 
+    /// A tyre leaning 24 degrees and sunk into the one it lies on (row 317):
+    /// its deepest point must be in the contact list, or nothing pushes the
+    /// two apart. A list of four, the former budget, can fill without it.
+    #[test]
+    fn a_leaning_tyre_sunk_into_another_lists_its_deepest_contact() {
+        let (radius, half_height, margin) = (0.3f32, 0.08f32, 0.01f32);
+        let directions = std::array::from_fn(|i| {
+            let (y, a) = (1. - (i as f32 + 0.5) / 22., i as f32 * 2.399_963);
+            let r = (1. - y * y).sqrt();
+            [r * a.cos(), y, r * a.sin(), 0.]
+        });
+        let query = convex_distance::ContactSettings { margin, directions };
+        // Yaw, then a lean of `lean` towards the heading `way`.
+        let placed = |yaw: f32, lean: f32, way: f32, at: [f32; 3]| -> Matrix {
+            let up = [lean.sin() * way.cos(), lean.cos(), lean.sin() * way.sin()];
+            let s = [yaw.cos(), 0., yaw.sin()];
+            let d = s[0] * up[0] + s[2] * up[2];
+            let x: [f32; 3] = std::array::from_fn(|j| s[j] - d * up[j]);
+            let l = (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt();
+            let x = x.map(|v| v / l);
+            let z = [x[1] * up[2] - x[2] * up[1], x[2] * up[0] - x[0] * up[2], x[0] * up[1] - x[1] * up[0]];
+            [[x[0], x[1], x[2], 0.], [up[0], up[1], up[2], 0.], [z[0], z[1], z[2], 0.], [at[0], at[1], at[2], 1.]]
+        };
+        // How far the cylinder at `m` reaches along `n`.
+        let reach = |m: &Matrix, n: [f32; 4]| {
+            let c = (0..3).map(|j| m[1][j] * n[j]).sum::<f32>();
+            (0..3).map(|j| m[3][j] * n[j]).sum::<f32>() + half_height * c.abs() + radius * (1. - c * c).max(0.).sqrt()
+        };
+        let missed = |capacity: usize| {
+            let (mut poses, mut missed) = (0, 0);
+            for i in 0..720 {
+                let (way, yaw) = (i as f32 * 0.061, i as f32 * 0.37);
+                let (lean, slide) = (0.35 + 0.1 * (i % 7) as f32 / 6., 0.02 * (i % 5) as f32);
+                let sunk = 0.05 + 0.03 * (i % 4) as f32;
+                let y = half_height * (1. + lean.cos()) + radius * lean.sin() - sunk;
+                let lower = placed(yaw * 1.7, 0.03, way + 1., [0.; 3]);
+                let upper = placed(yaw, lean, way, [slide * way.sin(), y, slide * way.cos()]);
+                let shape = RoundShape::Cylinder(CylinderShape { matrix: lower, radius, half_height, margin });
+                let hull = convex_distance::Hull::Cylinder { radius, half_height };
+                let hits = round_contacts::pair_contacts(hull, upper, &shape, &query, capacity).unwrap();
+                let Some(first) = hits.first() else { continue };
+                let n = first.normal;
+                let depth = reach(&lower, n) + reach(&upper, n.map(|v| -v)) + 2. * margin;
+                let listed = hits.iter().map(|h| h.penetration).fold(0., f32::max);
+                poses += 1;
+                missed += usize::from(listed < 0.5 * depth);
+            }
+            (poses, missed)
+        };
+        let (all, four) = (missed(PIECE_CONTACTS), missed(4));
+        println!("poses, without their deepest contact: {all:?}, with four: {four:?}");
+        assert!(all.0 > 600 && all.1 == 0, "{all:?}");
+        assert!(four.1 > 0, "{four:?}");
+    }
+
     /// Two crates (AE8AD0, row 12): they touch as soon as their two margins
     /// meet, and are pushed apart upwards at any overlap.
     #[test]
@@ -5205,6 +5261,8 @@ mod tests {
         let (points, triangles) = hull(Primitive::Box([0.3, 0.8, 0.3]));
         let mesh = collision_mesh::build(&points, &triangles, 0).unwrap();
         let mut cache = grid_world::rectangle_cull::Cache::default();
+        // A pair capacity a box and this hull can fill.
+        const PAIR: usize = 8;
         let (mut full, mut with_road) = (0, 0);
         for b in track.props().unwrap().boxes.iter() {
             // A hull straddling the box's -x face, 0.1 m into the road under it.
@@ -5226,7 +5284,7 @@ mod tests {
             pose[3] = [x, road + 0.3, z, 1.];
             let count = |pool| {
                 let hits = track
-                    .body_contacts(&mesh, pose, &query, TRACK_CONTACTS, pool, |code| {
+                    .body_contacts(&mesh, pose, &query, PAIR, pool, |code| {
                         runtime.surfaces().sheet(code)
                     })
                     .unwrap();
@@ -5238,12 +5296,12 @@ mod tests {
                 (props, road)
             };
             let (props, road) = count(64);
-            if props < TRACK_CONTACTS {
+            if props < PAIR {
                 continue;
             }
             // The prop pair is full. One shared budget of the same size (the
             // old behaviour) leaves the road nothing; its own pair does not.
-            assert_eq!(count(TRACK_CONTACTS), (TRACK_CONTACTS, 0));
+            assert_eq!(count(PAIR), (PAIR, 0));
             full += 1;
             with_road += usize::from(road > 0);
         }
@@ -5289,7 +5347,7 @@ mod tests {
                         shape.collider(),
                         shape.pose(&lower.pose),
                         &query,
-                        TRACK_CONTACTS,
+                        PIECE_CONTACTS,
                         64,
                         |code| runtime.surfaces().sheet(code),
                     )
@@ -5338,7 +5396,7 @@ mod tests {
                         };
                         hits.extend(
                             track
-                                .body_contacts(shape.collider(), shape.pose(&p.pose), &query, TRACK_CONTACTS, 4096, |code| {
+                                .body_contacts(shape.collider(), shape.pose(&p.pose), &query, PIECE_CONTACTS, 4096, |code| {
                                     runtime.surfaces().sheet(code)
                                 })
                                 .unwrap(),
