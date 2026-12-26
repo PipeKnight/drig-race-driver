@@ -59,7 +59,9 @@ nearer than the effect distance (`tunePfx.xml` ignoreDist, 400 m), player and op
   light (row 678).
 - Compared with the original (Supra standing, Washington and Shibuya, radiator level 0.35 and engine level 1, cockpit
   and chase view): by day a faint low haze from the cockpit, next to nothing above
-  the roof. At night from the cockpit DRIG still has a small white core the original lacks (row 769); engine smoke practically invisible.
+  the roof. At night in Shibuya, about 100 m
+  after the grid, the steam's brightest spot from the cockpit is 208 of 255 (original 187 to 193, white is 236). On
+  the dark grid itself it is brighter, because the exposure follows the view. Engine smoke practically invisible.
 - The systems last, so they do not count against the player's limit of 80: at most three per car. Without
   damage the frame costs a check of the levels.
 - `GRID_DAMAGE_SMOKE=CAR,ENGINE,RADIATOR,TURBO[;…]` (developer builds) shows the given levels instead of

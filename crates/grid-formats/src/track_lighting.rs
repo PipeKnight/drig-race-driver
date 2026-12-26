@@ -259,8 +259,8 @@ pub fn read_sun_colour(bytes: &[u8]) -> Result<[f32; 3]> {
 /// `pfx_unlitambient`). XML completion 0x72C134..0x72C1A0 parses them into
 /// lighting +0x130/+0x140/+0x150, which the uniform dispatcher (0x743418..
 /// 0x743543) submits as `pfxSunColour`, `pfxPreMultipliedAmbientColour` and
-/// `pfxUnlitAmbientColour`. Absent keys keep the constructor's (1, 1, 1)
-/// (0x741386..0x7413AF). The completion also packs each colour to 8 bits by
+/// `pfxUnlitAmbientColour`. A single absent key keeps the constructor's
+/// (1, 1, 1) (0x741386..0x7413AF). The completion also packs each colour to 8 bits by
 /// 0x742B00; that rounding (under 0.4 %) is not reproduced.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParticleLight {
@@ -279,34 +279,22 @@ impl Default for ParticleLight {
     }
 }
 
-pub fn read_particle_light(bytes: &[u8]) -> Result<ParticleLight> {
-    let values = parameters(bytes)?;
-    let colour = |name: &str| -> Result<[f32; 3]> {
-        let Some(text) = values.get(name) else {
-            return Ok([1.; 3]);
-        };
-        let components = text
-            .split_whitespace()
-            .map(str::parse::<f32>)
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(|_| Error {
-                offset: 0,
-                message: "invalid particle light colour",
-            })?;
-        let rgb: [f32; 3] = components.try_into().map_err(|_| Error {
-            offset: 0,
-            message: "particle light colour needs three components",
-        })?;
-        if rgb.iter().any(|v| !v.is_finite() || !(0.0..=32.0).contains(v)) {
-            return fail(0, "particle light colour outside supported range");
+impl ParticleLight {
+    /// The colours of the lighting preset selected for the route, text or
+    /// binary. A preset without `pfx_suncolour` and `pfx_ambient` lights its
+    /// particles like its scenery (0x72BAC0, called at 0x72C1E7).
+    pub fn from_lighting(lighting: &crate::track_environment::Lighting) -> Self {
+        let colour = |name| lighting.rgb(name).filter(|c| c.iter().all(|v| (0.0..=32.0).contains(v)));
+        let (mut sun, mut ambient) = (colour("pfx_suncolour"), colour("pfx_ambient"));
+        if sun.is_none() && ambient.is_none() {
+            (sun, ambient) = (colour("backlight_suncolour"), colour("backlight_ambientcolour"));
         }
-        Ok(rgb)
-    };
-    Ok(ParticleLight {
-        sun: colour("pfx_suncolour")?,
-        ambient: colour("pfx_ambient")?,
-        unlit_ambient: colour("pfx_unlitambient")?,
-    })
+        Self {
+            sun: sun.unwrap_or([1.; 3]),
+            ambient: ambient.unwrap_or([1.; 3]),
+            unlit_ambient: colour("pfx_unlitambient").unwrap_or([1.; 3]),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -378,19 +366,44 @@ mod tests {
         );
     }
     #[test]
-    fn particle_light_reads_saved_colours_and_defaults_absent_keys_to_one() {
-        let xml = r#"<lighting><param pfx_suncolour="0.75 0.71 0.66"/><param pfx_ambient="1.06 1.08 1.13"/></lighting>"#;
-        let light = read_particle_light(xml.as_bytes()).unwrap();
-        assert_eq!(light.sun, [0.75, 0.71, 0.66]);
-        assert_eq!(light.ambient, [1.06, 1.08, 1.13]);
-        assert_eq!(light.unlit_ambient, [1.; 3]);
-        assert_eq!(
-            read_particle_light(b"<lighting></lighting>").unwrap(),
-            ParticleLight::default()
-        );
+    fn particle_light_reads_saved_colours_or_the_scenery_light() {
+        let read = |xml: &str| {
+            ParticleLight::from_lighting(&crate::track_environment::read_lighting(xml.as_bytes()).unwrap())
+        };
+        let saved = r#"<lighting><param pfx_suncolour="0.75 0.71 0.66"/><param pfx_ambient="1.06 1.08 1.13"/><param backlight_suncolour="3 2 1"/></lighting>"#;
+        let light = read(saved);
+        assert_eq!((light.sun, light.ambient, light.unlit_ambient), ([0.75, 0.71, 0.66], [1.06, 1.08, 1.13], [1.; 3]));
+        let light = read(r#"<lighting><param backlight_suncolour="3 2 1"/><param backlight_ambientcolour="0.1 0.2 0.3"/></lighting>"#);
+        assert_eq!((light.sun, light.ambient), ([3., 2., 1.], [0.1, 0.2, 0.3]));
+        // One of the two is enough to leave the scenery light alone.
+        let light = read(r#"<lighting><param pfx_ambient="0.5 0.5 0.5"/><param backlight_suncolour="3 2 1"/></lighting>"#);
+        assert_eq!((light.sun, light.ambient), ([1.; 3], [0.5; 3]));
+        assert_eq!(ParticleLight::from_lighting(&Default::default()), ParticleLight::default());
         for value in ["1 2", "NaN 1 1", "1 -1 1", "33 1 1"] {
-            assert!(read_particle_light(xml.replace("0.75 0.71 0.66", value).as_bytes()).is_err());
+            assert_eq!(read(&saved.replace("0.75 0.71 0.66", value)).sun, [1.; 3], "{value}");
         }
+    }
+    /// Half of the shipped tracks store their preset as binary XML; every
+    /// track gives its own particle light, never the default.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT"]
+    fn every_track_has_its_own_particle_light() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let (mut seen, mut binary) = (0, 0);
+        for country in std::fs::read_dir(root.join("tracks")).unwrap().flatten() {
+            for track in std::fs::read_dir(country.path()).into_iter().flatten().flatten() {
+                let Ok(bytes) = std::fs::read(track.path().join("lighting.xml")) else { continue };
+                let light = ParticleLight::from_lighting(&crate::track_environment::read_lighting(&bytes).unwrap());
+                assert_ne!((light.sun, light.ambient), ([1.; 3], [1.; 3]), "{:?}", track.path());
+                seen += 1;
+                binary += u32::from(bytes[0] == 0x1a);
+                if track.file_name() == "shibuya" {
+                    assert_eq!(light.sun, [0.13673, 0.15559, 0.17917]);
+                    assert_eq!(light.ambient, [0.78557, 0.74423, 0.68221]);
+                }
+            }
+        }
+        assert!(seen >= 18 && binary >= 8, "{seen} {binary}");
     }
     const XML: &str = r#"<lighting><param fogBaseLevel="0"/><param fogTopLevel="2000"/><param fogDistance="500"/><param fogDensityCap="0.4"/><param fogColour="0.6 0.7 0.9"/><param fogColourBrightness="0.5"/></lighting>"#;
     #[test]

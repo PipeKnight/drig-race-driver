@@ -99,6 +99,25 @@ impl TimelineLighting {
         (fog.distance > 0. && fog.brightness >= 0.).then_some(fog)
     }
 
+    /// The particle light at day fraction `t`; curves the file lacks keep `base`.
+    pub(crate) fn particle_light(
+        &self,
+        base: grid_formats::track_lighting::ParticleLight,
+        t: f64,
+    ) -> grid_formats::track_lighting::ParticleLight {
+        let colour = |name: &str, scale: Option<&str>, base: [f32; 3]| {
+            let channel = |c| self.timeline.value(&format!("{name}_{c}"), t).filter(|v| v.is_finite());
+            let (Some(r), Some(g), Some(b)) = (channel('R'), channel('G'), channel('B')) else { return base };
+            let scale = scale.and_then(|s| self.timeline.value(s, t)).filter(|v| v.is_finite()).unwrap_or(1.);
+            [r, g, b].map(|v| (v * scale).clamp(0., 32.))
+        };
+        grid_formats::track_lighting::ParticleLight {
+            sun: colour("pfx_suncolour", Some("pfx_sunBrightness"), base.sun),
+            ambient: colour("pfx_ambient", Some("pfx_ambient_brightness"), base.ambient),
+            unlit_ambient: colour("pfx_unlitambient", None, base.unlit_ambient),
+        }
+    }
+
     /// The timeline's lighting at day fraction `t`, in the scene's unit
     /// (Fill's and Phong's linear arithmetic).
     pub(crate) fn sample(&self, t: f64) -> Result<(EffectiveLighting, Lights), &'static str> {

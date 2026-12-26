@@ -2334,16 +2334,13 @@ fn scene_app(
         let audio_tag = mem_report::enter(mem_report::Tag::Audio);
         install_race_audio(&mut app, &root, &route, &field, &driving, &profile, &opponent_drivers, player_slot);
         drop(audio_tag);
-        // The track's particle light colours; absent keys or file keep the
-        // original's (1, 1, 1).
-        let particle_light = match read(&root.join(route.track_file("lighting.xml"))) {
-            Ok(bytes) => grid_formats::track_lighting::read_particle_light(&bytes)
-                .unwrap_or_else(|error| {
-                    warn!("Track particle light unreadable; using defaults: {error}");
-                    Default::default()
-                }),
-            Err(_) => Default::default(),
-        };
+        // The particle light colours of the lighting preset the route uses.
+        let particle_light = grid_tools::environment::Environment::for_route(&root, &route)
+            .map(|e| grid_formats::track_lighting::ParticleLight::from_lighting(&e.lighting))
+            .unwrap_or_else(|error| {
+                warn!("Track particle light unreadable; using defaults: {error}");
+                Default::default()
+            });
         // `[graphics] particles = off` and `skidmarks = off` (row 92) skip
         // these the way a missing asset does.
         if graphics.options.particles {

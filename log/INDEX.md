@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1894](F1894.md) | 2026-12-26 | Smoke and steam get the original's light, by day and at night |
 | [F1893](F1893.md) | 2026-12-26 | Brake spins start only while the brake line brakes: row 630 |
 | [F1892](F1892.md) | 2026-12-26 | Lamp lane seeds read the scene depth directly |
 | [F1891](F1891.md) | 2026-12-26 | The phone's interface, ornaments and car shadow look only at what changed |

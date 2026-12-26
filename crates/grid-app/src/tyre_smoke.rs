@@ -81,6 +81,11 @@ impl SmokeLight {
         Self::of(light, texture != "Wheel_spin.tga", depth)
     }
 
+    /// New colours for the same stream.
+    fn set(&mut self, light: &ParticleLight) {
+        *self = Self::of(light, self.sun.w > 0.5, self.depth.clone());
+    }
+
     /// The lit stream of `effects/config.xml`, or the fakelight of its
     /// standard stream.
     fn of(light: &ParticleLight, lit: bool, depth: Handle<Image>) -> Self {
@@ -314,6 +319,9 @@ pub(crate) fn install(
             })
             .insert_resource(Pending(Some((library, textures, light))))
             .add_systems(Startup, setup)
+            .add_systems(Update, follow_light
+                .after(crate::le_mans_event::tick)
+                .run_if(resource_exists::<crate::timeline_lighting::TimelineLighting>))
             .add_systems(FixedUpdate, tick.after(super::drive_tick));
             match mode {
                 SmokeOrder::Groups => {
@@ -386,6 +394,27 @@ fn setup(
         state.quads.push(QuadMesh::default());
         state.meshes.push(mesh);
         state.hidden.push(true);
+    }
+}
+
+/// Le Mans: the smoke's light follows the race's clock.
+fn follow_light(
+    timeline: Res<crate::timeline_lighting::TimelineLighting>,
+    event: Option<Res<crate::le_mans_event::LeMansEvent>>,
+    mut state: ResMut<TyreSmoke>,
+    mut materials: ResMut<Assets<SmokeMaterial>>,
+    mut static_light: Local<Option<ParticleLight>>,
+) {
+    let base = *static_light.get_or_insert(state.light);
+    let light = timeline.particle_light(base, event.map_or_else(crate::sky::static_start, |e| e.time_of_day));
+    let all = |l: &ParticleLight| [l.sun, l.ambient, l.unlit_ambient].concat();
+    // The original keeps 8 bits a channel.
+    if all(&light).iter().zip(all(&state.light)).all(|(a, b)| (a - b).abs() < 1. / 255.) {
+        return;
+    }
+    state.light = light;
+    for (_, material) in materials.iter_mut() {
+        material.extension.set(&light);
     }
 }
 

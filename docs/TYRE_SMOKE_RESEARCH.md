@@ -176,8 +176,10 @@ emitter frac (+0x224) = clamp(frac + spdT, 0, 1);  emitter inherit velocity = bo
   car each step, the running event's update 0x401690 sets it on its own car. Ported as
   `ai_pacing::Field::smoking`.
 - With mgr+0x90 active, AI cars with car+0x65 get rate ×0.15 and frac ×0.6 [V].
-- The per-particle copy of frac (particle +0x6C) multiplies the particle alpha [I: the
-  renderer's alpha lane reads emitter/particle +0x224-derived scale].
+- The per-particle copy of frac (particle +0x6C, taken from emitter +0x224 at the spawn)
+  multiplies the particle alpha [V: `0x8A9CC0` writes `particle+0x6C · age alpha` into lane 3
+  of the colour]. The rate and the alpha both grow with s − lo, so the density of the cloud
+  grows with its square.
 - System time is reset to 0 whenever a non-drift emitter's live rate is below 0.001
   (`0x65A3DA`).
 - **downforce** (`special downforce`, material+0x220) is never read in this chain; fadetime
@@ -349,7 +351,7 @@ original) until F319.
 ## 5. Open
 
 - car+0x65; drift object at mgr+0x90.
-- Exact renderer use of the per-particle frac and lighting sample (TEXCOORD1 via
+- Exact renderer use of the lighting sample (TEXCOORD1 via
   mgr+0x3880), queue classification, selected reduced-target configuration, shader
   sampling and near-fade distances. Section 7 narrows saved blend states, depth
   substitution, resource creation and frame composition; live parity remains open.
@@ -1216,7 +1218,8 @@ run. [V] verified statically, [D] shipped data, [I] interpretation.
   inverse cell size), bounded by the grid size +0x10; `0x8F1AC0` walks a 10 × 10 hierarchy and
   returns a signed byte. The same query serves `0x971A20` and `0x97A630` (vegetation renderers).
 - The grid comes from a loaded resource node (`0x8F1A70` checks the node type at `0xD032F8`,
-  then `0x8F1A20` stores it). Which shipped file holds it was not traced [open].
+  then `0x8F1A20` stores it). It is `route.clm` in every route folder, read by
+  `grid_formats::shadow_grid` (the spectators use it already).
 
 ### 8.2 The lit vertex stream [V]
 
@@ -1256,7 +1259,9 @@ The uniform dispatcher submits `pfxSunColour` from lighting +0x130 (`0x743418..0
 +0x150 (`0x7434F2..0x743537`), each with w = 1. XML completion parses lighting.xml `pfx_suncolour`,
 `pfx_ambient` and `pfx_unlitambient` into those fields (`0x72C134..0x72C1A0`) and packs them with
 `0x742B00` (8-bit, about 0.4 % rounding, not reproduced). The constructor defaults all three to
-(1, 1, 1) (`0x741386..0x7413AF`). Shipped values [D]:
+(1, 1, 1) (`0x741386..0x7413AF`). A file with neither `pfx_suncolour` nor `pfx_ambient` gets the
+scenery's colours instead: `0x72BAC0` copies backlight sun (+0x1B0) and ambient (+0x1D0) into
+them. No shipped track needs that. Shipped values, one per track [D]:
 
 | track | pfx_suncolour | pfx_ambient |
 |---|---|---|
@@ -1267,14 +1272,40 @@ The uniform dispatcher submits `pfxSunColour` from lighting +0x130 (`0x743418..0
 | Spa | 0.369 0.361 0.282 | 1.114 1.124 1.179 |
 | Detroit | 0.754 0.715 0.664 | 1.062 1.088 1.133 |
 | Long Beach | 0.278 0.267 0.230 | 1.075 1.097 1.133 |
+| Jarama | 0.737 0.737 0.737 | 0.721 0.731 0.744 |
+| Milan | 0.251 0.247 0.224 | 1.026 1.026 1.133 |
+| Okutama | 0.299 0.283 0.213 | 1.017 1.017 1.017 |
+| Shibuya | 0.137 0.156 0.179 | 0.786 0.744 0.682 |
+| Yokohama | 0.509 0.509 0.509 | 0.925 0.921 0.910 |
+| San Francisco | 0.436 0.395 0.334 | 1.120 1.144 1.200 |
+| Washington | 0.483 0.424 0.346 | 1.096 1.096 1.200 |
+| Haruna, track file | 1.091 0.949 0.744 | 1.158 1.167 1.200 |
+| Haruna, routes 1, 3, 6, 8, 9 | 0.354 0.401 0.413 | 0.321 0.356 0.391 |
 
-`pfx_unlitambient` is 1 1 1 wherever present. Jarama, Milan, the Japanese tracks, San Francisco
-and Washington omit all three, so they keep (1, 1, 1). The ambient term dominates: where the sun
+The tracks from Jarama on store the file as binary XML. An earlier text here said they omit the
+values; DRIG's reader took text only and fell back to (1, 1, 1). `pfx_unlitambient` is 1 1 1, but
+0.55 0.55 0.53 in Shibuya, 0.50 in Yokohama and 0.13 0.29 0.42 on Haruna's routes; Jarama and
+Washington leave it empty. Le Mans' `daynight.xml` has curves for all three. The ambient term dominates: where the sun
 is directly behind a particle it keeps 75-93 % of the brightness it has when the sun is in front.
 
-### 8.5 Open
+### 8.5 From the particles to the picture [O, D]
 
-- The static shadow grid's source file and contents (8.1); the port has no birth sample yet.
+A recorded race of the original in San Francisco (private trace, a frame at the start with eight
+half-smoke draws, 1280 × 1024) shows the order and the shader text of every step:
+
+1. The scene depth is reduced to a quarter per axis (320 × 256), nearest and farthest of 4 × 4.
+2. Half smoke is drawn into two RGBA8 targets of that size: the colour (display values, ending at
+   one) and a mask, one where the particle lies between the block's nearest and farthest depth.
+   The light constants are the track file's colours in 8 bits (111/255, 100/255, 85/255).
+3. Two passes widen the mask (taps at ±0.5, 1.5, 2.5 and 3.5 texels; the weights sum to 1.72).
+4. Two passes blur the colour across and down with 1 6 15 20 15 6 1 / 64. The taps are the mask's
+   value in texels apart: smoke is soft at depth edges and unchanged elsewhere. **Not ported.**
+5. The result is copied over the RGB10A2 scene (`ONE / SRC_ALPHA`), **before** the meter, the
+   adaptation and the final merge. Exposure therefore acts on smoke and scene alike.
+
+### 8.6 Open
+
+- The port has no birth light sample yet; its grid is `route.clm` (8.1).
 - The full-size edge redraw (`fp_half_edges`) and its pixel selection; F645 ports the reduced
   pass and the soft fade, not the edge pass (SMOKE_RENDER_COST.md "Reduced smoke buffer").
 - Whether 0x730F90's time-of-day path rewrites +0x130..+0x150 for any weather.
