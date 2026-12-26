@@ -443,7 +443,13 @@ fn fragment(
 #endif
     infield = infield_terms();
     var pbr = pbr_input_from_standard_material(in, is_front);
+#ifdef GRID_ROAD_NO_REFLECTIVE
+    // No material has a reflective base in this run (track_surface.rs):
+    // its whole path compiles away (issue 102: registers on Mali).
+    let reflective_base = false;
+#else
     let reflective_base = surface.rgb_filter.z > 0.0 && infield.direction.w > 0.0;
+#endif
     let mip_bias = select(0.0, view.mip_bias, surface.sampling.x > 0.5);
     var normal_offset = vec2(0.0);
 #ifdef GRID_TRACK_SOURCE_NORMAL

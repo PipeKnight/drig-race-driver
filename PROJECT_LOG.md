@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1864](log/F1864.md) | 2026-12-26 | Issue 102: the road shader skips dead lighting on every platform |
 | [F1863](log/F1863.md) | 2026-12-26 | Walkers in races step as fast as they get on |
 | [F1862](log/F1862.md) | 2026-12-26 | Walkers face the way they walk |
 | [F1861](log/F1861.md) | 2026-12-26 | Frame cost of the people in the garages |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1807](log/F1807.md) | 2026-12-25 | Playable build runs the app tests one process each |
 | [F1806](log/F1806.md) | 2026-12-24 | Garage look |
 | [F1805](log/F1805.md) | 2026-12-25 | Fewer mesh lookups, smaller instance uploads and longer kept bind groups |
-| [F1804](log/F1804.md) | 2026-12-25 | A broken barrier rail counts as an obstacle, so stuck rivals reverse again |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

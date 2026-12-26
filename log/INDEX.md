@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1864](F1864.md) | 2026-12-26 | Issue 102: the road shader skips dead lighting on every platform |
 | [F1863](F1863.md) | 2026-12-26 | Walkers in races step as fast as they get on |
 | [F1862](F1862.md) | 2026-12-26 | Walkers face the way they walk |
 | [F1861](F1861.md) | 2026-12-26 | Frame cost of the people in the garages |

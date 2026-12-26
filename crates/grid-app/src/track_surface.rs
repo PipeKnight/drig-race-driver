@@ -1424,13 +1424,23 @@ pub fn install(
             app.insert_resource(InfieldLighting::Fixed(light));
         }
     }
-    let skip_replaced = cfg!(target_os = "macos")
+    // Fully replaced ordinary lighting is skipped on every platform (G465 on
+    // macOS, issue 102 elsewhere); `GRID_ROAD_REPLACED_LIGHT=1` (or the older
+    // `GRID_METAL_ROAD_LIGHT=0`) computes it as the reference.
+    let skip_replaced = !crate::dev::var("GRID_ROAD_REPLACED_LIGHT").is_ok_and(|v| v == "1")
         && !crate::dev::var("GRID_METAL_ROAD_LIGHT").is_ok_and(|v| v == "0");
+    // Without reflective roads no material takes the reflective path: compile
+    // it out (`GRID_ROAD_KEEP_REFLECTIVE=1` keeps it, as the reference).
+    let no_reflective = !reflective_enabled(settings)
+        && !crate::dev::var("GRID_ROAD_KEEP_REFLECTIVE").is_ok_and(|v| v == "1");
     let mut defs = Vec::new();
     if skip_replaced {
         defs.push("GRID_SKIP_REPLACED_ROAD_LIGHT".into());
     }
-    println!("track_surface skip_replaced_light={skip_replaced}");
+    if no_reflective {
+        defs.push("GRID_ROAD_NO_REFLECTIVE".into());
+    }
+    println!("track_surface skip_replaced_light={skip_replaced} no_reflective={no_reflective}");
     app.world_mut().resource_mut::<Assets<Shader>>().insert(
         SHADER.id(),
         Shader::from_wgsl_with_defs(
