@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1873](F1873.md) | 2026-12-26 | Issue 102: one shared sun-shadow fetch on the road costs more in the Mali model |
 | [F1872](F1872.md) | 2026-12-26 | Drift boards and the wreck page stand as in the original, with its pause effect behind the results |
 | [F1871](F1871.md) | 2026-12-26 | A dragging bumper no longer knocks, and failing parts are heard |
 | [F1870](F1870.md) | 2026-12-26 | The radiator's steam is a faint haze by day, as in the original |
