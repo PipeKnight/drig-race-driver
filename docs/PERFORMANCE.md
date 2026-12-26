@@ -2611,8 +2611,12 @@ verifies both the Automatic smoke path and actual shadow profiling on Vulkan.
 
 The start line `frame_split version=1 backend=... adapter=... timestamp_query=...
 inside_encoders=... inside_passes=... gpu_markers=on|off reason=...` names what the adapter
-supports. A marker is an empty compute pass with a beginning timestamp, so it needs only
-`TIMESTAMP_QUERY`, which Metal on Apple GPUs has; the shadow cascades use the render pass
+supports. A marker is a timestamp written straight into the open command buffer
+(`direct_markers=true`, needs `TIMESTAMP_QUERY_INSIDE_ENCODERS`). An adapter without that feature,
+and `GRID_FRAME_GPU=pass` for comparisons, gets the older way: an empty compute pass with a beginning
+timestamp, which needs only `TIMESTAMP_QUERY`. wgpu gives every compute pass a command buffer of its
+own, and with those markers NVIDIA's Windows driver held single submits for 15 to 70 ms in half of the
+runs (row 736, [F1866](../log/F1866.md)). The shadow cascades use the render pass
 descriptor's timestamps. Without the feature the line says `gpu_markers=off reason=...` and
 `frame_stats` says `gpu=off`; the CPU split is unchanged. `GRID_FRAME_GPU=0` turns the
 markers off. They run only while the counter is shown (`gpu=hidden` otherwise).
@@ -2626,7 +2630,7 @@ both: no timestamps inside passes, and on macOS no marker after the last pass of
 ### Cost
 
 The CPU split reads `Instant::now()` about 20 times per frame and takes an uncontended mutex
-per point. While the counter is shown, the markers add one empty compute pass per marker
+per point. While the counter is shown, the markers add one timestamp each
 (two per frame, four or five per 3D view, three per display view), the cascades' pass
 timestamps, and one query resolve with a readback of at most 2 KiB per frame (a ring of three).
 

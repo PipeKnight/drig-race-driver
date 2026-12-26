@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1866](log/F1866.md) | 2026-12-26 | The FPS counter's GPU markers no longer stall the driver |
 | [F1865](log/F1865.md) | 2026-12-26 | Changed vertices are packed by attribute, and the per-system timer reaches all systems |
 | [F1864](log/F1864.md) | 2026-12-26 | Issue 102: the road shader skips dead lighting on every platform |
 | [F1863](log/F1863.md) | 2026-12-26 | Walkers in races step as fast as they get on |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1809](log/F1809.md) | 2026-12-25 | Lights, windows and spoiler follow the part they sit on; the wipers leave with the windscreen |
 | [F1808](log/F1808.md) | 2026-12-25 | Playable build of 6034317e7 |
 | [F1807](log/F1807.md) | 2026-12-25 | Playable build runs the app tests one process each |
-| [F1806](log/F1806.md) | 2026-12-24 | Garage look |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

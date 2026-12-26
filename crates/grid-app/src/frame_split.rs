@@ -38,7 +38,7 @@
 //!
 //! CPU parts are always measured (a few `Instant::now` per frame); GPU markers
 //! run only while the counter is shown, and `GRID_FRAME_GPU=0` turns them
-//! off. Independently authored diagnostics; the image is unchanged.
+//! off (`GRID_FRAME_GPU=pass` writes them through empty compute passes, for comparisons). Independently authored diagnostics; the image is unchanged.
 mod outside;
 
 use bevy::camera::visibility::{CascadesVisibleEntities, VisibleEntities};
@@ -1235,6 +1235,8 @@ impl GpuInner {
 pub struct FrameGpu {
     inner: Mutex<GpuInner>,
     period_ns: f64,
+    /// Markers go straight into the open command buffer ([`direct_markers`]).
+    direct: bool,
     // A nonempty blit encoder writes a stage-boundary timestamp on Metal.
     marker_blit: Option<wgpu::Buffer>,
 }
@@ -1269,6 +1271,15 @@ fn gpu_reason(backend: wgpu::Backend, features: wgpu::Features) -> Result<(), &'
     Ok(())
 }
 
+/// Whether a marker is written straight into the open command buffer, or, where the
+/// adapter lacks that, by an empty compute pass. wgpu gives every compute pass a command
+/// buffer of its own, so those markers cut the frame into many more. With them NVIDIA's
+/// Windows driver held `vkQueueSubmit` for 15-70 ms, several frames in a row, in half of
+/// the runs when its background work after a race start ended (row 736).
+fn direct_markers(features: wgpu::Features, switch: Option<&str>) -> bool {
+    features.contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS) && switch != Some("pass")
+}
+
 fn gpu_startup(
     mut commands: Commands,
     device: Res<RenderDevice>,
@@ -1277,8 +1288,10 @@ fn gpu_startup(
 ) {
     let features = device.features();
     let reason = gpu_reason(info.backend, features);
+    let metal = info.backend == wgpu::Backend::Metal;
+    let direct = metal || direct_markers(features, crate::dev::var("GRID_FRAME_GPU").ok().as_deref());
     println!(
-        "frame_split version=1 backend={:?} adapter=\"{}\" timestamp_query={} inside_encoders={} inside_passes={} gpu_markers={} reason={} near_present_marker={}",
+        "frame_split version=1 backend={:?} adapter=\"{}\" timestamp_query={} inside_encoders={} inside_passes={} gpu_markers={} reason={} near_present_marker={} direct_markers={direct}",
         info.backend,
         info.name,
         features.contains(wgpu::Features::TIMESTAMP_QUERY),
@@ -1292,7 +1305,6 @@ fn gpu_startup(
         return;
     }
     let wgpu_device = device.wgpu_device();
-    let metal = info.backend == wgpu::Backend::Metal;
     let ring = if metal { METAL_RING } else { RING };
     let set = wgpu_device.create_query_set(&wgpu::QuerySetDescriptor {
         label: Some("frame_split"),
@@ -1310,6 +1322,7 @@ fn gpu_startup(
     commands.insert_resource(FrameGpu {
         inner: Mutex::new(GpuInner::new(wgpu_device, set, ring)),
         period_ns: f64::from(queue.get_timestamp_period()),
+        direct,
         marker_blit,
     });
 }
@@ -1351,19 +1364,31 @@ fn write_marker(gpu: &FrameGpu, ctx: &mut RenderContext, mark: Mark) {
     let Some((set, index)) = gpu.alloc(&[mark]) else {
         return;
     };
-    let encoder = ctx.command_encoder();
-    if let Some(scratch) = &gpu.marker_blit {
+    stamp(ctx.command_encoder(), &set, index, gpu.direct, gpu.marker_blit.as_ref());
+}
+
+/// Writes one timestamp between passes ([`direct_markers`]).
+fn stamp(
+    encoder: &mut wgpu::CommandEncoder,
+    set: &wgpu::QuerySet,
+    index: u32,
+    direct: bool,
+    marker_blit: Option<&wgpu::Buffer>,
+) {
+    if direct {
+        encoder.write_timestamp(set, index);
         // Metal can skip a compute encoder with no dispatch. On stage-boundary
         // GPUs wgpu emits the pending timestamp in a blit pass with a buffer fill.
-        encoder.write_timestamp(&set, index);
-        encoder.clear_buffer(scratch, 0, None);
+        if let Some(scratch) = marker_blit {
+            encoder.clear_buffer(scratch, 0, None);
+        }
         return;
     }
-    // Other backends only need TIMESTAMP_QUERY for this marker.
+    // This way only needs TIMESTAMP_QUERY.
     let _pass = encoder.begin_compute_pass(&ComputePassDescriptor {
         label: Some("frame_split_marker"),
         timestamp_writes: Some(wgpu::ComputePassTimestampWrites {
-            query_set: &set,
+            query_set: set,
             beginning_of_pass_write_index: Some(index),
             end_of_pass_write_index: None,
         }),
@@ -2565,6 +2590,66 @@ mod tests {
         slice.map_async(wgpu::MapMode::Read, |status| status.unwrap());
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert_eq!(&*slice.get_mapped_range(), &[7, 7, 7, 7, 0, 0, 0, 0, 7, 7, 7, 7, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn markers_go_straight_into_the_command_buffer_where_the_adapter_can() {
+        let (time, inside) =
+            (wgpu::Features::TIMESTAMP_QUERY, wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS);
+        assert!(direct_markers(time | inside, None));
+        assert!(!direct_markers(time | inside, Some("pass")));
+        assert!(!direct_markers(time, None));
+    }
+
+    /// Row 736: both ways to write a marker give rising GPU times around real work.
+    #[test]
+    fn both_marker_ways_give_rising_times() {
+        crate::gpu_test_process::in_own_process(check_marker_ways);
+    }
+
+    fn check_marker_ways() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) =
+            bevy::tasks::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+        else {
+            println!("no GPU adapter, skipped");
+            return;
+        };
+        let need = wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
+        if !adapter.features().contains(need) || adapter.get_info().backend == wgpu::Backend::Metal {
+            println!("no timestamps between passes, or Metal, skipped");
+            return;
+        }
+        let (device, queue) = bevy::tasks::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_features: need,
+            ..Default::default()
+        }))
+        .expect("a device");
+        let set = device.create_query_set(&wgpu::QuerySetDescriptor {
+            label: None,
+            ty: wgpu::QueryType::Timestamp,
+            count: 4,
+        });
+        let buffer = |size, usage| {
+            device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage, mapped_at_creation: false })
+        };
+        let work = buffer(32 << 20, wgpu::BufferUsages::COPY_DST);
+        let resolve = buffer(32, wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC);
+        let read = buffer(32, wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        for (first, direct) in [(0, true), (2, false)] {
+            stamp(&mut encoder, &set, first, direct, None);
+            encoder.clear_buffer(&work, 0, None);
+            stamp(&mut encoder, &set, first + 1, direct, None);
+        }
+        encoder.resolve_query_set(&set, 0..4, &resolve, 0);
+        encoder.copy_buffer_to_buffer(&resolve, 0, &read, 0, 32);
+        queue.submit([encoder.finish()]);
+        read.slice(..).map_async(wgpu::MapMode::Read, |status| status.unwrap());
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let data = read.slice(..).get_mapped_range();
+        let ticks: Vec<u64> = data.as_chunks::<8>().0.iter().map(|c| u64::from_le_bytes(*c)).collect();
+        assert!(ticks[0] > 0 && ticks.is_sorted() && ticks[1] > ticks[0] && ticks[3] > ticks[2], "{ticks:?}");
     }
 
     /// F930, the Mac crash of F929: a slot whose map timed out, or failed, is
