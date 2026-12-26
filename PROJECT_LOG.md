@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1859](log/F1859.md) | 2026-12-25 | Brake and reversing lamps light in every race |
 | [F1858](log/F1858.md) | 2026-12-26 | Damaged radiators steam, damaged engines and turbos smoke |
 | [F1857](log/F1857.md) | 2026-12-26 | Flat cameras get no 3D meshes and no sun shadow lists |
 | [F1856](log/F1856.md) | 2026-12-25 | Every menu and heading in the original's letters; questions and value rows as the original has them |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1802](log/F1802.md) | 2026-12-25 | Midnight Touge has oncoming civilian traffic |
 | [F1801](log/F1801.md) | 2026-12-25 | Hanging parts ride on the road as in the original |
 | [F1800](log/F1800.md) | 2026-12-25 | Tyre smoke is visible through the windscreen and blends on display values |
-| [F1799](log/F1799.md) | 2026-12-25 | Shibuya's sky beams blend on display values, as in the original |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

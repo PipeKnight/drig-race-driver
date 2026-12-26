@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// The car lamps: the authored lamp signals of a driven race (unless chosen
+/// The car lamps: the lamp signals of a driven race (unless chosen
 /// on the command line), then the lamp reflector and lens materials.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn install_car_lamps(
@@ -19,7 +19,7 @@ pub(crate) fn install_car_lamps(
 ) -> Result<(), Box<dyn std::error::Error>> {
     if !lamp_signals_explicit && drive && !collision && !headless && native_smoke_context.is_none() {
         // The isolated native smoke diagnostic requires lamps off in all three arms.
-        graphics.lamp_signals = lamp_signals::Mode::from_authored_state(
+        graphics.lamp_signals = lamp_signals::Mode::of_race(
             app.world().get_resource::<vehicle_lights::State>(),
         );
     }
@@ -29,8 +29,8 @@ pub(crate) fn install_car_lamps(
                 app.insert_resource(prepared);
                 lamp_signals::install(app, graphics.track_grade)?;
             }
-            Err(error) if graphics.lamp_signals == lamp_signals::Mode::Authored => {
-                eprintln!("lamp_signals authored source unavailable: {error}; using scene materials");
+            Err(error) if !lamp_signals_explicit => {
+                eprintln!("lamp_signals source unavailable: {error}; using scene materials");
                 graphics.lamp_signals = lamp_signals::Mode::Off;
             }
             Err(error) => return Err(error.into()),

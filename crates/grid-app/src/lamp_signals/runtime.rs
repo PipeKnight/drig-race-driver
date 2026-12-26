@@ -122,6 +122,18 @@ impl Receiver {
 pub(crate) struct Families {
     owned: HashMap<(BankKey, AssetId<StandardMaterial>), Handle<StandardMaterial>>,
     canonical: HashMap<AssetId<StandardMaterial>, Handle<StandardMaterial>>,
+    settled: Option<Settled>,
+}
+/// What the last full pass over a part ended with. While it still holds and
+/// neither the atlas, the receiver nor the reflection records changed, only the lamp's level
+/// can differ: a field of twelve cars has about 660 lamp parts, and resolving
+/// each of them every frame cost 0.4 ms on the main thread.
+#[derive(Clone, Copy, PartialEq)]
+struct Settled {
+    material: AssetId<StandardMaterial>,
+    original: Option<AssetId<StandardMaterial>>,
+    /// The emission and exposure weight last written.
+    shown: (f32, f32),
 }
 #[derive(Resource, Default)]
 pub(crate) struct Owners(HashMap<AssetId<StandardMaterial>, Entity>);
@@ -182,7 +194,7 @@ pub(crate) type Receivers<'w, 's> = Query<
     's,
     (
         Entity,
-        &'static Receiver,
+        Ref<'static, Receiver>,
         &'static mut MeshMaterial3d<StandardMaterial>,
         Option<&'static mut Families>,
         Option<&'static crate::damage_parts::Original>,
@@ -212,8 +224,10 @@ fn dark_owned(
     owners: &Owners,
     materials: &mut Assets<StandardMaterial>,
 ) {
-    if owners.0.get(&handle.id()) == Some(&entity) {
-        set_emissive(materials, handle, LinearRgba::BLACK, 0.);
+    if owners.0.get(&handle.id()) == Some(&entity)
+        && let Some(weight) = materials.get(handle).map(|m| m.emissive_exposure_weight)
+    {
+        set_emissive(materials, handle, LinearRgba::BLACK, weight);
     }
 }
 #[derive(bevy::ecs::system::SystemParam)]
@@ -230,8 +244,12 @@ pub(crate) struct LampDamage<'w> {
 }
 
 impl LampDamage<'_> {
+    fn replaying(&self) -> bool {
+        self.replay.as_ref().is_some_and(|replay| replay.session.is_some())
+    }
+
     fn source_smashed(&self, receiver: &Receiver) -> Option<bool> {
-        if self.replay.as_ref().is_some_and(|replay| replay.session.is_some()) {
+        if self.replaying() {
             return None;
         }
         let driving = self.driving.as_deref()?;
@@ -269,7 +287,37 @@ pub(crate) fn project(
     mut registries: Registries,
 ) {
     let source_display = registries.display.as_ref().is_some_and(|state| state.ready);
-    for (entity, receiver, mut material, families, original) in &mut parts {
+    // Changes by other systems only: this system's own writes do not count.
+    let records_changed = atlas.is_changed()
+        || registries.reflective.as_ref().is_some_and(|reflective| reflective.is_changed());
+    // Replays hold no lamp state: replay_guard keeps the lamps dark.
+    let replaying = damage.replaying();
+    let level = |receiver: &Receiver| {
+        state.value(receiver.slot, receiver.role).filter(|_| !replaying).map(|level| {
+            // Only a lit lamp needs its damage looked up.
+            let broken = level != 0. && damage.smashed(receiver);
+            signed(level, receiver.reachable, broken).emission()
+        })
+    };
+    // The weight picks the shader, so it stays the same for a dark lamp:
+    // braking must not switch the lamps to another pipeline.
+    let weight = if source_display { super::display::DISPLAY_SIGNAL } else { 0. };
+    for (entity, receiver, mut material, mut families, original) in &mut parts {
+        if !records_changed && !receiver.is_changed()
+            && let Some(f) = families.as_mut()
+            && let Some(settled) = f.settled
+            && settled.material == material.0.id()
+            && settled.original == original.map(|o| o.0.id())
+        {
+            let e = level(&receiver).unwrap_or(0.);
+            let shown = (e, weight);
+            // A steady lamp does not even read its material.
+            if shown != settled.shown {
+                set_emissive(&mut materials, &material.0, LinearRgba::rgb(e, e, e), shown.1);
+                f.settled = Some(Settled { shown, ..settled });
+            }
+            continue;
+        }
         // Each owned material gets its final emission once: every write marks
         // it modified and re-prepares it (and its car-glass pane copy,
         // pane_slab.rs) on the GPU, so a steady lamp must not be darkened and
@@ -303,8 +351,8 @@ pub(crate) fn project(
             // ALWAYS adopt before readiness. An unowned cracked material can inherit
             // emission from the current lit owned material via DamageParts::present.
             // Mutating that shared cracked source to dark is forbidden.
-            let fresh = match families {
-                Some(mut f) => {
+            let fresh = match families.as_mut() {
+                Some(f) => {
                     let Ok(Some(handle)) = f.resolve(
                         entity,
                         &material.0,
@@ -359,26 +407,29 @@ pub(crate) fn project(
             }
             // resolve() neutralizes only our owned handle even when activation or
             // atlas is missing. There is no source/shared/Original material write.
-            if let Some(f) = fresh {
-                commands.entity(entity).insert(f);
+            // A part without its atlas image is resolved again until it has one.
+            let lit = image.is_some().then(|| level(&receiver)).flatten();
+            let e = lit.unwrap_or(0.);
+            let settled = image.is_some().then(|| Settled {
+                material: material.0.id(),
+                original: original.map(|o| o.0.id()),
+                shown: (e, weight),
+            });
+            match (fresh, families) {
+                (Some(mut f), _) => {
+                    f.settled = settled;
+                    commands.entity(entity).insert(f);
+                }
+                (None, Some(mut f)) => f.settled = settled,
+                (None, None) => {}
             }
-            image
-                .is_some()
-                .then(|| state.value(receiver.slot, receiver.role))
-                .flatten()
-                .map(|level| {
-                    let broken = damage.smashed(receiver);
-                    signed(level, receiver.reachable, broken).emission()
-                })
+            lit
         };
         if material.0 != start {
             dark_owned(entity, &start, &registries.owners, &mut materials);
         }
         match lit {
-            Some(e) => {
-                let weight = if source_display && e > 0. { super::display::DISPLAY_SIGNAL } else { 0. };
-                set_emissive(&mut materials, &material.0, LinearRgba::rgb(e, e, e), weight);
-            }
+            Some(e) => set_emissive(&mut materials, &material.0, LinearRgba::rgb(e, e, e), weight),
             None => dark_owned(entity, &material.0, &registries.owners, &mut materials),
         }
     }
@@ -792,5 +843,58 @@ mod tests {
             assert!(batches.iter().any(|(car, m)| *car == slot && m == handle));
         }
         // No substitute classifier: this App actually installs the production car_batch systems.
+    }
+    /// A settled part takes the short way: nothing is written while it is
+    /// steady, and its level, its bank image and a swapped material still arrive.
+    #[test]
+    fn a_settled_lamp_writes_nothing_and_still_follows_level_image_and_material() {
+        #[derive(Resource, Default)]
+        struct Writes(usize);
+        fn count(mut messages: MessageReader<AssetEvent<StandardMaterial>>, mut writes: ResMut<Writes>) {
+            writes.0 += messages.read().filter(|m| matches!(m, AssetEvent::Modified { .. })).count();
+        }
+        let mut app = app();
+        app.add_plugins(bevy::asset::AssetPlugin::default())
+            .init_asset::<StandardMaterial>()
+            .init_resource::<Writes>()
+            .add_systems(Last, count);
+        let base = source(&mut app);
+        let lamp = app.world_mut().spawn((receiver(0, "actual_high"), MeshMaterial3d(base.clone()))).id();
+        let emission = |app: &App| {
+            let handle = current(app, lamp);
+            app.world().resource::<Assets<StandardMaterial>>().get(&handle).unwrap().emissive.red
+        };
+        for _ in 0..4 {
+            app.update();
+        }
+        assert!(app.world().get::<Families>(lamp).unwrap().settled.is_some());
+        assert!((emission(&app) - 0.7).abs() < 1e-6);
+        let before = app.world().resource::<Writes>().0;
+        for _ in 0..5 {
+            app.update();
+        }
+        assert_eq!(app.world().resource::<Writes>().0, before, "a steady lamp is not written");
+
+        app.world_mut().resource_mut::<State>().constant(Mode::Off, 2);
+        app.update();
+        assert_eq!(emission(&app), 0.);
+        app.world_mut().resource_mut::<State>().constant(Mode::Brake, 2);
+        app.update();
+        assert!((emission(&app) - 0.7).abs() < 1e-6);
+
+        let image = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
+        app.world_mut().resource_mut::<Atlas>().0.insert(key("actual_high"), image.clone());
+        app.update();
+        let owned = current(&app, lamp);
+        let texture = |app: &App| app.world().resource::<Assets<StandardMaterial>>().get(&current(app, lamp)).unwrap().emissive_texture.clone();
+        assert_eq!(texture(&app), Some(image.clone()));
+
+        let other = source(&mut app);
+        app.world_mut().get_mut::<MeshMaterial3d<StandardMaterial>>(lamp).unwrap().0 = other.clone();
+        app.update();
+        let swapped = current(&app, lamp);
+        assert!(swapped != other && swapped != owned, "the new material gets its own copy");
+        assert!((emission(&app) - 0.7).abs() < 1e-6);
+        assert_eq!(texture(&app), Some(image));
     }
 }

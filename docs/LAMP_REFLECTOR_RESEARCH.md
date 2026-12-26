@@ -413,3 +413,21 @@ Evidence: local/graphics/lamp-runtime01/ and private lamp-stage-a156/,
 lamp-stage-b157/, lamp-focus-producer158/, lamp-current-independent-review162/
 and lamp-reflection-alias163/ under local/handoff/drafts/. Default and broad
 night/source-radiometry acceptance await actual final validation.
+
+## Default in every race (F1859, 25 December 2026)
+
+Main, brake and reversing lamps now follow the car in every driven race, day or night, for the player and the opponents (`lamp_signals::Mode::of_race`). The statements above that the signals are optional, off by default or limited to one car describe the pilot of October. Open: lamps in replays.
+
+Measured against the original on 26 December 2026 (its run of that night, Toyota Supra, chase view, the brake key held for 1.1 s; mean 8-bit RGB inside the four inner red lamps, two reversing lamps):
+
+| | original | DRIG |
+|---|---|---|
+| Donington, not braking | 76 59 59 | 73 60 59 |
+| Donington, braking | 146 99 87 | 140 94 83 |
+| Donington, reverse gear | 140 144 139 | 135 139 135 |
+| Shibuya, not braking | 248 167 125 | 249 165 124 |
+| Shibuya, braking | 255 236 188 | 255 237 186 |
+
+The third brake lamp lights with the others. The handbrake lights no lamp in the original (all three tracks), and the brake lamps are dark in reverse gear with the brake key held.
+
+The signal's shader code (`lamp_signals/display.rs`) is compiled only for materials with a negative `emissive_exposure_weight`, through a key bit in the vendored `bevy_pbr`. When it was part of every standard material, it cost the card 0.4 ms a frame at 1440p.

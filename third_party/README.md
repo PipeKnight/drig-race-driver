@@ -325,6 +325,9 @@ Metal readback in `crates/grid-app/tests/metal_upload_ranges.rs` after changes.
   `crates/bevy_pbr` (`.cargo_vcs_info.json`). Licence: MIT or Apache-2.0 (`LICENSE-MIT`,
   `LICENSE-APACHE`).
 - Copied unchanged from the registry source, then patched (designed in F874, landed in F893):
+  - `src/pbr_material.rs`: `StandardMaterialKey::DISPLAY_SIGNAL` (bit 0x800000), set by a negative
+    `emissive_exposure_weight`, pushes the shader def `DRIG_DISPLAY_SIGNAL`. The app's car lamps use it
+    (`lamp_signals/display.rs`), so no other material compiles their code (row 743).
   - `src/render/drig_bind_group_cache.rs` (new): `BindGroupCache`, keyed on the layout and, per
     entry, the binding index and a clone of the bound buffer (with offset and size), sampler or
     texture view. A clone keeps its resource alive, so a reallocated buffer, another range or a new

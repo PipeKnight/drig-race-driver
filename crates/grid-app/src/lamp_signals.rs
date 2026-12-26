@@ -13,24 +13,17 @@ use runtime::State;
 pub enum Mode {
     #[default]
     Off,
-    /// The source main lamp request in ordinary races.
-    Authored,
+    /// Every driven race: the source main lamp request, the brake (+E20) and
+    /// the reverse gear (+196C), as the original publishes them (0x9024C0).
     Live,
     Brake,
     Reverse,
     Headlights,
 }
 impl Mode {
-    pub(crate) fn from_authored_state(state: Option<&crate::vehicle_lights::State>) -> Self {
-        if state.is_some_and(crate::vehicle_lights::State::uses_authored_lamps) {
-            Self::Authored
-        } else {
-            Self::Off
-        }
-    }
-    fn channels(self, main: bool, brake: bool, reverse: bool) -> [bool; 3] {
-        let live = self == Self::Live;
-        [main, live && brake, live && reverse]
+    /// Day or night: a race whose main lamps stay dark still shows braking.
+    pub(crate) fn of_race(state: Option<&crate::vehicle_lights::State>) -> Self {
+        if state.is_some() { Self::Live } else { Self::Off }
     }
     pub fn parse(s: &str) -> Result<Self, &'static str> {
         match s {
@@ -239,7 +232,7 @@ fn tick(
     lights: Option<Res<super::vehicle_lights::State>>,
     mut state: ResMut<State>,
 ) {
-    if !matches!(settings.lamp_signals, Mode::Live | Mode::Authored) {
+    if settings.lamp_signals != Mode::Live {
         return;
     }
     let Some(driving) = driving else {
@@ -260,15 +253,12 @@ fn tick(
     );
     let mut inputs = Vec::new();
     for (slot, runtime) in runtimes.enumerate() {
-        let Ok(main) = lights.lamp_request(slot) else {
-            state.invalidate();
-            return;
-        };
-        inputs.push(settings.lamp_signals.channels(
-            main,
+        inputs.push([
+            // Unknown main lamps (no environment) stay dark; the others work.
+            lights.lamp_request(slot).unwrap_or(false),
             f32::from_bits(runtime.state.car.owner.vehicle[0xe20 / 4]) > 0.,
             runtime.reverse_gear(),
-        ));
+        ]);
     }
     state
         .advance(driving.segment, driving.runtime.ticks, &inputs)
@@ -328,31 +318,25 @@ mod tests {
         assert!((state.levels(0).unwrap()[2] - 0.32).abs() < 1e-6);
     }
     #[test]
-    fn authored_main_lamps_follow_source_requests_and_leave_other_channels_to_live() {
+    fn every_race_shows_braking_and_reversing_by_day_and_by_night() {
         use grid_tools::time_of_day::Mode as RouteMode;
 
-        let pick = |route, marker| {
-            let source = crate::vehicle_lights::State::new(route, 2, marker);
-            Mode::from_authored_state(Some(&source))
-        };
-        assert_eq!(pick(RouteMode::None, Some(true)), Mode::Authored);
-        assert_eq!(pick(RouteMode::None, Some(false)), Mode::Off);
-        assert_eq!(pick(RouteMode::None, None), Mode::Off);
-        assert_eq!(pick(RouteMode::Timeline, Some(false)), Mode::Authored);
-        assert_eq!(pick(RouteMode::ForcedNight, Some(false)), Mode::Authored);
-        assert_eq!(Mode::from_authored_state(None), Mode::Off);
-
-        let mut state = State::default();
-        state.advance(0, 1, &[
-            Mode::Authored.channels(true, true, true),
-            Mode::Authored.channels(false, true, true),
-        ]).unwrap();
-        let on = state.levels(0).unwrap();
-        assert!(on[0] > 0.);
-        assert_eq!([on[1], on[2]], [0., 0.]);
-        assert_eq!(state.levels(1), Some([0.; 3]));
-        assert_eq!(Mode::Live.channels(true, true, true), [true; 3]);
+        for route in [RouteMode::None, RouteMode::Timeline, RouteMode::ForcedNight] {
+            for marker in [None, Some(false), Some(true)] {
+                let source = crate::vehicle_lights::State::new(route, 2, marker);
+                assert_eq!(Mode::of_race(Some(&source)), Mode::Live, "{route:?} {marker:?}");
+            }
+        }
+        assert_eq!(Mode::of_race(None), Mode::Off);
         assert_eq!(Mode::parse("off"), Ok(Mode::Off));
+
+        // A day track: dark main lamps, the first car brakes, the second reverses.
+        let mut state = State::default();
+        for tick in 0..5 {
+            state.advance(0, tick, &[[false, true, false], [false, false, true]]).unwrap();
+        }
+        assert_eq!(state.levels(0), Some([0., 0.7, 0.]));
+        assert_eq!(state.levels(1), Some([0., 0., 1.]));
     }
     #[test]
     #[ignore = "requires purchased GRID_GAME_ROOT; actual44models highLOD0+low2..5 source bank DDS admission"]
