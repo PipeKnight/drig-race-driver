@@ -2683,6 +2683,11 @@ frame times with half-millisecond buckets from 5 to 20 ms and edges at 0, 25, 33
 `tools/frame_split_smoke.ps1` sums the histograms over the driving windows and prints the 1 %
 low (the bucket that holds the slowest 1 % of frames), the share of slow frames, the slowest
 window's split and whether the machine was idle at the start and the end.
+Since F1876 only windows in which the race runs count (`sim_ticks_per_s` at least 30). Before,
+the script skipped two windows, while the loading cover lasts 4 to 17, and behind it the render
+thread pauses 20 ms a frame for the pipeline compiles: 1 % lows of 18 to 25 FPS in older results
+are mostly such frames. Mean FPS was up to 16 % too low, in a few runs 1 to 3 % too high, so compare old and
+new results only after `-CheckOnly` on the old logs.
 
 ### A/B on Windows (RTX 4070, i7-12700, Vulkan, 1280x800 window, Fifo at 165 Hz)
 

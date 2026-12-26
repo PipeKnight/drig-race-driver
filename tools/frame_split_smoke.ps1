@@ -52,6 +52,30 @@ $data = Join-Path $OutDir 'data'
 $log = Join-Path $OutDir 'stdout.log'
 $err = Join-Path $OutDir 'stderr.log'
 
+# The thread stacks of a process as a small dump (MiniDumpNormal with thread info, no heap), which
+# cdb or WinDbg opens. Returns the path, or why there is none.
+function Save-ThreadDump([int]$ProcessId, [string]$Path) {
+    try {
+        if (-not ('DrigDump' -as [type])) {
+            Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class DrigDump {
+    [DllImport("dbghelp.dll", SetLastError = true)]
+    public static extern bool MiniDumpWriteDump(IntPtr process, uint id, IntPtr file, uint type, IntPtr exception, IntPtr user, IntPtr callback);
+}
+'@
+        }
+        $target = [Diagnostics.Process]::GetProcessById($ProcessId)
+        $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+        $file = [IO.File]::Create($full)
+        try {
+            $ok = [DrigDump]::MiniDumpWriteDump($target.Handle, [uint32]$ProcessId, $file.SafeFileHandle.DangerousGetHandle(), 0x1000, [IntPtr]::Zero, [IntPtr]::Zero, [IntPtr]::Zero)
+        } finally { $file.Dispose() }
+        if ($ok) { return $full }
+        return "MiniDumpWriteDump failed ($([Runtime.InteropServices.Marshal]::GetLastWin32Error()))"
+    } catch { return "no dump: $($_.Exception.Message)" }
+}
+
 # Other builds or game processes share the CPU and memory: name them.
 function Get-Busy {
     $names = 'cargo', 'rustc', 'clippy-driver', 'rust-lld', 'link', 'grid-app', 'grid', 'grid-race-soak', 'grid-soak', 'gradle', 'java'
@@ -79,7 +103,11 @@ if ($CheckOnly) { $code = 0 } else {
             break
         }
     }
-if ($code -eq 'timeout') { & taskkill /T /F /PID $p.Id | Out-Null }
+    if ($code -eq 'timeout') {
+        # Where a stuck start or race waits: the stacks of all threads (row 789).
+        $hung = "dump: $(Save-ThreadDump $p.Id (Join-Path $OutDir 'hang.dmp'))"
+        & taskkill /T /F /PID $p.Id | Out-Null
+    }
 }
 
 $fails = New-Object System.Collections.Generic.List[string]
@@ -97,9 +125,13 @@ function Get-Fields([string]$line) {
     return $h
 }
 $stats = @($lines | Where-Object { $_ -like 'frame_stats *' -and $_ -match ' sim_ticks_per_s=[0-9.]+ ' } | ForEach-Object { Get-Fields $_ })
-# The first driving windows hold the loading tail: skip two.
-$drive = @($stats | Select-Object -Skip 2)
-if ($drive.Count -lt 5) { $fails.Add("only $($drive.Count) driving frame_stats windows after the first two") }
+# Behind the loading cover (4 to 17 windows) nothing ticks and the render thread pauses 20 ms a
+# frame for the pipeline compiles, so only windows in which the race runs count. A run without
+# any tick (a menu) keeps every window after the first two.
+$isRace = { param($h) $h['sim_ticks_per_s'] -ge 30 }
+$ticking = @($stats | Where-Object { & $isRace $_ }).Count -gt 0
+$drive = @(if ($ticking) { $stats | Where-Object { & $isRace $_ } } else { $stats | Select-Object -Skip 2 })
+if ($drive.Count -lt 5) { $fails.Add("only $($drive.Count) driving frame_stats windows") }
 $required = 'main_ms', 'fixed_ms', 'outside_ms', 'extract_ms', 'r_meshes', 'r_views', 'acquire', 'r_queue', 'r_sort',
     'r_prepare', 'r_bind', 'r_encode', 'r_submit', 'r_present', 'r_cleanup', 'render_ms', 'render_frames',
     'd_opaque', 'd_alpha', 'd_shadow', 'd_transp', 'd_ui', 'shadow_views', 'vis', 'casters', 'mesh_up_s', 'mesh_kb_s', 'mesh_stream_kb_s', 'unfocused'
@@ -128,8 +160,10 @@ if ($gpuExpected) {
     if ($off -gt 0) { $fails.Add("gpu not on in $off of $($drive.Count) windows") }
     $bad = ($drive | ForEach-Object { if ($_.ContainsKey('g_bad')) { $_['g_bad'] } else { 0 } } | Measure-Object -Sum).Sum
     if ($bad -gt 0) { $fails.Add("g_bad=$bad invalid GPU intervals") }
-    $v3 = @($views | Where-Object { $_ -match ' kind=3d ' -and $_ -match ' shadow_c0=' })
-    if ($v3.Count -eq 0) { $fails.Add('no frame_gpu_views line of a 3D view with cascades') }
+    # A track without a sun (Shibuya at night) draws no cascades: shadow_views=0.
+    $sun = (Mean 'shadow_views') -gt 0
+    $v3 = @($views | Where-Object { $_ -match ' kind=3d ' -and (-not $sun -or $_ -match ' shadow_c0=') })
+    if ($v3.Count -eq 0) { $fails.Add("no frame_gpu_views line of a 3D view$(if ($sun) { ' with cascades' })") }
     $upscaled = @($lines | Where-Object { $_ -like 'render_scale *mode=upscaled-image*' }).Count -gt 0
     $v2 = @($views | Where-Object { $_ -match ' kind=2d ' -and $_ -notmatch ' g_ui=0\.000 g_upscale=0\.000' })
     if ($upscaled -and $v2.Count -eq 0) { $fails.Add('upscaled run without a timed frame_gpu_views line of the 2D display view') }
@@ -150,7 +184,7 @@ if (-not @($lines | Where-Object { $_ -like 'drive_script_complete *' }).Count) 
     if ($retired -and $retired -match ' tick=(\d+) ') { $endNote += "  end: retired at tick $($Matches[1]) (the race ended the drive early)" }
     elseif (-not $CheckOnly) { $fails.Add('no drive_script_complete') }
 }
-if ($code -eq 'timeout') { $fails.Add("no exit after $TimeoutSec s") }
+if ($code -eq 'timeout') { $fails.Add("no exit after $TimeoutSec s, $hung") }
 elseif ($code -ne 0) { $fails.Add("exit code $code") }
 $panic = $lines | Where-Object { $_ -match 'panicked at' } | Select-Object -First 1
 if ($panic) { $fails.Add("panic: $panic") }
@@ -173,7 +207,8 @@ if ($drive.Count -ge 5) {
     # 1 % low: the frame time that 1 % of all driving frames reach or exceed, from the
     # summed ft_hist buckets (lower_edge_ms:count), as fps at the bucket's middle.
     $hist = @{}
-    $histLines = @($lines | Where-Object { $_ -like 'frame_stats *' -and $_ -match ' sim_ticks_per_s=[0-9.]+ ' } | Select-Object -Skip 2)
+    $histLines = @($lines | Where-Object { $_ -like 'frame_stats *' -and $_ -match ' sim_ticks_per_s=[0-9.]+ ' })
+    $histLines = @(if ($ticking) { $histLines | Where-Object { & $isRace (Get-Fields $_) } } else { $histLines | Select-Object -Skip 2 })
     foreach ($l in $histLines) {
         if ($l -match ' ft_hist=([0-9.:,]+)') {
             foreach ($pair in $Matches[1].Split(',')) { $e, $n = $pair.Split(':'); $hist[[double]$e] = $hist[[double]$e] + [int]$n }
@@ -193,7 +228,7 @@ if ($drive.Count -ge 5) {
         $slow += (" low1_fps={0:N1} (bucket {1}-{2} ms of {3} frames)" -f (2000.0 / ($e + $hi)), $e, $hi, $total)
     }
     $below100 = @($drive | Where-Object { $_['fps'] -lt 100 }).Count
-    $dips = ("  worst: min_fps={0:N1} p10_fps={1:N1} windows_below_100={2}/{3}{4}" -f $w['fps'], $sorted[[int][math]::Floor($drive.Count / 10)]['fps'], $below100, $drive.Count, $slow)
+    $dips = ("  worst: min_fps={0:N1} p10_fps={1:N1} windows_below_100={2}/{3} left_out={5}{4}" -f $w['fps'], $sorted[[int][math]::Floor($drive.Count / 10)]['fps'], $below100, $drive.Count, $slow, ($stats.Count - $drive.Count))
     $dips += "`n" + ("  slowest window: fps={0:N1} avg_ms={1:N2} max_ms={2:N2} main_ms={3:N2} fixed_ms={4:N2} render_ms={5:N2} r_meshes={6:N2} r_encode={7:N2} r_prepare={8:N2} mesh_up_s={9:N0} mesh_kb_s={10:N0}" -f
         $w['fps'], $w['avg_ms'], $w['max_ms'], $w['main_ms'], $w['fixed_ms'], $w['render_ms'], $w['r_meshes'], $w['r_encode'], $w['r_prepare'], $w['mesh_up_s'], $w['mesh_kb_s'])
 }

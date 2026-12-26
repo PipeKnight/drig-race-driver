@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1876](log/F1876.md) | 2026-12-26 | The 1 % low counted the frames behind the loading cover |
 | [F1875](log/F1875.md) | 2026-12-26 | Issue 102: cheaper tree cards, no light loops without lights |
 | [F1874](log/F1874.md) | 2026-12-26 | Material checks look up a mesh only when one was added |
 | [F1873](log/F1873.md) | 2026-12-26 | Issue 102: one shared sun-shadow fetch on the road costs more in the Mali model |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1819](log/F1819.md) | 2026-12-25 | Anti-aliasing benchmark names the programs that disturb it |
 | [F1818](log/F1818.md) | 2026-12-25 | Benchmark tool for anti-aliasing modes on Windows and macOS |
 | [F1817](log/F1817.md) | 2026-12-25 | The soak presses Reset Vehicle at random moments |
-| [F1816](log/F1816.md) | 2026-12-25 | Loading reads scene files and prepares the damage model faster |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
