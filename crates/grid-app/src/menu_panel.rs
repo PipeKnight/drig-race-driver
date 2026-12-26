@@ -1094,7 +1094,9 @@ impl Painter<'_, '_> {
                 true => note,
                 false => HELP_ROOM + 5. + if touch { 0. } else { note },
             };
-            (720. * (1. - head.max(bars.top) - below) / small - HEADING_BOX - 8. - help).min(ROWS_ROOM)
+            // Air over a tall page's metal title, which would touch the strip.
+            let air = if touch { 8. } else { 24. };
+            (720. * (1. - head.max(bars.top) - below) / small - HEADING_BOX - air - help).min(ROWS_ROOM)
         };
         // The garage's notices, help texts and rows without a place there
         // stand in the lower black bar, as the original's help texts do.
@@ -1927,13 +1929,14 @@ pub(crate) mod tests {
     #[derive(Resource)]
     struct Shown(Page);
 
-    /// The shapes a player's window has: two wide, 5:4, 4:3, 21:9 and a phone's.
-    const WINDOWS: [UVec2; 6] = [
+    /// The shapes a player's window has: two wide, 5:4, 4:3, 21:9, 32:9 and a phone's.
+    const WINDOWS: [UVec2; 7] = [
         UVec2::new(1280, 720),
         UVec2::new(1920, 1080),
         UVec2::new(1280, 1024),
         UVec2::new(1024, 768),
         UVec2::new(3440, 1440),
+        UVec2::new(3840, 1080),
         UVec2::new(2400, 1080),
     ];
 

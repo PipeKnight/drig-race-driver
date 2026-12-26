@@ -131,7 +131,7 @@ pub(super) fn speak(
     }
     // While the garage camera travels the place is where it goes.
     let place = match camera {
-        Some(camera) if camera.zone() == 1 => Place::MainMenu,
+        Some(camera) if matches!(camera.zone(), 1 | crate::garage_menu::OPTIONS_ZONE) => Place::MainMenu,
         _ => Place::Page(screen.page.clone()),
     };
     // Questions over a page do not leave it.

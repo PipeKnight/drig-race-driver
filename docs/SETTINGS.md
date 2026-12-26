@@ -123,7 +123,7 @@ The pause menu (Escape/P, pad Start; [PAUSE_MENU.md](PAUSE_MENU.md)) starts from
 
 ### PC Settings pages
 
-**PC Settings** (pc_settings.rs, rows 423-430; "Settings" on a phone) is in the Options list of the main menu and of the pause menu, and in Race Options before a race. Its pages:
+**PC Settings** (pc_settings.rs, rows 423-430; "Settings" on a phone) is the last button of the main menu's Options and of the pause menu's Options list, and is in Race Options before a race. Its pages:
 
 | Page | Rows |
 |---|---|

@@ -405,6 +405,9 @@ pub struct PauseMenu {
     /// The main menu's Options list ([`install_menu_options`]): opened at
     /// Options, whose Back closes it.
     standalone: bool,
+    /// One screen of the list alone, opened from the garage's Options
+    /// ([`PauseMenu::open_setup`]): its Back closes the menu.
+    alone: bool,
 }
 
 impl PauseMenu {
@@ -434,6 +437,7 @@ impl PauseMenu {
             settings_open: false,
             told: Vec::new(),
             standalone: false,
+            alone: false,
         }
     }
 
@@ -486,8 +490,19 @@ impl PauseMenu {
         self.sounds.push(grid_tools::hud_audio::Cue::ScreenWhooshIn);
     }
 
+    /// Opens one screen of the list without the list, as the original's
+    /// `optionsmain` links to it [D].
+    pub(crate) fn open_setup(&mut self, setup: Setup) {
+        self.open_options();
+        self.alone = true;
+        self.screen = Screen::Setup(setup);
+        self.row = 0;
+        self.undo = self.values;
+    }
+
     pub(crate) fn close(&mut self) {
         self.open = false;
+        self.alone = false;
         self.screen = Screen::Main;
         self.darken = None;
         self.retiring = false;
@@ -686,6 +701,9 @@ impl PauseMenu {
                 if back {
                     self.told = self.waiting(setup);
                     self.screen = if self.told.is_empty() { Screen::Options } else { Screen::Told };
+                    if self.alone {
+                        self.close();
+                    }
                     return Some(Command::Save(self.values, setup == Setup::Advanced));
                 }
                 if nav.button3 && self.values != self.undo {
@@ -1334,7 +1352,10 @@ fn menu_options_update(
         }
         if front.options_list {
             *was_open = true;
-            menu.open_options();
+            match front.setup.take() {
+                Some(setup) => menu.open_setup(setup),
+                None => menu.open_options(),
+            }
             crate::hud_sound::drain(&mut menu.sounds, sink.as_deref());
             log_line!("drive_menu version=1 action=options_list");
         }
@@ -2037,6 +2058,22 @@ pub(crate) mod tests {
         app.world_mut().resource_mut::<PauseMenu>().close();
         app.update();
         assert!(!app.world().resource::<crate::front_end::FrontEnd>().busy());
+
+        // One screen alone, from the garage's Options: Back saves it and
+        // closes the menu, without the list.
+        app.world_mut().resource_mut::<crate::front_end::FrontEnd>().ask_setup(Setup::Screen);
+        app.update();
+        let mut menu = app.world_mut().resource_mut::<PauseMenu>();
+        assert_eq!((menu.open, menu.screen), (true, Screen::Setup(Setup::Screen)));
+        let saved = menu.step(press(|n| n.back = true));
+        assert_eq!(saved, Some(Command::Save(menu.values, false)));
+        assert!(!menu.open);
+        app.update();
+        assert!(!app.world().resource::<crate::front_end::FrontEnd>().busy());
+        // The list afterwards is the list again.
+        app.world_mut().resource_mut::<crate::front_end::FrontEnd>().ask_options_list();
+        app.update();
+        assert_eq!(app.world().resource::<PauseMenu>().screen, Screen::Options);
     }
 
     fn press(f: impl Fn(&mut Nav)) -> Nav {

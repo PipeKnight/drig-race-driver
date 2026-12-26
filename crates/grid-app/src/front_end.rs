@@ -758,6 +758,11 @@ pub struct FrontEnd {
     standalone: bool,
     /// The main menu's Options list is asked for or up (row 411).
     pub(crate) options_list: bool,
+    /// Which screen of it alone ([`FrontEnd::ask_setup`]).
+    pub(crate) setup: Option<crate::pause_menu::Setup>,
+    /// One settings page alone ([`FrontEnd::open_page`]): Back closes it
+    /// instead of going to the hub.
+    page_alone: bool,
     item: usize,
     row: usize,
     aids: DriverAids,
@@ -818,6 +823,8 @@ impl FrontEnd {
             return_to_race_day: false,
             standalone: false,
             options_list: false,
+            setup: None,
+            page_alone: false,
             // `active_default="race"`.
             item: ITEMS.len() - 1,
             video,
@@ -871,7 +878,28 @@ impl FrontEnd {
         self.sounds.push(grid_tools::hud_audio::Cue::ScreenWhooshIn);
     }
 
+    /// Opens one page alone, as the garage's Options link to it (row 33 of
+    /// the comparison of 26 December 2026): Back saves a change and closes it.
+    pub(crate) fn open_page(&mut self, category: Category, at: Option<Setting>) {
+        self.open_settings();
+        self.page_alone = true;
+        self.screen = Screen::Settings(category);
+        let page = pc_settings::entries(category);
+        self.row = at.and_then(|at| page.iter().position(|e| *e == Entry::Row(at)))
+            .unwrap_or_else(|| pc_settings::first_row(&page));
+        self.undo = self.values();
+    }
+
+    /// Opens the original's Driver Assists alone.
+    pub(crate) fn open_aids(&mut self) {
+        self.open_settings();
+        self.page_alone = true;
+        self.screen = Screen::DriverAids;
+        self.aids = DriverAids::new(self.aids.values);
+    }
+
     fn enter_settings(&mut self) {
+        self.page_alone = false;
         self.screen = Screen::PcSettings;
         self.row = 0;
         self.options_saved = self.options;
@@ -940,6 +968,12 @@ impl FrontEnd {
     /// ([`crate::pause_menu::install_menu_options`]); the menu takes no
     /// input until it closes ([`FrontEnd::busy`]).
     pub fn ask_options_list(&mut self) {
+        self.options_list = true;
+    }
+
+    /// As [`FrontEnd::ask_options_list`], for one screen of the list alone.
+    pub(crate) fn ask_setup(&mut self, setup: crate::pause_menu::Setup) {
+        self.setup = Some(setup);
         self.options_list = true;
     }
 
@@ -1085,6 +1119,9 @@ impl FrontEnd {
             }
             Screen::DriverAids => {
                 if self.aids.step(nav) {
+                    if self.page_alone {
+                        return self.leave_settings();
+                    }
                     self.screen = Screen::RaceOptions;
                     if self.aids.values != self.saved {
                         self.saved = self.aids.values;
@@ -1194,6 +1231,8 @@ impl FrontEnd {
                 self.set(values);
                 if nav.button4 {
                     self.ask_reset(Some(category));
+                } else if nav.back && self.page_alone {
+                    return self.leave_settings();
                 } else if nav.back {
                     // Saved when the hub is left.
                     self.screen = Screen::PcSettings;
@@ -2681,6 +2720,33 @@ mod tests {
         app.world_mut().resource_mut::<PauseMenu>().open = false;
         app.update();
         assert_eq!(one_text_layer(&mut app), Some(TextLayer::Menu));
+    }
+
+    /// The garage's Options open a page without the hub: Back saves its
+    /// change and closes it, and the hub is the hub again afterwards.
+    #[test]
+    fn a_page_alone_closes_with_its_change_saved() {
+        let mut front = FrontEnd::options_menu(video(), Assists::default());
+        let at = Setting::Input(crate::input_options::Row::Feedback);
+        front.open_page(Category::Controls, Some(at));
+        assert_eq!(pc_settings::entries(Category::Controls)[front.row], Entry::Row(at));
+        // Its reset question comes back to the page.
+        front.step(press(|n| n.button4 = true));
+        front.step(press(|n| n.back = true));
+        assert_eq!((front.open, front.screen), (true, Screen::Settings(Category::Controls)));
+        assert_eq!(front.step(press(|n| n.back = true)), None, "nothing changed");
+        assert!(!front.open);
+        front.open_aids();
+        assert_eq!((front.open, front.screen), (true, Screen::DriverAids));
+        front.step(press(|n| n.down = true));
+        front.step(press(|n| n.right = true));
+        let manual = Assists { transmission: Transmission::Manual, ..Assists::default() };
+        assert_eq!(front.step(press(|n| n.back = true)), saved(Changes { aids: Some(manual), ..default() }));
+        assert!(!front.open);
+        front.open_settings();
+        open(&mut front, Category::Audio);
+        front.step(press(|n| n.back = true));
+        assert_eq!((front.open, front.screen), (true, Screen::PcSettings));
     }
 
     /// Row 92: Overall Detail steps the presets, and one option below it

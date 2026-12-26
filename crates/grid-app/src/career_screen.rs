@@ -4799,6 +4799,8 @@ fn spawn(
     }
 }
 
+use crate::garage_menu::OPTIONS_ZONE;
+
 /// What `GRID_CAREER_AUTO` (diagnostics) picks on a page: the walk through
 /// GRID World to the target, one page at a time (time for a window shot).
 fn auto_action(s: &Screen, target: Auto) -> Action {
@@ -4864,6 +4866,58 @@ fn auto_action(s: &Screen, target: Auto) -> Action {
     }
 }
 
+/// The garage's Options (`optionsmain`) and its Driving page [D
+/// `system/states.bin`, `system/flow.bin`]: each button opens the page of
+/// the port that has its settings; Back goes one screen up.
+fn options_menu(
+    screen: &mut Screen,
+    nav: &mut Nav,
+    clicks: &Query<(&Interaction, &crate::garage_menu::GarageHit), Changed<Interaction>>,
+    camera: &mut crate::garage_world::GarageCamera,
+    garage: &mut crate::garage_menu::Menu,
+    options: Option<&mut crate::front_end::FrontEnd>,
+    labels: &Labels,
+) {
+    use crate::{garage_menu::{DRIVING, DRIVING_FEEDBACK, PC_SETTINGS}, pause_menu::Setup, pc_settings::{Category, Setting}};
+    let mut moved = garage.step(OPTIONS_ZONE, nav.up, nav.down);
+    if *nav == Nav::default()
+        && let Some((_, hit)) = clicks.iter().find(|(state, _)| **state == Interaction::Pressed)
+        && let Some(activate) = garage.press_main(hit.0)
+    {
+        nav.select = activate;
+        moved = !activate;
+    }
+    let left = nav.back || nav.pause;
+    if left || nav.select || moved {
+        screen.message.clear();
+    }
+    if left {
+        if garage.deeper() || camera.enter_zone(1, false) {
+            garage.open(None, true);
+        }
+    } else if nav.select && let (Some(link), Some(front)) = (garage.selected_link(OPTIONS_ZONE).map(str::to_owned), options) {
+        log_line!("drive_career version=1 event=options_menu link={link}");
+        match link.as_str() {
+            "driving" => {
+                let keyboard = front.input.device == crate::input::Device::Keyboard;
+                garage.open(Some(if keyboard { DRIVING } else { DRIVING_FEEDBACK }), false);
+            }
+            "osd" => front.ask_setup(Setup::Screen),
+            "graphicspc" => front.open_page(Category::Graphics, None),
+            "sound" => front.ask_setup(Setup::Sound),
+            PC_SETTINGS => front.open_settings(),
+            "driveraids" => front.open_aids(),
+            "controllersetup" => front.open_page(Category::Keys, None),
+            "ffb" => front.open_page(Category::Controls, Some(Setting::Input(crate::input_options::Row::Feedback))),
+            "advsetup" => front.ask_setup(Setup::Advanced),
+            // The profile is row 573.
+            _ => screen.message = format!("{}: not in DRIG yet", labels.get("options_menu_profile_options_button_title")),
+        }
+    }
+    let cues = crate::hud_sound::menu_cue(nav, nav.select || left, moved, false, false);
+    screen.sounds.extend(cues);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn update(
     mut screen: ResMut<Screen>,
@@ -4912,6 +4966,14 @@ fn update(
     pointed.nav.back &= screen.goes_back();
     nav = pointed.merge(nav, &mut actions);
     if let (Some(camera), Some(garage)) = (camera.as_deref_mut(), garage.as_deref_mut())
+        && camera.zone() == OPTIONS_ZONE
+    {
+        keys.clear();
+        options_menu(&mut screen, &mut nav, &main_clicks, camera, garage, options.as_deref_mut(), &labels);
+        crate::hud_sound::drain(&mut screen.sounds, sink.as_deref());
+        return;
+    }
+    if let (Some(camera), Some(garage)) = (camera.as_deref_mut(), garage.as_deref_mut())
         && camera.zone() == 1 && !screen.page.saved_event_prompt()
     {
         keys.clear();
@@ -4950,6 +5012,7 @@ fn update(
                         act(&mut screen, Action::Go(Page::ResumeEvent), &mut fade, &mut done, &lookup, &labels);
                         screen.sounds.extend(crate::hud_sound::overlay_cue(false, true));
                     } else if camera.enter_zone(2, false) {
+                        garage.open(None, false);
                         let page = if screen.current.is_some() { Page::Event } else { screen.page.clone() };
                         act(&mut screen, Action::Go(page), &mut fade, &mut done, &lookup, &labels);
                     }
@@ -4963,11 +5026,14 @@ fn update(
                     act(&mut screen, Action::Go(Page::ExitAsk), &mut fade, &mut done, &lookup, &labels);
                     screen.sounds.extend(crate::hud_sound::overlay_cue(false, true));
                 }
-                // The original's Options: Sound, Screen, and PC Settings (row 411).
+                // The original's Options, a screen of the garage. A garage
+                // without that zone has the plain list (row 411).
                 Some("options") if options.is_some() => {
-                    if let Some(options) = options.as_deref_mut() {
+                    screen.message.clear();
+                    if camera.enter_zone(OPTIONS_ZONE, false) {
+                        garage.open(None, false);
+                    } else if let Some(options) = options.as_deref_mut() {
                         options.ask_options_list();
-                        screen.message.clear();
                     }
                 }
                 Some(link) => screen.message = format!("{}: not in DRIG yet", labels.get(&format!("main_menu_{link}_button_title"))),
@@ -4995,6 +5061,9 @@ fn update(
         if let Some(camera) = camera.as_deref_mut()
             && camera.enter_zone(1, false)
         {
+            if let Some(garage) = garage.as_deref_mut() {
+                garage.open(None, true);
+            }
             screen.message.clear();
             screen.cursor = 0;
         }
@@ -5632,7 +5701,7 @@ fn present_garage(
     menu: Option<ResMut<crate::garage_menu::Menu>>,
 ) {
     let (Some(camera), Some(mut menu)) = (camera, menu) else { return };
-    let in_main = camera.zone() == 1;
+    let in_main = matches!(camera.zone(), 1 | OPTIONS_ZONE);
     menu.visible = in_main || screen.page == Page::Home;
     menu.asleep = screen.page.popup();
 }
@@ -5646,6 +5715,7 @@ fn present(
     mut painter: Painter,
 ) {
     let main = camera.as_ref().is_some_and(|c| c.zone() == 1);
+    let options = camera.as_ref().is_some_and(|c| c.zone() == OPTIONS_ZONE);
     let words = camera.is_some() && menu.is_some_and(|m| m.visible) && !screen.page.saved_event_prompt();
     let device = actions.map(|a| a.menu_device()).unwrap_or_default();
     // Under the garage's words: the button hints, and in the main menu what a
@@ -5653,7 +5723,7 @@ fn present(
     // (its update row).
     let foot = || {
         let update = || crate::update::row().map(|row| format!("Race Day: {row}"));
-        let note = Some(screen.message.clone()).filter(|m| !m.is_empty()).or_else(update).filter(|_| main);
+        let note = Some(screen.message.clone()).filter(|m| !m.is_empty()).or_else(|| update().filter(|_| main)).filter(|_| main || options);
         let mut prompts = vec![Prompt::new(Key::Select, screen.text("default_buttontext_select", "Select"))];
         if !main {
             prompts.push(Prompt::new(Key::Back, screen.text("default_buttontext_back", "Back")));

@@ -139,6 +139,29 @@ duplicates) is in the executable only: ActionMap save, assign and load at 0xADAA
 - The strip under Race Day's 3D menu (`foot`) shares the text layer of those words.
 - Not on this panel: the results without their artwork. They show only while it loads or when its files are missing.
 
+## 9. The port's Options in the garage
+
+F1895. The main menu's Options is the original's `optionsmain` in the garage's zone 4 (`g_zone_options`), drawn by
+garage_menu.rs with that zone's lights and magnets like the main menu. Its Driving button opens `optionsdriving_ffb`,
+or `optionsdriving_standard` when the player set the input device to Keyboard (AUTHORED: the original's own test in
+`StateOptionsDrivingEntry` was not read). Back goes one screen up. Each button opens a page of the port, alone: Back
+saves it and shows the words again.
+
+| Button [D] | Page of the port |
+| --- | --- |
+| Profile | none yet (row 573); a note says so |
+| Driving: Driver Assists | Driver Assists |
+| Driving: Controller Setup | PC Settings, Buttons and keys |
+| Driving: Force Feedback / Vibration | PC Settings, Controls, at Force feedback |
+| Driving: Advanced | Advanced Controls |
+| OSD | Screen Setup |
+| Graphics | PC Settings, Graphics |
+| Sound | Sound Setup |
+| Bonus | AUTHORED: PC Settings stands in its place, because DRIG has no bonus codes |
+
+- A garage that does not load, and a phone without it, keep the plain list of the pause menu.
+- The pause menu's Options is a screen of its own in the original too (`pause_settings_*`) and stays a list.
+
 ## Open questions
 
 - The glyph layouts `menu_6_button`, `options_graphics_pc`, `controls_list` were not inspected.

@@ -790,6 +790,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0049E510	fe_counter_finish	func	crates/grid-app/src/career_screen/panel_sound.rs	docs/DISCIPLINES.md		[D]		pops the command, start = current; when the queue empties and the loop started, stops it (0x429570(loop,0)), plays the finish sound once, sets +0x16C
 0x0049FC60		func	not ported	docs/UTF8_CODEPAGE_STARTUP_CRASH.md:49				| 0x0049FC60 | `broadcaster_teardown` | Teardown that meets the missing sound output and faults (RVA 0x801796). |
 0x0049FD2D		label	not ported	docs/PHASE0.md:76 ; docs/TOOLCHAIN.md:1104				inside 0x0049FC60; 2. **Pre-initialized debugger, PID 34196:** attached earlier at `EIP=0x76fa8ae9`, then set a hardware execution breakpoint at `0x0049fd2d`. The target did no...
+0x004A0680	flow_node_state	func	not ported	docs/OPTIONS_MENUS.md	F1895	[I]		thiscall(flow, node): the state object of a node (+4 context, +8 id)
 0x004A0A70	init_fe_world_instance	func	not ported	docs/GARAGE_WORLD.md:22		[V]		[V, F1055] 0x4A7B70 opens a named FE instance; its initializer `init_fe_world_instance` (0x4A0A70) writes the scale onto all three diagonal entries of the `f...
 0x004A0CC0	slider_step	func	crates/grid-app/src/hud_sound.rs:50 grid-app::hud_sound::menu_cue	docs/AUDIO_RESEARCH.md:2308	F772	[V]		0x490F40, itemflow 0x49DA70, slider 0x4A0CC0, screen back 0x479930):
 0x004A0F50	fe_counter_skip_to_end	func	not ported	docs/DISCIPLINES.md		[D]		while the queue is not empty: start = current = target (0x495EF0), then 0x49E510; Continue in 0x59D220 calls it on both drift results counters
@@ -800,6 +801,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004A5930	ScreenSDU_enter	func	not ported	docs/AUDIO_RESEARCH.md:2377 ; docs/CAREER_SCREEN.md:253	F790 F788	[O]	overlay_on	not a function entry in the master analysis; `ScreenSDU` has its own enter 0x4A5930 (`overlay_on` at 0x4A5FD4, a3 = 1; `overlay_off` at
 0x004A5BD9		func	not ported	docs/AUDIO_RESEARCH.md:2378				not a function entry in the master analysis; 0x4A5BD9) and hide 0x4942F0.
 0x004A5FD4	overlay_on	func	not ported	docs/AUDIO_RESEARCH.md:2377				not a function entry in the master analysis; `ScreenSDU` has its own enter 0x4A5930 (`overlay_on` at 0x4A5FD4, a3 = 1; `overlay_off` at
+0x004A64F0	flow_path_to_node	func	not ported	docs/OPTIONS_MENUS.md	F1895	[I]		builds the path of open pages to a node of the flow tree
 0x004A6670	results_art_Play	func	crates/grid-app/src/results_art.rs:620 grid-app::results_art::Play	docs/RACE_HUD.md:906	F822	[D]	Play	Which event of a screen's own animations plays: the flow 0x4A6670 sends
 0x004A6ED0	GlyphAnchor_load	func	not ported	docs/RACE_HUD.md	F1872	[D]		keeps the bounds and place at load for 0x480C00
 0x004A7140	update_animated_anchor	func	not ported	docs/FRONT_END_FLOW.md:490	F1071	[D]		dispatcher (`0x4A7390`) stores it via `0x48B140`. Its update (`0x4A7140`)
@@ -839,6 +841,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004B4FE0	Event	func	crates/grid-formats/src/osd.rs:247 grid-formats::osd::Event	docs/RACE_HUD.md:890				not a function entry in the master analysis; A named front-end event (`FEEVENT`, reader 0x4B4FE0): its steps run in
 0x004B7140	StateSFXTrigger_type	func	not ported		F788	[O]		not a function entry in the master analysis; symbols.tsv: added 0x486E20, 0x4A5930, 0x4B07E0, 0x4B7140, 0x4B7290, 0x69C340 and 0x6BFCD0.
 0x004B7290	StateSFXTrigger_ctor	func	not ported		F788	[O]		symbols.tsv: added 0x486E20, 0x4A5930, 0x4B07E0, 0x4B7140, 0x4B7290, 0x69C340 and 0x6BFCD0.
+0x004B8810	flow_path_equal	func	not ported	docs/OPTIONS_MENUS.md	F1895	[I]		compares two paths of open pages
 0x004BA070		func	crates/grid-formats/src/osd.rs:206 grid-formats::osd::Step	docs/RACE_HUD.md:892		[D]		not a function entry in the master analysis; 0x4BA150, FEEVENTTRIGGER 0x4BA070) [D].
 0x004BA0E0	osd_Step	func	crates/grid-formats/src/osd.rs:205 grid-formats::osd::Step	docs/RACE_HUD.md:891			Step	not a function entry in the master analysis; One step of a front-end event (FEEVENTGOTO 0x4BA0E0, FEEVENTPLAYTO
 0x004BA150		func	crates/grid-formats/src/osd.rs:206 grid-formats::osd::Step	docs/RACE_HUD.md:891		[D]		not a function entry in the master analysis; 0x4BA150, FEEVENTTRIGGER 0x4BA070) [D].
@@ -1669,6 +1672,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0061B2E0	SelectCarMaterialVariant	func	not ported	docs/ROAD_MATERIAL_RESPONSE.md		[D]		Resolved sampler handles and scalar flags select the exact or first-superset car group.
 0x0061B730	SelectCutoutCarMaterialVariant	func	not ported	docs/ROAD_MATERIAL_RESPONSE.md		[D]		The same input predicates select among the ordered cutout car groups.
 0x0061BB80	SelectMetallicCarMaterialVariant	func	not ported	docs/LACETTI_GRAPHICS_MATERIALS.md ; docs/ROAD_MATERIAL_RESPONSE.md		[D]		Diffuse, scratch and normal handle presence select one of three metallic groups.
+0x0061C810	career_profile_get	func	not ported	docs/OPTIONS_MENUS.md	F1895	[I]		thiscall(out, manager->[0x28]+0x34): the career profile; money +0x15EC, reputation +0x15F0, season events +0x1648, Le Mans refused +0x164C, season number +0x1680
 0x0061FD50	subscribe_terminal_damage	func	not ported	docs/SPEECH_AUDIO_RESEARCH.md:442				`TerminalDamageMessage` (helper 0x61FD50, type name at 0xCB14FC) → 0x41BC70 → 0x417C10;
 0x00620A20	rear_view_mirror_slot_visitor	func	not ported					note: scene visitor (vtable 0xCE41E0) -> 0x5F9F80 for render nodes
 0x00622360	livery_history_get_or_add	func	crates/grid-tools/src/career/carry.rs:4 grid-tools::career::carry	docs/CAREER_DAMAGE_CARRY.md:30		[D]		The original keeps a history item per livery (0x622360, 0x30 bytes). At a

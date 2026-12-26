@@ -15,7 +15,19 @@ use crate::{
 mod preview;
 use preview::PreviewPiece;
 
-const MENUS: [(u8, &str); 2] = [(1, "g_main"), (2, "career_menu")];
+/// The first screen of a zone is the one its camera shows unless a page is
+/// asked for ([`Menu::open`]): the main menu's Options and its Driving page,
+/// with and without a force feedback device, stand in `g_zone_options` [D].
+const MENUS: [(u8, &str); 5] =
+    [(1, "g_main"), (2, "career_menu"), (OPTIONS_ZONE, OPTIONS), (OPTIONS_ZONE, DRIVING), (OPTIONS_ZONE, DRIVING_FEEDBACK)];
+pub(crate) const OPTIONS_ZONE: u8 = 4;
+const OPTIONS: &str = "optionsmain";
+pub(crate) const DRIVING: &str = "optionsdriving_standard";
+pub(crate) const DRIVING_FEEDBACK: &str = "optionsdriving_ffb";
+/// `optionsmain`'s last button is the bonus codes, which DRIG does not have:
+/// AUTHORED, it leads to the port's own settings.
+const BONUS: &str = "bonus";
+pub(crate) const PC_SETTINGS: &str = "pc_settings";
 pub(crate) const RACE_DAY_SELECT: &str = "f_m_selectrace";
 pub(crate) const RACE_DAY_OPTIONS: &str = "f_m_event_options";
 pub(crate) const RACE_DAY_AIDS: &str = "f_m_da_optionsscreen";
@@ -525,15 +537,23 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
     let mut unsupported_preview_effects = HashSet::new();
     let menus: &[(u8, &'static str)] = if race_day { &RACE_DAY_MENUS } else { &MENUS };
     for &(zone, id) in menus {
-        let definition = definition(&states, id)?;
+        let mut definition = definition(&states, id)?;
+        if id == OPTIONS && let Some(button) = definition.buttons.iter_mut().find(|b| b.link == BONUS) {
+            button.link = PC_SETTINGS.into();
+            definition.labels.remove(&(button.item.clone(), "subheader".into()));
+            definition.labels.insert((button.item.clone(), "header".into()), crate::pc_settings::TITLE.into());
+        }
         if !race_day && definition.buttons.is_empty() {
             return Err(format!("garage menu {id} has no selectable items").into());
         }
-        let glyph_root = source
-            .node(&format!("{}_root", definition.glyph))
+        // The two-button menu is in the persistent file, the others are not.
+        let root_name = format!("{}_root", definition.glyph);
+        let (home, glyph_root) = scenes.iter().enumerate()
+            .find_map(|(home, scene)| Some((home, scene.node(&root_name)?)))
             .ok_or_else(|| format!("no {} root", definition.glyph))?;
+        let home_tree = [&source_tree, &persistent_tree][home];
         let world_mount = mount(&source, room, zone, &definition.glyph, &common)?;
-        let animations = source.root_animations(&source_tree, glyph_root)?;
+        let animations = scenes[home].root_animations(home_tree, glyph_root)?;
         let [animation] = animations.as_slice() else {
             return Err(format!("{id} expected one animation").into());
         };
@@ -559,13 +579,13 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
             .clone();
         let placed = osd_glyph::expand_with(
             &scenes,
-            0,
+            home,
             glyph_root,
             &Mat4::IDENTITY.to_cols_array(),
             &|s, i| {
                 let n = &scenes[s].nodes[i];
                 let mut local = n.local;
-                if s == 0 && slides.iter().any(|slide| crate::results_art::targets(slide, n)) {
+                if s == home && slides.iter().any(|slide| crate::results_art::targets(slide, n)) {
                     // The GPU receives the animation separately from the other local axes.
                     local[12..15].fill(0.);
                 }
@@ -803,6 +823,11 @@ struct Label {
     main_hit: Option<(usize, [f32; 6])>,
 }
 
+/// Screens whose words take clicks.
+fn pressable(id: &str) -> bool {
+    matches!(id, "g_main" | OPTIONS | DRIVING | DRIVING_FEEDBACK)
+}
+
 /// Invisible Bevy UI button placed over the animated garage row.
 #[derive(Component)]
 pub(crate) struct GarageHit(pub(crate) usize);
@@ -859,26 +884,47 @@ impl Menu {
         self.preview = Some(preview);
     }
 
+    /// How many buttons the longest screen with clickable words has.
     pub(crate) fn main_button_count(&self) -> usize {
-        self.screens.iter().find(|s| s.id == "g_main").map_or(0, |s| s.buttons.len())
+        self.screens.iter().filter(|s| pressable(s.id)).map(|s| s.buttons.len()).max().unwrap_or(0)
+    }
+
+    /// The page the words show where the camera stands: `None` for the first
+    /// screen of its zone. A new page starts at its first button, one that
+    /// `backwards` returns to at the button that was left.
+    pub(crate) fn open(&mut self, page: Option<&'static str>, backwards: bool) {
+        self.requested_page = page;
+        self.backwards = backwards;
+        if !backwards && let Some(screen) = self.screens.iter_mut().find(|s| s.id == page.unwrap_or(OPTIONS)) {
+            screen.selection = 0;
+        }
+    }
+
+    /// A page of its zone is open that is not the zone's first screen.
+    pub(crate) fn deeper(&self) -> bool {
+        self.requested_page.is_some()
+    }
+
+    fn on(&mut self, zone: u8) -> Option<&mut Screen> {
+        let page = self.requested_page;
+        self.screens.iter_mut().find(|s| s.zone == zone && page.is_none_or(|page| s.id == page))
     }
 
     /// Like the Race Day rows: focus on the first press, activate on a
     /// press on the focused row. Ignore stale presses from another page.
     pub(crate) fn press_main(&mut self, index: usize) -> Option<bool> {
-        if self.active != Some("g_main") || !self.visible {
-            return None;
-        }
-        let screen = self.screens.iter_mut().find(|s| s.id == "g_main")?;
+        let active = self.active.filter(|id| self.visible && pressable(id))?;
+        let screen = self.screens.iter_mut().find(|s| s.id == active)?;
         screen.buttons.get(index)?;
         let activate = screen.selection == index;
         screen.selection = index;
-        trace!("Garage press screen=g_main row={index} activate={activate}");
+        trace!("Garage press screen={active} row={index} activate={activate}");
         Some(activate)
     }
 
     pub(crate) fn selected_link(&self, zone: u8) -> Option<&str> {
-        let screen = self.screens.iter().find(|screen| screen.zone == zone)?;
+        let page = self.requested_page;
+        let screen = self.screens.iter().find(|s| s.zone == zone && page.is_none_or(|page| s.id == page))?;
         screen.buttons.get(screen.selection).map(|button| button.link.as_str())
     }
 
@@ -891,7 +937,7 @@ impl Menu {
     }
 
     pub(crate) fn step(&mut self, zone: u8, up: bool, down: bool) -> bool {
-        let Some(screen) = self.screens.iter_mut().find(|screen| screen.zone == zone) else { return false };
+        let Some(screen) = self.on(zone) else { return false };
         let previous = screen.selection;
         let count = screen.buttons.len();
         screen.selection = (previous + count + usize::from(down) - usize::from(up)) % count;
@@ -957,7 +1003,7 @@ pub(crate) fn install(
             let mut label = Label {
                 // Use the localized mesh, not the template text box. The
                 // latter extends well past the end of short labels.
-                main_hit: text.button.filter(|_| screen.id == "g_main").and_then(|index| {
+                main_hit: text.button.filter(|_| pressable(screen.id)).and_then(|index| {
                     let aabb = bevy::camera::primitives::MeshAabb::compute_aabb(&text.mesh)?;
                     let lo = aabb.center - aabb.half_extents;
                     let hi = aabb.center + aabb.half_extents;
@@ -1453,9 +1499,13 @@ mod tests {
         let labels = Labels::load(&install);
         for room in 1..=3 {
             let prepared = prepare(&install, &format!("garage_{room:02}"), &labels, false).unwrap();
-            let [main, career] = prepared.screens.as_slice() else {
-                panic!("two screens")
+            let [main, career, options, driving, feedback] = prepared.screens.as_slice() else {
+                panic!("five screens")
             };
+            let links = |s: &Screen| s.buttons.iter().map(|b| b.link.clone()).collect::<Vec<_>>();
+            assert_eq!(links(options), ["manageprofile", "driving", "osd", "graphicspc", "sound", PC_SETTINGS]);
+            assert_eq!(links(driving), ["driveraids", "controllersetup"]);
+            assert_eq!(links(feedback), ["driveraids", "controllersetup", "ffb", "advsetup"]);
             assert_eq!(
                 main.buttons
                     .iter()
@@ -1483,7 +1533,7 @@ mod tests {
                     "view_vehicles"
                 ]
             );
-            for screen in [main, career] {
+            for screen in [main, career, options, driving, feedback] {
                 assert!(screen.mount.is_finite());
                 assert!((screen.mount.x_axis.length() - 0.03).abs() < 0.0001);
                 assert!(screen.texts.iter().any(|text| text.button.is_none()));
@@ -1532,6 +1582,22 @@ mod tests {
             assert!(menu.step(1, false, true));
             assert_eq!(menu.selected_link(1), Some("career"));
             assert_eq!(menu.selected_link(2), Some("driver_offers"));
+            // Options: a new page starts at its first button, the page Back
+            // returns to keeps its own.
+            menu.open(None, false);
+            assert!(menu.step(OPTIONS_ZONE, false, true));
+            assert_eq!(menu.selected_link(OPTIONS_ZONE), Some("driving"));
+            menu.open(Some(DRIVING_FEEDBACK), false);
+            assert_eq!(menu.selected_link(OPTIONS_ZONE), Some("driveraids"));
+            assert!(menu.step(OPTIONS_ZONE, true, false));
+            assert_eq!(menu.selected_link(OPTIONS_ZONE), Some("advsetup"));
+            menu.active = Some(DRIVING_FEEDBACK);
+            assert_eq!((menu.press_main(4), menu.press_main(1), menu.press_main(1)), (None, Some(false), Some(true)));
+            assert!(menu.deeper());
+            menu.open(None, true);
+            assert_eq!(menu.selected_link(OPTIONS_ZONE), Some("driving"));
+            menu.open(None, false);
+            assert_eq!(menu.selected_link(OPTIONS_ZONE), Some("manageprofile"));
             menu.active = None;
             words_leave_and_return(&install, &format!("garage_{room:02}"), menu);
         }
