@@ -39,11 +39,14 @@ pub struct Rules {
     /// `career_rank.id` of the event's tier (1 rookie .. 4 international).
     pub rank: usize,
     pub options: RaceOptions,
+    /// The player has no team of their own yet, which makes the opponents
+    /// easier ([`grid_tools::ai_difficulty::Race::no_team`]).
+    pub no_team: bool,
 }
 
 impl Default for Rules {
     fn default() -> Self {
-        Self { mode: Mode::Event, rank: 2, options: RaceOptions::default() }
+        Self { mode: Mode::Event, rank: 2, options: RaceOptions::default(), no_team: false }
     }
 }
 
@@ -70,6 +73,7 @@ impl Rules {
             "career_star" => self.options.star_level = within(0, 5)?,
             "career_pro_mode" => self.options.pro_mode = on()?,
             "career_head_camera" => self.options.head_camera = on()?,
+            "career_no_team" => self.no_team = on()?,
             _ => return Err(format!("unknown setting `{key}`")),
         }
         Ok(())
@@ -79,7 +83,7 @@ impl Rules {
     pub(super) fn lines(self) -> String {
         let on = |b: bool| if b { "on" } else { "off" };
         format!(
-            "career_mode = {}\ncareer_rank = {}\ncareer_star = {}\ncareer_pro_mode = {}\ncareer_head_camera = {}\n",
+            "career_mode = {}\ncareer_rank = {}\ncareer_star = {}\ncareer_pro_mode = {}\ncareer_head_camera = {}\ncareer_no_team = {}\n",
             match self.mode {
                 Mode::Event => "event",
                 Mode::FirstRace => "first_race",
@@ -89,6 +93,7 @@ impl Rules {
             self.options.star_level,
             on(self.options.pro_mode),
             on(self.options.head_camera),
+            on(self.no_team),
         )
     }
 
@@ -158,13 +163,13 @@ fn is_final(cat: &Catalogue, event_id: i32) -> bool {
 pub(super) fn event_rules(cat: &Catalogue, career: &Career, event: &InProgress) -> Rules {
     if is_first_race(cat, event) {
         // 0x57FF90: mode 6 runs at Normal whatever the profile holds [D].
-        return Rules { mode: Mode::FirstRace, rank: FIRST_RACE_RANK, options: RaceOptions::default() };
+        return Rules { mode: Mode::FirstRace, rank: FIRST_RACE_RANK, ..Rules::default() };
     }
     let mut options = career.race_options;
     if event.offer.is_none() && is_final(cat, event.event_id) {
         options.star_level = FINAL_STAR;
     }
-    Rules { mode: Mode::Event, rank: event_rank(cat, event.event_id), options }
+    Rules { mode: Mode::Event, rank: event_rank(cat, event.event_id), options, no_team: !career.team_founded }
 }
 
 pub(super) fn is_first_race(cat: &Catalogue, event: &InProgress) -> bool {
@@ -480,7 +485,7 @@ impl Screen {
         }
         let mut options = self.career.race_options;
         options.star_level = self.held_star(entry).unwrap_or(options.star_level);
-        let rules = Rules { mode: Mode::Event, rank: event_rank(&self.cat, event_id), options };
+        let rules = Rules { rank: event_rank(&self.cat, event_id), options, ..Rules::default() };
         lines.push(format!(
             "{} {}",
             self.text("flashbacks_available", "Flashbacks available:"),
@@ -594,7 +599,7 @@ impl Screen {
              [drive]\nenabled = on\n\
              [private]\nbody_contacts = derive\nbody_events = derive\ndeformation = derive\n\
              [front_end]\nshow = off\n",
-            Rules { mode: Mode::TestDrive, rank: FIRST_RACE_RANK, options: self.career.race_options }.lines(),
+            Rules { mode: Mode::TestDrive, rank: FIRST_RACE_RANK, options: self.career.race_options, no_team: false }.lines(),
             if livery == 0 { String::new() } else { format!("livery = {livery}\n") },
             team_livery_line(&self.cat, &self.career, &own),
             career_dirt_line(&self.cat, &self.career, &own),
@@ -673,7 +678,7 @@ mod tests {
     fn rules_round_trip_through_a_race_profile() {
         let options = RaceOptions { star_level: 4, pro_mode: true, head_camera: true };
         for mode in [Mode::Event, Mode::FirstRace, Mode::TestDrive] {
-            let rules = Rules { mode, rank: 3, options };
+            let rules = Rules { mode, rank: 3, options, no_team: mode == Mode::Event };
             let mut set = crate::settings::Settings::new();
             set.apply(&format!("[game]\n{}", rules.lines()), Path::new(".")).unwrap();
             assert_eq!(set.career_rules, Some(rules));
@@ -687,7 +692,7 @@ mod tests {
     #[test]
     fn pro_mode_and_the_head_camera_count_in_events_only() {
         let options = RaceOptions { star_level: 1, pro_mode: true, head_camera: true };
-        let rules = |mode| Rules { mode, rank: 1, options };
+        let rules = |mode| Rules { mode, rank: 1, options, no_team: false };
         let event = rules(Mode::Event);
         assert!(event.pro_mode() && event.head_camera());
         // No Flashback, and the whole bonus.
@@ -757,7 +762,7 @@ mod tests {
         assert_eq!(e.field.iter().filter(|c| c.stem == "vip").count(), 2);
         let set = race(&s);
         assert!(set.livery_hero && !set.career_grid_reveal && set.career_introduces.is_none());
-        assert_eq!(set.career_rules, Some(Rules { mode: Mode::FirstRace, rank: 1, options: RaceOptions::default() }));
+        assert_eq!(set.career_rules, Some(Rules { mode: Mode::FirstRace, rank: 1, ..Rules::default() }));
         assert!(set.career_speech.as_ref().is_some_and(|c| c.intro_race));
         let ai = set.ai().unwrap();
         assert_eq!((ai.difficulty, ai.star_level()), (0.575, 1));
@@ -831,7 +836,7 @@ mod tests {
         let (cat, ..) = game();
         for rank in 1..=4 {
             for star_level in 0..=5 {
-                let rules = Rules { mode: Mode::Event, rank, options: RaceOptions { star_level, ..Default::default() } };
+                let rules = Rules { rank, options: RaceOptions { star_level, ..Default::default() }, ..Rules::default() };
                 let text = with_rules(&cat, "[game]\nroute = a\n[ai]\ndifficulty = 0.606\ncatchup = touge\n", rules);
                 let mut set = crate::settings::Settings::new();
                 set.apply(&text, Path::new(".")).unwrap();

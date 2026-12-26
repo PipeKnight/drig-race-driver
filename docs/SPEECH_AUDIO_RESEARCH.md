@@ -192,7 +192,14 @@ message (+0x62C).
   - each message's race count and last-played time are reset. A message whose speech has a
     `long` file gets the long version again.
   - Total and event counts are kept. A new race world builds a new manager with every count at 0
-    [I: the audio system is built with the race world at 0x67A281].
+    [I: the audio system is built with the race world at 0x67A281]; the totals then come from the
+    profile (0x437C60 reads them, 0x437B50 writes them), shared by all kinds of races [D]. So the
+    play chance (0x417000) falls and `maxPlayCount` is reached over the player's whole time with
+    the game.
+  - Port: the totals are in `speech-counts.txt` in the data folder, read when a race loads and
+    written when it ends or the program closes; an autopilot or scripted race writes nothing. The
+    career guide's own totals stay in `career.save`, so a new career hears the introductions
+    again, while the engineer's totals go on (AUTHORED: the original has one profile for both).
 
 ## 5. Parameters used by Position and EndOfRace [O unless marked]
 

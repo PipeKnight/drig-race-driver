@@ -171,6 +171,8 @@ unpacked executable.
 - Difficulty: Basic to Extreme, and Ninja once the final head-to-head is won. `ai_ratio` comes from the
   `difficulty` row of the event tier's rank and the star level: Normal is 0.575, 0.606, 0.642 and 0.675
   from rank 1 to rank 4 [D].
+- Until the team is founded, own events and driver offers run 0.05 below that value (`[game]
+  career_no_team`; [AI_DRIVER_PORT.md](AI_DRIVER_PORT.md)) [V 0x4037C0, 0x628F20].
 - The final head-to-head holds its difficulty (`IBDisableDifficultyInFinalHeadToHead`;
   `StateH2HSetupEventOptions difficulty=4`) [D]. [I] The held level is that 4, Extreme.
 - Pro Mode counts in game mode 0 only (0x4CAD50) [D]. It leaves no Flashbacks and pays the whole

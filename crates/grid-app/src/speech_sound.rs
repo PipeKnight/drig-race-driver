@@ -28,6 +28,10 @@ pub(crate) const CODRIVER: usize = 14;
 const PA: usize = 15;
 /// The installation's speech language [AUTHORED: the port has no language option].
 pub(crate) const LANGUAGE: &str = "en";
+/// The engineer's play counts, a file of the data dir. The original keeps them in the
+/// profile, which every kind of race shares (0x437B50, 0x437C60).
+const COUNTS: &str = "speech-counts.txt";
+const COUNTS_HEADER: &str = "grid-speech-counts 1";
 /// The manager's generator seed [AUTHORED: the original's state is not reproducible].
 const SEED: u32 = 5489;
 
@@ -239,6 +243,8 @@ pub(crate) fn install(
     let (commands, source, group_db) = source();
     let lines = rules.messages.iter().filter(|m| rules.events[m.event].on).count();
     let mut manager = Manager::new(rules, SEED);
+    let counted = load_counts(&mut manager, crate::settings::data_dir());
+    println!("speech_audio version=1 event=counts messages={counted}");
     manager.set_ai_names(identities.entries.iter().map(|i| i.name_file.clone()).collect());
     manager.set_player_name(audio_name);
     let keys: Vec<String> = identities.entries.iter().map(|i| format!("{}/{}", i.key, i.team)).collect();
@@ -274,10 +280,45 @@ pub(crate) fn install(
         crowd: Vec::new(),
         statuses: Vec::new(),
     })
-    .add_systems(FixedUpdate, tick.after(super::drive_tick));
+    .add_systems(FixedUpdate, tick.after(super::drive_tick))
+    .add_systems(Last, store_counts_on_exit);
     queue_source(app, source);
     println!("speech_audio version=1 event=queued rate={RATE} line_rate={} language={LANGUAGE} events={} messages={lines} group=Codriver", speech::LINE_RATE, speech::SLICE.join(","));
     Ok(())
+}
+
+/// Sets the saved play counts; how many messages had one. A line that does not read is left
+/// out: at worst the engineer repeats himself.
+fn load_counts(manager: &mut Manager, dir: &std::path::Path) -> usize {
+    let text = grid_formats::game_fs::read_to_string(dir.join(COUNTS)).unwrap_or_default();
+    let mut lines = text.lines();
+    if lines.next() != Some(COUNTS_HEADER) {
+        return 0;
+    }
+    lines
+        .filter_map(|line| line.split_once(' '))
+        .filter_map(|(message, n)| Some((message, n.parse().ok()?)))
+        .map(|(message, n)| manager.set_total(message, n))
+        .count()
+}
+
+fn store_counts(manager: &Manager, dir: &std::path::Path) -> std::io::Result<()> {
+    let lines: String = manager.totals().map(|(message, n)| format!("{message} {n}\n")).collect();
+    crate::settings::write_replacing(&dir.join(COUNTS), format!("{COUNTS_HEADER}\n{lines}"))
+}
+
+/// A race the autopilot or a script drives does not count, as for the achievements.
+fn store_counts_on_exit(
+    mut exits: MessageReader<AppExit>,
+    sound: Res<SpeechSound>,
+    driving: Res<super::Driving>,
+) {
+    if exits.read().next().is_some()
+        && crate::achievements::race::tracked_player(&driving)
+        && let Err(error) = store_counts(&sound.manager, crate::settings::data_dir())
+    {
+        warn!("speech counts: {error}");
+    }
 }
 
 /// A voice of its own: its commands, the source to queue and the level of its two groups.
@@ -750,5 +791,33 @@ fn tick(
             }
             Err(error) => warn!("speech line {}: {error}", path.display()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The engineer remembers over races and starts what he said how often; a missing or
+    /// foreign file is an empty memory.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn play_counts_last_from_race_to_race() {
+        let root = PathBuf::from(std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT"));
+        let rules = Arc::new(Rules::load(&root).unwrap());
+        let dir = std::env::temp_dir().join(format!("grid-speech-counts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let names: Vec<String> = rules.messages.iter().filter(|m| rules.events[m.event].on).map(|m| m.name.clone()).collect();
+        let mut race = Manager::new(rules.clone(), SEED);
+        assert_eq!(load_counts(&mut race, &dir), 0);
+        race.set_total(&names[0], 3);
+        race.set_total(&names[1], 1);
+        store_counts(&race, &dir).unwrap();
+        let mut next = Manager::new(rules.clone(), SEED);
+        assert_eq!(load_counts(&mut next, &dir), 2);
+        assert!(next.totals().eq(race.totals()));
+        std::fs::write(dir.join(COUNTS), format!("something else\n{} 3\n", names[0])).unwrap();
+        assert_eq!(load_counts(&mut Manager::new(rules, SEED), &dir), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

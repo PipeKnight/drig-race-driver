@@ -25,6 +25,9 @@ costs no visible quality and leaves the damage model alone.
   - `images_cpu`, `image_cpu_mb`, `meshes_cpu`, `mesh_cpu_mb`: Bevy `Image` and `Mesh` assets
     that still keep their CPU copy, and its size;
   - `scene_dds_mb`: the raw DDS bytes the `Car` resource keeps (`textures` + `liveries`).
+  On Windows each line stops the whole program while `HeapSummary` walks the heaps: 0.6 s at the
+  start of a race, over 1 s after ten minutes (26 December 2026). Do not judge
+  frame times in a run with this variable. On Linux it costs nothing.
 - Cargo feature `mem-attrib` (off by default; `cargo build --release -p grid-app --features
   mem-attrib`) installs a tagging global allocator (`crates/grid-app/src/mem_report.rs`).
   Every block carries a 16-byte header with the tag of the scope that allocated it; the line

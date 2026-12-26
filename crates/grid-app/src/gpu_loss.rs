@@ -137,18 +137,19 @@ pub fn exit_line(loss: &Loss, cause: &str) -> String {
 /// calls D3D12 directly, never wgpu).
 pub fn install(device: &wgpu::Device, loss: &'static Loss, on_first: fn()) {
     let probe = crate::gpu_dred::Probe::new(device);
+    println!("gpu_loss version=1 event=installed vulkan_fault={}", probe.has_vulkan_fault());
     device.set_device_lost_callback(move |reason, message| {
         if loss.record(reason, &message) {
             eprintln!("gpu_device_lost reason={reason:?} message={message:?} exit_code={DEVICE_LOST}");
-            report(&probe, loss);
+            report(&probe, loss, reason != wgpu::DeviceLostReason::Destroyed);
             on_first();
         }
     });
 }
 
 /// Prints and keeps the driver's report of the loss.
-fn report(probe: &crate::gpu_dred::Probe, loss: &Loss) {
-    let lines = probe.report();
+fn report(probe: &crate::gpu_dred::Probe, loss: &Loss, lost: bool) {
+    let lines = probe.report(lost);
     for line in &lines {
         eprintln!("{line}");
     }
@@ -291,7 +292,7 @@ fn simulate_loss(mut simulate: ResMut<SimulateLoss>, device: Res<RenderDevice>) 
         // The order of a real loss: the callback before any failing call.
         if LOSS.record(wgpu::DeviceLostReason::Unknown, "simulated (GRID_SIMULATE_DEVICE_LOST)") {
             eprintln!("gpu_device_lost reason=Unknown message=\"simulated\" exit_code={DEVICE_LOST}");
-            report(&crate::gpu_dred::Probe::new(device.wgpu_device()), &LOSS);
+            report(&crate::gpu_dred::Probe::new(device.wgpu_device()), &LOSS, false);
             start_watchdog();
         }
         device.wgpu_device().destroy();
@@ -352,6 +353,32 @@ mod tests {
     // fails with dead_code (F1461).
     #[cfg(windows)]
     static DX12_LOSS: Loss = Loss::new();
+
+    /// A Vulkan device whose driver offers a fault report gets a reader for it, and a device
+    /// the process destroys itself is not asked for one. A real loss is not provoked: it
+    /// would reset the GPU for every other program.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn a_vulkan_device_can_report_its_fault() {
+        crate::gpu_test_process::in_own_process(|| {
+            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::VULKAN,
+                ..wgpu::InstanceDescriptor::new_without_display_handle()
+            });
+            let Ok(adapter) = pollster_block(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+                eprintln!("no Vulkan adapter: skipped");
+                return;
+            };
+            let (device, _queue) =
+                pollster_block(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
+            let probe = crate::gpu_dred::Probe::new(&device);
+            eprintln!("vulkan_fault={} adapter={}", probe.has_vulkan_fault(), adapter.get_info().name);
+            // NVIDIA's driver has the extension since 2023.
+            assert!(probe.has_vulkan_fault() || adapter.get_info().vendor != 0x10DE);
+            let lines = probe.report(false);
+            assert!(lines[1].contains("destroyed, not lost"), "{lines:?}");
+        });
+    }
 
     /// A DX12 device removed in the driver, as on a TDR or page fault: wgpu
     /// notices at the next submit, the callback reports the loss, and the

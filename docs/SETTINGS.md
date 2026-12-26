@@ -32,6 +32,7 @@ Grammar:
 | | `player_name` | the player's name, up to 32 characters, on the race HUD, the results and the career standings; default: "You" (the original asks for a first and last name in its profile screen) | – |
 | | `teammate` | the hired team mate's opponent number, `0` for none (written by the career, F771); shows the team mate's name tag | – |
 | | `career_event` | the career race's `event.id`, written by the career; its format, discipline and head-to-head flag set the AI difficulty ([AI_DRIVER_PORT.md](AI_DRIVER_PORT.md)) | – |
+| | `career_no_team` | `on` for a career event or offer driven before the team is founded, written by the career: the opponents' difficulty is 0.05 lower ([AI_DRIVER_PORT.md](AI_DRIVER_PORT.md)) | – |
 | | `rival` | `leader` (the race leader, or second place when the player leads; more than two cars) or opponent number K (the career standings leader); `0` or no key: no rival tag ([RACE_HUD.md](RACE_HUD.md), driver name tags) | – |
 | `[drive]` | `enabled` | `on`/`off` | `--drive` |
 | | `laps` | `0` (free practice) or 1..99 | `--time-trial-laps` |

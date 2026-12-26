@@ -20,7 +20,7 @@ pub(crate) fn start_driving(
     ai_characteristics: &Option<PathBuf>,
     opponent_drivers: &[Option<i32>],
     teammate: Option<usize>,
-    career_event: Option<i32>,
+    ai_race: grid_tools::ai_difficulty::Race,
     ai_specials: &grid_tools::ai_teams::Specials,
     ai_format: Option<&str>,
     body_events: &Option<settings::Private>,
@@ -198,10 +198,7 @@ pub(crate) fn start_driving(
             let cars: Vec<&str> = field[..=n].iter().map(|m| m.stem()).collect();
             let difficulties = grid_tools::ai_difficulty::Field::load(
                 root,
-                grid_tools::ai_difficulty::Race {
-                    event: career_event,
-                    format: ai_format.unwrap_or("single_race"),
-                },
+                ai_race,
                 ai_settings.difficulty,
                 &cars,
                 &player_aids,

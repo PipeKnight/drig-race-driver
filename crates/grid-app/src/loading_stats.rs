@@ -8,8 +8,9 @@
 //!   shuffled once with MSVC `random_shuffle` ([`Rand`], 0x4F4510) and shown
 //!   in that order, wrapping (0x4DFAD0). The port reads the supported facts
 //!   from saved race progress and the career save ([`Stats`]) and leaves the
-//!   other slots invalid [I]. Mode bit 2 (career) is taken as "a
-//!   career save exists" [I]; the drift, touge and Le Mans bits stay clear.
+//!   other slots invalid [I]. Mode bit 2 needs the player's own, named
+//!   team [D 0x628F20, 0x5E8980]; the drift, touge and Le Mans bits stay
+//!   clear.
 //! - When [D 0x52B970, 0x5048D0, 0x504A30, 0x504AC0]: the cycle of [`Cycle`],
 //!   with the `<loading_stats>` times of `persistentdatacommon.xml`; the port
 //!   has no load estimate, so it takes the desired times [I].
@@ -102,8 +103,10 @@ pub struct Stats {
     pub top_speed_mps: f64,
     pub laps: u64,
     pub imperial: bool,
-    /// A career save exists (mode bit 2 [I]).
+    /// A career save exists.
     pub career: bool,
+    /// The player's team is founded and named (mode bit 2 [D 0x4D6D40]).
+    pub team: bool,
     pub wins: i32,
     pub cars: usize,
     pub offers: usize,
@@ -112,9 +115,9 @@ pub struct Stats {
 }
 
 impl Stats {
-    /// The current mode's mask [D 0x4D6D40: 1 always, 2 in career].
+    /// The current mode's mask [D 0x4D6D40: 1 always, 2 with a team of one's own].
     pub fn mask(&self) -> u32 {
-        1 | if self.career { 2 } else { 0 }
+        1 | if self.team { 2 } else { 0 }
     }
 
     /// Race progress is shared by Race Day and Career; the other fields
@@ -136,6 +139,7 @@ impl Stats {
         });
         Stats {
             career: true,
+            team: career.team_founded && !career.team_name.is_empty(),
             wins: career.races_won,
             cars: career.cars.len(),
             offers: career.completed_offers.len(),
@@ -744,8 +748,13 @@ mod tests {
         };
         assert_eq!(texts(5, &none, &label).unwrap(), ["Career History".to_owned(), "0 wins".into(), String::new()]);
         assert!(texts(6, &none, &label).is_none());
-        // A save: the three counted facts, shuffled.
-        let save = Stats { career: true, wins: 4, cars: 2, offers: 7, ..Default::default() };
+        // A save without a team: no career slot.
+        let hired = Stats { career: true, offers: 7, ..Default::default() };
+        let mut o = order(&hired, &mut Rand(1));
+        o.sort();
+        assert_eq!(o, [2, 5, 21]);
+        // With a team: the three counted facts, shuffled.
+        let save = Stats { career: true, team: true, wins: 4, cars: 2, offers: 7, ..Default::default() };
         assert_eq!(save.mask(), 3);
         let mut o = order(&save, &mut Rand(1));
         o.sort();
@@ -794,7 +803,7 @@ mod tests {
 
     #[test]
     fn last_licence_uses_the_localized_name_and_fills_both_counts() {
-        let stats = Stats { career: true, licence: Some(("license_rookie".into(), 3)), ..Default::default() };
+        let stats = Stats { career: true, team: true, licence: Some(("license_rookie".into(), 3)), ..Default::default() };
         let label = |id: &str| match id {
             "fact_license_header" => "Last Licence".to_owned(),
             "license_rookie" => "Rookie".to_owned(),

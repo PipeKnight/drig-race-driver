@@ -775,8 +775,8 @@ says why. Row 198 adds three things to the exit above, for every GPU and backend
   `Device::as_hal::<Dx12>` and logs `gpu_removed_reason` (`GetDeviceRemovedReason`), the DRED
   device state, the operations around the first one each unfinished command list did not complete,
   and the page fault with its allocations. The first line of every report names the adapter,
-  driver and backend. On Vulkan it says `gpu_loss_details none`: wgpu 29 has no
-  `VK_EXT_device_fault`. The report is computed inside the device-lost callback, before the exit.
+  driver and backend. On Vulkan the driver's `VK_EXT_device_fault` report follows (row 341, a
+  wgpu-hal patch; not on Android). The report is computed inside the device-lost callback, before the exit.
   With the D3D12 debug layer on (`WGPU_VALIDATION=1`), the report also lists the layer's last 16
   stored messages (`gpu_debug_layer`, from `ID3D12InfoQueue`), which the wgpu-hal hook does not
   forward to the log (row 344).

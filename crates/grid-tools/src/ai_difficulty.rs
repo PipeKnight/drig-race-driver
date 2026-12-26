@@ -16,6 +16,8 @@ const CHAMPION_SCALE: f32 = 0.75;
 const NO_BRAKING_ASSIST: f32 = 0.025;
 const NO_TRACTION_CONTROL: f32 = 0.025;
 const NO_STABILITY_CONTROL: f32 = 0.05;
+/// The deduction of a career event before the player's team is founded.
+const NO_TEAM: f32 = 0.05;
 /// The team-mate in the discipline its driver favours.
 const FAVOURITE_DISCIPLINE: f32 = 0.25;
 /// A driver of the rival team (`team_type` `primary_key`).
@@ -28,6 +30,9 @@ pub struct Race<'a> {
     pub event: Option<i32>,
     /// `competition_format.format` of a race outside the career.
     pub format: &'a str,
+    /// A career event (game mode 0) of a player without a team of their own:
+    /// 0x66F640 sets the flag 0x628F20 reads when it founds the team.
+    pub no_team: bool,
 }
 
 fn row<'a>(db: &'a Database, table: &str, id: i32) -> Option<Row<'a>> {
@@ -41,6 +46,7 @@ pub struct Rules {
     head_to_head: bool,
     champion: bool,
     discipline: Option<i32>,
+    no_team: bool,
 }
 
 impl Rules {
@@ -61,6 +67,7 @@ impl Rules {
             head_to_head,
             champion: event.as_ref().and_then(|e| e.text("name_string_id")) == Some(CHAMPION_EVENT),
             discipline: int("discipline"),
+            no_team: race.no_team,
         }
     }
 
@@ -78,7 +85,8 @@ impl Rules {
         let off = |off: bool, by: f32| if off { by } else { 0. };
         let less = off(aids.braking_assist == Level::OFF, NO_BRAKING_ASSIST)
             + off(aids.traction_control == Level::OFF, NO_TRACTION_CONTROL)
-            + off(!aids.stability_control, NO_STABILITY_CONTROL);
+            + off(!aids.stability_control, NO_STABILITY_CONTROL)
+            + off(self.no_team, NO_TEAM);
         (value - less).clamp(0., 1.)
     }
 
@@ -211,7 +219,7 @@ mod tests {
         assert!((a - b).abs() < 1e-6, "{a} is not {b}");
     }
     fn race(event: Option<i32>, format: &str) -> Race<'_> {
-        Race { event, format }
+        Race { event, format, no_team: false }
     }
     /// The event's value with every aid on.
     fn event(r: Race, cars: &[&str]) -> f32 {
@@ -239,6 +247,13 @@ mod tests {
         close(event(r, &[CHAMPION_CAR, CHAMPION_CAR]), 0.9015);
         close(event(r, &["a", CHAMPION_CAR]), 0.9015);
         close(event(race(None, "pro_touge"), &[CHAMPION_CAR, "b"]), 0.9015);
+    }
+
+    #[test]
+    fn a_career_without_a_team_is_easier() {
+        let of = |r: Race| event(Race { no_team: true, ..r }, &["a", "b"]);
+        close(of(race(Some(10), "")), NORMAL - 0.05);
+        close(of(race(Some(12), "")), 0.9015 - 0.05);
     }
 
     #[test]

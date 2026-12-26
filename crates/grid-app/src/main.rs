@@ -1527,12 +1527,14 @@ fn scene_app(
     let mut drive_touch: Option<touch_controls::Setup> = None;
     let mut touge_run = None;
     // The drivers with rules of their own, for the race and the drift event.
+    let ai_race = grid_tools::ai_difficulty::Race {
+        event: profile.career_event,
+        format: ai_format.unwrap_or("single_race"),
+        no_team: profile.career_rules.is_some_and(|rules| rules.no_team),
+    };
     let ai_specials = grid_tools::ai_teams::Specials::load(
         &root,
-        grid_tools::ai_difficulty::Race {
-            event: profile.career_event,
-            format: ai_format.unwrap_or("single_race"),
-        },
+        ai_race,
         &opponent_drivers,
         profile.teammate,
     )?;
@@ -1555,7 +1557,7 @@ fn scene_app(
             &ai_characteristics,
             &opponent_drivers,
             profile.teammate,
-            profile.career_event,
+            ai_race,
             &ai_specials,
             ai_format,
             &body_events,

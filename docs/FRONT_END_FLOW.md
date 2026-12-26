@@ -291,7 +291,8 @@ animated helpers `anim_top`, `anim_mid` and `anim_bot`:
    34–37. The collector 0x4EF1A0 builds the current mask with 0x4D6D40: 1 always; 2 requires
    the flag returned by `loading_fact_profile_flag` (0x628F20) and success of
    `read_profile_team_name` (0x5E8980), which rejects an absent or empty `Player_TeamName`
-   (F1033). The flag's writer remains open; loading a career save alone is the port's approximation.
+   (F1033). The flag is "the team is founded" (0x66F640, docs/AI_DRIVER_PORT.md), so the career's facts
+   appear once the team is founded and named; the port does the same.
    The remaining bits include 4 when the profile's drift statistic is above 0, 8 for touge, 0x10 from profile stat
   0x6A1B10, 0x80/0x100/0x200 online; it never sets 0x20 or 0x40, so the online and award slots
   never show. For each slot whose mask meets it, the builder 0x4E4ED0 (a 38-case switch) fills

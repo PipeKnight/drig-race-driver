@@ -563,6 +563,24 @@ bit 51 is still free in `MeshPipelineKey`.
   device error instead invokes the device-lost callback. Real driver errors
   still use the usual mapping. Recheck both waits when updating wgpu.
 
+### wgpu-hal: the Vulkan driver's fault report (backlog row 341)
+
+- `wgpu-hal/src/vulkan/adapter.rs`: `VK_EXT_device_fault` is switched on where the driver offers it
+  (not on Android). `device.rs`: `Device::fault_reader()`. `mod.rs`: `FaultReader::read()` calls
+  `vkGetDeviceFaultInfoEXT` and returns its description, addresses and vendor codes as lines.
+- grid-app reads it in the device-lost callback (`gpu_dred.rs`, `gpu_loss.rs`).
+- Test: `a_vulkan_device_can_report_its_fault` (grid-app); a real loss is not provoked.
+
+### wgpu-hal: read-only depth is not stored (backlog row 463)
+
+- `wgpu-hal/src/vulkan/device.rs`, `make_render_pass`: a depth attachment in the read-only layout gets
+  `VK_ATTACHMENT_STORE_OP_NONE` instead of `STORE`. `STORE` counts as a write even there, so a pass
+  that also samples its depth raced with it (Vulkan synchronisation validation: `SYNC-HAZARD-WRITE-AFTER-READ`,
+  first in the reduced tyre smoke). `adapter.rs`, `mod.rs`: `PrivateCapabilities::store_op_none`, true from
+  Vulkan 1.3 on, never on Android (not checked there).
+- Checked on an RTX 4000 SFF Ada (driver 620.73.04) with a small program: depth written, then read-only
+  and sampled, then sampled again. Stock: 3 hazards a frame; patched: none; the depth values are kept in both.
+
 ### wgpu-hal: a removed DX12 device is lost (backlog row 198)
 
 - `wgpu-hal/src/dx12/device.rs`, `get_fence_value` and `wait`: a completed fence value of

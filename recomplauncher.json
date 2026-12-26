@@ -105,6 +105,7 @@
     "{data}/event-menu.ini",
     "{data}/settings.ini",
     "{data}/camera.ini",
+    "{data}/speech-counts.txt",
     "{data}/playtest/time-trial-records.tsv"
   ],
   "folders": {

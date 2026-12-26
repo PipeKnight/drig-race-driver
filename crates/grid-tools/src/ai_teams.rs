@@ -127,7 +127,7 @@ mod tests {
     const DRIVERS: [Option<i32>; 4] = [Some(100), Some(101), Some(102), None];
 
     fn race(event: Option<i32>) -> Race<'static> {
-        Race { event, format: "single_race" }
+        Race { event, format: "single_race", no_team: false }
     }
 
     #[test]
