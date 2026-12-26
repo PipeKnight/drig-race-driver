@@ -522,7 +522,7 @@ fn open_page(version: Version) {
     } else {
         Command::new("xdg-open")
     };
-    let result = command.arg(&url).stdin(Stdio::null()).spawn();
+    let result = crate::output_relay::outlives(command.arg(&url).stdin(Stdio::null())).spawn();
     println!("update_page url={url} ok={}", result.is_ok());
 }
 
@@ -616,7 +616,7 @@ pub fn after_exit(code: i32, args: &[String]) -> i32 {
         Ok(()) => println!("update_swap step=done version={version} result=healthy"),
         Err(error) => {
             println!("update_swap step=rollback version={version} error={error:?}");
-            let restarted = Command::new(&target)
+            let restarted = crate::output_relay::outlives(&mut Command::new(&target))
                 .args(args)
                 .env(FAILED_ENV, &version)
                 .env_remove(HEALTH_ENV)
@@ -676,6 +676,7 @@ pub fn swap(target: &Path, args: &[String], health: &Path, limit: Duration) -> R
     println!("update_swap step=start file={}", target.display());
     let mut command = Command::new(target);
     command.args(args).env(HEALTH_ENV, health).env_remove(FAILED_ENV);
+    crate::output_relay::outlives(&mut command);
     let mut child = match spawn_updated(|| command.spawn()) {
         Ok(child) => child,
         Err(error) => return restore(format!("start: {error}")),

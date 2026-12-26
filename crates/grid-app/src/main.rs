@@ -25,6 +25,9 @@ macro_rules! log_line {
     }};
 }
 mod log_out;
+// Android writes its own files (android.rs) and never installs it.
+#[cfg_attr(target_os = "android", allow(dead_code))]
+mod output_relay;
 mod dev;
 mod device_profile;
 mod display_blend;
@@ -461,6 +464,9 @@ fn main() {
     #[cfg(target_os = "android")]
     let text_only = false;
     if !text_only {
+        // No line waits for a launcher that does not read its pipe.
+        #[cfg(not(target_os = "android"))]
+        output_relay::install();
         mobile::init_threads();
         #[cfg(not(target_os = "android"))]
         player::keep_full_speed();

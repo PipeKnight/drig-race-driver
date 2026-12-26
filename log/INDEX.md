@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1885](F1885.md) | 2026-12-26 | A stuck game start waited for its own unread output |
 | [F1884](F1884.md) | 2026-12-26 | A bumper part leaning on another lies down instead of wandering over the road |
 | [F1883](F1883.md) | 2026-12-26 | Loose pieces keep up to twenty contacts per pair, as the original does |
 | [F1882](F1882.md) | 2026-12-26 | Replays show car lamps, sparks and scrapes |

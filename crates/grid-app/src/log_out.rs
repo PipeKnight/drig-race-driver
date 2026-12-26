@@ -15,7 +15,8 @@
 //! - [`exit`] and the end of `main` write the rest, and a panic writes it
 //!   before the panic message;
 //! - past [`LIMIT`] queued bytes the caller writes the queue itself, as
-//!   before, so a stalled stdout cannot grow memory without bound.
+//!   before, so a stalled stdout cannot grow memory without bound. A pipe
+//!   nobody reads cannot stall it: `output_relay` stands in front of it.
 //!
 //! Lines from other crates (`println!` in grid-world or grid-tools) and from
 //! Bevy's log go out directly and may land a few milliseconds earlier
@@ -148,9 +149,16 @@ pub fn flush() {
     }
 }
 
+/// The last lines, at the end of the program: also through the relay in front
+/// of a launcher's pipe.
+fn finish() {
+    flush();
+    crate::output_relay::settle();
+}
+
 /// `std::process::exit` after the queued lines are written.
 pub fn exit(code: i32) -> ! {
-    flush();
+    finish();
     std::process::exit(code)
 }
 
@@ -159,7 +167,7 @@ pub struct FlushOnDrop;
 
 impl Drop for FlushOnDrop {
     fn drop(&mut self) {
-        flush();
+        finish();
     }
 }
 
