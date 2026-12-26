@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1902](log/F1902.md) | 2026-12-26 | Loose pieces search their contacts with a tenth less work |
 | [F1901](log/F1901.md) | 2026-12-26 | RecompLauncher: all four Launcher Support rows |
 | [F1900](log/F1900.md) | 2026-12-26 | Career: easier until the team is founded, an engineer who remembers |
 | [F1899](log/F1899.md) | 2026-12-26 | The drive tick's checks look at whole blocks and skip the far road |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1845](log/F1845.md) | 2026-12-25 | New Progress section on README and site |
 | [F1844](log/F1844.md) | 2026-12-25 | A garage's reflection cube rests once it has settled |
 | [F1843](log/F1843.md) | 2026-12-25 | Seven outdated backlog rows checked against the code |
-| [F1842](log/F1842.md) | 2026-12-25 | Camera visibility lists in one pass |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

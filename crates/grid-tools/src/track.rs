@@ -50,12 +50,22 @@ pub const BOUNDARY_MARGIN: f32 = 0.02;
 pub struct Track {
     pub grid: Arc<Grid>,
     chunks: Arc<Vec<Chunk>>,
+    /// The chunks' bounds, for the search of those near a body.
+    near: Arc<packed_contacts::Shapes>,
     triangle_count: usize,
     boundary: Option<Arc<crate::cqtc_geometry::Geometry>>,
     props: Option<crate::entity_geometry::Props>,
     /// Body-query checks of the attached boundary and of every prop box.
     boundary_checked: Option<packed_contacts::Checked>,
     props_index: Option<Arc<crate::entity_geometry::BoxIndex>>,
+}
+
+/// The chunks' bounds and checks in groups. One with too many materials is
+/// never ruled out by its triangles: the queries report it.
+fn near(chunks: &[Chunk]) -> packed_contacts::Shapes {
+    packed_contacts::Shapes::new(
+        chunks.iter().map(|c| (c.bounds, (c.material_keys.len() <= 16).then_some(c.checked))),
+    )
 }
 
 /// Fresh geometric record and the same one-based packed shape identity used
@@ -135,6 +145,7 @@ impl Track {
         let grid = grid_population::build([b[0], b[2], b[3], b[5]], &entries)?;
         Ok(Self {
             grid: Arc::new(grid),
+            near: Arc::new(near(&chunks)),
             chunks: Arc::new(chunks),
             triangle_count,
             boundary: None,
@@ -386,22 +397,15 @@ impl Track {
         // only the room and the sheet flags change per chunk.
         let mut chunk_settings = settings(0, ROAD_MARGIN);
         let miss = packed_contacts::MissTest::new(&chunk_settings, directions, road_bounds);
-        for (i, c) in self.chunks.iter().enumerate() {
+        for i in self.near.near(road_bounds, &miss) {
+            let c = &self.chunks[i];
             if contacts.len() == pool {
                 break;
-            }
-            if (0..3)
-                .any(|j| road_bounds[0][j] > c.bounds[j + 3] || road_bounds[1][j] < c.bounds[j])
-            {
-                continue;
             }
             if c.material_keys.len() > 16 {
                 return Err(grid_world::Error(
                     "packed body material count exceeds bound",
                 ));
-            }
-            if miss.misses(&c.checked, false) {
-                continue;
             }
             let known = packed_contacts::Known {
                 checked: c.checked,
@@ -443,26 +447,19 @@ impl Track {
         mut sheet: impl FnMut([u8; 4]) -> Result<bool, grid_world::Error>,
     ) -> Result<Vec<grid_world::continuous::Hit>, grid_world::Error> {
         let bounds = swept.bounds(query.margin + ROAD_MARGIN)?;
-        let [low, high] = bounds;
         // Chunks without a triangle near the hull are skipped before their
         // surfaces are looked up and their tree is walked, as in
         // `body_contacts_cached`.
         let miss = packed_contacts::MissTest::swept(bounds);
         let mut hits = Vec::new();
-        for c in self.chunks.iter() {
+        for c in self.near.near(bounds, &miss).map(|i| &self.chunks[i]) {
             if hits.len() == capacity {
                 break;
-            }
-            if (0..3).any(|j| low[j] > c.bounds[j + 3] || high[j] < c.bounds[j]) {
-                continue;
             }
             if c.material_keys.len() > 16 {
                 return Err(grid_world::Error(
                     "packed body material count exceeds bound",
                 ));
-            }
-            if miss.misses(&c.checked, false) {
-                continue;
             }
             let sheet_mask = || {
                 let mut mask = 0;
@@ -561,6 +558,7 @@ impl Track {
         Self {
             grid: Arc::new(Grid { bounds: [0., 0., 1., 1.], active: false, tiles: Vec::new() }),
             chunks: Arc::new(Vec::new()),
+            near: Arc::default(),
             triangle_count: 0,
             boundary: None,
             props: None,
@@ -659,6 +657,9 @@ mod tests {
                 ((seed >> 8) as f32 / 8_388_608. - 1.) * range
             };
             let (mut hits, mut skipped, mut searched) = (0, 0, 0);
+            let away = |b: [[f32; 4]; 2], c: &super::Chunk| {
+                (0..3).any(|j| b[0][j] > c.bounds[j + 3] || b[1][j] < c.bounds[j])
+            };
             for i in 0..3000 {
                 let c = &track.chunks[i * 7919 % track.chunks.len()];
                 let p = c.positions[i * 104_729 % c.positions.len()];
@@ -674,9 +675,20 @@ mod tests {
                 let swept = continuous::SweptHull::new(hull, start, end);
                 let bounds = swept.bounds(query.margin + super::ROAD_MARGIN).unwrap();
                 let miss = super::packed_contacts::MissTest::swept(bounds);
+                // The groups of chunks list what a test of each chunk keeps,
+                // also for bounds a query refuses.
+                let mut strange = bounds;
+                strange[i % 2][i % 3] = [f32::NAN, f32::INFINITY, -2e6, 2e6][i % 4];
+                for b in [bounds, strange] {
+                    let miss = super::packed_contacts::MissTest::swept(b);
+                    let each: Vec<usize> = (0..track.chunks.len())
+                        .filter(|&k| !away(b, &track.chunks[k]) && !miss.misses(&track.chunks[k].checked, false))
+                        .collect();
+                    assert!(track.near.near(b, &miss).eq(each), "{route} {i}");
+                }
                 let mut full = Vec::new();
                 for c in track.chunks.iter() {
-                    if (0..3).any(|j| bounds[0][j] > c.bounds[j + 3] || bounds[1][j] < c.bounds[j]) {
+                    if away(bounds, c) {
                         continue;
                     }
                     let mask = (c.material_keys.iter().enumerate())

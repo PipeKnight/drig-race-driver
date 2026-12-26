@@ -377,7 +377,26 @@ type ShapeKey = (usize, usize);
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PieceDirections {
     boxes: BTreeMap<ShapeKey, crate::entity_geometry::PairDirections>,
-    pairs: BTreeMap<(ShapeKey, ShapeKey), [f32; 4]>,
+    pairs: std::collections::HashMap<(ShapeKey, ShapeKey), [f32; 4], std::hash::BuildHasherDefault<PairHasher>>,
+}
+
+/// Mixes the four small numbers of a pair of [`ShapeKey`]s. No result depends
+/// on the order of the map.
+#[derive(Clone, Default)]
+struct PairHasher(u64);
+
+impl std::hash::Hasher for PairHasher {
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_usize(b.into());
+        }
+    }
+    fn write_usize(&mut self, v: usize) {
+        self.0 = (self.0 ^ v as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(29);
+    }
 }
 
 /// What 9D7FE0 reports of a hanging part on the road to the effects
@@ -1774,6 +1793,19 @@ impl Convex {
     }
 }
 
+/// The largest distance of a world vertex of [`Convex::build`] from the centre.
+fn hull_reach(local: &[[f32; 4]], pose: &Matrix) -> f32 {
+    let reach = |q: &[f32; 4]| {
+        let mut d = [0.; 4];
+        for (j, value) in d.iter_mut().take(3).enumerate() {
+            let w = q[0] * pose[0][j] + q[1] * pose[1][j] + q[2] * pose[2][j] + pose[3][j];
+            *value = w - pose[3][j];
+        }
+        dot3(d, d).sqrt()
+    };
+    local.iter().map(reach).fold(0., f32::max)
+}
+
 /// Authored separating-axis contacts between two convex piece hulls (face
 /// axes of both), for the pairs without a cylinder (box against box; a
 /// sphere's inscribed icosahedron): the original's box/box AE8AD0 is not
@@ -2008,6 +2040,106 @@ impl Exclusion {
             }
         }
         false
+    }
+}
+
+/// What [`Exclusion::excluded`] reads about one body, looked up once for all
+/// its pairs.
+struct Excluded<'a> {
+    body: usize,
+    joined: &'a [usize],
+    filtered: bool,
+    entity: Option<usize>,
+    /// The bodies that unbroken joints connect, by any way, share a number.
+    group: Option<usize>,
+}
+
+impl Excluded<'_> {
+    /// [`Exclusion::excluded`] of the two bodies.
+    fn pair(&self, other: &Self) -> bool {
+        self.joined.contains(&other.body)
+            || (self.filtered || other.filtered)
+                && self.entity.is_some()
+                && self.entity == other.entity
+                && self.group.is_some()
+                && self.group == other.group
+    }
+}
+
+impl Exclusion {
+    /// [`Excluded`] of each of `bodies`.
+    fn rows(&self, bodies: impl Iterator<Item = usize>) -> Vec<Excluded<'_>> {
+        let mut groups: BTreeMap<usize, usize> = BTreeMap::new();
+        // Only a filtered body's pair asks for the group.
+        if !self.filtered.is_empty() {
+            for &first in self.links.keys() {
+                let mut stack = vec![first];
+                while let Some(k) = stack.pop() {
+                    if let std::collections::btree_map::Entry::Vacant(entry) = groups.entry(k) {
+                        entry.insert(first);
+                        stack.extend(self.joined(k));
+                    }
+                }
+            }
+        }
+        bodies
+            .map(|body| Excluded {
+                body,
+                joined: self.joined(body),
+                filtered: self.filtered.contains(&body),
+                entity: self.entity.get(&body).copied(),
+                group: groups.get(&body).copied(),
+            })
+            .collect()
+    }
+}
+
+/// Where the shapes of the pieces are, coordinate by coordinate, for the
+/// search of the close pairs.
+#[derive(Default)]
+struct Spheres {
+    centre: [Vec<f32>; 3],
+    /// A cheap upper bound of each hull's reach.
+    reach: Vec<f32>,
+    shell: Vec<f32>,
+}
+
+impl Spheres {
+    fn push(&mut self, centre: [f32; 4], reach: f32, shell: f32) {
+        for (all, x) in self.centre.iter_mut().zip(centre) {
+            all.push(x);
+        }
+        self.reach.push(reach);
+        self.shell.push(shell);
+    }
+
+    /// The shapes after `k` that are not too far from it for a contact, in
+    /// order: beyond sqrt(3) times the summed reach there is none (see the
+    /// exact test in [`PropWorld::contacts`]).
+    fn close(&self, k: usize) -> Vec<usize> {
+        const N: usize = 8;
+        let [x, y, z] = self.centre.each_ref().map(|c| c[k]);
+        let (reach, shell) = (self.reach[k], self.shell[k]);
+        let far = |cx: f32, cy: f32, cz: f32, r: f32, s: f32| {
+            let d = [x - cx, y - cy, z - cz, 0.];
+            // The two shapes' margins as one number, then the slack.
+            let bound = reach + r + (shell + s) + 0.01;
+            dot3(d, d) > 3. * bound * bound
+        };
+        let first = k + 1;
+        let [cx, cy, cz] = self.centre.each_ref().map(|c| c[first..].as_chunks::<N>());
+        let (r, s) = (self.reach[first..].as_chunks::<N>(), self.shell[first..].as_chunks::<N>());
+        let mut close = Vec::new();
+        for (block, r) in r.0.iter().enumerate() {
+            let (cx, cy, cz, s) = (&cx.0[block], &cy.0[block], &cz.0[block], &s.0[block]);
+            let skip: [bool; N] = std::array::from_fn(|i| far(cx[i], cy[i], cz[i], r[i], s[i]));
+            if skip != [true; N] {
+                close.extend((0..N).filter(|&i| !skip[i]).map(|i| first + block * N + i));
+            }
+        }
+        let rest = first + r.0.len() * N;
+        close.extend((0..r.1.len()).filter(|&i| !far(cx.1[i], cy.1[i], cz.1[i], r.1[i], s.1[i])).map(|i| rest + i));
+        close
     }
 }
 
@@ -2815,44 +2947,28 @@ impl PropWorld {
                 .is_some_and(|b| b[0x400 / 4] == contact_groups::ASLEEP)
         };
         let sleeping: Vec<bool> = shapes.iter().map(|s| asleep(parts[s.0].1)).collect();
-        let awake: Vec<usize> = (0..shapes.len()).filter(|&k| !sleeping[k]).collect();
+        let excluded = exclusion.rows(parts.iter().map(|p| p.1));
         // A cheap upper bound of each hull's reach, to skip far pairs before
         // building hulls: the hull's centre is its pose's translation and the
         // pose is rigid, so a world point lies |local point| from the centre;
         // the slack covers rounding. Skipping on it drops only pairs the exact
         // test below also drops, so the contacts are unchanged.
-        let loose: Vec<f32> = shapes
-            .iter()
-            .map(|s| {
-                let r = (s.1.points.iter())
-                    .map(|q| (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]).sqrt())
-                    .fold(0f32, f32::max);
-                r * 1.001 + 0.01
-            })
-            .collect();
-        // World hulls on first use, with the largest centre-to-vertex reach.
-        let convexes: Vec<std::sync::OnceLock<(Convex, f32)>> =
+        let mut spheres = Spheres::default();
+        for (_, shape, pose) in &shapes {
+            let r = (shape.points.iter())
+                .map(|q| (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]).sqrt())
+                .fold(0f32, f32::max);
+            spheres.push(pose[3], r * 1.001 + 0.01, shape.shell);
+        }
+        let (spheres, loose) = (&spheres, &spheres.reach);
+        // On first use: each world hull's largest centre-to-vertex reach, and
+        // the hull with its planes, which few pairs need.
+        let reaches: Vec<std::sync::OnceLock<f32>> =
             (0..shapes.len()).map(|_| std::sync::OnceLock::new()).collect();
-        let hull = |k: usize| {
-            let (convex, reach) = convexes[k].get_or_init(|| {
-                let convex = Convex::new(shapes[k].1, &shapes[k].2);
-                let reach = convex
-                    .points
-                    .iter()
-                    .map(|q| {
-                        let d = [
-                            q[0] - convex.centre[0],
-                            q[1] - convex.centre[1],
-                            q[2] - convex.centre[2],
-                            0.,
-                        ];
-                        dot3(d, d).sqrt()
-                    })
-                    .fold(0., f32::max);
-                (convex, reach)
-            });
-            (convex, *reach)
-        };
+        let reach = |k: usize| *reaches[k].get_or_init(|| hull_reach(&shapes[k].1.points, &shapes[k].2));
+        let convexes: Vec<std::sync::OnceLock<Convex>> =
+            (0..shapes.len()).map(|_| std::sync::OnceLock::new()).collect();
+        let hull = |k: usize| convexes[k].get_or_init(|| Convex::new(shapes[k].1, &shapes[k].2));
         // Each car's pose and bounds once per call, on first use.
         let placed: Vec<std::sync::OnceLock<Result<crate::body_geometry::Placed, Error>>> =
             (0..cars.len()).map(|_| std::sync::OnceLock::new()).collect();
@@ -2918,16 +3034,10 @@ impl PropWorld {
                 c[0x70 / 4] = (u32::from(hit.contact.flipped) << 8) | (1 << 24);
                 out.push(c);
             }
-            // An asleep piece pairs only with the awake pieces after it (the
-            // asleep ones would be skipped below), in the same order.
-            let later: Vec<usize> = if sleeping[k] {
-                awake.iter().copied().filter(|&j| j > k).collect()
-            } else {
-                (k + 1..shapes.len()).collect()
-            };
-            for j in later {
+            // An asleep piece pairs only with the awake pieces after it.
+            for j in spheres.close(k) {
                 let (other_part, other_spec, other_pose) = shapes[j];
-                if other_part == part {
+                if other_part == part || (sleeping[k] && sleeping[j]) {
                     continue;
                 }
                 let (_, other_body, other_token) = parts[other_part];
@@ -2945,23 +3055,15 @@ impl PropWorld {
                     pose[3][2] - other_pose[3][2],
                     0.,
                 ];
-                let bound = loose[k] + loose[j] + margin + 0.01;
-                if dot3(d, d) > 3. * bound * bound {
-                    continue;
-                }
-                let (a, a_reach) = hull(k);
-                let (b, b_reach) = hull(j);
                 // Each hull's face normals hold an orthonormal triple (box
                 // faces; prism cap and radials 90 degrees apart), so beyond
                 // sqrt(3) x the summed reach one of them already separates
                 // the pair and the face-axis test returns nothing.
-                let reach = a_reach + b_reach + margin + 0.01;
+                let reach = reach(k) + reach(j) + margin + 0.01;
                 if dot3(d, d) > 3. * reach * reach {
                     continue;
                 }
-                if exclusion.excluded(piece_body, other_body)
-                    || (asleep(piece_body) && asleep(other_body))
-                {
+                if excluded[part].pair(&excluded[other_part]) {
                     continue;
                 }
                 // A cylinder piece against a cylinder or box piece: AE8AD0
@@ -3051,7 +3153,7 @@ impl PropWorld {
                     (hits, true)
                 } else {
                     let margin = spec.shell.max(other_spec.shell);
-                    (convex_contacts(a, b, margin, capacity), false)
+                    (convex_contacts(hull(k), hull(j), margin, capacity), false)
                 };
                 // The normal pushes the first body: the moving cylinder.
                 let (bodies, tokens) = if order {
@@ -3069,7 +3171,7 @@ impl PropWorld {
             // returns their error), and the same values for the cars after.
             let round = spec.round_shape(&pose);
             let mut round_bounds = None;
-            let joined = exclusion.joined(piece_body);
+            let joined = excluded[part].joined;
             for (c, car) in cars.iter().enumerate() {
                 let room = room0 - out.len();
                 if room == 0 || ignores_cars(part) {
@@ -4483,6 +4585,82 @@ pub(crate) fn breakable(template: &str) -> Breakable {
 mod tests {
     /// A box part collides with the cars after 1 s clear of them (63 steps
     /// of 0.016 s); an overlap on the way starts the second again (9ED8E0).
+    /// Random links, filters and entities: the rows answer every pair as the
+    /// walk over the joints does.
+    #[test]
+    fn a_pair_is_excluded_by_its_rows_as_by_the_walk() {
+        let mut state = 9u32;
+        let mut random = move |n: usize| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 8) as usize % n
+        };
+        let (mut excluded, mut walked) = (0, 0);
+        for round in 0..300 {
+            let mut e = Exclusion { links: BTreeMap::new(), filtered: Default::default(), entity: BTreeMap::new() };
+            for _ in 0..random(30) {
+                let (a, b) = (random(24), random(24));
+                e.links.entry(a).or_default().push(b);
+                e.links.entry(b).or_default().push(a);
+                if round % 3 != 0 && random(3) == 0 {
+                    e.filtered.extend([a, b]);
+                }
+            }
+            for body in 0..24 {
+                if random(5) != 0 {
+                    e.entity.insert(body, random(3));
+                }
+            }
+            let rows = e.rows(0..24);
+            for (x, y) in (0..24).flat_map(|x| (0..24).map(move |y| (x, y))) {
+                let expected = e.excluded(x, y);
+                assert_eq!(rows[x].pair(&rows[y]), expected, "{round} {x} {y}");
+                excluded += usize::from(expected);
+                walked += usize::from(expected && !e.joined(x).contains(&y));
+            }
+        }
+        assert!(excluded > 1000 && walked > 100, "{excluded} {walked}");
+    }
+
+    /// Random pieces near and far, one without a number: the search in blocks
+    /// keeps the pairs the test of each pair keeps, in order.
+    #[test]
+    fn the_close_shapes_are_those_the_test_of_each_pair_keeps() {
+        let mut state = 5u32;
+        let mut random = move |range: f32| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 8) as f32 / 16_777_216. * range
+        };
+        let (mut kept, mut all) = (0, 0);
+        for n in 1..80 {
+            let shapes: Vec<([f32; 4], f32, f32)> = (0..n)
+                .map(|i| {
+                    let x = if i == 41 { f32::NAN } else { random(30.) };
+                    ([x, random(3.), random(30.), 1.], 0.2 + random(1.5), random(0.05))
+                })
+                .collect();
+            let mut spheres = Spheres::default();
+            for &(centre, reach, shell) in &shapes {
+                spheres.push(centre, reach, shell);
+            }
+            for k in 0..n {
+                let expected: Vec<usize> = (k + 1..n)
+                    .filter(|&j| {
+                        let ((a, ra, sa), (b, rb, sb)) = (shapes[k], shapes[j]);
+                        let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2], 0.];
+                        let margin = sa + sb;
+                        let bound = ra + rb + margin + 0.01;
+                        let far = dot3(d, d) > 3. * bound * bound;
+                        !far
+                    })
+                    .collect();
+                assert_eq!(spheres.close(k), expected, "{n} {k}");
+                kept += expected.len();
+                all += n - k - 1;
+            }
+        }
+        assert!(kept > 1000 && kept < all / 2, "{kept} of {all}");
+    }
+
     #[test]
     fn debris_release_after_one_clear_second() {
         let run = |touch_at: Option<usize>| {

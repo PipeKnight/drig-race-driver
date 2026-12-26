@@ -156,14 +156,85 @@ impl MissTest {
         }
     }
     pub fn misses(&self, checked: &Checked, decoded: bool) -> bool {
-        let Some(reach) = checked.reach else {
+        let Some(reach) = checked.reach_known(decoded) else {
             return false;
         };
-        self.valid
-            && checked.materials
-            && checked.mesh
-            && (decoded || checked.narrow)
-            && (0..3).any(|j| reach[j + 3] < self.low[j] || reach[j] > self.high[j])
+        self.valid && (0..3).any(|j| reach[j + 3] < self.low[j] || reach[j] > self.high[j])
+    }
+}
+
+impl Checked {
+    /// The triangles' bounds, if they alone decide [`MissTest::misses`].
+    fn reach_known(&self, decoded: bool) -> Option<[f32; 6]> {
+        self.reach.filter(|_| self.materials && self.mesh && (decoded || self.narrow))
+    }
+}
+
+/// Eight boxes, coordinate by coordinate: least x, y, z, greatest x, y, z.
+type Eight = [[f32; 8]; 6];
+
+/// Which of the eight touch the box from `low` to `high`, one bit each.
+fn touching(boxes: &Eight, low: [f32; 3], high: [f32; 3]) -> u8 {
+    let mut apart = [false; 8];
+    for j in 0..3 {
+        for (i, apart) in apart.iter_mut().enumerate() {
+            *apart |= (low[j] > boxes[j + 3][i]) | (high[j] < boxes[j][i]);
+        }
+    }
+    if apart == [true; 8] {
+        return 0;
+    }
+    (0..8).fold(0, |mask, i| mask | u8::from(!apart[i]) << i)
+}
+
+/// The packed shapes of a road by their bounds and by [`MissTest::misses`],
+/// eight at a time.
+#[derive(Default)]
+pub struct Shapes {
+    count: usize,
+    bounds: Vec<Eight>,
+    reach: Vec<Eight>,
+}
+
+impl Shapes {
+    /// `shapes`: each shape's bounds and, unless a query must always look at
+    /// it, its checks.
+    pub fn new(shapes: impl ExactSizeIterator<Item = ([f32; 6], Option<Checked>)>) -> Self {
+        let none = [[0.; 8]; 6];
+        let count = shapes.len();
+        let groups = count.div_ceil(8);
+        let mut all = Self { count, bounds: vec![none; groups], reach: vec![none; groups] };
+        const EVERYWHERE: [f32; 6] =
+            [f32::NEG_INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::INFINITY, f32::INFINITY];
+        for (i, (bounds, checked)) in shapes.enumerate() {
+            let reach = checked.and_then(|c| c.reach_known(false)).unwrap_or(EVERYWHERE);
+            for j in 0..6 {
+                all.bounds[i / 8][j][i % 8] = bounds[j];
+                all.reach[i / 8][j][i % 8] = reach[j];
+            }
+        }
+        all
+    }
+
+    /// In order, the shapes whose bounds touch `bounds` and which `miss` does
+    /// not rule out.
+    pub fn near(&self, bounds: [V; 2], miss: &MissTest) -> impl Iterator<Item = usize> + '_ {
+        let [low, high] = bounds.map(|b| [b[0], b[1], b[2]]);
+        let reach = miss.valid.then_some((miss.low, miss.high));
+        self.bounds.iter().zip(&self.reach).enumerate().flat_map(move |(group, (bounds, reaches))| {
+            let mut mask = touching(bounds, low, high);
+            if let Some((low, high)) = reach
+                && mask != 0
+            {
+                mask &= touching(reaches, low, high);
+            }
+            std::iter::from_fn(move || {
+                let i = (mask != 0).then(|| group * 8 + mask.trailing_zeros() as usize);
+                mask &= mask.wrapping_sub(1);
+                i
+            })
+        })
+        .take_while(|&i| i < self.count)
     }
 }
 

@@ -173,6 +173,10 @@ walls (solver 0.64 to 0.43, sweep 0.26 to 0.11) and from 0.93 to 0.60 ms in the 
 The test `the_road_sweep_equals_a_search_of_every_chunk` compares the shorter road search with the full one bit for bit
 (12,000 random hulls on four routes). `GRID_BODY_HASH=1` prints a digest of every body of every tick on stderr.
 
+The pair search between pieces, the joint test, the hulls and the search for road chunks were cheaper to do in blocks or once per
+step ([F1902](../log/F1902.md)): 4 to 5 % fewer instructions a tick in ordinary races, 12 % at the tyre walls and in a
+derby with 158 bodies.
+
 ## Loading a race (F1816)
 
 `grid-opponent-race`, 12 cars, loading and one tick, billions of instructions over all threads:
