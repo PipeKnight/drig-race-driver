@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1888](log/F1888.md) | 2026-12-26 | Codex and OpenCode leftovers saved, archived and removed |
 | [F1887](log/F1887.md) | 2026-12-26 | Sky inside the opaque pass on the desktop, OSD MSAA discarded at resolve |
 | [F1886](log/F1886.md) | 2026-12-26 | Issue 102: the road fetches the sun shadow once |
 | [F1885](log/F1885.md) | 2026-12-26 | A stuck game start waited for its own unread output |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1831](log/F1831.md) | 2026-12-25 | Rev counter shows the original's face for every car; the speed has three digits |
 | [F1830](log/F1830.md) | 2026-12-25 | Phone freezes: parts ruled out; Washington with GSR 2 |
 | [F1829](log/F1829.md) | 2026-12-24 | Menus in the original's metal letters: how the game draws them |
-| [F1828](log/F1828.md) | 2026-12-25 | Cloud archive of Shibuya, open-code, spatial-audio and AI-row recordings |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1888](F1888.md) | 2026-12-26 | Codex and OpenCode leftovers saved, archived and removed |
 | [F1887](F1887.md) | 2026-12-26 | Sky inside the opaque pass on the desktop, OSD MSAA discarded at resolve |
 | [F1886](F1886.md) | 2026-12-26 | Issue 102: the road fetches the sun shadow once |
 | [F1885](F1885.md) | 2026-12-26 | A stuck game start waited for its own unread output |
