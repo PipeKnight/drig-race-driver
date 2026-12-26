@@ -238,8 +238,8 @@ for the debris:
   B390E0, B38F00: every non-excluded dynamic pair, static shapes skipped). An overlap with a car layer
   (5, 0x13, 0x14, 0x16 to 0x18) restarts the part's clear time; otherwise the time grows by the step,
   and at 1.0 s the group becomes 0x20 (none, A6A2D0), so the part collides with the cars from then on.
-  Whether 9EE3E0 runs once per simulation step or once per frame is not traced [I]; the port uses the
-  step.
+  9EE3E0 runs once per frame, before the physics steps (AUDIO_RESEARCH.md §59.1) [D]; the port uses
+  the step.
 - The lost wheel's cylinder has no group and collides with the cars at once, as the port's does.
 
 Port (`PropWorld::release_from_cars`, `LooseWheel::car_clear`): `add_panel` and `add_caliper` start the

@@ -379,8 +379,7 @@ pub struct PieceDirections {
     pairs: BTreeMap<(ShapeKey, ShapeKey), [f32; 4]>,
 }
 
-/// What 9D7FE0 reports of a hanging part on the road: to the sounds as an
-/// impulse of the part's body, to the effects as a contact
+/// What 9D7FE0 reports of a hanging part on the road to the effects
 /// ([`crate::contact_effects`]). All values are world values and the mean of
 /// the part's lines that met the road.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -3992,10 +3991,13 @@ impl PropWorld {
     /// takes the pose t of the way from its rest on the car to its present
     /// one, with the car's velocity at that place and the car's rotation. A
     /// door the road drives back faster than 1 m/s loses its joint, so
-    /// [`Self::broken_hinges`] takes it off. A part kept up is reported: its
-    /// body gets the impulse mass x its speed at the road along the road's
-    /// normal (+0x240, +0x40C), which the sounds read
-    /// ([`crate::prop_audio::landings`]), and [`Self::rides`] the contact.
+    /// [`Self::broken_hinges`] takes it off. A part kept up is reported in
+    /// [`Self::rides`]. The original also leaves mass x speed in the part's
+    /// body (+0x240, +0x40C) for the effects it calls at once. It does so
+    /// before the step (order 2 in the frame), the step clears every body's
+    /// impulse (order 8, B0FC90) and the sounds run last (order 0x19), so
+    /// 0x44E100 never sees it: a dragging part makes no impact sound. Here,
+    /// after the step, the body must not keep it.
     pub fn rest_on_road(
         &mut self,
         bodies: &mut [contact_groups::Body],
@@ -4064,16 +4066,11 @@ impl PropWorld {
             });
             let length = |v: [f32; 3]| v.iter().map(|x| x * x).sum::<f32>().sqrt();
             let normal = normals.map(|n| n / length(normals).max(f32::MIN_POSITIVE));
-            let impulse = length(sliding) * f(body, 0x3f0);
-            // The next step clears the report of an awake body only.
-            if impulse > 0. && f(body, 0x400).to_bits() != contact_groups::ASLEEP {
-                for (k, n) in normal.iter().enumerate() {
-                    set(body, 0x240 + 4 * k, impulse * n);
-                }
-                set_byte(body, 0x40c, 1);
-                if let Some(part) = w.panel {
-                    rides.push(Ride { car, part, point, normal, velocity: sliding, road: material });
-                }
+            if let Some(part) = w.panel
+                && length(sliding) > 0.
+                && f(body, 0x400).to_bits() != contact_groups::ASLEEP
+            {
+                rides.push(Ride { car, part, point, normal, velocity: sliding, road: material });
             }
             let origin: [f32; 3] = std::array::from_fn(|k| ground.node[3][k]);
             let (then, here) = (at(&rest, origin), at(&now, origin));

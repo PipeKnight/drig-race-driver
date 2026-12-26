@@ -236,7 +236,12 @@ impl Bank {
             Ok(Some(sounds.len() - 1))
         };
         let names: Vec<&str> = banks.iter().map(|(name, _)| *name).collect();
-        let out_varieties = read_varieties(varieties, &names, &mut sample)?;
+        let mut out_varieties = read_varieties(varieties, &names, &mut sample)?;
+        // 426410 plays this sample by its name; no variety holds it. Its
+        // distances are the engine failure's (`EngineBlow`, 1_100) [I].
+        if let Some(sound) = sample("car_genmec", WHEEL_OFF)? {
+            out_varieties.insert(WHEEL_OFF.to_owned(), Variety { samples: vec![sound], min_distance: 1., max_distance: 100. });
+        }
         let out_infos = read_infos(infos)?;
         // ImpactVarieties: the first three children in file order (45B040).
         let doc = binxml::read(impacts).map_err(|e| format!("ImpactVarieties: {e:?}"))?;
@@ -271,6 +276,9 @@ impl Bank {
         Ok(Self { sounds, varieties: out_varieties, infos: out_infos, impacts: out_impacts, car_scrape })
     }
 }
+
+/// A tyre that bursts and a wheel that comes off (426410).
+pub const WHEEL_OFF: &str = "dam_wheelsep";
 
 /// One contact of a car this tick.
 #[derive(Clone, Debug)]
@@ -1578,10 +1586,15 @@ mod tests {
     fn shipped_collision_data_and_listener() {
         let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
         let bank = Bank::load(Path::new(&root)).unwrap();
-        // 307 collision samples, and the car_genmec (19) and env_trackprops
-        // (241) samples the varieties name.
+        // 307 collision samples, the car_genmec (19) and env_trackprops
+        // (241) samples the varieties name, and dam_wheelsep.
         eprintln!("{} samples, {:.1} MB decoded", bank.sounds.len(), bank.sounds.iter().map(|s| s.pcm.len() * 4).sum::<usize>() as f64 / 1e6);
-        assert_eq!(bank.sounds.len(), 567);
+        assert_eq!(bank.sounds.len(), 568);
+        // The failing car's sounds (§59) with their samples.
+        for (variety, samples) in [(WHEEL_OFF, 1), (crate::damage_audio::ENGINE_BLOW, 1), ("EscapeSteam", 1), ("GearDamage", 3)] {
+            assert_eq!(bank.varieties[variety].samples.len(), samples, "{variety}");
+        }
+        assert_eq!((bank.infos[crate::damage_audio::STEAM].min_vel, bank.infos[crate::damage_audio::GEAR].min_vel), (0.2, 0.7));
         assert_eq!(
             bank.impacts["PrimaryFrontBack"],
             ["carFBSoft".to_string(), "carFBMed".into(), "carFBHard".into()]

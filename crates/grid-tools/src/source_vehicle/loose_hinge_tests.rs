@@ -347,19 +347,19 @@ fn a_hanging_bumper_rides_on_the_road_calmly() {
                 break;
             }
             fast = fast.max(speed);
-            // Row 681: where it is kept above the road it reports its slide,
-            // to the effects as a contact and to the sounds as an impulse.
+            // Row 681: where it is kept above the road it reports its slide
+            // to the effects; its body stays without an impulse, so the
+            // sounds play no impact (docs/AUDIO_RESEARCH.md §59).
             let props = car.props.as_ref().unwrap();
             let words = &car.state.world.groups.bodies[body];
-            assert_eq!(words[0x40c / 4] & 0xff, props.rides.len() as u32);
+            assert_eq!(words[0x40c / 4] & 0xff, 0);
             if let [ride] = props.rides[..] {
                 rides += 1;
                 let size = |v: [f32; 3]| v.iter().map(|x| x * x).sum::<f32>().sqrt();
-                let (slide, impulse) = (size(ride.velocity), size(vec3(words, 0x240)));
+                let slide = size(ride.velocity);
                 assert_eq!((ride.car, ride.part), (0, "bumper_bm"));
                 assert!(ride.normal[1] > 0.9 && ride.road != [0; 4], "{ride:?}");
                 assert!((slide - speed).abs() < 3. + 0.2 * speed, "{slide} at {speed}");
-                assert!((impulse - slide * f32::from_bits(words[0x3f0 / 4])).abs() < 1e-3 * impulse);
             }
             if speed > 22. {
                 let (_, angle, off) = state(&car, "bumper_bm", axis);

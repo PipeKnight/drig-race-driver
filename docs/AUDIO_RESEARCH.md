@@ -4064,3 +4064,83 @@ TYRE_SMOKE_RESEARCH.md §4. One mesh holds every car's flames.
   (row 616).
 - A run without an audio device shows no flame unless `GRID_EXHAUST_FLAMES` is set (developer
   build): the trigger needs the engine bank.
+
+## 59. A dragging part, a flat tyre and a failing engine (2026-12-26, row 681)
+
+Static, from the unpacked executable, the shipped `audio/*.bin` and offline renders. The original was
+not run for this.
+
+### 59.1 A dragging part makes no impact sound [D]
+
+9D7FE0 keeps a hanging part above the road (VISUAL_DAMAGE_PARTS_RESEARCH.md, "Lines to the road") and
+leaves mass x sliding speed in the part's body (+0x240, flag +0x40C). The per-frame pass 0x44E100
+(§53.5) plays the impact of a body with that flag, yet it never sees it. The scheduler 0x89E7A0 runs
+its tasks in ascending order:
+
+| order | task | what it does to the flag |
+| --- | --- | --- |
+| 2 | 0xA00A40 (object `game+0x218C`, registered by 0x632B10): every car's 0x629F60, 0x9EE3E0, 0x9ED8E0, 9D7FE0 | sets it, and calls the contact effects 0x65CDE0 at once, which read it |
+| 8 | "Physics Stage 1" (0x5E7F30, 0xA72930, 0xB7B850): 0xB0FC90 for every body, also of sleeping islands | clears it |
+| 0x19 | audio manager 0x4549F0, 0x454620, 0x44E100 | reads it: set only for bodies that collided in the step |
+
+A hanging part does not collide, so its flag is never set at order 0x19. There is no scrape loop
+either: the rolling loop 0x454D60 is unreachable (§53.6). A hanging part is heard when it rattles
+(`BumperDangling` and its kind, by the car's turning), slams or comes off.
+
+F1854 had ported the pass with the impulse still set. Each variety then played again after its cooldown
+of 0.1 to 0.3 s, 30 impacts in 5.6 s at 25 m/s. `PropWorld::rest_on_road` runs after the port's step and
+no longer writes the impulse. Parts and wheels that lie or bounce on the road collide and sound as before.
+
+### 59.2 The camera filter goes by mix group [D]
+
+0x4283C0 puts Panel Coll, World Coll, Wheels, Skids, Displacement and Other Mech in InCarFilter, all other
+groups in MainFilter (§39). In the cockpit MainFilter takes the InCar preset's whole Treble (-13 dB),
+InCarFilter half. The port mixed all of `collision_sound` in one InCar voice, so the damaged engine
+(Engine) and the opponents' hits, scrapes and tumbling (AI) were too bright in the cockpit. Now there are
+two voices, and `FilterGroup::of` picks one by mix group. Outside the cockpit both filters are equal.
+
+### 59.3 Sounds of failing parts [D]
+
+| function | whose | when | sound | place, group |
+| --- | --- | --- | --- | --- |
+| 0x453C50 | player | engine level (+0xCDFC) above `DamageEscapeSteam` minVel 0.2 | loop `EscapeSteam`, -20 to -1 dB, x = (level + clamp(2(r - 0.5), 0, 1))/2, r the engine speed over its maximum | GearBox (+0x7D0), Gearbox |
+| 0x43BED0 | player | the gear (+0x196C) changes while the gearbox level (+0xCE04) is above `DamageGear` minVel 0.7 | `GearDamage` by the level, with cooldown | GearBox, Gearbox |
+| 0x4334B0 | every car | a tyre goes flat (+0x22E0 + i), once per wheel | `dam_wheelsep`, 0 dB, pitch 1 (0x426410) | the wheel, Wheels |
+| 0x433380 | every car | a wheel comes off (+0x22E4 + i), once per wheel | the same | the wheel, Wheels |
+| 0x4335C0 | every car | the car is terminally damaged (0x99A720) and the engine level is 1 | `dam_engblow`, 0 dB, pitch 1 (0x4262D0) | EngineBay, Engine |
+
+Opponents use the AI group. **A flat tyre has no rolling sound of its own**: `RimRolling` and
+`RimScraping` are at -48 dB in the shipped data and 0x453F90 and 0x4541E0 have no caller, nor has
+`FlappingWheels` (0x43BF50, only from 0x448BC0, which nothing calls). After the burst the wheel sounds
+through the ordinary tyre loops (TYRE_AUDIO_RESEARCH.md).
+
+The engine failure needs level 1, and `standard.hdm`, which every car names, caps it at 0.8
+([DAMAGE_SMOKE.md](DAMAGE_SMOKE.md)): in a normal race it is not heard, in the original either.
+
+Port: `damage_audio::{Damage::steam, Failures}`, played by `collision_sound`. Differences: the steam stops
+when the damage is gone (a flashback) and the original never stops it [I]; the two samples played by name
+use the distances of the `EngineBlow` variety, 1 and 100 m [I]; a car that is damaged before its first tick
+is not heard to fail. The one-shots are kept for the replay with the car's hits; the steam runs from the
+recorded engine level.
+
+### 59.4 The three views, measured
+
+`grid-damage-audio` plays each sound alone for 2 s on the Lacetti. Per view: mix group level / heard level
+/ heard above 2.5 kHz, in dB (dBFS RMS). The player's own groups are heard from the Car listener, World Coll
+from the camera.
+
+| sound | filter | chase | bonnet | cockpit |
+| --- | --- | --- | --- | --- |
+| engine damage loop, its loudest | Main | -14.0 / -32.8 / -39.0 | -8.0 / -26.8 / -33.0 | -9.0 / -31.6 / -40.8 |
+| steam, level 1 | Main | -23.0 / -40.8 / -48.5 | -18.0 / -31.3 / -39.0 | -10.0 / -26.1 / -36.7 |
+| gearbox clunk, level 1 | Main | -23.0 / silent / silent | -18.0 / -40.1 / -54.4 | -10.0 / -32.8 / -51.0 |
+| engine failure | Main | -14.0 / -30.0 / -38.7 | -8.0 / -23.9 / -32.6 | -9.0 / -26.9 / -39.3 |
+| tyre burst, front wheel | InCar | -9.0 / -25.2 / -36.4 | -7.0 / -23.1 / -34.3 | -6.0 / -22.7 / -35.8 |
+| rear bumper rattle, its loudest | InCar | -10.0 / -39.3 / -55.2 | -9.0 / -38.3 / -54.2 | -9.0 / -38.6 / -55.7 |
+| (removed) dragging impact, hard | InCar | -8.0 / -22.9 / -32.3 | -7.0 / -21.9 / -31.3 | -7.0 / -22.9 / -34.9 |
+
+- Gain at 5 kHz in the cockpit: 0.47 for Main, 0.69 for InCar, 1 in the other views. With the InCar filter the engine loop had
+  -37.8 dB above 2.5 kHz in the cockpit instead of -40.8: 3 dB too bright.
+- The Gearbox group is 13 dB louder in the cockpit than in chase, so steam is mainly a cockpit sound, and the
+  clunk (8.91 m away in chase, preset `geardamage`) is not heard in chase at all.
+- All levels are those of the original's group table, distance law and filter, computed, not compared by ear.

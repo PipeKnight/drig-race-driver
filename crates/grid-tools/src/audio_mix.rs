@@ -575,6 +575,13 @@ pub enum FilterGroup {
     Main = 0,
     InCar = 1,
 }
+impl FilterGroup {
+    /// The filter group of a mix group: Panel Coll, World Coll, Wheels, Skids,
+    /// Displacement and Other Mech are InCar's, the rest Main's.
+    pub fn of(group: usize) -> Self {
+        if matches!(group, 4..=9) { Self::InCar } else { Self::Main }
+    }
+}
 
 /// 0x410600: the cockpit muffling's factor per smashed window, in `loose_parts::WINDOWS`
 /// order (rear, rear left, rear right, front, front left, front right) [O]. The factors of

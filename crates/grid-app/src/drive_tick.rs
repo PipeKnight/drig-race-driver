@@ -342,6 +342,14 @@ pub(crate) fn drive_tick(
                 Ok(())
             });
         }
+        for damage in forced_damage(settings::diagnostics().part_state.as_deref(), tick) {
+            log_line!("drive_forced_damage version=1 tick={tick} damage={damage:?}");
+            let car = &mut opponents.multi.cars[0];
+            match damage {
+                ForcedDamage::Flat(wheel) => car.blow_tyre(wheel),
+                ForcedDamage::Engine(level) => car.raise_engine_damage(level, level),
+            }
+        }
         std::mem::swap(&mut driving.runtime, &mut opponents.multi.cars[0]);
         if result.is_ok() {
             // The player's own records: the report follows the player's
@@ -1058,8 +1066,38 @@ fn forced_parts(
     })
 }
 
+/// Mechanical damage named in `[diagnostics] part_state`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ForcedDamage {
+    /// `tyre_bl`, `tyre_br`, `tyre_fl` or `tyre_fr` = `flat`.
+    Flat(usize),
+    /// `engine=LEVEL`: the radiator and the engine at least at the level, 0..1.
+    Engine(f32),
+}
+
+/// The mechanical damage of `[diagnostics] part_state` whose tick is `ticks`.
+fn forced_damage(text: Option<&str>, ticks: u64) -> impl Iterator<Item = ForcedDamage> {
+    text.into_iter().flat_map(|t| t.split(',')).filter_map(move |entry| {
+        let (tick, change) = entry.trim().split_once(':')?;
+        let damage = match change.split_once('=')? {
+            ("engine", level) => ForcedDamage::Engine(level.parse().ok().filter(|l| (0f32..=1.).contains(l))?),
+            (tyre, "flat") => ForcedDamage::Flat(["tyre_bl", "tyre_br", "tyre_fl", "tyre_fr"].iter().position(|t| *t == tyre)?),
+            _ => return None,
+        };
+        (tick.parse() == Ok(ticks)).then_some(damage)
+    })
+}
+
 #[cfg(test)]
 mod frozen_tests {
+    #[test]
+    fn forced_damage_happens_at_its_tick() {
+        use super::ForcedDamage::{Engine, Flat};
+        let at = |tick| super::forced_damage(Some("60:tyre_fl=flat,60:bonnet=loose, 60:engine=0.6,90:engine=2,90:tyre_x=flat"), tick);
+        assert_eq!(at(60).collect::<Vec<_>>(), [Flat(2), Engine(0.6)]);
+        assert_eq!((at(61).count(), at(90).count()), (0, 0));
+    }
+
     #[test]
     fn forced_parts_change_at_their_tick() {
         use grid_tools::loose_parts::State;

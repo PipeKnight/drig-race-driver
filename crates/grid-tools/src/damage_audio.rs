@@ -1,13 +1,15 @@
 //! The player car's damage and suspension sounds (docs/AUDIO_RESEARCH.md
 //! §27): the engine damage loop 44DF60, the brake damage loops 453A70/44DB50,
 //! the suspension one-shots 4560E0/4441F0 with the damage one-shot 453DA0, and
-//! the steering damage loop 4562F0/454430. 457BE0 runs them for the player
-//! only, once a frame; here once a vehicle tick. Presentation only.
-use crate::collision_audio::{Bank, Curve, DISPLACEMENT, Listener};
+//! the steering damage loop 4562F0/454430 and the steam 453C50 (§59). 457BE0
+//! runs them for the player only, once a frame; here once a vehicle tick. The
+//! one-shots of a failing car ([`Failures`]) are every car's, the damaged
+//! gearbox's the player's. Presentation only.
+use crate::collision_audio::{AI, Bank, Curve, DISPLACEMENT, Listener, WHEEL_OFF};
 
-/// Mix groups (43B1F0): car-audio +0x10 Engine and +8 Other Mech; +0xC is
-/// Displacement.
-pub use crate::audio_mix::{ENGINE, OTHER_MECH};
+/// Mix groups (43B1F0): car-audio +0x10 Engine, +0x14 Gearbox, +0x18 Wheels
+/// and +8 Other Mech; +0xC is Displacement.
+pub use crate::audio_mix::{ENGINE, GEARBOX, OTHER_MECH, WHEELS};
 
 /// Variety, CollisionInfo and ImpactVariety names (43CF10, read through
 /// P = M+0x70).
@@ -17,12 +19,18 @@ pub const SUSPENSION_DAMAGE: &str = "DamageSuspension";
 pub const SUSPENSION_UP: &str = "SuspensionUp";
 pub const SUSPENSION_DOWN: &str = "SuspensionDown";
 pub const STEERING: &str = "DamageSteering";
+pub const STEAM: &str = "DamageEscapeSteam";
+pub const GEAR: &str = "DamageGear";
+/// The variety of the sample 4262D0 plays by its name (`dam_engblow`).
+pub const ENGINE_BLOW: &str = "EngineBlow";
 
-/// Loop slots: the engine loop, the four wheels' brake loops, the steering loop.
+/// Loop slots: the engine loop, the four wheels' brake loops, the steering
+/// loop, the steam.
 pub const ENGINE_SLOT: usize = 0;
 pub const BRAKE_SLOT: usize = 1;
 pub const STEERING_SLOT: usize = 5;
-pub const SLOTS: usize = 6;
+pub const STEAM_SLOT: usize = 6;
+pub const SLOTS: usize = 7;
 
 /// Where a sound sits on the car.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -31,6 +39,8 @@ pub enum Place {
     EngineBay,
     /// Car-audio +0x7E0, the carsetup Cockpit offset.
     Cockpit,
+    /// Car-audio +0x7D0, the carsetup GearBox offset.
+    Gearbox,
     /// Wheel i (453A70 and 4560E0 transform the wheel record by the car
     /// matrix +0xA3F0).
     Wheel(usize),
@@ -137,7 +147,8 @@ pub struct Frame {
 /// The car-audio state of these functions.
 #[derive(Clone, Debug, Default)]
 pub struct Damage {
-    /// Voices started: +0xA3A4 engine, +0xA340 + 4i brakes, +0xA370 steering.
+    /// Voices started: +0xA3A4 engine, +0xA340 + 4i brakes, +0xA370 steering,
+    /// +0xA3A8 steam.
     playing: [bool; SLOTS],
     /// +0xA350 + 4i: each wheel's smoothed brake.
     brakes: [f32; 4],
@@ -188,8 +199,8 @@ impl Damage {
         Self { travel: input.travel, ..Self::default() }
     }
 
-    /// 457BE0's player calls in order (4560E0, 44DF60, 453A70, 4562F0) for one
-    /// tick of `dt` seconds. The suspension one-shots go through `listener`'s
+    /// 457BE0's player calls in order (4560E0, 44DF60, 453A70, 4562F0, 453C50)
+    /// for one tick of `dt` seconds. The suspension one-shots go through `listener`'s
     /// 435EA0 cooldowns.
     pub fn frame(&mut self, bank: &Bank, listener: &mut Listener, input: &Input, dt: f32) -> Frame {
         let mut out = Frame::default();
@@ -197,7 +208,25 @@ impl Damage {
         self.engine(input, &mut out);
         self.brakes(input, &mut out);
         self.steer(bank, input, &mut out);
+        self.steam(bank, input, &mut out);
         out
+    }
+
+    /// 453C50: steam escapes at the gearbox offset while the engine
+    /// temperature level is above the info's minVel (0.2), louder with the
+    /// level and with the engine speed over half its maximum. The original
+    /// never stops the loop; the level never falls in a race. Here it stops,
+    /// so a flashback to before the damage is quiet [I].
+    fn steam(&mut self, bank: &Bank, input: &Input, out: &mut Frame) {
+        let Some(curve) = bank.infos.get(STEAM).filter(|c| c.min_vel < input.engine) else {
+            self.stop(STEAM_SLOT, out);
+            return;
+        };
+        self.start(STEAM_SLOT);
+        let x = (input.engine.clamp(0., 1.) + ((input.revs - 0.5) * 2.).clamp(0., 1.)) * 0.5;
+        let (volume_db, pitch) = curve.at(x);
+        let (volume_db, pitch) = clamped(volume_db, pitch);
+        out.loops.push(Loop { slot: STEAM_SLOT, variety: curve.variety.clone(), volume_db, pitch, place: Place::Gearbox, group: GEARBOX });
     }
 
     /// Starts slot's voice; true on its first tick.
@@ -363,6 +392,82 @@ impl Damage {
     }
 }
 
+/// What [`Failures`] reads of a car, one vehicle tick.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Condition {
+    /// Vehicle +0x22E0 + i: the tyre is flat.
+    pub flat: [bool; 4],
+    /// Vehicle +0x22E4 + i: the wheel is off.
+    pub off: [bool; 4],
+    /// 99A720: the car is terminally damaged (vehicle +0xD234 is not 7).
+    pub terminal: bool,
+    /// 99A4D0(3): the engine temperature level (vehicle +0xCDFC).
+    pub engine: f32,
+    /// 99A4D0(5): the gearbox level (vehicle +0xCE04).
+    pub gearbox: f32,
+    /// Vehicle +0x196C: the gear.
+    pub gear: u32,
+}
+impl Condition {
+    pub fn vehicle(words: &[u32]) -> Self {
+        let word = |o: usize| words.get(o / 4).copied().unwrap_or(0);
+        let flags = |o: usize| std::array::from_fn(|i| word(o) >> (8 * i) & 0xff != 0);
+        Self {
+            flat: flags(0x22e0),
+            off: flags(0x22e4),
+            terminal: word(0xd234) != 7,
+            engine: f32::from_bits(word(0xcdfc)),
+            gearbox: f32::from_bits(word(0xce04)),
+            gear: word(0x196c),
+        }
+    }
+}
+
+/// One car's one-shots at the moment something fails (457BE0's calls 433380,
+/// 4334B0, 4335C0 and, for the player, 43BED0): a tyre bursts, a wheel comes
+/// off, the engine fails for good, and a change of gear in a gearbox damaged
+/// beyond 0.7.
+#[derive(Clone, Debug, Default)]
+pub struct Failures {
+    /// The condition of the last tick; +0x97B2, +0x97B6, +0xA33C and +0xA5C4
+    /// hold what has sounded. `None` before the first tick, which plays
+    /// nothing.
+    last: Option<Condition>,
+}
+impl Failures {
+    pub fn step(&mut self, bank: &Bank, listener: &mut Listener, now: Condition, player: bool) -> Vec<Shot> {
+        let mut out = Vec::new();
+        let Some(last) = self.last.replace(now) else { return out };
+        let own = |group: usize| if player { group } else { AI };
+        // 421B70 plays both at 0 dB and pitch 1, without a cooldown.
+        let plain = |variety: &str, place: Place, group: usize| Shot {
+            variety: variety.into(),
+            volume_db: 0.,
+            pitch: 1.,
+            place,
+            group: own(group),
+        };
+        for (was, is) in [(last.off, now.off), (last.flat, now.flat)] {
+            for i in (0..4).filter(|&i| is[i] && !was[i]) {
+                out.push(plain(WHEEL_OFF, Place::Wheel(i), WHEELS));
+            }
+        }
+        let blown = |c: &Condition| c.terminal && c.engine >= 1.;
+        if blown(&now) && !blown(&last) {
+            out.push(plain(ENGINE_BLOW, Place::EngineBay, ENGINE));
+        }
+        // 43BED0.
+        if player
+            && now.gear != last.gear
+            && bank.infos.get(GEAR).is_some_and(|c| c.min_vel < now.gearbox)
+            && let Some(play) = listener.cooled(GEAR, now.gearbox, GEARBOX)
+        {
+            out.push(Shot { variety: play.variety, volume_db: play.volume_db, pitch: play.pitch, place: Place::Gearbox, group: GEARBOX });
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -397,6 +502,8 @@ mod tests {
                 ("SusDownMed".into(), curve("DownMed", [20., 40.], [-6., -3.], [1., 1.])),
                 ("SusDownHard".into(), curve("DownHard", [40., 80.], [-3., 0.], [1., 1.])),
                 (SUSPENSION_DAMAGE.into(), curve("SuspensionDamage", [0.01, 2.5], [-48., 0.], [0.9, 1.1])),
+                (STEAM.into(), curve("EscapeSteam", [0.2, 1.], [-20., -1.], [1.1, 1.23])),
+                (GEAR.into(), curve("GearDamage", [0.7, 1.], [-24., -3.], [0.9, 1.1])),
                 ("DamageSteeringStart".into(), curve(STEERING, [0., 0.8], [-50., -2.], [1., 1.])),
                 ("DamageSteeringEnd".into(), curve(STEERING, [0.8, 1.], [-30., -2.], [1., 1.])),
                 ("DamageSteeringEndDammy".into(), curve(STEERING, [1., 1.], [-40., -2.], [1., 1.])),
@@ -430,9 +537,72 @@ mod tests {
         let out = damage.frame(&bank, &mut listener, &input, 0.016);
         assert_eq!((out.loops[0].volume_db, out.stops.len()), (-48., 0));
         input.stalled = false;
-        assert!(damage.frame(&bank, &mut listener, &input, 0.016).loops[0].volume_db > -7.);
+        let out = damage.frame(&bank, &mut listener, &input, 0.016);
+        assert!(out.loops[0].volume_db > -7.);
+        // 453C50 beside it: x = (0.5 + 0)/2 at half the engine speed, over
+        // 0.2..1 a sixteenth of the way up.
+        let steam = &out.loops[1];
+        assert_eq!((steam.slot, steam.place, steam.group), (STEAM_SLOT, Place::Gearbox, GEARBOX));
+        assert!((steam.volume_db - (-20. + 19. / 16.)).abs() < 1e-3, "{steam:?}");
+        input.revs = 1.;
+        let louder = damage.frame(&bank, &mut listener, &input, 0.016).loops[1].volume_db;
+        assert!((louder - (-20. + 19. * 0.6875)).abs() < 1e-3, "{louder}");
+        // Between the two thresholds only the engine loop plays on.
+        input.engine = 0.15;
+        let out = damage.frame(&bank, &mut listener, &input, 0.016);
+        assert_eq!((out.loops.len(), out.stops), (1, vec![STEAM_SLOT]));
         input.engine = 0.05;
         assert_eq!(damage.frame(&bank, &mut listener, &input, 0.016).stops, vec![ENGINE_SLOT]);
+    }
+
+    /// 433380, 4334B0, 4335C0 and 43BED0: each failure sounds once, on the
+    /// player's groups or the opponents'; the gearbox at every change of gear.
+    #[test]
+    fn failures_sound_once_when_they_happen() {
+        let bank = bank();
+        let mut listener = Listener::new(bank.clone());
+        let mut words = vec![0u32; 0xd238 / 4];
+        words[0xd234 / 4] = 7;
+        let sound = Condition::vehicle(&words);
+        assert_eq!(sound, Condition::default());
+        words[0x22e0 / 4] = 1 << 16;
+        words[0x22e4 / 4] = 1 << 8;
+        words[0xd234 / 4] = 3;
+        words[0xcdfc / 4] = 1f32.to_bits();
+        words[0xce04 / 4] = 0.85f32.to_bits();
+        words[0x196c / 4] = 2;
+        let broken = Condition::vehicle(&words);
+        for player in [true, false] {
+            let mut car = Failures::default();
+            assert!(car.step(&bank, &mut listener, sound, player).is_empty());
+            let shots = car.step(&bank, &mut listener, broken, player);
+            let got: Vec<_> = shots.iter().map(|s| (s.variety.as_str(), s.place, s.group)).collect();
+            let of = |g: usize| if player { g } else { AI };
+            let mut want = vec![
+                (WHEEL_OFF, Place::Wheel(1), of(WHEELS)),
+                (WHEEL_OFF, Place::Wheel(2), of(WHEELS)),
+                (ENGINE_BLOW, Place::EngineBay, of(ENGINE)),
+            ];
+            if player {
+                want.push(("GearDamage", Place::Gearbox, GEARBOX));
+                assert!((shots[3].volume_db - -13.5).abs() < 1e-3);
+            }
+            assert_eq!(got, want);
+            assert_eq!((shots[0].volume_db, shots[0].pitch), (0., 1.));
+            assert!(car.step(&bank, &mut listener, broken, player).is_empty());
+            listener.tick(1.);
+            let shifted = car.step(&bank, &mut listener, Condition { gear: 3, ..broken }, player);
+            assert_eq!(shifted.len(), usize::from(player));
+            // Put right (a flashback) and broken again.
+            assert!(car.step(&bank, &mut listener, Condition { gear: 3, ..sound }, player).is_empty());
+            assert_eq!(car.step(&bank, &mut listener, Condition { gearbox: 0., ..broken }, player).len(), 3);
+        }
+        // A car that is damaged before its first tick is not heard to fail.
+        assert!(Failures::default().step(&bank, &mut listener, broken, true).is_empty());
+        // Terminal without a dead engine is no engine failure.
+        let mut car = Failures::default();
+        car.step(&bank, &mut listener, sound, true);
+        assert!(car.step(&bank, &mut listener, Condition { terminal: true, engine: 0.9, ..sound }, true).is_empty());
     }
 
     #[test]

@@ -11,11 +11,17 @@
 //! `off.wav` plays the same script with every damage level 0 (only the
 //! suspension bumps sound), `on.wav` with the damage. Mono: the left channel
 //! with centred pan.
+//!
+//! `damage_view` lines: each damage sound alone in the chase, bonnet and
+//! cockpit audio cameras (docs/AUDIO_RESEARCH.md §59): its mix group and level,
+//! the distance and its level, the camera filter's gain at 5 kHz, and what is
+//! heard, in all and above 2.5 kHz. `in_car_db` is the level above 2.5 kHz
+//! with the InCar filter, which every one of them had before §59.
 use grid_tools::{
-    audio_mix::{self, Camera, Table},
+    audio_mix::{self, Camera, CameraFilter, FilterGroup, Lowpass, Table},
     car::Car,
-    collision_audio::{Bank, DISPLACEMENT, LOOP_SLOTS, Listener, Mixer},
-    damage_audio::{Damage, Input, Place},
+    collision_audio::{Bank, DISPLACEMENT, LOOP_SLOTS, Listener, Mixer, PANEL_COLL, WHEEL_OFF, WORLD_COLL},
+    damage_audio::{self, Damage, Input, Place},
     engine_audio::RATE,
     engine_audio_continuous::{BLOCK, Bank as EngineBank},
     speaker_pan::front,
@@ -89,6 +95,86 @@ fn script(k: usize, damaged: bool) -> Input {
     input
 }
 
+/// One sound alone: name, mix group, place, looped, and (variety, dB, pitch).
+struct Alone {
+    name: &'static str,
+    group: usize,
+    at: [f32; 3],
+    looped: bool,
+    voice: (String, f32, f32),
+}
+
+/// RMS in dBFS, and the RMS above 2.5 kHz (two one-pole high-passes).
+fn levels(pcm: &[f32]) -> [f32; 2] {
+    let a = (-std::f32::consts::TAU * 2500. / RATE as f32).exp();
+    let (mut low, mut all, mut high) = ([0f32; 2], 0f64, 0f64);
+    for &v in pcm {
+        low[0] = (1. - a) * v + a * low[0];
+        let h = v - low[0];
+        low[1] = (1. - a) * h + a * low[1];
+        let h = h - low[1];
+        all += f64::from(v * v);
+        high += f64::from(h * h);
+    }
+    [all, high].map(|s| (10. * (s / pcm.len() as f64).max(1e-12).log10()) as f32)
+}
+
+/// The `damage_view` lines: 2 s of each sound in each audio camera.
+fn views(bank: &std::sync::Arc<Bank>, table: &Table, engine: &EngineBank, ears: [(Camera, [f32; 3]); 3], in_car_treble: f32) {
+    let info = |name: &str, x: f32| bank.infos.get(name).map(|c| (c.variety.clone(), c.at(x)));
+    let alone = |name, group, at, looped, variety: String, db, pitch| Alone { name, group, at, looped, voice: (variety, db, pitch) };
+    let sounds = [
+        // 0.5·(1 − 0.2)² of the loop at full revs: its loudest at level 1.
+        Some(alone("engine_loop", audio_mix::ENGINE, engine.emitters[0], true, damage_audio::ENGINE_LOOP.into(), -3.9, 1.)),
+        info(damage_audio::STEAM, 1.).map(|(v, (db, p))| alone("steam", audio_mix::GEARBOX, engine.gearbox, true, v, db, p)),
+        info(damage_audio::GEAR, 1.).map(|(v, (db, p))| alone("gear_clunk", audio_mix::GEARBOX, engine.gearbox, false, v, db, p)),
+        Some(alone("engine_blow", audio_mix::ENGINE, engine.emitters[0], false, damage_audio::ENGINE_BLOW.into(), 0., 1.)),
+        Some(alone("tyre_burst", audio_mix::WHEELS, WHEELS[1], false, WHEEL_OFF.into(), 0., 1.)),
+        info("BumperDangling", f32::MAX).map(|(v, (db, p))| alone("bumper_rattle", PANEL_COLL, [0., 0.4, -2.2], false, v, db, p)),
+        Some(alone("bumper_impact_removed", WORLD_COLL, [0., 0.1, -2.2], false, "CBumperHard".into(), 0., 1.)),
+    ]
+    .into_iter()
+    .flatten();
+    for sound in sounds {
+        for (camera, ear) in ears {
+            let Some(v) = bank.varieties.get(&sound.voice.0) else { continue };
+            let mode = audio_mix::ModeMix::default();
+            let distance = (0..3).map(|k| (sound.at[k] - ear[k]).powi(2)).sum::<f32>().sqrt();
+            let (group_db, distance_db) =
+                (mode.group_db(table, camera, sound.group, 0.), audio_mix::distance_db(distance, v.min_distance, v.max_distance));
+            let mut filter = CameraFilter::default();
+            for _ in 0..40 {
+                filter.update(camera == Camera::Internal, in_car_treble, 1., Some(0.));
+            }
+            let own = FilterGroup::of(sound.group);
+            let heard = [own, FilterGroup::InCar].map(|filter_group| {
+                let mut mixer = Mixer::new(bank.clone(), RATE);
+                let gain = audio_mix::backend_gain(sound.voice.1, group_db, distance_db);
+                if sound.looped {
+                    mixer.looped(LOOP_SLOTS, &sound.voice.0, sound.voice.2, gain, front([1.; 2]));
+                } else {
+                    mixer.start(&sound.voice.0, sound.voice.2, gain, front([1.; 2]));
+                }
+                let mut low = Lowpass::default();
+                low.set(filter.gain_hf(filter_group), RATE as f32);
+                // A loop glides to its first level.
+                let skip = if sound.looped { RATE as usize / 4 } else { 0 };
+                let pcm: Vec<f32> = (0..2 * RATE as usize).map(|_| low.process(mixer.sample()[0])).skip(skip).collect();
+                levels(&pcm)
+            });
+            println!(
+                "damage_view sound={} camera={camera:?} filter={own:?} group_db={group_db:.1} distance={distance:.2} distance_db={} gain_hf={:.2} heard_db={:.1} above_2500_db={:.1} in_car_db={:.1}",
+                sound.name,
+                distance_db.map_or("silent".into(), |d| format!("{d:.1}")),
+                filter.gain_hf(own),
+                heard[0][0],
+                heard[0][1],
+                heard[1][1],
+            );
+        }
+    }
+}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() != 2 {
@@ -129,6 +215,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         group_db(audio_mix::OTHER_MECH),
         group_db(DISPLACEMENT)
     );
+    let head = |v: &&grid_formats::vehicle_views::View| v.kind == grid_formats::vehicle_views::Kind::Head;
+    let head = views.views.iter().find(head).and_then(|v| v.vector("position").or_else(|| v.vector("offset"))).ok_or("no cockpit view")?;
+    let bonnet = mounted.iter().find(|(n, _)| n.to_lowercase().contains("bonnet")).map_or(ear, |(_, e)| *e);
+    // The close chase camera at rest behind the Lacetti (AUDIO_RESEARCH §11).
+    let chase = [0., 1.7227, -4.7393];
+    let treble = grid_tools::reverb::Presets::load(root)?.get(grid_tools::reverb::IN_CAR).map_or(0., |p| p.treble_db);
+    println!("damage_ears chase={chase:?} bonnet={bonnet:?} cockpit={head:?} in_car_treble_db={treble}");
+    self::views(&bank, &table, &engine, [(Camera::Chase, chase), (Camera::Bonnet, bonnet), (Camera::Internal, head)], treble);
     fs::create_dir(out)?;
     for (name, damaged) in [("off", false), ("on", true)] {
         let mut mixer = Mixer::new(bank.clone(), RATE);
@@ -143,6 +237,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let place = |p: Place| match p {
                 Place::EngineBay => engine.emitters[0],
                 Place::Cockpit => engine.cockpit,
+                Place::Gearbox => engine.gearbox,
                 Place::Wheel(i) => WHEELS[i.min(3)],
             };
             // Engine and Other Mech from the camera, Displacement from the car (grid-app).

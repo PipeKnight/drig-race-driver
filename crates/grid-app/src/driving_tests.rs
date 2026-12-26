@@ -1793,7 +1793,7 @@ fn held_loops(root: &Path) -> Vec<String> {
         grid_tools::collision_audio::Bank::load(root).unwrap(),
         mix.clone(),
         vec![grid_tools::collision_audio::Heights::of(root, &model).unwrap()],
-        vec![[[0., 0., 2.], [0., 0.5, 0.]]],
+        vec![collision_sound::OFFSETS],
         vec![0],
     );
     tyre_sound::install_systems(&mut app, grid_tools::tyre_audio::Bank::load(root).unwrap(), mix);
@@ -1802,7 +1802,8 @@ fn held_loops(root: &Path) -> Vec<String> {
     app.update();
     fn decoder<T: Asset + Decodable>(app: &mut App) -> T::Decoder {
         let world = app.world_mut();
-        let handle = world.query::<&AudioPlayer<T>>().single(world).unwrap().0.clone();
+        // The collision sounds have two voices: the last one is the player's own hits.
+        let handle = world.query::<&AudioPlayer<T>>().iter(world).last().unwrap().0.clone();
         world.resource::<Assets<T>>().get(&handle).unwrap().decoder()
     }
     let mut sources: [Box<dyn Iterator<Item = f32>>; 3] = [
@@ -1998,7 +1999,7 @@ fn race_start_mix(root: &Path, route: &Route, stem: &str) -> Vec<String> {
         grid_tools::collision_audio::Bank::load(root).unwrap(),
         mix.clone(),
         vec![grid_tools::collision_audio::Heights::of(root, &model).unwrap()],
-        vec![[[0., 0., 2.], [0., 0.5, 0.]]],
+        vec![collision_sound::OFFSETS],
         vec![0],
     );
     hud_sound::install_systems(&mut app, grid_tools::hud_audio::Bank::load(root).unwrap(), mix.clone());
@@ -2007,7 +2008,8 @@ fn race_start_mix(root: &Path, route: &Route, stem: &str) -> Vec<String> {
     app.update();
     fn decoder<T: Asset + Decodable>(app: &mut App) -> T::Decoder {
         let world = app.world_mut();
-        let handle = world.query::<&AudioPlayer<T>>().single(world).unwrap().0.clone();
+        // The collision sounds have two voices: the last one is the player's own hits.
+        let handle = world.query::<&AudioPlayer<T>>().iter(world).last().unwrap().0.clone();
         world.resource::<Assets<T>>().get(&handle).unwrap().decoder()
     }
     let mut engine = decoder::<engine_sound::EngineSource>(&mut app);
