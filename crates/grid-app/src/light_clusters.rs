@@ -84,8 +84,11 @@ fn unused(lights: usize) -> bool {
     lights == 0
 }
 
+/// Any point or spot light.
+type LocalLight = Or<(With<PointLight>, With<SpotLight>)>;
+
 fn decide_unused(
-    lights: Query<(), Or<(With<PointLight>, With<SpotLight>)>>,
+    lights: Query<(), LocalLight>,
     fade: Option<Res<crate::transition::Fade>>,
     warmup: Option<Res<crate::pipeline_warmup::Warmup>>,
     mut state: ResMut<Unused>,
