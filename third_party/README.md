@@ -491,6 +491,19 @@ bit 51 is still free in `MeshPipelineKey`.
   the separate pass by default until the phone's freeze comparison (backlog row 788) is complete;
   `GRID_SKY_OWN_PASS=1` or `=0` forces either way. Without the resource the node is unchanged.
 
+### The road's single sun-shadow fetch (issue 102)
+
+- `bevy_pbr/src/render/pbr_functions.wgsl`, behind the shader def `GRID_SUN_SHADOW_GIVEN`: two private
+  variables (`grid_sun_shadow_light`, `grid_sun_shadow`) and, in `apply_pbr_lighting`'s directional loop,
+  `shadow = select(1.0, grid_sun_shadow, i == grid_sun_shadow_light)` instead of
+  `fetch_directional_shadow`. grid-app's road shader (`track_surface.wgsl`) fetches the sun's shadow once
+  and sets them, so the loop has no fetch site of its own (Mali: registers and spills). Only the road
+  pipeline sets the def; every other material is unchanged.
+- Valid for scenes with a single shadow-mapped directional light; grid-app logs
+  `track_surface event=second_shadowed_light` if a second one appears. `GRID_ROAD_SHADOW_EACH=1` turns it off.
+- The anchors that `night_lights.rs`, `source_projector.rs` and `lamp_signals/display.rs` patch are unchanged;
+  the pinned SHA-256 in the first two follows the file.
+
 ## wgpu-hal 29.0.4 and bevy_core_pipeline 0.19.1 (Vulkan pre-rotation, F927)
 
 - Upstream: crates.io `wgpu-hal` 29.0.4, crate sha256

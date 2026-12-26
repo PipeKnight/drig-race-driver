@@ -402,7 +402,7 @@ pub fn check_views_need_specialization(
     )>,
     // DRIG patch (issue 102): the app's decision, and any visible point or spot light.
     unused: Option<Res<ClusteredLightsUnused>>,
-    local_lights: Query<(), With<crate::ExtractedPointLight>>,
+    local_lights: Query<(), With<ExtractedPointLight>>,
     mut warned: Local<bool>,
 ) {
     let no_local_lights = unused.is_some_and(|u| u.0);

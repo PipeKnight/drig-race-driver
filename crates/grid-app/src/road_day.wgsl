@@ -32,9 +32,9 @@ fn road_contact_uv(pixel: vec2f, allocation: vec2u) -> vec2f {
 @group(0) @binding(39) var day_shadow_mask: texture_2d<f32>;
 #endif
 
-fn road_sun_visibility(
-    index: u32, position: vec4f, normal: vec3f, view_z: f32, pixel: vec2f,
-) -> f32 {
+// The sun's visibility from the Day mask, or -1 where the mask does not
+// cover this view (then the shadow map decides).
+fn road_day_mask(pixel: vec2f) -> f32 {
 #ifdef GRID_DAY_SHADOW_MASK
     let size = textureDimensions(day_shadow_mask);
     if all(size > vec2u(1)) && all(size == vec2u(view.viewport.zw))
@@ -53,6 +53,16 @@ fn road_sun_visibility(
         return mix(a, b, f.y);
     }
 #endif
+    return -1.0;
+}
+
+fn road_sun_visibility(
+    index: u32, position: vec4f, normal: vec3f, view_z: f32, pixel: vec2f,
+) -> f32 {
+    let mask = road_day_mask(pixel);
+    if mask >= 0.0 {
+        return mask;
+    }
     return fetch_directional_shadow(index, position, normal, view_z, pixel);
 }
 #endif

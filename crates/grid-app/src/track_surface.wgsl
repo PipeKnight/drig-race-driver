@@ -12,6 +12,9 @@
 #else
 #import bevy_pbr::{forward_io::{VertexOutput, FragmentOutput}, pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing}}
 #import bevy_pbr::{pbr_types::{PbrInput, STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT}, mesh_view_bindings::lights, mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT, mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT, shadows::fetch_directional_shadow}
+#ifdef GRID_ROAD_SUN_SHADOW_ONCE
+#import bevy_pbr::pbr_functions::{grid_sun_shadow_light, grid_sun_shadow}
+#endif
 #endif
 struct SurfaceUniforms {
     scales: vec4<f32>,
@@ -344,6 +347,15 @@ fn vehicle_ao(world_position: vec4<f32>) -> f32 {
 }
 #endif
 
+// Issue 102 research (GRID_ROAD_DROP, track_surface.rs): features compiled
+// out to measure their Mali cost and their effect on the picture. Never set
+// by default.
+#ifdef GRID_ROAD_DROP_SPECULAR
+const ROAD_SPECULAR: bool = false;
+#else
+const ROAD_SPECULAR: bool = true;
+#endif
+
 // Independently authored dry response confined to the audited ground band.
 // Source RGB/alpha, road/line texels and the existing layer blend are preserved.
 fn ground_weight(code: f32, uv: vec2<f32>) -> f32 {
@@ -362,6 +374,10 @@ fn phong_lobe(pbr: PbrInput, direction: vec3<f32>) -> f32 {
     return pow(saturate(dot(reflected, direction)), surface.phong.x) * fresnel;
 }
 
+#ifdef GRID_ROAD_SUN_SHADOW_ONCE
+fn infield_colour(pbr: PbrInput, albedo: vec3<f32>, alpha: f32, ao: f32, shadow: f32) -> vec3<f32> {
+    let direction = infield.direction.xyz;
+#else
 fn infield_colour(pbr: PbrInput, albedo: vec3<f32>, alpha: f32, ao: f32) -> vec3<f32> {
     let direction = infield.direction.xyz;
     var shadow = 1.0;
@@ -376,12 +392,13 @@ fn infield_colour(pbr: PbrInput, albedo: vec3<f32>, alpha: f32, ao: f32) -> vec3
             }
         }
     }
+#endif
     let cosine = dot(pbr.N, direction);
     let visibility = mix(1.0, shadow, infield.sun.w);
     let sun = infield.sun.rgb * saturate(cosine) * visibility;
     let back = infield.back.rgb * (0.5 * (1.0 - cosine));
     var highlight = vec3(0.0);
-    if surface.phong.x > 0.0 && surface.phong.z > 0.0 {
+    if ROAD_SPECULAR && surface.phong.x > 0.0 && surface.phong.z > 0.0 {
         let lobe = phong_lobe(pbr, infield.specular_direction.xyz);
         highlight = lobe * infield.specular.rgb * alpha * infield.specular.w * visibility;
     }
@@ -392,7 +409,11 @@ fn infield_colour(pbr: PbrInput, albedo: vec3<f32>, alpha: f32, ao: f32) -> vec3
 // added to the lit albedo. I runs from the eye; `alpha` is the mixed diffuse
 // alpha, `ao` the macro AO. The source's screen shadow mask becomes the sun's
 // shadow map: the brightest directional light is the sun.
+#ifdef GRID_ROAD_SUN_SHADOW_ONCE
+fn source_specular(pbr: PbrInput, alpha: f32, ao: f32, shadow: f32) -> vec3<f32> {
+#else
 fn source_specular(pbr: PbrInput, alpha: f32, ao: f32) -> vec3<f32> {
+#endif
     if surface.phong.z <= 0.0 {
         return vec3(0.0);
     }
@@ -402,6 +423,7 @@ fn source_specular(pbr: PbrInput, alpha: f32, ao: f32) -> vec3<f32> {
     let fresnel = mix(surface.phong.y, surface.phong.z, saturate(pow(max(1.0 + i_n, 0.0), surface.phong.w)));
     let R = I - 2.0 * i_n * N;
     let lobe = pow(saturate(dot(R, phong_direction())), surface.phong.x);
+#ifndef GRID_ROAD_SUN_SHADOW_ONCE
     var sun = 0u;
     var brightest = -1.0;
     for (var i = 0u; i < lights.n_directional_lights; i = i + 1u) {
@@ -422,8 +444,43 @@ fn source_specular(pbr: PbrInput, alpha: f32, ao: f32) -> vec3<f32> {
         ), pbr.world_position);
         shadow = fetch_directional_shadow(sun, pbr.world_position, pbr.world_normal, view_z, pbr.frag_coord.xy);
     }
+#endif
     return lobe * phong_colour() * alpha * fresnel * ao * 4.0 * shadow;
 }
+
+#ifdef GRID_ROAD_SUN_SHADOW_ONCE
+// Issue 102: the road fetches the sun's shadow at one site per fragment. The
+// source specular, the infield sun and Bevy's directional loop each had their
+// own fetch before, and each fetch compiles the whole cascade and filter code
+// once more (Mali: registers and spills). A race has one directional light
+// with shadow maps, the sun (scene_setup.rs); the fill light and the car
+// reflection sun have none.
+const ROAD_NO_LIGHT: u32 = 0xffffffffu;
+
+// The directional light with shadow maps, or ROAD_NO_LIGHT.
+fn road_shadow_light() -> u32 {
+    for (var i = 0u; i < lights.n_directional_lights; i += 1u) {
+        if (lights.directional_lights[i].flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {
+            return i;
+        }
+    }
+    return ROAD_NO_LIGHT;
+}
+
+// The brightest directional light (source_specular's sun), or ROAD_NO_LIGHT.
+fn road_brightest_light() -> u32 {
+    var sun = ROAD_NO_LIGHT;
+    var brightest = -1.0;
+    for (var i = 0u; i < lights.n_directional_lights; i = i + 1u) {
+        let c = lights.directional_lights[i].color.rgb;
+        if max(c.r, max(c.g, c.b)) > brightest {
+            brightest = max(c.r, max(c.g, c.b));
+            sun = i;
+        }
+    }
+    return select(ROAD_NO_LIGHT, sun, brightest > 0.0);
+}
+#endif
 #endif
 
 @fragment
@@ -453,6 +510,7 @@ fn fragment(
     let mip_bias = select(0.0, view.mip_bias, surface.sampling.x > 0.5);
     var normal_offset = vec2(0.0);
 #ifdef GRID_TRACK_SOURCE_NORMAL
+#ifndef GRID_ROAD_DROP_NORMAL
     // The nonreflective source samples UV0 independently of road blend/skids.
     // DXT5nm uses A/G, with positive reconstructed Z. Both vectors are
     // authored; they can legitimately be parallel or vary independently.
@@ -472,6 +530,7 @@ fn fragment(
         && dot(mapped, mapped) > 1.0e-12 {
         pbr.N = normalize(mapped);
     }
+#endif  // GRID_ROAD_DROP_NORMAL
 #endif
     // track_infield_wsm.cg.fp: diffuse UVs are the world position / PScale,
     // projected along the dominant normal axis (Y wins ties, then X).
@@ -489,13 +548,22 @@ fn fragment(
         }
     }
     let a = sample_first(uv, mip_bias);
+#ifdef GRID_ROAD_DROP_SECOND
+    let b = a;
+#else
     let b = sample_second(uv, mip_bias);
+#endif
+#ifdef GRID_ROAD_DROP_MACRO
+    let macro_sample = vec4(a.rgb, 1.0);
+#else
     let macro_sample = sample_macro(in.uv_b, mip_bias);
+#endif
     // RGB-only speed low-pass BEFORE reconstruction. Keep original filtered alpha
     // for source F0, and leave macro colour, marks and skid weights untouched.
     var first_rgb = a.rgb;
     var second_rgb = b.rgb;
     let road_bits = u32(surface.sampling.w);
+#ifndef GRID_ROAD_DROP_LOWPASS
     if surface.sampling.z > 0.0 && surface.rgb_filter.x > 0.0 {
         if (road_bits & 1u) != 0u {
             let filtered = sample_first(uv, mip_bias + surface.sampling.z).rgb;
@@ -508,6 +576,10 @@ fn fragment(
             if surface.rgb_filter.x < 1.0 { second_rgb = mix(b.rgb, filtered, surface.rgb_filter.x); }
         }
     }
+#endif  // GRID_ROAD_DROP_LOWPASS
+#ifdef GRID_ROAD_DROP_SECOND
+    second_rgb = first_rgb;
+#endif
     let layer = vec4(mix(first_rgb, second_rgb, in.color.r), mix(a.a, b.a, in.color.r));
     // Green was limited at each vertex before interpolation, as in the source VS.
     // controls.z < 0: the material saves no macro map (no blend, no AO).
@@ -522,13 +594,19 @@ fn fragment(
         let linear_layer = mix(to_linear(first_rgb), to_linear(second_rgb), in.color.r);
         albedo = mix(linear_layer, to_linear(macro_sample.rgb), macro_weight);
     }
+#ifdef GRID_ROAD_DROP_SKIDS
+    let skid_a = 0.0;
+    let skid_b = 0.0;
+#else
     let skid_a_uv = vec2(in.uv_b.x * surface.scales.z, in.uv_b.y * surface.scales.x) + surface.scales.w;
     let skid_b_uv = vec2(-in.uv_b.x * surface.scales.z, in.uv_b.y * surface.scales.y) + surface.controls.x;
     let skid_a = sample_skids(skid_a_uv, mip_bias).r
         * in.color.a * select(2.0, 1.0, reflective_base) * surface.controls.y;
     let skid_b = sample_skids(skid_b_uv, mip_bias).r * in.color.a * surface.controls.y;
+#endif
 #ifndef PREPASS_PIPELINE
     var contact = 1.0;
+#ifndef GRID_ROAD_DROP_CONTACT
 #ifdef GRID_TRACK_SCREEN_AO
     if lights.road_screen_owner != 0u {
         // Sample at the undistorted scene pixel, independent of reflection UVs.
@@ -552,6 +630,7 @@ fn fragment(
     }
 #endif
 #endif
+#endif  // GRID_ROAD_DROP_CONTACT
     if reflective_base {
         // Unlike the nonreflective road, this program has no Day lookup.
         let road = mix(mix(authored_albedo, surface.skid_colour.rgb, skid_a),
@@ -636,13 +715,50 @@ fn fragment(
     // below. Only the opaque base alpha survives. Blends and the no-haze
     // path still need ordinary lighting, including the source specular lobe.
     let full_source = infield_weight >= 1.0 && infield.fog.w > 0.0;
+#ifdef GRID_ROAD_DROP_ORDINARY
+    let needs_ordinary = infield_weight <= 0.0;
+#else
 #ifdef GRID_SKIP_REPLACED_ROAD_LIGHT
     let needs_ordinary = !full_source;
 #else
     let needs_ordinary = true;
 #endif
+#endif  // GRID_ROAD_DROP_ORDINARY
     var out: FragmentOutput;
     out.color = pbr.material.base_color;
+#ifdef GRID_ROAD_SUN_SHADOW_ONCE
+    let shadow_light = select(ROAD_NO_LIGHT, road_shadow_light(),
+        (pbr.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u);
+    // The source specular reads the sun's shadow when the brightest light is
+    // the shadowed one; the infield sun when it matches the infield direction
+    // and the Day mask does not cover the pixel.
+    var specular_uses = false;
+    if ROAD_SPECULAR && needs_ordinary && surface.phong_light.w > 0.0 && surface.phong.x > 0.0 && surface.phong.z > 0.0 {
+        specular_uses = shadow_light != ROAD_NO_LIGHT && road_brightest_light() == shadow_light;
+    }
+    var infield_matches = false;
+    var day_mask = -1.0;
+    if infield_weight > 0.0 && shadow_light != ROAD_NO_LIGHT
+            && dot(lights.directional_lights[shadow_light].direction_to_light, infield.direction.xyz) > 0.999 {
+        infield_matches = true;
+        day_mask = road_day_mask(pbr.frag_coord.xy);
+    }
+    var sun_shadow = 1.0;
+    if shadow_light != ROAD_NO_LIGHT && (needs_ordinary || (infield_matches && day_mask < 0.0)) {
+        let view_z = dot(vec4(
+            view.view_from_world[0].z,
+            view.view_from_world[1].z,
+            view.view_from_world[2].z,
+            view.view_from_world[3].z
+        ), pbr.world_position);
+        sun_shadow = fetch_directional_shadow(shadow_light, pbr.world_position, pbr.world_normal, view_z, pbr.frag_coord.xy);
+        // Bevy's directional loop takes it from here (GRID_SUN_SHADOW_GIVEN).
+        grid_sun_shadow_light = shadow_light;
+        grid_sun_shadow = sun_shadow;
+    }
+    let specular_shadow = select(1.0, sun_shadow, specular_uses);
+    let infield_shadow = select(1.0, select(sun_shadow, day_mask, day_mask >= 0.0), infield_matches);
+#endif
     if needs_ordinary {
         // The source lobe replaces Bevy's: F0 = 0 also zeroes its F90 and the
         // ambient specular. track_surface_reflective has no lobe, only its
@@ -650,7 +766,13 @@ fn fragment(
         var specular = vec3(0.0);
         if surface.phong_light.w > 0.0 && surface.phong.x > 0.0 {
             pbr.material.reflectance = vec3(0.0);
-            specular = source_specular(pbr, clamp(layer.a, 0.0, 1.0), ao) * view.exposure;
+            if ROAD_SPECULAR {
+#ifdef GRID_ROAD_SUN_SHADOW_ONCE
+                specular = source_specular(pbr, clamp(layer.a, 0.0, 1.0), ao, specular_shadow) * view.exposure;
+#else
+                specular = source_specular(pbr, clamp(layer.a, 0.0, 1.0), ao) * view.exposure;
+#endif
+            }
         }
         out.color = apply_pbr_lighting(pbr);
         out.color = vec4(out.color.rgb + specular, out.color.a);
@@ -659,7 +781,11 @@ fn fragment(
         let road = mix(layer.rgb, macro_sample.rgb, macro_weight);
         let marked = mix(road, surface.skid_colour.rgb, skid_a);
         let colour = mix(marked, surface.skid_colour2.rgb, skid_b);
+#ifdef GRID_ROAD_SUN_SHADOW_ONCE
+        let day = infield_colour(pbr, colour, clamp(layer.a, 0.0, 1.0), ao, infield_shadow);
+#else
         let day = infield_colour(pbr, colour, clamp(layer.a, 0.0, 1.0), ao);
+#endif
         if infield.fog.w > 0.0 {
             let range = distance(pbr.world_position.xyz, view.world_position.xyz);
             let haze = saturate((range - 30.0) * infield.fog.w) * infield.ambient.w;

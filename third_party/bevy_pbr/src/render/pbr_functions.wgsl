@@ -43,6 +43,14 @@
 #import bevy_core_pipeline::tonemapping::{tone_mapping, screen_space_dither}
 #endif
 
+#ifdef GRID_SUN_SHADOW_GIVEN
+// DRIG patch (issue 102): a material shader for scenes with a single
+// shadow-mapped directional light (the sun) fetches that shadow itself and
+// hands it to the directional loop below, which then has no fetch site of its
+// own. Any other directional light gets no shadow under this define.
+var<private> grid_sun_shadow_light: u32 = 0xffffffffu;
+var<private> grid_sun_shadow: f32 = 1.0;
+#endif  // GRID_SUN_SHADOW_GIVEN
 
 // Biasing info needed to sample from a texture. How this is done depends on
 // whether we're rendering meshlets or regular meshes.
@@ -621,7 +629,11 @@ fn apply_pbr_lighting(
         var shadow: f32 = 1.0;
         if ((in.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u
                 && (view_bindings::lights.directional_lights[i].flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
+#ifdef GRID_SUN_SHADOW_GIVEN
+            shadow = select(1.0, grid_sun_shadow, i == grid_sun_shadow_light);
+#else   // GRID_SUN_SHADOW_GIVEN
             shadow = shadows::fetch_directional_shadow(i, in.world_position, in.world_normal, view_z, in.frag_coord.xy);
+#endif  // GRID_SUN_SHADOW_GIVEN
         }
 
 #ifdef CONTACT_SHADOWS

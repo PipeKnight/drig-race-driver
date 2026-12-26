@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1887](F1887.md) | 2026-12-26 | Sky inside the opaque pass on the desktop, OSD MSAA discarded at resolve |
+| [F1886](F1886.md) | 2026-12-26 | Issue 102: the road fetches the sun shadow once |
 | [F1885](F1885.md) | 2026-12-26 | A stuck game start waited for its own unread output |
 | [F1884](F1884.md) | 2026-12-26 | A bumper part leaning on another lies down instead of wandering over the road |
 | [F1883](F1883.md) | 2026-12-26 | Loose pieces keep up to twenty contacts per pair, as the original does |

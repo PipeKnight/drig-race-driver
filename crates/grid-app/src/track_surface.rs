@@ -1363,6 +1363,21 @@ pub(crate) fn install_reflection(
     Ok(())
 }
 
+/// Issue 102: the road hands its one sun-shadow fetch to Bevy's directional
+/// loop (`GRID_SUN_SHADOW_GIVEN`), which then gives any other shadow-mapped
+/// directional light no shadow on the road. A race has one, the sun
+/// (scene_setup.rs); a second one is logged once.
+fn second_shadowed_light(lights: Query<&DirectionalLight>, mut warned: Local<bool>) {
+    if *warned {
+        return;
+    }
+    let count = lights.iter().filter(|light| light.shadow_maps_enabled).count();
+    if count > 1 {
+        error!("track_surface version=1 event=second_shadowed_light count={count}");
+        *warned = true;
+    }
+}
+
 pub fn install(
     app: &mut App,
     root: &Path,
@@ -1440,7 +1455,28 @@ pub fn install(
     if no_reflective {
         defs.push("GRID_ROAD_NO_REFLECTIVE".into());
     }
-    println!("track_surface skip_replaced_light={skip_replaced} no_reflective={no_reflective}");
+    // Issue 102: one sun-shadow fetch per road fragment, handed to Bevy's
+    // directional loop (third_party/README.md). `GRID_ROAD_SHADOW_EACH=1`
+    // fetches it in each of the three places, as before.
+    let shadow_once = !crate::dev::var("GRID_ROAD_SHADOW_EACH").is_ok_and(|v| v == "1");
+    if shadow_once {
+        defs.push("GRID_ROAD_SUN_SHADOW_ONCE".into());
+        defs.push("GRID_SUN_SHADOW_GIVEN".into());
+        app.add_systems(PostUpdate, second_shadowed_light);
+    }
+    // Issue 102 research: `GRID_ROAD_DROP=lowpass,normal,second,macro,skids,
+    // specular,contact,ordinary` compiles those features out of the road shader
+    // to measure their cost and their effect on the picture. Never a default.
+    let drop: Vec<String> = crate::dev::var("GRID_ROAD_DROP")
+        .map(|v| v.split(',').map(|s| s.trim().to_ascii_uppercase()).filter(|s| !s.is_empty()).collect())
+        .unwrap_or_default();
+    for feature in &drop {
+        defs.push(format!("GRID_ROAD_DROP_{feature}").into());
+    }
+    println!(
+        "track_surface skip_replaced_light={skip_replaced} no_reflective={no_reflective} sun_shadow_once={shadow_once} drop={}",
+        drop.join(",").to_ascii_lowercase()
+    );
     app.world_mut().resource_mut::<Assets<Shader>>().insert(
         SHADER.id(),
         Shader::from_wgsl_with_defs(

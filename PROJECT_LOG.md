@@ -206,6 +206,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1887](log/F1887.md) | 2026-12-26 | Sky inside the opaque pass on the desktop, OSD MSAA discarded at resolve |
+| [F1886](log/F1886.md) | 2026-12-26 | Issue 102: the road fetches the sun shadow once |
 | [F1885](log/F1885.md) | 2026-12-26 | A stuck game start waited for its own unread output |
 | [F1884](log/F1884.md) | 2026-12-26 | A bumper part leaning on another lies down instead of wandering over the road |
 | [F1883](log/F1883.md) | 2026-12-26 | Loose pieces keep up to twenty contacts per pair, as the original does |
@@ -264,8 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1830](log/F1830.md) | 2026-12-25 | Phone freezes: parts ruled out; Washington with GSR 2 |
 | [F1829](log/F1829.md) | 2026-12-24 | Menus in the original's metal letters: how the game draws them |
 | [F1828](log/F1828.md) | 2026-12-25 | Cloud archive of Shibuya, open-code, spatial-audio and AI-row recordings |
-| [F1827](log/F1827.md) | 2026-12-25 | Every track's scenery gets the original's lighting |
-| [F1826](log/F1826.md) | 2026-12-25 | Cockpit gauge faces use the original's instrument program |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

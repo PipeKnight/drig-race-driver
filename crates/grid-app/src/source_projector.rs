@@ -34,8 +34,8 @@ pub(crate) const SOURCE_PROJECTOR_TAG: u32 = 0x47524944;
 const IMPORT_PATH: &str = "bevy_pbr::lighting";
 const ADAPTER_MARKER: &str = "// GRID_SOURCE_PROJECTOR_AGGREGATE_V2";
 // Filled from exact installed Bevy0.19.1 source before proposal delivery.
-// Issue 102: with the NO_CLUSTERED_LIGHTS guards (anchors unchanged).
-const FUNCTIONS_SHA256: &str = "94aec8682cc48e6223f935464e86d0c0ec4438560518b93f1057bcb8a7710299";
+// Issue 102: with the light-loop guards and the given sun shadow (anchors unchanged).
+const FUNCTIONS_SHA256: &str = "3cadd593a9e5caae328ac1ea0025efaff1e4d5ded827187b21963a0f7bfd4876";
 const SUPPORTED_SHA256: &str = "ec609c97f380d1d18d180763ffffb253a1349a4ab4739435bccf7ca829f4c8b2";
 
 #[derive(Component, Clone)]
