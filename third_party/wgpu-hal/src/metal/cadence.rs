@@ -3,20 +3,21 @@
 // Do not extrapolate across a missing callback or a display stall.
 #[derive(Default)]
 pub(super) struct History {
-    displayed: [Option<(usize, f64)>; 4],
+    displayed: [Option<(usize, f64)>; 8],
     requested: Option<(usize, f64)>,
 }
 
 impl History {
     pub(super) fn record(&mut self, id: usize, time: f64) {
-        let slot = &mut self.displayed[id % 4];
+        let index = id % self.displayed.len();
+        let slot = &mut self.displayed[index];
         if slot.is_none_or(|(old, _)| old < id) {
             *slot = Some((id, time));
         }
     }
 
     fn timestamp(&self, id: usize) -> Option<f64> {
-        let (key, time) = self.displayed[id % 4]?;
+        let (key, time) = self.displayed[id % self.displayed.len()]?;
         (key == id && time > 0.0 && time.is_finite()).then_some(time)
     }
 
@@ -28,6 +29,11 @@ impl History {
     }
 
     fn next_target(&self, id: usize, now: f64) -> Option<f64> {
+        // A longer history can still contain the timestamps for an old
+        // request after a newer drawable has already reached the display.
+        if self.displayed.iter().flatten().any(|&(seen, _)| seen >= id) {
+            return None;
+        }
         let before = self.timestamp(id.checked_sub(3)?)?;
         let last = self.timestamp(id - 2)?;
         let interval = last - before;
@@ -50,7 +56,23 @@ impl History {
         let pair = last + 2.0 * PERIOD - SLACK;
         if let Some((_, requested)) = self.requested.filter(|(prior, _)| *prior == id - 1) {
             let predicted = requested + PERIOD;
-            let target = predicted.clamp(pair - PERIOD * 0.25, pair + PERIOD * 0.25);
+            // On ProMotion, even requests can still land on alternating
+            // 20.83 / 12.5 ms intervals. After two full pairs shift to the
+            // upper bound once. The next request carries the new phase.
+            // Leave single catch-ups and requests already correcting alone.
+            let target = if (interval - 0.75 * PERIOD).abs() < SLACK
+                && (predicted - pair).abs() < SLACK
+                && id >= 6
+                && [1.25, 0.75, 1.25].into_iter().enumerate().all(|(j, scale)| {
+                    self.timestamp(id - 3 - j)
+                        .zip(self.timestamp(id - 4 - j))
+                        .is_some_and(|(b, a)| (b - a - scale * PERIOD).abs() < SLACK)
+                })
+            {
+                pair + PERIOD * 0.25
+            } else {
+                predicted.clamp(pair - PERIOD * 0.25, pair + PERIOD * 0.25)
+            };
             // The positive quarter-period bound allows up to 36.8 ms lead.
             return (target > now && target < now + 0.038).then_some(target);
         }
@@ -143,6 +165,41 @@ mod tests {
         h.record(13, 1.0 + 2.0 * period);
         let third = h.deadline(15, 1.044).unwrap();
         assert!((third - next - period).abs() < 1e-10);
+    }
+
+    #[test]
+    fn shift_once_after_two_full_long_short_pairs() {
+        let p = 1.0 / 60.0;
+        let mut h = History::default();
+        for (i, phase) in [0.0, 1.25, 2.0, 3.25, 4.0].into_iter().enumerate() {
+            h.record(14 + i, 1.0 + phase * p);
+        }
+        let pair = 1.0 + 6.0 * p - 0.0007;
+        h.requested = Some((19, pair - p));
+        let shifted = h.deadline(20, 1.0 + 4.5 * p).unwrap();
+        assert!((shifted - pair - 0.25 * p).abs() < 1e-10);
+        h.record(19, 1.0 + 5.25 * p);
+        let next = h.deadline(21, 1.0 + 5.75 * p).unwrap();
+        assert!((next - shifted - p).abs() < 1e-10);
+        h.record(20, 1.0 + 6.25 * p);
+        let settled = h.deadline(22, 1.0 + 6.75 * p).unwrap();
+        assert!((settled - next - p).abs() < 1e-10);
+    }
+
+    #[test]
+    fn incomplete_or_misaligned_pairs_keep_the_existing_phase() {
+        let p = 1.0 / 60.0;
+        let pair = 1.0 + 6.0 * p - 0.0007;
+        for (first, correction) in [(0.0, 0.0), (1.0 + 0.25 * p, 0.0), (1.0, -0.002)] {
+            let mut h = History::default();
+            h.record(2, first);
+            for (i, phase) in [1.25, 2.0, 3.25, 4.0].into_iter().enumerate() {
+                h.record(3 + i, 1.0 + phase * p);
+            }
+            h.requested = Some((7, pair - p + correction));
+            let next = h.deadline(8, 1.0 + 4.5 * p).unwrap();
+            assert!((next - pair - correction).abs() < 1e-10);
+        }
     }
 
     #[test]
