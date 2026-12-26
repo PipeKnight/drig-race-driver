@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1904](log/F1904.md) | 2026-12-27 | Lamp spans load their targets instead of clearing them |
 | [F1903](log/F1903.md) | 2026-12-26 | Extra damage sounds: parts scrape, tyres burst without the clang |
 | [F1902](log/F1902.md) | 2026-12-26 | Loose pieces search their contacts with a tenth less work |
 | [F1901](log/F1901.md) | 2026-12-26 | RecompLauncher: all four Launcher Support rows |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1847](log/F1847.md) | 2026-12-25 | Fresh tyre marks are as dark as in the original |
 | [F1846](log/F1846.md) | 2026-12-25 | Windscreens add as little light as in the original; Shibuya's cabin is brighter |
 | [F1845](log/F1845.md) | 2026-12-25 | New Progress section on README and site |
-| [F1844](log/F1844.md) | 2026-12-25 | A garage's reflection cube rests once it has settled |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -416,12 +416,13 @@ fn initialize(
     });
 }
 
-// Seed and cover draws share a render pass. The seed initializes RGB10A2
-// while the coverage mask stays clear until the first actual cover draw.
+// Seed and cover draws share a render pass. The seed initializes RGB10A2 and
+// clears the coverage mask inside its transfer area; everything after it reads
+// only that area, so the span targets are loaded, not cleared (issue 102).
 fn seed_targets() -> Vec<Option<ColorTargetState>> {
     vec![
         Some(ColorTargetState { format: CODE, blend: None, write_mask: ColorWrites::ALL }),
-        Some(ColorTargetState { format: MASK, blend: None, write_mask: ColorWrites::empty() }),
+        Some(ColorTargetState { format: MASK, blend: None, write_mask: ColorWrites::RED }),
     ]
 }
 
@@ -1218,6 +1219,19 @@ fn direct_depth() -> bool {
     })
 }
 
+/// The seeds write every span target inside their transfer area, and nothing
+/// reads outside it, so the targets are loaded rather than cleared in every
+/// span (Milan 1440p: about 13 spans a frame). `GRID_LAMP_SPAN_CLEARS=1`
+/// clears them again, as the reference.
+fn lane_clears() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = crate::dev::var("GRID_LAMP_SPAN_CLEARS").as_deref() == Ok("1");
+        println!("lamp_span_clears version=1 clears={on}");
+        on
+    })
+}
+
 fn attachment(view: &TextureView, clear: bool) -> RenderPassColorAttachment<'_> {
     RenderPassColorAttachment {
         view,
@@ -1769,12 +1783,15 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
                     let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
                         label: Some("lamp ordered cover lanes"),
                         color_attachments: &[
-                            Some(attachment(&targets.code, true)),
-                            Some(attachment(&targets.mask, true)),
+                            Some(attachment(&targets.code, lane_clears())),
+                            Some(attachment(&targets.mask, lane_clears())),
                         ],
                         depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                             view: &targets.depth_lanes,
-                            depth_ops: Some(Operations { load: LoadOp::Clear(0.0), store: StoreOp::Discard }),
+                            depth_ops: Some(Operations {
+                                load: if lane_clears() { LoadOp::Clear(0.0) } else { LoadOp::Load },
+                                store: StoreOp::Discard,
+                            }),
                             stencil_ops: None,
                         }),
                         ..default()
@@ -1809,8 +1826,8 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
                 } else {
                     // With sample lanes the resolve reads their colour and mask.
                     // The centre pass contributes only depth in that case.
-                    let mut code = attachment(&scratch.code, true);
-                    let mut mask = attachment(&scratch.mask, true);
+                    let mut code = attachment(&scratch.code, lane_clears());
+                    let mut mask = attachment(&scratch.mask, lane_clears());
                     if sampled.is_some() {
                         code.ops.store = StoreOp::Discard;
                         mask.ops.store = StoreOp::Discard;
@@ -2113,12 +2130,12 @@ mod seed_tests {
     use super::*;
 
     #[test]
-    fn seed_leaves_coverage_and_scene_depth_for_the_cover_draws() {
+    fn seed_clears_coverage_in_its_area_and_leaves_scene_depth() {
         let targets = seed_targets();
         let code = targets[0].as_ref().unwrap();
         let mask = targets[1].as_ref().unwrap();
         assert_eq!((code.format, code.write_mask), (CODE, ColorWrites::ALL));
-        assert_eq!((mask.format, mask.write_mask), (MASK, ColorWrites::empty()));
+        assert_eq!((mask.format, mask.write_mask), (MASK, ColorWrites::RED));
         assert_eq!(seed_depth(false).depth_write_enabled, Some(false));
         assert_eq!(seed_depth(true).depth_write_enabled, Some(true));
         assert_eq!(seed_depth(true).depth_compare, Some(CompareFunction::Always));
