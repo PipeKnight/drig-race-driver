@@ -3,7 +3,7 @@ use super::{Atlas, Fades, Mode};
 use crate::lamp_association::{BankKey, Receipt};
 use crate::lamp_sections::Role;
 use bevy::{asset::AssetId, prelude::*};
-use std::collections::HashMap;
+use std::{cell::Cell, collections::HashMap};
 
 #[derive(Resource, Default)]
 pub(crate) struct State {
@@ -58,6 +58,16 @@ impl State {
     /// lamps stay those of the held race, as its sky and headlight beams do;
     /// the original does not record them either.
     fn value(&self, slot: usize, role: Role, replayed: Option<[f32; 2]>) -> Option<f32> {
+        let f = self.shown(slot, replayed)?;
+        Some(match role {
+            Role::Front | Role::Rear => f[0],
+            Role::Brake => f[1],
+            Role::Reverse => f[2],
+            Role::Combi => (f[0] + f[1]).min(2.),
+        })
+    }
+    /// The main, brake and reversing levels behind [`Self::value`].
+    fn shown(&self, slot: usize, replayed: Option<[f32; 2]>) -> Option<[f32; 3]> {
         let mut f = self.slots.get(slot)?.0;
         // Without an epoch the levels are a diagnostic mode's constants.
         if let Some([brake, reverse]) = replayed
@@ -65,12 +75,7 @@ impl State {
         {
             f = [f[0], brake * Fades::CAPS[1], reverse * Fades::CAPS[2]];
         }
-        Some(match role {
-            Role::Front | Role::Rear => f[0],
-            Role::Brake => f[1],
-            Role::Reverse => f[2],
-            Role::Combi => (f[0] + f[1]).min(2.),
-        })
+        Some(f)
     }
     #[cfg(test)]
     pub(super) fn levels(&self, slot: usize) -> Option<[f32; 3]> {
@@ -265,28 +270,43 @@ impl LampDamage<'_> {
         Some(car.map_or([0.; 2], |car| car.effects.lamps))
     }
 
-    fn source_smashed(&self, receiver: &Receiver) -> Option<bool> {
+    fn source_smashed(&self, slot: usize, cluster: u8) -> Option<bool> {
         if self.replaying() {
             return None;
         }
         let driving = self.driving.as_deref()?;
         // multi.cars[0] is a placeholder outside a tick.
-        let runtime = if receiver.slot == 0 {
+        let runtime = if slot == 0 {
             &driving.runtime
         } else {
-            driving.opponents.as_ref()?.multi.cars.get(receiver.slot)?
+            driving.opponents.as_ref()?.multi.cars.get(slot)?
         };
         if !runtime.deformation_enabled {
             return None;
         }
         grid_world::deformation_publication::lamp_cluster_smashed(
             &runtime.state.car.owner.vehicle,
-            receiver.cluster,
+            cluster,
         )
     }
 
-    fn smashed(&self, receiver: &Receiver) -> bool {
-        self.source_smashed(receiver).unwrap_or_else(|| {
+    /// The lamp clusters of a car the simulation knows, and those smashed.
+    fn clusters(&self, slot: usize) -> [u16; 2] {
+        let mut masks = [0; 2];
+        // The original has twelve; one it does not have is not known.
+        for cluster in 0..u16::BITS as u8 {
+            if let Some(smashed) = self.source_smashed(slot, cluster) {
+                masks[0] |= 1 << cluster;
+                masks[1] |= u16::from(smashed) << cluster;
+            }
+        }
+        masks
+    }
+
+    /// `asked` tells that the answer came from the parts' damage.
+    fn smashed(&self, receiver: &Receiver, asked: &Cell<bool>) -> bool {
+        self.source_smashed(receiver.slot, receiver.cluster).unwrap_or_else(|| {
+            asked.set(true);
             self.fallback
                 .as_ref()
                 .is_some_and(|damage| damage.light_smashed(receiver.slot, &receiver.member))
@@ -294,30 +314,89 @@ impl LampDamage<'_> {
     }
 }
 
+/// The lamp parts whose receiver, material or intact material changed.
+type ChangedParts<'w, 's> = Query<
+    'w,
+    's,
+    (),
+    (
+        With<Receiver>,
+        Or<(
+            Changed<Receiver>,
+            Changed<MeshMaterial3d<StandardMaterial>>,
+            Changed<crate::damage_parts::Original>,
+        )>,
+    ),
+>;
+
+/// What the lamps of all cars were last set from. While it holds, no part can
+/// differ from what it shows, and the walk over them is left out.
+#[derive(Default)]
+pub(crate) struct Walked {
+    /// Every part took the settled path in the last walk.
+    settled: bool,
+    /// The damage of a lit lamp came from [`crate::damage_parts::DamageParts`].
+    asked: bool,
+    weight: f32,
+    /// Per car its levels and [`LampDamage::clusters`].
+    cars: Vec<(Option<[f32; 3]>, [u16; 2])>,
+}
+
+impl Walked {
+    /// Notes the present inputs; true if they are those of the last walk.
+    fn same(&mut self, state: &State, damage: &LampDamage, weight: f32) -> bool {
+        let mut same = self.weight == weight && self.cars.len() == state.slots.len();
+        self.weight = weight;
+        self.cars.resize(state.slots.len(), Default::default());
+        for (slot, car) in self.cars.iter_mut().enumerate() {
+            let now = (state.shown(slot, damage.replayed(slot)), damage.clusters(slot));
+            same &= *car == now;
+            *car = now;
+        }
+        same
+    }
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct Levels<'w, 's> {
+    state: Res<'w, State>,
+    walked: Local<'s, Walked>,
+    intact_again: RemovedComponents<'w, 's, crate::damage_parts::Original>,
+}
+
 pub(crate) fn project(
     mut commands: Commands,
     atlas: Res<Atlas>,
-    state: Res<State>,
+    levels: Levels,
     damage: LampDamage,
-    mut parts: Receivers,
+    mut queries: ParamSet<(ChangedParts, Receivers)>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut registries: Registries,
 ) {
+    let Levels { state, mut walked, mut intact_again } = levels;
     let source_display = registries.display.as_ref().is_some_and(|state| state.ready);
     // Changes by other systems only: this system's own writes do not count.
     let records_changed = atlas.is_changed()
         || registries.reflective.as_ref().is_some_and(|reflective| reflective.is_changed());
-    let level = |receiver: &Receiver| {
-        state.value(receiver.slot, receiver.role, damage.replayed(receiver.slot)).map(|level| {
-            // Only a lit lamp needs its damage looked up.
-            let broken = level != 0. && damage.smashed(receiver);
-            signed(level, receiver.reachable, broken).emission()
-        })
-    };
     // The weight picks the shader, so it stays the same for a dark lamp:
     // braking must not switch the lamps to another pipeline.
     let weight = if source_display { super::display::DISPLAY_SIGNAL } else { 0. };
-    for (entity, receiver, mut material, mut families, original) in &mut parts {
+    let same = walked.same(&state, &damage, weight);
+    let parts_changed = intact_again.read().count() > 0 || !queries.p0().is_empty();
+    let damaged = walked.asked && damage.fallback.as_ref().is_some_and(|d| d.is_changed());
+    if same && walked.settled && !records_changed && !parts_changed && !damaged {
+        return;
+    }
+    walked.settled = true;
+    let asked = Cell::new(false);
+    let level = |receiver: &Receiver| {
+        state.value(receiver.slot, receiver.role, damage.replayed(receiver.slot)).map(|level| {
+            // Only a lit lamp needs its damage looked up.
+            let broken = level != 0. && damage.smashed(receiver, &asked);
+            signed(level, receiver.reachable, broken).emission()
+        })
+    };
+    for (entity, receiver, mut material, mut families, original) in &mut queries.p1() {
         if !records_changed && !receiver.is_changed()
             && let Some(f) = families.as_mut()
             && let Some(settled) = f.settled
@@ -333,6 +412,7 @@ pub(crate) fn project(
             }
             continue;
         }
+        walked.settled = false;
         // Each owned material gets its final emission once: every write marks
         // it modified and re-prepares it (and its car-glass pane copy,
         // pane_slab.rs) on the GPU, so a steady lamp must not be darkened and
@@ -448,6 +528,7 @@ pub(crate) fn project(
             None => dark_owned(entity, &material.0, &registries.owners, &mut materials),
         }
     }
+    walked.asked = asked.get();
 }
 
 #[cfg(test)]
@@ -933,6 +1014,10 @@ mod tests {
             app.update();
         }
         assert_eq!(app.world().resource::<Writes>().0, before, "a steady lamp is not written");
+        // Nor is it looked at: this mark would be replaced.
+        app.world_mut().get_mut::<Families>(lamp).unwrap().settled = None;
+        app.update();
+        assert!(app.world().get::<Families>(lamp).unwrap().settled.is_none());
 
         app.world_mut().resource_mut::<State>().constant(Mode::Off, 2);
         app.update();

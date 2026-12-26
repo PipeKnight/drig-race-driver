@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1898](log/F1898.md) | 2026-12-26 | Steady lamps cost no walk over the lamp parts |
 | [F1897](log/F1897.md) | 2026-12-26 | Row 788: the light loops and tree cards do not cause the phone freezes |
 | [F1896](log/F1896.md) | 2026-12-26 | The mesh streaming forgets the sort centres of things that are gone |
 | [F1895](log/F1895.md) | 2026-12-26 | The main menu's Options are the original's garage screens |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1841](log/F1841.md) | 2026-12-25 | Progress measure: 240 original features instead of content, new pictures, one release command |
 | [F1840](log/F1840.md) | 2026-12-25 | Contact shadows test only the cars near the pixel |
 | [F1839](log/F1839.md) | 2026-12-25 | README 1440p table measured again on 25 December |
-| [F1838](log/F1838.md) | 2026-12-25 | Mali-G68 opaque-pass cost model for issue 102 |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
