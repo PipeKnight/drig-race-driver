@@ -284,6 +284,27 @@ fn crossed_road(track: &Track, body: &contact_groups::Body, centre: [f32; 4]) ->
     Some(point[1] - (n[0] * (centre[0] - point[0]) + n[2] * (centre[2] - point[2])) / n[1])
 }
 
+/// AUTHORED: the highest open step in the road (m) that [`passed_ledge`]
+/// closes. The kerb it was found at is 0.10 m high.
+const LEDGE_HEIGHT: f32 = 0.25;
+
+/// The height of the ground sheet close above `centre`, which has no road
+/// below it, when the committed step of `body` started over road: the piece
+/// went under the edge of a kerb whose side is open in the track's data. A
+/// piece that was below a sheet before (under a bridge) gets none.
+fn passed_ledge(track: &Track, body: &contact_groups::Body, centre: [f32; 4]) -> Option<f32> {
+    let from: [f32; 3] = std::array::from_fn(|k| f(body, 0x2a0 + 4 * k));
+    let mut cache = grid_world::rectangle_cull::Cache::default();
+    let mut cast = |x: f32, z: f32, start: f32, end: f32| -> Option<(f32, f32)> {
+        let hit = track.query([x, start, z, 1.], [x, end, z, 1.], &mut cache).ok()?.hit?.contact;
+        Some((start + (end - start) * hit.fraction, hit.normal[1]))
+    };
+    cast(from[0], from[2], from[1] + ROAD_CAST_LIFT, from[1] - 100.)?;
+    cast(centre[0], centre[2], centre[1], centre[1] + LEDGE_HEIGHT)
+        .filter(|&(_, up)| up >= 0.5)
+        .map(|(ground, _)| ground)
+}
+
 /// [`PropWorld::road_depths`]: one body's hull bottom against the road.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RoadDepth {
@@ -339,6 +360,8 @@ pub struct PropWorld {
     pub hits: Vec<PropHit>,
     pub post_hits: Vec<(usize, usize, usize)>,
     pub uproots: Vec<(usize, usize)>,
+    /// The hanging parts that rode on the road in the last step.
+    pub rides: Vec<Ride>,
     first_break: usize,
 }
 
@@ -354,6 +377,24 @@ type ShapeKey = (usize, usize);
 pub struct PieceDirections {
     boxes: BTreeMap<ShapeKey, crate::entity_geometry::PairDirections>,
     pairs: BTreeMap<(ShapeKey, ShapeKey), [f32; 4]>,
+}
+
+/// What 9D7FE0 reports of a hanging part on the road: to the sounds as an
+/// impulse of the part's body, to the effects as a contact
+/// ([`crate::contact_effects`]). All values are world values and the mean of
+/// the part's lines that met the road.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ride {
+    pub car: usize,
+    /// Its name ([`LooseWheel::panel`]).
+    pub part: &'static str,
+    pub point: [f32; 3],
+    /// Away from the road.
+    pub normal: [f32; 3],
+    /// The part's velocity at the point.
+    pub velocity: [f32; 3],
+    /// The road's material (of the last line).
+    pub road: [u8; 4],
 }
 
 /// A piece's road cast (`PropWorld::depths`) is a function of its collider,
@@ -2245,6 +2286,16 @@ pub struct CarHull<'a> {
     pub geometry: &'a BodyGeometry,
     pub body: usize,
     pub token: u32,
+    /// Which of the car's shapes this is.
+    pub part: usize,
+}
+
+impl<'a> CarHull<'a> {
+    /// A car's shapes as they are now ([`BodyGeometry::parts`]).
+    pub fn parts(geometry: &'a BodyGeometry, body: usize, token: u32) -> impl Iterator<Item = Self> {
+        let hull = move |(part, geometry)| Self { geometry, body, token, part };
+        geometry.parts().iter().enumerate().map(hull)
+    }
 }
 
 /// A solved contact as a hit, without the placeholders the handler ignores
@@ -2286,6 +2337,7 @@ impl PropWorld {
             hits: Vec::new(),
             post_hits: Vec::new(),
             uproots: Vec::new(),
+            rides: Vec::new(),
             first_break: 0,
         }
     }
@@ -2591,9 +2643,13 @@ impl PropWorld {
             let (start, end) = (top + ROAD_CAST_LIFT, centre[1] - 100.);
             let hit = track
                 .query([centre[0], start, centre[2], 1.], [centre[0], end, centre[2], 1.], &mut cache)
-                .ok()
-                .and_then(|q| q.hit)?;
-            let ground = start + (end - start) * hit.contact.fraction;
+                .ok()?
+                .hit;
+            let ground = match hit {
+                Some(hit) => start + (end - start) * hit.contact.fraction,
+                None if stepped && !asleep(&bodies[body]) => passed_ledge(track, &bodies[body], centre)?,
+                None => return None,
+            };
             Some((ground - lowest, ground))
         };
         let computed = crate::parallel::map(runs, runs > 1, |r| {
@@ -2638,7 +2694,8 @@ impl PropWorld {
     /// This holds also when the step carried the centre itself through the
     /// road ([`crossed_road`]): a thin piece between others can be driven
     /// half a metre down at once, and the one-sided road then pushes it
-    /// further down (F1725).
+    /// further down (F1725). A piece that the step carried under the open side
+    /// of a kerb is lifted onto the kerb ([`passed_ledge`]).
     /// Call after each committed step, after [`Self::hold_lost`]. With
     /// `parallel` the depths come from the compute pool (same values).
     pub fn lift_sunk(
@@ -3029,7 +3086,7 @@ impl PropWorld {
                     placed[c].get_or_init(|| car.geometry.placed(body)).clone()
                 };
                 let boxed = spec.block(&pose);
-                let pair = ((car.body, 0), keys[k]);
+                let pair = ((car.body, car.part), keys[k]);
                 let mut at = from(pair.0, pair.1);
                 let hits = if let Some(shape) = &round {
                     if capacity == 0 {
@@ -3285,6 +3342,7 @@ impl PropWorld {
         self.hits.clear();
         self.post_hits.clear();
         self.uproots.clear();
+        self.rides.clear();
         self.first_break = self.events.len();
         for (index, record) in recorded {
             let Some(c) = solved.get(*index).filter(|c| {
@@ -3934,20 +3992,25 @@ impl PropWorld {
     /// takes the pose t of the way from its rest on the car to its present
     /// one, with the car's velocity at that place and the car's rotation. A
     /// door the road drives back faster than 1 m/s loses its joint, so
-    /// [`Self::broken_hinges`] takes it off.
+    /// [`Self::broken_hinges`] takes it off. A part kept up is reported: its
+    /// body gets the impulse mass x its speed at the road along the road's
+    /// normal (+0x240, +0x40C), which the sounds read
+    /// ([`crate::prop_audio::landings`]), and [`Self::rides`] the contact.
     pub fn rest_on_road(
-        &self,
+        &mut self,
         bodies: &mut [contact_groups::Body],
         joints: &mut [contact_groups::WorldJoint],
         car: usize,
-        mut road: impl FnMut([f32; 4], [f32; 4]) -> Result<Option<f32>, Error>,
+        mut road: impl FnMut([f32; 4], [f32; 4]) -> Result<Option<grid_world::packed_shape::Hit>, Error>,
     ) -> Result<(), Error> {
+        self.rides.retain(|r| r.car != car);
         let at = |m: &Matrix, p: [f32; 3]| -> [f32; 4] {
             std::array::from_fn(|c| {
                 if c == 3 { 1. } else { (0..3).map(|k| p[k] * m[k][c]).sum::<f32>() + m[3][c] }
             })
         };
-        for w in self.wheels.iter().filter(|w| w.car == car && !self.pinned.contains(&w.body)) {
+        let Self { wheels, pinned, rides, .. } = self;
+        for w in wheels.iter().filter(|w| w.car == car && !pinned.contains(&w.body)) {
             let Some(hinge) = w.hinge else { continue };
             let Some(ground) = hinge.ground else { continue };
             let Some(link) = joints.get_mut(hinge.joint).filter(|j| j.joint.byte(0x48) == 0) else {
@@ -3968,10 +4031,19 @@ impl PropWorld {
             }));
             let velocity: [f32; 4] = std::array::from_fn(|k| f(body, 0x220 + 4 * k));
             let mut share: Option<f32> = None;
+            let (mut met, mut points, mut normals) = (0., [0f32; 3], [0f32; 3]);
+            let mut material = [0; 4];
             for &[from, to] in ground.lines() {
                 let (start, end) = (at(&now, from), at(&now, to));
-                let Some(t) = road(start, end)? else { continue };
+                let Some(hit) = road(start, end)? else { continue };
+                let t = hit.fraction;
                 share = Some(share.map_or(t, |s| s.min(t)));
+                met += 1.;
+                for k in 0..3 {
+                    points[k] += start[k] + t * (end[k] - start[k]);
+                    normals[k] += hit.normal[k];
+                }
+                material = hit.material;
                 let target = at(&rest, std::array::from_fn(|k| to[k] + ground.extra[k]));
                 let way: [f32; 4] = std::array::from_fn(|k| target[k] - end[k]);
                 let length = dot3(way, way).sqrt();
@@ -3983,6 +4055,26 @@ impl PropWorld {
             let Some(t) = share.filter(|_| link.joint.byte(0x48) == 0) else {
                 continue;
             };
+            let point = points.map(|p| p / met);
+            let turning: [f32; 3] = std::array::from_fn(|k| f(body, 0x210 + 4 * k));
+            let lever: [f32; 3] = std::array::from_fn(|k| point[k] - f(body, 0x1c0 + 4 * k));
+            let sliding: [f32; 3] = std::array::from_fn(|k| {
+                let (i, j) = ((k + 1) % 3, (k + 2) % 3);
+                velocity[k] + turning[i] * lever[j] - turning[j] * lever[i]
+            });
+            let length = |v: [f32; 3]| v.iter().map(|x| x * x).sum::<f32>().sqrt();
+            let normal = normals.map(|n| n / length(normals).max(f32::MIN_POSITIVE));
+            let impulse = length(sliding) * f(body, 0x3f0);
+            // The next step clears the report of an awake body only.
+            if impulse > 0. && f(body, 0x400).to_bits() != contact_groups::ASLEEP {
+                for (k, n) in normal.iter().enumerate() {
+                    set(body, 0x240 + 4 * k, impulse * n);
+                }
+                set_byte(body, 0x40c, 1);
+                if let Some(part) = w.panel {
+                    rides.push(Ride { car, part, point, normal, velocity: sliding, road: material });
+                }
+            }
             let origin: [f32; 3] = std::array::from_fn(|k| ground.node[3][k]);
             let (then, here) = (at(&rest, origin), at(&now, origin));
             let place: [f32; 4] = std::array::from_fn(|k| t * (here[k] - then[k]) + then[k]);
@@ -4185,6 +4277,7 @@ impl PropWorld {
         self.hits.clear();
         self.post_hits.clear();
         self.uproots.clear();
+        self.rides.clear();
         self.pending.clear();
         self.base_slots = None;
         self.lost.clear();

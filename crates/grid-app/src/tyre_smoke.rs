@@ -65,7 +65,12 @@ impl SmokeLight {
     /// shader `pfx_unlit_half_depth` (fakelight); every other smoke emitter is
     /// `smokeHalf`, `pfx_half_smoke` with the lit stream (effects/config.xml).
     fn new(light: &ParticleLight, texture: &str, depth: Handle<Image>) -> Self {
-        let lit = texture != "Wheel_spin.tga";
+        Self::of(light, texture != "Wheel_spin.tga", depth)
+    }
+
+    /// The lit stream of `effects/config.xml`, or the fakelight of its
+    /// standard stream.
+    fn of(light: &ParticleLight, lit: bool, depth: Handle<Image>) -> Self {
         Self {
             sun: Vec3::from_array(light.sun).extend(if lit { 1. } else { 0. }),
             ambient: Vec3::from_array(light.ambient).extend(0.),
@@ -123,8 +128,12 @@ pub(crate) struct TyreSmoke {
     eye: [f32; 3],
     /// Sprites drawn in the last frame.
     drawn: usize,
+    light: ParticleLight,
     /// Frame counter for the periodic log line.
     frames: u64,
+    /// This frame's `smokeHalf` sprites of other effects (contact_sparks.rs):
+    /// drawn with the smoke, whose light, order and soft edge they share.
+    guests: Vec<Sprite>,
 }
 
 /// What the smoke reads of a replayed car, as [`smoke::CarInput::read`]
@@ -150,6 +159,7 @@ pub(crate) fn replayed_input(car: &crate::replay::frame::Car, ai: bool) -> smoke
             contact[1] -= w.radius;
             smoke::WheelInput {
                 token: w.token,
+                rim: e.wheel_exclusions >> i & 1 != 0,
                 contact,
                 spin: w.omega,
                 load: w.load,
@@ -210,11 +220,25 @@ impl TyreSmoke {
         self.smoke.particle_count()
     }
 
+    pub(crate) fn guests(&mut self) -> &mut Vec<Sprite> {
+        &mut self.guests
+    }
+
+    /// The smoke's index of a particle texture.
+    pub(crate) fn texture(&self, name: &str) -> Option<usize> {
+        self.smoke.library().texture_names().iter().position(|t| *t == name)
+    }
+
     /// The smoke group meshes (Performance test, `perf_test`).
     pub(crate) fn mesh_handles(&self) -> &[Handle<Mesh>] {
         self.pool.as_ref().map_or(&self.meshes, |pool| &pool.meshes)
     }
 
+    /// The material of particles with a texture the tyre smoke does not have:
+    /// the same light and soft edge, `lit` or as the standard stream.
+    pub(crate) fn material(&self, image: Handle<Image>, lit: bool, depth: &SmokeDepth) -> SmokeMaterial {
+        smoke_material(image, SmokeLight::of(&self.light, lit, depth.0.clone()))
+    }
     /// Sprites drawn in the last frame (the reduced smoke buffer runs only
     /// when there are any, F645).
     pub(crate) fn drawn(&self) -> usize {
@@ -271,7 +295,9 @@ pub(crate) fn install(
                 hidden: Vec::new(),
                 eye: [0.; 3],
                 drawn: 0,
+                light,
                 frames: 0,
+                guests: Vec::new(),
             })
             .insert_resource(Pending(Some((library, textures, light))))
             .add_systems(Startup, setup)
@@ -328,19 +354,7 @@ fn setup(
             }
         };
 
-        let material = materials.add(SmokeMaterial {
-            base: StandardMaterial {
-                base_color_texture: Some(image),
-                // Lit in the extension's fragment, once per particle.
-                unlit: true,
-                alpha_mode: AlphaMode::Blend,
-                double_sided: true,
-                cull_mode: None,
-                fog_enabled: false,
-                ..default()
-            },
-            extension: SmokeLight::new(&light, name, depth.0.clone()),
-        });
+        let material = materials.add(smoke_material(image, SmokeLight::new(&light, name, depth.0.clone())));
         if let Some(pool) = &mut state.pool {
             pool.materials.push(material);
             continue;
@@ -359,6 +373,22 @@ fn setup(
         state.quads.push(QuadMesh::default());
         state.meshes.push(mesh);
         state.hidden.push(true);
+    }
+}
+
+fn smoke_material(image: Handle<Image>, extension: SmokeLight) -> SmokeMaterial {
+    SmokeMaterial {
+        base: StandardMaterial {
+            base_color_texture: Some(image),
+            // Lit in the extension's fragment, once per particle.
+            unlit: true,
+            alpha_mode: AlphaMode::Blend,
+            double_sided: true,
+            cull_mode: None,
+            fog_enabled: false,
+            ..default()
+        },
+        extension,
     }
 }
 
@@ -442,7 +472,7 @@ fn draw(
     let up = camera.up().as_vec3();
     let library = state.smoke.library().clone();
     let mut groups: Vec<Vec<(f32, &Sprite)>> = vec![Vec::new(); state.meshes.len()];
-    for sprite in state.smoke.sprites() {
+    for sprite in state.smoke.sprites().iter().chain(&state.guests) {
         let p = Vec3::from_array(sprite.position);
         if let Some(group) = groups.get_mut(sprite.texture) {
             group.push((p.distance_squared(eye), sprite));
@@ -583,7 +613,7 @@ fn quad_centre(quad: &Quad) -> Vec3 {
 /// 0x88C221, constants 0x88C2AB..0x88C38C): (±1, ±1, 1)/√3 in the billboard
 /// basis, the in-plane signs those of the corner and +Z towards the camera,
 /// so the interpolated normal rounds the sprite like a ball.
-fn ball_normals(axis_x: Vec3, axis_y: Vec3, back: Vec3) -> [[f32; 3]; 4] {
+pub(crate) fn ball_normals(axis_x: Vec3, axis_y: Vec3, back: Vec3) -> [[f32; 3]; 4] {
     [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)]
         .map(|(sx, sy)| ((axis_x * sx + axis_y * sy + back) / 3f32.sqrt()).to_array())
 }
@@ -635,6 +665,7 @@ fn draw_sprites(
         .smoke
         .sprites()
         .iter()
+        .chain(&state.guests)
         .filter(|sprite| sprite.texture < pool.materials.len())
         .map(|s| {
             (
@@ -1077,7 +1108,9 @@ mod sprite_visibility_reset_regression {
                     hidden: vec![],
                     eye: [0.; 3],
                     drawn: 0,
+                    light: Default::default(),
                     frames: 0,
+                    guests: vec![],
                 });
                 app.insert_resource(crate::Driving {
                     shown: Default::default(),

@@ -500,6 +500,8 @@ pub fn parse_surface_particles(root: &Node) -> Vec<(Option<String>, Option<Strin
 pub struct WheelInput {
     /// Contact surface token (wheel+C0, 0 = airborne).
     pub token: u32,
+    /// The tyre is flat (+22E0): on ground that sparks its rim has no smoke.
+    pub rim: bool,
     /// Contact point in the car frame: wheel centre lowered by radius (+E0).
     pub contact: [f32; 3],
     /// Wheel angular speed (wheel+104).
@@ -556,6 +558,7 @@ impl CarInput {
             contact[1] -= f(o + 0xe0);
             WheelInput {
                 token: b[(o + 0xc0) / 4],
+                rim: byte(0x22e0 + i) != 0,
                 contact,
                 spin: f(o + 0x104),
                 load: f(o + 0x138),
@@ -660,6 +663,8 @@ pub struct Library {
     choices: Vec<[Option<usize>; 4]>,
     /// Token - 1 -> kickup index.
     surfaces: Vec<Option<usize>>,
+    /// Whether each surface has `sparks hardness` above 0.
+    hard: Vec<bool>,
     pub tuning: Tuning,
     textures: Vec<String>,
     atlases: Vec<(u32, u32)>,
@@ -706,7 +711,12 @@ impl Library {
             }
             choices.push(choice);
         }
-        let surfaces = parse_surface_particles(&read_xml(&root.join("surface_materials.xml"))?)
+        let particles = parse_surface_particles(&read_xml(&root.join("surface_materials.xml"))?);
+        let rules = crate::contact_effects::Materials::load(root).map_err(|e| e.to_string())?;
+        let hard = (particles.iter())
+            .map(|(_, name)| name.as_deref().and_then(|n| rules.named(n)).is_some_and(|m| m.hardness > 0.))
+            .collect();
+        let surfaces = particles
             .iter()
             .map(|(_, particle)| {
                 let i = kickups
@@ -766,6 +776,7 @@ impl Library {
             kickups,
             choices,
             surfaces,
+            hard,
             tuning,
             textures,
             atlases,
@@ -798,6 +809,11 @@ impl Library {
             (c + 1) as f32 * w,
             (r + 1) as f32 * h,
         ]
+    }
+    /// Whether a flat wheel's rim sparks on this surface.
+    pub fn sparks(&self, token: u32) -> bool {
+        let index = (token as usize).checked_sub(1);
+        index.and_then(|i| self.hard.get(i)).is_some_and(|&hard| hard)
     }
     /// Kickup index of a surface token.
     pub fn kickup(&self, token: u32) -> Option<usize> {
@@ -1601,7 +1617,7 @@ impl Smoke {
                 let state = &mut self.wheels[c][i];
                 state.slip = slip[i];
                 if w.token != 0 {
-                    let kickup = library.kickup(w.token);
+                    let kickup = library.kickup(w.token).filter(|_| !(w.rim && library.sparks(w.token)));
                     if kickup != state.kickup {
                         self.pfx.stop(key(i, false));
                         self.pfx.stop(key(i, true));

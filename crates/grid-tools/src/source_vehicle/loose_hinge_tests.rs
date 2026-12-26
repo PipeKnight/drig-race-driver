@@ -338,6 +338,7 @@ fn a_hanging_bumper_rides_on_the_road_calmly() {
         assert!(!car.props.as_ref().unwrap().colliding().contains(&body), "a hanging part collides");
         let axis = if car.parts.bumper_left { [0., -0.707, 0.707] } else { [0., 0.707, -0.707] };
         let (mut turns, mut fast, mut beside, mut deep) = (Vec::new(), 0f32, 0f32, 0f32);
+        let mut rides = 0;
         for _ in 0..500 {
             car.tick_with_body_geometry(Controls { throttle: 1., ..Controls::default() }, &geometry).unwrap();
             let speed = car.velocity().iter().map(|v| v * v).sum::<f32>().sqrt();
@@ -346,6 +347,20 @@ fn a_hanging_bumper_rides_on_the_road_calmly() {
                 break;
             }
             fast = fast.max(speed);
+            // Row 681: where it is kept above the road it reports its slide,
+            // to the effects as a contact and to the sounds as an impulse.
+            let props = car.props.as_ref().unwrap();
+            let words = &car.state.world.groups.bodies[body];
+            assert_eq!(words[0x40c / 4] & 0xff, props.rides.len() as u32);
+            if let [ride] = props.rides[..] {
+                rides += 1;
+                let size = |v: [f32; 3]| v.iter().map(|x| x * x).sum::<f32>().sqrt();
+                let (slide, impulse) = (size(ride.velocity), size(vec3(words, 0x240)));
+                assert_eq!((ride.car, ride.part), (0, "bumper_bm"));
+                assert!(ride.normal[1] > 0.9 && ride.road != [0; 4], "{ride:?}");
+                assert!((slide - speed).abs() < 3. + 0.2 * speed, "{slide} at {speed}");
+                assert!((impulse - slide * f32::from_bits(words[0x3f0 / 4])).abs() < 1e-3 * impulse);
+            }
             if speed > 22. {
                 let (_, angle, off) = state(&car, "bumper_bm", axis);
                 turns.push(angle);
@@ -365,6 +380,7 @@ fn a_hanging_bumper_rides_on_the_road_calmly() {
         let mean = turns.iter().sum::<f32>() / turns.len() as f32;
         eprintln!("bumper: {} ticks, {rate:.1} reversals a second, step {rms:.4}, turn {mean:.3}, beside {beside:.3}, deep {deep:.3}", steps.len());
         assert!(steps.len() > 200);
+        assert!(rides > 100, "it reports {rides} slides");
         assert!(rate < 1.5 && rms < 0.006, "it trembles");
         assert!(beside < 0.06, "it leaves its hinge");
         assert!((0.05..0.35).contains(&mean.abs()), "it does not rest on the road");

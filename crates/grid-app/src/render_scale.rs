@@ -677,7 +677,7 @@ fn auto_dynamic(height: RenderHeight) -> Option<Dynamic> {
 
 /// Window camera that shows the scaled image.
 #[derive(Component)]
-pub(crate) struct DisplayCamera;
+struct DisplayCamera;
 
 #[derive(Component)]
 struct DisplayImage;

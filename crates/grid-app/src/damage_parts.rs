@@ -73,10 +73,33 @@ fn glass_state(rest: &[Vec3; 5], moved: &[Vec3; 5], c: &Config, crack_only: bool
 
 /// Spawned car draw with its source joint (LOD prefix removed).
 #[derive(Component)]
-pub(crate) struct Joint(String);
+pub(crate) struct Joint(String, Pane);
+
+/// What of a car's glass a joint is, from its name.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Pane {
+    None,
+    /// Index into `WINDOWS`.
+    Window(usize),
+    Light,
+}
+
+impl Pane {
+    fn of(name: &str) -> Self {
+        if let Some(window) = WINDOWS.iter().position(|(w, _)| *w == name) {
+            Self::Window(window)
+        } else if name.starts_with("light_") && name.contains("glass") {
+            Self::Light
+        } else {
+            Self::None
+        }
+    }
+}
+
 impl Joint {
     pub(crate) fn new(joint: &str) -> Self {
-        Self(joint.split_once('_').map_or(joint, |(_, j)| j).to_string())
+        let name = joint.split_once('_').map_or(joint, |(_, j)| j);
+        Self(name.to_string(), Pane::of(name))
     }
 
     pub(crate) fn name(&self) -> &str {
@@ -1457,7 +1480,7 @@ fn present(
 ) {
     let _timer = grid_tools::perf::Timer::start(grid_tools::perf::Stage::DamageParts);
     // What the view draws of the player car (docs/CAMERA_VIEWS.md "Own car per view").
-    let (cameras, replay, cockpit, interiors, slots) = own;
+    let (cameras, replay, cockpit, slots) = own;
     let view = crate::camera::own_car(cameras.as_deref(), replay.as_deref(), cockpit.is_some());
     let active = cockpit.as_ref().map_or(&[][..], |c| &c.active[..]);
     let damage = &mut *damage;
@@ -1609,7 +1632,7 @@ fn present(
     let restored = damage.reset || reverted;
     if restored {
         damage.reset = false;
-        for (entity, .., mut visibility, material, original) in &mut parts {
+        for (entity, .., mut visibility, material, original, _) in &mut parts {
             *visibility = Visibility::Inherited;
             if let (Some(original), Some(mut material)) = (original, material) {
                 material.0 = original.0.clone();
@@ -1653,6 +1676,16 @@ fn present(
         .enumerate()
         .map(|(car, r)| driving.shown_pose(car).unwrap_or_else(|| Mat4::from_cols_array(&r.pose())))
         .collect();
+    // Most cars have every part in its place: their draws need no look at the parts.
+    let whole: Vec<bool> = damage
+        .cars
+        .iter()
+        .enumerate()
+        .map(|(index, car)| match replayed.and_then(|s| s.cars.get(index)) {
+            Some(shown) => shown.parts.is_empty(),
+            None => car.parts.values().all(|p| p.state == State::Attached),
+        })
+        .collect();
     let mut world_placed = Vec::new();
     for (
         entity,
@@ -1664,6 +1697,7 @@ fn present(
         mut visibility,
         material,
         original,
+        interior,
     ) in &mut parts
     {
         let (index, rest) = match (moving, opponent) {
@@ -1679,11 +1713,11 @@ fn present(
             &damage.models[m].config,
             damage.models[m].layout.as_ref().unwrap(),
         );
-        let interior = interiors.contains(entity);
         let name = followed(interior, joint.0.as_str());
         let alpha = driving.shown.alpha;
         let replayed_car = replayed.and_then(|s| s.cars.get(index));
-        let own = drawn(car, replayed_car, name, alpha);
+        let whole = whole[index];
+        let own = if whole { None } else { drawn(car, replayed_car, name, alpha) };
         // Its wing mirror is off: the cockpit mirror glass keeps its frame.
         let lost_housing = name != joint.0 && own.is_some_and(|(state, ..)| state == State::Detached);
         // The nearest of the part and its parents (9D6340: a door's window and
@@ -1692,7 +1726,7 @@ fn present(
         let off = |part: &str| {
             drawn(car, replayed_car, part, alpha).is_some_and(|(state, ..)| state != State::Attached)
         };
-        let carrier = config.carrier(name, off).filter(|_| !lost_housing);
+        let carrier = if whole || lost_housing { None } else { config.carrier(name, off) };
         let model = carrier.and_then(|part| match drawn(car, replayed_car, part, alpha)? {
             (State::Detached, _, world) => {
                 if world.is_some() {
@@ -1709,8 +1743,8 @@ fn present(
         if let Some(model) = model {
             *transform = Transform::from_matrix(model * rest);
         }
-        let window = WINDOWS.iter().position(|(w, _)| *w == name);
-        let glass = window.map_or(Glass::Intact, |w| car.windows[w]);
+        // The mirrors a cockpit's mirror glass follows are neither window nor light.
+        let glass = if let Pane::Window(w) = joint.1 { car.windows[w] } else { Glass::Intact };
         let broken = if interior {
             cockpit_hidden(slots.get(entity).copied().unwrap_or_default(), &car.windows, lost_housing)
         } else {
@@ -1725,8 +1759,7 @@ fn present(
         if *visibility != target {
             *visibility = target;
         }
-        let light = name.contains("glass")
-            && name.starts_with("light_")
+        let light = joint.1 == Pane::Light
             && layout
                 .lights
                 .iter()
@@ -1819,7 +1852,6 @@ type OwnCarView<'w, 's> = (
     Option<Res<'w, crate::camera::Cameras>>,
     Option<Res<'w, crate::replay::Replay>>,
     Option<Res<'w, crate::cockpit::Cockpit>>,
-    Query<'w, 's, (), With<crate::cockpit::InteriorPart>>,
     Query<'w, 's, &'static crate::cockpit::Slots>,
 );
 type PartQuery<'w, 's> = Query<
@@ -1837,6 +1869,7 @@ type PartQuery<'w, 's> = Query<
         &'static mut Visibility,
         Option<&'static mut MeshMaterial3d<StandardMaterial>>,
         Option<&'static Original>,
+        Has<crate::cockpit::InteriorPart>,
     ),
     (With<Mesh3d>, Without<Shard>, Without<crate::ViewerCamera>),
 >;
@@ -2021,6 +2054,28 @@ mod tests {
         assert_eq!(observed.0["boot"], (Vec3::splat(-1.), Vec3::ONE));
     }
 
+    /// A joint's kind of glass is what its followed name says, in and out of
+    /// the cockpit.
+    #[test]
+    fn a_joint_knows_its_glass() {
+        let old = |name: &str| {
+            (WINDOWS.iter().position(|(w, _)| *w == name), name.contains("glass") && name.starts_with("light_"))
+        };
+        let names = WINDOWS.iter().map(|(w, _)| *w).chain(PARTS.iter().copied());
+        for name in names.chain(["light_glass_fl", "light_pod_fl", "glass_light", "reflection_l", "reflection_r", "main_body"]) {
+            let joint = Joint::new(&format!("x0_{name}"));
+            assert_eq!(joint.0, name);
+            for interior in [false, true] {
+                let (window, light) = old(followed(interior, name));
+                let new = match joint.1 {
+                    Pane::Window(w) => (Some(w), false),
+                    Pane::Light => (None, true),
+                    Pane::None => (None, false),
+                };
+                assert_eq!(new, (window, light), "{name}");
+            }
+        }
+    }
 
     fn config() -> Config {
         Config {

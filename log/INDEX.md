@@ -8,6 +8,13 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1857](F1857.md) | 2026-12-26 | Flat cameras get no 3D meshes and no sun shadow lists |
+| [F1856](F1856.md) | 2026-12-25 | Every menu and heading in the original's letters; questions and value rows as the original has them |
+| [F1855](F1855.md) | 2026-12-25 | Particles of every contact of a car, and of a flat wheel's rim |
+| [F1854](F1854.md) | 2026-12-25 | Touge car sounds and scraping parts |
+| [F1853](F1853.md) | 2026-12-25 | A loose piece that slides under an open kerb is lifted onto it |
+| [F1852](F1852.md) | 2026-12-25 | The player's car has the original's rounded nine-piece hull while no other car is near |
+| [F1851](F1851.md) | 2026-12-26 | Whole cars skip the look at their parts |
 | [F1850](F1850.md) | 2026-12-25 | Push gates on the helper machine run Clippy |
 | [F1849](F1849.md) | 2026-12-25 | People in the garages |
 | [F1848](F1848.md) | 2026-12-25 | Spectators' cards written straight into vertex bytes |

@@ -238,17 +238,11 @@ struct Glyph {
 pub(crate) struct Font {
     glyphs: HashMap<char, Glyph>,
     ascender: f32,
-    descender: f32,
     /// The advance of a space the font lacks.
     space: f32,
 }
 
 impl Font {
-    /// The height of the line, from the lowest to the highest letter, in em.
-    pub(crate) fn line_height(&self) -> f32 {
-        self.ascender - self.descender
-    }
-
     pub(crate) fn with_space(mut self, space: f32) -> Self {
         self.space = space;
         self
@@ -281,7 +275,7 @@ pub(crate) fn font(f: osd::Font) -> Font {
     Font {
         glyphs,
         ascender: f.ascender,
-        descender: f.descender, space: MISSING,
+        space: MISSING,
     }
 }
 
@@ -423,11 +417,16 @@ fn links(nodes: &[osd::Node], span: impl Fn(&str) -> Option<[f32; 2]>) -> Vec<Li
 }
 
 /// Glyph meshes of `text` in a front-end text node (`FETEXTLAYOUT`,
-/// docs/RACE_HUD.md §6.7): glyphs `height` from the font's descender to its
-/// ascender [I], `tracking` em apart [I], the case applied [D enum], and the
-/// line aligned in the node's bounds by `h_align` / `v_align` [D enums;
-/// I: against the bounds]. `clampuniform` scales oversized lines on both
-/// axes; `clampwidth` keeps the baseline and height of neighboring cells.
+/// docs/RACE_HUD.md §6.7), as the original builds them [D 0x4A31C0]: an em is
+/// `height` units, `tracking` a length in units, and the line stands with its
+/// baseline on the lower edge of the box, hangs with its ascender from the
+/// upper one, or is centred between them. A solid glyph is `depth` units per
+/// em thick, and its back, not its face, stands on the node's plane.
+/// `clampuniform` scales oversized lines on every axis; `clampwidth` keeps the
+/// baseline and height of neighboring cells.
+///
+/// Every screen with the original's texts goes through here, so a size, a
+/// depth or a place cannot differ between them.
 pub(crate) fn text_mesh(font: &Font, text: &str, t: &osd::TextLayout, bounds: &[f32; 6]) -> osd::Mesh {
     let (chars, em, pen, _, scale_x) = line(font, text, t, bounds);
     // A text box with no y extent but a z extent lies in the node's x-z
@@ -439,7 +438,8 @@ pub(crate) fn text_mesh(font: &Font, text: &str, t: &osd::TextLayout, bounds: &[
     let flat = y1 - y0 <= 1e-4 && z1 - z0 > 1e-4;
     let (y0, y1) = if flat { (-z1, -z0) } else { (y0, y1) };
     let baseline = stand(font, em, t.v_align, y0, y1);
-    let mut m = glyphs(font, &chars, em, t.tracking, pen, baseline);
+    let mut m = glyphs(font, &chars, em, t.tracking / t.height.max(1e-3), pen, baseline);
+    solidify(&mut m, depth_scale(t), t.depth > 0.);
     if scale_x < 1. {
         for p in &mut m.positions {
             p[0] = pen + (p[0] - pen) * scale_x;
@@ -463,13 +463,43 @@ pub(crate) fn text_span(font: &Font, text: &str, t: &osd::TextLayout, bounds: &[
     [pen, pen + width]
 }
 
-/// The height of the baseline in a box from `y0` to `y1`.
+/// The height of the baseline in a box from `y0` to `y1` [D 0xA89600,
+/// 0xA889A0: a line reaches from its baseline to its ascender].
 fn stand(font: &Font, em: f32, v_align: u32, y0: f32, y1: f32) -> f32 {
     match v_align {
         0 => y1 - font.ascender * em,
-        1 => y0 - font.descender * em,
-        _ => (y0 + y1) / 2. - (font.ascender + font.descender) * em / 2.,
+        1 => y0,
+        _ => (y0 + y1 - font.ascender * em) / 2.,
     }
+}
+
+/// How much deeper than high an em of `t` is [D 0x4A31C0: the glyph's z takes
+/// `depth`, or stays one unit without it].
+fn depth_scale(t: &osd::TextLayout) -> f32 {
+    if t.depth > 0. { t.depth / t.height.max(1e-3) } else { 1. / t.height.max(1e-3) }
+}
+
+/// Gives the letters of `m` their depth and moves them forward by it, so that
+/// their backs stand on the node's plane [D 0x4B1C40]; a text without a depth
+/// is not moved.
+fn solidify(m: &mut osd::Mesh, deeper: f32, moved: bool) {
+    let back = if moved { m.positions.iter().fold(0f32, |z, p| z.min(p[2])) } else { 0. };
+    for p in &mut m.positions {
+        p[2] = (p[2] - back) * deeper;
+    }
+    for n in &mut m.normals {
+        *n = Vec3::new(n[0], n[1], n[2] / deeper).normalize_or_zero().to_array();
+    }
+}
+
+/// How far the face of a fitted line stands before the node's plane.
+pub(crate) fn text_face(font: &Font, text: &str, t: &osd::TextLayout, bounds: &[f32; 6]) -> f32 {
+    if t.depth <= 0. {
+        return 0.;
+    }
+    let (chars, em, ..) = line(font, text, t, bounds);
+    let thick = |c: &char| font.glyphs.get(c).map_or(0., |g| -g.mesh.positions.iter().fold(0f32, |z, p| z.min(p[2])));
+    chars.iter().map(thick).fold(0., f32::max) * em * depth_scale(t)
 }
 
 /// The height of the baseline of [`text_mesh`]'s upright text, and its em
@@ -488,7 +518,7 @@ fn line(font: &Font, text: &str, t: &osd::TextLayout, bounds: &[f32; 6]) -> (Vec
         _ => text.to_owned(),
     };
     let chars: Vec<char> = text.chars().collect();
-    let mut em = t.height.max(1e-3) / (font.ascender - font.descender).max(0.1);
+    let mut em = t.height.max(1e-3);
     let mut width = chars
         .iter()
         .enumerate()
@@ -499,7 +529,7 @@ fn line(font: &Font, text: &str, t: &osd::TextLayout, bounds: &[f32; 6]) -> (Vec
         })
         .sum::<f32>()
         * em
-        + t.tracking * em * chars.len().saturating_sub(1) as f32;
+        + t.tracking * chars.len().saturating_sub(1) as f32;
     let [x0, _, _, x1, _, _] = *bounds;
     let available = x1 - x0;
     let mut scale_x = 1.;
@@ -1611,6 +1641,41 @@ mod tests {
         }
         assert!(flat.positions.iter().all(|p| (-10. ..=0.).contains(&p[2])));
         assert!(flat.normals.iter().all(|n| *n == [0., 1., -0.] || *n == [0., 1., 0.]));
+    }
+
+    /// [D 0x4A31C0, 0xA88C70, 0xA89600]: `height` is the em, not the line;
+    /// tracking is a length; the baseline is the box's lower edge; the letter's
+    /// back stands on the plane, its face `depth` times its thickness before it.
+    #[test]
+    fn a_front_end_text_has_the_original_s_size_place_and_depth() {
+        let mut f = sample();
+        for p in &mut f.glyphs.get_mut(&'0').unwrap().mesh.positions {
+            p[2] = if p[0] > 0.1 { 0. } else { -0.27 };
+        }
+        let t = osd::TextLayout {
+            font: String::new(),
+            height: 7.,
+            depth: 10.,
+            h_align: 0,
+            v_align: 1,
+            wrapping: 0,
+            line_spacing: 0.,
+            tracking: 0.1,
+            case: 0,
+        };
+        let bounds = [0., 2., 0., 56., 6., 0.];
+        assert_eq!(text_baseline(&f, "00", &t, &bounds), (2., 7.));
+        let [from, to] = text_span(&f, "00", &t, &bounds);
+        assert!((to - from - (2. * 0.5 * 7. + 0.1)).abs() < 1e-4, "{from} {to}");
+        let range = |t: &osd::TextLayout| {
+            let m = text_mesh(&f, "0", t, &bounds);
+            m.positions.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p[2]), b.max(p[2])))
+        };
+        let (back, face) = range(&t);
+        assert!(back.abs() < 1e-4 && (face - 2.7).abs() < 1e-4, "{back} {face}");
+        assert!((text_face(&f, "0", &t, &bounds) - face).abs() < 1e-4);
+        let (back, face) = range(&osd::TextLayout { depth: 0., ..t });
+        assert!((back + 0.27).abs() < 1e-4 && face.abs() < 1e-4, "{back} {face}");
     }
 
     #[test]

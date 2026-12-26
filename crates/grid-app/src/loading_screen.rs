@@ -198,6 +198,7 @@ pub(crate) fn app(args: &[String], career: Option<CareerLoad>) -> Result<App, Bo
     ));
     crate::hud_sound::install_loading_screen(&mut app, &root, crate::pause_menu::initial_options(&profile, None).effects);
     crate::ui_font::install(&mut app);
+    crate::front_font::install_plain(&mut app, &root);
     app.insert_resource(ClearColor(Color::srgb(0.055, 0.07, 0.095)))
         .insert_resource(Text2Show(text))
         .add_systems(Startup, spawn)

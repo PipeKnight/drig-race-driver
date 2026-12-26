@@ -220,7 +220,7 @@ impl Design {
         let materials = self.materials.into_iter().map(|(id, PanelMaterial { values, dirt, pattern })| {
             let handle = world.resource_mut::<Assets<fe3d::Fe3dMaterial>>().add(fe3d::Fe3dMaterial {
                 cull_back_faces: false,
-                solid: false,
+                solid: true,
                 sort_bias: 0.,
                 reflection: reflection.clone(),
                 values,

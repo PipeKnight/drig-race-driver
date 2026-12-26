@@ -171,12 +171,15 @@ fn mount(
 
 struct Text {
     mesh: Mesh,
+    /// Solid letters, not a plate or a picture.
+    solid: bool,
     shape: Mat4,
     material: usize,
     button: Option<usize>,
     focus_parent: Option<Mat4>,
     translations: Vec<(usize, Mat4)>,
     race_row: Option<RowPiece>,
+    info: Option<InfoPiece>,
     card: Option<CardPiece>,
     #[cfg(test)]
     title: bool,
@@ -216,6 +219,29 @@ struct RowPiece {
     material: Option<RowMaterial>,
     bounds: [f32; 6],
     text: Option<(osd::TextLayout, bool)>,
+}
+
+/// The two texts of the line under Race Options (`race_options_info`,
+/// "Flashbacks available: 4"): the words, then the number. The original packs
+/// them from the right (`stacker_right=text`), so the words end as far before
+/// the number as their boxes stand apart. The line itself is in two stackers:
+/// `stacker_top=options` has it under the last row the page shows, and in
+/// `stacker_right=info_stack` it takes the place of the hidden "reputation"
+/// text beside it.
+#[derive(Clone)]
+struct InfoPiece {
+    number: bool,
+    layout: osd::TextLayout,
+    bounds: [f32; 6],
+    /// Where the node stands in the line.
+    x: f32,
+    /// From the line's place in the file to the right end of its stacker.
+    aside: f32,
+}
+
+/// How far the words move to end right before the number.
+fn close_info(words: (f32, f32), number: (f32, f32), apart: f32) -> f32 {
+    number.0 - apart.max(0.) - words.1
 }
 
 #[derive(Clone)]
@@ -427,7 +453,30 @@ struct Screen {
     selection: usize,
     texts: Vec<Text>,
     race_items: Vec<String>,
+    /// Where the page's data has each row, from the top.
+    row_slots: Vec<(String, Vec3)>,
     race_rows: Vec<RaceDayRow>,
+}
+
+/// How far a row moves so that the rows a page shows stand without gaps: the
+/// original's rows are in a stacker, which gives hidden ones no room.
+fn closed_up(slots: &[(String, Vec3)], shown: &[&str], item: &str) -> Vec3 {
+    let mut places: Vec<Vec3> = Vec::new();
+    let mut taken: Vec<Vec3> = Vec::new();
+    for (name, at) in slots {
+        // Rows that stand in for one another have the same place.
+        let new = |list: &[Vec3]| list.last().is_none_or(|last| (last.y - at.y).abs() > 0.1);
+        if new(&places) {
+            places.push(*at);
+        }
+        if shown.contains(&name.as_str()) && new(&taken) {
+            taken.push(*at);
+        }
+        if name == item {
+            return if taken.is_empty() { Vec3::ZERO } else { places[taken.len() - 1] - *at };
+        }
+    }
+    Vec3::ZERO
 }
 
 struct Prepared {
@@ -536,7 +585,21 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
             let race_row = race_day.then(|| row_piece(&scenes, &placed, index, &motions, material)).flatten();
             let preview = (id == RACE_DAY_SELECT)
                 .then(|| preview::preview_piece(&scenes, &placed, index)).flatten();
-            if race_day && race_row.is_none() && preview.is_none() && name != Some("title") {
+            let info = (id == RACE_DAY_OPTIONS).then(|| {
+                let number = match name? {
+                    "info_title" => false,
+                    "info_content" => true,
+                    _ => return None,
+                };
+                let placed_at = |i: usize| &scenes[placed[i].scene].nodes[placed[i].node];
+                let line = std::iter::successors(p.parent, |&i| placed[i].parent)
+                    .find(|&i| placed_at(i).name() == "object/race_options_info=flashbacks")?;
+                let end = (0..placed.len()).filter(|&i| placed[i].parent == placed[line].parent)
+                    .map(|i| placed_at(i).local[12]).fold(f32::MIN, f32::max);
+                let aside = end - placed_at(line).local[12];
+                Some(InfoPiece { number, layout: node.text.clone()?, bounds: node.bounds, x: node.local[12], aside })
+            }).flatten();
+            if race_day && race_row.is_none() && preview.is_none() && info.is_none() && name != Some("title") {
                 continue;
             }
             let button = if race_day { None } else { p
@@ -557,7 +620,7 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
                 let item = button.map_or(name, |index| &definition.buttons[index].item);
                 definition.labels.get(&(item.to_owned(), name.to_owned()))
             });
-            if race_row.is_none() && label.is_none() && preview.is_none() {
+            if race_row.is_none() && label.is_none() && preview.is_none() && info.is_none() {
                 continue;
             }
             title_bound |= name == Some("title") && label.is_some();
@@ -622,6 +685,7 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
             };
             texts.push(Text {
                 mesh,
+                solid: node.text.is_some(),
                 shape: Mat4::from_cols_array(&p.world),
                 material: material_index,
                 button,
@@ -629,6 +693,7 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
                     .map(|parent| Mat4::from_cols_array(&placed[parent].world)),
                 translations,
                 race_row,
+                info,
                 card: match preview {
                     Some(PreviewPiece::PersonalBest) => node.text.clone()
                         .map(|layout| CardPiece::PersonalBest(layout, node.bounds)),
@@ -652,6 +717,12 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
             let (_, value) = piece.text.as_ref()?;
             (!value).then(|| piece.item.clone())
         }).collect();
+        let mut row_slots: Vec<(String, Vec3)> = texts.iter().filter_map(|text| {
+            let piece = text.race_row.as_ref()?;
+            piece.text.as_ref().is_some_and(|(_, value)| !value)
+                .then(|| (piece.item.clone(), text.shape.w_axis.truncate()))
+        }).collect();
+        row_slots.sort_by(|a, b| b.1.y.total_cmp(&a.1.y));
         screens.push(Screen {
             id,
             zone,
@@ -667,6 +738,7 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
             selection: 0,
             texts,
             race_items,
+            row_slots,
             race_rows: Vec::new(),
         });
     }
@@ -724,6 +796,7 @@ struct Label {
     material_focus: Option<FocusCue>,
     translations: Vec<(usize, Mat4)>,
     race_row: Option<RowPiece>,
+    info: Option<InfoPiece>,
     best_layout: Option<(osd::TextLayout, [f32; 6])>,
     last_text: String,
     car_picture: bool,
@@ -736,6 +809,9 @@ pub(crate) struct GarageHit(pub(crate) usize);
 
 #[derive(Resource)]
 pub(crate) struct Menu {
+    /// The words and the number of the line under Race Options, and its text.
+    info_pieces: Vec<InfoPiece>,
+    info_line: Option<[String; 2]>,
     screens: Vec<Screen>,
     active: Option<&'static str>,
     entered: f32,
@@ -747,6 +823,8 @@ pub(crate) struct Menu {
     fonts: HashMap<String, osd_scene::Font>,
     preview: Option<RaceDayPreview>,
     pub(crate) visible: bool,
+    /// Under a question: the words stay, and none is chosen [M].
+    pub(crate) asleep: bool,
     /// Another screen covers the words (text_layers.rs); when it closes they
     /// come in as on the original's way back.
     returning: bool,
@@ -767,6 +845,14 @@ impl Menu {
     pub(crate) fn has_race_day_row(&self, page: &str, item: &str) -> bool {
         self.screens.iter().find(|screen| screen.id == page)
             .is_some_and(|screen| screen.race_items.iter().any(|candidate| candidate == item))
+    }
+
+    pub(crate) fn has_info_line(&self) -> bool {
+        self.info_pieces.len() == 2
+    }
+
+    pub(crate) fn bind_info_line(&mut self, line: Option<[String; 2]>) {
+        self.info_line = line;
     }
 
     pub(crate) fn bind_preview(&mut self, preview: RaceDayPreview) {
@@ -840,6 +926,8 @@ pub(crate) fn install(
     let route_grid = pictures.image(preview::ROUTE_GRID)
         .map(|image| world.resource_mut::<Assets<Image>>().add(image));
     let mut preview_bank = preview::Bank::new(pictures);
+    let mut info_pieces: Vec<InfoPiece> = screens.iter().flat_map(|s| &s.texts).filter_map(|t| t.info.clone()).collect();
+    info_pieces.sort_by_key(|piece| piece.number);
     for screen in &mut screens {
         for text in screen.texts.drain(..) {
             let material = &materials[text.material];
@@ -852,7 +940,7 @@ pub(crate) fn install(
             };
             let mut render_material = fe3d::Fe3dMaterial {
                 cull_back_faces: text.race_row.as_ref().is_some_and(|piece| piece.backplate),
-                solid: false,
+                solid: text.solid,
                 // The card's text is a foreground layer. Centre depth varies
                 // with the camera angle and can put the opaque map over it.
                 sort_bias: match &text.card {
@@ -884,6 +972,7 @@ pub(crate) fn install(
                 material_focus: None,
                 translations: text.translations,
                 race_row: text.race_row,
+                info: text.info,
                 last_text: String::new(),
                 car_picture: matches!(text.card, Some(CardPiece::CarImage)),
             };
@@ -917,6 +1006,8 @@ pub(crate) fn install(
         }
     }
     app.insert_resource(Menu {
+        info_pieces,
+        info_line: None,
         screens,
         active: None,
         entered: 0.,
@@ -927,6 +1018,7 @@ pub(crate) fn install(
         motions,
         fonts,
         visible: true,
+        asleep: false,
         preview: None,
         returning: false,
     })
@@ -1062,6 +1154,10 @@ fn draw(
             label.material_focus = None;
             continue;
         }
+        if label.info.is_some() && (menu.info_line.is_none() || !menu.has_info_line()) {
+            *shown = Visibility::Hidden;
+            continue;
+        }
         if label.car_picture && materials.get(&material.0).is_none_or(|m| m.diffuse == Handle::default()) {
             *shown = Visibility::Hidden;
             continue;
@@ -1076,7 +1172,7 @@ fn draw(
                 components[2].sample(page_frame),
             ))
         }).sum();
-        let selected_page = active_screen == Some(label.screen);
+        let selected_page = active_screen == Some(label.screen) && !menu.asleep;
         let main_frame = label.focus_parent.map(|parent| {
             let selected = selected_page && label.button == Some(screen.selection);
             let frame = menu.focus.frame(&mut label.focus, selected, now);
@@ -1088,7 +1184,28 @@ fn draw(
         let mut material = materials.get_mut(&material.0);
         let mut dynamic_text = label.best_layout.as_ref().zip(menu.preview.as_ref())
             .map(|((layout, bounds), preview)| (layout, &preview.personal_best, bounds));
+        if let Some((piece, line)) = label.info.as_ref().zip(menu.info_line.as_ref()) {
+            if let [words, number] = &menu.info_pieces[..] {
+                let span = |p: &InfoPiece, text: &str| {
+                    let [from, to] = osd_scene::text_span(&menu.fonts[&p.layout.font], text, &p.layout, &p.bounds);
+                    (p.x + from, p.x + to)
+                };
+                let apart = number.x + number.bounds[0] - words.x - words.bounds[3];
+                let number_at = span(number, &line[1]);
+                // The number ends where its box does.
+                let end = number.x + number.bounds[3] - number_at.1;
+                let words_by = if piece.number { 0. } else { close_info(span(words, &line[0]), number_at, apart) };
+                shape *= Mat4::from_translation(Vec3::X * (piece.aside + end + words_by));
+            }
+            let rows: Vec<&str> = screen.race_rows.iter().map(|row| row.item).collect();
+            if let Some((last, _)) = screen.row_slots.last() {
+                shape = Mat4::from_translation(closed_up(&screen.row_slots, &rows, last)) * shape;
+            }
+            dynamic_text = Some((&piece.layout, &line[usize::from(piece.number)], &piece.bounds));
+        }
         if let Some((piece, row)) = row {
+            let shown_rows: Vec<&str> = screen.race_rows.iter().map(|row| row.item).collect();
+            shape = Mat4::from_translation(closed_up(&screen.row_slots, &shown_rows, &piece.item)) * shape;
             let motion = &menu.motions[piece.motion];
             let default = motion.animation.default_frame;
             let selected = selected_page && row.selected;
@@ -1207,10 +1324,35 @@ mod tests {
                     RACE_DAY_OPTIONS => &["difficulty", "gridpos", "driveraids", "race"],
                     _ => &["traction", "gearbox", "brake", "steering"],
                 };
+                // The rows the page shows stand one pitch apart (Race Options
+                // had a gap for the two rows it never has).
+                let ys: Vec<f32> = items.iter().map(|item| {
+                    let slot = screen.row_slots.iter().find(|(name, _)| name == item).unwrap().1;
+                    (slot + closed_up(&screen.row_slots, items, item)).y
+                }).collect();
+                let steps: Vec<f32> = ys.windows(2).map(|y| y[0] - y[1]).collect();
+                // Race Day's rows have mounts of their own: no slots, no gap.
+                let mounted = screen.row_slots.iter().all(|(_, at)| at.y == screen.row_slots[0].1.y);
+                assert_eq!(mounted, id == RACE_DAY_SELECT, "{id}: {:?}", screen.row_slots);
+                assert!(steps.iter().all(|s| mounted && *s == 0. || *s > 0. && (s / steps[0] - 1.).abs() < 0.05), "{id}: {steps:?}");
                 for item in items {
                     assert!(screen.race_items.iter().any(|name| name == item), "{id}: {item}");
                     assert!(screen.texts.iter().any(|text| text.race_row.as_ref()
                         .is_some_and(|piece| piece.item == *item && piece.backplate)), "{id}: {item}");
+                }
+                let info = screen.texts.iter().filter_map(|text| text.info.as_ref()).map(|i| i.number).collect::<HashSet<_>>();
+                assert_eq!(info.len(), if id == RACE_DAY_OPTIONS { 2 } else { 0 }, "{id}: flashback line");
+                if id == RACE_DAY_OPTIONS {
+                    // [M] In the original's picture the number ends at the
+                    // rows' right edge, a little over one row below the last.
+                    let (at, number) = screen.texts.iter().find_map(|text| Some((text.shape, text.info.as_ref().filter(|i| i.number)?))).unwrap();
+                    let end = at.transform_point3(Vec3::new(number.bounds[3] + number.aside, 0., 0.));
+                    let plate = screen.texts.iter().filter_map(|text| Some((text.shape, text.race_row.as_ref().filter(|piece| piece.item == "race" && piece.backplate)?)))
+                        .map(|(at, piece)| at.transform_point3(Vec3::new(piece.bounds[3], 0., 0.)).x).fold(f32::MIN, f32::max);
+                    let last = screen.row_slots.last().unwrap();
+                    assert_eq!(last.0, "race");
+                    let below = (last.1.y - end.y) / steps[0];
+                    assert!((end.x - plate).abs() < 1.5 && (0.8..1.6).contains(&below), "room {room}: ends at {} beside {plate}, {below} rows below", end.x);
                 }
                 if id == RACE_DAY_SELECT {
                     for personal in [true, false] {
@@ -1248,6 +1390,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_flashback_words_end_right_before_the_number() {
+        // Words from -30 to -12, the number from -4 to -3, 2 units between.
+        assert_eq!(close_info((-30., -12.), (-4., -3.), 2.), 6.);
+        assert_eq!(close_info((-30., -12.), (-4., -3.), -1.), 8., "boxes that overlap leave no room");
+    }
+
+    #[test]
+    fn hidden_rows_leave_no_gap() {
+        let slots: Vec<(String, Vec3)> = [("a", 9.), ("b", 6.), ("b2", 6.), ("c", 3.), ("d", 0.)]
+            .map(|(name, y)| (name.to_owned(), Vec3::new(0., y, 0.))).into();
+        let y = |shown: &[&str], item: &str| closed_up(&slots, shown, item).y;
+        assert_eq!((y(&["a", "b", "c", "d"], "d"), y(&["a", "d"], "d"), y(&["a", "b2", "d"], "d")), (0., 6., 3.));
+        assert_eq!((y(&["c", "d"], "c"), y(&["a", "b2", "d"], "b2")), (6., 0.));
+    }
+
     /// The 3D words of the main menu are gone in the frame another screen
     /// opens over them, without their way out, and back when it closes.
     fn words_leave_and_return(install: &Path, room: &str, menu: Menu) {
@@ -1263,7 +1421,7 @@ mod tests {
         for screen in ["g_main", "career_menu"] {
             let label = Label {
                 screen, shape: Mat4::IDENTITY, button: None, focus_parent: None, focus: None,
-                material_focus: None, translations: Vec::new(), race_row: None, best_layout: None,
+                material_focus: None, translations: Vec::new(), race_row: None, info: None, best_layout: None,
                 last_text: String::new(), car_picture: false, main_hit: None,
             };
             app.world_mut().spawn((
@@ -1341,10 +1499,12 @@ mod tests {
             }
             assert!(main.mount.w_axis.distance(career.mount.w_axis) > 0.5);
             let mut menu = Menu {
+                info_pieces: Vec::new(),
+                info_line: None,
                 screens: prepared.screens, focus: prepared.focus,
                 motions: prepared.motions, fonts: prepared.fonts,
                 preview: None,
-                active: None, entered: 0., outgoing: None, visible: true,
+                active: None, entered: 0., outgoing: None, visible: true, asleep: false,
                 requested_page: None, backwards: false, returning: false,
             };
             assert_eq!(menu.press_main(1), None);

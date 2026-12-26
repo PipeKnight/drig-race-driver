@@ -1397,6 +1397,7 @@ impl Runtime {
                         geometry,
                         body: 0,
                         token: 1,
+                        part: 0,
                     }],
                     DELTA,
                 )?;
@@ -1442,7 +1443,7 @@ impl Runtime {
                 self.state.car.owner.physical = self.state.world.groups.bodies[0];
             }
         }
-        if let Some(props) = &self.props {
+        if let Some(props) = &mut self.props {
             let groups = &mut self.state.world.groups;
             props.rest_on_road(&mut groups.bodies, &mut groups.joints, 0, |a, b| self.track.cut(a, b))?;
         }
@@ -2118,11 +2119,7 @@ impl Runtime {
                 &self.track,
                 &self.surfaces,
                 bodies,
-                &[crate::dynamic_props::CarHull {
-                    geometry,
-                    body: 0,
-                    token: 1,
-                }],
+                &crate::dynamic_props::CarHull::parts(geometry, 0, 1).collect::<Vec<_>>(),
                 geometry.query(),
                 remaining - out.len(),
                 true,

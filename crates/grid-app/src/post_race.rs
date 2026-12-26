@@ -1893,7 +1893,10 @@ impl PostRace {
         match self.stage {
             Stage::Confirm(confirm, _) => {
                 let (title, question) = confirm.strings(self.variant);
-                Some(Page::yes_no(l(title), l(question), self.answer, labels))
+                // The board stays under its question, as in the original.
+                let over = matches!(self.stage, Stage::Confirm(_, Return::Results | Return::Scoreboard));
+                let page = Page::yes_no(l(title), l(question), self.answer, labels);
+                Some(Page { over: over.then_some(crate::text_layers::TextLayer::Results), ..page })
             }
             Stage::Wreck => {
                 let (title, text) = match self.variant {
@@ -1905,6 +1908,8 @@ impl PostRace {
                 let question = format!("{}\n{}", l("terminal_damage_screen_info_box_header"), l(text));
                 let pills = self.wreck_pills().iter().map(|(_, id)| l(id));
                 let mut page = Page::question(l(title), question, pills, self.cursor, labels);
+                // The original has plates here, not metal entries.
+                page.popup = false;
                 // The wreck cannot be left without a choice.
                 page.prompts.truncate(1);
                 Some(page)
@@ -1973,7 +1978,6 @@ impl PostRace {
                     format!("{}\n{drifts}", points(b.total))
                 });
                 view.stat = self.stat_page(rows, labels, board.as_ref());
-                view.pills = format!("Enter/A: {}", l("post_race_stats_buttontext_continue"));
             }
             Stage::Scoreboard => {
                 view.title = l("drift_scoreboard_screen_title");
@@ -2041,7 +2045,6 @@ impl PostRace {
                     ));
                 }
                 view.body = body;
-                view.pills = format!("Enter/A: {}", l("post_race_stats_buttontext_continue"));
                 view.stat = self.stat_page(rows, labels, None);
             }
             Stage::Results => {
@@ -2180,8 +2183,29 @@ type Events<'w> = (
     Option<Res<'w, DriverRoster>>,
 );
 
-fn present_page(post: Res<PostRace>, labels: Res<Labels>, actions: Option<Res<Actions>>, mut painter: Painter) {
-    painter.show(Owner::Page, post.page(&labels), actions.map(|a| a.menu_device()).unwrap_or_default());
+fn present_page(
+    post: Res<PostRace>,
+    replay: Option<Res<crate::replay::Replay>>,
+    labels: Res<Labels>,
+    actions: Option<Res<Actions>>,
+    mut painter: Painter,
+) {
+    // The bars, strips and button hint around the board [M]; the statistics
+    // before it have a hint text of their own [D].
+    let hint = match post.stage {
+        Stage::Results => Some("default_buttontext_continue"),
+        Stage::Stats => Some("post_race_stats_buttontext_continue"),
+        _ => None,
+    }
+    .filter(|_| !replay.is_some_and(|replay| replay.owns_input()));
+    let frame = |hint| Page {
+        prompts: vec![crate::menu_panel::Prompt::new(crate::menu_panel::Key::Select, labels.get(hint))],
+        foot: true,
+        over: Some(crate::text_layers::TextLayer::Results),
+        ..Page::default()
+    };
+    let page = post.page(&labels).or_else(|| hint.map(frame));
+    painter.show(Owner::Page, page, actions.map(|a| a.menu_device()).unwrap_or_default());
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -2211,7 +2235,14 @@ fn present(
     let scoreboard = post.stage == Stage::Scoreboard;
     let stats = post.stage == Stage::Stats;
     let art_stage = results || scoreboard || stats;
-    if !art_stage
+    // Under its question the board stays, without its buttons.
+    if matches!(post.stage, Stage::Confirm(_, Return::Results | Return::Scoreboard))
+        && let Some(board) = art.as_mut().filter(|a| a.board.as_ref().is_some_and(|b| !b.view.buttons.is_empty()))
+    {
+        board.board.as_mut().unwrap().view.buttons.clear();
+    }
+    let asked = matches!(post.stage, Stage::Confirm(_, Return::Results | Return::Scoreboard));
+    if !art_stage && !asked
         && let Some(art) = art.as_mut().filter(|a| a.board.is_some())
     {
         art.board = None;

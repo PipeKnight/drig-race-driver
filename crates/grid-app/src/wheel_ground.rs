@@ -14,6 +14,8 @@ pub(crate) struct Wheel {
     pub contact: bool,
     /// Four-character code of the wheel's source contact material.
     pub code: [u8; 4],
+    /// The tyre is flat (vehicle +22E0): it rolls on its rim.
+    pub rim: bool,
     /// Ground point under the wheel centre and the body-up basis used by
     /// wheel-ground motion and debris.
     pub point: Vec3,
@@ -156,6 +158,7 @@ fn compose(
         Wheel {
             contact: token != 0,
             code,
+            rim: source.effects.wheel_exclusions >> i & 1 != 0,
             point,
             normal,
             skid_base,

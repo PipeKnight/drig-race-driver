@@ -543,10 +543,40 @@ impl Track {
             None => Ok(Vec::new()),
         }
     }
-    /// The share of the way at which `start`→`end` first meets the road.
-    pub fn cut(&self, start: [f32; 4], end: [f32; 4]) -> Result<Option<f32>, grid_world::Error> {
+    /// The material code of the road under a body contact: a short ray through
+    /// `point` along `normal`, both ways.
+    pub fn code_at(&self, point: [f32; 3], normal: [f32; 3]) -> Option<[u8; 4]> {
+        let at = |s: f32| [point[0] + normal[0] * s, point[1] + normal[1] * s, point[2] + normal[2] * s, 1.];
+        [(0.25, -0.25), (-0.25, 0.25)]
+            .into_iter()
+            .find_map(|(a, b)| Some(self.cut(at(a), at(b)).ok()??.material))
+    }
+    /// The material code of the boundary sheet at a contact with it.
+    pub fn boundary_code_at(&self, point: [f32; 3]) -> Option<[u8; 4]> {
+        self.boundary.as_ref()?.code_at(point)
+    }
+    /// A road without triangles.
+    #[cfg(test)]
+    pub(crate) fn empty() -> Self {
+        Self {
+            grid: Arc::new(Grid { bounds: [0., 0., 1., 1.], active: false, tiles: Vec::new() }),
+            chunks: Arc::new(Vec::new()),
+            triangle_count: 0,
+            boundary: None,
+            props: None,
+            boundary_checked: None,
+            props_index: None,
+        }
+    }
+    /// Where `start`→`end` first meets the road: the share of the way
+    /// (`fraction`), the road's normal and its material.
+    pub fn cut(
+        &self,
+        start: [f32; 4],
+        end: [f32; 4],
+    ) -> Result<Option<grid_world::packed_shape::Hit>, grid_world::Error> {
         let hit = self.query(start, end, &mut Cache::default())?.hit;
-        Ok(hit.map(|h| h.contact.fraction))
+        Ok(hit.map(|h| h.contact))
     }
     pub fn query(
         &self,

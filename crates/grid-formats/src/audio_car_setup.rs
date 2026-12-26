@@ -155,10 +155,14 @@ fn select<'a>(doc: &binxml::Document<'a>, name: &str) -> Result<Setup<'a>> {
     let mut cars = children
         .iter()
         .filter(|element| element.name == "Car" && element.attributes.contains(&("name", name)));
-    let car = cars.next().ok_or(Error {
-        offset: 0,
-        message: "selected audio car absent",
-    })?;
+    // 0x41EE00: "Audio Model info for %s not found in carSetup.xml, returning
+    // the first entry!". Only the civilian car (`tra`) has no row.
+    let car = (cars.next())
+        .or_else(|| children.iter().find(|element| element.name == "Car"))
+        .ok_or(Error {
+            offset: 0,
+            message: "audio setup without cars",
+        })?;
     if cars.next().is_some() {
         return fail(0, "duplicate selected audio car");
     }
@@ -200,6 +204,7 @@ fn select<'a>(doc: &binxml::Document<'a>, name: &str) -> Result<Setup<'a>> {
         gears: gears(doc, root, attribute(child(doc, car, "GearPreset")?, "value")?)?,
     })
 }
+/// The row of car `name`, or the first one for a car without a row.
 pub fn read<'a>(bytes: &'a [u8], name: &str) -> Result<Setup<'a>> {
     if bytes.len() > 4 * 1024 * 1024 {
         return fail(0, "audio car setup exceeds bound");

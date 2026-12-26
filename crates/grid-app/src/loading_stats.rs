@@ -570,7 +570,7 @@ pub fn install(
         .iter()
         .map(|l| Fe3dMaterial {
             cull_back_faces: false,
-            solid: false,
+            solid: true,
             sort_bias: 0.,
             reflection: reflection.clone(),
             dirt: image(&l.dirt),

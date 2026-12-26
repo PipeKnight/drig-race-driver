@@ -65,6 +65,8 @@ struct Kick {
     rate: f32,
     speed: f32,
     tyreslip: f32,
+    /// A flat wheel's rim sparks here and throws up nothing.
+    hard: bool,
 }
 
 /// Original speed-band factor B (6358B0/67C590).
@@ -104,7 +106,7 @@ fn intensity(wheel: &Wheel, kick: &Kick, front_factor: f32, distance_factor: f32
     (rate, speed)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Random(pub(crate) u32);
 impl Random {
     pub(crate) fn unit(&mut self) -> f32 {
@@ -199,6 +201,7 @@ fn load(root: &Path) -> Result<Loaded, Box<dyn std::error::Error>> {
     let materials = kickup::read_materials(&grid_formats::game_fs::read_to_string(
         root.join("effects/particleMaterials.xml"),
     )?)?;
+    let rules = grid_tools::contact_effects::Materials::load(root).map_err(|e| e.to_string())?;
     let mut system_index: BTreeMap<String, usize> = BTreeMap::new();
     let mut systems = Vec::new();
     let mut slot_index: BTreeMap<(String, bool), usize> = BTreeMap::new();
@@ -305,6 +308,7 @@ fn load(root: &Path) -> Result<Loaded, Box<dyn std::error::Error>> {
                     rate: k.rate,
                     speed: k.speed,
                     tyreslip: k.tyreslip,
+                    hard: rules.sparks(code),
                 },
             );
         }
@@ -329,7 +333,24 @@ fn load(root: &Path) -> Result<Loaded, Box<dyn std::error::Error>> {
     })
 }
 
+/// [`intensity`] with the factors of a rival's wheel at `distance`.
+fn scales(wheel: &Wheel, kick: &Kick, ai: bool, distance: f32) -> (f32, f32) {
+    let distance_factor = if ai {
+        AI_NEAR + (AI_FAR - AI_NEAR) * (distance / REDUCTION_DISTANCE).min(1.)
+    } else {
+        1.
+    };
+    let front_factor = if ai && !wheel.rear { AI_FRONT } else { 1. };
+    intensity(wheel, kick, front_factor, distance_factor)
+}
+
 impl WheelDebris {
+    /// The rate of the sparks of a flat wheel's rim: 0x6574F0 takes the
+    /// material `SPRK` for it.
+    pub(crate) fn rim_rate(&self, wheel: &Wheel, ai: bool, distance: f32) -> f32 {
+        self.surfaces.get(b"SPRK").map_or(0., |kick| scales(wheel, kick, ai, distance).0)
+    }
+
     fn emit(&mut self, car: usize, index: usize, wheel: &Wheel, dt: f32) {
         if !wheel.contact {
             return;
@@ -337,6 +358,9 @@ impl WheelDebris {
         let Some(kick) = self.surfaces.get(&wheel.code).copied() else {
             return;
         };
+        if wheel.rim && kick.hard {
+            return;
+        }
         let ai = car > 0;
         // AI cars use the AI variant where one exists; AI front wheels never
         // get one, but the player system (no AI variant) plays on all wheels [D].
@@ -351,13 +375,7 @@ impl WheelDebris {
         if ai && distance > IGNORE_DISTANCE {
             return;
         }
-        let distance_factor = if ai {
-            AI_NEAR + (AI_FAR - AI_NEAR) * (distance / REDUCTION_DISTANCE).min(1.)
-        } else {
-            1.
-        };
-        let front_factor = if ai && !wheel.rear { AI_FRONT } else { 1. };
-        let (rate, speed_scale) = intensity(wheel, &kick, front_factor, distance_factor);
+        let (rate, speed_scale) = scales(wheel, &kick, ai, distance);
         let up = wheel.normal;
         let forward = wheel.forward;
         let right = forward.cross(up);
@@ -598,6 +616,7 @@ mod tests {
             rate: 1.,
             speed: 1.,
             tyreslip: 1.,
+            hard: false,
         };
         let wheel = Wheel {
             car_speed: 20.,

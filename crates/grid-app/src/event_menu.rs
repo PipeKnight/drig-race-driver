@@ -1011,7 +1011,6 @@ pub enum Row {
     Grid,
     DriverAids,
     Advanced,
-    Continue,
     GoToRace,
     /// The first row while a new DRIG version is known (update.rs).
     Update,
@@ -1136,7 +1135,7 @@ impl Menu {
             aids: crate::front_end::DriverAids::new(Default::default()),
             live_options: true,
             selection_cursor: 0,
-            // Continue, like the original's `active_default` race buttons.
+            // Discipline, as in the original; Select goes on from every row.
             cursor: 0,
             repeat: Repeat::default(),
             sounds: Vec::new(),
@@ -1147,12 +1146,6 @@ impl Menu {
             top: !UNDER_MAIN_MENU.load(std::sync::atomic::Ordering::Relaxed),
             update_row: None,
         }
-        .at_continue()
-    }
-
-    fn at_continue(mut self) -> Self {
-        self.cursor = self.rows().len() - 1;
-        self
     }
 
     pub fn kind(&self) -> &EventType {
@@ -1200,7 +1193,6 @@ impl Menu {
         if t.directions {
             rows.push(Row::Direction);
         }
-        rows.push(Row::Continue);
         rows
     }
 
@@ -1285,7 +1277,7 @@ impl Menu {
                 };
             }
             Row::Grid => c.grid = step_in(&GridOption::MENU, &c.grid, right),
-            Row::DriverAids | Row::Advanced | Row::Continue | Row::GoToRace | Row::Update => {}
+            Row::DriverAids | Row::Advanced | Row::GoToRace | Row::Update => {}
         }
     }
 
@@ -1400,7 +1392,7 @@ impl Menu {
         let command = self.navigate(nav);
         let side = self.exit_prompt.is_none()
             && (self.page == Page::DriverAids
-                || !matches!(self.rows().get(self.cursor), Some(Row::Continue | Row::GoToRace | Row::Update)));
+                || !matches!(self.rows().get(self.cursor), Some(Row::GoToRace | Row::Update)));
         let place = command.is_some() || page != self.page || prompt.is_some() != self.exit_prompt.is_some();
         let moved = self.cursor != cursor
             || self.aids.focused() != aid_row
@@ -1462,7 +1454,10 @@ impl Menu {
         }
         if nav.select {
             if self.page == Page::Selection && row != Row::Update {
-                return self.select(Row::Continue);
+                self.selection_cursor = self.cursor;
+                self.page = Page::Options;
+                self.cursor = self.rows().len() - 1;
+                return None;
             }
             return self.select(row);
         }
@@ -1479,11 +1474,6 @@ impl Menu {
 
     fn select(&mut self, row: Row) -> Option<Command> {
         match row {
-            Row::Continue => {
-                self.selection_cursor = self.cursor;
-                self.page = Page::Options;
-                self.cursor = self.rows().len() - 1;
-            }
             Row::DriverAids => {
                 self.aids = crate::front_end::DriverAids::new(self.aids.values);
                 self.page = Page::DriverAids;
@@ -1498,7 +1488,7 @@ impl Menu {
     }
 
     /// Mouse: a click selects a row; a click on the selected row changes it
-    /// to the next value, or on Continue starts the event.
+    /// to the next value, or on Go To Race starts the event.
     pub fn click(&mut self, index: usize) -> Option<Command> {
         let (cursor, choice, prompt) = (self.cursor, self.choice.clone(), self.exit_prompt);
         let (page, aids, aid_row) = (self.page, self.aids.values, self.aids.focused());
@@ -1528,11 +1518,19 @@ impl Menu {
             self.cursor = index;
             return None;
         }
-        if matches!(row, Row::Continue | Row::DriverAids | Row::GoToRace | Row::Advanced | Row::Update) {
+        if matches!(row, Row::DriverAids | Row::GoToRace | Row::Advanced | Row::Update) {
             return self.select(row);
         }
         self.change(row, true);
         None
+    }
+
+    /// The line under Race Options, its words and its number.
+    fn flashbacks(&self, labels: &Labels) -> Option<[String; 2]> {
+        (self.page == Page::Options && self.kind().kind != Kind::TimeTrial).then(|| {
+            let available = grid_tools::flashback::AVAILABLE[self.choice.difficulty];
+            [label(labels, "flashbacks_available", "Flashbacks available:"), available.to_string()]
+        })
     }
 
     pub fn view(&self, labels: &Labels) -> View {
@@ -1611,16 +1609,13 @@ impl Menu {
                         l("event_options_exit_to_race_button_title", "Go To Race"),
                         String::new(),
                     ),
-                    Row::Continue => (l("raceday_buttontext_to_race", "Continue"), String::new()),
                     Row::Update => ("Update".into(), self.update_row.clone().unwrap_or_default()),
                 };
                 (name, value, true, i == self.cursor)
             })
             .collect();
         let mut help = String::new();
-        if self.page == Page::Options && t.kind != Kind::TimeTrial {
-            let available = grid_tools::flashback::AVAILABLE[c.difficulty];
-            let title = l("flashbacks_available", "Flashbacks available:");
+        if let Some([title, available]) = self.flashbacks(labels) {
             help = format!("{title} {available}");
         }
         if t.experimental {
@@ -2444,7 +2439,7 @@ fn update(
         log_line!("drive_event_menu version=1 event=update_prompt");
         // The sampled controls still belong to Selection, not the new prompt.
         if let Some(art) = art.as_deref_mut() {
-            art.visible = false;
+            art.asleep = true;
         }
         crate::hud_sound::drain(&mut menu.sounds, sink.as_deref());
         return;
@@ -2486,7 +2481,8 @@ fn update(
     let prompt = menu.exit_prompt.is_some();
     let page = menu.page;
     let hit = clicks.iter().find_map(|(interaction, row)| {
-        (*interaction == Interaction::Pressed).then_some(row.0)
+        // The garage's rows stay behind a question, which has its own answers.
+        (!prompt && *interaction == Interaction::Pressed).then_some(row.0)
     });
     let command = if auto_quit { Some(Command::Quit) } else { menu.input(nav, hit) };
     if menu.exit_prompt.is_some() != prompt {
@@ -2501,7 +2497,7 @@ fn update(
         }
     }
     if let Some(art) = art.as_deref_mut() {
-        art.visible = menu.exit_prompt.is_none();
+        art.asleep = menu.exit_prompt.is_some();
     }
     crate::hud_sound::drain(&mut menu.sounds, sink.as_deref());
     match command {
@@ -2663,13 +2659,13 @@ fn present(
     warmup: Option<Res<crate::pipeline_warmup::Warmup>>,
 ) {
     let device = actions.map(|a| a.menu_device()).unwrap_or_default();
-    // A question covers the page, which comes back anew.
+    // The page under a question stays and comes back anew.
     if let Some(question) = menu.question(&labels) {
         painter.show(crate::menu_panel::Owner::Page, Some(question), device);
         *shown = None;
         return;
     }
-    let view = menu.view(&labels);
+    let mut view = menu.view(&labels);
     // Without the garage's 3D menu (no artwork, Android) the panel is the
     // whole page.
     let authored = art.is_some() && warmup.is_none_or(|warmup| warmup.ready());
@@ -2691,6 +2687,15 @@ fn present(
             ),
         }
     });
+    // The garage's page has its own place for the flashback line.
+    if let Some(art) = art.as_deref_mut().filter(|_| authored) {
+        let line = menu.flashbacks(&labels);
+        if art.has_info_line() && let Some([title, number]) = &line {
+            let line = format!("{title} {number}");
+            view.help = view.help.replacen(&line, "", 1).trim_start_matches(". ").to_owned();
+        }
+        art.bind_info_line(line);
+    }
     let same = shown.as_ref().is_some_and(|(previous, was_authored, previous_preview)| {
         previous == &view && *was_authored == authored && previous_preview == &preview
     });
@@ -2893,7 +2898,6 @@ env PATH=/x
         let mut m = Menu::new(catalog(), &Choice::default());
         let last = m.rows().len() - 1;
         m.on_panel = vec![last];
-        m.cursor = 0;
         let page = m.sheet(&m.view(&labels), &m.on_panel, true, &labels);
         assert_eq!((page.lines.len(), page.title.as_str(), page.foot), (1, "", true));
         assert!(!page.lines[0].selected);
@@ -2921,8 +2925,8 @@ env PATH=/x
         let mut menu = Menu::new(catalog(), &Choice::default());
         menu.step(Nav::default());
         assert!(menu.sounds.is_empty());
-        menu.step(press(|n| n.down = true));
         assert_eq!(menu.rows()[menu.cursor], Row::Discipline);
+        menu.step(press(|n| n.down = true));
         menu.step(press(|n| n.right = true));
         menu.step(press(|n| n.left = true));
         menu.step(press(|n| n.up = true));
@@ -2947,14 +2951,13 @@ env PATH=/x
                 Cue::OverlayOff
             ]
         );
-        // Mouse: selecting a row moves, a click on the selected row steps it.
-        menu.click(0);
-        menu.click(0);
-        let last = menu.rows().len() - 1;
-        menu.click(last);
-        assert_eq!(menu.click(last), None);
+        // Mouse: selecting a row moves, a click on the selected row steps it;
+        // the hint in the lower strip goes on.
+        menu.click(1);
+        menu.click(1);
+        assert_eq!(menu.sounds, [Cue::UdlrMove, Cue::ItemDiscrete]);
+        assert_eq!(menu.input(press(|n| n.select = true), None), None);
         assert_eq!(menu.page, Page::Options);
-        assert_eq!(menu.sounds, [Cue::UdlrMove, Cue::ItemDiscrete, Cue::UdlrMove, Cue::Select]);
     }
 
     #[test]
@@ -2965,9 +2968,9 @@ env PATH=/x
         assert_eq!(menu.rows()[menu.cursor], Row::GoToRace);
         assert_eq!(menu.input(press(|n| n.back = true), Some(0)), None);
         assert_eq!(menu.page, Page::Selection);
-        assert_eq!(menu.rows()[menu.cursor], Row::Continue);
-        assert_eq!(menu.input(Nav::default(), Some(0)), None);
         assert_eq!(menu.rows()[menu.cursor], Row::Discipline);
+        assert_eq!(menu.input(Nav::default(), Some(1)), None);
+        assert_eq!(menu.rows()[menu.cursor], Row::Car);
     }
 
     #[test]
@@ -3032,7 +3035,7 @@ env PATH=/x
     }
 
     #[test]
-    fn the_menu_opens_on_continue_and_walks_the_original_button_order() {
+    fn the_menu_opens_on_discipline_and_walks_the_original_button_order() {
         let mut m = Menu::new(catalog(), &Choice::default());
         assert_eq!(
             m.rows(),
@@ -3042,13 +3045,12 @@ env PATH=/x
                 Row::Location,
                 Row::Route,
                 Row::Laps,
-                Row::Opponents,
-                Row::Continue
+                Row::Opponents
             ]
         );
         let view = m.view(&Labels::default());
         assert_eq!(view.title, "Race Day");
-        assert!(view.rows.last().unwrap().3);
+        assert!(view.rows[0].3);
         assert_eq!(m.step(press(|n| n.select = true)), None);
         assert_eq!(m.view(&Labels::default()).title, "Race Options");
         assert_eq!(m.rows()[m.cursor], Row::GoToRace);
@@ -3056,9 +3058,7 @@ env PATH=/x
             choice: m.choice.clone(), live_options: false,
         }));
         m.step(press(|n| n.back = true));
-        // Down wraps to Discipline; Right picks Time Trial, which has no
-        // opponents row.
-        m.step(press(|n| n.down = true));
+        // Right picks Time Trial, which has no opponents row.
         m.step(press(|n| n.right = true));
         assert_eq!(m.choice.key, "time_trial");
         assert!(!m.rows().contains(&Row::Opponents));
@@ -3252,8 +3252,8 @@ env PATH=/x
 
     #[test]
     fn options_aids_and_back_keep_the_selection_in_the_same_menu() {
+        // The page opens on Discipline, and Select goes on from there.
         let mut m = Menu::new(catalog(), &Choice::default());
-        m.step(press(|n| n.down = true));
         assert_eq!(m.rows()[m.cursor], Row::Discipline);
         let choice = m.choice.clone();
         assert_eq!(m.step(press(|n| n.select = true)), None);

@@ -50,6 +50,7 @@ mod foundation_front;
 mod foundation_front_audit;
 mod foundation_backing;
 mod foundation_backing_audit;
+mod contact_sparks;
 mod crowd_billboards;
 mod crowd_recoil;
 mod crowd_pairs;
@@ -314,6 +315,7 @@ mod tyre_sound;
 mod tyre_visual;
 mod ui_font;
 mod wheel_debris;
+mod effect_systems;
 mod exhaust_flame;
 mod wheel_exposure;
 mod wheel_ground;
@@ -2350,6 +2352,11 @@ fn scene_app(
                 && let Err(error) = exhaust_flame::install(&mut app, &root, &field, &car.low_lods)
             {
                 warn!("Exhaust flames unavailable; driving continues: {error}");
+            }
+            if graphics.options.particles
+                && let Err(error) = contact_sparks::install(&mut app, &root)
+            {
+                warn!("Contact sparks unavailable; driving continues: {error}");
             }
         }
         if let Some(actions) = drive_input.take() {

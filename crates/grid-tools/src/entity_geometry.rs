@@ -36,6 +36,8 @@ pub struct PropBox {
     pub damaged: bool,
     /// The shape's permanent collisionDetection gate, independent of damage.
     pub(crate) contacts: bool,
+    /// The shape's physical material (`surface_materials.xml`).
+    pub material: [u8; 4],
     /// The primitive: axes, centre, extents and the shape `shell` margin.
     shape: Shape,
 }
@@ -131,6 +133,7 @@ impl PropBox {
             limit: f32::MAX,
             damaged: false,
             contacts: true,
+            material: *b"DEFA",
             shape: Shape::Box(BoxShape {
                 matrix,
                 half,
@@ -219,6 +222,14 @@ const MAX_EDGE: f32 = 1000.;
 /// (10,000, AD9220; docs/RUNTIME_LIMITS_AUDIT.md).
 const MAX_BOXES: usize = 10_000;
 
+/// A shape's material by its property reference; `DEFA` without one. Only the
+/// presentation reads it (the solver takes every material for `CAR_`'s).
+fn material(parameters: &grid_formats::physparams::Properties, reference: &[u8]) -> [u8; 4] {
+    grid_formats::physparams::reference(reference)
+        .and_then(|id| parameters.shape(id).ok())
+        .map_or(*b"DEFA", |(code, _)| code)
+}
+
 /// The collision boxes of one placement's initial components, without
 /// phantom shapes; `entity` is the entity placement index, or none for a
 /// basic entity.
@@ -233,6 +244,7 @@ fn placement_boxes(
         for s in r.shapes.iter().filter(|s| !s.phantom) {
             let mut b = entity_box(template.clone(), &e.transform, s)?;
             b.contacts = parameters.shape_policy(s.properties)?.contacts;
+            b.material = material(parameters, s.properties);
             b.entity = entity;
             boxes.push(b);
         }
@@ -279,6 +291,7 @@ impl Props {
                     for s in added.shapes.iter().filter(|s| !s.phantom) {
                         let mut b = entity_box(template.clone(), &e.transform, s)?;
                         b.contacts = parameters.shape_policy(s.properties)?.contacts;
+                        b.material = material(&parameters, s.properties);
                         b.entity = Some(index);
                         b.damaged = true;
                         damaged.push(b);
@@ -297,6 +310,20 @@ impl Props {
             return Err(format!("unsupported entity collision box count {}", boxes.len()).into());
         }
         Ok(Self::new(boxes))
+    }
+
+    /// The box whose bounds hold `point`, or the one nearest its centre if
+    /// several do. A box that just broke still counts.
+    pub fn box_at(&self, point: [f32; 3]) -> Option<&PropBox> {
+        let off = |b: &PropBox| {
+            (0..3).map(|k| (point[k] - 0.5 * (b.bounds[k] + b.bounds[k + 3])).powi(2)).sum::<f32>()
+        };
+        (self.boxes.iter().zip(self.enabled.iter()))
+            .filter(|&(b, &on)| {
+                (on || !b.damaged) && (0..3).all(|k| point[k] >= b.bounds[k] - 0.1 && point[k] <= b.bounds[k + 3] + 0.1)
+            })
+            .map(|(b, _)| b)
+            .min_by(|a, b| off(a).total_cmp(&off(b)))
     }
 
     /// Diagnostic: deepest penetration of any point inside any box, as
@@ -538,10 +565,25 @@ fn round_shape(
 /// B39500 hands AE8AD0 (`box_contacts::contacts_cached`). A box whose bounds
 /// no longer overlap the body's drops out, as its pair ends; one met again
 /// starts cold. [I] The port's bounds test stands in for the broadphase.
+/// A body of several shapes keeps one list for each ([`Self::parts`]).
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct PairDirections(Vec<(usize, [f32; 4])>);
+pub struct PairDirections(Vec<(usize, [f32; 4])>, Vec<PairDirections>);
 
 impl PairDirections {
+    /// The lists of a body of `count` shapes. When their number changes the
+    /// shapes are new ones, so all start cold.
+    pub fn parts(&mut self, count: usize) -> &mut [Self] {
+        if count == 1 {
+            self.1.clear();
+            return std::slice::from_mut(self);
+        }
+        self.0.clear();
+        if self.1.len() != count {
+            self.1 = vec![Self::default(); count];
+        }
+        &mut self.1
+    }
+
     fn get(&self, index: usize) -> [f32; 4] {
         self.0
             .binary_search_by_key(&index, |e| e.0)
@@ -678,6 +720,7 @@ mod tests {
                 limit: f32::MAX,
                 damaged: k % 3 == 2,
                 contacts: true,
+                material: *b"DEFA",
                 shape: Shape::Box(BoxShape {
                     matrix: [[0.; 4]; 4],
                     half: [1.; 3],
@@ -719,6 +762,7 @@ mod tests {
                     limit: f32::MAX,
                     damaged: false,
                     contacts: true,
+                    material: *b"DEFA",
                     shape: Shape::Box(BoxShape {
                         matrix: [[0.; 4]; 4],
                         half: [1.; 3],

@@ -2090,6 +2090,8 @@ enum Page {
     /// The update question over the main menu (docs/UPDATES.md), as on Race
     /// Day: asked once per run in `ask` mode, No selected.
     UpdateAsk,
+    /// Exit in the main menu asks first (`pc_exit_prompt_*`), as on Race Day.
+    ExitAsk,
     /// The screens after an event, in the original's order, and the one
     /// on show.
     Rewards(Vec<RewardPage>, usize),
@@ -2253,13 +2255,13 @@ impl Page {
     fn popup(&self) -> bool {
         matches!(
             self,
-            Page::ConfirmSkipLeMans | Page::SponsorClear(_) | Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk
+            Page::ConfirmSkipLeMans | Page::SponsorClear(_) | Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk | Page::ExitAsk
         )
     }
 
     /// A No/Yes popup over the main menu (zone 1 or GRID World's home).
     fn saved_event_prompt(&self) -> bool {
-        matches!(self, Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk)
+        matches!(self, Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk | Page::ExitAsk)
     }
 }
 
@@ -2332,7 +2334,7 @@ impl Screen {
             Page::Regions | Page::DriverOffers | Page::Team | Page::Garage => Page::Home,
             Page::Events(_) => Page::Regions,
             Page::ConfirmSkipLeMans => Page::LeMans,
-            Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk => Page::Home,
+            Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk | Page::ExitAsk => Page::Home,
             Page::TeamName(_) | Page::Livery(_) => Page::Team,
             Page::Details(i) => match self.offers.get(*i).and_then(|o| self.event_region(o.event_id)) {
                 Some(region) => Page::Events(region),
@@ -2441,6 +2443,7 @@ impl Screen {
             Page::ResumeEvent => self.text("confirm_load_saved_event_title", "Unfinished Event"),
             Page::DiscardEvent => self.text("confirm_discard_saved_event_title", "Retire from event?"),
             Page::UpdateAsk => "Updates".into(),
+            Page::ExitAsk => self.text("pc_exit_prompt_title", "Exit Game"),
             Page::TeamName(_) => self.text(self.name_key(true), "Team Name"),
             Page::Livery(_) => self.text("livery_designer_title", "Team Branding"),
             Page::Rankings { board: Board::Drivers, .. } => self.text("driver_leaderboard_title", "Driver Rankings"),
@@ -3085,6 +3088,12 @@ impl Screen {
                     (self.text("overlay_popup_generic_accept", "Yes"), yes),
                 ];
             }
+            Page::ExitAsk => {
+                return vec![
+                    (self.text("overlay_popup_generic_decline", "No"), Action::Go(Page::Home)),
+                    (self.text("overlay_popup_generic_accept", "Yes"), Action::Quit),
+                ];
+            }
             Page::UpdateAsk => {
                 return vec![
                     (self.text("overlay_popup_generic_decline", "No"), Action::UpdateAnswer(false)),
@@ -3574,6 +3583,7 @@ impl Screen {
                 "confirm_discard_saved_event_subtitle", "Your progress in this event will be lost.",
             )),
             Page::UpdateAsk => lines.push(crate::update::QUESTION.into()),
+            Page::ExitAsk => lines.push(self.text("pc_exit_prompt_subtitle", "Are you sure you wish to exit the game?")),
             Page::TeamName(typed) => {
                 lines.push(format!("{}: {typed}", self.text(self.name_key(true), "Team Name")));
                 lines.push(format!(
@@ -4850,7 +4860,8 @@ fn update(
             moved = !activate;
         }
         if nav.back || nav.pause {
-            act(&mut screen, Action::Quit, &mut fade, &mut done, &lookup, &labels);
+            act(&mut screen, Action::Go(Page::ExitAsk), &mut fade, &mut done, &lookup, &labels);
+            screen.sounds.extend(crate::hud_sound::overlay_cue(false, true));
         } else if nav.select {
             if let Some(link) = garage.selected_link(1) {
                 log_line!("drive_career version=1 event=main_menu link={link}");
@@ -4872,7 +4883,10 @@ fn update(
                     fade.leave(crate::transition::Next::Code(CAREER_RACE_DAY as u8),
                         crate::transition::Speed::Quick, "garage_race_day");
                 }
-                Some("exit") => act(&mut screen, Action::Quit, &mut fade, &mut done, &lookup, &labels),
+                Some("exit") => {
+                    act(&mut screen, Action::Go(Page::ExitAsk), &mut fade, &mut done, &lookup, &labels);
+                    screen.sounds.extend(crate::hud_sound::overlay_cue(false, true));
+                }
                 // The original's Options: Sound, Screen, and PC Settings (row 411).
                 Some("options") if options.is_some() => {
                     if let Some(options) = options.as_deref_mut() {
@@ -5345,6 +5359,7 @@ fn page_name(page: &Page) -> String {
         Page::ResumeEvent => "resume_event".into(),
         Page::DiscardEvent => "discard_event".into(),
         Page::UpdateAsk => "update_ask".into(),
+        Page::ExitAsk => "exit_ask".into(),
         _ => format!("{page:?}").to_lowercase(),
     }
 }
@@ -5522,6 +5537,7 @@ fn present_garage(
     let (Some(camera), Some(mut menu)) = (camera, menu) else { return };
     let in_main = camera.zone() == 1;
     menu.visible = in_main || screen.page == Page::Home;
+    menu.asleep = screen.page.popup();
 }
 
 /// The page, where the garage's 3D words do not stand for it.
@@ -5535,14 +5551,19 @@ fn present(
     let main = camera.as_ref().is_some_and(|c| c.zone() == 1);
     let words = camera.is_some() && menu.is_some_and(|m| m.visible) && !screen.page.saved_event_prompt();
     let device = actions.map(|a| a.menu_device()).unwrap_or_default();
-    // Under the main menu's words: what a choice answered, or a found update,
-    // which is installed from Race Day (its update row).
-    let note = || {
+    // Under the garage's words: the button hints, and in the main menu what a
+    // choice answered, or a found update, which is installed from Race Day
+    // (its update row).
+    let foot = || {
         let update = || crate::update::row().map(|row| format!("Race Day: {row}"));
-        let note = Some(screen.message.clone()).filter(|m| !m.is_empty()).or_else(update)?;
-        Some(Sheet { body: note, foot: true, ..Sheet::default() })
+        let note = Some(screen.message.clone()).filter(|m| !m.is_empty()).or_else(update).filter(|_| main);
+        let mut prompts = vec![Prompt::new(Key::Select, screen.text("default_buttontext_select", "Select"))];
+        if !main {
+            prompts.push(Prompt::new(Key::Back, screen.text("default_buttontext_back", "Back")));
+        }
+        Sheet { body: note.unwrap_or_default(), prompts, foot: true, ..Sheet::default() }
     };
-    let page = if words { main.then(note).flatten() } else { Some(screen.sheet()) };
+    let page = Some(if words { foot() } else { screen.sheet() });
     painter.show(Owner::Page, page, device);
 }
 
@@ -6499,6 +6520,11 @@ speech_wrecked_races = 0
         assert!(rows.iter().any(|r| r.1 == Action::Go(Page::SponsorSwap(0))));
         assert!(!rows.iter().any(|r| r.1 == Action::PlaceSponsor(0, 5)), "a placed offer is not available");
         assert_eq!(s.parent(), Some(Page::Sponsors));
+        // Exit in the main menu asks first; No and Back keep the game.
+        s.page = Page::ExitAsk;
+        assert!(s.page.popup() && s.page.saved_event_prompt());
+        assert_eq!(s.actions().into_iter().map(|r| r.1).collect::<Vec<_>>(), [Action::Go(Page::Home), Action::Quit]);
+        assert_eq!((s.parent(), s.sheet().lines.len()), (Some(Page::Home), 2));
         s.page = Page::SponsorClear(0);
         assert!(s.page.popup());
         assert_eq!(s.actions()[0].1, Action::ClearSponsorSlot(0));

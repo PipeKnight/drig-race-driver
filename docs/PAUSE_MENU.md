@@ -242,12 +242,41 @@ The heading and the entries are the original's own art (`metal_letters.rs`), on 
   2560x1440 seven eighths of it. A window wider than 14:9 keeps the width, up to 2:1 [D 0x48F080 for the
   front end's cameras; that the overlay's camera is one of them is [I] from these two shapes].
 
+- The letters are drawn by a camera of their own (`metal_letters.rs`). It rests when nothing about them
+  has changed for a second (`Rest`), and the last picture stays; a chosen entry's pulsing glow keeps it
+  running.
+
 AUTHORED presentation:
 
-- Sound, Screen, Advanced and Sponsor Objectives keep the look of the settings pages
-  (docs/SETTINGS.md): dark bars with the chosen one yellow, and unavailable rows dimmed;
+- Sponsor Objectives and DRIG's own settings pages, which the original does not have, take the
+  plates and the heading of the original's value pages (below);
 - slider steps of 10 % (volume) and 5 % (controls);
 - none of the original's slide of the whole menu, paused-world camera or audio ducking.
+
+**Questions and value pages** (25 December 2026). [M] from the original's back buffer at
+2560x1440, in 1/720 of the window's height; the port's shared panel (`menu_panel.rs`) uses the same
+numbers for every page of these two kinds.
+
+- A question (Restart, Retire, Exit Game, also over the results) has no large metal letters. The page
+  or the results board under it stays, none of its entries is chosen, and the lower strip grows
+  upwards to y 539. In it stand a flat heading (em about 28), the question in sentence case (20) and
+  the answers beside each other as small pills, 22 high with a gap of 6: grey, the chosen one gold.
+  The button hints stay below. In the port `Page.popup` asks for this and `Painter::show` keeps the
+  page underneath; a page of more than six rows is hidden, because it would reach into the strip.
+  The garage's 3D words stay too (`garage_menu::Menu::asleep`). What is behind a strip keeps 0.24 of
+  its shown brightness [M]; over a results board the port's strip is darker, so that the board's
+  texts do not show through the question (AUTHORED).
+- A page with values (Screen Setup, Advanced, Force Feedback) does not darken the race. Each row is
+  four plates (name, arrow, value, arrow), 681 wide together and 41 from the next row, nearly black,
+  the chosen row gold and 6 longer at either end. The value starts at the left of its plate. Each
+  page has its own height: the rows end at y 419 (Force Feedback, four rows), 475 (Screen Setup,
+  five) and 487 (Advanced, seven). The port takes these ends by the number of rows, for its own
+  pages too. At 1280x1024 Screen Setup is 0.75 of that size, like the pause menu. The help text
+  stands in the lower black bar.
+- A slider is a small button with the value on it, at least 57 wide, that moves along the whole value
+  plate; the arrow on the side where it can go no further is dim.
+- AUTHORED: pages of more than seven rows stand in the middle between the strips with a smaller
+  pitch, and under a finger the pills are 50 high and the letters on the plates 23.
 
 **The pause art (2026-11-10; bloom ported in F784).** What the original shows behind the
 menu is a post-process change, not a picture:

@@ -9,6 +9,10 @@
 //! groups of touching cars solve without deformation phases.
 use super::*;
 use std::sync::Arc;
+
+mod touches;
+pub use touches::Touch;
+
 use grid_world::{
     body_impact, contact_groups, deformation_callback_state, deformation_contact_limit,
     deformation_world, physical_world, wheel_contacts,
@@ -501,7 +505,12 @@ impl MultiRuntime {
                 car.enable_deformation_in(root, &mut body, &mut deformations)?;
                 car.register_deformation_callbacks(*limit, bulk.clone(), 1)?;
             }
-            geometry.push(Arc::new(body));
+            geometry.push(Arc::new(if i == 0 {
+                body.set_round(false);
+                body
+            } else {
+                body.without_slabs()
+            }));
             car.body_events = events;
             // Civilian cars run no lap; their jumps onto the road would fail it.
             if i < entries.len() - traffic {
@@ -1249,6 +1258,23 @@ impl MultiRuntime {
             staged.push(None);
             caches.push(car.cache);
         }
+        // 0xA03030, in the player's publication: its shape follows the
+        // distance to the nearest other car.
+        if !self.hidden[0] {
+            let place = |i: usize| -> [f32; 3] {
+                std::array::from_fn(|k| f32::from_bits(self.world.groups.bodies[i][0x200 / 4 + k]))
+            };
+            let own = place(0);
+            let nearest = (1..n)
+                .filter(|&i| !self.hidden[i])
+                .map(|i| place(i).iter().zip(own).map(|(a, b)| (a - b) * (a - b)).sum::<f32>())
+                .min_by(f32::total_cmp);
+            let before = self.geometry[0].is_round();
+            let round = crate::body_geometry::BodyGeometry::round_at(before, nearest);
+            if round != before {
+                published[0].get_or_insert_with(|| (*self.geometry[0]).clone()).set_round(round);
+            }
+        }
         drop(vehicle_timer);
         let wheel_contacts = used;
         let parallel = self.parallel;
@@ -1520,11 +1546,7 @@ impl MultiRuntime {
             piece_contacts = 0;
             if let Some(props) = props.filter(|p| p.has_bodies()) {
                 let hulls: Vec<_> = (0..n)
-                    .map(|i| crate::dynamic_props::CarHull {
-                        geometry: geometry[i],
-                        body: i,
-                        token: tokens[i],
-                    })
+                    .flat_map(|i| crate::dynamic_props::CarHull::parts(geometry[i], i, tokens[i]))
                     .collect();
                 let more = props.contacts(
                     &cars[0].track,
@@ -1609,6 +1631,7 @@ impl MultiRuntime {
                     geometry,
                     body: i,
                     token,
+                    part: 0,
                 })
                 .collect();
             next.release_from_cars(&world.groups.bodies, &hulls, DELTA)?;
@@ -1882,7 +1905,7 @@ impl MultiRuntime {
         let _parts_timer = crate::perf::Timer::start(crate::perf::Stage::LooseParts);
         for i in 0..n {
             if self.takes_part(i) {
-                if let Some(props) = &self.props {
+                if let Some(props) = &mut self.props {
                     let groups = &mut self.world.groups;
                     let track = &self.cars[i].track;
                     props.rest_on_road(&mut groups.bodies, &mut groups.joints, i, |a, b| track.cut(a, b))?;
@@ -3073,6 +3096,66 @@ mod tests {
                     tested += 1;
                 }
                 assert!(tested > 0);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    /// The pavement of Yokohama Docks near (-253, -9) lies 0.1 m above the
+    /// road, with no triangle between them. A piece whose step ends under its
+    /// edge is lifted onto it; one that was below it before the step is not.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS"]
+    fn a_piece_that_slides_under_an_open_kerb_is_lifted_onto_it() {
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn(|| {
+                let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+                let root = Path::new(&root);
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let table = read("GRID_CONTACT_DIRECTIONS");
+                let events = Some(
+                    crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS"))
+                        .unwrap(),
+                );
+                let route = Route::new("tracks/japan/yokohama_docks/route_0").unwrap();
+                let mut multi =
+                    MultiRuntime::lacetti_on(root, &route, &["slot_00", "slot_01"], &table, events)
+                        .unwrap();
+                multi.enable_dynamic_props(root).unwrap();
+                let props = multi.props.as_mut().unwrap();
+                let any = (props.catalog.breakables.iter())
+                    .position(|b| !b.pieces.is_empty() && b.pieces.iter().all(|p| p.collides()))
+                    .unwrap();
+                props.queue_break(any);
+                for _ in 0..3 {
+                    multi.tick(&[Controls::default(); 2]).unwrap();
+                }
+                let props = multi.props.as_ref().unwrap();
+                let track = multi.cars[0].track();
+                let piece = props.road_depths(track, multi.bodies())[0].body;
+                let (road, under) = ([-253., 2.21, -9.15, 1.], [-253., 2.2, -8.9, 1.]);
+                for (from, lifted) in [(road, true), (under, false)] {
+                    let mut bodies = multi.bodies().to_vec();
+                    let b = &mut bodies[piece];
+                    grid_world::continuous::apply(b, under).unwrap();
+                    for (k, v) in from.iter().enumerate() {
+                        b[0x2a0 / 4 + k] = v.to_bits();
+                    }
+                    b[0x224 / 4] = (-1f32).to_bits();
+                    props.lift_sunk(track, &mut bodies, false).unwrap();
+                    let (y, v) = (bodies[piece][0x1c4 / 4], bodies[piece][0x224 / 4]);
+                    let (y, v) = (f32::from_bits(y), f32::from_bits(v));
+                    if lifted {
+                        assert!(y > 2.25 && v == 0., "y {y} v {v}");
+                        let depths = props.road_depths(track, &bodies);
+                        let d = depths.iter().find(|d| d.body == piece).unwrap();
+                        assert!((d.ground - 2.26).abs() < 0.01 && d.depth < 0.011, "{d:?}");
+                    } else {
+                        assert!(y == under[1] && v == -1., "y {y} v {v}");
+                    }
+                }
             })
             .unwrap()
             .join()

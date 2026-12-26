@@ -554,6 +554,88 @@ actual contact/texture/grass/terrain interruptions. Detailed source/artifact,
 failed shader trial and exact control records are in G340.
 
 
+## 7. Contact effects (rows 681 and 744)
+
+### Original [D: read from the code and the data files]
+
+- **Sources.** Two callers share 0x65BA10:
+  - every solved contact of every car (0x65CA30, below);
+  - a hanging part on the road (0x65CDE0).
+- **Solved contacts.** 0x9EF360 runs for each solved contact and each side, and calls the car's
+  contact listeners. The car's particle data (0x65ECF0) registers 0x65CA30 there, beside the sound's
+  0x4563F0.
+  - It passes the point, the normal towards the car and two physical materials: the car's own
+    (`CAR_`) and that of the touched triangle or prop shape. A contact with `PAFX` is left out.
+  - The strength of each side is its body's impulse of the step (+0x240) over its mass. What has no
+    body counts with the car's own value.
+  - The slide is the difference of both sides' velocities at the point, across the normal. The
+    |cos| < 0.3 test takes the car's own velocity.
+- **Hanging parts.** 9D7FE0 (`VISUAL_DAMAGE_PARTS_RESEARCH`, "Lines to the road") calls the part's callback
+  for each hanging part it keeps above the road: 0x65CDE0 on every car. The contact is the mean of
+  the lines that met the road: point, normal, the part's velocity there, and the material of the last
+  line. The strength is the reported impulse over the part's mass, which is its speed.
+- **Materials.** `effects/particleMaterials.xml`: the part's (`CAR_BUMPER`, `CAR_DOOR` ...) and the
+  road's (`surface_materials.xml` gives the name). Read are `effectName`, `effects` high/medium/low,
+  `scrapeEffect` and `priority`; "none" means nothing.
+- **Scrape** (0x65BA10, 0x636730, 0x635C20). It needs more than 5 m/s across the normal, a velocity
+  within |cos| < 0.3 of the surface, and a `scrapeEffect` of the road. The part's effect is taken
+  only when its priority is higher: a bumper gives `Bumper_Sparks` on tarmac, a door `C_Car_Floor`.
+  - One scrape runs in the whole race. A contact of the same material moves it, if it is less than
+    100 m (first) or 50 m (later) away. Another material stops it and starts its own.
+  - It ends 0.3 s after its last contact (0.2 s if it started at up to 2 m/s). Between contacts the
+    system moves on at the slide's velocity (898DC0).
+  - Its particles leave along the normal and inherit part of the slide's velocity. Their number (rate
+    and burst, 892480) is multiplied by (speed - 5) / (15 - 5), held in 0 to 1. That factor is taken
+    when the scrape starts and a moved scrape keeps it: a part that begins to drag at walking pace has
+    few sparks until its scrape ends, one that comes loose at speed has all of them.
+- **Single effects.** At most once per frame for the whole race: the first material's effect for its
+  strength (low from 0.2, medium from 4, high from 10 m/s, `vehiclepfxconfig.xml`), and the second's
+  for its own if no scrape started.
+  - The first's starts 0.01 m behind the contact with its axis against the normal, and rides with the
+    car. The second's starts 0.01 m in front along the normal, fixed in the world. Each inherits the
+    velocity of its own side.
+  - The `strengths` of `particleMaterials.xml` are loaded (0x5BBDC0, +0xF0) but not used here: the
+    words at +0xE4..+0xEC that 0x65BA10 passes on are the handles of the three effect names.
+- **What touches what.** The materials of the shipped files:
+
+  | Touched | Surface code | Single effect | Scrape |
+  |---|---|---|---|
+  | another car | `CAR_` | `C_Car_Body_S/M/L` | `C_Car_Floor` |
+  | boundary sheet (all routes) | `SHTC` (some `CONC`, `DEFA`) | `C_Car_Floor` | `C_Car_Floor` |
+  | armco, signs | `SIGN` | `Metal_Sprk_Col`, not when low | `Metal_Sparks` |
+  | tyre walls, cushions, cones, boards | `PLAS`, `CONE` | `C_Plastic` | none |
+  | concrete walls and blocks | `ROCK` | `C_Concrete` | `Scrape_Non_Metal` |
+  | wire fences | `FENC` | `C_Wood_Barrier` | `C_Wood_Barrier` |
+  | tarmac | `STDR`, `SHTR`, ... | none | `C_Car_Floor` |
+  | grass | `GRAS` | `C_Grass`, high only | `Scrape_Grass` |
+  | gravel, sand | `LGDR`, `SAND`, ... | `C_Gravel` or none, `C_Sand` | `C_Gravel`, `C_Sand` |
+
+- **Rim of a flat wheel.** 0x6574F0 replaces the ground's material by `SPRK` when the wheel is flat
+  (+0x22E0) and the ground's `sparks hardness` is above 0 (tarmac, concrete, grass; not gravel or
+  sand). The wheel then has the kick-up `Wheel_Rim` in place of the smoke, grass or dust.
+
+### Port
+
+- `grid_tools::contact_effects` holds the rules. `source_vehicle/multi/touches.rs` reports the solved
+  contacts of every car with both velocities and strengths, `PropWorld::rides` the hanging parts.
+  `grid-app::contact_sparks` starts the systems and `grid-app::effect_systems` runs and draws them.
+- Materials: a prop box keeps the code of its shape (`physparams.xml`). A solved contact of the port
+  keeps no triangle, so the road's code is looked up again under the point, and the boundary sheet's
+  by its nearest triangle. A piece of a broken prop counts as the whole prop [I].
+- Cost is bounded: nothing starts 400 m from the camera, at most 10 contacts a tick are looked at,
+  at most 80 systems end by themselves, one scrape runs, and all systems share 12,000 particles
+  (3,000 on Android).
+- Not ported: the contact effects and rim sparks in replays (row 761).
+- AUTHORED: single effects start at most 60 times a second instead of once per shown frame, and a
+  contact without effects does not use up that turn.
+- Drawing by particle type (`effects/config.xml`): `sparks` and `basicAdditive` are added to the picture;
+  `smokeHalf` (the bumper's glow) joins the tyre smoke's sprites and so has its light, its order and its
+  soft edge above the road (TYRE_SMOKE_RESEARCH §8). The stored colours are display values and are
+  converted for the renderer; wheel debris and exhaust flames do not do that yet (row
+  762).
+- AUTHORED: particles that collide bounce on the plane of the contact, not on the real road; the
+  random numbers.
+
 ## Selected skid colour roles and declaration boundary (G377)
 
 This section records the earlier state. G392 resolves the native COLOR declaration

@@ -838,7 +838,7 @@ Front-end materials (`fe3d`, shared by every screen that draws front-end package
 - [D] Pass states in `shaderpack.pssg`: every `fei3d_*`, `feig3d_*` and `feigd3d_*` generic pass tests
   depth (`LEQUAL`), writes it and culls `CW`; `feir3d_*` (garage) culls nothing. The port's flat
   screens still draw without depth, in fixed layers; only the solid letters use the original's
-  states (`Fe3dMaterial::solid`, row 723).
+  states (`Fe3dMaterial::solid`: the texts of every screen; row 723 for the plates).
 - Lighting comes from `frontend/fe_paramcontrol.xml`, read as `FE::MaterialLibrary` does: zones
   0x4D04B0, values 0x4D6EE0, defaults 0x4CFA70 (used for every value a zone leaves out), zone change
   ease 0x4D0100, constant registration 0x4D0960. The global constants are built as 0x4DFC00 does,
@@ -855,6 +855,21 @@ Text layouts [D]: `FETEXTLAYOUT` nodes give each text node its font, height, ali
 tracking and case; the enums are numbered as the original's style parsers do (0x47A4F0 horizontal
 alignment, 0x47A5B0 vertical alignment, 0x47A660 wrapping, 0x47A800 case). Read into
 `grid_formats::osd::Node::text` (`TextLayout`); `Mesh::texcoord1` keeps a second UV stream.
+
+One function builds the texts of every screen, `osd_scene::text_mesh`, as the original's one builder
+does (0x4A31C0, with 0xA88C70, 0xA89600, 0xA890A0 and 0xA889A0) [D]:
+- `height` is the em, not the line from the lowest to the highest letter; `tracking` is a length in
+  the node's units, not a share of the em.
+- Vertical alignment 1 stands the baseline on the lower edge of the box, 0 hangs the font's ascender
+  from the upper edge, 2 centres the part from the baseline to the ascender. The descender plays no
+  part.
+- The glyphs' z is scaled by `depth` instead of `height`, and each letter moves forward by its own
+  thickness: its back stands on the node's plane. With `depth` 0 the z is left as the font has it
+  and nothing moves.
+- Wrapping 2 (`clampwidth`) squeezes only the width of a line that is too long, 3 (`clampuniform`)
+  makes the whole line smaller, its depth too.
+Until December 2026 the port took `height` for the whole line (both fonts came out 1.2 times too
+small), `tracking` for a share, and stood the descender on the box's edge.
 
 The camera [D/I]: `pause_root` holds the camera `camera=camera1` and its `target=camera1`; the
 package's `Anim!96` flies both between the pause screens (the loader 0x58B380 and update 0x583E10
@@ -1246,9 +1261,19 @@ update produces the world-camera output from the carried race FOV unless
 an FE-node or explicit FOV override is active. The art camera's FOV does
 not identify that lens. Both standard Career and Race Day also copy race
 postprocess groups and request `post_race_blur_instant` (`fepause_final`,
-zero duration). The port currently draws a uniform dim instead. Compare
+zero duration). Compare
 static background landmarks before changing the world lens, and validate
 the overlay, art and postprocess changes separately.
+
+**The board's size** (25 December 2026). The art's authored 42.65 degrees is not the lens on
+screen. [M] At 1280x1024 the board has a focal length of 0.991 window heights, at 2560x1440 of
+1.13. Both follow from one rule: the overlay's whole view at 5:4, and a wider window cuts its top and
+bottom as it cuts the bars (`transition::bar_fit`). `results_art::results_focal` applies it to the
+Results screen at every shape. The drift scoreboard and the statistics keep their old lens until they
+are compared with a picture of the original. In the 2560x1440 picture the race behind the board is
+not visibly dimmed, so the port's uniform dim is gone there; the postprocess that the original
+requests is not ported on this screen [I]. The bars, strips and the Continue hint around the board
+are the shared panel's, as on every other page (`post_race::present_page`).
 
 **Driver labels and flags** (F1080).
 The native row fill `0x54D270` gets the driver label via `0x4DF740`, which

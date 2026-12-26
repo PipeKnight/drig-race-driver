@@ -95,6 +95,40 @@ pub fn ground_clearance(document: &Document<'_>) -> Result<f32> {
     Ok(value)
 }
 
+/// The first `N` numbers of a COLLISION attribute, or `None` if the car does
+/// not have it (0x9EFB30 then keeps what it preset).
+pub fn collision_numbers<const N: usize>(document: &Document<'_>, name: &str) -> Result<Option<[f32; N]>> {
+    let mut candidates = document.elements.iter().filter(|e| e.name == "COLLISION");
+    let (Some(collision), None) = (candidates.next(), candidates.next()) else {
+        return fail(0, "car COLLISION element is absent or ambiguous");
+    };
+    if collision.attributes.iter().all(|(key, _)| *key != name) {
+        return Ok(None);
+    }
+    let mut fields = attribute(collision, name)?.split_whitespace();
+    let mut out = [0.; N];
+    for value in &mut out {
+        *value = fields
+            .next()
+            .and_then(|f| f.parse::<f64>().ok())
+            .map(|v| v as f32)
+            .filter(|v| v.is_finite())
+            .ok_or(crate::Error {
+                offset: 0,
+                message: "invalid collision attribute number",
+            })?;
+    }
+    Ok(Some(out))
+}
+
+/// One number every car's COLLISION element has.
+pub fn collision_number(document: &Document<'_>, name: &str) -> Result<f32> {
+    collision_numbers::<1>(document, name)?.map(|v| v[0]).ok_or(crate::Error {
+        offset: 0,
+        message: "required collision attribute is absent",
+    })
+}
+
 /// Read exactly one COLLISION/GEOMETRY with id collision_main.
 /// Reject oversized meshes rather than reproducing the original's silent truncation.
 pub fn read(document: &Document<'_>) -> Result<Mesh> {
