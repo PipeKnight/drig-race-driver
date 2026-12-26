@@ -2877,8 +2877,8 @@ Reproduce: build the release grid-app, then for each view and layout write `sett
 This is a port-only option, off by default, so the default mix stays the original-like stereo.
 
 **Switch.** `[sound] hrtf = on` in `settings.ini`, or Sound Setup → "3D headphones (HRTF)" in the
-pause menu (saved with the other sound keys; it applies at the next race start, shown as
-"(next race)"). Only a stereo output uses it: with `speakers = quad/5.1/7.1`, or `auto` on a
+pause menu (saved with the other sound keys; it applies at the next race start, and the
+row has the asterisk of such rows, docs/SETTINGS.md). Only a stereo output uses it: with `speakers = quad/5.1/7.1`, or `auto` on a
 multichannel device, the log says `audio_output version=1 hrtf=ignored reason=not_stereo` and the
 menu shows "(stereo only)". On start the log line is
 `audio_output version=1 hrtf=on speakers=24 rate=48000`.

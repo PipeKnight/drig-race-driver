@@ -18,7 +18,7 @@
 //! - The race is held while the front end is open; keys and pad, and on a
 //!   phone the touch menu zones, navigate it (P11).
 use crate::input::Actions;
-use crate::menu_panel::{Key, Kind, Line, Owner, Page, Painter, Pointer, Prompt};
+use crate::menu_panel::{Applies, Key, Kind, Line, Owner, Page, Painter, Pointer, Prompt};
 use crate::pause_menu::{Labels, Nav, Options, Repeat, View};
 use crate::pc_settings::{self, Category, Context, Entry, Setting, Values};
 use crate::refresh_pace::{Limit, Mode};
@@ -39,6 +39,9 @@ pub enum Screen {
     /// The question before a reset to default: the category's, or of
     /// everything (row 429).
     Reset(Option<Category>),
+    /// PC Settings was left in a race: which of the changed rows wait
+    /// ([`pc_settings::told`]); any answer goes on.
+    Told,
 }
 
 /// Race Options items [D `event_options` itemflow, the ported subset].
@@ -786,6 +789,15 @@ pub struct FrontEnd {
     undo: Values,
     /// The reset question's answer: 1 is Yes.
     answer: usize,
+    /// The values when PC Settings was opened.
+    opened: Values,
+    /// The values the race runs with; `None` before PC Settings is opened,
+    /// and in the main menu, which has no race.
+    running: Option<Values>,
+    /// A race is loaded.
+    in_race: bool,
+    /// The rows [`Screen::Told`] names.
+    told: Vec<Setting>,
     /// Performance test switches (live, never saved).
     pub perf: crate::perf_test::Switches,
     /// Rows the `Auto` render height renders now (`apply_video`).
@@ -822,6 +834,10 @@ impl FrontEnd {
             layout_editor: None,
             undo: Values { video, options: Options::default(), aids: values, input: Default::default() },
             answer: 0,
+            opened: Values { video, options: Options::default(), aids: values, input: Default::default() },
+            running: None,
+            in_race: true,
+            told: Vec::new(),
             perf: Default::default(),
             auto_rows: None,
             picture_running: Default::default(),
@@ -840,6 +856,7 @@ impl FrontEnd {
         let mut front = Self::new(aids, video);
         front.open = false;
         front.standalone = true;
+        front.in_race = false;
         front.screen = Screen::PcSettings;
         front
     }
@@ -858,6 +875,12 @@ impl FrontEnd {
         self.screen = Screen::PcSettings;
         self.row = 0;
         self.options_saved = self.options;
+        self.opened = self.values();
+        // The pause menu's Sound Setup may have changed the output before.
+        let mut running = self.opened;
+        running.options.speakers = crate::voice_out::Speakers::applied();
+        running.options.hrtf = crate::voice_out::headphones();
+        self.running.get_or_insert(running);
     }
 
     /// PC Settings is up: its options are the player's latest.
@@ -925,13 +948,26 @@ impl FrontEnd {
         self.open || self.options_list
     }
 
-    /// Back on the PC Settings hub: closes it when it stands alone, else
-    /// returns to Race Options; saves the changes.
-    fn leave_settings(&mut self) -> Option<Command> {
+    fn close_settings(&mut self) {
         if self.standalone {
             self.open = false;
         } else {
             self.screen = Screen::RaceOptions;
+        }
+    }
+
+    /// Back on the PC Settings hub: closes it when it stands alone, else
+    /// returns to Race Options; saves the changes. In a race it first says
+    /// which of them wait.
+    fn leave_settings(&mut self) -> Option<Command> {
+        let running = self.running.filter(|_| self.in_race);
+        self.told = running.map_or(Vec::new(), |running| {
+            pc_settings::waiting(&self.opened, &running, &self.values(), self.context())
+        });
+        if self.told.is_empty() {
+            self.close_settings();
+        } else {
+            self.screen = Screen::Told;
         }
         let changes = Changes {
             video: (self.video != self.video_saved).then_some(self.video),
@@ -952,6 +988,7 @@ impl FrontEnd {
             Screen::RaceOptions => &mut self.item,
             Screen::DriverAids => &mut self.aids.row,
             Screen::Reset(_) => &mut self.answer,
+            Screen::Told => return,
             Screen::PerfTest | Screen::PcSettings | Screen::Settings(_) => &mut self.row,
         };
         if std::mem::replace(row, line) != line {
@@ -999,7 +1036,7 @@ impl FrontEnd {
             let side = self.screen != Screen::RaceOptions;
             self.sounds.extend(crate::hud_sound::menu_cue(&nav, left, cursor, value, side));
             // The reset question is a popup over its page.
-            let popup = |screen| matches!(screen, Screen::Reset(_));
+            let popup = |screen| matches!(screen, Screen::Reset(_) | Screen::Told);
             self.sounds.extend(crate::hud_sound::overlay_cue(popup(before.1), popup(self.screen)));
             if !self.open {
                 self.sounds.push(grid_tools::hud_audio::Cue::ScreenWhooshOut);
@@ -1037,6 +1074,9 @@ impl FrontEnd {
                         }
                         Item::Race => {
                             self.open = false;
+                            if let Some(running) = &mut self.running {
+                                running.aids = self.aids.values;
+                            }
                             return Some(Command::Race(self.aids.values));
                         }
                     }
@@ -1161,6 +1201,12 @@ impl FrontEnd {
                 }
                 None
             }
+            Screen::Told => {
+                if nav.select || nav.back {
+                    self.close_settings();
+                }
+                None
+            }
             Screen::Reset(what) => {
                 if nav.left || nav.right || nav.up || nav.down {
                     self.answer = 1 - self.answer;
@@ -1252,6 +1298,7 @@ impl FrontEnd {
                 page
             }
             Screen::Reset(what) => pc_settings::reset_question(what, self.answer, labels),
+            Screen::Told => pc_settings::told(&self.told, self.context(), labels),
             _ => {
                 let view = self.view(labels);
                 Page {
@@ -1265,7 +1312,7 @@ impl FrontEnd {
                             label,
                             value,
                             marks: Vec::new(),
-                            note: "",
+                            applies: Applies::Now,
                             enabled,
                             selected,
                             selectable: true,
@@ -1333,7 +1380,7 @@ impl FrontEnd {
                 ..View::default()
             },
             // Built by pc_settings.rs ([`FrontEnd::page`]).
-            Screen::PcSettings | Screen::Settings(_) | Screen::Reset(_) => View::default(),
+            Screen::PcSettings | Screen::Settings(_) | Screen::Reset(_) | Screen::Told => View::default(),
         }
     }
 }
@@ -2345,8 +2392,63 @@ mod tests {
                 ..default()
             };
             assert_eq!(front.step(press(|n| n.back = true)), saved(expected));
+            // The race keeps its gearbox; the main menu has no race.
+            assert_eq!((front.open, front.screen == Screen::Told), (over_pause, over_pause));
+            if over_pause {
+                front.step(press(|n| n.back = true));
+                assert!(!front.open);
+            }
             assert!(front.sounds.contains(&grid_tools::hud_audio::Cue::ScreenWhooshOut));
         }
+    }
+
+    /// Leaving PC Settings in a race names the changed rows that wait, once;
+    /// a row put back to what the race runs with, and one that applies at
+    /// once, are not named.
+    #[test]
+    fn leaving_the_settings_in_a_race_says_what_waits() {
+        use crate::pause_menu::Field;
+        let labels = Labels::default();
+        let mut front = FrontEnd::new(Assists::default(), video());
+        front.open_settings();
+        let mut visit = |category: Category, rows: &[(Setting, bool)]| {
+            if !front.open {
+                front.open_settings();
+            }
+            open(&mut front, category);
+            for (row, up) in rows {
+                go(&mut front, *row);
+                front.step(press(|n| (n.right, n.left) = (*up, !*up)));
+            }
+            front.step(press(|n| n.back = true));
+            front.step(press(|n| n.back = true));
+            let text = (front.screen == Screen::Told).then(|| front.page(&labels).question);
+            if text.is_some() {
+                front.step(press(|n| n.select = true));
+            }
+            assert!(!front.open, "one answer closes it");
+            text.unwrap_or_default()
+        };
+        let speakers = Setting::Option(Field::Speakers);
+        let volume = Setting::Option(Field::Music);
+        assert_eq!(visit(Category::Audio, &[(volume, false)]), "", "at once");
+        let text = visit(Category::Audio, &[(speakers, true)]);
+        assert!(text.starts_with("Applies from the next race: ") && text.ends_with('.') && !text.contains(','), "{text}");
+        assert_eq!(visit(Category::Audio, &[(volume, false)]), "", "said once");
+        assert_eq!(visit(Category::Audio, &[(speakers, false)]), "", "as the race plays");
+        let text = visit(Category::Display, &[(Setting::Video(VideoRow::Latency), true)]);
+        assert!(text.starts_with("Applies when the game is started again: "), "{text}");
+        // Before the race, over Race Options, the race is loaded already.
+        let mut front = FrontEnd::new(Assists::default(), video());
+        front.enter_settings();
+        open(&mut front, Category::Graphics);
+        go(&mut front, Setting::Picture(crate::picture::Row::TrackGrade));
+        front.step(press(|n| n.left = true));
+        front.step(press(|n| n.back = true));
+        assert!(front.step(press(|n| n.back = true)).is_some());
+        assert_eq!(front.screen, Screen::Told);
+        front.step(press(|n| n.select = true));
+        assert_eq!((front.open, front.screen), (true, Screen::RaceOptions));
     }
 
     /// Row 430: the window's mode and size change at once: in a standalone

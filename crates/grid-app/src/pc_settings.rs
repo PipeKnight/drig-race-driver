@@ -15,12 +15,13 @@
 //!   is greyed and its help says why, as the original greys an item with
 //!   nothing to choose (`disable_on_one_option`).
 //! - A setting that does not take effect at once carries a mark
-//!   ([`Applies`]).
+//!   ([`Applies`]), and leaving the settings in a race says which rows wait
+//!   ([`waiting`]).
 use crate::bindings::{self, Class};
 use crate::front_end::{Aid, Video, VideoRow};
 use crate::graphics_options::Opt;
 use crate::input::Action;
-use crate::menu_panel::{Key, Kind, Line, Page, Prompt};
+use crate::menu_panel::{Applies, Key, Kind, Line, Page, Prompt};
 use crate::pause_menu::{Field, Labels, Options};
 use grid_tools::source_vehicle::assists::Assists;
 
@@ -111,25 +112,6 @@ pub enum Setting {
 pub enum Entry {
     Header(&'static str),
     Row(Setting),
-}
-
-/// When a change takes effect.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Applies {
-    Now,
-    NextRace,
-    Restart,
-}
-
-impl Applies {
-    /// The row's mark and the sentence its help ends with.
-    pub fn text(self) -> (&'static str, &'static str) {
-        match self {
-            Applies::Now => ("", ""),
-            Applies::NextRace => ("next race", "Applies at the next race."),
-            Applies::Restart => ("restart", "Applies when the game is started again."),
-        }
-    }
 }
 
 /// A category's page, in order.
@@ -326,8 +308,8 @@ impl Setting {
             Setting::Picture(row) if context.picture.live(row) => Applies::Now,
             Setting::Video(VideoRow::AntiAliasing | VideoRow::Detail)
             | Setting::Detail(_)
-            | Setting::Picture(_)
-            | Setting::Option(Field::Speakers | Field::Hrtf) => Applies::NextRace,
+            | Setting::Picture(_) => Applies::NextRace,
+            Setting::Option(field) => crate::pause_menu::applies(field),
             Setting::Aid(_) if !context.before_race => Applies::NextRace,
             Setting::Input(row) if !row.live(context.feedback) => Applies::NextRace,
             _ => Applies::Now,
@@ -406,7 +388,7 @@ impl Setting {
             label: self.label(labels),
             value: self.value(values, context, labels),
             marks: Vec::new(),
-            note: self.applies(context).text().0,
+            applies: self.applies(context),
             kind,
             enabled: self.off(values).is_none(),
             selected,
@@ -427,7 +409,7 @@ pub fn hub(row: usize, labels: &Labels) -> Page {
                 label: (*name).into(),
                 value: String::new(),
                 marks: Vec::new(),
-                note: "",
+                applies: Applies::Now,
                 kind: Kind::Button,
                 enabled: true,
                 selected: i == row,
@@ -452,7 +434,6 @@ pub fn page(category: Category, row: usize, values: &Values, context: Context, l
             let parts = [
                 setting.off(values).unwrap_or_default().to_owned(),
                 setting.help(labels),
-                setting.applies(context).text().1.to_owned(),
             ];
             parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" ")
         }
@@ -484,6 +465,33 @@ pub fn page(category: Category, row: usize, values: &Values, context: Context, l
         wide: true,
         ..Default::default()
     }
+}
+
+/// The rows that changed from `before` to `now` and that the race started
+/// with `running` does not follow, though they do something here.
+pub fn waiting(before: &Values, running: &Values, now: &Values, context: Context) -> Vec<Setting> {
+    let labels = Labels::default();
+    let rows = CATEGORIES.iter().flat_map(|c| entries(c.0));
+    rows.filter_map(|entry| match entry {
+        Entry::Row(setting) => Some(setting),
+        Entry::Header(_) => None,
+    })
+    .filter(|setting| {
+        let value = |values: &Values| setting.value(values, context, &labels);
+        setting.applies(context) != Applies::Now
+            && setting.off(now).is_none()
+            && ![value(before), value(running)].contains(&value(now))
+    })
+    .collect()
+}
+
+/// What the player reads about them on leaving the settings.
+pub fn told(waiting: &[Setting], context: Context, labels: &Labels) -> Page {
+    let sentences = Applies::LATER.into_iter().filter_map(|applies| {
+        let rows = waiting.iter().filter(|s| s.applies(context) == applies);
+        applies.told(&rows.map(|s| s.label(labels)).collect::<Vec<_>>())
+    });
+    Page::message(TITLE.into(), sentences.collect::<Vec<_>>().join(" "), labels)
 }
 
 /// The question before a reset (the original's button4 asks first); `answer`
@@ -630,10 +638,10 @@ mod tests {
                     let line = row.line(&values, context, &labels, true);
                     let size = fit(&line, 20.);
                     let width = needs(&line, size, text);
-                    if seen.insert((line.label.clone(), line.value.clone(), line.note)) {
+                    if seen.insert((line.label.clone(), line.value.clone(), line.applies.mark())) {
                         (least, tight) = (least.min(size), tight.max(width));
                         if size < 20. || width > 0.95 * bar() {
-                            println!("{width:.0} at {size}: {} | {} | {}", line.label, line.value, line.note);
+                            println!("{width:.0} at {size}: {}{} | {}", line.label, line.applies.mark(), line.value);
                         }
                     }
                     assert!(width <= bar(), "{width} at {size}: {line:?}");
@@ -701,8 +709,8 @@ mod tests {
         assert!(off(&values, Setting::Option(Field::Hrtf)));
     }
 
-    /// Row 430's marker: rows that wait say so in the same place, and the
-    /// help ends with the same sentence.
+    /// Row 430's marker: rows that wait have the same mark after the name, and
+    /// the page's footnote, not the help, says what it means.
     #[test]
     fn rows_that_wait_are_marked_alike() {
         let labels = Labels::default();
@@ -711,16 +719,18 @@ mod tests {
         let graphics = entries(Category::Graphics);
         let at = graphics.iter().position(|e| *e == Entry::Row(Setting::Video(VideoRow::AntiAliasing))).unwrap();
         let shown = page(Category::Graphics, at, &values, context, &labels);
-        assert_eq!(shown.lines[at].note, "next race");
-        assert!(shown.help.ends_with("Applies at the next race."), "{}", shown.help);
-        let latency = Setting::Video(VideoRow::Latency).line(&values, context, &labels, false);
-        assert_eq!(latency.note, "restart");
+        assert_eq!(shown.lines[at].applies, Applies::NextRace);
+        assert_eq!(shown.footnote(), "* Applies from the next race");
+        let notes: Vec<_> = CATEGORIES.iter().map(|c| page(c.0, 1, &values, context, &labels).footnote()).collect();
+        assert_eq!(notes[0], "** Applies when the game is started again");
+        assert_eq!((notes[2].as_str(), notes[3].as_str(), notes[5].as_str(), notes[6].as_str()), ("", shown.footnote().as_str(), "", ""));
+        assert_eq!(hub(0, &labels).footnote(), "");
         let aid = Setting::Aid(Aid::Traction);
         assert_eq!(aid.applies(context), Applies::NextRace);
         assert_eq!(aid.applies(Context { before_race: true, ..context }), Applies::Now);
         for row in rows() {
             let help = row.help(&labels);
-            assert!(!help.contains("Applies at"), "{row:?} says it twice: {help}");
+            assert!(!help.contains("Applies"), "{row:?} says it twice: {help}");
         }
     }
 

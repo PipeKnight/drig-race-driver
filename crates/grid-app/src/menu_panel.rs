@@ -91,6 +91,11 @@ const ANSWERS: usize = 4;
 /// overlay's whole view; 11.6 % from the left edge at 16:9.
 const HINTS_LEFT: f32 = 0.5974;
 
+/// The footnote that says what the marks after the names mean, and its place
+/// with the gap over it.
+const NOTE_TEXT: f32 = 16.;
+const NOTE_ROOM: f32 = 27.;
+
 /// Lines a page shows at once.
 pub const VISIBLE: usize = 12;
 /// Prompts a page can have.
@@ -127,14 +132,56 @@ pub enum Kind {
     Info,
 }
 
+/// When a change of a line's value takes effect (owner, 26 December 2026: a
+/// mark after the name and one footnote, not a note on every line).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Applies {
+    #[default]
+    Now,
+    NextRace,
+    Restart,
+}
+
+impl Applies {
+    /// Those with a mark, in the footnote's order.
+    pub const LATER: [Applies; 2] = [Applies::NextRace, Applies::Restart];
+
+    /// What stands right after the line's name.
+    pub fn mark(self) -> &'static str {
+        match self {
+            Applies::Now => "",
+            Applies::NextRace => "*",
+            Applies::Restart => "**",
+        }
+    }
+
+    /// What the mark means; the message on leaving the settings says the same.
+    pub fn sentence(self) -> &'static str {
+        match self {
+            Applies::Now => "",
+            Applies::NextRace => "Applies from the next race",
+            Applies::Restart => "Applies when the game is started again",
+        }
+    }
+
+    /// The message about the changed rows `names`; none without one.
+    pub fn told(self, names: &[String]) -> Option<String> {
+        const MOST: usize = 4;
+        let more = names.len().saturating_sub(MOST);
+        let listed = names[..names.len() - more].join(", ");
+        let rest = if more > 0 { format!(" and {more} more") } else { String::new() };
+        (!names.is_empty()).then(|| format!("{}: {listed}{rest}.", self.sentence()))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
     pub label: String,
     pub value: String,
     /// Buttons and keys to show in place of `value`, which names them.
     pub marks: Vec<Bound>,
-    /// When a change takes effect, if not at once ("next race").
-    pub note: &'static str,
+    /// When a change takes effect; if not at once, a mark after the name.
+    pub applies: Applies,
     pub kind: Kind,
     pub enabled: bool,
     pub selected: bool,
@@ -148,7 +195,7 @@ impl Line {
             label: label.into(),
             value: String::new(),
             marks: Vec::new(),
-            note: "",
+            applies: Applies::Now,
             kind: Kind::Header,
             enabled: true,
             selected: false,
@@ -158,6 +205,11 @@ impl Line {
 
     pub fn button(label: impl Into<String>, selected: bool) -> Self {
         Self { label: label.into(), kind: Kind::Button, selected, selectable: true, ..Self::header("") }
+    }
+
+    /// The name as it is shown, with its mark.
+    fn name(&self) -> String {
+        format!("{}{}", self.label, self.applies.mark())
     }
 }
 
@@ -286,6 +338,24 @@ impl Page {
     /// Only button hints, without a text or a row.
     fn bare(&self) -> bool {
         self.lines.is_empty() && [&self.title, &self.body, &self.help, &self.question].iter().all(|t| t.is_empty())
+    }
+
+    /// What the marks of the page's lines mean, in one row; empty without one.
+    pub fn footnote(&self) -> String {
+        let used = Applies::LATER.into_iter().filter(|a| self.lines.iter().any(|l| l.applies == *a));
+        used.map(|a| format!("{} {}", a.mark(), a.sentence())).collect::<Vec<_>>().join("     ")
+    }
+
+    /// The room of the footnote with the gap over it.
+    fn note_room(&self) -> f32 {
+        if self.lines.iter().any(|l| l.applies != Applies::Now) { NOTE_ROOM } else { 0. }
+    }
+
+    /// Something to read in the strip of a question, with Continue as its
+    /// only answer.
+    pub fn message(title: String, text: String, labels: &Labels) -> Self {
+        let go = || labels.get("default_buttontext_continue").to_owned();
+        Self { prompts: vec![Prompt::new(Key::Select, go())], ..Self::question(title, text, [go()], 0, labels) }
     }
 
     /// A question with its answers as buttons, `chosen` lit.
@@ -434,6 +504,8 @@ enum What {
     Question,
     Body,
     Help,
+    /// What the marks after the names mean, under the rows.
+    Footnote,
     /// The help text in the lower black bar.
     Tip,
     /// The strip of a question, its words, its answers and their row.
@@ -444,7 +516,6 @@ enum What {
     AnswerText(usize),
     Line(usize),
     Label(usize),
-    Note(usize),
     Less(usize),
     More(usize),
     Track(usize),
@@ -722,6 +793,13 @@ pub fn spawn(commands: &mut Commands, camera: Entity, owner: Owner, z: i32, arro
                             BackgroundColor(Color::srgba(1., 1., 1., 0.45)),
                         ));
                     });
+                // On the race like the help text, so with a ground of its own.
+                frame.spawn((
+                    text(What::Footnote, NOTE_TEXT, colour::HELP),
+                    TextLayout { linebreak: LineBreak::NoWrap, ..default() },
+                    full(),
+                    BackgroundColor(colour::VEIL),
+                ));
                 frame.spawn((text(What::Help, 18., colour::HELP), full(), BackgroundColor(Color::NONE)));
             });
             for (what, top, bottom, tint) in [
@@ -861,10 +939,6 @@ fn spawn_line(list: &mut ChildSpawnerCommands, owner: Owner, i: usize, image: &H
                     Cast::default(),
                     TextLayout { linebreak: LineBreak::NoWrap, ..default() },
                     Node { flex_grow: 1., ..default() },
-                ));
-                name.spawn((
-                    text(What::Note(i), 15., colour::TEXT),
-                    TextLayout { linebreak: LineBreak::NoWrap, ..default() },
                 ));
             });
             line.spawn((button(What::Less(i)), arrow())).with_children(|b| arrows(b, true));
@@ -1009,11 +1083,17 @@ impl Painter<'_, '_> {
         let head = if tip || !page.body.is_empty() || page.popup || page.top || page.foot || page.beside || page.metal { 0. } else { bars.top + bars.strip };
         // With its help text on the page, the rows share what is left between
         // the upper strip and the prompts, which are tall under a finger.
+        let note = page.note_room();
         let rows_room = if tip || !page.body.is_empty() {
-            ROWS_ROOM
+            ROWS_ROOM - note
         } else {
             let below = bars.bottom + if touch { bars.strip.max(0.14) } else { bars.strip };
-            let help = if page.help.is_empty() && (!page.wide || page.snug) { 0. } else { HELP_ROOM + 5. };
+            // The footnote takes its room from the rows; under a finger, whose
+            // rows have none to spare, from the help text.
+            let help = match page.help.is_empty() && (!page.wide || page.snug) {
+                true => note,
+                false => HELP_ROOM + 5. + if touch { 0. } else { note },
+            };
             (720. * (1. - head.max(bars.top) - below) / small - HEADING_BOX - 8. - help).min(ROWS_ROOM)
         };
         // The garage's notices, help texts and rows without a place there
@@ -1106,21 +1186,18 @@ impl Painter<'_, '_> {
                 }
                 What::Help if low => (page.help.clone(), colour::PROMPT, 20. * overlay),
                 What::Help => (page.help.clone(), colour::HELP, 18. * small),
+                What::Footnote => (page.footnote(), colour::HELP, NOTE_TEXT * small),
                 What::PromptText(i) => {
                     let shown = page.prompts.get(i).map(|p| if prompts[i].is_empty() { p.shown(device) } else { p.text.clone() });
                     (shown.unwrap_or_default(), colour::PROMPT, 20. * hints)
                 }
                 What::Label(i) => {
                     let Some(l) = line(i) else { continue };
-                    (l.label.clone(), tint_of(l), small * if l.kind == Kind::Header { 17. } else { fit(l, touch_text) })
+                    (l.name(), tint_of(l), small * if l.kind == Kind::Header { 17. } else { fit(l, touch_text) })
                 }
                 What::Value(i) => {
                     let Some(l) = line(i) else { continue };
                     (l.value.clone(), tint_of(l), small * fit(l, touch_text))
-                }
-                What::Note(i) => {
-                    let Some(l) = line(i) else { continue };
-                    (l.note.to_owned(), tint_of(l).with_alpha(0.75), 15. * small)
                 }
                 What::Letters(place, i) => match pic(place, i) {
                     Some((Pic::Art(name, letters), _)) => {
@@ -1145,7 +1222,7 @@ impl Painter<'_, '_> {
             // Titles and headers in the wide face, the rest in the condensed
             // one, all in capitals as the original sets them.
             // Whole sentences keep their small letters there.
-            let sentence = matches!(piece.what, What::Question | What::Body | What::Help | What::Tip | What::Asked);
+            let sentence = matches!(piece.what, What::Question | What::Body | What::Help | What::Footnote | What::Tip | What::Asked);
             // A question's heading has room for capitals only.
             let new = if (fonts.is_some() || piece.what == What::Ask) && !sentence { new.to_uppercase() } else { new };
             let wide = match piece.what {
@@ -1299,7 +1376,7 @@ impl Painter<'_, '_> {
                     next.margin.bottom = match () {
                         _ if low => px(0.),
                         _ if page.metal => u(UNDER_METAL * small),
-                        _ if tip && page.question.is_empty() => u(720. - plates_end(page.lines.len(), small)),
+                        _ if tip && page.question.is_empty() => u(720. - plates_end(page.lines.len(), note, small)),
                         // Above the touch prompts, which are taller than the strip.
                         _ if page.foot => {
                             let prompts = if touch && !page.prompts.is_empty() { 0.15 } else { 0. };
@@ -1379,9 +1456,14 @@ impl Painter<'_, '_> {
                 What::Help => {
                     let room = page.wide && !page.snug && !tip && !low;
                     // Not 0, which Bevy takes as the text's height.
-                    next.min_height = if room { u(HELP_ROOM) } else { Val::Auto };
+                    next.min_height = if room { u(HELP_ROOM - if touch { note } else { 0. }) } else { Val::Auto };
                     next.padding = if head > 0. { UiRect::axes(u(PLATE_PAD * small), u(4.)) } else { UiRect::ZERO };
                     !tip && (room || !page.help.is_empty())
+                }
+                What::Footnote => {
+                    next.height = u((NOTE_ROOM - 5.) * small);
+                    next.padding = UiRect::axes(u(PLATE_PAD * small), u(1.));
+                    note > 0.
                 }
                 What::Prompt(i) => {
                     // As large as the small touch buttons (touch_controls.rs).
@@ -1447,7 +1529,6 @@ impl Painter<'_, '_> {
                     next.border_radius = BorderRadius::all(u(3. * small));
                     has_room(l) || !lines[i].is_empty()
                 }
-                What::Note(i) => line(i).is_some_and(|l| !l.note.is_empty()),
                 What::Less(i) | What::More(i) => {
                     next.width = u(PLATE_ARROW * small);
                     next.border_radius = BorderRadius::all(u(3. * small));
@@ -1533,12 +1614,12 @@ fn pitch(rows: usize, room: f32) -> f32 {
 
 /// The lower edge of a page of `rows`, `small` times its size around the
 /// window's middle: the original's place, or for a long page the middle
-/// between the strips.
-fn plates_end(rows: usize, small: f32) -> f32 {
+/// between the strips. A footnote takes `note` more under the rows.
+fn plates_end(rows: usize, note: f32, small: f32) -> f32 {
     let end = if rows <= 7 {
-        PLATES_END[rows.saturating_sub(4)]
+        PLATES_END[rows.saturating_sub(4)] + note
     } else {
-        357. + (HEADING_BOX + 5. + rows.min(VISIBLE) as f32 * pitch(rows, ROWS_ROOM)) / 2.
+        357. + (HEADING_BOX + 5. + rows.min(VISIBLE) as f32 * pitch(rows, ROWS_ROOM - note) + note) / 2.
     };
     360. + (end - 360.) * small
 }
@@ -1551,8 +1632,7 @@ pub(crate) fn bar() -> f32 {
 /// The width that a line's plates need with the label and the value at
 /// `size`; `text` measures a text at a size.
 pub(crate) fn needs(line: &Line, size: f32, text: impl Fn(&str, f32) -> f32) -> f32 {
-    let note = if line.note.is_empty() { 0. } else { text(line.note, 15.) + 4. };
-    let name = text(&line.label, size) + note + 2. * PLATE_PAD;
+    let name = text(&line.name(), size) + 2. * PLATE_PAD;
     if !has_room(line) {
         return name;
     }
@@ -1669,7 +1749,7 @@ pub(crate) mod tests {
             label: "Row".into(),
             value: if kind == Kind::Button { String::new() } else { "1".into() },
             marks: Vec::new(),
-            note: "",
+            applies: Applies::Now,
             kind,
             enabled: true,
             selected: false,
@@ -1758,15 +1838,18 @@ pub(crate) mod tests {
     #[test]
     fn pages_of_plates_stand_where_the_original_has_them() {
         for (rows, first, last) in [(4, 258., 419.5), (5, 273., 475.), (7, 203., 487.)] {
-            let end = plates_end(rows, 1.);
+            let end = plates_end(rows, 0., 1.);
             assert!((end - last).abs() < 2. && (end - rows as f32 * PLATE_PITCH - first).abs() < 4., "{rows}: {end}");
         }
         let small = metal_scale(1.25);
-        let end = plates_end(5, small);
+        let end = plates_end(5, 0., small);
         assert!((end - 449.3).abs() < 4. && (end - 5. * PLATE_PITCH * small - 296.).abs() < 4., "{end}");
-        let top = |rows: usize| plates_end(rows, 1.) - rows as f32 * pitch(rows, ROWS_ROOM) - HEADING_BOX - 5.;
+        let top = |rows: usize| plates_end(rows, 0., 1.) - rows as f32 * pitch(rows, ROWS_ROOM) - HEADING_BOX - 5.;
         let bars = bar_fit(16. / 9.);
-        assert!(plates_end(12, 1.) < 720. * (1. - bars.bottom - bars.strip) + 3., "{}", plates_end(12, 1.));
+        for (rows, note) in [(12, 0.), (12, NOTE_ROOM), (7, NOTE_ROOM)] {
+            let end = plates_end(rows, note, 1.);
+            assert!(end < 720. * (1. - bars.bottom - bars.strip) + 3., "{rows} {note}: {end}");
+        }
         assert!(top(12) > 720. * (bars.top + bars.strip) - 3., "{}", top(12));
         // The value's plate begins 371 + 4 + 20 + 4 from the left.
         assert!((PLATES - PLATE_VALUE - 2. * (PLATE_ARROW + PLATE_GAP) - PLATE_GAP - 371.).abs() < 5.);
@@ -1844,8 +1927,15 @@ pub(crate) mod tests {
     #[derive(Resource)]
     struct Shown(Page);
 
-    /// The four shapes a player's window has: two wide, 5:4 and a phone's.
-    const WINDOWS: [UVec2; 4] = [UVec2::new(1280, 720), UVec2::new(1920, 1080), UVec2::new(1280, 1024), UVec2::new(2400, 1080)];
+    /// The shapes a player's window has: two wide, 5:4, 4:3, 21:9 and a phone's.
+    const WINDOWS: [UVec2; 6] = [
+        UVec2::new(1280, 720),
+        UVec2::new(1920, 1080),
+        UVec2::new(1280, 1024),
+        UVec2::new(1024, 768),
+        UVec2::new(3440, 1440),
+        UVec2::new(2400, 1080),
+    ];
 
     /// Every page of PC Settings with every row chosen, its question, and the
     /// pause menu's pages: no text lies over another or is cut off, in any
@@ -1864,6 +1954,10 @@ pub(crate) mod tests {
             pages.push(pc_settings::reset_question(Some(category), 1, &labels));
         }
         pages.extend(crate::pause_menu::tests::every_page(&labels));
+        // Leaving the settings after a reset of everything.
+        let all: Vec<_> = pc_settings::CATEGORIES.iter().flat_map(|c| pc_settings::entries(c.0)).collect();
+        let changed: Vec<_> = all.into_iter().filter_map(|e| if let pc_settings::Entry::Row(s) = e { Some(s) } else { None }).collect();
+        pages.push(pc_settings::told(&changed, default(), &labels));
         // The longest question (Quit to Garage after a race).
         let long = "Are you sure you want to return to the main menu? All current race progress will be lost. \
                     You can resume the event by returning to GRID World ";
@@ -1879,7 +1973,7 @@ pub(crate) mod tests {
         });
         // The last window is a phone, where the prompts are touch buttons.
         let phone = (WINDOWS[WINDOWS.len() - 1], MenuDevice::Touch);
-        let mut all: Vec<String> = Vec::new();
+        let (mut all, mut noted) = (Vec::<String>::new(), 0);
         for (size, device) in WINDOWS.map(|size| (size, MenuDevice::Keyboard)).into_iter().chain([phone]) {
             let (mut app, camera) = crate::text_layers::tests::laid_out(size);
             if device == MenuDevice::Touch {
@@ -1927,6 +2021,19 @@ pub(crate) mod tests {
                         all.push(format!("{} at {size}, {device:?}: under the upper bar {:.0}", page.title, text.min.y - below));
                     }
                 }
+                // The footnote is there with a mark, under the rows and over
+                // the hints' strip and the help text.
+                let notes = rects(app.world(), &mut prompts, |what| what == What::Footnote);
+                assert_eq!(notes.len(), usize::from(page.lines.iter().any(|l| l.applies != Applies::Now)), "{}", page.title);
+                if let Some(note) = notes.first() {
+                    let above = rects(app.world(), &mut prompts, |what| matches!(what, What::Line(_)));
+                    let under = rects(app.world(), &mut prompts, |what| {
+                        matches!(what, What::Strip | What::Help | What::Tip | What::Prompt(_) | What::BottomBar)
+                    });
+                    let clear = above.iter().all(|r| r.max.y <= note.min.y + 1.) && under.iter().all(|r| r.min.y >= note.max.y - 3.);
+                    assert!(clear, "{} at {size}, {device:?}: {note:?} between {above:?} and {under:?}", page.title);
+                    noted += 1;
+                }
                 if device != MenuDevice::Touch {
                     continue;
                 }
@@ -1947,6 +2054,7 @@ pub(crate) mod tests {
                 }
             }
         }
+        assert!(noted > 7 * 60, "{noted} pages with a footnote");
         // Each kind once, with one example's size and how often it occurs.
         let mut kinds: std::collections::BTreeMap<String, (usize, String)> = default();
         for fault in &all {
