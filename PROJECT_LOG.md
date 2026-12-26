@@ -206,6 +206,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1907](log/F1907.md) | 2026-12-26 | Bare metal on the phone shows its ribs and the sun's warmth |
+| [F1906](log/F1906.md) | 2026-12-26 | Phone round of 26 December: contact shadows confirmed, freezes stay without scrcpy |
 | [F1905](log/F1905.md) | 2026-12-27 | The crowd pass draws the scene again only where it is read |
 | [F1904](log/F1904.md) | 2026-12-27 | Lamp spans load their targets instead of clearing them |
 | [F1903](log/F1903.md) | 2026-12-26 | Extra damage sounds: parts scrape, tyres burst without the clang |
@@ -264,8 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1850](log/F1850.md) | 2026-12-25 | Push gates on the helper machine run Clippy |
 | [F1849](log/F1849.md) | 2026-12-25 | People in the garages |
 | [F1848](log/F1848.md) | 2026-12-25 | Spectators' cards written straight into vertex bytes |
-| [F1847](log/F1847.md) | 2026-12-25 | Fresh tyre marks are as dark as in the original |
-| [F1846](log/F1846.md) | 2026-12-25 | Windscreens add as little light as in the original; Shibuya's cabin is brighter |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

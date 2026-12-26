@@ -858,8 +858,38 @@ turned olive.
 Both maps use the same UVs, and the program multiplies encoded values. One atlas
 holds the paint, the bare and the shiny metal, so each texel takes the terms of
 the material whose triangles cover it. Glass, lamps and materials without the
-program keep their texels. The sun's tint and highlight, the dust, the scratches
-and the mirror image stay out.
+program keep their texels. Where parts share a place in the atlas, the low levels
+of detail (few materials for the whole car) give way to the full car's parts, and
+those to its paint. The sun's metallic highlight, the dust, the scratches and the
+mirror image stay out.
+
+**The relief and the warmth of the bare metal (row 696).** The pressed ribs, frames
+and bolts under the bumpers exist only in the body normal map (`main_nm`), at full
+weight on the bare materials and at practically none on the paint of all 44 cars;
+without the map the desktop's panel is as smooth as the phone's was. So the bake adds:
+
+- [O] the program's light (sun, back, ambient, as `source_light`) on the mapped
+  normal as a share of the light on the smooth panel, [AUTHORED] averaged over the
+  car's headings, with the track's light at the start of the race;
+- [O] the metal falloff on the mapped normal, [AUTHORED] for a viewer in front.
+
+Their warm colour is the track's sun (Donington 2.16, 1.86, 1.24), which the baseline
+draws white. White paint clips to white in that light, darker metal keeps the colour.
+It must not go into the map: on Haruna the grid stands in the shade, where the desktop's
+metal is bluish and a warm map turned it orange. So the materials that draw the body
+atlas with the program's terms, all but the paint, colour the sunlight itself (`SunTint`, by
+`attenuation_color` in bevy_pbr's directional loop, in a shader variant that only these
+materials take, third_party/README.md): the sun's
+colour on [AUTHORED] a metal of 0.4, clipped as in the 8-bit target, decoded and
+brought to the brightness of white. The colour is that of the start of the race.
+Rims, tyres and brake discs have maps of their own and take neither the colour nor any
+other change of row 696: warm wheels looked wrong to the owner on the phone, where the
+tyres turned brown too, which the desktop's dust and reflections hide.
+
+The ribs are two to four texels wide. The phone's mip skip took two levels from the
+1024 atlas, which blurred them away, so a car's `_main` map now loses one at most
+(`texture_upload::image_car`); the livery's letters gain from it too.
+`GRID_CAR_RELIEF=0` gives the former look, with both levels skipped.
 
 The maps keep their size and format, so a frame costs nothing. On the phone only
 the levels that it uploads are computed. With the layer drawn the maps are left

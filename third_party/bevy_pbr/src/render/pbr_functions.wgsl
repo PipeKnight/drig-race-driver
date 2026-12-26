@@ -652,7 +652,14 @@ fn apply_pbr_lighting(
 #ifdef DIRECTIONAL_LIGHT_SHADOW_MAP_DEBUG_CASCADES
         light_contrib = shadows::cascade_debug_visualization(light_contrib, i, view_z);
 #endif
+        // DRIG patch (row 696): the material's own colour of the directional
+        // light. Only materials with a colour take this variant: the read
+        // costs registers in every lit shader.
+#ifdef DRIG_SUN_TINT
+        direct_light += light_contrib * shadow * in.material.attenuation_color.rgb;
+#else
         direct_light += light_contrib * shadow;
+#endif
 
 #ifdef STANDARD_MATERIAL_DIFFUSE_TRANSMISSION
         // NOTE: We use the diffuse transmissive color, the second Lambertian lobe's calculated

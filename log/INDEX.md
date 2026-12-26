@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1907](F1907.md) | 2026-12-26 | Bare metal on the phone shows its ribs and the sun's warmth |
+| [F1906](F1906.md) | 2026-12-26 | Phone round of 26 December: contact shadows confirmed, freezes stay without scrcpy |
 | [F1905](F1905.md) | 2026-12-27 | The crowd pass draws the scene again only where it is read |
 | [F1904](F1904.md) | 2026-12-27 | Lamp spans load their targets instead of clearing them |
 | [F1903](F1903.md) | 2026-12-26 | Extra damage sounds: parts scrape, tyres burst without the clang |

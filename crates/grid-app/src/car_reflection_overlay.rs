@@ -739,6 +739,11 @@ impl Masks {
         }
     }
 
+    /// A model's body normal map from its high bank, before the upload.
+    pub(crate) fn normal(&self, model: usize) -> Option<Vec<u8>> {
+        self.normals.high(model).map(<[u8]>::to_vec)
+    }
+
     pub(crate) fn upload_normals(&mut self, images: &mut Assets<Image>) -> Vec<[Option<Handle<Image>>; 2]> {
         self.normals.upload(images)
     }
@@ -872,6 +877,12 @@ pub(crate) struct SourceFinishLight {
 struct FullSourceFinish;
 
 impl SourceFinishLight {
+    /// The sun's, the back light's and the ambient colour and the sine of the
+    /// sun's height, for `car_baked_shading`.
+    pub(crate) fn terms(&self) -> ([Vec3; 3], f32) {
+        ([self.sun, self.back, self.ambient].map(Vec4::truncate), self.direction.y)
+    }
+
     fn new(rgb: crate::effective_lighting::EffectiveLighting, direction: [f32; 3],
            shadow: f32, timeline: bool) -> Self {
         Self {
@@ -1174,6 +1185,18 @@ fn finish_light_image(light: &SourceFinishLight) -> Image {
         bevy::render::render_resource::TextureFormat::Rgba8Unorm,
         bevy::asset::RenderAssetUsages::default(),
     )
+}
+
+/// The track's light on the cars when the race starts, for `car_baked_shading`;
+/// `None` without a readable one.
+pub(crate) fn start_light(world: &World, root: &std::path::Path, route: &grid_tools::route::Route)
+    -> Option<SourceFinishLight> {
+    let environment = grid_tools::environment::Environment::for_route(root, route).ok()?;
+    let mode = environment.mode();
+    if mode == grid_tools::time_of_day::Mode::Timeline {
+        return finish_light_at(world.get_resource()?, crate::sky::static_start());
+    }
+    SourceFinishLight::from_static(&environment.lighting, mode).ok()
 }
 
 fn install_finish_light(app: &mut App, root: &std::path::Path, route: &grid_tools::route::Route, full: bool)

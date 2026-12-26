@@ -511,6 +511,18 @@ bit 51 is still free in `MeshPipelineKey`.
 - The anchors that `night_lights.rs`, `source_projector.rs` and `lamp_signals/display.rs` patch are unchanged;
   the pinned SHA-256 in the first two follows the file.
 
+### A material's own colour of the sun (row 696)
+
+- `bevy_pbr/src/render/pbr_functions.wgsl`: the directional loop of `apply_pbr_lighting` multiplies each
+  light's part by the material's `attenuation_color`, a stock field that is white by default and that Bevy
+  reads only for transmission.
+- `src/pbr_material.rs`: `StandardMaterialKey::SUN_TINT` (bit 0x1000000), set by a colour other than white,
+  pushes the shader def `DRIG_SUN_TINT`, without which the multiplication is not compiled. In every lit
+  shader it would cost registers: in a Mali model the road's program became 27 % longer.
+- grid-app sets the colour for the metal and the inner parts of the cars' bodies where the reflection layer
+  is not drawn (`car_baked_shading::SunTint`); every other material keeps its program and its picture. The
+  SHA-256 of `pbr_functions.wgsl` is pinned in `night_lights.rs` and `source_projector.rs`.
+
 ## wgpu-hal 29.0.4 and bevy_core_pipeline 0.19.1 (Vulkan pre-rotation, F927)
 
 - Upstream: crates.io `wgpu-hal` 29.0.4, crate sha256

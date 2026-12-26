@@ -629,6 +629,25 @@ pub(crate) fn image(
     image_with_color_space(dds, sampler, usage, true, true, PATH.load(Ordering::Relaxed))
 }
 
+/// A car's body atlas (`_main.tga`) loses one level at most: the ribs of the
+/// bare metal and the livery's letters are one to four texels wide.
+const CAR_BODY_LEVELS: u32 = 1;
+
+/// How many levels [`MipSkip`] may take from a car's colour map.
+fn car_levels(name: &str) -> u32 {
+    if name.ends_with("_main.tga") && crate::car_baked_shading::relief() { CAR_BODY_LEVELS } else { u32::MAX }
+}
+
+/// [`image`] for a car's colour map by its name.
+pub(crate) fn image_car(
+    name: &str,
+    dds: &[u8],
+    sampler: ImageSampler,
+    usage: RenderAssetUsages,
+) -> Result<Image, TextureError> {
+    image_with_levels(dds, sampler, usage, true, car_levels(name), PATH.load(Ordering::Relaxed))
+}
+
 /// Linear data maps (normals and weights) use the same portable upload path.
 pub(crate) fn image_linear(
     dds: &[u8],
@@ -723,6 +742,10 @@ impl MipSkip {
             .or_else(|| (mobile && !has("full")).then(|| Self { rules: MOBILE_MIP_SKIP.to_vec() }))
     }
 
+    fn at_most(&self, most: u32) -> Self {
+        Self { rules: self.rules.iter().map(|&(levels, size)| (levels.min(most), size)).collect() }
+    }
+
     /// Levels to drop from a texture whose larger side is `size`.
     fn levels_for(&self, size: u32) -> u32 {
         self.rules.iter().find(|r| size >= r.1).map_or(0, |r| r.0)
@@ -761,9 +784,10 @@ fn levels_to_skip(skip: &MipSkip, (w, h): (u32, u32), levels: u32, (bw, bh): (u3
     n
 }
 
-/// The top levels of a block-compressed world texture that are never uploaded.
-pub(crate) fn skipped_levels(w: u32, h: u32, levels: u32) -> u32 {
-    mip_skip().map_or(0, |skip| levels_to_skip(skip, (w, h), levels, (4, 4)))
+/// The top levels of a car's colour map ([`image_car`]) that are never uploaded.
+pub(crate) fn skipped_car_levels(name: &str, w: u32, h: u32, levels: u32) -> u32 {
+    let most = car_levels(name);
+    mip_skip().map_or(0, |skip| levels_to_skip(&skip.at_most(most), (w, h), levels, (4, 4)))
 }
 
 /// Drops the top mip levels that `skip` gives a single 2D image, as many as
@@ -812,6 +836,18 @@ fn image_with_color_space(
     world: bool,
     path: u8,
 ) -> Result<Image, TextureError> {
+    image_with_levels(dds, sampler, usage, srgb, if world { u32::MAX } else { 0 }, path)
+}
+
+/// `most`: how many levels [`MipSkip`] may take.
+fn image_with_levels(
+    dds: &[u8],
+    sampler: ImageSampler,
+    usage: RenderAssetUsages,
+    srgb: bool,
+    most: u32,
+    path: u8,
+) -> Result<Image, TextureError> {
     let _memory_tag = crate::mem_report::enter(crate::mem_report::Tag::Textures);
     let mut image = Image::from_buffer(
         dds,
@@ -823,7 +859,7 @@ fn image_with_color_space(
     )?;
     let source = image.data.as_ref().map_or(0, Vec::len) as u64;
     let skipped = match mip_skip() {
-        Some(skip) if world => skip_mips(&mut image, skip),
+        Some(skip) if most > 0 => skip_mips(&mut image, &skip.at_most(most)),
         _ => 0,
     };
     // A shrunk image is not the DDS file any more: its ETC2 cache entry is

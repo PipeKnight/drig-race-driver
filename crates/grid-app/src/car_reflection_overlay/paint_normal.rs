@@ -121,6 +121,10 @@ impl Banks {
         }).collect())
     }
 
+    pub(super) fn high(&self, model: usize) -> Option<&[u8]> {
+        self.0.get(model)?[0].as_deref()
+    }
+
     pub(super) fn upload(&mut self, images: &mut Assets<Image>) -> Vec<[Option<Handle<Image>>; 2]> {
         let sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
             address_mode_u: ImageAddressMode::Repeat,

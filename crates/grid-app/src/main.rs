@@ -2642,7 +2642,12 @@ fn scene_app(
     livery_borders::apply(&mut car, reflection_masks.low_liveries_mut());
     let layer_drawn = car_reflections_level != car_reflections::Level::Off
         && !app.world().get_resource::<perf_test::PerfTest>().is_some_and(|test| test.active().reflections);
-    car_baked_shading::apply(&mut car, &field, layer_drawn);
+    let car_light = car_reflection_overlay::start_light(app.world(), &root, &route)
+        .map_or_else(Default::default, |light| car_baked_shading::Light::new(light.terms()));
+    let sun_tint = car_baked_shading::apply(&mut car, &field, |model| reflection_masks.normal(model), car_light, layer_drawn);
+    if let Some(tint) = sun_tint {
+        app.insert_resource(tint);
+    }
     if let Some(live) = picture_live {
         app.insert_resource(live);
     }

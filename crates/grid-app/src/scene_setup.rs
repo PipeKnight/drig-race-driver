@@ -72,7 +72,7 @@ pub(crate) fn setup(
     adapter: Res<bevy::render::renderer::RenderAdapterInfo>,
     device: Res<bevy::render::renderer::RenderDevice>,
     driving: Option<Res<Driving>>,
-    (field, intro_stage): (Res<Field>, Option<Res<race_start::drift_stage::Stage>>),
+    (field, intro_stage, sun_tint): (Res<Field>, Option<Res<race_start::drift_stage::Stage>>, Option<Res<car_baked_shading::SunTint>>),
     lighting: (
         Res<graphics::Settings>,
         Option<Res<shadow_layout::TrackWorldFar>>,
@@ -152,7 +152,8 @@ pub(crate) fn setup(
     let mut occluded_liveries = BTreeMap::new();
     let mut texture_handles = BTreeMap::new();
     for (name, dds) in &car.textures {
-        let image = texture_upload::image(
+        let image = texture_upload::image_car(
+            name,
             dds,
             graphics.car_sampler(name, car.track),
             RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
@@ -391,6 +392,9 @@ pub(crate) fn setup(
                     }
                 }
                 bind_tread_normal(track, &part.material, &tread_normals, &mut material);
+                if let Some(tint) = &sun_tint {
+                    tint.configure(&part.material, &mut material);
+                }
                 materials.add(material)
             })
             .clone();
@@ -866,7 +870,8 @@ pub(crate) fn setup(
                                     .entry((car, texture.clone()))
                                     .or_insert_with(|| {
                                         images.add(
-                                            texture_upload::image(
+                                            texture_upload::image_car(
+                                                texture,
                                                 dds,
                                                 graphics.car_sampler(texture, false),
                                                 RenderAssetUsages::MAIN_WORLD
