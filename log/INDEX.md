@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1877](F1877.md) | 2026-12-26 | Desktop FPS matrix of 26 December against F1549 |
 | [F1876](F1876.md) | 2026-12-26 | The 1 % low counted the frames behind the loading cover |
 | [F1875](F1875.md) | 2026-12-26 | Issue 102: cheaper tree cards, no light loops without lights |
 | [F1874](F1874.md) | 2026-12-26 | Material checks look up a mesh only when one was added |

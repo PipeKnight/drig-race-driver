@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1877](log/F1877.md) | 2026-12-26 | Desktop FPS matrix of 26 December against F1549 |
 | [F1876](log/F1876.md) | 2026-12-26 | The 1 % low counted the frames behind the loading cover |
 | [F1875](log/F1875.md) | 2026-12-26 | Issue 102: cheaper tree cards, no light loops without lights |
 | [F1874](log/F1874.md) | 2026-12-26 | Material checks look up a mesh only when one was added |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1820](log/F1820.md) | 2026-12-25 | Loose pieces keep their contact directions; tyre stacks against the original |
 | [F1819](log/F1819.md) | 2026-12-25 | Anti-aliasing benchmark names the programs that disturb it |
 | [F1818](log/F1818.md) | 2026-12-25 | Benchmark tool for anti-aliasing modes on Windows and macOS |
-| [F1817](log/F1817.md) | 2026-12-25 | The soak presses Reset Vehicle at random moments |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
