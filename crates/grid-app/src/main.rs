@@ -157,7 +157,6 @@ mod hud_sound;
 mod geometry_ray;
 mod graphics;
 mod graphics_options;
-#[allow(dead_code, reason = "the career's pages call it once the menu rework has landed")]
 mod guide_voice;
 mod ground_ao;
 mod graphics_benchmark;

@@ -35,6 +35,7 @@ use std::path::{Path, PathBuf};
 
 mod options;
 mod panel_sound;
+mod voice;
 pub(crate) use options::Rules;
 use options::{Choice, Entry};
 pub use panel_sound::Reward;
@@ -2260,6 +2261,8 @@ struct Screen {
     /// The test drive's layouts and the one chosen.
     test_layouts: Vec<options::TestLayout>,
     names: Names,
+    /// What the last event brought, for the guide's comment on the Rewards pages.
+    rewarded: Option<voice::Rewarded>,
     test_layout: usize,
     /// The player's name on the standings ([`crate::settings::Settings::player_label`]).
     player: String,
@@ -2315,6 +2318,7 @@ impl Screen {
             aids: crate::front_end::DriverAids::new(Default::default()),
             test_layouts: Vec::new(),
             names: Names::default(),
+            rewarded: None,
             test_layout: 0,
             player: "You".into(),
         }
@@ -2521,22 +2525,6 @@ impl Screen {
         let at = entries.iter().position(|e| e.id == id).unwrap_or(0);
         let top = at.saturating_sub(RANK_FIND_OFFSET).min(entries.len().saturating_sub(RANK_ROWS));
         Page::Rankings { board, top, season_end }
-    }
-
-    /// `trigger_driver_leaderboard_speech` on opening the in-season Driver
-    /// Rankings (StateDriverLeaderboardSpeech, 0x59B3B0): the line chosen
-    /// by [`grid_tools::career::leaderboard::Leaderboards::driver_speech`]
-    /// and the best place kept in the save. [I] The port has no front-end
-    /// speech player: the line is logged, not played.
-    fn driver_leaderboard_speech(&mut self) -> Result<bool, String> {
-        let best = self.career.leaderboards.best_driver;
-        if let Some(name) = self.career.leaderboards.driver_speech() {
-            log_line!("drive_career version=1 event=speech name={name}");
-        }
-        if self.career.leaderboards.best_driver != best {
-            self.save()?;
-        }
-        Ok(false)
     }
 
     /// Hire driver on a Driver Rankings row (0x546ED0 input) [V]: the
@@ -3773,6 +3761,7 @@ impl Screen {
         if let Some(offer_id) = e.offer {
             let out = e.last_out().ok_or("driver offer without a result")?;
             let met = offer_met(&self.cat, offer_id, &out, e.field.is_empty());
+            let licences = self.career.licences(&self.cat);
             let payout = apply_driver_offer(
                 &self.cat,
                 &mut self.career,
@@ -3805,6 +3794,13 @@ impl Screen {
                 payout_text(&payout, &self.career),
                 ebay,
             );
+            self.rewarded = Some(voice::Rewarded {
+                event: None,
+                offer: self.cat.driver_offers.get(&offer_id).map(|o| (o.objective, met)),
+                first: out.result.position(Entrant::Player) == Some(0),
+                licence: self.career.licences(&self.cat) > licences,
+                payout,
+            });
             self.current = None;
             self.cursor = 0;
             self.page = Page::Rewards(pages, 0);
@@ -3835,6 +3831,7 @@ impl Screen {
             let stem = &e.field.iter().find(|f| f.entrant == who)?.stem;
             cat.vehicles.values().find(|v| &v.stem == stem).map(|v| v.class_id)
         };
+        let licences = self.career.licences(cat);
         let payout = if retired {
             apply_retired_event(cat, &mut self.career, e.event_id, &e.results, &settings)?
         } else {
@@ -3873,6 +3870,13 @@ impl Screen {
             payout_text(&payout, &self.career),
             ebay,
         );
+        self.rewarded = Some(voice::Rewarded {
+            event: Some(e.event_id),
+            offer: None,
+            first: payout.position == Some(0),
+            licence: self.career.licences(&self.cat) > licences,
+            payout,
+        });
         self.cursor = 0;
         self.page = Page::Rewards(pages, 0);
         Ok(())
@@ -4003,6 +4007,9 @@ impl Screen {
             lemans: series.map(str::to_owned),
         };
         crate::settings::write_replacing(&self.dir.join(EVENT), e.write()).map_err(|err| err.to_string())?;
+        // 0x5E94A0: an own event entered.
+        self.career.guide.own_events += 1;
+        self.save()?;
         log_line!(
             "drive_career version=1 event=entered event_id={} car={} races={} seed={seed}",
             e.event_id,
@@ -4732,6 +4739,8 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     // `update` plays the widget and popup sounds through the same sink.
     let effects = profile.sound_effects.unwrap_or(crate::pause_menu::Options::default().effects);
     crate::hud_sound::install_front_end(&mut app, &root, effects);
+    let voice_level = profile.sound_speech.unwrap_or(crate::pause_menu::Options::default().speech);
+    crate::guide_voice::install(&mut app, &root, voice_level, crate::speech_sound::audio_name(&profile), &screen.career);
     crate::frame_pacing::install_window_shots(&mut app);
     // The main menu's Options list (Sound, Screen, Advanced, PC Settings; row 411).
     let options_list = crate::pause_menu::PauseMenu::menu_options(
@@ -4760,6 +4769,7 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
         .insert_resource(Lookup { routes, root })
         .insert_resource(labels)
         .add_systems(PostStartup, spawn)
+        .add_systems(Update, voice::speak.after(update))
         .add_systems(Update, (update, present_garage, present, livery_carousel)
             .chain().before(crate::garage_world::GarageCameraUpdate));
     Ok(app)
@@ -5146,9 +5156,6 @@ fn act(
             let same = matches!((&screen.page, &page),
                 (Page::Rankings { board: a, .. }, Page::Rankings { board: b, .. }) if a == b);
             let kept = screen.keep_options();
-            let opened_drivers = !same
-                && !matches!(screen.page, Page::RankHire(_))
-                && matches!(page, Page::Rankings { board: Board::Drivers, season_end: false, .. });
             // Race Options opens on Go To Race (`active_default`) [D]; back from
             // Driver Assists the cursor is on that row again.
             let aids = matches!(screen.page, Page::Aids(_)).then(|| Action::Go(screen.page.clone()));
@@ -5162,7 +5169,7 @@ fn act(
                     _ => usize::from(screen.page.saved_event_prompt()),
                 };
             }
-            if opened_drivers { screen.driver_leaderboard_speech() } else { kept.map(|()| false) }
+            kept.map(|()| false)
         }
         Action::Enter(entry) => screen.enter(entry, &lookup.routes).map(|()| true),
         Action::FirstRace => screen.start_first_race(&lookup.routes).map(|()| true),
@@ -6706,11 +6713,6 @@ speech_wrecked_races = 0
         assert_eq!(s.parent(), Some(Page::Team));
         let next = s.actions().into_iter().find(|(l, _)| l == "Next" || l == "Previous");
         assert!(next.is_some(), "{:?}", s.actions());
-        // Opening the in-season driver board stores the player's best place
-        // (StateDriverLeaderboardSpeech) in the save.
-        s.career.leaderboards.best_driver = None;
-        s.driver_leaderboard_speech().unwrap();
-        assert_eq!(s.career.leaderboards.best_driver, s.career.leaderboards.player_place());
         // Hire driver: on the in-season driver board once a team mate can be
         // hired; every driver on show but the player can be approached.
         let europe = &mut s.career.reputation[Region::Europe as usize];

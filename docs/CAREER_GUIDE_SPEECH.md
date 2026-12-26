@@ -93,7 +93,18 @@ used by no code found.
 `grid_tools::career::guide`: `Guide` reads the speech states from the installation and `Guide::line` answers which
 message a page posts; `speech::Manager::post`, `busy`, `silence` and the totals play it. What the guide remembers
 is `Career::guide` and goes into the career save. In the app, `guide_voice` (`GuideVoice::open`, `leave`,
-`holds_page`, `store`) speaks for the career's pages on the Codriver group of the front end's mix.
+`store`) speaks on the Codriver group of the front end's mix, and one system, `career_screen/voice.rs`, compares the
+page on show with the last one and opens the states of section 4 on the way in. The way back from a page below stays
+silent, as the original's `back=true` links pass the parent by.
+
+Different from the original:
+
+- A page with an introduction that blocks opens at once; the line plays over it and ends when the player leaves
+  (AUTHORED: the port has no waiting step in front of its pages).
+- The garage presentations around the lines (garages, sponsors, team mate, the head-to-head's car) are missing (row 775);
+  their lines are spoken on entering GRID World.
+- The hint on a tier takes the highest open tier of the region, as the port has one page for all of them [I].
+- `Ebay_Buy_Help` on button 4 and the two lines of the bracket (row 575) have no page to belong to.
 
 ## 6. Not established
 

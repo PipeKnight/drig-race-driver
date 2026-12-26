@@ -24,9 +24,10 @@ pub(crate) struct GuideVoice {
     /// Seconds left of the line playing [I: taken from its length, as the
     /// race's voice does, so a run without a device still goes on].
     playing: f32,
-    /// The open page's state: it holds the page back; it stops on leaving.
-    blocking: bool,
+    /// The open page's voice stops on leaving.
     stops: bool,
+    /// A line began since [`GuideVoice::began`] was last asked.
+    began: bool,
 }
 
 /// Nothing without the installation's speech files. Without an audio device
@@ -79,20 +80,22 @@ fn voice(
         manager,
         commands,
         playing: 0.,
-        blocking: false,
         stops: false,
+        began: false,
     };
     Ok((voice, source))
 }
 
 impl GuideVoice {
-    /// A page opened: its speech state `id` says what it has to say. Whether
-    /// the career changed and needs saving.
+    /// A page opened: its speech state `id` says what it has to say. A page
+    /// may have several; the first line plays, the others wait half a second
+    /// and are dropped (`queueValue`). Whether the career changed and needs
+    /// saving. The page before is [`GuideVoice::leave`]'s business.
     pub(crate) fn open(&mut self, id: &str, cat: &Catalogue, career: &mut Career, moment: &Moment) -> bool {
-        self.leave();
         let Some(state) = self.guide.state(id) else { return false };
-        (self.blocking, self.stops) = (state.blocking(), state.stops_on_exit());
-        if self.blocking {
+        let blocking = state.blocking();
+        self.stops |= state.stops_on_exit();
+        if blocking {
             // 0x57EFA0: a page that waits for its line starts it at once.
             self.silence();
         }
@@ -109,12 +112,16 @@ impl GuideVoice {
         if std::mem::take(&mut self.stops) {
             self.silence();
         }
-        self.blocking = false;
     }
 
-    /// The open page waits for its introduction to end (0x57F010).
-    pub(crate) fn holds_page(&self) -> bool {
-        self.blocking && (self.manager.busy() || self.playing > 0.)
+    /// Whether a line began since the last call.
+    pub(crate) fn began(&mut self) -> bool {
+        std::mem::take(&mut self.began)
+    }
+
+    #[cfg(test)]
+    fn speaking(&self) -> bool {
+        self.manager.busy() || self.playing > 0.
     }
 
     /// Stops the voice and forgets what is queued (0x470B60).
@@ -145,6 +152,7 @@ impl GuideVoice {
             Ok(bytes) => {
                 let samples: Arc<[i16]> = bytes.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
                 self.playing = samples.len() as f32 / LINE_RATE as f32;
+                self.began = true;
                 let _ = self.commands.send(Command::Play(samples, false));
                 log_line!("guide_voice version=1 event=play message={} file={}/{}", line.message, line.folder, line.file);
             }
@@ -174,7 +182,7 @@ mod tests {
     /// and the decoder.
     #[test]
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
-    fn a_page_is_heard_once_and_holds_until_its_line_has_ended() {
+    fn a_page_is_heard_on_its_first_visit_only() {
         let root = PathBuf::from(std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT"));
         let cat = Catalogue::load(&root).unwrap();
         let mut career = Career::new();
@@ -190,10 +198,10 @@ mod tests {
         };
         let mut hear = |app: &mut App| {
             let (mut loudest, mut frames) = (0f32, 0);
-            while frames < 5 || app.world().resource::<GuideVoice>().holds_page() {
+            while frames < 5 || app.world().resource::<GuideVoice>().speaking() {
                 loudest = loudest.max(step(app));
                 frames += 1;
-                assert!(frames < 30 * 60, "the page never opens");
+                assert!(frames < 30 * 60, "the line never ends");
             }
             (loudest, frames)
         };
