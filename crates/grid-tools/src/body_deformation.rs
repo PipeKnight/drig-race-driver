@@ -137,11 +137,17 @@ impl Field {
             && word(0xc720) == key[3]
             && u32::from(word(0xc7ac) >> 8 & 255 != 0) == key[4]
             && (0..4).all(|i| word(0xc730 + i * 4) == key[5 + i])
-            && (0..count).all(|i| {
-                let (current, rest) = (9 + i * 4, 9 + (count + i) * 4);
-                owner[(0x4880 + i * 80) / 4..][..4] == key[current..current + 4]
-                    && owner[(0x4890 + i * 80) / 4..][..4] == key[rest..rest + 4]
-            })
+            && {
+                // Without an early end: the bodies are unchanged in most frames.
+                let (current, rest) = key[9..].split_at(4 * count);
+                let nodes = owner[0x4880 / 4..].as_chunks::<20>().0.iter().take(count);
+                nodes.len() == count
+                    && nodes.zip(current.as_chunks::<4>().0.iter().zip(rest.as_chunks::<4>().0)).fold(0, |differ, (node, (c, r))| {
+                        differ
+                            | (node[0] ^ c[0]) | (node[1] ^ c[1]) | (node[2] ^ c[2]) | (node[3] ^ c[3])
+                            | (node[4] ^ r[0]) | (node[5] ^ r[1]) | (node[6] ^ r[2]) | (node[7] ^ r[3])
+                    }) == 0
+            }
     }
     /// The words that set where points sample and what the rest lattice
     /// gives there: the layout and the rest nodes, fixed per car.
@@ -321,6 +327,12 @@ mod tests {
             assert!(!Field::unchanged(&owner, &key), "word {at:#x}");
             assert_ne!(changed.ok().as_ref(), Some(&key));
             owner[at / 4] = saved;
+        }
+        // So does each word of each node, and only their first eight.
+        for word in 0..key[..3].iter().product::<u32>() as usize * 20 {
+            owner[0x4880 / 4 + word] ^= 1 << (word % 23);
+            assert_eq!(Field::unchanged(&owner, &key), word % 20 >= 8, "word {word}");
+            owner[0x4880 / 4 + word] ^= 1 << (word % 23);
         }
         // An activity byte `read` refuses is never unchanged.
         owner[0xc7ac / 4] = 2 << 8;

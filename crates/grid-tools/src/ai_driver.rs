@@ -98,6 +98,37 @@ pub struct Line {
     pub length: f32,
     /// Line index of each AI gate.
     gate_index: Vec<usize>,
+    /// The horizontal box (least and greatest x and z) of each run of
+    /// [`RUN`] segments; empty: every segment is looked at.
+    runs: Vec<[f32; 4]>,
+}
+
+/// Segments per box of [`Line::runs`].
+const RUN: usize = 16;
+
+fn runs(points: &[[f32; 3]], open: bool) -> Vec<[f32; 4]> {
+    let n = points.len();
+    let segments = if open { n.saturating_sub(1) } else { n };
+    (0..segments)
+        .step_by(RUN)
+        .map(|first| {
+            // One point more than segments.
+            (first..=(first + RUN).min(segments)).fold(
+                [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY],
+                |b, i| {
+                    let [x, _, z] = points[i % n];
+                    [b[0].min(x), b[1].min(z), b[2].max(x), b[3].max(z)]
+                },
+            )
+        })
+        .collect()
+}
+
+/// Horizontal distance from `p` to a box of [`runs`].
+fn run_distance(run: &[f32; 4], p: [f32; 3]) -> f32 {
+    let x = (run[0] - p[0]).max(p[0] - run[2]).max(0.);
+    let z = (run[1] - p[2]).max(p[2] - run[3]).max(0.);
+    (x * x + z * z).sqrt()
 }
 
 fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
@@ -149,6 +180,7 @@ impl Line {
             start,
             length,
             gate_index: (0..n).collect(),
+            runs: runs(&points, open),
             points,
         }
     }
@@ -208,6 +240,7 @@ impl Line {
             start: Vec::with_capacity(n),
             length: 0.,
             gate_index: vec![0; n],
+            runs: Vec::new(),
         };
         for (i, &g) in order.iter().enumerate() {
             let g_data = &track.gates[g];
@@ -238,6 +271,7 @@ impl Line {
             let d = sub(line.points[(i + 1) % n], line.points[i]);
             line.length += dot2(d, d).sqrt();
         }
+        line.runs = runs(&line.points, open);
         Ok(line)
     }
 
@@ -805,27 +839,45 @@ impl Line {
     /// length and signed lateral distance (positive toward the right limit).
     fn project(&self, p: [f32; 3], hint: Option<usize>) -> (usize, f32, f32) {
         let n = self.points.len();
-        let candidates: Vec<usize> = match (hint, self.open) {
-            (Some(h), false) => (0..8).map(|k| (h + n - 2 + k) % n).collect(),
-            (None, false) => (0..n).collect(),
-            // No segment leaves an open line's last point.
-            (Some(h), true) => (h.saturating_sub(2)..(h + 6).min(n - 1)).collect(),
-            (None, true) => (0..n - 1).collect(),
-        };
-        let mut best = (f32::INFINITY, 0, 0., 0.);
-        for i in candidates {
-            let a = self.points[i];
-            let d = sub(self.points[(i + 1) % n], a);
+        // The first of the nearest segments: its squared distance, index and arc.
+        let mut best = (f32::INFINITY, 0, 0.);
+        let look = |i: usize, best: &mut (f32, usize, f32)| {
+            let (a, b) = (self.points[i], self.points[if i + 1 < n { i + 1 } else { 0 }]);
+            let d = sub(b, a);
             let square = dot2(d, d).max(1e-9);
             let t = (dot2(sub(p, a), d) / square).clamp(0., 1.);
-            let q = lerp3(a, self.points[(i + 1) % n], t);
+            let q = lerp3(a, b, t);
             let e = sub(p, q);
             let error = dot2(e, e);
             if error < best.0 {
-                best = (error, i, self.start[i] + t * square.sqrt(), 0.);
+                *best = (error, i, self.start[i] + t * square.sqrt());
+            }
+        };
+        // No segment leaves an open line's last point.
+        let segments = if self.open { n - 1 } else { n };
+        match (hint, self.open) {
+            (Some(h), false) => (0..8).for_each(|k| look((h + n - 2 + k) % n, &mut best)),
+            (Some(h), true) => (h.saturating_sub(2)..(h + 6).min(segments)).for_each(|i| look(i, &mut best)),
+            (None, _) if self.runs.is_empty() => (0..segments).for_each(|i| look(i, &mut best)),
+            (None, _) => {
+                let of = |run: usize| run * RUN..((run + 1) * RUN).min(segments);
+                // A close segment first: it tells which runs lie farther away.
+                let distance = |run: &usize| run_distance(&self.runs[*run], p);
+                let close = (0..self.runs.len()).min_by(|a, b| distance(a).total_cmp(&distance(b)));
+                let mut near = best;
+                of(close.unwrap_or(0)).for_each(|i| look(i, &mut near));
+                // Then all in order, so that the first of equal ones wins. The
+                // margin is far above the rounding of coordinates in metres.
+                let reach = near.0.sqrt() + 0.05;
+                for run in 0..self.runs.len() {
+                    if distance(&run) * 0.9999 > reach {
+                        continue;
+                    }
+                    of(run).for_each(|i| look(i, &mut best));
+                }
             }
         }
-        let (_, i, s, _) = best;
+        let (_, i, s) = best;
         let (point, _, lateral, _) = self.at(s);
         (i, s, dot2(sub(p, point), lateral))
     }
@@ -6487,6 +6539,71 @@ mod tests {
         assert!((full - 0.25).abs() < 1e-6, "{full}");
     }
 
+    /// Random roads and circuits of 2 to 900 points, with doubled points,
+    /// asked from on, beside and far off the road: the search with boxes
+    /// finds the segment, arc and side that a look at every segment finds.
+    #[test]
+    fn the_nearest_segment_is_the_one_a_full_search_finds() {
+        fn full(line: &Line, p: [f32; 3], hint: Option<usize>) -> (usize, f32, f32) {
+            let n = line.points.len();
+            let candidates: Vec<usize> = match (hint, line.open) {
+                (Some(h), false) => (0..8).map(|k| (h + n - 2 + k) % n).collect(),
+                (None, false) => (0..n).collect(),
+                (Some(h), true) => (h.saturating_sub(2)..(h + 6).min(n - 1)).collect(),
+                (None, true) => (0..n - 1).collect(),
+            };
+            let mut best = (f32::INFINITY, 0, 0.);
+            for i in candidates {
+                let a = line.points[i];
+                let d = sub(line.points[(i + 1) % n], a);
+                let square = dot2(d, d).max(1e-9);
+                let t = (dot2(sub(p, a), d) / square).clamp(0., 1.);
+                let e = sub(p, lerp3(a, line.points[(i + 1) % n], t));
+                let error = dot2(e, e);
+                if error < best.0 {
+                    best = (error, i, line.start[i] + t * square.sqrt());
+                }
+            }
+            let (_, i, s) = best;
+            let (point, _, lateral, _) = line.at(s);
+            (i, s, dot2(sub(p, point), lateral))
+        }
+        let mut state = 3u32;
+        let mut random = move |n: u32| {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            (state >> 8) % n
+        };
+        let mut skipped = 0;
+        for round in 0..200 {
+            let n = 2 + random(if round % 4 == 0 { 40 } else { 900 }) as usize;
+            let (mut at, mut heading) = ([random(4000) as f32 - 2000., 0., random(4000) as f32 - 2000.], 0f32);
+            let mut points = Vec::with_capacity(n);
+            for _ in 0..n {
+                points.push(at);
+                if random(30) != 0 {
+                    heading += random(100) as f32 / 100. - 0.5;
+                    let step = 1. + random(15) as f32;
+                    at = [at[0] + heading.sin() * step, random(30) as f32, at[2] + heading.cos() * step];
+                }
+            }
+            let line = Line::test_polyline(points, round % 2 == 0);
+            for case in 0..60 {
+                let on = line.points[random(n as u32) as usize];
+                let off = [0., 0.5, 8., 60., 3000., 1e6][case % 6];
+                let mut p = [on[0] + off * (random(200) as f32 / 100. - 1.), on[1], on[2] + off * (random(200) as f32 / 100. - 1.)];
+                if case == 59 {
+                    p[0] = f32::NAN;
+                }
+                let bits = |(i, s, side): (usize, f32, f32)| (i, s.to_bits(), side.to_bits());
+                assert_eq!(bits(line.project(p, None)), bits(full(&line, p, None)), "round {round} {p:?}");
+                let hint = Some(random(n as u32 - 1) as usize);
+                assert_eq!(bits(line.project(p, hint)), bits(full(&line, p, hint)), "round {round} {p:?} {hint:?}");
+                skipped += line.runs.iter().filter(|r| run_distance(r, p) > 100.).count();
+            }
+        }
+        assert!(skipped > 10_000, "{skipped}");
+    }
+
     #[test]
     fn the_track_view_curve_passes_the_gates_and_bows_out_of_the_chords() {
         // A 20 m square loop, clockwise seen from above (+y up).
@@ -6500,6 +6617,7 @@ mod tests {
             start: vec![0., 20., 40., 60.],
             length: 80.,
             gate_index: (0..4).collect(),
+            runs: Vec::new(),
             points,
         };
         // At a gate the curve is the gate itself (t = 0).

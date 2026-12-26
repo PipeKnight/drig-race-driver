@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1899](F1899.md) | 2026-12-26 | The drive tick's checks look at whole blocks and skip the far road |
 | [F1898](F1898.md) | 2026-12-26 | Steady lamps cost no walk over the lamp parts |
 | [F1897](F1897.md) | 2026-12-26 | Row 788: the light loops and tree cards do not cause the phone freezes |
 | [F1896](F1896.md) | 2026-12-26 | The mesh streaming forgets the sort centres of things that are gone |

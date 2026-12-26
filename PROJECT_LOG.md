@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1899](log/F1899.md) | 2026-12-26 | The drive tick's checks look at whole blocks and skip the far road |
 | [F1898](log/F1898.md) | 2026-12-26 | Steady lamps cost no walk over the lamp parts |
 | [F1897](log/F1897.md) | 2026-12-26 | Row 788: the light loops and tree cards do not cause the phone freezes |
 | [F1896](log/F1896.md) | 2026-12-26 | The mesh streaming forgets the sort centres of things that are gone |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1842](log/F1842.md) | 2026-12-25 | Camera visibility lists in one pass |
 | [F1841](log/F1841.md) | 2026-12-25 | Progress measure: 240 original features instead of content, new pictures, one release command |
 | [F1840](log/F1840.md) | 2026-12-25 | Contact shadows test only the cars near the pixel |
-| [F1839](log/F1839.md) | 2026-12-25 | README 1440p table measured again on 25 December |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
