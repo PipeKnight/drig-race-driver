@@ -1014,8 +1014,23 @@ impl CommandEncoder {
         base: &mut DeviceTracker,
         head: &Tracker,
         snatch_guard: &SnatchGuard,
+        implicit_transitions: bool,
     ) -> Result<(), DeviceError> {
         profiling::scope!("insert_barriers_from_device_tracker");
+
+        if implicit_transitions {
+            // Advance both trackers in submission order, even after a clear.
+            // Avoid materializing two barrier arrays for Metal's empty
+            // transition_buffers and transition_textures methods. The caller
+            // still closes and prepends any encoder opened by memory init.
+            base.buffers
+                .set_from_tracker_and_drain_transitions(&head.buffers, snatch_guard)
+                .for_each(drop);
+            base.textures
+                .set_from_tracker_and_drain_transitions(&head.textures, snatch_guard)
+                .for_each(drop);
+            return Ok(());
+        }
 
         let buffer_barriers = base
             .buffers
