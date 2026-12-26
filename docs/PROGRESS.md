@@ -33,7 +33,6 @@ Measured 2026-12-25 on `d359ab879989`.
 
 - **Original features working**: **78.5%** of 240 (168 working, 41 partial, 31 missing; section 4).
 - Gameplay **scenarios**: **12 of 12** passed in the last local run with game data (2026-12-25, `06d64be07300`), and CI can pass at most 6 of 12 (section 5).
-- DRIG's **Rust code**: 394,537 non-blank lines in 733 files under `crates/` without the probes, plus 23,775 lines of one-off research probes in `crates/grid-probes`.
 
 The game code is 77.0% of the 7,372,082 bytes in the executable's 31,893 functions, which is 5,677,316 bytes in 22,246 functions. The rest is not counted:
 
@@ -55,6 +54,32 @@ The game code is 77.0% of the 7,372,082 bytes in the executable's 31,893 functio
 
 Only 38.1% of the game bytes have a subsystem from their own symbols.tsv rows. The rest take it from a neighbour (section 3.4).
 <!-- /progress:code -->
+
+DRIG's own code, counted in the same revision:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="progress/code-dark.svg">
+  <img alt="Lines of DRIG's own Rust code since October 2026, with the releases" src="progress/code-light.svg">
+</picture>
+
+<!-- progress:rust -->
+| DRIG's own Rust code | Lines | Since v0.1.3 |
+|---|---:|---:|
+| The app: graphics, menus, HUD, controls, sound playback | 167,682 | +33,195 |
+| The simulation: cars, opponents, damage, rules, career, sound logic | 74,326 | +6,245 |
+| Readers for the original's files | 16,163 | +263 |
+| Automated tests | 95,730 | +18,152 |
+| Research and diagnostic programs | 26,965 | +727 |
+| **Together** | **380,866** | +58,582 |
+<!-- /progress:rust -->
+
+These are lines of Rust under `crates/` without blank lines and comment lines. `third_party/` (Bevy
+and its libraries with DRIG's patches), shaders and scripts are not counted. Test files and
+`#[cfg(test)]` modules go to the tests. The table shows the size of the project, not how close it is
+to the original: a good cleanup makes it smaller. The change is counted from the tag of the release
+before the newest one. The picture has one
+point per day with commits, the last commit of that day on main
+([progress/code-lines.tsv](progress/code-lines.tsv)); every measurement adds the days since the one before.
 
 The game share is uncertain within 74.6-81.3% (section 3.5).
 

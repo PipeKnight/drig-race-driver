@@ -1026,6 +1026,9 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [progress/badge-code.json](progress/badge-code.json) badge-code.json — data file
 - [progress/badge-documented.json](progress/badge-documented.json) badge-documented.json — data file
 - [progress/badge-features.json](progress/badge-features.json) badge-features.json — data file
+- [progress/code-dark.svg](progress/code-dark.svg) code-dark.svg — data file
+- [progress/code-light.svg](progress/code-light.svg) code-light.svg — data file
+- [progress/code-lines.tsv](progress/code-lines.tsv) code-lines.tsv — data file
 - [progress/features-dark.svg](progress/features-dark.svg) features-dark.svg — data file
 - [progress/features-light.svg](progress/features-light.svg) features-light.svg — data file
 - [progress/features.tsv](progress/features.tsv) features.tsv — What a player of the original Race Driver: GRID (2008) meets, and how far it works in DRIG.

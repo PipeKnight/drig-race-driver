@@ -200,17 +200,119 @@ def measure_features() -> dict:
     return {**progress_features.measure(items), "series": [[d, v] for d, v in progress_features.series(items) if d <= today]}
 
 
-def measure_rust() -> dict:
-    """Non-blank lines of DRIG's Rust source under crates/, the research probes counted apart."""
-    out = {"files": 0, "lines": 0, "probe_files": 0, "probe_lines": 0}
-    for f in (ROOT / "crates").rglob("*.rs"):
-        rel = f.relative_to(ROOT).as_posix()
-        if "/target/" in rel:
+CODE_LINES = OUT / "code-lines.tsv"
+RUST_GROUPS = {
+    "app": "The app: graphics, menus, HUD, controls, sound playback",
+    "sim": "The simulation: cars, opponents, damage, rules, career, sound logic",
+    "formats": "Readers for the original's files",
+    "tests": "Automated tests",
+    "programs": "Research and diagnostic programs",
+}
+TEST_FILE = re.compile(r"/tests?/|(^|[/_])tests?\.rs$")
+
+
+def rust_group(path: str) -> str:
+    """The group of a file under crates/; test modules inside a file are taken out by rust_lines."""
+    if path.startswith("crates/grid-probes/") or "/src/bin/" in path or "/examples/" in path or path == "crates/grid-tools/src/main.rs":
+        return "programs"
+    if TEST_FILE.search(path):
+        return "tests"
+    return {"crates/grid-app": "app", "crates/grid-formats": "formats"}.get("/".join(path.split("/")[:2]), "sim")
+
+
+def rust_lines(text: str) -> tuple[int, int]:
+    """(code, test) lines of one file: no blank lines, no comment lines, `#[cfg(test)] mod name { }` counted as test."""
+    code = test = 0
+    marked, end = False, None  # end: the line that closes the test module we are in
+    for line in text.splitlines():
+        s = line.strip()
+        counts = bool(s) and not s.startswith("//")
+        if end is not None:
+            test += counts
+            if line.rstrip() == end:
+                end = None
             continue
-        n = sum(1 for line in f.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip())
-        pre = "probe_" if rel.startswith("crates/grid-probes/") else ""
-        out[pre + "files"] += 1
-        out[pre + "lines"] += n
+        if not counts:
+            continue
+        if marked and re.match(r"(pub(\([a-z]+\))? )?mod \w+ \{$", s):
+            test += 2  # this line and its #[cfg(test)]
+            code -= 1
+            marked, end = False, line[: len(line) - len(line.lstrip())] + "}"
+            continue
+        code += 1
+        if s == "#[cfg(test)]":
+            marked = True
+        elif not s.startswith("#["):
+            marked = False
+    return code, test
+
+
+_COUNTED: dict[str, tuple[int, int]] = {}  # blob id -> rust_lines; most files stay the same from day to day
+
+
+def count_rust(rev: str) -> dict | None:
+    """Lines per group of the Rust source under crates/ at a commit or tag; None when this clone does not have it."""
+    tree = subprocess.run(["git", "ls-tree", "-r", "-z", rev, "--", "crates"], cwd=ROOT, capture_output=True)
+    if tree.returncode:
+        return None
+    entries = [e.split("\t", 1) for e in tree.stdout.decode("utf-8").split("\0") if e.endswith(".rs")]
+    files = [(path, meta.split()[2]) for meta, path in entries]
+    new = sorted({sha for _, sha in files} - _COUNTED.keys())
+    blob = subprocess.run(["git", "cat-file", "--batch"], cwd=ROOT, capture_output=True, check=True,
+                          input="".join(sha + "\n" for sha in new).encode()).stdout if new else b""
+    at = 0
+    for sha in new:
+        head_end = blob.index(b"\n", at)
+        size = int(blob[at:head_end].split()[-1])
+        _COUNTED[sha] = rust_lines(blob[head_end + 1: head_end + 1 + size].decode("utf-8", "replace"))
+        at = head_end + size + 2
+    out = {"files": len(files), "lines": 0, "groups": dict.fromkeys(RUST_GROUPS, 0)}
+    for path, sha in files:
+        code, test = _COUNTED[sha]
+        group = rust_group(path)
+        out["groups"][group] += code
+        out["groups"]["programs" if group == "programs" else "tests"] += test
+        out["lines"] += code + test
+    return out
+
+
+def read_code_lines() -> list[dict]:
+    if not CODE_LINES.exists():
+        return []
+    with CODE_LINES.open(encoding="utf-8", newline="") as f:
+        return list(csv.DictReader(f, delimiter="\t"))
+
+
+def update_code_lines(rev: str, date: str) -> None:
+    """One row per day with commits, from the first Rust file on: the last commit of the day on the main line.
+
+    Only days that are missing are counted, plus the last recorded one, which may have grown since."""
+    rows = {r["date"]: r for r in read_code_lines()[:-1] if r["date"] < date}
+    log = subprocess.run(["git", "log", "--first-parent", "--format=%cs %H", rev], cwd=ROOT, capture_output=True,
+                         text=True, check=True).stdout.split("\n")
+    days = {}
+    for line in filter(None, log):
+        d, sha = line.split()
+        days.setdefault(d, sha)  # newest first
+    days[date] = rev
+    for d in sorted(days):
+        if d <= date and d not in rows:
+            n = count_rust(days[d])
+            if n and n["lines"]:
+                rows[d] = {"date": d, **{k: str(v) for k, v in n["groups"].items()}}
+    CODE_LINES.write_text("\t".join(["date", *RUST_GROUPS]) + "\n" + "".join(
+        "\t".join(rows[d][c] for c in ["date", *RUST_GROUPS]) + "\n" for d in sorted(rows)), encoding="utf-8", newline="\n")
+
+
+def measure_rust(rev: str, date: str) -> dict:
+    """DRIG's own Rust code at `rev`, and the same count at the release before the newest one."""
+    out = count_rust(rev)
+    if out is None:
+        raise SystemExit(f"{rev}: no such commit")
+    before = release_before(date)
+    then = count_rust(before[0]) if before else None
+    if then:
+        out["since"] = {"tag": before[0], "lines": then["lines"], "groups": then["groups"]}
     return out
 
 
@@ -399,10 +501,15 @@ def pictures(p: dict, history: list[dict], matching: list[dict]) -> dict[str, st
         rows.append({"title": "Engine library rebuilt byte for byte", "value": pts[-1][1], "color": "aqua", "points": pts,
                      "note": ["a side study of the original's Neon library;", "DRIG itself does not use this code"]})
     groups = list(f["groups"].values())
+    days = [r for r in read_code_lines() if r["date"] <= upto]
+    bands = [{"title": title, "color": color, "points": [(r["date"], sum(int(r[k]) for k in keys)) for r in days]}
+             for title, color, keys in (("DRIG itself", "blue", ("app", "sim", "formats")), ("automated tests", "half", ("tests",)),
+                                        ("research and diagnostic programs", "orange", ("programs",)))]
     out = {}
     for theme in progress_chart.THEMES:
         out[f"progress-{theme}.svg"] = progress_chart.progress(rows, read_releases(), upto, theme)
         out[f"features-{theme}.svg"] = progress_chart.features(groups, f, theme)
+        out[f"code-{theme}.svg"] = progress_chart.code(bands, read_releases(), upto, theme)
     return out
 
 
@@ -414,11 +521,29 @@ def features_table(p: dict) -> list[str]:
     return out + [f"| **All** | {f['items']} | {f['working']} | {f['partial']} | {f['missing']} | **{f['pct']}%** |"]
 
 
+def release_before(date: str) -> tuple[str, str] | None:
+    """The release before the newest one that was out on that day."""
+    releases = [r for r in read_releases() if r[1] <= date]
+    return releases[-2] if len(releases) > 1 else None
+
+
+def rust_block(p: dict) -> str:
+    """The table of DRIG's own Rust code, for docs/PROGRESS.md."""
+    r, since = p["rust"], p["rust"].get("since")
+
+    def row(title, now, then, bold=""):
+        change = "–" if then is None else "0" if now == then else f"{now - then:+,}"
+        return f"| {bold}{title}{bold} | {bold}{now:,}{bold} | {change} |"
+
+    out = [f"| DRIG's own Rust code | Lines | {'Since ' + since['tag'] if since else 'Change'} |", "|---|---:|---:|"]
+    out += [row(t, r["groups"][k], since and since["groups"].get(k, 0)) for k, t in RUST_GROUPS.items()]
+    return "\n".join(out + [row("Together", r["lines"], since and since["lines"], "**")])
+
+
 def readme_block(p: dict, history: list[dict], matching: list[dict]) -> str:
     """The figures of the README's Progress section, with the change since the release before the newest one."""
     f, g, upto = p["features"], p["code"]["game"], p["date"]
-    releases = [r for r in read_releases() if r[1] <= upto]
-    before = releases[-2] if len(releases) > 1 else None
+    before = release_before(upto)
 
     def change(points, now, at_release_day=False):
         if not before:
@@ -518,10 +643,6 @@ def doc_blocks(p: dict) -> dict[str, str]:
         scen = "no local run with game data recorded"
     code.append(f"- Gameplay **scenarios**: {scen}{unchecked(sc, '; ')}, "
                 f"and CI can pass at most {sc['ci_runnable']} of {sc['total']} (section 5).")
-    if "rust" in p:
-        r = p["rust"]
-        code.append(f"- DRIG's **Rust code**: {r['lines']:,} non-blank lines in {r['files']:,} files under `crates/` without the probes, "
-                    f"plus {r['probe_lines']:,} lines of one-off research probes in `crates/grid-probes`.")
     code += ["", f"The game code is {100 * game['bytes'] / c['bytes']:.1f}% of the {c['bytes']:,} bytes in the "
              f"executable's {c['functions']:,} functions, which is {game['bytes']:,} bytes in {game['functions']:,} "
              "functions. The rest is not counted:", ""]
@@ -551,7 +672,7 @@ def doc_blocks(p: dict) -> dict[str, str]:
             local = local_status.get(s.id, "not recorded").replace("_", " ")
         scen_rows.append(f"| `{s.id}` | {s.description} | {local} | {ci} |")
     scen_rows += ["", f"CI results: [scenario-progress workflow runs]({SCENARIO_RUNS})."]
-    return {"code": "\n".join(code), "features": "\n".join(feat), "scenarios": "\n".join(scen_rows)}
+    return {"code": "\n".join(code), "features": "\n".join(feat), "scenarios": "\n".join(scen_rows), "rust": rust_block(p)}
 
 
 def apply_blocks(text: str, blocks: dict[str, str], where: str = PROGRESS_DOC.name) -> str:
@@ -621,12 +742,13 @@ def main() -> int:
     if args.releases:
         sync_releases()
     p = {"date": dt.date.today().isoformat(), "revision": revision(), "code": measure_code(),
-         "features": measure_features(), "rust": measure_rust(), "scenarios": measure_scenarios(args.scenarios, previous and previous.get("scenarios"))}
+         "features": measure_features(), "rust": measure_rust("HEAD", dt.date.today().isoformat()), "scenarios": measure_scenarios(args.scenarios, previous and previous.get("scenarios"))}
     OUT.mkdir(parents=True, exist_ok=True)
     pj.write_text(json.dumps(p, indent=2) + "\n", encoding="utf-8", newline="\n")
     history = [r for r in read_history() if r["date"] != p["date"]] + [history_row(p)]
     write_history(history)
     update_matching(p["date"])
+    update_code_lines("HEAD", p["date"])
     for name, text in derived_files(p, history).items():
         (OUT / name).write_text(text, encoding="utf-8", newline="\n")
     doc = PROGRESS_DOC.read_text(encoding="utf-8")
