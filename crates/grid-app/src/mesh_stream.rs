@@ -454,10 +454,44 @@ pub(crate) fn pack_vertices(mesh: &Mesh, range: Range<usize>, bytes: &mut Vec<u8
 }
 
 fn pack_attributes(attributes: &[(&[u8], usize)], range: Range<usize>, bytes: &mut Vec<u8>) {
-    for v in range {
+    let stride: usize = attributes.iter().map(|(_, size)| size).sum();
+    if range.is_empty() || stride == 0 {
+        return;
+    }
+    let start = bytes.len();
+    bytes.resize(start + range.len() * stride, 0);
+    // One attribute at a time with a copy of fixed size, in blocks that stay
+    // in the cache. A copy of variable size is a call per vertex and attribute.
+    for (block, out) in bytes[start..].chunks_mut(BLOCK * stride).enumerate() {
+        let first = range.start + block * BLOCK;
+        let last = first + out.len() / stride;
+        let mut at = 0;
         for (data, size) in attributes {
-            bytes.extend_from_slice(&data[v * size..(v + 1) * size]);
+            let data = &data[first * size..last * size];
+            match size {
+                4 => put_column::<4>(out, stride, at, data),
+                8 => put_column::<8>(out, stride, at, data),
+                12 => put_column::<12>(out, stride, at, data),
+                16 => put_column::<16>(out, stride, at, data),
+                _ => {
+                    for (vertex, value) in out.chunks_exact_mut(stride).zip(data.chunks_exact(*size)) {
+                        vertex[at..at + size].copy_from_slice(value);
+                    }
+                }
+            }
+            at += size;
         }
+    }
+}
+
+/// Vertices [`pack_attributes`] writes before it starts the next attribute.
+const BLOCK: usize = 256;
+
+/// Writes one attribute of `N` bytes at `at` of each vertex.
+fn put_column<const N: usize>(out: &mut [u8], stride: usize, at: usize, data: &[u8]) {
+    let (values, _) = data.as_chunks::<N>();
+    for (vertex, value) in out.chunks_exact_mut(stride).zip(values) {
+        vertex[at..at + N].copy_from_slice(value);
     }
 }
 
@@ -1292,6 +1326,35 @@ mod tests {
         let entity = Entity::from_raw_u32(7).unwrap();
         stream.sort_centre(entity, drawn);
         assert_eq!(stream.queued_centre(entity), Some(drawn));
+    }
+
+    /// Any span of a mesh packs to the bytes Bevy packs for the whole mesh,
+    /// after what the buffer held before.
+    #[test]
+    fn packed_spans_match_bevy_packing() {
+        let count = 2 * BLOCK + 7;
+        let at = |i: usize, k: usize| (i * 31 + k * 7) as f32 * 0.37 - 5.;
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, (0..count).map(|i| [at(i, 0), at(i, 1), at(i, 2)]).collect::<Vec<_>>());
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, (0..count).map(|i| [at(i, 3), at(i, 4), at(i, 5)]).collect::<Vec<_>>());
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, (0..count).map(|i| [at(i, 6), at(i, 7)]).collect::<Vec<_>>());
+        mesh.insert_attribute(Mesh::ATTRIBUTE_TANGENT, (0..count).map(|i| [at(i, 8), at(i, 9), at(i, 10), 1.]).collect::<Vec<_>>());
+        let small = |id, format| bevy::mesh::MeshVertexAttribute::new("Test", id, format);
+        use bevy::render::render_resource::VertexFormat;
+        mesh.insert_attribute(small(0x7000_0001, VertexFormat::Float32), (0..count).map(|i| at(i, 11)).collect::<Vec<_>>());
+        mesh.insert_attribute(
+            small(0x7000_0002, VertexFormat::Unorm8x2),
+            bevy::mesh::VertexAttributeValues::Unorm8x2((0..count).map(|i| [i as u8, (i / 3) as u8]).collect()),
+        );
+        let stride = VertexLayout::of(&mesh).stride;
+        assert_eq!(stride, 12 + 12 + 8 + 16 + 4 + 2);
+        let whole = mesh.create_packed_vertex_buffer_data();
+        for range in [0..count, 0..1, 3..BLOCK, 5..BLOCK + 5, 1..count, count - 1..count, 9..9, count..count] {
+            let mut bytes = vec![0xA5; 3];
+            pack_vertices(&mesh, range.clone(), &mut bytes);
+            assert_eq!(bytes[..3], [0xA5; 3]);
+            assert!(bytes[3..] == whole[range.start * stride..range.end * stride], "{range:?}");
+        }
     }
 
     #[test]

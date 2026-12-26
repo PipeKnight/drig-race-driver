@@ -65,20 +65,18 @@ pub(crate) fn install(app: &mut App) {
     if !enabled() {
         return;
     }
-    let removed = [
-        app.remove_systems_in_set(PostUpdate, check_visibility_cpu_culling, ScheduleCleanupPolicy::RemoveSystemsOnly),
-        app.remove_systems_in_set(PostUpdate, check_visibility_ranges, ScheduleCleanupPolicy::RemoveSystemsOnly),
-    ];
-    if !matches!(removed, [Ok(1), Ok(1)]) {
-        println!("camera_lists replaced={removed:?}");
-    }
-    app.add_systems(
-        PostUpdate,
-        (
-            collect.in_set(VisibilitySystems::CheckVisibility),
-            check_visibility_ranges.in_set(VisibilitySystems::CheckVisibility).run_if(table_is_read),
-        ),
-    );
+    app.add_systems(PostUpdate, collect.in_set(VisibilitySystems::CheckVisibility));
+    crate::main_systems::remove_systems(app, |app| {
+        let removed = [
+            app.remove_systems_in_set(PostUpdate, check_visibility_cpu_culling, ScheduleCleanupPolicy::RemoveSystemsOnly),
+            app.remove_systems_in_set(PostUpdate, check_visibility_ranges, ScheduleCleanupPolicy::RemoveSystemsOnly),
+        ];
+        if !matches!(removed, [Ok(1), Ok(1)]) {
+            println!("camera_lists replaced={removed:?}");
+        }
+        // In here, or a removal that waits would take this one as well.
+        app.add_systems(PostUpdate, check_visibility_ranges.in_set(VisibilitySystems::CheckVisibility).run_if(table_is_read));
+    });
 }
 
 /// Whether anything reads Bevy's `VisibleEntityRanges`.

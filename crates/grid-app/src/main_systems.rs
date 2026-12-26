@@ -112,6 +112,28 @@ pub fn install(app: &mut App, revision: &'static str) {
     }
 }
 
+/// Removals of systems that wait until [`wrap`] has run.
+#[derive(Resource, Default)]
+struct Removals(Vec<fn(&mut App)>);
+
+/// Runs `remove`, which takes systems out of a main schedule. That builds the
+/// schedule, and [`wrap`] reaches only the systems of one that is not built
+/// yet, so while the timer is on `remove` waits until the wrapping is done.
+pub(crate) fn remove_systems(app: &mut App, remove: fn(&mut App)) {
+    if window_frames().is_some() {
+        app.world_mut().get_resource_or_init::<Removals>().0.push(remove);
+    } else {
+        remove(app);
+    }
+}
+
+fn run_removals(app: &mut App) {
+    let waiting = app.world_mut().remove_resource::<Removals>().unwrap_or_default();
+    for remove in waiting.0 {
+        remove(app);
+    }
+}
+
 struct MainSystemsPlugin {
     revision: &'static str,
 }
@@ -139,6 +161,7 @@ impl Plugin for MainSystemsPlugin {
             }
             crate::log_out::exit(0);
         }
+        run_removals(app);
     }
 }
 
@@ -611,6 +634,38 @@ mod tests {
             Vec::new(),
             WINDOW,
         )
+    }
+
+    /// A removal that waits leaves every system to the timer; the removed one
+    /// never runs.
+    #[test]
+    fn waiting_removals_leave_all_systems_to_the_timer() {
+        #[derive(Resource, Default)]
+        struct Ran(Vec<u8>);
+        fn unwanted(mut ran: ResMut<Ran>) {
+            ran.0.push(1);
+        }
+        let mut app = App::new();
+        app.init_resource::<Ran>().add_systems(
+            PostUpdate,
+            (|mut ran: ResMut<Ran>| ran.0.push(0), unwanted, |mut ran: ResMut<Ran>| ran.0.push(2)).chain(),
+        );
+        app.world_mut().get_resource_or_init::<Removals>().0.push(|app| {
+            let removed = app.remove_systems_in_set(
+                PostUpdate,
+                unwanted,
+                bevy::ecs::schedule::ScheduleCleanupPolicy::RemoveSystemsOnly,
+            );
+            assert!(matches!(removed, Ok(1)), "{removed:?}");
+        });
+        let (table, _) = wrap(app.world_mut(), "test", &[PostUpdate.intern()], WINDOW);
+        assert_eq!(table.slots.iter().filter(|s| s.name.starts_with("PostUpdate/#")).count(), 3);
+        run_removals(&mut app);
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<Ran>().0, [0, 2, 0, 2]);
+        let runs = |name: &str| table.slots.iter().find(|s| s.name == name).unwrap().runs.load(Ordering::Relaxed);
+        assert_eq!([0, 1, 2].map(|i| runs(&format!("PostUpdate/#{i}"))), [2, 0, 2]);
     }
 
     #[test]

@@ -47,15 +47,17 @@ pub(crate) fn install(app: &mut App) {
     if !enabled() {
         return;
     }
-    match app.remove_systems_in_set(
-        PostUpdate,
-        check_dir_light_mesh_visibility,
-        ScheduleCleanupPolicy::RemoveSystemsOnly,
-    ) {
-        Ok(1) => {}
-        // Both would fill the lists; the result is the same, only slower.
-        other => println!("sun_lists replaced={other:?}"),
-    }
+    crate::main_systems::remove_systems(app, |app| {
+        match app.remove_systems_in_set(
+            PostUpdate,
+            check_dir_light_mesh_visibility,
+            ScheduleCleanupPolicy::RemoveSystemsOnly,
+        ) {
+            Ok(1) => {}
+            // Both would fill the lists; the result is the same, only slower.
+            other => println!("sun_lists replaced={other:?}"),
+        }
+    });
     app.insert_resource(Setup {
         cull: crate::shadow_cull::enabled(),
         layout: crate::shadow_layout::enabled(),

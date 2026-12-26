@@ -2477,6 +2477,13 @@ class is `Mesh3d` out of its list. `GRID_FLAT_VIEWS=1` fills both as Bevy does.
 - A camera that draws `Mesh3d` entities needs `Camera3d`.
 - With the phone preset and 12 cars: 4-15 % fewer instructions a frame on the main thread (Donington, Milan, Shibuya).
 
+### Packing changed vertices (F1865)
+
+`mesh_stream::pack_attributes` turns the changed part of a mesh into vertex buffer bytes: rippling scenery, moving cloth, car
+batches, trees and dents. It writes one attribute at a time with a copy of fixed size (4, 8, 12 or 16 bytes) in blocks of 256
+vertices. A copy of variable size was a function call per vertex and attribute. The bytes are Bevy's (test
+`packed_spans_match_bevy_packing`).
+
 ### Car parts per frame (F1851)
 
 `damage_parts::present` first notes for each car whether every part is in its place (live, or in the shown replay frame).
@@ -6252,6 +6259,10 @@ Developer release builds carry no system names (player builds do since row 514).
 (Bevy's `debug` feature only) of the same revision, run with `GRID_MAIN_SYSTEM_NAMES=1` and the
 same settings and environment (`GRID_PERF_TIMING` adds systems), prints
 `main_system_name <schedule>/#<index> <path>` and exits.
+
+Taking a system out of a schedule builds it, and the timer reaches only systems of a schedule that is not built yet. So such code
+goes through `main_systems::remove_systems`, which waits for the timer. Before F1865 the timer
+missed about 200 systems of `PostUpdate` unless `GRID_CAMERA_LISTS=0` and `GRID_SUN_LISTS=0` were set.
 
 `GRID_RENDER_SYSTEMS=<frames>` (`main_systems/render.rs`, also off by default) does the same for the render
 world's `Render` schedule and prints a timeline instead of a ranking:
