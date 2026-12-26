@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1891](F1891.md) | 2026-12-26 | The phone's interface, ornaments and car shadow look only at what changed |
 | [F1890](F1890.md) | 2026-12-26 | The Progress section shows how DRIG's own Rust code grew |
 | [F1889](F1889.md) | 2026-12-26 | Settings that wait for the next race have an asterisk and one footnote |
 | [F1888](F1888.md) | 2026-12-26 | Codex and OpenCode leftovers saved, archived and removed |

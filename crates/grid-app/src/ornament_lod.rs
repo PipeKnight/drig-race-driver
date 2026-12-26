@@ -701,10 +701,10 @@ fn sections_enabled() -> bool {
     *ON.get_or_init(|| crate::dev::var("GRID_ORNAMENT_SECTIONS").is_ok_and(|v| v == "1"))
 }
 
-/// `GRID_ORNAMENT_PARTS=serial`: visit the parts on one thread as before
-/// row 484; by default they are visited with `par_iter_mut` (only while
-/// quiet parts are skipped: `GRID_ORNAMENT_SKIP=0` and `check` stay serial).
-fn parts_parallel() -> bool {
+/// `GRID_ORNAMENT_PARTS=serial`: ask every part by itself whether it changed;
+/// by default [`changed_parts`] finds the changed ones (only while quiet
+/// parts are skipped: `GRID_ORNAMENT_SKIP=0` and `check` ask each part).
+fn parts_scanned() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
         let serial = crate::dev::var("GRID_ORNAMENT_PARTS").is_ok_and(|v| v == "serial");
@@ -713,6 +713,61 @@ fn parts_parallel() -> bool {
         }
         !serial
     })
+}
+
+type PartTicks<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        Ref<'static, OrnamentLevel>,
+        Ref<'static, Visibility>,
+        Option<Ref<'static, RenderLayers>>,
+        Option<Ref<'static, VisibilityRange>>,
+    ),
+>;
+
+/// The parts one of whose components changed, that lost one (`removed`), or
+/// whose instance's fade stepped (`faded`, empty when none did), in table
+/// order. Reads the change ticks as whole columns: nearly every part is
+/// quiet, and a column of thousands of ticks compares in microseconds.
+/// `false` when the components do not lie in columns.
+fn changed_parts(
+    parts: &PartTicks,
+    faded: &[bool],
+    removed: &bevy::ecs::entity::EntityHashSet,
+    changed: &mut Vec<bool>,
+    out: &mut Vec<Entity>,
+) -> bool {
+    use crate::columns::mark_changed;
+    out.clear();
+    let Ok(tables) = parts.contiguous_iter() else {
+        return false;
+    };
+    for (entities, levels, visibility, layers, ranges) in tables {
+        changed.clear();
+        changed.resize(entities.len(), false);
+        mark_changed(changed, &levels);
+        mark_changed(changed, &visibility);
+        if let Some(layers) = &layers {
+            mark_changed(changed, layers);
+        }
+        if let Some(ranges) = &ranges {
+            mark_changed(changed, ranges);
+        }
+        if !faded.is_empty() {
+            for (changed, part) in changed.iter_mut().zip(levels.into_inner()) {
+                *changed |= faded[part.instance as usize];
+            }
+        }
+        if !removed.is_empty() {
+            for (changed, entity) in changed.iter_mut().zip(entities) {
+                *changed |= removed.contains(entity);
+            }
+        }
+        out.extend(entities.iter().zip(&*changed).filter_map(|(&entity, &changed)| changed.then_some(entity)));
+    }
+    true
 }
 
 /// The colour level of an instance at `v`, `NONE` beyond D. In a scenery
@@ -780,20 +835,24 @@ fn check_skip(frame: u64, quiet: u64, wrong: u64) {
 pub(crate) fn select(
     mut lods: ResMut<Lods>,
     camera: Query<(&GlobalTransform, &Projection), With<crate::ViewerCamera>>,
-    mut parts: Query<(
-        Entity,
-        Ref<OrnamentLevel>,
-        &mut Visibility,
-        Option<&mut RenderLayers>,
-        Option<&mut VisibilityRange>,
+    mut parts: ParamSet<(
+        PartTicks,
+        Query<(
+            Entity,
+            Ref<OrnamentLevel>,
+            &mut Visibility,
+            Option<&mut RenderLayers>,
+            Option<&mut VisibilityRange>,
+        )>,
     )>,
     mut removed_ranges: RemovedComponents<VisibilityRange>,
     mut removed_layers: RemovedComponents<RenderLayers>,
-    commands: bevy::ecs::system::ParallelCommands,
+    mut commands: Commands,
     time: Option<Res<Time>>,
     mut frame: Local<u64>,
     mut sections: Local<crate::section_timing::Sections<2>>,
     warm: Option<Res<crate::pipeline_warmup::Warmup>>,
+    (mut changed, mut todo): (Local<Vec<bool>>, Local<Vec<Entity>>),
 ) {
     let Some((view, projection @ Projection::Perspective(lens))) = camera.iter().next() else {
         return;
@@ -843,37 +902,30 @@ pub(crate) fn select(
             && !range.as_ref().is_some_and(|range| range.is_changed())
             && !removed.contains(&entity)
     };
+    let faded = if lods.faded.contains(&true) { &lods.faded[..] } else { &[] };
     let (mut quiet_parts, mut wrong) = (0, 0);
-    if mode == Skip::On && parts_parallel() {
-        // Parts are independent and each gets at most one command, so the
-        // order the threads queue them in does not change the result.
-        let lods = &*lods;
-        parts.par_iter_mut().for_each(|(entity, part, mut visibility, mut layers, mut range)| {
-            if quiet(entity, &part, &visibility, &layers, &range) {
-                return;
-            }
-            commands.command_scope(|mut commands| {
-                write_part(
-                    entity, &part, lods, warming, &caster, &shadow_only,
-                    &mut visibility, layers.as_mut(), range.as_mut(), &mut commands,
-                );
-            });
-        });
+    if mode == Skip::On && !all && parts_scanned() && changed_parts(&parts.p0(), faded, &removed, &mut changed, &mut todo) {
+        let mut parts = parts.p1();
+        for &entity in &*todo {
+            let Ok((_, part, mut visibility, mut layers, mut range)) = parts.get_mut(entity) else { continue };
+            write_part(
+                entity, &part, lods, warming, &caster, &shadow_only,
+                &mut visibility, layers.as_mut(), range.as_mut(), &mut commands,
+            );
+        }
     } else {
-        commands.command_scope(|mut commands| {
-            for (entity, part, mut visibility, mut layers, mut range) in &mut parts {
-                let quiet = quiet(entity, &part, &visibility, &layers, &range);
-                if quiet && mode == Skip::On {
-                    continue;
-                }
-                let wrote = write_part(
-                    entity, &part, lods, warming, &caster, &shadow_only,
-                    &mut visibility, layers.as_mut(), range.as_mut(), &mut commands,
-                );
-                quiet_parts += u64::from(quiet);
-                wrong += u64::from(quiet && wrote);
+        for (entity, part, mut visibility, mut layers, mut range) in &mut parts.p1() {
+            let quiet = quiet(entity, &part, &visibility, &layers, &range);
+            if quiet && mode == Skip::On {
+                continue;
             }
-        });
+            let wrote = write_part(
+                entity, &part, lods, warming, &caster, &shadow_only,
+                &mut visibility, layers.as_mut(), range.as_mut(), &mut commands,
+            );
+            quiet_parts += u64::from(quiet);
+            wrong += u64::from(quiet && wrote);
+        }
     }
     if mode == Skip::Check {
         check_skip(*frame, quiet_parts, wrong);
@@ -1242,6 +1294,87 @@ mod tests {
         assert_eq!(*app.world().get::<Visibility>(part).unwrap(), Visibility::Inherited);
         app.world_mut().run_schedule(PostUpdate);
         assert_eq!(*app.world().get::<Visibility>(part).unwrap(), Visibility::Inherited);
+    }
+
+    /// 200 frames of random writes, inserts, removals and despawns on parts of
+    /// every kind: the column scan names the parts that ask for a visit one by
+    /// one, in the same order.
+    #[test]
+    fn the_column_scan_finds_the_parts_that_changed() {
+        #[derive(Resource, Default)]
+        struct Found(usize, usize);
+        #[derive(Resource)]
+        struct Faded(Vec<bool>);
+        fn compare(
+            parts: PartTicks,
+            faded: Res<Faded>,
+            mut removed_ranges: RemovedComponents<VisibilityRange>,
+            mut removed_layers: RemovedComponents<RenderLayers>,
+            mut found: ResMut<Found>,
+        ) {
+            let removed = removed_ranges.read().chain(removed_layers.read()).collect();
+            let some = if faded.0.contains(&true) { &faded.0[..] } else { &[] };
+            let (mut changed, mut scanned) = (vec![true; 3], vec![Entity::PLACEHOLDER]);
+            assert!(changed_parts(&parts, some, &removed, &mut changed, &mut scanned));
+            let each: Vec<Entity> = parts
+                .iter()
+                .filter(|(entity, part, visibility, layers, range)| {
+                    faded.0[part.instance as usize]
+                        || part.is_changed()
+                        || visibility.is_changed()
+                        || layers.as_ref().is_some_and(|l| l.is_changed())
+                        || range.as_ref().is_some_and(|r| r.is_changed())
+                        || removed.contains(entity)
+                })
+                .map(|(entity, ..)| entity)
+                .collect();
+            assert_eq!(scanned, each);
+            found.0 += each.len();
+            found.1 += parts.iter().len() - each.len();
+        }
+        let mut state = 5u32;
+        let mut random = move |n: usize| {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            (state >> 8) as usize % n
+        };
+        let mut app = App::new();
+        app.init_resource::<Found>().insert_resource(Faded(vec![false; 50])).add_systems(Update, compare);
+        let mut parts = Vec::new();
+        for frame in 0..200 {
+            let world = app.world_mut();
+            for _ in 0..if frame == 0 { 400 } else { random(3) } {
+                let part = (OrnamentLevel { instance: random(50) as u32, level: 0 }, Visibility::Hidden);
+                let mut entity = world.spawn(part);
+                if random(2) == 0 {
+                    entity.insert(RenderLayers::layer(0));
+                }
+                parts.push(entity.id());
+            }
+            for _ in 0..random(12) {
+                let at = random(parts.len());
+                let mut entity = world.entity_mut(parts[at]);
+                match random(7) {
+                    0 => *entity.get_mut::<Visibility>().unwrap() = Visibility::Inherited,
+                    1 => drop(entity.insert(fade_range(true, 3))),
+                    2 => drop(entity.remove::<VisibilityRange>()),
+                    3 => drop(entity.insert(RenderLayers::layer(1))),
+                    4 => drop(entity.remove::<RenderLayers>()),
+                    5 => drop(entity.insert(Name::new("moved to another table"))),
+                    _ => {
+                        entity.despawn();
+                        parts.swap_remove(at);
+                    }
+                }
+            }
+            let mut faded = vec![false; 50];
+            if frame % 3 == 0 {
+                faded[random(50)] = true;
+            }
+            world.insert_resource(Faded(faded));
+            app.update();
+        }
+        let found = app.world().resource::<Found>();
+        assert!(found.0 > 1000 && found.1 > 10_000, "{} {}", found.0, found.1);
     }
 
     #[test]

@@ -17,7 +17,7 @@ pub(crate) fn install(app: &mut App) {
 
 fn filter_player_model(
     cameras: Option<Res<super::camera::Cameras>>,
-    sources: Query<(Entity, &super::track_surface::SourcePart), Without<super::OpponentPart>>,
+    sources: Query<Entity, (With<super::track_surface::FocusPart>, Without<super::OpponentPart>)>,
     parents: Query<&ChildOf>,
     hulls: Query<(Entity, &super::wheel_exposure::Hull)>,
     mut views: Query<&mut VisibleEntities, With<super::ViewerCamera>>,
@@ -29,11 +29,7 @@ fn filter_player_model(
     // Reuse allocation but refresh ownership: added/removed/reparented proxies
     // cannot leave a stale entity cache. No mesh/material/visibility mutation.
     roots.clear();
-    roots.extend(
-        sources
-            .iter()
-            .filter_map(|(entity, part)| part.0.starts_with("car0/").then_some(entity)),
-    );
+    roots.extend(&sources);
     include_wheel_hulls(&mut roots, &hulls);
     for mut visible in &mut views {
         exclude_owned(&mut visible, &roots, &parents);

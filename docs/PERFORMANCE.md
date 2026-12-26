@@ -7013,8 +7013,8 @@ Mean ms per frame, or per update for the dents:
 - Crowd (F1663): each moving cell packs its cards into its own buffer on the compute pool, the
   main thread streams them in cell order. `GRID_CROWD_CARD_WRITE=batch` is the old path, `check`
   compares the bytes (`different=0` over 852,000 cells).
-- Ornaments (F1662): `select` visits the parts in parallel (`GRID_ORNAMENT_PARTS=serial` is the old
-  loop) and `shadow_proxies` skips quiet parts by a flag per entity index
+- Ornaments (F1662): `select` visited the parts in parallel (since 26 December it compares change
+  ticks a table column at a time instead; `GRID_ORNAMENT_PARTS=serial` still asks each part) and `shadow_proxies` skips quiet parts by a flag per entity index
   (`GRID_ORNAMENT_PROXY_SKIP=0` / `check`, `unmarked=0`). `GRID_ORNAMENT_SECTIONS=1` prints the
   loop times. The instance loop stays serial: two rewrites of it were slower.
 - Player dents (F1664): the opponents' in-place path (F1581), switch `GRID_DENT_IN_PLACE=0`.

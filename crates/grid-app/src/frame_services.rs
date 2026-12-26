@@ -28,4 +28,5 @@ pub(crate) fn install_frame_services(
     mesh_upload_probe::install(app);
     mesh_stream::install(app);
     shadow_cull::install(app);
+    quiet_ui::install(app);
 }

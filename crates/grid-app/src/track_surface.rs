@@ -262,7 +262,24 @@ pub(crate) const SOURCE_BINORMAL: MeshVertexAttribute =
 
 /// IDs are package-local; include the material identity when selecting draws.
 #[derive(Component)]
+#[component(immutable, on_insert = mark_focus_part)]
 pub struct SourcePart(pub String);
+
+/// The [`SourcePart`] belongs to the focus car (`car0/`), set with it: a query
+/// finds the car's hundred parts without reading the name of every piece of
+/// the track.
+#[derive(Component)]
+pub struct FocusPart;
+
+fn mark_focus_part(mut world: bevy::ecs::world::DeferredWorld, context: bevy::ecs::lifecycle::HookContext) {
+    let entity = context.entity;
+    let focus = world.get::<SourcePart>(entity).is_some_and(|part| part.0.starts_with("car0/"));
+    if focus {
+        world.commands().entity(entity).insert(FocusPart);
+    } else if world.get::<FocusPart>(entity).is_some() {
+        world.commands().entity(entity).remove::<FocusPart>();
+    }
+}
 
 #[derive(Asset, TypePath, Clone, Debug)]
 pub(crate) struct Surface {
@@ -1882,6 +1899,19 @@ pub(crate) fn attach(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_focus_car_part_carries_its_marker() {
+        let mut world = World::new();
+        let car = world.spawn(SourcePart("car0/Car Body Paint".into())).id();
+        let others = ["car1/Car Body Paint", "don_road", "car0"].map(|name| world.spawn(SourcePart(name.into())).id());
+        let marked = |world: &mut World| world.query_filtered::<Entity, With<FocusPart>>().iter(world).collect::<Vec<_>>();
+        assert_eq!(marked(&mut world), [car]);
+        // A part that gets another name follows it, both ways.
+        world.entity_mut(others[1]).insert(SourcePart("car0/Cabin".into()));
+        world.entity_mut(car).insert(SourcePart("don_road".into()));
+        assert_eq!(marked(&mut world), [others[1]]);
+    }
+
     #[test]
     fn wet_bindings_fit_both_fragment_limits() {
         let mut limits = bevy::render::settings::WgpuLimits {

@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1891](log/F1891.md) | 2026-12-26 | The phone's interface, ornaments and car shadow look only at what changed |
 | [F1890](log/F1890.md) | 2026-12-26 | The Progress section shows how DRIG's own Rust code grew |
 | [F1889](log/F1889.md) | 2026-12-26 | Settings that wait for the next race have an asterisk and one footnote |
 | [F1888](log/F1888.md) | 2026-12-26 | Codex and OpenCode leftovers saved, archived and removed |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1834](log/F1834.md) | 2026-12-25 | Phone main thread: a cheaper simulation tick, and no work for effects that are off |
 | [F1833](log/F1833.md) | 2026-12-25 | The player's car breaks stacks ahead of it above 15 m/s, as the original does |
 | [F1832](log/F1832.md) | 2026-12-25 | Dynamic render height pauses under the warm-up and loading cover and takes back slower steps |
-| [F1831](log/F1831.md) | 2026-12-25 | Rev counter shows the original's face for every car; the speed has three digits |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

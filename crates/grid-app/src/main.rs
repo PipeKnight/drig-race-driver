@@ -90,6 +90,7 @@ mod body_specular;
 mod camera;
 mod camera_lists;
 mod cine;
+mod columns;
 mod route_audit;
 mod route_cloth_cache;
 #[allow(dead_code, reason = "cloth preparation and meshes precede the live tick owner")]
@@ -99,6 +100,7 @@ mod wind_history;
 mod scenery_ripple;
 mod tethered;
 mod player_view_visibility;
+mod quiet_ui;
 mod cockpit;
 mod ambience_sound;
 mod car_listener;
