@@ -159,6 +159,9 @@ pub struct Effects {
     /// (`+196C == 9`), 0 or 1 in a sample: its brake and reversing lamps
     /// (0x9024C0). The original records both for every car (0x91DE40).
     pub lamps: [f32; 2],
+    /// What the car drags over the road (`grid_tools::extra_damage_audio::Touching`), for its
+    /// sounds; 0 while they are off.
+    pub touching: u32,
     /// What the player's damage loops read. The opponents have none: only
     /// their engine level is kept, for its smoke (damage_smoke.rs).
     pub damage: DamageEffects,
@@ -386,7 +389,8 @@ pub struct FrameProps {
 /// excess, rear term, omega and steer pair (36), then the engine speed and
 /// throttle (2), the whine's gear change timer and drivetrain throttle (2),
 /// the skid normals (12), the damage sounds' inputs (15), the body's sway (4),
-/// the wheels' road travel (4) and the lamp bits (brake, reverse gear).
+/// the wheels' road travel (4) and the lamp bits (brake, reverse gear)
+/// and what the car drags (1).
 /// The flag bits carry the gear in bits 6..10, wheel exclusions in 10..18, the
 /// starter in 18, the turbo damage in 19..25, staged smoke in 25 and the
 /// radiator damage in 26..32.
@@ -395,7 +399,8 @@ const DAMAGE_WORD: usize = CONTACT_NORMAL_WORD + 4 * 3;
 const SWAY_WORD: usize = DAMAGE_WORD + 15;
 const ROAD_WORD: usize = SWAY_WORD + 4;
 const LAMP_WORD: usize = ROAD_WORD + 4;
-const WORDS: usize = LAMP_WORD + 1;
+const TOUCHING_WORD: usize = LAMP_WORD + 1;
+const WORDS: usize = TOUCHING_WORD + 1;
 type Words = [u32; WORDS];
 const MASK: usize = WORDS.div_ceil(8);
 /// The mask a key frame leaves: no delta mask can equal it.
@@ -473,7 +478,7 @@ fn words(car: &Car) -> Words {
         .map(f32::to_bits);
     let drawn = car.sway.into_iter().chain(car.wheels.iter().map(|w| w.road)).map(f32::to_bits);
     let lamps = u32::from(e.lamps[0] > 0.) | u32::from(e.lamps[1] > 0.) << 1;
-    for v in floats.chain([bits]).chain(wheels).chain(engine).chain(normals).chain(damage).chain(drawn).chain([lamps]) {
+    for v in floats.chain([bits]).chain(wheels).chain(engine).chain(normals).chain(damage).chain(drawn).chain([lamps, e.touching]) {
         out[n] = v;
         n += 1;
     }
@@ -511,6 +516,7 @@ fn from_words(w: &Words) -> (Pose, Vec3, [Wheel; 4], Effects) {
         turbo_damage: ((bits >> 19) & 63) as u8,
         radiator_damage: (bits >> 26) as u8,
         lamps: std::array::from_fn(|k| (w[LAMP_WORD] >> k & 1) as f32),
+        touching: w[TOUCHING_WORD],
         wheels: std::array::from_fn(|k| {
             let b = 42 + 9 * k;
             WheelEffects {
@@ -1458,6 +1464,7 @@ pub(crate) mod tests {
                 turbo_damage: 41,
                 radiator_damage: 63,
                 lamps: [f32::from(phase > 1.), f32::from(phase > 2.)],
+                touching: 0x0085_0013,
                 damage: DamageEffects {
                     engine: 0.4,
                     brake: 0.01 * x,

@@ -47,7 +47,11 @@ pub(crate) fn install_race_audio(
         app.insert_resource(exhaust_flame::Engines::of(&banks));
         engine_sound::install(app, banks, mix.clone());
         match grid_tools::collision_audio::Bank::load(root) {
-            Ok(bank) => {
+            Ok(mut bank) => {
+                if let Some(bank) = std::sync::Arc::get_mut(&mut bank) {
+                    own_sounds::add(bank);
+                }
+                let steel = field.models.iter().map(|m| grid_tools::extra_damage_audio::steel_of(root, m)).collect();
                 let heights: Vec<_> = field
                     .models
                     .iter()
@@ -58,7 +62,7 @@ pub(crate) fn install_race_audio(
                         })
                     })
                     .collect();
-                collision_sound::install(app, bank, mix.clone(), heights, emitters, field.car_model.clone());
+                collision_sound::install(app, bank, mix.clone(), heights, emitters, field.car_model.clone(), steel);
                 match grid_tools::prop_audio::Table::load(root) {
                     Ok(props) => {
                         app.insert_resource(collision_sound::PropSounds(props));

@@ -22,6 +22,7 @@ use grid_tools::{
     car::Car,
     collision_audio::{Bank, DISPLACEMENT, LOOP_SLOTS, Listener, Mixer, PANEL_COLL, WHEEL_OFF, WORLD_COLL},
     damage_audio::{self, Damage, Input, Place},
+    extra_damage_audio as extra,
     engine_audio::RATE,
     engine_audio_continuous::{BLOCK, Bank as EngineBank},
     speaker_pan::front,
@@ -123,6 +124,14 @@ fn levels(pcm: &[f32]) -> [f32; 2] {
 fn views(bank: &std::sync::Arc<Bank>, table: &Table, engine: &EngineBank, ears: [(Camera, [f32; 3]); 3], in_car_treble: f32) {
     let info = |name: &str, x: f32| bank.infos.get(name).map(|c| (c.variety.clone(), c.at(x)));
     let alone = |name, group, at, looped, variety: String, db, pitch| Alone { name, group, at, looped, voice: (variety, db, pitch) };
+    // A part of this material at 40 m/s, once its loop has swelled.
+    let loudest = |material| {
+        let mut input = extra::Input::default();
+        input.touching.slide(material, 40., true, false);
+        let mut car = extra::Extra::default();
+        let l = (0..60).filter_map(|_| car.frame(bank, &input, true, 0.016).loops.pop()).last()?;
+        Some((l.variety, l.volume_db, l.pitch))
+    };
     let sounds = [
         // 0.5·(1 − 0.2)² of the loop at full revs: its loudest at level 1.
         Some(alone("engine_loop", audio_mix::ENGINE, engine.emitters[0], true, damage_audio::ENGINE_LOOP.into(), -3.9, 1.)),
@@ -131,6 +140,11 @@ fn views(bank: &std::sync::Arc<Bank>, table: &Table, engine: &EngineBank, ears: 
         Some(alone("engine_blow", audio_mix::ENGINE, engine.emitters[0], false, damage_audio::ENGINE_BLOW.into(), 0., 1.)),
         Some(alone("tyre_burst", audio_mix::WHEELS, WHEELS[1], false, WHEEL_OFF.into(), 0., 1.)),
         info("BumperDangling", f32::MAX).map(|(v, (db, p))| alone("bumper_rattle", PANEL_COLL, [0., 0.4, -2.2], false, v, db, p)),
+        // The extra damage sounds (§60) at their loudest.
+        Some(alone("extra_burst", audio_mix::WHEELS, WHEELS[1], false, extra::burst(bank).into(), 0., 1.)),
+        loudest(extra::Material::Body).map(|(v, db, p)| alone("extra_drag_body", PANEL_COLL, [0., 0.2, -2.1], true, v, db, p)),
+        loudest(extra::Material::Steel).map(|(v, db, p)| alone("extra_drag_steel", PANEL_COLL, [0., 0.2, -2.1], true, v, db, p)),
+        loudest(extra::Material::Pipe).map(|(v, db, p)| alone("extra_drag_pipe", PANEL_COLL, [0., 0.2, -2.1], true, v, db, p)),
         Some(alone("bumper_impact_removed", WORLD_COLL, [0., 0.1, -2.2], false, "CBumperHard".into(), 0., 1.)),
     ]
     .into_iter()
@@ -239,6 +253,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Place::Cockpit => engine.cockpit,
                 Place::Gearbox => engine.gearbox,
                 Place::Wheel(i) => WHEELS[i.min(3)],
+                Place::Front => [0., 0.2, 2.1],
+                Place::Rear => [0., 0.2, -2.1],
             };
             // Engine and Other Mech from the camera, Displacement from the car (grid-app).
             let from = |g: usize| if g == DISPLACEMENT { [0.; 3] } else { ear };

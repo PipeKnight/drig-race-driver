@@ -784,6 +784,10 @@ impl Listening<'_, '_> {
     pub(crate) fn trim(&self) -> f32 {
         audio_mix::slider_db(self.menu.as_ref().map_or(1., |m| m.values.gain()))
     }
+    /// `[sound] extra_damage` (`grid_tools::extra_damage_audio`).
+    pub(crate) fn extra_damage(&self) -> bool {
+        self.menu.as_ref().is_none_or(|m| m.values.extra_damage)
+    }
     /// The race is frozen (`drive_tick::race_frozen`): the player finished a
     /// single-car event, or every car finished or is out, a wreck or Retire
     /// from Race included. Until row 95 a field race only counted with the

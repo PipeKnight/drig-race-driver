@@ -143,6 +143,7 @@ pub fn entries(category: Category) -> Vec<Entry> {
         Category::Audio => [
             vec![Header("Volume")],
             fields(&crate::pause_menu::SOUND),
+            vec![Header("Race"), Row(S::Option(Field::ExtraDamage))],
             vec![Header("Output"), Row(S::Option(Field::Speakers)), Row(S::Option(Field::Hrtf))],
         ]
         .concat(),
@@ -738,7 +739,7 @@ mod tests {
     fn the_cursor_skips_headers_and_wraps() {
         let page = entries(Category::Audio);
         assert_eq!(first_row(&page), 1);
-        assert_eq!(step_row(&page, 3, false), 5, "over Output");
+        assert_eq!(step_row(&page, 3, false), 5, "over Race");
         assert_eq!(step_row(&page, 5, true), 3);
         assert_eq!(step_row(&page, 1, true), page.len() - 1);
         assert_eq!(step_row(&page, page.len() - 1, false), 1);

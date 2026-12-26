@@ -89,6 +89,9 @@ pub struct Diagnostics {
     /// (`MultiRuntime::force_part`), for clips of their motion (AUTHORED
     /// diagnostic).
     pub part_state: Option<String>,
+    /// `extra_sounds`: a folder of WAV files played in place of the extra damage sounds
+    /// (own_sounds.rs).
+    pub extra_sounds: Option<PathBuf>,
     /// Forced texture path for P8 checks: `rgba8` (CPU BC decode) or `etc2`
     /// (private ETC2 cache); `None` picks BC, ETC2, RGBA8 by GPU support.
     pub texture_fallback: Option<String>,
@@ -203,6 +206,7 @@ impl Default for Diagnostics {
             damage_force: None,
             lose_wheel: None,
             part_state: None,
+            extra_sounds: None,
             texture_fallback: None,
             device_profile: None,
             replay_capture: None,
@@ -254,6 +258,7 @@ impl Diagnostics {
             damage_force: text("GRID_DAMAGE_FORCE"),
             lose_wheel: text("GRID_LOSE_WHEEL"),
             part_state: text("GRID_PART_STATE"),
+            extra_sounds: text("GRID_EXTRA_SOUNDS").map(PathBuf::from),
             texture_fallback: text("GRID_TEXTURE_FALLBACK")
                 .and_then(|v| texture_path("GRID_TEXTURE_FALLBACK", &v).ok().flatten()),
             device_profile: text("GRID_DEVICE_PROFILE")
@@ -304,6 +309,7 @@ impl Diagnostics {
             "damage_force" => self.damage_force = text(),
             "lose_wheel" => self.lose_wheel = text(),
             "part_state" => self.part_state = text(),
+            "extra_sounds" => self.extra_sounds = text().map(PathBuf::from),
             "texture_fallback" => self.texture_fallback = texture_path(key, value)?,
             "device_profile" => self.device_profile = device_profile(key, value)?,
             "replay_capture" => {
@@ -767,6 +773,9 @@ pub struct Settings {
     /// binaural.rs, docs/AUDIO_RESEARCH.md §43). Stereo output only; off by default, which
     /// keeps the original-like mix.
     pub sound_hrtf: Option<bool>,
+    /// `[sound] extra_damage`: on (default) or off, the extra damage sounds
+    /// (`grid_tools::extra_damage_audio`, docs/AUDIO_RESEARCH.md §60). Off is the original.
+    pub sound_extra_damage: Option<bool>,
     /// `[osd]` Screen Setup of the pause menu: lap timer, race position,
     /// speed unit mph.
     pub osd_lap_timer: Option<bool>,
@@ -1227,6 +1236,7 @@ impl Settings {
                     self.sound_speakers = Some(value.trim().to_string());
                 }
                 ("sound", "hrtf") => self.sound_hrtf = Some(on(&key, value).map_err(at)?),
+                ("sound", "extra_damage") => self.sound_extra_damage = Some(on(&key, value).map_err(at)?),
                 ("sound", "effects" | "speech" | "music") => {
                     let v = count(value).map_err(at)?;
                     if v > 100 {
@@ -1799,7 +1809,7 @@ pub fn save_input(path: &Path, input: &crate::input::Settings) -> Result<(), Str
 /// Saves the pause menu's options in the settings file `path`
 /// (`<data dir>/settings.ini`), as the original autosaves its profile when
 /// a settings screen is left (`*_st_*_autosave`, docs/PAUSE_MENU.md):
-/// `[sound] effects / speech / music / speakers / hrtf` (`speakers` only when not `auto`), `[osd] lap_timer / position / minimap / dials /
+/// `[sound] effects / speech / music / speakers / hrtf / extra_damage` (`speakers` only when not `auto`), `[osd] lap_timer / position / minimap / dials /
 /// speed_units` and, with `tunes`, the `[input]` dead zones and saturations.
 pub fn save_options(path: &Path, o: &crate::pause_menu::Options, tunes: bool) -> Result<(), String> {
     let old = match grid_formats::game_fs::read_to_string(path) {
@@ -1821,6 +1831,7 @@ pub fn save_options(path: &Path, o: &crate::pause_menu::Options, tunes: bool) ->
                 (o.speakers != crate::voice_out::Speakers::Auto).then(|| o.speakers.key().to_owned()),
             ),
             ("hrtf", on(o.hrtf)),
+            ("extra_damage", on(o.extra_damage)),
         ],
     );
     new = with_keys(
@@ -2618,6 +2629,7 @@ display_mode_hz = 30
             lap_timer: false,
             mph: true,
             hrtf: true,
+            extra_damage: false,
             speakers: crate::voice_out::Speakers::Mono,
             hud: crate::hud_layout::HudLayout { scale: 70, margin_x: Margin::Percent(4), ..Default::default() },
             ..Default::default()
@@ -2642,6 +2654,7 @@ display_mode_hz = 30
         let back = crate::pause_menu::initial_options(&s, None);
         assert_eq!((back.effects, back.speech, back.music), (40, 30, 0));
         assert_eq!((s.sound_hrtf, back.hrtf), (Some(true), true));
+        assert_eq!((s.sound_extra_damage, back.extra_damage), (Some(false), false));
         assert_eq!((s.sound_speakers.as_deref(), back.speakers), (Some("mono"), crate::voice_out::Speakers::Mono));
         // Linearity belongs to the Advanced screen: still the default.
         assert_eq!(back.linearity, 70);

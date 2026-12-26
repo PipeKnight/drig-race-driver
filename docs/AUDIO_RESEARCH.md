@@ -4119,7 +4119,7 @@ The engine failure needs level 1, and `standard.hdm`, which every car names, cap
 
 Port: `damage_audio::{Damage::steam, Failures}`, played by `collision_sound`. Differences: the steam stops
 when the damage is gone (a flashback) and the original never stops it [I]; the two samples played by name
-use the distances of the `EngineBlow` variety, 1 and 100 m [I]; a car that is damaged before its first tick
+use the distances of the `EngineBlow` variety (corrected in §60.3) [I]; a car that is damaged before its first tick
 is not heard to fail. The one-shots are kept for the replay with the car's hits; the steam runs from the
 recorded engine level.
 
@@ -4144,3 +4144,55 @@ from the camera.
 - The Gearbox group is 13 dB louder in the cockpit than in chase, so steam is mainly a cockpit sound, and the
   clunk (8.91 m away in chase, preset `geardamage`) is not heard in chase at all.
 - All levels are those of the original's group table, distance law and filter, computed, not compared by ear.
+
+## 60. Extra damage sounds: what the game holds unused (2026-12-26, row 804)
+
+The owner wants to hear a part that drags over the road, and a tyre burst that is no metal clang (listening
+check of §59). The original has neither. `[sound] extra_damage` ("Extra damage sounds", on by default) adds
+them; off, the race sounds as the original. Static, from the shipped files and the unpacked executable.
+
+### 60.1 Samples and functions nothing uses [D]
+
+Measured on the raw samples: the tonal share is the energy in lines at least 9 dB above the spectrum around them.
+
+| sample | variety | length | character | in the original |
+| --- | --- | --- | --- | --- |
+| `dam_tyreblow` | none: `TyreBlow` names `dam_tyreflap` | 1.85 s | a bang below 600 Hz, then air; no lines | unused |
+| `dam_wheelsep` | none, played by name | 0.42 s | even to 9 kHz, lines at 1.2, 2.7, 3.4, 5.1 kHz | a lost wheel, and a burst tyre (0x4334B0) |
+| `dam_tyreflap` | `FlappingWheels` | 0.21 s | one thump at 107 Hz | 0x43BF50, dead; -48 to -40 dB |
+| `dam_rimroll` | `RimRolling` | 2.3 s loop | lines at 400, 791 Hz; 59 % tonal | 0x4541E0, no caller; -48 dB |
+| `dam_rimscrape` | `RimScraping` | 2.35 s loop | lines at 469, 938, 1953 Hz; 59 % tonal, steady | 0x453F90, no caller; -48 dB |
+| `sp_sideroad` | `ScrapeSideRoad` | 2.55 s loop | hoarse, a hum at 59 Hz, no other lines | a car's side on the road |
+| `sp_sidemetal` | `ScrapeSideMetal` | 2.82 s loop | bright (half above 4 kHz), no lines | unused: no road material names it |
+
+0x448BC0 is the finished rule for a flat tyre: for each wheel whose tyre is flat it adds |angular speed
+(+0x104)| x dt, and at every 6.28 it plays `FlappingWheels` at the wheel (0x43BF50) with the car's speed.
+Nothing calls it.
+
+### 60.2 Port (`extra_damage_audio`) [AUTHORED, from those samples]
+
+| moment | sound | level, pitch |
+| --- | --- | --- |
+| a hanging part slides on the road (`PropWorld::rides`) | one loop per car and material | -16 to 0 dB, 0.85 to 1.2, over 1 to 25 m/s of the part's sliding speed |
+| bumper, door, wing, bonnet: painted | the road material's own scrape info (`CarScrapeSideRoad`, on grass `CarScrapeSideOther`) | |
+| chrome bumper | `CarScrapeSideMetal`, on grass and loose ground `CarScrapeSideOther` | |
+| exhaust | `RimScraping`, on grass and loose ground `CarScrapeSideOther` | |
+| a tyre bursts | `dam_tyreblow` | 0 dB, 1; a lost wheel keeps `dam_wheelsep` |
+| a flat tyre turns | `FlappingWheels` once a turn (0x448BC0), at least 60 ms apart | -18 to -4 dB, 0.9 to 1.1, over 0.5 to 15 m/s |
+| a flat tyre rolls on a hard surface | `RimRolling` | -22 to -8 dB, 0.8 to 1.25, over 2 to 40 m/s |
+| its wheel slides (car speed less rolling speed) | `RimScraping` | -16 to -2 dB, 0.9 to 1.1, over 2 to 20 m/s |
+
+- A dragged part never plays an impact. Its loop swells in 30 ms and fades in 120 ms, so a part that bounces chatters.
+- Groups: Panel Coll for the parts, Wheels for the wheels; AI for the other cars. All cars have them, and replays
+  repeat them from the recorded contacts (`frame::Effects::touching`) and wheels.
+- **Steel or plastic.** The car model names each mesh's material. "Shiny Metal" covers 40 to 100 % of a bumper's
+  triangles on `cha` (front), `fmj` (front), `df3` (rear), `ply`, `bos` and `stk`, and at most about 12 % on every other
+  car. A share from 25 % on is steel (`steel_bumpers`). "Bare Metal" does not tell: the modern prototypes'
+  undertrays have it too.
+- Own recordings take the place of a sample by their file name (`crates/grid-app/assets/sounds/README.md`).
+
+### 60.3 Correction of §59.3: the distances of `EngineBlow` [D]
+
+Its preset is named `1_100`, but holds minDist 5 and maxDist 100. The port had read 1 and 100 from the name and
+used them for `dam_wheelsep`, so a burst tyre and a lost wheel faded from 1 m on (0.1 dB too quiet in the chase view, more for the other cars). It now takes the
+variety's own distances, with the extra sounds on or off.

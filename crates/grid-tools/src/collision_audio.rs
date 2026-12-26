@@ -239,8 +239,13 @@ impl Bank {
         let mut out_varieties = read_varieties(varieties, &names, &mut sample)?;
         // 426410 plays this sample by its name; no variety holds it. Its
         // distances are the engine failure's (`EngineBlow`, 1_100) [I].
-        if let Some(sound) = sample("car_genmec", WHEEL_OFF)? {
-            out_varieties.insert(WHEEL_OFF.to_owned(), Variety { samples: vec![sound], min_distance: 1., max_distance: 100. });
+        // The unused burst sample takes the same (`extra_damage_audio`).
+        for name in [WHEEL_OFF, crate::extra_damage_audio::BURST] {
+            if let Some(sound) = sample("car_genmec", name)? {
+                let (min_distance, max_distance) =
+                    out_varieties.get(crate::damage_audio::ENGINE_BLOW).map_or((5., 100.), |v| (v.min_distance, v.max_distance));
+                out_varieties.insert(name.to_owned(), Variety { samples: vec![sound], min_distance, max_distance });
+            }
         }
         let out_infos = read_infos(infos)?;
         // ImpactVarieties: the first three children in file order (45B040).
@@ -1026,8 +1031,9 @@ pub struct Mixer {
     random: u32,
     last: HashMap<String, usize>,
     /// Looping voices by slot (each car's scrape at its index, see
-    /// [`Mixer::looped`]); a sample is picked when the loop starts.
-    loops: Vec<Option<Loop>>,
+    /// [`Mixer::looped`]), in the order of the slots; a sample is picked when
+    /// the loop starts.
+    loops: Vec<(usize, Loop)>,
     /// Output channels mixed (the speaker layout's, 2 by default).
     channels: usize,
 }
@@ -1054,6 +1060,10 @@ pub const LOOP_SLOTS: usize = 64;
 
 /// Loop slot of car k's tumble loop: `TUMBLE_SLOTS + k`.
 pub const TUMBLE_SLOTS: usize = 2 * LOOP_SLOTS;
+
+/// First loop slot of the extra damage sounds: car k's are the
+/// `extra_damage_audio::SLOTS` from `EXTRA_SLOTS + k * SLOTS`.
+pub const EXTRA_SLOTS: usize = 3 * LOOP_SLOTS;
 
 /// The tumble loop's CollisionInfo (manager +0x100, car-audio base +0x90):
 /// named for glass, read only by 454560 and 457BE0 (AUDIO_RESEARCH §17.3).
@@ -1103,15 +1113,13 @@ impl Mixer {
     /// Loop `slot` this tick, as [`Mixer::scrape`]; slots below
     /// [`LOOP_SLOTS`] are the cars' scrapes.
     pub fn looped(&mut self, slot: usize, variety: &str, pitch: f32, gain: f32, pan: Gains) {
-        if self.loops.len() <= slot {
-            self.loops.resize(slot + 1, None);
-        }
-        if self.loops[slot].is_none() {
+        let at = self.loops.partition_point(|(s, _)| *s < slot);
+        if self.loops.get(at).is_none_or(|(s, _)| *s != slot) {
             let Some(sound) = self.pick(variety) else { return };
             let step = f64::from(pitch) * f64::from(self.bank.sounds[sound].rate) / f64::from(self.rate);
-            self.loops[slot] = Some(Loop { sound, position: 0., step, target_step: step, gain: [0.; MAX_CHANNELS], target: [0.; MAX_CHANNELS], level: 0., target_level: 0. });
+            self.loops.insert(at, (slot, Loop { sound, position: 0., step, target_step: step, gain: [0.; MAX_CHANNELS], target: [0.; MAX_CHANNELS], level: 0., target_level: 0. }));
         }
-        if let Some(l) = &mut self.loops[slot] {
+        if let Some((_, l)) = self.loops.get_mut(at) {
             l.target = pan.map(|p| gain.max(0.) * p);
             l.target_level = gain.max(0.);
             l.target_step = f64::from(pitch) * f64::from(self.bank.sounds[l.sound].rate) / f64::from(self.rate);
@@ -1123,7 +1131,7 @@ impl Mixer {
     /// pause and failure stop the per-tick level updates that would have
     /// faded the loops (docs/AUDIO_RESEARCH.md §29).
     pub fn hush(&mut self) {
-        for l in self.loops.iter_mut().flatten() {
+        for (_, l) in &mut self.loops {
             l.target = [0.; MAX_CHANNELS];
             l.target_level = 0.;
         }
@@ -1131,13 +1139,11 @@ impl Mixer {
 
     /// Ends loop `slot` at once (the voice's stop, A23350).
     pub fn stop(&mut self, slot: usize) {
-        if let Some(l) = self.loops.get_mut(slot) {
-            *l = None;
-        }
+        self.loops.retain(|(s, _)| *s != slot);
     }
 
     pub fn loops(&self) -> usize {
-        self.loops.iter().flatten().count()
+        self.loops.len()
     }
 
     /// Start `play` at `gain` (linear, group and distance included) with
@@ -1192,7 +1198,7 @@ impl Mixer {
             v.position += v.step;
             true
         });
-        for l in self.loops.iter_mut().flatten() {
+        for (_, l) in &mut self.loops {
             let s = &bank.sounds[l.sound];
             let frames = s.pcm.len() / s.channels;
             if frames < 2 {
@@ -1587,9 +1593,9 @@ mod tests {
         let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
         let bank = Bank::load(Path::new(&root)).unwrap();
         // 307 collision samples, the car_genmec (19) and env_trackprops
-        // (241) samples the varieties name, and dam_wheelsep.
+        // (241) samples the varieties name, dam_wheelsep and dam_tyreblow.
         eprintln!("{} samples, {:.1} MB decoded", bank.sounds.len(), bank.sounds.iter().map(|s| s.pcm.len() * 4).sum::<usize>() as f64 / 1e6);
-        assert_eq!(bank.sounds.len(), 568);
+        assert_eq!(bank.sounds.len(), 569);
         // The failing car's sounds (§59) with their samples.
         for (variety, samples) in [(WHEEL_OFF, 1), (crate::damage_audio::ENGINE_BLOW, 1), ("EscapeSteam", 1), ("GearDamage", 3)] {
             assert_eq!(bank.varieties[variety].samples.len(), samples, "{variety}");

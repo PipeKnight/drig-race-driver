@@ -44,6 +44,9 @@ pub enum Place {
     /// Wheel i (453A70 and 4560E0 transform the wheel record by the car
     /// matrix +0xA3F0).
     Wheel(usize),
+    /// The front and the rear end, low over the road (`extra_damage_audio`).
+    Front,
+    Rear,
 }
 
 /// What the damage sounds read of the player's car, one vehicle tick.
@@ -435,7 +438,9 @@ pub struct Failures {
     last: Option<Condition>,
 }
 impl Failures {
-    pub fn step(&mut self, bank: &Bank, listener: &mut Listener, now: Condition, player: bool) -> Vec<Shot> {
+    /// `burst` is the variety of a tyre that bursts: [`WHEEL_OFF`] in the
+    /// original.
+    pub fn step(&mut self, bank: &Bank, listener: &mut Listener, now: Condition, player: bool, burst: &str) -> Vec<Shot> {
         let mut out = Vec::new();
         let Some(last) = self.last.replace(now) else { return out };
         let own = |group: usize| if player { group } else { AI };
@@ -447,9 +452,9 @@ impl Failures {
             place,
             group: own(group),
         };
-        for (was, is) in [(last.off, now.off), (last.flat, now.flat)] {
+        for (was, is, variety) in [(last.off, now.off, WHEEL_OFF), (last.flat, now.flat, burst)] {
             for i in (0..4).filter(|&i| is[i] && !was[i]) {
-                out.push(plain(WHEEL_OFF, Place::Wheel(i), WHEELS));
+                out.push(plain(variety, Place::Wheel(i), WHEELS));
             }
         }
         let blown = |c: &Condition| c.terminal && c.engine >= 1.;
@@ -574,8 +579,8 @@ mod tests {
         let broken = Condition::vehicle(&words);
         for player in [true, false] {
             let mut car = Failures::default();
-            assert!(car.step(&bank, &mut listener, sound, player).is_empty());
-            let shots = car.step(&bank, &mut listener, broken, player);
+            assert!(car.step(&bank, &mut listener, sound, player, WHEEL_OFF).is_empty());
+            let shots = car.step(&bank, &mut listener, broken, player, WHEEL_OFF);
             let got: Vec<_> = shots.iter().map(|s| (s.variety.as_str(), s.place, s.group)).collect();
             let of = |g: usize| if player { g } else { AI };
             let mut want = vec![
@@ -589,20 +594,20 @@ mod tests {
             }
             assert_eq!(got, want);
             assert_eq!((shots[0].volume_db, shots[0].pitch), (0., 1.));
-            assert!(car.step(&bank, &mut listener, broken, player).is_empty());
+            assert!(car.step(&bank, &mut listener, broken, player, WHEEL_OFF).is_empty());
             listener.tick(1.);
-            let shifted = car.step(&bank, &mut listener, Condition { gear: 3, ..broken }, player);
+            let shifted = car.step(&bank, &mut listener, Condition { gear: 3, ..broken }, player, WHEEL_OFF);
             assert_eq!(shifted.len(), usize::from(player));
             // Put right (a flashback) and broken again.
-            assert!(car.step(&bank, &mut listener, Condition { gear: 3, ..sound }, player).is_empty());
-            assert_eq!(car.step(&bank, &mut listener, Condition { gearbox: 0., ..broken }, player).len(), 3);
+            assert!(car.step(&bank, &mut listener, Condition { gear: 3, ..sound }, player, WHEEL_OFF).is_empty());
+            assert_eq!(car.step(&bank, &mut listener, Condition { gearbox: 0., ..broken }, player, WHEEL_OFF).len(), 3);
         }
         // A car that is damaged before its first tick is not heard to fail.
-        assert!(Failures::default().step(&bank, &mut listener, broken, true).is_empty());
+        assert!(Failures::default().step(&bank, &mut listener, broken, true, WHEEL_OFF).is_empty());
         // Terminal without a dead engine is no engine failure.
         let mut car = Failures::default();
-        car.step(&bank, &mut listener, sound, true);
-        assert!(car.step(&bank, &mut listener, Condition { terminal: true, engine: 0.9, ..sound }, true).is_empty());
+        car.step(&bank, &mut listener, sound, true, WHEEL_OFF);
+        assert!(car.step(&bank, &mut listener, Condition { terminal: true, engine: 0.9, ..sound }, true, WHEEL_OFF).is_empty());
     }
 
     #[test]

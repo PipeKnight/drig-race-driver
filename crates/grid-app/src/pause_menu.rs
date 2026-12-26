@@ -206,6 +206,9 @@ pub struct Options {
     /// `[sound] speakers`: the port's Speakers row (Auto, Mono, Stereo, Quad, 5.1, 7.1;
     /// voice_out.rs). It takes effect at the next race start.
     pub speakers: crate::voice_out::Speakers,
+    /// `[sound] extra_damage`: the port's own damage sounds (`grid_tools::extra_damage_audio`),
+    /// on by default. Off, the race sounds as the original. It takes effect at once.
+    pub extra_damage: bool,
 }
 
 impl Default for Options {
@@ -226,6 +229,7 @@ impl Default for Options {
             tunes: [[20, 100], [0, 100], [0, 100]],
             hrtf: false,
             speakers: crate::voice_out::Speakers::Auto,
+            extra_damage: true,
         }
     }
 }
@@ -303,6 +307,7 @@ pub(crate) enum Field {
     MultiTurn,
     Speakers,
     Hrtf,
+    ExtraDamage,
 }
 
 pub(crate) const SOUND: [(&str, Field); 3] = [
@@ -336,12 +341,20 @@ const ADVANCED: [(&str, Field); 8] = [
 ];
 
 /// The port's own Sound Setup rows after the original three: the speaker layout
-/// (`[sound] speakers`, with the mono output) and the optional binaural headphone mode
-/// (`[sound] hrtf`). Their labels are not in the language table.
+/// (`[sound] speakers`, with the mono output), the optional binaural headphone mode
+/// (`[sound] hrtf`) and the extra damage sounds (`[sound] extra_damage`).
+/// Their labels are not in the language table.
 const SPEAKERS_LABEL: &str = "Speakers";
 const HRTF_LABEL: &str = "3D headphones (HRTF)";
-const SOUND_ROWS: [(&str, Field); 5] =
-    [SOUND[0], SOUND[1], SOUND[2], (SPEAKERS_LABEL, Field::Speakers), (HRTF_LABEL, Field::Hrtf)];
+const EXTRA_DAMAGE_LABEL: &str = "Extra damage sounds";
+const SOUND_ROWS: [(&str, Field); 6] = [
+    SOUND[0],
+    SOUND[1],
+    SOUND[2],
+    (SPEAKERS_LABEL, Field::Speakers),
+    (HRTF_LABEL, Field::Hrtf),
+    (EXTRA_DAMAGE_LABEL, Field::ExtraDamage),
+];
 
 fn fields(setup: Setup) -> &'static [(&'static str, Field)] {
     match setup {
@@ -777,6 +790,7 @@ pub(crate) fn copy(to: &mut Options, field: Field, from: &Options) {
         Field::Linearity => to.linearity = from.linearity,
         Field::Speakers => to.speakers = from.speakers,
         Field::Hrtf => to.hrtf = from.hrtf,
+        Field::ExtraDamage => to.extra_damage = from.extra_damage,
         Field::MultiTurn => {}
     }
 }
@@ -804,6 +818,7 @@ pub(crate) fn help(field: Field) -> &'static str {
         Field::Music => "Menu and replay music.",
         Field::Speakers => "The speaker layout the race is mixed for. Auto: what the system reports.",
         Field::Hrtf => "Places sounds around you on headphones. Needs a stereo output.",
+        Field::ExtraDamage => "Scraping parts, flat tyres and a duller tyre burst. Off: as in the original.",
         Field::LapTimer => "The lap and its times.",
         Field::Position => "Your place in the race.",
         Field::MiniMap => "The small map of the track.",
@@ -835,6 +850,7 @@ pub(crate) fn value(values: &Options, field: Field, labels: &Labels) -> String {
         Field::HudMarginY => values.hud.margin_y.label(Margin::END),
         Field::Speakers => values.speakers.label().into(),
         Field::Hrtf => on(values.hrtf),
+        Field::ExtraDamage => on(values.extra_damage),
         Field::MultiTurn => "--".into(),
     }
 }
@@ -950,6 +966,7 @@ pub(crate) fn change(values: &mut Options, field: Field, up: bool) {
         // 20 steps, as the option's integer slider (`wheelLinearity` /20) [D].
         Field::Linearity => values.linearity = step_percent(values.linearity, TUNE_STEP, up, 0, 100),
         Field::Hrtf => values.hrtf = !values.hrtf,
+        Field::ExtraDamage => values.extra_damage = !values.extra_damage,
         Field::Speakers => values.speakers = values.speakers.step(up),
         Field::MultiTurn => {}
     }
@@ -1282,6 +1299,7 @@ pub fn initial_options(settings: &crate::settings::Settings, actions: Option<&Ac
             margin_y: settings.osd_hud_margin_y.unwrap_or(base.hud.margin_y),
         },
         hrtf: settings.sound_hrtf.unwrap_or(base.hrtf),
+        extra_damage: settings.sound_extra_damage.unwrap_or(base.extra_damage),
         speakers: settings
             .sound_speakers
             .as_deref()
@@ -2567,10 +2585,10 @@ pub(crate) mod tests {
             ("t_pause_st_osd_optionsscreen", Setup::Screen),
             ("t_pause_st_adv_optionsscreen", Setup::Advanced),
         ] {
-            // The port's own rows (Speakers, HRTF) are not in the original layout.
+            // The port's own rows (Speakers, HRTF, Extra damage sounds) are not in the original layout.
             let ours: Vec<String> = fields(setup)
                 .iter()
-                .filter(|(s, _)| *s != HRTF_LABEL && *s != SPEAKERS_LABEL)
+                .filter(|(s, _)| ![SPEAKERS_LABEL, HRTF_LABEL, EXTRA_DAMAGE_LABEL].contains(s))
                 .map(|(s, _)| (*s).to_owned())
                 .collect();
             assert_eq!(headers(id), ours, "{id}");
