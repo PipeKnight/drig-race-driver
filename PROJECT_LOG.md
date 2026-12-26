@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1874](log/F1874.md) | 2026-12-26 | Material checks look up a mesh only when one was added |
 | [F1873](log/F1873.md) | 2026-12-26 | Issue 102: one shared sun-shadow fetch on the road costs more in the Mali model |
 | [F1872](log/F1872.md) | 2026-12-26 | Drift boards and the wreck page stand as in the original, with its pause effect behind the results |
 | [F1871](log/F1871.md) | 2026-12-26 | A dragging bumper no longer knocks, and failing parts are heard |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1817](log/F1817.md) | 2026-12-25 | The soak presses Reset Vehicle at random moments |
 | [F1816](log/F1816.md) | 2026-12-25 | Loading reads scene files and prepares the damage model faster |
 | [F1815](log/F1815.md) | 2026-12-25 | Rivals' tyre smoke at the start matches the original; staged mistakes triple it |
-| [F1814](log/F1814.md) | 2026-12-25 | Rivals run wide as often as in the original; the rise since v0.1.3 is side-by-side driving |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -383,6 +383,14 @@ Metal readback in `crates/grid-app/tests/metal_upload_ranges.rs` after changes.
     `changed` may differ, which nothing reads). Summed thread time 1.3-1.8 ms to 0.04-0.20 ms a
     frame, PostUpdate 0.17-0.29 ms shorter (docs/PERFORMANCE.md). `GRID_SPEC_CHECK_PAR=1`
     restores the parallel walk for A/B timing and image checks.
+  - `src/material.rs` (row 758, F1874): `check_entities_needing_specialization`
+    looks up the mesh of every entity (`AssetChanged<Mesh3d>`) only in frames with an added mesh.
+    For modified meshes `mark_3d_meshes_as_changed_if_their_assets_changed`, which runs before it,
+    has already marked the `Mesh3d` components. It also marks the meshes of changed materials, from
+    the entities it found, instead of a second walk per material type in
+    `mark_meshes_as_changed_if_their_materials_changed`. Test
+    `material_checks_find_what_bevys_filter_finds` in `crates/grid-app/src/main_systems.rs`.
+    `GRID_SPEC_CHECK=0` restores both.
   - `src/material.rs` (row 462, F1735): `get_mesh_instance_world_from_local`
     reads the input uniform with a bounds check and `get_unchecked` instead of upstream's `get`,
     which scans the whole free-index list on every call. The index comes from the entity's live

@@ -771,4 +771,107 @@ mod tests {
         }
         assert_eq!(app.world().resource::<Seen>().0, vec![3]);
     }
+
+    /// 200 frames of random changes to meshes, materials and entities: the
+    /// patched check of bevy_pbr finds the entities upstream's filter finds,
+    /// and marks the mesh of every entity whose material changed.
+    #[test]
+    fn material_checks_find_what_bevys_filter_finds() {
+        use bevy::asset::prelude::AssetChanged;
+        use bevy::asset::{AssetEventSystems, RenderAssetUsages};
+        use bevy::mesh::{mark_3d_meshes_as_changed_if_their_assets_changed as mark, PrimitiveTopology};
+        use bevy::pbr::{check_entities_needing_specialization, EntitiesNeedingSpecialization};
+        type Material = MeshMaterial3d<StandardMaterial>;
+        type Upstream = (
+            Or<(Changed<Mesh3d>, AssetChanged<Mesh3d>, Changed<Material>, AssetChanged<Material>)>,
+            With<Material>,
+        );
+        type Repainted = Or<(Changed<Material>, AssetChanged<Material>)>;
+        #[derive(Resource, Default)]
+        struct Expected {
+            found: Vec<Entity>,
+            unmarked: usize,
+        }
+        let mut app = App::new();
+        app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_resource::<EntitiesNeedingSpecialization<StandardMaterial>>()
+            .init_resource::<Expected>()
+            .add_systems(
+                PostUpdate,
+                (
+                    mark,
+                    check_entities_needing_specialization::<StandardMaterial>,
+                    |found: Query<Entity, Upstream>,
+                     repainted: Query<Ref<Mesh3d>, Repainted>,
+                     mut expected: ResMut<Expected>| {
+                        expected.found = found.iter().collect();
+                        expected.unmarked = repainted.iter().filter(|mesh| !mesh.is_changed()).count();
+                    },
+                )
+                    .chain()
+                    .after(AssetEventSystems),
+            );
+        let mut state = 7u32;
+        let mut random = move |n: usize| {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            (state >> 8) as usize % n
+        };
+        let triangle = || Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+        let world = app.world_mut();
+        // Half of the meshes arrive later, as loaded ones do.
+        let meshes: Vec<Handle<Mesh>> = (0..40)
+            .map(|i| {
+                let mut assets = world.resource_mut::<Assets<Mesh>>();
+                if i % 2 == 0 { assets.add(triangle()) } else { assets.reserve_handle() }
+            })
+            .collect();
+        let materials: Vec<Handle<StandardMaterial>> =
+            (0..30).map(|_| world.resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default())).collect();
+        let mut entities: Vec<Entity> = (0..200)
+            .map(|i| world.spawn((Mesh3d(meshes[i % 40].clone()), MeshMaterial3d(materials[i % 30].clone()))).id())
+            .collect();
+        for _ in 0..10 {
+            world.spawn(Mesh3d(meshes[0].clone()));
+        }
+        let (mut listed, mut quiet) = (0, 0);
+        for frame in 0..200 {
+            let world = app.world_mut();
+            for _ in 0..random(3) {
+                let (mesh, material) = (&meshes[random(40)], &materials[random(30)]);
+                let entity = random(entities.len());
+                match random(6) {
+                    0 => {
+                        if let Some(mut m) = world.resource_mut::<Assets<Mesh>>().get_mut(mesh) {
+                            m.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[frame as f32, 0., 0.]; 3]);
+                        }
+                    }
+                    1 => world.resource_mut::<Assets<Mesh>>().insert(mesh, triangle()).unwrap(),
+                    2 => {
+                        if let Some(mut m) = world.resource_mut::<Assets<StandardMaterial>>().get_mut(material) {
+                            m.metallic += 0.1;
+                        }
+                    }
+                    3 => _ = world.entity_mut(entities[entity]).insert(Mesh3d(mesh.clone())),
+                    4 => _ = world.entity_mut(entities[entity]).insert(MeshMaterial3d(material.clone())),
+                    _ => {
+                        world.despawn(entities[entity]);
+                        entities[entity] = world.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()))).id();
+                    }
+                }
+            }
+            app.update();
+            let mut found = app.world().resource::<EntitiesNeedingSpecialization<StandardMaterial>>().changed.clone();
+            let expected = app.world().resource::<Expected>();
+            let mut bevys = expected.found.clone();
+            found.sort();
+            bevys.sort();
+            assert_eq!(found, bevys, "frame {frame}");
+            assert_eq!(expected.unmarked, 0, "frame {frame}");
+            listed += found.len();
+            quiet += usize::from(found.is_empty());
+        }
+        assert!(listed > 500 && quiet > 30, "{listed} {quiet}");
+    }
 }

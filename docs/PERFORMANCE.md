@@ -2484,6 +2484,14 @@ batches, trees and dents. It writes one attribute at a time with a copy of fixed
 vertices. A copy of variable size was a function call per vertex and attribute. The bytes are Bevy's (test
 `packed_spans_match_bevy_packing`).
 
+### Material checks (F1874)
+
+Bevy's `check_entities_needing_specialization` runs per material type and finds the entities whose mesh or material changed.
+Patched in `third_party/bevy_pbr/src/material.rs`, `GRID_SPEC_CHECK=0` restores Bevy's way:
+
+- The mesh of every entity is looked up only in frames with an added mesh. The components of modified meshes are already marked.
+- The same walk marks the meshes of changed materials. Bevy walks all entities a second time for that.
+
 ### Car parts per frame (F1851)
 
 `damage_parts::present` first notes for each car whether every part is in its place (live, or in the shown replay frame).

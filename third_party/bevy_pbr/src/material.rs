@@ -4,7 +4,7 @@ use crate::material_bind_groups::{
 use crate::*;
 use alloc::sync::Arc;
 use bevy_asset::prelude::AssetChanged;
-use bevy_asset::{Asset, AssetEventSystems, AssetId, AssetServer, UntypedAssetId};
+use bevy_asset::{Asset, AssetEvent, AssetEventSystems, AssetId, AssetServer, UntypedAssetId};
 use bevy_camera::visibility::ViewVisibility;
 use bevy_core_pipeline::core_3d::TransparentSortingInfo3d;
 use bevy_core_pipeline::deferred::{AlphaMask3dDeferred, Opaque3dDeferred};
@@ -31,7 +31,7 @@ use bevy_material::{
 };
 use bevy_math::{Affine3, Affine3Ext as _};
 use bevy_mesh::{
-    mark_3d_meshes_as_changed_if_their_assets_changed, Mesh3d, MeshVertexBufferLayoutRef,
+    mark_3d_meshes_as_changed_if_their_assets_changed, Mesh, Mesh3d, MeshVertexBufferLayoutRef,
 };
 use bevy_platform::collections::hash_map::Entry;
 use bevy_platform::collections::{HashMap, HashSet};
@@ -419,7 +419,10 @@ where
             .add_systems(
                 PostUpdate,
                 (
-                    mark_meshes_as_changed_if_their_materials_changed::<M>.ambiguous_with_all(),
+                    // DRIG patch: the check marks these meshes itself.
+                    mark_meshes_as_changed_if_their_materials_changed::<M>
+                        .ambiguous_with_all()
+                        .run_if(drig_spec_check_upstream),
                     check_entities_needing_specialization::<M>.after(AssetEventSystems),
                 )
                     .after(mark_3d_meshes_as_changed_if_their_assets_changed),
@@ -903,21 +906,45 @@ fn drig_spec_check_par() -> bool {
     *PAR.get_or_init(|| std::env::var("GRID_SPEC_CHECK_PAR").is_ok_and(|v| v.trim() == "1"))
 }
 
+/// DRIG patch: `GRID_SPEC_CHECK=0`, read once, looks up every entity's mesh as
+/// upstream does whenever some mesh changed, and marks the meshes of changed
+/// materials in a second walk (comparisons).
+fn drig_spec_check_upstream() -> bool {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OFF.get_or_init(|| std::env::var("GRID_SPEC_CHECK").is_ok_and(|v| v.trim() == "0"))
+}
+
 /// Finds 3D entities that have changed in such a way as to potentially require
 /// specialization and adds them to the [`EntitiesNeedingSpecialization`] list.
 pub fn check_entities_needing_specialization<M>(
-    needs_specialization: Query<
-        Entity,
-        (
-            Or<(
-                Changed<Mesh3d>,
-                AssetChanged<Mesh3d>,
-                Changed<MeshMaterial3d<M>>,
-                AssetChanged<MeshMaterial3d<M>>,
-            )>,
-            With<MeshMaterial3d<M>>,
-        ),
-    >,
+    mut queries: ParamSet<(
+        Query<
+            Entity,
+            (
+                Or<(
+                    Changed<Mesh3d>,
+                    AssetChanged<Mesh3d>,
+                    Changed<MeshMaterial3d<M>>,
+                    AssetChanged<MeshMaterial3d<M>>,
+                )>,
+                With<MeshMaterial3d<M>>,
+            ),
+        >,
+        // DRIG patch: without the lookup of every entity's mesh.
+        Query<
+            Entity,
+            (
+                Or<(
+                    Changed<Mesh3d>,
+                    Changed<MeshMaterial3d<M>>,
+                    AssetChanged<MeshMaterial3d<M>>,
+                )>,
+                With<MeshMaterial3d<M>>,
+            ),
+        >,
+        Query<&mut Mesh3d, Or<(Changed<MeshMaterial3d<M>>, AssetChanged<MeshMaterial3d<M>>)>>,
+    )>,
+    mut mesh_events: MessageReader<AssetEvent<Mesh>>,
     mut par_local: Local<Parallel<Vec<Entity>>>,
     mut entities_needing_specialization: ResMut<EntitiesNeedingSpecialization<M>>,
     mut removed_mesh_3d_components: RemovedComponents<Mesh3d>,
@@ -934,15 +961,41 @@ pub fn check_entities_needing_specialization<M>(
     // upstream's `par_iter` task scope cost more than the walk, ~20 material
     // types a frame, and its wait ran unrelated pool tasks inside this system.
     // `GRID_SPEC_CHECK_PAR=1` restores the parallel walk.
-    if drig_spec_check_par() {
-        needs_specialization
+    // DRIG patch: `mark_3d_meshes_as_changed_if_their_assets_changed` has just
+    // marked every `Mesh3d` whose asset was modified, so `Changed<Mesh3d>` finds
+    // those. Only an added asset still needs the lookup, which costs a hash per
+    // entity in every frame in which any mesh changed. The meshes of changed
+    // materials are marked here, from the few entities found.
+    let mut added = false;
+    for event in mesh_events.read() {
+        added |= matches!(
+            event,
+            AssetEvent::Added { .. } | AssetEvent::LoadedWithDependencies { .. }
+        );
+    }
+    if !drig_spec_check_upstream() {
+        let changed = &mut entities_needing_specialization.changed;
+        if added {
+            changed.extend(queries.p0().iter());
+        } else {
+            changed.extend(queries.p1().iter());
+        }
+        let mut of_changed_materials = queries.p2();
+        for entity in changed.iter() {
+            if let Ok(mut mesh) = of_changed_materials.get_mut(*entity) {
+                mesh.set_changed();
+            }
+        }
+    } else if drig_spec_check_par() {
+        queries
+            .p0()
             .par_iter()
             .for_each(|entity| par_local.borrow_local_mut().push(entity));
         par_local.drain_into(&mut entities_needing_specialization.changed);
     } else {
         entities_needing_specialization
             .changed
-            .extend(needs_specialization.iter());
+            .extend(queries.p0().iter());
     }
 
     // All entities that removed their `Mesh3d` or `MeshMaterial3d` components
