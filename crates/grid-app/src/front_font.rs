@@ -43,17 +43,39 @@ pub struct FrontFonts {
     pub text: Face,
 }
 
+fn load(root: &Path, name: &str) -> Result<osd::Font, String> {
+    let read = |ext: &str| grid_formats::game_fs::read(root.join(format!("frontend/fonts/{name}.{ext}")));
+    let bytes = read("PSSG").or_else(|_| read("pssg")).map_err(|e| e.to_string())?;
+    let tree = pssg::read_tree(&bytes).map_err(|e| e.to_string())?;
+    osd::read_font(&tree).map_err(|e| e.to_string())
+}
+
+/// Text that names no font (the race's key help, notes) gets the condensed
+/// face too, in place of ui_font.rs's.
+fn plain(fonts: &mut Assets<Font>, text: &osd::Font) {
+    if let Err(error) = fonts.insert(AssetId::default(), Font::from_bytes(truetype(text, "DRIG plain"))) {
+        warn!("plain text keeps the engine's font: {error}");
+    }
+}
+
+/// Only [`plain`], for a screen without menu pages: the loading screen, an app
+/// of its own that has to be up at once.
+pub fn install_plain(app: &mut App, root: &Path) {
+    match load(root, "swiss_black0") {
+        Ok(text) => {
+            if let Some(mut fonts) = app.world_mut().get_resource_mut::<Assets<Font>>() {
+                plain(&mut fonts, &text);
+            }
+        }
+        Err(error) => warn!("plain text keeps the engine's font: {error}"),
+    }
+}
+
 /// Loads the faces from the installation at `root`; without them the menus
 /// keep the default font. With them come the metal letters.
 pub fn install(app: &mut App, root: &Path) {
     crate::metal_letters::install(app, root);
-    let load = |name: &str| {
-        let read = |ext: &str| grid_formats::game_fs::read(root.join(format!("frontend/fonts/{name}.{ext}")));
-        let bytes = read("PSSG").or_else(|_| read("pssg")).map_err(|e| e.to_string())?;
-        let tree = pssg::read_tree(&bytes).map_err(|e| e.to_string())?;
-        osd::read_font(&tree).map_err(|e| e.to_string())
-    };
-    let (title, text) = match (load("microgramma1"), load("swiss_black0")) {
+    let (title, text) = match (load(root, "microgramma1"), load(root, "swiss_black0")) {
         (Ok(title), Ok(text)) => (title, text),
         (Err(error), _) | (_, Err(error)) => {
             warn!("front-end fonts unavailable, menus use the default font: {error}");
@@ -63,11 +85,7 @@ pub fn install(app: &mut App, root: &Path) {
     let Some(mut fonts) = app.world_mut().get_resource_mut::<Assets<Font>>() else {
         return;
     };
-    // Text that names no font (the race's key help, notes) gets the condensed
-    // face too, in place of ui_font.rs's.
-    if let Err(error) = fonts.insert(AssetId::default(), Font::from_bytes(truetype(&text, "DRIG plain"))) {
-        warn!("plain text keeps the engine's font: {error}");
-    }
+    plain(&mut fonts, &text);
     let mut face = |font: &osd::Font, name: &str| Face {
         font: fonts.add(Font::from_bytes(truetype(font, name))),
         chars: chars(font),

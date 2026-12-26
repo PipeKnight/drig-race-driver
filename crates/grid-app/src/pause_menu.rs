@@ -1128,7 +1128,8 @@ impl PauseMenu {
                 .collect(),
             prompts: view.prompts,
             wide: !fields.is_empty() || !selectable,
-            metal: fields.is_empty() && selectable,
+            metal: fields.is_empty() && selectable && !matches!(self.screen, Screen::Confirm(_)),
+            popup: matches!(self.screen, Screen::Confirm(_)),
             ..default()
         }
     }

@@ -110,7 +110,7 @@ Race Day, Race Options and Driving Assists bind their titles and available
 stock rows to the installed glyphs. Page transitions play the authored
 enter/exit/Back events. The row gadgets animate focus, including the value
 tint in the nested Race Day text gadget. Mouse hit areas follow the projected
-row geometry. The bottom panel retains Continue, Live Video / Performance
+row geometry. The bottom panel retains Live Video / Performance
 Options and other port-only controls on their respective pages.
 
 The selection page binds the original car and route cards. The car image
@@ -135,8 +135,15 @@ in metres per second as `top_speed_mps` when an attempt enters history.
 Unlike the lap record, this does not need a completed lap. The panel converts
 it to the selected units and omits the fact if the rounded value is zero [I].
 
-The rows without a place in the garage (Continue, for example) and the button
-prompts stand in a strip at the bottom of the screen. Android, the separate
+The flashback line belongs to the same stack as the rows (`stacker_top=options`),
+so it moves up with them when Realistic Damage, Pro Mode and Head Camera are
+hidden. Beside it stands the hidden "reputation" text in
+`stacker_right=info_stack`; the line takes that place, and its number ends at the
+rows' right edge [D]. The original's picture at 16:9 agrees: 1.1 row steps below
+"Go to race" [M].
+
+Race Day has no Continue row, as in the original: Select goes on from every row.
+The button prompts stand in the lower strip; the help line and a row without a place in the garage stand below it, in the lower black bar (above the touch buttons on a phone). Android, the separate
 process fallback, shader warmup and installs without the full garage assets
 show the whole page on that panel instead (`Menu::sheet`, the shared panel of
 [OPTIONS_MENUS.md](OPTIONS_MENUS.md) section 8).

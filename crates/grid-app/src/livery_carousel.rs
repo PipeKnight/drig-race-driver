@@ -262,6 +262,8 @@ struct Item {
 
 #[derive(Clone, Debug)]
 struct MaterialDef {
+    /// Of a text: its solid letters hide their own far sides.
+    solid: bool,
     values: fe3d::Values,
     sharp: bool,
     dirt: Option<String>,
@@ -329,7 +331,7 @@ fn layout(scenes: &[&osd::Scene]) -> Result<Layout, String> {
     let mut pivots = HashMap::new();
     let mut library = None;
     let mut materials = Vec::new();
-    let mut material_index: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut material_index: HashMap<(usize, usize, bool), usize> = HashMap::new();
     let mut items = Vec::new();
     for p in &placed {
         let node = &scenes[p.scene].nodes[p.node];
@@ -366,10 +368,11 @@ fn layout(scenes: &[&osd::Scene]) -> Result<Layout, String> {
             continue;
         };
         let material = *material_index
-            .entry((p.scene, render.material))
+            .entry((p.scene, render.material, node.text.is_some()))
             .or_insert_with(|| {
                 let name = |n: &str| m.texture(n).map(str::to_owned);
                 materials.push(MaterialDef {
+                    solid: node.text.is_some(),
                     values,
                     sharp: m.texture("TR1").is_some_and(|t| t.contains("sharp")),
                     dirt: name("TDirt1"),
@@ -661,7 +664,7 @@ fn spawn(
         .map(|m| {
             materials.add(Fe3dMaterial {
                 cull_back_faces: false,
-                solid: false,
+                solid: m.solid,
                 sort_bias: 0.,
                 reflection: if m.sharp { sharp.clone() } else { soft.clone() },
                 dirt: texture(&m.dirt),

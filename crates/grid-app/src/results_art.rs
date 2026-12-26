@@ -25,7 +25,6 @@ use bevy::{
     light::{Cascades, SimulationLightSystems},
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
-    text::FontSize,
     transform::TransformSystems,
     ui_render::prelude::MaterialNode,
 };
@@ -963,6 +962,8 @@ fn play_seconds(motions: &[Motion], play: Play) -> f32 {
 #[derive(Clone, Debug)]
 struct MaterialDef {
     backdrop: bool,
+    /// Of a text: its solid letters hide their own far sides.
+    solid: bool,
     values: fe3d::Values,
     /// 1 for the sharp reflection cube, 0 for the soft one.
     sharp: bool,
@@ -1366,10 +1367,11 @@ fn layout_items(
         let backdrop = (g.chrome_scroll.is_some() && node.name() == "null=centre_face")
             || (def.screen == Screen::DriftScoreboard.def().screen
                 && matches!(node.name(), "null=centre_face_0" | "null=centre_face_1"));
-        let material = *material_index.entry((p.scene, render.material, backdrop)).or_insert_with(|| {
+        let material = *material_index.entry((p.scene, render.material, backdrop, node.text.is_some())).or_insert_with(|| {
             let name = |n: &str| m.texture(n).map(str::to_owned);
             materials.push(MaterialDef {
                 backdrop,
+                solid: node.text.is_some(),
                 values,
                 sharp: m.texture("TR1").is_some_and(|t| t.contains("sharp")),
                 dirt: name("TDirt1"),
@@ -1806,7 +1808,6 @@ fn screen_zone(xml: &str, cues: &[fe3d::ZoneCue]) -> ScreenZone {
     ScreenZone { zone: zone.to_string(), lights, delay, duration }
 }
 
-const CONTINUE_ICONS: [&str; 2] = ["controller_icons_pc_enter", "controller_icons_xbox_a"];
 
 fn prepare(root: &Path, badges: &[String]) -> Result<Prepared, String> {
     let read = |p: &str| grid_formats::game_fs::read(root.join(p)).map_err(|e| format!("{p}: {e}"));
@@ -1820,7 +1821,7 @@ fn prepare(root: &Path, badges: &[String]) -> Result<Prepared, String> {
     let bundle_bytes = read(BUNDLE)?;
     let bundle = pssg::read_tree(&bundle_bytes).map_err(|e| format!("{BUNDLE}: {e}"))?;
     let mut images = layout_textures(&layouts, &bundle)?;
-    let ids = badges.iter().map(String::as_str).chain(CONTINUE_ICONS)
+    let ids = badges.iter().map(String::as_str)
         .map(str::as_bytes).collect::<Vec<_>>();
     if let Ok(textures) = texture::read_named(&bundle, &ids) {
         for texture in textures {
@@ -2101,7 +2102,7 @@ pub(crate) fn install_loading_boards(
                     }
                     let handle = world.resource_mut::<Assets<Fe3dMaterial>>().add(Fe3dMaterial {
                         cull_back_faces: false,
-                        solid: false,
+                        solid: m.solid,
                         sort_bias: layer,
                         reflection: reflection.clone(),
                         dirt: texture(&m.dirt),
@@ -2350,7 +2351,7 @@ pub fn install(app: &mut App, root: &Path) {
         // together, and restore them on exit, before visibility propagates.
         .add_systems(
             PostUpdate,
-            (update, resize, continue_hint)
+            (update, resize)
                 .chain()
                 .before(crate::replay::present)
                 .before(TransformSystems::Propagate),
@@ -2500,31 +2501,6 @@ struct Live {
     play: Option<(Play, f32)>,
 }
 
-#[derive(Component)]
-struct ContinueHint([Handle<Image>; 2]);
-
-fn continue_hint(
-    post: Res<crate::post_race::PostRace>,
-    replay: Option<Res<crate::replay::Replay>>,
-    actions: Res<crate::input::Actions>,
-    mut hints: Query<(&ContinueHint, &mut Visibility, &Children)>,
-    mut icons: Query<&mut ImageNode>,
-) {
-    let visible = post.stage == crate::post_race::Stage::Results
-        && post.uses_generic_offline_results()
-        && !replay.is_some_and(|replay| replay.owns_input());
-    let device = usize::from(actions.menu_device() == crate::input::MenuDevice::Gamepad);
-    for (hint, mut visibility, children) in &mut hints {
-        visibility.set_if_neq(if visible { Visibility::Inherited } else { Visibility::Hidden });
-        if let Some(&child) = children.first()
-            && let Ok(mut icon) = icons.get_mut(child)
-            && icon.image != hint.0[device]
-        {
-            icon.image = hint.0[device].clone();
-        }
-    }
-}
-
 /// A white texel for a texture slot whose image the bundle lacks.
 pub(crate) fn white() -> Image {
     Image::new(
@@ -2546,7 +2522,6 @@ fn spawn(
     mut materials: ResMut<Assets<Fe3dMaterial>>,
     mut displays: ResMut<Assets<OsdDisplay>>,
     mut ready: ResMut<Ready>,
-    labels: Res<crate::pause_menu::Labels>,
 ) {
     let (Some(loading), Some(viewer)) = (loading, viewer.iter().next()) else {
         return;
@@ -2592,7 +2567,7 @@ fn spawn(
         .map(|m| {
             let authored = Fe3dMaterial {
                 cull_back_faces: false,
-                solid: false,
+                solid: m.solid,
                 sort_bias: if m.backdrop { f32::NEG_INFINITY } else { 0. },
                 reflection: if m.sharp { sharp.clone() } else { soft.clone() },
                 dirt: texture(&m.dirt),
@@ -2670,40 +2645,6 @@ fn spawn(
         Pickable::IGNORE,
         UiTargetCamera(viewer),
     )).id());
-    if let [Some(enter), Some(a)] = CONTINUE_ICONS.map(|name| named.get(name)) {
-        let (_, bottom, strip) = results_bands();
-        let key = "default_buttontext_continue";
-        let label = labels.get(key);
-        commands.spawn((
-            ContinueHint([enter.clone(), a.clone()]),
-            crate::text_layers::TextLayer::Results,
-            Node {
-                position_type: PositionType::Absolute,
-                bottom: percent(bottom),
-                left: Val::Vh(2.73),
-                height: Val::Vh(strip),
-                align_items: AlignItems::Center,
-                column_gap: Val::Vh(0.6),
-                ..default()
-            },
-            Visibility::Hidden,
-            GlobalZIndex(10),
-            UiTargetCamera(viewer),
-            Pickable::IGNORE,
-        )).with_children(|row| {
-            row.spawn((
-                ImageNode::new(enter.clone()),
-                Node { width: Val::Vh(2.5), height: Val::Vh(2.5), ..default() },
-                Pickable::IGNORE,
-            ));
-            row.spawn((
-                Text::new(if label == key { "CONTINUE".to_owned() } else { label.to_uppercase() }),
-                TextFont { font_size: FontSize::Vh(1.43), ..default() },
-                TextColor(Color::srgb(0.93, 0.93, 0.93)),
-                Pickable::IGNORE,
-            ));
-        });
-    }
     let mut screens = Vec::new();
     for ((&screen, l), mesh_of) in SCREENS.iter().zip(&p.layouts).zip(&p.meshes) {
         let handles = handles_of(l);
@@ -2965,44 +2906,44 @@ fn update(
     }
 }
 
-/// Fit the shipped Results camera's widescreen frame inside the window.
-fn results_frame(window: UVec2) -> UVec2 {
-    let width = (u64::from(window.y) * 16 / 9).clamp(1, u64::from(window.x));
-    let height = (u64::from(window.x) * 9 / 16).clamp(1, u64::from(window.y));
-    UVec2::new(width as u32, height as u32)
+/// The results' lens in heights of the window at 5:4 and every narrower
+/// shape [M: 1015 pixels at 1280x1024, 1.13 heights at 2560x1440]. It is the
+/// race camera's, not the art's own 42.65 degrees [D 0x4EDA90], and a wider
+/// window cuts the picture's top and bottom like the overlay's
+/// ([`crate::transition::bar_fit`]).
+const RESULTS_FOCAL: f32 = 0.991;
+
+fn results_focal(aspect: f32) -> f32 {
+    let strip = |aspect| crate::transition::bar_fit(aspect).strip;
+    RESULTS_FOCAL * strip(aspect) / strip(1.25)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FrameOverlay {
     Fitted,
-    OrdinaryResults,
+    /// The race results: their bars, strips and button hint are the shared
+    /// panel's (post_race.rs `present_page`), like every other page's.
+    Results,
     Replay,
-}
-
-/// Settled opaque bands plus the inner `scroller_bg` strips. The latter
-/// span 31 of the overlay camera's 951.722 units of vertical coverage.
-fn results_bands() -> (f32, f32, f32) {
-    let (top, bottom) = crate::transition::bar_shares(0.);
-    (top * 100., bottom * 100., 31. * 100. / 951.722)
 }
 
 /// Preserve the scoreboard's horizontal coverage from its validated 16:10
 /// art layout on narrower displays, around the same camera target.
 fn board_fov(screen: Screen, vertical_fov: f32, aspect: f32) -> f32 {
     const SCOREBOARD_ASPECT: f32 = 16. / 10.;
-    if screen == Screen::DriftScoreboard {
-        crate::camera::fit_width(vertical_fov, aspect, SCOREBOARD_ASPECT)
-    } else {
-        vertical_fov
+    match screen {
+        Screen::DriftScoreboard => crate::camera::fit_width(vertical_fov, aspect, SCOREBOARD_ASPECT),
+        Screen::Results => 2. * (0.5 / results_focal(aspect)).atan(),
+        Screen::Stats => vertical_fov,
     }
 }
 
 /// Half the width of a screen's board in heights of its picture, and its
 /// centre in widths [M, the port at 2400x1080]; both with a little room.
 /// The statistics were not measured and take the scoreboard's.
-fn board_half(screen: Screen) -> (f32, f32) {
+fn board_half(screen: Screen, aspect: f32) -> (f32, f32) {
     match screen {
-        Screen::Results => (0.667, 0.51),
+        Screen::Results => (0.667 * results_focal(aspect) / 1.281, 0.51),
         Screen::DriftScoreboard | Screen::Stats => (0.765, 0.51),
     }
 }
@@ -3017,8 +2958,8 @@ fn picture_place(screen: Screen, picture: UVec2, window: UVec2, room: Option<(f3
         let at = middle(share);
         return [at.x, at.y, share.x, share.y];
     };
-    let (half, centre) = board_half(screen);
     let aspect = picture.x as f32 / picture.y as f32;
+    let (half, centre) = board_half(screen, aspect);
     // `board_fov` keeps the scoreboard's width on a narrower window.
     let half = half / if screen == Screen::DriftScoreboard { aspect.max(16. / 10.) } else { aspect };
     let share = share * ((to - from) / (2. * half * share.x)).min(1.);
@@ -3048,21 +2989,21 @@ fn resize(
     let Some(window_size) = camera.physical_target_size().filter(|s| s.x > 0 && s.y > 0) else {
         return;
     };
-    let size = if live.board.as_ref().is_some_and(|board| board.screen == Screen::Results) {
-        results_frame(window_size)
-    } else {
-        window_size
-    };
-    let overlay = if post.shows_results() && post.uses_generic_offline_results() {
+    let size = window_size;
+    let overlay = if post.shows_results() {
         if replay.as_ref().is_some_and(|replay| replay.owns_input()) {
             FrameOverlay::Replay
         } else {
-            FrameOverlay::OrdinaryResults
+            FrameOverlay::Results
         }
     } else {
         FrameOverlay::Fitted
     };
     let screen = live.board.as_ref().map_or(Screen::Results, |board| board.screen);
+    // The original leaves the race behind the results as bright as it is [M].
+    if let Ok((_, _, Some(mut dim))) = nodes.get_mut(live.nodes[0]) {
+        dim.set_if_neq(BackgroundColor(Color::srgba(0., 0., 0., if screen == Screen::Results { 0. } else { 0.5 })));
+    }
     let room = touch.and_then(|touch| touch.menu_room());
     let place = picture_place(screen, size, window_size, room).map(|share| percent(100. * share));
     let placed = nodes.get(live.nodes[1]).is_ok_and(|(node, ..)| [node.left, node.top, node.width, node.height] == place);
@@ -3077,29 +3018,15 @@ fn resize(
     if let Ok((mut node, ..)) = nodes.get_mut(live.nodes[1]) {
         [node.left, node.top, node.width, node.height] = place;
     }
-    let (matte, dim_top, dim_bottom) = match overlay {
-        FrameOverlay::OrdinaryResults => {
-            let (top, bottom, strip) = results_bands();
-            ([
-                (0., 0., 100., top, 1.),
-                (0., top, 100., strip, 0.85),
-                (0., 100. - bottom - strip, 100., strip, 0.85),
-                (0., 100. - bottom, 100., bottom, 1.),
-            ], top + strip, bottom + strip)
-        }
-        FrameOverlay::Fitted => ([
+    let matte = match overlay {
+        FrameOverlay::Fitted => [
             (0., 0., 100., margin.y, 1.),
             (0., 100. - margin.y, 100., margin.y, 1.),
             (0., margin.y, margin.x, scale.y, 1.),
             (100. - margin.x, margin.y, margin.x, scale.y, 1.),
-        ], 0., 0.),
-        FrameOverlay::Replay => ([(0., 0., 0., 0., 0.); 4], 0., 0.),
+        ],
+        FrameOverlay::Results | FrameOverlay::Replay => [(0., 0., 0., 0., 0.); 4],
     };
-    if let Ok((mut dim, ..)) = nodes.get_mut(live.nodes[0]) {
-        // The strips attenuate the world once, outside the board's dim.
-        dim.top = percent(dim_top);
-        dim.height = percent(100. - dim_top - dim_bottom);
-    }
     for (entity, (left, top, width, height, alpha)) in live.matte.into_iter().zip(matte) {
         if let Ok((mut node, mut visibility, colour)) = nodes.get_mut(entity) {
             if let Some(mut colour) = colour {
@@ -3158,12 +3085,12 @@ mod tests {
         let room = (0.25, 0.88);
         for window in [UVec2::new(2400, 1080), UVec2::new(1920, 1080), UVec2::new(1280, 800), UVec2::new(1024, 768)] {
             for screen in SCREENS {
-                let picture = if screen == Screen::Results { results_frame(window) } else { window };
+                let picture = window;
                 let [left, top, width, height] = picture_place(screen, picture, window, None);
                 assert!((2. * left + width - 1.).abs() < 1e-5 && (2. * top + height - 1.).abs() < 1e-5);
                 let [left, _, width, height] = picture_place(screen, picture, window, Some(room));
-                let (half, centre) = board_half(screen);
                 let aspect = picture.x as f32 / picture.y as f32;
+                let (half, centre) = board_half(screen, aspect);
                 let half = half / if screen == Screen::DriftScoreboard { aspect.max(1.6) } else { aspect };
                 let (from, to) = (left + (centre - half) * width, left + (centre + half) * width);
                 assert!(from > room.0 - 1e-4 && to < room.1 + 1e-4, "{screen:?} {window}: {from} {to}");
@@ -3175,9 +3102,9 @@ mod tests {
 
     #[test]
     fn ordinary_results_bands_match_the_reference_window() {
-        let (top, bottom, strip) = results_bands();
-        let pixels = |share| share * 1024. / 100.;
-        let edges = [top, top + strip, 100. - bottom - strip, 100. - bottom];
+        let bars = crate::transition::bar_fit(1.25);
+        let pixels = |share| share * 1024.;
+        let edges = [bars.top, bars.top + bars.strip, 1. - bars.bottom - bars.strip, 1. - bars.bottom];
         for (share, expected) in edges.into_iter().zip([141.75, 174.92, 838.21, 871.30]) {
             assert!((pixels(share) - expected).abs() < 0.4);
         }
@@ -3615,13 +3542,23 @@ mod tests {
         assert!(!text.is_empty() && text.iter().all(|s| near(s[0], 0.1) && near(s[1], 0.83)), "row text dark on the player's row, light elsewhere: {text:?}");
         assert!(states.iter().any(|s| near(s[0], 0.6) && near(s[1], 0.1)), "the cursor pill lights on the player's row");
         // Where the art lands on the Results frame, including a 5:4 window.
-        assert_eq!(results_frame(UVec2::new(1920, 1080)), UVec2::new(1920, 1080));
-        assert_eq!(results_frame(UVec2::new(1920, 1200)), UVec2::new(1920, 1080));
-        assert_eq!(results_frame(UVec2::new(1280, 1024)), UVec2::new(1280, 720));
-        assert_eq!(results_frame(UVec2::new(2560, 1080)), UVec2::new(1920, 1080));
-        let frame = results_frame(UVec2::new(1280, 1024));
         let view = Mat4::look_at_rh(l.pose.eye, l.pose.target, Vec3::Y);
-        let proj = Mat4::perspective_rh(l.pose.fov_degrees.to_radians(), frame.x as f32 / frame.y as f32, l.near, l.far);
+        let lens = |aspect: f32| Mat4::perspective_rh(board_fov(Screen::Results, 0., aspect), aspect, l.near, l.far);
+        // [M] The frame of the original's board is 0.645 of a 16:9 picture
+        // wide and 1028 of 1280 pixels at 5:4.
+        for (aspect, wide) in [(16. / 9., 0.645f32), (1.25, 1028. / 1280.)] {
+            let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+            for it in l.items.iter().filter(|it| it.gate.chrome_scroll == Some(false)) {
+                let (world, b) = (it.chrome_world.last().copied().unwrap_or(it.world), it.bounds);
+                for x in [b[0], b[3]] {
+                    let q = lens(aspect) * view * world.transform_point3(Vec3::new(x, b[1], b[5])).extend(1.);
+                    (lo, hi) = (lo.min(q.x / q.w), hi.max(q.x / q.w));
+                }
+            }
+            println!("board at {aspect:.2}: {:.3} wide, {wide:.3} in the original", (hi - lo) / 2.);
+            assert!(((hi - lo) / 2. / wide - 1.).abs() < 0.04, "{lo} {hi} {wide}");
+        }
+        let proj = lens(1.25);
         let ndc = |w: Vec3| {
             let q = proj * view * w.extend(1.);
             assert!(q.w > 0., "art behind the camera");

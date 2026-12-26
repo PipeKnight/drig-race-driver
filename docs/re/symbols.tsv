@@ -4840,6 +4840,10 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00A7E200	joint_set_callback	func	not ported	docs/AUDIO_RESEARCH.md §17.3		[I]		stores a joint event callback and its user pointer
 0x00A7E2F0	pivot	func	crates/grid-world/src/phantom_post.rs:414 grid-world::phantom_post::pivot	docs/JOINTS_RESEARCH.md:397		[D]		0x7BB910: the post from the joint's world point (0xA7E2F0) and the pole
 0x00A850C0	node_factory	func	not ported	docs/INDEX.md:47		[V]		[re/objdiff_pilot/neon/n08_node_factory.cpp](re/objdiff_pilot/neon/n08_node_factory.cpp) n08_node_factory.cpp — 0xA850C0: a pool node that can make copies of...
+0x00A889A0	FeText_VAlignShare	func	crates/grid-app/src/osd_scene.rs grid-app::osd_scene::stand	docs/RACE_HUD.md		[D]		share of a text block's height by vertical alignment: 0 none, 1 all, 2 half
+0x00A88C70	FeText_SetSize	func	crates/grid-app/src/osd_scene.rs grid-app::osd_scene::line	docs/RACE_HUD.md		[D]		sets the em, x and y at once (+0x50, +0x54), and marks the text changed
+0x00A890A0	FeText_PlaceGlyphs	func	crates/grid-app/src/osd_scene.rs grid-app::osd_scene::text_mesh	docs/RACE_HUD.md		[D]		second pass of a text: places the glyphs of the lines measured by 0xA89600, by horizontal alignment
+0x00A89600	FeText_MeasureLines	func	crates/grid-app/src/osd_scene.rs grid-app::osd_scene::stand	docs/RACE_HUD.md		[D]		first pass of a text: splits it into lines; block width, lowest x and height (lines apart by line height + spacing, plus the ascender)
 0x00A8D700		func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:922				writes. Fresh0xAD4C20 ->0xA8D700 initialization gives it two zero weights;
 0x00A90000		func	not ported	docs/INDEX.md:37				not a function entry in the master analysis; [re/objdiff_pilot/neon/b3B.h](re/objdiff_pilot/neon/b3B.h) b3B.h — Shared declarations of the b3B matching units (0xA90000-0xAA0000: big integers and the key...
 0x00A91150		func	not ported	docs/INDEX.md:140				[re/objdiff_pilot/neon/n1201_locked_buffer_release.cpp](re/objdiff_pilot/neon/n1201_locked_buffer_release.cpp) n1201_locked_buffer_release.cpp — 0x00A91150: ...

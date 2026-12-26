@@ -1195,14 +1195,15 @@ impl FrontEnd {
     fn question(&self, capture: &crate::bindings::Capture) -> Page {
         let (name, at) = crate::bindings::label(capture.action);
         let now = crate::button_art::all_words(&self.bound[capture.class as usize][at], self.family);
+        let state = if capture.refused {
+            "This key cannot be used: DRIG needs it itself.".into()
+        } else {
+            format!("Waiting {:.0} s", capture.left.max(0.).ceil())
+        };
         Page {
             title: name.into(),
-            question: format!("{}. Esc: keep {now}", capture.class.names().1),
-            help: if capture.refused {
-                "This key cannot be used: DRIG needs it itself.".into()
-            } else {
-                format!("Waiting {:.0} s", capture.left.max(0.).ceil())
-            },
+            question: format!("{}. Esc: keep {now}. {state}", capture.class.names().1),
+            popup: true,
             ..Page::default()
         }
     }

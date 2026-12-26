@@ -134,7 +134,7 @@ fn prepare(root: &Path) -> Result<Prepared, String> {
             })
             .ok_or_else(|| format!("no {name} in {glyph}"))
     };
-    let mut words = [word(HEADING, "text=title")?, word(ENTRY, "text=header")?];
+    let words = [word(HEADING, "text=title")?, word(ENTRY, "text=header")?];
     let gadget = scene.node(ENTRY).ok_or("no entry gadget")?;
     let animations = scene.root_animations(&tree, gadget).map_err(|e| e.to_string())?;
     let focus = animations
@@ -148,13 +148,6 @@ fn prepare(root: &Path) -> Result<Prepared, String> {
         Ok(osd_scene::font(osd::read_font(&tree).map_err(|e| format!("{name}: {e}"))?).with_space(SPACE))
     };
     let fonts = [font(&words[0].layout.font)?, font(&words[1].layout.font)?];
-    // `height` is the letters' em and `tracking` a length in the node's units
-    // [M: widths and heights of six words in the original's pause menu, within
-    // 1 %]; the shared text code takes the line's height and shares of an em.
-    for (word, font) in words.iter_mut().zip(&fonts) {
-        word.layout.tracking /= word.layout.height;
-        word.layout.height *= font.line_height();
-    }
     let bundle_bytes = read(BUNDLE)?;
     let bundle = pssg::read_tree(&bundle_bytes).map_err(|e| format!("{BUNDLE}: {e}"))?;
     let names: Vec<&[u8]> =
@@ -196,6 +189,37 @@ pub struct Letters {
     display: Handle<OsdDisplay>,
     size: UVec2,
     drawn: HashMap<Entity, Drawn>,
+    rest: Rest,
+}
+
+/// A glow that shows: the clip of an entry that is not chosen ends at 6e-12.
+const SEEN_GLOW: f32 = 1e-4;
+
+/// The letters are a whole 3D view of their own. They stand still on most
+/// pages, so the finished picture stays and the camera rests until something
+/// about them changes.
+#[derive(Clone, Copy, Debug, Default)]
+struct Rest {
+    /// When the letters last changed, and when they are drawn next.
+    changed: f32,
+    next: f32,
+}
+
+impl Rest {
+    /// Whether the letters are drawn in the frame at `now`: while they change
+    /// and one second longer, then once a second and later every five, for a
+    /// pipeline or texture that was still on its way.
+    fn draws(&mut self, now: f32, moved: bool) -> bool {
+        if moved {
+            self.changed = now;
+        }
+        let still = now - self.changed;
+        let due = still < 1. || now >= self.next;
+        if due {
+            self.next = now + if still < 10. { 1. } else { 5. };
+        }
+        due
+    }
 }
 
 impl Letters {
@@ -307,6 +331,7 @@ fn spawn(
         display,
         size: UVec2::ZERO,
         drawn: HashMap::new(),
+        rest: Rest::default(),
     });
 }
 
@@ -317,14 +342,13 @@ fn unit() -> f32 {
 }
 
 /// Where a word's origin (its left end on the baseline) stands, in page units
-/// from the window's centre, y up; the scale of its glyph units, and how much
-/// more of it the depth has.
+/// from the window's centre, y up, and the scale of its glyph units.
 ///
 /// The original moves a letter forward by its own thickness, so its face is
-/// in front of the page's plane; here the face itself is at [`DISTANCE`].
-fn stand(left: f32, baseline: f32, scale: f32, depth: f32) -> Transform {
-    let at = Vec3::new(left * unit(), baseline * unit(), -DISTANCE);
-    Transform::from_translation(at).with_scale(Vec3::new(scale, scale, scale * depth))
+/// `face` units in front of the page's plane; here the face is at [`DISTANCE`].
+fn stand(left: f32, baseline: f32, scale: f32, face: f32) -> Transform {
+    let at = Vec3::new(left * unit(), baseline * unit(), -DISTANCE - face * scale);
+    Transform::from_translation(at).with_scale(Vec3::splat(scale))
 }
 
 type Pages<'w, 's> = Query<
@@ -447,7 +471,9 @@ fn draw(
     };
     let now = time.elapsed_secs();
     letters.pulse.advance(time.delta_secs(), letters.lights.g_rate);
-    let mut constants = letters.lights.constants(None, None, letters.pulse.value(letters.lights.g_swing));
+    let mut constants = letters.lights.constants(None, None, 0.);
+    // The pulse is seen in glowing letters only (`fe3d.wgsl`, GlowAmount).
+    let pulse = letters.lights.constants(None, None, letters.pulse.value(letters.lights.g_swing)).glowdirtpattern;
     constants.letters.y = 1.;
     // Over a finished race picture they get its colour balance here. Outside
     // a race there is none.
@@ -469,7 +495,7 @@ fn draw(
     for word in letters.drawn.values_mut() {
         word.seen = false;
     }
-    let mut any = false;
+    let (mut any, mut moved) = (false, false);
     for (entity, cast, mut area, node, at) in &mut casts {
         if !written(cast, node, &pages, entity) {
             area.set_if_neq(CastArea(None));
@@ -479,8 +505,7 @@ fn draw(
         let style = cast.style as usize;
         let word = &letters.words[style];
         // The layout's em, in glyph units, comes out `em` high on the page.
-        let em = word.layout.height / letters.fonts[style].line_height();
-        let scale = cast.em * unit() / em;
+        let scale = cast.em * unit() / word.layout.height;
         let room = cast.room * unit() / scale;
         let spelled = (cast.text.clone(), cast.style, room.to_bits());
         let mut bounds = word.bounds;
@@ -498,7 +523,7 @@ fn draw(
             Style::Entry => (node.size().y * page - CAPITALS * cast.em) * 0.5,
         };
         let (baseline, fitted) = osd_scene::text_baseline(&letters.fonts[style], &cast.text, &word.layout, &bounds);
-        let mut transform = stand(corner.x, raise - corner.y, scale, word.layout.depth / em);
+        let mut transform = stand(corner.x, raise - corner.y, scale, osd_scene::text_face(&letters.fonts[style], &cast.text, &word.layout, &bounds));
         transform.translation.y -= baseline * scale;
         // Where the letters are, for the check of the text boxes.
         let [_, width] = osd_scene::text_span(&letters.fonts[style], &cast.text, &word.layout, &bounds);
@@ -507,6 +532,7 @@ fn draw(
         let written = Rect::from_corners(foot, foot + Vec2::new(on_page(width), -on_page(CAPITALS * fitted)));
         area.set_if_neq(CastArea(Some(written)));
         let drawn = letters.drawn.entry(entity).or_insert_with(|| {
+            moved = true;
             let material = materials.add(letters.materials[style].clone());
             let mesh = commands
                 .spawn((
@@ -540,9 +566,14 @@ fn draw(
             values.a.x = glow;
             values
         };
-        if let Some(mut material) = materials.get_mut(&drawn.material)
-            && (material.values != values || material.constants != constants)
+        let mut constants = constants;
+        if glow > SEEN_GLOW {
+            constants.glowdirtpattern = pulse;
+        }
+        if materials.get(&drawn.material).is_some_and(|m| m.values != values || m.constants != constants)
+            && let Some(mut material) = materials.get_mut(&drawn.material)
         {
+            moved = true;
             if let Some(scene) = &scene
                 && material.reflection != *scene
             {
@@ -553,9 +584,10 @@ fn draw(
         }
         // Not there yet in the frame it is spawned.
         if let Ok((mut to, mut visibility, mut mesh)) = placed.get_mut(drawn.mesh) {
-            to.set_if_neq(transform);
-            visibility.set_if_neq(Visibility::Visible);
+            moved |= to.set_if_neq(transform);
+            moved |= visibility.set_if_neq(Visibility::Visible);
             if drawn.spelled != spelled {
+                moved = true;
                 mesh.0 = shape(&mut meshes);
                 drawn.spelled = spelled;
             }
@@ -564,15 +596,17 @@ fn draw(
     for word in letters.drawn.values_mut().filter(|w| !w.seen) {
         word.focus = None;
         if let Ok((_, mut visibility, _)) = placed.get_mut(word.mesh) {
-            visibility.set_if_neq(Visibility::Hidden);
+            moved |= visibility.set_if_neq(Visibility::Hidden);
         }
     }
     if let Some(mut overlay) = overlay {
         overlay.set_if_neq(Overlay((any && in_scene).then(|| letters.image.clone())));
     }
     if let Ok((mut camera, mut projection)) = cameras.get_mut(letters.camera) {
-        if camera.is_active != any {
-            camera.is_active = any;
+        moved |= letters.size != size;
+        let draws = any && letters.rest.draws(now, moved);
+        if camera.is_active != draws {
+            camera.is_active = draws;
         }
         let aspect = size.x as f32 / size.y as f32;
         if let Projection::Perspective(p) = projection.bypass_change_detection()
@@ -604,11 +638,11 @@ mod tests {
     /// says; there the side of the first one is 21 pixels wide [M].
     #[test]
     fn a_word_stands_where_the_original_has_it() {
-        let t = stand(-383., 0., 15.2 / 3.8, 7. / 3.8);
+        let t = stand(-383., 0., 15.2 / 3.8, 0.27 * 7.);
         assert!((t.translation.x + 105.3).abs() < 0.3, "{}", t.translation.x);
         assert!((24. / unit() * 1.5 - 131.7).abs() < 1., "{}", 24. / unit() * 1.5);
-        assert_eq!(t.translation.z, -DISTANCE);
-        let back = t.transform_point(Vec3::new(0., 0., -0.27 * 3.8));
+        assert!((t.transform_point(Vec3::new(0., 0., 0.27 * 7.)).z + DISTANCE).abs() < 1e-3);
+        let back = t.transform_point(Vec3::ZERO);
         let side = 383. * 1.5 * (1. - DISTANCE / -back.z);
         assert!((side - 21.).abs() < 1., "{side}");
     }
@@ -644,18 +678,34 @@ mod tests {
     }
 
     #[test]
+    fn letters_that_stand_still_are_not_drawn_again() {
+        let mut rest = Rest::default();
+        let mut count = |from: u32, to: u32, moves: fn(u32) -> bool| (from..to).filter(|&i| rest.draws(i as f32 / 60., moves(i))).count();
+        // A page opens at 10 s and stands still.
+        assert!((60..=62).contains(&count(600, 660, |i| i == 600)));
+        assert!((4..=6).contains(&count(660, 960, |_| false)), "once a second");
+        count(960, 1260, |_| false);
+        assert!((1..=3).contains(&count(1260, 1860, |_| false)), "every five");
+        assert_eq!(count(1860, 1920, |_| true), 60, "the glow of a chosen entry");
+        assert_eq!(count(1920, 1921, |_| false), 1);
+    }
+
+    #[test]
     #[ignore = "requires GRID_GAME_ROOT purchased source"]
     fn the_shipped_letters_load_and_the_chosen_entry_turns_gold() {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
         let p = prepare(&root).unwrap();
         assert_eq!(p.words.each_ref().map(|w| w.layout.font.as_str()), ["microgramma2", "microgramma1"]);
-        let em = |i: usize| p.words[i].layout.height / p.fonts[i].line_height();
-        assert!((em(0) - 7.).abs() < 1e-3 && (em(1) - 3.8).abs() < 1e-3);
+        assert_eq!(p.words.each_ref().map(|w| w.layout.height), [7., 3.8]);
         assert_eq!(p.words.each_ref().map(|w| w.layout.depth), [10., 7.]);
         for (font, text) in [(&p.fonts[0], "PC SETTINGS: 0-9"), (&p.fonts[1], "RETIRE FROM RACE?")] {
             assert!(font.covers(text), "{text}");
         }
         let held = |event: &osd::Event| event.at(p.focus.default, 5.).0;
+        // Only a chosen entry glows and pulses.
+        let glow = |event: &osd::Event| p.focus.glow.sample(held(event));
+        let heading = fe3d::values(&p.words[0].material).unwrap().a.x;
+        assert!(heading < SEEN_GLOW && glow(&p.focus.deactivate) < SEEN_GLOW && glow(&p.focus.activate) > 0.01);
         let gold = FocusArt::xyz(&p.focus.diffuse, held(&p.focus.activate));
         let steel = FocusArt::xyz(&p.focus.diffuse, held(&p.focus.deactivate));
         assert!(gold.x > 1.5 * gold.z && gold.x > steel.x, "{gold} {steel}");

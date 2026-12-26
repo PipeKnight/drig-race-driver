@@ -58,6 +58,35 @@ const UNDER_METAL: f32 = 17.;
 /// 69.66 instead of 52.596 units away (0x597430) [D]. The letters' faces are
 /// 1.89 before that.
 const NARROW_METAL: f32 = (52.596 - 1.89) / (69.66 - 1.89);
+/// The original's pages with values, in 1/720 of the window's height [M:
+/// Screen Setup, Advanced and Force Feedback at 2560x1440]: a row is four
+/// plates (name, arrow, value, arrow), 41 from the next.
+const PLATES: f32 = 681.;
+const PLATE_ROOM: f32 = 762.;
+/// The room of the page at the top of the screen.
+const TOP_ROOM: f32 = 516.;
+const PLATE_VALUE: f32 = 256.;
+/// The chosen row is so much longer at either end.
+const PLATE_OUT: f32 = 6.;
+/// The least width of the button that carries a slider's value.
+const SLIDER_BUTTON: f32 = 57.;
+const PLATE_ARROW: f32 = 20.;
+const PLATE_GAP: f32 = 4.;
+const PLATE_PITCH: f32 = 41.;
+/// Where the last row ends on a page of up to four, five, six and seven rows:
+/// Force Feedback, Screen Setup, between them, Advanced.
+const PLATES_END: [f32; 4] = [419., 475., 481., 487.];
+/// The letters on a plate; larger under a finger.
+const PLATE_TEXT: f32 = 20.;
+const PLATE_TEXT_TOUCH: f32 = 23.;
+/// The room for the rows of a long page.
+const ROWS_ROOM: f32 = 450.;
+/// The room for the help text on a page that has it under its rows.
+const HELP_ROOM: f32 = 80.;
+/// Clear of the solid heading's lower edge.
+const UNDER_HEADING: f32 = 6.;
+/// Answers of a question beside each other.
+const ANSWERS: usize = 4;
 /// The way from the window's centre to the button hints in heights of the
 /// overlay's whole view; 11.6 % from the left edge at 16:9.
 const HINTS_LEFT: f32 = 0.5974;
@@ -79,6 +108,9 @@ pub enum Owner {
     /// The career's text pages, Race Day's questions, the wreck page and the
     /// questions after a race.
     Page,
+    /// A question of one of the others, in the strip over the button hints;
+    /// [`Painter::show`] puts it there.
+    Popup,
 }
 
 /// What a line is.
@@ -237,12 +269,25 @@ pub struct Page {
     /// Without the veil and on its own dark ground: the race HUD shows beside
     /// it while its size and margins are set.
     pub beside: bool,
-    /// A menu whose entries the original writes in metal letters, without
-    /// bars behind them and without the veil: the pause menu and its lists.
+    /// A menu whose entries are in metal letters too, without bars behind them
+    /// and without the veil: the pause menu, its lists, and every other page
+    /// that only offers a choice. Pages with values have the original's bars
+    /// (Sound Setup), and so has Race Options.
     pub metal: bool,
+    /// A question as the original asks it [M `overlay_popup`]: small, in the
+    /// strip over the button hints, its answers beside each other. The page it
+    /// came from stays, without a chosen entry.
+    pub popup: bool,
+    /// The layer whose own art stays under the question (the results).
+    pub over: Option<TextLayer>,
 }
 
 impl Page {
+    /// Only button hints, without a text or a row.
+    fn bare(&self) -> bool {
+        self.lines.is_empty() && [&self.title, &self.body, &self.help, &self.question].iter().all(|t| t.is_empty())
+    }
+
     /// A question with its answers as buttons, `chosen` lit.
     pub fn question(
         title: String,
@@ -259,8 +304,22 @@ impl Page {
                 Prompt::new(Key::Select, labels.get("default_buttontext_select")),
                 Prompt::new(Key::Back, labels.get("default_buttontext_back")),
             ],
+            popup: true,
             ..Self::default()
         }
+    }
+
+    /// As it stands under a question; a long page would reach into it.
+    fn asleep(mut self) -> Option<Self> {
+        self.lines.iter_mut().for_each(|line| line.selected = false);
+        self.prompts.clear();
+        self.help.clear();
+        if self.foot {
+            // Its rows stand where the question goes.
+            self.lines.clear();
+            self.title.clear();
+        }
+        (self.lines.len() <= 6 && self.body.is_empty()).then_some(self)
     }
 
     /// The original's `ScreenYesNo`: No above Yes.
@@ -303,12 +362,19 @@ struct Slot {
 
 /// What each owner's panel shows now.
 #[derive(Resource, Default)]
-pub struct Panels([Slot; 3]);
+pub struct Panels {
+    slots: [Slot; 4],
+    /// Who asks the question that shows now.
+    asks: Option<Owner>,
+    /// The question's panel is in the app.
+    popup: bool,
+}
 
 #[cfg(test)]
 impl Panels {
     pub(crate) fn page(&self, owner: Owner) -> Option<&Page> {
-        self.0[owner as usize].page.as_ref()
+        let owner = if self.asks == Some(owner) { Owner::Popup } else { owner };
+        self.slots[owner as usize].page.as_ref()
     }
 }
 
@@ -368,15 +434,28 @@ enum What {
     Question,
     Body,
     Help,
+    /// The help text in the lower black bar.
+    Tip,
+    /// The strip of a question, its words, its answers and their row.
+    Popup,
+    Ask,
+    Asked,
+    Answer(usize),
+    AnswerText(usize),
     Line(usize),
     Label(usize),
     Note(usize),
     Less(usize),
     More(usize),
     Track(usize),
-    Rail(usize),
-    Fill(usize),
-    Triangle(usize),
+    /// The free room before and after a slider's button.
+    Before(usize),
+    After(usize),
+    /// The arrow in a cell; true for the left one.
+    Triangle(usize, bool),
+    /// The plates under a line's name and under its value.
+    Name(usize),
+    Room(usize),
     /// The room of a line's value; it grows with the value.
     Cell(usize),
     Value(usize),
@@ -426,7 +505,8 @@ impl Pointer<'_, '_> {
         let Some(panels) = &mut self.panels else {
             return out;
         };
-        let slot = &panels.0[owner as usize];
+        let owner = if panels.asks == Some(owner) { Owner::Popup } else { owner };
+        let slot = &panels.slots[owner as usize];
         let Some(page) = &slot.page else {
             return out;
         };
@@ -439,7 +519,7 @@ impl Pointer<'_, '_> {
             let held = *interaction == Interaction::Pressed;
             let pressed = held && interaction.is_changed();
             used |= pressed;
-            let (What::Line(i) | What::Less(i) | What::More(i) | What::Track(i)) = piece.what else {
+            let (What::Line(i) | What::Answer(i) | What::Less(i) | What::More(i) | What::Track(i)) = piece.what else {
                 if let What::Prompt(i) = piece.what
                     && pressed
                     && let Some(prompt) = page.prompts.get(i)
@@ -461,9 +541,9 @@ impl Pointer<'_, '_> {
             if (moved || pressed) && out.fraction.is_none() {
                 out.line = choose(i).or(out.line);
             }
-            if piece.what == What::Track(i - slot.first) && held && line.enabled {
+            if piece.what == What::Track(i - slot.first) && held && line.enabled && matches!(line.kind, Kind::Slider(_)) {
                 if let Some(at) = place.and_then(|p| p.normalized) {
-                    out.fraction = Some((at.x + 0.5).clamp(0., 1.));
+                    out.fraction = Some(slid(at.x + 0.5));
                     // A drag stays on its line, wherever the pointer goes.
                     out.line = choose(i);
                 }
@@ -471,8 +551,8 @@ impl Pointer<'_, '_> {
                 match piece.what {
                     What::Less(_) => out.nav.left = true,
                     What::More(_) => out.nav.right = true,
-                    What::Line(_) if line.kind == Kind::Button => out.nav.select = true,
-                    What::Line(_) if line.kind == Kind::Choice => out.nav.right = true,
+                    What::Line(_) | What::Track(_) | What::Answer(_) if line.kind == Kind::Button => out.nav.select = true,
+                    What::Line(_) | What::Track(_) if line.kind == Kind::Choice => out.nav.right = true,
                     _ => {}
                 }
             }
@@ -488,7 +568,7 @@ impl Pointer<'_, '_> {
         if travel != 0. {
             used = true;
             let last = page.lines.len().saturating_sub(VISIBLE);
-            let slot = &mut panels.0[owner as usize];
+            let slot = &mut panels.slots[owner as usize];
             slot.wheel += travel;
             let whole = slot.wheel.trunc();
             slot.wheel -= whole;
@@ -518,7 +598,8 @@ pub(crate) mod colour {
     use bevy::prelude::Color;
     pub const TEXT: Color = Color::srgb(0.67, 0.6, 0.47);
     pub const TITLE: Color = Color::srgb(0.7, 0.62, 0.49);
-    pub const BAR: Color = Color::srgba(0.16, 0.137, 0.1, 0.94);
+    /// [M] the original's plates let next to nothing through.
+    pub const BAR: Color = Color::srgba(0.11, 0.1, 0.085, 0.985);
     pub const CHOSEN: Color = Color::srgb(0.97, 0.725, 0.11);
     pub const CHOSEN_TEXT: Color = Color::srgb(0.27, 0.2, 0.035);
     pub const HELP: Color = Color::srgb(1., 0.93, 0.78);
@@ -532,8 +613,14 @@ pub(crate) mod colour {
     /// Letters on a light button.
     pub const DARK_LETTERS: Color = Color::srgb(0.16, 0.16, 0.16);
     pub const PROMPT: Color = Color::srgb(0.6, 0.6, 0.595);
+    /// A question's title and an answer that is not chosen [M].
+    pub const ASK: Color = Color::srgb(0.72, 0.72, 0.71);
+    pub const ANSWER: Color = Color::srgb(0.25, 0.25, 0.25);
     /// The strip under the picture that holds the prompts.
-    pub const STRIP: Color = Color::srgba(0., 0., 0., 0.93);
+    /// [M] what is behind it keeps 0.24 of its shown brightness.
+    pub const STRIP: Color = Color::srgba(0., 0., 0., 0.955);
+    /// Over a board with its own texts, which must not show through.
+    pub const STRIP_OVER: Color = Color::srgba(0., 0., 0., 0.99);
 }
 
 /// A white triangle pointing right, smooth at its edges; the arrows beside a
@@ -563,14 +650,15 @@ fn triangle() -> Image {
 pub fn spawn(commands: &mut Commands, camera: Entity, owner: Owner, z: i32, arrow: Handle<Image>) {
     let piece = |what| Piece { owner, what };
     let text = |what, size, colour| (piece(what), Text::new(""), font(size), TextColor(colour));
-    commands
-        .spawn((
+    // With a width of their own: a long text was measured once as one word per
+    // line, and its page stood 300 units too high.
+    let full = || Node { width: percent(100.), ..default() };
+    let mut root = commands.spawn((
             Root(owner),
-            Ground,
             match owner {
                 Owner::Pause => TextLayer::Pause,
                 Owner::Front => TextLayer::Settings,
-                Owner::Page => TextLayer::Pages,
+                Owner::Page | Owner::Popup => TextLayer::Pages,
             },
             Node {
                 position_type: PositionType::Absolute,
@@ -584,8 +672,12 @@ pub fn spawn(commands: &mut Commands, camera: Entity, owner: Owner, z: i32, arro
             Visibility::Hidden,
             GlobalZIndex(z),
             UiTargetCamera(camera),
-        ))
-        .with_children(|root| {
+        ));
+    // The metal letters' picture hangs on every ground; a question has none.
+    if owner != Owner::Popup {
+        root.insert(Ground);
+    }
+    root.with_children(|root| {
             root.spawn((
                 piece(What::Frame),
                 Node {
@@ -603,8 +695,8 @@ pub fn spawn(commands: &mut Commands, camera: Entity, owner: Owner, z: i32, arro
                     Cast::default(),
                     Node::default(),
                 ));
-                frame.spawn((text(What::Question, 20., colour::HELP), Node::default()));
-                frame.spawn((text(What::Body, 18., colour::HELP), Node::default()));
+                frame.spawn((text(What::Question, 20., colour::HELP), full()));
+                frame.spawn((text(What::Body, 18., colour::HELP), full(), BackgroundColor(Color::NONE)));
                 frame
                     .spawn(Node { flex_direction: FlexDirection::Row, column_gap: u(6.), ..default() })
                     .with_children(|body| {
@@ -630,7 +722,7 @@ pub fn spawn(commands: &mut Commands, camera: Entity, owner: Owner, z: i32, arro
                             BackgroundColor(Color::srgba(1., 1., 1., 0.45)),
                         ));
                     });
-                frame.spawn((text(What::Help, 18., colour::HELP), Node::default()));
+                frame.spawn((text(What::Help, 18., colour::HELP), full(), BackgroundColor(Color::NONE)));
             });
             for (what, top, bottom, tint) in [
                 (What::TopBar, px(0.), Val::Auto, Color::BLACK),
@@ -650,6 +742,47 @@ pub fn spawn(commands: &mut Commands, camera: Entity, owner: Owner, z: i32, arro
                     BackgroundColor(tint),
                 ));
             }
+            // The help text of a page, as the original has it.
+            root.spawn((
+                text(What::Tip, 20., colour::PROMPT),
+                Node { position_type: PositionType::Absolute, right: percent(4.), ..default() },
+            ));
+            root.spawn((
+                piece(What::Popup),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(0.),
+                    right: px(0.),
+                    flex_direction: FlexDirection::Column,
+                    ..default()
+                },
+                BackgroundColor(colour::STRIP),
+            ))
+            .with_children(|strip| {
+                strip.spawn((
+                    text(What::Ask, 28., colour::ASK),
+                    TextLayout { linebreak: LineBreak::NoWrap, ..default() },
+                    Node::default(),
+                ));
+                strip.spawn((text(What::Asked, 20., colour::PROMPT), full()));
+                strip
+                    .spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, ..default() })
+                    .with_children(|row| {
+                        for i in 0..ANSWERS {
+                            row.spawn((
+                                piece(What::Answer(i)),
+                                Interaction::default(),
+                                Node { justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
+                                BackgroundColor(Color::NONE),
+                            ))
+                            .with_child((
+                                text(What::AnswerText(i), 20., colour::PROMPT),
+                                TextLayout { linebreak: LineBreak::NoWrap, ..default() },
+                                Node::default(),
+                            ));
+                        }
+                    });
+            });
             root.spawn((
                 piece(What::Strip),
                 Node {
@@ -706,76 +839,67 @@ fn spawn_line(list: &mut ChildSpawnerCommands, owner: Owner, i: usize, image: &H
     let text = |what, size, colour| (piece(what), Text::new(""), font(size), TextColor(colour));
     // A press on an arrow or a track is not also one on its line.
     let button = |what| (piece(what), Interaction::default(), FocusPolicy::Block);
-    let arrow = || Node {
-        width: u(26.),
-        height: percent(100.),
-        justify_content: JustifyContent::Center,
-        align_items: AlignItems::Center,
-        ..default()
+    let plate = |what| (piece(what), Node { height: percent(100.), align_items: AlignItems::Center, ..default() }, BackgroundColor(Color::NONE));
+    let arrow = || {
+        let node = Node {
+            height: percent(100.),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            flex_shrink: 0.,
+            ..default()
+        };
+        (node, BackgroundColor(Color::NONE))
     };
     let arrows = |button: &mut ChildSpawnerCommands, left: bool| {
-        button.spawn((
-            piece(What::Triangle(i)),
-            ImageNode { image: image.clone(), flip_x: left, ..default() },
-            Node { width: u(10.), height: u(17.), ..default() },
-        ));
+        button.spawn((piece(What::Triangle(i, left)), ImageNode { image: image.clone(), flip_x: left, ..default() }, Node::default()));
     };
-    list.spawn((
-        button(What::Line(i)),
-        Node {
-            height: u(33.),
-            align_items: AlignItems::Center,
-            padding: UiRect::horizontal(u(10.)),
-            column_gap: u(4.),
-            ..default()
-        },
-        BackgroundColor(Color::NONE),
-    ))
-    .with_children(|line| {
-        line.spawn((
-            text(What::Label(i), 23., colour::TEXT),
-            Cast::default(),
-            TextLayout { linebreak: LineBreak::NoWrap, ..default() },
-            Node { flex_grow: 1., ..default() },
-        ));
-        line.spawn((
-            text(What::Note(i), 16., colour::TEXT),
-            TextLayout { linebreak: LineBreak::NoWrap, ..default() },
-        ));
-        line.spawn((button(What::Less(i)), arrow())).with_children(|b| arrows(b, true));
-        line.spawn((
-            button(What::Track(i)),
-            RelativeCursorPosition::default(),
-            Node { width: u(130.), height: u(22.), align_items: AlignItems::Center, ..default() },
-        ))
-        .with_children(|track| {
-            track
-                .spawn((
-                    piece(What::Rail(i)),
-                    Node { width: percent(100.), height: u(6.), ..default() },
-                    BackgroundColor(Color::srgba(1., 1., 1., 0.16)),
-                ))
-                .with_child((
-                    piece(What::Fill(i)),
-                    Node { height: percent(100.), ..default() },
-                    BackgroundColor(colour::TEXT),
+    list.spawn((button(What::Line(i)), Node { align_items: AlignItems::Center, ..default() }, BackgroundColor(Color::NONE)))
+        .with_children(|line| {
+            line.spawn(plate(What::Name(i))).with_children(|name| {
+                name.spawn((
+                    text(What::Label(i), PLATE_TEXT, colour::TEXT),
+                    Cast::default(),
+                    TextLayout { linebreak: LineBreak::NoWrap, ..default() },
+                    Node { flex_grow: 1., ..default() },
                 ));
+                name.spawn((
+                    text(What::Note(i), 15., colour::TEXT),
+                    TextLayout { linebreak: LineBreak::NoWrap, ..default() },
+                ));
+            });
+            line.spawn((button(What::Less(i)), arrow())).with_children(|b| arrows(b, true));
+            line.spawn(plate(What::Room(i))).with_children(|room| {
+                // A slider is a button with the value on it, which goes along
+                // the whole plate between two spacers [M]; other values stand
+                // at the plate's left.
+                room.spawn((
+                    button(What::Track(i)),
+                    RelativeCursorPosition::default(),
+                    Node { height: percent(100.), flex_grow: 1., align_items: AlignItems::Center, ..default() },
+                ))
+                .with_children(|track| {
+                    track.spawn((piece(What::Before(i)), Node { flex_basis: px(0.), ..default() }));
+                    // The least width is the cell's: Bevy takes a text's own as
+                    // its width, and a longer value would go on in a second row.
+                    track
+                        .spawn((
+                            piece(What::Cell(i)),
+                            Node { flex_shrink: 0., align_items: AlignItems::Center, ..default() },
+                            BackgroundColor(Color::NONE),
+                            BorderColor::all(Color::BLACK.with_alpha(0.35)),
+                        ))
+                        .with_child((
+                            text(What::Value(i), PLATE_TEXT, colour::TEXT),
+                            TextLayout { linebreak: LineBreak::NoWrap, ..default() },
+                            Node::default(),
+                        ));
+                    track.spawn((piece(What::After(i)), Node { flex_basis: px(0.), ..default() }));
+                });
+                room.spawn((piece(What::Marks(i)), Node { align_items: AlignItems::Center, ..default() }))
+                    .with_children(|marks| spawn_pics(marks, owner, Place::Line(i), LINE_PICS));
+            });
+            line.spawn((button(What::More(i)), arrow())).with_children(|b| arrows(b, false));
         });
-        // The least width is the cell's: Bevy takes a text's own as its width,
-        // and a longer value would go on in a second row.
-        line.spawn((
-            piece(What::Cell(i)),
-            Node { justify_content: JustifyContent::Center, flex_shrink: 0., ..default() },
-        ))
-        .with_child((
-            text(What::Value(i), 23., colour::TEXT),
-            TextLayout { linebreak: LineBreak::NoWrap, ..default() },
-            Node::default(),
-        ));
-        line.spawn((piece(What::Marks(i)), Node { align_items: AlignItems::Center, ..default() }))
-            .with_children(|marks| spawn_pics(marks, owner, Place::Line(i), LINE_PICS));
-        line.spawn((button(What::More(i)), arrow())).with_children(|b| arrows(b, false));
-    });
 }
 
 type Texts<'w, 's> =
@@ -809,7 +933,30 @@ pub struct Painter<'w, 's> {
 
 impl Painter<'_, '_> {
     /// Shows `page` on `owner`'s panel, or hides the panel.
-    pub fn show(&mut self, owner: Owner, mut page: Option<Page>, device: MenuDevice) {
+    /// Shows `owner`'s page. A question goes into the strip over the button
+    /// hints, and the page before it stays.
+    pub fn show(&mut self, owner: Owner, page: Option<Page>, device: MenuDevice) {
+        let Some(question) = page.as_ref().filter(|p| p.popup) else {
+            if self.panels.asks == Some(owner) {
+                self.panels.asks = None;
+                self.draw(Owner::Popup, None, device);
+            }
+            self.draw(owner, page, device);
+            return;
+        };
+        let question = question.clone();
+        let under = self.panels.slots[owner as usize].page.clone().and_then(Page::asleep);
+        self.panels.asks = Some(owner);
+        self.draw(owner, under, device);
+        // One text with the page or the art under it (text_layers.rs).
+        let layer = question.over.or_else(|| self.roots.iter().find(|r| r.0.0 == owner).map(|r| *r.3));
+        if let Some(mut own) = self.roots.iter_mut().find(|r| r.0.0 == Owner::Popup) {
+            own.3.set_if_neq(layer.unwrap_or(TextLayer::Pages));
+        }
+        self.draw(Owner::Popup, Some(question), device);
+    }
+
+    fn draw(&mut self, owner: Owner, mut page: Option<Page>, device: MenuDevice) {
         // The touch buttons at the screen's edges show their own signs; what
         // is left has no other button than the prompt itself.
         let touch = device == MenuDevice::Touch && self.touch.is_some();
@@ -819,14 +966,17 @@ impl Painter<'_, '_> {
         let want = if page.is_some() { Visibility::Inherited } else { Visibility::Hidden };
         let mut spawned = false;
         let foot = page.as_ref().is_some_and(|p| p.foot);
-        let veil = if foot || page.as_ref().is_some_and(|p| p.top || p.beside || p.metal) { Color::NONE } else { colour::VEIL };
+        let over = page.as_ref().and_then(|p| p.over);
+        // Only words without a plate under them need the veil; the original has
+        // none over the race or the garage.
+        let veil = if page.as_ref().is_some_and(|p| (!p.body.is_empty() || !p.question.is_empty() && !p.popup) && !foot && !p.top && !p.beside) { colour::VEIL } else { Color::NONE };
         for (root, mut visibility, mut background, mut layer) in &mut self.roots {
             if root.0 == owner {
                 spawned = true;
                 visibility.set_if_neq(want);
                 background.set_if_neq(BackgroundColor(veil));
                 if owner == Owner::Page {
-                    layer.set_if_neq(if foot { TextLayer::Menu } else { TextLayer::Pages });
+                    layer.set_if_neq(over.unwrap_or(if foot { TextLayer::Menu } else { TextLayer::Pages }));
                 }
             }
         }
@@ -834,19 +984,42 @@ impl Painter<'_, '_> {
         if !spawned {
             return;
         }
-        let slot = &mut self.panels.0[owner as usize];
+        // The question over this page brings the lower bar and strip.
+        let asked = self.panels.asks == Some(owner);
+        let asker_shows = self.panels.asks.is_some_and(|asks| self.panels.slots[asks as usize].page.is_some());
+        let slot = &mut self.panels.slots[owner as usize];
         let Some(page) = page else {
             if slot.page.is_some() {
                 *slot = Slot::default();
             }
             return;
         };
+        let under = owner == Owner::Popup && asker_shows;
         let same = slot.page.as_ref() == Some(&page);
         let family = self.art.as_ref().map(|a| a.family);
         let ready = self.letters.is_some();
         let aspect = self.windows.iter().next().map_or(16. / 9., |w| w.width() / w.height().max(1.));
         let bars = bar_fit(aspect);
-        let small = if page.metal { metal_scale(aspect) } else { 1. };
+        let small = if page.top || page.foot || page.beside { 1. } else { metal_scale(aspect) };
+        // The overlay's own scale: the hints, a question, the help text.
+        let overlay = overlay_scale(aspect);
+        let touch_text = if touch { PLATE_TEXT_TOUCH } else { PLATE_TEXT };
+        let tip = !touch && !page.popup && !page.top && !page.foot && !page.beside && page.body.is_empty() && bars.bottom * 720. > 40.;
+        // A page that stands in the middle keeps clear of the upper strip.
+        let head = if tip || !page.body.is_empty() || page.popup || page.top || page.foot || page.beside || page.metal { 0. } else { bars.top + bars.strip };
+        // With its help text on the page, the rows share what is left between
+        // the upper strip and the prompts, which are tall under a finger.
+        let rows_room = if tip || !page.body.is_empty() {
+            ROWS_ROOM
+        } else {
+            let below = bars.bottom + if touch { bars.strip.max(0.14) } else { bars.strip };
+            let help = if page.help.is_empty() && (!page.wide || page.snug) { 0. } else { HELP_ROOM + 5. };
+            (720. * (1. - head.max(bars.top) - below) / small - HEADING_BOX - 8. - help).min(ROWS_ROOM)
+        };
+        // The garage's notices, help texts and rows without a place there
+        // stand in the lower black bar, as the original's help texts do.
+        let height = page.lines.len() as f32 * PLATE_PITCH + [&page.body, &page.help].iter().filter(|t| !t.is_empty()).count() as f32 * 26.;
+        let low = page.foot && !page.bare() && !touch && height * overlay <= bars.bottom * 720.;
         if same && slot.bars == Some((bars, aspect)) && slot.metal == ready && slot.device == device && slot.family == family && slot.drawn == Some(slot.first) {
             return;
         }
@@ -871,9 +1044,8 @@ impl Painter<'_, '_> {
         let page = slot.page.as_ref().unwrap();
         let line = |i: usize| page.lines.get(first + i);
         let letters = self.letters.as_deref();
-        // The other pages keep their flat headings for now: the owner decides
-        // whether they get these letters too.
-        let heading = letters.filter(|_| page.metal);
+        // Every page has the original's heading (owner, 25 December 2026).
+        let heading = letters;
         let entries = page.metal && letters.is_some_and(|l| page.lines.iter().all(|line| l.cover(Style::Entry, &line.label)));
         let fonts = self.fonts.as_deref();
         let art = self.art.as_deref();
@@ -904,7 +1076,8 @@ impl Painter<'_, '_> {
         } else {
             let long = page.prompts.iter().zip(&prompts).map(|(p, pics)| {
                 let letters = if pics.is_empty() { p.shown(device) } else { p.text.clone() }.chars().count();
-                letters as f32 * 0.53 * 20. + pics.len() as f32 * 25. + 12.
+                // The widest letter of the faces in use, the engine's own among them.
+                letters as f32 * 0.6 * 20. + pics.len() as f32 * 25. + 12.
             });
             hint_scale(long.sum(), aspect)
         };
@@ -919,9 +1092,19 @@ impl Painter<'_, '_> {
                 continue;
             }
             let (new, tint, size) = match piece.what {
-                What::Title => (page.title.clone(), colour::TITLE, title_size(&page.title, page.wide)),
+                What::Title => (page.title.clone(), colour::TITLE, title_size(&page.title) * small),
                 What::Question => (page.question.clone(), colour::HELP, 20. * small),
+                What::Body if low => (page.body.clone(), colour::PROMPT, 20. * overlay),
                 What::Body => (page.body.clone(), colour::HELP, 18. * small),
+                What::Tip => (page.help.clone(), colour::PROMPT, tip_size(&page.help, aspect) * overlay),
+                What::Ask => (page.title.clone(), colour::ASK, 28. * overlay),
+                What::Asked => (page.question.clone(), colour::PROMPT, 20. * overlay),
+                What::AnswerText(i) => {
+                    let Some(l) = page.lines.get(i).filter(|_| page.popup) else { continue };
+                    let tint = if l.selected { colour::CHOSEN_TEXT } else { colour::PROMPT };
+                    (l.label.clone(), tint, if touch { 26. } else { 20. * overlay })
+                }
+                What::Help if low => (page.help.clone(), colour::PROMPT, 20. * overlay),
                 What::Help => (page.help.clone(), colour::HELP, 18. * small),
                 What::PromptText(i) => {
                     let shown = page.prompts.get(i).map(|p| if prompts[i].is_empty() { p.shown(device) } else { p.text.clone() });
@@ -929,15 +1112,15 @@ impl Painter<'_, '_> {
                 }
                 What::Label(i) => {
                     let Some(l) = line(i) else { continue };
-                    (l.label.clone(), tint_of(l), if l.kind == Kind::Header { 17. } else { fit(l, page.wide) })
+                    (l.label.clone(), tint_of(l), small * if l.kind == Kind::Header { 17. } else { fit(l, touch_text) })
                 }
                 What::Value(i) => {
                     let Some(l) = line(i) else { continue };
-                    (l.value.clone(), tint_of(l), fit(l, page.wide))
+                    (l.value.clone(), tint_of(l), small * fit(l, touch_text))
                 }
                 What::Note(i) => {
                     let Some(l) = line(i) else { continue };
-                    (l.note.to_owned(), tint_of(l).with_alpha(0.75), 16.)
+                    (l.note.to_owned(), tint_of(l).with_alpha(0.75), 15. * small)
                 }
                 What::Letters(place, i) => match pic(place, i) {
                     Some((Pic::Art(name, letters), _)) => {
@@ -961,9 +1144,12 @@ impl Painter<'_, '_> {
             };
             // Titles and headers in the wide face, the rest in the condensed
             // one, all in capitals as the original sets them.
-            let new = if fonts.is_some() { new.to_uppercase() } else { new };
+            // Whole sentences keep their small letters there.
+            let sentence = matches!(piece.what, What::Question | What::Body | What::Help | What::Tip | What::Asked);
+            // A question's heading has room for capitals only.
+            let new = if (fonts.is_some() || piece.what == What::Ask) && !sentence { new.to_uppercase() } else { new };
             let wide = match piece.what {
-                What::Title => true,
+                What::Title | What::Ask => true,
                 What::Label(i) => line(i).is_some_and(|l| l.kind == Kind::Header),
                 _ => false,
             };
@@ -975,7 +1161,7 @@ impl Painter<'_, '_> {
             if let Some(mut cast) = cast {
                 let word = match piece.what {
                     What::Title if heading.is_some_and(|l| l.cover(Style::Heading, &new)) => {
-                        let (em, room) = (HEADING_EM * small, HEADING_ROOM * small);
+                        let (em, room) = (HEADING_EM * small, small * if page.metal { HEADING_ROOM } else if page.top { TOP_ROOM } else { PLATE_ROOM });
                         Cast { text: new.clone(), style: Style::Heading, em, room, ..default() }
                     }
                     What::Label(i) if entries => {
@@ -1015,24 +1201,36 @@ impl Painter<'_, '_> {
             }
             let mut next = node.clone();
             let chosen_line = |i: usize| line(i).is_some_and(|l| l.selected);
+            let slider = |i: usize| match line(i).map(|l| l.kind) {
+                Some(Kind::Slider(at)) => Some(at.clamp(0., 1.)),
+                _ => None,
+            };
             let tint = match piece.what {
-                What::Line(_) if entries => Some(Color::NONE),
-                What::Line(i) => Some(match line(i) {
+                What::Line(_) => Some(Color::NONE),
+                What::Name(_) | What::Less(_) | What::Room(_) | What::More(_) if entries => Some(Color::NONE),
+                What::Name(i) | What::Less(i) | What::Room(i) | What::More(i) => Some(match line(i) {
                     Some(l) if l.selected => colour::CHOSEN.with_alpha(if l.enabled { 1. } else { 0.55 }),
-                    Some(l) if l.kind == Kind::Header => Color::NONE,
+                    // AUTHORED: the original's pages have no groups. A lighter plate, so
+                    // that the words are readable over any scene.
+                    Some(l) if l.kind == Kind::Header => colour::BAR.with_alpha(0.8),
                     _ => colour::BAR,
                 }),
                 What::Frame => Some(if page.beside {
                     colour::GROUND
-                } else if page.top || page.foot {
+                } else if page.foot && !page.bare() && !low {
                     colour::VEIL
                 } else {
                     Color::NONE
                 }),
-                What::Fill(i) => Some(if chosen_line(i) { colour::CHOSEN_TEXT } else { colour::TEXT }),
-                What::Rail(i) if chosen_line(i) => Some(colour::CHOSEN_TEXT.with_alpha(0.3)),
-                What::Rail(_) => Some(Color::srgba(1., 1., 1., 0.16)),
+                // The metal heading is behind the frame, which must stay clear.
+                What::Body => Some(if page.top { colour::VEIL } else { Color::NONE }),
+                // Below the rows it lies on the race; elsewhere on a black bar.
+                What::Help => Some(if head > 0. && !page.help.is_empty() { colour::VEIL } else { Color::NONE }),
+                What::Popup | What::Strip if page.popup && page.over.is_some() => Some(colour::STRIP_OVER),
+                What::Popup | What::Strip => Some(colour::STRIP),
+                What::Cell(i) => Some(if slider(i).is_some() { Color::BLACK.with_alpha(0.12) } else { Color::NONE }),
                 What::Prompt(_) => Some(if touch { colour::STRIP } else { Color::NONE }),
+                What::Answer(i) => Some(if page.lines.get(i).is_some_and(|l| l.selected) { colour::CHOSEN } else { colour::ANSWER }),
                 What::Pic(place, i) => Some(match pic(place, i) {
                     Some((Pic::Cap(_), _)) => colour::CAP,
                     _ => Color::NONE,
@@ -1043,7 +1241,11 @@ impl Painter<'_, '_> {
                 background.set_if_neq(BackgroundColor(tint));
             }
             let drawn = match piece.what {
-                What::Triangle(i) => Some((None, line(i).map_or(colour::TEXT, tint_of))),
+                What::Triangle(i, left) => Some((None, line(i).map_or(colour::TEXT, |l| {
+                    // Dim where a slider goes no further.
+                    let end = matches!(l.kind, Kind::Slider(at) if if left { at <= 0. } else { at >= 1. });
+                    tint_of(l).with_alpha(if end { 0.35 } else { 1. })
+                }))),
                 What::Pic(place, i) => Some(match pic(place, i) {
                     Some((Pic::Art(name, _), _)) => (art.and_then(|a| a.get(name)).map(|(image, _)| image), Color::WHITE),
                     _ => (None, Color::NONE),
@@ -1062,23 +1264,42 @@ impl Painter<'_, '_> {
             }
             let shown = match piece.what {
                 What::Frame => {
-                    next.width = u(if page.metal { FRAME_METAL * small } else if page.wide { 800. } else { 560. });
+                    let compact = page.top || page.foot;
+                    next.width = u(if page.metal { FRAME_METAL * small } else if compact { 560. } else { PLATES * small });
                     // Below the letterbox bar.
                     let bar = Val::Vh(100. * bars.top);
                     next.align_self = match (page.top, page.foot) {
                         (true, _) => AlignSelf::FlexStart,
                         (_, true) => AlignSelf::FlexEnd,
+                        _ if tip && !page.metal && page.question.is_empty() => AlignSelf::FlexEnd,
                         _ => AlignSelf::Auto,
                     };
                     next.margin.top = match () {
                         _ if page.top => bar,
-                        _ => px(0.),
+                        _ => Val::Vh(100. * head),
                     };
-                    let compact = page.top || page.foot;
-                    next.padding = UiRect::axes(u(if page.metal { 0. } else { 22. }), u(if compact { 6. } else { 22. }));
-                    next.row_gap = u(if page.metal { GAP_METAL * small } else if compact { 2. } else { 5. });
+                    next.padding = match () {
+                        _ if compact => UiRect::axes(u(22.), u(6.)),
+                        _ if page.beside => UiRect::all(u(22.)),
+                        _ => UiRect::ZERO,
+                    };
+                    if page.beside {
+                        next.width = u(PLATES + 44.);
+                    }
+                    (next.position_type, next.left, next.top) = if low {
+                        (PositionType::Absolute, percent(100. * hints_left(aspect)), Val::Vh(100. * (1. - bars.bottom) + 0.5))
+                    } else {
+                        (PositionType::Relative, Val::Auto, Val::Auto)
+                    };
+                    if low {
+                        next.padding = UiRect::ZERO;
+                        next.width = if page.lines.is_empty() { percent(84.) } else { u(560. * overlay) };
+                    }
+                    next.row_gap = u(if page.metal { GAP_METAL * small } else if compact { 2. } else { 5. * small });
                     next.margin.bottom = match () {
+                        _ if low => px(0.),
                         _ if page.metal => u(UNDER_METAL * small),
+                        _ if tip && page.question.is_empty() => u(720. - plates_end(page.lines.len(), small)),
                         // Above the touch prompts, which are taller than the strip.
                         _ if page.foot => {
                             let prompts = if touch && !page.prompts.is_empty() { 0.15 } else { 0. };
@@ -1091,7 +1312,7 @@ impl Painter<'_, '_> {
                         }
                         _ => px(0.),
                     };
-                    true
+                    !page.popup
                 }
                 What::TopBar | What::TopStrip | What::BottomBar | What::Strip => {
                     let (share, place) = match piece.what {
@@ -1109,22 +1330,63 @@ impl Painter<'_, '_> {
                         next.padding.left = percent(if touch { 26. } else { 100. * hints_left(aspect) });
                         next.align_items = if touch { AlignItems::FlexEnd } else { AlignItems::Center };
                     }
-                    page.metal || piece.what == What::Strip && !page.prompts.is_empty()
+                    match piece.what {
+                        // Over a page or its art, which has them itself.
+                        What::TopBar | What::TopStrip if page.popup => page.over.is_none() && !under,
+                        What::BottomBar | What::Strip if asked => false,
+                        // The letterbox's own bar is there; this one would lie
+                        // over the texts in it.
+                        What::BottomBar if low => false,
+                        _ => page.popup || !page.beside && !page.top || piece.what == What::Strip && !page.prompts.is_empty(),
+                    }
                 }
-                What::Rail(_) | What::Triangle(_) => true,
                 What::Question => {
-                    next.margin = UiRect::vertical(u(if page.metal { 6. * small } else { 0. }));
+                    next.margin.top = u(UNDER_HEADING * small);
                     !page.question.is_empty()
                 }
-                What::Body => !page.body.is_empty(),
+                What::Tip => {
+                    next.left = percent(100. * hints_left(aspect));
+                    next.top = Val::Vh(100. * (1. - bars.bottom) + 0.5);
+                    tip && !page.help.is_empty()
+                }
+                What::Popup => {
+                    // Above the touch prompts, which are taller than the strip.
+                    let prompts = if !touch { 0. } else if page.prompts.is_empty() { 0.02 } else { 0.15 };
+                    next.bottom = Val::Vh(100. * (bars.bottom + bars.strip.max(prompts)));
+                    next.padding = UiRect { left: percent(if touch { 26. } else { 100. * hints_left(aspect) }), right: percent(4.), top: px(0.), bottom: u(6.5 * overlay) };
+                    page.popup
+                }
+                What::Ask => {
+                    next.height = u(28. * overlay);
+                    next.align_items = AlignItems::Center;
+                    true
+                }
+                What::Asked => !page.question.is_empty(),
+                What::Answer(i) => {
+                    // As large as a finger under a touch.
+                    next.height = u(if touch { 50. } else { 22. * overlay });
+                    next.min_width = if touch { u(90.) } else { Val::Auto };
+                    next.padding = UiRect::horizontal(u(5. * overlay));
+                    next.margin = UiRect { right: u(if touch { 14. } else { 6. * overlay }), top: u(2.5 * overlay), ..default() };
+                    next.border_radius = BorderRadius::all(u(3. * overlay));
+                    page.popup && i < page.lines.len()
+                }
+                What::AnswerText(_) => true,
+                What::Body => {
+                    next.margin.top = u(if page.title.is_empty() { 0. } else { UNDER_HEADING * small });
+                    !page.body.is_empty()
+                }
                 What::Help => {
-                    let room = page.wide && !page.snug;
+                    let room = page.wide && !page.snug && !tip && !low;
                     // Not 0, which Bevy takes as the text's height.
-                    next.min_height = if room { u(80.) } else { Val::Auto };
-                    room || !page.help.is_empty()
+                    next.min_height = if room { u(HELP_ROOM) } else { Val::Auto };
+                    next.padding = if head > 0. { UiRect::axes(u(PLATE_PAD * small), u(4.)) } else { UiRect::ZERO };
+                    !tip && (room || !page.help.is_empty())
                 }
                 What::Prompt(i) => {
                     // As large as the small touch buttons (touch_controls.rs).
+                    // One row of words, whose size follows from its length.
+                    next.flex_shrink = if touch { 1. } else { 0. };
                     next.min_width = if touch { Val::Vw(10.) } else { Val::Auto };
                     next.min_height = if touch { Val::Vh(14.) } else { Val::Auto };
                     next.padding = UiRect::horizontal(u(if touch { 14. } else { 0. }));
@@ -1132,6 +1394,7 @@ impl Painter<'_, '_> {
                     i < page.prompts.len()
                 }
                 What::PromptText(i) => {
+                    next.flex_shrink = if touch { 1. } else { 0. };
                     next.margin.left = u(if prompts[i].is_empty() { 0. } else { 6. });
                     true
                 }
@@ -1159,31 +1422,58 @@ impl Painter<'_, '_> {
                     found => found.is_some(),
                 },
                 What::Line(i) => {
-                    // The bars stand apart; the chosen one is a little wider.
-                    let out = if chosen_line(i) { -5. } else { 0. };
-                    next.height = u(if entries { ENTRY_PITCH * small } else { 31. });
-                    next.margin = UiRect { left: u(out), right: u(out), bottom: u(2.), top: px(0.) };
-                    next.padding = UiRect::horizontal(u(10. - out));
-                    if entries {
-                        next.margin = UiRect::ZERO;
-                        next.padding = UiRect::ZERO;
-                    }
-                    line(i).is_some()
+                    // The chosen row comes a little forward.
+                    let out = if chosen_line(i) && !entries { -PLATE_OUT * small } else { 0. };
+                    let pitch = pitch(page.lines.len(), rows_room) * small;
+                    next.height = u(if entries { ENTRY_PITCH * small } else { pitch - PLATE_GAP * small });
+                    next.margin = UiRect { left: u(out), right: u(out), bottom: u(if entries { 0. } else { PLATE_GAP * small }), top: px(0.) };
+                    next.column_gap = u(PLATE_GAP * small);
+                    !page.popup && line(i).is_some()
+                }
+                What::Name(_) => {
+                    next.flex_grow = 1.;
+                    next.flex_basis = px(0.);
+                    next.padding = UiRect::horizontal(u(if entries { 0. } else { PLATE_PAD * small }));
+                    next.column_gap = u(4. * small);
+                    next.border_radius = BorderRadius::all(u(3. * small));
+                    true
+                }
+                What::Room(i) => {
+                    let Some(l) = line(i) else { continue };
+                    next.min_width = u(room_of(l.kind) * small);
+                    next.flex_shrink = 0.;
+                    next.padding = UiRect::horizontal(u(pad_of(l.kind) * small));
+                    next.column_gap = u(4. * small);
+                    next.border_radius = BorderRadius::all(u(3. * small));
+                    has_room(l) || !lines[i].is_empty()
                 }
                 What::Note(i) => line(i).is_some_and(|l| !l.note.is_empty()),
                 What::Less(i) | What::More(i) => {
-                    line(i).is_some_and(|l| l.enabled && matches!(l.kind, Kind::Choice | Kind::Slider(_)))
+                    next.width = u(PLATE_ARROW * small);
+                    next.border_radius = BorderRadius::all(u(3. * small));
+                    line(i).is_some_and(|l| matches!(l.kind, Kind::Choice | Kind::Slider(_)))
                 }
-                What::Track(i) => line(i).is_some_and(|l| matches!(l.kind, Kind::Slider(_))),
-                What::Fill(i) => match line(i).map(|l| l.kind) {
-                    Some(Kind::Slider(at)) => {
-                        next.width = percent(at.clamp(0., 1.) * 100.);
-                        true
-                    }
-                    _ => false,
-                },
+                What::Triangle(i, _) => {
+                    (next.width, next.height) = (u(10. * small), u(17. * small));
+                    line(i).is_some_and(|l| l.enabled)
+                }
+                What::Track(i) => slider(i).is_some() || line(i).is_some_and(|l| !l.value.is_empty()) && lines[i].is_empty(),
+                What::Before(i) => {
+                    next.flex_grow = slider(i).unwrap_or(0.);
+                    slider(i).is_some()
+                }
+                What::After(i) => {
+                    next.flex_grow = 1. - slider(i).unwrap_or(0.);
+                    slider(i).is_some()
+                }
                 What::Cell(i) => {
-                    next.min_width = line(i).map_or(Val::Auto, |l| u(cell(l.kind)));
+                    let button = slider(i).is_some();
+                    next.min_width = if button { u(SLIDER_BUTTON * small) } else { Val::Auto };
+                    next.height = if button { percent(86.) } else { Val::Auto };
+                    next.padding = UiRect::horizontal(u(if button { 5. * small } else { 0. }));
+                    next.border = UiRect::all(u(if button { small } else { 0. }));
+                    next.border_radius = BorderRadius::all(u(2. * small));
+                    next.justify_content = if button { JustifyContent::Center } else { JustifyContent::FlexStart };
                     line(i).is_some_and(|l| !l.value.is_empty()) && lines[i].is_empty()
                 }
                 What::Value(_) => true,
@@ -1206,39 +1496,91 @@ impl Painter<'_, '_> {
     }
 }
 
-/// The least width of a value's cell.
-fn cell(kind: Kind) -> f32 {
+/// The room left and right of the letters on a plate.
+const PLATE_PAD: f32 = 10.;
+
+/// The room on the plate under a value; a slider's button goes to its ends.
+fn pad_of(kind: Kind) -> f32 {
+    if matches!(kind, Kind::Slider(_)) { 2. } else { PLATE_PAD }
+}
+
+/// The value of a slider whose button's middle is held `at` a share of its
+/// plate.
+fn slid(at: f32) -> f32 {
+    let button = SLIDER_BUTTON / PLATE_VALUE;
+    ((at - button / 2.) / (1. - button)).clamp(0., 1.)
+}
+
+/// The least width of the plate under a value; without arrows it takes their
+/// room, so that all values begin at one place.
+fn room_of(kind: Kind) -> f32 {
     match kind {
-        Kind::Slider(_) => 72.,
-        Kind::Choice => 206.,
-        _ => 0.,
+        Kind::Slider(_) | Kind::Choice => PLATE_VALUE,
+        _ => PLATE_VALUE + PLATE_ARROW + PLATE_GAP,
     }
 }
 
-/// The room inside a bar, beside a scroll bar.
-pub(crate) fn bar(wide: bool) -> f32 {
-    if wide { 725. } else { 485. }
+/// Whether a line has a plate for its value.
+fn has_room(line: &Line) -> bool {
+    line.kind != Kind::Header && !line.value.is_empty() || matches!(line.kind, Kind::Choice | Kind::Slider(_))
 }
 
-/// The width that a line's texts, arrows and slider need with the label and
-/// the value at `size`; `text` measures a text at a size.
-pub(crate) fn needs(line: &Line, size: f32, text: impl Fn(&str, f32) -> f32) -> f32 {
-    // The arrows, the slider and the gaps.
-    let fixed = match line.kind {
-        Kind::Slider(_) => 2. * 26. + 130. + 4. * 4.,
-        Kind::Choice => 2. * 26. + 3. * 4.,
-        _ => 4.,
+/// From one row to the next: a long page has lower plates, so that they fit
+/// into `room`.
+fn pitch(rows: usize, room: f32) -> f32 {
+    (room / rows.clamp(1, VISIBLE) as f32).min(PLATE_PITCH)
+}
+
+/// The lower edge of a page of `rows`, `small` times its size around the
+/// window's middle: the original's place, or for a long page the middle
+/// between the strips.
+fn plates_end(rows: usize, small: f32) -> f32 {
+    let end = if rows <= 7 {
+        PLATES_END[rows.saturating_sub(4)]
+    } else {
+        357. + (HEADING_BOX + 5. + rows.min(VISIBLE) as f32 * pitch(rows, ROWS_ROOM)) / 2.
     };
-    let note = if line.note.is_empty() { 0. } else { text(line.note, 16.) + 4. };
-    text(&line.label, size) + text(&line.value, size).max(cell(line.kind)) + fixed + note
+    360. + (end - 360.) * small
+}
+
+/// The room of a row.
+pub(crate) fn bar() -> f32 {
+    PLATES
+}
+
+/// The width that a line's plates need with the label and the value at
+/// `size`; `text` measures a text at a size.
+pub(crate) fn needs(line: &Line, size: f32, text: impl Fn(&str, f32) -> f32) -> f32 {
+    let note = if line.note.is_empty() { 0. } else { text(line.note, 15.) + 4. };
+    let name = text(&line.label, size) + note + 2. * PLATE_PAD;
+    if !has_room(line) {
+        return name;
+    }
+    // A slider's button has some way to go, whatever it carries.
+    let more = if matches!(line.kind, Kind::Slider(_)) { 12. + SLIDER_BUTTON } else { 0. };
+    let value = (more + text(&line.value, size) + 2. * pad_of(line.kind)).max(room_of(line.kind));
+    let arrows = if matches!(line.kind, Kind::Choice | Kind::Slider(_)) { 2. * (PLATE_ARROW + PLATE_GAP) } else { 0. };
+    name + PLATE_GAP + value + arrows
 }
 
 /// The size of a plain title: a long one gets smaller, as the metal headings
 /// do, so that it stays within its page's frame.
-fn title_size(title: &str, wide: bool) -> f32 {
+fn title_size(title: &str) -> f32 {
     // The mean letter of the wide face.
     let long = title.chars().count() as f32 * 0.75;
-    (if wide { 756. } else { 516. } / long.max(1.)).min(50.)
+    (PLATES / long.max(1.)).min(50.)
+}
+
+/// The size of the help text in the lower bar: one row, or two of smaller
+/// letters.
+fn tip_size(help: &str, aspect: f32) -> f32 {
+    let room = 720. * aspect * (0.96 - hints_left(aspect)) / overlay_scale(aspect);
+    if help.chars().count() as f32 * 0.53 * 20. <= room { 20. } else { 17. }
+}
+
+/// The size of the overlay's texts on a window of `aspect`, 1 at 16:9.
+fn overlay_scale(aspect: f32) -> f32 {
+    (bar_fit(aspect).strip / bar_fit(16. / 9.).strip).min(1.)
 }
 
 /// The size of a metal menu on a window of `aspect`.
@@ -1258,7 +1600,7 @@ fn hints_left(aspect: f32) -> f32 {
 /// overlay and get smaller with it ([`bar_fit`]); a row that is still too
 /// long, `long` units at full size, is fitted to the window.
 fn hint_scale(long: f32, aspect: f32) -> f32 {
-    let overlay = (bar_fit(aspect).strip / bar_fit(16. / 9.).strip).min(1.);
+    let overlay = overlay_scale(aspect);
     // Right of the strip's own margin, with a little room at the end.
     let room = 720. * aspect * (1. - hints_left(aspect) - 0.02);
     overlay.min(room / long.max(1.)).max(0.5)
@@ -1266,10 +1608,10 @@ fn hint_scale(long: f32, aspect: f32) -> f32 {
 
 /// The size of a line's texts: a long line is smaller, for its bar has room
 /// for one row of letters.
-pub(crate) fn fit(line: &Line, wide: bool) -> f32 {
+pub(crate) fn fit(line: &Line, size: f32) -> f32 {
     // The mean letter of the condensed face.
     let text = |t: &str, size: f32| t.chars().count() as f32 * 0.53 * size;
-    (0..18).map(|i| 23. - 0.5 * i as f32).find(|size| needs(line, *size, text) <= bar(wide)).unwrap_or(13.8)
+    (0..20).map(|i| size - 0.5 * i as f32).find(|size| needs(line, *size, text) <= bar()).unwrap_or(size - 10.)
 }
 
 /// The colour of a line's texts.
@@ -1292,6 +1634,7 @@ pub fn install(app: &mut App, owner: Owner) {
               camera: Query<Entity, With<crate::ViewerCamera>>,
               borders: Option<Res<crate::transition::Borders>>,
               images: Option<ResMut<Assets<Image>>>,
+              mut panels: ResMut<Panels>,
               mut done: Local<bool>| {
             if !*done && let Some(camera) = camera.iter().next() {
                 *done = true;
@@ -1303,8 +1646,14 @@ pub fn install(app: &mut App, owner: Owner) {
                     Owner::Front => 11,
                     Owner::Pause => 10,
                     Owner::Page => 9,
+                    Owner::Popup => 12,
                 };
-                spawn(&mut commands, camera, owner, z, arrow);
+                spawn(&mut commands, camera, owner, z, arrow.clone());
+                // One for all owners, over them and under the touch buttons.
+                if !std::mem::replace(&mut panels.popup, true) {
+                    let z = if borders.is_some() { crate::transition::BARS_Z + 1 } else { 12 };
+                    spawn(&mut commands, camera, Owner::Popup, z, arrow);
+                }
             }
         },
     );
@@ -1395,15 +1744,73 @@ pub(crate) mod tests {
     #[test]
     fn a_long_row_gets_smaller_letters() {
         let row = |label: &str, value: &str| Line { value: value.into(), ..Line::button(label, false) };
-        assert_eq!(fit(&row("Select Car", ""), true), 23.);
+        assert_eq!(fit(&row("Select Car", ""), 20.), 20.);
         let long = row("Test for BMW Team Deutschland", "Euro Touring Car Series, a long name indeed");
-        assert!((13.8..23.).contains(&fit(&long, true)), "{}", fit(&long, true));
-        assert!(fit(&long, false) < fit(&long, true));
+        assert!((12.0..20.).contains(&fit(&long, 20.)), "{}", fit(&long, 20.));
         let choice = Line { kind: Kind::Choice, ..row("HUD top and bottom margin", "Original (9%)") };
-        assert_eq!((fit(&choice, true), needs(&choice, 23., |_, _| 0.)), (23., 270.));
+        assert_eq!((fit(&choice, 20.), needs(&choice, 20., |_, _| 0.)), (20., 328.));
         let slider = Line { kind: Kind::Slider(0.5), ..choice };
-        assert_eq!((fit(&slider, true), needs(&slider, 23., |_, _| 0.)), (23., 270.));
-        assert!(fit(&slider, false) < 23.);
+        assert_eq!((fit(&slider, 20.), needs(&slider, 20., |_, _| 0.)), (20., 328.));
+    }
+
+    /// [M] Force Feedback (four rows), Screen Setup (five) and Advanced (seven)
+    /// at 16:9, Screen Setup at 5:4; a page of twelve stays between the strips.
+    #[test]
+    fn pages_of_plates_stand_where_the_original_has_them() {
+        for (rows, first, last) in [(4, 258., 419.5), (5, 273., 475.), (7, 203., 487.)] {
+            let end = plates_end(rows, 1.);
+            assert!((end - last).abs() < 2. && (end - rows as f32 * PLATE_PITCH - first).abs() < 4., "{rows}: {end}");
+        }
+        let small = metal_scale(1.25);
+        let end = plates_end(5, small);
+        assert!((end - 449.3).abs() < 4. && (end - 5. * PLATE_PITCH * small - 296.).abs() < 4., "{end}");
+        let top = |rows: usize| plates_end(rows, 1.) - rows as f32 * pitch(rows, ROWS_ROOM) - HEADING_BOX - 5.;
+        let bars = bar_fit(16. / 9.);
+        assert!(plates_end(12, 1.) < 720. * (1. - bars.bottom - bars.strip) + 3., "{}", plates_end(12, 1.));
+        assert!(top(12) > 720. * (bars.top + bars.strip) - 3., "{}", top(12));
+        // The value's plate begins 371 + 4 + 20 + 4 from the left.
+        assert!((PLATES - PLATE_VALUE - 2. * (PLATE_ARROW + PLATE_GAP) - PLATE_GAP - 371.).abs() < 5.);
+    }
+
+    /// The original's question: the page stays without a chosen entry, the
+    /// answers are clicked, and the page comes back.
+    #[test]
+    fn a_question_stands_in_the_strip_over_its_page() {
+        #[derive(Resource)]
+        struct Now(Page);
+        let labels = Labels::default();
+        let mut under = page(vec![line(Kind::Button), line(Kind::Button)]);
+        under.lines[1].selected = true;
+        let mut app = App::new();
+        app.init_resource::<Panels>().init_resource::<Got>().insert_resource(Now(under.clone()))
+            .add_systems(Update, |mut pointer: Pointer, mut got: ResMut<Got>| got.0 = pointer.read(Owner::Pause))
+            .add_systems(PostUpdate, |mut painter: Painter, now: Res<Now>| painter.show(Owner::Pause, Some(now.0.clone()), MenuDevice::Keyboard));
+        app.world_mut().spawn((Window::default(), PrimaryWindow));
+        let camera = app.world_mut().spawn_empty().id();
+        for (owner, z) in [(Owner::Pause, 1), (Owner::Popup, 2)] {
+            spawn(&mut app.world_mut().commands(), camera, owner, z, Handle::default());
+        }
+        app.world_mut().flush();
+        app.update();
+        app.world_mut().resource_mut::<Now>().0 = Page::yes_no("Restart".into(), "Sure?".into(), 1, &labels);
+        app.update();
+        app.update();
+        let panels = app.world().resource::<Panels>();
+        assert_eq!(panels.page(Owner::Pause).unwrap().title, "Restart");
+        let below = panels.slots[Owner::Pause as usize].page.as_ref().unwrap();
+        assert!(below.title == "Title" && below.prompts.is_empty() && below.lines.iter().all(|l| !l.selected));
+        let mut roots = app.world_mut().query::<(&Root, &Visibility, &TextLayer)>();
+        assert!(roots.iter(app.world()).all(|(_, v, layer)| *v == Visibility::Inherited && *layer == TextLayer::Pause));
+        let mut pieces = app.world_mut().query::<(Entity, &Piece)>();
+        let no = pieces.iter(app.world()).find(|(_, p)| p.owner == Owner::Popup && p.what == What::Answer(0)).unwrap().0;
+        *app.world_mut().get_mut::<Interaction>(no).unwrap() = Interaction::Pressed;
+        app.update();
+        let got = app.world().resource::<Got>().0;
+        assert_eq!((got.line, got.nav), (Some(0), Nav { select: true, ..default() }));
+        app.world_mut().resource_mut::<Now>().0 = under;
+        app.update();
+        assert_eq!(app.world().resource::<Panels>().page(Owner::Pause).unwrap().title, "Title");
+        assert!(roots.iter(app.world()).all(|(root, v, _)| (*v == Visibility::Hidden) == (root.0 == Owner::Popup)));
     }
 
     #[derive(Resource, Default)]
@@ -1457,6 +1864,10 @@ pub(crate) mod tests {
             pages.push(pc_settings::reset_question(Some(category), 1, &labels));
         }
         pages.extend(crate::pause_menu::tests::every_page(&labels));
+        // The longest question (Quit to Garage after a race).
+        let long = "Are you sure you want to return to the main menu? All current race progress will be lost. \
+                    You can resume the event by returning to GRID World ";
+        pages.push(Page::yes_no("Quit to Garage".into(), long.into(), 1, &labels));
         // The garage's notice under a page of its own art.
         pages.push(Page {
             title: String::new(),
@@ -1485,6 +1896,7 @@ pub(crate) mod tests {
             window.resolution.set_physical_resolution(size.x, size.y);
             app.world_mut().spawn((window, PrimaryWindow));
             spawn(&mut app.world_mut().commands(), camera, Owner::Front, 1, Handle::default());
+            spawn(&mut app.world_mut().commands(), camera, Owner::Popup, 2, Handle::default());
             app.world_mut().flush();
             app.update();
             for page in &pages {
@@ -1494,25 +1906,38 @@ pub(crate) mod tests {
                 let (faults, blocks) = crate::text_layers::tests::text_faults(&mut app, size);
                 assert!(blocks >= 2, "{}: only {blocks} blocks of text at {size}", page.title);
                 all.extend(faults.iter().map(|f| format!("{} at {size}, {device:?}: {f}", page.title)));
-                if device != MenuDevice::Touch {
-                    continue;
-                }
                 let mut prompts = app.world_mut().query::<(&Piece, &ComputedNode, &UiGlobalTransform)>();
+                // A panel out of sight keeps its last layout.
+                let mut roots = app.world_mut().query::<(&Root, &Visibility)>();
+                let seen: Vec<Owner> = roots.iter(app.world()).filter(|(_, v)| **v != Visibility::Hidden).map(|(root, _)| root.0).collect();
+                assert!(!seen.is_empty(), "{}", page.title);
                 let rects = |world: &World, nodes: &mut QueryState<(&Piece, &ComputedNode, &UiGlobalTransform)>, wanted: fn(What) -> bool| {
                     nodes
                         .iter(world)
-                        .filter(|(piece, node, _)| wanted(piece.what) && node.size().min_element() > 0.)
+                        .filter(|(piece, node, _)| seen.contains(&piece.owner) && wanted(piece.what) && node.size().min_element() > 0.)
                         .map(|(_, node, at)| Rect::from_center_size(at.translation, node.size()))
                         .collect::<Vec<_>>()
                 };
-                let texts = rects(app.world(), &mut prompts, |what| matches!(what, What::Body | What::Help));
+                // The bars are nodes over the page, so the window's edge is not
+                // the page's: on a phone long pages had their heading under them.
+                let bars = rects(app.world(), &mut prompts, |what| matches!(what, What::TopBar | What::TopStrip));
+                let below = bars.iter().map(|bar| bar.max.y).fold(0., f32::max);
+                for text in rects(app.world(), &mut prompts, |what| matches!(what, What::Title | What::Question | What::Body | What::Label(_))) {
+                    if text.min.y < below - 3. {
+                        all.push(format!("{} at {size}, {device:?}: under the upper bar {:.0}", page.title, text.min.y - below));
+                    }
+                }
+                if device != MenuDevice::Touch {
+                    continue;
+                }
+                let texts = rects(app.world(), &mut prompts, |what| matches!(what, What::Body | What::Help | What::Tip | What::Asked | What::AnswerText(_)));
                 for button in rects(app.world(), &mut prompts, |what| matches!(what, What::Prompt(_))) {
                     for text in &texts {
                         assert!(text.intersect(button).is_empty(), "{}: {text:?} under {button:?}", page.title);
                     }
                 }
                 for (piece, node, at) in prompts.iter(app.world()) {
-                    if !matches!(piece.what, What::Prompt(_)) || node.size().x == 0. {
+                    if !seen.contains(&piece.owner) || !matches!(piece.what, What::Prompt(_)) || node.size().x == 0. {
                         continue;
                     }
                     let (window, half) = (size.as_vec2(), node.size() / 2.);
@@ -1522,8 +1947,13 @@ pub(crate) mod tests {
                 }
             }
         }
-        all.dedup();
-        assert!(all.is_empty(), "{} faults: {:#?}", all.len(), &all[..all.len().min(40)]);
+        // Each kind once, with one example's size and how often it occurs.
+        let mut kinds: std::collections::BTreeMap<String, (usize, String)> = default();
+        for fault in &all {
+            let (kind, by) = fault.rsplit_once(' ').unwrap();
+            kinds.entry(kind.into()).or_insert((0, by.into())).0 += 1;
+        }
+        assert!(kinds.is_empty(), "{} faults of {} kinds: {:#?}", all.len(), kinds.len(), kinds.iter().take(120).collect::<Vec<_>>());
     }
 
     /// The first page may come before the viewer camera and the panel; the
@@ -1576,7 +2006,7 @@ pub(crate) mod tests {
         app.init_resource::<Assets<Image>>();
         button_art::install(&mut app, std::path::Path::new("missing"));
         let again = |mut painter: Painter| {
-            let shown = painter.panels.0[0].page.clone();
+            let shown = painter.panels.slots[0].page.clone();
             painter.show(Owner::Front, shown, MenuDevice::Keyboard);
         };
         app.world_mut().run_system_once(again).unwrap();
@@ -1651,11 +2081,12 @@ pub(crate) mod tests {
         let mut app = app(page(vec![line(Kind::Slider(0.5)), line(Kind::Button)]));
         let track = piece(&mut app, What::Track(0));
         *app.world_mut().get_mut::<Interaction>(track).unwrap() = Interaction::Pressed;
-        for (x, expected) in [(0.25, 0.75), (-0.5, 0.), (0.9, 1.)] {
+        for (x, expected) in [(0., 0.5), (0.25, slid(0.75)), (-0.5, 0.), (0.9, 1.)] {
             app.world_mut().get_mut::<RelativeCursorPosition>(track).unwrap().normalized = Some(Vec2::new(x, 3.));
             app.update();
             let got = app.world().resource::<Got>().0;
-            assert_eq!((got.line, got.fraction), (Some(0), Some(expected)));
+            assert_eq!(got.line, Some(0));
+            assert!((got.fraction.unwrap() - expected).abs() < 1e-5, "{got:?}");
             assert_eq!(got.nav, Nav::default());
         }
     }

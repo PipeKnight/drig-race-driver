@@ -439,6 +439,7 @@ pub fn hub(row: usize, labels: &Labels) -> Page {
             Prompt::new(Key::Back, labels.get("default_buttontext_back")),
         ],
         wide: true,
+        metal: true,
         ..Default::default()
     }
 }
@@ -621,29 +622,29 @@ mod tests {
             own.unwrap_or(t.chars().count() as f32 * 0.6) * size
         };
         let contexts = [Context::default(), Context { auto_rows: Some(1440), feedback: true, ..Context::default() }];
-        let (mut seen, mut least, mut tight) = (std::collections::BTreeSet::new(), 23f32, 0f32);
+        let (mut seen, mut least, mut tight) = (std::collections::BTreeSet::new(), 20f32, 0f32);
         for (row, context) in rows().flat_map(|r| contexts.map(|c| (r, c))) {
             for up in [false, true] {
                 let mut values = Values::defaults();
                 for _ in 0..60 {
                     let line = row.line(&values, context, &labels, true);
-                    let size = fit(&line, true);
+                    let size = fit(&line, 20.);
                     let width = needs(&line, size, text);
                     if seen.insert((line.label.clone(), line.value.clone(), line.note)) {
                         (least, tight) = (least.min(size), tight.max(width));
-                        if size < 23. || width > 0.95 * bar(true) {
+                        if size < 20. || width > 0.95 * bar() {
                             println!("{width:.0} at {size}: {} | {} | {}", line.label, line.value, line.note);
                         }
                     }
-                    assert!(width <= bar(true), "{width} at {size}: {line:?}");
+                    assert!(width <= bar(), "{width} at {size}: {line:?}");
                     row.step(&mut values, up);
                 }
             }
         }
-        println!("{} rows with values, letters of at least {least}, at most {tight:.0} of {}", seen.len(), bar(true));
-        assert!(seen.len() > 200 && least >= 16., "{} {least}", seen.len());
+        println!("{} rows with values, letters of at least {least}, at most {tight:.0} of {}", seen.len(), bar());
+        assert!(seen.len() > 200 && least >= 14., "{} {least}", seen.len());
         // 5:4, 16:9 and a phone.
-        assert!([5. / 4., 16. / 9., 20. / 9.].iter().all(|aspect| 800. <= 720. * aspect));
+        assert!([5. / 4., 16. / 9., 20. / 9.].iter().all(|aspect| bar() <= 720. * aspect));
     }
 
     /// Row 427: a slider steps to its ends without wrapping, and any place
