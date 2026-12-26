@@ -158,8 +158,8 @@ Free race flow `f_post` in `system/flow.bin`; screens in `system/states.bin` [D]
   - An extra best-lap column, AUTHORED, because the task asks for best laps; the original shows only
     the player's fastest lap, on the stats screen.
   - Time: the winner's race time, then "+gap" to the winner [D 0x4C8280: blank for zero,
-    `+%02u.%02u` below a minute, else `+%02u:%02u.%02u`, truncated hundredths]. A `*` marks estimated times. Cars out show Retired, Wrecked or DNF with their
-    completed laps.
+    `+%02u.%02u` below a minute, else `+%02u:%02u.%02u`, truncated hundredths]. A `*` marks estimated times. Cars out show DNF, as in the
+    original [M]; places have two digits (`01`) [M].
   - The player's row is highlighted.
 - Pills:
   - Continue and Exit (after its confirmation) leave the event. The app has no front end, so it
@@ -169,8 +169,8 @@ Free race flow `f_post` in `system/flow.bin`; screens in `system/states.bin` [D]
     results.
 - Terminal damage: the wreck screen appears after the two 1 s transitions [D], then the delay
   state's wait for the car to rest (at most 2 s) and 1 s more [D, section 6.4], so 3 to 5 s after
-  the damage. The original plays the crash replay before its menu; the port shows the menu at once
-  (AUTHORED).
+  the damage. The crash replay plays before the page, as in the original; the page itself is in
+  "Wreck screen" below §6.4.
   - Restart, after its confirmation.
   - Retire / Finish Test Drive, after its confirmation: the player retires and the app closes.
   - Replay plays the terminal-damage replay (TERMINAL cameras, the ordinary image) from 10 s
@@ -746,8 +746,10 @@ Screens and their glyphs [D, states.bin]:
   `title_1` and `table_title`; `animSpeed` 0.5 [D].
 - The stats screen lists `stat` items (free race: `position`, `fastest_lap`) and plays
   `second_replay_cam="replay_roof1"` behind it [D].
-- Behind the screens [D]: `post_race_increase_blur` blends the post effect to `fepause_final`
-  (effects.xml id 17) over 2.0 s, the same effect as the pause menu (0.3 s there);
+- Behind the screens [D]: the post effect goes to `fepause_final` (effects.xml id 17), the same
+  effect as the pause menu's. The statistics and the results set it at once (`flow.bin`
+  `c_post_stats_increase_blur` and `c_post_results_increase_blur`: state `post_race_blur_instant`);
+  `post_race_increase_blur` takes 2.0 s. The port does the same (`PostRace::board_effect`);
   `results_screen_camera_instant` moves the camera 1000 back and 215 up (`StatePostRaceMoveCamera`,
   `post_race_stats_cam`); the stats screen runs the `stats_funky_camera` (`replay_roof2`, `timeDelay` 4 s,
   `fade_on_time` 3 s): a hidden view of the player car, not a replay (Stats cameras below).
@@ -774,7 +776,6 @@ Blockers for a port [V/D]:
   `frontend/fe_shadersetup.xml` (parameters `DiffuseColour`, `Alpha`, `GlowAmount`, `Scale`,
   `RampMin/Max`). `Osd/dial2.pssg` uses only `osd3d_*`/`osd2d_font`, which `osd.wgsl` implements.
   The port has no `fe3d_*` shader yet (the loading world, F773, waits for the same renderer).
-- `fepause_final` is shared with the pause menu, which the front-end session owns.
 - The post-race cutscene needs an AI RaceOver cruise (above).
 
 Glyph trees [V, dumped with the reader: `GRID_OSD_DUMP=1` on the ignored test
@@ -874,13 +875,8 @@ small), `tracking` for a share, and stood the descender on the box's edge.
 The camera [D/I]: `pause_root` holds the camera `camera=camera1` and its `target=camera1`; the
 package's `Anim!96` flies both between the pause screens (the loader 0x58B380 and update 0x583E10
 of the pause world; 0x5A5630 builds `MovePauseWorldToCamera`, dispatched by 0x4ED780; 0x4DCDF0
-applies the race camera matrix to the helper). [I] The results pose is the first key time from 0
-of that animation's `screen/pause_leaderboards` translation at which the screen lies at the
-target's distance along the view, within 1 % of it: t ≈ 1.667 s (relative error 0.6 %). Its later
-hold (3.333 to 4.667 s, error 0.5 to 1.4 %) brings the screen about 30 % closer, and the art then
-reaches NDC y 1.36 on a 16:10 view with the title clipped at the top edge; the first hold keeps it
-inside (NDC x −0.81 to 0.87, y −0.68 to 0.94). The least-error key (4.667 s) is the fallback when
-no key arrives. Which hold the original shows for the results was not traced. Other three-key
+applies the race camera matrix to the helper). On the results and the drift scoreboard the animation
+stands at the end of `chase_close_back_43`, t = 6.333 s ("The board's size" below). Other three-key
 animations that start at a node's saved translation are read as slides; their middle key is the
 on-screen place.
 
@@ -907,7 +903,7 @@ that ships `dxt3` loads through the same path; before, the bundle failed to read
 
 Checks: `tools/results_window_check.py` runs a 1-lap autopilot race in a real window and saves the
 results screen (`[diagnostics] results_shot = S`, GRID_RESULTS_SHOT).
-`GRID_RESULTS_SHOT_SCREEN=results`, `stats` or `scoreboard` selects the board to capture.
+`GRID_RESULTS_SHOT_SCREEN=results`, `stats`, `scoreboard` or `wreck` selects the board to capture.
 Without it, the timer starts on the first board. Switching or hiding the board resets the
 timer. The screenshot waits for the selected board to be drawn and the fade to clear.
 `results_art_off` (GRID_RESULTS_ART_OFF=1)
@@ -919,8 +915,9 @@ further screen is one more row [D unless marked]:
 - rows `gadget/drift_list_items=N`, header `gadget/drift_list_titles=drift_titles`; [I] seven
   visible rows (row 7 would cover the total: rows 8 apart from y 36, the total at −20);
 - both lists' content objects (`null=online_leaderboard`, `null=event_standings`) carry the list in
-  every race kind; title `title_01` (`drift_scoreboard_screen_title`), `title_00` and
-  `table_title` are not bound;
+  every race kind; title `title_01` (`drift_scoreboard_screen_title`); 0x52E160 binds `title_00` to
+  the driver's name and `table_title` to Race Day or the event's name (`cpodium_h2h_title` in a
+  head to head) [D];
 - the statistics: each `component/drift_cursor_half=ID` or `drift_cursor_total=ID` glyph holds one
   drift statistic by its states.xml item id (`post_race::DRIFT_STATS`: drift_speed, drift_time,
   drift_score, avg_speed, avg_dist, avg_angle, total); `drift_type`/`total` take the label and
@@ -928,11 +925,15 @@ further screen is one more row [D unless marked]:
 - the columns `drift_type` (the view's first table column, the drift type) and `amount`/`drift_amount`
   (the second, the count);
 - the pills: the strip below (F825), as on the results screen.
-The camera follows the board: each screen keeps its own pose (the first key of `Anim!96` at which
-the screen lies at the target's distance, §6.7 above), field of view and clip planes, and the
-render camera takes them when the board changes. The game-data test `drift_scoreboard_lays_out`
-gives the pose t = 1.333 s, a row pitch of −8 and all seven statistics, inside the view (NDC x −0.92
-to 0.97, y −0.78 to 0.83). `tools/results_window_check.py --discipline drift_battle` shoots it.
+- the values: whole speeds and distances with their unit (`mph` and `feet_short`, or `kph` and
+  `meters_short`), the time as `00:00.00`, the angle with one decimal and `angle_in_degrees_unit` [M].
+The camera follows the board: each screen keeps its own pose, field of view and clip planes, and the
+render camera takes them when the board changes. The scoreboard stands at the same key and under the
+same lens as the results ("The board's size" below); until 26 December 2026 the port drew it a third
+too large. The race
+behind it is not dimmed, and it has the bars and a Select hint. The original shows it before the
+results in Drift Battle and alone in Drift GP. `tools/results_window_check.py --discipline
+drift_battle` shoots it.
 
 In and out (F822) [D unless marked]. A front-end animation's `USERDATA` object is an
 `FEANIMDATA` (`defaultFrame`, `firstchild`); its events are `FEEVENT`s chained by `nextevent`
@@ -1129,7 +1130,31 @@ the others (0x82C550).
 - Not ported: +0x1A4 = 30.0 set by the enter (meaning not traced); the ghost-car details and the
   pages of the other stat ids.
 
-Not ported: `fepause_final` behind the screen (the front-end session owns the blur).
+#### Wreck screen
+
+`ScreenTerminalDamage`, glyph `screen/terminal_damage` of `fePersistentDatabase.pssg` (root
+`terminal_damage_root`: `title`, `header`, `subheader`, three `terminal_damage_row`, one pill row).
+`results_art.rs` draws it as `Screen::Wreck`.
+
+- Order [D: flow.bin]: flash, fade, delay, the silent crash replay, then `pause_increase_blur` (0.3 s;
+  `PostRace::wreck_effect`) and the page. Instant Replay takes the effect back, and the page enters
+  again afterwards.
+- The enter function 0x532080 [D] sends `update_lighting_pause`, or `update_lighting_pause_dark` for
+  a track with `use_track_tone_map`, and fills the rows:
+
+  | row | label | value | source |
+  | --- | --- | --- | --- |
+  | `row_1` 0x524270 | `terminal_damage_stats_crash_speed` | whole mph or km/h | 0.95 × the greatest of the car's last ten speeds (0x9B8680) |
+  | `row_2` 0x524330 | `terminal_damage_stats_crash_force` | `%.2fG` | v² × 0.050968397, with v = the impact's strength × +0xD16C × 0.44803 × +0xD22C, held between 0.77 and 1 of that speed |
+  | `row_3` 0x5243D0 | `terminal_damage_stats_damage_percentage` | whole per cent | 0x9C5AA0: the greatest of the six component levels, raised to at least 0.8 for a wrecked car |
+
+  0x5A0000 stores speed and force when the car is wrecked; the port reads both in the first frame of
+  the terminal damage (`Crash::read`).
+- [M] At 2560x1440 the board stands 4 x 52.276 units away (keys 0 and 1.333 s of `Anim!96`) under
+  the race's 52 degrees, uncut (52.1 measured). While a question is open the pills stay, all dark.
+- [I] The port uses the light of zone `default` for every track.
+- AUTHORED: a mouse or a finger selects a pill directly, on this page and on the boards
+  (`results_art::point_pills`).
 
 #### Finish replay and Results
 
@@ -1265,15 +1290,30 @@ zero duration). Compare
 static background landmarks before changing the world lens, and validate
 the overlay, art and postprocess changes separately.
 
-**The board's size** (25 December 2026). The art's authored 42.65 degrees is not the lens on
-screen. [M] At 1280x1024 the board has a focal length of 0.991 window heights, at 2560x1440 of
-1.13. Both follow from one rule: the overlay's whole view at 5:4, and a wider window cuts its top and
-bottom as it cuts the bars (`transition::bar_fit`). `results_art::results_focal` applies it to the
-Results screen at every shape. The drift scoreboard and the statistics keep their old lens until they
-are compared with a picture of the original. In the 2560x1440 picture the race behind the board is
-not visibly dimmed, so the port's uniform dim is gone there; the postprocess that the original
-requests is not ported on this screen [I]. The bars, strips and the Continue hint around the board
-are the shared panel's, as on every other page (`post_race::present_page`).
+**The board's size** (26 December 2026). Three things place the results and the drift scoreboard:
+
+- The key. After a race the camera state 0x537170 plays `chase_close_back` (from 14:9) or
+  `chase_close_back_43` in `Anim!96` [D]. [M] In the original's pictures both boards stand at the end
+  of the `_43` clip, 6.333 s, at 1280x1024 and also at 2560x1440: the results at x -30, y 13.375,
+  z -61.695, the scoreboard at x -29.48, y 13.375, z -62.695. At 2560x1440 this gives the results' step
+  to the left (0.0099 window heights measured, 0.0099 computed), the scoreboard's step up (0.0024 and
+  0.0023) and the ratio of the two sizes (0.983 and 0.984). Why the wide window takes the `_43` clip
+  was not traced.
+- The lens. 0x4EDA90 keeps the race camera's lens [D], 52 degrees for the chase view, not the art's
+  42.65. [M] 1.026 window heights at 1280x1024 and 1.178 at 2560x1440 (1.025 and 1.172 computed): a
+  window wider than 14:9 cuts the picture's top and bottom as it cuts the bars
+  (`transition::bar_fit`, `results_art::after_race_focal`).
+- The pile. Title, table and pills are one `stacker_top=button_stack` in `anchor_y=anchor`.
+  GlyphAnchorY (factory 0x4C1460, vtable 0xCBD148, factor (0, -0.5, 0); load 0x4A6ED0, update 0x480C00)
+  keeps the pile's middle where the file has it, and the stacker (0x498DF0) closes the place of the
+  hidden `text=title_0` [D]. So the pile stands 1.2 units higher than authored, and each row under
+  twelve lowers title and table by half a row and lifts the pills by half a row
+  (`results_art::pile_lift`). [M] -1.06 and 2.74 units for 12 and 8 rows, -1.2 and 2.8 computed.
+
+The statistics keep their old key and lens until they are compared with a picture of the original.
+The race behind the boards is not dimmed; it has the pause effect (`PostRace::board_effect`). The
+bars, strips and the Continue hint around the board are the shared panel's, as on every other page
+(`post_race::present_page`).
 
 **Driver labels and flags** (F1080).
 The native row fill `0x54D270` gets the driver label via `0x4DF740`, which

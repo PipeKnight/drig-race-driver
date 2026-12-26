@@ -1362,9 +1362,12 @@ fn restart_veil(share: f32) -> f32 {
     1. - k.powf(2.2)
 }
 
-/// How far the pause effect is in (0 = race, 1 = paused) after `dt` seconds.
-fn pause_share(share: f32, open: bool, dt: f32) -> f32 {
-    if open {
+/// How far the pause effect is in (0 = race, 1 = paused) after `dt` seconds;
+/// behind a post-race board it is there at once.
+pub(crate) fn pause_share(share: f32, open: bool, board: bool, dt: f32) -> f32 {
+    if board {
+        1.
+    } else if open {
         (share + dt / PAUSE_IN).min(1.)
     } else {
         (share - dt / PAUSE_OUT).max(0.)
@@ -1377,12 +1380,16 @@ struct RaceBloom(f32);
 
 fn pause_bloom(
     menu: Res<PauseMenu>,
+    (post, replay): (Option<Res<crate::post_race::PostRace>>, Option<Res<crate::replay::Replay>>),
     time: Res<Time<Real>>,
     mut share: Local<f32>,
     mut commands: Commands,
     mut cameras: Query<(Entity, &mut bevy::post_process::bloom::Bloom, Option<&RaceBloom>)>,
 ) {
-    let next = pause_share(*share, menu.open, time.delta_secs());
+    let post = post.filter(|_| !replay.is_some_and(|replay| replay.owns_input()));
+    let board = post.as_ref().is_some_and(|post| post.board_effect());
+    let open = menu.open || post.is_some_and(|post| post.wreck_effect());
+    let next = pause_share(*share, open, board, time.delta_secs());
     if next == *share && next == 0. {
         return;
     }
@@ -1778,11 +1785,12 @@ pub(crate) mod tests {
     fn the_pause_effect_fades_in_and_out() {
         let mut s = 0.;
         for _ in 0..3 {
-            s = pause_share(s, true, 0.1);
+            s = pause_share(s, true, false, 0.1);
         }
         assert!((s - 1.).abs() < 1e-5);
-        assert!((pause_share(1., false, 0.145) - 0.5).abs() < 1e-5);
-        assert_eq!(pause_share(0.2, false, 1.), 0.);
+        assert!((pause_share(1., false, false, 0.145) - 0.5).abs() < 1e-5);
+        assert_eq!(pause_share(0., false, true, 0.01), 1., "a post-race board has it at once");
+        assert_eq!(pause_share(0.2, false, false, 1.), 0.);
     }
 
     /// The system on a race camera: the bloom drops to 0.4 of the race's

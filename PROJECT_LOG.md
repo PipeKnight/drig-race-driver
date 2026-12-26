@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1872](log/F1872.md) | 2026-12-26 | Drift boards and the wreck page stand as in the original, with its pause effect behind the results |
 | [F1871](log/F1871.md) | 2026-12-26 | A dragging bumper no longer knocks, and failing parts are heard |
 | [F1870](log/F1870.md) | 2026-12-26 | The radiator's steam is a faint haze by day, as in the original |
 | [F1869](log/F1869.md) | 2026-12-26 | The career guide's voice: rules, play counts and save (part 1) |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1815](log/F1815.md) | 2026-12-25 | Rivals' tyre smoke at the start matches the original; staged mistakes triple it |
 | [F1814](log/F1814.md) | 2026-12-25 | Rivals run wide as often as in the original; the rise since v0.1.3 is side-by-side driving |
 | [F1813](log/F1813.md) | 2026-12-25 | Broken props and bodies under lost parts keep their colour |
-| [F1812](log/F1812.md) | 2026-12-25 | The phone's freezes came from the road's contact shadows: uniform buffer |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

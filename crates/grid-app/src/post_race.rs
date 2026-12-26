@@ -571,6 +571,7 @@ pub struct PostRace {
     /// The simulation tick of the terminal damage (the original stores the
     /// crash time in P+0xA18 from 0x59D870), the terminal replay's anchor.
     pub wreck_tick: Option<u64>,
+    crash: Crash,
     /// Seconds since the wrecked car came to rest (or the rest wait gave up).
     wreck_rest: Option<f32>,
     /// The wreck screen just opened: [`update`] plays the crash replay first.
@@ -616,6 +617,7 @@ impl PostRace {
             answer: 1,
             wreck_timer: 0.,
             wreck_tick: None,
+            crash: Crash::default(),
             wreck_rest: None,
             crash_replay: false,
             wreck_restarts: 0,
@@ -632,6 +634,24 @@ impl PostRace {
     /// The post-race screens own the input (no pause menu).
     pub fn active(&self) -> bool {
         self.stage != Stage::Hidden
+    }
+
+    /// A board or its question stands over the race: the statistics and the
+    /// results set the pause effect at once (flow.bin
+    /// `c_post_stats_increase_blur` and `c_post_results_increase_blur`, state
+    /// `post_race_blur_instant`) [D], and nothing between them takes it back.
+    pub(crate) fn board_effect(&self) -> bool {
+        matches!(
+            self.stage,
+            Stage::Stats | Stage::Scoreboard | Stage::Results | Stage::Confirm(_, Return::Results | Return::Scoreboard)
+        )
+    }
+
+    /// The wreck page or its question: the pause effect comes in over its
+    /// 0.3 s (flow.bin `c_ingame_game_terminal_damage_copy_pps` →
+    /// `pause_increase_blur`) [D].
+    pub(crate) fn wreck_effect(&self) -> bool {
+        matches!(self.stage, Stage::Wreck | Stage::Confirm(_, Return::Wreck))
     }
 
     pub(crate) fn shows_results(&self) -> bool {
@@ -1117,7 +1137,7 @@ fn wreck_slow_motion(
 pub fn update(
     mut post: ResMut<PostRace>,
     mut driving: ResMut<crate::Driving>,
-    (mut actions, mut pointer): (ResMut<Actions>, Pointer),
+    (mut actions, mut pointer, pointed_pill): (ResMut<Actions>, Pointer, Option<Res<crate::results_art::PointedPill>>),
     mut shifts: ResMut<ShiftQueue>,
     mut trial: Option<ResMut<crate::time_trial::Trial>>,
     (time, mut leave): (Option<Res<Time<Real>>>, crate::transition::Leave),
@@ -1130,7 +1150,10 @@ pub fn update(
     mut waited: Local<f32>,
     cine: Option<Res<crate::cine::Cine>>,
 ) {
-    let pointed = pointer.read(Owner::Page);
+    let mut pointed = pointer.read(Owner::Page);
+    if let Some(pill) = pointed_pill.filter(|pill| pill.0.line.is_some() && !matches!(post.stage, Stage::Confirm(..))) {
+        pointed = pill.0;
+    }
     // A staged crash must run to the end of its shot. The terminal-damage
     // fade, automatic replay and wreck menu would obscure or pause it.
     if cine.as_ref().is_some_and(|c| c.staged()) {
@@ -1236,6 +1259,7 @@ pub fn update(
         post.wreck_tick = None;
     } else if post.wreck_tick.is_none() {
         post.wreck_tick = Some(driving.runtime.ticks);
+        post.crash = Crash::read(&driving.runtime.state.car.owner.vehicle);
     }
     let before = post.stage;
     let rest = at_rest(driving.runtime.velocity(), driving.runtime.angular_velocity());
@@ -1551,15 +1575,10 @@ fn time_text(row: &Row, l: &dyn Fn(&'static str) -> String) -> String {
         // (0x4C8200 -> 0x908860 [D], the Le Mans results' format).
         Cell::Total(t) => format!("{}{est}", grid_tools::race::format_lemans_time(t)),
         Cell::Gap(g) => format!("{}{est}", results_gap(g)),
-        Cell::Out(why, laps) => {
-            let word = match why {
-                Out::Retired => l("RETIRED"),
-                Out::Wrecked => l("net_race_results_terminal_damage"),
-                Out::Stopped => "DNF".into(),
-                Out::Disqualified => l("net_race_results_disqualified"),
-            };
-            format!("{word} ({laps})")
-        }
+        // [M] The original's results have DNF for a driver who retired [I: and
+        // for every other way to stop].
+        Cell::Out(Out::Disqualified, _) => l("net_race_results_disqualified"),
+        Cell::Out(..) => l("net_lobby_status_dnf"),
         Cell::Running => "--".into(),
     }
 }
@@ -1786,6 +1805,44 @@ pub struct View {
     pub(crate) scoreboard_headings: Option<[String; 2]>,
     /// The stats screen's page, drawn by the front-end art.
     pub stat: Option<StatPage>,
+    /// The wreck page: header, subheader, then label and value of the three
+    /// rows.
+    pub(crate) wreck: Option<[String; 8]>,
+}
+
+/// What the wreck page tells of the crash, stored when the car is wrecked
+/// (0x5A0000) [D].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Crash {
+    /// `terminal_damage_speed` in m/s: 0.95 of the greatest of the car's last
+    /// ten speeds (0x9B8680).
+    speed: f32,
+    /// `terminal_damage_force` in g.
+    force: f32,
+}
+
+impl Crash {
+    fn read(vehicle: &[u32]) -> Self {
+        let f = |o: usize| f32::from_bits(vehicle[o / 4]);
+        let speed = (0..10).map(|i| f(0x2b8 + 4 * i)).fold(f32::MIN, f32::max);
+        // The speed the impact took: its strength in the body's units, at
+        // least 0.77 of the speed and at most all of it; then v² / 2g over
+        // one metre (0.050968397).
+        let lost = (f(0xd16c) * 0.44803 * f(0xd22c) * f(0xc754)).max(speed * 0.77).min(speed);
+        Self { speed: speed * 0.95, force: lost * lost * 0.050_968_397 }
+    }
+}
+
+/// The share of `Total Damage` (0x9C5AA0): the greatest of the six component
+/// levels; a wrecked car's is raised to 0.8 or more [D].
+fn wreck_damage(vehicle: &[u32]) -> f32 {
+    let mut level = (0..6).map(|i| f32::from_bits(vehicle[(0xcdf0 + 4 * i) / 4])).fold(f32::MIN, f32::max);
+    if vehicle[0xd234 / 4] != 7 {
+        while level < 0.8 {
+            level = (level + 0.01) * 1.1;
+        }
+    }
+    level
 }
 
 /// The seconds each stats page shows: the nested event of `per_set_pause`
@@ -1903,17 +1960,12 @@ impl PostRace {
             Stage::Confirm(confirm, _) => {
                 let (title, question) = confirm.strings(self.variant);
                 // The board stays under its question, as in the original.
-                let over = matches!(self.stage, Stage::Confirm(_, Return::Results | Return::Scoreboard));
+                let over = matches!(self.stage, Stage::Confirm(..));
                 let page = Page::yes_no(l(title), l(question), self.answer, labels);
                 Some(Page { over: over.then_some(crate::text_layers::TextLayer::Results), ..page })
             }
             Stage::Wreck => {
-                let (title, text) = match self.variant {
-                    Variant::FreeRace => ("terminal_damage_screen_title", "terminal_damage_screen_info_box_subheader"),
-                    Variant::TestDrive => {
-                        ("terminal_damage_test_drive_screen_title", "terminal_damage_screen_subheader_test_drive")
-                    }
-                };
+                let (title, text) = self.wreck_strings();
                 let question = format!("{}\n{}", l("terminal_damage_screen_info_box_header"), l(text));
                 let pills = self.wreck_pills().iter().map(|(_, id)| l(id));
                 let mut page = Page::question(l(title), question, pills, self.cursor, labels);
@@ -1927,11 +1979,45 @@ impl PostRace {
         }
     }
 
-    /// The pointer stands on line `line` of [`Self::page`].
+    /// The wreck page as the front-end art draws it (0x532080): the title,
+    /// the two headings of the glyph and the rows "%d %s", "%.2fG" and "%d%%"
+    /// [D].
+    fn wreck_view(&self, labels: &Labels, damage: f32, imperial: bool) -> View {
+        let l = |id: &'static str| labels.get(id).to_owned();
+        let (title, text) = self.wreck_strings();
+        let (factor, unit) = if imperial { (2.236_936_3, "mph") } else { (3.6, "kph") };
+        let Crash { speed, force } = self.crash;
+        View {
+            title: l(title),
+            wreck: Some([
+                l("terminal_damage_screen_info_box_header"),
+                l(text),
+                l("terminal_damage_stats_crash_speed"),
+                format!("{} {}", (speed * factor + 0.5) as i32, l(unit)),
+                l("terminal_damage_stats_crash_force"),
+                format!("{force:.2}G"),
+                l("terminal_damage_stats_damage_percentage"),
+                format!("{}%", (damage * 100.) as i32),
+            ]),
+            buttons: self.wreck_pills().iter().map(|(_, id)| l(id)).collect(),
+            button: self.cursor,
+            ..View::default()
+        }
+    }
+
+    /// The wreck page's title and text.
+    fn wreck_strings(&self) -> (&'static str, &'static str) {
+        match self.variant {
+            Variant::FreeRace => ("terminal_damage_screen_title", "terminal_damage_screen_info_box_subheader"),
+            Variant::TestDrive => ("terminal_damage_test_drive_screen_title", "terminal_damage_screen_subheader_test_drive"),
+        }
+    }
+
+    /// The pointer stands on line `line` of [`Self::page`], or on that pill.
     fn point(&mut self, line: usize) {
         let place = match self.stage {
             Stage::Confirm(..) => &mut self.answer,
-            Stage::Wreck => &mut self.cursor,
+            Stage::Wreck | Stage::Results | Stage::Scoreboard => &mut self.cursor,
             _ => return,
         };
         if *place != line {
@@ -1990,23 +2076,25 @@ impl PostRace {
             }
             Stage::Scoreboard => {
                 view.title = l("drift_scoreboard_screen_title");
-                if self.results_mode == ResultsMode::RaceDayDrift {
-                    view.scoreboard_headings = Some([self.player_name.clone().unwrap_or_else(|| l("default_player_name")), l("free_race_menu_screen_title")]);
-                }
+                // 0x52E160 [D]: the driver, and Race Day or the career event.
+                // The career hands no event name to this screen yet.
+                let event = if matches!(self.results_mode, ResultsMode::Career { .. }) { String::new() } else { l("free_race_menu_screen_title") };
+                view.scoreboard_headings = Some([self.player_name.clone().unwrap_or_else(|| l("default_player_name")), event]);
                 if let Some(b) = board {
+                    // [M] "0 mph", "0 ft", "00:00.00" and "0.0" with the degree sign.
+                    let speed = |mph: f32| if b.imperial { format!("{mph:.0} {}", l("mph")) } else { format!("{:.0} {}", mph * 1.609_344, l("kph")) };
+                    let distance = if b.imperial { format!("{:.0} {}", b.average_distance / 0.3048, l("feet_short")) } else { format!("{:.0} {}", b.average_distance, l("meters_short")) };
+                    let time = (b.longest.max(0.) * 100.).round() as u32;
                     view.stats = [
-                        (l("drift_scoreboard_fastest_speed"), format!("{:.0} mph", b.fastest)),
-                        (l("drift_scoreboard_longest_drift_time"), format!("{:.2} s", b.longest)),
+                        (l("drift_scoreboard_fastest_speed"), speed(b.fastest)),
+                        (l("drift_scoreboard_longest_drift_time"), format!("{:02}:{:02}.{:02}", time / 6000, time / 100 % 60, time % 100)),
                         (
                             l("drift_scoreboard_largest_combo_score"),
                             crate::drift_event::grouped(b.best_combo as i64),
                         ),
-                        (l("drift_scoreboard_average_speed"), format!("{:.0} mph", b.average_speed)),
-                        (
-                            l("drift_scoreboard_average_distance"),
-                            format!("{:.0} m", b.average_distance),
-                        ),
-                        (l("drift_scoreboard_average_angle"), format!("{:.0}°", b.average_angle)),
+                        (l("drift_scoreboard_average_speed"), speed(b.average_speed)),
+                        (l("drift_scoreboard_average_distance"), distance),
+                        (l("drift_scoreboard_average_angle"), format!("{:.1}{}", b.average_angle, l("angle_in_degrees_unit"))),
                         (l("drift_scoreboard_total_score"), crate::drift_event::grouped(b.total)),
                     ]
                     .into_iter()
@@ -2117,10 +2205,14 @@ impl PostRace {
                         view.touge_gaps.push(gap);
                     }
                     view.table.push([
-                        // 0x541990 writes a leg's place with `%02d` [D].
-                        if touge_leg { format!("{:02}", row.position) } else { row.position.to_string() },
+                        // Two digits everywhere: 0x541990 writes a leg's place
+                        // with `%02d` [D], and so do the original's pictures of
+                        // race and drift results [M].
+                        format!("{:02}", row.position),
                         row.name.clone(),
                         match row.score {
+                            // [M] A retired driver has DNF in the score column.
+                            Some(_) if matches!(row.time, Cell::Out(..)) => time_text(row, &l),
                             Some(score) => crate::drift_event::grouped(score),
                             None if touge_leg => leg_time.map_or_else(
                                 || l("net_lobby_status_dnf"),
@@ -2190,6 +2282,8 @@ type Events<'w> = (
     Option<Res<'w, crate::le_mans_event::LeMansEvent>>,
     Option<Res<'w, RacePoints>>,
     Option<Res<'w, DriverRoster>>,
+    Option<Res<'w, crate::pause_menu::PauseMenu>>,
+    Option<Res<'w, crate::replay::Replay>>,
 );
 
 fn present_page(
@@ -2197,12 +2291,17 @@ fn present_page(
     replay: Option<Res<crate::replay::Replay>>,
     labels: Res<Labels>,
     actions: Option<Res<Actions>>,
+    ready: Option<Res<crate::results_art::Ready>>,
     mut painter: Painter,
 ) {
+    // The art draws the wreck page once it is loaded.
+    let art = ready.is_some_and(|ready| ready.0);
     // The bars, strips and button hint around the board [M]; the statistics
     // before it have a hint text of their own [D].
     let hint = match post.stage {
         Stage::Results => Some("default_buttontext_continue"),
+        Stage::Scoreboard => Some("default_buttontext_select"),
+        Stage::Wreck if art => Some("default_buttontext_select"),
         Stage::Stats => Some("post_race_stats_buttontext_continue"),
         _ => None,
     }
@@ -2213,7 +2312,7 @@ fn present_page(
         over: Some(crate::text_layers::TextLayer::Results),
         ..Page::default()
     };
-    let page = post.page(&labels).or_else(|| hint.map(frame));
+    let page = post.page(&labels).filter(|_| !(art && post.stage == Stage::Wreck)).or_else(|| hint.map(frame));
     painter.show(Owner::Page, page, actions.map(|a| a.menu_device()).unwrap_or_default());
 }
 
@@ -2222,7 +2321,7 @@ fn present(
     post: Res<PostRace>,
     labels: Res<Labels>,
     driving: Res<crate::Driving>,
-    (trial, drift, touge, classes, le_mans, points, roster): Events,
+    (trial, drift, touge, classes, le_mans, points, roster, menu, replay): Events,
     mut panel: Query<&mut Visibility, With<Panel>>,
     mut boxes: Query<(&mut BackgroundColor, &mut Node, Has<Panel>), (Or<(With<Panel>, With<Inner>)>, Without<Part>)>,
     mut parts: Query<(&Part, &mut Text, &mut TextColor, &mut Node)>,
@@ -2243,24 +2342,47 @@ fn present(
     let results = post.stage == Stage::Results;
     let scoreboard = post.stage == Stage::Scoreboard;
     let stats = post.stage == Stage::Stats;
-    let art_stage = results || scoreboard || stats;
-    // Under its question the board stays, without its buttons.
-    if matches!(post.stage, Stage::Confirm(_, Return::Results | Return::Scoreboard))
-        && let Some(board) = art.as_mut().filter(|a| a.board.as_ref().is_some_and(|b| !b.view.buttons.is_empty()))
+    // The wreck page comes in anew after each crash replay.
+    let wreck = post.stage == Stage::Wreck && !replay.is_some_and(|replay| replay.owns_input());
+    let art_stage = results || scoreboard || stats || wreck;
+    // Under its question the board stays: the results without their buttons,
+    // the wreck page with all of them dark [M].
+    let asked = matches!(post.stage, Stage::Confirm(..));
+    if asked
+        && let Some(board) = art.as_mut().filter(|a| {
+            a.board.as_ref().is_some_and(|b| !b.view.buttons.is_empty() && b.view.button != usize::MAX)
+        })
     {
-        board.board.as_mut().unwrap().view.buttons.clear();
+        let view = &mut board.board.as_mut().unwrap().view;
+        if view.wreck.is_some() {
+            view.button = usize::MAX;
+        } else {
+            view.buttons.clear();
+        }
     }
-    let asked = matches!(post.stage, Stage::Confirm(_, Return::Results | Return::Scoreboard));
     if !art_stage && !asked
         && let Some(art) = art.as_mut().filter(|a| a.board.is_some())
     {
         art.board = None;
     }
+    let imperial = menu.is_some_and(|menu| menu.values.mph);
+    if wreck && let Some(art) = art.as_mut() {
+        let view = post.wreck_view(&labels, wreck_damage(&driving.runtime.state.car.owner.vehicle), imperial);
+        let board = Some(crate::results_art::Board {
+            view,
+            drift: false,
+            fourth: crate::results_art::Fourth::Team,
+            screen: crate::results_art::Screen::Wreck,
+        });
+        if art.board != board {
+            art.board = board;
+        }
+    }
     if !visible {
         *shown = None;
         return;
     }
-    let board = drift.as_ref().and_then(|d| d.board());
+    let board = drift.as_ref().and_then(|d| d.board()).map(|board| crate::drift_event::Board { imperial, ..board });
     let mut rows = if results && post.shows_touge_legs() && let Some(touge) = touge.as_deref() {
         touge.leg_results(table(&driving, trial.as_deref()))
     } else if stats && post.shows_touge_legs() && let Some(touge) = touge.as_deref() {
@@ -2783,6 +2905,7 @@ mod tests {
             average_speed: 60.,
             average_distance: 80.,
             average_angle: 33.,
+            imperial: true,
             ratings: vec![("osd_drift".into(), 2, 300.), ("osd_great_drift".into(), 1, 2000.)],
         };
         let view = post.view_with(&[], &Labels::default(), Some(&board));
@@ -2790,6 +2913,11 @@ mod tests {
         assert!(view.body.ends_with("drift_scoreboard_total_score: 12,345"), "{}", view.body);
         assert_eq!(view.table.len(), 3);
         assert_eq!(view.table[2][..3], ["osd_great_drift", "1", "2,000"]);
+        let values = |view: &View| view.stats.iter().map(|[_, value]| value.clone()).collect::<Vec<_>>();
+        assert_eq!(values(&view)[..6], ["71 mph", "00:04.50", "9,000", "60 mph", "262 feet_short", "33.0angle_in_degrees_unit"]);
+        let metric = crate::drift_event::Board { imperial: false, longest: 65.257, ..board.clone() };
+        let metric = values(&post.view_with(&[], &Labels::default(), Some(&metric)));
+        assert_eq!([&metric[0], &metric[1], &metric[4]], ["114 kph", "01:05.26", "80 meters_short"]);
         post.stage = Stage::Stats;
         let view = post.view_with(&[], &Labels::default(), Some(&board));
         assert_eq!(view.title, "post_race_stats_drift_total_title");
@@ -2850,6 +2978,39 @@ mod tests {
         post.step(press(|n| n.down = true));
         assert_eq!(post.step(press(|n| n.select = true)), Some(Command::TerminalReplay));
         assert_eq!(post.stage, Stage::Wreck);
+    }
+
+    #[test]
+    fn the_wreck_page_tells_the_crash() {
+        let mut vehicle = vec![0u32; 0xd238 / 4];
+        let mut set = |at: usize, value: f32| vehicle[at / 4] = value.to_bits();
+        // A wall at 40 m/s: the last ten speeds still hold it.
+        for i in 0..10 {
+            set(0x2b8 + 4 * i, 4. * (i + 1) as f32);
+        }
+        for i in 0..6 {
+            set(0xcdf0 + 4 * i, 0.1 * i as f32);
+        }
+        vehicle[0xd234 / 4] = 7;
+        assert_eq!(wreck_damage(&vehicle), 0.5);
+        vehicle[0xd234 / 4] = 5;
+        assert!((0.8..0.9).contains(&wreck_damage(&vehicle)));
+        // A weak strength counts as 0.77 of the speed, a strong one as all.
+        let crash = Crash::read(&vehicle);
+        assert!((crash.speed - 38.).abs() < 1e-4 && (crash.force - 30.8 * 30.8 * 0.050_968_397).abs() < 1e-3);
+        vehicle[0xd16c / 4] = 100_f32.to_bits();
+        vehicle[0xd22c / 4] = 1_f32.to_bits();
+        vehicle[0xc754 / 4] = 10_f32.to_bits();
+        assert!((Crash::read(&vehicle).force - 1600. * 0.050_968_397).abs() < 1e-3);
+        let mut post = PostRace::new(Variant::FreeRace);
+        post.stage = Stage::Wreck;
+        post.crash = Crash::read(&vehicle);
+        let texts = |imperial| post.wreck_view(&Labels::default(), 0.857, imperial).wreck.unwrap();
+        let (mph, metric) = (texts(true), texts(false));
+        assert!(mph[3].starts_with("85 ") && metric[3].starts_with("137 "), "{mph:?} {metric:?}");
+        assert_eq!((mph[5].as_str(), mph[7].as_str()), ("81.55G", "85%"));
+        assert_eq!(post.wreck_view(&Labels::default(), 0.8, true).buttons.len(), 3);
+        assert!(post.wreck_effect() && !post.board_effect());
     }
 
     #[test]

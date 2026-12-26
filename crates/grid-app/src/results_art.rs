@@ -64,10 +64,13 @@ pub enum Screen {
     /// `screen/post_race_stats`: the statistics after the finish, one page
     /// at a time (`ScreenPostRaceStats`, docs/RACE_HUD.md "Stats screen").
     Stats,
+    /// `screen/terminal_damage`: the wrecked car's page (`ScreenTerminalDamage`,
+    /// docs/RACE_HUD.md "Wreck screen").
+    Wreck,
 }
 
 /// Every screen, in the order of [`DEFS`].
-const SCREENS: [Screen; 3] = [Screen::Results, Screen::DriftScoreboard, Screen::Stats];
+const SCREENS: [Screen; 4] = [Screen::Results, Screen::DriftScoreboard, Screen::Stats, Screen::Wreck];
 
 impl Screen {
     fn def(self) -> &'static Def {
@@ -81,8 +84,8 @@ struct Def {
     /// The screen node.
     screen: &'static str,
     /// The event of the pose animation that sets the screen's camera: the
-    /// pose is the frame it leaves the animation at; empty for the first
-    /// frame at which the screen has arrived ([`pose`]).
+    /// pose is the frame it leaves the animation at; empty for a screen that
+    /// the caller places.
     camera_event: &'static str,
     /// The row glyphs' name up to the row number (`{rows}0` is the first);
     /// empty for a screen without rows.
@@ -124,14 +127,24 @@ enum Lighting {
     Enter(&'static str),
 }
 
-const DEFS: [Def; 3] = [
+/// Where `Anim!96` stands on the results and the drift scoreboard: at the end
+/// of the clip that the camera state after a race plays (0x537170 [D]), in
+/// every window shape. [M] At 1280x1024 and 2560x1440 both boards' size and
+/// place follow from this key (6.333 s) and the race's lens, to half a
+/// percent; no other key gives the results' step to the left at 16:9 (x -30
+/// instead of -29.48). `results_cam` itself moves no key [D].
+const AFTER_RACE_CAMERA: &str = "chase_close_back_43";
+
+/// Rows of a full results table: 0x54E010 sizes the list to twelve [D].
+const FULL_TABLE: usize = 12;
+
+const DEFS: [Def; 4] = [
     Def {
         screen: "screen/pause_leaderboards=leaderboards",
-        camera_event: "",
+        camera_event: AFTER_RACE_CAMERA,
         rows: "gadget/list_items=",
         header: "gadget/list_titles=titles",
-        // [I] The list's frame holds twelve.
-        visible: 12,
+        visible: FULL_TABLE,
         content: &[
             ("null=race_results", Variant::Race),
             ("null=drift_results", Variant::Drift),
@@ -151,7 +164,7 @@ const DEFS: [Def; 3] = [
     },
     Def {
         screen: "screen/drift_scoreboard=drift_scoreboard",
-        camera_event: "",
+        camera_event: AFTER_RACE_CAMERA,
         rows: "gadget/drift_list_items=",
         header: "gadget/drift_list_titles=drift_titles",
         // [I] Row 7 would cover the total (rows 8 apart from y 36, the
@@ -186,7 +199,28 @@ const DEFS: [Def; 3] = [
         play: SCREEN_PLAY,
         settled: &[],
     },
+    Def {
+        screen: "screen/terminal_damage=terminal_damage",
+        // The enter function 0x532080 sends no camera event [D]. [M] The board
+        // stands 4 x 52.276 away at 2560x1440: key 0, and 1.333 as well.
+        camera_event: "pausereset",
+        rows: "",
+        header: "",
+        visible: 0,
+        content: &[],
+        title: &["title"],
+        body: &[],
+        hidden: &[],
+        // 0x532080 [D].
+        lighting: Lighting::Event("update_lighting_pause"),
+        play: SCREEN_PLAY,
+        settled: &[],
+    },
 ];
+
+/// The rows of the wreck page: 0x524270, 0x524330 and 0x5243D0 fill
+/// `row_1`, `row_2` and `row_3` [D].
+const WRECK_ROW: &str = "component/terminal_damage_row=row_";
 
 /// A page of the career loading screen, in the original's order
 /// (docs/FRONT_END_FLOW.md "Loading standings extras").
@@ -410,6 +444,96 @@ pub struct Shown {
     pub board: Option<Board>,
 }
 
+/// The pill under the mouse or a finger, and whether it was pressed now.
+#[derive(Resource, Default)]
+pub struct PointedPill(pub crate::menu_panel::Pointed);
+
+/// Where the drawn pills lie in the window's shares (left, top, right,
+/// bottom).
+fn pill_areas(live: &Live, camera: &Transform, projection: &Projection) -> Vec<[f32; 4]> {
+    let Some(board) = &live.board else {
+        return Vec::new();
+    };
+    let to_clip = projection.get_clip_from_view() * camera.to_matrix().inverse();
+    let screen = &live.screens[board.screen as usize];
+    let rows = board.view.table.len().saturating_sub(1);
+    let place = live.place;
+    (0..board.view.buttons.len())
+        .map(|k| {
+            let (mut lo, mut hi) = (Vec2::INFINITY, Vec2::NEG_INFINITY);
+            for item in screen.items.iter().filter(|i| i.strip.is_some()) {
+                let Some(world) = screen.rest(item, Some(k), rows) else {
+                    continue;
+                };
+                for corner in corners(&item.bounds) {
+                    let at = to_clip * world * corner.extend(1.);
+                    if at.w > 0. {
+                        let at = Vec2::new(0.5 + 0.5 * at.x / at.w, 0.5 - 0.5 * at.y / at.w);
+                        lo = lo.min(at);
+                        hi = hi.max(at);
+                    }
+                }
+            }
+            [place[0] + lo.x * place[2], place[1] + lo.y * place[3], place[0] + hi.x * place[2], place[1] + hi.y * place[3]]
+        })
+        .collect()
+}
+
+fn corners(b: &[f32; 6]) -> impl Iterator<Item = Vec3> + '_ {
+    (0..8).map(|k| Vec3::new(b[if k & 1 == 0 { 0 } else { 3 }], b[if k & 2 == 0 { 1 } else { 4 }], b[if k & 4 == 0 { 2 } else { 5 }]))
+}
+
+/// The pill of `areas` at `point`.
+fn pill_at(areas: &[[f32; 4]], point: Vec2) -> Option<usize> {
+    areas.iter().position(|a| point.x >= a[0] && point.x <= a[2] && point.y >= a[1] && point.y <= a[3])
+}
+
+/// The mouse and touch on the drawn pills. AUTHORED: the original's menus
+/// have no pointer.
+fn point_pills(
+    live: Option<Res<Live>>,
+    replay: Option<Res<crate::replay::Replay>>,
+    cameras: Query<(&Transform, &Projection), With<ResultsCamera>>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    (buttons, touches): (Option<Res<ButtonInput<MouseButton>>>, Option<Res<Touches>>),
+    mut last: Local<Option<Vec2>>,
+    mut out: ResMut<PointedPill>,
+) {
+    use crate::input::MenuDevice;
+    out.0 = Default::default();
+    let Some(window) = windows.iter().next() else {
+        return;
+    };
+    let cursor = window.cursor_position();
+    // The first place seen is not a movement (menu_panel.rs `Pointer`).
+    let moved = cursor.is_some() && last.is_some_and(|last| Some(last) != cursor);
+    if cursor.is_some() {
+        *last = cursor;
+    }
+    let clicked = buttons.is_some_and(|b| b.just_pressed(MouseButton::Left));
+    let finger = touches.and_then(|t| t.iter_just_pressed().next().map(|t| t.position()));
+    let point = match (finger, cursor) {
+        (Some(finger), _) => (finger, true, MenuDevice::Touch),
+        (None, Some(cursor)) if moved || clicked => (cursor, clicked, MenuDevice::Mouse),
+        _ => return,
+    };
+    let Some(live) = live.filter(|live| live.board.is_some()) else {
+        return;
+    };
+    if replay.is_some_and(|replay| replay.owns_input()) {
+        return;
+    }
+    let Ok((camera, projection)) = cameras.get(live.camera) else {
+        return;
+    };
+    let (at, pressed, device) = point;
+    if let Some(k) = pill_at(&pill_areas(&live, camera, projection), at / window.size()) {
+        out.0.line = Some(k);
+        out.0.nav.select = pressed;
+        out.0.device = Some(device);
+    }
+}
+
 /// True once the art is loaded and spawned: the post-race panel then leaves
 /// the results to it.
 #[derive(Resource, Default)]
@@ -555,6 +679,8 @@ enum Field {
     /// A line of the stats page (`View::stat`): 0 the title, 1 the value,
     /// 2 the detail.
     Line(usize),
+    /// A text of the wreck page (`View::wreck` index).
+    Wreck(usize),
     /// A text of the sponsor pages.
     Sponsor(SponsorText),
 }
@@ -610,6 +736,17 @@ fn stat(names: &[&str]) -> Option<usize> {
 
 fn field(names: &[&str], g: &Gate, def: &Def) -> Option<Field> {
     let text = names.first()?.strip_prefix("text=")?;
+    if def.screen == Screen::Wreck.def().screen {
+        let row = names.iter().find_map(|n| n.strip_prefix(WRECK_ROW)).and_then(|k| k.parse::<usize>().ok());
+        return match (row, text) {
+            (None, "title") => Some(Field::Title),
+            (None, "header") => Some(Field::Wreck(0)),
+            (None, "subheader") => Some(Field::Wreck(1)),
+            (Some(row @ 1..=3), "title") => Some(Field::Wreck(2 * row)),
+            (Some(row @ 1..=3), "result") => Some(Field::Wreck(2 * row + 1)),
+            _ => None,
+        };
+    }
     if def.title.contains(&text) {
         return Some(Field::Title);
     }
@@ -701,6 +838,7 @@ fn text_of(field: Field, slot: Option<usize>, board: &Board) -> String {
         Field::ScoreboardPlayer | Field::ScoreboardEvent => v.scoreboard_headings.as_ref()
             .map(|headings| headings[usize::from(field == Field::ScoreboardEvent)].clone()).unwrap_or_default(),
         Field::Pill => slot.and_then(|k| v.buttons.get(k)).cloned().unwrap_or_default(),
+        Field::Wreck(k) => v.wreck.as_ref().map(|texts| texts[k].clone()).unwrap_or_default(),
         Field::Line(k) => v.stat.as_ref().map(|p| p.lines[k].clone()).unwrap_or_default(),
         // Only on the loading screen ([`LoadingBoard::text`]).
         Field::Sponsor(_) => String::new(),
@@ -779,22 +917,6 @@ struct Pose {
     fov_degrees: f32,
 }
 
-/// Picks the first key time of `anim` (the screen's translation keys) from
-/// 0 at which the screen lies at the target's distance along the camera's
-/// view, within [`ARRIVED`] of it [I]: the animation flies the screen in and
-/// holds it in front of the camera. `pause_root`'s `Anim!96` arrives at
-/// 1.667 s; its second hold (3.333 to 4.667 s) brings the screen 30 % closer,
-/// past the view's edges. Without such a key, the least error.
-fn pose(s: &osd::Scene, anim: &osd::Animation, screen: usize, camera: usize, target: usize) -> Pose {
-    let keys = key_errors(s, anim, screen, camera, target);
-    let time = keys
-        .iter()
-        .find(|&&(t, e)| t >= 0. && e < ARRIVED)
-        .or_else(|| keys.iter().min_by(|a, b| a.1.total_cmp(&b.1)))
-        .map_or(0., |&(t, _)| t);
-    pose_at(s, anim, camera, target, time)
-}
-
 /// The camera pose at time `time` of `anim`.
 fn pose_at(s: &osd::Scene, anim: &osd::Animation, camera: usize, target: usize, time: f32) -> Pose {
     let world = |node: usize, t: f32| world_at(s, anim, node, t);
@@ -821,33 +943,6 @@ fn world_at(s: &osd::Scene, anim: &osd::Animation, node: usize, t: f32) -> Vec3 
         w = grid_formats::scene::compose(&animated(&s.nodes[n].local, &channels, t), &w);
     }
     Vec3::new(w[12], w[13], w[14])
-}
-
-/// Relative distance error under which the screen has arrived (`pose`).
-const ARRIVED: f32 = 0.01;
-
-/// Each key time of the screen's translation with how far the screen then
-/// lies from the target's distance along the camera's view, relative to that
-/// distance.
-fn key_errors(s: &osd::Scene, anim: &osd::Animation, screen: usize, camera: usize, target: usize) -> Vec<(f32, f32)> {
-    let world = |node: usize, t: f32| world_at(s, anim, node, t);
-    let mut times: Vec<f32> = anim
-        .channels
-        .iter()
-        .filter(|c| c.semantic == osd::Semantic::Translation && targets(c, &s.nodes[screen]))
-        .flat_map(|c| c.components.iter().flat_map(|k| k.0.iter().map(|k| k.time)))
-        .collect();
-    times.sort_by(f32::total_cmp);
-    times.dedup();
-    let error = |t: f32| {
-        let (e, g, p) = (world(camera, t), world(target, t), world(screen, t));
-        let reach = (g - e).length();
-        if reach < 1e-4 {
-            return f32::MAX;
-        }
-        ((p - e).dot((g - e) / reach) - reach).abs() / reach
-    };
-    times.into_iter().map(|t| (t, error(t))).collect()
 }
 
 /// The on-screen translation an animation of three-key slides gives a node:
@@ -993,6 +1088,8 @@ struct Layout {
     motions: Vec<Motion>,
     /// The pill strip.
     strip: Option<Strip>,
+    /// How far the hidden top line lifts the centred pile ([`pile_lift`]).
+    lift: Option<Vec3>,
     /// What was left out, for the log.
     skipped: HashMap<&'static str, usize>,
 }
@@ -1083,12 +1180,36 @@ fn layout(scenes: &[&osd::Scene], def: &Def) -> Result<Layout, String> {
         .ok_or("no animation moves the camera with the screen")?;
     let a = &s0.animations[anim];
     let pose = match a.event(def.camera_event) {
-        Some(e) => pose_at(s0, a, camera, target, e.at(0., 0.).0),
-        None if def.camera_event.is_empty() => pose(s0, a, screen, camera, target),
+        Some(e) => pose_at(s0, a, camera, target, e.at(0., f32::MAX).0),
         None => return Err(format!("no event {}", def.camera_event)),
     };
     let cam = s0.cameras.iter().find(|c| c.node == camera);
     layout_items(scenes, def, screen, Some(anim), pose, cam)
+}
+
+/// The results' title, table and pills are one pile, `stacker_top=button_stack`,
+/// inside `anchor_y=anchor`. GlyphAnchorY (vtable 0xCBD148, factor (0, -0.5,
+/// 0); update 0x480C00) keeps the pile's middle where the file has it, and the
+/// stacker closes the place of a hidden child (0x498DF0) [D]. So a hidden top
+/// line (`text=title_0`) lifts everything by half its place, and each row the
+/// table lacks lowers the title and lifts the pills by half a row
+/// ([`pile_shift`]). [M] 1.06 units for 12 rows, -2.74 for 8 in
+/// the original at 2560x1440; 1.2 and -2.8 computed.
+fn pile_lift(scenes: &[&osd::Scene], placed: &[osd_glyph::Placed], def: &Def) -> Option<Vec3> {
+    let node = |i: usize| &scenes[placed[i].scene].nodes[placed[i].node];
+    let pile = placed.iter().position(|p| {
+        scenes[p.scene].nodes[p.node].name() == "stacker_top=button_stack" && p.parent.is_some_and(|q| node(q).name() == "anchor_y=anchor")
+    })?;
+    let top = |i: usize| node(i).local[13] + node(i).bounds[4];
+    let lines = |shown: bool| {
+        (0..placed.len())
+            .filter(move |&i| placed[i].parent == Some(pile))
+            .filter(move |&i| node(i).name().strip_prefix("text=").is_some_and(|name| def.title.contains(&name) == shown))
+            .map(top)
+            .reduce(f32::max)
+    };
+    let place = lines(false).zip(lines(true)).map_or(0., |(hidden, shown)| (hidden - shown).max(0.));
+    Some(Mat4::from_cols_array(&placed[pile].world).transform_vector3(Vec3::Y * place * 0.5))
 }
 
 const CHROME_SCROLL: &str = "component/leaderboard_scroll=scroll";
@@ -1180,7 +1301,7 @@ fn layout_items(
         })
         .collect();
     // Translation channels of animations with their own `enter` or `exit`.
-    let moving: Vec<HashMap<&str, (&osd::Animation, &osd::Channel)>> = scenes
+    let moving: Vec<HashMap<&str, Vec<(&osd::Animation, &osd::Channel)>>> = scenes
         .iter()
         .enumerate()
         .map(|(si, s)| {
@@ -1190,7 +1311,7 @@ fn layout_items(
                     continue;
                 }
                 for c in an.channels.iter().filter(|c| c.semantic == osd::Semantic::Translation) {
-                    m.entry(c.target.as_str()).or_insert((an, c));
+                    m.entry(c.target.as_str()).or_insert_with(Vec::new).push((an, c));
                 }
             }
             m
@@ -1298,8 +1419,11 @@ fn layout_items(
                 known.push(motions.len() - 1);
             } else if def.play != SCREEN_PLAY {
                 // Only the screen's own events move it.
-            } else if let Some(&(an, c)) = moving[pl.scene].get(node.id.as_str()).or_else(|| moving[pl.scene].get(node.name())) {
+            } else if let Some(all) = moving[pl.scene].get(node.id.as_str()).or_else(|| moving[pl.scene].get(node.name())) {
                 let saved = Vec3::new(node.local[12], node.local[13], node.local[14]);
+                // Several glyphs use the same node names: the slide that
+                // starts at the saved place, else the first.
+                let &(an, c) = all.iter().find(|(_, c)| slide(c, saved).is_some()).unwrap_or(&all[0]);
                 let enter = an.event("enter").cloned();
                 // The frame the screen rests at: the slide key the layout put
                 // the node at; else where an `enter` that sets the frame
@@ -1408,6 +1532,7 @@ fn layout_items(
         slots,
         motions,
         strip,
+        lift: pile_lift(scenes, &placed, def),
         skipped,
     })
 }
@@ -2314,6 +2439,7 @@ pub fn install(app: &mut App, root: &Path) {
             Ok("results") => Some(Screen::Results),
             Ok("scoreboard") => Some(Screen::DriftScoreboard),
             Ok("stats") => Some(Screen::Stats),
+            Ok("wreck") => Some(Screen::Wreck),
             Ok(value) => {
                 warn!("Unrecognized GRID_RESULTS_SHOT_SCREEN={value}; capturing the first visible board");
                 None
@@ -2345,10 +2471,11 @@ pub fn install(app: &mut App, root: &Path) {
     osd_scene::display_plugin(app);
     app.insert_resource(Loading(slot))
         .init_resource::<Ready>()
-        .add_systems(Update, spawn)
+        .init_resource::<PointedPill>()
+        .add_systems(Update, (spawn, point_pills.before(crate::post_race::update)))
         // The board remains loaded behind View Replay. Set its normal
-        // visibility first so replay can hide the composite and dim layer
-        // together, and restore them on exit, before visibility propagates.
+        // visibility first so replay can hide the composite and restore
+        // it on exit, before visibility propagates.
         .add_systems(
             PostUpdate,
             (update, resize)
@@ -2382,8 +2509,8 @@ fn shot(
         && (replay.session.is_some() || replay.exited)
         && let Some(live) = live.as_deref().filter(|l| l.board.is_some())
     {
-        let [dim, board] = live.nodes.map(|node| visibility.get(node).is_ok_and(|v| v.get()));
-        trace!("results_replay active={} dim={dim} board={board}", replay.session.is_some());
+        let board = visibility.get(live.node).is_ok_and(|v| v.get());
+        trace!("results_replay active={} board={board}", replay.session.is_some());
         if replay.session.is_some() {
             *since = None;
             return;
@@ -2452,6 +2579,8 @@ struct LiveScreen {
     far: f32,
     motions: Vec<Motion>,
     pitch: Vec3,
+    /// Of a screen whose title, table and pills are one centred pile.
+    lift: Option<Vec3>,
     strip: Option<Strip>,
     /// The strip's node worlds per pill for the drawn board ([`Strip::place`]).
     pills: Vec<Vec<Option<Mat4>>>,
@@ -2461,15 +2590,24 @@ impl LiveScreen {
     /// Where the layout puts `item` in row (or pill) `slot`; `None` for a
     /// pill node the board's pills do not place.
     fn rest(&self, item: &Item, slot: Option<usize>, rows: usize) -> Option<Mat4> {
-        match item.strip {
+        let shift = Mat4::from_translation(self.lift.map_or(Vec3::ZERO, |lift| pile_shift(lift, self.pitch, rows, item.strip.is_some())));
+        let world = match item.strip {
             Some((f, _)) => slot.and_then(|k| self.pills.get(k)).and_then(|p| p[f]),
             None => {
                 let index = rows.saturating_sub(1).min(item.chrome_world.len().saturating_sub(1));
                 let world = item.chrome_world.get(index).copied().unwrap_or(item.world);
                 Some(Mat4::from_translation(self.pitch * slot.unwrap_or(0) as f32) * world)
             }
-        }
+        };
+        world.map(|world| shift * world)
     }
+}
+
+/// How far a table of `rows` moves the title and the table, or the `pills`
+/// under them, from the authored places of a full one ([`pile_lift`]).
+fn pile_shift(lift: Vec3, pitch: Vec3, rows: usize, pills: bool) -> Vec3 {
+    let half = pitch * (FULL_TABLE.saturating_sub(rows) as f32 * 0.5);
+    lift + if pills { -half } else { half }
 }
 
 #[derive(Resource)]
@@ -2486,12 +2624,14 @@ struct Live {
     pulse: fe3d::Pulse,
     camera_world: Mat4,
     camera: Entity,
-    nodes: [Entity; 2],
+    node: Entity,
     matte: [Entity; 4],
     image: Handle<Image>,
     display: Handle<OsdDisplay>,
     window_size: UVec2,
     size: UVec2,
+    /// The picture's place in the window ([`picture_place`]).
+    place: [f32; 4],
     overlay: FrameOverlay,
     /// The room between the touch buttons the board was fitted into.
     room: Option<(f32, f32)>,
@@ -2630,10 +2770,6 @@ fn spawn(
         height: percent(100.),
         ..default()
     };
-    // The dim behind the art (the post-race panel's own, which it drops).
-    let dim = commands
-        .spawn((full.clone(), BackgroundColor(Color::srgba(0., 0., 0., 0.5)), GlobalZIndex(7), Visibility::Hidden, Pickable::IGNORE, UiTargetCamera(viewer)))
-        .id();
     let shown = commands
         .spawn((full, MaterialNode(display.clone()), GlobalZIndex(8), crate::text_layers::TextLayer::Results, crate::text_layers::TextPicture, Visibility::Hidden, Pickable::IGNORE, UiTargetCamera(viewer)))
         .id();
@@ -2681,6 +2817,7 @@ fn spawn(
             far: l.far,
             motions: l.motions.clone(),
             pitch: l.pitch,
+            lift: l.lift,
             strip: l.strip.clone(),
             pills: Vec::new(),
         });
@@ -2698,12 +2835,13 @@ fn spawn(
         pulse: fe3d::Pulse::default(),
         camera_world: transform.to_matrix(),
         camera,
-        nodes: [dim, shown],
+        node: shown,
         matte,
         image,
         display,
         window_size: UVec2::ZERO,
         size: UVec2::ZERO,
+        place: [0., 0., 1., 1.],
         overlay: FrameOverlay::Fitted,
         room: None,
         board: None,
@@ -2736,10 +2874,8 @@ fn update(
     {
         camera.is_active = on;
     }
-    for node in live.nodes {
-        if let Ok(mut v) = nodes.get_mut(node) {
-            v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
-        }
+    if let Ok(mut v) = nodes.get_mut(live.node) {
+        v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
     }
     let Some(board) = &shown.board else {
         live.board = None;
@@ -2906,18 +3042,6 @@ fn update(
     }
 }
 
-/// The results' lens in heights of the window at 5:4 and every narrower
-/// shape [M: 1015 pixels at 1280x1024, 1.13 heights at 2560x1440]. It is the
-/// race camera's, not the art's own 42.65 degrees [D 0x4EDA90], and a wider
-/// window cuts the picture's top and bottom like the overlay's
-/// ([`crate::transition::bar_fit`]).
-const RESULTS_FOCAL: f32 = 0.991;
-
-fn results_focal(aspect: f32) -> f32 {
-    let strip = |aspect| crate::transition::bar_fit(aspect).strip;
-    RESULTS_FOCAL * strip(aspect) / strip(1.25)
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FrameOverlay {
     Fitted,
@@ -2927,24 +3051,40 @@ enum FrameOverlay {
     Replay,
 }
 
-/// Preserve the scoreboard's horizontal coverage from its validated 16:10
-/// art layout on narrower displays, around the same camera target.
+/// The race's lens in heights of the window: 52 degrees, the chase view's.
+/// 0x4EDA90 keeps the race camera's lens for the art [D]; the art's own 42.65
+/// degrees do not count.
+fn race_focal() -> f32 {
+    0.5 / 26_f32.to_radians().tan()
+}
+
+/// The lens of the results and the drift scoreboard: the race's, and a window
+/// wider than 14:9 cuts the picture's top and bottom like the overlay's
+/// ([`crate::transition::bar_fit`]) [M: 1280x1024 and 2560x1440].
+fn after_race_focal(aspect: f32) -> f32 {
+    let strip = |aspect| crate::transition::bar_fit(aspect).strip;
+    race_focal() * strip(aspect) / strip(1.25)
+}
+
 fn board_fov(screen: Screen, vertical_fov: f32, aspect: f32) -> f32 {
-    const SCOREBOARD_ASPECT: f32 = 16. / 10.;
+    let lens = |focal: f32| 2. * (0.5 / focal).atan();
     match screen {
-        Screen::DriftScoreboard => crate::camera::fit_width(vertical_fov, aspect, SCOREBOARD_ASPECT),
-        Screen::Results => 2. * (0.5 / results_focal(aspect)).atan(),
+        Screen::Results | Screen::DriftScoreboard => lens(after_race_focal(aspect)),
+        // [M] Uncut at 2560x1440, like the race behind it and the pause menu.
+        Screen::Wreck => lens(race_focal()),
         Screen::Stats => vertical_fov,
     }
 }
 
 /// Half the width of a screen's board in heights of its picture, and its
-/// centre in widths [M, the port at 2400x1080]; both with a little room.
-/// The statistics were not measured and take the scoreboard's.
+/// centre in widths, both with a little room [M, the original at 2560x1440;
+/// the statistics: the port at 2400x1080].
 fn board_half(screen: Screen, aspect: f32) -> (f32, f32) {
     match screen {
-        Screen::Results => (0.667 * results_focal(aspect) / 1.281, 0.51),
-        Screen::DriftScoreboard | Screen::Stats => (0.765, 0.51),
+        Screen::Results => (0.505 * after_race_focal(aspect), 0.505),
+        Screen::DriftScoreboard => (0.495 * after_race_focal(aspect), 0.505),
+        Screen::Wreck => (0.475 * race_focal(), 0.53),
+        Screen::Stats => (0.765, 0.51),
     }
 }
 
@@ -2960,8 +3100,7 @@ fn picture_place(screen: Screen, picture: UVec2, window: UVec2, room: Option<(f3
     };
     let aspect = picture.x as f32 / picture.y as f32;
     let (half, centre) = board_half(screen, aspect);
-    // `board_fov` keeps the scoreboard's width on a narrower window.
-    let half = half / if screen == Screen::DriftScoreboard { aspect.max(16. / 10.) } else { aspect };
+    let half = half / aspect;
     let share = share * ((to - from) / (2. * half * share.x)).min(1.);
     let at = middle(share);
     let left = at.x.min(to - (centre + half) * share.x).max(from - (centre - half) * share.x);
@@ -3000,22 +3139,20 @@ fn resize(
         FrameOverlay::Fitted
     };
     let screen = live.board.as_ref().map_or(Screen::Results, |board| board.screen);
-    // The original leaves the race behind the results as bright as it is [M].
-    if let Ok((_, _, Some(mut dim))) = nodes.get_mut(live.nodes[0]) {
-        dim.set_if_neq(BackgroundColor(Color::srgba(0., 0., 0., if screen == Screen::Results { 0. } else { 0.5 })));
-    }
     let room = touch.and_then(|touch| touch.menu_room());
-    let place = picture_place(screen, size, window_size, room).map(|share| percent(100. * share));
-    let placed = nodes.get(live.nodes[1]).is_ok_and(|(node, ..)| [node.left, node.top, node.width, node.height] == place);
+    let shares = picture_place(screen, size, window_size, room);
+    let place = shares.map(|share| percent(100. * share));
+    let placed = nodes.get(live.node).is_ok_and(|(node, ..)| [node.left, node.top, node.width, node.height] == place);
     if window_size == live.window_size && size == live.size && overlay == live.overlay && room == live.room && placed {
         return;
     }
     live.window_size = window_size;
+    live.place = shares;
     live.room = room;
     live.overlay = overlay;
     let scale = 100. * size.as_vec2() / window_size.as_vec2();
     let margin = (Vec2::splat(100.) - scale) * 0.5;
-    if let Ok((mut node, ..)) = nodes.get_mut(live.nodes[1]) {
+    if let Ok((mut node, ..)) = nodes.get_mut(live.node) {
         [node.left, node.top, node.width, node.height] = place;
     }
     let matte = match overlay {
@@ -3091,7 +3228,7 @@ mod tests {
                 let [left, _, width, height] = picture_place(screen, picture, window, Some(room));
                 let aspect = picture.x as f32 / picture.y as f32;
                 let (half, centre) = board_half(screen, aspect);
-                let half = half / if screen == Screen::DriftScoreboard { aspect.max(1.6) } else { aspect };
+                let half = half / aspect;
                 let (from, to) = (left + (centre - half) * width, left + (centre + half) * width);
                 assert!(from > room.0 - 1e-4 && to < room.1 + 1e-4, "{screen:?} {window}: {from} {to}");
                 let shape = width / height * window.x as f32 / window.y as f32;
@@ -3373,10 +3510,80 @@ mod tests {
             println!("zone screen={s:?} zone={} delay={} duration={}", z.zone, z.delay, z.duration);
         }
         let zones: Vec<&str> = p.zones.iter().map(|z| z.zone.as_str()).collect();
-        assert_eq!(zones, ["leaderboards", "leaderboards", "default"]);
+        assert_eq!(zones, ["leaderboards", "leaderboards", "default", "default"]);
         let stats = &p.zones[Screen::Stats as usize];
         assert_eq!((stats.delay, stats.duration), (0.25, 0.5));
         assert_ne!(stats.lights, p.zones[0].lights);
+    }
+
+    #[test]
+    fn wreck_texts_fill_their_rows() {
+        const W: &Def = &DEFS[3];
+        let none = gate(&["text=title"], W);
+        let of = |names: &[&str]| field(names, &none, W);
+        let row = |k: &str| format!("{WRECK_ROW}{k}");
+        assert_eq!(of(&["text=title", "helper=anim"]), Some(Field::Title));
+        assert_eq!(of(&["text=subheader", "helper=anim"]), Some(Field::Wreck(1)));
+        assert_eq!(of(&["text=title", &row("1")]), Some(Field::Wreck(2)));
+        assert_eq!(of(&["text=result", &row("3")]), Some(Field::Wreck(7)));
+        assert_eq!(of(&["text=result", &row("4")]), None);
+        assert!(!none.hidden);
+    }
+
+    #[test]
+    fn a_pill_is_found_under_the_pointer() {
+        let areas = [[0.1, 0.8, 0.3, 0.9], [0.4, 0.8, 0.6, 0.9]];
+        assert_eq!(pill_at(&areas, Vec2::new(0.5, 0.85)), Some(1));
+        assert_eq!(pill_at(&areas, Vec2::new(0.35, 0.85)), None);
+        assert_eq!(pill_at(&areas, Vec2::new(0.2, 0.7)), None);
+    }
+
+    /// Needs GRID_GAME_ROOT: the wreck page's texts, rows and three pills
+    /// stand in the view, the rows below each other.
+    #[test]
+    #[ignore]
+    fn wreck_screen_lays_out() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let p = prepare(&root, &[]).unwrap();
+        let l = &p.layouts[Screen::Wreck as usize];
+        println!("pose {:?} items {} motions {} skipped {:?}", l.pose, l.items.len(), l.motions.len(), l.skipped);
+        let aspect = 16. / 9.;
+        let to_clip = Mat4::perspective_rh(board_fov(Screen::Wreck, 0., aspect), aspect, l.near, l.far)
+            * Mat4::look_at_rh(l.pose.eye, l.pose.target, Vec3::Y);
+        let area = |world: Mat4, bounds: &[f32; 6]| {
+            corners(bounds).fold([Vec2::INFINITY, Vec2::NEG_INFINITY], |[lo, hi], c| {
+                let q = to_clip * world * c.extend(1.);
+                assert!(q.w > 0., "art behind the camera");
+                let n = Vec2::new(0.5 + 0.5 * q.x / q.w, 0.5 - 0.5 * q.y / q.w);
+                [lo.min(n), hi.max(n)]
+            })
+        };
+        let mut tops = [None; 8];
+        for it in l.items.iter().filter(|i| i.strip.is_none()) {
+            let [lo, hi] = area(it.world, &it.bounds);
+            let what = match &it.shape {
+                Shape::Text { field, .. } => format!("{field:?}"),
+                Shape::Static(_) => format!("mesh {:?} {:?}", l.materials[it.material].pattern, l.materials[it.material].values.colour),
+            };
+            println!("item {what} {lo:.3} {hi:.3} motions {:?}", it.motion);
+            assert!(lo.cmpge(Vec2::ZERO).all() && hi.cmple(Vec2::ONE).all(), "{what} inside the view");
+            if let Shape::Text { field: Field::Wreck(k), .. } = it.shape {
+                tops[k] = Some(lo.y);
+            }
+        }
+        let tops = tops.map(|t| t.expect("every text has its place"));
+        assert!(tops.windows(2).all(|w| w[1] > w[0] - 1e-3), "{tops:?}");
+        let strip = l.strip.as_ref().expect("the pill strip");
+        let labels = ["Restart Race", "Retire", "Instant Replay"].map(str::to_owned);
+        let fonts = &p.fonts;
+        let span = |t: &osd::TextLayout, b: &[f32; 6], label: &str| fonts.get(&t.font).map(|f| osd_scene::text_span(f, label, t, b));
+        let pills = strip.place(&labels, &span);
+        for (k, pill) in pills.iter().enumerate() {
+            let area = l.items.iter().filter_map(|i| Some(area(pill[i.strip?.0]?, &i.bounds)));
+            let [lo, hi] = area.reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])]).unwrap();
+            println!("pill {k} {lo:.3} {hi:.3}");
+            assert!(lo.cmpge(Vec2::ZERO).all() && hi.cmple(Vec2::ONE).all(), "pill {k} inside the view");
+        }
     }
 
     /// Needs GRID_GAME_ROOT: the stats screen lays out with both pages'
@@ -3479,15 +3686,18 @@ mod tests {
             let proj = Mat4::perspective_rh(fov, aspect, l.near, l.far);
             let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
             for it in &l.items {
-                let b = it.bounds;
-                for k in 0..8 {
-                    let c = Vec3::new(b[if k & 1 == 0 { 0 } else { 3 }], b[if k & 2 == 0 { 1 } else { 4 }], b[if k & 4 == 0 { 2 } else { 5 }]);
-                    let q = proj * view * it.world.transform_point3(c).extend(1.);
+                let [from, to] = corners(&it.bounds).fold([Vec2::INFINITY, Vec2::NEG_INFINITY], |[lo, hi], c| {
+                    let q = proj * view * it.world * c.extend(1.);
                     assert!(q.w > 0., "art behind the camera");
                     let n = q.truncate().truncate() / q.w;
-                    lo = lo.min(n);
-                    hi = hi.max(n);
+                    [lo.min(n), hi.max(n)]
+                });
+                let m = &l.materials[it.material];
+                if from.cmplt(Vec2::splat(-1.)).any() || to.cmpgt(Vec2::ONE).any() {
+                    println!("aspect {aspect}: outside {from:.3} {to:.3} text {} backdrop {} {:?} {:?} gate {:?}", matches!(it.shape, Shape::Text { .. }), m.backdrop, m.diffuse, m.pattern, it.gate);
                 }
+                lo = lo.min(from);
+                hi = hi.max(to);
             }
             println!("aspect {aspect}: ndc lo {lo:.2} hi {hi:.2}");
             assert!(lo.cmpge(Vec2::splat(-1.)).all() && hi.cmple(Vec2::splat(1.)).all(), "art leaves the view at aspect {aspect}: {lo} {hi}");
@@ -3556,7 +3766,7 @@ mod tests {
                 }
             }
             println!("board at {aspect:.2}: {:.3} wide, {wide:.3} in the original", (hi - lo) / 2.);
-            assert!(((hi - lo) / 2. / wide - 1.).abs() < 0.04, "{lo} {hi} {wide}");
+            assert!(((hi - lo) / 2. / wide - 1.).abs() < 0.02, "{lo} {hi} {wide}");
         }
         let proj = lens(1.25);
         let ndc = |w: Vec3| {
@@ -3577,8 +3787,16 @@ mod tests {
         }
         println!("ndc lo {lo:.2} hi {hi:.2}");
         assert!(lo.cmpge(Vec2::splat(-1.)).all() && hi.cmple(Vec2::splat(1.)).all(), "art leaves the view: {lo} {hi}");
-        assert!((l.pose.time - 1.667).abs() < 0.01, "{:?}", l.pose);
+        assert!((l.pose.time - 6.333).abs() < 0.01, "{:?}", l.pose);
         assert!((l.pitch.y + 8.).abs() < 0.5, "{}", l.pitch);
+        // [M] In the original at 2560x1440 a table of 12 stands 1.06 (x 4)
+        // higher than the file has it, one of 8 rows 2.74 lower, with pills
+        // 4.2 higher than under a table of 12.
+        let lift = l.lift.expect("the centred pile");
+        let shift = |rows, pills| pile_shift(lift, l.pitch, rows, pills).y / 4.;
+        println!("pile {:.2} {:.2} {:.2} {:.2}", shift(12, false), shift(8, false), shift(12, true), shift(8, true));
+        assert!((shift(12, false) - 1.06).abs() < 0.25 && (shift(8, false) + 2.74).abs() < 0.25);
+        assert!((shift(8, true) - shift(12, true) - 4.2).abs() < 0.4 && shift(20, true) == shift(12, true));
         for f in [Field::Title, Field::Body, Field::Header(Column::Driver), Field::Cell(Column::Driver), Field::Cell(Column::Time)] {
             assert!(l.items.iter().any(|i| matches!(&i.shape, Shape::Text { field, .. } if *field == f)), "{f:?}");
         }

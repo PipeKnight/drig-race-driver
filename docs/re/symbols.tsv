@@ -729,6 +729,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00480800	fe_find_node_path	func	not ported	docs/RACE_HUD.md:1066	F1379	[D]		Finds a front-end node by a dotted path (the material trigger's glyph)
 0x00480A00		func	not ported	docs/GARAGE_WORLD.md:82		[V]		[V] The receiver is `apply_placement_matrix` (0x489FD0), dispatched by the shared glyph message handler at 0x48FDFD using token 0xDAACDC. It reads the receiv...
 0x00480BD0	fe_attach_glyph	func	not ported	docs/RACE_HUD.md:1066	F1379	[D]		Links a glyph node into a material library's list (+0x124)
+0x00480C00	GlyphAnchor_update	func	crates/grid-app/src/results_art.rs grid-app::results_art::pile_lift	docs/RACE_HUD.md	F1872	[D]		moves the content by factor * (size - load size) - (min - load min): with factor -0.5 its middle stays where the file has it
 0x00481910	set_glyph_magnet	func	not ported	docs/GARAGE_WORLD.md:63		[V]		[V] The attach message is `SetMagnet` (token 0xDAAC9C). `dispatch_set_glyph_magnet` (0x490140) calls virtual +0x40, resolving to `set_glyph_magnet` (0x481910...
 0x004822B0	glyph_node_span	func	not ported	docs/RACE_HUD.md:941	F825	[O]		(0x4822B0); scale = |B| / |S|, and the scalee's local is T(B.min − S.min·scale, saved y, z) · diag(scale, 1, 1).
 0x00482430	GlyphScaler_read_margins	func	not ported	docs/RACE_HUD.md:939	F825	[O]		Scaler update 0x48C090 (load 0x4A7CA0, margins 0x482430, none authored in `frontend/` [O]):
@@ -800,6 +801,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004A5BD9		func	not ported	docs/AUDIO_RESEARCH.md:2378				not a function entry in the master analysis; 0x4A5BD9) and hide 0x4942F0.
 0x004A5FD4	overlay_on	func	not ported	docs/AUDIO_RESEARCH.md:2377				not a function entry in the master analysis; `ScreenSDU` has its own enter 0x4A5930 (`overlay_on` at 0x4A5FD4, a3 = 1; `overlay_off` at
 0x004A6670	results_art_Play	func	crates/grid-app/src/results_art.rs:620 grid-app::results_art::Play	docs/RACE_HUD.md:906	F822	[D]	Play	Which event of a screen's own animations plays: the flow 0x4A6670 sends
+0x004A6ED0	GlyphAnchor_load	func	not ported	docs/RACE_HUD.md	F1872	[D]		keeps the bounds and place at load for 0x480C00
 0x004A7140	update_animated_anchor	func	not ported	docs/FRONT_END_FLOW.md:490	F1071	[D]		dispatcher (`0x4A7390`) stores it via `0x48B140`. Its update (`0x4A7140`)
 0x004A7390	animated_anchor_receive	func	not ported	docs/FRONT_END_FLOW.md:490	F1071	[D]		dispatcher (`0x4A7390`) stores it via `0x48B140`. Its update (`0x4A7140`)
 0x004A7AA0		func	not ported	docs/RACE_HUD.md:1156	F1080			not a function entry in the master analysis; `list.%d.anim.content.flag`. Message `0xDAAD34` reaches `0x4A7AA0`, then
@@ -842,6 +844,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004BA150		func	crates/grid-formats/src/osd.rs:206 grid-formats::osd::Step	docs/RACE_HUD.md:891		[D]		not a function entry in the master analysis; 0x4BA150, FEEVENTTRIGGER 0x4BA070) [D].
 0x004BA1C0	create_fe_play_to_triggers	func	not ported	docs/FRONT_END_FLOW.md:349		[V]		not a function entry in the master analysis; `create_fe_play_to_triggers` (0x4BA1C0), which constructs a 0x64-byte object through
 0x004BFB10	glyph_particle_system_create	func	not ported	docs/FRONT_END_FLOW.md:398	F821	[D]		not a function entry in the master analysis; registers `pfx` with factory 0x4BFB10, which allocates 0xE0 bytes on the base glyph constructor
+0x004C1460	GlyphAnchorY_factory	func	not ported	docs/RACE_HUD.md	F1872	[D]		type anchor_y of registry 0x4B09B0; factor (0, -0.5, 0), vtable 0xCBD148
 0x004C17C0	GlyphScalerX_factory	func	not ported	docs/RACE_HUD.md:928	F825	[D]		not a function entry in the master analysis; a `scaler_x=pill_middle` and a right cap; the scaler (`GlyphScalerX`, factory 0x4C17C0, vtable
 0x004C1C60	glyph_particle_system_clone	func	not ported	docs/FRONT_END_FLOW.md:400	F821	[D]		0xCBC630 it overrides only the clone (0x4C1C60), the message handler (0x490370: the base
 0x004C5300	GlyphStackerLeft_factory	func	not ported	docs/RACE_HUD.md:926	F825	[D]		a `GlyphStackerLeft` (type registry 0x4B09B0, factory 0x4C5300, vtable 0xCBE810) of two pill
@@ -854,6 +857,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004C7F50		func	not ported	docs/RACE_HUD.md:122		[I]		`.points` = Points, only when 0x4C7F50 holds (career [I]);
 0x004C8200	format_lemans_time	func	crates/grid-app/src/post_race.rs:1031 grid-app::post_race (in time_text)	docs/RACE_HUD.md:484	F763	[D]		(0x4C8200 -> 0x908860 [D], the Le Mans results' format).
 0x004C8280	results_gap	func	crates/grid-app/src/post_race.rs:1013 grid-app::post_race::results_gap	docs/RACE_HUD.md:486	F763	[D]		The results list's difference text (0x4C8280, written into
+0x004C8360	speed_text_units	func	crates/grid-app/src/post_race.rs grid-app::post_race::PostRace::wreck_view	docs/RACE_HUD.md	F1872	[D]		"%d %s" of value + 0.5 in mph or kph by imperialunits
 0x004C88A7		label	not ported	docs/FRONT_END_FLOW.md:642		[D]		inside 0x004C8750; the discipline is not Stock Car (`0x4C88A7` returns discipline value 2).
 0x004C8A20	free_race_format_to_discipline	func	not ported	docs/TOUGE.md:241	F1366	[D]		Maps Pro and Midnight competition formats 5/6 to presentation disciplines 0xF/0xA.
 0x004C8AC0	discipline_is	func	not ported	docs/DISCIPLINES.md §7	F1742	[D]		event record +0xC equals the argument (2 = Demolition Derby)
@@ -1008,6 +1012,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004F2300	build_front_end_event_message	func	not ported	docs/FRONT_END_FLOW.md:452		[D]		zoom overrides. The named event constructor is `0x4F2300`. The distance cue dispatch
 0x004F23E0		func	not ported	docs/TEAM_LIVERY.md:24	F798	[V]		[V] The number is `livery_number.number_string` (0x5E9160 → 0x4F23E0);
 0x004F2440		func	not ported	docs/TEAM_LIVERY.md:25	F798	[V]		the pattern is `livery_pattern.livery_image_name` (0x5E9060 → 0x4F2440,
+0x004F25D0	speed_text_value	func	crates/grid-app/src/post_race.rs grid-app::post_race::PostRace::wreck_view	docs/RACE_HUD.md	F1872	[D]		float and "%.2f" text for 0x4C8360
 0x004F41D0	fe_register_trigger	func	not ported	docs/RACE_HUD.md:1066	F1379	[D]		Registers a front-end trigger name with its handler (name, this, fn); 0x4E2750 registers cameraspring, noisedampen, material, camera_shake
 0x004F4510	random_shuffle_facts	func	crates/grid-app/src/loading_stats.rs:180 grid-app::loading_stats::shuffle	docs/FRONT_END_FLOW.md:301	F821	[D]	random_shuffle shuffle	shuffled once with MSVC `random_shuffle` ([`Rand`], 0x4F4510) and shown
 0x004F8930	vehicle_history_find	func	not ported	docs/CAREER_DAMAGE_CARRY.md:69		[D]		when the vehicle history item (`vehicle_history_find` 0x4F8930) and
@@ -1072,6 +1077,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x005152A0	loading_stats_off_timer	func	not ported	docs/FRONT_END_FLOW.md:372		[D]		time to the on timer (+0x220) and plays out at `on_time desired`; hidden: 0x5152A0 adds it to
 0x005153B0	handle_loading_stat_trigger	func	not ported	docs/FRONT_END_FLOW.md:378		[V]		desired times. [V, F1032] `handle_loading_stat_trigger` (0x5153B0) consumes `stat_complete`
 0x0051BBB0	bind_results_row_labels_and_flag	func	not ported	docs/RACE_HUD.md:1155	F1080	[D]		the driver's `nationality.file_string`; `0x51BBB0` selects it on
+0x0051C440	drift_scoreboard_ratings_fill	func	crates/grid-app/src/post_race.rs grid-app::post_race::PostRace::view_with	docs/RACE_HUD.md	F1872	[D]		the drift scoreboard list: drift type, count and score per rating
 0x0051C930	results_titles_demolition_derby	func	not ported	docs/RACE_RULES_RESEARCH.md:319		[V]		not a function entry in the master analysis; [V] The column layout is built in 0x52E2C0 and 0x51C930. How each cell is formatted (gap or absolute
 0x0051CA40	results_titles_le_mans	func	not ported	docs/RACE_HUD.md	F1442	[D]		ScreenPostRaceResults Le Mans slot 31
 0x0051CBB0	results_titles_drift	func	not ported	docs/RACE_HUD.md	F1442	[D]		ScreenPostRaceResults drift slot 31
@@ -1106,10 +1112,14 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00523080	sponsor_update_page_play	func	crates/grid-app/src/results_art.rs sponsors_def	docs/FRONT_END_FLOW.md	F1705	[D]		enter_%d_line / exit_%d_line: sponsors rounded up to pairs
 0x005240D0	state_new_driver_speech_condition	func	crates/grid-tools/src/career/guide.rs	docs/CAREER_GUIDE_SPEECH.md		[V]		Team_Mate_First, _Better or _Worse
 0x00524210	replay_menu_select_loop	func	not ported	docs/REPLAY.md:492	F794	[O]		not a function entry in the master analysis; `loop_entry_special` (0xCCBF40, set by 0x524210), which keeps the saved window and crash time
+0x00524270	wreck_row_1_speed	func	crates/grid-app/src/post_race.rs grid-app::post_race::PostRace::wreck_view	docs/RACE_HUD.md	F1872	[D]		row_1: terminal_damage_speed as whole mph or km/h
+0x00524330	wreck_row_2_force	func	crates/grid-app/src/post_race.rs grid-app::post_race::PostRace::wreck_view	docs/RACE_HUD.md	F1872	[D]		row_2: terminal_damage_force as "%.2fG"
+0x005243D0	wreck_row_3_damage	func	crates/grid-app/src/post_race.rs grid-app::post_race::PostRace::wreck_view	docs/RACE_HUD.md	F1872	[D]		row_3: int(this+0x1B8 x 100) as "%d%%"
 0x00529090	state_career_podium_speech_condition	func	crates/grid-tools/src/career/guide.rs	docs/CAREER_GUIDE_SPEECH.md		[V]		head-to-head hint once per rank and region tier
 0x00529A20	driver_offer_update_message	func	crates/grid-app/src/career_screen/panel_sound.rs	docs/AUDIO_RESEARCH.md §55	F1741	[D]		driver offer screen: whacks for fee and bonus, then the total's count
 0x0052B760	colour_carousel_fill_pill	func	crates/grid-app/src/livery_carousel.rs:12 grid-app::livery_carousel	docs/LIVERY_CAROUSEL.md:28	F816 F807	[V]		RGB / 255 (0x52B760 → 0x514950); the clamp at the ends (0x500E40); the
 0x0052B970	loading_stats_update	func	crates/grid-app/src/loading_stats.rs:259 grid-app::loading_stats::Cycle	docs/FRONT_END_FLOW.md:367	F821	[V]	Cycle	not a function entry in the master analysis; When [D 0x52B970, 0x5048D0, 0x504A30, 0x504AC0]: the cycle of [`Cycle`],
+0x0052E160	drift_scoreboard_headings_fill	func	crates/grid-app/src/post_race.rs grid-app::post_race::PostRace::view_with	docs/RACE_HUD.md	F1872	[D]		title_00 = the player, table_title = the event
 0x0052E2C0	le_mans_leaderboard	func	not ported	docs/LE_MANS.md:115 ; docs/RACE_RULES_RESEARCH.md:319	F429 G130	[V]		not a function entry in the master analysis; Headers 0x52E2C0 (`le_mans_leaderboard`): Pos, Driver, Class
 0x0052E4F0		func	crates/grid-app/src/post_race.rs:18 grid-app::post_race	docs/RACE_HUD.md:120	F353	[D]		not a function entry in the master analysis; Results columns [D 0x52E4F0..0x52E6A8, `race_results`]: position, driver,
 0x0052EAE0	unlocked_difficulties	func	crates/grid-tools/src/career/state.rs:424 grid-tools::career::state::unlocked_difficulties	docs/CAREER_RESEARCH.md:271 ; docs/LEFTOVER_AUDIT_2026-12-02.md:84	F1134	[V]		career and Race Day alike (0x52EAE0 shows Ninja when 0x657280
@@ -1117,8 +1127,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00531720	sponsor_designer_root_parse	func	not ported		F808	[V]		Task (coordinator, after F799): step 2 of the livery series, second half: the sponsor designer. Static analysis only (`tools/re/grid_re.py dis`/`decompile`, ...
 0x005317C0	sponsor_designer_root_update	func	not ported		F808	[V]		not a function entry in the master analysis; Task (coordinator, after F799): step 2 of the livery series, second half: the sponsor designer. Static analysis only (`tools/re/grid_re.py dis`/`decompile`, ...
 0x005317E0	sponsor_designer_swap_slots	func	crates/grid-tools/src/career/state.rs:874 grid-tools::career::state::swap_sponsor_slots	docs/CAREER_SCREEN.md:241	F808	[V]	swap_sponsor_slots	not a function entry in the master analysis; (0x5317E0: two 0x4E6EE0 calls) [V static].
+0x00532080	screen_terminal_damage_enter	func	crates/grid-app/src/results_art.rs grid-app::results_art::Screen::Wreck	docs/RACE_HUD.md	F1872	[D]		lighting zone event (dark with use_track_tone_map), then the three rows
 0x00536150	net_screen_flag_set	func	not ported	docs/RACE_HUD.md	F1678	[D]		ScreenNetBase method; only setter of HUD byte +0x655 (online lobby flag)
-0x00537170	post_race_stats_set_camera_state	func	not ported	docs/RACE_HUD.md:960	F826			0x51D940 (vtable slot 34), camera state 0x537170.
+0x00537170	post_race_stats_set_camera_state	func	crates/grid-app/src/results_art.rs grid-app::results_art::AFTER_RACE_CAMERA	docs/RACE_HUD.md:960	F826 ; F1872	[D]		plays chase_close_back from 14:9, else chase_close_back_43; the boards stand at the end of the _43 clip in both shapes [M]
 0x00537270	post_race_stats_fill_position	func	crates/grid-app/src/post_race.rs:1214 grid-app::post_race::StatKind	docs/RACE_HUD.md:965	F826	[D]		dispatches on the stat id: 1 position 0x537270, 6 fastest lap 0x51E0D0,
 0x00537740	rep_reward_update	func	crates/grid-app/src/career_screen/panel_sound.rs	docs/AUDIO_RESEARCH.md §55	F1741	[D]		update of ScreenReputationReward
 0x00538F80	bank_reward_update	func	crates/grid-app/src/career_screen/panel_sound.rs	docs/AUDIO_RESEARCH.md §55	F1741	[D]		update of ScreenRewardsBankAccount: one row each 0.4 s
@@ -1151,7 +1162,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0054E010	configure_results_board_frame	func	not ported	docs/RACE_HUD.md:1123		[D]		Board frame.** Generic enter `0x550E00` → `0x54E010` → `0x51D2F0`
 0x0054E430	results_screen_slot33	func	not ported	docs/RACE_HUD.md	F1442	[D]		shared slot 33 of every ScreenPostRaceResults subclass
 0x0054E580	sponsor_update_page_fill	func	crates/grid-app/src/career_screen.rs LoadingStandings::sponsors	docs/FRONT_END_FLOW.md	F1705	[D]		sponsor verdict page: logo, reward or Failed, tick or cross, total
-0x0054F3C0	ScreenTerminalDamage::setup_pills	func	crates/grid-app/src/post_race.rs	docs/CAREER_SCREEN.md	F1868	[D]		hides restart in Pro Mode
+0x0054F3C0	screen_terminal_damage_setup	func	crates/grid-app/src/results_art.rs grid-app::results_art::Screen::Wreck	docs/RACE_HUD.md	F1872	[D]		counts pills.0-3, sizes pill_stack, this+0x1B8 = 0x9C5AA0 of the player; hides restart in Pro Mode
 0x00550E00	results_screen_enter	func	not ported	docs/RACE_HUD.md:1095				Generic Results controls.** Native enter `0x550E00` calls `0x54DD70`
 0x005528C0	race_day_drop_empty_disciplines	func	not ported	docs/EVENT_MENU.md		[V]		removes disciplines whose car list is empty
 0x00553D40		func	not ported	docs/COCKPIT.md:17		[D]		`<mirrors enabled>` is never read: only the options menu (0x553D40) refers to the category. So the mirror is built and rendered at every preset, "off" includ...
@@ -1332,7 +1343,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0059E6BC		func	not ported		F1140			not a function entry in the master analysis; Mapped the entered-counter writer statically: `StateCurrentEventStart` (vtable `0xCD7F6C`, update `0x59E470`) calls `0x5E94A0` at `0x59E6BC` only with profil...
 0x0059FAB0		func	not ported	docs/GARAGE_WORLD.md:60		[V]		[V] `save_garage_zone` (0x580D00) copies the current zone into the state at +0x98. `restore_garage_zone` (0x580E20) restores a nonnegative saved zone when +0...
 0x0059FB3F		label	not ported	docs/GARAGE_WORLD.md:44				inside 0x0059FAB0; | `garage_zone_manager` | 0xCC1350 | 0x4CE086, 0x5105C6, 0x51063A, 0x5106E8, 0x580D39, 0x580E58, 0x58158B, 0x5882F7, 0x58ECCE, 0x58EE83, 0x59FB3F, 0x5AD4D0 |
-0x005A0000		func	not ported	docs/REPLAY.md:295				and of the replay code (0x570000–0x5A0000, 0x930000–0x950000, 0x6D0000–0x6F0000) for an
+0x005A0000	wrecked_player_store	func	crates/grid-app/src/post_race.rs grid-app::post_race::Crash::read	docs/RACE_HUD.md	F1872	[D]		at the terminal damage: terminal_damage_speed and terminal_damage_force
 0x005A0CC0		func	not ported	docs/DISCIPLINES.md:749		[D]		the other drift formats. `drift_gp_info.round/track_type/track_name` (0x5A0CC0) and the rival
 0x005A1970	DRIVER_MILESTONES	func	crates/grid-tools/src/career/leaderboard.rs:139 grid-tools::career::leaderboard::DRIVER_MILESTONES	docs/CAREER_RESEARCH.md:508	F1134	[V]		The `Milestones` (`rank value` 1, 10, 20, 50; the loader 0x5A1970 stores
 0x005A1BD0	race_intro_drift_pick_intro_cue	func	crates/grid-app/src/race_start/reveal.rs grid-app::race_start::reveal::{drift_reveal,rival_intro_cue}	docs/DISCIPLINES.md:791 ; docs/DISCIPLINES.md §7	F1346	[D]		StateRaceIntroDrift slot 3: front-end cue DriftGPIntro_<name> by driver id 24/26/27/455, else DriftGPIntro; TougeIntro / DemoDerbyHighlight branch; calls 0x47B0A0. No Ghidra function here. Also picks the opening clip: shibuya/haruna(Midnight)/drift_intro_reveal pre-race; drift_results_intro(_haruna/_shibuya) after; the results Shibuya test uses capital-S "Shibuya" [I unreachable]. A head-to-head stages the player and the rival first (0x5A1F22).
@@ -4259,6 +4270,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x009B6200		func	not ported	docs/VEHICLE_DRIVER_PREPARATION.md:12 ; docs/VEHICLE_UPDATE.md:13				4. Advance timers, preserve the current velocity, refresh speed using the original SIMD square-root refinement, update the ten-entry speed rings and accelera...
 0x009B62E0		func	not ported	docs/VEHICLE_STATE.md:41				| Wheel `+0x40` | Addend to the vector's Y component in `0x009b62e0` |
 0x009B6350		func	not ported	docs/BODY_PARAMETERS.md:11 ; docs/FORCE_VIEW.md:21 ; docs/VEHICLE_TUNING.md:47				In all **96 wheel observations**, wheel+34 equals its own body+15a0, so its matrix at pointed+40 is body+15e0. Constructor 9b6350 stores the supplied pointer...
+0x009B8680	car_recent_top_speed	func	crates/grid-app/src/post_race.rs grid-app::post_race::Crash::read	docs/RACE_HUD.md	F1872	[D]		greatest of the ten speeds at +0x2B8 to +0x2DC
 0x009B8750	vehicle_body_extents	func	crates/grid-tools/src/source_vehicle.rs:1589 grid-tools::source_vehicle::body_extents ; crates/grid-tools/src/ai_driver.rs:1524 grid-tools::ai_driver::Extents ; crates/grid-tools/src/touge.rs:75 grid-tools::touge::Frame	docs/CAR_GENERALIZATION.md:191 ; docs/LIVE_SPAWN_CAPTURE.md:46 ; docs/TOUGE.md:228	F345 F1714	[V]		front, rear and half width of the body: hull centre X, bottom Y, max / min Z, moved by the lattice when +0xC7AD, plus offset +0x1630
 0x009B8890		func	crates/grid-world/src/collision_mesh.rs:632 grid-world::collision_mesh::prepare_points	docs/DEFORMED_COLLISION_GEOMETRY.md:3 ; docs/INDEX.md:823 ; docs/MESH_SHAPE_UPDATE.md:11	F257			Selected whole 9B8B70 -> 9B8890 coordinate adjustment, deformation disabled. | note: merge retained additional doc provenance: docs/INDEX.md:289
 0x009B8A50		func	not ported	docs/COLLISION_GAPS_RESEARCH.md:155				entity shapes have `shell = 0.02`. The main car shape path (`9B8A50` → `A72EF0`,
@@ -4309,6 +4321,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x009C5250		func	not ported	docs/MECHANICAL_DAMAGE.md:18 ; docs/VEHICLE_HANDLING.md:28				| Wear, engine temperature, gearbox history | 9F3E80, 9C4B70, 9C4EB0, 9C5250 | `vehicle_handling` (F191) | active |
 0x009C5420		func	not ported	docs/SURFACE_MECHANICS.md:66				not a function entry in the master analysis; Failed experiments remain private. Initial `01/` used an incorrectly constructed view, so the original never selected MECHANICS; successful process exit did ...
 0x009C5580		func	not ported	docs/HANDLING_CONFIGURATION.md:7				Original 9C5580 fills settings at mutable owner218..37F. Its actual thiscall ABI has one stack argument and ret4; the C probe represents ECX with fastcall an...
+0x009C5AA0	car_worst_component_damage	func	crates/grid-app/src/post_race.rs grid-app::post_race::wreck_damage	docs/RACE_HUD.md	F1872	[D]		greatest of the six component levels; raised to 0.8 or more unless status (+0x444) is 7
 0x009C5B90	fraction	func	crates/grid-world/src/vehicle_handling.rs:104 grid-world::vehicle_handling::fraction ; crates/grid-world/src/mechanical_damage.rs:4 grid-world::mechanical_damage	docs/MECHANICAL_DAMAGE.md:19 ; docs/HANDLING_DAMAGE.md:51 ; docs/COLLISION_DAMAGE_DISPATCH.md:3	F342 F339 F333	[D]		Whole selected 9E6070 reset and 9C5B90 effects. Optional secondary component
 0x009C5D27		label	not ported	docs/HANDLING_DAMAGE.md:88	F342	[D]		inside 0x009C5B90; [D] 9C5B90 computes it at 0x9C5D27..0x9C5D78: `comiss threshold, level; jbe`,
 0x009C6360		func	not ported	docs/HANDLING_DAMAGE.md:63				9c6360 loads into object+218 via9c5750; that reader passes the same destination to9c5580. Aligned calls in9c5580 use destination+28 for suspension reader9c47...
@@ -5960,6 +5973,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00CBC4F8		global	crates/grid-app/src/camera.rs:83 grid-app::camera::SPRING_MIN_STEP	docs/CAMERA_VIEWS.md:226				input velocity; the acceleration filter halves per 1/60 s (0xCBC4F8,
 0x00CBC630		global	not ported	docs/FRONT_END_FLOW.md:400				0xCBC630 it overrides only the clone (0x4C1C60), the message handler (0x490370: the base
 0x00CBCB28		vtable	not ported	docs/FRONT_END_FLOW.md:399	F821	[D]		0x4A1DC0 and sets vtable 0xCBCB28, followed by its class name]. Against the base glyph vtable
+0x00CBD148	GlyphAnchorY_vtable	data	not ported	docs/RACE_HUD.md	F1872	[D]		slot 5 load 0x4A6ED0, slot 14 update 0x480C00
 0x00CBD2A0	GlyphScalerX_vtable	vtable	crates/grid-app/src/results_art.rs:1169 grid-app::results_art	docs/RACE_HUD.md:929	F825	[D]		`scaler_x` (GlyphScalerX, vtable 0xCBD2A0): stretches its `scalee`
 0x00CBD664	ALONGSIDE_EMPTY_GAP	global	crates/grid-tools/src/ai_driver.rs:1149 grid-tools::ai_driver::ALONGSIDE_EMPTY_GAP ; crates/grid-tools/src/crowd_audio.rs:333 grid-tools::crowd_audio::RECOIL_IMPACT	docs/AUDIO_RESEARCH.md:2164			RECOIL_IMPACT	Alongside gaps above this are "no car on that side" (0xCBD664 = 2000).
 0x00CBE810	GlyphStackerLeft_vtable	vtable	crates/grid-app/src/results_art.rs:1165 grid-app::results_art	docs/RACE_HUD.md:926	F825	[D]		`stacker_left` (GlyphStackerLeft, vtable 0xCBE810): the children

@@ -373,12 +373,13 @@ type EffectView<'w> = (
     Option<(&'w Camera, &'w GlobalTransform, &'w PreviousViewData)>,
 );
 
-/// What else sets the picture effect: the pause menu, a Le Mans event and the
-/// garage's camera.
+/// What else sets the picture effect: the pause menu, a Le Mans event, the
+/// garage's camera and the boards after a race.
 type MenuState<'w> = (
     Option<Res<'w, crate::pause_menu::PauseMenu>>,
     Option<Res<'w, crate::le_mans_event::LeMansEvent>>,
     Option<Res<'w, crate::garage_world::GarageCamera>>,
+    Option<Res<'w, crate::post_race::PostRace>>,
 );
 
 #[expect(clippy::too_many_arguments)] // Separate camera, adaptation and image resources.
@@ -388,17 +389,15 @@ fn set_effect(
     cameras: Option<Res<crate::camera::Cameras>>,
     replay: Option<Res<crate::replay::Replay>>,
     history: Option<Res<history::History>>,
-    (menu, event, garage): MenuState,
+    (menu, event, garage, post): MenuState,
     static_timeline: Option<Res<StaticTimeline>>,
     time: Res<Time<Real>>,
     mut share: Local<f32>,
 ) {
-    let open = menu.as_ref().is_some_and(|menu| menu.open);
-    *share = if open {
-        (*share + time.delta_secs() / 0.3).min(1.)
-    } else {
-        (*share - time.delta_secs() / 0.29).max(0.)
-    };
+    let post = post.filter(|_| !replay.as_ref().is_some_and(|replay| replay.owns_input()));
+    let board = post.as_ref().is_some_and(|post| post.board_effect());
+    let open = menu.as_ref().is_some_and(|menu| menu.open) || post.is_some_and(|post| post.wreck_effect());
+    *share = crate::pause_menu::pause_share(*share, open, board, time.delta_secs());
     if let Some(garage) = &garage {
         *share = garage.travel_blur();
     }
