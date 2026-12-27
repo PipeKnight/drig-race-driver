@@ -11,11 +11,10 @@
 //! capture repeats. `GRID_WHOLE_BODY_PEOPLE=0` leaves them out (comparisons).
 
 use super::{
-    AnyResult, CrowdClock, Walker, appearance, facing, people_cast, population, source_colours,
-    stance_scale_ranges,
+    AnyResult, CrowdClock, Walker, facing, people_cast, person_seed, population, source_colours,
+    size, stance_scale_ranges,
 };
 use crate::{
-    crowd_preview,
     crowd_selected_clip::{BoundClip, ExplicitClipBinding, select_template},
     exterior_driver::body,
     track_surface::{SOURCE_BINORMAL, SOURCE_TANGENT},
@@ -125,17 +124,6 @@ struct Body {
     spread: [f32; 2],
 }
 
-/// A person's own size (0x986990): the height falls short of the model's by
-/// up to twice `spread[0]`, the width differs from it by up to `spread[1]`
-/// either way. The original draws from the process's one stream.
-fn size(spread: [f32; 2], seed: u32) -> Vec3 {
-    let mut stream = !seed;
-    let height = appearance::draw(&mut stream, 10_000) as u16;
-    let width = appearance::draw(&mut stream, 10_000) as u16;
-    let [width, height] = crowd_preview::source_instance_scale(spread[0], spread[1], height, width);
-    Vec3::new(width, height, width)
-}
-
 #[derive(Default, Resource)]
 pub(super) struct Cast {
     models: Vec<Model>,
@@ -202,7 +190,7 @@ impl Cast {
     }
 
     fn push(&mut self, body: &Body, place: Place) {
-        let seed = (self.people.len() as u32 + 1).wrapping_mul(0x9e37_79b9);
+        let seed = person_seed(self.people.len());
         let Body { model, colours, ref clips, spread } = *body;
         self.people.push(Person { model, colours, clips: clips.clone(), place, seed, size: size(spread, seed) });
     }
@@ -824,7 +812,7 @@ mod tests {
         let mut outside = Vec::new();
         // The limits of 0x986990 for the garages' stances (0.05 and 0.05 in crowdDefs.xml)
         // as stored: 0x4B22D0 cuts the low bits, so the shortest is 0.8999.
-        let limits = |draw| crowd_preview::source_instance_scale(0.05, 0.05, draw, draw);
+        let limits = |draw| crate::crowd_preview::source_instance_scale(0.05, 0.05, draw, draw);
         let ([narrow, high], [wide, low]) = (limits(0), limits(9_999));
         assert_eq!((low, high), (0.899_902_34, 1.));
         for (track, route, walking, standing) in [

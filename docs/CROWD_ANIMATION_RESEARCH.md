@@ -1100,6 +1100,9 @@ back at 0.72 to 0.93 m/s in the clip's own time. The port had slowed the clip
 by the rate too, so the feet slid at half speed. The marshals' clips step at
 0.82 m/s for a way of 0.55 m/s: they slide in the original as well.
 
+Walkers have sizes of their own, like everyone else ([rule](GARAGE_WORLD.md#people-row-692),
+row 817). `Walker::size` holds the draw and scales the body about its feet.
+
 The race renderer resolves each walker through the route animation data. It
 uses the HLA Base Idle branch and its two source walking clips for each role.
 The source-rig check found all 30 named targets in each of the seven selected

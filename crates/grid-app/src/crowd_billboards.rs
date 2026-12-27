@@ -268,6 +268,22 @@ fn stance_scale_ranges(template: &population::Template) -> AnyResult<[f32; 2]> {
     Ok([height, width])
 }
 
+/// A person's own size (0x986990): the height falls short of the model's by
+/// up to twice `spread[0]`, the width differs from it by up to `spread[1]`
+/// either way. The original draws from the process's one stream.
+fn size(spread: [f32; 2], seed: u32) -> Vec3 {
+    let mut stream = !seed;
+    let height = appearance::draw(&mut stream, 10_000) as u16;
+    let width = appearance::draw(&mut stream, 10_000) as u16;
+    let [width, height] = crowd_preview::source_instance_scale(spread[0], spread[1], height, width);
+    Vec3::new(width, height, width)
+}
+
+/// The seed of the `index`-th person of a list that has no source seed.
+fn person_seed(index: usize) -> u32 {
+    (index as u32 + 1).wrapping_mul(0x9e37_79b9)
+}
+
 fn source_colours(variant: &population::Variant) -> AnyResult<[Vec4; 3]> {
     let set = variant
         .colour_sets
@@ -516,19 +532,17 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
             if near_vertex_count + body.frame_vertices() > NEAR_FRAME_VERTEX_LIMIT {
                 return Err("walking skin exceeds shared sample-vertex budget".into());
             }
-            Ok((ActorModel::single(body, colours), rate))
+            Ok((ActorModel::single(body, colours), rate, stance_scale_ranges(template)?))
         })();
         match model {
-            Ok((model, rate)) => {
+            Ok((model, rate, spread)) => {
                 near_vertex_count += model.body.frame_vertices();
                 let index = uncarded_models.len();
                 uncarded_models.push(model);
-                walkers.extend(
-                    path_group
-                        .actors
-                        .into_iter()
-                        .map(|path| Walker::new(path, index, rate)),
-                );
+                for path in path_group.actors {
+                    let size = size(spread, person_seed(walkers.len()));
+                    walkers.push(Walker { size, ..Walker::new(path, index, rate) });
+                }
             }
             Err(error) => omitted.push(Omitted {
                 group: path_group.instance_set.to_vec(),
@@ -571,7 +585,7 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
         if variant.billboard_stance.is_some() {
             continue;
         }
-        let model = (|| -> AnyResult<Option<ActorModel>> {
+        let model = (|| -> AnyResult<Option<(ActorModel, [f32; 2])>> {
             if !metadata.unpropped_standing_skin(template)? {
                 return Ok(None);
             }
@@ -592,10 +606,11 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
             if near_vertex_count + body.frame_vertices() > NEAR_FRAME_VERTEX_LIMIT {
                 return Err("standing skin exceeds shared sample-vertex budget".into());
             }
-            Ok(Some(ActorModel::single(body, colours)))
+            Ok(Some((ActorModel::single(body, colours), stance_scale_ranges(template)?)))
         })();
         match model {
-            Ok(Some(model)) => {
+            Ok(Some((model, spread))) => {
+                let first = skin_only.len();
                 let material = uncarded_models.len();
                 near_vertex_count += model.body.frame_vertices();
                 uncarded_models.push(model);
@@ -609,7 +624,11 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
                     has_camera: false,
                     sun_visibility: 1.,
                     standing_appearance: 0,
-                    standing_scale: None,
+                    standing_scale: Some({
+                        // Seeds apart from the walkers'.
+                        let size = size(spread, !person_seed(first + ordinal));
+                        [size.x, size.y]
+                    }),
                 }));
                 prepared_skin_groups.insert(index);
             }
@@ -1504,6 +1523,7 @@ struct Walker {
     model: usize,
     rate: f32,
     period: f64,
+    size: Vec3,
 }
 
 impl Walker {
@@ -1526,6 +1546,7 @@ impl Walker {
             model,
             rate,
             period,
+            size: Vec3::ONE,
         }
     }
 
@@ -1900,13 +1921,18 @@ fn update_actors(
         let Some(level) = prepared.level(group, slot) else { continue };
         let handle = &model.frames.pose(level, posing, index, &mut meshes, stream.as_deref());
         sections.mark(4);
-        let mut transform =
-            Transform::from_translation(position + yaw * model.foot_offset).with_rotation(yaw);
-        if walker.is_none() && !skin
-            && let Some([span, height]) = prepared.rows[index].standing_scale
-        {
-            transform.scale = Vec3::new(span, height, span);
-        }
+        let scale = if let Some(walker) = walker {
+            prepared.walkers[walker].size
+        } else {
+            index.checked_sub(first_skin)
+                .map_or_else(|| &prepared.rows[index], |skin| &prepared.skin_only[skin])
+                .standing_scale
+                .map_or(Vec3::ONE, |[span, height]| Vec3::new(span, height, span))
+        };
+        // The offset puts the feet on the ground, so it shrinks with the body.
+        let transform = Transform::from_translation(position + yaw * (scale * model.foot_offset))
+            .with_rotation(yaw)
+            .with_scale(scale);
         if let Some(&entity) = live.bodies.get(&index) {
             if let Ok((mut mesh, mut current, material, tag)) = actors.get_mut(entity) {
                 if mesh.id() != handle.id() {
@@ -3822,6 +3848,22 @@ mod tests {
             ("tracks/japan/yokohama_docks/route_5", 1, 0),
         ] {
             let prepared = prepare(&root, &Route::new(route).unwrap()).unwrap();
+            // Everyone has a size of their own, inside the limits of 0x986990 for the
+            // stances' 0.05 and 0.05; half precision (0x4B22D0) makes the shortest 0.8999.
+            let limits = |draw| crowd_preview::source_instance_scale(0.05, 0.05, draw, draw);
+            let ([narrow, high], [wide, low]) = (limits(0), limits(9_999));
+            let sizes: Vec<_> = prepared.walkers.iter().map(|walker| walker.size)
+                .chain(prepared.skin_only.iter().map(|row| {
+                    let [width, height] = row.standing_scale.unwrap();
+                    Vec3::new(width, height, width)
+                }))
+                .collect();
+            let offsets: Vec<_> = prepared.actors.iter().flatten().map(|model| model.body.foot_offset.y).collect();
+            println!("{route} walkers={} skins={} sizes={sizes:?} foot_offsets={offsets:?}", prepared.walkers.len(), prepared.skin_only.len());
+            assert!(sizes.iter().all(|s| {
+                (low..=high).contains(&s.y) && (narrow..=wide).contains(&s.x) && s.x == s.z
+            }));
+            assert!(sizes.len() < 2 || sizes.iter().any(|s| s.y != sizes[0].y));
             assert_eq!(
                 prepared.walkers.len(),
                 spectators + marshals,

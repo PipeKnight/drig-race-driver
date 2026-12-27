@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1924](log/F1924.md) | 2026-12-27 | Walking spectators and marshals have their own sizes |
 | [F1923](log/F1923.md) | 2026-12-27 | Derby and Touge races follow the race manager's own rules for their format |
 | [F1922](log/F1922.md) | 2026-12-27 | Smoke counts living particles and hides while nobody smokes |
 | [F1921](log/F1921.md) | 2026-12-27 | Career money in the player's currency: dollars show twice the stored amount |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1867](log/F1867.md) | 2026-12-26 | Career Le Mans field, rivals and team mate |
 | [F1866](log/F1866.md) | 2026-12-26 | The FPS counter's GPU markers no longer stall the driver |
 | [F1865](log/F1865.md) | 2026-12-26 | Changed vertices are packed by attribute, and the per-system timer reaches all systems |
-| [F1864](log/F1864.md) | 2026-12-26 | Issue 102: the road shader skips dead lighting on every platform |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
