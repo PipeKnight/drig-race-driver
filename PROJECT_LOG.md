@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1988](log/F1988.md) | 2026-12-27 | Lamp clusters keep their spheres and visibility changes are found by whole columns: patched bevy_light and bevy_camera |
 | [F1987](log/F1987.md) | 2026-12-28 | The drift meter shows only in the bumper and bonnet views, as in the original |
 | [F1986](log/F1986.md) | 2026-12-28 | Rows 903 and 669: the day freezes were not seen with an empty scene; no blinking car shadow on film |
 | [F1985](log/F1985.md) | 2026-12-28 | Name tags over the cars of the team that a driver offer asks to beat |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1931](log/F1931.md) | 2026-12-27 | Phone: Haruna at night shows the freezes in minutes, and a change since 25 December causes them |
 | [F1930](log/F1930.md) | 2026-12-27 | Inventory of cut and unused content (row 138) |
 | [F1929](log/F1929.md) | 2026-12-27 | Camera and sun lists skip hidden objects by whole columns, and replay frames copy only the moved dent nodes |
-| [F1928](log/F1928.md) | 2026-12-27 | San Francisco tyre walls: same data, but a clipped corner stops the original's car |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

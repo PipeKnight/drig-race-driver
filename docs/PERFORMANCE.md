@@ -2474,6 +2474,10 @@ keeps Bevy's `check_visibility_cpu_culling` and `check_visibility_ranges`.
 `crates/grid-app/src/moved_things.rs` replaces Bevy's `mark_dirty_trees` and `sync_simple_transforms` in `PostUpdate`.
 `GRID_MOVED_THINGS=0` keeps them.
 
+Bevy's three visibility passes work the same way in the patched `third_party/bevy_camera` (F1988):
+0.4-0.5 instead of 1.6-1.7 M main-thread instructions a frame. By night the patched `bevy_light` keeps the
+bounding spheres of the lamp clusters from frame to frame.
+
 - The change ticks of `Transform`, `GlobalTransform` (added) and `ChildOf` lie side by side in the tables. One pass compares
   them (`columns.rs`) and lists what moved; only that is visited. About 2,000 of 22,000 objects move in a frame.
 - The test `things_move_as_with_bevys_systems` compares places and change marks with Bevy's systems over 200 random frames.

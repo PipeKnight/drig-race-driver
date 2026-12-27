@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1988](F1988.md) | 2026-12-27 | Lamp clusters keep their spheres and visibility changes are found by whole columns: patched bevy_light and bevy_camera |
 | [F1987](F1987.md) | 2026-12-28 | The drift meter shows only in the bumper and bonnet views, as in the original |
 | [F1986](F1986.md) | 2026-12-28 | Rows 903 and 669: the day freezes were not seen with an empty scene; no blinking car shadow on film |
 | [F1985](F1985.md) | 2026-12-28 | Name tags over the cars of the team that a driver offer asks to beat |

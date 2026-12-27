@@ -564,6 +564,27 @@ bit 51 is still free in `MeshPipelineKey`.
   is not drawn (`car_baked_shading::SunTint`); every other material keeps its program and its picture. The
   SHA-256 of `pbr_functions.wgsl` is pinned in `night_lights.rs` and `source_projector.rs`.
 
+## bevy_light 0.19.1
+
+- F1988. `src/cluster/assign.rs`, `assign_objects_to_clusters`, while lamps are clustered
+  on the CPU (every night race here):
+  - `KeptSpheres` keeps the clusters' bounding spheres of each view until the grid, the depth range or the
+    projection changes; upstream computes them anew in every frame. So that the depth range holds still, its
+    far end goes up in steps of a quarter of a power of two (`stepped_far_z`).
+  - A spot light's cone is tested against the clusters of a row eight at a time (`KeptSpheres::hits`),
+    with upstream's formula. With the same grid the lists are the same.
+  - The row that holds a lamp's centre is that of the centre projected to each depth. Upstream takes the
+    lamp's own row for every depth and so leaves a lamp out of a cluster it reaches in rare cases.
+  - `KEPT_CLUSTER_SPHERES` and `EXACT_CLUSTER_ROWS` bring back upstream's ways, for the comparison in
+    `crates/grid-app/tests/vendored_scenes.rs`.
+
+## bevy_camera 0.19.1
+
+- F1988. `src/visibility/mod.rs`: `visibility_propagate_system` finds the objects whose
+  `Visibility` or parent changed by comparing whole columns of change ticks,
+  `mark_newly_hidden_entities_invisible` and `reset_view_visibility` go through whole columns too. Upstream
+  asks each object on its own. Test: `crates/grid-app/tests/vendored_scenes.rs`.
+
 ## wgpu-hal 29.0.4 and bevy_core_pipeline 0.19.1 (Vulkan pre-rotation, F927)
 
 - Upstream: crates.io `wgpu-hal` 29.0.4, crate sha256
