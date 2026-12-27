@@ -76,6 +76,29 @@ impl Field {
         out.grid(true).prepare()?;
         Ok(out)
     }
+    /// What [`Self::current`] of [`Self::read`] gives, for a caller that needs
+    /// nothing else: it fails in the same cases, but checks the rest lattice
+    /// where it lies instead of copying it (row 818).
+    pub fn read_current(owner: &[u32]) -> Result<(Vec<[f32; 4]>, bool), Error> {
+        if owner.len() != VEHICLE_WORDS || owner[0xc7ac / 4] >> 8 & 255 > 1 {
+            return Err(Error("invalid visual deformation owner"));
+        }
+        let dimensions: [usize; 3] = std::array::from_fn(|i| owner[0xc714 / 4 + i] as usize);
+        if dimensions.iter().any(|d| !(2..=16).contains(d)) || dimensions.iter().product::<usize>() > 400 {
+            return Err(Error("invalid visual deformation dimensions"));
+        }
+        let f = |at: usize| f32::from_bits(owner[at / 4]);
+        let nodes = &owner[0x4880 / 4..].as_chunks::<20>().0[..dimensions.iter().product()];
+        // Without an early end: every node is finite in every normal frame.
+        let bad = nodes.iter().fold(false, |bad, node| {
+            node[..8].iter().fold(bad, |bad, word| bad | (word & 0x7f80_0000 == 0x7f80_0000))
+        });
+        if bad || !f(0xc720).is_finite() || f(0xc720) <= 0. || (0..4).any(|i| !f(0xc730 + i * 4).is_finite()) {
+            return Err(Error("invalid deformation grid input"));
+        }
+        let current = nodes.iter().map(|node| std::array::from_fn(|a| f32::from_bits(node[a]))).collect();
+        Ok((current, owner[0xc7ac / 4] >> 8 & 255 != 0))
+    }
     fn grid(&self, rest: bool) -> Grid<'_> {
         Grid {
             dimensions: self.dimensions,
@@ -313,6 +336,37 @@ mod tests {
         assert!(Field::read(&owner).unwrap().displacements_at(&probes).is_err());
     }
 
+    #[test]
+    fn read_current_is_the_current_part_of_read() {
+        let mut owner = owner();
+        let bits = |r: Result<(Vec<[f32; 4]>, bool), Error>| {
+            r.ok().map(|(nodes, active)| (nodes.into_iter().map(|n| n.map(f32::to_bits)).collect::<Vec<_>>(), active))
+        };
+        let both = |owner: &[u32]| {
+            let read = Field::read(owner).map(|field| {
+                let (nodes, active) = field.current();
+                (nodes.to_vec(), active)
+            });
+            (bits(read), bits(Field::read_current(owner)))
+        };
+        let (mut fine, mut refused) = (0, 0);
+        let count = both(&owner).0.unwrap().0.len();
+        let layout = (0xc714..0xc740).step_by(4).chain([0xc7ac]);
+        let nodes = (0x4880..0x4880 + count * 80 + 80).step_by(4);
+        for at in layout.chain(nodes) {
+            let saved = owner[at / 4];
+            let values = [0, 1, 1 << 8, 2 << 8, 17, 0x8000_0000, 1.5f32.to_bits(), (-1f32).to_bits()];
+            for value in values.into_iter().chain([f32::INFINITY.to_bits(), f32::NAN.to_bits(), 0xff80_0001]) {
+                owner[at / 4] = value;
+                let (read, current) = both(&owner);
+                assert_eq!(read, current, "word {at:x} = {value:x}");
+                *if read.is_some() { &mut fine } else { &mut refused } += 1;
+            }
+            owner[at / 4] = saved;
+        }
+        assert!(fine > 1000 && refused > 250, "{fine} {refused}");
+        assert!(Field::read_current(&owner[1..]).is_err());
+    }
     #[test]
     fn unchanged_matches_read_key() {
         let mut owner = owner();

@@ -148,6 +148,8 @@ struct Queue {
     lists: Vec<Vec<Entity>>,
     twins: Vec<Entity>,
     envelope: Vec<Entity>,
+    /// Casters that reach some cascade.
+    seen: Vec<Entity>,
 }
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)] // a Bevy system's parameters
@@ -164,24 +166,24 @@ fn collect(
         Without<SpotLight>,
     >,
     // A twin casts only in its part's place.
-    mut casters: Query<
+    casters: Query<
         (
             Entity,
             &InheritedVisibility,
-            &mut ViewVisibility,
             Option<&RenderLayers>,
             (Option<&Aabb>, Option<&GlobalTransform>, Option<&VisibilityRange>, Has<NoFrustumCulling>),
             Option<&ShadowTwin>,
             (Has<WarmSpecimen>, Has<FocusCaster>, Has<ComponentCaster>, Has<ExteriorCaster>),
         ),
         (
-            With<Mesh3d>,
+            (With<Mesh3d>, With<ViewVisibility>),
             Without<NotShadowCaster>,
             Without<DirectionalLight>,
             Without<NoCpuCulling>,
             Without<TwinOf>,
         ),
     >,
+    mut marks: Query<&mut ViewVisibility, (With<Mesh3d>, Without<DirectionalLight>, Without<TwinOf>)>,
     mut twins: Query<(&mut ViewVisibility, Option<&Aabb>, Option<&GlobalTransform>, Has<NoFrustumCulling>), (With<TwinOf>, Without<DirectionalLight>)>,
     exterior: Query<(Entity, &InheritedVisibility, Has<NotShadowCaster>), With<ExteriorCaster>>,
     cameras: Query<(&GlobalTransform, &Projection)>,
@@ -222,20 +224,23 @@ fn collect(
                 queue.lists.resize_with(view_frusta.len(), Vec::new);
             }
             let (frusta, slices, boxes) = (&*frusta, &slices, &twins.as_readonly());
-            casters.par_iter_mut().for_each_init(
-                || {
-                    let mut queue = queues.borrow_local_mut();
-                    queue.lists.resize_with(view_frusta.len(), Vec::new);
-                    queue
-                },
-                |queue, (entity, shown, mut view_visibility, layers, (aabb, place, range, unculled), twin, (specimen, focus, component, outside))| {
-                    if !shown.get() || !mask.intersects(layers.unwrap_or_default()) {
-                        return;
+            // By columns, as in `camera_lists`.
+            let tables: Vec<_> = casters.contiguous_iter().expect("components in columns").collect();
+            crate::columns::each_block(
+                &crate::columns::blocks(tables.iter().map(|table| table.0.len())),
+                &queues,
+                |queue| queue.lists.resize_with(view_frusta.len(), Vec::new),
+                |queue, table, rows| for row in rows {
+                    let (entities, shown, layers, (aabb, place, range, unculled), twin, (specimen, focus, component, outside)) = tables[table];
+                    if !shown[row].get() || !mask.intersects(layers.map(|l| &l[row]).unwrap_or_default()) {
+                        continue;
                     }
+                    let (entity, aabb, place) = (entities[row], aabb.map(|a| &a[row]), place.map(|p| &p[row]));
+                    let (range, twin) = (range.map(|r| &r[row]), twin.map(|t| &t[row]));
                     if let Some(range) = range
                         && !eye.zip(place).is_some_and(|(eye, place)| crate::camera_lists::in_range(range, place, aabb, eye))
                     {
-                        return;
+                        continue;
                     }
                     let bounds = aabb.zip(place).map(|(aabb, place)| (*aabb, place.affine()));
                     let met = match &bounds {
@@ -243,9 +248,9 @@ fn collect(
                         _ => all,
                     };
                     if met == 0 {
-                        return;
+                        continue;
                     }
-                    view_visibility.set_visible();
+                    queue.seen.push(entity);
                     let part = owned.is_some_and(|c| c.owns(entity));
                     // What casts, and its box unless nothing may cull it.
                     let (caster, bounds) = match twin {
@@ -308,6 +313,11 @@ fn collect(
         }
     }
     for queue in queues.iter_mut() {
+        for caster in queue.seen.drain(..) {
+            if let Ok(mut seen) = marks.get_mut(caster) {
+                seen.set_visible();
+            }
+        }
         for twin in queue.twins.drain(..) {
             if let Ok((mut seen, ..)) = twins.get_mut(twin) {
                 seen.set_visible();

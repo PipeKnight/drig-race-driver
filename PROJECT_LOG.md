@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1929](log/F1929.md) | 2026-12-27 | Camera and sun lists skip hidden objects by whole columns, and replay frames copy only the moved dent nodes |
 | [F1928](log/F1928.md) | 2026-12-27 | San Francisco tyre walls: same data, but a clipped corner stops the original's car |
 | [F1927](log/F1927.md) | 2026-12-27 | Hits that write rivals off in the original leave the port's wheels almost whole |
 | [F1926](log/F1926.md) | 2026-12-26 | Rivals stuck on tyre heaps follow scripted mistakes |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1872](log/F1872.md) | 2026-12-26 | Drift boards and the wreck page stand as in the original, with its pause effect behind the results |
 | [F1871](log/F1871.md) | 2026-12-26 | A dragging bumper no longer knocks, and failing parts are heard |
 | [F1870](log/F1870.md) | 2026-12-26 | The radiator's steam is a faint haze by day, as in the original |
-| [F1869](log/F1869.md) | 2026-12-26 | The career guide's voice: rules, play counts and save (part 1) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

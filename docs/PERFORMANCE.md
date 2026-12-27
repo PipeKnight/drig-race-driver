@@ -2465,6 +2465,8 @@ keeps Bevy's `check_visibility_cpu_culling` and `check_visibility_ranges`.
   it: a point or spot light with a shadow map, `GRID_SUN_LISTS=0` or `GRID_SHADOW_TRACE=1`.
 - The frustum test gives Bevy's result (sphere, then box; near plane, no far plane) with one centre per box.
 - The test `one_pass_equals_bevys_systems` compares both paths in 100 random scenes.
+- Both this pass and the one for the sun go through the tables in blocks of rows (`columns.rs` `each_block`, F1929); a hidden
+  object costs a look at its flag. 23-35 % fewer main-thread instructions for the cameras, about 30 % for the sun.
 - With the phone preset at Donington: 6.5-6.7 % of the main thread's instructions instead of 9.7-9.8 %.
 
 ### Moved objects by whole columns (F1918)

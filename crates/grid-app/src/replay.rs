@@ -1026,15 +1026,12 @@ fn car(runtime: &Runtime, lost: impl Fn(usize) -> Option<Mat4>, parts: Vec<frame
     let (wheels, road) = (runtime.wheels(), runtime.road_travel());
     let deformation = runtime
         .deformation_enabled
-        .then(|| grid_tools::body_deformation::Field::read(&runtime.state.car.owner.vehicle).ok())
+        .then(|| grid_tools::body_deformation::Field::read_current(&runtime.state.car.owner.vehicle).ok())
         .flatten()
-        .map(|field| {
-            let (nodes, active) = field.current();
-            Deformation {
-                active,
-                wheel_fade: crate::ground_ao::fade::wheel_rows(&runtime.state.car.owner.vehicle),
-                nodes: nodes.to_vec(),
-            }
+        .map(|(nodes, active)| Deformation {
+            active,
+            wheel_fade: crate::ground_ao::fade::wheel_rows(&runtime.state.car.owner.vehicle),
+            nodes,
         });
     Car {
         pose: Pose::from_mat4(Mat4::from_cols_array(&runtime.pose())),
