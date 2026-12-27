@@ -54,23 +54,32 @@ pub(super) fn install(app: &mut App) {
                 .in_set(Core3dSystems::MainPass),
         )
         .add_systems(Render, restore.in_set(RenderSystems::Cleanup));
-    // The sky goes at the end of the opaque pass rather than into a pass of
-    // its own (issue 102: one load and store of colour and depth less).
-    if sky_in_opaque_pass() {
-        render.insert_resource(bevy::core_pipeline::core_3d::MainOpaquePassTail(tail));
-    }
+    // Issue 102: the sky can go at the end of the opaque pass (one load and
+    // store of colour and depth less), research only for now (see below).
+    render.add_systems(bevy::render::RenderStartup, choose_sky_pass);
 }
 
-/// `GRID_SKY_OWN_PASS=1` keeps the separate pass, `=0` draws the sky inside
-/// the opaque pass. Android keeps the separate pass by default until the
-/// phone's freeze comparison of row 788 is complete (owner: nothing that may
-/// add freezes on the phone lands unproven).
-fn sky_in_opaque_pass() -> bool {
-    match crate::dev::var("GRID_SKY_OWN_PASS").as_deref() {
-        Ok("1") => false,
-        Ok("0") => true,
-        _ => !cfg!(target_os = "android"),
+/// Where the sky draws: in its own pass before the transmissive pass. The
+/// opaque-pass path of F1887 washed out Donington's clouds on the desktop (a
+/// dark cloud 115 -> 212 in display values, exterior-look, 27 December): some
+/// pass between the opaque pass and the old sky pass writes over the
+/// background, which the own pass used to cover. `GRID_SKY_OWN_PASS=0` keeps
+/// the opaque-pass path for research until that is found.
+fn sky_in_opaque_pass(switch: Option<&str>) -> bool {
+    switch == Some("0")
+}
+
+fn choose_sky_pass(mut commands: Commands) {
+    let switch = crate::dev::var("GRID_SKY_OWN_PASS").ok();
+    let opaque = sky_in_opaque_pass(switch.as_deref());
+    if opaque {
+        commands.insert_resource(bevy::core_pipeline::core_3d::MainOpaquePassTail(tail));
     }
+    println!(
+        "source_sky version=1 pass={} switch={}",
+        if opaque { "opaque" } else { "own" },
+        switch.as_deref().unwrap_or("none")
+    );
 }
 
 fn tail<'w>(
@@ -214,5 +223,19 @@ fn restore(
             .and_then(|phase| phase.items.get_mut(&key))
     {
         item.batch_range = early_item.batch_range;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The sky keeps its own pass unless `GRID_SKY_OWN_PASS=0` asks for the
+    /// opaque-pass path (research only, F1887's washed-out clouds).
+    #[test]
+    fn sky_keeps_its_own_pass_unless_switched() {
+        use super::sky_in_opaque_pass as opaque;
+        assert!(!opaque(None));
+        assert!(!opaque(Some("1")));
+        assert!(opaque(Some("0")));
+        assert!(!opaque(Some("x")));
     }
 }

@@ -494,9 +494,9 @@ bit 51 is still free in `MeshPipelineKey`.
 
 - `bevy_core_pipeline/src/core_3d/main_opaque_pass_3d_node.rs`: the optional resource
   `MainOpaquePassTail` draws after the skybox inside the opaque pass. grid-app's sky (`sky/main_pass.rs`)
-  uses it instead of its own load/store pass before the transmissive pass on the desktop. Android keeps
-  the separate pass by default until the phone's freeze comparison (backlog row 788) is complete;
-  `GRID_SKY_OWN_PASS=1` or `=0` forces either way. Without the resource the node is unchanged.
+  can use it instead of its own load/store pass before the transmissive pass, but only with
+  `GRID_SKY_OWN_PASS=0` for now: the opaque-pass path washed out the clouds (backlog row
+  806). Without the resource the node is unchanged.
 
 ### The road's single sun-shadow fetch (issue 102)
 
