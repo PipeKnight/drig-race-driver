@@ -294,6 +294,33 @@ pub(crate) struct EncoderInFlight {
     pub(crate) pending_blas_s: FastHashMap<TrackerIndex, Arc<Blas>>,
 }
 
+impl EncoderInFlight {
+    /// DRIG patch (F1964, after gfx-rs/wgpu PR #10862): drops the
+    /// finished encoder and returns its buffer and texture trackers to the
+    /// device's pool. Call this once the GPU has finished the submission.
+    pub(crate) fn release(self) {
+        let device = self.inner.device.clone();
+        let Self {
+            inner,
+            trackers,
+            temp_resources,
+            _indirect_draw_validation_resources,
+            pending_buffers,
+            pending_textures,
+            pending_blas_s,
+        } = self;
+        drop((
+            inner,
+            temp_resources,
+            _indirect_draw_validation_resources,
+            pending_buffers,
+            pending_textures,
+            pending_blas_s,
+        ));
+        trackers.recycle_encoder(&device.compute_pass_trackers);
+    }
+}
+
 /// A private command encoder for writes made directly on the device
 /// or queue.
 ///
@@ -409,7 +436,13 @@ impl PendingWrites {
                     api: crate::command::EncodingApi::InternalUse,
                     label: "(wgpu internal) PendingWrites command encoder".into(),
                 },
-                trackers: Tracker::new(device.ordered_buffer_usages, device.ordered_texture_usages),
+                // DRIG patch (F1964): pooled buffer and texture trackers,
+                // returned by `EncoderInFlight::release`.
+                trackers: Tracker::new_encoder(
+                    &device.compute_pass_trackers,
+                    device.ordered_buffer_usages,
+                    device.ordered_texture_usages,
+                ),
                 temp_resources: mem::take(&mut self.temp_resources),
                 _indirect_draw_validation_resources: crate::indirect_validation::DrawResources::new(
                     device.clone(),
@@ -1221,7 +1254,15 @@ impl Queue {
 
             let mut active_executions = Vec::new();
 
-            let mut used_surface_textures = track::TextureUsageScope::default();
+            // DRIG patch (F1964): reuse the scope of the last submit,
+            // which was emptied but kept its storage (upstream builds a new one
+            // and sizes it to the device's highest texture index every submit).
+            let reuse_scope = track::submit_scope_reuse();
+            let mut used_surface_textures = if reuse_scope {
+                mem::take(&mut command_index_guard.surface_scope)
+            } else {
+                track::TextureUsageScope::default()
+            };
 
             // Use a hashmap here to deduplicate the surface textures that are used in the command buffers.
             // This avoids vulkan deadlocking from the same surface texture being submitted multiple times.
@@ -1366,7 +1407,11 @@ impl Queue {
                             if let Err(e) = baked.encoder.close() {
                                 break 'error Err(e.into());
                             }
-                            used_surface_textures = track::TextureUsageScope::default();
+                            if reuse_scope {
+                                used_surface_textures.clear(); // DRIG patch (F1964)
+                            } else {
+                                used_surface_textures = track::TextureUsageScope::default();
+                            }
                         }
 
                         // done
@@ -1430,6 +1475,12 @@ impl Queue {
                             .transition_textures(&texture_barriers);
                     };
                 }
+            }
+            if reuse_scope {
+                // DRIG patch (F1964): empty the scope (dropping its
+                // textures) and keep it for the next submit.
+                used_surface_textures.clear();
+                command_index_guard.surface_scope = used_surface_textures;
             }
 
             match pending_writes.pre_submit(&self.device.command_allocator, &self.device, self) {

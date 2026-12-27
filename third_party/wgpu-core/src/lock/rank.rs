@@ -101,11 +101,13 @@ define_lock_ranks! {
         DEVICE_SNATCHABLE_LOCK,
         DEVICE_USAGE_SCOPES,
         DEVICE_COMPUTE_PASS_TRACKERS,
+        DEVICE_PASS_COMMANDS, // DRIG patch (F1964)
         SHARED_TRACKER_INDEX_ALLOCATOR_INNER,
         BUFFER_MAP_STATE,
     }
     rank DEVICE_SNATCHABLE_LOCK "Device::snatchable_lock" followed by {
         SHARED_TRACKER_INDEX_ALLOCATOR_INNER,
+        DEVICE_PASS_COMMANDS, // DRIG patch (F1964)
         DEVICE_TRACE,
         BUFFER_MAP_STATE,
         // Uncomment this to see an interesting cycle.
@@ -118,11 +120,13 @@ define_lock_ranks! {
     }
     rank QUEUE_PENDING_WRITES "Queue::pending_writes" followed by {
         COMMAND_ALLOCATOR_FREE_ENCODERS,
+        DEVICE_COMPUTE_PASS_TRACKERS, // DRIG patch (F1964)
         SHARED_TRACKER_INDEX_ALLOCATOR_INNER,
         QUEUE_LIFE_TRACKER,
     }
     rank QUEUE_LIFE_TRACKER "Queue::life_tracker" followed by {
         COMMAND_ALLOCATOR_FREE_ENCODERS,
+        DEVICE_COMPUTE_PASS_TRACKERS, // DRIG patch (F1964)
         DEVICE_TRACE,
     }
     rank COMMAND_ALLOCATOR_FREE_ENCODERS "CommandAllocator::free_encoders" followed by {
@@ -140,6 +144,8 @@ define_lock_ranks! {
     rank DEVICE_USAGE_SCOPES "Device::usage_scopes" followed by { }
     // DRIG patch (row 452): pool of compute pass intermediate trackers.
     rank DEVICE_COMPUTE_PASS_TRACKERS "Device::compute_pass_trackers" followed by { }
+    // DRIG patch (F1964): pool of pass command vectors.
+    rank DEVICE_PASS_COMMANDS "Device::pass_commands" followed by { }
     rank IDENTITY_MANAGER_VALUES "IdentityManager::values" followed by { }
     rank REGISTRY_STORAGE "Registry::storage" followed by { }
     rank RESOURCE_POOL_INNER "ResourcePool::inner" followed by { }

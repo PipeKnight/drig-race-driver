@@ -920,7 +920,9 @@ impl CommandEncoder {
                         api: EncodingApi::Undecided,
                         label: label.to_string(),
                     },
-                    trackers: Tracker::new(
+                    // DRIG patch (F1964): pooled buffer and texture trackers.
+                    trackers: Tracker::new_encoder(
+                        &device.compute_pass_trackers,
                         device.ordered_buffer_usages,
                         device.ordered_texture_usages,
                     ),
@@ -1429,6 +1431,81 @@ pub struct BasePass<C, E> {
     /// See the documentation for [`RenderCommand::SetImmediate`]
     /// and [`ComputeCommand::SetImmediate`] for details.
     pub immediates_data: Vec<u32>,
+}
+
+/// DRIG patch (F1964): emptied render and compute pass command vectors,
+/// kept for the next pass. Upstream starts every pass with empty vectors and
+/// frees them once `finish` has encoded the pass, so each pass grows its
+/// commands and dynamic offsets again (Milan 1080p: about a tenth of the
+/// render thread in reallocation). `GRID_WGPU_PASS_VEC_POOL=0` turns it off.
+pub(crate) struct PassCommandPool {
+    render: Mutex<Vec<(Vec<ArcRenderCommand>, Vec<wgt::DynamicOffset>)>>,
+    compute: Mutex<Vec<(Vec<ArcComputeCommand>, Vec<wgt::DynamicOffset>)>>,
+}
+
+/// At most this many spare vector pairs per pass kind.
+const PASS_POOL_LIMIT: usize = 256;
+/// A vector that grew beyond this many commands is freed, not kept.
+const PASS_VEC_LIMIT: usize = 1 << 16;
+
+fn pass_vec_pool() -> bool {
+    #[cfg(feature = "std")]
+    {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| !std::env::var_os("GRID_WGPU_PASS_VEC_POOL").is_some_and(|v| v == "0"))
+    }
+    #[cfg(not(feature = "std"))]
+    false
+}
+
+impl PassCommandPool {
+    pub(crate) fn new() -> Self {
+        Self {
+            render: Mutex::new(rank::DEVICE_PASS_COMMANDS, Vec::new()),
+            compute: Mutex::new(rank::DEVICE_PASS_COMMANDS, Vec::new()),
+        }
+    }
+
+    fn fill<C, E>(pool: &Mutex<Vec<(Vec<C>, Vec<wgt::DynamicOffset>)>>, base: &mut BasePass<C, E>) {
+        if !pass_vec_pool() {
+            return;
+        }
+        if let Some((commands, offsets)) = pool.lock().pop() {
+            base.commands = commands;
+            base.dynamic_offsets = offsets;
+        }
+    }
+
+    fn give<C, E>(pool: &Mutex<Vec<(Vec<C>, Vec<wgt::DynamicOffset>)>>, base: &mut BasePass<C, E>) {
+        if !pass_vec_pool() || base.commands.capacity() > PASS_VEC_LIMIT {
+            return;
+        }
+        // Drop the remaining commands before taking the lock: dropping the last
+        // reference to a resource takes locks of its own.
+        base.commands.clear();
+        base.dynamic_offsets.clear();
+        let pair = (mem::take(&mut base.commands), mem::take(&mut base.dynamic_offsets));
+        let mut pool = pool.lock();
+        if pool.len() < PASS_POOL_LIMIT {
+            pool.push(pair);
+        }
+    }
+
+    pub(crate) fn fill_render<E>(&self, base: &mut BasePass<ArcRenderCommand, E>) {
+        Self::fill(&self.render, base);
+    }
+
+    pub(crate) fn give_render<E>(&self, base: &mut BasePass<ArcRenderCommand, E>) {
+        Self::give(&self.render, base);
+    }
+
+    pub(crate) fn fill_compute<E>(&self, base: &mut BasePass<ArcComputeCommand, E>) {
+        Self::fill(&self.compute, base);
+    }
+
+    pub(crate) fn give_compute<E>(&self, base: &mut BasePass<ArcComputeCommand, E>) {
+        Self::give(&self.compute, base);
+    }
 }
 
 impl<C: Clone, E: Clone> BasePass<C, E> {

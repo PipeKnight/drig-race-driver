@@ -513,6 +513,11 @@ impl RenderBundleScope {
 /// significant when a large number of resources have been used.
 pub(crate) type UsageScopePool = Mutex<Vec<(BufferUsageScope, TextureUsageScope)>>;
 
+/// DRIG patch (F1964): see [`metadata::submit_scope_reuse`].
+pub(crate) fn submit_scope_reuse() -> bool {
+    metadata::submit_scope_reuse()
+}
+
 /// DRIG patch (row 452): buffer and texture trackers kept between compute
 /// passes. Upstream builds a fresh intermediate [`Tracker`] for every compute
 /// pass and sizes its buffer vectors to the device's highest buffer index, so
@@ -691,6 +696,31 @@ impl Tracker {
             }
         }
         tracker
+    }
+
+    /// DRIG patch (F1964): a command encoder's tracker, with buffer and
+    /// texture trackers from the compute pass pool (after gfx-rs/wgpu PR
+    /// #10862, which pools whole trackers). Upstream builds new ones for every
+    /// encoder and the queue's pending writes; they grow to the device's
+    /// highest resource index and are freed when the submission is done.
+    pub(crate) fn new_encoder(
+        pool: &ComputePassTrackerPool,
+        ordered_buffer_usages: wgt::BufferUses,
+        ordered_texture_usages: wgt::TextureUses,
+    ) -> Self {
+        if metadata::encoder_tracker_pool() {
+            Self::new_compute_pass(pool, ordered_buffer_usages, ordered_texture_usages)
+        } else {
+            Self::new(ordered_buffer_usages, ordered_texture_usages)
+        }
+    }
+
+    /// DRIG patch (F1964): returns a finished submission's buffer and
+    /// texture trackers to the pool; everything else is dropped as before.
+    pub(crate) fn recycle_encoder(self, pool: &ComputePassTrackerPool) {
+        if metadata::encoder_tracker_pool() {
+            self.recycle_compute_pass(pool);
+        }
     }
 
     /// DRIG patch (row 452): returns the buffer and texture trackers of a

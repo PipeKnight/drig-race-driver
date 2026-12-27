@@ -309,8 +309,10 @@ impl RenderPass {
             multiview_mask,
         } = desc;
 
+        let mut base = BasePass::new(label);
+        parent.device.pass_commands.fill_render(&mut base); // DRIG patch (F1964)
         Self {
-            base: BasePass::new(label),
+            base,
             parent: Some(parent),
             color_attachments,
             depth_stencil_attachment,
@@ -2314,6 +2316,7 @@ pub(super) fn encode_render_pass(
         if census_on {
             crate::drig_cmd_stats::record_pass(false, base.label.as_deref(), &census);
         }
+        device.pass_commands.give_render(&mut base); // DRIG patch (F1964)
 
         if *state.pass.base.debug_scope_depth > 0 {
             Err(

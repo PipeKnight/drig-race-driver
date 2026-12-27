@@ -321,6 +321,29 @@ Test: `crates/grid-app/tests/pass_name.rs`.
     memory. Each load needs many large encoders at once, and the front end keeps one device for all
     races, so the driver's share of the heap grew from race to race. The next frame makes the few
     encoders it needs again.
+- Render-thread pools (F1964, each on by default with its own switch):
+  - Pass command vectors (`GRID_WGPU_PASS_VEC_POOL=0` turns it off): `src/command/mod.rs`
+    `PassCommandPool` on the device (`src/device/resource.rs` `pass_commands`, lock rank
+    `DEVICE_PASS_COMMANDS`). `RenderPass::new` and `ComputePass::new` take an emptied command and
+    dynamic-offset vector from it; `encode_render_pass` and `encode_compute_pass` give theirs back
+    after the encode loop. At most 256 pairs per pass kind; a vector past 65536 commands is freed.
+  - Command encoder trackers (`GRID_WGPU_ENCODER_TRACKER_POOL=0`, also off with the row 452 pool):
+    `src/track/mod.rs` `Tracker::new_encoder` and `recycle_encoder`. Command encoders
+    (`src/command/mod.rs`) and the queue's pending writes (`src/device/queue.rs`) take their buffer
+    and texture trackers from the row 452 pool; `EncoderInFlight::release` (called from
+    `LifetimeTracker::triage_submissions` in `src/device/life.rs` instead of a plain drop) returns
+    them once the GPU has finished the submission. Ported from gfx-rs/wgpu pull request #10862
+    "Reuse command buffer and pass trackers" by VitaminCpp (open, head 680451ed, MIT or Apache-2.0),
+    adapted to the existing row 452 pool instead of upstream's new `TrackerPool`.
+  - Surface texture usage scope of `Queue::submit` (`GRID_WGPU_SUBMIT_SCOPE_REUSE=0`):
+    `src/device/resource.rs` `CommandIndices::surface_scope`. `submit` takes it under the
+    command-index write lock it already holds, clears it between command buffers instead of
+    building a new one, and empties it (dropping its textures) before putting it back.
+  - Why: a perf profile of the render thread on Milan at 1080p (F1951) spent about a
+    fifth of `render_system` in heap traffic, mostly vectors that every pass and every submit grew
+    from empty again and freed: pass commands for `set_bind_group`, `set_pipeline`, draws and
+    dispatches, and `TextureUsageScope::set_size` sized to the device's highest texture index.
+    No wgpu release up to 31.0.1 changes either path.
 - Upgrading wgpu: drop the patch if upstream stops re-merging and re-registering a bind group already
   used in the pass; otherwise copy the new release here and re-apply the marked changes
   (`grep -rn "DRIG patch" third_party/wgpu-core`). After any change here, the coordinator refreshes
