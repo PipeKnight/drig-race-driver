@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1916](log/F1916.md) | 2026-12-27 | The engine's volume glides as in the original |
 | [F1915](log/F1915.md) | 2026-12-27 | Derby and Midnight Touge rivals no longer brake for the car ahead |
 | [F1914](log/F1914.md) | 2026-12-27 | The rev counter and four effects blend as the original's |
 | [F1913](log/F1913.md) | 2026-12-27 | The sky back in its own pass: the opaque-pass path washed out the clouds |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1859](log/F1859.md) | 2026-12-25 | Brake and reversing lamps light in every race |
 | [F1858](log/F1858.md) | 2026-12-26 | Damaged radiators steam, damaged engines and turbos smoke |
 | [F1857](log/F1857.md) | 2026-12-26 | Flat cameras get no 3D meshes and no sun shadow lists |
-| [F1856](log/F1856.md) | 2026-12-25 | Every menu and heading in the original's letters; questions and value rows as the original has them |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

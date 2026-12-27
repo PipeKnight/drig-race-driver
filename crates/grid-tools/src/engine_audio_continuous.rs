@@ -156,6 +156,12 @@ impl Bank {
         }))
     }
 }
+impl Bank {
+    /// Recording `layer` (0..6, [`LAYERS`]): its rate and samples.
+    pub fn recording(&self, layer: usize) -> (u32, &[f32]) {
+        (self.layers[layer].rate, &self.layers[layer].pcm)
+    }
+}
 #[derive(Clone, Copy)]
 struct Cursor {
     position: f64,
@@ -240,7 +246,15 @@ pub struct Mixer {
     /// Each voice's full level in dB (voice + group, clamped to -96.3..0), the
     /// pool's rank (+0x70), as of the last block.
     pub levels: [f32; 12],
+    /// Off only to compare: the gains step at the block instead of gliding ([`GLIDE`]).
+    pub glide: bool,
+    /// Each voice's gain before this block's; 0 for a voice it started.
+    before: [f32; 12],
 }
+/// Samples in which a voice reaches its new gain: the original's OpenAL library takes a gain in 16
+/// equal steps over 512 samples at 44.1 kHz, a started voice from 0; a pitch acts at once
+/// (docs/AUDIO_RESEARCH.md §61).
+pub const GLIDE: usize = 557;
 /// Every engine voice may sound (no pool, or the pool has room).
 pub const ALL_VOICES: u16 = 0xFFF;
 /// A stolen or restarted voice fades over 240 samples (5 ms at 48 kHz) instead
@@ -299,7 +313,22 @@ pub(crate) fn exhaust(c: &[u8; CONTROLLER_BYTES], shift: &Shift) -> Exhaust {
     Exhaust { change: f(c, 0x304), rpm: f(c, 0x48), up, since_shift, limiter: c[0xd0] != 0 }
 }
 
+/// An engine voice as the backend plays it this block (`Mixer::voice`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Voice {
+    pub active: bool,
+    /// Its place in the recording, in samples.
+    pub position: f64,
+    /// Samples of the recording per output sample.
+    pub step: f64,
+    pub gain: f32,
+}
 impl Mixer {
+    /// Voice `slot` (0..12, playing recording `slot % 6`) after the last sample.
+    pub fn voice(&self, slot: usize) -> Voice {
+        let c = &self.cursors[slot];
+        Voice { active: c.active && c.fade > 0., position: c.position, step: c.step, gain: c.gain }
+    }
     pub fn new(bank: Arc<Bank>) -> Self {
         let mut result = Self {
             bank,
@@ -332,6 +361,8 @@ impl Mixer {
             mask: ALL_VOICES,
             mask_fade: MASK_FADE,
             levels: [crate::voice_pool::FLOOR_DB; 12],
+            glide: true,
+            before: [0.; 12],
         };
         result.reset();
         result
@@ -476,6 +507,7 @@ impl Mixer {
             engine.delta,
             [service; 3],
         )?;
+        self.before = self.cursors.map(|c| c.gain);
         for (slot, cursor) in self.cursors.iter_mut().enumerate() {
             let layer = &self.bank.layers[slot % 6];
             cursor.step = f64::from((layer.rate as f32 * f(&self.voices[slot], 0x18) + 0.5) as u32)
@@ -500,6 +532,7 @@ impl Mixer {
                 * f64::from(self.bank.layers[slot % 6].rate)
                 / 1_000_000.;
             cursor.active = true;
+            self.before[slot] = 0.;
         }
         self.diagnostics.frames += 1;
         Ok(())
@@ -539,6 +572,7 @@ impl Mixer {
         }
         self.remaining -= 1;
         let mut value = 0.;
+        let along = if self.glide { ((BLOCK - self.remaining) as f32 / GLIDE as f32).min(1.) } else { 1. };
         for (slot, cursor) in self.cursors.iter_mut().enumerate() {
             if !cursor.active {
                 continue;
@@ -555,13 +589,13 @@ impl Mixer {
             if cursor.fade > 0. && cursor.position >= 0. && cursor.position < (pcm.len() - 1) as f64 {
                 let index = cursor.position as usize;
                 let fraction = (cursor.position - index as f64) as f32;
-                value += (pcm[index] + (pcm[index + 1] - pcm[index]) * fraction) * (cursor.gain * cursor.fade);
+                value += (pcm[index] + (pcm[index + 1] - pcm[index]) * fraction) * ((self.before[slot] + (cursor.gain - self.before[slot]) * along) * cursor.fade);
             }
             cursor.position += cursor.step;
         }
         let mut value = self.treble.process(value) * self.running;
         if let Some(mech) = &mut self.mech {
-            value += mech.sample();
+            value += mech.sample(self.glide);
         }
         let value = value * self.gain;
         if value.abs() > 0.98 {
@@ -695,6 +729,33 @@ pub(crate) mod tests {
         let (before, after) = (excess(false), excess(true));
         println!("engine_grid lacetti cars=11 idle={idle:.3} in_step_db={before:.2} offset_db={after:.2}");
         assert!(before > 10. && after < 1.5, "{before} {after}");
+    }
+
+    /// §61: a new gain is reached over `GLIDE` samples and a pitch at once, as in the original's
+    /// OpenAL library. Without it every block of a crossfade starts with a step in the wave.
+    #[test]
+    fn gains_glide_and_do_not_step_at_the_blocks() {
+        let bank = bank();
+        let control = |k: usize| Control {
+            normalized_rpm: 0.5,
+            throttle: if (k / 25).is_multiple_of(2) { 1. } else { 0. },
+            audible: true,
+            generation: 1,
+            gear: 0,
+        };
+        // The largest second difference at a block's first sample over the typical one inside blocks.
+        let seam = |glide: bool| {
+            let mut m = Mixer::new(bank.clone());
+            m.glide = glide;
+            let wave: Vec<f32> = (0..200 * BLOCK).map(|i| m.sample(control(i / BLOCK))).collect();
+            assert!(m.failure.is_none(), "{:?}", m.failure);
+            let bend = |i: usize| (wave[i + 1] - 2. * wave[i] + wave[i - 1]).abs();
+            let mean = |at: &dyn Fn(usize) -> usize| (10..199).map(|k| bend(at(k)).max(bend(at(k) - 1))).sum::<f32>() / 189.;
+            mean(&|k| k * BLOCK) / mean(&|k| k * BLOCK + BLOCK / 2)
+        };
+        let (step, glide) = (seam(false), seam(true));
+        // A straight glide still bends the wave a little where it starts; the step is gone.
+        assert!(step > 100. * glide, "stepping {step}, gliding {glide}");
     }
 
     /// A voice that loses its pool channel fades out over 240 samples and

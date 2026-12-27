@@ -289,6 +289,10 @@ struct Voice {
     db: f32,
     pitch: f32,
     gain: f32,
+    /// The gain before the last frame's, 0 for a started voice, and the
+    /// samples since that frame: the gain glides (`engine_audio_continuous::GLIDE`).
+    before: f32,
+    since: usize,
 }
 
 /// One car's mechanical voices: 44F010 one-shots and loops (the sample's
@@ -330,7 +334,7 @@ impl Voices {
         let Some(sound) = self.pick(info) else { return };
         self.voices.retain(|v| v.info != info);
         let step = f64::from(self.bank.sounds[sound].rate) / f64::from(self.rate);
-        self.voices.push(Voice { info, sound, position: 0., step, x, db: 0., pitch: 1., gain: 0. });
+        self.voices.push(Voice { info, sound, position: 0., step, x, db: 0., pitch: 1., gain: 0., before: 0., since: 0 });
     }
 
     /// 44F010 at curve position `x`.
@@ -361,7 +365,7 @@ impl Voices {
         if restart || other {
             self.voices.retain(|v| v.info != WHINE);
             let step = f64::from(self.bank.sounds[sound].rate) / f64::from(self.rate);
-            self.voices.push(Voice { info: WHINE, sound, position: 0., step, x: None, db, pitch, gain: 0. });
+            self.voices.push(Voice { info: WHINE, sound, position: 0., step, x: None, db, pitch, gain: 0., before: 0., since: 0 });
         }
         if let Some(v) = self.voices.iter_mut().find(|v| v.info == WHINE) {
             v.db = db;
@@ -391,11 +395,13 @@ impl Voices {
             v.pitch = pitch.clamp(0.5, 2.);
             let (group, emitter) = route(v.info);
             let distance = crate::audio_mix::distance_db(levels.distance[emitter], entry.min_distance, entry.max_distance);
+            (v.before, v.since) = (v.gain, 0);
             v.gain = crate::audio_mix::backend_gain(db, levels.group_db[group], distance);
         }
     }
 
-    pub fn sample(&mut self) -> f32 {
+    /// `glide` off only to compare (`engine_audio_continuous::Mixer::glide`).
+    pub fn sample(&mut self, glide: bool) -> f32 {
         let mut value = 0.;
         let sounds = &self.bank.sounds;
         self.voices.retain_mut(|v| {
@@ -409,7 +415,9 @@ impl Voices {
             }
             let index = v.position as usize;
             let fraction = (v.position - index as f64) as f32;
-            value += (pcm[index] + (pcm[index + 1] - pcm[index]) * fraction) * v.gain;
+            v.since += 1;
+            let along = if glide { (v.since as f32 / crate::engine_audio_continuous::GLIDE as f32).min(1.) } else { 1. };
+            value += (pcm[index] + (pcm[index + 1] - pcm[index]) * fraction) * (v.before + (v.gain - v.before) * along);
             v.position += v.step * f64::from(v.pitch);
             true
         });

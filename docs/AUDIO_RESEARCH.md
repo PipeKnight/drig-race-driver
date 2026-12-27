@@ -4196,3 +4196,42 @@ Nothing calls it.
 Its preset is named `1_100`, but holds minDist 5 and maxDist 100. The port had read 1 and 100 from the name and
 used them for `dam_wheelsep`, so a burst tyre and a lost wheel faded from 1 m on (0.1 dB too quiet in the chase view, more for the other cars). It now takes the
 variety's own distances, with the extra sounds on or off.
+
+## 61. The engine's timbre: our mixer against the original's library and recording (2026-12-27, row 72)
+
+The owner still hears the engine as "artificial". Tested here: the resampler, the 16 ms gain steps, gear changes.
+
+### 61.1 The same commands through the original's own library [V]
+
+`grid-engine-backend` drives a car at full throttle through its gears, off and on again, writes what our mixer plays
+and the same twelve voices as commands (start, pitch, gain, every 16 ms). `tools/play_engine_commands.c` gives the
+commands to the original's `OpenAL32.dll` and `wrap_oal.dll` ("Generic Software", recorded digitally, at most 1.1 ms late).
+
+- Cars `lac` (quiet) and `bos` (loud), chase and cockpit: each third-octave band from 150 Hz to 16 kHz agrees within
+  0.4 dB, below 150 Hz within 0.8 dB. The linear resampler is the original's timbre, not a fault of the port.
+- The library takes a new gain in 16 equal steps over 512 samples at 44.1 kHz (11.6 ms), a started voice from 0; a new
+  pitch acts at once. Our mixer set a gain at the first sample of the block, a small step in the wave. The mixer now
+  glides over 557 samples at 48 kHz (`GLIDE`); so do the starter, gearbox and whine voices (`mech_audio`).
+- The steps were 18 to 24 dB below the engine in every band above 150 Hz, and a 62.5 Hz modulation from them is not
+  measurable. The glide is the original's behaviour. It is hardly audible and does not explain "artificial".
+
+### 61.2 Gear changes: the revs fall at once in both games [V]
+
+The original's own data (captures of 18 October, car +0x1894 per physics step), full throttle:
+
+| revs after / before the upshift | 1 to 2 | 2 to 3 | 3 to 4 | time |
+| --- | --- | --- | --- | --- |
+| original, `lac` and `bmw` | 0.584 | 0.749 | 0.807 | one physics step |
+| original, an LMP1 car | 0.608 | 0.736 | 0.815 | one physics step |
+| port, `lac` | 0.587 | 0.752 | 0.808 | one tick |
+
+- What one hears is 0x422A40's smoothing: a quarter of the difference per drawn frame, 60 to 110 ms from 15 to 85 % of
+  the drop at 60 frames a second. The port has the same rule per 16 ms tick. The pitch in F1737's recording takes 70 to
+  125 ms, in our engine alone 60 to 70 ms by the same measurement. No difference in the drivetrain was found.
+- At more frames a second the original's pitch falls faster; the port does not copy that.
+- Gears 5 and 6 are not in the captures. Their rule is the same code (0x9B3F30, VEHICLE_GEARING.md).
+
+### 61.3 Against F1737's recording [V, one car]
+
+`lac`, chase, full throttle at equal revs: bands from 200 Hz to 6.4 kHz agree within about 1 dB, and the sound is
+as tonal. Not compared, as no recording has them: idle, lifting off, a loud car, the cockpit.
