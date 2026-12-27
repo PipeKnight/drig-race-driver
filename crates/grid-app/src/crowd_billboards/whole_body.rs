@@ -447,6 +447,29 @@ impl Model {
 
     /// Each skeleton node in the body's frame, `seconds` into the clip.
     fn pose(&self, clip: &Clip, seconds: f64) -> Vec<Mat4> {
+        self.placed(self.local(clip, seconds))
+    }
+
+    /// `pose` just after a seam: the last pose of the clip before turns into
+    /// this one's movement within `BLEND`, slowly at both ends.
+    fn pose_after(&self, before: &Clip, clip: &Clip, seconds: f64) -> Vec<Mat4> {
+        let part = (seconds / BLEND).clamp(0., 1.) as f32;
+        let part = part * part * (3. - 2. * part);
+        let mut local = self.local(before, before.seconds);
+        for (from, to) in local.iter_mut().zip(self.local(clip, seconds)) {
+            *from = (from.0.slerp(to.0, part), from.1.lerp(to.1, part));
+        }
+        self.placed(local)
+    }
+
+    /// The farthest a joint of the skin jumps where `clip` follows `before`.
+    fn gap(&self, before: &Clip, clip: &Clip) -> f32 {
+        let (from, to) = (self.pose(before, before.seconds), self.pose(clip, 0.));
+        self.skin.iter().map(|&j| from[j].w_axis.distance(to[j].w_axis)).fold(0., f32::max)
+    }
+
+    /// Each skeleton node against its parent.
+    fn local(&self, clip: &Clip, seconds: f64) -> Vec<(Quat, Vec3)> {
         let mut local: Vec<_> = self.joints.iter().map(|j| (j.rotation, j.translation)).collect();
         let at = clip.start + seconds as f32;
         for track in &clip.tracks {
@@ -457,6 +480,10 @@ impl Model {
                 local[track.joint].1 = value.truncate();
             }
         }
+        local
+    }
+
+    fn placed(&self, local: Vec<(Quat, Vec3)>) -> Vec<Mat4> {
         let mut world: Vec<Mat4> = Vec::with_capacity(local.len());
         for (joint, (rotation, translation)) in self.joints.iter().zip(local) {
             let own = Mat4::from_rotation_translation(rotation, translation);
@@ -466,17 +493,25 @@ impl Model {
     }
 }
 
-/// Which clip a person plays, and since when.
+/// Seconds in which one clip's last pose turns into the next clip.
+/// [authored] The original jumps; the owner asked for this (27 December 2026).
+const BLEND: f64 = 0.3;
+
+/// Poses closer than this meet: every joint within so many metres.
+const MEETS: f32 = 0.015;
+
+/// Which clip a person plays, since when, and which one ended there.
 #[derive(Clone, Copy)]
 struct Playing {
     random: u32,
     choice: usize,
+    before: Option<usize>,
     since: f64,
 }
 
 impl Playing {
     fn new(seed: u32, choices: usize) -> Self {
-        let mut playing = Self { random: seed, choice: 0, since: 0. };
+        let mut playing = Self { random: seed, choice: 0, before: None, since: 0. };
         playing.draw(choices);
         playing
     }
@@ -493,7 +528,30 @@ impl Playing {
         }
         while now >= self.since + lengths[self.choice] {
             self.since += lengths[self.choice];
+            self.before = Some(self.choice);
             self.draw(lengths.len());
+        }
+    }
+}
+
+impl Cast {
+    /// Which of a person's clips do not meet: `[before][next]`.
+    fn seams(&self, person: &Person) -> Vec<Vec<bool>> {
+        let model = &self.models[person.model];
+        let clips = || person.clips.iter().map(|&clip| &self.clips[clip]);
+        clips().map(|before| clips().map(|next| model.gap(before, next) > MEETS).collect()).collect()
+    }
+
+    /// The person's joints at `now`, which `playing` has followed.
+    fn posed(&self, person: &Person, seams: &[Vec<bool>], playing: &Playing, now: f64) -> Vec<Mat4> {
+        let model = &self.models[person.model];
+        let clip = |choice: usize| &self.clips[person.clips[choice]];
+        let seconds = now - playing.since;
+        match playing.before {
+            Some(before) if seconds < BLEND && seams[before][playing.choice] => {
+                model.pose_after(clip(before), clip(playing.choice), seconds)
+            }
+            _ => model.pose(clip(playing.choice), seconds),
         }
     }
 }
@@ -507,6 +565,7 @@ struct Figure {
     joints: Vec<Entity>,
     playing: Playing,
     lengths: Vec<f64>,
+    seams: Vec<Vec<bool>>,
 }
 
 #[derive(Resource)]
@@ -613,7 +672,7 @@ fn spawn(
             entities.push(entity.id());
         }
         let lengths: Vec<_> = person.clips.iter().map(|&clip| cast.clips[clip].seconds).collect();
-        figures.push(Figure { root, parts: entities, joints, playing: Playing::new(person.seed, lengths.len()), lengths });
+        figures.push(Figure { root, parts: entities, joints, playing: Playing::new(person.seed, lengths.len()), lengths, seams: cast.seams(person) });
     }
     println!("crowd_whole_body event=spawn people={} shadows={shadows}", figures.len());
     commands.insert_resource(Figures(figures));
@@ -648,10 +707,8 @@ fn animate(
             continue;
         }
         figure.playing.follow(person.seed, now, &figure.lengths);
-        let model = &cast.models[person.model];
-        let clip = &cast.clips[person.clips[figure.playing.choice]];
-        let pose = model.pose(clip, now - figure.playing.since);
-        for (&entity, &joint) in figure.joints.iter().zip(&model.skin) {
+        let pose = cast.posed(person, &figure.seams, &figure.playing, now);
+        for (&entity, &joint) in figure.joints.iter().zip(&cast.models[person.model].skin) {
             if let Ok(mut transform) = transforms.get_mut(entity) {
                 *transform = Transform::from_matrix(pose[joint]);
             }
@@ -687,6 +744,40 @@ mod tests {
         assert_eq!(cycle_length(&[0, 1, 2]), 3);
     }
 
+    /// A joint that turns by a right angle and moves by a metre from one clip
+    /// to the next does so within `BLEND`, without a step at either end.
+    #[test]
+    fn clips_that_do_not_meet_blend() {
+        let clip = |angle: f32, x: f32| {
+            let key = |value: Vec4| vec![Key4 { time: 0., value: value.to_array() }];
+            Clip {
+                name: String::new(),
+                tracks: vec![
+                    Track { joint: 0, rotation: true, keys: key(Vec4::from(Quat::from_rotation_y(angle))) },
+                    Track { joint: 0, rotation: false, keys: key(Vec4::new(x, 0., 0., 0.)) },
+                ],
+                start: 0.,
+                seconds: 2.,
+                reach: (Vec3::ZERO, Vec3::ZERO),
+            }
+        };
+        let model = Model {
+            joints: vec![Joint { name: "hips".into(), parent: None, rotation: Quat::IDENTITY, translation: Vec3::ZERO }],
+            skin: vec![0],
+            inverse_bind: Vec::new(),
+            parts: Vec::new(),
+            textures: BTreeMap::new(),
+            falloffs: BTreeMap::new(),
+        };
+        let (a, b) = (clip(0., 0.), clip(std::f32::consts::FRAC_PI_2, 1.));
+        assert_eq!((model.gap(&a, &a), model.gap(&a, &b)), (0., 1.));
+        let at = |seconds| model.pose_after(&a, &b, seconds)[0];
+        assert!(at(0.).abs_diff_eq(model.pose(&a, 2.)[0], 1e-5));
+        assert!(at(BLEND).abs_diff_eq(model.pose(&b, BLEND)[0], 1e-5));
+        assert!((at(BLEND / 2.).w_axis.x - 0.5).abs() < 1e-5);
+        assert!(at(0.01).w_axis.x < 0.004 && at(BLEND - 0.01).w_axis.x > 0.996);
+    }
+
     #[test]
     fn the_clock_alone_decides_the_clip() {
         let lengths = [3.6, 10., 2.];
@@ -698,7 +789,7 @@ mod tests {
             stepped.follow(seed, f64::from(frame) / 10., &lengths);
             assert!((0. ..lengths[stepped.choice]).contains(&(f64::from(frame) / 10. - stepped.since)));
         }
-        assert_eq!((straight.choice, straight.since), (stepped.choice, stepped.since));
+        assert_eq!((straight.choice, straight.before, straight.since), (stepped.choice, stepped.before, stepped.since));
         straight.follow(seed, 0.5, &lengths);
         let first = Playing::new(seed, 3);
         assert_eq!((straight.choice, straight.since), (first.choice, first.since));
@@ -782,23 +873,36 @@ mod tests {
                     println!("seam {} {} seconds={seconds:.2} largest={:.3} still_frames={still} next={}", route.path(),
                         cast.clips[clip].name, steps.iter().copied().fold(0., f32::max), next.join(" "));
                 }
-                // Two minutes as `animate` plays them.
+                // Ten minutes as `animate` plays them, at 60 frames a second.
+                // Over a seam nobody moves faster than a hand does within a
+                // clip, and feet that stand on both sides of it stay put.
                 let lengths: Vec<_> = person.clips.iter().map(|&clip| cast.clips[clip].seconds).collect();
+                let seams = cast.seams(person);
+                let feet: Vec<_> = model.skin.iter().enumerate()
+                    .filter(|(_, j)| model.joints[**j].name.ends_with(" Foot")).map(|(i, _)| i).collect();
+                assert_eq!(feet.len(), 2);
                 let mut playing = Playing::new(person.seed, lengths.len());
-                let mut last: Option<(usize, Vec<Vec3>)> = None;
-                for frame in 0..3600 {
-                    let now = f64::from(frame) * STEP;
+                let mut last: Option<Vec<Vec3>> = None;
+                let (mut fastest, mut blended, mut slid) = (0f32, 0, 0f32);
+                for frame in 0..36_000 {
+                    let now = f64::from(frame) / 60.;
                     playing.follow(person.seed, now, &lengths);
-                    let clip = person.clips[playing.choice];
-                    let pose = places(clip, now - playing.since);
-                    if let Some((before, old)) = last.replace((clip, pose.clone())) {
-                        // This one authored clip ends 0.21 m from every clip
-                        // its selector can draw next, itself included.
-                        let limit = if cast.clips[before].name == "254_secretary_seated_02_part2" { 0.25 } else { 0.18 };
+                    let posed = cast.posed(person, &seams, &playing, now);
+                    let pose: Vec<_> = model.skin.iter().map(|&j| posed[j].w_axis.truncate()).collect();
+                    let in_blend = now - playing.since < BLEND && playing.before.is_some_and(|b| seams[b][playing.choice]);
+                    if let Some(old) = last.replace(pose.clone()) {
                         let step = apart(&old, &pose);
-                        assert!(step < limit, "{}: {step} m at {now:.2} s", cast.clips[clip].name);
+                        fastest = fastest.max(step);
+                        if in_blend {
+                            blended += 1;
+                            slid = feet.iter().map(|&f| old[f].distance(pose[f])).fold(slid, f32::max);
+                        }
+                        assert!(step < 0.09, "{}: {step} m at {now:.2} s", cast.clips[person.clips[playing.choice]].name);
                     }
                 }
+                println!("played {} {} fastest={fastest:.3} blended_frames={blended} feet_step={slid:.4} colours={:.2?}",
+                    route.path(), cast.clips[person.clips[0]].name, person.colours);
+                assert!(slid < 0.03, "{slid}");
             }
         }
     }
