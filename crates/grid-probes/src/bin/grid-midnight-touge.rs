@@ -64,7 +64,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             standings = standings.with_track(&data.line, &track, &at);
         }
         let mut field = ai_pacing::Field::new(
-            ai_pacing::Data::load_for(root, &settings, "circuit")?,
+            ai_pacing::Data::load_for(root, &settings, "midnight_touge")?,
             settings.clone(), &data.line, 1, ends[0], &at, 0, vec![1.; 2], 0x5eed + 1000 * seed,
         )
         .with_progress(&data.line, &progress, &at);

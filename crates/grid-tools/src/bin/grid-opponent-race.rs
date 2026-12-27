@@ -323,7 +323,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 grid_tools::ai_pacing::Data::load_for(
                     root,
                     &settings,
-                    format.unwrap_or("circuit"),
+                    grid_tools::ai_pacing::rules_name(Default::default(), format),
                 )?,
                 settings.clone(),
                 &data.line,

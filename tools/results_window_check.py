@@ -3,7 +3,7 @@
 Usage: py -I tools/results_window_check.py EXE OUT_DIR [--data-dir local] [--art-off]
        [--shot-after S] [--laps N] [--opponents N] [--route ROUTE] [--discipline D] [--timeout S]
        [--follow S] [--series NAME] [--car STEM] [--drift-scene]
-       [--drift-rival STEM[:LIVERY]]
+       [--drift-rival STEM[:LIVERY]] [--rules NAME] [--profile FILE]
 
 Starts EXE silently (GRID_AUDIO=off, sound volumes 0) in a 1280x800 window with the autopilot
 (GRID_AUTOPILOT=1, `--drive-ticks`) on a short race written to OUT_DIR/race.ini. When the car
@@ -37,7 +37,10 @@ scene's start and Done lines before the stats board, with the counts and the win
 (`drift_scene=Result … counts=… player_wins=…`). `--drift-rival STEM[:LIVERY]`
 names the staged rival as a career Drift GP does (`[drive] drift_rival_car` / `drift_rival_livery`)
 and requires the ready line to name that car. A drift scene also leaves
-`window-shot-drift-scene.png`, taken as the result shows. Routes without a `grid_drift_intro` pair
+`window-shot-drift-scene.png`, taken as the result shows. `--rules NAME` requires the race to run on
+that set of `ai_choreographer.xml` (`drive_race_manager` line) and counts the race manager's events in
+the summary. `--profile FILE` runs that race profile (e.g. settings/pro-touge.ini) instead of one built
+from the options above; with `--laps N` its laps are replaced. Routes without a `grid_drift_intro` pair
 stage on the standing fallback slots (docs/FRONT_END_FLOW.md). The log and
 `result.txt` stay in OUT_DIR. Windows only.
 """
@@ -58,7 +61,7 @@ def main():
     ap.add_argument('--data-dir', default='local')
     ap.add_argument('--art-off', action='store_true')
     ap.add_argument('--shot-after', type=float, default=4.)
-    ap.add_argument('--laps', type=int, default=1)
+    ap.add_argument('--laps', type=int)
     ap.add_argument('--opponents', type=int, default=7)
     ap.add_argument('--route')
     ap.add_argument('--discipline')
@@ -71,6 +74,8 @@ def main():
     ap.add_argument('--drift-scene', action='store_true',
                     help='a Drift GP from the menu: require the pair staging and the results scene (row 54)')
     ap.add_argument('--drift-rival', help='STEM[:LIVERY]: the rival a career Drift GP names (implies --drift-scene)')
+    ap.add_argument('--profile', help='run this race profile instead of one built from the options')
+    ap.add_argument('--rules', help='require this race-manager set, e.g. single_demolition_race or midnight_touge')
     args = ap.parse_args()
     rival_car, _, rival_livery = (args.drift_rival or '').partition(':')
     if args.drift_rival:
@@ -95,7 +100,7 @@ def main():
     game = ((f'route = {args.route}\n' if args.route else '') + (f'series = {args.series}\n' if args.series else '')
             + (f'car = {args.car}\n' if args.car else ''))
     race.write_text((f'[game]\n{game}' if game else '')
-                    + f'[drive]\nenabled = on\nlaps = {args.laps}\n'
+                    + f'[drive]\nenabled = on\nlaps = {args.laps or 1}\n'
                     + (f'opponents = {args.opponents}\n' if args.opponents else '')
                     + (f'discipline = {args.discipline}\n' if args.discipline else '')
                     + (f'drift_rival_car = {rival_car}\n' if rival_car else '')
@@ -103,6 +108,9 @@ def main():
                     + 'grid_position = back\n'
                     # Opponents need the derived body contacts (as tools/menu_loop_smoke.ps1).
                     + '[private]\nbody_contacts = derive\nbody_events = derive\ndeformation = derive\n')
+    if args.profile:
+        text = Path(args.profile).read_text(encoding='utf-8')
+        race.write_text(re.sub(r'(?m)^laps = .*$', f'laps = {args.laps}', text) if args.laps else text)
     env = dict(os.environ, GRID_AUDIO='off', GRID_AUTOPILOT='1', GRID_RESULTS_SHOT=str(args.shot_after),
                GRID_RESULTS_CONTINUE=str(args.shot_after + 6.))
     env.pop('GRID_RESULTS_ART_OFF', None)
@@ -117,8 +125,12 @@ def main():
         start = time.time()
         saved_at = None
         try:
-            while time.time() - start < args.timeout and proc.poll() is None:
+            ran, last = 0., start
+            while ran < args.timeout and proc.poll() is None:
                 time.sleep(0.5)
+                # A job that was paused as a whole wakes up late: that time does not count.
+                now = time.time()
+                ran, last = ran + min(now - last, 5.), now
                 if saved_at is None and 'results_shot path=' in log_path.read_text(errors='replace'):
                     saved_at = time.time()
                 # The shot is written a frame or two after the line; give it a moment.
@@ -174,11 +186,16 @@ def main():
             problems.append('no drift results scene start and Done')
         elif stats >= 0 and stats < done:
             problems.append('the stats board showed before the drift results scene ended')
+    rules = re.findall(r'drive_race_manager version=1 rules=(\w+)', text)
+    events = len(re.findall(r'drive_ai_event .* event=\w+ .*start ahead=', text))
+    finish = re.findall(r'drive_trial_event .*type=finish .*', text)[-2:]
+    if args.rules and rules != [args.rules]:
+        problems.append(f'race-manager rules {rules}, not {args.rules}')
     if args.art_off and boards:
         problems.append('art drawn although results_art_off')
     verdict = 'PASS' if not problems else 'FAIL: ' + '; '.join(problems)
     summary = (f'{verdict}\nshot={shots[-1] if shots else None} boards={boards[-3:]} enters={enters[-3:]} exits={exits[-3:]} '
-               f'elapsed_s={time.time() - start:.0f}\nlog={log_path}\n')
+               f'elapsed_s={time.time() - start:.0f}\nrules={rules} manager_events={events} finish={finish}\nlog={log_path}\n')
     (out / 'result.txt').write_text(summary)
     print(summary, end='')
     sys.exit(0 if not problems else 1)

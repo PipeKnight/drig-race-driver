@@ -1491,7 +1491,6 @@ fn scene_app(
     if drift_format.is_some() {
         route = route.with_drift_flags();
     }
-    let drift = drift_format == Some(Format::DriftBattle);
     if let Some(position) = grid_position
         && !opponents.is_some_and(|n| (1..=n + 1).contains(&position))
     {
@@ -1534,6 +1533,21 @@ fn scene_app(
         format: ai_format.unwrap_or("single_race"),
         no_team: profile.career_rules.is_some_and(|rules| rules.no_team),
     };
+    // The race manager's rules (docs/AI_MISTAKES_PACING_RESEARCH.md §2).
+    let rules = profile.career_rules.unwrap_or_default();
+    let race_kind = if rules.first_race() {
+        grid_tools::ai_pacing::Kind::FirstRace
+    } else if rules.test_drive() {
+        grid_tools::ai_pacing::Kind::TestDrive
+    } else if race_limit.is_some() {
+        grid_tools::ai_pacing::Kind::LeMans24
+    } else {
+        grid_tools::ai_pacing::Kind::Race
+    };
+    let manager_rules = grid_tools::ai_pacing::rules_name(race_kind, ai_format);
+    if drive && opponents.is_some() {
+        println!("drive_race_manager version=1 rules={manager_rules}");
+    }
     let ai_specials = grid_tools::ai_teams::Specials::load(
         &root,
         ai_race,
@@ -1569,7 +1583,7 @@ fn scene_app(
             trial_laps,
             race_limit,
             demolition,
-            drift,
+            manager_rules,
             touge,
             smoke_boundary,
             player_slot,

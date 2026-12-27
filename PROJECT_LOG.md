@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1923](log/F1923.md) | 2026-12-27 | Derby and Touge races follow the race manager's own rules for their format |
 | [F1922](log/F1922.md) | 2026-12-27 | Smoke counts living particles and hides while nobody smokes |
 | [F1921](log/F1921.md) | 2026-12-27 | Career money in the player's currency: dollars show twice the stored amount |
 | [F1920](log/F1920.md) | 2026-12-27 | Phone night of 27 December: no single change causes the freezes, the road saves half a millisecond |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1866](log/F1866.md) | 2026-12-26 | The FPS counter's GPU markers no longer stall the driver |
 | [F1865](log/F1865.md) | 2026-12-26 | Changed vertices are packed by attribute, and the per-system timer reaches all systems |
 | [F1864](log/F1864.md) | 2026-12-26 | Issue 102: the road shader skips dead lighting on every platform |
-| [F1863](log/F1863.md) | 2026-12-26 | Walkers in races step as fast as they get on |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

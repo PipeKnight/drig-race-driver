@@ -206,8 +206,34 @@ impl fmt::Display for Settings {
     }
 }
 
-/// Shipped pacing data: the selected catch-up config and the `circuit`
-/// choreographer set.
+/// The kind of race that picks the race manager's rules besides its format.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Kind {
+    #[default]
+    Race,
+    /// Race mode 6, the career's first race.
+    FirstRace,
+    /// Race mode 4.
+    TestDrive,
+    /// The time-limited Le Mans 24 Hours (race vf +0x98), not `le_mans_series`.
+    LeMans24,
+}
+
+/// The name under which the original looks up a race's set in
+/// `ai_choreographer.xml` (0x404F40): the race mode first, then the 24 Hours,
+/// then the event's `format` (0xDB39CC; `None` = `single_race`). A single race
+/// takes `city` or `circuit` by its track, which share one set.
+pub fn rules_name(kind: Kind, format: Option<&str>) -> &str {
+    match kind {
+        Kind::FirstRace => "first_race",
+        Kind::TestDrive => "test_drive",
+        Kind::LeMans24 => "le_mans",
+        Kind::Race => format.unwrap_or("circuit"),
+    }
+}
+
+/// Shipped pacing data: the selected catch-up config and one choreographer
+/// set ([`rules_name`]).
 #[derive(Clone, Debug)]
 pub struct Data {
     pub catch_up: Option<ai::CatchUp>,
@@ -466,6 +492,10 @@ pub struct Field {
     settings: Settings,
     length: f64,
     laps: u32,
+    /// The race's time limit in seconds, 0 without one.
+    time_limit: f32,
+    /// Seconds the manager has run: the race clock of `use_time_limit`.
+    clock: f32,
     start_arc: f64,
     /// Race distances in progress-track metres ([`Self::with_progress`]).
     metric: Option<Metric>,
@@ -696,6 +726,8 @@ impl Field {
             settings,
             length: f64::from(line.length),
             laps,
+            time_limit: 0.,
+            clock: 0.,
             start_arc: f64::from(line.arc(start)),
             metric: None,
             reference,
@@ -725,6 +757,14 @@ impl Field {
     pub fn with_classes(mut self, line: &Line, classes: Vec<i32>, positions: &[[f32; 3]]) -> Self {
         self.classes = classes;
         self.reset(line, positions);
+        self
+    }
+
+    /// The same field in a race over after `seconds` of race time (0x402B50
+    /// reads the limit from the race block): the length its `use_time_limit`
+    /// triggers are spread over.
+    pub fn with_time_limit(mut self, seconds: f64) -> Self {
+        self.time_limit = seconds as f32;
         self
     }
 
@@ -809,6 +849,7 @@ impl Field {
     /// Race start (0x407EB0): records, triggers and the conveyor.
     pub fn reset(&mut self, line: &Line, positions: &[[f32; 3]]) {
         self.rng = crate::series::Mt::new(self.seed);
+        self.clock = 0.;
         self.running = None;
         self.selected_trigger = None;
         self.log.clear();
@@ -954,6 +995,7 @@ impl Field {
                     r.backwards = false;
                 }
             }
+            self.clock += dt;
             self.conveyor(&class_place, n);
             if self.settings.mistakes {
                 self.events(cars, &place, reference, dt);
@@ -1207,11 +1249,22 @@ impl Field {
         }
     }
 
+    /// What a trigger measures its windows and pauses in (0x402CD0): the
+    /// reference car's race distance, or the race time with `use_time_limit`.
+    fn progress_of(&self, trigger: &ai::Trigger, reference: f32) -> f32 {
+        if trigger.use_time_limit {
+            self.clock
+        } else {
+            reference
+        }
+    }
+
     /// Triggers (0x4059F0 roll, 0x406CF0 selection) and the single event
     /// runner (0x408E50).
     fn events(&mut self, cars: &mut [Car<'_>], place: &[usize], reference: f32, dt: f32) {
         let chor = self.data.choreographer.clone();
         let race = self.laps as f32 * self.length as f32;
+        let (clock, time_limit) = (self.clock, self.time_limit);
         let (track_length, open) = (self.length, self.open());
         self.update_event(cars, reference, dt);
         // A mistake or failure under way stops the triggers and their timers.
@@ -1223,9 +1276,14 @@ impl Field {
         // start wins, but the later ones still roll and expire.
         let mut selection = None;
         for (t, (trigger, ts)) in chor.triggers.iter().zip(&mut self.triggers).enumerate() {
+            // Both in seconds with `use_time_limit`, else in metres (0x402B50).
+            let (reference, race) = if trigger.use_time_limit {
+                (clock, time_limit)
+            } else {
+                (reference, race)
+            };
             let Some(event) = ts.pending else {
-                if trigger.use_time_limit
-                    || trigger.events.is_empty()
+                if trigger.events.is_empty()
                     || (trigger.max_events != 0 && ts.count >= trigger.max_events)
                 {
                     continue;
@@ -1242,7 +1300,7 @@ impl Field {
                 for (allowed, &(_, chance)) in ts.allowed.iter_mut().zip(&trigger.positions) {
                     *allowed = self.rng.float(0., 1.) < chance;
                 }
-                let end = if trigger.max_distance > 0. {
+                let end = if trigger.max_distance > 0. && !trigger.use_time_limit {
                     trigger.max_distance.min(race)
                 } else {
                     race
@@ -1398,6 +1456,7 @@ impl Field {
                 r.sent |= on;
             }
         }
+        let now = self.progress_of(&chor.triggers[r.trigger], reference);
         match r.state {
             4 => {
                 let ts = &mut self.triggers[r.trigger];
@@ -1406,7 +1465,7 @@ impl Field {
                     c.current *= 0.5;
                 }
                 ts.timer = chor.triggers[r.trigger].min_time;
-                ts.last = reference;
+                ts.last = now;
                 ts.pending = None;
                 self.running = None;
                 self.selected_trigger = None;
@@ -1911,6 +1970,103 @@ mod tests {
         assert_eq!(field.smoking, None);
         assert_eq!(field.triggers[1].successes, 1);
         assert_eq!(field.triggers[0].count, 2, "it rolls again after the event");
+    }
+
+    /// 0x404F40: the race mode comes before the 24 Hours, that before the format.
+    #[test]
+    fn each_race_asks_for_the_rules_of_its_format() {
+        assert_eq!(rules_name(Kind::Race, None), "circuit");
+        for format in ["single_demolition_race", "drift_battle", "pro_touge", "midnight_touge"] {
+            assert_eq!(rules_name(Kind::Race, Some(format)), format);
+            assert_eq!(rules_name(Kind::FirstRace, Some(format)), "first_race");
+        }
+        assert_eq!(rules_name(Kind::LeMans24, None), "le_mans");
+        assert_eq!(rules_name(Kind::TestDrive, None), "test_drive");
+    }
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT"]
+    fn the_shipped_rules_differ_by_format() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let load = |kind, format| {
+            let name = rules_name(kind, format);
+            Data::load_for(&root, &Settings::default(), name).unwrap().choreographer
+        };
+        let race = load(Kind::Race, None);
+        let c = race.conveyor.unwrap();
+        assert_eq!((c.min_grid_size, c.backwards_multiple, c.forwards_place), (6, 0.7, [2, 3]));
+        let derby = load(Kind::Race, Some("single_demolition_race"));
+        let c = derby.conveyor.unwrap();
+        assert_eq!((c.min_grid_size, c.backwards_multiple, c.forwards_place), (10, 0.5, [2, 8]));
+        assert!(race.manager.lapping_yield_distance > 0. && derby.triggers.len() == 3);
+        for format in ["pro_touge", "midnight_touge", "drift_battle"] {
+            let touge = load(Kind::Race, Some(format));
+            assert!(touge.manager.enable && touge.conveyor.is_none(), "{format}");
+            assert!(touge.triggers.is_empty() && touge.events.is_empty(), "{format}");
+            assert_eq!(touge.manager.race_start_distance, [0.; 2], "{format}");
+        }
+        let day = load(Kind::LeMans24, None);
+        assert!(day.triggers.len() == 3 && day.triggers.iter().all(|t| t.use_time_limit));
+        let first = load(Kind::FirstRace, None);
+        assert!(first.conveyor.is_none() && first.triggers.len() == 3);
+        assert!(!load(Kind::TestDrive, None).manager.enable);
+    }
+
+    /// A `use_time_limit` trigger (the 24 Hours) opens its windows and counts
+    /// its pauses in race seconds, whatever distance the player has covered.
+    #[test]
+    fn a_timed_trigger_follows_the_race_clock() {
+        let (field, line, positions) = conveyor_field(8, 7);
+        let mut field = field.with_time_limit(100.);
+        field.data.choreographer.events = vec![ai::Event {
+            name: "tyre".into(),
+            min_speed: 0.,
+            tyre_smoke: false,
+            max_active_time: 60.,
+            message_type: 0,
+            kind: EventKind::BlowTyre,
+        }];
+        field.data.choreographer.triggers = vec![ai::Trigger {
+            name: "timed".into(),
+            priority: 0,
+            min_distance: 20.,
+            max_distance: 0.,
+            min_race_distance: 0.,
+            min_event_separation: 30.,
+            min_time: 1.,
+            min_distance_ahead: -1000.,
+            max_distance_ahead: 1000.,
+            select_closest: false,
+            max_events: 2,
+            chance: 2.,
+            affect_higher_classes: true,
+            use_time_limit: true,
+            events: vec![0],
+            positions: Vec::new(),
+        }];
+        field.mistakes = vec![0.; 8];
+        field.reset(&line, &positions);
+        let mut cars: Vec<Car> = positions
+            .iter()
+            .map(|&position| Car {
+                position,
+                velocity: [40., 0., 0., 0.],
+                racing: true,
+                finish: None,
+                damage: 0.,
+                driver: None,
+            })
+            .collect();
+        let mut starts = Vec::new();
+        for tick in 1..=1000 {
+            field.tick(&line, &mut cars, 0.1);
+            if field.log.iter().any(|l| l.starts_with("event=tyre") && l.contains(" start ")) {
+                starts.push(tick as f32 * 0.1);
+            }
+        }
+        // Two windows of 40 s from second 20 on.
+        assert_eq!(starts.len(), 2, "{starts:?}");
+        assert!((20. ..21.).contains(&starts[0]) && (60. ..61.).contains(&starts[1]), "{starts:?}");
     }
 
     #[test]

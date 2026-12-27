@@ -30,7 +30,7 @@ pub(crate) fn start_driving(
     trial_laps: Option<u32>,
     race_limit: Option<f64>,
     demolition: bool,
-    drift: bool,
+    rules: &str,
     touge: Option<touge_event::Format>,
     smoke_boundary: smoke_boundary::Mode,
     player_slot: usize,
@@ -309,11 +309,7 @@ pub(crate) fn start_driving(
                 )?),
             };
             let pacing = grid_tools::ai_pacing::Field::new(
-                grid_tools::ai_pacing::Data::load_for(
-                    root,
-                    ai_settings,
-                    if drift { "drift_battle" } else { "circuit" },
-                )?,
+                grid_tools::ai_pacing::Data::load_for(root, ai_settings, rules)?,
                 ai_settings.clone(),
                 &ai.line,
                 trial_laps.unwrap_or(1),
@@ -323,6 +319,7 @@ pub(crate) fn start_driving(
                 mistakes,
                 ai_seed.base,
             )
+            .with_time_limit(race_limit.unwrap_or(0.))
             .with_teams(&ai.line, ai_specials.clone(), &positions)
             .with_progress(&ai.line, &progress, &positions)
             .with_classes(

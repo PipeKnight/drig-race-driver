@@ -293,14 +293,35 @@ does not run before the go). There is no check of the reference car's status. In
 2026-12-12 (docs/AI_LIVE_ROWS_2026_12.md §3) the conveyor and the lapping yield kept running
 for 450 s after the parked player retired.
 
-The XML `set` is chosen by discipline. `circuit`/`city`/`default` share the first set;
-`first_race`, `le_mans` and `single_demolition_race` have their own; `network`, `garage`,
-`test_drive` and `special` disable the manager.
+**Which set a race takes** [V static, F1923]. The race set-up 0x4077E0 calls 0x404F40, which
+stores a name at manager +0x9F4; the loader 0x409A60 takes the set with that `discipline`, else
+the one named `default`. In this order:
+1. the race mode: 1 `network`, 2 `garage`, 3 `special`, 4 `test_drive`, 6 `first_race`;
+2. `le_mans` when the race is the time-limited 24 Hours (race vfunc +0x98; not `le_mans_series`);
+3. the event's format by name (0x62B490, table 0xDB39CC): `single_demolition_race`,
+   `drift_battle`, `drift_grand_prix`, `drift_freestyle`, `pro_touge`, `midnight_touge`;
+4. for a `single_race`, `city` or `circuit` by the track, which share one set.
+
+| Set | Conveyor | Scripted mistakes and failures | Race-start factors | Lapping yield | Takes far wrecks away |
+|---|---|---|---|---|---|
+| `circuit`, `city`, `default` | from 6 cars, 1.1 for places 2-3, 0.7 for 0-1 | by distance | yes | yes | yes |
+| `first_race` | no | three staged ones | yes | no | yes |
+| `le_mans` | no | by race time | yes | yes | yes |
+| `single_demolition_race` | from 10 cars, 1.1 for places 2-8, 0.5 for 0-1 | by distance, more likely | yes | no | no |
+| `drift_battle` | no | no | no | no | yes |
+| `pro_touge`, `drift_grand_prix`, `drift_freestyle` | no | no | no | no | no |
+| `midnight_touge` | no | no (has the traffic) | no | no | no |
+| `network`, `garage`, `test_drive`, `special` | manager off | | | | |
+
+The port picks the name with `ai_pacing::rules_name` in the app and the race tools. Until
+F1923 the app gave every race but a Drift Battle the `circuit` set.
 
 **Reference car**: the participant with flag +0x28 (the human player, 0x405890). **Race
 distance** = laps-completed fraction × lap length (0x4022A0: participant progress vfunc
 +0x48 × `+0x80→+0x70`) [V: progress-track metres from the finish gate]. With
-`use_time_limit` it is race time.
+`use_time_limit` it is race time (0x402CD0), and the windows are spread over the race's time
+limit instead of its distance, without `max_distance` (0x402B50) [V static]. Only `le_mans` uses
+it; the port does so since F1923.
 
 Verification (F1249, Yokohama Docks drift captures of 2026-12-09):
 - Each AI car's catch-up factor leaves 1 where the car is 488–498 m of progress-track
@@ -709,7 +730,18 @@ B = 0, backwards flag drv+0x316C = 0):
   - throttle cap = throttle_confidence × coLetPassThrottleRatio (cfg+0xB80, XML 0.8);
   - a side flag (`dot(D, own right) < 0`) goes to the race offsets 0x78A4D0 [I use].
   - The **block** test refuses to fire for that car (§5).
-- Removal of unsafe retired cars (0x401CB0): removal_distance_track/crow from the player.
+- Removal of unsafe retired cars [V static, F1923; not ported, row 824]. With
+  `remove_unsafe_retires` 0x4047E0 calls 0x401CB0 for every AI car that has retired and stopped
+  (vehicle +0x2E64 = 3) unless it stands at a retire point (driver +0x2D19). While the player is
+  more than `removal_distance_track` (350 m) away along the track and more than
+  `removal_distance_crow` (125 m) in a straight line, the car is taken out of the world
+  (0x9DE090: body to (100000, -100000, 0)), once (+0x2E68).
+  - Seen in the original [O]: in 20 recorded San Francisco races of 27 December 2026 (12 cars) 19
+    rivals retired and 18 of them went to (100000, -100000, 0). Five that were already more than 440 m away along
+    the track went at 127-128 m in a straight line. Six already more than 125 m away in a straight line went at 314-366 m along
+    the track, measured on the player's own path (good to some tens of metres). The others were
+    beyond both limits when they retired and went within 0.1 s. The one that stayed retired 9 m from
+    the player, 5 s before the race ended. +0x2D19 was 0 for all, so the exception is untested.
   The lapping and team-mate yield distances are read by 0x404860 (AI_CHOREOGRAPHER_PORT.md §2.1).
 
 ### 4.3 Corner speed with A and B (0x792C80) [V]
