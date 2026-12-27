@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1969](log/F1969.md) | 2026-12-27 | Playable version of 27 December, 209c429ef |
 | [F1968](log/F1968.md) | 2026-12-27 | The water fades into the haze and mirrors the bright sky, as in the original |
 | [F1967](log/F1967.md) | 2026-12-27 | Cars lean as little as in the original |
 | [F1966](log/F1966.md) | 2026-12-27 | San Francisco recordings hold four car models: rows 658 and 827 corrected |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1912](log/F1912.md) | 2026-12-26 | The garage's letters and plates have the original's scuffs |
 | [F1911](log/F1911.md) | 2026-12-27 | Cockpits show the original's parts, and only those |
 | [F1910](log/F1910.md) | 2026-12-27 | Shibuya's five per cent is one step of the light meter |
-| [F1909](log/F1909.md) | 2026-12-27 | A Le Mans replay shows the light of its own moment |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
