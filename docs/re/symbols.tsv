@@ -2501,6 +2501,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00741F40		func	not ported	docs/NIGHT_LIGHTS.md:63	F1440	[I]		Signed separation helper of 0x726CE0; not decompiled (backlog row 375)
 0x007421D0	register_shader_pass_names	func	not ported	docs/COCKPIT.md:84		[D]		note: registers nine pass names by bit index, including reflection (5) and interior_pre_pass (8)
 0x00742510	PostprocessDescriptionApply	func	not ported	docs/ORIGINAL_POSTPROCESS.md	G373	[D]		serializer adapter to destination virtual+40; flag meaning unresolved
+0x007425A0	velocity_motion_partition	func	not ported	docs/WHEEL_BLUR.md	F1933	[D]		the flag +0x94 of the drawn node's VELOCITYNODEEXTENSION as motionPartition: 1 cars, 0 world
 0x00742680	postprocess_bool_parameter_bind	func	crates/grid-app/src/track_grade.rs	docs/ORIGINAL_POSTPROCESS.md		[D]		binds a boolean effect parameter such as toggleThreshold
 0x00742790	BloomTypedFloatHandler_write	func	not ported	docs/ORIGINAL_POSTPROCESS.md:459	G394	[D]		not a function entry in the master analysis; 0x00742790 pass it to c3. The timeline writes the same slot. The prior
 0x00742B00		func	crates/grid-formats/src/track_lighting.rs:264 grid-formats::track_lighting::ParticleLight	docs/ROAD_MATERIAL_RESPONSE.md:105 ; docs/TYRE_SMOKE_RESEARCH.md:1225				0x742B00; that rounding (under 0.4 %) is not reproduced.
@@ -2522,6 +2523,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x007447E0	BloomFromDsX4TimelineRegister	func	crates/grid-app/src/track_grade.rs:220 grid-app::track_grade (in timeline_effect)			[D]		ToneMapFast slots: 744270. BloomFromDsX4 slots: 7447E0.
 0x00744D70		func	crates/grid-formats/src/race_postprocess.rs:232 grid-formats::race_postprocess (in scalar)					MotionBlurParameterConstruct (0x00744D70).
 0x00744EC0	FinalMixParameterConstruct	func	not ported	docs/ORIGINAL_POSTPROCESS.md		[D]		Constructs CF3930 colourAmount bloomAmount softeningAmount with defaults 1 1 0.
+0x00745340	velocity_previous_model_matrix	func	crates/grid-app/src/car_motion.rs grid-app::car_motion	docs/WHEEL_BLUR.md	F1933	[D]		not a function entry in the master analysis; prevModel of the VelocityDepth pass: the last matrix (extension +0x50) of a skinned draw's joint (+0x24) or another draw's node (+0x38), else the present one (+0x90)
+0x007453F0	velocity_extension_attach	func	not ported	docs/WHEEL_BLUR.md	F1933	[D]		visitor: gives a node its VELOCITYNODEEXTENSION and its partition flag
+0x00745440	velocity_extension_attach_vehicle	func	not ported	docs/WHEEL_BLUR.md	F1933	[D]		not a function entry in the master analysis; walks a VehicleNode with 0x7453F0
 0x007456F0	allocate_skid_pool_slots	func	not ported	docs/GROUND_EFFECTS_RESEARCH.md:158		[D]		[D] Pool allocator `7456F0` calls constructor `741D70` once per newly allocated
 0x00745DC0	colour_balance_parameter_registration_initialization	func	not ported	docs/ORIGINAL_POSTPROCESS.md:65		[D]		at offset +8. Registration/initialization at `0x00745DC0` gives tintAmount at
 0x00746230	ColourBalanceRegisterSources	func	not ported	docs/ORIGINAL_POSTPROCESS.md	G375	[D]		one-time named parameter-source registration; slot0/1 not enable
@@ -3667,13 +3671,17 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x008F5700	vehicle_component_part_first_present	func	not ported	docs/TRACK_ENVIRONMENT.md	G356	[D]		First non-null among eight slots for exact part code; canonical LOD0 ordering not proved.
 0x008F5C50	vehicle_first_loaded_lod_root	func	not ported	docs/ROAD_MATERIAL_RESPONSE.md#vehicle-screen-ao-fade-texture	G428	[D]		Selects the first non-null root from eight slots at +0xF0; used for the screen AO fade bounds.
 0x008F5C80	vehicle_lod_resource_at_bounded_slot	func	not ported	docs/CAR_LOD.md		[D]		Returns the resource from model +0x3918 for a logical slot within the real min/max LOD range.
+0x008F5DA0	velocity_extension_of_node	func	not ported	docs/WHEEL_BLUR.md	F1933	[D]		VELOCITYNODEEXTENSION of a node (+0x30), 0 without one
+0x008F5E30	velocity_extension_update	func	not ported	docs/WHEEL_BLUR.md	F1933	[D]		not a function entry in the master analysis; renews the matrices once per frame number (+4)
 0x008F7480	set_model_lod	func	crates/grid-app/src/player_view_visibility.rs:2 grid-app::player_view_visibility	docs/CAR_LOD.md:67 ; docs/CAMERA_VIEWS.md:467	F708 G240	[O]	set_lod	Original stable policy: 607BC0 -> 99C2F0 -> 9CB0B0 -> 8F7480 -> 8F4F30.
 0x008F87C0	CarSemanticLodNodesPopulate	func	not ported		G376	[D]		Actual source root:8F87C0 populates semantic×LOD cells by exact names; existing CAR_LOD900560 grouping/minmax plus BA1280 prepend establishes topology. Adapt...
 0x008F8E70	car_window_table_init	func	not ported	docs/COCKPIT.md		[D]		fills the window table from DAT_00D0D258 = parts 0x4E..0x53 (window b, bl, br, f, fl, fr), state 3 each
 0x008FA030		func	not ported	docs/COCKPIT.md:395		[V]		That node comes from `cars/<stem>/<stem>_anim_dummies.pssg`, cloned into each car LOD root (0x8FA030). It is the identity in all 43 files [V].
 0x008FC9F0		func	not ported	docs/LAMP_REFLECTOR_RESEARCH.md:89	G190			8FC9F0 tests both lamp group names before binding the exact TDiffuseCrackMap key.903260 supplies VDParts/VDPartsState to observed pod and other selected grou...
 0x008FCF50	wheel_spin_nodes	func	crates/grid-app/src/driving_state.rs grid-app::driving_state::wheel_motion	docs/WHEEL_DETACHMENT.md	F1401	[I]		9FA6E0 attached branch: (spin, disc, wheel, tyre, car+0x1CD0) poses the spinning wheel set; +0x1CD0 possibly a wheel renderer
+0x008FD510	vehicle_node_share_previous_matrix	func	not ported	docs/WHEEL_BLUR.md	F1933	[D]		hands the car's previous matrix on to the nodes of its detail levels
 0x008FDB50	vehicle_set_post_depth_clear_components	func	not ported	docs/SUN_SHADOWS.md#focus-car-lists-for-cascade-0		[D]		Copies at most six active cockpit component IDs into model+0x39D8, then publishes count at +0x39F0; rejects overflow.
+0x008FDC00	velocity_extension_create	func	not ported	docs/WHEEL_BLUR.md	F1933	[D]		creates the extension of a node
 0x008FF0A0		func	not ported	docs/CAR_LOD.md:22 ; docs/TRACK_LOD.md:54		[O]		not a function entry in the master analysis; `LOD%d_` string 0xD0DE88 belongs to the car loaders 0x8FF0A0/0x900560, docs/CAR_LOD.md.)
 0x008FF1E0		func	crates/grid-formats/src/scene.rs:63 grid-formats::scene::read_authored_bounds					Bake node-local boxes through their hierarchy (0xBA0FF0, 0x8FF1E0,
 0x008FFF30		func	crates/grid-formats/src/scene.rs:64 grid-formats::scene::read_authored_bounds					0x8FFF30). Geometry and LOD draw selection play no part in this traversal.

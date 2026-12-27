@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1933](F1933.md) | 2026-12-27 | Turning rims stay sharp in the motion blur |
 | [F1932](F1932.md) | 2026-12-27 | Glass and lamp materials no longer pile up in memory during a race |
 | [F1931](F1931.md) | 2026-12-27 | Phone: Haruna at night shows the freezes in minutes, and a change since 25 December causes them |
 | [F1930](F1930.md) | 2026-12-27 | Inventory of cut and unused content (row 138) |

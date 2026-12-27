@@ -1025,6 +1025,8 @@ pub(crate) fn install_driving(
     // at the original's levels of detail (docs/CAR_LOD.md).
     car_lod::load(root, profile.graphics_options.knobs().car_lod_quality);
     car_batch::install(app);
+    // The motion blur of a wheel follows its rotation at any frame rate.
+    car_motion::install(app);
     camera::install(app, root, field.models[0].stem(), profile.fov());
     if profile.career_rules.is_some_and(|rules| rules.head_camera()) {
         let locked = app.world_mut().resource_mut::<camera::Cameras>().lock_head_cam();

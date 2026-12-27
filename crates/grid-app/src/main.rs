@@ -276,6 +276,7 @@ mod voice_out;
 mod car_baked_shading;
 mod car_batch;
 mod car_lod;
+mod car_motion;
 mod static_batch;
 mod mapped_ornament;
 mod stereo;
