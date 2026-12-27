@@ -12,6 +12,8 @@ pub(crate) struct Car {
     pub(crate) object_two_sided_materials: std::collections::BTreeSet<String>,
     pub(crate) object_reversed_csm_materials: std::collections::BTreeSet<String>,
     pub(crate) object_opaque_csm_materials: std::collections::BTreeSet<String>,
+    /// Materials without a pass for the environment maps ([`object_materials::no_env_pass_materials`]).
+    pub(crate) no_env_pass_materials: std::collections::BTreeSet<String>,
     pub(crate) mapped_ornaments: BTreeMap<String, mapped_ornament::Maps>,
     /// The front end's garages only (mapped_ornament/garage.rs).
     pub(crate) garage_surfaces: BTreeMap<String, mapped_ornament::garage::Source>,
@@ -450,6 +452,7 @@ fn read_package(
         object_two_sided_materials: Default::default(),
         object_reversed_csm_materials: Default::default(),
         object_opaque_csm_materials: Default::default(),
+        no_env_pass_materials: Default::default(),
         mapped_ornaments: Default::default(),
         garage_surfaces: Default::default(),
         object_emissive_materials: Default::default(),
@@ -724,6 +727,7 @@ pub(crate) fn append_objects(
         shaderpack.as_deref(),
     )?);
     car.object_opaque_csm_materials.extend(object_materials::opaque_csm_materials(&tree)?);
+    car.no_env_pass_materials.extend(object_materials::no_env_pass_materials(&tree, shaderpack.as_deref())?);
     match mapped_ornament::read_maps(&tree) {
         Ok(maps) => car.mapped_ornaments.extend(maps),
         Err(error) => eprintln!("mapped_ornament bindings error={error}"),
@@ -1239,6 +1243,7 @@ pub(crate) fn load_collision(root: &Path, route: &Route) -> Result<Car, Box<dyn 
         object_two_sided_materials: Default::default(),
         object_reversed_csm_materials: Default::default(),
         object_opaque_csm_materials: Default::default(),
+        no_env_pass_materials: Default::default(),
         mapped_ornaments: Default::default(),
         garage_surfaces: Default::default(),
         object_emissive_materials: Default::default(),

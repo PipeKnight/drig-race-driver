@@ -4025,8 +4025,10 @@ has listened to the port's result.
 
 ## 58. The exhaust flame (2026-12-23, row 571)
 
-Static reading of the unpacked executable and the shipped effect files; the original was not
-recorded.
+Static reading of the unpacked executable and the shipped effect files. Pictures of the original
+agree: a Supra on a touge (recorded on 23 December, six pictures a second) shows the same flame with a
+white core while the throttle is tapped above about 5,500 rpm, again and again, and none below or at
+steady throttle [V]. A full-throttle upshift is open (row 896).
 
 **When [D static].** The backfire (0x451260) and the limiter cut (0x414970) write 8 to vehicle
 +0x21DC when they start and 0xB when they end (§23, §54). The vehicle effects update 0x6758B0 calls

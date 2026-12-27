@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1968](F1968.md) | 2026-12-27 | The water fades into the haze and mirrors the bright sky, as in the original |
 | [F1967](F1967.md) | 2026-12-27 | Cars lean as little as in the original |
 | [F1966](F1966.md) | 2026-12-27 | San Francisco recordings hold four car models: rows 658 and 827 corrected |
 | [F1965](F1965.md) | 2026-12-27 | Every fixed prop keeps its own contacts with a car or a loose piece |

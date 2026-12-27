@@ -3,8 +3,8 @@
 //! and vertex colour. The reflection cube is the original's `WaterEnvMap` of
 //! the draw's child of the `water` node (water_probe.rs); a draw outside that
 //! node samples the route's source sky baked at 64 texels a face
-//! (sky_environment.rs) [authored]. AUTHORED: colours are decoded from sRGB,
-//! time is seconds, and the port's fog replaces the program's own.
+//! (sky_environment.rs) [authored]. The fog is the program's own, on
+//! display values. AUTHORED: time is seconds.
 use bevy::{
     asset::{RenderAssetUsages, uuid_handle},
     mesh::{Indices, PrimitiveTopology},
@@ -13,7 +13,8 @@ use bevy::{
     render::render_resource::AsBindGroup,
     shader::ShaderRef,
 };
-use grid_formats::{material, mesh, pssg, scene, texture};
+use grid_formats::{material, mesh, pssg, scene, texture, track_lighting};
+use crate::track_surface::TrackFilter;
 use grid_tools::route::Route;
 use std::{collections::BTreeMap, path::Path};
 
@@ -43,6 +44,12 @@ pub struct Water {
     #[texture(107, dimension = "cube")]
     #[sampler(108)]
     environment: Handle<Image>,
+    // fogColour times its brightness, fogDensityCap.
+    #[uniform(109)]
+    fog: Vec4,
+    // 1 / fogDistance.
+    #[uniform(110)]
+    fog_range: Vec4,
 }
 impl MaterialExtension for Water {
     fn fragment_shader() -> ShaderRef {
@@ -65,8 +72,9 @@ struct Draw {
 struct Source {
     definitions: BTreeMap<String, Definition>,
     draws: Vec<Draw>,
-    textures: BTreeMap<String, Vec<u8>>,
+    textures: BTreeMap<String, (Vec<u8>, Option<TrackFilter>)>,
     environment: Option<Image>,
+    fog: Option<track_lighting::Fog>,
     /// World origins of the `water` node's children (the probes' centres).
     origins: Vec<Vec3>,
     cubes: Vec<Handle<Image>>,
@@ -123,6 +131,7 @@ fn read_source(root: &Path, route: &Route) -> Result<Source, Box<dyn std::error:
             draws: Vec::new(),
             textures: BTreeMap::new(),
             environment: None,
+            fog: None,
             origins: Vec::new(),
             cubes: Vec::new(),
         });
@@ -201,10 +210,13 @@ fn read_source(root: &Path, route: &Route) -> Result<Source, Box<dyn std::error:
             Some(super::read(&root.join(route.track_file(container)))?)
         };
         let other_tree = other.as_deref().map(pssg::read_tree).transpose()?;
-        for t in texture::read_textures(other_tree.as_ref().unwrap_or(&tree))? {
+        let owner = other_tree.as_ref().unwrap_or(&tree);
+        let filters = TrackFilter::read(owner)?;
+        for t in texture::read_textures(owner)? {
             let id = String::from_utf8(t.id.to_vec())?;
             if containers.get(&id) == Some(container) {
-                textures.insert(id, t.validated_dds().0);
+                let filter = filters.get(id.as_bytes()).copied();
+                textures.insert(id, (t.validated_dds().0, filter));
             }
         }
     }
@@ -216,7 +228,7 @@ fn read_source(root: &Path, route: &Route) -> Result<Source, Box<dyn std::error:
         definitions.len(), draws.len(), textures.len(), origins.len(),
         draws.iter().filter(|d| d.probe.is_some()).count()
     );
-    Ok(Source { definitions, draws, textures, environment: None, origins, cubes: Vec::new() })
+    Ok(Source { definitions, draws, textures, environment: None, fog: None, origins, cubes: Vec::new() })
 }
 
 pub fn install(app: &mut App, root: &Path, route: &Route) -> Result<(), Box<dyn std::error::Error>> {
@@ -225,6 +237,7 @@ pub fn install(app: &mut App, root: &Path, route: &Route) -> Result<(), Box<dyn 
         return Ok(());
     }
     source.environment = Some(sky_cube(root, route)?);
+    source.fog = track_lighting::Fog::from_lighting(&grid_tools::environment::Environment::for_route(root, route)?.lighting).ok();
     // GRID_WATER_PROBE=0 reflects the baked sky cube only (F705's look; comparisons).
     if crate::dev::var_os("GRID_WATER_PROBE").is_some_and(|v| v == "0") {
         for d in &mut source.draws {
@@ -277,9 +290,17 @@ fn spawn(
 ) {
     let environment = images.add(source.environment.take().expect("water sky cube"));
     let textures: BTreeMap<_, _> = source.textures.iter()
-        .map(|(name, dds)| {
-            // The program decodes 2t - 1: linear data, repeated.
-            let image = super::texture_upload::image_linear(dds, settings.sampler(true), RenderAssetUsages::default())
+        .map(|(name, (dds, filter))| {
+            // The program decodes 2t - 1: linear data. The texture names its own
+            // wrap and anisotropy: none in San Francisco, Okutama and Yokohama, 2 in
+            // Washington, 8 elsewhere. More than that keeps far waves rough
+            // which the original flattens into a pale mirror of the sky.
+            let sampler = match filter.filter(|_| crate::dev::var("GRID_WATER_FILTER").as_deref() != Ok("legacy")) {
+                Some(filter) if settings.enhanced() => filter.sampler(),
+                Some(filter) => TrackFilter { anisotropy: 1, ..filter }.sampler(),
+                None => settings.sampler(true),
+            };
+            let image = super::texture_upload::image_linear(dds, sampler, RenderAssetUsages::default())
                 .expect("validated water normal map");
             (name.clone(), images.add(image))
         })
@@ -287,6 +308,9 @@ fn spawn(
     let mut keys: Vec<(String, Option<usize>)> = source.draws.iter().map(|d| (d.material.clone(), d.probe)).collect();
     keys.sort();
     keys.dedup();
+    let (fog, fog_range) = source.fog.map_or((Vec4::ZERO, Vec4::ZERO), |f| {
+        ((Vec3::from(f.colour) * f.brightness).extend(f.density_cap), Vec4::splat(f.distance.recip()))
+    });
     let handles: BTreeMap<_, _> = keys.into_iter()
         .map(|(name, probe)| {
             let d = &source.definitions[&name];
@@ -296,6 +320,8 @@ fn spawn(
                 // water.wgsl multiplies by alpha itself.
                 alpha_mode: AlphaMode::Premultiplied,
                 unlit: true,
+                // water.wgsl has the program's own fog.
+                fog_enabled: false,
                 ..default()
             };
             let extension = Water {
@@ -306,6 +332,8 @@ fn spawn(
                 motion: Vec4::new(c("textureScaleX", 0), c("textureScaleY", 0), c("bumpSpeedX", 0), c("bumpSpeedY", 0)),
                 fresnel: Vec4::new(c("fresnelBias", 0), c("fresnelPower", 0), 0., 0.),
                 environment: probe.map_or_else(|| environment.clone(), |p| source.cubes[p].clone()),
+                fog,
+                fog_range,
             };
             ((name, probe), materials.add(ExtendedMaterial { base, extension }))
         })

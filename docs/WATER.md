@@ -36,7 +36,8 @@ Pixel program:
 - reflection: a cube `WaterEnvMap` at `reflect(I, bumped)` (z negated), RGB divided by its alpha,
   times `reflectionColour * reflectionAmount * lerp(fresnelBias, 1, edge^fresnelPower)`;
 - colour `lerp(deepColour, shallowColour, edge) * waterAmount + reflection`;
-- linear fog to `fogColour` beyond 30 m (`fogParams`); alpha = vertex alpha;
+- fog: `lerp(colour, fogColour, saturate((distance - 30) * fogParams.z) * fogParams.w)`, with `z` =
+  1/`fogDistance` and `w` = `fogDensityCap` of lighting.xml; alpha = vertex alpha;
 - pass blend SRC_ALPHA / ONE_MINUS_SRC_ALPHA.
 
 No lighting term: water is not lit by the sun.
@@ -51,7 +52,6 @@ The arithmetic above is ported as written. AUTHORED:
 - The colours are computed and blended on display values, as in the original; until
   27 December 2026 the port did both in linear light.
 - `time` is seconds.
-- The port's fog replaces the program's own.
 - A missing vertex colour reads as white (no bump, opaque); missing tangents are generated.
 
 ## WaterEnvMap: the original's static probe [V static]
@@ -85,15 +85,47 @@ grid.exe (master Ghidra project, `grid_re.py decompile`; no runtime trace):
 The cube is therefore a static picture of the track around the probe, made once, with the sky
 and the buildings in it; the water's Fresnel term reflects that picture, not a mirror image.
 
+What is in it, from a recorded race start of the original in San Francisco (private D3D9 trace,
+27 December 2026) [V]:
+- A8R8G8B8, all levels, cleared to 0xFF333333, a display value of 0.2.
+- Upwards and towards the open bay (+X, +Z): one draw, the sky. Towards the city (-X, -Z): the
+  sky and 220 and 104 draws of buildings and objects (the cube's Z is the world's, negated).
+- That is the rule of the scenery's cube: of the ornaments only those with `key_feature` in
+  `ornament_attributes.xml`. Around this probe 473 of them stand on one city side, 55 on the
+  other and none in the four other directions [V]. The bay bridge and the hills are no key
+  features; the skylines also have no pass of mask 0x10 in their shader group
+  (`object_projected`), as plain glass and flags.
+- Downwards: nothing. No ground is drawn in any face, though the bed of the bay lies 20 m below
+  the probe. The scenery's cube of the same race has no ground either.
+- The sky dome reaches about three degrees below the horizon. At 140 m the waves of the filtered
+  normal map tilt by half a degree, and the water mirrors the strip from 0 to 2 degrees above the
+  horizon at a Fresnel factor near 0.9: a pale, even bay. A hill in that strip darkens all of it.
+- The water samples the cube trilinearly through its smaller levels.
+
+The normal map's own `TEXTURE` node names its filter: trilinear, `maxAnisotropy` absent (1) in San
+Francisco, Okutama and Yokohama, 2 in Washington, 8 in Detroit, Long Beach and Haruna. The trace
+shows 1 for San Francisco. Far waves therefore flatten into streaks and then into an even mirror.
+The sky in it is multiplied by the route's HDRRange (peaks: San Francisco 2.02, Long Beach 1.73,
+Detroit 1.39, Washington 1.17), and the peak is kept in alpha.
+
 ## Port of the probe
 
 `crates/grid-app/src/water_probe.rs` renders the same probes on every water track:
 
 - `water.rs` reads the `water` node's children (`probe_nodes`) and assigns each water draw to
   the child it lies under; draws outside every child keep the baked sky cube (below).
-- One 128-texel cube per used probe, cleared to grey 0.2, six 90-degree face cameras at the
+- One 128-texel cube per used probe, cleared to display grey 0.2, six 90-degree face cameras at the
   probe's origin, near 0.1 m, far 2000 m, the viewer's exposure, fog and environment light,
   tone mapping off.
+- The faces see a sky dome of their own with the HDRRange factor (`WaterProbeDome`,
+  `WATER_SKY_LAYER`), and the shader does not cut the reflection at 1.
+- The faces leave out the ground and its decals and draw the key features' copies for the
+  scenery's cube instead of the ornaments (`filter_water_faces`). They leave out every material whose
+  shader group has no pass of mask 0x10 (`object_materials::no_env_pass_materials`, read from
+  shaderpack.pssg; it holds for the cars' and the scenery's cubes too).
+- `cube_mips.rs` draws the smaller levels, averaged on display values. `GRID_WATER_CUBE_MIPS=off`
+  leaves them out, `GRID_WATER_FILTER=legacy` gives the normal map 16 times anisotropy again
+  (comparisons).
 - Rendered once, behind the start cover: the faces render through the pipeline warm-up's
   restore phase (docs/PIPELINE_WARMUP.md), with the water hidden and the sun's shadow maps off.
   A render frame counts only when the copy commands for every face of every probe are submitted.
@@ -107,8 +139,8 @@ and the buildings in it; the water's Fresnel term reflects that picture, not a m
   `<data dir>/graphics/water-probe-N.png`.
 
 AUTHORED differences from the original probe:
-- The cube is Rgba16Float (linear HDR), as the port's lighting; the original's format is not
-  decoded.
+- The cube is Rgba16Float (linear HDR), as the port's lighting; the original's is A8R8G8B8 with
+  the peak in alpha.
 - Near plane 0.1 m (the original's near value is not decoded; 2000 is its far plane).
 - What the probe sees is the port's scene at the start: the cars on the grid are in it, and
   ornaments use the main camera's levels.
