@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1958](log/F1958.md) | 2026-12-27 | Rivals reach the San Francisco walls as often as in the original and lose less speed there |
 | [F1957](log/F1957.md) | 2026-12-27 | The recorded San Francisco races had four car models, not twelve Skylines |
 | [F1956](log/F1956.md) | 2026-12-27 | Dev server dashboard: a status page for any Linux machine |
 | [F1955](log/F1955.md) | 2026-12-27 | Extra content: the Porsche 911 GT3 is on sale, the packs' 18 cars and Bathurst can be raced |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1901](log/F1901.md) | 2026-12-26 | RecompLauncher: all four Launcher Support rows |
 | [F1900](log/F1900.md) | 2026-12-26 | Career: easier until the team is founded, an engineer who remembers |
 | [F1899](log/F1899.md) | 2026-12-26 | The drive tick's checks look at whole blocks and skip the far road |
-| [F1898](log/F1898.md) | 2026-12-26 | Steady lamps cost no walk over the lamp parts |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
