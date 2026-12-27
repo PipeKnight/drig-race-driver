@@ -72,7 +72,8 @@ const UI = /*UI*/null;
 const $ = i => document.getElementById(i);
 const el = (t, a = {}, ...c) => { const e = document.createElement(t); for (const k in a) k == 'cls' ? e.className = a[k] : e.setAttribute(k, a[k]); e.append(...c); return e };
 const num = (x, d = 0) => x == null ? '–' : x.toLocaleString('en', { minimumFractionDigits: d, maximumFractionDigits: d });
-const dur = s => { s = Math.max(0, s); const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : m ? `${m} min` : `${Math.floor(s)} s` };
+const dur = s => { s = Math.max(0, s); const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return d ? `${d}d ${h}h` : h ? `${h}h ${m}min` : m ? `${m}min` : `${Math.floor(s)}s` };
+const tight = t => t.replace(/(\d) (?=(ms|s|sec|min|h|d)\b)/g, '$1');   // "3369 s" in a job's output reads "3369s" like the rest of the page
 const hm = t => new Date(t * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 const dm = t => new Date(t * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 const when = t => new Date(t * 1000).toDateString() == new Date().toDateString() ? hm(t) : `${dm(t)}, ${hm(t)}`;
@@ -177,13 +178,13 @@ function draw(s) {
   $('h1').textContent = `Running: ${s.run.length}` + (s.exclusive ? '. A measurement has the whole machine, the others wait' : '');
   fill($('run'), ['Topic', 'What', 'Uses', 'For', 'Last line'], s.run.map(j => {
     const d = n - j.start, time = cell(dur(d), 'n');
-    if (j.limit) time.append(el('div', { cls: 'bar', title: `limit ${num(j.limit)} min` }, el('i', { style: `width:${Math.min(100, d / j.limit / .6)}%` })));
-    return row(j, cell(j.topic), cell(j.what), cell(s.exclusive && !UI.unpaused.includes(j.kind) ? 'paused by a measurement' : UI.kinds[j.kind] || j.kind, 'dim'), time, cell(el('div', { cls: 'last' }, j.last || '')));
+    if (j.limit) time.append(el('div', { cls: 'bar', title: `limit ${num(j.limit)}min` }, el('i', { style: `width:${Math.min(100, d / j.limit / .6)}%` })));
+    return row(j, cell(j.topic), cell(j.what), cell(s.exclusive && !UI.unpaused.includes(j.kind) ? 'paused by a measurement' : UI.kinds[j.kind] || j.kind, 'dim'), time, cell(el('div', { cls: 'last' }, tight(j.last || ''))));
   }), 'No job.');
   $('h2').textContent = `Waiting: ${s.wait.length}`;
   fill($('wait'), ['Topic', 'What', 'Waits for', 'For'], s.wait.map(j => row(j, cell(j.topic), cell(j.what), cell(UI.kinds[j.kind] || j.kind, 'dim'), cell(dur(n - j.start), 'n'))), 'The queue is empty.');
   const f = s.soak; $('soak').hidden = !f;
-  if (f) { $('st').textContent = f.title; $('fill').replaceChildren(`Current series: ${f.ok} passed, ${f.bad} failed. ${f.text}`, ...f.fails.map(x => el('div', { cls: 'last bad' }, x))) }
+  if (f) { $('st').textContent = f.title; $('fill').replaceChildren(`Current series: ${f.ok} passed, ${f.bad} failed. ${tight(f.text)}`, ...f.fails.map(x => el('div', { cls: 'last bad' }, tight(x)))) }
   const D = s.done;
   $('h3').textContent = `Finished ${span(s)}: ${D.count}` + ['failed', 'timed out', 'stopped'].filter(w => D.bad[w]).map(w => `, ${D.bad[w]} ${w}`).join('') + (D.hidden ? ` (${D.hidden} hidden)` : '');
   fill($('done'), ['Ended', 'Topic', 'What', 'Result'], D.rows.map(j => row(j, cell(when(j.end), 'n'), cell(j.topic), cell(j.what), result(j))), 'Nothing yet.');
