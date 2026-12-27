@@ -58,6 +58,29 @@ fn readback(s: &mut State) {
     s.vehicle.words[0x15e0 / 4..0x1620 / 4].copy_from_slice(&s.physical[0x1d0 / 4..0x210 / 4]);
 }
 
+/// The body's start pose for the world step so that the step's own advance
+/// ends on the pose the suspension committed (car +15E0). In live recordings
+/// the original's car body moves exactly by that pose (sideways with the speed
+/// from before the tyre forces), never by a second integration with the new
+/// speed; the next tick then sees no false suspension travel.
+pub fn start_from_committed(physical: &mut [u32], vehicle: &[u32], delta: f32) -> Result<(), Error> {
+    let mut published = matrix(vehicle, 0x15e0);
+    for row in &mut published[..3] {
+        row[3] = 0.;
+    }
+    published[3][3] = 1.;
+    let (offset, local) = (vector(physical, 0x230), [matrix(physical, 0x90), matrix(physical, 0x150)]);
+    let center = physical_pose::from_publication(published, offset, local, &[])?.corrected;
+    let back = |o| vector(physical, o).map(|v| -v);
+    let start = pose::predict(
+        center,
+        BodyState { linear: back(0x220), angular: back(0x210), position: center[3] },
+        delta,
+    )?;
+    store(physical, 0x190, start);
+    Ok(())
+}
+
 /// Complete selected setters → optional advance → optional correction → getters.
 /// Inputs are unchanged on failure. Notification's group-reset branch is rejected.
 pub fn calculate(input: &State, settings: &Settings) -> Result<Output, Error> {
@@ -222,5 +245,61 @@ mod tests {
             vector(&out.corrected.shapes[0], 0x40),
             [-0.5, -1., -1.5, 0.]
         );
+    }
+
+    #[test]
+    fn the_world_step_ends_on_the_committed_pose() {
+        let delta = 0.016;
+        let turned = |yaw: f32, roll: f32, at: [f32; 3]| {
+            let ((sy, cy), (sr, cr)) = (yaw.sin_cos(), roll.sin_cos());
+            [
+                [cy * cr, sr, -sy * cr, 0.],
+                [-cy * sr, cr, sy * sr, 0.],
+                [sy, 0., cy, 0.],
+                [at[0], at[1], at[2], 1.],
+            ]
+        };
+        let mut physical = [0; 0x424 / 4];
+        let mut vehicle = vec![0; 0x2600 / 4];
+        let identity = turned(0., 0., [0.; 3]);
+        store(&mut physical, 0x90, identity);
+        store(&mut physical, 0x150, identity);
+        let mut put = |o: usize, v: [f32; 4]| {
+            for (slot, value) in physical[o / 4..].iter_mut().zip(v) {
+                *slot = value.to_bits();
+            }
+        };
+        put(0x230, [0.02, 0.41, -0.13, 0.]);
+        // A bend at 40 m/s: the new speed is not the one the suspension used.
+        put(0x220, [3.1, -0.2, 40., 0.]);
+        put(0x210, [0.1, 0.4, -0.3, 0.]);
+        let committed = turned(0.6, 0.03, [120., 7.5, -310.]);
+        store(&mut vehicle, 0x15e0, committed);
+        let velocities = physical;
+        start_from_committed(&mut physical, &vehicle, delta).unwrap();
+        assert_eq!(physical[0x210 / 4..0x230 / 4], velocities[0x210 / 4..0x230 / 4], "the speeds stay");
+
+        let start = matrix(&physical, 0x190);
+        let end = pose::predict(
+            start,
+            BodyState {
+                linear: vector(&physical, 0x220),
+                angular: vector(&physical, 0x210),
+                position: start[3],
+            },
+            delta,
+        )
+        .unwrap();
+        let local = [matrix(&physical, 0x90), matrix(&physical, 0x150)];
+        let wanted = physical_pose::from_publication(committed, vector(&physical, 0x230), local, &[])
+            .unwrap()
+            .corrected;
+        for (row, expected) in end.iter().zip(wanted) {
+            for (value, expected) in row.iter().zip(expected) {
+                assert!((value - expected).abs() < 1e-4, "{end:?} {wanted:?}");
+            }
+        }
+        // The start itself lies one step back.
+        assert!((start[3][2] - (wanted[3][2] - 40. * delta)).abs() < 1e-3);
     }
 }

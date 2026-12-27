@@ -79,6 +79,9 @@ pub(crate) struct CommandIndices {
     /// [`last_successful_submission_index`]: Device::last_successful_submission_index
     pub(crate) active_submission_index: hal::FenceValue,
     pub(crate) next_acceleration_structure_build_command_index: u64,
+    /// DRIG patch (F1964): `Queue::submit`'s surface texture usage
+    /// scope, emptied and kept between submits (`track::submit_scope_reuse`).
+    pub(crate) surface_scope: crate::track::TextureUsageScope,
 }
 
 /// Parameters provided to shaders via a uniform buffer of the type
@@ -276,6 +279,8 @@ pub struct Device {
     pub(crate) usage_scopes: UsageScopePool,
     /// DRIG patch (row 452): compute pass intermediate trackers kept for reuse.
     pub(crate) compute_pass_trackers: crate::track::ComputePassTrackerPool,
+    /// DRIG patch (F1964): pass command vectors kept for reuse.
+    pub(crate) pass_commands: command::PassCommandPool,
     pub(crate) indirect_validation: Option<crate::indirect_validation::IndirectValidation>,
     // Optional so that we can late-initialize this after the queue is created.
     pub(crate) timestamp_normalizer:
@@ -537,6 +542,7 @@ impl Device {
                     active_submission_index: 0,
                     // By starting at one, we can put the result in a NonZeroU64.
                     next_acceleration_structure_build_command_index: 1,
+                    surface_scope: Default::default(),
                 },
             ),
             last_successful_submission_index: AtomicU64::new(0),
@@ -562,6 +568,7 @@ impl Device {
             deferred_destroy: Mutex::new(rank::DEVICE_DEFERRED_DESTROY, Vec::new()),
             usage_scopes: Mutex::new(rank::DEVICE_USAGE_SCOPES, Default::default()),
             compute_pass_trackers: Mutex::new(rank::DEVICE_COMPUTE_PASS_TRACKERS, Vec::new()),
+            pass_commands: command::PassCommandPool::new(),
             timestamp_normalizer: OnceCellOrLock::new(),
             indirect_validation,
         })

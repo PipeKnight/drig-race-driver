@@ -121,6 +121,9 @@ pub struct PhysicalDeviceFeatures {
     /// Features provided by `VK_KHR_maintenance4`, promoted to Vulkan 1.3.
     maintenance4: Option<vk::PhysicalDeviceMaintenance4FeaturesKHR<'static>>,
 
+    /// DRIG patch (row 341): `VK_EXT_device_fault`, read after a device loss.
+    device_fault: Option<vk::PhysicalDeviceFaultFeaturesEXT<'static>>,
+
     /// Features proved by `VK_EXT_mesh_shader`
     mesh_shader: Option<vk::PhysicalDeviceMeshShaderFeaturesEXT<'static>>,
 
@@ -208,6 +211,10 @@ impl PhysicalDeviceFeatures {
             info = info.push_next(feature);
         }
         if let Some(ref mut feature) = self.maintenance4 {
+            info = info.push_next(feature);
+        }
+        // DRIG patch (row 341)
+        if let Some(ref mut feature) = self.device_fault {
             info = info.push_next(feature);
         }
         if let Some(ref mut feature) = self.mesh_shader {
@@ -540,6 +547,10 @@ impl PhysicalDeviceFeatures {
             } else {
                 None
             },
+            // DRIG patch (row 341): a driver with the extension has `deviceFault`.
+            device_fault: enabled_extensions
+                .contains(&ext::device_fault::NAME)
+                .then(|| vk::PhysicalDeviceFaultFeaturesEXT::default().device_fault(true)),
             mesh_shader: if enabled_extensions.contains(&ext::mesh_shader::NAME) {
                 let needed = requested_features.contains(wgt::Features::EXPERIMENTAL_MESH_SHADER);
                 let multiview_needed =
@@ -1308,6 +1319,12 @@ impl PhysicalDeviceProperties {
             extensions.push(ext::memory_budget::NAME);
         } else {
             log::debug!("VK_EXT_memory_budget is not available.")
+        }
+
+        // DRIG patch (row 341): optional `VK_EXT_device_fault`, the driver's report of a lost
+        // device. Not on Android, where no driver was tested with it.
+        if cfg!(not(target_os = "android")) && self.supports_extension(ext::device_fault::NAME) {
+            extensions.push(ext::device_fault::NAME);
         }
 
         // Require `VK_KHR_draw_indirect_count` if the associated feature was requested
@@ -2263,6 +2280,9 @@ impl super::Instance {
         let private_caps = super::PrivateCapabilities {
             image_view_usage: phd_capabilities.device_api_version >= vk::API_VERSION_1_1
                 || phd_capabilities.supports_extension(khr::maintenance2::NAME),
+            // DRIG patch (row 463): not on Android, where no driver was checked with it.
+            store_op_none: cfg!(not(target_os = "android"))
+                && phd_capabilities.device_api_version >= vk::API_VERSION_1_3,
             timeline_semaphores: match phd_features.timeline_semaphore {
                 Some(features) => features.timeline_semaphore == vk::TRUE,
                 None => phd_features

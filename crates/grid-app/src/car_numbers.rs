@@ -382,9 +382,8 @@ pub fn apply_source(
     if origins.len() != car.liveries.len() + 1 {
         return Err("race number livery origins missing".into());
     }
-    let schema = super::read(&root.join("database/schema.bin"))?;
-    let data = super::read(&root.join("database/database.bin"))?;
-    let numbers = grid_formats::livery_numbers::read(&schema, &data)?;
+    let db = grid_tools::read_database(root)?;
+    let numbers = grid_formats::livery_numbers::from_database(&db)?;
     let mut staged = Vec::new();
     for (car_index, bank) in std::iter::once(&car.textures).chain(&car.liveries).enumerate() {
         let m = *field
@@ -545,6 +544,7 @@ mod tests {
             object_two_sided_materials: Default::default(),
             object_reversed_csm_materials: Default::default(),
             object_opaque_csm_materials: Default::default(),
+            no_env_pass_materials: Default::default(),
             mapped_ornaments: Default::default(),
             garage_surfaces: Default::default(),
             object_emissive_materials: Default::default(),

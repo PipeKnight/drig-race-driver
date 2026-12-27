@@ -131,6 +131,9 @@ fn render_report(world: &World, mut frames: Local<u32>) {
             report.total_reserved_bytes,
         );
     }
+    if let Some(tables) = crate::mesh_stream::table_report(world) {
+        println!("stream_tables frame={} {tables}", *frames);
+    }
     println!(
         "asset_counts world=render frame={} entities={} meshes={} images={}",
         *frames,

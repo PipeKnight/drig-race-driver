@@ -496,11 +496,11 @@ pub fn config(
     Ok(out)
 }
 
-/// Whether `section` of `ai_driver_config.xml` starts its `behaviour` group
-/// with everything off (`default="false"`).
-pub fn config_defaults_off(doc: &Document<'_>, section: &str) -> bool {
+/// Whether `section` of `ai_driver_config.xml` starts its `group` (`behaviour`
+/// or `behaviourTest`) with everything off (`default="false"`).
+pub fn config_defaults_off(doc: &Document<'_>, section: &str, group: &str) -> bool {
     only(doc, 0, section)
-        .and_then(|s| only(doc, s, "behaviour"))
+        .and_then(|s| only(doc, s, group))
         .is_ok_and(|b| optional(&doc.elements[b], "default") == Some("false"))
 }
 

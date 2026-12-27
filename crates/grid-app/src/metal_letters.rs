@@ -66,6 +66,9 @@ const ZONE: &str = "default";
 /// every picture between the two (San Francisco: 0.445 to 0.838).
 const EXPOSURE: f32 = 1.;
 
+/// The size of a garage page's letters in the game's units, times their file's.
+const GARAGE_LETTERS: f32 = 3.;
+
 /// How a word looks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Style {
@@ -438,7 +441,12 @@ fn draw(
     pages: Pages,
     grounds: Query<(Entity, Option<&Children>), With<Ground>>,
     pictures: Query<(), With<LettersPicture>>,
-    (place, scene): (Res<Place>, Option<Res<crate::car_reflections::SceneryEnvironment>>),
+    (place, scene, air, garage): (
+        Res<Place>,
+        Option<Res<crate::car_reflections::SceneryEnvironment>>,
+        Option<Res<crate::garage_menu::Air>>,
+        Option<Res<crate::garage_world::GarageCamera>>,
+    ),
     viewer: Query<(&Camera, Option<&crate::track_grade::TrackGrade>, &GlobalTransform), With<crate::ViewerCamera>>,
     ui: Query<&Camera, (With<IsDefaultUiCamera>, Without<crate::ViewerCamera>)>,
     mut cameras: Query<(&mut Camera, &mut Projection), (Without<crate::ViewerCamera>, Without<IsDefaultUiCamera>)>,
@@ -471,9 +479,15 @@ fn draw(
     };
     let now = time.elapsed_secs();
     letters.pulse.advance(time.delta_secs(), letters.lights.g_rate);
-    let mut constants = letters.lights.constants(None, None, 0.);
+    // Outside a race a page stands in the garage: its zone's lights and room.
+    // The lights stand in the room; the letters' own camera never turns, so
+    // the room is turned around it.
+    let air = air.as_ref().zip(garage.as_ref()).filter(|_| graded.is_none());
+    let lights = air.and_then(|(air, garage)| air.lights.get(&garage.zone())).copied().unwrap_or(letters.lights);
+    let room = air.and_then(|_| viewer.iter().next()).map(|v| Mat4::from_quat(v.2.rotation().inverse()));
+    let mut constants = lights.constants(room.as_ref(), None, 0.);
     // The pulse is seen in glowing letters only (`fe3d.wgsl`, GlowAmount).
-    let pulse = letters.lights.constants(None, None, letters.pulse.value(letters.lights.g_swing)).glowdirtpattern;
+    let pulse = lights.constants(None, None, letters.pulse.value(letters.lights.g_swing)).glowdirtpattern;
     constants.letters.y = 1.;
     // Over a finished race picture they get its colour balance here. Outside
     // a race there is none.
@@ -485,9 +499,10 @@ fn draw(
     // the front end's reflection mode 3 does [D 0x4DCFA0]; else the stored one.
     // The pause world stands before the race's camera, turned with it
     // [D `MovePauseWorldToCamera`, 0x4DCDF0].
-    let scene = scene.map(|s| s.0.clone());
+    let track = scene.map(|s| s.0.clone());
+    let scene = track.clone().or_else(|| air.map(|(air, _)| air.mirror.clone()));
     if scene.is_some() {
-        constants.letters.x = 1.;
+        constants.letters.x = f32::from(u8::from(track.is_some()));
         constants.turn = viewer.iter().next().map_or(Quat::IDENTITY, |v| v.2.rotation()).into();
     }
     let centre = size.as_vec2() * 0.5;
@@ -567,6 +582,12 @@ fn draw(
             values
         };
         let mut constants = constants;
+        if air.is_some() {
+            // In the garage the scuffs are seen: a page's letters stand there
+            // three times their file's size, as the menus' do.
+            constants.letters.y = 0.;
+            constants.letters.z = GARAGE_LETTERS / scale;
+        }
         if glow > SEEN_GLOW {
             constants.glowdirtpattern = pulse;
         }

@@ -811,13 +811,12 @@ fn install_distance_prepass(mut shaders: ResMut<Assets<Shader>>, mut installed: 
 
 pub(crate) fn install_shader(app: &mut App) -> AnyResult<()> {
     app.add_systems(Update, install_distance_prepass);
-    app.world_mut().resource_mut::<Assets<Shader>>().insert(
-        SHADER.id(),
-        Shader::from_wgsl(
-            include_str!("crowd_preview.wgsl"),
-            "grid_crowd_preview.wgsl",
-        ),
+    let shader = crate::night_lights::receiver_shader(
+        app,
+        include_str!("crowd_preview.wgsl"),
+        "grid_crowd_preview.wgsl",
     )?;
+    app.world_mut().resource_mut::<Assets<Shader>>().insert(SHADER.id(), shader)?;
     let mut buffers = app.world_mut().resource_mut::<Assets<ShaderBuffer>>();
     for handle in [DEFAULT_LIGHT, CARD_LIGHT, STANDING_LIGHT] {
         if !buffers.contains(handle.id()) {

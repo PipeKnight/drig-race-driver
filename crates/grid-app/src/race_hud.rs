@@ -390,7 +390,11 @@ impl WorldRecord {
     /// `route` is `tracks/<folder>/<file>/<route>`, `car` the vehicle's
     /// folder stem (`vehicle.file_string`).
     pub fn from_database(db: &grid_formats::database::Database, route: &str, car: &str) -> Option<f64> {
-        let model = crate::race_osd::track_model(db, route)?.int("id")?;
+        Self::on(db, crate::race_osd::track_model(db, route)?.int("id")?, car)
+    }
+
+    /// [`Self::from_database`] on a known track model.
+    pub fn on(db: &grid_formats::database::Database, model: i32, car: &str) -> Option<f64> {
         let grade = db
             .table("vehicle")?
             .rows()
@@ -406,10 +410,7 @@ impl WorldRecord {
 
     /// [`Self::from_database`] from the installation at `root`.
     pub fn load(root: &std::path::Path, route: &str, car: &str) -> Self {
-        let db = grid_formats::game_fs::read(root.join("database/schema.bin"))
-            .and_then(|s| grid_formats::game_fs::read(root.join("database/database.bin")).map(|d| (s, d)))
-            .ok()
-            .and_then(|(s, d)| grid_formats::database::read(&s, &d).ok());
+        let db = grid_tools::read_database(root).ok();
         Self(db.and_then(|db| Self::from_database(&db, route, car)))
     }
 }

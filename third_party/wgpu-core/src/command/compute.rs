@@ -71,8 +71,10 @@ impl ComputePass {
             timestamp_writes,
         } = desc;
 
+        let mut base = BasePass::new(&label);
+        parent.device.pass_commands.fill_compute(&mut base); // DRIG patch (F1964)
         Self {
-            base: BasePass::new(&label),
+            base,
             parent: Some(parent),
             timestamp_writes,
 
@@ -752,6 +754,7 @@ pub(super) fn encode_compute_pass(
     if census_on {
         crate::drig_cmd_stats::record_pass(true, base.label.as_deref(), &census);
     }
+    device.pass_commands.give_compute(&mut base); // DRIG patch (F1964)
 
     if *state.pass.base.debug_scope_depth > 0 {
         Err(

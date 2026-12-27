@@ -634,6 +634,38 @@ fn normalize_sample(v: V) -> Result<V, Error> {
     Ok(v.map(|x| inverse * x))
 }
 
+/// Whether every number is finite and at most 100 km.
+fn within_range<const N: usize>(rows: &[[f32; N]]) -> bool {
+    rows.iter().fold(true, |all, row| row.iter().fold(all, |all, v| all & (v.abs() <= 100000.)))
+}
+
+/// The projection of [`points_support`]'s point: of eight points (a box) all
+/// at once.
+enum Projection<'a> {
+    Eight([[f32; 8]; 4]),
+    Other(Static<'a>),
+}
+
+impl<'a> Projection<'a> {
+    fn new(shape: Static<'a>) -> Self {
+        match shape {
+            Static::Points(points) if points.len() == 8 => {
+                Self::Eight(std::array::from_fn(|j| std::array::from_fn(|i| points[i][j])))
+            }
+            other => Self::Other(other),
+        }
+    }
+    fn greatest(&self, direction: V) -> f32 {
+        match self {
+            Self::Eight(p) => {
+                let each: [f32; 8] = std::array::from_fn(|i| dot(direction, [p[0][i], p[1][i], p[2][i], p[3][i]]));
+                each[1..].iter().fold(each[0], |best, &v| if best < v { v } else { best })
+            }
+            Self::Other(shape) => dot(direction, shape.support(direction)),
+        }
+    }
+}
+
 /// First point of greatest projection: for a triangle, the original's
 /// vertex selection (lower index on ties); for a box, its corners.
 fn points_support(points: &[V], direction: V) -> V {
@@ -680,9 +712,10 @@ fn batch_depth(
 ) -> Result<(usize, f32), Error> {
     let mut minimum = f32::MAX;
     let mut selected = None;
+    let shape = Projection::new(shape);
     for (i, &direction) in directions.iter().enumerate() {
         let opposite = direction.map(|v| -1. * v);
-        let triangle_min = -0. - dot(opposite, shape.support(opposite));
+        let triangle_min = -0. - shape.greatest(opposite);
         let point = mesh_support_local(mesh, matrix, direction, cache)?;
         let local = [
             dot(direction, matrix[0]),
@@ -1043,12 +1076,9 @@ fn run_query(
     cache: &mut [usize; 7],
 ) -> Result<Output, Error> {
     let margin = options.margin;
-    if matrix
-        .iter()
-        .flatten()
-        .chain(triangle.anchors().iter().flatten())
-        .chain(direction.iter())
-        .any(|v| !v.is_finite() || v.abs() > 100000.)
+    if !within_range(&matrix)
+        || !within_range(triangle.anchors())
+        || !within_range(&[direction])
         || triangle.anchors().iter().any(|p| p[3] != 1.)
         || direction[3] != 0.
         || !margin.is_finite()

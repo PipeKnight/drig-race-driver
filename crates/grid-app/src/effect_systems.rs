@@ -194,6 +194,7 @@ struct Source {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum User {
     Contact,
+    Damage,
 }
 
 /// Where a system's `place` and `turn` are given.
@@ -530,6 +531,7 @@ pub(crate) fn add(app: &mut App, root: &Path, names: &[&str]) -> Result<(), Box<
     println!("effect_systems systems={} textures={}", known.len(), sheets.len());
     app.insert_resource(systems);
     if first {
+        crate::display_blend::install_cards(app)?;
         app.add_systems(Startup, start).add_systems(
             Update,
             present
@@ -546,7 +548,7 @@ fn start(
     mut effects: ResMut<EffectSystems>,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<crate::display_blend::CardMaterial>>,
     lit: Option<ResMut<Assets<SmokeMaterial>>>,
     (smoke, depth): (Option<Res<TyreSmoke>>, Option<Res<SmokeDepth>>),
 ) {
@@ -593,7 +595,7 @@ fn start(
                     cull_mode: None,
                     ..default()
                 };
-                commands.entity(entity).insert(MeshMaterial3d(materials.add(material)));
+                commands.entity(entity).insert(MeshMaterial3d(materials.add(crate::display_blend::card(material))));
             }
         }
         effects.slots.push(Slot { entity, mesh, drawn: false, quads: default(), guest });
@@ -710,6 +712,35 @@ mod tests {
             rate: None,
             lasts: true,
         }
+    }
+
+    /// Every shipped camera-facing smoke has a group of the tyre smoke, which
+    /// limits its brightness, blends it on display values and fades it at
+    /// surfaces. A texture that is not the tyres' is drawn whole.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT"]
+    fn all_half_smoke_has_a_group() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let library = grid_tools::tyre_smoke::Library::load(&root).unwrap();
+        let own = library.texture_names().len();
+        let groups = crate::tyre_smoke::textures(&library);
+        assert_eq!(groups.len(), crate::tyre_smoke::GROUPS);
+        let names: Vec<String> = std::fs::read_dir(root.join("effects/particle_systems"))
+            .unwrap()
+            .filter_map(|f| Some(f.unwrap().file_name().to_str()?.strip_suffix(".xml")?.to_owned()))
+            .filter(|n| ["V_", "C_"].iter().any(|p| n.starts_with(p)) || ["Bumper_Sparks", "Metal_Sprk_Col", "Wheel_Rim"].contains(&n.as_str()))
+            .collect();
+        let effects = EffectSystems::of(&root, &names.iter().map(String::as_str).collect::<Vec<_>>());
+        let mut guests = 0;
+        for (slot, (texture, _)) in effects.sheets.iter().enumerate().filter(|(_, s)| s.1 == Draw::Smoke) {
+            let group = groups.iter().position(|g| g == texture).unwrap_or_else(|| panic!("{texture} has no group"));
+            if group >= own {
+                guests += 1;
+                let looks = effects.systems.values().flatten().filter(|s| s.look.slot == slot);
+                assert!(looks.into_iter().all(|s| (s.look.columns, s.look.rows) == (1, 1)), "{texture}");
+            }
+        }
+        assert_eq!(guests, 1);
     }
 
     /// The glow of the bumper's sparks is drawn with the tyre smoke, in the

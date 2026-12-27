@@ -72,10 +72,9 @@ pub struct Views {
     pub views: Vec<View>,
 }
 
+/// Read as the C runtime does: a downloadable car's file holds `-1.8280.`.
 fn number(text: &str) -> Result<f32> {
-    text.trim()
-        .parse::<f32>()
-        .ok()
+    crate::scan_f32(text)
         .filter(|v| v.is_finite())
         .map_or_else(|| fail(0, "camera parameter is not a finite number"), Ok)
 }
@@ -150,6 +149,16 @@ pub fn read(bytes: &[u8]) -> Result<Views> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_number_ends_where_the_text_stops_being_one() {
+        for (text, want) in [("-1.8280.", -1.828), (" 0.5 ", 0.5), ("1e2", 100.), ("3.0f", 3.)] {
+            assert_eq!(number(text), Ok(want), "{text}");
+        }
+        for text in ["", ".", "x1", "nan", "inf", "1e99"] {
+            assert!(number(text).is_err(), "{text}");
+        }
+    }
 
     fn shipped(stem: &str) -> Views {
         let root = std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required");

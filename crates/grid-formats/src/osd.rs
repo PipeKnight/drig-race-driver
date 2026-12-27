@@ -506,7 +506,11 @@ impl Scene<'_> {
         let Some(set) = (0..tree.nodes.len())
             .find(|&node| tree.name(node) == b"NEANIMSET" && tree.string(node, b"id").is_ok_and(|id| id == set_id.as_bytes()))
         else {
-            return fail(tree.nodes[userdata].offset, "unresolved scene animation set");
+            // Some roots name their event data (`FEANIMDATA`) instead of a set:
+            // they have no animations [D fePersistentDatabase.pssg].
+            let events = (0..tree.nodes.len())
+                .any(|node| tree.name(node) == b"FEANIMDATA" && tree.string(node, b"id").is_ok_and(|id| id == set_id.as_bytes()));
+            return if events { Ok(Vec::new()) } else { fail(tree.nodes[userdata].offset, "unresolved scene animation set") };
         };
         children(tree, set, b"NEANIMATIONREF")
             .map(|node| {

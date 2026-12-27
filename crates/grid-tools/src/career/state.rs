@@ -45,8 +45,7 @@ pub struct SeasonTotals {
 
 /// The team's livery from the livery designer (`livery_pattern.id`,
 /// three `livery_colour.id`s: base, primary, secondary, and
-/// `livery_number.id`) [D tables]. [I] Where the original saves it was not
-/// traced; the race cars do not show it in the port.
+/// `livery_number.id`) [D tables]. The original keeps it in the profile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TeamLivery {
     pub pattern: i32,
@@ -55,8 +54,8 @@ pub struct TeamLivery {
 }
 
 impl TeamLivery {
-    /// The first choice of each table (AUTHORED: the original's starting
-    /// livery was not traced).
+    /// The first choice of each table, where there is no
+    /// [`super::data::Catalogue::default_livery`].
     pub fn first(choices: &super::data::LiveryChoices) -> Option<Self> {
         let colour = |i: usize| choices.colours.get(i).or(choices.colours.first()).map(|c| c.0);
         Some(Self {
@@ -74,15 +73,15 @@ pub struct HiredTeamMate {
     pub winnings_percentage: i32,
 }
 
-/// A car the team owns. AUTHORED: the original keeps more per car (eBay
-/// condition, mileage) in `EBAY_MANAGER_SAVE`, not decoded.
+/// A car the team owns.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OwnedCar {
     pub vehicle_id: i32,
     pub livery: i32,
     /// The garage car's history (car +0x2C race wins, +0x30 event wins,
-    /// +0x3C major crashes, +0x08 odometer in metres) [V 0x65F540]. Set for
-    /// eBay cars; the port does not count races into it yet [open].
+    /// +0x3C major crashes, +0x08 odometer in metres) [V 0x65F540]: an eBay
+    /// car comes with one, and every car the team owns adds its career races
+    /// ([`Career::record_race`]).
     pub race_wins: u32,
     pub event_wins: u32,
     pub major_crashes: u32,
@@ -92,9 +91,35 @@ pub struct OwnedCar {
     pub carry: super::carry::Carry,
 }
 
+/// The career's race options (`event_options`, ScreenPreEventOptions), which
+/// the original keeps in the profile as `difficulty`, `pro_mode` and
+/// `head_camera` [D 0x5945B0]: one choice for every event, last chosen first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RaceOptions {
+    /// Difficulty star level 0..5 (Basic .. Ninja).
+    pub star_level: usize,
+    /// No restarts and no Flashbacks.
+    pub pro_mode: bool,
+    /// Locked to the head camera.
+    pub head_camera: bool,
+}
+
+impl Default for RaceOptions {
+    fn default() -> Self {
+        Self { star_level: 1, pro_mode: false, head_camera: false }
+    }
+}
+
 /// The career's state between events.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Career {
+    /// The first race was finished (profile value `done_first_career_race`,
+    /// 0x4C7250 / 0x4C72C0) [V]: until then GRID World starts that race.
+    pub first_race_done: bool,
+    /// The garage's scenes that have played (the `presented_*` flags); `None`
+    /// from a save written before them ([`Career::ensure_scenes`]).
+    pub presented: Option<BTreeSet<GarageScene>>,
+    pub race_options: RaceOptions,
     /// Bank balance (main_career +0x15EC) [V].
     pub money: i64,
     /// Reputation per region: europe, united_states, japan, international,
@@ -111,11 +136,15 @@ pub struct Career {
     /// Chosen in the livery designer; `None` until then.
     pub team_livery: Option<TeamLivery>,
     pub cars: Vec<OwnedCar>,
+    /// Cars of the team that the game does not offer now: extra content is off
+    /// ([`Self::park_cars`]).
+    pub parked_cars: Vec<OwnedCar>,
     pub team_mate: Option<HiredTeamMate>,
     /// Signing fees paid in total (+0xA10) [V].
     pub team_mate_spending: i64,
-    /// The money paid this season (the bank's "Season's Earnings"). [I]
-    /// Every payout adds its total; `end_season` clears it.
+    /// The money the team earned this season (the bank's "Season's Earnings"):
+    /// what its Team Rankings entry gets, so nothing from an offer before the
+    /// team exists nor from the one that founds it [V]. `end_season` clears it.
     pub season_earnings: i64,
     /// Own events won this season ([`SeasonTotals`]) [I].
     pub season_event_wins: u32,
@@ -131,6 +160,15 @@ pub struct Career {
     pub reputation_pots: BTreeMap<i32, i64>,
     /// Completed driver offers (`driver_offer.id`).
     pub completed_offers: BTreeSet<i32>,
+    /// The `driver_offer.order_index` each of the three offer slots shows (US,
+    /// Europe, Japan; saved by the original as well) [V 0x651480]. `None`: a
+    /// save from before the port kept them ([`Career::offer_slot`]).
+    pub offer_slots: Option<[i32; 3]>,
+    /// The drivers that can be hired now, in the original's order (the career
+    /// unit's first list) [V]: a licence adds the `can_be_hired` drivers of its
+    /// rank and region (0x662AB0), hiring takes one out, and a replaced team
+    /// mate goes to the end.
+    pub team_mate_pool: Vec<i32>,
     /// Events finished at least once, with the best 0-based result.
     pub event_results: BTreeMap<i32, usize>,
     /// The player's wins of each event that has a Hall of Fame (the save
@@ -173,6 +211,8 @@ pub struct Career {
     /// section 5). [AUTHORED] port addition: the original has no mods;
     /// without an entry the player races in the team livery.
     pub mod_liveries: BTreeMap<i32, usize>,
+    /// What the guide's voice remembers (docs/CAREER_GUIDE_SPEECH.md).
+    pub guide: super::guide::Memory,
 }
 
 /// What the leaderboard's Hire driver button does ([`Career::leaderboard_hire`]).
@@ -184,11 +224,53 @@ pub enum LeaderboardHire {
     Hire,
 }
 
+/// A camera tour of the garage that plays once as the player enters the career
+/// (`StateGarageEntryPresentation`, states.xml), in the order they are asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum GarageScene {
+    /// After the first race.
+    FirstGarage,
+    /// The founded team's first car, after its name was typed.
+    NewCar,
+    /// The first Pro licence.
+    SecondGarage,
+    ThirdGarage,
+    /// The first sponsor offers.
+    FirstSponsor,
+}
+
+impl GarageScene {
+    pub const ALL: [Self; 5] = [Self::FirstGarage, Self::NewCar, Self::SecondGarage, Self::ThirdGarage, Self::FirstSponsor];
+
+    /// The save's word for it.
+    pub fn flag(self) -> &'static str {
+        match self {
+            Self::FirstGarage => "first_garage",
+            Self::NewCar => "new_car",
+            Self::SecondGarage => "second_garage",
+            Self::ThirdGarage => "third_garage",
+            Self::FirstSponsor => "first_sponsor",
+        }
+    }
+
+    /// The event of the garage's animation bank that plays it [D].
+    pub fn animation(self) -> &'static str {
+        match self {
+            Self::FirstGarage | Self::SecondGarage | Self::ThirdGarage => "introduction",
+            Self::NewCar => "car_unlock",
+            Self::FirstSponsor => "first_sponsor",
+        }
+    }
+}
+
 impl Career {
     /// A new career: `start_money` is not given; the player starts with no
     /// money and no team and earns it with driver offers (0x674610) [V].
     pub fn new() -> Self {
         Self {
+            first_race_done: false,
+            presented: Some(BTreeSet::new()),
+            race_options: RaceOptions::default(),
             money: 0,
             reputation: [0; 5],
             last_licence_region: None,
@@ -197,6 +279,7 @@ impl Career {
             team_name: String::new(),
             team_livery: None,
             cars: Vec::new(),
+            parked_cars: Vec::new(),
             team_mate: None,
             team_mate_spending: 0,
             season_earnings: 0,
@@ -208,6 +291,8 @@ impl Career {
             minor_sponsors: [None; MINOR_SLOTS],
             reputation_pots: BTreeMap::new(),
             completed_offers: BTreeSet::new(),
+            offer_slots: Some([0; 3]),
+            team_mate_pool: Vec::new(),
             event_results: BTreeMap::new(),
             event_wins: BTreeMap::new(),
             season: Vec::new(),
@@ -224,7 +309,19 @@ impl Career {
             layout_races: BTreeMap::new(),
             ebay: super::ebay::Ebay::new(),
             leaderboards: Default::default(),
+            guide: Default::default(),
         }
+    }
+
+    /// Anything earned or owned: a save from before the first race existed
+    /// in the port must not send its player back to it (AUTHORED).
+    pub(super) fn has_progress(&self) -> bool {
+        self.money != 0
+            || self.team_founded
+            || self.reputation.iter().any(|&r| r != 0)
+            || self.races_won + self.races_lost > 0
+            || !(self.cars.is_empty() && self.completed_offers.is_empty() && self.event_results.is_empty()
+                && self.layout_races.is_empty())
     }
 
     /// Counts one race driven on a layout (0x61017D) [V].
@@ -276,7 +373,12 @@ impl Career {
         if !self.team_founded && self.money >= catalogue.start_money {
             self.money -= catalogue.start_money;
             self.team_founded = true;
-            self.leaderboards = super::leaderboard::Leaderboards::found_team(catalogue);
+            self.ensure_leaderboards(catalogue);
+            self.leaderboards.add_player_team();
+            // 0x66F640: the rookie licences, in this order [V].
+            for region in [Region::Europe, Region::Japan, Region::UnitedStates] {
+                self.open_team_mates(catalogue, 0, region);
+            }
             if !self.cars.iter().any(|c| c.vehicle_id == catalogue.initial_vehicle_id) {
                 self.cars.push(OwnedCar {
                     vehicle_id: catalogue.initial_vehicle_id,
@@ -293,11 +395,60 @@ impl Career {
         false
     }
 
-    /// Builds the leaderboards of a founded team whose save has none (saves
-    /// written before the port kept them).
+    /// The drivers of one licence join the pool in table order (0x662AB0).
+    fn open_team_mates(&mut self, catalogue: &Catalogue, rank: usize, region: Region) {
+        let hired = self.team_mate.as_ref().map(|t| t.driver_id);
+        for h in &catalogue.hireable {
+            if catalogue.rank_index(h.rank_id) == Some(rank)
+                && h.region_id == region.id()
+                && Some(h.driver_id) != hired
+                && !self.team_mate_pool.contains(&h.driver_id)
+            {
+                self.team_mate_pool.push(h.driver_id);
+            }
+        }
+    }
+
+    /// What the original keeps from the first day and older saves of the port
+    /// may lack: the leaderboards, the offer slots and the pool of team mates.
+    /// The player's place counts all the reputation ever earned [V], also
+    /// what an older save left out from before the team.
     pub fn ensure_leaderboards(&mut self, catalogue: &Catalogue) {
-        if self.team_founded && self.leaderboards.drivers.is_empty() {
-            self.leaderboards = super::leaderboard::Leaderboards::found_team(catalogue);
+        let earned = self.total_reputation().clamp(0, u32::MAX as i64) as u32;
+        let lb = &mut self.leaderboards;
+        if lb.drivers.is_empty() {
+            *lb = super::leaderboard::Leaderboards::new(catalogue);
+            if self.team_founded {
+                lb.add_player_team();
+            }
+        }
+        if self.offer_slots.is_none() {
+            if let Some(e) = lb.drivers.iter_mut().find(|e| e.id == super::leaderboard::PLAYER) {
+                e.value = e.value.max(earned);
+            }
+            self.offer_slots = Some(self.shown_offer_slots(catalogue));
+        }
+        if self.team_founded && self.team_mate_pool.is_empty() {
+            for region in [Region::Europe, Region::Japan, Region::UnitedStates] {
+                for rank in 0..=self.rank(catalogue, region) {
+                    self.open_team_mates(catalogue, rank, region);
+                }
+            }
+            if self.overall_rank(catalogue) == 3 {
+                self.open_all_team_mates(catalogue);
+            }
+        }
+    }
+
+    /// The first rank-3 licence brings every rank in every region (0x669060)
+    /// [V].
+    fn open_all_team_mates(&mut self, catalogue: &Catalogue) {
+        for region in 1..=5 {
+            for rank in 0..4 {
+                if let Ok(region) = Region::from_id(region) {
+                    self.open_team_mates(catalogue, rank, region);
+                }
+            }
         }
     }
 
@@ -358,6 +509,27 @@ impl Career {
         let before = self.rank(catalogue, region);
         self.reputation[region as usize] += amount;
         let after = self.rank(catalogue, region);
+        if after > before {
+            // 0x66B1D0: the new licence's drivers can be hired and the
+            // region's offer slot starts at its new tier's first offer; the
+            // top rank does so for every region [V].
+            if self.team_founded && after == 3 {
+                self.open_all_team_mates(catalogue);
+            } else if self.team_founded {
+                for rank in before + 1..=after {
+                    self.open_team_mates(catalogue, rank, region);
+                }
+            }
+            let mut slots = self.offer_slots.unwrap_or_default();
+            match region {
+                _ if after == 3 => slots = [0; 3],
+                Region::UnitedStates => slots[0] = 0,
+                Region::Europe => slots[1] = 0,
+                Region::Japan => slots[2] = 0,
+                Region::International | Region::LeMans => {}
+            }
+            self.offer_slots = Some(slots);
+        }
         if (1..=2).contains(&after) && after > before {
             self.last_licence_region = Some(region);
         }
@@ -452,44 +624,55 @@ impl Career {
         5 + usize::from(won)
     }
 
-    /// The driver offers on show (0x651480, 0x650FA0) [V partial]: three
-    /// region slots by `tier.order_index` (0 US, 1 Europe, 2 Japan), each
-    /// with one race offer and one test offer (time trial or speed test,
-    /// separate slots +0x80..+0x88): the first offer by
-    /// `driver_offer.order_index` not driven yet, in the driver-offer tier of
-    /// the player's rank in that region (the International offer tiers at
-    /// overall rank 3). [I] The slot's tier choice (0x67E450) and that a
-    /// driven offer, met or not, moves the slot on (0x651920 after the race)
-    /// follow the research notes; the Le Mans offer tiers are not slots here.
-    pub fn driver_offers_shown(&self, catalogue: &Catalogue) -> Vec<i32> {
+    /// The driver-offer tier of a slot (0 US, 1 Europe, 2 Japan by
+    /// `tier.order_index`): the player's rank in that region, the
+    /// International offer tiers at the top rank (0x651480, 0x6516A0) [V].
+    fn offer_tier<'a>(&self, catalogue: &'a Catalogue, slot: usize) -> Option<&'a super::data::Tier> {
         let international = self.overall_rank(catalogue) == 3;
-        let mut shown = Vec::new();
-        for slot in 0..3 {
-            let tier = catalogue.tiers.iter().find(|t| {
-                t.driver_offers
-                    && t.order_index == slot
-                    && match t.region {
-                        Region::LeMans => false,
-                        Region::International => international && t.rank_id == 4,
-                        region => !international && t.rank_id as usize == self.rank(catalogue, region) + 1,
-                    }
-            });
-            let Some(tier) = tier else {
-                continue;
-            };
-            let mut offers: Vec<&super::data::DriverOffer> = catalogue
-                .driver_offers
-                .values()
-                .filter(|o| o.tier_id == tier.id && !self.completed_offers.contains(&o.id))
-                .collect();
-            offers.sort_by_key(|o| (o.order_index, o.id));
-            for test in [false, true] {
-                if let Some(o) = offers.iter().find(|o| rules::is_test_offer(o) == test) {
-                    shown.push(o.id);
+        catalogue.tiers.iter().find(|t| {
+            t.driver_offers
+                && t.order_index == slot as i32
+                && match t.region {
+                    Region::LeMans => false,
+                    Region::International => international && t.rank_id == 4,
+                    region => !international && t.rank_id as usize == self.rank(catalogue, region) + 1,
                 }
-            }
+        })
+    }
+
+    /// The offer a slot shows: its tier's offer at the slot's `order_index`,
+    /// of any kind (a time trial or a speed test takes its turn like a race
+    /// offer), or the first one past the end (0x650FA0, 0x651920) [V].
+    fn offer_slot<'a>(&self, catalogue: &'a Catalogue, slot: usize) -> Option<&'a super::data::DriverOffer> {
+        let tier = self.offer_tier(catalogue, slot)?;
+        let mut offers: Vec<_> = catalogue.driver_offers.values().filter(|o| o.tier_id == tier.id).collect();
+        offers.sort_by_key(|o| (o.order_index, o.id));
+        match self.offer_slots {
+            Some(slots) => offers.iter().find(|o| o.order_index == slots[slot]),
+            // An older save of the port: the first offer not driven yet.
+            None => offers.iter().find(|o| !self.completed_offers.contains(&o.id)),
         }
-        shown
+        .or(offers.first())
+        .copied()
+    }
+
+    /// A slot moves to the next offer of its tier, after the last one back to
+    /// the first (0x651920) [V].
+    fn advance_offer_slot(&mut self, catalogue: &Catalogue, slot: usize) {
+        let mut slots = self.shown_offer_slots(catalogue);
+        slots[slot] += 1;
+        self.offer_slots = Some(slots);
+        self.offer_slots = Some(self.shown_offer_slots(catalogue));
+    }
+
+    fn shown_offer_slots(&self, catalogue: &Catalogue) -> [i32; 3] {
+        std::array::from_fn(|slot| self.offer_slot(catalogue, slot).map_or(0, |o| o.order_index))
+    }
+
+    /// The driver offers on show (0x651480) [V]: one per slot, so three, in
+    /// the order US, Europe, Japan.
+    pub fn driver_offers_shown(&self, catalogue: &Catalogue) -> Vec<i32> {
+        (0..3).filter_map(|slot| Some(self.offer_slot(catalogue, slot)?.id)).collect()
     }
 
     /// The season state (0x62C140) [V].
@@ -558,9 +741,9 @@ impl Career {
 
     /// Ends an ended season (0x4DBB20, 0x656760) [V]: archives it and
     /// increments the season number. Money, reputation and event
-    /// availability are not reset [V by absence]. Returns false when the
-    /// season has not ended.
-    pub fn end_season(&mut self) -> bool {
+    /// availability are not reset [V by absence]. Every offer slot moves on.
+    /// Returns false when the season has not ended.
+    pub fn end_season(&mut self, catalogue: &Catalogue) -> bool {
         if self.season_state() != SeasonState::Ended {
             return false;
         }
@@ -572,6 +755,9 @@ impl Career {
         self.season_reputation = 0;
         self.season_number += 1;
         self.leaderboards.end_season();
+        for slot in 0..3 {
+            self.advance_offer_slot(catalogue, slot);
+        }
         true
     }
 
@@ -588,6 +774,20 @@ impl Career {
                 self.head_to_heads.insert(e.id);
             }
         }
+    }
+
+    /// Sets aside the team's cars that `catalogue` does not sell, which only the
+    /// extra content brings (`crate::extra_content`), and takes back those it
+    /// sells again: turning that setting off and on loses no car. A listing of a
+    /// car set aside ends without a sale.
+    pub fn park_cars(&mut self, catalogue: &Catalogue) {
+        let sold = |c: &OwnedCar| catalogue.vehicles.get(&c.vehicle_id).is_some_and(|v| v.purchasable);
+        let (back, mut parked): (Vec<_>, Vec<_>) = std::mem::take(&mut self.parked_cars).into_iter().partition(sold);
+        let (mut cars, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut self.cars).into_iter().partition(sold);
+        self.ebay.listings.retain(|l| !gone.iter().any(|c| c.vehicle_id == l.vehicle_id));
+        cars.extend(back);
+        parked.extend(gone);
+        (self.cars, self.parked_cars) = (cars, parked);
     }
 
     /// Buys a car: `purchase_price` from the bank (0x65F652) [V]. The car
@@ -642,6 +842,25 @@ impl Career {
         Ok(())
     }
 
+    /// Counts a career race into an owned car's history: the metres driven,
+    /// a win and a wreck. False when the team does not own the car.
+    pub fn record_race(&mut self, vehicle_id: i32, distance_m: f64, won: bool, wrecked: bool) -> bool {
+        let Some(car) = self.cars.iter_mut().find(|c| c.vehicle_id == vehicle_id) else {
+            return false;
+        };
+        car.odometer_m += distance_m;
+        car.race_wins += u32::from(won);
+        car.major_crashes += u32::from(wrecked);
+        true
+    }
+
+    /// Counts an event win into the car that drove it.
+    pub fn record_event_win(&mut self, vehicle_id: i32) {
+        if let Some(car) = self.cars.iter_mut().find(|c| c.vehicle_id == vehicle_id) {
+            car.event_wins += 1;
+        }
+    }
+
     /// 0x60F950 [D]: a race end in an owned car's team livery adds the
     /// race's distance and terminal damage to that car's carried wear
     /// (career/carry.rs). False when the team does not own the car.
@@ -664,6 +883,20 @@ impl Career {
         true
     }
 
+    /// Whether the team may sell a car, to the dealer or on eBay: never its
+    /// last one (`can_sell_vehicle` 0x500910, 0x4D5530, popup
+    /// `cant_sell_last_vehicle`) [V; the least count, a config value, I].
+    pub fn can_sell(&self) -> bool {
+        self.cars.len() > 1
+    }
+
+    /// Wash Car (`wash_vehicle`, 0x4E26F0 → 0x656530) [V]: the distance since
+    /// the last wash back to 0. Dents and broken parts stay.
+    pub fn wash_car(&mut self, index: usize) -> Result<(), String> {
+        self.cars.get_mut(index).ok_or("no such car")?.carry.wash_m = 0.;
+        Ok(())
+    }
+
     /// Sells a car for its `sale_price` ("You will receive [VALUE]") [D].
     pub fn sell_car(&mut self, catalogue: &Catalogue, index: usize) -> Result<i64, String> {
         if index >= self.cars.len() {
@@ -680,17 +913,19 @@ impl Career {
     }
 
     /// Hires a teammate for his `signing_fee` (0x6994E0) [V]; replaces the
-    /// current one without refund.
+    /// current one without refund, who can be hired again.
     pub fn hire(&mut self, driver_id: i32, signing_fee: i64, winnings_percentage: i32) -> Result<(), String> {
         if signing_fee > self.money {
             return Err("insufficient funds".into());
         }
         self.money -= signing_fee;
         self.team_mate_spending += signing_fee;
-        self.team_mate = Some(HiredTeamMate {
+        self.team_mate_pool.retain(|&d| d != driver_id);
+        let replaced = self.team_mate.replace(HiredTeamMate {
             driver_id,
             winnings_percentage,
         });
+        self.team_mate_pool.extend(replaced.map(|t| t.driver_id));
         Ok(())
     }
 
@@ -746,17 +981,61 @@ impl Career {
             .collect()
     }
 
-    /// Whether the teammate screen is open. [I] The original forces it
-    /// right after the first licence (second garage, flow.xml
-    /// `force_buy_team_mates`); its own access predicate was not found.
+    /// Whether the teammate screen is open: from the first licence on, which
+    /// brings the second garage [V recorded].
     pub fn can_hire(&self, catalogue: &Catalogue) -> bool {
         self.team_founded && self.garages(catalogue) >= 2
     }
 
-    /// The teammate search (0x638A60) [V filter]: fee within the chosen
+    /// The next scene the garage has to show the player who enters the career,
+    /// in the flow's order (`present_f_main_decide_*`) [D]; each plays once.
+    pub fn due_scene(&self, catalogue: &Catalogue) -> Option<GarageScene> {
+        let named = self.team_founded && !self.team_name.is_empty();
+        GarageScene::ALL.into_iter().find(|&scene| {
+            !self.scene_seen(scene)
+                && match scene {
+                    GarageScene::FirstGarage => self.first_race_done,
+                    // Between the name and the look of the new team.
+                    GarageScene::NewCar => named && self.team_livery.is_none(),
+                    _ if !named => false,
+                    GarageScene::SecondGarage => self.garages(catalogue) >= 2,
+                    GarageScene::ThirdGarage => self.garages(catalogue) >= 3,
+                    GarageScene::FirstSponsor => !self.sponsor_offers.is_empty(),
+                }
+        })
+    }
+
+    pub fn scene_seen(&self, scene: GarageScene) -> bool {
+        self.presented.as_ref().is_some_and(|seen| seen.contains(&scene))
+    }
+
+    pub fn scene_shown(&mut self, scene: GarageScene) {
+        self.presented.get_or_insert_default().insert(scene);
+    }
+
+    /// A save from before the scenes: what the career has already passed
+    /// does not play after the fact.
+    pub fn ensure_scenes(&mut self, catalogue: &Catalogue) {
+        if self.presented.is_none() {
+            self.presented = Some(BTreeSet::new());
+            while let Some(scene) = self.due_scene(catalogue) {
+                self.scene_shown(scene);
+            }
+        }
+    }
+
+    /// Whether the way to GRID World leads over the team mate page: once,
+    /// after the first Pro licence (`unlocked_first_pro_license` 0x57A280,
+    /// then `force_buy_team_mates`) [V]. Not when the team has a mate, which
+    /// only a save from before this rule can have.
+    pub fn team_mate_due(&self, catalogue: &Catalogue) -> bool {
+        !self.scene_seen(GarageScene::SecondGarage) && self.team_mate.is_none() && self.can_hire(catalogue)
+    }
+
+    /// The teammate search (0x638A60) [V filter] in the drivers the licences
+    /// opened ([`Career::team_mate_pool`]): fee within the chosen
     /// `team_mate_fee_range` (all when `None`) and the region (any when
-    /// `None`). AUTHORED: sorted by fee, then driver id; the current
-    /// teammate is left out.
+    /// `None`). AUTHORED: sorted by fee, then driver id.
     pub fn search<'a>(
         &self,
         catalogue: &'a Catalogue,
@@ -769,7 +1048,7 @@ impl Career {
             .iter()
             .filter(|h| range.is_none_or(|(lo, hi)| h.signing_fee >= lo && h.signing_fee <= hi))
             .filter(|h| region.is_none_or(|r| h.region_id == r.id()))
-            .filter(|h| self.team_mate.as_ref().is_none_or(|t| t.driver_id != h.driver_id))
+            .filter(|h| self.team_mate_pool.contains(&h.driver_id))
             .collect();
         out.sort_by_key(|h| (h.signing_fee, h.driver_id));
         out
@@ -783,7 +1062,7 @@ impl Career {
         let h = catalogue
             .hireable
             .iter()
-            .find(|h| h.driver_id == driver_id)
+            .find(|h| h.driver_id == driver_id && self.team_mate_pool.contains(&driver_id))
             .ok_or(format!("driver {driver_id} cannot be hired"))?;
         self.hire(h.driver_id, h.signing_fee, h.winnings_percentage)
     }
@@ -1153,6 +1432,9 @@ fn apply_event_outcome(
 
     if event.head_to_head {
         payout.head_to_head = true;
+        // No sponsor pays for it, and a lost one pays nothing [V 0x6788D0,
+        // recorded].
+        payout.sponsor_money = 0;
         let won = races
             .last()
             .and_then(|r| r.order.first())
@@ -1170,7 +1452,10 @@ fn apply_event_outcome(
             if tier.region == Region::International {
                 payout.unlocked_cars = career.unlock_all_cars(catalogue);
             }
+        } else {
+            payout.flashback_bonus = 0;
         }
+        career.guide.finished(payout.position.or((!retired).then_some(1)));
         career.count_in_season(SeasonEntry::Event(event.id));
         career.season_earnings += payout.money();
         career.season_event_wins += u32::from(payout.position == Some(0));
@@ -1262,6 +1547,7 @@ fn apply_event_outcome(
             career.update_head_to_head(catalogue, tier.id);
         }
     }
+    career.guide.finished(payout.position);
     career.count_in_season(SeasonEntry::Event(event.id));
     career.add_reputation(catalogue, tier.region, payout.reputation());
     career.season_earnings += payout.money();
@@ -1273,12 +1559,19 @@ fn apply_event_outcome(
     Ok(payout)
 }
 
-/// Pays a driver offer for another team (0x674940, 0x652270) [V]: the
-/// appearance fee (`per_race_wage × races`, race offers only) and, when the
-/// objective was met, `objective_money_bonus` and `objective_reputation_bonus`.
-/// [I] No event prize or reputation pot is paid for an offer race. The
-/// races' Flashback Bonus is paid as in every reward routine (0x678BD0 and
-/// 0x678EE0 call 0x652200) [V].
+/// Pays a driver offer for another team (0x678BD0, 0x652270) [V]:
+/// - `per_race_wage` for each race the player finished (0x66DB80), whatever
+///   the kind of offer;
+/// - `objective_money_bonus` when the objective was met;
+/// - `objective_reputation_bonus` with the race settings' bonus factor on
+///   top, as an event's reputation ([`rules::reputation_bonus`]);
+/// - each race's Flashback Bonus.
+///
+/// An offer race that was retired from pays nothing. The team rankings leave
+/// out an offer driven before the team exists and the one that founds it.
+/// The offer's slot moves on whether the objective was met or not, except
+/// when the season waits for Le Mans or is over: its end moves every slot
+/// (0x676C70, 0x656760).
 pub fn apply_driver_offer(
     catalogue: &Catalogue,
     career: &mut Career,
@@ -1294,32 +1587,36 @@ pub fn apply_driver_offer(
     let tier = catalogue
         .tier(offer.tier_id)
         .ok_or(format!("tier {} absent", offer.tier_id))?;
-    let test = rules::is_test_offer(offer);
+    let finished = |r: &&RaceResult| r.order.iter().any(|c| c.entrant == Entrant::Player && c.finished);
+    let finished = races.iter().filter(finished).count() as i64;
     let mut payout = Payout {
         region: Some(tier.region),
+        driver_offer_wages: offer.per_race_wage * finished,
         ..Payout::default()
     };
-    if !test {
-        payout.driver_offer_wages = rules::appearance_fee(offer);
-    }
     payout.flashback_bonus = races
         .iter()
         .map(|r| rules::flashback_bonus(catalogue, tier.rank_id, settings.star_level, r))
         .sum();
-    if objective_met {
+    if objective_met && finished > 0 {
         payout.driver_offer_bonus = offer.objective_money_bonus;
-        payout.driver_offer_reputation = offer.objective_reputation_bonus;
+        payout.driver_offer_reputation = rules::offer_reputation(catalogue, offer, settings);
     }
+    career.ensure_leaderboards(catalogue);
     career.add_reputation(catalogue, tier.region, payout.reputation());
+    career.guide.finished(races.last().and_then(|r| r.position(Entrant::Player)));
     career.completed_offers.insert(offer_id);
     career.count_in_season(SeasonEntry::DriverOffer(offer_id));
-    career.season_earnings += payout.money();
     career.season_reputation += payout.reputation();
-    // 0x674940 / 0x678BD0 / 0x678EE0: no teammate; [I] the team list is
-    // left alone unless the team is founded (two flags were not traced).
-    let drivers_only = !career.team_founded;
-    career.update_leaderboards(catalogue, &payout, None, drivers_only, tier.region == Region::LeMans);
+    let had_team = career.team_founded;
     payout.team_founded = career.add_money(catalogue, payout.money());
+    if had_team {
+        career.season_earnings += payout.money();
+    }
+    career.update_leaderboards(catalogue, &payout, None, !had_team, tier.region == Region::LeMans);
+    if tier.region != Region::LeMans && career.season_state() == SeasonState::Running {
+        career.advance_offer_slot(catalogue, tier.order_index.clamp(0, 2) as usize);
+    }
     Ok(payout)
 }
 

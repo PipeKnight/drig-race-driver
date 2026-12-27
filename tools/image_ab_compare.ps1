@@ -1,6 +1,10 @@
 # Matched image A/B of two capture folders (flag-NNN.png or frame-NNN.png, paired by index; usage -Off DIR -On DIR -Out DIR): per frame, the fraction of pixels whose
 # max channel differs by > 8/255 and the mean luma change; stacks the top 3
 # (off over on, downscaled to 640x360 each) as OUTDIR/pair-NNN.png.
+# For a render change, capture live-race frames (tick 300 or later, chase view) on several tracks, by day and at
+# night, not only the start: countdown frames hid F1887's washed-out sky (F1913). Pass `--graphics enhanced
+# --grade track` for offscreen captures: they ignore `[video] look`, so without it Bevy's atmosphere stays off
+# although every played desktop race on default settings has it.
 param([string]$Off, [string]$On, [string]$Out)
 Add-Type -AssemblyName System.Drawing
 Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @"

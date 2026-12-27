@@ -33,6 +33,7 @@ pub(crate) struct PaintMaskResources<'w> {
     pub(crate) lamp_prepared: Option<Res<'w, lamp_signals::Prepared>>,
     pub(crate) lamp_optics: Option<Res<'w, car_reflection_overlay::lamp_linear_trial::Settings>>,
     pub(crate) scenery_environment: Option<Res<'w, car_reflections::SceneryEnvironment>>,
+    pub(crate) water_cubes: Option<Res<'w, water_probe::WaterCubes>>,
     pub(crate) scenery_loading_light: Option<Res<'w, mapped_ornament::LoadingLight>>,
     #[cfg(feature = "paint-specular")]
     pub(crate) specular: ResMut<'w, body_specular::Prepared>,
@@ -72,7 +73,7 @@ pub(crate) fn setup(
     adapter: Res<bevy::render::renderer::RenderAdapterInfo>,
     device: Res<bevy::render::renderer::RenderDevice>,
     driving: Option<Res<Driving>>,
-    (field, intro_stage): (Res<Field>, Option<Res<race_start::drift_stage::Stage>>),
+    (field, intro_stage, sun_tint): (Res<Field>, Option<Res<race_start::drift_stage::Stage>>, Option<Res<car_baked_shading::SunTint>>),
     lighting: (
         Res<graphics::Settings>,
         Option<Res<shadow_layout::TrackWorldFar>>,
@@ -152,7 +153,8 @@ pub(crate) fn setup(
     let mut occluded_liveries = BTreeMap::new();
     let mut texture_handles = BTreeMap::new();
     for (name, dds) in &car.textures {
-        let image = texture_upload::image(
+        let image = texture_upload::image_car(
+            name,
             dds,
             graphics.car_sampler(name, car.track),
             RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
@@ -222,6 +224,7 @@ pub(crate) fn setup(
     let source_csm_winding = crate::dev::var("GRID_DIAGNOSTIC_DIRECTIONAL_WINDING").as_deref() != Ok("legacy");
     let object_reversed_csm_materials = car.object_reversed_csm_materials.clone();
     let object_opaque_csm_materials = car.object_opaque_csm_materials.clone();
+    let no_env_pass_materials = car.no_env_pass_materials.clone();
     // GRID_OBJECT_EMISSIVE=off leaves the maps out (matched before/after review).
     let object_emissive_materials = if crate::dev::var("GRID_OBJECT_EMISSIVE").as_deref() == Ok("off") {
         Default::default()
@@ -247,7 +250,9 @@ pub(crate) fn setup(
     };
     let piece_skins = std::mem::take(&mut car.piece_skins);
     let ornament_shadows = !ornament_levels.parts.is_empty();
-    let route_ornaments = paint_masks.scenery_environment.is_some() && water_probe::authored_scenery_ornaments();
+    // The static cubes (the scenery's and the water's) draw their own copies of the key features.
+    let route_ornaments = (paint_masks.scenery_environment.is_some() || paint_masks.water_cubes.is_some())
+        && water_probe::authored_scenery_ornaments();
     let mut route_probe_draws = 0usize;
     let mut lamp_optics_banks = car_reflection_overlay::lamp_linear_trial::Banks::default();
     let admitted_lamp_optics: Vec<_> = car.parts.iter().map(|part| {
@@ -330,6 +335,8 @@ pub(crate) fn setup(
                         || name.starts_with("interior/alpha/")
                     {
                         AlphaMode::Mask(0.5)
+                    } else if name.strip_prefix("interior/").is_some_and(|role| role.starts_with(cockpit::NET)) {
+                        AlphaMode::Mask(cockpit::NET_ALPHA)
                     } else if name.starts_with(route_cloth_cache::MATERIAL_PREFIX) {
                         // The source cloth draw passes alpha values greater than 25.
                         AlphaMode::Mask((25.0_f32 / 255.0).next_up())
@@ -391,6 +398,9 @@ pub(crate) fn setup(
                     }
                 }
                 bind_tread_normal(track, &part.material, &tread_normals, &mut material);
+                if let Some(tint) = &sun_tint {
+                    tint.configure(&part.material, &mut material);
+                }
                 materials.add(material)
             })
             .clone();
@@ -672,7 +682,11 @@ pub(crate) fn setup(
             {
                 entity.insert(bevy::light::NotShadowCaster);
             }
-            if env_pass_rule && !source_trees::has_env_pass(&part.name) && let Some(entity) = &mut entity {
+            let no_env_pass = env_pass_rule
+                && (!source_trees::has_env_pass(&part.name)
+                    || no_env_pass_materials.contains(&part.material)
+                    || part.material.starts_with(route_cloth_cache::MATERIAL_PREFIX));
+            if no_env_pass && let Some(entity) = &mut entity {
                 entity.insert(source_trees::NoEnvPass);
             }
             if track && let Some(entity) = &mut entity {
@@ -714,7 +728,7 @@ pub(crate) fn setup(
                 && let Some(entity) = &mut entity
             {
                 let instance = instances[index];
-                if route_ornaments && ornament_levels.route_probe_level(instance) == Some(*level) {
+                if route_ornaments && !no_env_pass && ornament_levels.route_probe_level(instance) == Some(*level) {
                     let mut commands = entity.commands();
                     let mut probe = commands.spawn((
                         Name::new(format!("Route reflection {} #{instance}", part.name)),
@@ -792,6 +806,7 @@ pub(crate) fn setup(
                         entity.insert(cockpit::ownership::FocusCaster);
                     }
                     if windscreen.is_none()
+                        && !role.starts_with(cockpit::WORLD)
                         && !glass
                         && !mirror
                         && let Some(base) = materials.get(&material)
@@ -866,7 +881,8 @@ pub(crate) fn setup(
                                     .entry((car, texture.clone()))
                                     .or_insert_with(|| {
                                         images.add(
-                                            texture_upload::image(
+                                            texture_upload::image_car(
+                                                texture,
                                                 dds,
                                                 graphics.car_sampler(texture, false),
                                                 RenderAssetUsages::MAIN_WORLD

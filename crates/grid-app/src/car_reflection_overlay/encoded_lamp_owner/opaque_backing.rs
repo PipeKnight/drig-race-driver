@@ -1,6 +1,6 @@
 //! Reproduce the opaque input to the lens pass without changing the primary view.
 use super::{
-    DEPTH, MAIN, MASK, SHADER, USAGE, MainTransparentPassInput, Range, SampleScratch, Span,
+    DEPTH, MAIN, MASK, SHADER, USAGE, MainTransparentPassInput, Range, Span,
     attachment, scratch_texture, transfer,
 };
 use bevy::{
@@ -172,7 +172,8 @@ pub(super) fn prepare<'a>(
     cache: &'a PipelineCache,
     device: &RenderDevice,
     extent: Extent3d,
-    samples: &SampleScratch,
+    // The scene depth itself, or the per-span snapshot copy (`direct`).
+    depth: &TextureView,
     spans: &[Span],
     rect: Option<IRect>,
 ) -> Option<Prepared<'a>> {
@@ -303,7 +304,17 @@ pub(super) fn prepare<'a>(
     // spectator cards use their own two-lane coverage (the lanes the resolve
     // gave the main image) instead of the centre's alpha test; everything else
     // is the same draw. Reuse it under the same blend conditions as the centre.
-    let pair = if reuse && super::tuning().reuse_pair { crate::crowd_pairs::take_pair(input, need) } else { None };
+    // Each seed reads it inside its own span's rectangle only (one pixel more
+    // for the lanes' half-pixel offset). A span without a rectangle reads the
+    // whole target, which an empty list asks for.
+    let full = IRect::new(0, 0, extent.width as i32, extent.height as i32);
+    let parts = need.and_then(|_| {
+        spans.iter().filter_map(|span| match span {
+            Span::Cover { rects, lanes: Some(_), .. } => Some(super::transfer_rect(rects, full)),
+            _ => None,
+        }).map(|rect| Some(rect?.inflate(1).intersect(full).as_urect())).collect::<Option<Vec<_>>>()
+    }).unwrap_or_default();
+    let pair = if reuse && super::tuning().reuse_pair { crate::crowd_pairs::take_pair(input, parts) } else { None };
     let shared_pair = pair.is_some();
     let pair = match pair {
         Some((colour, depth)) => Layer { colour, depth },
@@ -318,7 +329,7 @@ pub(super) fn prepare<'a>(
         "lamp opaque backing seed",
         &cache.get_bind_group_layout(&passes.seed_layout),
         &BindGroupEntries::sequential((
-            input.target.main_texture_view(), &samples.depth_source, &reference.colour,
+            input.target.main_texture_view(), depth, &reference.colour,
             &reference.depth, &pair.colour, &pair.depth, &targets.writes,
         )),
     );

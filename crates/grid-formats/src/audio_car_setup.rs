@@ -139,7 +139,12 @@ fn gears<'a>(doc: &binxml::Document<'a>, root: &binxml::Element<'a>, name: &str)
     }
     Ok(out)
 }
-fn select<'a>(doc: &binxml::Document<'a>, name: &str) -> Result<Setup<'a>> {
+/// Whether the document has a row for car `name`.
+pub fn has(doc: &binxml::Document<'_>, name: &str) -> bool {
+    doc.elements.iter().any(|e| e.name == "Car" && e.attributes.contains(&("name", name)))
+}
+/// The row of car `name` in a document read before, as [`read`].
+pub fn select<'a>(doc: &binxml::Document<'a>, name: &str) -> Result<Setup<'a>> {
     let root = doc.elements.first().ok_or(Error {
         offset: 0,
         message: "empty audio setup document",

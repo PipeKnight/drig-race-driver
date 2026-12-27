@@ -18,7 +18,8 @@
       "DRIG-v0.1.4-x86_64.AppImage",
       "drig"
     ],
-    "args": ["--game-root", "{input:game}", "--data-dir", "{data}"]
+    "args": ["--game-root", "{input:game}", "--data-dir", "{data}"],
+    "opens": "game"
   },
   "prepare": {
     "program": [
@@ -105,6 +106,7 @@
     "{data}/event-menu.ini",
     "{data}/settings.ini",
     "{data}/camera.ini",
+    "{data}/speech-counts.txt",
     "{data}/playtest/time-trial-records.tsv"
   ],
   "folders": {

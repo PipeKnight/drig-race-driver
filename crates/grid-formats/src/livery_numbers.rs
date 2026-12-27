@@ -183,6 +183,22 @@ pub fn read<'a>(schema: &[u8], data: &'a [u8]) -> Result<Vec<LiveryNumber<'a>>> 
     }
     rows(&tables, data)
 }
+/// The same list from a database decoded before (with the rows of extra
+/// content, if the player has turned it on).
+pub fn from_database(db: &crate::database::Database) -> Result<Vec<LiveryNumber<'_>>> {
+    let absent = |message| Error { offset: 0, message };
+    db.table("vehicle_livery")
+        .ok_or(absent("vehicle_livery table absent"))?
+        .rows()
+        .map(|row| {
+            let number = match row.text("number_on_livery").ok_or(absent("livery number column absent"))? {
+                "" | "-1" => None,
+                text => Some(Number::parse(text)?),
+            };
+            Ok(LiveryNumber { file: row.text("file_string").ok_or(absent("livery file column absent"))?, number })
+        })
+        .collect()
+}
 /// Duplicate file aliases are allowed only when they select the same number.
 pub fn select(rows: &[LiveryNumber<'_>], file: &str) -> Result<Option<Number>> {
     let mut matches = rows.iter().filter(|r| r.file == file);
@@ -257,5 +273,6 @@ mod tests {
         assert_eq!(select(&r, "lac_00").unwrap().unwrap().as_str(), "01");
         assert_eq!(select(&r, "lac_01").unwrap().unwrap().as_str(), "25");
         assert_eq!(select(&r, "tra_user").unwrap(), None);
+        assert_eq!(r, from_database(&crate::database::read(&schema, &data).unwrap()).unwrap());
     }
 }

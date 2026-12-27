@@ -132,6 +132,46 @@ pub(crate) fn reversed_csm_materials(
     Ok(result)
 }
 
+/// Materials whose shader group has passes but none of mask 0x10. The original
+/// builds every environment map (the cars' cubes, the fixed scenery's and the
+/// water's) with that pass mask (0x5C1880), so they are in no reflection: the
+/// hills and skylines on the horizon (`object_projected`), plain glass and
+/// flags. The sky then reaches the horizon in the map.
+pub(crate) fn no_env_pass_materials(
+    tree: &pssg::Tree<'_>,
+    shaderpack: Option<&[u8]>,
+) -> grid_formats::Result<BTreeSet<String>> {
+    let Some(shaderpack) = shaderpack else { return Ok(BTreeSet::new()) };
+    let pack = pssg::read_tree(shaderpack)?;
+    let mut without = BTreeSet::new();
+    for (index, group) in pack.nodes.iter().enumerate() {
+        if pack.name(index) != b"SHADERGROUP" {
+            continue;
+        }
+        let mut masks = 0;
+        for &pass in &group.children {
+            if pack.name(pass) == b"SHADERGROUPPASS" {
+                masks |= pack.integer(pass, b"passConfigMask")?;
+            }
+        }
+        if masks != 0 && masks & 0x10 == 0 {
+            without.insert(pack.string(index, b"id")?);
+        }
+    }
+    let mut materials = BTreeSet::new();
+    for i in 0..tree.nodes.len() {
+        if tree.name(i) != b"SHADERINSTANCE" {
+            continue;
+        }
+        let group = tree.string(i, b"shaderGroup")?;
+        let group = group.strip_prefix(b"#").unwrap_or(group);
+        if without.contains(group) || group.strip_suffix(b".fx").is_some_and(|g| without.contains(g)) {
+            materials.insert(format!("objects/{}", String::from_utf8_lossy(tree.string(i, b"id")?)));
+        }
+    }
+    Ok(materials)
+}
+
 pub(crate) fn opaque_csm_materials(tree: &pssg::Tree<'_>) -> grid_formats::Result<BTreeSet<String>> {
     let mut materials = BTreeSet::new();
     for i in 0..tree.nodes.len() {
@@ -486,6 +526,26 @@ mod tests {
         assert_eq!(emissive_time(Mode::None, None, 0.5), 0.);
         assert_eq!(emissive_time(Mode::ForcedNight, None, 0.5), 3.);
         assert_eq!(emissive_time(Mode::Timeline, None, 0.5), 3.);
+    }
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn skylines_glass_and_flags_are_in_no_environment_map() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required"));
+        let read = |file: &str| grid_formats::game_fs::read(root.join(file)).unwrap();
+        let (bytes, pack) = (read("tracks/usa/san_fran/objects.pssg"), read("shaderpack/shaderpack.pssg"));
+        let tree = pssg::read_tree(&bytes).unwrap();
+        let without = no_env_pass_materials(&tree, Some(&pack)).unwrap();
+        for i in (0..tree.nodes.len()).filter(|&i| tree.name(i) == b"SHADERINSTANCE") {
+            let group = tree.string(i, b"shaderGroup").unwrap();
+            let id = format!("objects/{}", String::from_utf8_lossy(tree.string(i, b"id").unwrap()));
+            let skipped = [&b"#object_projected"[..], b"#glass_simple", b"#cloth"].iter().any(|g| group.starts_with(g));
+            if skipped || group.starts_with(b"#object_simple") || group.starts_with(b"#object_lod") {
+                assert_eq!(without.contains(&id), skipped, "{id}");
+            }
+        }
+        assert!(without.contains("objects/horizon_01_a"));
+        assert!(no_env_pass_materials(&tree, None).unwrap().is_empty());
     }
 
     #[test]

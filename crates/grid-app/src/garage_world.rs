@@ -6,7 +6,7 @@ use grid_tools::{
     career::{data::Catalogue, state::Career},
     route::Route,
 };
-use std::{collections::HashMap, error::Error, path::Path};
+use std::{collections::{HashMap, VecDeque}, error::Error, path::Path};
 
 use crate::fe_world::{Path3, path};
 use crate::transition::{Fade, Speed};
@@ -187,6 +187,9 @@ pub(crate) struct GarageCamera {
     active: Option<String>,
     blends: Vec<Blend>,
     playback: Option<Playback>,
+    /// The events of the running presentation that follow `playback`.
+    program: VecDeque<osd::Event>,
+    presenting: bool,
     fade: Fade,
     travel_blur: TravelBlur,
     /// The `sfx` cues the zone moves fired, played by [`update_camera`].
@@ -267,6 +270,8 @@ impl GarageCamera {
             active: Some(active),
             blends: Vec::new(),
             playback: None,
+            program: VecDeque::new(),
+            presenting: false,
             fade: Fade::clear(),
             travel_blur: TravelBlur::default(),
             team: None,
@@ -307,8 +312,36 @@ impl GarageCamera {
         true
     }
 
+    /// Plays a presentation of the garage (`StateGarageEntryPresentation`):
+    /// `<animation>_prepare`, `<animation>`, then the zone's own `enter_NN`
+    /// gives the page its view back (0x580E20) [V]. Nothing skips it [D].
+    pub(crate) fn present(&mut self, animation: &str) -> bool {
+        let names = [format!("{animation}_prepare"), animation.to_owned(), format!("enter_{:02}", self.zone)];
+        let Some(events) = names.iter().map(|name| self.animation.event(name).cloned()).collect::<Option<Vec<_>>>() else {
+            return false;
+        };
+        self.program = events.into();
+        self.playback = None;
+        self.next_event();
+        println!("garage_camera presentation={animation}");
+        true
+    }
+
+    /// Whether a presentation runs; the pages wait for its end.
+    pub(crate) fn presenting(&self) -> bool {
+        self.presenting
+    }
+
+    fn next_event(&mut self) {
+        let event = self.program.pop_front();
+        self.presenting = event.is_some();
+        if let Some(event) = event {
+            self.playback = Some(Playback { event, from: self.frame, started: self.now, dispatched: 0 });
+        }
+    }
+
     /// The separate SetCamera receiver does not start/restart a zone event.
-    fn set_screen_camera(&mut self, suffix: &str) -> bool {
+    pub(crate) fn set_screen_camera(&mut self, suffix: &str) -> bool {
         self.queue(
             &format!("zone_{:02}{suffix}", self.zone),
             "subzone",
@@ -329,6 +362,11 @@ impl GarageCamera {
             clock,
         });
         true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn step(&mut self, delta: f32) {
+        self.advance(delta);
     }
 
     fn advance(&mut self, delta: f32) -> Pose {
@@ -378,6 +416,7 @@ impl GarageCamera {
                             "fade_to_black" => {
                                 self.fade.fade_to_black(Speed::Normal, "garage_zone")
                             }
+                            "fade_to_black_instant" => self.fade.cover(),
                             "fade_to_clear" => {
                                 self.fade.fade_to_clear(Speed::Normal, "garage_zone")
                             }
@@ -410,6 +449,8 @@ impl GarageCamera {
             self.frame = frame;
             if !complete {
                 self.playback = Some(play);
+            } else if self.presenting {
+                self.next_event();
             }
         }
         self.fade.advance_exact(self.now - fade_at);
@@ -462,7 +503,10 @@ pub(crate) fn prepare(
     camera.phase = phase;
     camera.team = Catalogue::from_database(database)
         .map_err(Box::<dyn Error>::from)
-        .and_then(|catalogue| crate::garage_cars::Team::load(install, &catalogue, career))
+        .and_then(|mut catalogue| {
+            catalogue.read_default_livery(install)?;
+            crate::garage_cars::Team::load(&catalogue, career)
+        })
         .inspect_err(|error| eprintln!("garage cars unavailable: {error}"))
         .ok();
     Ok((route, camera))

@@ -148,11 +148,12 @@ fn validate_grid(descriptor: &[u32]) -> Result<usize, Error> {
         return Err(Error("invalid contact limit grid"));
     }
     let count = dimensions.iter().product::<usize>();
-    if (0..count).any(|i| {
-        vec4(descriptor, 0x2580 + i * 80)
-            .into_iter()
-            .chain([f(descriptor, 0x25c0 + i * 80)])
-            .any(|v| !v.is_finite() || v.abs() > 1e6)
+    // The size of a float grows with its bits, infinity and NaN last: one
+    // comparison per word says "not finite or beyond a million".
+    let beyond = |v: u32| v & 0x7fff_ffff > 1e6f32.to_bits();
+    let nodes = descriptor[0x2580 / 4..].as_chunks::<20>().0.iter().take(count);
+    if nodes.fold(false, |bad, n| {
+        bad | beyond(n[0]) | beyond(n[1]) | beyond(n[2]) | beyond(n[3]) | beyond(n[0x40 / 4])
     }) || vec4(descriptor, 0xa430).iter().any(|v| !v.is_finite())
     {
         return Err(Error("invalid contact limit nodes"));
@@ -379,6 +380,32 @@ pub(crate) fn calculate_side_in(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each node word with values around the limit: the bit comparison
+    /// refuses what "not finite or beyond a million" refuses, and only the
+    /// five words the grid uses count.
+    #[test]
+    fn a_node_is_refused_beyond_a_million_or_when_not_finite() {
+        let mut d = vec![0; WORDS];
+        for (at, size) in [(0xa414, 4), (0xa418, 3), (0xa41c, 5)] {
+            d[at / 4] = size;
+        }
+        d[0xa420 / 4] = 0.5f32.to_bits();
+        assert_eq!(validate_grid(&d).unwrap(), 60);
+        let limit = 1e6f32.to_bits();
+        let values = [0, 1, limit - 1, limit, limit + 1, 0x7f7f_ffff, 0x7f80_0000, 0x7f80_0001, 0x7fc0_1234];
+        for word in 0..61 * 20 {
+            let at = 0x2580 / 4 + word;
+            for value in values.into_iter().flat_map(|v| [v, v | 0x8000_0000]) {
+                d[at] = value;
+                let v = f32::from_bits(value);
+                let used = word < 60 * 20 && matches!(word % 20, 0..=3 | 16);
+                assert_eq!(validate_grid(&d).is_err(), used && (!v.is_finite() || v.abs() > 1e6), "{word} {v}");
+            }
+            d[at] = 0;
+        }
+    }
+
     #[test]
     fn disabled_cap_still_updates_window_and_active_cap_uses_marker_mass() {
         let mut d = vec![0; WORDS];

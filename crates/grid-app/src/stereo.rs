@@ -1,4 +1,4 @@
-//! Spatial output of the mono car sources (FIDELITY_BACKLOG rows 71 and 142): the game
+//! Spatial output of the cars' sources (FIDELITY_BACKLOG rows 71 and 142): the game
 //! hands OpenAL listener-space emitter positions and OpenAL pans them to the device's
 //! speakers (docs/AUDIO_RESEARCH.md §7.2, §12, §40). Each source's channel gains come from
 //! the output layout (`voice_out::layout`; stereo is `grid_tools::audio_mix::pan_gains`), set
@@ -67,14 +67,14 @@ impl Rate {
     }
 }
 
-/// Linear resampling of a mono stream by the Doppler factor (the decoder's whole mix plays at
+/// Linear resampling of the emitters' streams by the Doppler factor (the decoder's whole mix plays at
 /// clamp(f, 0.5, 2) [I: OpenAL clamps each voice's pitch·f; the mix is scaled as one]).
-struct Resample {
+struct Resample<const N: usize> {
     rate: Rate,
     factor: f64,
     phase: f64,
-    previous: f32,
-    next: f32,
+    previous: [f32; N],
+    next: [f32; N],
 }
 
 /// Channel gains of `emitter` in the output layout for a listener at `listener` facing like
@@ -87,24 +87,28 @@ pub(crate) fn pan_from(rotation: bevy::math::Quat, listener: bevy::math::Vec3, e
 /// Per-frame approach of the gains to the latest pan [I: smoothing only].
 pub(crate) const GLIDE: f32 = 0.002;
 
-/// A mono decoder played in the output layout's channels with its source's pan (stereo on
-/// headphones and two speakers).
-pub(crate) struct Stereo<D> {
-    /// The mono decoder (tests drive it directly).
+/// `N` mono emitters of one decoder (a car's wheels; its engine bay, exhaust, gearbox and cockpit),
+/// each played with its own pan in the output layout's channels (stereo on headphones and two
+/// speakers). The reverb hears their sum.
+pub(crate) struct Spread<D, const N: usize> {
+    /// The decoder (tests drive it directly).
     pub(crate) inner: D,
-    pan: Pan,
-    gains: Gains,
-    target: Gains,
+    pans: [Pan; N],
+    gains: [Gains; N],
+    target: [Gains; N],
+    /// All pans and gains are equal, so the sum is panned once (engines in stereo).
+    together: bool,
     out: Out,
     frames: usize,
     rate: u32,
-    doppler: Option<Resample>,
+    doppler: Option<Resample<N>>,
 }
 
-impl<D> Stereo<D> {
-    pub(crate) fn new(inner: D, pan: Pan, rate: u32) -> Self {
-        let gains = pan.get();
-        Self { inner, pan, gains, target: gains, out: Out::spatial(std::any::type_name::<D>()), frames: 0, rate, doppler: None }
+impl<D, const N: usize> Spread<D, N> {
+    pub(crate) fn new(inner: D, pans: [Pan; N], rate: u32) -> Self {
+        let gains = std::array::from_fn(|k| pans[k].get());
+        let out = Out::spatial(std::any::type_name::<D>());
+        Self { inner, pans, gains, target: gains, together: false, out, frames: 0, rate, doppler: None }
     }
     /// The voice in a camera filter group (`voice_out::Out::group`).
     pub(crate) fn group(mut self, group: voice_out::FilterGroup) -> Self {
@@ -112,24 +116,25 @@ impl<D> Stereo<D> {
         self
     }
     /// As `new`, resampled by the source's Doppler factor.
-    pub(crate) fn with_doppler(inner: D, pan: Pan, rate: u32, doppler: Rate) -> Self {
-        let resample = Resample { factor: f64::from(doppler.get()), rate: doppler, phase: 0., previous: 0., next: 0. };
-        Self { doppler: Some(resample), ..Self::new(inner, pan, rate) }
+    pub(crate) fn with_doppler(inner: D, pans: [Pan; N], rate: u32, doppler: Rate) -> Self {
+        let resample = Resample { factor: f64::from(doppler.get()), rate: doppler, phase: 0., previous: [0.; N], next: [0.; N] };
+        Self { doppler: Some(resample), ..Self::new(inner, pans, rate) }
     }
 }
 
-impl<D: Iterator<Item = f32>> Iterator for Stereo<D> {
+impl<D: Iterator<Item = [f32; N]>, const N: usize> Iterator for Spread<D, N> {
     type Item = f32;
     fn next(&mut self) -> Option<f32> {
-        let Self { inner, pan, gains, target, out, frames, doppler, .. } = self;
+        let Self { inner, pans, gains, target, together, out, frames, doppler, .. } = self;
         let channels = out.channels();
         if frames.is_multiple_of(64) && out.frame_due() {
-            let (car, distance, max_distance) = pan.location();
+            // The voice rows carry the first emitter's owner and distance.
+            let (car, distance, max_distance) = pans[0].location();
             out.locate(car, distance, max_distance);
         }
         out.sample(|| {
             let read = frames.is_multiple_of(64);
-            let value = match doppler {
+            let values = match doppler {
                 None => inner.next()?,
                 Some(r) => {
                     if read {
@@ -141,25 +146,44 @@ impl<D: Iterator<Item = f32>> Iterator for Stereo<D> {
                         r.next = inner.next()?;
                         r.phase -= 1.;
                     }
-                    r.previous + (r.next - r.previous) * r.phase as f32
+                    std::array::from_fn(|k| r.previous[k] + (r.next[k] - r.previous[k]) * r.phase as f32)
                 }
             };
             if read {
-                *target = pan.get();
+                if *together {
+                    *gains = [gains[0]; N];
+                }
+                *target = std::array::from_fn(|k| pans[k].get());
+                *together = (1..N).all(|k| target[k] == target[0] && gains[k] == gains[0]);
             }
             *frames = frames.wrapping_add(1);
             let mut frame = [0.; MAX_CHANNELS];
-            for ((v, g), t) in frame[..channels].iter_mut().zip(gains.iter_mut()).zip(*target) {
-                // Flushed: a gain gliding to zero would end in denormals (row 177).
-                *g = grid_tools::audio_mix::flush(*g + (t - *g) * GLIDE);
-                *v = value * *g;
+            let mut play = |value: f32, gains: &mut Gains, target: &Gains| {
+                if value == 0. {
+                    // A silent emitter is where its next sound starts.
+                    *gains = *target;
+                    return;
+                }
+                for ((v, g), t) in frame[..channels].iter_mut().zip(gains.iter_mut()).zip(target) {
+                    // Flushed: a gain gliding to zero would end in denormals (row 177).
+                    *g = grid_tools::audio_mix::flush(*g + (t - *g) * GLIDE);
+                    *v += value * *g;
+                }
+            };
+            let sum = values.iter().sum();
+            if *together {
+                play(sum, &mut gains[0], &target[0]);
+            } else {
+                for ((value, gains), target) in values.iter().zip(gains.iter_mut()).zip(target.iter()) {
+                    play(*value, gains, target);
+                }
             }
-            Some((frame, value))
+            Some((frame, sum))
         })
     }
 }
 
-impl<D: Iterator<Item = f32>> Source for Stereo<D> {
+impl<D: Iterator<Item = [f32; N]>, const N: usize> Source for Spread<D, N> {
     fn current_span_len(&self) -> Option<usize> {
         None
     }
@@ -177,6 +201,7 @@ impl<D: Iterator<Item = f32>> Source for Stereo<D> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use grid_tools::speaker_pan::Layout;
 
     /// The output stage of a centred voice: the centre gain, then the DC blocker.
     fn out_stage(mono: &[f32]) -> Vec<f32> {
@@ -194,13 +219,13 @@ mod tests {
     /// through one sample late, and 3 is clamped to 2, two input samples per output frame.
     #[test]
     fn doppler_resamples_the_mono_stream() {
-        let ramp = (0..).map(|i| i as f32);
+        let ramp = (0..).map(|i| [i as f32]);
         let rate = Rate::unit();
-        let mut s = Stereo::with_doppler(ramp.clone(), Pan::centre(), 48_000, rate.clone());
+        let mut s = Spread::with_doppler(ramp.clone(), [Pan::centre()], 48_000, rate.clone());
         let left: Vec<f32> = (0..4).map(|_| (s.next().unwrap(), s.next()).0).collect();
         assert!(close(&left, &out_stage(&[0., 0., 1., 2.])), "{left:?}");
         rate.set(3.);
-        let mut s = Stereo::with_doppler(ramp, Pan::centre(), 48_000, rate);
+        let mut s = Spread::with_doppler(ramp, [Pan::centre()], 48_000, rate);
         let left: Vec<f32> = (0..4).map(|_| (s.next().unwrap(), s.next()).0).collect();
         assert!(close(&left, &out_stage(&[0., 2., 4., 6.])), "{left:?}");
     }
@@ -209,7 +234,7 @@ mod tests {
     fn mono_frames_become_panned_stereo_pairs() {
         let pan = Pan::centre();
         // A tone at half the sample rate: the DC blocker passes it (0.07 % up).
-        let mut s = Stereo::new([0.5f32, -0.5].into_iter().cycle(), pan.clone(), 48_000);
+        let mut s = Spread::new([[0.5f32], [-0.5]].into_iter().cycle(), [pan.clone()], 48_000);
         // Centred: the original's −3 dB on each side.
         let first = [s.next().unwrap(), s.next().unwrap()];
         assert!(first.iter().all(|v| (v - 0.5 * std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6), "{first:?}");
@@ -225,7 +250,81 @@ mod tests {
             s.next();
             s.next();
         }
-        assert_eq!(s.gains[0], 0.);
+        assert_eq!(s.gains[0][0], 0.);
+    }
+
+    /// Two emitters on opposite sides reach one ear each, as loud together as one centred voice.
+    #[test]
+    fn a_spread_voice_keeps_its_emitters_apart() {
+        let pans = [Pan::centre(), Pan::centre()];
+        pans[0].set(voice_out::front([1., 0.]));
+        pans[1].set(voice_out::front([0., 1.]));
+        let tones = [[0.5f32, -0.25], [-0.5, 0.25]].into_iter().cycle();
+        let mut s = Spread::new(tones, pans.clone(), 48_000);
+        let first = [s.next().unwrap(), s.next().unwrap()];
+        assert!((first[0] - 0.5).abs() < 1e-6 && (first[1] + 0.25).abs() < 1e-6, "{first:?}");
+        // The second emitter moves to the left without a step.
+        pans[1].set(voice_out::front([1., 0.]));
+        let run: Vec<f32> = (0..40_000).map(|_| s.next().unwrap().abs()).collect();
+        assert!((run[127] - 0.25).abs() < 0.01 && run[39_999] < 1e-3 && (run[39_998] - 0.25).abs() < 1e-3);
+    }
+
+    /// Emitters that share one pan sound as one mono voice of their sum, while the pan moves too; from
+    /// there each glides to its own place.
+    #[test]
+    fn emitters_with_one_pan_play_as_one_voice() {
+        let share = [0.1f32, 0.2, 0., -0.05];
+        let (one, four) = (Pan::centre(), std::array::from_fn::<_, 4, _>(|_| Pan::centre()));
+        let mut a = Spread::new(std::iter::repeat([share.iter().sum::<f32>()]), [one.clone()], 48_000);
+        let mut b = Spread::new(std::iter::repeat(share), four.clone(), 48_000);
+        let mut same = |frames: usize| (0..frames * usize::from(a.channels().get())).all(|_| (a.next().unwrap() - b.next().unwrap()).abs() < 1e-6);
+        assert!(same(1000));
+        let side = |x: f32| voice_out::layout().gains([x, 0., 1.]);
+        [&one].into_iter().chain(&four).for_each(|p| p.set(side(3.)));
+        assert!(same(3000));
+        assert!(b.together);
+        four[1].set(side(-3.));
+        let channels = usize::from(b.channels().get());
+        b.by_ref().take(20_000 * channels).for_each(drop);
+        assert!(!b.together && b.gains[1] != b.gains[0]);
+        assert!(b.gains.iter().zip(&b.target).all(|(g, t)| g.iter().zip(t).all(|(g, t)| (g - t).abs() < 1e-3)));
+    }
+
+    /// Nanoseconds a frame: one mono voice against four emitters with one pan and a car's four wheels,
+    /// in stereo and with HRTF.
+    #[test]
+    #[ignore = "a measurement: run it alone, in the release profile"]
+    fn wheel_pans_cost() {
+        const FRAMES: usize = 480_000;
+        for layout in [Layout::Stereo, Layout::Binaural] {
+            voice_out::set_layout(layout);
+            let at = |k: usize| layout.gains([[-0.8f32, 0.8][k % 2], -0.6, [-1.2f32, 1.4][k / 2]]);
+            let pans: [Pan; 4] = std::array::from_fn(|k| {
+                let pan = Pan::centre();
+                pan.set(at(k));
+                pan
+            });
+            let time = |source: &mut dyn Iterator<Item = f32>, channels: usize| {
+                let start = std::time::Instant::now();
+                let sum: f32 = source.take(FRAMES * channels).sum();
+                assert!(sum.is_finite());
+                start.elapsed().as_secs_f64() * 1e9 / FRAMES as f64
+            };
+            let tone = (0..).map(|i: usize| if i.is_multiple_of(2) { 0.1f32 } else { -0.1 });
+            let mut one = Spread::new(tone.clone().map(|v| [v]), [pans[0].clone()], 48_000);
+            let tones = tone.map(|v| [v, -v, v * 0.5, v * 0.7]);
+            let mut same = Spread::new(tones.clone(), std::array::from_fn(|_| pans[0].clone()), 48_000);
+            let mut four = Spread::new(tones, pans, 48_000);
+            let channels = usize::from(one.channels().get());
+            // The best of five runs: other work on the machine only adds time.
+            let mut best = [f64::INFINITY; 3];
+            for _ in 0..5 {
+                let now = [time(&mut one, channels), time(&mut same, channels), time(&mut four, channels)];
+                best = std::array::from_fn(|k| best[k].min(now[k]));
+            }
+            let [a, s, b] = best;
+            println!("wheel_pans_cost layout={} one_ns={a:.1} same_ns={s:.1} four_ns={b:.1} added_core_percent={:.3}", layout.name(), (b - a) * 48_000. / 1e7);
+        }
     }
 
     #[test]

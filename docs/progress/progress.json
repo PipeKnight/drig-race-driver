@@ -761,10 +761,26 @@
     ]
   },
   "rust": {
-    "files": 733,
-    "lines": 394537,
-    "probe_files": 191,
-    "probe_lines": 23775
+    "files": 924,
+    "lines": 380866,
+    "groups": {
+      "app": 167682,
+      "sim": 74326,
+      "formats": 16163,
+      "tests": 95730,
+      "programs": 26965
+    },
+    "since": {
+      "tag": "v0.1.3",
+      "lines": 322284,
+      "groups": {
+        "app": 134487,
+        "sim": 68081,
+        "formats": 15900,
+        "tests": 77578,
+        "programs": 26238
+      }
+    }
   },
   "scenarios": {
     "suite_version": 1,

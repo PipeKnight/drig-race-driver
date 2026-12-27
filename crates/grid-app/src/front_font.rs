@@ -444,6 +444,8 @@ mod tests {
             let font = osd::read_font(&pssg::read_tree(&bytes).unwrap()).unwrap();
             let chars = chars(&font);
             let ttf = truetype(&font, name);
+            // The mark of a setting that waits (menu_panel.rs `Applies`).
+            assert!(chars.contains(&'*'), "{name}");
             println!("{name}: {} glyphs, {} bytes, {}", chars.len(), ttf.len(), chars.iter().collect::<String>());
             for c in 'A'..='Z' {
                 let glyph = font.glyphs.iter().find(|g| g.code == u32::from(c)).unwrap();

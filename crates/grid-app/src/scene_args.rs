@@ -993,7 +993,7 @@ pub(crate) fn parse(
                 };
             }
             "--help" | "--help-dev" if dev::ENABLED => {
-                println!("--lamp-signals off|live|brake|reverse|headlights: ordinary races use source main-lamp activation. off disables exterior lamp emission. Other modes are enhanced layered test controls.");
+                println!("--lamp-signals off|live|brake|reverse|headlights: live is the default of a race: main, brake and reversing lamps follow the car. off disables exterior lamp emission. Other modes are enhanced layered test controls.");
                 println!("--lamp-lenses off|pbr|normals|combined: independent default-off authored Lacetti cover pilot; source alpha/emission unchanged.");
                 println!("--lamp-reflectors off|pbr|normals|combined: default-off authored Lacetti inner-reflector pilot; covers/matt unchanged.");
                 #[cfg(feature = "paint-specular")]

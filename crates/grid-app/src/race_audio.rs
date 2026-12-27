@@ -38,14 +38,20 @@ pub(crate) fn install_race_audio(
         // A model whose bank fails to load is silent; the other cars
         // keep their engines.
         let banks = engine_sound::load_banks(root, &field.models);
-        // The EngineBay and Cockpit offsets of each model, for the
-        // player's damage sounds.
-        let emitters: Vec<[[f32; 3]; 2]> =
-            banks.iter().map(|b| b.as_ref().map_or([[0., 0., 2.], [0., 0.5, 0.]], |b| [b.emitters[0], b.cockpit])).collect();
+        // The EngineBay, Cockpit and GearBox offsets of each model, for the
+        // damage sounds.
+        let emitters: Vec<[[f32; 3]; 3]> = banks
+            .iter()
+            .map(|b| b.as_ref().map_or(collision_sound::OFFSETS, |b| [b.emitters[0], b.cockpit, b.gearbox]))
+            .collect();
         app.insert_resource(exhaust_flame::Engines::of(&banks));
         engine_sound::install(app, banks, mix.clone());
         match grid_tools::collision_audio::Bank::load(root) {
-            Ok(bank) => {
+            Ok(mut bank) => {
+                if let Some(bank) = std::sync::Arc::get_mut(&mut bank) {
+                    own_sounds::add(bank);
+                }
+                let steel = field.models.iter().map(|m| grid_tools::extra_damage_audio::steel_of(root, m)).collect();
                 let heights: Vec<_> = field
                     .models
                     .iter()
@@ -56,7 +62,7 @@ pub(crate) fn install_race_audio(
                         })
                     })
                     .collect();
-                collision_sound::install(app, bank, mix.clone(), heights, emitters, field.car_model.clone());
+                collision_sound::install(app, bank, mix.clone(), heights, emitters, field.car_model.clone(), steel);
                 match grid_tools::prop_audio::Table::load(root) {
                     Ok(props) => {
                         app.insert_resource(collision_sound::PropSounds(props));

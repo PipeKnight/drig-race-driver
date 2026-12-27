@@ -25,6 +25,9 @@ macro_rules! log_line {
     }};
 }
 mod log_out;
+// Android writes its own files (android.rs) and never installs it.
+#[cfg_attr(target_os = "android", allow(dead_code))]
+mod output_relay;
 mod dev;
 mod device_profile;
 mod display_blend;
@@ -37,6 +40,8 @@ mod player;
 mod update;
 mod object_materials;
 mod object_samples;
+mod vertex_basis;
+mod cube_mips;
 mod water;
 mod water_probe;
 mod light_shafts;
@@ -86,7 +91,9 @@ mod body_occlusion;
 mod body_specular;
 mod camera;
 mod camera_lists;
+mod moved_things;
 mod cine;
+mod columns;
 mod route_audit;
 mod route_cloth_cache;
 #[allow(dead_code, reason = "cloth preparation and meshes precede the live tick owner")]
@@ -96,6 +103,7 @@ mod wind_history;
 mod scenery_ripple;
 mod tethered;
 mod player_view_visibility;
+mod quiet_ui;
 mod cockpit;
 mod ambience_sound;
 mod car_listener;
@@ -157,6 +165,7 @@ mod hud_sound;
 mod geometry_ray;
 mod graphics;
 mod graphics_options;
+mod guide_voice;
 mod ground_ao;
 mod graphics_benchmark;
 mod hide_materials;
@@ -231,6 +240,7 @@ mod post_race;
 mod results_art;
 mod ornament_lod;
 mod osd_scene;
+mod own_sounds;
 mod shadow_cull;
 mod light_clusters;
 mod shadow_layout;
@@ -268,6 +278,7 @@ mod voice_out;
 mod car_baked_shading;
 mod car_batch;
 mod car_lod;
+mod car_motion;
 mod static_batch;
 mod mapped_ornament;
 mod stereo;
@@ -316,6 +327,7 @@ mod tyre_visual;
 mod ui_font;
 mod wheel_debris;
 mod effect_systems;
+mod damage_smoke;
 mod exhaust_flame;
 mod wheel_exposure;
 mod wheel_ground;
@@ -389,6 +401,7 @@ use scene_shadows::*;
 mod frame_services;
 use frame_services::*;
 mod car_surfaces;
+mod catch_up;
 use car_surfaces::*;
 mod scene_environment;
 use scene_environment::*;
@@ -458,6 +471,9 @@ fn main() {
     #[cfg(target_os = "android")]
     let text_only = false;
     if !text_only {
+        // No line waits for a launcher that does not read its pipe.
+        #[cfg(not(target_os = "android"))]
+        output_relay::install();
         mobile::init_threads();
         #[cfg(not(target_os = "android"))]
         player::keep_full_speed();
@@ -813,6 +829,8 @@ fn scene_app(
             series_liveries = event.opponents.iter().map(|e| e.livery_index).collect();
             opponent_drivers = event.opponents.iter().map(|e| e.driver).collect();
             car_classes = event.classes.clone();
+        } else if let Some(cars) = &opponent_cars {
+            car_classes = grid_tools::series::lemans_classes(&root, name, &player_car, cars)?;
         }
         println!("{}", event.log_line());
     }
@@ -1476,7 +1494,6 @@ fn scene_app(
     if drift_format.is_some() {
         route = route.with_drift_flags();
     }
-    let drift = drift_format == Some(Format::DriftBattle);
     if let Some(position) = grid_position
         && !opponents.is_some_and(|n| (1..=n + 1).contains(&position))
     {
@@ -1514,12 +1531,29 @@ fn scene_app(
     let mut drive_touch: Option<touch_controls::Setup> = None;
     let mut touge_run = None;
     // The drivers with rules of their own, for the race and the drift event.
+    let ai_race = grid_tools::ai_difficulty::Race {
+        event: profile.career_event,
+        format: ai_format.unwrap_or("single_race"),
+        no_team: profile.career_rules.is_some_and(|rules| rules.no_team),
+    };
+    // The race manager's rules (docs/AI_MISTAKES_PACING_RESEARCH.md §2).
+    let rules = profile.career_rules.unwrap_or_default();
+    let race_kind = if rules.first_race() {
+        grid_tools::ai_pacing::Kind::FirstRace
+    } else if rules.test_drive() {
+        grid_tools::ai_pacing::Kind::TestDrive
+    } else if race_limit.is_some() {
+        grid_tools::ai_pacing::Kind::LeMans24
+    } else {
+        grid_tools::ai_pacing::Kind::Race
+    };
+    let manager_rules = grid_tools::ai_pacing::rules_name(race_kind, ai_format);
+    if drive && opponents.is_some() {
+        println!("drive_race_manager version=1 rules={manager_rules}");
+    }
     let ai_specials = grid_tools::ai_teams::Specials::load(
         &root,
-        grid_tools::ai_difficulty::Race {
-            event: profile.career_event,
-            format: ai_format.unwrap_or("single_race"),
-        },
+        ai_race,
         &opponent_drivers,
         profile.teammate,
     )?;
@@ -1542,7 +1576,7 @@ fn scene_app(
             &ai_characteristics,
             &opponent_drivers,
             profile.teammate,
-            profile.career_event,
+            ai_race,
             &ai_specials,
             ai_format,
             &body_events,
@@ -1552,7 +1586,7 @@ fn scene_app(
             trial_laps,
             race_limit,
             demolition,
-            drift,
+            manager_rules,
             touge,
             smoke_boundary,
             player_slot,
@@ -2321,16 +2355,13 @@ fn scene_app(
         let audio_tag = mem_report::enter(mem_report::Tag::Audio);
         install_race_audio(&mut app, &root, &route, &field, &driving, &profile, &opponent_drivers, player_slot);
         drop(audio_tag);
-        // The track's particle light colours; absent keys or file keep the
-        // original's (1, 1, 1).
-        let particle_light = match read(&root.join(route.track_file("lighting.xml"))) {
-            Ok(bytes) => grid_formats::track_lighting::read_particle_light(&bytes)
-                .unwrap_or_else(|error| {
-                    warn!("Track particle light unreadable; using defaults: {error}");
-                    Default::default()
-                }),
-            Err(_) => Default::default(),
-        };
+        // The particle light colours of the lighting preset the route uses.
+        let particle_light = grid_tools::environment::Environment::for_route(&root, &route)
+            .map(|e| grid_formats::track_lighting::ParticleLight::from_lighting(&e.lighting))
+            .unwrap_or_else(|error| {
+                warn!("Track particle light unreadable; using defaults: {error}");
+                Default::default()
+            });
         // `[graphics] particles = off` and `skidmarks = off` (row 92) skip
         // these the way a missing asset does.
         if graphics.options.particles {
@@ -2357,6 +2388,11 @@ fn scene_app(
                 && let Err(error) = contact_sparks::install(&mut app, &root)
             {
                 warn!("Contact sparks unavailable; driving continues: {error}");
+            }
+            if graphics.options.particles
+                && let Err(error) = damage_smoke::install(&mut app, &root, &field, &car.low_lods)
+            {
+                warn!("Smoke of damaged parts unavailable; driving continues: {error}");
             }
         }
         if let Some(actions) = drive_input.take() {
@@ -2431,7 +2467,11 @@ fn scene_app(
         reset_fade::install(&mut app);
         if app.world().contains_resource::<input::Actions>() {
             replay::install(&mut app, &root, &route, other_route.as_ref());
-            flashback::install(&mut app, ai_settings.difficulty, &root, graphics.postprocess);
+            let manager = profile.career_rules.map_or_else(
+                || grid_tools::flashback::Manager::new(ai_settings.star_level(), 2, false),
+                |rules| rules.flashbacks(),
+            );
+            flashback::install(&mut app, manager, &root, graphics.postprocess);
             replay_effects::install(&mut app);
         }
     }
@@ -2574,7 +2614,7 @@ fn scene_app(
         if !drive {
             return Err("--career-result requires a race".into());
         }
-        app.insert_resource(career_screen::ResultPath::new(path))
+        app.insert_resource(career_screen::ResultPath::new(path, profile.career_rules))
             .init_resource::<career_screen::TopSpeed>()
             .insert_resource(career_screen::RaceDistance::new(user_livery))
             .add_systems(Update, (career_screen::track_top_speed, career_screen::track_race_distance))
@@ -2620,7 +2660,12 @@ fn scene_app(
     livery_borders::apply(&mut car, reflection_masks.low_liveries_mut());
     let layer_drawn = car_reflections_level != car_reflections::Level::Off
         && !app.world().get_resource::<perf_test::PerfTest>().is_some_and(|test| test.active().reflections);
-    car_baked_shading::apply(&mut car, &field, layer_drawn);
+    let car_light = car_reflection_overlay::start_light(app.world(), &root, &route)
+        .map_or_else(Default::default, |light| car_baked_shading::Light::new(light.terms()));
+    let sun_tint = car_baked_shading::apply(&mut car, &field, |model| reflection_masks.normal(model), car_light, layer_drawn);
+    if let Some(tint) = sun_tint {
+        app.insert_resource(tint);
+    }
     if let Some(live) = picture_live {
         app.insert_resource(live);
     }

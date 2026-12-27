@@ -72,6 +72,11 @@ if ($Stage) {
     $tsv = $Characteristics
 }
 if ($Event -eq 'drift-nurburgring' -and (Test-Path -LiteralPath $tsv)) { Copy-Item -LiteralPath $tsv -Destination $data }
+# Donington's profile names no event: the menu's own default depends on the tracks
+# it finds, and is a tuned race at Okutama on a full installation.
+if ($Event -eq 'donington') {
+    Add-Content -LiteralPath (Join-Path $data 'event.ini') -Value "`n[event]`ntype = race`nroute = tracks/europe/donington/route_0`ncar = lac`nlaps = 3`nopponents = 11"
+}
 $settings = ($settings -replace "`r`n", "`n").TrimEnd() + "`n[game]`nroot = $($gridRoot -replace '\\', '/')`n"
 [IO.File]::WriteAllText((Join-Path $data 'settings.ini'), $settings)
 
@@ -82,6 +87,9 @@ $env:GRID_AUTOPILOT = '1'
 # A fixed field: a series' AI cars are drawn from the clock otherwise, so the
 # trace and a -Stage check would read different cars' files (2026-12-15).
 $env:GRID_SERIES_SEED = '1'
+# The phone's preset: without it the menu loads the desktop's Race Day garage
+# and its parked car, files that no phone opens.
+$env:GRID_MOBILE_PRESET = '1'
 $exePath = (Resolve-Path -LiteralPath $Exe).Path
 try {
     $app = Start-Process -FilePath $exePath -ArgumentList "--menu --data-dir `"$data`"" -WorkingDirectory $root `
@@ -95,7 +103,7 @@ try {
         Start-Sleep -Seconds 2
     }
 } finally {
-    Remove-Item Env:GRID_MENU_AUTO, Env:GRID_AUTOPILOT, Env:GRID_SERIES_SEED -ErrorAction SilentlyContinue
+    Remove-Item Env:GRID_MENU_AUTO, Env:GRID_AUTOPILOT, Env:GRID_SERIES_SEED, Env:GRID_MOBILE_PRESET -ErrorAction SilentlyContinue
     # Only this executable's processes (never another checkout's game).
     Get-Process grid-app -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exePath } | Stop-Process -Force
 }
@@ -113,6 +121,14 @@ $steps | ForEach-Object { Write-Output "  $_" }
 $errors | Select-Object -Unique | ForEach-Object { Write-Output "  file_error $($_.Substring(0, [Math]::Min(220, $_.Length)))" }
 [IO.File]::WriteAllText((Join-Path $work 'read.txt'), (($read | ForEach-Object { "$_`n" }) -join ''))
 if (-not ($steps -match 'drive_script_complete')) { throw "the race did not complete; see $log" }
+$wanted = @{ 'donington' = 'tracks/europe/donington/'; 'washington' = 'tracks/usa/washington/'; 'drift-nurburgring' = 'tracks/europe/nurburgring/' }[$Event]
+if (-not ($steps -match "event=go .*route=$wanted")) { throw "the menu started another event than $Event; see $log" }
+# The menu looks up the starting grid of every route it finds. A route of which only
+# grids.pssg was read was not raced: listing it would import a part of that route.
+$looked = @($read | Group-Object { [regex]::Match($_, '(?i)^tracks/[^/]+/[^/]+/route_[^/]+(?=/)').Value } |
+    Where-Object { $_.Name -and $_.Count -eq 1 -and $_.Group[0] -like '*/grids.pssg' } | ForEach-Object { $_.Group[0] })
+$read = @($read | Where-Object { $looked -notcontains $_ })
+Write-Output "  looked up by the menu only: $($looked.Count) starting grids"
 
 if ($Stage) {
     # Every file read must be one the lists name (so a later build keeps it).
@@ -143,6 +159,11 @@ if ($Stage) {
 # the marker, and a played line depends on the run's events (a crash cue, F951).
 $speech = @(& $exePath --speech-files --data-dir $data | Where-Object { $_ -like 'audio/*' })
 if ($LASTEXITCODE -ne 0 -or -not $speech.Count) { throw 'grid-app --speech-files failed' }
+# Phones have no career (its garage, first race and the manager's greetings) and no
+# Touge, derby or Le Mans events; the drift lines go with the drift bundle only.
+$never = @('00_garage', '02_intro_race', '12_touge', '14_dderby', '15_Lemans', 'Names_Player/man')
+if ($Event -ne 'drift-nurburgring') { $never += '13_drift' }
+$speech = @($speech | Where-Object { $_ -notmatch "^audio/speech/[^/]+/($($never -join '|'))/" })
 $speechKeys = @{}
 $speech | ForEach-Object { $speechKeys[$_.ToLowerInvariant()] = $true }
 $read = @($read | Where-Object { -not $speechKeys.ContainsKey($_.ToLowerInvariant()) })

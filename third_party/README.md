@@ -188,6 +188,13 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
     otherwise re-apply it and check that no render system inside a camera schedule pushes to
     `PendingCommandBuffers` directly (such a buffer would jump ahead of the view's commands).
 
+### Drawing part of a binned phase
+
+`bevy_render/src/render_phase/mod.rs` adds `BinnedRenderPhase::render_where`. It draws only the
+meshes whose batch set key passes a filter, with the batches the phase already prepared.
+`render` calls it with a filter that keeps everything. The crowd pass (`crowd_pairs.rs`) uses it
+to draw the spectators alone. Reapply it when upgrading Bevy.
+
 ### Scalar storage in a bindless slab (G496)
 
 `bevy_render/src/render_resource/bindless.rs` adds `SharedBuffer`. Like `Buffer`, the material
@@ -213,6 +220,12 @@ the occlusion path is active. On upgrade, recheck the empty-write behavior of
 remaining gap at the eight-write cap. The direct path owns the complete CPU data
 and still needs a full upload after allocation. Run the range tests and the ignored
 Metal readback in `crates/grid-app/tests/metal_upload_ranges.rs` after changes.
+
+### Names of render pass spans (row 791)
+
+In `bevy_render/src/diagnostic/mod.rs`, `PassSpanGuard::end` frees the span's name before it forgets the
+guard. Upstream (0.19.1, and its main branch on 27 December 2026) leaks every name that is not a constant.
+Test: `crates/grid-app/tests/pass_name.rs`.
 
 ## wgpu-core 29.0.4
 
@@ -308,6 +321,29 @@ Metal readback in `crates/grid-app/tests/metal_upload_ranges.rs` after changes.
     memory. Each load needs many large encoders at once, and the front end keeps one device for all
     races, so the driver's share of the heap grew from race to race. The next frame makes the few
     encoders it needs again.
+- Render-thread pools (F1964, each on by default with its own switch):
+  - Pass command vectors (`GRID_WGPU_PASS_VEC_POOL=0` turns it off): `src/command/mod.rs`
+    `PassCommandPool` on the device (`src/device/resource.rs` `pass_commands`, lock rank
+    `DEVICE_PASS_COMMANDS`). `RenderPass::new` and `ComputePass::new` take an emptied command and
+    dynamic-offset vector from it; `encode_render_pass` and `encode_compute_pass` give theirs back
+    after the encode loop. At most 256 pairs per pass kind; a vector past 65536 commands is freed.
+  - Command encoder trackers (`GRID_WGPU_ENCODER_TRACKER_POOL=0`, also off with the row 452 pool):
+    `src/track/mod.rs` `Tracker::new_encoder` and `recycle_encoder`. Command encoders
+    (`src/command/mod.rs`) and the queue's pending writes (`src/device/queue.rs`) take their buffer
+    and texture trackers from the row 452 pool; `EncoderInFlight::release` (called from
+    `LifetimeTracker::triage_submissions` in `src/device/life.rs` instead of a plain drop) returns
+    them once the GPU has finished the submission. Ported from gfx-rs/wgpu pull request #10862
+    "Reuse command buffer and pass trackers" by VitaminCpp (open, head 680451ed, MIT or Apache-2.0),
+    adapted to the existing row 452 pool instead of upstream's new `TrackerPool`.
+  - Surface texture usage scope of `Queue::submit` (`GRID_WGPU_SUBMIT_SCOPE_REUSE=0`):
+    `src/device/resource.rs` `CommandIndices::surface_scope`. `submit` takes it under the
+    command-index write lock it already holds, clears it between command buffers instead of
+    building a new one, and empties it (dropping its textures) before putting it back.
+  - Why: a perf profile of the render thread on Milan at 1080p (F1951) spent about a
+    fifth of `render_system` in heap traffic, mostly vectors that every pass and every submit grew
+    from empty again and freed: pass commands for `set_bind_group`, `set_pipeline`, draws and
+    dispatches, and `TextureUsageScope::set_size` sized to the device's highest texture index.
+    No wgpu release up to 31.0.1 changes either path.
 - Upgrading wgpu: drop the patch if upstream stops re-merging and re-registering a bind group already
   used in the pass; otherwise copy the new release here and re-apply the marked changes
   (`grep -rn "DRIG patch" third_party/wgpu-core`). After any change here, the coordinator refreshes
@@ -325,6 +361,9 @@ Metal readback in `crates/grid-app/tests/metal_upload_ranges.rs` after changes.
   `crates/bevy_pbr` (`.cargo_vcs_info.json`). Licence: MIT or Apache-2.0 (`LICENSE-MIT`,
   `LICENSE-APACHE`).
 - Copied unchanged from the registry source, then patched (designed in F874, landed in F893):
+  - `src/pbr_material.rs`: `StandardMaterialKey::DISPLAY_SIGNAL` (bit 0x800000), set by a negative
+    `emissive_exposure_weight`, pushes the shader def `DRIG_DISPLAY_SIGNAL`. The app's car lamps use it
+    (`lamp_signals/display.rs`), so no other material compiles their code (row 743).
   - `src/render/drig_bind_group_cache.rs` (new): `BindGroupCache`, keyed on the layout and, per
     entry, the binding index and a clone of the bound buffer (with offset and size), sampler or
     texture view. A clone keeps its resource alive, so a reallocated buffer, another range or a new
@@ -380,6 +419,16 @@ Metal readback in `crates/grid-app/tests/metal_upload_ranges.rs` after changes.
     `changed` may differ, which nothing reads). Summed thread time 1.3-1.8 ms to 0.04-0.20 ms a
     frame, PostUpdate 0.17-0.29 ms shorter (docs/PERFORMANCE.md). `GRID_SPEC_CHECK_PAR=1`
     restores the parallel walk for A/B timing and image checks.
+  - `src/material.rs` (row 758, F1874): `check_entities_needing_specialization`
+    looks up the mesh of every entity (`AssetChanged<Mesh3d>`) only in frames with an added mesh.
+    For modified meshes `mark_3d_meshes_as_changed_if_their_assets_changed`, which runs before it,
+    has already marked the `Mesh3d` components. It also marks the meshes of changed materials, from
+    the entities it found, instead of a second walk per material type in
+    `mark_meshes_as_changed_if_their_materials_changed`. Test
+    `material_checks_find_what_bevys_filter_finds` in `crates/grid-app/src/main_systems.rs`.
+    `GRID_SPEC_CHECK=0` restores both. Since 27 December 2026 it compares the change ticks of
+    whole table columns (`drig_changed_rows`) and asks for changed material assets only in frames
+    with such an event; the same test compares it with Bevy's filter.
   - `src/material.rs` (row 462, F1735): `get_mesh_instance_world_from_local`
     reads the input uniform with a bounds check and `get_unchecked` instead of upstream's `get`,
     which scans the whole free-index list on every call. The index comes from the entity's live
@@ -441,6 +490,16 @@ and `bind_group_layout_entries`.
 Bind slot zero as one buffer even when other arrays require padding. On upgrade run the
 `grid-app` test `shared_buffer` with `--ignored` on a GPU and check both mapped paths in a race.
 
+### Freed slots of extended materials
+
+`bevy_pbr/src/material_bind_groups.rs`, `get_bindless_index_table`: upstream 0.19.1 compares the
+wrong way round in its binary search. An extended material has two index tables, so freeing one
+never found the table of its base and left the base's data slot and its texture and sampler
+references behind on every change. The fix is upstream's own, by ssbr
+(<https://github.com/bevyengine/bevy/pull/25848>, MIT or Apache-2.0, merged after 0.19.1); only
+the comment is ours. `crates/grid-app/tests/shared_buffer.rs` covers it (GPU, prepush's full
+tier). On upgrade drop the patch once the release contains that pull request.
+
 ### Pre-upscale lighting and cockpit visibility
 
 In `bevy_pbr`, `render/clustered_forward.wgsl` selects light tiles using
@@ -452,6 +511,58 @@ and `ssr/{ssr,raymarch}.wgsl` use the main-pass helpers in
 the rendered region of depth and colour textures. On upgrade, check the
 [scaled and native window cases](../docs/GRAPHICS_DLSS_QUALITY.md#pre-upscale-lighting-and-coverage-checks)
 before dropping any of these changes.
+
+### Scenes without local lights (issue 102)
+
+Two changes for weak tile GPUs (Mali-G68 in issue 102), with a reference switch in grid-app:
+
+- `bevy_pbr/src/render/pbr_functions.wgsl` wraps the clustered point and spot loops of
+  `apply_pbr_lighting` in `#ifndef NO_CLUSTERED_LIGHTS`. The comment lines `// Point lights
+  (direct)`, `// Spot lights (direct)` and `// directional lights (direct)` stay outside the
+  guards, because grid-app's night lights and source projector patch the file at those anchors
+  and pin its SHA-256 (`night_lights.rs`, `source_projector.rs`).
+- `bevy_pbr/src/render/mesh.rs`: the view key bit `NO_CLUSTERED_LIGHTS` (1 << 51, a free bit
+  between the DRIG bits and `BaseMeshPipelineKey`; a const assertion checks the overlap) and the
+  render-world resource `ClusteredLightsUnused`. grid-app (`light_clusters.rs`) decides it only
+  while the loading cover or the pipeline warm-up runs, so a light that appears during a race never
+  causes new pipelines; such a light logs `clustered_lights event=missed` and stays unlit until the
+  next cover. `GRID_CLUSTERED_LIGHTS=keep` keeps the loops.
+
+On upgrade, re-apply the guards with the anchors unchanged, update both pinned hashes, and check that
+bit 51 is still free in `MeshPipelineKey`.
+
+### The sky inside the opaque pass (issue 102)
+
+- `bevy_core_pipeline/src/core_3d/main_opaque_pass_3d_node.rs`: the optional resource
+  `MainOpaquePassTail` draws after the skybox inside the opaque pass. grid-app's sky (`sky/main_pass.rs`)
+  can use it instead of its own load/store pass before the transmissive pass, but only with
+  `GRID_SKY_OWN_PASS=0` for now: the opaque-pass path washed out the clouds (backlog row
+  806). Without the resource the node is unchanged.
+
+### The road's single sun-shadow fetch (issue 102)
+
+- `bevy_pbr/src/render/pbr_functions.wgsl`, behind the shader def `GRID_SUN_SHADOW_GIVEN`: two private
+  variables (`grid_sun_shadow_light`, `grid_sun_shadow`) and, in `apply_pbr_lighting`'s directional loop,
+  `shadow = select(1.0, grid_sun_shadow, i == grid_sun_shadow_light)` instead of
+  `fetch_directional_shadow`. grid-app's road shader (`track_surface.wgsl`) fetches the sun's shadow once
+  and sets them, so the loop has no fetch site of its own (Mali: registers and spills). Only the road
+  pipeline sets the def; every other material is unchanged.
+- Valid for scenes with a single shadow-mapped directional light; grid-app logs
+  `track_surface event=second_shadowed_light` if a second one appears. `GRID_ROAD_SHADOW_EACH=1` turns it off.
+- The anchors that `night_lights.rs`, `source_projector.rs` and `lamp_signals/display.rs` patch are unchanged;
+  the pinned SHA-256 in the first two follows the file.
+
+### A material's own colour of the sun (row 696)
+
+- `bevy_pbr/src/render/pbr_functions.wgsl`: the directional loop of `apply_pbr_lighting` multiplies each
+  light's part by the material's `attenuation_color`, a stock field that is white by default and that Bevy
+  reads only for transmission.
+- `src/pbr_material.rs`: `StandardMaterialKey::SUN_TINT` (bit 0x1000000), set by a colour other than white,
+  pushes the shader def `DRIG_SUN_TINT`, without which the multiplication is not compiled. In every lit
+  shader it would cost registers: in a Mali model the road's program became 27 % longer.
+- grid-app sets the colour for the metal and the inner parts of the cars' bodies where the reflection layer
+  is not drawn (`car_baked_shading::SunTint`); every other material keeps its program and its picture. The
+  SHA-256 of `pbr_functions.wgsl` is pinned in `night_lights.rs` and `source_projector.rs`.
 
 ## wgpu-hal 29.0.4 and bevy_core_pipeline 0.19.1 (Vulkan pre-rotation, F927)
 
@@ -511,6 +622,24 @@ before dropping any of these changes.
   `SurfaceError::Timeout` in both cases. Treating `VK_TIMEOUT` as an unexpected
   device error instead invokes the device-lost callback. Real driver errors
   still use the usual mapping. Recheck both waits when updating wgpu.
+
+### wgpu-hal: the Vulkan driver's fault report (backlog row 341)
+
+- `wgpu-hal/src/vulkan/adapter.rs`: `VK_EXT_device_fault` is switched on where the driver offers it
+  (not on Android). `device.rs`: `Device::fault_reader()`. `mod.rs`: `FaultReader::read()` calls
+  `vkGetDeviceFaultInfoEXT` and returns its description, addresses and vendor codes as lines.
+- grid-app reads it in the device-lost callback (`gpu_dred.rs`, `gpu_loss.rs`).
+- Test: `a_vulkan_device_can_report_its_fault` (grid-app); a real loss is not provoked.
+
+### wgpu-hal: read-only depth is not stored (backlog row 463)
+
+- `wgpu-hal/src/vulkan/device.rs`, `make_render_pass`: a depth attachment in the read-only layout gets
+  `VK_ATTACHMENT_STORE_OP_NONE` instead of `STORE`. `STORE` counts as a write even there, so a pass
+  that also samples its depth raced with it (Vulkan synchronisation validation: `SYNC-HAZARD-WRITE-AFTER-READ`,
+  first in the reduced tyre smoke). `adapter.rs`, `mod.rs`: `PrivateCapabilities::store_op_none`, true from
+  Vulkan 1.3 on, never on Android (not checked there).
+- Checked on an RTX 4000 SFF Ada (driver 620.73.04) with a small program: depth written, then read-only
+  and sampled, then sampled again. Stock: 3 hazards a frame; patched: none; the depth values are kept in both.
 
 ### wgpu-hal: a removed DX12 device is lost (backlog row 198)
 

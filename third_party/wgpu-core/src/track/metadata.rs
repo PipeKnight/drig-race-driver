@@ -199,6 +199,37 @@ pub(super) fn full_scope_clear() -> bool {
     false
 }
 
+/// DRIG patch (F1964): whether command encoders and the queue's pending
+/// writes take their buffer and texture trackers from the compute pass pool
+/// and return them when their submission is done (after gfx-rs/wgpu PR
+/// #10862). Off with `GRID_WGPU_ENCODER_TRACKER_POOL=0` and whenever the
+/// compute pass pool is off.
+pub(super) fn encoder_tracker_pool() -> bool {
+    #[cfg(feature = "std")]
+    {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| {
+            compute_tracker_pool()
+                && !std::env::var_os("GRID_WGPU_ENCODER_TRACKER_POOL").is_some_and(|v| v == "0")
+        })
+    }
+    #[cfg(not(feature = "std"))]
+    false
+}
+
+/// DRIG patch (F1964): whether `Queue::submit` keeps its surface texture
+/// usage scope between submits instead of building and sizing a new one
+/// (`GRID_WGPU_SUBMIT_SCOPE_REUSE=0` builds a new one every time).
+pub(crate) fn submit_scope_reuse() -> bool {
+    #[cfg(feature = "std")]
+    {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| !std::env::var_os("GRID_WGPU_SUBMIT_SCOPE_REUSE").is_some_and(|v| v == "0"))
+    }
+    #[cfg(not(feature = "std"))]
+    false
+}
+
 /// DRIG patch (row 452): whether compute passes reuse pooled intermediate
 /// buffer and texture trackers. Off with `GRID_WGPU_COMPUTE_TRACKER_POOL=0`
 /// and whenever `GRID_WGPU_FULL_SCOPE_CLEAR=1` (that clear shortens the

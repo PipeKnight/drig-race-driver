@@ -1,6 +1,6 @@
 //! Audio thread receives coherent, read-only presentation telemetry.
 use bevy::{
-    audio::{AddAudioSource, ChannelCount, SampleRate, Source},
+    audio::AddAudioSource,
     prelude::*,
 };
 use grid_tools::{
@@ -11,7 +11,7 @@ use grid_tools::{
     engine_audio_whine::{self, Whine},
     mech_audio,
 };
-use super::stereo::{Pan, Rate, Stereo};
+use super::stereo::{Pan, Rate, Spread};
 use super::voice_pool::{self, Kind, VoicePool};
 use std::{
     sync::{
@@ -50,8 +50,8 @@ pub(crate) struct EngineSound {
     /// Each car's gear whine while a replay is shown, run once per crossed
     /// replay tick on its replayed words (`replay::ReplayedWords`).
     replay_whines: Vec<CarWhine>,
-    /// The player's voice's channel gains: EngineBay and Exhaust heard by the Car listener.
-    pan: Pan,
+    /// The channel gains of the player's emitters ([`Places`]), heard by the Car listener.
+    pans: Places,
     /// The player's engine voices in the shared voice pool.
     pool: Arc<PoolLink>,
 }
@@ -74,7 +74,7 @@ impl EngineSound {
             muted: false,
             replay_db: 0.,
             replay_whines: Vec::new(),
-            pan: Pan::centre(),
+            pans: centred(),
             pool: PoolLink::new(),
         }
     }
@@ -159,7 +159,7 @@ pub(crate) struct OpponentEngine {
     mech: MechBus,
     model: usize,
     /// Heard from the camera (the AI group's listener, 433AA0).
-    pan: Pan,
+    pans: Places,
     /// Its Doppler factor from the camera (Doppler property 1 for AI cars, 0x42EEDB).
     doppler: Rate,
     /// This car's own decoder failure: its mixer stays silent until the
@@ -202,13 +202,28 @@ pub(crate) fn bus_levels(
     })
 }
 
+/// The pans of a car's GearBox, Exhaust, EngineBay and Cockpit (`mech_audio`'s emitter indices).
+type Places = [Pan; 4];
+fn centred() -> Places {
+    std::array::from_fn(|_| Pan::centre())
+}
+/// Sets a car's pans from its emitters' gains. The original gives OpenAL every voice at its own
+/// emitter. In stereo they all keep the mix of engine and exhaust by level (`mixed`), the sound the
+/// owner accepted; elsewhere each has its own place.
+fn place(pans: &Places, gains: [super::voice_out::Gains; 4], mixed: impl FnOnce() -> super::voice_out::Gains) {
+    let mixed = (super::voice_out::layout() == grid_tools::speaker_pan::Layout::Stereo).then(mixed);
+    for (pan, gains) in pans.iter().zip(gains) {
+        pan.set(mixed.unwrap_or(gains));
+    }
+}
+
 #[derive(Asset, TypePath)]
 pub(crate) struct EngineSource {
     bank: Arc<EngineBank>,
     mailbox: Mailbox,
     bus: Arc<AtomicU64>,
     failure: Arc<AtomicU32>,
-    pan: Pan,
+    pans: Places,
     /// The car's Doppler factor; `None` for the player's car, whose engine voices have
     /// Doppler 0 outside the detached cameras (0x42EEDB), which the port does not have.
     doppler: Option<Rate>,
@@ -272,8 +287,9 @@ pub(crate) struct Decoder {
     reported_clips: u64,
 }
 impl Iterator for Decoder {
-    type Item = f32;
-    fn next(&mut self) -> Option<f32> {
+    /// Each emitter's sample ([`Places`]).
+    type Item = [f32; 4];
+    fn next(&mut self) -> Option<[f32; 4]> {
         // RPM and throttle advance one vehicle tick per 16 ms block, so a
         // slow frame's ticks are not collapsed into one step; audibility and
         // the reset generation follow the newest control within 64 samples.
@@ -307,7 +323,7 @@ impl Iterator for Decoder {
             }
             // Its own Treble plus the Main filter group's (0x43E200): GAINHF values multiply.
             let group = super::voice_out::group_gain_hf(super::voice_out::FilterGroup::Main);
-            self.mixer.treble.set(f32::from_bits(self.treble.load(Ordering::Relaxed)) * group, RATE as f32);
+            self.mixer.set_treble(f32::from_bits(self.treble.load(Ordering::Relaxed)) * group, RATE as f32);
             if ListenerTrace::enabled() && self.count.is_multiple_of(5 * RATE as usize) {
                 let clipped = self.mixer.diagnostics.clipped_samples;
                 if clipped > self.reported_clips {
@@ -321,7 +337,7 @@ impl Iterator for Decoder {
             }
         }
         self.count = self.count.wrapping_add(1);
-        let value = self.mixer.sample(self.control);
+        let value = self.mixer.places(self.control);
         if let Some(error) = self.mixer.failure
             && !self.reported_failure
         {
@@ -348,7 +364,7 @@ impl Decoder {
 /// its decoder, a control push per vehicle tick, and its group levels.
 #[cfg(test)]
 pub(crate) struct TestVoice {
-    pub(crate) decoder: Stereo<Decoder>,
+    pub(crate) decoder: Spread<Decoder, 4>,
     mailbox: Mailbox,
     bus: Arc<AtomicU64>,
 }
@@ -360,7 +376,7 @@ impl TestVoice {
             mailbox: mailbox(),
             bus: Arc::new(AtomicU64::new(pack_bus([f32::NEG_INFINITY; 2]))),
             failure: Arc::new(AtomicU32::new(0)),
-            pan,
+            pans: std::array::from_fn(|_| pan.clone()),
             doppler: None,
             mech: None,
             player: false,
@@ -384,23 +400,9 @@ impl EngineSound {
         unpack_bus(self.bus.load(Ordering::Relaxed))
     }
 }
-impl Source for Decoder {
-    fn current_span_len(&self) -> Option<usize> {
-        None
-    }
-    fn channels(&self) -> ChannelCount {
-        ChannelCount::new(1).unwrap()
-    }
-    fn sample_rate(&self) -> SampleRate {
-        SampleRate::new(RATE).unwrap()
-    }
-    fn total_duration(&self) -> Option<Duration> {
-        None
-    }
-}
 impl Decodable for EngineSource {
-    type Decoder = Stereo<Decoder>;
-    fn decoder(&self) -> Stereo<Decoder> {
+    type Decoder = Spread<Decoder, 4>;
+    fn decoder(&self) -> Spread<Decoder, 4> {
         let decoder = Decoder {
                 mixer: {
                     let mut mixer = Mixer::new(self.bank.clone());
@@ -424,8 +426,8 @@ impl Decodable for EngineSource {
                 reported_clips: 0,
             };
         match &self.doppler {
-            Some(doppler) => Stereo::with_doppler(decoder, self.pan.clone(), RATE, doppler.clone()),
-            None => Stereo::new(decoder, self.pan.clone(), RATE),
+            Some(doppler) => Spread::with_doppler(decoder, self.pans.clone(), RATE, doppler.clone()),
+            None => Spread::new(decoder, self.pans.clone(), RATE),
         }
     }
 }
@@ -688,7 +690,7 @@ fn start(
             mailbox: sound.mailbox.clone(),
             bus: sound.bus.clone(),
             failure: sound.failure.clone(),
-            pan: sound.pan.clone(),
+            pans: sound.pans.clone(),
             doppler: None,
             mech: Some(sound.mech.clone()),
             player: true,
@@ -714,7 +716,7 @@ fn start(
         let Some(bank) = sound.banks[model].clone() else {
             continue;
         };
-        let pan = Pan::centre();
+        let pans = centred();
         let doppler = Rate::unit();
         let failure = Arc::new(AtomicU32::new(0));
         let treble = unfiltered();
@@ -727,7 +729,7 @@ fn start(
             mailbox: mailbox.clone(),
             bus: bus.clone(),
             failure: failure.clone(),
-            pan: pan.clone(),
+            pans: pans.clone(),
             doppler: Some(doppler.clone()),
             player: false,
             detune: grid_tools::engine_audio_continuous::ai_detune(car),
@@ -746,7 +748,7 @@ fn start(
                 bus,
                 mech,
                 model,
-                pan,
+                pans,
                 doppler,
                 failure,
                 treble,
@@ -783,6 +785,10 @@ impl Listening<'_, '_> {
     /// Effects Volume as a group trim in dB (4124A0), not a linear gain.
     pub(crate) fn trim(&self) -> f32 {
         audio_mix::slider_db(self.menu.as_ref().map_or(1., |m| m.values.gain()))
+    }
+    /// `[sound] extra_damage` (`grid_tools::extra_damage_audio`).
+    pub(crate) fn extra_damage(&self) -> bool {
+        self.menu.as_ref().is_none_or(|m| m.values.extra_damage)
     }
     /// The race is frozen (`drive_tick::race_frozen`): the player finished a
     /// single-car event, or every car finished or is out, a wreck or Retire
@@ -949,17 +955,15 @@ fn update(
     if sound.bank.is_some() {
         sound.pool.hold(&mut voices, 0, grid_tools::voice_pool::IMPORTANT, [audio_mix::ENGINE, audio_mix::EXHAUST]);
     }
-    // One voice mixes both emitters: its pan leans to the louder [I: OpenAL pans the two
-    // groups' sources apart; the mechanical one-shots in the voice share this pan].
-    let player_gains = emitters[0].map(|e| car_ear.gains(player.transform_point3(Vec3::from_array(e))));
-    sound
-        .pan
-        .set(grid_tools::speaker_pan::power_mix(&player_gains, &player_db).unwrap_or_else(super::voice_out::centre));
-    sound.pan.locate(0, 0., ENGINE_DISTANCE.1);
+    let (gearbox, cockpit) = sound.bank.as_ref().map_or(([0., 0., 4.], [0.; 3]), |b| (b.gearbox, b.cockpit));
+    let gains = [gearbox, emitters[0][1], emitters[0][0], cockpit].map(|e| car_ear.gains(player.transform_point3(Vec3::from_array(e))));
+    place(&sound.pans, gains, || {
+        grid_tools::speaker_pan::power_mix(&[gains[2], gains[1]], &player_db).unwrap_or_else(super::voice_out::centre)
+    });
+    sound.pans[0].locate(0, 0., ENGINE_DISTANCE.1);
     // The player's clunk (Gearbox), backfire (Exhaust), turbo loops (Turbo),
     // turbo dump and pip (Engine) and handbrake (Other Mech) at the GearBox,
     // Exhaust, EngineBay and Cockpit emitters.
-    let (gearbox, cockpit) = sound.bank.as_ref().map_or(([0., 0., 4.], [0.; 3]), |b| (b.gearbox, b.cockpit));
     let group = |g: usize| table.map_or(f32::NEG_INFINITY, |t| modes.group_db(t, camera, g, trim));
     let levels = mech_audio::Levels {
         group_db: [audio_mix::GEARBOX, audio_mix::EXHAUST, audio_mix::TURBO, audio_mix::ENGINE, audio_mix::OTHER_MECH]
@@ -1007,7 +1011,6 @@ fn update(
             let car = &opponents.multi.cars[engine.car];
             let pose = shown_pose(engine.car, car.pose());
             let at = Vec3::new(pose[12], pose[13], pose[14]);
-            engine.pan.set(listening.heard(ear, at));
             listening.note("opponent", ear, at, at.distance(ear));
             // Its engine voices carry the car's rigid-body velocity (0x42EF1B); the camera
             // listener moves with the camera (0x43F570).
@@ -1031,11 +1034,14 @@ fn update(
             let distances = distances(at, engine.model, ear);
             // The voice rows carry the nearer emitter's distance: the one `bus_levels` culls on
             // (A23B70 per source), up to 4 m short of the car's centre.
-            engine.pan.locate(engine.car as i32, distances[0].min(distances[1]), ENGINE_DISTANCE.1);
+            engine.pans[0].locate(engine.car as i32, distances[0].min(distances[1]), ENGINE_DISTANCE.1);
             // Its backfire and whine: the AI group (4223D0: 0x11 for all of an
             // opponent's groups) at its GearBox, Exhaust and EngineBay.
             let (gearbox, cockpit) =
                 sound.banks[engine.model].as_ref().map_or(([0., 0., 4.], [0.; 3]), |b| (b.gearbox, b.cockpit));
+            let [bay, exhaust] = emitters[engine.model];
+            let gains = [gearbox, exhaust, bay, cockpit].map(|e| listening.heard(ear, at.transform_point3(Vec3::from_array(e))));
+            place(&engine.pans, gains, || listening.heard(ear, at.w_axis.truncate()));
             let ai = table.map_or(f32::NEG_INFINITY, |t| modes.group_db(t, camera, audio_mix::AI, trim));
             let levels = mech_audio::Levels {
                 group_db: [ai; 5],
@@ -1412,7 +1418,7 @@ mod tests {
                 mailbox: mailbox.clone(),
                 bus: Arc::new(AtomicU64::new(pack_bus(CHASE_BUS_DB))),
                 failure: Arc::new(AtomicU32::new(0)),
-                pan: Pan::centre(),
+                pans: centred(),
                 doppler: None,
                 mech: None,
                 player: true,
@@ -1445,7 +1451,7 @@ mod tests {
         }).unwrap().join().unwrap();
     }
     /// Row 71: an opponent's engine heard through its Doppler factor. The Lacetti's mono mix at
-    /// a steady 50 % RPM, played through `Stereo::with_doppler` once still and once approaching
+    /// a steady 50 % RPM, played through `Spread::with_doppler` once still and once approaching
     /// the camera at 30 m/s from 50 m ahead: the fundamental period (autocorrelation peak) of
     /// the output shortens by f = 343/(343 − 30·50/50.01).
     #[test]
@@ -1459,7 +1465,7 @@ mod tests {
                 mailbox: mailbox(),
                 bus: Arc::new(AtomicU64::new(pack_bus([0.; 2]))),
                 failure: Arc::new(AtomicU32::new(0)),
-                pan: Pan::centre(),
+                pans: centred(),
                 doppler: None,
                 mech: None,
                 player: false,
@@ -1474,7 +1480,7 @@ mod tests {
                     if frame % grid_tools::engine_audio_continuous::BLOCK == 0 {
                         push(&source.mailbox, control);
                     }
-                    engine.next().unwrap()
+                    engine.next().unwrap().iter().sum()
                 })
                 .collect();
             // The fundamental period in samples of the second after the start-up second: the
@@ -1495,7 +1501,7 @@ mod tests {
             let heard = |factor: f32| -> Vec<f32> {
                 let rate = Rate::unit();
                 rate.set(factor);
-                let mut s = Stereo::with_doppler(mono.clone().into_iter(), Pan::centre(), RATE, rate);
+                let mut s = Spread::with_doppler(mono.clone().into_iter().map(|v| [v]), [Pan::centre()], RATE, rate);
                 std::iter::from_fn(|| {
                     let left = s.next()?;
                     s.next();
@@ -1603,7 +1609,7 @@ mod tests {
             let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
             let root = std::path::Path::new(&root);
             let bank = EngineBank::lacetti(root).unwrap();
-            let mut decoder = EngineSource { bank: bank.clone(), mailbox: mailbox(), bus: Arc::new(AtomicU64::new(pack_bus(CHASE_BUS_DB))), failure: Arc::new(AtomicU32::new(0)), pan: Pan::centre(), doppler: None, mech: None, player: true, detune: 0., treble: unfiltered(), pool: PoolLink::new() }.decoder().inner;
+            let mut decoder = EngineSource { bank: bank.clone(), mailbox: mailbox(), bus: Arc::new(AtomicU64::new(pack_bus(CHASE_BUS_DB))), failure: Arc::new(AtomicU32::new(0)), pans: centred(), doppler: None, mech: None, player: true, detune: 0., treble: unfiltered(), pool: PoolLink::new() }.decoder().inner;
             let sound = EngineSound::new(bank);
             decoder.mailbox = sound.mailbox.clone();
             decoder.bus = sound.bus.clone();
@@ -1617,12 +1623,12 @@ mod tests {
             let press = |app: &mut App,key| {let mut input=app.world_mut().resource_mut::<ButtonInput<KeyCode>>();input.reset_all();input.press(key);};
             press(&mut app,KeyCode::ArrowUp);app.update();
             assert!(control(&app).audible);assert_eq!(control(&app).throttle,1.);
-            assert!(decoder.by_ref().take(2400).any(|s|s.abs()>0.01));
+            assert!(decoder.by_ref().take(2400).any(|s|s.iter().sum::<f32>().abs()>0.01));
             press(&mut app,KeyCode::KeyP);app.update();
             assert!(!control(&app).audible);
             assert_eq!(app.world().resource::<crate::Driving>().runtime.ticks,1);
             for _ in 0..600 {decoder.next();}
-            assert!(decoder.by_ref().take(1000).all(|s|s==0.));
+            assert!(decoder.by_ref().take(1000).all(|s|s==[0.;4]));
             press(&mut app,KeyCode::KeyM);app.update();
             assert!(app.world().resource::<EngineSound>().muted);
             press(&mut app,KeyCode::KeyR);app.update();

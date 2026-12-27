@@ -58,8 +58,7 @@ impl Prepared {
             }
             for point in &group.placements {
                 let position = Vec3::from_array(point.position);
-                let [x, z] = point.orientation_pair;
-                let yaw = Quat::from_rotation_y((-z).atan2(x));
+                let yaw = super::facing(point.orientation_pair);
                 let body = Transform::from_translation(position + yaw * bank.foot_offset)
                     .with_rotation(yaw);
                 if !body.to_matrix().is_finite() {
@@ -199,7 +198,7 @@ impl Prepared {
         &self,
         installed: &Installed,
         index: usize,
-        choice: flag_phase::Pose,
+        (choice, look): (flag_phase::Pose, Option<crate::crowd_pose::Look>),
         meshes: &mut Assets<Mesh>,
         stream: Option<&crate::mesh_stream::MeshStream>,
     ) -> Option<Sample> {
@@ -222,7 +221,11 @@ impl Prepared {
             scale: from.scale.lerp(to.scale, w),
         };
         let rod = self.rods.pose(group.role, hand.to_matrix().to_cols_array()).ok()?;
-        near::publish_blend(meshes, &installed.meshes[index], &a.body, &b.body, w, stream);
+        let mesh = &installed.meshes[index];
+        match look.and_then(|look| self.bank.looking(a, b, w, look)) {
+            Some(frame) => near::publish_frame(meshes, mesh, frame, stream),
+            None => near::publish_blend(meshes, mesh, &a.body, &b.body, w, stream),
+        }
         Some(Sample { phase: choice.phase, rod })
     }
 

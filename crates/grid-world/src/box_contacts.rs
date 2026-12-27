@@ -265,12 +265,21 @@ pub(crate) fn points_witness(
     direction: &mut V,
 ) -> Result<Touch, Error> {
     // B7F740: the shape in the mesh's frame; the directions already are.
-    let corners: Vec<V> = points.iter().map(|&c| to_frame(&matrix, c)).collect();
+    let (mut few, mut many) = ([[0.; 4]; 8], Vec::new());
+    let corners: &[V] = if let Some(few) = few.get_mut(..points.len()) {
+        for (corner, &c) in few.iter_mut().zip(points) {
+            *corner = to_frame(&matrix, c);
+        }
+        few
+    } else {
+        many.extend(points.iter().map(|&c| to_frame(&matrix, c)));
+        &many
+    };
     let axes = [0, 1, 2].map(|k| to_frame(&matrix, frame[k]));
     let local = context.contact_points(
         mesh,
         IDENTITY,
-        &corners,
+        corners,
         margin,
         Extra::Axes(axes),
         to_frame(&matrix, cold_start(*direction)),

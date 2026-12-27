@@ -164,6 +164,27 @@ materials receive no projector. Check the main view and a second view in
 the same frame before accepting that change. See the
 [clock and view checks](../log/F1504.md).
 
+### Trees and people (row 373)
+
+- [D] Whenever `sat(F) > 0` changes, 0x73B890 calls OrganismPlugin 0x750950 (the crowd) and TreesPlugin
+  0x954A80. They rebind every instance between two shader slots. The night slot holds the program's twin
+  that reads the lighting mask: `crowd_rd4S` and `crowd_rd4_nocullS` for people (created in 0x75CE70, the
+  only two `S` groups in the shader pack), `tree_*_shadowed` for trees (named in 0x970E0A to 0x9702BA).
+  Trees also re-read their wind parameters from the new slot.
+- [D] `crowd_shadowed.cg.fp` differs from `crowd.cg.fp` in two terms. The sun's factor comes from the mask's
+  R in place of the person's stored shade, and the mask's GBA is added to the light before the albedo.
+  With NightLights the mask is `(1, L.rgb)`, so at night nobody is shaded and everyone takes the lamps' light.
+  The tree twins do the same.
+- [D] The switch covers the 3D bodies only. The distant cards use `crowd_billboard.fx`, which has no `S` twin
+  and no mask input, so they get no lamps and keep their stored shade. [O] A full-size capture of the
+  original at Haruna shows it: some way down the road the people turn dark beside a barrier that is still lit.
+- Port: trees use the shared PBR loop and always had the lamps. `crowd_preview.wgsl` returned before that
+  loop, so people stayed dark in the beams; `crowd_night` now adds the light to the bodies with the common
+  projector (`night_lights_vehicle.wgsl`), and leaves the cards out as the original does. It asks the view's
+  `projected_light_unit` in every frame, so a jump in a replay from night to day needs no switch. The lookup
+  is compiled on night routes only.
+- The original's mask takes the normal from the depth buffer; the port uses the body's own normal.
+
 ### Open
 - night sun shadow (rows 237, 372) [D] (F1440). The mask selector 0x62E0F0 takes the NightLights
   branch when pass +0x53 is set, the pass holds the NightLights plugin (+0xA4) and NightLights
@@ -177,9 +198,6 @@ the same frame before accepting that change. See the
   released port still draws sun shadows at night. A patch for forced night routes (spawn the sun without shadow
   maps) is kept outside the repository; timeline routes need a run-time switch (row 372), since
   toggling `shadow_maps_enabled` at run time panics in Bevy 0.19.1;
-- 0x73B890 also calls OrganismPlugin 0x750950 and TreesPlugin 0x954A80 whenever `sat(F) > 0` changes.
-  They rebind the instances' materials between a day and a night shader slot; trees also re-read
-  their wind parameters (row 373) [D];
 - cookie orientation and the brightness unit are checked visually only (see the log entry);
 - F781 put the night presets' sun and ambient at their authored level and made Le Mans follow the
   timeline's lighting in static and driving scenes (docs/TRACK_ENVIRONMENT.md §3.2), so the beams now

@@ -120,6 +120,7 @@ offers the livery designer.
 ### 2.2 Arc 2: the own team
 
 - Own-team events are entered with an owned car from the event's `event_vehicle` list.
+- Offer races driven while the team exists count for the season; the offer that founds it does not (§16).
 - [I] A regional tier opens when the region's rank reaches the tier's rank, the International tier at
   overall rank 3 (the port's rule). §14.1 traces the original: tiers open by granted per-region
   licences, not the live rank; 0x6766B0 and 0x675F40 are not availability code.
@@ -148,7 +149,7 @@ A season is not a calendar.
 
 - End of season (0x4DBB20, 0x656760):
   - the leaderboard's season fields are cleared;
-  - the three driver-offer slots are regenerated;
+  - each of the three driver-offer slots moves on by one (0x651920) [V, §16];
   - the season is copied to "previous" (+0x1650);
   - the season number (+0x1680, starts at 1) is incremented.
 - No reset of money, reputation or event availability was found.
@@ -300,7 +301,8 @@ Worked examples (first play):
 ### 3.3 Head-to-head [V]
 
 A win pays `prize_money_for_first` (500,000 to 10,000,000) and no reputation (0x6788D0), on every win
-(no first-win gate), plus the races' Flashback Bonus (§3.1).
+(no first-win gate), plus the races' Flashback Bonus (§3.1). A lost one pays nothing, the Flashback Bonus
+included, and no sponsor pays for a head-to-head, whatever his goal [V 0x6788D0 and recorded, §16].
 
 The win and the unlock [V, 20 October 2026; research notes `H2H_REWARD.md`]:
 - 0x6788D0 calls 0x674810(event), which credits the prize. When the event's region is International
@@ -368,8 +370,9 @@ The win and the unlock [V, 20 October 2026; research notes `H2H_REWARD.md`]:
 - **Objectives** (0x639820 / 0x66E3A0, evaluators 0x655960, 0x655A10, 0x655AC0, 0x655B60):
   - finishing place: finished and `pos ≤ objective_details − 1`;
   - finish: finished;
-  - the "no damage" variants also need the result's no-damage flag (+0x10). What sets that flag was
-    not traced.
+  - the "no damage" variants also need the result's damage flag (+0x10) clear. It is set when any damage icon of the HUD's
+    dial is lit as the results open: 0x583B00 → 0x670D00 → 0x650A30 → 0x640FD0 → 0x8EEF60, for the
+    player and the hired team mate only [D].
 - **Pay** (0x66DB80, 0x652010, 0x642570): per race and per slot, `money_reward × (2 in the major slot)
   × (player met + teammate met)`.
   - The teammate's car carries the same sponsors and earns for them too ("pays double" is the major
@@ -380,8 +383,10 @@ The win and the unlock [V, 20 October 2026; research notes `H2H_REWARD.md`]:
 
 ### 5.2 Teammates [V]
 
-- **Pool:** every `driver` row with `can_be_hired` (345 rows, 0x662850); the `team_mate` table is
-  unused.
+- **Pool:** the `driver` rows with `can_be_hired` (345 rows, 0x662850), opened by the licences; the
+  `team_mate` table is unused. A licence adds its rank and region in table order (0x662AB0): 131 rookies
+  when the team is founded, 175 with Europe Pro, all with the first International licence. Hiring takes a
+  driver out, a replaced team mate goes to the end [V recorded, §16].
   - Each candidate has `signing_fee`, `winnings_percentage`, rank, region and the linked
     `ai_driver.Virtual_Performance` (0x649320).
   - Search (0x638A60) filters by fee range (`team_mate_fee_range`), percentage range and region
@@ -402,17 +407,22 @@ choice in the save (`team_livery`, AUTHORED); it does not charge `livery_price`.
 
 ## 6. Driver offers [V]
 
-- **Slots:** three race-offer slots and three test-offer slots, one per region by `tier.order_index`.
-  - Each slot shows the next uncompleted offer of the current rank in `driver_offer.order_index`
-    order (0x651480, 0x650FA0).
-  - A slot advances after its offer is driven (0x651920 / 0x651A10) and is regenerated at season end.
-  - Whether a failed offer is retried or skipped was not determined.
-- **Pay** (0x674940, 0x652270, 0x637980):
-  - Appearance fee: `per_race_wage × driver_offer_track rows`, for race offers.
-  - Objective bonus: `objective_money_bonus` and `objective_reputation_bonus` when the objective is met.
-  - The reputation goes to the offer tier's region.
-  - [I] No event prize or reputation pot is paid for an offer race; the real (non-editor) path was not
-    settled.
+- **Slots:** three, one per region by `tier.order_index` (US, Europe, Japan); a second set of three holds
+  the Le Mans offers. The career unit saves each slot's rank and `driver_offer.order_index` (§9.3).
+  - A slot shows its tier's offer with its `order_index` (0x651480, 0x650FA0). The loader 0x66BF60 puts time
+    trials and speed tests into the same list as the races, so they take their turn [V static, not seen
+    in a run].
+  - After an offer race the slot goes to the next one, after the last back to 0, whether the goal was met
+    or missed or the race retired from (0x676C70, 0x651920) [V recorded]. It stays while the season waits
+    for Le Mans or is over (0x4F10B0 is the season state, not a test-offer flag); the season end moves all three.
+  - A new licence sets its region's slot back to 0, the International one all three; a higher overall rank
+    also resets the Le Mans slots (0x66B1D0, 0x6516A0).
+- **Pay** (0x678BD0 for races, 0x678EE0 for tests, the same arithmetic; 0x652270):
+  - Wages: `per_race_wage` for every race the player finished (record +0x58, 0x66DB80), tests included. A
+    race that was retired from pays nothing.
+  - Objective met: `objective_money_bonus`, and `objective_reputation_bonus` with the bonus factor of §3.2 on
+    top (`base + floor(base × F + 0.5)`: 225 pays 203 at Normal with every aid on).
+  - The reputation goes to the offer tier's region. No event prize or reputation pot.
 - **Objectives:**
   - finishing place (Le Mans: class position): `pos ≤ place − 1`;
   - no damage;
@@ -456,7 +466,8 @@ t = (N − leaderboard_rank) / N
 s = t^bias
 E = t^(bot + (top − bot)·s) · (0.25·max − 0.25·min) + 0.25·min
 E = E · 0.8 for a Le Mans team (0x62CEB0 scans the Le Mans list)
-R = trunc((botRand + (topRand − botRand)·s) · E); E is stored truncated
+R = trunc((botRand + (topRand − botRand)·s) · E); E is stored truncated;
+    R on the x87 (double) without rounding its factor to single [V recorded, §16]
 ```
 
 Shipped values: teamMaxSeasonEarnings 40,000,000, teamMinSeasonEarnings 120,000, topCurveFactor 12,
@@ -472,28 +483,23 @@ Team 1 (rank 1) gets E, R = 9,532,667, 479,496; team 377 gets 30,505, 5,522.
    (0x652400).
 4. Both lists are sorted descending and ranked (0-based rank; change = new rank − old rank).
 
+The flag is set by a driver offer before the team exists and by the one whose pay founds it (0x678BD0).
+
 In `apply_event` the teammate reputation is career +0x70, the pot's reputation share for the
 teammate's place, read before the pot is reduced (the pushes at 0x6780A1–0x6780E4: +0x6C, the money,
-+0x70, the teammate, 0). A driver offer calls the update with the flag set while the team is not
-founded. **Routine B** (0x665890, Le Mans) is the same, but pays only the Le Mans teams, in the
++0x70, the teammate, 0). **Routine B** (0x665890, Le Mans) is the same, but pays only the Le Mans teams, in the
 Le Mans list's order.
 
 **Season end** (0x665BA0, from 0x4DBB20 → 0x66E2E0): every team's value, rank and change return to 0
 and the list is resorted; the drivers keep their values.
 
 Interpretations and open points [I]:
-- Init after founding: the port builds the lists when the team is founded; the original's init
-  trigger was not traced.
+- Answered by the recordings (§16): both lists stand from the first day of a career, and both are sorted at
+  init. Equal values take the order of the compiler's introsort (0x693BF0), which the port reproduces.
 - The FUN_007f7d80 filter in the init loop was not resolved.
-- The driver-offer flag: the port passes "drivers only" while the team is not founded; the locals that
-  set it were not traced.
-- Equal values: the original's introsort (0x693BF0) decides their order; the port keeps the list
-  order (stable sort).
 - `teamMaxSeasonEarnings` reads as a per-season figure, but E is added at every update; the 0.25
   factor may spread it over the four events of a season.
-- The original sorts only the team list at init; the port ranks both so a page opened before the
-  first update shows ordered places.
-- The player's team starts at rank = list length (the end of the list) until the next update.
+- The player's team joins the end of the list with place 0 until the next update.
 
 - **Hire driver** (`driver_leaderboard_purchase_driver`, the in-season Driver Rankings' button4,
   0x546ED0) [V] (F1134): greyed for the player, the current team mate (0x4D6300) and before the
@@ -589,8 +595,9 @@ N × { u32 length (0x400, or 0 if never written), 1024 bytes }   N = capacity / 
 | 0x10C | event-in-progress flag and optional event snapshot |
 | 0x10D | garage_career field |
 
-The reputation-pot records of §3.2 (0x65F130) live in the career object, but their save path was not
-identified. Only a new profile was available, so no non-empty career field was checked.
+The fields were checked against saves of a running career on 27 December 2026 (§16). The board at 0x058 is
+three ranks, three offer slots and three Le Mans slots. A season entry's kind is 0 for an event and 1 for a
+driver offer. The reputation pots and both rankings are in `REWARDS_SAVE` (§16).
 
 ### 9.4 The port's save [AUTHORED]
 
@@ -645,18 +652,17 @@ AUTHORED or [I] in the port:
 1. Routine A vs B (game-mode virtual +0x98) and the class-position flag at run +0x48.
 2. Answered in §14.1: tier availability (granted licences). Still open: the initial licence value
    (-1 or 0) and the "Licences" fact formula.
-3. The writer of event record +0x64 (head-to-head unlock); the `head_to_head_rewards` car branch.
-4. The no-damage flag threshold; 0x652200 (record +0x5C) in the event money.
-5. Driver-offer slot rotation after a failed offer; whether offer races also pay the event pot.
+3. The writer of event record +0x64 (head-to-head unlock). The `head_to_head_rewards` car branch is answered: nothing gives a car (GARAGE_WORLD.md "Presentations").
+4. Answered in §5.1: the no-damage flag. Still open: 0x652200 (record +0x5C) in the event money.
+5. Answered in §6 and §16: the offer slots move on after every offer; no event pot.
 6. Answered in §7: N, 0x62CEB0 and the update. Still open: the meaning of the 0.25 factor, the init trigger and
    the FUN_007f7d80 filter.
 7. Answered in §12: the race draw and the career field. Still open there: whether the drawn race
    list is saved; the Le Mans 24 Hours flag (+0x98); the tie order of the grid ranking 0x5B6340; the
    player's car and livery in an own-team field.
-8. The car record in `EBAY_MANAGER_SAVE`, `RACEHISTORY` statistics, `REWARDS_SAVE`, and where the
-   reputation-pot records are saved.
-9. Live check (owner-driven, not automated): one rookie event's bank and reputation screens against
-   §3, with known settings.
+8. Answered in §16: `REWARDS_SAVE` with the rankings and the reputation pots. Still open: the car record in
+   `EBAY_MANAGER_SAVE` and the `RACEHISTORY` statistics.
+9. Answered in §16: four rookie events' figures against §3.
 
 ## 12. Race draw and career field (19 October 2026)
 
@@ -701,9 +707,13 @@ Static research (agent pass, `local/career/notes/DRAW_FIELD.md` with every addre
     same candidate rule and draw), each in the car's first livery whose file string contains `_hero`
     (0x62BD60).
   - [I] The port takes the first `primary_key` team, the same row in the shipped data.
-- **The player's car and livery in an own-team field** [I]: the player entry (0x664030) sets neither
-  vehicle nor livery; the setter was not traced. The port gives the player the car chosen on Select
-  Car, in the team livery (F798), a driver offer's livery, or a mod livery chosen for the model
+- **The player's car and livery in an own-team field** [V 0x649C60]: the player entry (0x664030) sets
+  neither vehicle nor livery. After the field of an own-team event is built, 0x676A80 calls 0x649C60,
+  which writes the career's one livery id (field manager +0x18) into the entries of kind 2 (player) and
+  kind 1 (hired team mate), +0x20, and paints the team livery on both when its file string ends in
+  `_user`. So **the team mate drives the player's car model**, whatever model the seat had. The step is
+  skipped for head-to-heads and driver offers. The port gives the player the car chosen on Select Car,
+  in the team livery (F798), a driver offer's livery, or a mod livery chosen for the model
   (docs/MODS.md section 5); the race profile carries it as `livery = N`.
 - **Race offers** (0x674020): the offer event's `event_driver` field. The player takes the offer's
   livery and overwrites the lowest-index car of `driver_offer.team_id` (key teams allowed). That
@@ -711,8 +721,26 @@ Static research (agent pass, `local/career/notes/DRAW_FIELD.md` with every addre
 - **Other formats:**
   - Test offers: the player alone.
   - Head-to-head: the rows plus the player.
-  - `use_lemans_selection` events and offers: `lemans_restrictions` rows for the player's vehicle
-    (0x663860).
+  - `use_lemans_selection` events and offers: the Le Mans field below.
+- **Le Mans field** [V 0x676A80 → 0x663860] (port: `career::field::lemans_field`):
+  - The player, then one car per `lemans_restrictions` row with the player's `player_vehicle_id` and the
+    race's `lemans_24`, in table order: `driver_id` in `entrant_vehicle_livery_id`. No draw, no car
+    limit, no legend substitution and no guest cars.
+  - Own-team event: with a hired team mate (0x649E60, 0x6494D0(0)) the row with `teammate_replace` gives
+    the mate its seat; 0x649C60 then puts the mate in the player's car. Without one the row's own driver races.
+    [D] Each of the 13 cars that can be bought for these events has one such row per kind.
+  - Driver offer: called with the offer's vehicle and livery. The row in that livery is left out (the
+    player drives the car), and the own team mate does not race. [D] In each of the 6 beat-rival
+    offers of these events the rival team has a car in the field.
+  - An own-team event compares the rows with the team's own livery instead. That is a `_user` livery,
+    which no row names [D], so none is left out.
+- **Le Mans grid** [V 0x5D7630 → 0x5BDCF0] (port: `career::field::lemans_grid`), for own-team events and
+  offers alike:
+  - The cars start in field order. Then n passes over the slots each swap a neighbouring pair when
+    `int(0, 10)` (0xA68410) is above 5.
+  - A stable bubble sort by `vehicle_class.lemans_sort_order` (car +0x2E58) follows.
+  - The player gets no slot of their own: `player_grid_position_base` of the pool row and the free
+    race's grid option (0x5BDF10) do not count. So the player starts anywhere within the class.
 - **Grid** (0x5C7D40):
   - the player's slot from the current layout's pool row (§RACE_RULES 5);
   - named drivers from `event_driver_grid_position` (same formula);
@@ -855,3 +883,106 @@ row 60). Labels as above.
 - Port: `rules::player_team_first` pays on a tie (test `a_tied_team_standing_goes_to_the_player`)
   and adds an AI car of team 0 to the player's sum (test
   `an_ai_car_without_a_team_counts_for_the_player`).
+
+## 15. Money on screen (27 December 2026)
+
+### 15.1 The conversion [V]
+- The database, the saves and every rule hold pounds. Only the text is converted, by one routine:
+  `FEMoney` 0x4DF4A0 (20 callers: the header and its "Cash required" 0x4E3C60, driver offers, event prizes, car
+  prices, fee ranges, sponsors 0x4E1F80 and 0x54E580, the bank 0x555620, eBay messages, loading facts 0x4E4ED0).
+- The currency is the player's: 0x4D65B0 reads the profile's `player_nationality_id`, 0x4D57F0 that
+  `nationality` row's `currency_id`. Neither the language nor a setting takes part.
+- Shown amount: `(int)(stored × conversion_rate + 0.5f)` in single precision (0x4DF637), digits in groups of three
+  with the currency's separator, put into the language's `currency_value_string` (`[SYMBOL][VALUE]` in English).
+
+| `currency` row | rate | separator | nationalities |
+|---|---|---|---|
+| pounds_sterling | 1 | comma | 4 (English, Scottish, Welsh, Northern Irish) |
+| dollars | 2 | comma | 24 (American, Japanese and others) |
+| euros | 1.5 | dot | 32 |
+| yen | 230 | dot | none |
+
+- The eBay price step (1000, §13.2) keeps every shown price whole at all four rates.
+- The bank speech's milestones use the same rate (0x521EA0, docs/CAREER_GUIDE_SPEECH.md).
+
+### 15.2 Stored and shown in the running original [V]
+An American profile; the bank read from memory at each step, the page photographed.
+
+| Where | stored | shown |
+|---|---|---|
+| Header | 900,000 / 4,960,000 / 40,797,500 | $1,800,000 / $9,920,000 / $81,595,000 |
+| Offer 2 (Hudson Tech): fee, bonus | 4,000 / 1,000 | $8,000 / $2,000 |
+| Its bank page: wages, rewards, team win, flashback, total | 4,000 / 1,000 / 0 / 3,000 / 8,000 | $8,000 / $2,000 / $0 / $6,000 / $16,000 |
+| A sold Mustang Boss 302: bank before and after, "Sale Value" | + 29,000 | $58,000 |
+| "Cash required" with a bank of 0 and of 8,000 | 40,000 / 32,000 | $80,000 / $64,000 |
+
+- So `start_race_team` = 40,000 stands. Founding took 40,000 from a bank of 5,000,000.
+- "Cash required" is what is still missing, not the whole sum.
+- A driver offer's bank page keeps the Team Win Bonus row, at 0.
+- An offer race that was retired from fails both goals and pays 0 in every row.
+
+### 15.3 Port
+- `career::currency::Currency` (rate, symbol, separator, pattern) sits in the catalogue; `Catalogue::money` is the only
+  way the career pages, the pause menu, the reward pages and the sponsor update write money. Saves, prices and rules
+  are unchanged.
+- AUTHORED: the port has no nationality choice yet; `PLAYER_NATIONALITY` is American, so amounts are in dollars.
+
+### 15.4 Corrections and addresses from the same runs [V]
+- Career profile (0x61C810): the five reputations are at +0x15FC to +0x160C and the thresholds from +0x1610, not
+  at +0x15F0.
+- The player's car has a controller that swaps between a human and a computer driver (0x81C140). The game asks for the
+  computer when a race is retired from (0x585E96), and a computer driver finishes whole career races.
+
+## 16. The original's career, recorded (27 December 2026)
+
+In the night of 27 December the original was driven through a career 18 times by a recorder, from new
+profiles and prepared banks: pages, bank, save and rankings at each step. The material stays private. This
+section holds what it shows against the port; `career/recorded.rs` replays the runs through the port's
+rules and compares amounts, slots, pool sizes and a digest of both ranking lists.
+
+### 16.1 What the runs show [V]
+
+| Run | Bank and reputation |
+|---|---|
+| Offer 2 met at Normal, no flashback used, no team | 4,000 + 1,000 + 3,000 = 8,000; 225 becomes 203 |
+| Offer 12 retired from | 0 and 0; the slot moves on |
+| Offer 5 met with a team | 7,500; 135; it counts for the season |
+| Offer 2 founding the team | 39,500 + 8,000 − 40,000 = 7,500; not in the season, the team has earned 0 |
+| Event 27 won, two races | 20,000 + 20,000 team win + 6,000 flashbacks; 18,000; next pot 20,000 |
+| Event 7 won, goal of the major sponsor met once | 30,000 + 20,000 + 6,000 + 5,000; Pro licence of Europe |
+| Event 7 second, minor sponsor content twice | 25,500 + 4,000 + 6,000; 14,400; next pot 24,000 |
+| Head-to-head 69 lost, won | 0; 500,000 + 3,000; no reputation |
+
+- **`REWARDS_SAVE`** holds the per-race records, the reputation pots {event, pot, minimum, first pot}, then the
+  500 drivers and the teams (count, then 14 bytes each: id, value, place, change) and the update counter.
+- A race of an own event joins the season when it **starts**: the count is one higher on the loading screen.
+- The offers of a won event arrive in the order third place, second place, first place.
+
+### 16.2 The port against it
+
+| Part | Original | Port before | Now |
+|---|---|---|---|
+| Driver offers on show | three, one per slot; the lists go round | up to six, each once | as the original |
+| Offer reputation | with the bonus factor | bare | as the original |
+| Retired offer race | pays nothing | paid the wages | as the original |
+| Test offers' wages | paid | none | as the original [V static] |
+| Season's Earnings | nothing from before the team or from its founding offer | counted | as the original |
+| Rankings | from the first day, exact order | from the founding, other order of ties | as the original, digests equal |
+| Team mates for hire | by licence: 131, 175, … | all 345 | as the original |
+| Owned cars' history | counts the team's races | only what an eBay car came with | as the original |
+| Head-to-head | prize and Flashback Bonus for a win only | sponsors paid too, and a lost one its Flashback Bonus | as the original |
+| New sponsor offers | easiest first | hardest first | as the original |
+| First team livery | `<default_livery>` | first choice of each table | as the original |
+| Before the team exists | the career opens on Driver Offers; Back leaves it | GRID World | as the original |
+| Pages after an event | drivers, teams, Hall of Fame if moved, sponsors, team mate's sponsors, reputation, bank, new sponsor offers, garage scenes, eBay, season end | standings and sponsors a second time as text; no page for new sponsors | as the original, except the garage scenes |
+| After a head-to-head | its closing scene, then the menu | a bank page | as the original |
+| Reputation of an offer | on the list and on Race Options, with the factor | not shown | on the offer's page and on Race Options; the list is row 781 |
+| eBay sale | the seller sets length (one event), start price (40 % of the price as new) and Buy It Now (the price as new) | four events at fixed prices | as the original |
+| Wash Car | on the car's page | missing | as the original |
+| Garage scenes | first, second and third garage, team founded, licences, first sponsor; the second one asks for a team mate | none | as the original, but for the licences: row 614. No car is ever won (GARAGE_WORLD.md "Presentations") |
+| Season count | when the race starts | when it pays | row 853 |
+| Team mate page | three results and the current one; also searched by winnings | the whole list | row 854 |
+| Event page | tabs for history, Hall of Fame and tracks | one page | row 856 |
+
+Equal already: every sum of 16.1 except the offer reputation, the shrinking pot, the founding price, the
+season's length and its end after a refused Le Mans, the direct sale price, the eBay price step.

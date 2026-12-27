@@ -46,7 +46,7 @@ ROW_SECONDS = 0.5
 LOAD_FAIL = 80.0
 # Voices whose rows measure virtual-speaker energy in the headphone layout (the binaural
 # renderer's voice carries them to the ears).
-SPATIAL = {"engine_sound", "tyre_sound", "ambience", "crowd", "collision"}
+SPATIAL = {"engine_sound", "tyre_sound", "ambience", "crowd", "collision", "collision_main"}
 
 
 def db(e):

@@ -1,0 +1,207 @@
+<!-- Page of tools/dev_dashboard/dev_dashboard.py (docs/DEV_DASHBOARD.md). The program puts its settings in place of the UI marker. -->
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dev server</title>
+<style>
+:root{--bg:#f6f6f4;--card:#fff;--ink:#1c1c1a;--dim:#66655f;--line:#e2e1dc;--a:#2a78d6;--b:#a9c8ef;--ok:#1a7f37;--bad:#c4281c}
+@media(prefers-color-scheme:dark){:root{--bg:#161615;--card:#20201f;--ink:#ecebe6;--dim:#a09f98;--line:#363633;--a:#3987e5;--b:#29486d;--ok:#4cc26a;--bad:#ff7b6b}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 "Segoe UI",system-ui,sans-serif}
+main{max-width:1180px;margin:0 auto;padding:22px 20px 60px}
+h1{font-size:22px;margin:0}
+h2{font-size:16px;margin:30px 0 10px}
+header{display:flex;gap:10px 16px;align-items:baseline;flex-wrap:wrap}
+.dim{color:var(--dim)}.ok{color:var(--ok)}.bad{color:var(--bad)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-top:16px}
+.tile b{display:block;font-size:26px;font-weight:600;font-variant-numeric:tabular-nums}
+.tile span{color:var(--dim);font-size:13px}
+.charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
+@media(max-width:640px){.charts{grid-template-columns:1fr}}
+.charts .t{font-size:13px;color:var(--dim);display:flex;justify-content:space-between;gap:10px}
+.key i{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 4px 0 10px}
+svg{display:block;width:100%;height:110px}
+.plot{position:relative;margin:6px 0 0 30px}
+.y,.x{position:absolute;font-size:11px;color:var(--dim);font-variant-numeric:tabular-nums;white-space:nowrap}
+.y{right:calc(100% + 6px);transform:translateY(-50%)}
+.x{top:calc(100% + 4px);transform:translateX(-50%)}
+.axis{height:22px}
+.cur{position:absolute;top:0;bottom:0;width:1px;background:var(--dim);display:none;pointer-events:none}
+.tip{position:absolute;top:4px;display:none;pointer-events:none;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:5px 9px;font-size:12px;white-space:nowrap;z-index:2}
+.wrap{overflow-x:auto;padding:0}
+table{width:100%;border-collapse:collapse}
+th{font-weight:500;color:var(--dim);font-size:13px;text-align:left}
+th,td{padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border:0}
+td:nth-child(1),td:nth-child(2){min-width:130px}
+td.n{white-space:nowrap;font-variant-numeric:tabular-nums}
+tr[data-id]{cursor:pointer}
+tr[data-id]:hover,tr[data-id]:focus{background:color-mix(in srgb,var(--a) 9%,transparent)}
+.last{font:12px/1.4 Consolas,monospace;color:var(--dim);max-width:520px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.last.bad{color:var(--bad)}
+.bar{height:4px;border-radius:2px;background:var(--line);margin-top:6px;width:110px}
+.bar i{display:block;height:4px;border-radius:2px;background:var(--a)}
+button{font:inherit;color:inherit;background:none;border:1px solid var(--line);border-radius:7px;padding:3px 12px;cursor:pointer}
+#rng{margin-left:auto;display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+#rng button{border:0;border-radius:0;padding:4px 12px;color:var(--dim)}
+#rng button[aria-pressed=true]{background:var(--a);color:#fff}
+#more{margin:8px 0 0}
+#off{margin-top:14px;border-color:var(--bad)}
+.hd{display:flex;justify-content:space-between;align-items:baseline;gap:14px;flex-wrap:wrap}
+#al{display:inline-flex;gap:7px;align-items:center;cursor:pointer;font-size:13px}
+#al input{accent-color:var(--a);margin:0}
+dialog{width:min(1000px,94vw);height:80vh;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);padding:0}
+dialog::backdrop{background:#0008}
+dialog div{display:flex;justify-content:space-between;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line)}
+pre{margin:0;padding:14px 16px;height:calc(80vh - 58px);overflow:auto;font:12px/1.5 Consolas,monospace;white-space:pre-wrap;word-break:break-word}
+</style></head><body><main>
+<header><h1></h1><span class="dim" id="sum">Loading…</span><span id="rng" role="group" aria-label="Time window"></span></header>
+<div class="card" id="off" hidden><b class="bad">No connection to the server.</b> <span id="hint"></span></div>
+<div class="tiles" id="tiles"></div>
+<div class="charts" id="charts"></div>
+<div id="work">
+<h2 id="h1">Running</h2><div class="card wrap"><table id="run"></table></div>
+<h2 id="h2">Waiting</h2><div class="card wrap"><table id="wait"></table></div>
+<div id="soak" hidden><h2 id="st"></h2><div class="card" id="fill"></div></div>
+<div class="hd"><h2 id="h3">Finished</h2><label class="dim" id="al" title="By default session scripts without a clear purpose and jobs shorter than a minute are hidden"><input type="checkbox" id="ops"> Show all operations</label></div>
+<div class="card wrap"><table id="done"></table></div><button id="more" hidden></button>
+</div>
+</main><dialog id="dlg"><div><b id="dt"></b><button id="close">Close</button></div><pre id="dl"></pre></dialog>
+<script>
+const UI = /*UI*/null;
+const $ = i => document.getElementById(i);
+const el = (t, a = {}, ...c) => { const e = document.createElement(t); for (const k in a) k == 'cls' ? e.className = a[k] : e.setAttribute(k, a[k]); e.append(...c); return e };
+const num = (x, d = 0) => x == null ? '–' : x.toLocaleString('en', { minimumFractionDigits: d, maximumFractionDigits: d });
+const dur = s => { s = Math.max(0, s); const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return d ? `${d}d ${h}h` : h ? `${h}h ${m}min` : m ? `${m}min` : `${Math.floor(s)}s` };
+const tight = t => t.replace(/(\d) (?=(ms|s|sec|min|h|d)\b)/g, '$1');   // "3369 s" in a job's output reads "3369s" like the rest of the page
+const hm = t => new Date(t * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+const dm = t => new Date(t * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+const when = t => new Date(t * 1000).toDateString() == new Date().toDateString() ? hm(t) : `${dm(t)}, ${hm(t)}`;
+const store = { get: k => { try { return localStorage[k] } catch { } }, set: (k, v) => { try { localStorage[k] = v } catch { } } };
+
+document.title = document.querySelector('h1').textContent = UI.title;
+$('hint').textContent = 'The page reconnects by itself. ' + UI.hint;
+$('work').hidden = !UI.jobs;
+
+// ---- time window ----
+let range = UI.ranges.includes(store.get('range')) ? store.get('range') : '6h', all = false;
+for (const r of UI.ranges) {
+  const b = el('button', { 'aria-pressed': r == range, title: r == 'max' ? 'Since the first record' : '' }, r);
+  b.onclick = () => { range = r; all = false; store.set('range', r); for (const x of $('rng').children) x.setAttribute('aria-pressed', x == b); load() };
+  $('rng').append(b);
+}
+const span = s => s.range == 'max' ? `since ${dm(s.first)}` : `in the last ${s.hours <= 24 ? s.hours + ' hours' : s.hours / 24 + ' days'}`;
+
+// ---- charts: [id, title, series [[column, colour], ...], text of a point] ----
+const hybrid = UI.hybrid, back = UI.background, pc = x => num(x) + '%';
+const cpuCol = hybrid ? [4, 5] : [1, 2], cpuText = r => back ? `total ${pc(r[cpuCol[0]])}, jobs ${pc(r[cpuCol[1]])}` : pc(r[cpuCol[0]]);
+const CHARTS = [
+  ['fast', hybrid ? 'Performance cores, %' : 'CPU, %', back ? [[cpuCol[0], 'var(--b)'], [cpuCol[1], 'var(--a)']] : [[cpuCol[0], 'var(--a)']], cpuText],
+  ...hybrid ? [['slow', 'Efficiency cores, %', [[6, 'var(--a)']], r => pc(r[6])]] : [],
+  ...UI.gpu != 'none' ? [['gpu', UI.gpu == 'intel' ? 'GPU awake, %' : 'GPU, %', [[3, 'var(--a)']], r => pc(r[3])]] : [],
+  ['mem', 'Memory, %', [[7, 'var(--a)']], (r, s) => `${pc(r[7])}, ${num(r[7] * s.mem[1] / 100)} GB`],
+];
+for (const [id, title] of CHARTS) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('viewBox', '0 0 600 110'); svg.setAttribute('preserveAspectRatio', 'none');
+  const side = el('span', { id: 'n-' + id }, (id == 'fast' ? UI.notes.performance : id == 'slow' ? UI.notes.efficiency : '') || '');
+  if (id == 'fast' && back) { side.className = 'key'; side.append(el('i', { style: 'background:var(--a)' }), 'jobs', el('i', { style: 'background:var(--b)' }), 'background') }
+  $('charts').append(el('div', { cls: 'card' }, el('div', { cls: 't' }, el('span', {}, title), side), el('div', { cls: 'plot', id: 'c-' + id }, svg, el('div', { cls: 'lab' }), el('div', { cls: 'cur' }), el('div', { cls: 'tip' })), el('div', { cls: 'axis' })));
+}
+// Hours between two labels of the time axis: the smallest that gives at most eight.
+const STEPS = [.25, .5, 1, 2, 4, 8, 24, 48, 96, 168, 336, 720, 1440, 2880, 8760];
+function area(box, s, series, text) {
+  const h = s.hist.filter(x => x[series[0][0]] != null), z = s.now, a = z - s.hours * 3600, NS = 'http://www.w3.org/2000/svg', svg = box.querySelector('svg');
+  const X = t => (t - a) / (z - a) * 600, Y = v => 106 - Math.min(100, v) / 100 * 102, shapes = [], labels = [];
+  const line = (x1, x2, y1, y2) => { const l = document.createElementNS(NS, 'line'); for (const [k, v] of Object.entries({ x1, x2, y1, y2, stroke: 'var(--line)', 'vector-effect': 'non-scaling-stroke' })) l.setAttribute(k, v); shapes.push(l) };
+  for (const g of [0, 50, 100]) { line(0, 600, Y(g), Y(g)); labels.push(el('span', { cls: 'y', style: `top:${Y(g) / 1.1}%` }, g + '')) }
+  const step = STEPS.find(q => s.hours / q <= 8) || 17520, d = new Date(a * 1000); d.setHours(0, 0, 0, 0);
+  const next = () => step < 24 ? d.setTime(d.getTime() + step * 3600e3) : d.setDate(d.getDate() + step / 24);   // whole days also when the clock changes
+  for (; d / 1000 <= z; next()) {
+    const t = d / 1000, p = X(t) / 6; if (p < 0) continue;
+    line(X(t), X(t), 4, 106); if (p < 3 || p > 97) continue;
+    labels.push(el('span', { cls: 'x', style: `left:${p}%` }, d.getHours() == 0 && d.getMinutes() == 0 ? dm(t) : hm(t)));
+  }
+  const gap = Math.max(s.hours * 25, 650 + s.hours * 10), parts = [];
+  for (const r of h) { const c = parts[parts.length - 1]; c && r[0] - c[c.length - 1][0] < gap ? c.push(r) : parts.push([r]) }
+  for (const [k, colour] of series) for (const g of parts) {
+    const x0 = X(g[0][0]).toFixed(1), x1 = Math.max(X(g[g.length - 1][0]), X(g[0][0]) + 1).toFixed(1), p = document.createElementNS(NS, 'path');
+    p.setAttribute('d', `M${x0} 106 ${g.map(r => `L${X(r[0]).toFixed(1)} ${Y(r[k]).toFixed(1)}`).join(' ')} L${x1} 106Z`); p.setAttribute('fill', colour); shapes.push(p);
+  }
+  svg.replaceChildren(...shapes); box.querySelector('.lab').replaceChildren(...labels);
+  const cu = box.querySelector('.cur'), ti = box.querySelector('.tip');
+  box.onmouseleave = () => { cu.style.display = ti.style.display = 'none' };
+  box.onmousemove = e => {
+    if (!h.length) return;
+    const b = box.getBoundingClientRect(), t = a + (e.clientX - b.left) / b.width * (z - a), r = h.reduce((x, y) => Math.abs(y[0] - t) < Math.abs(x[0] - t) ? y : x), p = X(r[0]) / 6;
+    cu.style.display = ti.style.display = 'block'; cu.style.left = p + '%'; ti.textContent = `${when(r[0])}  ${text(r, s)}`;
+    ti.style.left = p < 60 ? `calc(${p}% + 8px)` : ''; ti.style.right = p < 60 ? '' : `calc(${100 - p}% + 8px)`;
+  };
+}
+
+// ---- output of a job ----
+let cur = null, busy = 0;
+async function show(j) { cur = j; busy = 0; $('dt').textContent = `${j.topic}: ${j.what}`; $('dl').textContent = 'Loading…'; $('dlg').showModal(); await log(true) }
+async function log(end) {
+  const j = cur; if (!j || !$('dlg').open || busy) return; busy = 1;
+  const p = $('dl'), bottom = end || p.scrollTop + p.clientHeight > p.scrollHeight - 30; let t;
+  try {
+    const r = await fetch('/output?id=' + j.id, { signal: AbortSignal.timeout(6000) }); if (!r.ok) throw Error('HTTP ' + r.status);
+    t = await r.text() || `No output yet.\n\nCommand: ${j.cmd}`;
+  } catch (e) { console.warn(e); if (cur == j && /^(Loading|Could not)/.test(p.textContent)) t = `Could not load the output (${e.message}). Trying again every 3 seconds.\n\nCommand: ${j.cmd}` }
+  if (cur != j) return; busy = 0; if (t == null || t == p.textContent) return;
+  p.textContent = t; if (bottom) p.scrollTop = p.scrollHeight;
+}
+$('close').onclick = () => $('dlg').close();
+
+// ---- tables ----
+const row = (j, ...c) => {
+  const r = el('tr', j.id ? { 'data-id': j.id, tabindex: 0, title: j.cmd } : { title: j.cmd }, ...c);
+  if (j.id) { r.onclick = () => show(j); r.onkeydown = e => { if (e.key == 'Enter') show(j) } } return r;
+};
+const cell = (x, cls) => el('td', cls ? { cls } : {}, x), head = (...h) => el('tr', {}, ...h.map(x => el('th', {}, x)));
+const fill = (t, h, rows, none) => t.replaceChildren(...rows.length ? [head(...h), ...rows] : [el('tr', {}, cell(none, 'dim'))]);
+const result = j => { const [cls, word] = UI.results[j.rc] || ['bad', 'failed']; return cell({ ok: '✓ ', bad: '✕ ', dim: '– ' }[cls] + word, cls) };
+function draw(s) {
+  const n = s.now, g = s.gpu, c = s.cpu;
+  $('sum').textContent = `updated at ${new Date(n * 1000).toLocaleTimeString('en-GB')}, up ${dur(s.up)}` + (s.age > 90 ? `. The charts stopped ${dur(s.age)} ago` : '');
+  const T = [];
+  if (c) T.push([pc(c.all), 'CPU' + (hybrid ? `, P ${pc(c.fast)}, E ${pc(c.slow)}` : '') + (s.temp ? `, ${num(s.temp[0])} °C` : '')]);
+  if (g) T.push([pc(g.util), (g.count > 1 ? `${g.count} GPUs` : 'GPU') + (g.power != null ? `, ${num(g.power)} W` : '') + (g.temp != null ? `, ${num(g.temp)} °C` : '')]);
+  T.push([`${num(s.mem[0])} of ${num(s.mem[1])} GB`, 'memory'], [`${num(s.disk[0])} GB`, `disk used of ${num(s.disk[1])} GB`]);
+  if (s.cost) T.push([s.cost.currency + num(s.cost.sum, 2), `spent, ${s.cost.currency}${num(s.cost.rate, 2)} per hour`]);
+  $('tiles').replaceChildren(...T.map(t => el('div', { cls: 'card tile' }, el('b', {}, t[0]), el('span', {}, t[1]))));
+  for (const [id, , series, text] of CHARTS) area($('c-' + id), s, series, text);
+  $('n-mem').textContent = `${num(s.mem[0])} of ${num(s.mem[1])} GB`;
+  if ($('n-gpu')) $('n-gpu').textContent = g && g.total ? `GPU memory ${num(g.mem, 1)} of ${num(g.total)} GB` : '';
+  if (!UI.jobs) return;
+
+  $('h1').textContent = `Running: ${s.run.length}` + (s.exclusive ? '. A measurement has the whole machine, the others wait' : '');
+  fill($('run'), ['Topic', 'What', 'Uses', 'For', 'Last line'], s.run.map(j => {
+    const d = n - j.start, time = cell(dur(d), 'n');
+    if (j.limit) time.append(el('div', { cls: 'bar', title: `limit ${num(j.limit)}min` }, el('i', { style: `width:${Math.min(100, d / j.limit / .6)}%` })));
+    return row(j, cell(j.topic), cell(j.what), cell(s.exclusive && !UI.unpaused.includes(j.kind) ? 'paused by a measurement' : UI.kinds[j.kind] || j.kind, 'dim'), time, cell(el('div', { cls: 'last' }, tight(j.last || ''))));
+  }), 'No job.');
+  $('h2').textContent = `Waiting: ${s.wait.length}`;
+  fill($('wait'), ['Topic', 'What', 'Waits for', 'For'], s.wait.map(j => row(j, cell(j.topic), cell(j.what), cell(UI.kinds[j.kind] || j.kind, 'dim'), cell(dur(n - j.start), 'n'))), 'The queue is empty.');
+  const f = s.soak; $('soak').hidden = !f;
+  if (f) { $('st').textContent = f.title; $('fill').replaceChildren(`Current series: ${f.ok} passed, ${f.bad} failed. ${tight(f.text)}`, ...f.fails.map(x => el('div', { cls: 'last bad' }, tight(x)))) }
+  const D = s.done;
+  $('h3').textContent = `Finished ${span(s)}: ${D.count}` + ['failed', 'timed out', 'stopped'].filter(w => D.bad[w]).map(w => `, ${D.bad[w]} ${w}`).join('') + (D.hidden ? ` (${D.hidden} hidden)` : '');
+  fill($('done'), ['Ended', 'Topic', 'What', 'Result'], D.rows.map(j => row(j, cell(when(j.end), 'n'), cell(j.topic), cell(j.what), result(j))), 'Nothing yet.');
+  $('more').hidden = all || D.rows.length >= D.count; $('more').textContent = D.count > 1000 ? 'Show the last 1000' : `Show all ${D.count}`;
+}
+$('ops').checked = store.get('ops') == '1';
+$('ops').onchange = () => { store.set('ops', $('ops').checked ? 1 : 0); load() };
+$('more').onclick = () => { all = true; load() };
+
+// ---- updates ----
+async function load() {
+  const q = `r=${range}&all=${+$('ops').checked}&n=${all ? 1000 : 25}`;
+  try {
+    const s = await (await fetch('/state?' + q, { signal: AbortSignal.timeout(8000) })).json();
+    if (q == `r=${range}&all=${+$('ops').checked}&n=${all ? 1000 : 25}`) draw(s); $('off').hidden = true;
+  } catch (e) { $('off').hidden = false; console.warn(e) }
+}
+async function tick() { await load(); log(); setTimeout(tick, document.hidden ? 15000 : 3000) }
+tick();
+</script></body></html>

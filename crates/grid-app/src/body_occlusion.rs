@@ -195,6 +195,7 @@ mod tests {
             object_two_sided_materials: Default::default(),
             object_reversed_csm_materials: Default::default(),
             object_opaque_csm_materials: Default::default(),
+            no_env_pass_materials: Default::default(),
             mapped_ornaments: Default::default(),
             garage_surfaces: Default::default(),
             object_emissive_materials: Default::default(),

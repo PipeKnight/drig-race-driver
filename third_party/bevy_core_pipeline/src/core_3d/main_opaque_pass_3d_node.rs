@@ -11,12 +11,21 @@ use bevy_render::{
     camera::ExtractedCamera,
     diagnostic::RecordDiagnostics,
     render_phase::ViewBinnedRenderPhases,
+    render_phase::TrackedRenderPass,
     render_resource::{PipelineCache, RenderPassDescriptor, StoreOp},
     renderer::{RenderContext, ViewQuery},
     view::{ExtractedView, ViewDepthTexture, ViewTarget, ViewUniformOffset},
 };
 
 use super::AlphaMask3d;
+
+/// DRIG patch (issue 102): draws an app appends to the opaque pass of a view,
+/// after the skybox, in the same render pass. On a tile GPU a following pass
+/// of its own would load and store the colour and depth targets once more.
+#[derive(Resource)]
+pub struct MainOpaquePassTail(
+    pub for<'w> fn(&'w World, Entity, &ExtractedView, &mut TrackedRenderPass<'w>),
+);
 
 pub fn main_opaque_pass_3d(
     world: &World,
@@ -107,6 +116,10 @@ pub fn main_opaque_pass_3d(
             &[view_uniform_offset.offset, skybox_bind_group.1],
         );
         render_pass.draw(0..3, 0..1);
+    }
+
+    if let Some(tail) = world.get_resource::<MainOpaquePassTail>() {
+        (tail.0)(world, view_entity, extracted_view, &mut render_pass);
     }
 
     pass_span.end(&mut render_pass);

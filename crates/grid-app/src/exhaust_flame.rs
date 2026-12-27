@@ -474,6 +474,7 @@ pub(crate) fn install(
         loaded.specs.len(),
         loaded.textures.len()
     );
+    crate::display_blend::install_cards(app)?;
     app.insert_resource(ExhaustFlames {
         specs: loaded.specs,
         textures: loaded.textures,
@@ -507,7 +508,7 @@ fn start(
     mut flames: ResMut<ExhaustFlames>,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<crate::display_blend::CardMaterial>>,
 ) {
     let empty = Store::new(0);
     for (i, (name, dds)) in std::mem::take(&mut flames.textures).into_iter().enumerate() {
@@ -519,15 +520,15 @@ fn start(
             }
         };
         let mesh = meshes.add(empty.build(i, Vec3::X, Vec3::Y));
-        let material = materials.add(StandardMaterial {
+        let material = materials.add(crate::display_blend::card(StandardMaterial {
             base_color_texture: Some(image),
-            // SRC_ALPHA, ONE: Bevy multiplies by alpha before it adds.
+            // SRC_ALPHA, ONE.
             alpha_mode: AlphaMode::Add,
             unlit: true,
             double_sided: true,
             cull_mode: None,
             ..default()
-        });
+        }));
         commands.spawn((
             Name::new(format!("exhaust flame {name}")),
             Mesh3d(mesh.clone()),

@@ -515,6 +515,8 @@ pub(crate) struct Board {
     pub average_speed: f32,
     pub average_distance: f32,
     pub average_angle: f32,
+    /// Miles per hour and feet; else kilometres per hour and metres.
+    pub imperial: bool,
     /// (rating label id, count, points) for each rating.
     pub ratings: Vec<(String, i32, f32)>,
 }
@@ -539,6 +541,7 @@ impl DriftEvent {
             average_speed: s.average_speed,
             average_distance: s.average_distance,
             average_angle: s.average_angle,
+            imperial: true,
             ratings: self
                 .settings
                 .types

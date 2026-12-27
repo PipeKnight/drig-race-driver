@@ -518,7 +518,7 @@ fn car_map(
     mut commands: Commands,
     shadow_map: Res<DirectionalLightShadowMap>,
     camera: Query<(Entity, &GlobalTransform), With<super::ViewerCamera>>,
-    parts: Query<(Entity, &super::track_surface::SourcePart), Without<super::OpponentPart>>,
+    parts: Query<Entity, (With<super::track_surface::FocusPart>, Without<super::OpponentPart>)>,
     hulls: Query<(Entity, &super::wheel_exposure::Hull)>,
     drivers: Query<Entity, With<super::exterior_driver::PlayerDriver>>,
     children: Query<&Children>,
@@ -530,11 +530,7 @@ fn car_map(
 ) {
     let set = &mut casters.entities;
     set.clear();
-    for (entity, part) in &parts {
-        if part.0.starts_with("car0/") {
-            set.insert(entity);
-        }
-    }
+    set.extend(&parts);
     for (entity, hull) in &hulls {
         if set.contains(&hull.source) {
             set.insert(entity);

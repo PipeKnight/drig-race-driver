@@ -339,6 +339,15 @@ people who follow the research. They are measured after every release;
   C++ is built with the original compiler and compared with the original bytes. It does not cover the
   whole executable, and DRIG does not use this code.
 
+How big is DRIG itself? The picture counts lines of Rust since the first day, without blank lines,
+comments and third-party libraries. It shows the size of the project, not how close it is to the
+original.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/progress/code-dark.svg">
+  <img alt="Lines of DRIG's own Rust code since October 2026, with the releases" src="docs/progress/code-light.svg">
+</picture>
+
 <details>
 <summary>Which features work, group by group</summary>
 

@@ -20,6 +20,7 @@ import android.widget.TextView;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.PrintWriter;
@@ -70,6 +71,16 @@ final class ImportFlow {
             return;
         }
         if (worker == null && GridImporter.upToDate(dataDir, manifest)) {
+            activity.startGame();
+            return;
+        }
+        if (worker == null && GridImporter.covered(dataDir, manifest)) {
+            Log.i(TAG, "import: the older import holds every file of this version, starting");
+            try {
+                GridImporter.mark(dataDir, manifest);
+            } catch (IOException e) {
+                Log.w(TAG, "import: the marker was not written; the next start checks again", e);
+            }
             activity.startGame();
             return;
         }

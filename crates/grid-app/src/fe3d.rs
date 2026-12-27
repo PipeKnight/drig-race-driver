@@ -453,6 +453,8 @@ pub struct Constants {
     /// x: 1 for a reflection cube with linear light (the race's own,
     /// `car_reflections::SceneryEnvironment`), 0 for the raw texels of a file.
     /// y: 1 for letters, which see only the corner of the dirt map.
+    /// z: how many of the game's units one unit of the drawn world is: the
+    /// scales of dirt and pattern are in the game's (0: one).
     pub letters: Vec4,
     /// How the race camera is turned (a quaternion): the pause menu stands in
     /// the race's world before it and mirrors what is there.
@@ -500,6 +502,12 @@ pub struct Values {
     pub ramp_colour_alpha: Vec4,
     /// RampMin, RampMax, and RampSoftness.
     pub ramp_limits: Vec4,
+}
+
+/// Whether the front end draws only the front faces of a material: its files
+/// say `TwoSided` per material [D].
+pub(crate) fn one_sided(m: &osd::Material) -> bool {
+    m.floats("TwoSided").and_then(|v| v.first()).is_some_and(|v| *v == 0.)
 }
 
 /// The values of a scene material of a known family.

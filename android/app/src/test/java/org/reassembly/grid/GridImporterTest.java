@@ -395,6 +395,32 @@ public class GridImporterTest {
         assertFalse(GridImporter.olderComplete(data, manifest("v2")));
     }
 
+    /** A new version's shorter list asks for nothing and removes nothing; a longer one, or a lost file, does ask. */
+    @Test
+    public void aListThatOnlyLostFilesIsCoveredByTheOlderImport() throws Exception {
+        File data = temp.newFolder("data");
+        FileTree tree = new FileTree(copyGame(temp.newFolder("picked"), false));
+        GridImporter.Manifest older = manifest("v1");
+        GridImporter.copy(GridImporter.locate(tree), older, data, false, NO_PROGRESS);
+        assertFalse("not finished yet", GridImporter.covered(data, older));
+        GridImporter.finish(data, older, SETTINGS);
+
+        String dropped = "tracks/europe/donington/route_0/route.xml";
+        byte[] kept = game.remove(dropped);
+        GridImporter.Manifest shorter = manifest("v2");
+        assertTrue(GridImporter.covered(data, shorter));
+        GridImporter.mark(data, shorter);
+        assertTrue(GridImporter.upToDate(data, shorter));
+        assertArrayEquals(kept, read(new File(data, "Grid/" + dropped)));
+
+        game.put("audio/new_bank.WIP", bytes("new"));
+        assertFalse(GridImporter.covered(data, manifest("v3")));
+        game.remove("audio/new_bank.WIP");
+        assertTrue(GridImporter.covered(data, manifest("v4")));
+        assertTrue(new File(data, "Grid/ActionMap/actionMapPreset4.xml").delete());
+        assertFalse(GridImporter.covered(data, manifest("v4")));
+    }
+
     private static GridImporter.Manifest committed() throws Exception {
         File asset = new File("src/main/assets/grid-import/import.txt");
         try (java.io.Reader reader = new java.io.InputStreamReader(

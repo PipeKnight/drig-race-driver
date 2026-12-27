@@ -317,6 +317,90 @@ resumes_on!(
     a_flashback_resumes_the_race_on_le_mans = 10,
 );
 
+/// The race manager takes a wreck off the track once the player is far away
+/// (0x401CB0). A Flashback to before that puts it back where it stood; it goes
+/// again at the same tick, and Restart Race has it on the grid.
+#[test]
+#[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS"]
+fn a_flashback_brings_back_a_wreck_taken_off_the_track() {
+    big_stack(|| {
+        const WRECK: usize = 1;
+        let route = DONINGTON;
+        let hidden = |app: &App| {
+            app.world().resource::<Driving>().opponents.as_ref().unwrap().multi.hidden(WRECK)
+        };
+        let place = |app: &App| {
+            let p = app.world().resource::<Driving>().pose_of(WRECK).unwrap();
+            [p[12], p[13], p[14]]
+        };
+        // The player's car drives itself away from a rival that never starts.
+        let start = || {
+            let on = grid_tools::route::Route::new(route).unwrap();
+            let mut app = with_flashback(race_app_on(on, &["lac", "bmw"], 2, true), route);
+            let mut driving = app.world_mut().resource_mut::<Driving>();
+            assert!(driving.opponents.as_mut().unwrap().multi.cars[WRECK].disqualify());
+            app
+        };
+        let mut reference = start();
+        let mut expected = std::collections::BTreeMap::new();
+        let mut idle = 0;
+        // Where the wreck is at each tick: it stands, but its springs may move
+        // the last bit of its height.
+        let mut stood = std::collections::BTreeMap::new();
+        loop {
+            stood.insert(ticks(&reference), place(&reference));
+            drive_on(&mut reference, &mut idle);
+            expected.insert(ticks(&reference), state(&reference));
+            if hidden(&reference) {
+                break;
+            }
+            assert!(ticks(&reference) < 4000, "the wreck stays");
+        }
+        let gone = ticks(&reference);
+        let player = reference.world().resource::<Driving>().runtime.pose();
+        let last = stood.values().next_back().unwrap();
+        let away = (player[12] - last[0]).hypot(player[14] - last[2]);
+        eprintln!("wreck_removed tick={gone} straight={away:.0}");
+        assert!(away > 125. && place(&reference)[0] > 40_000.);
+        let (now, end) = (gone + 40, gone + 160);
+        while ticks(&reference) < end {
+            drive_on(&mut reference, &mut idle);
+            expected.insert(ticks(&reference), state(&reference));
+        }
+        let field = reference.world().resource::<Driving>().opponents.as_ref().unwrap();
+        assert_eq!(field.standings.status(WRECK), grid_tools::race::Status::Out(grid_tools::race::Out::Disqualified));
+        drop(reference);
+
+        let mut app = start();
+        while ticks(&app) < now {
+            drive_on(&mut app, &mut idle);
+        }
+        assert!(hidden(&app));
+        release(&mut app);
+        tap(&mut app, KeyCode::Enter);
+        keys(&mut app).press(KeyCode::F2);
+        for _ in 0..20 {
+            frame(&mut app);
+        }
+        keys(&mut app).release(KeyCode::F2);
+        frame(&mut app);
+        let target = jump_in(&mut app);
+        assert!(target < gone, "{target} {gone}");
+        assert!(!hidden(&app));
+        assert_eq!(place(&app), stood[&target], "back where it stood");
+        assert_eq!(state(&app), expected[&target]);
+        transition(&mut app);
+        while ticks(&app) < end {
+            drive_on(&mut app, &mut idle);
+            let t = ticks(&app);
+            assert_eq!(hidden(&app), t >= gone, "tick {t}");
+            assert_eq!(state(&app), expected[&t], "tick {t}");
+        }
+        crate::drive_tick::restart(&mut app.world_mut().resource_mut::<Driving>(), None);
+        assert!(!hidden(&app) && place(&app)[0] < 40_000., "on the grid again");
+    });
+}
+
 #[test]
 #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS"]
 fn a_flashback_in_a_drift_battle_restores_the_scores() {

@@ -103,8 +103,11 @@ diagnostic build or extra setting is needed.
   report then also lists the debug layer's last messages (`gpu_debug_layer ...`). The game runs
   slower, and the first race frames can take several seconds; the window may show "Not
   Responding" for that time (backlog row 340).
-- **On Vulkan** only the adapter and driver line is available (`gpu_loss_details none`). wgpu 29
-  does not expose `VK_EXT_device_fault`.
+- **On Vulkan** (Windows and Linux) the report holds the driver's own fault report
+  (`VK_EXT_device_fault`): `gpu_loss_details vulkan description=...`, a line for each address that
+  faulted and a line for each code of the vendor. A driver without the extension gives
+  `gpu_loss_details none`; `gpu_loss version=1 event=installed vulkan_fault=true` at start says that
+  it has it.
 - **The next start.** The next start of the same version takes a safer path by itself and logs it
   as a `gpu_recovery` line:
   - if DRIG chose the backend (no `WGPU_BACKEND`), it uses the other backend, when this PC has a GPU

@@ -19,6 +19,8 @@ pub(crate) mod meter;
 /// The emissive factor of the interior programs: never set by the code, the
 /// constant tables' default (docs/COCKPIT.md "Gauges") [I].
 pub(crate) const EMISSIVE_FACTOR: f32 = 2.7;
+/// The drift angle display's shader: it glows by day too (0xD199D8).
+const DRIFT_GAUGE: &str = "digital drift gauge";
 
 /// The displays of one cockpit, read at load.
 #[derive(Clone, Debug, Default)]
@@ -244,6 +246,8 @@ pub fn prepare(root: &Path, xml: &str, tree: &pssg::Tree, draws: &[scene::Draw])
             .and_then(|c| c.values.get(&b"EmissiveMapScale"[..]))
             .and_then(|v| v.first().copied())
             .unwrap_or(0.);
+        // 0xA12010 raises one shader to 1 before it records the value.
+        let file = if name.eq_ignore_ascii_case(DRIFT_GAUGE) { 1. } else { file };
         backlit.push(Backlit { parts, map: rgba(tree, map.texture)?, file });
     }
     Ok(Dash { displays, backlit, backlight_scale })
@@ -783,7 +787,7 @@ mod tests {
         let (mut cockpits, mut lit) = (0, 0);
         let mut meters = [0; 2];
         let mut readouts = [[0; 2]; 2];
-        let mut faces = [0; 3];
+        let (mut faces, mut nets) = ([0; 3], 0);
         let mut generic = BTreeSet::new();
         for stem in stems {
             let mut car = crate::Car {
@@ -795,6 +799,7 @@ mod tests {
                 object_two_sided_materials: Default::default(),
                 object_reversed_csm_materials: Default::default(),
                 object_opaque_csm_materials: Default::default(),
+                no_env_pass_materials: Default::default(),
                 mapped_ornaments: Default::default(),
                 garage_surfaces: Default::default(),
                 object_emissive_materials: Default::default(),
@@ -821,6 +826,7 @@ mod tests {
                 match cockpit.face(material) {
                     Some(surface::Face::Mapped) => faces[0] += 1,
                     Some(surface::Face::Dial { blend }) => faces[1 + usize::from(blend)] += 1,
+                    Some(surface::Face::Net) => nets += 1,
                     None => _ = generic.insert(format!("{stem}:{}", &material["car0/interior/".len()..])),
                 }
             }
@@ -868,11 +874,9 @@ mod tests {
         println!("cockpits {cockpits} with a lit backlight {lit}");
         assert!(cockpits >= 40 && lit > 0);
         println!("mapped, opaque faces, blended faces {faces:?}");
-        // The driver has its own material; two cabins have maps with an occlusion
-        // map and no normal map.
+        // The driver has its own material; one car has a window net.
         generic.retain(|m| !m.ends_with(":driver/body"));
-        let open = ["bos:Leather", "bos:shiny plastic", "sal:Leather", "sal:shiny plastic"];
-        assert_eq!(generic.iter().map(String::as_str).collect::<Vec<_>>(), open);
+        assert!(generic.is_empty() && nets == 1, "{generic:?} {nets}");
         assert_eq!(meters, [19, 4], "tachometers and boost gauges");
         assert_eq!(readouts, [[24, 12], [21, 9]], "LCD readouts by switch and initial emission");
     }

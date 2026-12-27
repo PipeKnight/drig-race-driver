@@ -224,8 +224,11 @@ pub struct PassSpanGuard<'a, R: ?Sized, P> {
 
 impl<R: RecordDiagnostics + ?Sized, P: Pass> PassSpanGuard<'_, R, P> {
     /// End the span. You have to provide the same pass which was used to begin the span.
-    pub fn end(self, pass: &mut P) {
+    pub fn end(mut self, pass: &mut P) {
         self.recorder.end_pass_span(pass);
+        // DRIG patch (row 791): `forget` skips the name too, so a name built at run time
+        // (one for each shadow pass and frame) was never freed.
+        drop(core::mem::take(&mut self.name));
         core::mem::forget(self);
     }
 }

@@ -3,7 +3,7 @@
 //! one (docs/GARAGE_WORLD.md).
 use super::*;
 use grid_formats::car_decals::Number;
-use grid_tools::career::{Career, TeamLivery, data::Catalogue};
+use grid_tools::career::{Career, data::Catalogue};
 
 /// The model index of the team-mate's car; the player's is 0.
 const MATE: usize = 1;
@@ -21,20 +21,16 @@ impl Team {
     /// The newest car of `career` in the team's livery. Before the player has
     /// a team: the career's first car (`career_global_settings`) in the livery
     /// of a new profile.
-    pub(crate) fn load(root: &Path, catalogue: &Catalogue, career: Option<&Career>) -> Result<Self, Box<dyn std::error::Error>> {
+    pub(crate) fn load(catalogue: &Catalogue, career: Option<&Career>) -> Result<Self, Box<dyn std::error::Error>> {
         let owned = career.and_then(|career| career.cars.last()).map(|car| car.vehicle_id);
         let vehicle = owned
             .and_then(|id| catalogue.vehicles.get(&id))
             .or_else(|| catalogue.vehicles.get(&catalogue.initial_vehicle_id))
             .ok_or("the career's first car is not in the database")?;
-        let livery = match career.and_then(|career| career.team_livery) {
-            Some(livery) => livery,
-            None => {
-                let xml = read(&root.join("frontend/persistentdataupdate.xml"))?;
-                let new = grid_formats::default_livery::read(std::str::from_utf8(&xml)?)?;
-                TeamLivery { pattern: new.pattern, colours: new.colours, number: new.number }
-            }
-        };
+        let livery = career
+            .and_then(|career| career.team_livery)
+            .or_else(|| catalogue.start_livery())
+            .ok_or("no livery for the team")?;
         let choices = &catalogue.livery_choices;
         Ok(Self {
             car: CarModel::new(&vehicle.stem)?,
@@ -133,7 +129,7 @@ mod tests {
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
     fn a_new_profile_shows_the_first_car_in_the_default_livery() {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
-        let team = Team::load(&root, &Catalogue::load(&root).unwrap(), None).unwrap();
+        let team = Team::load(&Catalogue::load(&root).unwrap(), None).unwrap();
         assert_eq!(team.car.stem(), "bos");
         assert_eq!(team.design.write(), "blank.pssg,d99126,2a2a2a,fcfcfc");
         assert_eq!(team.numbers, [Number::parse("07").unwrap(), Number::parse("08").unwrap()]);

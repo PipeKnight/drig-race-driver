@@ -8,6 +8,117 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1968](F1968.md) | 2026-12-27 | The water fades into the haze and mirrors the bright sky, as in the original |
+| [F1967](F1967.md) | 2026-12-27 | Cars lean as little as in the original |
+| [F1966](F1966.md) | 2026-12-27 | San Francisco recordings hold four car models: rows 658 and 827 corrected |
+| [F1965](F1965.md) | 2026-12-27 | Every fixed prop keeps its own contacts with a car or a loose piece |
+| [F1964](F1964.md) | 2026-12-27 | wgpu-core keeps pass command vectors, encoder trackers and the submit scope between uses |
+| [F1963](F1963.md) | 2026-12-27 | Engine, exhaust, gearbox and cockpit sound from their own places |
+| [F1962](F1962.md) | 2026-12-27 | The crowd pass timed on the owner's graphics card |
+| [F1961](F1961.md) | 2026-12-27 | My Team and the rankings stand in the garage as the original's |
+| [F1960](F1960.md) | 2026-12-27 | Memory in a long race levels off after ten minutes; names of shadow passes are freed |
+| [F1959](F1959.md) | 2026-12-27 | Garage people no longer jump between two clips |
+| [F1958](F1958.md) | 2026-12-27 | Rivals reach the San Francisco walls as often as in the original and lose less speed there |
+| [F1957](F1957.md) | 2026-12-27 | The recorded San Francisco races had four car models, not twelve Skylines |
+| [F1956](F1956.md) | 2026-12-27 | Dev server dashboard: a status page for any Linux machine |
+| [F1955](F1955.md) | 2026-12-27 | Extra content: the Porsche 911 GT3 is on sale, the packs' 18 cars and Bathurst can be raced |
+| [F1954](F1954.md) | 2026-12-27 | How the original predicts a remote car between messages |
+| [F1953](F1953.md) | 2026-12-27 | Owner decisions of 27 December: online, V8 cars, same result everywhere |
+| [F1952](F1952.md) | 2026-12-27 | Cold driving and phone recordings and the last D: files archived |
+| [F1951](F1951.md) | 2026-12-27 | Type2 grade bind groups kept between frames; mesh sample phases keep their maps |
+| [F1950](F1950.md) | 2026-12-27 | A career head-to-head ends in its own scene |
+| [F1949](F1949.md) | 2026-12-27 | The Race Day window check knows the new results table and start lights |
+| [F1948](F1948.md) | 2026-12-27 | One invalid vertex no longer costs a whole part its shading |
+| [F1947](F1947.md) | 2026-12-27 | A roadside object's level of detail is worked out again only after the camera has moved far enough to change it |
+| [F1946](F1946.md) | 2026-12-27 | People stand in the light of lamps and headlights at night |
+| [F1945](F1945.md) | 2026-12-27 | Playable versions of 27 December, 6c7b2f479 and bb0f3b1a4 |
+| [F1944](F1944.md) | 2026-12-27 | Rivals held at a limit jump when it widens |
+| [F1943](F1943.md) | 2026-12-27 | The garage's scenes of the career |
+| [F1942](F1942.md) | 2026-12-27 | A flat tyre grinds down to its rim, and every tyre sounds from its own wheel |
+| [F1941](F1941.md) | 2026-12-27 | Phone freezes: not the time markers and not the camera lists; the search moves to the first eleven changes after ea81293fc |
+| [F1940](F1940.md) | 2026-12-27 | Far wrecks leave the track as in the original |
+| [F1939](F1939.md) | 2026-12-27 | Career pages in the original's order |
+| [F1938](F1938.md) | 2026-12-27 | Garage: wash a car, set the eBay sale |
+| [F1937](F1937.md) | 2026-12-27 | A hard start smokes as thickly as the original's |
+| [F1936](F1936.md) | 2026-12-27 | Online play for GRID: revival projects, how the original sent cars, ways for DRIG |
+| [F1935](F1935.md) | 2026-12-27 | Study of the downloadable packs (row 137) |
+| [F1934](F1934.md) | 2026-12-27 | Career rules follow the recorded original |
+| [F1933](F1933.md) | 2026-12-27 | Turning rims stay sharp in the motion blur |
+| [F1932](F1932.md) | 2026-12-27 | Glass and lamp materials no longer pile up in memory during a race |
+| [F1931](F1931.md) | 2026-12-27 | Phone: Haruna at night shows the freezes in minutes, and a change since 25 December causes them |
+| [F1930](F1930.md) | 2026-12-27 | Inventory of cut and unused content (row 138) |
+| [F1929](F1929.md) | 2026-12-27 | Camera and sun lists skip hidden objects by whole columns, and replay frames copy only the moved dent nodes |
+| [F1928](F1928.md) | 2026-12-27 | San Francisco tyre walls: same data, but a clipped corner stops the original's car |
+| [F1927](F1927.md) | 2026-12-27 | Hits that write rivals off in the original leave the port's wheels almost whole |
+| [F1926](F1926.md) | 2026-12-26 | Rivals stuck on tyre heaps follow scripted mistakes |
+| [F1925](F1925.md) | 2026-12-27 | The APK's file check races as a phone does |
+| [F1924](F1924.md) | 2026-12-27 | Walking spectators and marshals have their own sizes |
+| [F1923](F1923.md) | 2026-12-27 | Derby and Touge races follow the race manager's own rules for their format |
+| [F1922](F1922.md) | 2026-12-27 | Smoke counts living particles and hides while nobody smokes |
+| [F1921](F1921.md) | 2026-12-27 | Career money in the player's currency: dollars show twice the stored amount |
+| [F1920](F1920.md) | 2026-12-27 | Phone night of 27 December: no single change causes the freezes, the road saves half a millisecond |
+| [F1919](F1919.md) | 2026-12-27 | Sky fix confirmed on six tracks; road registers and lamp passes closed |
+| [F1918](F1918.md) | 2026-12-27 | The phone's main thread looks for changes in whole columns, and the Le Mans clock steps ten times a second |
+| [F1917](F1917.md) | 2026-12-27 | The garages' people: own sizes, glass visors, reflections |
+| [F1916](F1916.md) | 2026-12-27 | The engine's volume glides as in the original |
+| [F1915](F1915.md) | 2026-12-27 | Derby and Midnight Touge rivals no longer brake for the car ahead |
+| [F1914](F1914.md) | 2026-12-27 | The rev counter and four effects blend as the original's |
+| [F1913](F1913.md) | 2026-12-27 | The sky back in its own pass: the opaque-pass path washed out the clouds |
+| [F1912](F1912.md) | 2026-12-26 | The garage's letters and plates have the original's scuffs |
+| [F1911](F1911.md) | 2026-12-27 | Cockpits show the original's parts, and only those |
+| [F1910](F1910.md) | 2026-12-27 | Shibuya's five per cent is one step of the light meter |
+| [F1909](F1909.md) | 2026-12-27 | A Le Mans replay shows the light of its own moment |
+| [F1908](F1908.md) | 2026-12-27 | The tyre burst is heard over the engine |
+| [F1907](F1907.md) | 2026-12-26 | Bare metal on the phone shows its ribs and the sun's warmth |
+| [F1906](F1906.md) | 2026-12-26 | Phone round of 26 December: contact shadows confirmed, freezes stay without scrcpy |
+| [F1905](F1905.md) | 2026-12-27 | The crowd pass draws the scene again only where it is read |
+| [F1904](F1904.md) | 2026-12-27 | Lamp spans load their targets instead of clearing them |
+| [F1903](F1903.md) | 2026-12-26 | Extra damage sounds: parts scrape, tyres burst without the clang |
+| [F1902](F1902.md) | 2026-12-26 | Loose pieces search their contacts with a tenth less work |
+| [F1901](F1901.md) | 2026-12-26 | RecompLauncher: all four Launcher Support rows |
+| [F1900](F1900.md) | 2026-12-26 | Career: easier until the team is founded, an engineer who remembers |
+| [F1899](F1899.md) | 2026-12-26 | The drive tick's checks look at whole blocks and skip the far road |
+| [F1898](F1898.md) | 2026-12-26 | Steady lamps cost no walk over the lamp parts |
+| [F1897](F1897.md) | 2026-12-26 | Row 788: the light loops and tree cards do not cause the phone freezes |
+| [F1896](F1896.md) | 2026-12-26 | The mesh streaming forgets the sort centres of things that are gone |
+| [F1895](F1895.md) | 2026-12-26 | The main menu's Options are the original's garage screens |
+| [F1894](F1894.md) | 2026-12-26 | Smoke and steam get the original's light, by day and at night |
+| [F1893](F1893.md) | 2026-12-26 | Brake spins start only while the brake line brakes: row 630 |
+| [F1892](F1892.md) | 2026-12-26 | Lamp lane seeds read the scene depth directly |
+| [F1891](F1891.md) | 2026-12-26 | The phone's interface, ornaments and car shadow look only at what changed |
+| [F1890](F1890.md) | 2026-12-26 | The Progress section shows how DRIG's own Rust code grew |
+| [F1889](F1889.md) | 2026-12-26 | Settings that wait for the next race have an asterisk and one footnote |
+| [F1888](F1888.md) | 2026-12-26 | Codex and OpenCode leftovers saved, archived and removed |
+| [F1887](F1887.md) | 2026-12-26 | Sky inside the opaque pass on the desktop, OSD MSAA discarded at resolve |
+| [F1886](F1886.md) | 2026-12-26 | Issue 102: the road fetches the sun shadow once |
+| [F1885](F1885.md) | 2026-12-26 | A stuck game start waited for its own unread output |
+| [F1884](F1884.md) | 2026-12-26 | A bumper part leaning on another lies down instead of wandering over the road |
+| [F1883](F1883.md) | 2026-12-26 | Loose pieces keep up to twenty contacts per pair, as the original does |
+| [F1882](F1882.md) | 2026-12-26 | Replays show car lamps, sparks and scrapes |
+| [F1881](F1881.md) | 2026-12-26 | The original never blinds its drivers by smoke: row 583 closed |
+| [F1880](F1880.md) | 2026-12-26 | Spectators turn their heads to the player's car |
+| [F1879](F1879.md) | 2026-12-26 | The career's pages speak with the guide's voice |
+| [F1878](F1878.md) | 2026-12-26 | The benchmark tool no longer deadlocks with the game |
+| [F1877](F1877.md) | 2026-12-26 | Desktop FPS matrix of 26 December against F1549 |
+| [F1876](F1876.md) | 2026-12-26 | The 1 % low counted the frames behind the loading cover |
+| [F1875](F1875.md) | 2026-12-26 | Issue 102: cheaper tree cards, no light loops without lights |
+| [F1874](F1874.md) | 2026-12-26 | Material checks look up a mesh only when one was added |
+| [F1873](F1873.md) | 2026-12-26 | Issue 102: one shared sun-shadow fetch on the road costs more in the Mali model |
+| [F1872](F1872.md) | 2026-12-26 | Drift boards and the wreck page stand as in the original, with its pause effect behind the results |
+| [F1871](F1871.md) | 2026-12-26 | A dragging bumper no longer knocks, and failing parts are heard |
+| [F1870](F1870.md) | 2026-12-26 | The radiator's steam is a faint haze by day, as in the original |
+| [F1869](F1869.md) | 2026-12-26 | The career guide's voice: rules, play counts and save (part 1) |
+| [F1868](F1868.md) | 2026-12-25 | Career race options first race and test drive |
+| [F1867](F1867.md) | 2026-12-26 | Career Le Mans field, rivals and team mate |
+| [F1866](F1866.md) | 2026-12-26 | The FPS counter's GPU markers no longer stall the driver |
+| [F1865](F1865.md) | 2026-12-26 | Changed vertices are packed by attribute, and the per-system timer reaches all systems |
+| [F1864](F1864.md) | 2026-12-26 | Issue 102: the road shader skips dead lighting on every platform |
+| [F1863](F1863.md) | 2026-12-26 | Walkers in races step as fast as they get on |
+| [F1862](F1862.md) | 2026-12-26 | Walkers face the way they walk |
+| [F1861](F1861.md) | 2026-12-26 | Frame cost of the people in the garages |
+| [F1860](F1860.md) | 2026-12-25 | Slow phones: up to eight ticks a frame, so the race keeps its speed |
+| [F1859](F1859.md) | 2026-12-25 | Brake and reversing lamps light in every race |
+| [F1858](F1858.md) | 2026-12-26 | Damaged radiators steam, damaged engines and turbos smoke |
 | [F1857](F1857.md) | 2026-12-26 | Flat cameras get no 3D meshes and no sun shadow lists |
 | [F1856](F1856.md) | 2026-12-25 | Every menu and heading in the original's letters; questions and value rows as the original has them |
 | [F1855](F1855.md) | 2026-12-25 | Particles of every contact of a car, and of a flat wheel's rim |

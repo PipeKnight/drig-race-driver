@@ -145,9 +145,12 @@ I measured this table on 25 December 2026 with `tools/aa_benchmark.py`. Its meth
 **The low of Detroit with SMAA and Original.** Both passes have a few frames of 30–70 ms (five and nine) between
 ticks 235 and 270. In the logged ones the render thread waits 42–62 ms in the driver's submit call.
 I ran the combination four more times: two runs were clean (96.00 FPS, 62.05 1% low), two stalled again at
-ticks 273–307 (93.96, 31.97). Two runs earlier that day were clean too, but single DLAA and DLSS Quality runs then
-had such frames. I kept the first two passes in the table, because the stall is the game's own behaviour until
-proven otherwise. The cause is open (backlog row 736).
+ticks 273–307 (93.96, 31.97). Two runs earlier that day were clean too.
+
+I found the cause on 26 December ([F1866](../log/F1866.md)). The benchmark shows the FPS counter, and the way DRIG
+measured GPU times for it made the driver hold some submits. With the counter hidden, its default on Windows,
+22 runs had no such stall. The markers are now written another way, and 22 runs with the counter shown had none
+either. The table still holds the figures of the older build.
 
 The Shibuya rows cannot be compared with the older table below: the
 [steering changed](GRAPHICS_AA_BENCHMARK.md#scene-changes).

@@ -1,0 +1,715 @@
+//! Extra content: cars and tracks that the original's game mode does not offer
+//! (backlog rows 138, 828 and 861, docs/DLC_PACKS.md, docs/CUT_CONTENT.md).
+//!
+//! Off by default; then nothing here runs and every reader sees the original
+//! game. When on, [`apply`] changes the database after it is read:
+//! - rows of the downloadable packs that the player's own folder holds
+//!   (`database/dlc-database-aN.bin`, in the game folder or the mods folder);
+//! - every extra car (a pack's car, or a car of the base game that counts as a
+//!   model, is not for sale and has its folder: the Porsche 911 GT3) gets a
+//!   price, a place in the career events of its class and, where it has none,
+//!   a Race Day discipline.
+//!
+//! No car is named here: the rules read the database only. Prices and places
+//! are AUTHORED, because the original holds none for these cars.
+use grid_formats::database::{Database, Table, Value};
+use grid_formats::{ai, audio_car_setup, audio_dictionary, binxml, game_fs, language::Language, xml_document};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, PoisonError, RwLock};
+
+/// Pack numbers looked for (`dlc-database-a1.bin`…; the original's
+/// `system/dlc_data.xml` lists 0 to 9).
+const PACKS: std::ops::RangeInclusive<u32> = 1..=9;
+/// Tables taken from a pack. Its events, drivers and teams belong to online
+/// tiers and would enter the career's lists (row 869).
+const MERGED: [&str; 11] = [
+    "country", "free_race_restrictions", "free_race_track_pool", "manufacturer", "track", "track_model",
+    "vehicle", "vehicle_interior", "vehicle_livery", "vehicle_model", "world_record",
+];
+/// Ids of the rows made here start above every id of the game and the packs.
+const FIRST_OWN_ID: i32 = 9000;
+
+#[derive(Debug, Default)]
+struct State {
+    root: PathBuf,
+    /// Rows of the packs, by table, without the cars and tracks whose folder
+    /// is missing.
+    rows: Vec<Table>,
+    cars: BTreeSet<String>,
+    packs: Vec<u32>,
+    /// Maker and model of each pack car. Kept for the whole run, as the names in
+    /// `car::Car::label` are: a run installs the packs once.
+    names: BTreeMap<String, &'static str>,
+}
+
+static STATE: RwLock<Option<Arc<State>>> = RwLock::new(None);
+
+fn state() -> Option<Arc<State>> {
+    STATE.read().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+/// Turns the extra content on or off for the installation at `root` and
+/// returns a summary line. A pack file that cannot be read is left out.
+pub fn install(root: &Path, on: bool) -> String {
+    let new = on.then(|| Arc::new(State::load(root)));
+    let line = match &new {
+        None => "extra_content off".to_owned(),
+        Some(s) => format!("extra_content on packs={:?} pack_cars={}", s.packs, s.cars.len()),
+    };
+    *STATE.write().unwrap_or_else(PoisonError::into_inner) = new;
+    line
+}
+
+pub fn enabled() -> bool {
+    state().is_some()
+}
+
+/// Whether `stem` is a car of an installed pack.
+pub fn is_pack_car(stem: &str) -> bool {
+    state().is_some_and(|s| s.cars.contains(stem))
+}
+
+/// The liveries that mods add to `stem` (docs/MODS.md section 5). A pack's car
+/// lies in the mods folder too, but its liveries are its own.
+pub fn mod_liveries(stem: &str) -> Vec<(usize, &'static str)> {
+    if is_pack_car(stem) { Vec::new() } else { game_fs::extra_liveries(stem) }
+}
+
+/// Whether `file`, a livery package of `stem`, came with the car: in the game
+/// folder, or with the pack that brings the car.
+pub fn ships_livery(stem: &str, file: &Path) -> bool {
+    file.is_file() || is_pack_car(stem) && game_fs::is_file(file)
+}
+
+/// Maker and model of a pack's car.
+pub fn car_name(stem: &str) -> Option<&'static str> {
+    state()?.names.get(stem).copied()
+}
+
+/// The cars of the installed packs, by folder name.
+pub fn pack_cars() -> Vec<String> {
+    state().map_or_else(Vec::new, |s| s.cars.iter().cloned().collect())
+}
+
+fn read(root: &Path, name: &str) -> std::io::Result<Vec<u8>> {
+    game_fs::read(crate::install::resolve_case(root, name))
+}
+
+fn column(table: &Table, name: &str) -> Option<usize> {
+    table.columns.iter().position(|c| c == name)
+}
+
+fn set(table: &mut Table, id: i32, name: &str, value: i32) {
+    let (Some(key), Some(at)) = (column(table, "id"), column(table, name)) else { return };
+    for row in table.rows.iter_mut().filter(|r| r[key] == Value::Int(id)) {
+        write(&mut row[at], value);
+    }
+}
+
+fn write(cell: &mut Value, value: i32) {
+    match cell {
+        Value::Int(v) => *v = value,
+        Value::Bool(v) => *v = value != 0,
+        Value::Float(v) => *v = value as f32,
+        Value::Text(_) => {}
+    }
+}
+
+/// Appends a copy of `row` with the given columns changed and an id of our own.
+fn copy_row(table: &mut Table, mut row: Vec<Value>, changes: &[(&str, i32)]) {
+    let Some(key) = column(table, "id") else { return };
+    let next = table.rows.iter().filter_map(|r| match r[key] {
+        Value::Int(v) => Some(v + 1),
+        _ => None,
+    });
+    let id = next.max().unwrap_or(0).max(FIRST_OWN_ID);
+    for (name, value) in changes {
+        if let Some(at) = column(table, name) {
+            write(&mut row[at], *value);
+        }
+    }
+    row[key] = Value::Int(id);
+    table.rows.push(row);
+}
+
+impl State {
+    fn load(root: &Path) -> Self {
+        let mut out = Self { root: root.to_path_buf(), ..Self::default() };
+        let Ok(schema) = read(root, "database/schema.bin") else { return out };
+        for pack in PACKS {
+            let name = format!("database/dlc-database-a{pack}.bin");
+            let Ok(bytes) = read(root, &name) else { continue };
+            match grid_formats::database::read(&schema, &bytes) {
+                Ok(db) => {
+                    out.packs.push(pack);
+                    out.add(db);
+                }
+                Err(e) => eprintln!("extra_content: {name}: {e:?}; this pack is left out"),
+            }
+        }
+        out.drop_missing();
+        out.name_cars();
+        out
+    }
+
+    fn name_cars(&mut self) {
+        let db = || {
+            let file = |name: &str| read(&self.root, name).ok();
+            grid_formats::database::read(&file("database/schema.bin")?, &file("database/database.bin")?).ok()
+        };
+        if self.cars.is_empty() {
+            return;
+        }
+        let Some(mut db) = db() else { return };
+        self.apply(&mut db);
+        let mut texts = read(&self.root, "language/language_eng.lng")
+            .ok()
+            .and_then(|b| grid_formats::language::read(&b).ok())
+            .unwrap_or_default();
+        self.add_texts("eng", &mut texts);
+        let row = |table: &str, id: Option<i32>| db.table(table)?.rows().find(|r| r.int("id") == id);
+        let text = |row: grid_formats::database::Row<'_>| {
+            let key = row.text("name_string_id")?;
+            let found = texts.get(&format!("db_{key}")).or_else(|| texts.get(key))?.trim();
+            (!found.is_empty()).then(|| found.to_owned())
+        };
+        let mut names = BTreeMap::new();
+        for car in db.table("vehicle").into_iter().flat_map(Table::rows) {
+            let Some(stem) = car.text("file_string").filter(|s| self.cars.contains(*s)) else { continue };
+            let Some(model) = row("vehicle_model", car.int("vehicle_model_id")) else { continue };
+            let Some(mut name) = text(model) else { continue };
+            if let Some(maker) = row("manufacturer", model.int("manufacturer_id")).and_then(text) {
+                name = format!("{maker} {name}");
+            }
+            names.entry(stem.to_owned()).or_insert_with(|| &*name.leak());
+        }
+        self.names = names;
+    }
+
+    fn add_texts(&self, code: &str, language: &mut Language) {
+        for pack in PACKS.filter(|_| !self.packs.is_empty()) {
+            let name = format!("language/language_{code}_dlc_{pack}.lng");
+            let Ok(bytes) = read(&self.root, &name) else { continue };
+            match grid_formats::language::read(&bytes) {
+                Ok(texts) => language.add(texts),
+                Err(e) => eprintln!("extra_content: {name}: {e:?}"),
+            }
+        }
+    }
+
+    fn add(&mut self, db: Database) {
+        for table in db.tables {
+            if !MERGED.contains(&table.name.as_str()) || table.rows.is_empty() {
+                continue;
+            }
+            match self.rows.iter_mut().find(|t| t.name == table.name) {
+                Some(have) => have.rows.extend(table.rows),
+                None => self.rows.push(table),
+            }
+        }
+    }
+
+    /// Removes the cars and routes whose folder the player does not have, with
+    /// the rows that name them: a list with a missing car hides its discipline.
+    fn drop_missing(&mut self) {
+        let mut gone: Vec<(&str, BTreeSet<i32>)> = Vec::new();
+        for (name, owner) in [("vehicle", "vehicle_id"), ("track_model", "track_model_id")] {
+            let Some(table) = self.rows.iter_mut().find(|t| t.name == name) else { continue };
+            let mut missing = BTreeSet::new();
+            for row in table.rows() {
+                let text = |c| row.text(c).unwrap_or("").to_ascii_lowercase();
+                let folder = if name == "vehicle" {
+                    format!("cars/{}", text("file_string"))
+                } else {
+                    format!("tracks/{}/{}/{}", text("folder_string"), text("file_string"), text("route_string"))
+                };
+                if game_fs::is_dir(self.root.join(&folder)) {
+                    if name == "vehicle" {
+                        self.cars.insert(text("file_string"));
+                    }
+                } else if let Some(id) = row.int("id") {
+                    missing.insert(id);
+                }
+            }
+            if let Some(key) = column(table, "id") {
+                table.rows.retain(|r| !matches!(r[key], Value::Int(id) if missing.contains(&id)));
+            }
+            gone.push((owner, missing));
+        }
+        for (owner, missing) in gone {
+            for table in &mut self.rows {
+                if let Some(at) = column(table, owner) {
+                    table.rows.retain(|r| !matches!(r[at], Value::Int(id) if missing.contains(&id)));
+                }
+            }
+        }
+    }
+
+    fn apply(&self, db: &mut Database) {
+        for added in &self.rows {
+            let Some(table) = db.tables.iter_mut().find(|t| t.name == added.name) else { continue };
+            let Some(key) = column(table, "id").filter(|_| table.columns == added.columns) else { continue };
+            // A mod may bring a database that holds these rows already.
+            let have: BTreeSet<i32> = table.rows().filter_map(|r| r.int("id")).collect();
+            table.rows.extend(
+                added.rows.iter().filter(|r| !matches!(r[key], Value::Int(id) if have.contains(&id))).cloned(),
+            );
+        }
+        // The packs' vehicles do not count as models of the base game; Race Day
+        // takes a car by its counting row.
+        if let Some(table) = db.tables.iter_mut().find(|t| t.name == "vehicle") {
+            let ids: Vec<i32> = table
+                .rows()
+                .filter(|v| v.text("file_string").is_some_and(|s| self.cars.contains(s)))
+                .filter_map(|v| v.int("id"))
+                .collect();
+            for id in ids {
+                set(table, id, "count_towards_achievement", 1);
+            }
+        }
+        offer_cars(db, |stem| game_fs::is_dir(self.root.join("cars").join(stem)));
+    }
+}
+
+/// What [`offer_cars`] needs to know of one car.
+struct Plan {
+    vehicle: i32,
+    /// Purchase and sale price; `None` when there is nothing to compare with.
+    prices: Option<(i32, i32)>,
+    /// `free_race_restrictions` rows to copy for the car.
+    disciplines: Vec<Vec<Value>>,
+    /// Livery rows to copy without their discipline limit.
+    liveries: Vec<Vec<Value>>,
+    /// `event_vehicle` rows to copy.
+    events: Vec<Vec<Value>>,
+}
+
+/// More than half of `all` (at least one) are in `some`.
+fn most(some: &BTreeSet<i32>, all: &BTreeSet<i32>) -> bool {
+    2 * some.intersection(all).count() > all.len()
+}
+
+/// Puts every model that counts, is not for sale and has its folder on sale,
+/// into Race Day and into the career events of its kind. Its peers are the cars
+/// on sale of its Race Day disciplines (Le Mans, where many classes meet, does
+/// not count), else of its class.
+fn offer_cars(db: &mut Database, installed: impl Fn(&str) -> bool) {
+    let plans = plans(db, installed).unwrap_or_default();
+    for table in &mut db.tables {
+        for plan in &plans {
+            let to_car = ("vehicle_id", plan.vehicle);
+            match table.name.as_str() {
+                "vehicle" => {
+                    if let Some((purchase, sale)) = plan.prices {
+                        set(table, plan.vehicle, "purchasable", 1);
+                        set(table, plan.vehicle, "purchase_price", purchase);
+                        set(table, plan.vehicle, "sale_price", sale);
+                    }
+                }
+                "free_race_restrictions" => {
+                    for row in &plan.disciplines {
+                        copy_row(table, row.clone(), &[to_car]);
+                    }
+                }
+                "vehicle_livery" => {
+                    for row in &plan.liveries {
+                        copy_row(table, row.clone(), &[("limit_to_free_race_discipline", -1), ("not_in_free_race", 0)]);
+                    }
+                }
+                "event_vehicle" => {
+                    for row in &plan.events {
+                        copy_row(table, row.clone(), &[to_car]);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+fn plans(db: &Database, installed: impl Fn(&str) -> bool) -> Option<Vec<Plan>> {
+    let vehicles = db.table("vehicle")?;
+    let restrictions = db.table("free_race_restrictions")?;
+    let on_sale: BTreeSet<i32> =
+        vehicles.rows().filter(|v| v.int("purchasable") == Some(1)).filter_map(|v| v.int("id")).collect();
+    let le_mans: BTreeSet<i32> = db
+        .table("free_race_discipline")?
+        .rows()
+        .filter(|d| d.text("name_string_id").is_some_and(|n| n.to_ascii_lowercase().starts_with("le_mans")))
+        .filter_map(|d| d.int("id"))
+        .collect();
+    let cars_of = |discipline: i32| -> BTreeSet<i32> {
+        restrictions
+            .rows()
+            .filter(|r| r.int("free_race_discipline_id") == Some(discipline))
+            .filter_map(|r| r.int("vehicle_id"))
+            .collect()
+    };
+    let disciplines_of = |vehicle: i32| -> BTreeSet<i32> {
+        restrictions
+            .rows()
+            .filter(|r| r.int("vehicle_id") == Some(vehicle))
+            .filter_map(|r| r.int("free_race_discipline_id"))
+            .filter(|d| !le_mans.contains(d))
+            .collect()
+    };
+    let mut out = Vec::new();
+    for v in vehicles.rows() {
+        let (Some(id), Some(stem)) = (v.int("id"), v.text("file_string")) else { continue };
+        if v.int("count_towards_achievement") != Some(1) || on_sale.contains(&id) || !installed(stem) {
+            continue;
+        }
+        let own = disciplines_of(id);
+        let mut peers: BTreeSet<i32> =
+            own.iter().flat_map(|d| cars_of(*d)).filter(|p| on_sale.contains(p)).collect();
+        if peers.is_empty() {
+            peers = vehicles
+                .rows()
+                .filter(|p| p.int("vehicle_class_id") == v.int("vehicle_class_id"))
+                .filter_map(|p| p.int("id"))
+                .filter(|p| on_sale.contains(p))
+                .collect();
+        }
+        let mean = |name: &str| -> Option<i32> {
+            let prices: Vec<i64> = vehicles
+                .rows()
+                .filter(|p| p.int("id").is_some_and(|p| peers.contains(&p)))
+                .filter_map(|p| p.int(name).map(i64::from))
+                .collect();
+            let count = i64::try_from(prices.len()).ok().filter(|n| *n > 0)?;
+            // To the nearest 500, as the game's own prices.
+            i32::try_from((prices.iter().sum::<i64>() / count + 250) / 500 * 500).ok()
+        };
+        let mut disciplines = Vec::new();
+        if own.is_empty() {
+            let shared: BTreeSet<i32> = peers.iter().flat_map(|p| disciplines_of(*p)).collect();
+            for d in shared.into_iter().filter(|d| most(&cars_of(*d), &peers)) {
+                let row = restrictions.rows().position(|r| {
+                    r.int("free_race_discipline_id") == Some(d) && r.int("vehicle_id").is_some_and(|p| peers.contains(&p))
+                });
+                disciplines.extend(row.map(|i| restrictions.rows[i].clone()));
+            }
+        }
+        // A car whose liveries all belong to other disciplines gets them for
+        // every discipline.
+        let mut liveries = Vec::new();
+        if let Some(table) = db.table("vehicle_livery") {
+            let shipped = |l: &grid_formats::database::Row<'_>| {
+                l.int("vehicle_id") == Some(id)
+                    && l.text("file_string").is_some_and(|f| !f.contains("_hero") && !f.contains("_user"))
+            };
+            if table.rows().filter(shipped).all(|l| l.int("limit_to_free_race_discipline").unwrap_or(-1) > 0) {
+                liveries.extend(table.rows().zip(&table.rows).filter(|(l, _)| shipped(l)).map(|(_, r)| r.clone()));
+            }
+        }
+        out.push(Plan {
+            vehicle: id,
+            prices: mean("purchase_price").zip(mean("sale_price")),
+            disciplines,
+            liveries,
+            events: events(db, id, &peers),
+        });
+    }
+    Some(out)
+}
+
+/// One `event_vehicle` row of every event that allows most of the peers, and
+/// at least two of them: not the events for a single model or a duel.
+/// A Le Mans event also needs a field for the car (`lemans_restrictions`).
+fn events(db: &Database, vehicle: i32, peers: &BTreeSet<i32>) -> Vec<Vec<Value>> {
+    let (Some(table), Some(events)) = (db.table("event_vehicle"), db.table("event")) else { return Vec::new() };
+    let le_mans = db
+        .table("lemans_restrictions")
+        .is_some_and(|t| t.rows().any(|r| r.int("player_vehicle_id") == Some(vehicle)));
+    let mut out = Vec::new();
+    for event in events.rows() {
+        let id = event.int("id");
+        let allowed: BTreeSet<i32> =
+            table.rows().filter(|r| r.int("event_id") == id).filter_map(|r| r.int("vehicle_id")).collect();
+        if allowed.contains(&vehicle)
+            || allowed.intersection(peers).count() < 2
+            || !most(&allowed, peers)
+            || event.int("head_to_head") == Some(1)
+            || event.int("use_lemans_selection") == Some(1) && !le_mans
+        {
+            continue;
+        }
+        out.extend(table.rows().position(|r| r.int("event_id") == id).map(|i| table.rows[i].clone()));
+    }
+    out
+}
+
+/// Adds the extra content to a database just read from `root`. Does nothing
+/// when the extra content is off.
+pub(crate) fn apply(root: &Path, db: &mut Database) {
+    if let Some(state) = state().filter(|s| s.root == root) {
+        state.apply(db);
+    }
+}
+
+/// The packs' menu picture files (`frontend/b_DLC_N.pssg`), as paths in the
+/// game folder.
+pub fn picture_files() -> Vec<String> {
+    state().map_or_else(Vec::new, |s| {
+        if s.packs.is_empty() {
+            return Vec::new();
+        }
+        PACKS.map(|n| format!("frontend/b_DLC_{n}.pssg")).filter(|f| game_fs::is_file(s.root.join(f))).collect()
+    })
+}
+
+/// The game's texts in `code` (`eng`…) with those of the installed packs; an
+/// id of the base game keeps its own text.
+pub fn add_texts(root: &Path, code: &str, language: &mut Language) {
+    if let Some(state) = state().filter(|s| s.root == root) {
+        state.add_texts(code, language);
+    }
+}
+
+/// The sound set-up file that names `stem`: the base game's, else a pack's
+/// `audio/carsetup_N.xml`, else the base game's (its first car).
+pub fn car_setup(root: &Path, stem: &str) -> Result<xml_document::OwnedDocument, String> {
+    let open = |name: &str| -> Result<xml_document::OwnedDocument, String> {
+        let bytes = read(root, name).map_err(|e| format!("{name}: {e}"))?;
+        xml_document::read(&bytes).map_err(|e| format!("{name}: {e:?}"))
+    };
+    let base = open("audio/carsetup.bin")?;
+    if state().is_some_and(|s| !s.packs.is_empty()) && !audio_car_setup::has(&base.document(), stem) {
+        for pack in PACKS {
+            if let Ok(doc) = open(&format!("audio/carsetup_{pack}.xml"))
+                && audio_car_setup::has(&doc.document(), stem)
+            {
+                return Ok(doc);
+            }
+        }
+    }
+    Ok(base)
+}
+
+/// The sound list that holds `bank`, and the bank's file: those of the base
+/// game, else of a pack (`audio/DLCN/`). A pack may list a bank whose file is
+/// in the base game (the Ferraris).
+pub fn sound_bank(root: &Path, bank: &str) -> Result<(Vec<u8>, PathBuf), String> {
+    let base = "audio/CMSamples.dic";
+    let list = read(root, base).map_err(|e| format!("{base}: {e}"))?;
+    let holds = |bytes: &[u8]| audio_dictionary::read(bytes).is_ok_and(|d| d.banks.iter().any(|b| b.name == bank));
+    let file = root.join(format!("audio/{bank}.WIP"));
+    if state().is_some_and(|s| !s.packs.is_empty()) && !holds(&list) {
+        for pack in PACKS {
+            let folder = format!("audio/DLC{pack}");
+            if let Ok(bytes) = read(root, &format!("{folder}/CMSamples.dic"))
+                && holds(&bytes)
+            {
+                let own = root.join(format!("{folder}/{bank}.WIP"));
+                return Ok((bytes, if game_fs::is_file(&own) { own } else { file }));
+            }
+        }
+    }
+    Ok((list, file))
+}
+
+/// The AI's grip tables of a car (`ai/ai_vehicle_statistics.xml`). With extra
+/// content on, a car without an entry takes a pack's, else `default`.
+pub fn ai_statistics(root: &Path, car: &str) -> Result<ai::Statistics, Box<dyn std::error::Error>> {
+    let bytes = game_fs::read(root.join("ai/ai_vehicle_statistics.xml"))?;
+    let doc = binxml::read(&bytes)?;
+    let base = ai::statistics(&doc, car);
+    if base.is_ok() || !enabled() {
+        return Ok(base?);
+    }
+    for pack in PACKS {
+        let Ok(bytes) = read(root, &format!("ai/ai_vehicle_statistics{pack}.xml")) else { continue };
+        if let Ok(found) = ai::statistics(&binxml::read(&bytes)?, car) {
+            return Ok(found);
+        }
+    }
+    Ok(ai::statistics(&doc, "default")?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn table(name: &str, columns: &str, rows: &[&[i32]]) -> Table {
+        let columns: Vec<String> = columns.split(' ').map(str::to_owned).collect();
+        Table {
+            name: name.into(),
+            rows: rows
+                .iter()
+                .map(|r| {
+                    assert_eq!(r.len(), columns.len());
+                    (r.iter().zip(&columns))
+                        .map(|(v, c)| match c.as_str() {
+                            "file_string" => Value::Text(format!("car{v}")),
+                            "name_string_id" if *v == 0 => Value::Text("Le_Mans".into()),
+                            "name_string_id" => Value::Text(format!("name{v}")),
+                            "purchasable" | "not_in_free_race" | "head_to_head" => Value::Bool(*v != 0),
+                            _ => Value::Int(*v),
+                        })
+                        .collect()
+                })
+                .collect(),
+            columns,
+        }
+    }
+
+    /// Cars 1, 2 and 3 of class 7 are on sale; car 4 is hidden and raced only
+    /// at Le Mans; car 5 has no folder; car 6 is a second row that does not count.
+    fn database() -> Database {
+        Database {
+            tables: vec![
+                table(
+                    "vehicle",
+                    "id file_string vehicle_class_id purchasable purchase_price sale_price count_towards_achievement",
+                    &[
+                        &[1, 1, 7, 1, 280000, 170000, 1],
+                        &[2, 2, 7, 1, 275000, 165000, 1],
+                        &[3, 3, 7, 1, 276000, 166000, 1],
+                        &[4, 4, 7, 0, 0, 0, 1],
+                        &[5, 5, 7, 0, 0, 0, 1],
+                        &[6, 1, 7, 0, 0, 0, 0],
+                    ],
+                ),
+                table("free_race_discipline", "id name_string_id", &[&[5, 5], &[18, 0], &[6, 6]]),
+                table(
+                    "free_race_restrictions",
+                    "id vehicle_id free_race_discipline_id free_race_track_pool_id",
+                    &[&[10, 1, 5, 333], &[11, 2, 5, 333], &[12, 3, 6, 9], &[13, 4, 18, 1], &[14, 1, 18, 1]],
+                ),
+                table(
+                    "vehicle_livery",
+                    "id vehicle_id file_string limit_to_free_race_discipline not_in_free_race",
+                    &[&[100, 1, 1, -1, 0], &[101, 4, 4, 18, 1]],
+                ),
+                table("event", "id head_to_head", &[&[1, 0], &[2, 0], &[3, 1]]),
+                table(
+                    "event_vehicle",
+                    "id event_id vehicle_id",
+                    &[&[1, 1, 1], &[2, 1, 2], &[3, 2, 1], &[4, 3, 1], &[5, 3, 2]],
+                ),
+            ],
+        }
+    }
+
+    #[test]
+    fn a_hidden_car_takes_its_price_race_day_and_events_from_its_class() {
+        let mut db = database();
+        offer_cars(&mut db, |stem| stem != "car5");
+        let vehicle = |id| db.table("vehicle").unwrap().rows().find(|r| r.int("id") == Some(id)).unwrap();
+        let price = |id| ["purchasable", "purchase_price", "sale_price"].map(|c| vehicle(id).int(c).unwrap());
+        assert_eq!(price(4), [1, 277000, 167000]);
+        assert_eq!((price(5), price(6)), ([0; 3], [0; 3]));
+        let new = |name: &str| -> Vec<Vec<Value>> {
+            db.table(name).unwrap().rows.iter().filter(|r| r.contains(&Value::Int(FIRST_OWN_ID))).cloned().collect()
+        };
+        let ints = |v: &[i32]| v.iter().map(|v| Value::Int(*v)).collect::<Vec<_>>();
+        // Two of the three peers race discipline 5; one races 6.
+        assert_eq!(new("free_race_restrictions"), [ints(&[9000, 4, 5, 333])]);
+        // Event 2 is for one model, event 3 is a duel.
+        assert_eq!(new("event_vehicle"), [ints(&[9000, 1, 4])]);
+        assert_eq!(new("vehicle_livery").len(), 1);
+        assert_eq!(db.table("vehicle_livery").unwrap().rows[2][3..], [Value::Int(-1), Value::Bool(false)]);
+        // The rows of the other cars are as they were.
+        let old = database();
+        for (now, was) in db.tables.iter().zip(&old.tables).filter(|(t, _)| t.name != "vehicle") {
+            assert_eq!(now.rows[..was.rows.len()], was.rows[..], "{}", now.name);
+        }
+    }
+
+    #[test]
+    fn pack_rows_join_once_and_only_where_the_columns_agree() {
+        let mut db = database();
+        let mut state = State { cars: ["car9".to_owned()].into(), ..State::default() };
+        state.add(Database {
+            tables: vec![
+                table(
+                    "vehicle",
+                    "id file_string vehicle_class_id purchasable purchase_price sale_price count_towards_achievement",
+                    &[&[9, 9, 8, 0, 0, 0, 0], &[1, 1, 7, 0, 0, 0, 0]],
+                ),
+                table("event", "id head_to_head", &[&[70, 0]]),
+                table("free_race_restrictions", "id vehicle_id", &[&[90, 9]]),
+            ],
+        });
+        state.apply(&mut db);
+        state.apply(&mut db);
+        let vehicles = db.table("vehicle").unwrap();
+        assert_eq!(vehicles.rows.len(), 7);
+        let nine = vehicles.rows().find(|r| r.int("id") == Some(9)).unwrap();
+        assert_eq!(nine.int("count_towards_achievement"), Some(1));
+        assert_eq!(vehicles.rows().find(|r| r.int("id") == Some(1)).unwrap().int("purchasable"), Some(1));
+        assert!(db.table("event").unwrap().rows().all(|r| r.int("id") != Some(70)));
+        assert_eq!(db.table("free_race_restrictions").unwrap().rows.len(), 5);
+    }
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn purchased_database_offers_only_the_porsche() {
+        let root = PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let file = |name: &str| read(&root, name).unwrap();
+        let base =
+            grid_formats::database::read(&file("database/schema.bin"), &file("database/database.bin")).unwrap();
+        let mut db = base.clone();
+        State { root: root.clone(), ..State::default() }.apply(&mut db);
+        let on_sale = |db: &Database| -> BTreeSet<String> {
+            let rows = db.table("vehicle").unwrap().rows();
+            rows.filter(|v| v.int("purchasable") == Some(1)).map(|v| v.text("file_string").unwrap().to_owned()).collect()
+        };
+        let new: Vec<String> = on_sale(&db).difference(&on_sale(&base)).cloned().collect();
+        assert_eq!(new, ["911"]);
+        let porsche = db.table("vehicle").unwrap().rows().find(|v| v.text("file_string") == Some("911")).unwrap();
+        assert_eq!((porsche.int("purchase_price"), porsche.int("sale_price")), (Some(277500), Some(167500)));
+        let series = crate::series::Series::from_database(&db, "gt2").unwrap();
+        assert_eq!(series.cars.iter().map(|c| c.stem()).collect::<Vec<_>>(), ["spk", "esp", "911"]);
+        // In its new series it is the player's car and an opponent's.
+        let car = crate::car::Car::new("911").unwrap();
+        for seed in 0..8 {
+            let field = crate::series::build_field(&db, "gt2", 12, &car, seed).unwrap();
+            assert_eq!(field.entries.len(), 12);
+            assert!(field.entries.iter().any(|e| e.car == car));
+        }
+        // The team can buy it, and the two GT2 events of its class take it.
+        let cat = crate::career::Catalogue::from_database(&db).unwrap();
+        let id = porsche.int("id").unwrap();
+        let mut team = crate::career::Career::new();
+        team.money = 300_000;
+        team.buy_car(&cat, id).unwrap();
+        assert_eq!((team.money, team.cars[0].vehicle_id), (22_500, id));
+        let events: Vec<&str> =
+            cat.events.values().filter(|e| e.vehicles.contains(&id)).map(|e| e.name.as_str()).collect();
+        assert_eq!(events, ["gt2_leman24", "lms_gt2"]);
+        // A team whose only car is an extra one has none while the setting is off,
+        // and has it again afterwards.
+        let bought = team.clone();
+        let off = crate::career::Catalogue::from_database(&base).unwrap();
+        team.park_cars(&off);
+        assert!(team.cars.is_empty() && team.parked_cars.len() == 1);
+        team.buy_car(&off, id).unwrap_err();
+        team.park_cars(&cat);
+        assert_eq!(team, bought);
+        // Off, the readers see the original database.
+        let read_now = crate::read_database(&root).unwrap();
+        for (now, was) in read_now.tables.iter().zip(&base.tables) {
+            assert_eq!((&now.name, &now.rows), (&was.name, &was.rows));
+        }
+        assert_eq!(crate::career::Catalogue::from_database(&read_now).unwrap(), off);
+        // Only these tables grow, by the new car's rows; Le Mans stays as it is.
+        let grown: Vec<(&str, usize)> = (db.tables.iter().zip(&base.tables))
+            .map(|(now, was)| (now.name.as_str(), now.rows.len() - was.rows.len()))
+            .filter(|(_, n)| *n > 0)
+            .collect();
+        println!("{grown:?}");
+        assert_eq!(
+            grown.iter().map(|g| g.0).collect::<BTreeSet<_>>(),
+            ["event_vehicle", "free_race_restrictions", "vehicle_livery"].into()
+        );
+        for series in ["Le_Mans", "le_mans_series"] {
+            let field = |db| crate::series::build_lemans_field_for(db, &car, series == "Le_Mans").unwrap();
+            assert_eq!(
+                field(&db).iter().map(|e| &e.livery).collect::<Vec<_>>(),
+                field(&base).iter().map(|e| &e.livery).collect::<Vec<_>>()
+            );
+        }
+    }
+}

@@ -279,6 +279,11 @@ fn contacts(
         pool,
     )?;
     repair(&mut out.state.owner.vehicle)?;
+    if world_center {
+        // The world step is to end where the suspension left the body.
+        let owner = &mut out.state.owner;
+        crate::vehicle_bridge::start_from_committed(&mut owner.physical, &owner.vehicle, delta)?;
+    }
     out.state
         .frame
         .body

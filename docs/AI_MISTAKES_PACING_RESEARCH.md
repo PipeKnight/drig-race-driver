@@ -256,7 +256,7 @@ live `drivercfg.bin` byte +0xCAC = 0. The live `req+0xB4` is 0 on all 12 drivers
 |---|---|
 | 0x7888AB brake-line trigger 0x7886C0 | 2 or 3 when the trigger distance is reached |
 | 0x7889C7 same, while braking | 0, 1 or 6 once the brake-line brake is > ~0 |
-| 0x77A152 handbrake byte 0x77A110 | 4 if brake-line braking is active this tick (brake-line object +0x16) and `speed − line target ∈ (8, 12) m/s` (.data 0xE4D0C0/0xE4D0BC) |
+| 0x77A152 handbrake byte 0x77A110 | 4 if brake-line braking is active this tick (brake-line object +0x16: cleared at 0x7929DD before every brake, set at 0x7889B0 when the line asks for any brake, so full brake +0xB2 leaves it clear) and `speed − line target ∈ (8, 12) m/s` (.data 0xE4D0C0/0xE4D0BC) |
 | 0x77A491 throttle limiter 0x77A450 | 5 if the governor's "past the brake line / in corner" flag (brake-line object +0x15, set while the held line target applies, cleared when no line and not cornering) is set, the previous throttle > 0.6 (0xE4D0C8) and speed > 10 m/s (0xE4D0C4) |
 
 ### 2.5 Effects [V]
@@ -293,14 +293,35 @@ does not run before the go). There is no check of the reference car's status. In
 2026-12-12 (docs/AI_LIVE_ROWS_2026_12.md §3) the conveyor and the lapping yield kept running
 for 450 s after the parked player retired.
 
-The XML `set` is chosen by discipline. `circuit`/`city`/`default` share the first set;
-`first_race`, `le_mans` and `single_demolition_race` have their own; `network`, `garage`,
-`test_drive` and `special` disable the manager.
+**Which set a race takes** [V static, F1923]. The race set-up 0x4077E0 calls 0x404F40, which
+stores a name at manager +0x9F4; the loader 0x409A60 takes the set with that `discipline`, else
+the one named `default`. In this order:
+1. the race mode: 1 `network`, 2 `garage`, 3 `special`, 4 `test_drive`, 6 `first_race`;
+2. `le_mans` when the race is the time-limited 24 Hours (race vfunc +0x98; not `le_mans_series`);
+3. the event's format by name (0x62B490, table 0xDB39CC): `single_demolition_race`,
+   `drift_battle`, `drift_grand_prix`, `drift_freestyle`, `pro_touge`, `midnight_touge`;
+4. for a `single_race`, `city` or `circuit` by the track, which share one set.
+
+| Set | Conveyor | Scripted mistakes and failures | Race-start factors | Lapping yield | Takes far wrecks away |
+|---|---|---|---|---|---|
+| `circuit`, `city`, `default` | from 6 cars, 1.1 for places 2-3, 0.7 for 0-1 | by distance | yes | yes | yes |
+| `first_race` | no | three staged ones | yes | no | yes |
+| `le_mans` | no | by race time | yes | yes | yes |
+| `single_demolition_race` | from 10 cars, 1.1 for places 2-8, 0.5 for 0-1 | by distance, more likely | yes | no | no |
+| `drift_battle` | no | no | no | no | yes |
+| `pro_touge`, `drift_grand_prix`, `drift_freestyle` | no | no | no | no | no |
+| `midnight_touge` | no | no (has the traffic) | no | no | no |
+| `network`, `garage`, `test_drive`, `special` | manager off | | | | |
+
+The port picks the name with `ai_pacing::rules_name` in the app and the race tools. Until
+F1923 the app gave every race but a Drift Battle the `circuit` set.
 
 **Reference car**: the participant with flag +0x28 (the human player, 0x405890). **Race
 distance** = laps-completed fraction × lap length (0x4022A0: participant progress vfunc
 +0x48 × `+0x80→+0x70`) [V: progress-track metres from the finish gate]. With
-`use_time_limit` it is race time.
+`use_time_limit` it is race time (0x402CD0), and the windows are spread over the race's time
+limit instead of its distance, without `max_distance` (0x402B50) [V static]. Only `le_mans` uses
+it; the port does so since F1923.
 
 Verification (F1249, Yokohama Docks drift captures of 2026-12-09):
 - Each AI car's catch-up factor leaves 1 where the car is 488–498 m of progress-track
@@ -542,9 +563,20 @@ Each tick:
 - The AI's own damage value own+0x11C is always level 3 of the vehicle (0x401080), so contact
   damage counts too once the gate is set.
 
-visibility_loss: unchanged (test 0x77E8A0, drive 0x77EDB0, own+0x140 from 0x645940). The value
-is a float of an effects emitter ([I] tyre smoke density). The port's simulation has no such
-value, so the behaviour stays unported.
+visibility_loss never fires in the shipped game (row 583) [V static, D data, O recordings]:
+- own+0x140 is not a smoke amount. 0x645940 returns material+0x230 of the ground under wheel 0:
+  `visionBlocking` of the `<PARTICLE>` in `effects/particleMaterials.xml` (parser 0x5BBDC0, default
+  0.5; copied per frame by the wheel inputs 0x6574F0 to wheel state
+  +0x178 = per-car effect record +0x188). It ignores its argument and takes the first car of the
+  effect list that has a body, so all drivers would read the same car.
+- The file names the attribute twice, `DEFAULT` and `PAFX`, both 0.0. Every other material has 0.5.
+- The test 0x77E8A0 needs value > `visibility_loss_tolerance_ratio` (`comiss`, `jbe` out). All four
+  limits of that mapping are 0.5, and the evaluator 0x7A7A00 computes `(b - a)·t + a`, which is
+  exactly 0.5 at any difficulty and characteristic. 0.5 > 0.5 is false.
+- In 14 recorded races of the original (San Francisco, Milan, Detroit 8) no driver ever has this behaviour.
+- For a changed file only: value falls from the material's at speed·vlDropoffStartTime (0.5 s) to 0
+  at speed·vlDropoffEndTime (1 s), with the speed of the car ahead, and must still beat the tolerance
+  (0x40BB00). Drive 0x78CC10 as in the table of §5. Not ported.
 
 ## 3. Drafting
 
@@ -698,7 +730,27 @@ B = 0, backwards flag drv+0x316C = 0):
   - throttle cap = throttle_confidence × coLetPassThrottleRatio (cfg+0xB80, XML 0.8);
   - a side flag (`dot(D, own right) < 0`) goes to the race offsets 0x78A4D0 [I use].
   - The **block** test refuses to fire for that car (§5).
-- Removal of unsafe retired cars (0x401CB0): removal_distance_track/crow from the player.
+- Removal of unsafe retired cars [V static, F1923; ported, F1940]. With
+  `remove_unsafe_retires` 0x4047E0 calls 0x401CB0 for every AI car that has retired and stopped
+  (vehicle +0x2E64 = 3) unless it stands at a retire point (driver +0x2D19). While the player is
+  more than `removal_distance_track` (350 m) away along the track and more than
+  `removal_distance_crow` (125 m) in a straight line, the car is taken out of the world
+  (0x9DE090: body to (100000, -100000, 0)), once (+0x2E68).
+  - Seen in the original [O]: in 20 recorded San Francisco races of 27 December 2026 (12 cars) 19
+    rivals retired and 18 of them went to (100000, -100000, 0). Five that were already more than 440 m away along
+    the track went at 127-128 m in a straight line. Six already more than 125 m away in a straight line went at 314-366 m along
+    the track, measured on the player's own path (good to some tens of metres). The others were
+    beyond both limits when they retired and went within 0.1 s. The one that stayed retired 9 m from
+    the player, 5 s before the race ended. +0x2D19 was 0 for all, so the exception is untested.
+  - The first removal attempt comes one manager tick after the state change. The track distance is
+    the progress-track gap, the shorter way round on a circuit (0x90BDB0). A finished rival (state 1) is never
+    removed. 0x9DE090(0) also attaches every hanging part again (0x9D7C70, part state 2 to 0); a
+    part that came off (state 4) stays where it lies.
+  - The original's other readers of +0x2E68: a camera on such a car stands still (0x82C550), and
+    the marshals count it as no incident (0x94A6E0). Neither the standings nor the damage pages ask.
+  - Port: `ai_pacing::Field::take_wrecks_away` decides, `MultiRuntime::leave` carries it out, in
+    the app, the race tool and the soak test alike. The car gets no controls and is no obstacle to
+    the other drivers. Retired cars never leave the results.
   The lapping and team-mate yield distances are read by 0x404860 (AI_CHOREOGRAPHER_PORT.md §2.1).
 
 ### 4.3 Corner speed with A and B (0x792C80) [V]
@@ -862,7 +914,7 @@ Sizes are rough Rust estimates for `ai_driver.rs` plus the boundary.
 | retire damage branch (10) | retire +0xD (damage > damage_retirement_ratio, gated as above) or failures | 0x78B300 | 0x79C6E0 → 0x79A090 retire point at rtRetirementSpeed 15, stopping brake 0x788A90 | S–M, ~80 |
 | controlled_stop (20) | stop 0x77E7D0 (view invalid / mode names) and +0xC slow (on) | 0x78AA50 | 0x78AA90: force brake, req+0x98 = view+0xE0, no-steer when slow | XS, ~20 (the port has force brake / no-steer) |
 | lost_control (21) | 0x77ED50 failure bytes, speed > 20 m/s; or spun and spinning fast (on) | 0x78B180 | 0x776B80: crash 0x77D200 / spin reverse / wobble 0x77CF10 (AI_AVOID_RECOVERY §4.4) | M–L, ~200; needs failure bytes and inertia factor |
-| visibility_loss (6) | 0x77E8A0: a record ahead within vlViewHalfWidth (3 m) of our nose line and closer than speed·vlDropoffEndTime (1 s), whose `+0xF8` (own+0x140 from 0x645940, an effects value [I: tyre smoke]) > visibility_loss_tolerance_ratio (`map[40]`) (**on**) | 0x78CBD0 | 0x78CC10: offset = view+0xE0 ± dt·tgOffsetMergeFactor, merge tgOffsetMergeFactor; side re-chosen by 0x77EDB0 every 1 s or on target change (activate 0x7776F0) | M, ~90 + a smoke source (choreographer `tyre_smoke` [I]) |
+| visibility_loss (6) | 0x77E8A0: a record ahead within vlViewHalfWidth (3 m) of our nose line and closer than speed·vlDropoffEndTime (1 s), whose `+0xF8` (own+0x140 from 0x645940, `visionBlocking` of the ground material, §2.9) > visibility_loss_tolerance_ratio (`map[40]`) (**on**) | 0x78CBD0 | 0x78CC10: offset = view+0xE0 ± dt·tgOffsetMergeFactor, merge tgOffsetMergeFactor; side re-chosen by 0x77EDB0 every 1 s or on target change (activate 0x7776F0) | none: never fires with the shipped data (row 583) |
 | block (7) | 0x77D8D0 (**off**): not the backward conveyor car (drv+0x316C), \|κ\| < blMaxTrackCurvature (0.01), a car behind closing by < blMaxSpeedDifference, distance in (blMinDistance 1, min(blMaxDistance 20, blDistanceSpeedFactor·v)) | 0x788E70 (hold 1 s) | 0x792B90 modes 0x77B690 / mirror 0x788F10 (AI_OVERTAKING §9) | M, ~120; data-gated off |
 | draft (4) | 0x77E0F0 (**off**) | 0x789D90 | 0x789DD0 (§3) | S, ~50; data-gated off |
 | let-pass (race 1) | race drive 0x77C2C0 | – | throttle cap × 0.8 near a car behind (§4.2) | XS once the conveyor exists |
@@ -948,8 +1000,7 @@ These are fields the ported vehicle already consumes (`wheel_history` grip_scale
    until engine damage is modelled; DAMAGE_BEHAVIOUR_CHECK notes damage does not yet cost
    power).
 3. controlled_stop.
-4. visibility_loss once a smoke value exists (AUTHORED: the choreographer's `tyre_smoke`
-   flag of the car ahead).
+4. visibility_loss: nothing to port, it never fires with the shipped data (row 583).
 5. block and draft behind their (false) test flags.
 
 ### 7.6 Validation (headless `grid-opponent-race`, plus unit tests)
@@ -1070,7 +1121,7 @@ Ported later (row 37):
 3. Settled: the catch-up `user` names (AI_CHOREOGRAPHER_PORT.md §1).
 4. The conveyor slot count, slot setup, 0x4027B0 threshold rule and the place convention
    (0- or 1-based).
-5. own+0x140 / 0x645940 (visibility value) and whether tyre smoke from events feeds it.
+5. Answered: own+0x140 / 0x645940 is `visionBlocking` of the ground material, not smoke (row 583).
 6. Answered ([AI_RULES_RE_2026_12.md](AI_RULES_RE_2026_12.md) §2): 0x9C7E30 resets a reduced-mechanics record; VP
    feeds the rail pace of far cars in fields of more than 12 (port: row 359).
 7. Lap length answered ([AI_RULES_RE_2026_12.md](AI_RULES_RE_2026_12.md) §1.3): route+0x70, the circuit's

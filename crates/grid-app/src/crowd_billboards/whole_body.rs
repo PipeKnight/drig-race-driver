@@ -11,7 +11,8 @@
 //! capture repeats. `GRID_WHOLE_BODY_PEOPLE=0` leaves them out (comparisons).
 
 use super::{
-    AnyResult, CrowdClock, Walker, people_cast, population, source_colours,
+    AnyResult, CrowdClock, Walker, facing, people_cast, person_seed, population, source_colours,
+    size, stance_scale_ranges,
 };
 use crate::{
     crowd_selected_clip::{BoundClip, ExplicitClipBinding, select_template},
@@ -66,8 +67,8 @@ struct Part {
     mesh: Mesh,
     /// Diffuse, normal, gloss and tint mask.
     maps: [String; 4],
-    /// Glasses and visors carry no tint.
-    tinted: bool,
+    /// Glasses and visors carry no tint and are blended.
+    glass: bool,
     /// The head program's edge colours and falloff map.
     head: Option<([Vec4; 2], Option<String>)>,
 }
@@ -110,6 +111,17 @@ struct Person {
     clips: Vec<usize>,
     place: Place,
     seed: u32,
+    /// Width, height and width again, as the vertex program scales a body.
+    size: Vec3,
+}
+
+/// What a group's template gives each of its people.
+struct Body {
+    model: usize,
+    colours: [Vec4; 3],
+    clips: Vec<usize>,
+    /// `randomHeightScale` and `randomWidthScale` of its stance.
+    spread: [f32; 2],
 }
 
 #[derive(Default, Resource)]
@@ -153,11 +165,9 @@ impl Cast {
         points: &[Standing],
     ) -> AnyResult<()> {
         let bodies = self.bodies(source, templates)?;
-        for (point, (model, colours, clips)) in points.iter().zip(bodies.iter().cycle()) {
-            // The saved two-vector represents actor local X in world XZ.
-            let [x, z] = point.orientation_pair;
-            let place = Place::Standing(Vec3::from_array(point.position), Quat::from_rotation_y((-z).atan2(x)));
-            self.push(*model, *colours, clips.clone(), place);
+        for (point, body) in points.iter().zip(bodies.iter().cycle()) {
+            let place = Place::Standing(Vec3::from_array(point.position), facing(point.orientation_pair));
+            self.push(body, place);
         }
         Ok(())
     }
@@ -171,32 +181,34 @@ impl Cast {
         let bodies = self.bodies(source, templates)?;
         // 0x759B10: a selector without a `timeScale` walks its path at 1.
         let rate = source.metadata.moving_time_scale(&templates[0]).unwrap_or(1.);
-        for (path, (model, colours, clips)) in paths.into_iter().zip(bodies.iter().cycle()) {
+        for (path, body) in paths.into_iter().zip(bodies.iter().cycle()) {
             let place = Place::Walking(self.walkers.len());
-            self.walkers.push(Walker::new(path, *model, rate));
-            self.push(*model, *colours, clips.clone(), place);
+            self.walkers.push(Walker::new(path, body.model, rate));
+            self.push(body, place);
         }
         Ok(())
     }
 
-    fn push(&mut self, model: usize, colours: [Vec4; 3], clips: Vec<usize>, place: Place) {
-        let seed = (self.people.len() as u32 + 1).wrapping_mul(0x9e37_79b9);
-        self.people.push(Person { model, colours, clips, place, seed });
+    fn push(&mut self, body: &Body, place: Place) {
+        let seed = person_seed(self.people.len());
+        let Body { model, colours, ref clips, spread } = *body;
+        self.people.push(Person { model, colours, clips: clips.clone(), place, seed, size: size(spread, seed) });
     }
 
-    #[allow(clippy::type_complexity)] // One body per template: model, colours, clips.
+    /// One body per template.
     fn bodies(
         &mut self,
         source: &Source<'_, '_, '_, '_, '_, '_, '_, '_>,
         templates: &[population::Template],
-    ) -> AnyResult<Vec<(usize, [Vec4; 3], Vec<usize>)>> {
+    ) -> AnyResult<Vec<Body>> {
         if templates.is_empty() {
             return Err("no person in the group".into());
         }
         templates.iter().map(|template| {
             let colours = source_colours(template.variants.first().ok_or("person without colours")?)?;
             let model = self.model(source.root, template)?;
-            Ok((model, colours, self.selected(source, template, model)?))
+            let spread = stance_scale_ranges(template)?;
+            Ok(Body { model, colours, clips: self.selected(source, template, model)?, spread })
         }).collect()
     }
 
@@ -298,8 +310,8 @@ fn read_model(tree: &pssg::Tree<'_>) -> AnyResult<Model> {
     let mut falloffs = BTreeMap::new();
     for (shader, sources) in by_shader {
         let constants = constants.iter().find(|c| c.shader == shader).ok_or("person's shader without constants")?;
-        let (head, tinted) = match constants.group {
-            b"character_body_rd4.fx" => (None, true),
+        let (head, glass) = match constants.group {
+            b"character_body_rd4.fx" => (None, false),
             b"character_head_rd4.fx" => {
                 let falloff = map(shader, b"TSubSurfaceFallofMap");
                 // An unbound map reads black: no scattering.
@@ -310,9 +322,11 @@ fn read_model(tree: &pssg::Tree<'_>) -> AnyResult<Model> {
                 if let Some(id) = falloff {
                     falloffs.insert(text(id), read_single_channel(tree, id)?);
                 }
-                (Some(([colour(b"EdgePaleColour"), colour(b"EdgeDarkColour")], falloff.map(text))), true)
+                (Some(([colour(b"EdgePaleColour"), colour(b"EdgeDarkColour")], falloff.map(text))), false)
             }
-            b"character_visor_rd4.fx" => (None, false),
+            // Drawn as a crowd, its group (`character_visor_rd4_instanced`)
+            // takes the head's program, with neither tints nor scattering.
+            b"character_visor_rd4.fx" => (Some(([Vec4::ZERO; 2], None)), true),
             other => return Err(format!("unknown person shader {}", text(other)).into()),
         };
         let diffuse = map(shader, b"TDiffuseAlphaMap").ok_or("person without a diffuse map")?;
@@ -324,7 +338,7 @@ fn read_model(tree: &pssg::Tree<'_>) -> AnyResult<Model> {
         ];
         needed.extend(maps);
         let sources: Vec<_> = sources.into_iter().map(|i| &meshes[i]).collect();
-        parts.push(Part { mesh: merged(&sources)?, maps: maps.map(text), tinted, head });
+        parts.push(Part { mesh: merged(&sources)?, maps: maps.map(text), glass, head });
     }
     let needed: Vec<_> = needed.into_iter().collect();
     let textures = (texture::read_named(tree, &needed)?.into_iter())
@@ -433,6 +447,29 @@ impl Model {
 
     /// Each skeleton node in the body's frame, `seconds` into the clip.
     fn pose(&self, clip: &Clip, seconds: f64) -> Vec<Mat4> {
+        self.placed(self.local(clip, seconds))
+    }
+
+    /// `pose` just after a seam: the last pose of the clip before turns into
+    /// this one's movement within `BLEND`, slowly at both ends.
+    fn pose_after(&self, before: &Clip, clip: &Clip, seconds: f64) -> Vec<Mat4> {
+        let part = (seconds / BLEND).clamp(0., 1.) as f32;
+        let part = part * part * (3. - 2. * part);
+        let mut local = self.local(before, before.seconds);
+        for (from, to) in local.iter_mut().zip(self.local(clip, seconds)) {
+            *from = (from.0.slerp(to.0, part), from.1.lerp(to.1, part));
+        }
+        self.placed(local)
+    }
+
+    /// The farthest a joint of the skin jumps where `clip` follows `before`.
+    fn gap(&self, before: &Clip, clip: &Clip) -> f32 {
+        let (from, to) = (self.pose(before, before.seconds), self.pose(clip, 0.));
+        self.skin.iter().map(|&j| from[j].w_axis.distance(to[j].w_axis)).fold(0., f32::max)
+    }
+
+    /// Each skeleton node against its parent.
+    fn local(&self, clip: &Clip, seconds: f64) -> Vec<(Quat, Vec3)> {
         let mut local: Vec<_> = self.joints.iter().map(|j| (j.rotation, j.translation)).collect();
         let at = clip.start + seconds as f32;
         for track in &clip.tracks {
@@ -443,6 +480,10 @@ impl Model {
                 local[track.joint].1 = value.truncate();
             }
         }
+        local
+    }
+
+    fn placed(&self, local: Vec<(Quat, Vec3)>) -> Vec<Mat4> {
         let mut world: Vec<Mat4> = Vec::with_capacity(local.len());
         for (joint, (rotation, translation)) in self.joints.iter().zip(local) {
             let own = Mat4::from_rotation_translation(rotation, translation);
@@ -452,17 +493,25 @@ impl Model {
     }
 }
 
-/// Which clip a person plays, and since when.
+/// Seconds in which one clip's last pose turns into the next clip.
+/// [authored] The original jumps; the owner asked for this (27 December 2026).
+const BLEND: f64 = 0.3;
+
+/// Poses closer than this meet: every joint within so many metres.
+const MEETS: f32 = 0.015;
+
+/// Which clip a person plays, since when, and which one ended there.
 #[derive(Clone, Copy)]
 struct Playing {
     random: u32,
     choice: usize,
+    before: Option<usize>,
     since: f64,
 }
 
 impl Playing {
     fn new(seed: u32, choices: usize) -> Self {
-        let mut playing = Self { random: seed, choice: 0, since: 0. };
+        let mut playing = Self { random: seed, choice: 0, before: None, since: 0. };
         playing.draw(choices);
         playing
     }
@@ -479,7 +528,30 @@ impl Playing {
         }
         while now >= self.since + lengths[self.choice] {
             self.since += lengths[self.choice];
+            self.before = Some(self.choice);
             self.draw(lengths.len());
+        }
+    }
+}
+
+impl Cast {
+    /// Which of a person's clips do not meet: `[before][next]`.
+    fn seams(&self, person: &Person) -> Vec<Vec<bool>> {
+        let model = &self.models[person.model];
+        let clips = || person.clips.iter().map(|&clip| &self.clips[clip]);
+        clips().map(|before| clips().map(|next| model.gap(before, next) > MEETS).collect()).collect()
+    }
+
+    /// The person's joints at `now`, which `playing` has followed.
+    fn posed(&self, person: &Person, seams: &[Vec<bool>], playing: &Playing, now: f64) -> Vec<Mat4> {
+        let model = &self.models[person.model];
+        let clip = |choice: usize| &self.clips[person.clips[choice]];
+        let seconds = now - playing.since;
+        match playing.before {
+            Some(before) if seconds < BLEND && seams[before][playing.choice] => {
+                model.pose_after(clip(before), clip(playing.choice), seconds)
+            }
+            _ => model.pose(clip(playing.choice), seconds),
         }
     }
 }
@@ -493,6 +565,7 @@ struct Figure {
     joints: Vec<Entity>,
     playing: Playing,
     lengths: Vec<f64>,
+    seams: Vec<Vec<bool>>,
 }
 
 #[derive(Resource)]
@@ -529,6 +602,7 @@ fn spawn(
     cast: Res<Cast>,
     settings: Res<crate::graphics::Settings>,
     light: Option<Res<body::Scene>>,
+    scenery: Option<Res<crate::car_reflections::SceneryEnvironment>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<body::Material>>,
@@ -561,6 +635,8 @@ fn spawn(
         for (part, mesh) in model.parts.iter().zip(parts.iter()) {
             let head = part.head.as_ref().map(|(edges, falloff)| body::Head {
                 edges: *edges,
+                cube: scenery.as_ref().map(|map| map.0.clone()),
+                glass: part.glass,
                 falloff: falloff.as_ref().map_or_else(Handle::default, |id| {
                     textures.entry(id.clone()).or_insert_with(|| {
                         let (size, texels) = &model.falloffs[id];
@@ -572,7 +648,7 @@ fn spawn(
                     }).clone()
                 }),
             });
-            let tints = if part.tinted { person.colours } else { [Vec4::ONE; 3] };
+            let tints = if part.glass { [Vec4::ONE; 3] } else { person.colours };
             let Some(material) = body::prepare_character(
                 &model.textures, &part.maps, tints, head, &mut images, textures, &mut materials,
             ) else {
@@ -596,7 +672,7 @@ fn spawn(
             entities.push(entity.id());
         }
         let lengths: Vec<_> = person.clips.iter().map(|&clip| cast.clips[clip].seconds).collect();
-        figures.push(Figure { root, parts: entities, joints, playing: Playing::new(person.seed, lengths.len()), lengths });
+        figures.push(Figure { root, parts: entities, joints, playing: Playing::new(person.seed, lengths.len()), lengths, seams: cast.seams(person) });
     }
     println!("crowd_whole_body event=spawn people={} shadows={shadows}", figures.len());
     commands.insert_resource(Figures(figures));
@@ -620,21 +696,19 @@ fn animate(
         let place = match person.place {
             Place::Standing(position, yaw) => Transform::from_translation(position).with_rotation(yaw),
             Place::Walking(walker) => {
-                let (position, degrees) = cast.walkers[walker].pose(now);
-                Transform::from_translation(position).with_rotation(Quat::from_rotation_y(degrees.to_radians()))
+                let (position, yaw) = cast.walkers[walker].place(now);
+                Transform::from_translation(position).with_rotation(yaw)
             }
         };
         if let Ok(mut root) = transforms.get_mut(figure.root) {
-            root.set_if_neq(place);
+            root.set_if_neq(place.with_scale(person.size));
         }
         if *posed && !figure.parts.iter().any(|&part| seen.get(part).is_ok_and(|v| v.get())) {
             continue;
         }
         figure.playing.follow(person.seed, now, &figure.lengths);
-        let model = &cast.models[person.model];
-        let clip = &cast.clips[person.clips[figure.playing.choice]];
-        let pose = model.pose(clip, now - figure.playing.since);
-        for (&entity, &joint) in figure.joints.iter().zip(&model.skin) {
+        let pose = cast.posed(person, &figure.seams, &figure.playing, now);
+        for (&entity, &joint) in figure.joints.iter().zip(&cast.models[person.model].skin) {
             if let Ok(mut transform) = transforms.get_mut(entity) {
                 *transform = Transform::from_matrix(pose[joint]);
             }
@@ -648,12 +722,60 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_persons_size_stays_inside_the_stances_spread() {
+        assert_eq!(size([0.; 2], 7), Vec3::ONE);
+        let sizes: Vec<_> = (1..400).map(|i: u32| size([0.05, 0.04], i.wrapping_mul(0x9e37_79b9))).collect();
+        let of = |axis: fn(&Vec3) -> f32| {
+            let all = sizes.iter().map(axis);
+            (all.clone().fold(f32::INFINITY, f32::min), all.fold(f32::NEG_INFINITY, f32::max))
+        };
+        let ((low, high), (narrow, wide)) = (of(|s| s.y), of(|s| s.x));
+        assert!((0.899..0.905).contains(&low) && (0.995..=1.).contains(&high), "{low} {high}");
+        assert!((0.959..0.963).contains(&narrow) && (1.037..=1.04).contains(&wide), "{narrow} {wide}");
+        assert!(sizes.iter().all(|s| s.x == s.z));
+    }
+
+    #[test]
     fn a_selectors_list_is_recovered_with_its_repeats() {
         let list = [4, 4, 5, 4, 4, 6, 4];
         let drawn: Vec<_> = (0..DRAWS as usize).map(|i| list[i % list.len()]).collect();
         assert_eq!(cycle_length(&drawn), list.len());
         assert_eq!(cycle_length(&[3; 128]), 1);
         assert_eq!(cycle_length(&[0, 1, 2]), 3);
+    }
+
+    /// A joint that turns by a right angle and moves by a metre from one clip
+    /// to the next does so within `BLEND`, without a step at either end.
+    #[test]
+    fn clips_that_do_not_meet_blend() {
+        let clip = |angle: f32, x: f32| {
+            let key = |value: Vec4| vec![Key4 { time: 0., value: value.to_array() }];
+            Clip {
+                name: String::new(),
+                tracks: vec![
+                    Track { joint: 0, rotation: true, keys: key(Vec4::from(Quat::from_rotation_y(angle))) },
+                    Track { joint: 0, rotation: false, keys: key(Vec4::new(x, 0., 0., 0.)) },
+                ],
+                start: 0.,
+                seconds: 2.,
+                reach: (Vec3::ZERO, Vec3::ZERO),
+            }
+        };
+        let model = Model {
+            joints: vec![Joint { name: "hips".into(), parent: None, rotation: Quat::IDENTITY, translation: Vec3::ZERO }],
+            skin: vec![0],
+            inverse_bind: Vec::new(),
+            parts: Vec::new(),
+            textures: BTreeMap::new(),
+            falloffs: BTreeMap::new(),
+        };
+        let (a, b) = (clip(0., 0.), clip(std::f32::consts::FRAC_PI_2, 1.));
+        assert_eq!((model.gap(&a, &a), model.gap(&a, &b)), (0., 1.));
+        let at = |seconds| model.pose_after(&a, &b, seconds)[0];
+        assert!(at(0.).abs_diff_eq(model.pose(&a, 2.)[0], 1e-5));
+        assert!(at(BLEND).abs_diff_eq(model.pose(&b, BLEND)[0], 1e-5));
+        assert!((at(BLEND / 2.).w_axis.x - 0.5).abs() < 1e-5);
+        assert!(at(0.01).w_axis.x < 0.004 && at(BLEND - 0.01).w_axis.x > 0.996);
     }
 
     #[test]
@@ -667,10 +789,122 @@ mod tests {
             stepped.follow(seed, f64::from(frame) / 10., &lengths);
             assert!((0. ..lengths[stepped.choice]).contains(&(f64::from(frame) / 10. - stepped.since)));
         }
-        assert_eq!((straight.choice, straight.since), (stepped.choice, stepped.since));
+        assert_eq!((straight.choice, straight.before, straight.since), (stepped.choice, stepped.before, stepped.since));
         straight.follow(seed, 0.5, &lengths);
         let first = Playing::new(seed, 3);
         assert_eq!((straight.choice, straight.since), (first.choice, first.since));
+    }
+
+    const STEP: f64 = 1. / 30.;
+
+    /// Everyone who walks in a garage walks forwards: the hips face along the
+    /// way, the foot in the air overtakes the planted one, and that one stays
+    /// where it stands.
+    #[test]
+    #[ignore = "needs GRID_GAME_ROOT"]
+    fn installed_garage_walkers_walk_forwards() {
+        let root = std::path::PathBuf::from(std::env::var("GRID_GAME_ROOT").expect("GRID_GAME_ROOT"));
+        let mut wrong = Vec::new();
+        for (track, route) in [("garage_01", 0), ("garage_02", 0), ("garage_03", 0), ("garage_03", 1)] {
+            let route = grid_tools::route::Route::new(&format!("tracks/frontend/{track}/route_{route}")).unwrap();
+            let prepared = super::super::prepare(&root, &route).unwrap();
+            let cast = &prepared.cast;
+            for person in &cast.people {
+                let Place::Walking(walker) = person.place else { continue };
+                let walker = &cast.walkers[walker];
+                let model = &cast.models[person.model];
+                let joint = |name: &str| model.joints.iter().position(|j| j.name == name).unwrap_or_else(|| panic!("no {name}"));
+                let [hips, feet] = ["Thigh", "Foot"].map(|part| ["L", "R"].map(|side| joint(&format!("Bip01 {side} {part}"))));
+                let (ahead, length, time) = super::super::tests::walked_ahead(walker);
+                for clip in std::collections::BTreeSet::from_iter(person.clips.iter().copied()) {
+                    let clip = &cast.clips[clip];
+                    let at = |t: f64| -> [Vec3; 4] {
+                        let pose = model.pose(clip, t);
+                        [hips[0], hips[1], feet[0], feet[1]].map(|j| pose[j].w_axis.truncate())
+                    };
+                    let (mut front, mut lifted, mut planted, mut steps) = (Vec3::ZERO, 0., 0., 0.);
+                    for i in 0..(clip.seconds / STEP) as u32 {
+                        let (a, b) = (at(f64::from(i) * STEP), at(f64::from(i + 1) * STEP));
+                        front += Vec3::Y.cross(a[1] - a[0]);
+                        let (down, up) = if a[2].y < a[3].y { (2, 3) } else { (3, 2) };
+                        planted += (b[down].z - a[down].z) / STEP as f32;
+                        lifted += (b[up].z - a[up].z) / STEP as f32;
+                        steps += 1.;
+                    }
+                    let (front, lifted, planted) = (front.normalize(), lifted / steps, planted / steps);
+                    let line = format!("{} {} ahead={ahead:.2} length={length:.1} speed={:.2} front={front:.2} lifted={lifted:.2} planted={planted:.2}",
+                        route.path(), clip.name, length / time);
+                    println!("walker {line}");
+                    if !(ahead > 0.8 && front.z > 0.8 && lifted > 0.3 && planted < -0.3) {
+                        wrong.push(line);
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// Nobody jumps: the largest step of a joint within a thirtieth of a
+    /// second, inside each clip, where one follows another and as played.
+    #[test]
+    #[ignore = "needs GRID_GAME_ROOT"]
+    fn installed_garage_clips_run_on_without_a_jump() {
+        let root = std::path::PathBuf::from(std::env::var("GRID_GAME_ROOT").expect("GRID_GAME_ROOT"));
+        for (track, route) in [("garage_01", 0), ("garage_01", 1), ("garage_02", 0), ("garage_03", 0), ("garage_03", 1)] {
+            let route = grid_tools::route::Route::new(&format!("tracks/frontend/{track}/route_{route}")).unwrap();
+            let prepared = super::super::prepare(&root, &route).unwrap();
+            let cast = &prepared.cast;
+            for person in &cast.people {
+                let model = &cast.models[person.model];
+                let places = |clip: usize, t: f64| -> Vec<Vec3> {
+                    let pose = model.pose(&cast.clips[clip], t);
+                    model.skin.iter().map(|&j| pose[j].w_axis.truncate()).collect()
+                };
+                let apart = |a: &[Vec3], b: &[Vec3]| a.iter().zip(b).map(|(a, b)| a.distance(*b)).fold(0., f32::max);
+                let clips = std::collections::BTreeSet::from_iter(person.clips.iter().copied());
+                for &clip in &clips {
+                    let seconds = cast.clips[clip].seconds;
+                    let poses: Vec<_> = (0..=(seconds / STEP).round() as u32).map(|i| places(clip, f64::from(i) * STEP)).collect();
+                    let steps: Vec<_> = poses.windows(2).map(|p| apart(&p[0], &p[1])).collect();
+                    let still = steps.split(|&s| s > 5e-4).map(<[f32]>::len).max().unwrap();
+                    let next: Vec<_> = clips.iter()
+                        .map(|&n| format!("{}:{:.3}", cast.clips[n].name, apart(&places(clip, seconds), &places(n, 0.))))
+                        .collect();
+                    println!("seam {} {} seconds={seconds:.2} largest={:.3} still_frames={still} next={}", route.path(),
+                        cast.clips[clip].name, steps.iter().copied().fold(0., f32::max), next.join(" "));
+                }
+                // Ten minutes as `animate` plays them, at 60 frames a second.
+                // Over a seam nobody moves faster than a hand does within a
+                // clip, and feet that stand on both sides of it stay put.
+                let lengths: Vec<_> = person.clips.iter().map(|&clip| cast.clips[clip].seconds).collect();
+                let seams = cast.seams(person);
+                let feet: Vec<_> = model.skin.iter().enumerate()
+                    .filter(|(_, j)| model.joints[**j].name.ends_with(" Foot")).map(|(i, _)| i).collect();
+                assert_eq!(feet.len(), 2);
+                let mut playing = Playing::new(person.seed, lengths.len());
+                let mut last: Option<Vec<Vec3>> = None;
+                let (mut fastest, mut blended, mut slid) = (0f32, 0, 0f32);
+                for frame in 0..36_000 {
+                    let now = f64::from(frame) / 60.;
+                    playing.follow(person.seed, now, &lengths);
+                    let posed = cast.posed(person, &seams, &playing, now);
+                    let pose: Vec<_> = model.skin.iter().map(|&j| posed[j].w_axis.truncate()).collect();
+                    let in_blend = now - playing.since < BLEND && playing.before.is_some_and(|b| seams[b][playing.choice]);
+                    if let Some(old) = last.replace(pose.clone()) {
+                        let step = apart(&old, &pose);
+                        fastest = fastest.max(step);
+                        if in_blend {
+                            blended += 1;
+                            slid = feet.iter().map(|&f| old[f].distance(pose[f])).fold(slid, f32::max);
+                        }
+                        assert!(step < 0.09, "{}: {step} m at {now:.2} s", cast.clips[person.clips[playing.choice]].name);
+                    }
+                }
+                println!("played {} {} fastest={fastest:.3} blended_frames={blended} feet_step={slid:.4} colours={:.2?}",
+                    route.path(), cast.clips[person.clips[0]].name, person.colours);
+                assert!(slid < 0.03, "{slid}");
+            }
+        }
     }
 
     /// Every installed garage's people: read, posed on the floor and within
@@ -680,6 +914,11 @@ mod tests {
     fn installed_garages_have_their_people() {
         let root = std::path::PathBuf::from(std::env::var("GRID_GAME_ROOT").expect("GRID_GAME_ROOT"));
         let mut outside = Vec::new();
+        // The limits of 0x986990 for the garages' stances (0.05 and 0.05 in crowdDefs.xml)
+        // as stored: 0x4B22D0 cuts the low bits, so the shortest is 0.8999.
+        let limits = |draw| crate::crowd_preview::source_instance_scale(0.05, 0.05, draw, draw);
+        let ([narrow, high], [wide, low]) = (limits(0), limits(9_999));
+        assert_eq!((low, high), (0.899_902_34, 1.));
         for (track, route, walking, standing) in [
             ("garage_01", 0, 1, 1), ("garage_01", 1, 1, 1), ("garage_02", 0, 2, 2),
             ("garage_03", 0, 8, 4), ("garage_03", 1, 8, 5),
@@ -687,6 +926,12 @@ mod tests {
             let route = grid_tools::route::Route::new(&format!("tracks/frontend/{track}/route_{route}")).unwrap();
             let prepared = super::super::prepare(&root, &route).unwrap();
             let cast = &prepared.cast;
+            for person in &cast.people {
+                let [width, height] = [person.size.x, person.size.y];
+                println!("{} size width={width:.3} height={height:.3}", route.path());
+                assert!((narrow..=wide).contains(&width) && (low..=high).contains(&height) && person.size.z == width);
+            }
+            assert!(cast.people.iter().any(|a| cast.people.iter().any(|b| (a.size.y - b.size.y).abs() > 0.01)));
             assert_eq!((cast.walkers.len(), cast.people.len()), (walking, walking + standing), "{}", route.path());
             for person in &cast.people {
                 let model = &cast.models[person.model];

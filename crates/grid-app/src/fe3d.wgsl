@@ -37,7 +37,8 @@ struct Constants {
     grade_tint: vec4<f32>,
     // x: 1 for a reflection cube with linear light, 0 for one with raw
     // (gamma-space) texels. y: 1 for letters, which see only the corner
-    // of the dirt map.
+    // of the dirt map. z: how many of the game's units one unit of the
+    // drawn world is, for the scale of dirt and pattern (0: one).
     letters: vec4<f32>,
     // How the race camera is turned (a quaternion), for the reflection.
     turn: vec4<f32>,
@@ -93,7 +94,7 @@ fn vertex(v: Vertex) -> Out {
     );
     // The original's letters all show one point of the dirt map, its corner
     // [M]: docs/PAUSE_MENU.md section 3.
-    let scaled = select(rows * v.position, vec3(0.0), k.letters.y > 0.0);
+    let scaled = select(rows * v.position * select(1.0, k.letters.z, k.letters.z > 0.0), vec3(0.0), k.letters.y > 0.0);
     return Out(position_world_to_clip(world.xyz), world.xyz, linear * v.normal, v.normal, scaled, v.bounds, v.uv);
 }
 

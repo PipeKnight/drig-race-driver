@@ -43,6 +43,14 @@
 #import bevy_core_pipeline::tonemapping::{tone_mapping, screen_space_dither}
 #endif
 
+#ifdef GRID_SUN_SHADOW_GIVEN
+// DRIG patch (issue 102): a material shader for scenes with a single
+// shadow-mapped directional light (the sun) fetches that shadow itself and
+// hands it to the directional loop below, which then has no fetch site of its
+// own. Any other directional light gets no shadow under this define.
+var<private> grid_sun_shadow_light: u32 = 0xffffffffu;
+var<private> grid_sun_shadow: f32 = 1.0;
+#endif  // GRID_SUN_SHADOW_GIVEN
 
 // Biasing info needed to sample from a texture. How this is done depends on
 // whether we're rendering meshlets or regular meshes.
@@ -464,7 +472,11 @@ fn apply_pbr_lighting(
     let contact_shadow_enabled = contact_shadow_steps > 0u;
 #endif
 
+    // DRIG patch (issue 102): without point or spot lights in the scene both
+    // clustered loops would run no iteration; compile them out. The comment
+    // lines stay outside the guards (night_lights.rs patches at them).
     // Point lights (direct)
+#ifndef NO_CLUSTERED_LIGHTS
     for (var i: u32 = clusterable_object_index_ranges.first_point_light_index_offset;
             i < clusterable_object_index_ranges.first_spot_light_index_offset;
             i = i + 1u) {
@@ -522,7 +534,9 @@ fn apply_pbr_lighting(
 #endif
     }
 
+#endif  // NO_CLUSTERED_LIGHTS
     // Spot lights (direct)
+#ifndef NO_CLUSTERED_LIGHTS
     for (var i: u32 = clusterable_object_index_ranges.first_spot_light_index_offset;
             i < clusterable_object_index_ranges.first_reflection_probe_index_offset;
             i = i + 1u) {
@@ -593,6 +607,7 @@ fn apply_pbr_lighting(
 #endif
     }
 
+#endif  // NO_CLUSTERED_LIGHTS
     // directional lights (direct)
     let n_directional_lights = view_bindings::lights.n_directional_lights;
     for (var i: u32 = 0u; i < n_directional_lights; i = i + 1u) {
@@ -614,7 +629,11 @@ fn apply_pbr_lighting(
         var shadow: f32 = 1.0;
         if ((in.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u
                 && (view_bindings::lights.directional_lights[i].flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
+#ifdef GRID_SUN_SHADOW_GIVEN
+            shadow = select(1.0, grid_sun_shadow, i == grid_sun_shadow_light);
+#else   // GRID_SUN_SHADOW_GIVEN
             shadow = shadows::fetch_directional_shadow(i, in.world_position, in.world_normal, view_z, in.frag_coord.xy);
+#endif  // GRID_SUN_SHADOW_GIVEN
         }
 
 #ifdef CONTACT_SHADOWS
@@ -633,7 +652,14 @@ fn apply_pbr_lighting(
 #ifdef DIRECTIONAL_LIGHT_SHADOW_MAP_DEBUG_CASCADES
         light_contrib = shadows::cascade_debug_visualization(light_contrib, i, view_z);
 #endif
+        // DRIG patch (row 696): the material's own colour of the directional
+        // light. Only materials with a colour take this variant: the read
+        // costs registers in every lit shader.
+#ifdef DRIG_SUN_TINT
+        direct_light += light_contrib * shadow * in.material.attenuation_color.rgb;
+#else
         direct_light += light_contrib * shadow;
+#endif
 
 #ifdef STANDARD_MATERIAL_DIFFUSE_TRANSMISSION
         // NOTE: We use the diffuse transmissive color, the second Lambertian lobe's calculated

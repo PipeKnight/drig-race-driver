@@ -16,7 +16,7 @@
 //! (`GRID_PIPELINE_WARMUP=0`) the faces draw for [`FALLBACK_FRAMES`] frames
 //! from the start, visibly.
 //!
-//! AUTHORED: Rgba16Float (the original's format 0xC is not identified),
+//! AUTHORED: Rgba16Float (the original: A8R8G8B8 with the peak in alpha),
 //! near 0.1 m, sunlit without shadows; cars on the grid and the main camera's
 //! choice of track levels are drawn; several probes share one sky position.
 //! `GRID_WATER_PROBE_DUMP=1` writes each cube as a PNG strip to the data
@@ -51,8 +51,11 @@ pub const SIZE: u32 = 128;
 pub const FAR: f32 = 2000.;
 /// AUTHORED near plane.
 const NEAR: f32 = 0.1;
-/// The cube's clear colour (0x9853C0: 0.2, 0.2, 0.2, 1).
+/// The cars' sky cube below the horizon.
 const CLEAR: f32 = 0.2;
+/// The water's clear colour, a display value (0x9853C0: 0.2, 0.2, 0.2, 1; the
+/// running game clears to 0xFF333333).
+const WATER_CLEAR: f32 = 0.2;
 const SCENERY_NEAR: f32 = 0.2;
 const SCENERY_CLEAR: f32 = 25. / 255.;
 /// Frames drawn without a cover, or the capture budget before the warm-up
@@ -73,6 +76,13 @@ struct Face;
 struct SceneryFace;
 
 #[derive(Component)]
+struct WaterFace;
+
+/// The route's water samples cubes of its own.
+#[derive(Resource)]
+pub(crate) struct WaterCubes;
+
+#[derive(Component)]
 pub(crate) struct RouteProbeDecal;
 
 #[derive(Component)]
@@ -83,6 +93,7 @@ pub(crate) fn authored_scenery_ornaments() -> bool {
 }
 
 pub(crate) const SCENERY_LAYER: usize = 26;
+pub(crate) const WATER_SKY_LAYER: usize = 46;
 
 pub(crate) fn authored_scenery_cheap() -> bool {
     crate::dev::var("GRID_DIAGNOSTIC_SCENERY_CUBE_CHEAP").as_deref() == Ok("native")
@@ -158,11 +169,19 @@ impl Capture {
 /// their handles in origin order. Additive: water, scenery and static car
 /// sky probes share capture timing but use independent targets.
 pub fn install(app: &mut App, origins: Vec<Vec3>) -> Vec<Handle<Image>> {
-    install_cubes(app, origins, CLEAR)
+    if !origins.is_empty() {
+        app.insert_resource(WaterCubes);
+    }
+    let clear = Color::srgb(WATER_CLEAR, WATER_CLEAR, WATER_CLEAR).to_linear().red;
+    if crate::cube_mips::enabled() {
+        crate::cube_mips::install(app);
+        return install_cubes(app, origins, clear, crate::cube_mips::levels(SIZE));
+    }
+    install_cubes(app, origins, clear, 1)
 }
 
 pub(crate) fn install_static_sky(app: &mut App) -> Handle<Image> {
-    let sky = install_cubes(app, vec![Vec3::ZERO], CLEAR).remove(0);
+    let sky = install_cubes(app, vec![Vec3::ZERO], CLEAR, 1).remove(0);
     app.world_mut().resource_mut::<Probes>().static_sky = Some(sky.clone());
     sky
 }
@@ -173,20 +192,20 @@ pub(crate) fn install_scenery(app: &mut App, origin: Vec3) -> Handle<Image> {
     } else {
         CLEAR
     };
-    install_cubes(app, vec![origin], clear).remove(0)
+    install_cubes(app, vec![origin], clear, 1).remove(0)
 }
 
 fn authored_scenery_camera() -> bool {
     crate::dev::var("GRID_DIAGNOSTIC_SCENERY_CUBE_CAMERA").as_deref() != Ok("legacy")
 }
 
-fn install_cubes(app: &mut App, origins: Vec<Vec3>, initial_clear: f32) -> Vec<Handle<Image>> {
+fn install_cubes(app: &mut App, origins: Vec<Vec3>, initial_clear: f32, levels: u32) -> Vec<Handle<Image>> {
     if origins.is_empty() {
         return Vec::new();
     }
-    let (cubes, faces) = allocate(app, origins.len(), initial_clear);
+    let (cubes, faces) = allocate(app, origins.len(), initial_clear, levels);
     println!(
-        "water_probe probes={} size={SIZE} far={FAR} origins={:?}",
+        "water_probe probes={} size={SIZE} levels={levels} far={FAR} origins={:?}",
         origins.len(),
         origins.iter().map(|o| o.to_array()).collect::<Vec<_>>()
     );
@@ -213,7 +232,7 @@ fn install_cubes(app: &mut App, origins: Vec<Vec3>, initial_clear: f32) -> Vec<H
     .add_systems(Update, capture)
     .add_systems(
         PostUpdate,
-        (filter_scenery_faces, env_pass_trees)
+        (filter_scenery_faces, filter_water_faces, env_pass_trees)
             .chain()
             .after(VisibilitySystems::CheckVisibility)
             .before(VisibilitySystems::MarkNewlyHiddenEntitiesInvisible),
@@ -225,9 +244,9 @@ fn install_cubes(app: &mut App, origins: Vec<Vec3>, initial_clear: f32) -> Vec<H
     cubes
 }
 
-/// `count` grey cubes and their face targets.
+/// `count` grey cubes of `levels` levels and their face targets.
 #[allow(clippy::type_complexity)]
-fn allocate(app: &mut App, count: usize, initial_clear: f32) -> (Vec<Handle<Image>>, Vec<Vec<Handle<Image>>>) {
+fn allocate(app: &mut App, count: usize, initial_clear: f32, levels: u32) -> (Vec<Handle<Image>>, Vec<Vec<Handle<Image>>>) {
     let mut images = app.world_mut().resource_mut::<Assets<Image>>();
     let grey = half_bits(initial_clear).to_le_bytes();
     let one = half_bits(1.).to_le_bytes();
@@ -244,6 +263,12 @@ fn allocate(app: &mut App, count: usize, initial_clear: f32) -> (Vec<Handle<Imag
         );
         cube.texture_descriptor.usage =
             TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST | TextureUsages::COPY_SRC;
+        if levels > 1 {
+            cube.texture_descriptor.mip_level_count = levels;
+            cube.texture_descriptor.usage |= TextureUsages::RENDER_ATTACHMENT;
+            cube.data = Some(crate::cube_mips::fill(SIZE, levels, &pixel));
+            cube.sampler = bevy::image::ImageSampler::linear();
+        }
         cube.texture_view_descriptor = Some(TextureViewDescriptor {
             dimension: Some(TextureViewDimension::Cube),
             ..default()
@@ -262,25 +287,52 @@ fn allocate(app: &mut App, count: usize, initial_clear: f32) -> (Vec<Handle<Imag
     (cubes, faces)
 }
 
-#[expect(clippy::type_complexity)] // The two kinds of ground share one exclusion query.
+/// The ground and its decals. The original draws neither into the scenery's
+/// cube nor into the water's: in San Francisco both have an empty face
+/// downwards, though the sea bed lies 20 m under the water's probe.
+type Ground = Or<(With<RouteProbeDecal>, With<MeshMaterial3d<crate::track_surface::SurfaceMaterial>>)>;
+
 fn filter_scenery_faces(
     mut faces: Query<&mut VisibleEntities, With<SceneryFace>>,
     sky: Query<(), With<crate::sky::SkyDome>>,
     loading_dome: Query<(), With<crate::sky::SceneryProbeDome>>,
     levels: Option<Res<crate::ornament_lod::Lods>>,
     ornaments: Query<&crate::ornament_lod::OrnamentLevel>,
-    // The static scenery pass omits the road and its decals. Water faces
-    // use their own admission and do not enter this query.
-    ground: Query<(), Or<(
-        With<RouteProbeDecal>,
-        With<MeshMaterial3d<crate::track_surface::SurfaceMaterial>>,
-    )>>,
+    ground: Query<(), Ground>,
 ) {
     let replace_sky = !loading_dome.is_empty();
     let replace_ornaments = levels.as_deref().filter(|_| authored_scenery_ornaments());
     for mut visibility in &mut faces {
         visibility.get_mut(std::any::TypeId::of::<Mesh3d>()).retain(|&entity| {
             !(ground.contains(entity)
+                || replace_sky && sky.contains(entity)
+                || replace_ornaments.is_some_and(|levels| {
+                    ornaments.get(entity).is_ok_and(|ornament| levels.is_route_ornament(ornament.instance))
+                }))
+        });
+    }
+}
+
+/// The water's cubes hold what the scenery's does, under a sky of their own:
+/// no ground, and of the ornaments only the copies of the key features. The
+/// recorded original draws only the sky towards San Francisco's bay; far
+/// waves, nearly flat, mirror that strip above the horizon, so a hill in it
+/// darkens the whole bay.
+fn filter_water_faces(
+    mut faces: Query<&mut VisibleEntities, With<WaterFace>>,
+    sky: Query<(), With<crate::sky::SkyDome>>,
+    scenery_dome: Query<(), With<crate::sky::SceneryProbeDome>>,
+    loading_dome: Query<(), With<crate::sky::WaterProbeDome>>,
+    levels: Option<Res<crate::ornament_lod::Lods>>,
+    ornaments: Query<&crate::ornament_lod::OrnamentLevel>,
+    ground: Query<(), Ground>,
+) {
+    let replace_sky = !loading_dome.is_empty();
+    let replace_ornaments = levels.as_deref().filter(|_| authored_scenery_ornaments());
+    for mut visibility in &mut faces {
+        visibility.get_mut(std::any::TypeId::of::<Mesh3d>()).retain(|&entity| {
+            !(ground.contains(entity)
+                || scenery_dome.contains(entity)
                 || replace_sky && sky.contains(entity)
                 || replace_ornaments.is_some_and(|levels| {
                     ornaments.get(entity).is_ok_and(|ornament| levels.is_route_ornament(ornament.instance))
@@ -414,8 +466,10 @@ fn capture(
                 let authored = is_scenery && authored_scenery_camera();
                 let (near, clear) = if authored {
                     (SCENERY_NEAR, Color::srgb(SCENERY_CLEAR, SCENERY_CLEAR, SCENERY_CLEAR))
-                } else {
+                } else if is_scenery || sky_only {
                     (NEAR, Color::linear_rgb(CLEAR, CLEAR, CLEAR))
+                } else {
+                    (NEAR, Color::srgb(WATER_CLEAR, WATER_CLEAR, WATER_CLEAR))
                 };
                 if is_scenery {
                     println!("scenery_environment probe={probe} authored_camera={authored} near={near} clear={clear:?}");
@@ -479,6 +533,9 @@ fn capture(
                                 crate::mapped_ornament::MappedMaterial,
                             >());
                         }
+                    } else {
+                        // The scenery's layer holds the copies of the key features.
+                        camera.insert((WaterFace, RenderLayers::layer(0).with(SCENERY_LAYER).with(WATER_SKY_LAYER)));
                     }
                     if let Some(e) = environment {
                         camera.insert(e.clone());
@@ -593,6 +650,7 @@ fn copy_faces(
     images: Res<RenderAssets<GpuImage>>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
+    (cache, mips): (Res<PipelineCache>, Option<Res<crate::cube_mips::CubeMips>>),
 ) {
     let Some(probes) = probes.filter(|p| p.active) else {
         return;
@@ -621,6 +679,12 @@ fn copy_faces(
                 destination,
                 Extent3d { width: SIZE, height, depth_or_array_layers: 1 },
             );
+        }
+        if target.texture.mip_level_count() > 1
+            && !mips.as_ref().is_some_and(|mips| mips.draw(&cache, &device, &mut encoder, target))
+        {
+            // Not a complete cube until its smaller levels are drawn too.
+            return;
         }
     }
     queue.submit([encoder.finish()]);
@@ -693,6 +757,27 @@ mod tests {
             }
             assert_eq!(rows, [62, 62, 128, 0, 62, 62][face]);
         }
+    }
+
+    #[test]
+    fn the_waters_cube_keeps_the_sky_and_the_city_and_no_ground() {
+        let mut app = App::new();
+        app.add_systems(PostUpdate, filter_water_faces);
+        let ground = MeshMaterial3d::<crate::track_surface::SurfaceMaterial>(Handle::default());
+        let bed = app.world_mut().spawn(ground).id();
+        let line = app.world_mut().spawn(RouteProbeDecal).id();
+        let other_sky = app.world_mut().spawn(crate::sky::SceneryProbeDome).id();
+        let copy = app.world_mut().spawn(SceneryOrnament).id();
+        let house = app.world_mut().spawn_empty().id();
+        let mut all = vec![bed, line, other_sky, copy, house];
+        all.sort_unstable();
+        let face = app.world_mut().spawn((WaterFace, VisibleEntities::default())).id();
+        *app.world_mut().get_mut::<VisibleEntities>(face).unwrap().get_mut(std::any::TypeId::of::<Mesh3d>()) = all;
+        app.update();
+        let seen = app.world().get::<VisibleEntities>(face).unwrap().get(std::any::TypeId::of::<Mesh3d>()).to_vec();
+        let mut kept = vec![copy, house];
+        kept.sort_unstable();
+        assert_eq!(seen, kept);
     }
 
     #[test]

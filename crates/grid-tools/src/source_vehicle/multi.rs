@@ -613,10 +613,14 @@ impl MultiRuntime {
     /// Take car `i` off the road (0x9DE090(0)): far away, still, out of every
     /// contact. The original's place is (100000, -100000, 0), the edge of the
     /// port's contact range (1e5 m); here half as far, 10 m apart per car.
+    /// Parts hanging from it are attached again (0x9D7C70); parts that came
+    /// off stay where they lie.
     pub fn leave(&mut self, i: usize) -> Result<(), Error> {
         if i >= self.cars.len() || self.retired[i].is_some() {
             return Err(Error("no such car on the road"));
         }
+        self.cars[i].parts.attach_hanging();
+        self.add_loose_wheels(i, [false; 4])?;
         let mut pose = self.cars[i].pose();
         pose[12..15].copy_from_slice(&[50_000. + 10. * i as f32, -50_000., 0.]);
         self.set_moving_state(i, pose, [0.; 4], [0.; 4])?;
@@ -2193,7 +2197,19 @@ mod tests {
                     &multi.cars[0].pose()[12..15], multi.cars[0].velocity(), multi.retirement(0).map(|r| r.error.0), multi.retirement(1).map(|r| r.error.0));
                 assert!(contacts > 0, "the car on the road is hit");
                 assert!((p[12] - start[12]).hypot(p[14] - start[14]) > 1., "and pushed");
+                // A hanging bonnet goes with it, a mirror that came off stays.
+                use crate::loose_parts::State;
+                assert!(multi.force_part(1, "bonnet", State::Loose).unwrap());
+                assert!(multi.force_part(1, "wing_mirror_l", State::Detached).unwrap());
+                multi.tick(&[drive, Controls::default()]).unwrap();
+                assert!(multi.dynamic_props().unwrap().hanging(1, "bonnet").is_some());
                 multi.leave(1).unwrap();
+                assert!(multi.dynamic_props().unwrap().hanging(1, "bonnet").is_none());
+                assert_eq!(multi.cars[1].parts.state("bonnet"), Some(State::Attached));
+                assert_eq!(multi.cars[1].parts.state("wing_mirror_l"), Some(State::Detached));
+                let mirror = multi.panels().into_iter().find(|p| p.car == 1 && p.part == "wing_mirror_l").unwrap();
+                let at = crate::dynamic_props::body_pose(&multi.bodies()[mirror.body])[3];
+                assert!(at[0] < 40_000., "the mirror still lies there {at:?}");
                 let brake = Controls { brake: 1., ..Default::default() };
                 for _ in 0..900 {
                     multi.tick(&[brake, Controls::default()]).unwrap();
@@ -4907,7 +4923,12 @@ mod tests {
                 };
                 let (mut serial, mut parallel) = (field(false), field(true));
                 let mut car_contacts = 0;
-                for tick in 1..=1500 {
+                // 1500 ticks, and at least 200 after two cars first touched.
+                let mut end = 6000;
+                for tick in 1..=6000 {
+                    if tick > end {
+                        break;
+                    }
                     step(&mut serial, tick);
                     step(&mut parallel, tick);
                     assert_eq!(
@@ -4916,6 +4937,9 @@ mod tests {
                     );
                     assert!(words(&serial.0) == words(&parallel.0), "state at tick {tick}");
                     car_contacts += serial.0.last_car_contacts;
+                    if end == 6000 && car_contacts > 0 {
+                        end = (tick + 200).clamp(1500, 5999);
+                    }
                 }
                 let threads = crate::parallel::threads();
                 eprintln!(

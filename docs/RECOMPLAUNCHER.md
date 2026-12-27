@@ -13,10 +13,15 @@ Written to the launcher's agent guide and manifest schema `https://recomplaunche
 | `{data}` / `RECOMPLAUNCHER_DATA` (`{install}/recompdata`) | `--data-dir DIR`, and the data folder when only the variable is set (section 2) |
 | `config` `main` (ini) | `{data}/settings.ini`, the real settings file ([SETTINGS.md](SETTINGS.md) section 1) |
 | `settings` | five keys of that file: `[video] window`, `render_height`, `shadows`; `[osd] fps`, `speed_units` |
-| `saves` | career (`career.save`, `career-event.txt`, `career-race.ini`, `career-race.result`), `event-menu.ini`, `settings.ini`, `camera.ini`, `playtest/time-trial-records.tsv` |
+| `saves` | career (`career.save`, `career-event.txt`, `career-race.ini`, `career-race.result`), `event-menu.ini`, `settings.ini`, `camera.ini`, `speech-counts.txt` (how often the engineer's lines were heard), `playtest/time-trial-records.tsv` |
 | `folders` | `logs` = `{data}/playtest`, `mods` = `{data}/mods`, `data` = `{data}` |
 | `prepare` | `--check-game-copy DIR`, the headless data check on Set Up (same `program` list as `start`) |
 | `start.program` | `DRIG-v<ver>-windows-x86_64.exe`, `DRIG-v<ver>-x86_64.AppImage`, `drig` (tarball) |
+
+**Launcher Support box.** Since 25 December 2026 a game's page rates four things: Easy Setup (`start` and the
+`game` input), Straight to Game (`"opens": "game"` in `start`), Game Settings (`settings`) and Cloud
+Saves (`saves`). DRIG has all four: Play opens its own menu without another window before it. Only the
+manifest inside a release's packages counts, so v0.1.4 and older show three of four.
 
 `--game-root` with a value selects the player start (`player::start` returns `Start::Menu`), the
 same as a plain double-click. The caches (`texture-cache`, `graphics`, `replay-cache`) live in the

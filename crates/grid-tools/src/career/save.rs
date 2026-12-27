@@ -6,7 +6,7 @@
 //! Database rows are referred to by their database ids, as the original
 //! does.
 use super::data::Region;
-use super::state::{Career, HiredTeamMate, MINOR_SLOTS, OwnedCar, SeasonEntry, SeasonTotals, TeamLivery};
+use super::state::{Career, GarageScene, HiredTeamMate, MINOR_SLOTS, OwnedCar, SeasonEntry, SeasonTotals, TeamLivery};
 
 pub const MAGIC: &str = "grid-career";
 pub const VERSION: u32 = 1;
@@ -45,6 +45,12 @@ pub fn write(c: &Career) -> Result<String, Error> {
     }
     let mut lines = vec![format!("{MAGIC} {VERSION}")];
     let mut put = |s: String| lines.push(s);
+    put(format!("first_race_done {}", c.first_race_done as u8));
+    if let Some(presented) = &c.presented {
+        put(presented.iter().fold("presented".to_owned(), |line, s| line + " " + s.flag()));
+    }
+    let o = c.race_options;
+    put(format!("race_options {} {} {}", o.star_level, o.pro_mode as u8, o.head_camera as u8));
     put(format!("money {}", c.money));
     put(format!(
         "reputation {}",
@@ -60,9 +66,10 @@ pub fn write(c: &Career) -> Result<String, Error> {
         let [a, b, d] = l.colours;
         put(format!("team_livery {} {a} {b} {d} {}", l.pattern, l.number));
     }
-    for car in &c.cars {
+    let owned = c.cars.iter().map(|car| ("car", car)).chain(c.parked_cars.iter().map(|car| ("parked_car", car)));
+    for (key, car) in owned {
         put(format!(
-            "car {} {} {} {} {} {:?} {:?} {}{}",
+            "{key} {} {} {} {} {} {:?} {:?} {}{}",
             car.vehicle_id,
             car.livery,
             car.race_wins,
@@ -99,6 +106,13 @@ pub fn write(c: &Career) -> Result<String, Error> {
     }
     for o in &c.completed_offers {
         put(format!("completed_offer {o}"));
+    }
+    if let Some([us, europe, japan]) = c.offer_slots {
+        put(format!("offer_slots {us} {europe} {japan}"));
+    }
+    if !c.team_mate_pool.is_empty() {
+        let ids: Vec<String> = c.team_mate_pool.iter().map(i32::to_string).collect();
+        put(format!("team_mate_pool {}", ids.join(" ")));
     }
     for (e, pos) in &c.event_results {
         put(format!("event_result {e} {pos}"));
@@ -144,12 +158,34 @@ pub fn write(c: &Career) -> Result<String, Error> {
             put(format!("{key} {} {} {} {}", e.id, e.value, e.rank, e.change));
         }
     }
+    let g = &c.guide;
+    for (message, n) in &g.played {
+        put(format!("guide_played {message} {n}"));
+    }
+    if (g.balance, g.biggest_win) != (0, 0) {
+        put(format!("guide_money {} {}", g.balance, g.biggest_win));
+    }
+    for (rank, region) in &g.hints {
+        put(format!("guide_hint {rank} {region}"));
+    }
+    for &podium in &g.podiums {
+        put(format!("guide_podium {}", podium as u8));
+    }
+    if g.own_events > 0 {
+        put(format!("guide_events {}", g.own_events));
+    }
+    if let Some(best) = lb.best_team {
+        put(format!("lb_best_team {best}"));
+    }
     super::ebay::write(&c.ebay, &mut put);
     let mut body = lines.join("\n");
     body.push('\n');
-    let sum = fnv1a(body.as_bytes());
-    body.push_str(&format!("checksum {sum:016x}\n"));
-    Ok(body)
+    Ok(sealed(&body))
+}
+
+/// The document of these lines: their checksum added.
+pub(super) fn sealed(body: &str) -> String {
+    format!("{body}checksum {:016x}\n", fnv1a(body.as_bytes()))
 }
 
 fn num<T: std::str::FromStr>(s: Option<&str>, key: &str) -> Result<T, Error> {
@@ -195,11 +231,33 @@ pub fn read(text: &str) -> Result<Career, Error> {
     if version != VERSION {
         return Err(Error(format!("unsupported version {version}")));
     }
-    let mut c = Career::new();
+    // Saves from before the offer slots have no `offer_slots` line.
+    let mut c = Career { offer_slots: None, ..Career::new() };
+    let mut first_race = None;
+    let mut presented = None;
     for line in lines {
         let (key, rest) = line.split_once(' ').unwrap_or((line, ""));
         let mut f = rest.split(' ');
         match key {
+            "presented" => {
+                presented = Some(
+                    f.filter(|flag| !flag.is_empty()).map(|flag| {
+                        GarageScene::ALL.into_iter().find(|s| s.flag() == flag).ok_or_else(|| Error(format!("no garage scene {flag}")))
+                    })
+                    .collect::<Result<_, _>>()?,
+                );
+            }
+            "first_race_done" => first_race = Some(flag(f.next(), key)?),
+            "race_options" => {
+                c.race_options = super::state::RaceOptions {
+                    star_level: num(f.next(), key)?,
+                    pro_mode: flag(f.next(), key)?,
+                    head_camera: flag(f.next(), key)?,
+                };
+                if c.race_options.star_level > 5 {
+                    return Err(Error(format!("{key}: difficulty outside 0 to 5")));
+                }
+            }
             "money" => c.money = num(f.next(), key)?,
             "reputation" => {
                 for r in &mut c.reputation {
@@ -215,7 +273,7 @@ pub fn read(text: &str) -> Result<Career, Error> {
             "team_founded" => c.team_founded = flag(f.next(), key)?,
             "team_name" => c.team_name = rest.to_owned(),
             // Older saves end after the livery: a car with no history.
-            "car" => c.cars.push(OwnedCar {
+            "car" | "parked_car" => (if key == "car" { &mut c.cars } else { &mut c.parked_cars }).push(OwnedCar {
                 vehicle_id: num(f.next(), key)?,
                 livery: num(f.next(), key)?,
                 race_wins: f.next().map_or(Ok(0), |v| num(Some(v), key))?,
@@ -272,6 +330,8 @@ pub fn read(text: &str) -> Result<Career, Error> {
             "completed_offer" => {
                 c.completed_offers.insert(num(f.next(), key)?);
             }
+            "offer_slots" => c.offer_slots = Some([num(f.next(), key)?, num(f.next(), key)?, num(f.next(), key)?]),
+            "team_mate_pool" => c.team_mate_pool = f.map(|v| num(Some(v), key)).collect::<Result<_, _>>()?,
             "event_result" => {
                 let e = num(f.next(), key)?;
                 c.event_results.insert(e, num(f.next(), key)?);
@@ -310,6 +370,21 @@ pub fn read(text: &str) -> Result<Career, Error> {
             "wrecked_races" => c.wrecked_races = num(f.next(), key)?,
             "lb_counter" => c.leaderboards.counter = num(f.next(), key)?,
             "lb_best_driver" => c.leaderboards.best_driver = Some(num(f.next(), key)?),
+            "lb_best_team" => c.leaderboards.best_team = Some(num(f.next(), key)?),
+            "guide_played" => {
+                let message = f.next().unwrap_or("").to_string();
+                c.guide.played.insert(message, num(f.next(), key)?);
+            }
+            "guide_money" => {
+                c.guide.balance = num(f.next(), key)?;
+                c.guide.biggest_win = num(f.next(), key)?;
+            }
+            "guide_hint" => {
+                let rank = num(f.next(), key)?;
+                c.guide.hints.insert((rank, num(f.next(), key)?));
+            }
+            "guide_podium" => c.guide.podiums.push(flag(f.next(), key)?),
+            "guide_events" => c.guide.own_events = num(f.next(), key)?,
             "lb_driver" | "lb_team" => {
                 let e = super::leaderboard::Entry {
                     id: num(f.next(), key)?,
@@ -331,6 +406,8 @@ pub fn read(text: &str) -> Result<Career, Error> {
             }
         }
     }
+    c.first_race_done = first_race.unwrap_or_else(|| c.has_progress());
+    c.presented = presented;
     c.ebay.loaded();
     Ok(c)
 }
@@ -362,6 +439,60 @@ mod tests {
         let text = write(&c).unwrap();
         assert!(text.contains("\nevent_win 7 3\n"), "{text}");
         assert_eq!(read(&text).unwrap(), c);
+    }
+
+    /// A car of the extra content waits outside the garage while it is not sold.
+    #[test]
+    fn a_car_that_is_not_sold_now_is_kept_aside_and_comes_back() {
+        let vehicle = |id, purchasable| (id, crate::career::data::Vehicle {
+            id, stem: format!("car{id}"), region: None, class_id: 1, purchasable, purchase_price: 10, sale_price: 5,
+            can_enter_le_mans: false, max_maintained_dirt: 0., max_maintained_scratches: 0., max_maintained_dents: 0.,
+        });
+        let mut cat = crate::career::Catalogue { vehicles: [vehicle(1, true), vehicle(2, true)].into(), ..Default::default() };
+        let mut c = Career::new();
+        c.money = 20;
+        c.buy_car(&cat, 2).unwrap();
+        c.buy_car(&cat, 1).unwrap();
+        let both = c.clone();
+        c.park_cars(&cat);
+        assert_eq!(c, both);
+        let off = crate::career::Catalogue { vehicles: [vehicle(1, true)].into(), ..Default::default() };
+        c.park_cars(&off);
+        let ids = |cars: &[OwnedCar]| cars.iter().map(|c| c.vehicle_id).collect::<Vec<_>>();
+        assert_eq!((ids(&c.cars), ids(&c.parked_cars)), (vec![1], vec![2]));
+        let text = write(&c).unwrap();
+        assert!(text.contains("\nparked_car 2 "), "{text}");
+        let mut c = read(&text).unwrap();
+        cat.vehicles.get_mut(&2).unwrap().purchasable = false;
+        c.park_cars(&cat);
+        assert_eq!(ids(&c.parked_cars), [2]);
+        cat.vehicles.get_mut(&2).unwrap().purchasable = true;
+        c.park_cars(&cat);
+        assert_eq!((ids(&c.cars), ids(&c.parked_cars)), (vec![1, 2], vec![]));
+        assert!(!write(&c).unwrap().contains("parked_car"));
+    }
+
+    /// A save from before the first race and the race options: a career under
+    /// way is past its first race, an untouched one starts with it.
+    #[test]
+    fn older_saves_know_whether_the_first_race_is_over() {
+        let old = |c: &Career| {
+            let text = write(c).unwrap();
+            let body = &text[..text.rfind("checksum ").unwrap()];
+            let body: String = body
+                .lines()
+                .filter(|l| !l.starts_with("first_race_done") && !l.starts_with("race_options"))
+                .map(|l| format!("{l}\n"))
+                .collect();
+            read(&format!("{body}checksum {:016x}\n", fnv1a(body.as_bytes()))).unwrap()
+        };
+        let mut c = Career::new();
+        assert!(!old(&c).first_race_done);
+        c.money = 100;
+        assert!(old(&c).first_race_done);
+        // Written now, the flag is what it is, and the options come back.
+        c.race_options = super::super::state::RaceOptions { star_level: 5, pro_mode: true, head_camera: true };
+        assert_eq!(read(&write(&c).unwrap()).unwrap(), c);
     }
 
     /// A save written before the carry (row 144) ends its car line at the

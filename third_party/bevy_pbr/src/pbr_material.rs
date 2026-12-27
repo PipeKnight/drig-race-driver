@@ -1240,6 +1240,10 @@ bitflags! {
         const CLEARCOAT_NORMAL_UV      = 0x100000;
         const SPECULAR_UV              = 0x200000;
         const SPECULAR_TINT_UV         = 0x400000;
+        // DRIG: a negative `emissive_exposure_weight` marks a car lamp.
+        const DISPLAY_SIGNAL           = 0x800000;
+        // DRIG: a coloured `attenuation_color` colours the directional light.
+        const SUN_TINT                 = 0x1000000;
         const DEPTH_BIAS               = 0xffffffff_00000000;
     }
 }
@@ -1249,6 +1253,17 @@ const STANDARD_MATERIAL_KEY_DEPTH_BIAS_SHIFT: u64 = 32;
 impl From<&StandardMaterial> for StandardMaterialKey {
     fn from(material: &StandardMaterial) -> Self {
         let mut key = StandardMaterialKey::empty();
+        key.set(
+            StandardMaterialKey::DISPLAY_SIGNAL,
+            material.emissive_exposure_weight < 0.,
+        );
+        key.set(
+            StandardMaterialKey::SUN_TINT,
+            LinearRgba::from(material.attenuation_color)
+                .to_f32_array_no_alpha()
+                .iter()
+                .any(|c| (c - 1.).abs() > 1e-4),
+        );
         key.set(
             StandardMaterialKey::CULL_FRONT,
             material.cull_mode == Some(Face::Front),
@@ -1477,6 +1492,8 @@ impl Material for StandardMaterial {
                     StandardMaterialKey::BASE_COLOR_UV,
                     "STANDARD_MATERIAL_BASE_COLOR_UV_B",
                 ),
+                (StandardMaterialKey::DISPLAY_SIGNAL, "DRIG_DISPLAY_SIGNAL"),
+                (StandardMaterialKey::SUN_TINT, "DRIG_SUN_TINT"),
                 (
                     StandardMaterialKey::EMISSIVE_UV,
                     "STANDARD_MATERIAL_EMISSIVE_UV_B",

@@ -38,11 +38,11 @@ Presentation only: it reads vehicle state and never feeds physics.
 - **Material** (since F644): an unlit material whose fragment (`tyre_smoke.wgsl`) applies the
   original particle light (TYRE_SMOKE_RESEARCH.md §8): ball-shaped corner normals, the wrap term
   `saturate((1 + N·sun)/4 + 1/2)`, the track's `pfx_suncolour`/`pfx_ambient` (fakelight
-  `pfx_unlitambient` for the Wheel_spin rings). AUTHORED: one scalar per pixel maps those colours
-  to the port's radiometry, so that a sprite facing the sun is as bright as the earlier scene-lit
-  material drew it (the first directional light / π, ambient and environment-map irradiance, view
-  exposure). Point and spot lights no longer light the smoke, as in the original. The birth light
-  sample is always 1: the static shadow grid it reads is not loaded. Not reproduced: the
+  `pfx_unlitambient` for the Wheel_spin rings), used as they are: products of display values that end
+  at white, before exposure and grade, without fog. In Le Mans they follow the race's clock
+  (`daynight.xml`). Until row 769 one scalar per pixel fitted them to the scene's sun, ambient and
+  environment map, which made smoke at night too bright. Point and spot lights no longer light the smoke, as in the original. The birth light
+  sample is always 1: the smoke does not read its grid, `route.clm`, yet. Not reproduced: the
   near-camera fade. Until F644 the smoke was
   scene-lit per pixel (roughness 1, reflectance 0); an earlier unlit trial with the data colours
   looked sooty (`handbrake-lock-250.png`).
@@ -68,8 +68,8 @@ Presentation only: it reads vehicle state and never feeds physics.
   - The hit-material height (+A4) is not added.
   - The car-local frame is not offset by body+1630.
 - **Not modelled:**
-  - Drift mode (`Drift_effect` never runs; its 2-particle burst does).
-  - car+0x65 (AI rate ×0.15).
+  - The drift mode of rivals (car+0x65: rate ×0.15). `Drift_effect` runs in every race, as in
+    the original ([research](TYRE_SMOKE_RESEARCH.md) 3.2).
   - Wet kickup (the original never parses it).
 - **Stopped systems:** emitter-relative particles (Burnout_circles, 0.2 s life) vanish with
   their stopped system.

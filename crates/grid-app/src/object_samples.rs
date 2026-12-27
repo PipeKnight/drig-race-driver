@@ -61,6 +61,9 @@ struct Pipeline {
 struct State {
     variants: HashMap<(CachedRenderPipelineId, Pass), CachedRenderPipelineId>,
     targets: Option<Targets>,
+    /// The planned phases, cleared and refilled every frame so their maps keep
+    /// their capacity (render thread: they grew item by item every frame).
+    ordered: Ordered,
 }
 
 // Keep the original snapshot path for views without the required usages.
@@ -338,12 +341,33 @@ struct Ordered {
     panes: [SortedRenderPhase<Transmissive3d>; 2],
 }
 
+/// Fills `state.ordered`; false when a pipeline is missing or not ready.
 fn plan(
     cache: &PipelineCache,
     state: &mut State,
     phase: &SortedRenderPhase<Transmissive3d>,
-) -> Option<Ordered> {
-    let mut phases = Ordered::default();
+) -> bool {
+    // `GRID_OBJECT_SAMPLES_KEEP=0` starts from empty maps every frame (reference).
+    static KEEP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*KEEP.get_or_init(|| crate::dev::var("GRID_OBJECT_SAMPLES_KEEP").as_deref() != Ok("0")) {
+        state.ordered = Ordered::default();
+    }
+    let mut phases = std::mem::take(&mut state.ordered);
+    phases.rails.items.clear();
+    for pane in &mut phases.panes {
+        pane.items.clear();
+    }
+    let planned = fill(cache, state, phase, &mut phases);
+    state.ordered = phases;
+    planned.is_some_and(|ready| ready && !state.ordered.rails.items.is_empty())
+}
+
+fn fill(
+    cache: &PipelineCache,
+    state: &mut State,
+    phase: &SortedRenderPhase<Transmissive3d>,
+    phases: &mut Ordered,
+) -> Option<bool> {
     let mut ready = true;
     for item in phase.items.values() {
         let desc = cache.get_render_pipeline_descriptor(item.pipeline);
@@ -379,7 +403,7 @@ fn plan(
             }
         }
     }
-    (ready && !phases.rails.items.is_empty()).then_some(phases)
+    Some(ready)
 }
 
 fn load_colour(view: &TextureView) -> RenderPassColorAttachment<'_> {
@@ -449,9 +473,10 @@ fn draw(input: MainTransmissivePassInput, ctx: &mut RenderContext) -> bool {
         return false;
     };
     let mut state = p.state.lock().expect("mesh samples state");
-    let Some(phases) = plan(cache, &mut state, input.phase) else {
+    if !plan(cache, &mut state, input.phase) {
         return false;
-    };
+    }
+    let state = &mut *state;
     let device = ctx.render_device();
     let direct = Direct::new(
         cfg!(target_os = "macos"),
@@ -466,6 +491,7 @@ fn draw(input: MainTransmissivePassInput, ctx: &mut RenderContext) -> bool {
         state.targets = Some(Targets::new(device, extent, direct));
     }
     let targets = state.targets.as_ref().unwrap();
+    let phases = &state.ordered;
     // The seed writes private 2x depth. The main depth is read-only until resolve.
     let centre_depth = targets
         .prior_depth

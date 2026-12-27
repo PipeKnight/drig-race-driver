@@ -120,6 +120,11 @@ pub(crate) struct SkyDome;
 #[derive(Component)]
 pub(crate) struct SceneryProbeDome;
 
+/// The sky of the water's cubes: HDRRange above display white, as the
+/// original's env pass stores it (water.fx divides by the cube's alpha).
+#[derive(Component)]
+pub(crate) struct WaterProbeDome;
+
 #[derive(Component)]
 struct VehicleProbeDome;
 
@@ -392,7 +397,10 @@ fn setup(
     vehicle_probe: Option<Res<crate::car_reflections::Cube>>,
     probes: Option<Res<crate::water_probe::Probes>>,
     packed: Option<Res<packed_far::Producer>>,
-    scenery_probe: Option<Res<crate::car_reflections::SceneryEnvironment>>,
+    (scenery_probe, water_probe): (
+        Option<Res<crate::car_reflections::SceneryEnvironment>>,
+        Option<Res<crate::water_probe::WaterCubes>>,
+    ),
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<SkyMaterial>>,
@@ -473,8 +481,8 @@ fn setup(
         commands.insert_resource(VehicleProbeSky);
         println!("source_sky vehicle_probe_range={range}");
     }
-    if scenery_probe.is_some()
-        && super::water_probe::authored_scenery_sky()
+    let scenery = scenery_probe.is_some() && super::water_probe::authored_scenery_sky();
+    if (scenery || water_probe.is_some())
         && let Some(range) = source.vehicle_hdr_range
     {
         let encoded;
@@ -490,22 +498,34 @@ fn setup(
         let second = loading_slots.get(1).cloned().unwrap_or_else(|| first.clone());
         let [scale, exponent] = source.saved.unwrap_or([1., 1.]);
         let rotation = Quat::from_rotation_y(-(source.azimuth % 360.).to_radians());
-        commands.spawn((
-            SceneryProbeDome,
-            Name::new("Loading sky for route reflections"),
-            bevy::camera::visibility::RenderLayers::layer(super::water_probe::SCENERY_LAYER),
-            NoFrustumCulling,
-            NotShadowCaster,
-            NotShadowReceiver,
-            Mesh3d(mesh),
-            MeshMaterial3d(materials.add(SkyMaterial {
-                role: SkyRole::Working,
-                first, second, tone: Vec4::new(scale, exponent, 0., 1.),
-                cube_radiance: Vec2::new(range, 1.),
-            })),
-            Transform::from_rotation(rotation),
-        ));
-        println!("source_sky scenery_probe_range={range} scale={scale} exponent={exponent} race_clock=false");
+        let mut dome = |name: &'static str, layer, normalized| {
+            commands.spawn((
+                Name::new(name),
+                bevy::camera::visibility::RenderLayers::layer(layer),
+                NoFrustumCulling,
+                NotShadowCaster,
+                NotShadowReceiver,
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(materials.add(SkyMaterial {
+                    role: SkyRole::Working,
+                    first: first.clone(),
+                    second: second.clone(),
+                    tone: Vec4::new(scale, exponent, 0., 1.),
+                    cube_radiance: Vec2::new(range, normalized),
+                })),
+                Transform::from_rotation(rotation),
+            )).id()
+        };
+        let route = scenery.then(|| dome("Loading sky for route reflections", super::water_probe::SCENERY_LAYER, 1.));
+        let water = water_probe.is_some().then(|| dome("Loading sky for the water", super::water_probe::WATER_SKY_LAYER, 0.));
+        if let Some(route) = route {
+            commands.entity(route).insert(SceneryProbeDome);
+            println!("source_sky scenery_probe_range={range} scale={scale} exponent={exponent} race_clock=false");
+        }
+        if let Some(water) = water {
+            commands.entity(water).insert(WaterProbeDome);
+            println!("source_sky water_probe_range={range} scale={scale} exponent={exponent} race_clock=false");
+        }
     }
     commands.insert_resource(SlotImages { scene: slots, vehicle });
 }

@@ -1,0 +1,134 @@
+# Downloadable packs of Race Driver: GRID (2008)
+
+What the three downloadable packs hold, how the original loads them, what DRIG can already read, and the steps to play them: the study for [row 137](FIDELITY_BACKLOG.md). Read on 27 December 2026 from the owner's own archive, a conversion of the Mac version's files for the PC. Nothing in it was run, and the game's folder was not changed.
+
+Marks: **[O]** seen in the files, the database or the exe; **[D]** read in the disassembly; **[V]** tried with DRIG; **[I]** interpretation.
+
+The files belong to their owners. DRIG never contains, downloads or links to them; it only reads a folder that the player already has.
+
+## Summary
+
+- [O] The packs hold 21 car folders and one track, Mount Panorama at Bathurst. **Every car and the track have all the files that the original's cars and tracks have.**
+- [V] DRIG plays the 18 cars of packs 1 and 2 and Bathurst from the player's own folder when **Extra content** is on (`[game] extra_content = on`, off by default; section 4). Off, it reads the original game only.
+- [O] The third pack, with the two V8 Supercars, was never finished: cars, sounds, texts and AI data are there, but **no database row makes the cars selectable**.
+- [O] The two "cut Ferraris" of [CUT_CONTENT.md](CUT_CONTENT.md) are cars of the second pack. The base game holds their sounds, set-up and interior rows, the pack holds the models.
+
+## 1. The packs
+
+### 1.1 Cars
+
+Class and Race Day discipline come from the packs' `vehicle` and `free_race_restrictions` rows.
+
+| Pack | Folder | Car | Race Day |
+|---|---|---|---|
+| 1, 8 Ball | `s20` | Honda S2000 | Drift Battle, Drift GP, Freestyle Drift |
+| 1 | `mf1` | McLaren F1 GTR | GT1 |
+| 1 | `evx` | Mitsubishi Lancer Evo X | Pro Tuned, Pro Touge, Midnight Touge |
+| 1 | `pfb` | Pontiac Firebird | Pro Muscle |
+| 1 | `c30` | Volvo C30 STCC | Touring Cars |
+| 1 | `tvr` | TVR Cerbera Speed 12 | Prestige |
+| 1 | `vwn` | Volkswagen Nardo | Prestige |
+| 1 | `ngt` | Nissan GT-R GT500 | GT1 |
+| 2, Prestige | `lot` | Lotus 2-Eleven | GT Club |
+| 2 | `lgt` | Lamborghini Gallardo GT | GT2 |
+| 2 | `l56` | Lamborghini Gallardo LP560-4 | Prestige |
+| 2 | `fur` | Mazda Furai | Prototype |
+| 2 | `slr` | Mercedes SLR McLaren 722 | Prestige |
+| 2 | `teg` | Honda Integra Type-R | Touring Cars |
+| 2 | `bug` | Bugatti Veyron | Prestige |
+| 2 | `xkr` | Jaguar XKR GT3 | GT2 |
+| 2 | `430` | Ferrari F430 GTC | GT2 |
+| 2 | `550` | Ferrari 575 GTC (the folder keeps the name 550) | GT1 |
+| 3, V8 | `fbf` | Ford Falcon BF | none, no rows |
+| 3 | `hve` | Holden Commodore VE | none, no rows |
+| 2 | `int` | the same Integra again | none, no rows: `teg` is the used one |
+
+- [O] Each car has models in both levels, tuning (`.csv`, `.ned`), damage and shading files, cameras, an interior and at least one team livery plus the player's livery. The Lotus has five liveries, the Nardo two, each V8 car ten.
+- [O] Five cars (`430`, `550`, `c30`, `teg`, `xkr`) have no `_boxes.xml`. Two cars of the base game have none either (`rx7`, `tra`).
+- [O] No car can be bought: `purchasable` and the prices are 0 in every row. The packs were for Race Day and online play.
+
+### 1.2 Bathurst
+
+- [O] `tracks/australia/bathurst/route_0`, built on 27 February 2009, 6,206 m, 163 progress gates, three timing splits. It has the same set of files as Spa, and AI lines, sounds triggers, replay cameras and a start grid.
+- [O] Race Day offers it in nine disciplines with 12 cars each: Touring Cars, GT1, GT2, Prestige, Prototype, Open Wheel, GT Club, Pro Muscle and Pro Tuned.
+- [O] The third pack's texts name a second layout, "Mt Panorama Reverse". No files for it exist.
+
+### 1.3 Online events
+
+- [O] Pack 1 has 18 events and pack 2 has 16, nine of them at Bathurst, with grids of drivers and cars. They belong to online tiers. [I] They would make good championships in the extras mode, since DRIG has no online play.
+- [O] The third pack's texts name three series: V8 Bathurst Challenge, V8 City Jam and V8 Global Tour. No event rows exist.
+
+## 2. What the files are
+
+| File | Content |
+|---|---|
+| `1.id`, `2.id`, `3.id` | Three short text files with the pack's number |
+| `dlc_info/dlc1.xml`, `dlc2.xml` | Pack number and name ("CAR PACK 1", "CAR PACK 2"); none for pack 3 |
+| `database/dlc-database-a1`, `a2`, `a3`, `a9.bin` | Extra rows, in the format and with the `schema.bin` of the base database |
+| `database/dlc-database-p1` to `p3.bin` | Patches of the base database (section 3) |
+| `language/language_*_dlc_1` to `_3.lng` | Extra texts in all languages |
+| `ai/*1` to `*3.xml` | Complete copies of the base AI files, with entries added |
+| `audio/DLC1` to `DLC3/` | One `CMSamples.dic` with its engine and mechanical banks each |
+| `audio/carsetup_1` to `_3.xml` | Sound set-up of the new cars, the text form of `carsetup.bin` |
+| `frontend/fe_DLC_1` to `_3.pssg`, `b_DLC_*` | Menu pictures: car renders, logos, track map |
+| `tracks/*/*/route_*/ai_vehicle_track1` to `3.xml` | One copy per pack of the braking data of every base route |
+| `ghostlaps/grade_*3121.xml` | Ghost laps for Bathurst |
+
+Details that a loader needs:
+
+- [O] New ids start at 2000 for pack 1 and at 3000 for pack 2. None collides with the base game. Some rows point to rows of the base game: the Ferraris use the interior rows 26 and 31 and the Jaguar row 1.
+- [O] The rows of one pack are spread over several files. Seven cars of pack 2 are in `a9`. **Bathurst's `track` row is in pack 3's file `a3`**, while its `track_model` row is in `a2`. All files therefore have to be merged together.
+- [O] The Ferraris' sound banks are listed in `DLC2/CMSamples.dic`, but the files `eng_430`, `mec_430`, `eng_550` and `mec_550` are only in the base game's `audio/` folder. The Ferraris' set-up is only in the base game's `carsetup.bin`.
+- [O] The Jaguar has no engine bank of its own; `carsetup_2.xml` gives it those of the base car `c65`.
+- [O] `ai_vehicle_statistics1.xml` adds the eight cars of pack 1, files 2 and 3 add both V8 cars. **Eight cars of pack 2 have no entry of their own in any file**: `lgt`, `l56`, `slr`, `bug`, `fur`, `teg`, `lot` and `xkr`. Every file has a `default` entry, which the original probably uses for them [I].
+
+## 3. How the original loads them
+
+- [D] `StateEnumerateDLC` (0x580670) looks for files that match `*.id` in the game folder and only then goes on; 0x580760 passes the name `win_dlc` to the content system.
+- [O] `system/dlc_data.xml` of patch 1.3 lists the databases for packs 0 to 9: first `dlc-database-aN.bin` as "DLCN", then `dlc-database-pN.bin` as "PATCH". `frontend/fe_DLC_data.xml` lists the menu packages of packs 1 to 3 and names the third "V8 pack".
+- [O] `audio/DLC%i/` (0x42A3E0) and `audio/carsetup_%i.xml` (0x42A5A0) are built from the pack's number.
+- [D] The statistics loader (0x7A2560) walks the `vehicle_type` entries and loads those asked for (0x7A2260). When it found fewer than asked, it asks once more for a type of a fixed name (0x7813C0). That name is empty in the program file, so it is open whether it means `default`. The row of the Ferrari 575 GTC asks for `default` by name [O].
+- [O] A patch file starts with `PBDN` and the number 1, followed by records of a length, an offset into `database.bin` and the bytes to write. All records were decoded: they switch cars on and off for online play, exclude two cars from an achievement, repair one voice name, and, in pack 3, take the right to enter Le Mans from vehicle 31. DRIG needs none of them.
+- [O] The base installation has pack 0 (`dlc_info/dlc0.xml`, "PATCH DATA"): 13 online event rows and a patch of the same kind.
+
+## 4. How DRIG reads the packs
+
+Put the pack's content (the folders `database`, `cars`, `tracks`, …) into one folder of the [mods folder](MODS.md) and turn on **Extra content** in PC Settings > System, or `[game] extra_content = on`. It applies when the game is started again. The packs also work when they lie in the game's folder itself, where the original looks for them. Off, no pack file is read, and the database is the original's.
+
+`grid_tools::extra_content` does the work; no car or track is named in it.
+
+| Part | What it does |
+|---|---|
+| Database | `read_database` adds the rows of every `dlc-database-aN.bin`, except events, drivers and teams (row 869). A car or route whose folder is missing is left out with its rows, because a series with a missing car would disappear from Race Day |
+| Prices, career | AUTHORED: every car that counts as a model, has its folder and is not for sale gets the mean price of the cars on sale in its Race Day class, and joins the career events that take most of them and at least two. The Porsche 911 GT3 of the base game is such a car: 277,500 to buy, 167,500 to sell, with a place in Race Day GT2 and in the two GT2 events. Of the packs' 18 cars, 14 join career events; the F430, the Gallardo GT, the Jaguar and the Lotus do not (row 866) |
+| Texts, pictures | `language_eng_dlc_N.lng` and the car pictures of `b_DLC_N.pssg` |
+| Sounds | a car that is not in the base `carsetup.bin` takes its set-up from `carsetup_N.xml`, and a bank that is not in the base list comes from `audio/DLCN/`. The Volvo's bank names one recording `up_exh` instead of `up_ex`; the one recording left over takes the one missing name [I: the original probably leaves it silent]. The Bugatti, the Lotus and the TVR have extra recordings (`dn_mx`, `up_mx`), which stay unused, and are two samples longer than their set-up says |
+| AI | a car without an entry in the base statistics takes the pack's, else `default` [I: what the original does is open, row 865] |
+| Tuning | cells after the 360th are dropped when they are empty or 0; any other text there is still refused |
+| Trees | triangles that use a vertex whose position is not a number are left out |
+| Cameras | a number is read up to the first character that does not belong to it, as the C runtime does: the Lotus has `-1.8280.` in its `cameras.xml` |
+| Saved career | when the setting goes off, the team's extra cars wait in the save (`parked_car` lines) and come back when it is on again |
+
+
+## 5. Steps
+
+The switch and the list of extra cars are shared with the Porsche of row 138.
+
+| Step | Work | Row |
+|---|---|---|
+| 1, done | One place that finds the packs, merges their database rows and texts, and is off unless the player turns extra content on | row 861 |
+| 2, done | Tuning rows with 380 cells | row 862 |
+| 3, done | Trees with broken vertices | row 863 |
+| 4, done | Sound lists and set-up of the packs | row 864 |
+| 5, partly | AI braking statistics for the eight cars without an entry of their own | row 865 |
+| 6, partly | Pack cars and Bathurst in Race Day, in the dealer and in the career, with prices | row 866 |
+| 7, partly | Menu pictures, logos and the map of Bathurst | row 867 |
+| 8 | Rows of our own for the two V8 cars, with drivers and a discipline | row 868 |
+| 9 | The packs' 34 events, and the three V8 series, as championships | row 869 |
+
+## 6. Other sources, for comparison
+
+- [O] `GRID_Xtra` 2.55 builds on these packs. It keeps `1.id` to `3.id`, adds its own pack 4 and replaces `database.bin` with one where all rows are merged. It makes the two V8 cars selectable with a new vehicle class, sells the pack's cars, and adds cars from other games or made for the mod (`df1`, `pgt`, `sil`, `srt`, `tsu`) and a reversed Bathurst (`bathurst_rv`) with the original's geometry. This confirms that rows are all that the V8 cars lack. Nothing is taken from it: its rows, prices and models are its author's work.
+- [O] `Broski's Updated GRID` contains the packs' car folders and Bathurst with the same names and sizes, so the owner's archive was not altered [I].
+
+Evidence (private): the unpacked archive, its decoded tables and the pictures in `local/dlc` of the session's worktree.

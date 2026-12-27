@@ -333,11 +333,7 @@ pub fn append(
         if let Some(uv) = source.additional_texcoords.first() {
             geometry.insert_attribute(Mesh::ATTRIBUTE_UV_1, uv.clone());
         }
-        if source.normals.is_empty() || source.nonfinite_normals != 0 {
-            geometry.compute_smooth_normals();
-        } else {
-            geometry.insert_attribute(Mesh::ATTRIBUTE_NORMAL, source.normals.clone());
-        }
+        crate::vertex_basis::insert_normals(&mut geometry, &source.normals);
         let matrices: Vec<_> = p
             .instances
             .iter()
@@ -642,7 +638,7 @@ mod tests {
                 dirt: 0.,
             }],
             props: None,
-            shots: Vec::new(),
+            touches: Vec::new(), shots: Vec::new(),
         };
         let mut encoder = frame::Encoder::default();
         let mut stream = stream::Stream::new(stream::Limits::default(), None);
@@ -706,6 +702,7 @@ mod tests {
             object_two_sided_materials: Default::default(),
             object_reversed_csm_materials: Default::default(),
             object_opaque_csm_materials: Default::default(),
+            no_env_pass_materials: Default::default(),
             mapped_ornaments: Default::default(),
             garage_surfaces: Default::default(),
             object_emissive_materials: Default::default(),

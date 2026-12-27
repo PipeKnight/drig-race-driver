@@ -1712,7 +1712,7 @@ mod tests {
             wheel.token = 1;
             wheel.excess = car.effects.mass * 3.;
             wheel.contact_normal = normal.to_array();
-            Snapshot { tick: index as u64 + 1, cars: vec![car], props: None, shots: Vec::new() }
+            Snapshot { tick: index as u64 + 1, cars: vec![car], props: None, touches: Vec::new(), shots: Vec::new() }
         }).collect();
         let mut encoder = Encoder::default();
         let encoded: Vec<_> = samples.iter().enumerate().map(|(n, s)| encoder.encode(s, n as u32)).collect();

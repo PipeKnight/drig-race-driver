@@ -31,3 +31,10 @@ fn display_blend_between(rgb: vec3<f32>, alpha: f32, dark: f32, bright: f32) -> 
     let kept = clamp(dot((over_high - over_low) / (high - low), vec3<f32>(1.0 / 3.0)), 0.0, 1.0);
     return vec4<f32>(max(over_low - kept * low, vec3<f32>(0.0)), 1.0 - kept);
 }
+
+// `background + light` of display values as a premultiplied blend of the
+// linear target, right over a background of the display value `behind`.
+fn display_add(light: vec3<f32>, behind: f32) -> vec4<f32> {
+    let low = vec3<f32>(behind);
+    return vec4<f32>(to_linear(min(low + light, vec3<f32>(1.0))) - to_linear(low), 0.0);
+}

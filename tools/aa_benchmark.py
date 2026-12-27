@@ -24,6 +24,7 @@ import math
 import os
 from pathlib import Path
 import platform
+from queue import Empty, SimpleQueue
 import re
 import shutil
 import statistics
@@ -40,6 +41,8 @@ QUIET_GPU = 20  # percent of the graphics card in use before a run
 OTHERS_CPU = 10  # percent of all cores that other programs may use, before a run and on average during the drive
 SHORT_WAIT = 2  # minutes to wait for a quiet machine while other scenes are left to go on with
 ROUNDS = 4  # a scene disturbed by other programs is put off this many times
+START_LIMIT = 150  # seconds a start may take to its first frame before it counts as stuck
+FRAME_LIMIT = 60  # seconds without a new frame after that
 MAX_GAP = 3  # percent between the average FPS of both passes; above it both are measured again, once
 STALL_MS = 10_000  # frames go on but the drive does not
 WARMUP_WINDOWS = 2  # one-second windows left out at the start of the drive
@@ -607,6 +610,91 @@ def settings_text(mode, size):
             + (f"metalfx = {mode['metalfx']}\n" if "metalfx" in mode else ""))
 
 
+def thread_dump(app, path):
+    """Windows: the stacks of all threads of a stuck game. Returns what became of it."""
+    if SYSTEM != "win32":
+        return "no thread dump on this system"
+    import msvcrt
+    try:
+        with open(path, "wb") as file:
+            # 0x1000 = MiniDumpWithThreadInfo; stacks and modules are always in it, the heap is not.
+            ok = ctypes.windll.dbghelp.MiniDumpWriteDump(ctypes.c_void_p(int(app._handle)), app.pid,
+                                                         ctypes.c_void_p(msvcrt.get_osfhandle(file.fileno())), 0x1000, None, None, None)
+        return f"thread dump {path.name}" if ok else "the thread dump failed"
+    except OSError as error:
+        return f"the thread dump failed: {error}"
+
+
+class Lines:
+    """Reads the game's output on a thread of its own. The game waits when the pipe is full (4 KiB on
+    Windows), so nothing that may wait for the game can be allowed to hold up the reading."""
+
+    def __init__(self, app):
+        self.app, self.lines = app, SimpleQueue()
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def run(self):
+        try:
+            for line in self.app.stdout:
+                self.lines.put(line)
+        finally:
+            self.lines.put(None)
+
+    def __iter__(self):
+        while True:
+            try:
+                line = self.lines.get(timeout=1)  # a wait without an end would swallow Ctrl+C on Windows
+            except Empty:
+                continue
+            if line is None:
+                return
+            yield line
+
+    def close(self):
+        """Call after the game has ended."""
+        self.thread.join(10)
+        if not self.thread.is_alive():
+            self.app.stdout.close()
+
+
+class Front:
+    """Brings the game's window to the front on a thread of its own: Windows waits for the game's window there."""
+
+    def __init__(self, pid):
+        self.pid, self.thread = pid, None
+
+    def ask(self):
+        if self.thread is None or not self.thread.is_alive():
+            self.thread = threading.Thread(target=to_front, args=(self.pid,), daemon=True)
+            self.thread.start()
+
+
+class Stuck:
+    """Ends a game that shows no new frame: after START_LIMIT s without a first one, then after FRAME_LIMIT s."""
+
+    def __init__(self, app, path):
+        self.app, self.path, self.reason = app, path, None
+        self.seen, self.limit, self.over = time.monotonic(), START_LIMIT, threading.Event()
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def frame(self):
+        self.seen, self.limit = time.monotonic(), FRAME_LIMIT
+
+    def run(self):
+        while not self.over.wait(1):
+            if time.monotonic() - self.seen > self.limit:
+                what = "first" if self.limit == START_LIMIT else "new"
+                self.reason = f"the game is stuck: no {what} frame for {self.limit} s, {thread_dump(self.app, self.path)}"
+                self.app.kill()
+                return
+
+    def stop(self):
+        self.over.set()
+        self.thread.join()
+
+
 def play(config, options, folder, scene, mode, reflection, size, scale):
     """Start the game once, read its log to the end of the drive and return the trace and the window's scale."""
     data = folder / "data"
@@ -618,26 +706,29 @@ def play(config, options, folder, scene, mode, reflection, size, scale):
     (folder / "command.json").write_text(json.dumps({"argv": argv, "environment": extra}, indent=2), encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GRID_", "WGPU_", "RUST_LOG", "NVSDK_NGX_"))} | extra
     trace, tries, shown_scale = Trace(), 0, scale
-    with subprocess.Popen(argv, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                          encoding="utf-8", errors="replace", creationflags=NO_WINDOW) as app, \
-            gzip.open(folder / "run.log.gz", "wt", encoding="utf-8") as log:
+    with gzip.open(folder / "run.log.gz", "wt", encoding="utf-8") as log:
+        app = subprocess.Popen(argv, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                               encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+        lines, front = Lines(app), Front(app.pid)
         watchdog = threading.Timer(180 + 0.05 * scene["ticks"], app.kill)
         watchdog.start()
-        watch = Watch()
+        watch, stuck = Watch(), Stuck(app, folder / "hang.dmp")
         try:
-            for line in app.stdout:
+            for line in lines:
+                if line.startswith("present_frame "):
+                    stuck.frame()
                 line = re.sub(r"\x1b\[[0-9;]*m", "", line)
                 log.write(line)
                 trace.line(line)
                 if line.startswith("frame_setup ") and tries == 0:
-                    to_front(app.pid)
+                    front.ask()
                     tries = 1
                 if line.startswith("frame_stats "):
                     shown_scale = float(trace.setup["scale"])
                     if trace.windows and trace.setup["physical"] != size_text(size):
                         break  # wrong size: no need to drive to the end
                     if int(fields(line)["unfocused"]) and tries < 4:
-                        to_front(app.pid)
+                        front.ask()
                         tries += 1
                         if tries == 4:
                             print("  the game window has no focus: please click it", flush=True)
@@ -647,6 +738,7 @@ def play(config, options, folder, scene, mode, reflection, size, scale):
                     break
         finally:
             watchdog.cancel()
+            stuck.stop()
             trace.load = load_between(config, watch.stop(), app.pid)
             if app.poll() is None:
                 app.terminate()
@@ -654,6 +746,10 @@ def play(config, options, folder, scene, mode, reflection, size, scale):
                     app.wait(10)
                 except subprocess.TimeoutExpired:
                     app.kill()
+                    app.wait()
+            lines.close()
+    if stuck.reason and not trace.finish:
+        raise Rejected(stuck.reason)
     return trace, shown_scale
 
 
@@ -817,6 +913,12 @@ def self_test(config):
         except Broken:
             continue
         raise AssertionError(f"wrong upscaler or render size passed for {key}")
+    # The game must be able to write and end while nobody takes its lines.
+    app = subprocess.Popen([sys.executable, "-I", "-c", "print(('x' * 99 + chr(10)) * 20000, end='')"], stdout=subprocess.PIPE,
+                           text=True, creationflags=NO_WINDOW)
+    lines = Lines(app)
+    assert app.wait(60) == 0 and sum(1 for _ in lines) == 20000
+    lines.close()
     print("self-test passed")
 
 

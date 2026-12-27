@@ -181,8 +181,9 @@ car, badge and time. Only the timed event scales the race clock.
 
 0x663860 takes the `lemans_24` value to match: free race `Le_Mans` passes 1
 (0x677009), `le_mans_series` 0 (0x677040), career events with
-`use_lemans_selection` the career +0x50 byte. Both use the class-sorted grid
-0x5BDF10. DBR9 24 h field [D]: 16 cars (dbr ×4, 911 ×3, c6r ×2, two Audi R10
+`use_lemans_selection` the career +0x50 byte. The free races use the
+class-sorted grid 0x5BDF10, the career its own 0x5BDCF0
+(CAREER_RESEARCH.md section 12.2). DBR9 24 h field [D]: 16 cars (dbr ×4, 911 ×3, c6r ×2, two Audi R10
 LMP1s, four Courage C65 LMP2s, lam); Spyker 17.
 
 ### 2.6 Port
@@ -290,6 +291,15 @@ weight). The app keeps the state in `le_mans_event::LeMansEvent` (also on
 Sarthe lap races, where the clock stays at 15:00) and logs it. AUTHORED: the
 per-car delays come from a fixed generator. The beams and street lights
 are drawn by the shared night-light pass (docs/NIGHT_LIGHTS.md).
+
+In a replay `le_mans_event::show` gives the time of day of the shown moment,
+as the original's clock does (0x90D5A0 takes the replay's), and everything
+that follows the clock follows it: sky, sun, headlight beams, main lamps,
+street and pit lights, dash and exposure. The fades of the headlights depend
+on what came before, so the race keeps a short list of when they were
+switched and works out their state at any tick from it. The same list serves
+the Flashback. The race's own time of day comes back when the replay ends
+(row 792).
 
 The shared timeline lighting follows the saved height and rotation in
 the baseline and enhanced scene. Source 0x00741520 writes the timeline angles

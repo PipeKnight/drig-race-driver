@@ -662,7 +662,7 @@ impl BodyGeometry {
             matrix,
             shape,
             &self.query,
-            capacity.min(16),
+            capacity.min(grid_world::MAX_CONTACTS_PER_COLLISION),
             direction,
         )
     }

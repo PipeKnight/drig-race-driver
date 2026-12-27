@@ -21,7 +21,7 @@ use bevy::{
     shader::ShaderRef,
 };
 use grid_formats::track_lighting::ParticleLight;
-use grid_tools::tyre_smoke::{self as smoke, Library, Smoke, Sprite};
+use grid_tools::tyre_smoke::{self as smoke, Library, SMOKE_TEXTURES, Smoke, Sprite};
 use std::sync::Arc;
 
 #[cfg(feature = "dlaa")]
@@ -31,6 +31,19 @@ mod native_thin_reduced_assets;
 pub(crate) use native_thin_reduced_assets::ThinSmokeMaterials;
 
 const SHADER: Handle<Shader> = uuid_handle!("6d1f3b52-0c47-4a8e-9b1e-5f2a7c9d4e31");
+
+/// Textures only other effects smoke with (`effect_systems`): the radiator's
+/// steam is the one `smokeHalf` texture the tyres do not use. One frame each.
+const GUEST_TEXTURES: [&str; 1] = ["Smoke08.tga"];
+
+/// The smoke meshes, one per texture: what the boundary replays into the
+/// reduced buffer.
+pub(crate) const GROUPS: usize = SMOKE_TEXTURES.len() + GUEST_TEXTURES.len();
+
+/// The texture of each group: the tyre smoke's, then the guests'.
+pub(crate) fn textures(library: &Library) -> Vec<&str> {
+    library.texture_names().into_iter().chain(GUEST_TEXTURES).collect()
+}
 
 /// An unlit material whose fragment applies the original particle light.
 pub(crate) type SmokeMaterial = ExtendedMaterial<StandardMaterial, SmokeLight>;
@@ -66,6 +79,11 @@ impl SmokeLight {
     /// `smokeHalf`, `pfx_half_smoke` with the lit stream (effects/config.xml).
     fn new(light: &ParticleLight, texture: &str, depth: Handle<Image>) -> Self {
         Self::of(light, texture != "Wheel_spin.tga", depth)
+    }
+
+    /// New colours for the same stream.
+    fn set(&mut self, light: &ParticleLight) {
+        *self = Self::of(light, self.sun.w > 0.5, self.depth.clone());
     }
 
     /// The lit stream of `effects/config.xml`, or the fakelight of its
@@ -124,6 +142,8 @@ pub(crate) struct TyreSmoke {
     /// Groups whose mesh already draws nothing: an empty group leaves it
     /// untouched instead of rewriting it every frame (F392).
     hidden: Vec<bool>,
+    /// Whether the groups' entities are visible, all or none (`groups_shown`).
+    shown: bool,
     /// Camera position of the last drawn frame (distance level of detail).
     eye: [f32; 3],
     /// Sprites drawn in the last frame.
@@ -226,7 +246,7 @@ impl TyreSmoke {
 
     /// The smoke's index of a particle texture.
     pub(crate) fn texture(&self, name: &str) -> Option<usize> {
-        self.smoke.library().texture_names().iter().position(|t| *t == name)
+        textures(self.smoke.library()).iter().position(|t| *t == name)
     }
 
     /// The smoke group meshes (Performance test, `perf_test`).
@@ -253,7 +273,7 @@ pub(crate) fn install(
     light: ParticleLight,
 ) {
     let loaded = Library::load(root).and_then(|library| {
-        let textures = smoke::load_textures(root, &library.texture_names())?;
+        let textures = smoke::load_textures(root, &textures(&library))?;
         Ok((Arc::new(library), textures))
     });
     match loaded {
@@ -293,6 +313,7 @@ pub(crate) fn install(
                 entities: Vec::new(),
                 quads: Vec::new(),
                 hidden: Vec::new(),
+                shown: true,
                 eye: [0.; 3],
                 drawn: 0,
                 light,
@@ -301,10 +322,17 @@ pub(crate) fn install(
             })
             .insert_resource(Pending(Some((library, textures, light))))
             .add_systems(Startup, setup)
+            .add_systems(Update, follow_light
+                .after(crate::le_mans_event::tick)
+                .run_if(resource_exists::<crate::timeline_lighting::TimelineLighting>))
             .add_systems(FixedUpdate, tick.after(super::drive_tick));
             match mode {
                 SmokeOrder::Groups => {
-                    app.add_systems(PostUpdate, draw.after(TransformSystems::Propagate));
+                    app.add_systems(
+                        PostUpdate,
+                        draw.after(TransformSystems::Propagate)
+                            .before(VisibilitySystems::VisibilityPropagate),
+                    );
                 }
                 SmokeOrder::Sprites => {
                     app.add_systems(
@@ -340,7 +368,7 @@ fn setup(
     let Some((library, textures, light)) = pending.0.take() else {
         return;
     };
-    for name in library.texture_names() {
+    for name in self::textures(&library) {
         let (dds, _) = &textures[name];
         let image = match super::texture_upload::image(
             dds,
@@ -373,6 +401,27 @@ fn setup(
         state.quads.push(QuadMesh::default());
         state.meshes.push(mesh);
         state.hidden.push(true);
+    }
+}
+
+/// Le Mans: the smoke's light follows the race's clock.
+fn follow_light(
+    timeline: Res<crate::timeline_lighting::TimelineLighting>,
+    event: Option<Res<crate::le_mans_event::LeMansEvent>>,
+    mut state: ResMut<TyreSmoke>,
+    mut materials: ResMut<Assets<SmokeMaterial>>,
+    mut static_light: Local<Option<ParticleLight>>,
+) {
+    let base = *static_light.get_or_insert(state.light);
+    let light = timeline.particle_light(base, event.map_or_else(crate::sky::static_start, |e| e.time_of_day));
+    let all = |l: &ParticleLight| [l.sun, l.ambient, l.unlit_ambient].concat();
+    // The original keeps 8 bits a channel.
+    if all(&light).iter().zip(all(&state.light)).all(|(a, b)| (a - b).abs() < 1. / 255.) {
+        return;
+    }
+    state.light = light;
+    for (_, material) in materials.iter_mut() {
+        material.extension.set(&light);
     }
 }
 
@@ -459,8 +508,20 @@ pub(crate) fn tick(
     }
 }
 
+/// Drawn frames for which the groups stay visible without a sprite, so that
+/// their pipelines build behind the loading cover (smoke_reduced::queue).
+const WARM_FRAMES: u64 = 600;
+
+/// The groups are drawn all or none: the ordered pass (smoke_boundary/live.rs)
+/// takes them together. While nobody smokes they cost the render world a
+/// marked, reduced and composed pass of nothing.
+fn groups_shown(sprites: usize, frames: u64) -> bool {
+    sprites > 0 || frames < WARM_FRAMES
+}
+
 fn draw(
     mut state: ResMut<TyreSmoke>,
+    mut visibility: Query<&mut Visibility>,
     camera: Single<&GlobalTransform, With<crate::ViewerCamera>>,
     mut meshes: ResMut<Assets<Mesh>>,
     stream: Res<MeshStream>,
@@ -506,6 +567,15 @@ fn draw(
         let corners = quads.iter().flat_map(|q| q.positions.map(Vec3::from_array));
         let centre = Aabb::enclosing(corners).map_or(Vec3::ZERO, |aabb| aabb.center.into());
         stream.sort_centre(state.entities[k], centre);
+    }
+    let shown = groups_shown(total, state.frames);
+    if shown != state.shown {
+        state.shown = shown;
+        for &entity in &state.entities {
+            if let Ok(mut visibility) = visibility.get_mut(entity) {
+                *visibility = if shown { Visibility::Inherited } else { Visibility::Hidden };
+            }
+        }
     }
     state.drawn = total;
     state.frames += 1;
@@ -749,6 +819,13 @@ mod sprite_pool_tests {
     fn set(app: &mut App, values: Vec<(usize, Quad)>) {
         app.world_mut().resource_mut::<Frame>().0 = values;
         app.update();
+    }
+
+    #[test]
+    fn groups_without_a_sprite_hide_only_after_the_warm_up() {
+        assert!(groups_shown(0, 0) && groups_shown(0, WARM_FRAMES - 1));
+        assert!(!groups_shown(0, WARM_FRAMES));
+        assert!(groups_shown(1, 0) && groups_shown(1, WARM_FRAMES));
     }
 
     #[test]
@@ -1106,6 +1183,7 @@ mod sprite_visibility_reset_regression {
                     entities: vec![],
                     quads: vec![],
                     hidden: vec![],
+                    shown: true,
                     eye: [0.; 3],
                     drawn: 0,
                     light: Default::default(),

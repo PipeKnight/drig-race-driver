@@ -100,13 +100,16 @@ pub struct OsdDisplay {
     #[texture(0)]
     #[sampler(1)]
     image: Handle<Image>,
+    /// 1: the image holds display values and blends on them (the race's HUD).
+    #[uniform(2)]
+    display_values: f32,
 }
 
 impl OsdDisplay {
     /// The display of a scene rendered into `image` (premultiplied; the
     /// results art draws its own scene this way, results_art.rs).
     pub(crate) fn new(image: Handle<Image>) -> Self {
-        OsdDisplay { image }
+        OsdDisplay { image, display_values: 0. }
     }
     /// Re-points the display at its image after a resize (F737).
     pub(crate) fn touch(&mut self) {
@@ -120,6 +123,7 @@ pub(crate) fn display_plugin(app: &mut App) {
         return;
     }
     app.add_plugins(UiMaterialPlugin::<OsdDisplay>::default());
+    crate::display_blend::install(app).expect("display blend shader handle");
     let shader = Shader::from_wgsl(include_str!("osd_display.wgsl"), "grid_osd_display.wgsl");
     let _ = app.world_mut().resource_mut::<Assets<Shader>>().insert(DISPLAY_SHADER.id(), shader);
 }
@@ -1143,8 +1147,8 @@ fn spawn(
         return;
     };
     commands.remove_resource::<Loaded>();
-    let image = images.add(Image::new_target_texture(16, 16, TextureFormat::Rgba8UnormSrgb, None));
-    let display = displays.add(OsdDisplay { image: image.clone() });
+    let image = images.add(Image::new_target_texture(16, 16, overlay::FORMAT, None));
+    let display = displays.add(OsdDisplay { image: image.clone(), display_values: 1. });
     let c = &loaded.camera;
     let view = GlobalTransform::from(transform(&c.world));
     let projection = PerspectiveProjection {
@@ -1726,7 +1730,7 @@ mod tests {
             .add_systems(Last, record);
         let world = app.world_mut();
         let image = world.resource_mut::<Assets<Image>>().add(Image::new_target_texture(16, 16, TextureFormat::Rgba8UnormSrgb, None));
-        let display = world.resource_mut::<Assets<OsdDisplay>>().add(OsdDisplay { image: image.clone() });
+        let display = world.resource_mut::<Assets<OsdDisplay>>().add(OsdDisplay::new(image.clone()));
         let mut osd = Osd {
             entities: HashMap::new(),
             tree: Vec::new(),
@@ -1997,6 +2001,13 @@ mod tests {
 }
 
 
+/// `GRID_OSD_MSAA_STORE=1` stores the overlay's MSAA samples as before issue
+/// 102 (reference); by default only the resolved image is kept.
+fn msaa_kept() -> bool {
+    static KEPT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *KEPT.get_or_init(|| crate::dev::var("GRID_OSD_MSAA_STORE").is_ok_and(|v| v == "1"))
+}
+
 /// The OSD overlay pass: draws the scene's visible mesh nodes into the OSD
 /// image at the start of the frame's render graph (before
 /// `camera_driver`), with the scene camera's view. It replaces the former
@@ -2031,7 +2042,8 @@ pub(crate) mod overlay {
 
     /// The former OSD camera's sample count.
     const SAMPLES: u32 = if cfg!(target_os = "android") { 1 } else { 4 };
-    const FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
+    /// Display values, not decoded: the scene blends on them as the original.
+    pub(super) const FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 
     pub(super) fn install(render: &mut SubApp) {
         render
@@ -2063,12 +2075,23 @@ pub(crate) mod overlay {
         world_from_view: GlobalTransform,
         clip_from_view: Mat4,
         items: Vec<Item>,
+        /// The race's live environment cube, once it holds the scene, and the
+        /// game camera's axes.
+        live: Option<(AssetId<Image>, Mat3)>,
     }
 
     #[derive(Clone, Copy, Default, ShaderType)]
     struct ViewUniform {
         clip_from_world: Mat4,
         world_position: Vec3,
+        live: f32,
+        game_camera: Mat3,
+    }
+
+    /// The effects that read the live cube (`osd3d_reflect_colour`,
+    /// `osd3d_reflect_image`: modes 5 and 7 of osd.wgsl).
+    fn reflects(params: &Params) -> bool {
+        matches!(params.b.x as u32, 5 | 7)
     }
 
     #[derive(Clone, Copy, Default, ShaderType)]
@@ -2169,6 +2192,8 @@ pub(crate) mod overlay {
         draws: Extract<Query<(Entity, &OsdDraw, &GlobalTransform, &InheritedVisibility)>>,
         materials: Extract<Res<Assets<OsdMaterial>>>,
         places: Extract<Option<Res<crate::hud_layout::Places>>>,
+        cube: Extract<Option<Res<crate::car_reflections::Cube>>>,
+        viewer: Extract<Query<&GlobalTransform, With<crate::ViewerCamera>>>,
     ) {
         let places = places.as_ref().map(|p| **p).unwrap_or_default();
         frame.items.clear();
@@ -2181,6 +2206,11 @@ pub(crate) mod overlay {
         frame.image = Some(osd.image.id());
         frame.world_from_view = osd.view;
         frame.clip_from_view = osd.projection.get_clip_from_view();
+        // The cube holds the scene from its second copy on.
+        frame.live = cube.as_ref()
+            .filter(|c| c.copies.load(std::sync::atomic::Ordering::Relaxed) > 1)
+            .zip(viewer.iter().next())
+            .map(|(c, eye)| (c.image.id(), Mat3::from_quat(eye.rotation())));
         if !osd.active {
             return;
         }
@@ -2237,11 +2267,13 @@ pub(crate) mod overlay {
                     sample_count: SAMPLES,
                     dimension: TextureDimension::D2,
                     format: FORMAT,
-                    // The private MSAA attachment only lives until resolve.
-                    usage: if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-                        TextureUsages::RENDER_ATTACHMENT | TextureUsages::TRANSIENT
-                    } else {
+                    // The private MSAA attachment only lives until resolve: on
+                    // tile GPUs (Apple silicon, Mali, Adreno) it need not leave
+                    // tile memory (G507 on macOS, issue 102 everywhere).
+                    usage: if super::msaa_kept() {
                         TextureUsages::RENDER_ATTACHMENT
+                    } else {
+                        TextureUsages::RENDER_ATTACHMENT | TextureUsages::TRANSIENT
                     },
                     view_formats: &[],
                 },
@@ -2249,6 +2281,7 @@ pub(crate) mod overlay {
         }
         // Drawable this frame: visible, mesh and all four images on the GPU
         // (Bevy queues an item only once its mesh and material are prepared).
+        let live = frame.live.and_then(|(id, axes)| Some((images.get(id)?, axes)));
         let mut ready: HashMap<Entity, (usize, [&GpuImage; 4], Vec3)> = HashMap::new();
         for (i, item) in frame.items.iter().enumerate() {
             let Some(mesh) = meshes.get(item.mesh) else {
@@ -2263,6 +2296,7 @@ pub(crate) mod overlay {
             let [Some(a), Some(b), Some(c), Some(d)] = item.images.map(|id| images.get(id)) else {
                 continue;
             };
+            let c = live.filter(|_| reflects(&item.params)).map_or(c, |(cube, _)| cube);
             let local = item.centre.unwrap_or(mesh.aabb_center);
             ready.insert(item.entity, (i, [a, b, c, d], item.world_from_local.transform_point3(local)));
         }
@@ -2274,6 +2308,8 @@ pub(crate) mod overlay {
         p.view.set(ViewUniform {
             clip_from_world: frame.clip_from_view * world_from_view.inverse(),
             world_position: frame.world_from_view.translation(),
+            live: f32::from(live.is_some()),
+            game_camera: live.map_or(Mat3::IDENTITY, |(_, axes)| axes),
         });
         p.view.write_buffer(&device, &queue);
         p.draws.clear();
@@ -2387,12 +2423,9 @@ pub(crate) mod overlay {
                 ops: Operations {
                     load: LoadOp::Clear(LinearRgba::NONE.into()),
                     // Keep the resolved image, including a transparent clear on
-                    // empty frames. A single-sample pass writes that image directly.
-                    store: if cfg!(all(target_os = "macos", target_arch = "aarch64")) && resolve_target.is_some() {
-                        StoreOp::Discard
-                    } else {
-                        StoreOp::Store
-                    },
+                    // empty frames. A single-sample pass writes that image directly;
+                    // with MSAA only the resolve is kept (4x the bytes otherwise).
+                    store: if resolve_target.is_some() && !super::msaa_kept() { StoreOp::Discard } else { StoreOp::Store },
                 },
             })],
             depth_stencil_attachment: None,

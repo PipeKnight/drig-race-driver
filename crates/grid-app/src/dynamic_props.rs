@@ -69,11 +69,7 @@ pub(crate) fn draw_mesh(source: &mesh::Mesh<'_>, indices: Vec<u16>) -> Mesh {
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, source.texcoords.clone());
     }
     mesh.insert_indices(Indices::U16(indices));
-    if source.normals.is_empty() || source.nonfinite_normals != 0 {
-        mesh.compute_smooth_normals();
-    } else {
-        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, source.normals.clone());
-    }
+    crate::vertex_basis::insert_normals(&mut mesh, &source.normals);
     mesh
 }
 

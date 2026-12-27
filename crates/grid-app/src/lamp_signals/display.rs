@@ -59,29 +59,50 @@ fn patch_material_shader(world: &mut World) {
     }
 }
 
+/// The added code is compiled only for materials with a negative emissive
+/// exposure weight ([`DISPLAY_SIGNAL`], the lamps): the vendored material key
+/// sets the shader def. In every standard material it cost the card 0.4 ms a
+/// frame at 1440p.
 fn patch_output(source: &str) -> Option<String> {
     const IMPORT: &str = "#import bevy_render::maths::{E, powsafe}";
     const STORAGE: &str =
         "    emissive_light = emissive_light * mix(1.0, view_bindings::view.exposure, emissive.a);";
-    const OUTPUT: &str = "        (view_bindings::view.exposure * (transmitted_light + direct_light + indirect_light)) + emissive_light,";
-    const HEAD: &str = "    // Total light\n    output_color = vec4<f32>(\n";
-    if [IMPORT, STORAGE, OUTPUT, HEAD]
-        .iter()
-        .any(|marker| source.matches(marker).count() != 1)
-    {
+    const TOTAL: &str = "    output_color = vec4<f32>(
+        (view_bindings::view.exposure * (transmitted_light + direct_light + indirect_light)) + emissive_light,
+        output_color.a
+    );";
+    if [IMPORT, STORAGE, TOTAL].iter().any(|marker| source.matches(marker).count() != 1) {
         return None;
     }
+    let only_lamps = |lamp: &str, other: &str| format!("#ifdef DRIG_DISPLAY_SIGNAL\n{lamp}\n#else\n{other}\n#endif");
     Some(source
-        .replacen(IMPORT, "#import bevy_render::maths::{E, powsafe}\n#import bevy_render::color_operations as grid_srgb", 1)
-        .replacen(STORAGE, "    emissive_light *= mix(1.0, view_bindings::view.exposure, max(emissive.a, 0.0));", 1)
-        .replacen(HEAD, r#"    // Total light
-    let grid_lit = view_bindings::view.exposure * (transmitted_light + direct_light + indirect_light);
-    var grid_colour = grid_lit + emissive_light;
-    if emissive.a < -0.5 {
-        let encoded = grid_srgb::linear_to_srgb(max(grid_lit, vec3(0.0)));
-        grid_colour = grid_srgb::srgb_to_linear(encoded + emissive_light);
+        .replacen(IMPORT, &format!("{IMPORT}\n#import bevy_render::color_operations as grid_srgb"), 1)
+        .replacen(STORAGE, &only_lamps("    // The signal is a display value: no exposure.", STORAGE), 1)
+        .replacen(TOTAL, &only_lamps("    let grid_lit = view_bindings::view.exposure * (transmitted_light + direct_light + indirect_light);
+    let grid_encoded = grid_srgb::linear_to_srgb(max(grid_lit, vec3(0.0)));
+    output_color = vec4<f32>(grid_srgb::srgb_to_linear(grid_encoded + emissive_light), output_color.a);", TOTAL), 1))
+}
+
+#[cfg(test)]
+mod tests {
+    /// Every other material keeps the shader it has without lamps.
+    #[test]
+    fn the_signal_is_compiled_for_lamps_only() {
+        let source = include_str!("../../../../third_party/bevy_pbr/src/render/pbr_functions.wgsl").replace("\r\n", "\n");
+        let patched = super::patch_output(&source).expect("the anchors of the vendored shader");
+        let (mut others, mut lamps, mut inside) = (Vec::new(), 0, None);
+        for line in patched.lines() {
+            match (line, inside) {
+                ("#ifdef DRIG_DISPLAY_SIGNAL", _) => inside = Some(true),
+                ("#else", Some(true)) => inside = Some(false),
+                ("#endif", Some(false)) => inside = None,
+                (_, Some(true)) => lamps += 1,
+                ("#import bevy_render::color_operations as grid_srgb", _) => {}
+                _ => others.push(line),
+            }
+        }
+        assert_eq!(others, source.lines().collect::<Vec<_>>());
+        assert_eq!(lamps, 4);
+        assert_eq!(super::patch_output("no anchors"), None);
     }
-    output_color = vec4<f32>(
-"#, 1)
-        .replacen(OUTPUT, "        grid_colour,", 1))
 }

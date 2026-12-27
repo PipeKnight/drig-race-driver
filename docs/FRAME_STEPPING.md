@@ -204,7 +204,7 @@ owner wants the original's display-rate-dependent handling.
 Owner's choice, 21 October 2026: option 2 with N = 4.
 
 Code (`crates/grid-app`):
-- `main.rs` `cap_catch_up`: `Time<Virtual>::set_max_delta(4 × Duration::from_secs_f64(DELTA))`.
+- `catch_up.rs` `cap_catch_up`: `Time<Virtual>::set_max_delta(4 × Duration::from_secs_f64(DELTA))`.
   That is exactly four fixed timesteps, 64 ms. It logs
   `frame_catch_up max_ticks_per_frame=4 max_delta_ms=64.0`.
 - It runs only when `interactive = !headless && output.is_none()`, which means a window on the
@@ -226,6 +226,24 @@ What else read the 250 ms default [O]: nothing in grid-app.
   They now slow down with the game, as the simulation does.
 - A long frame after a load, or an Android resume, now advances at most 4 ticks (64 ms of race
   time) instead of 15. The countdown runs in ticks, so it can skip less than before, not more.
+
+### Slow phones: up to 8 ticks (F1860)
+
+With four ticks a frame the race runs in slow motion below 15.6 FPS. The owner allowed up to eight on
+25 December 2026, on the condition that his phone shows no harm; F1821 has that measurement, and this entry
+the one with the rule: 11.7-11.9 FPS at 62.5 ticks a second, against 11.4 FPS at 46.0 with four. With eight,
+real speed needs 7.8 FPS.
+
+- Only on phones and with the phone preset (`mobile::enabled()`), and only while no `max_ticks_per_frame` is set.
+- 4 to 8: frames in a row used all four ticks for 0.5 s, and the smoothed tick takes at most 6 ms.
+- 8 to 4: frames in a row used fewer than four ticks for 0.5 s, or the smoothed tick takes more than 8 ms.
+  In the second case the limit stays at four for 10 s.
+- A frame counts for at most 125 ms of the 0.5 s, so one long frame after a load changes nothing.
+- The tick time is the wall time of the fixed loop divided by its ticks, smoothed with a weight of 0.05 per
+  frame. The gap between 6 and 8 ms and the 10 s keep a scattered tick time from switching the limit to and fro.
+- Each change logs `frame_catch_up max_ticks_per_frame=N tick_ms=… frame_ms=…`.
+
+More ticks lengthen a frame only where the main thread sets its length. That case has not been measured on a phone.
 
 ### Desktop measurement
 

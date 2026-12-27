@@ -1,10 +1,11 @@
 """Draw the progress pictures of the README, the site and docs/PROGRESS.md as SVG, without dependencies.
 
-Two pictures, each for a light and a dark page (GitHub picks one through <picture>):
+Three pictures, each for a light and a dark page (GitHub picks one through <picture>):
   progress-light.svg, progress-dark.svg    one row per measure: the current figure in large type, a bar
                                            against 100%, and its history on its own scale; the releases
                                            are marked across all rows
   features-light.svg, features-dark.svg    the original's features by group: working, partial, missing
+  code-light.svg, code-dark.svg            lines of DRIG's own Rust code since the first day, stacked
 Called by tools/progress_report.py with the numbers of docs/progress/progress.json; docs/PROGRESS.md
 sections 4 and 8 define them. Colours: three hues that stay apart for colour-blind readers on both
 backgrounds; text never carries the colour of a series.
@@ -61,6 +62,32 @@ def release_labels(releases: list[tuple[str, str]], px, gap: float) -> list[tupl
     return out[::-1]
 
 
+def date_axis(d0: int, d1: int, px, y: float, c: dict) -> list[str]:
+    d = dt.date.fromordinal(d0)
+    ticks = [d] + [dt.date(y, m, 1) for y in range(d.year, dt.date.fromordinal(d1).year + 1) for m in range(1, 13)
+                   if d0 + 12 <= dt.date(y, m, 1).toordinal() <= d1 - 3]
+    while len(ticks) > 10:  # a long history keeps every second month
+        ticks = ticks[:1] + ticks[2::2]
+    out = []
+    for n, t in enumerate(ticks):
+        label = short_date(t) + (f" {t.year}" if n == 0 or t.month == 1 else "")
+        out.append(text(px(t.toordinal()), y, label, 12.5, c["soft"], "start" if n == 0 else "middle"))
+    return out
+
+
+def release_marks(releases, d0: int, d1: int, px, left: float, w: int, floor: float, c: dict) -> list[str]:
+    """Dashed lines at the releases with their tags above."""
+    marks, out = release_labels([r for r in releases if d0 <= day(r[1]) <= d1], px, 44), []
+    if marks:
+        out.append(text(left - 12, 16, "Releases", 13, c["soft"], "end"))
+    for tag, x, line in marks:
+        out.append(f'<line x1="{x:.1f}" x2="{x:.1f}" y1="{38 if line else 22}" y2="{floor}" stroke="{c["grid"]}" stroke-width="1" stroke-dasharray="3 4"/>')
+        if line is not None:
+            edge = x > w - 24
+            out.append(text(w if edge else x, 16 + 16 * line, tag, 13, c["ink"], "end" if edge else "middle", 600))
+    return out
+
+
 def progress(rows: list[dict], releases: list[tuple[str, str]], last: str, theme: str) -> str:
     """rows: {title, value, note, color, points: [(iso day, pct)], second: {label, points} or None}."""
     c = THEMES[theme]
@@ -75,15 +102,8 @@ def progress(rows: list[dict], releases: list[tuple[str, str]], last: str, theme
 
     out = head(w, h, "DRIG progress", "; ".join(f"{r['title']}: {r['value']:.1f}%" for r in rows) + f" on {last}")
     floor = top + rh * len(rows)
-    marks = release_labels([r for r in releases if d0 <= day(r[1]) <= d1], px, 44)
     out.append(text(0, 16, "Measured " + short_date(dt.date.fromisoformat(last)) + f" {last[:4]}", 13, c["soft"]))
-    if marks:
-        out.append(text(left - 12, 16, "Releases", 13, c["soft"], "end"))
-    for tag, x, line in marks:
-        out.append(f'<line x1="{x:.1f}" x2="{x:.1f}" y1="{38 if line else 22}" y2="{floor - 8}" stroke="{c["grid"]}" stroke-width="1" stroke-dasharray="3 4"/>')
-        if line is not None:
-            edge = x > w - 24
-            out.append(text(w if edge else x, 16 + 16 * line, tag, 13, c["ink"], "end" if edge else "middle", 600))
+    out += release_marks(releases, d0, d1, px, left, w, floor - 8, c)
     for i, r in enumerate(rows):
         y0 = top + rh * i
         base, high = y0 + rh - 16, y0 + 14
@@ -116,14 +136,53 @@ def progress(rows: list[dict], releases: list[tuple[str, str]], last: str, theme
             ld, lv = s["points"][len(s["points"]) * 11 // 20]
             out.append(text(px(day(ld)), py(lv) - 6, s["label"], 12, c["soft"], "middle"))
         out.append(f'<circle cx="{x1:.1f}" cy="{py(r["points"][-1][1]):.1f}" r="4.5" fill="{col}" stroke="{c["surface"]}" stroke-width="2"/>')
-    d = dt.date.fromordinal(d0)
-    ticks = [d] + [dt.date(y, m, 1) for y in range(d.year, dt.date.fromordinal(d1).year + 1) for m in range(1, 13)
-                   if d0 + 12 <= dt.date(y, m, 1).toordinal() <= d1 - 3]
-    while len(ticks) > 10:  # a long history keeps every second month
-        ticks = ticks[:1] + ticks[2::2]
-    for n, t in enumerate(ticks):
-        label = short_date(t) + (f" {t.year}" if n == 0 or t.month == 1 else "")
-        out.append(text(px(t.toordinal()), h - 10, label, 12.5, c["soft"], "start" if n == 0 else "middle"))
+    out += date_axis(d0, d1, px, h - 10, c)
+    out.append("</svg>")
+    return "\n".join(out) + "\n"
+
+
+def code(bands: list[dict], releases: list[tuple[str, str]], last: str, theme: str) -> str:
+    """bands, from the bottom up: {title, color, points: [(iso day, lines)]}, all with the same days."""
+    c = THEMES[theme]
+    w, h = 880, 262
+    left, right, high, base = 350, w - 62, 56, h - 34
+    days = [d for d, _ in bands[0]["points"]]
+    d0, d1 = day(days[0]), max(day(last), day(days[0]) + 1)
+    total = [sum(b["points"][i][1] for b in bands) for i in range(len(days))]
+    vmax = next(n * 50_000 for n in range(1, 1000) if max(total) <= n * 50_000 * 0.98)
+
+    def px(d):
+        return left + (right - left) * (d - d0) / (d1 - d0)
+
+    def py(v):
+        return base - (base - high) * v / vmax
+
+    def thousands(v):
+        return f"{v / 1000:,.0f}k" if v else "0"
+
+    out = head(w, h, "Lines of DRIG's own Rust code", f"{total[-1]:,} lines on {last}: "
+               + "; ".join(f"{b['title']} {b['points'][-1][1]:,}" for b in bands))
+    out.append(text(0, 16, "Measured " + short_date(dt.date.fromisoformat(last)) + f" {last[:4]}", 13, c["soft"]))
+    out.append(text(0, high + 16, "Lines of DRIG's own Rust code", 15, c["ink"], weight=600))
+    out.append(text(0, high + 55, f"{total[-1]:,}", 34, c["ink"], weight=700))
+    for i, b in enumerate(reversed(bands)):
+        y = high + 84 + 22 * i
+        out.append(f'<rect x="0" y="{y - 11}" width="13" height="13" rx="3" fill="{c[b["color"]]}"/>')
+        out.append(text(19, y, f"{b['points'][-1][1]:,}", 13, c["ink"], weight=600))
+        out.append(text(76, y, b["title"], 13, c["soft"]))
+    step = next(s for s in (50_000, 100_000, 200_000, 500_000, 1_000_000) if vmax / s <= 5)
+    grid = [f'<line x1="{left}" x2="{right}" y1="{py(v):.1f}" y2="{py(v):.1f}" stroke="{c["grid"]}" stroke-width="1"/>'
+            + text(right + 10, py(v) + 4, thousands(v), 12, c["soft"]) for v in range(0, vmax + 1, step)]
+    out += grid
+    under = [0] * len(days)
+    for b in bands:
+        over = [u + v for u, (_, v) in zip(under, b["points"])]
+        up = [f"{px(day(d)):.1f},{py(v):.1f}" for d, v in zip(days, over)]
+        down = [f"{px(day(d)):.1f},{py(v):.1f}" for d, v in zip(days, under)]
+        out.append(f'<polygon fill="{c[b["color"]]}" stroke="{c["surface"]}" stroke-width="1" points="{" ".join(up + down[::-1])}"/>')
+        under = over
+    out += release_marks(releases, d0, d1, px, left, w, base, c)
+    out += date_axis(d0, d1, px, h - 10, c)
     out.append("</svg>")
     return "\n".join(out) + "\n"
 

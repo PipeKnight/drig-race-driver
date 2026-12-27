@@ -364,12 +364,12 @@ pub fn install(app: &mut App, loading: &str, start: Start) {
         .insert_resource(LoadingText(loading.to_owned()))
         .add_systems(First, finish)
         .add_systems(
-            Update,
-            (
-                advance.before(crate::replay::control).before(crate::post_race::update),
-                (spawn, present.after(crate::post_race::update).after(crate::replay::control), preparing).chain(),
-            ).chain(),
-        );
+            RunFixedMainLoop,
+            advance
+                .before(crate::replay::control)
+                .in_set(RunFixedMainLoopSystems::AfterFixedMainLoop),
+        )
+        .add_systems(Update, (spawn, present.after(crate::post_race::update), preparing).chain());
     add_window_show(app);
 }
 

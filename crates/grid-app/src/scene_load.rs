@@ -12,6 +12,8 @@ pub(crate) struct Car {
     pub(crate) object_two_sided_materials: std::collections::BTreeSet<String>,
     pub(crate) object_reversed_csm_materials: std::collections::BTreeSet<String>,
     pub(crate) object_opaque_csm_materials: std::collections::BTreeSet<String>,
+    /// Materials without a pass for the environment maps ([`object_materials::no_env_pass_materials`]).
+    pub(crate) no_env_pass_materials: std::collections::BTreeSet<String>,
     pub(crate) mapped_ornaments: BTreeMap<String, mapped_ornament::Maps>,
     /// The front end's garages only (mapped_ornament/garage.rs).
     pub(crate) garage_surfaces: BTreeMap<String, mapped_ornament::garage::Source>,
@@ -60,6 +62,9 @@ pub(crate) struct LowLod {
     /// The high package's exhaust emitter nodes, placed like the LOD0 parts:
     /// index into `loose_parts::EXHAUSTS` and matrix (exhaust_flame.rs).
     pub(crate) exhausts: Vec<(usize, Mat4)>,
+    /// The high package's nodes a damaged part smokes from, by name, placed
+    /// the same way (damage_smoke.rs).
+    pub(crate) smoke_nodes: Vec<(&'static str, Mat4)>,
 }
 
 pub(crate) struct Part {
@@ -175,6 +180,7 @@ pub(crate) struct FieldMetadata {
     pub(crate) bounds: shadow_layout::ExteriorBounds,
     pub(crate) frames: planar_frames::Candidates,
     pub(crate) exhausts: Vec<(usize, Mat4)>,
+    pub(crate) smoke_nodes: Vec<(&'static str, Mat4)>,
 }
 
 /// A model joining the reference field retains its high-package metadata
@@ -215,6 +221,7 @@ fn read_package(
     let frames = if let Some((field, player)) = field {
         field.frames = planar_frames::Candidates::read(&tree);
         field.exhausts = crate::exhaust_flame::nodes(&tree);
+        field.smoke_nodes = crate::damage_smoke::nodes(&tree);
         field.bounds = shadow_layout::ExteriorBounds::read(&tree, mesh_path);
         field.bounds.ao = ground_ao::fade::render_bounds(&tree, lod.as_bytes());
         if player && shadow_layout::enabled() {
@@ -313,11 +320,7 @@ fn read_package(
         }
         let source = &sources[draw.source];
         let positions = source.positions[draw.vertices.clone()].to_vec();
-        let normals = if source.normals.is_empty() {
-            vec![]
-        } else {
-            source.normals[draw.vertices.clone()].to_vec()
-        };
+        let normals = source.normals.get(draw.vertices.clone()).unwrap_or_default();
         let mut mesh = Mesh::new(
             PrimitiveTopology::TriangleList,
             RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
@@ -346,12 +349,8 @@ fn read_package(
         }
         triangle_count += draw.indices.len() / 3;
         mesh.insert_indices(Indices::U16(draw.indices));
-        if normals.is_empty() || normals.iter().any(|n| n.iter().any(|v| !v.is_finite())) {
-            mesh.compute_smooth_normals();
-            fallback_count += 1;
-        } else {
-            mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-        }
+        fallback_count += usize::from(normals.is_empty());
+        crate::vertex_basis::insert_normals(&mut mesh, normals);
         if !track
             && let Some(controls) = car_materials::shader_controls(source, draw.vertices.clone())
         {
@@ -453,6 +452,7 @@ fn read_package(
         object_two_sided_materials: Default::default(),
         object_reversed_csm_materials: Default::default(),
         object_opaque_csm_materials: Default::default(),
+        no_env_pass_materials: Default::default(),
         mapped_ornaments: Default::default(),
         garage_surfaces: Default::default(),
         object_emissive_materials: Default::default(),
@@ -580,16 +580,7 @@ pub(crate) fn append_route_split(
     Ok(())
 }
 
-/// `sscanf(value, "%f")` as 0x9522F0 reads `lod_distance_0N`: the longest
-/// leading number (Okutama route 4 has `150.0.00`, read as 150); none
-/// leaves the field unchanged.
-pub(crate) fn scan_f32(value: &str) -> Option<f32> {
-    let v = value.trim_start();
-    let end = v
-        .find(|c: char| !(c.is_ascii_digit() || "+-.eE".contains(c)))
-        .unwrap_or(v.len());
-    (1..=end).rev().find_map(|i| v[..i].parse::<f32>().ok())
-}
+pub(crate) use grid_formats::scan_f32;
 
 /// The ornament types and instances of a route (docs/TRACK_LOD.md): level
 /// counts from the library, distances from `ornament_attributes.xml`, the
@@ -736,6 +727,7 @@ pub(crate) fn append_objects(
         shaderpack.as_deref(),
     )?);
     car.object_opaque_csm_materials.extend(object_materials::opaque_csm_materials(&tree)?);
+    car.no_env_pass_materials.extend(object_materials::no_env_pass_materials(&tree, shaderpack.as_deref())?);
     match mapped_ornament::read_maps(&tree) {
         Ok(maps) => car.mapped_ornaments.extend(maps),
         Err(error) => eprintln!("mapped_ornament bindings error={error}"),
@@ -872,11 +864,7 @@ pub(crate) fn append_objects(
             scenery_ripple::prepare(&mut mesh, &source.colors_argb, &draw.indices);
         }
         mesh.insert_indices(Indices::U16(draw.indices));
-        if source.normals.is_empty() || source.nonfinite_normals != 0 {
-            mesh.compute_smooth_normals();
-        } else {
-            mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, source.normals.clone());
-        }
+        crate::vertex_basis::insert_normals(&mut mesh, &source.normals);
         // The ornament batch submits prototype vertices in placement space.
         // Its instance basis is already supplied by ornaments.bin (F1164).
         let matrices = placements.iter().map(Mat4::from_cols_array).collect::<Vec<_>>();
@@ -1115,11 +1103,7 @@ pub(crate) fn append_entities(
             }
             triangles += draw.indices.len() / 3;
             mesh.insert_indices(Indices::U16(draw.indices));
-            if source.normals.is_empty() || source.nonfinite_normals != 0 {
-                mesh.compute_smooth_normals();
-            } else {
-                mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, source.normals.clone());
-            }
+            crate::vertex_basis::insert_normals(&mut mesh, &source.normals);
             dynamic_props::prepare_mesh(car, &material, source, &mut mesh);
             for placement in placements {
                 if let Some(b) = placement.breakable {
@@ -1259,6 +1243,7 @@ pub(crate) fn load_collision(root: &Path, route: &Route) -> Result<Car, Box<dyn 
         object_two_sided_materials: Default::default(),
         object_reversed_csm_materials: Default::default(),
         object_opaque_csm_materials: Default::default(),
+        no_env_pass_materials: Default::default(),
         mapped_ornaments: Default::default(),
         garage_surfaces: Default::default(),
         object_emissive_materials: Default::default(),

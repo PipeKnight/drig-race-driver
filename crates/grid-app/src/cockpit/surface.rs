@@ -1,12 +1,14 @@
-//! Forward colour for the `interior.fx` and `interior_alpha.fx` variants: the
-//! normal-mapped surfaces and the instrument faces (`int_di_sp_em_en_am`,
-//! `int_sp_em_en`, picked by the bound maps at 0x61AC00). Other cockpit
-//! programs retain their own materials.
+//! Forward colour for the `interior.fx`, `interior_nozclear.fx` and
+//! `interior_alpha.fx` variants: the normal-mapped surfaces and the instrument
+//! faces (`int_di_sp_em_en_am`, `int_sp_em_en`, picked by the bound maps at
+//! 0x61AC00), and `interior_netting.fx`. Other cockpit programs retain their
+//! own materials.
 use crate::{
     car_reflection_overlay::{SourceFinishLight, Tuning, finish_light_at},
     effective_lighting, exterior_driver::body,
     timeline_lighting::shared_uniform::{self, Shared, SharedSlot},
     track_surface,
+    vertex_basis::directions,
 };
 use bevy::{
     asset::{RenderAssetUsages, uuid_handle},
@@ -83,6 +85,8 @@ pub(crate) enum Face {
     /// An instrument face, without a tangent basis. `blend`: interior_alpha.fx,
     /// which blends and still writes depth.
     Dial { blend: bool },
+    /// interior_netting.fx: a window net, lit from both sides, with holes.
+    Net,
 }
 
 impl From<&SurfaceExtension> for Face {
@@ -114,9 +118,11 @@ impl Prepared {
         let mut needed = BTreeSet::new();
         let mut needed_cubes = BTreeSet::new();
         for saved in material::read_constants(tree)? {
-            let blend = match saved.group {
-                b"interior.fx" => false,
-                b"interior_alpha.fx" => true,
+            let Some(kind) = super::kind(saved.group) else { continue };
+            let (blend, net) = match kind {
+                "" | super::WORLD => (false, false),
+                "alpha/" => (true, false),
+                super::NET => (false, true),
                 _ => continue,
             };
             let Some(maps) = bindings.get(saved.shader) else {
@@ -135,9 +141,13 @@ impl Prepared {
             // with no normal map bound in the original; the port keeps their
             // own normal [I].
             let (face, maps) = match (diffuse, normal, specular, occlusion, emissive) {
+                (Some(_), ..) if net => (Face::Net, [diffuse, None, None, None]),
                 (Some(_), Some(_), Some(_), Some(_), None) => {
                     (Face::Mapped, [diffuse, normal, specular, occlusion])
                 }
+                // Leather and plastic of two cabins: without a specular map
+                // the program reflects nothing. Their own normal as above.
+                (Some(_), None, _, Some(_), None) => (Face::Mapped, [diffuse, None, specular, occlusion]),
                 (Some(_), None, _, None, _) | (None, None, _, None, Some(_)) => {
                     (Face::Dial { blend }, [diffuse, emissive, specular, None])
                 }
@@ -164,6 +174,8 @@ impl Prepared {
                         .map(|((min, max), (power, ao))| Vec4::new(min, max, power, ao)),
                 )
             };
+            // The net's program reads none of them.
+            let controls = controls.or(net.then_some((1., Vec4::ZERO)));
             let (Some((power, mut fresnel_ao)), Some(phong)) = (controls, rgb(b"PhongColour")) else {
                 continue;
             };
@@ -176,7 +188,7 @@ impl Prepared {
             needed.extend(maps.into_iter().flatten());
             needed_cubes.extend(cube);
             surfaces.insert(
-                format!("car0/interior/{}{name}", if blend { "alpha/" } else { "" }),
+                format!("car0/interior/{kind}{name}"),
                 Surface {
                     face,
                     maps: maps.map(|m| m.map(<[u8]>::to_vec)),
@@ -228,15 +240,9 @@ impl Prepared {
         if self.surfaces.get(material).is_some_and(|s| s.face == Face::Mapped)
             && !source.tangents.is_empty()
             && !source.binormals.is_empty()
-            && source
-                .tangents
-                .iter()
-                .chain(&source.binormals)
-                .flatten()
-                .all(|v| v.is_finite())
         {
-            mesh.insert_attribute(track_surface::SOURCE_TANGENT, source.tangents.clone());
-            mesh.insert_attribute(track_surface::SOURCE_BINORMAL, source.binormals.clone());
+            mesh.insert_attribute(track_surface::SOURCE_TANGENT, directions(&source.tangents));
+            mesh.insert_attribute(track_surface::SOURCE_BINORMAL, directions(&source.binormals));
         }
     }
 }
@@ -401,6 +407,13 @@ impl MaterialExtension for SurfaceExtension {
                     }
                     pipeline.label = Some("grid cockpit dial".into());
                 }
+                Face::Net => {
+                    pipeline.vertex.shader_defs.push("GRID_COCKPIT_DIAL".into());
+                    if let Some(fragment) = &mut pipeline.fragment {
+                        fragment.shader_defs.extend(["GRID_COCKPIT_DIAL".into(), "GRID_COCKPIT_NET".into()]);
+                    }
+                    pipeline.label = Some("grid cockpit net".into());
+                }
             }
             pipeline.vertex.buffers = vec![layout.0.get_layout(&attributes)?];
         }
@@ -476,6 +489,14 @@ pub(crate) fn prepare(
         TextureFormat::Rgba8Unorm,
         RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
     ));
+    // The normal of a surface without a normal map: its own.
+    let flat = images.add(Image::new_fill(
+        Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        &[128, 128, 255, 255],
+        TextureFormat::Rgba8Unorm,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    ));
     for (name, surface) in surfaces {
         let mut map = |key: Option<&Vec<u8>>| -> Option<Handle<Image>> {
             let Some(key) = key else {
@@ -501,6 +522,7 @@ pub(crate) fn prepare(
         else {
             continue;
         };
+        let normal = if surface.face == Face::Mapped && surface.maps[1].is_none() { flat.clone() } else { normal };
         let cube = match &surface.cube {
             Some(key) => {
                 let Some(image) = cubes.get(key) else {
@@ -519,7 +541,13 @@ pub(crate) fn prepare(
         let handle = materials.add(Material {
             base: StandardMaterial {
                 opaque_render_method: bevy::material::OpaqueRendererMethod::Forward,
-                alpha_mode: if blend { AlphaMode::Blend } else { AlphaMode::Opaque },
+                alpha_mode: match surface.face {
+                    Face::Net => AlphaMode::Mask(super::NET_ALPHA),
+                    _ if blend => AlphaMode::Blend,
+                    _ => AlphaMode::Opaque,
+                },
+                // The depth and shadow passes cut the net's holes from it.
+                base_color_texture: (surface.face == Face::Net).then(|| diffuse.clone()),
                 // Before the readouts over the face and everything outside.
                 depth_bias: if blend { -1000. } else { 0. },
                 ..default()

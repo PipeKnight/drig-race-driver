@@ -230,6 +230,15 @@ driver's characteristic list (+0x30F4).
    (car state +0x110, copied by 0x79C1F0). **Correction (F606):** when that moved-in
    limit lies on the far side of the racing line, 0x782D20 sets the planned offset to 0
    (the line), it does not leave it. Without limit lines: ±tgOffsetMaxNoLimits.
+   **Limit flags** [V static + O, F1944]: the clamp also stores whether the offset
+   stands at the left/right limit (view+0x238/+0x239 for the look-ahead offset, +0x23A/+0x23B
+   for the one at the car). They are set when 0x782D20 stopped the offset, and for an offset of 0
+   when that limit is nearer to the line than the half width. On the next tick an offset with the
+   flag of its side that is asked to go further out ignores the merge rate and takes the request
+   at once; the clamp then holds it. While the limit stays, this follows a moving limit without
+   delay. When the limits change from racing to track (contact reaction 0x789950, avoid), the
+   offset jumps by metres in one tick. That throws rivals into the walls at (706, -90) and
+   (905, 153) of San Francisco route_1.
 9. **race_start** (score 0x78A6D0, activate 0x78A8F0, deactivate 0x776730,
    drive 0x78A740, side 0x776740) [V static, F455]:
    - score 22 while wait_for_start fires or the launch delay +0x30 runs,

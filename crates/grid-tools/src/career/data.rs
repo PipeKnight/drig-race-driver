@@ -19,19 +19,19 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-type Result<T> = std::result::Result<T, Error>;
+pub(super) type Result<T> = std::result::Result<T, Error>;
 
-fn table<'a>(db: &'a Database, name: &str) -> Result<&'a Table> {
+pub(super) fn table<'a>(db: &'a Database, name: &str) -> Result<&'a Table> {
     db.table(name)
         .ok_or_else(|| Error(format!("database table {name} absent")))
 }
 
-fn int(row: &Row<'_>, column: &str) -> Result<i32> {
+pub(super) fn int(row: &Row<'_>, column: &str) -> Result<i32> {
     row.int(column)
         .ok_or_else(|| Error(format!("database column {column} absent")))
 }
 
-fn float(row: &Row<'_>, column: &str) -> Result<f32> {
+pub(super) fn float(row: &Row<'_>, column: &str) -> Result<f32> {
     row.float(column)
         .ok_or_else(|| Error(format!("database column {column} absent")))
 }
@@ -42,7 +42,7 @@ fn number_or_zero(row: &Row<'_>, column: &str) -> f32 {
     row.float(column).or_else(|| row.int(column).map(|v| v as f32)).unwrap_or(0.)
 }
 
-fn text(row: &Row<'_>, column: &str) -> Result<String> {
+pub(super) fn text(row: &Row<'_>, column: &str) -> Result<String> {
     row.text(column)
         .map(str::to_owned)
         .ok_or_else(|| Error(format!("database column {column} absent")))
@@ -507,6 +507,20 @@ impl LiveryChoices {
     }
 }
 
+/// A `lemans_restrictions` row [D]: a rival of the Le Mans field met by a
+/// player in `player_vehicle_id` (`career::field::lemans_field`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeMansRival {
+    pub player_vehicle_id: i32,
+    /// The 24 Hours' field, else the Le Mans Series'.
+    pub lemans_24: bool,
+    pub driver_id: i32,
+    /// `entrant_vehicle_livery_id`: the car and its livery.
+    pub livery_id: i32,
+    /// The hired team mate takes this seat.
+    pub teammate_replace: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Catalogue {
     pub ranks: Vec<Rank>,
@@ -530,6 +544,11 @@ pub struct Catalogue {
     pub named_slots: Vec<NamedSlot>,
     /// `event_legend` rows by event id, table order [D].
     pub legends: BTreeMap<i32, Vec<EventLegend>>,
+    /// `lemans_restrictions` rows, table order [D].
+    pub lemans_rivals: Vec<LeMansRival>,
+    /// `vehicle_class.lemans_sort_order` by class id (LMP1 1, LMP2 2, GT1 3,
+    /// GT2 4) [D].
+    pub lemans_class_order: BTreeMap<i32, i32>,
     pub team_mates: Vec<TeamMate>,
     /// Hireable drivers in `driver` row order.
     pub hireable: Vec<Hireable>,
@@ -552,9 +571,14 @@ pub struct Catalogue {
     /// `currency.conversion_rate` of every row: the price rounding step
     /// (`ebay::currency_round`, 0x639A80) [D].
     pub currency_rates: Vec<f64>,
+    /// What the pages show money in.
+    pub currency: super::currency::Currency,
     /// `gameconfig/ebay.xml` (the shipped values when absent).
     pub ebay: super::ebay::Settings,
     pub livery_choices: LiveryChoices,
+    /// The livery a new profile starts with (`<default_livery>`), of an
+    /// installation; [`Catalogue::start_livery`].
+    pub default_livery: Option<super::state::TeamLivery>,
     /// `driver.leaderboard_rank` of the rows that have one, table order [D]
     /// (the driver leaderboard's start values, 0x66E990).
     pub driver_leaderboard: Vec<(i32, u32)>,
@@ -571,10 +595,11 @@ pub struct Catalogue {
 }
 
 impl Catalogue {
-    /// Replaces the names that are language keys: the database has the key
+    /// Takes the currency's symbols from the language and replaces the names that are language keys: the database has the key
     /// itself (`leg_1a`) for the legends of an event, the language file the
     /// name under `db_<key>` [D]. `text` looks a language key up.
     pub fn localize_names(&mut self, text: impl Fn(&str) -> Option<String>) {
+        self.currency.localize(&text);
         let names = self
             .drivers
             .values_mut()
@@ -586,6 +611,11 @@ impl Catalogue {
                 *name = local.trim().to_owned();
             }
         }
+    }
+
+    /// Stored money as the pages write it (`FEMoney`, 0x4DF4A0) [V].
+    pub fn money(&self, stored: i64) -> String {
+        self.currency.text(stored)
     }
 
     /// The index of a career rank (0x62C280: the rank's place among the
@@ -635,7 +665,24 @@ impl Catalogue {
             catalogue.leaderboard_setup =
                 super::leaderboard::Setup::from_document(&grid_formats::binxml::read(&bytes)?)?;
         }
+        catalogue.read_default_livery(root)?;
         Ok(catalogue)
+    }
+
+    /// Reads the default livery of `frontend/persistentdataupdate.xml`.
+    pub fn read_default_livery(&mut self, root: &std::path::Path) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let profile = root.join("frontend/persistentdataupdate.xml");
+        if grid_formats::game_fs::exists(&profile) {
+            let new = grid_formats::default_livery::read(&grid_formats::game_fs::read_to_string(profile)?)?;
+            self.default_livery =
+                Some(super::state::TeamLivery { pattern: new.pattern, colours: new.colours, number: new.number });
+        }
+        Ok(())
+    }
+
+    /// The team's livery until the player designs one.
+    pub fn start_livery(&self) -> Option<super::state::TeamLivery> {
+        self.default_livery.or_else(|| super::state::TeamLivery::first(&self.livery_choices))
     }
 
     pub fn from_database(db: &Database) -> Result<Self> {
@@ -953,6 +1000,22 @@ impl Catalogue {
                 .or_default()
                 .push(EventLegend { driver_id: int(&r, "driver_id")?, wins: int(&r, "event_wins")?.max(0) as u32 });
         }
+        let lemans_rivals = table(db, "lemans_restrictions")?
+            .rows()
+            .map(|r| {
+                Ok(LeMansRival {
+                    player_vehicle_id: int(&r, "player_vehicle_id")?,
+                    lemans_24: int(&r, "lemans_24")? != 0,
+                    driver_id: int(&r, "driver_id")?,
+                    livery_id: int(&r, "entrant_vehicle_livery_id")?,
+                    teammate_replace: int(&r, "teammate_replace")? != 0,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let lemans_class_order = table(db, "vehicle_class")?
+            .rows()
+            .filter_map(|r| Some((r.int("id")?, r.int("lemans_sort_order")?)))
+            .collect();
         let drivers = table(db, "driver")?;
         let mut team_mates = Vec::new();
         for r in table(db, "team_mate")?.rows() {
@@ -1055,6 +1118,8 @@ impl Catalogue {
             venues,
             named_slots,
             legends,
+            lemans_rivals,
+            lemans_class_order,
             team_mates,
             hireable,
             fee_ranges,
@@ -1070,8 +1135,10 @@ impl Catalogue {
                 .rows()
                 .map(|r| float(&r, "conversion_rate").map(f64::from))
                 .collect::<Result<_>>()?,
+            currency: super::currency::Currency::of_nationality(db, super::currency::PLAYER_NATIONALITY)?,
             ebay: super::ebay::Settings::default(),
             livery_choices: LiveryChoices::from_database(db)?,
+            default_livery: None,
             driver_leaderboard,
             team_leaderboard,
             le_mans_teams,

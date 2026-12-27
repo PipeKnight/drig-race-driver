@@ -3,7 +3,7 @@ use super::{Atlas, Fades, Mode};
 use crate::lamp_association::{BankKey, Receipt};
 use crate::lamp_sections::Role;
 use bevy::{asset::AssetId, prelude::*};
-use std::collections::HashMap;
+use std::{cell::Cell, collections::HashMap};
 
 #[derive(Resource, Default)]
 pub(crate) struct State {
@@ -53,14 +53,27 @@ impl State {
         self.epoch = Some((segment, tick));
         Ok(())
     }
-    fn value(&self, slot: usize, role: Role) -> Option<f32> {
-        let f = self.slots.get(slot)?.0;
+    /// The level of a lamp. In a replay `replayed` holds the shown car's
+    /// main lamps, brake and reverse gear.
+    fn value(&self, slot: usize, role: Role, replayed: Option<[f32; 3]>) -> Option<f32> {
+        let f = self.shown(slot, replayed)?;
         Some(match role {
             Role::Front | Role::Rear => f[0],
             Role::Brake => f[1],
             Role::Reverse => f[2],
             Role::Combi => (f[0] + f[1]).min(2.),
         })
+    }
+    /// The main, brake and reversing levels behind [`Self::value`].
+    fn shown(&self, slot: usize, replayed: Option<[f32; 3]>) -> Option<[f32; 3]> {
+        let mut f = self.slots.get(slot)?.0;
+        // Without an epoch the levels are a diagnostic mode's constants.
+        if let Some(on) = replayed
+            && self.epoch.is_some()
+        {
+            f = std::array::from_fn(|i| on[i] * Fades::CAPS[i]);
+        }
+        Some(f)
     }
     #[cfg(test)]
     pub(super) fn levels(&self, slot: usize) -> Option<[f32; 3]> {
@@ -122,6 +135,18 @@ impl Receiver {
 pub(crate) struct Families {
     owned: HashMap<(BankKey, AssetId<StandardMaterial>), Handle<StandardMaterial>>,
     canonical: HashMap<AssetId<StandardMaterial>, Handle<StandardMaterial>>,
+    settled: Option<Settled>,
+}
+/// What the last full pass over a part ended with. While it still holds and
+/// neither the atlas, the receiver nor the reflection records changed, only the lamp's level
+/// can differ: a field of twelve cars has about 660 lamp parts, and resolving
+/// each of them every frame cost 0.4 ms on the main thread.
+#[derive(Clone, Copy, PartialEq)]
+struct Settled {
+    material: AssetId<StandardMaterial>,
+    original: Option<AssetId<StandardMaterial>>,
+    /// The emission and exposure weight last written.
+    shown: (f32, f32),
 }
 #[derive(Resource, Default)]
 pub(crate) struct Owners(HashMap<AssetId<StandardMaterial>, Entity>);
@@ -182,7 +207,7 @@ pub(crate) type Receivers<'w, 's> = Query<
     's,
     (
         Entity,
-        &'static Receiver,
+        Ref<'static, Receiver>,
         &'static mut MeshMaterial3d<StandardMaterial>,
         Option<&'static mut Families>,
         Option<&'static crate::damage_parts::Original>,
@@ -212,8 +237,10 @@ fn dark_owned(
     owners: &Owners,
     materials: &mut Assets<StandardMaterial>,
 ) {
-    if owners.0.get(&handle.id()) == Some(&entity) {
-        set_emissive(materials, handle, LinearRgba::BLACK, 0.);
+    if owners.0.get(&handle.id()) == Some(&entity)
+        && let Some(weight) = materials.get(handle).map(|m| m.emissive_exposure_weight)
+    {
+        set_emissive(materials, handle, LinearRgba::BLACK, weight);
     }
 }
 #[derive(bevy::ecs::system::SystemParam)]
@@ -227,31 +254,62 @@ pub(crate) struct LampDamage<'w> {
     driving: Option<Res<'w, crate::Driving>>,
     fallback: Option<Res<'w, crate::damage_parts::DamageParts>>,
     replay: Option<Res<'w, crate::replay::Replay>>,
+    lights: Option<Res<'w, crate::vehicle_lights::State>>,
 }
 
 impl LampDamage<'_> {
-    fn source_smashed(&self, receiver: &Receiver) -> Option<bool> {
-        if self.replay.as_ref().is_some_and(|replay| replay.session.is_some()) {
+    fn replaying(&self) -> bool {
+        self.replay.as_ref().is_some_and(|replay| replay.session.is_some())
+    }
+
+    /// The main lamps, brake and reverse gear of a car in the frame a replay
+    /// shows. The main lamps are not recorded, as in the original; they
+    /// follow the shown time of day (`le_mans_event::show`).
+    fn replayed(&self, slot: usize) -> Option<[f32; 3]> {
+        let session = self.replay.as_ref()?.session.as_ref()?;
+        let car = session.shown.as_ref().and_then(|shown| shown.cars.get(slot));
+        let [brake, reverse] = car.map_or([0.; 2], |car| car.effects.lamps);
+        let main = self.lights.as_ref().is_some_and(|l| l.lamp_request(slot).unwrap_or(false));
+        Some([f32::from(main), brake, reverse])
+    }
+
+    fn source_smashed(&self, slot: usize, cluster: u8) -> Option<bool> {
+        if self.replaying() {
             return None;
         }
         let driving = self.driving.as_deref()?;
         // multi.cars[0] is a placeholder outside a tick.
-        let runtime = if receiver.slot == 0 {
+        let runtime = if slot == 0 {
             &driving.runtime
         } else {
-            driving.opponents.as_ref()?.multi.cars.get(receiver.slot)?
+            driving.opponents.as_ref()?.multi.cars.get(slot)?
         };
         if !runtime.deformation_enabled {
             return None;
         }
         grid_world::deformation_publication::lamp_cluster_smashed(
             &runtime.state.car.owner.vehicle,
-            receiver.cluster,
+            cluster,
         )
     }
 
-    fn smashed(&self, receiver: &Receiver) -> bool {
-        self.source_smashed(receiver).unwrap_or_else(|| {
+    /// The lamp clusters of a car the simulation knows, and those smashed.
+    fn clusters(&self, slot: usize) -> [u16; 2] {
+        let mut masks = [0; 2];
+        // The original has twelve; one it does not have is not known.
+        for cluster in 0..u16::BITS as u8 {
+            if let Some(smashed) = self.source_smashed(slot, cluster) {
+                masks[0] |= 1 << cluster;
+                masks[1] |= u16::from(smashed) << cluster;
+            }
+        }
+        masks
+    }
+
+    /// `asked` tells that the answer came from the parts' damage.
+    fn smashed(&self, receiver: &Receiver, asked: &Cell<bool>) -> bool {
+        self.source_smashed(receiver.slot, receiver.cluster).unwrap_or_else(|| {
+            asked.set(true);
             self.fallback
                 .as_ref()
                 .is_some_and(|damage| damage.light_smashed(receiver.slot, &receiver.member))
@@ -259,17 +317,105 @@ impl LampDamage<'_> {
     }
 }
 
+/// The lamp parts whose receiver, material or intact material changed.
+type ChangedParts<'w, 's> = Query<
+    'w,
+    's,
+    (),
+    (
+        With<Receiver>,
+        Or<(
+            Changed<Receiver>,
+            Changed<MeshMaterial3d<StandardMaterial>>,
+            Changed<crate::damage_parts::Original>,
+        )>,
+    ),
+>;
+
+/// What the lamps of all cars were last set from. While it holds, no part can
+/// differ from what it shows, and the walk over them is left out.
+#[derive(Default)]
+pub(crate) struct Walked {
+    /// Every part took the settled path in the last walk.
+    settled: bool,
+    /// The damage of a lit lamp came from [`crate::damage_parts::DamageParts`].
+    asked: bool,
+    weight: f32,
+    /// Per car its levels and [`LampDamage::clusters`].
+    cars: Vec<(Option<[f32; 3]>, [u16; 2])>,
+}
+
+impl Walked {
+    /// Notes the present inputs; true if they are those of the last walk.
+    fn same(&mut self, state: &State, damage: &LampDamage, weight: f32) -> bool {
+        let mut same = self.weight == weight && self.cars.len() == state.slots.len();
+        self.weight = weight;
+        self.cars.resize(state.slots.len(), Default::default());
+        for (slot, car) in self.cars.iter_mut().enumerate() {
+            let now = (state.shown(slot, damage.replayed(slot)), damage.clusters(slot));
+            same &= *car == now;
+            *car = now;
+        }
+        same
+    }
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct Levels<'w, 's> {
+    state: Res<'w, State>,
+    walked: Local<'s, Walked>,
+    intact_again: RemovedComponents<'w, 's, crate::damage_parts::Original>,
+}
+
 pub(crate) fn project(
     mut commands: Commands,
     atlas: Res<Atlas>,
-    state: Res<State>,
+    levels: Levels,
     damage: LampDamage,
-    mut parts: Receivers,
+    mut queries: ParamSet<(ChangedParts, Receivers)>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut registries: Registries,
 ) {
+    let Levels { state, mut walked, mut intact_again } = levels;
     let source_display = registries.display.as_ref().is_some_and(|state| state.ready);
-    for (entity, receiver, mut material, families, original) in &mut parts {
+    // Changes by other systems only: this system's own writes do not count.
+    let records_changed = atlas.is_changed()
+        || registries.reflective.as_ref().is_some_and(|reflective| reflective.is_changed());
+    // The weight picks the shader, so it stays the same for a dark lamp:
+    // braking must not switch the lamps to another pipeline.
+    let weight = if source_display { super::display::DISPLAY_SIGNAL } else { 0. };
+    let same = walked.same(&state, &damage, weight);
+    let parts_changed = intact_again.read().count() > 0 || !queries.p0().is_empty();
+    let damaged = walked.asked && damage.fallback.as_ref().is_some_and(|d| d.is_changed());
+    if same && walked.settled && !records_changed && !parts_changed && !damaged {
+        return;
+    }
+    walked.settled = true;
+    let asked = Cell::new(false);
+    let level = |receiver: &Receiver| {
+        state.value(receiver.slot, receiver.role, damage.replayed(receiver.slot)).map(|level| {
+            // Only a lit lamp needs its damage looked up.
+            let broken = level != 0. && damage.smashed(receiver, &asked);
+            signed(level, receiver.reachable, broken).emission()
+        })
+    };
+    for (entity, receiver, mut material, mut families, original) in &mut queries.p1() {
+        if !records_changed && !receiver.is_changed()
+            && let Some(f) = families.as_mut()
+            && let Some(settled) = f.settled
+            && settled.material == material.0.id()
+            && settled.original == original.map(|o| o.0.id())
+        {
+            let e = level(&receiver).unwrap_or(0.);
+            let shown = (e, weight);
+            // A steady lamp does not even read its material.
+            if shown != settled.shown {
+                set_emissive(&mut materials, &material.0, LinearRgba::rgb(e, e, e), shown.1);
+                f.settled = Some(Settled { shown, ..settled });
+            }
+            continue;
+        }
+        walked.settled = false;
         // Each owned material gets its final emission once: every write marks
         // it modified and re-prepares it (and its car-glass pane copy,
         // pane_slab.rs) on the GPU, so a steady lamp must not be darkened and
@@ -303,8 +449,8 @@ pub(crate) fn project(
             // ALWAYS adopt before readiness. An unowned cracked material can inherit
             // emission from the current lit owned material via DamageParts::present.
             // Mutating that shared cracked source to dark is forbidden.
-            let fresh = match families {
-                Some(mut f) => {
+            let fresh = match families.as_mut() {
+                Some(f) => {
                     let Ok(Some(handle)) = f.resolve(
                         entity,
                         &material.0,
@@ -359,43 +505,35 @@ pub(crate) fn project(
             }
             // resolve() neutralizes only our owned handle even when activation or
             // atlas is missing. There is no source/shared/Original material write.
-            if let Some(f) = fresh {
-                commands.entity(entity).insert(f);
+            // A part without its atlas image is resolved again until it has one.
+            let lit = image.is_some().then(|| level(&receiver)).flatten();
+            let e = lit.unwrap_or(0.);
+            let settled = image.is_some().then(|| Settled {
+                material: material.0.id(),
+                original: original.map(|o| o.0.id()),
+                shown: (e, weight),
+            });
+            match (fresh, families) {
+                (Some(mut f), _) => {
+                    f.settled = settled;
+                    commands.entity(entity).insert(f);
+                }
+                (None, Some(mut f)) => f.settled = settled,
+                (None, None) => {}
             }
-            image
-                .is_some()
-                .then(|| state.value(receiver.slot, receiver.role))
-                .flatten()
-                .map(|level| {
-                    let broken = damage.smashed(receiver);
-                    signed(level, receiver.reachable, broken).emission()
-                })
+            lit
         };
         if material.0 != start {
             dark_owned(entity, &start, &registries.owners, &mut materials);
         }
         match lit {
-            Some(e) => {
-                let weight = if source_display && e > 0. { super::display::DISPLAY_SIGNAL } else { 0. };
-                set_emissive(&mut materials, &material.0, LinearRgba::rgb(e, e, e), weight);
-            }
+            Some(e) => set_emissive(&mut materials, &material.0, LinearRgba::rgb(e, e, e), weight),
             None => dark_owned(entity, &material.0, &registries.owners, &mut materials),
         }
     }
+    walked.asked = asked.get();
 }
 
-pub(crate) fn replay_guard(
-    replay: Option<Res<crate::replay::Replay>>,
-    parts: Query<(Entity, &MeshMaterial3d<StandardMaterial>), With<Receiver>>,
-    owners: Res<Owners>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
-    if replay.is_some_and(|r| r.session.is_some()) {
-        for (entity, handle) in &parts {
-            dark_owned(entity, &handle.0, &owners, &mut materials);
-        }
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -792,5 +930,122 @@ mod tests {
             assert!(batches.iter().any(|(car, m)| *car == slot && m == handle));
         }
         // No substitute classifier: this App actually installs the production car_batch systems.
+    }
+    /// A replay shows the brake and reverse gear of its own time for the
+    /// player and an opponent, the held race's main lamps, and leaves the live
+    /// levels as they were. Paused, rewound or slow: only the shown frame counts.
+    #[test]
+    fn a_replay_lights_the_lamps_of_the_shown_frame() {
+        use crate::replay::{Kind, Origin, Replay, frame, stream};
+
+        let mut replay = Replay::new(stream::Stream::new(stream::Limits::default(), None), None);
+        let mut encoder = frame::Encoder::default();
+        for tick in [3, 5] {
+            let bytes = encoder.encode(&frame::tests::snapshot(tick), replay.stream.next());
+            replay.stream.push(tick, &bytes);
+        }
+        let mut app = app();
+        // The live race: the main lamps and the player's brake are on.
+        let mut state = State::default();
+        state.advance(0, 0, &[[false; 3]; 2]).unwrap();
+        for tick in 1..=4 {
+            state.advance(0, tick, &[[true, true, false], [true, false, false]]).unwrap();
+        }
+        let lights = |on| crate::vehicle_lights::State::new(grid_tools::time_of_day::Mode::None, 2, Some(on));
+        app.insert_resource(state).insert_resource(replay).insert_resource(lights(true));
+        let mut lamps = Vec::new();
+        for slot in 0..2 {
+            for role in [Role::Brake, Role::Reverse, Role::Rear, Role::Combi] {
+                let base = source(&mut app);
+                let receiver = Receiver { role, ..receiver(slot, "actual_high") };
+                lamps.push(app.world_mut().spawn((receiver, MeshMaterial3d(base))).id());
+            }
+        }
+        let shown = |app: &mut App| -> Vec<f32> {
+            app.update();
+            let materials = app.world().resource::<Assets<StandardMaterial>>();
+            lamps.iter().map(|&e| materials.get(&current(app, e)).unwrap().emissive.red).collect()
+        };
+        let near = |a: Vec<f32>, b: [f32; 8]| {
+            assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6), "{a:?} instead of {b:?}");
+        };
+        let live = [0.7, 0., 0.7, 1.4, 0., 0., 0.7, 0.7];
+        near(shown(&mut app), live);
+
+        let views = crate::camera::Views::fallback();
+        assert!(app.world_mut().resource_mut::<Replay>().start(Kind::Instant, Origin::Race, false, &views));
+        near(shown(&mut app), [0., 0., 0.7, 0.7, 0., 0., 0.7, 0.7]);
+        for (player, other) in [([0., 1.], [1., 0.]), ([1., 0.], [0., 0.]), ([0.5, 0.], [0., 0.])] {
+            let mut frame = frame::tests::snapshot(3);
+            frame.cars.truncate(2);
+            frame.cars[0].effects.lamps = player;
+            frame.cars[1].effects.lamps = other;
+            app.world_mut().resource_mut::<Replay>().session.as_mut().unwrap().shown = Some(frame);
+            let car = |[brake, reverse]: [f32; 2]| [0.7 * brake, reverse, 0.7, 0.7 + 0.7 * brake];
+            let (a, b) = (car(player), car(other));
+            near(shown(&mut app), [a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3]]);
+        }
+        // The main lamps are those of the shown time of day.
+        app.insert_resource(lights(false));
+        near(shown(&mut app), [0.35, 0., 0., 0.35, 0., 0., 0., 0.]);
+        app.world_mut().resource_mut::<Replay>().session = None;
+        near(shown(&mut app), live);
+    }
+    /// A settled part takes the short way: nothing is written while it is
+    /// steady, and its level, its bank image and a swapped material still arrive.
+    #[test]
+    fn a_settled_lamp_writes_nothing_and_still_follows_level_image_and_material() {
+        #[derive(Resource, Default)]
+        struct Writes(usize);
+        fn count(mut messages: MessageReader<AssetEvent<StandardMaterial>>, mut writes: ResMut<Writes>) {
+            writes.0 += messages.read().filter(|m| matches!(m, AssetEvent::Modified { .. })).count();
+        }
+        let mut app = app();
+        app.add_plugins(bevy::asset::AssetPlugin::default())
+            .init_asset::<StandardMaterial>()
+            .init_resource::<Writes>()
+            .add_systems(Last, count);
+        let base = source(&mut app);
+        let lamp = app.world_mut().spawn((receiver(0, "actual_high"), MeshMaterial3d(base.clone()))).id();
+        let emission = |app: &App| {
+            let handle = current(app, lamp);
+            app.world().resource::<Assets<StandardMaterial>>().get(&handle).unwrap().emissive.red
+        };
+        for _ in 0..4 {
+            app.update();
+        }
+        assert!(app.world().get::<Families>(lamp).unwrap().settled.is_some());
+        assert!((emission(&app) - 0.7).abs() < 1e-6);
+        let before = app.world().resource::<Writes>().0;
+        for _ in 0..5 {
+            app.update();
+        }
+        assert_eq!(app.world().resource::<Writes>().0, before, "a steady lamp is not written");
+        // Nor is it looked at: this mark would be replaced.
+        app.world_mut().get_mut::<Families>(lamp).unwrap().settled = None;
+        app.update();
+        assert!(app.world().get::<Families>(lamp).unwrap().settled.is_none());
+
+        app.world_mut().resource_mut::<State>().constant(Mode::Off, 2);
+        app.update();
+        assert_eq!(emission(&app), 0.);
+        app.world_mut().resource_mut::<State>().constant(Mode::Brake, 2);
+        app.update();
+        assert!((emission(&app) - 0.7).abs() < 1e-6);
+
+        let image = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
+        app.world_mut().resource_mut::<Atlas>().0.insert(key("actual_high"), image.clone());
+        app.update();
+        let owned = current(&app, lamp);
+        let texture = |app: &App| app.world().resource::<Assets<StandardMaterial>>().get(&current(app, lamp)).unwrap().emissive_texture.clone();
+        assert_eq!(texture(&app), Some(image.clone()));
+
+        let other = source(&mut app);
+        app.world_mut().get_mut::<MeshMaterial3d<StandardMaterial>>(lamp).unwrap().0 = other.clone();
+        app.update();
+        let swapped = current(&app, lamp);
+        assert!(swapped != other && swapped != owned, "the new material gets its own copy");
+        assert!((emission(&app) - 0.7).abs() < 1e-6);
+        assert_eq!(texture(&app), Some(image));
     }
 }

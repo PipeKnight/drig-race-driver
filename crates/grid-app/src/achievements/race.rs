@@ -821,7 +821,7 @@ fn flush_progress_on_exit(mut exit: MessageReader<bevy::app::AppExit>, mut state
     }
 }
 
-fn tracked_player(driving: &crate::Driving) -> bool {
+pub(crate) fn tracked_player(driving: &crate::Driving) -> bool {
     crate::settings::diagnostics().achievements_check
         || (driving.scripted_ticks.is_none()
             && driving.opponents.as_ref().is_none_or(|o| o.autopilot.is_none()))

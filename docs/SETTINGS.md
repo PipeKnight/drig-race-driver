@@ -23,6 +23,7 @@ Grammar:
 |---|---|---|---|
 | `[game]` | `root` | `auto` (Steam first, then registered GOG on Windows) or a folder | `--game-root` |
 | | `mods` | `auto` (default: `<data dir>/mods`), `off` or a folder (relative to the data dir): files there shadow the install's files ([MODS.md](MODS.md)) | – |
+| | `extra_content` | `off` (default) or `on`: offers cars and tracks that the original game mode does not, such as the Porsche 911 GT3, and reads the downloadable packs that the player's own folder holds ([DLC_PACKS.md](DLC_PACKS.md)) | – |
 | | `route` | `tracks/<region>/<track>/<route>` | `--route` |
 | | `car` | `cars/<stem>` name, e.g. `lac` (default) or `bmw` | `--car` |
 | | `livery` | the player's livery number `NN` of `cars/<stem>/livery_NN` (default 0, the original's). A number whose high-detail package is missing falls back to 0 with a log line. The event menu writes it for a mod livery ([MODS.md](MODS.md) section 5) | `--livery` |
@@ -32,6 +33,7 @@ Grammar:
 | | `player_name` | the player's name, up to 32 characters, on the race HUD, the results and the career standings; default: "You" (the original asks for a first and last name in its profile screen) | – |
 | | `teammate` | the hired team mate's opponent number, `0` for none (written by the career, F771); shows the team mate's name tag | – |
 | | `career_event` | the career race's `event.id`, written by the career; its format, discipline and head-to-head flag set the AI difficulty ([AI_DRIVER_PORT.md](AI_DRIVER_PORT.md)) | – |
+| | `career_no_team` | `on` for a career event or offer driven before the team is founded, written by the career: the opponents' difficulty is 0.05 lower ([AI_DRIVER_PORT.md](AI_DRIVER_PORT.md)) | – |
 | | `rival` | `leader` (the race leader, or second place when the player leads; more than two cars) or opponent number K (the career standings leader); `0` or no key: no rival tag ([RACE_HUD.md](RACE_HUD.md), driver name tags) | – |
 | `[drive]` | `enabled` | `on`/`off` | `--drive` |
 | | `laps` | `0` (free practice) or 1..99 | `--time-trial-laps` |
@@ -51,6 +53,7 @@ Grammar:
 | | `speech`, `music` | 0..100, percent (default 100): the pause menu's Speech and Music Volume, saved for later (the port plays no speech or music yet) | none |
 | | `speakers` | `auto` (default: the output device's layout, so stereo on headphones and the phone), `mono` (both channels the same: the master voice folds the stereo mix to (L + R) / 2; no HRTF), `stereo` (also `headphones`), `quad`, `5.1`, `7.1` ([AUDIO_RESEARCH.md](AUDIO_RESEARCH.md) §40). The owner kept this default on 2026-12-11 ("Auto, HRTF выкл."). The pause menu's Sound Setup has a Speakers row for it (since Q54); a change plays from the next race start | none |
 | | `hrtf` | `on` / `off` (default): the optional binaural headphone mode, "3D headphones (HRTF)" in the pause menu's Sound Setup. Stereo output only (ignored with a log line otherwise); takes effect at the next race start ([AUDIO_RESEARCH.md](AUDIO_RESEARCH.md) §43) | none |
+| | `extra_damage` | `on` (default) / `off`: "Extra damage sounds" in the pause menu's Sound Setup and in PC Settings > Audio. Hanging parts scrape over the road, a burst tyre bangs without the metal clang, a flat tyre thumps and its rim scrapes. `off` is exactly the original's sounds. Takes effect at once ([AUDIO_RESEARCH.md](AUDIO_RESEARCH.md) §60) | none |
 | `[front_end]` | `show` | `on` (default) / `off`: the Race Options front end with Driver Aids before the race ([DRIVER_AIDS.md](DRIVER_AIDS.md)); never shown for scripted or autopilot runs | none |
 | `[front_end]` | `event_menu` | `on` (default) / `off`: Android starts in the event menu ([EVENT_MENU.md](EVENT_MENU.md)); off = the old direct start. The desktop opens the menu with `--menu` only | none |
 | `[event]` | `type`, `route`, `car`, `laps`, `opponents`, `time`, `direction`, `difficulty`, `grid`, `livery` | the event menu's last choice, written by the menu and read only by it ([EVENT_MENU.md](EVENT_MENU.md)) | none |
@@ -86,12 +89,13 @@ Grammar:
 | | `flashback_capture` | seconds: in that Instant Replay, Jump In (Flashback) once it has run this long; the drive continues from the jump-in frame (docs/FLASHBACK.md). Use a value below `replay_capture` | `GRID_FLASHBACK_CAPTURE=S` |
 | | `replay_slow` | on/off: every replay starts in slow motion, as after the Replay Slow Motion key (docs/REPLAY.md); for replay checks without key presses | `GRID_REPLAY_SLOW=1` |
 | | `replay_terminal` | on/off: the `replay_capture` replay is the terminal-damage replay (TERMINAL cameras, TerminalFX_02), as from the wreck screen's Replay (docs/REPLAY.md) | `GRID_REPLAY_TERMINAL=1` |
-| | `max_ticks_per_frame` | interactive window only: at most this many 16 ms ticks per rendered frame, default 4; `0` restores Bevy's 250 ms clamp, for comparisons (docs/FRAME_STEPPING.md) | `GRID_MAX_TICKS_PER_FRAME=N` |
+| | `max_ticks_per_frame` | interactive window only: at most this many 16 ms ticks per rendered frame, default 4, on a slow phone up to 8; a set value is a fixed limit; `0` restores Bevy's 250 ms clamp, for comparisons (docs/FRAME_STEPPING.md) | `GRID_MAX_TICKS_PER_FRAME=N` |
 | | `ai_seed` | `0x5eed` or decimal: the base of the opponents' AI seeds (opponent i gets base + i + 1), fixed for re-simulations; `off` (default): a fresh base every race and every Restart Race, logged as `ai_seed base=0x... source=race`; scripted runs (`--drive-ticks`) use `0x5eed` (docs/START_FORMATION.md §4) | `GRID_AI_SEED=0x5eed` |
 | | `results_continue` | seconds: a scripted run selects Continue on the stats and results screens by itself (docs/CAREER_SCREEN.md) | `GRID_RESULTS_CONTINUE=S` |
 | | `wreck_restart` | count: with `results_continue`, the wreck screen of a scripted run takes Restart Race with the next AI base up to N times before it retires, so a bench drive reaches its tick count (row 414; `drive_wreck_restart` log line) | `GRID_WRECK_RESTART=N` |
 | | `lose_wheel` | `tick[:wheel]`: the player's car loses that wheel (default 3, front right) after field tick `tick`, with its debris body, as a heavy hit would; a wheel lost this way makes a wreck, so `lose_wheel = 300` with `wreck_restart` drives the wreck restart path live (row 443; `drive_forced_wheel_loss` log line) | `GRID_LOSE_WHEEL=T[:W]` |
-| | `part_state` | `tick:part=state,...` with `loose` or `detached`: the player's car's body part goes to that state in the simulation after field tick `tick`, as a hit would do it (`600:bonnet=loose,900:door_fl=detached`); part names as in `loose_parts::PARTS`. For looking at the motion of loose parts (`drive_forced_part` log line) | `GRID_PART_STATE=T:PART=STATE,...` |
+| | `part_state` | `tick:part=state,...` with `loose` or `detached`: the player's car's body part goes to that state in the simulation after field tick `tick`, as a hit would do it (`600:bonnet=loose,900:door_fl=detached`); part names as in `loose_parts::PARTS`. Also `tyre_bl`, `tyre_br`, `tyre_fl` or `tyre_fr` = `flat` and `engine=LEVEL` (0 to 1, the radiator and the engine). For looking at the motion of loose parts and hearing the damage, in a race with opponents (`drive_forced_part` and `drive_forced_damage` log lines) | `GRID_PART_STATE=T:PART=STATE,...` |
+| | `extra_sounds` | folder: its WAV files play in place of the built-in extra damage sounds, to try recordings without a build ([assets/sounds](../crates/grid-app/assets/sounds/README.md)) | `GRID_EXTRA_SOUNDS=DIR` |
 | | `results_shot` | seconds: once the results screen shows its board (the front-end art loaded), save `window-shot-results.png` in the data directory (docs/RACE_HUD.md §6.7, `tools/results_window_check.py`) | `GRID_RESULTS_SHOT=S`; `GRID_RESULTS_SHOT_SCREEN=results`, `stats` or `scoreboard` selects a board; defaults to the first visible board. |
 | | `results_art_off` | on/off, experimental: the results screen keeps the plain panel instead of the front-end art (before/after comparisons only) | `GRID_RESULTS_ART_OFF=1` |
 | | `achievements_check` | on/off, validation only: a scripted (`--drive-ticks`, autopilot) race records achievements as a player race does, and after the `flashback_capture` jump-in the drive goes on until the race finishes; use a scratch `--data-dir`, as it writes `achievements/*.unlock` there (docs/ACHIEVEMENTS.md) | `GRID_ACHIEVEMENTS_CHECK=1` |
@@ -115,6 +119,7 @@ Notes:
 - `--assists-file` and `--assists` still **replace** the aids (and `--assists-file` the input settings) wholesale, as before; they do not merge with the settings files.
 - The `GRID_*` diagnostic variables are still read on desktop as the base that `[diagnostics]` overrides, so the research commands recorded in other docs keep working. No runtime code reads environment variables any more except through `settings::Diagnostics::from_env` (tests still use `GRID_GAME_ROOT` and the private-file variables).
 - `GRID_EXHAUST_FLAMES=1` (developer builds) shows the exhaust flames in runs without sound, such as `--render`, and prints the tick and car of every flame (AUDIO_RESEARCH.md §58).
+- `GRID_DAMAGE_SMOKE=CAR,ENGINE,RADIATOR,TURBO[;…]` (developer builds) shows the smoke and steam of damaged parts at the given levels (0 to 1) instead of the cars' own, for pictures; the damage itself stays as it is ([DAMAGE_SMOKE.md](DAMAGE_SMOKE.md)).
 - `GRID_HEAP_ARENAS=N` (developer builds, Linux) sets how many arenas glibc's allocator may use instead of 2; 0 leaves glibc's own limit. `GRID_HEAP_KEEP=1` (Windows and Linux) skips the return of free heap pages between races. Both exist to measure memory between races (row 566).
 - The run log records `settings_file path=…` for every file read, `data_dir path=…`, `game_root path=…` and `drive_private_parameters kind=… source=file|derived-from-grid.exe sha256=…`.
 
@@ -122,7 +127,7 @@ The pause menu (Escape/P, pad Start; [PAUSE_MENU.md](PAUSE_MENU.md)) starts from
 
 ### PC Settings pages
 
-**PC Settings** (pc_settings.rs, rows 423-430; "Settings" on a phone) is in the Options list of the main menu and of the pause menu, and in Race Options before a race. Its pages:
+**PC Settings** (pc_settings.rs, rows 423-430; "Settings" on a phone) is the last button of the main menu's Options and of the pause menu's Options list, and is in Race Options before a race. Its pages:
 
 | Page | Rows |
 |---|---|
@@ -132,11 +137,12 @@ The pause menu (Escape/P, pad Start; [PAUSE_MENU.md](PAUSE_MENU.md)) starts from
 | Audio | the Sound Setup's `[sound]` values |
 | Controls | the driver aids; `[input] device`, `force_feedback`, `feedback_force`, `feedback_friction`, `feedback_effects`, the dead zones and saturations; on a phone also `touch` and the `tilt` keys |
 | Buttons and keys | `[input] bind_*`: 22 driving actions for the keyboard, the gamepad and (Windows) the wheel |
-| System | the Screen Setup's `[osd]` switches, the HUD size and margins, version, the settings file's place, reset of everything |
+| System | the Screen Setup's `[osd]` switches, the HUD size and margins, `[game] extra_content` (applies at the next start), version, the settings file's place, reset of everything |
 
 - Leaving the hub saves the changed values in `<data dir>/settings.ini` and keeps the other keys and comments. The race's pause menu and these pages share one set of values.
 - Undo (Ctrl / X) takes the open page back to what it was when it opened. Reset to default (Shift / Y, or the page's last row) asks first; the System page resets all pages.
-- Most rows apply at once, with the window mode and size and, in a race, the tint, bloom, vignette, tone mapping and saturation. A row that does not says "next race" (anti-aliasing, graphics detail, the look, the track grade, speakers, HRTF, driver aids once the race runs) or "restart" (frame latency) beside its value.
+- Most rows apply at once, with the window mode and size and, in a race, the tint, bloom, vignette, tone mapping and saturation. A row that waits for the next race has an asterisk right after its name (anti-aliasing, graphics detail, the look, the track grade, speakers, HRTF, the input device and some touch and tilt rows, driver aids once the race runs), and one line under the rows says "* Applies from the next race". Frame latency is the only row that waits for a restart of the game: `**`, "Applies when the game is started again" (owner, 26 December 2026; menu_panel.rs `Applies`).
+- Leaving PC Settings or the Sound Setup in a loaded race names the changed rows that wait, once, in the strip of the questions ("Applies from the next race: Speakers."). A row that was put back to what the race runs with, or that is greyed, is not named. The main menu says nothing: its next race starts with the new values.
 - Own keys (bindings.rs, row 406): choose an action, then press the key, button, stick or pedal within 6 seconds; Escape keeps the old one. While the question is up, and until everything is released again, the menu takes no input. The new key replaces the action's own ones on that device and is taken from every other driving action. Menu and replay keys do not change, and Escape always pauses. R, F, M and F9 cannot be used because DRIG reads them itself.
 - In the file a binding is one item of `[input]`: `bind_key_accelerate=T`, `bind_pad_look_back=LeftStickDown`, `bind_wheel_brake=AxisRz-`. The action names are `accelerate`, `brake`, `steer_left`, `steer_right`, `handbrake`, `gear_up`, `gear_down`, `change_view`, `look_back`, `look_left`, `look_right`, `look_up`, `look_down`, `instant_replay`, `pause`, `gear1` to `gear6` and `gear_reverse`. After a wheel axis, `+` and `-` are a pedal that rises or falls when pressed, `>` and `<` the two directions of a centred axis.
 - Mouse: pointing chooses a row, a left click uses it, a right click goes back, the wheel scrolls, a slider can be dragged and the prompts can be clicked. The prompts name the buttons of the last device used.

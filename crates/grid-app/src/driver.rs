@@ -148,7 +148,7 @@ pub fn append(
         return Ok(None);
     };
     let anims = grid_tools::install::resolve_case(root, &format!("interiors/{stem}/int_{stem}_driver_anims.pssg"));
-    if !anims.is_file() {
+    if !grid_formats::game_fs::is_file(&anims) {
         return Ok(None);
     }
     let model = Model::read(root)?;
@@ -448,7 +448,7 @@ impl Model {
     /// when the car has no such clip.
     pub fn neutral(&self, root: &Path, stem: &str) -> Result<Option<Vec<Mat4>>, Box<dyn Error>> {
         let anims = grid_tools::install::resolve_case(root, &format!("interiors/{stem}/int_{stem}_driver_anims.pssg"));
-        if !anims.is_file() {
+        if !grid_formats::game_fs::is_file(&anims) {
             return Ok(None);
         }
         let sets = neanim::read_sets(&pssg::read_tree(&read(&anims)?)?)?;
@@ -856,6 +856,7 @@ mod tests {
             object_two_sided_materials: Default::default(),
             object_reversed_csm_materials: Default::default(),
             object_opaque_csm_materials: Default::default(),
+            no_env_pass_materials: Default::default(),
             mapped_ornaments: Default::default(),
             garage_surfaces: Default::default(),
             object_emissive_materials: Default::default(),
@@ -951,6 +952,7 @@ mod tests {
             object_two_sided_materials: Default::default(),
             object_reversed_csm_materials: Default::default(),
             object_opaque_csm_materials: Default::default(),
+            no_env_pass_materials: Default::default(),
             mapped_ornaments: Default::default(),
             garage_surfaces: Default::default(),
             object_emissive_materials: Default::default(),
@@ -1050,6 +1052,7 @@ mod tests {
                 object_two_sided_materials: Default::default(),
                 object_reversed_csm_materials: Default::default(),
                 object_opaque_csm_materials: Default::default(),
+                no_env_pass_materials: Default::default(),
                 mapped_ornaments: Default::default(),
                 garage_surfaces: Default::default(),
                 object_emissive_materials: Default::default(),

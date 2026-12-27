@@ -14,7 +14,7 @@
 //! writes them raw at least every [`KEY_INTERVAL`] frames and at the start of
 //! every stream chunk (docs/REPLAY.md, "Frame encoding").
 use bevy::math::{Mat3, Mat4, Quat, Vec3, Vec4};
-use grid_tools::source_vehicle::WheelLook;
+use grid_tools::{contact_effects::Meeting, source_vehicle::WheelLook};
 
 /// A pose as recorded: the 3x4 part of a rigid transform, column-major.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -153,8 +153,19 @@ pub struct Effects {
     /// component 1 in 63rds (`+CDF4`, the turbo's misfire).
     pub starter: bool,
     pub turbo_damage: u8,
-    /// What the player's damage loops read (zero for the opponents, which
-    /// have none).
+    /// The radiator's damage level (`+CDF8`) in 63rds, for its steam.
+    pub radiator_damage: u8,
+    /// Whether the car brakes (`+E20 > 0`) and is in reverse gear
+    /// (`+196C == 9`), 0 or 1 in a sample: its brake and reversing lamps
+    /// (0x9024C0). The original records both for every car (0x91DE40).
+    pub lamps: [f32; 2],
+    /// What the car drags over the road (`grid_tools::extra_damage_audio::Touching`), for its
+    /// sounds; 0 while they are off.
+    pub touching: [u32; 2],
+    /// How far each flat tyre has worn to its rim, in 255ths (`Extra::worn`), for its sound.
+    pub worn: [u8; 4],
+    /// What the player's damage loops read. The opponents have none: only
+    /// their engine level is kept, for its smoke (damage_smoke.rs).
     pub damage: DamageEffects,
 }
 
@@ -188,6 +199,8 @@ impl Effects {
             throttle: l(self.throttle, other.throttle),
             shift_time: l(self.shift_time, other.shift_time),
             drive_throttle: l(self.drive_throttle, other.drive_throttle),
+            // Two samples are 33 ms apart, the lamps' own fade takes 35.
+            lamps: std::array::from_fn(|k| l(self.lamps[k], other.lamps[k])),
             damage: DamageEffects {
                 brake: l(self.damage.brake, other.damage.brake),
                 steering: l(self.damage.steering, other.damage.steering),
@@ -305,6 +318,21 @@ pub struct Shot {
     pub crashed: bool,
 }
 
+/// A contact that could start an effect (`contact_sparks`): what the
+/// original's "PFX collisions" and "PFX scrapes" channels are for
+/// (docs/REPLAY.md 2.3). The vectors are kept in steps of 1/128 m/s and
+/// 1/16384 of the normal.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Touch {
+    pub tick: u64,
+    /// Indexes [`Snapshot::cars`].
+    pub car: u8,
+    /// The car's and the other's `contact_effects::Materials::index`.
+    pub materials: [u16; 2],
+    pub point: [f32; 3],
+    pub meeting: Meeting,
+}
+
 /// The complete recorded state at one tick.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot {
@@ -313,6 +341,8 @@ pub struct Snapshot {
     pub props: Option<Props>,
     /// The collision one-shots since the previous frame.
     pub shots: Vec<Shot>,
+    /// The contacts since the previous frame, by tick.
+    pub touches: Vec<Touch>,
 }
 
 /// Where a shared item of a decoded frame lives.
@@ -333,6 +363,7 @@ pub struct Frame {
     pub cars: Vec<FrameCar>,
     pub props: Option<FrameProps>,
     pub shots: Vec<Shot>,
+    pub touches: Vec<Touch>,
     words: Vec<u8>,
 }
 
@@ -359,14 +390,20 @@ pub struct FrameProps {
 /// coefficient, flag bits, and per wheel surface token, radius, width, load,
 /// excess, rear term, omega and steer pair (36), then the engine speed and
 /// throttle (2), the whine's gear change timer and drivetrain throttle (2),
-/// the skid normals (12) and the damage sounds' inputs (15).
+/// the skid normals (12), the damage sounds' inputs (15), the body's sway (4),
+/// the wheels' road travel (4) and the lamp bits (brake, reverse gear),
+/// what the car drags (2) and its flat tyres' wear (1).
 /// The flag bits carry the gear in bits 6..10, wheel exclusions in 10..18, the
-/// starter in 18 and the turbo damage in 19..25.
+/// starter in 18, the turbo damage in 19..25, staged smoke in 25 and the
+/// radiator damage in 26..32.
 const CONTACT_NORMAL_WORD: usize = 82;
 const DAMAGE_WORD: usize = CONTACT_NORMAL_WORD + 4 * 3;
 const SWAY_WORD: usize = DAMAGE_WORD + 15;
 const ROAD_WORD: usize = SWAY_WORD + 4;
-const WORDS: usize = ROAD_WORD + 4;
+const LAMP_WORD: usize = ROAD_WORD + 4;
+const TOUCHING_WORD: usize = LAMP_WORD + 1;
+const WORN_WORD: usize = TOUCHING_WORD + 2;
+const WORDS: usize = WORN_WORD + 1;
 type Words = [u32; WORDS];
 const MASK: usize = WORDS.div_ceil(8);
 /// The mask a key frame leaves: no delta mask can equal it.
@@ -377,6 +414,9 @@ pub const KEY_INTERVAL: usize = 64;
 const KEY_FRAME: u8 = 0;
 const DELTA_FRAME: u8 = 1;
 const HAS_DIRT: u8 = 0x80;
+/// Steps of a [`Touch`]'s normal and of its velocities and strengths (m/s).
+const NORMAL_STEPS: f32 = 16384.;
+const SPEED_STEPS: f32 = 128.;
 
 const fn spin_word(wheel: usize) -> usize {
     15 + 5 * wheel + 4
@@ -402,6 +442,7 @@ fn words(car: &Car) -> Words {
     bits |= u32::from(e.wheel_exclusions) << 10;
     bits |= u32::from(e.starter) << 18 | u32::from(e.turbo_damage.min(63)) << 19;
     bits |= u32::from(e.staged_smoke) << 25;
+    bits |= u32::from(e.radiator_damage.min(63)) << 26;
     let floats = car
         .pose
         .0
@@ -439,7 +480,8 @@ fn words(car: &Car) -> Words {
         .chain(d.brakes)
         .map(f32::to_bits);
     let drawn = car.sway.into_iter().chain(car.wheels.iter().map(|w| w.road)).map(f32::to_bits);
-    for v in floats.chain([bits]).chain(wheels).chain(engine).chain(normals).chain(damage).chain(drawn) {
+    let lamps = u32::from(e.lamps[0] > 0.) | u32::from(e.lamps[1] > 0.) << 1;
+    for v in floats.chain([bits]).chain(wheels).chain(engine).chain(normals).chain(damage).chain(drawn).chain([lamps, e.touching[0], e.touching[1], u32::from_le_bytes(e.worn)]) {
         out[n] = v;
         n += 1;
     }
@@ -475,6 +517,10 @@ fn from_words(w: &Words) -> (Pose, Vec3, [Wheel; 4], Effects) {
         wheel_exclusions: (bits >> 10) as u8,
         starter: bits & 1 << 18 != 0,
         turbo_damage: ((bits >> 19) & 63) as u8,
+        radiator_damage: (bits >> 26) as u8,
+        lamps: std::array::from_fn(|k| (w[LAMP_WORD] >> k & 1) as f32),
+        touching: [w[TOUCHING_WORD], w[TOUCHING_WORD + 1]],
+        worn: w[WORN_WORD].to_le_bytes(),
         wheels: std::array::from_fn(|k| {
             let b = 42 + 9 * k;
             WheelEffects {
@@ -843,6 +889,19 @@ impl Encoder {
             w.f32s(&shot.position);
             w.u8((shot.group & 0x7f) | (u8::from(shot.crashed) << 7));
         }
+        let touches = &snapshot.touches[..snapshot.touches.len().min(255)];
+        w.u8(touches.len() as u8);
+        for touch in touches {
+            let Meeting { normal, velocities: [own, other], strengths } = touch.meeting;
+            w.u8(snapshot.tick.saturating_sub(touch.tick).min(255) as u8);
+            w.u8(touch.car);
+            touch.materials.iter().for_each(|&m| w.u16(m));
+            w.f32s(&touch.point);
+            for (v, steps) in [(normal, NORMAL_STEPS), (own, SPEED_STEPS), (other, SPEED_STEPS)] {
+                v.iter().for_each(|x| w.u16((x * steps).round() as i16 as u16));
+            }
+            strengths.iter().for_each(|x| w.u16((x * SPEED_STEPS).round() as u16));
+        }
         w.0.extend_from_slice(&tail);
         w.0
     }
@@ -998,6 +1057,23 @@ pub fn decode(bytes: &[u8]) -> Option<Frame> {
         shot.group = flags & 0x7f;
         shot.crashed = flags & 0x80 != 0;
     }
+    let n = r.u8()?;
+    let mut touches = Vec::with_capacity(n.into());
+    for _ in 0..n {
+        let (back, car) = (r.u8()?, r.u8()?);
+        let materials = [r.u16()?, r.u16()?];
+        let point = r.f32s()?;
+        let mut vector = |steps: f32| -> Option<[f32; 3]> {
+            let v = [r.u16()?, r.u16()?, r.u16()?];
+            Some(v.map(|x| f32::from(x as i16) / steps))
+        };
+        let meeting = Meeting {
+            normal: vector(NORMAL_STEPS)?,
+            velocities: [vector(SPEED_STEPS)?, vector(SPEED_STEPS)?],
+            strengths: [f32::from(r.u16()?) / SPEED_STEPS, f32::from(r.u16()?) / SPEED_STEPS],
+        };
+        touches.push(Touch { tick: tick.saturating_sub(back.into()), car, materials, point, meeting });
+    }
     if key && r.0.len() != cars.len() * WORDS * 4 {
         return None;
     }
@@ -1007,6 +1083,7 @@ pub fn decode(bytes: &[u8]) -> Option<Frame> {
         cars,
         props,
         shots,
+        touches,
         words: r.0.to_vec(),
     })
 }
@@ -1160,6 +1237,7 @@ fn resolve(
         cars,
         props,
         shots: frame.shots,
+        touches: frame.touches,
     })
 }
 
@@ -1186,7 +1264,7 @@ fn wheel_lerp(a: &Wheel, b: &Wheel, t: f32, seconds: f32) -> Wheel {
 /// interpolate, everything that is stepwise comes from `a`.
 pub fn interpolate(a: &Snapshot, b: &Snapshot, t: f32, seconds: f32) -> Snapshot {
     if t <= 0. || a.cars.len() != b.cars.len() {
-        return Snapshot { shots: Vec::new(), ..a.clone() };
+        return Snapshot { shots: Vec::new(), touches: Vec::new(), ..a.clone() };
     }
     let cars = a
         .cars
@@ -1253,9 +1331,10 @@ pub fn interpolate(a: &Snapshot, b: &Snapshot, t: f32, seconds: f32) -> Snapshot
         tick: a.tick,
         cars,
         props,
-        // One-shots belong to their frame, not to the time between
-        // frames (`Replay::shots_between`).
+        // One-shots and contacts belong to their frame, not to the time
+        // between frames (`Replay::shots_between`, `Replay::touches_between`).
         shots: Vec::new(),
+        touches: Vec::new(),
     }
 }
 
@@ -1387,6 +1466,10 @@ pub(crate) mod tests {
                 drive_throttle: 0.6,
                 starter: phase > 2.,
                 turbo_damage: 41,
+                radiator_damage: 63,
+                lamps: [f32::from(phase > 1.), f32::from(phase > 2.)],
+                touching: [0x0085_0013, 0x0012_3456],
+                worn: [0, 7, 0, 255],
                 damage: DamageEffects {
                     engine: 0.4,
                     brake: 0.01 * x,
@@ -1437,6 +1520,19 @@ pub(crate) mod tests {
             } else {
                 Vec::new()
             },
+            touches: (0..tick % 3)
+                .map(|k| Touch {
+                    tick: tick - k,
+                    car: k as u8,
+                    materials: [3, 700],
+                    point: [x, 0.3, -x],
+                    meeting: Meeting {
+                        normal: [0., 1., -0.25],
+                        velocities: [[40.5, -1.25, 0.], [-3., 0., 12.]],
+                        strengths: [0.5, 11.25],
+                    },
+                })
+                .collect(),
         }
     }
 
@@ -1671,7 +1767,7 @@ pub(crate) mod tests {
     fn interpolation_hits_the_samples_and_slerps_between() {
         let a = snapshot(0);
         let b = snapshot(2);
-        assert_eq!(interpolate(&a, &b, 0., 0.), Snapshot { shots: Vec::new(), ..a.clone() });
+        assert_eq!(interpolate(&a, &b, 0., 0.), Snapshot { shots: Vec::new(), touches: Vec::new(), ..a.clone() });
         let end = interpolate(&a, &b, 1., 0.032);
         assert_eq!(end.cars[0].pose, b.cars[0].pose);
         let mid = interpolate(&a, &b, 0.5, 0.016);

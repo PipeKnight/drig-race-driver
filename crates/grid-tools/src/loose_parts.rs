@@ -857,6 +857,18 @@ impl Parts {
         true
     }
 
+    /// The car leaves the road (9D7C70): every hanging part is attached again
+    /// and its body and joint go. Parts that came off stay where they lie.
+    pub fn attach_hanging(&mut self) {
+        self.pending_loose.clear();
+        self.changes.clear();
+        for (&part, state) in self.states.iter_mut().filter(|(_, s)| **s == State::Loose) {
+            *state = State::Attached;
+            self.loose_time.remove(part);
+            self.pending_shut.push(part);
+        }
+    }
+
     /// 9EC9B0's body-part rules for one tick's zones: add them to the totals,
     /// decide, and apply the changes (a detached part never changes again).
     /// Newly detached parts are queued in `pending`.

@@ -1,4 +1,7 @@
 // Crowd tint and the route's encoded lighting for distant spectator cards.
+#ifdef GRID_PROJECTED_RECEIVER
+#import grid::night_lights_vehicle::projected_rgb
+#endif
 #import bevy_pbr::{forward_io::{VertexOutput,FragmentOutput},pbr_fragment::pbr_input_from_standard_material,pbr_functions::{apply_pbr_lighting,main_pass_post_lighting_processing,alpha_discard}}
 #import bevy_pbr::mesh_view_bindings::{view, lights}
 #import bevy_pbr::mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT
@@ -65,6 +68,19 @@ fn handover_threshold(position: vec2<f32>) -> u32 {
     let cell = vec2<u32>(position) & vec2(3u);
     let rows = vec4<u32>(0x0a020800u, 0x060e040cu, 0x09010b03u, 0x050d070fu);
     return (rows[cell.y] >> (cell.x * 8u)) & 15u;
+}
+
+// Night: crowd_rd4S (crowd_shadowed.cg.fp) reads the lamp mask, (1, lamps' light),
+// in place of the person's stored shade, and adds that light to the diffuse light.
+// The distant cards' crowd_billboard has no such twin: they stay as by day.
+// Returns the light in `rgb` and the sun's visibility in `a`.
+fn crowd_night(pixel: vec2f, world: vec4f, normal: vec3f, visibility: f32) -> vec4f {
+#ifdef GRID_PROJECTED_RECEIVER
+    if lights.projected_light_unit > 0.0 {
+        return vec4f(projected_rgb(pixel, world, normal, lights.projected_light_unit), 1.0);
+    }
+#endif
+    return vec4f(vec3f(0.0), visibility);
 }
 
 // The original shades a person by one stored flag (route.clm), made for the
@@ -171,6 +187,15 @@ fn fragment(in:VertexOutput,@builtin(front_facing) front:bool)->CardOutput{
     }
     pbr.material.base_color.a = 1.0;
 #endif
+#ifdef GRID_CROWD_OWNER_MASK
+    // The coverage alone, by the rules of the outputs below (crowd_pairs.rs).
+#ifdef GRID_CROWD_PAIR_CARD
+    let shape = pbr.material.base_color.a;
+#else
+    let shape = alpha_discard(pbr.material, pbr.material.base_color).a;
+#endif
+    return card_output(vec4(vec3(1.0), shape));
+#else
     var owner = 0u;
 #ifdef VERTEX_UVS_B
     var sun_visibility = in.uv_b.x;
@@ -217,11 +242,12 @@ fn fragment(in:VertexOutput,@builtin(front_facing) front:bool)->CardOutput{
         let body = mesh[in.instance_index].world_from_local;
         let visibility = crowd_sun_visibility(f32((standing_tag >> 22u) & 1u), billboard_light,
             vec3(body[0].w, body[1].w + 2.3, body[2].w));
+        let night = crowd_night(in.position.xy, pbr.world_position, normalize(in.world_normal), visibility);
         let sun_dot = dot(in.world_normal, billboard_light.direction.xyz);
-        let sun_weight = saturate(sun_dot) * mix(1.0, visibility, billboard_light.sun.w);
+        let sun_weight = saturate(sun_dot) * mix(1.0, night.a, billboard_light.sun.w);
         let illumination = billboard_light.sun.rgb * sun_weight
             + billboard_light.back.rgb * (0.5 * (1.0 - sun_dot))
-            + billboard_light.ambient.rgb;
+            + billboard_light.ambient.rgb + night.rgb;
         // Native fog is interpolated from the vertices. Use the same
         // distance law at the fragment until the mesh carries that varying.
         let range = distance(pbr.world_position.xyz, view.world_position);
@@ -262,4 +288,5 @@ fn fragment(in:VertexOutput,@builtin(front_facing) front:bool)->CardOutput{
     pbr.material.base_color=alpha_discard(pbr.material,pbr.material.base_color);
     var out:FragmentOutput;out.color=apply_pbr_lighting(pbr);
     return owner_output(main_pass_post_lighting_processing(pbr,out.color), owner);
+#endif
 }

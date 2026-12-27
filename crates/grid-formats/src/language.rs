@@ -28,6 +28,13 @@ impl Language {
         self.texts.keys().map(String::as_str)
     }
 
+    /// Adds the texts of `more` whose id is not here yet.
+    pub fn add(&mut self, more: Language) {
+        for (id, text) in more.texts {
+            self.texts.entry(id).or_insert(text);
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.texts.is_empty()
     }

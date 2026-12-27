@@ -68,7 +68,7 @@ pub(crate) fn retain(
         basis.insert(mesh);
         // w is validity, not a component of the original normal. The dent
         // projector clears it without changing the streamed mesh layout.
-        mesh.insert_attribute(axis, normal.iter().map(|&[x, y, z]| [x, y, z, 1.]).collect::<Vec<_>>());
+        mesh.insert_attribute(axis, crate::vertex_basis::directions(normal).iter().map(|&[x, y, z]| [x, y, z, 1.]).collect::<Vec<_>>());
     }
 }
 
@@ -119,6 +119,10 @@ impl Banks {
                 }).ok()
             })
         }).collect())
+    }
+
+    pub(super) fn high(&self, model: usize) -> Option<&[u8]> {
+        self.0.get(model)?[0].as_deref()
     }
 
     pub(super) fn upload(&mut self, images: &mut Assets<Image>) -> Vec<[Option<Handle<Image>>; 2]> {

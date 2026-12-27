@@ -607,6 +607,77 @@ Tick-1500 window shots differ only in the fps overlay on Donington and as much a
 the same arm elsewhere. Milan and Shibuya keep spectators on both sides of the road, so their
 rectangle covers nearly the whole target; a tighter bound would need one rectangle per side.
 
+## Draw the scene again only where it is read (row 805)
+
+A census of fragment shader invocations (Vulkan pipeline statistics, 2560x1440 Enhanced SMAA,
+RTX 4000 SFF Ada) showed what the crowd pass spent: not the empty corners of the cards, but two
+more drawings of the whole opaque scene, at one and at two samples, plus two resolves. The resolve
+reads only pixels that a spectator touches, the lamp replay only its own rectangles.
+`crowd_pairs.rs` now works in this order:
+
+1. The centre is a copy of the main image and depth, made only when the lamp replay used the
+   layers in the last frame.
+2. The spectators alone (`BinnedRenderPhase::render_where`) mark the pixels they own at one sample
+   and the lanes they cover at two. The lamp replay's rectangles of the last frame, 32 px wider,
+   are marked too.
+3. A fullscreen draw writes the near depth on every unmarked pixel of the two-sample layer.
+   The prepass batches then put the scene's depth on the marked ones (without the spectators,
+   whose lanes come from their own coverage), so hidden surfaces are not shaded either.
+4. The opaque and cutout batches fill the two-sample layer; early depth rejects the rest.
+5. One resolve writes the main image directly.
+
+`take_pair` takes a list of rectangles instead of their union: the lamp replay passes one for each
+cover span, one pixel wider for the lanes' half-pixel offset. A span without a rectangle asks for
+the whole target, and a rectangle outside last frame's is refused as before (row 632).
+
+Two things that did not work: marking the lamps' area by drawing the far depth over the near one
+made the replay shade more than before (Milan 12.3 M fragments against 8.8 M). [I] The GPU loses
+its coarse depth rejection when depth is written in both directions. And one union rectangle for
+the lamps kept most of the screen open.
+
+| Fragments a frame, M | 1x replay | 2x replay before | 2x replay now |
+|---|---|---|---|
+| Milan | 8.2 | 8.8 | 3.2 |
+| Demolition derby | 7.2 | 7.8 | 3.4 |
+| Shibuya | 6.5 | 7.1 | 2.5 |
+
+The new layer also needs a depth-only draw (3.5-4 M fragments without shading) and the marks
+(2-3.8 M fragments of an R8 mask). One race window per scene; the runs do not cover exactly the
+same moments.
+
+GPU ms on the helper machine, which was busy, so whole-frame times scatter by 1-2 ms. `g_transp`
+is the crowd pass with the lamp passes:
+
+| 2560x1440 Enhanced SMAA | `g_transp` before | after | runs of each |
+|---|---|---|---|
+| Milan | 12.5 | 9.5 | 1 (another program disturbed the second pair) |
+| Demolition derby | 9.7 (9.4-10.1) | 7.2 (7.1-7.4) | 2 |
+| Shibuya | 10.7 (10.4-10.9) | 9.6 (8.7-10.5) | 2 |
+
+On the owner's PC (RTX 4070, driver 621.47, no other load, 1,400 ticks a run, two runs of each in
+the order old, new, new, old; 2560x1440 Enhanced SMAA, native, no vsync), the commit before against
+the commit with the new order. Mean of the driving windows, GPU ranges of old and new never overlap:
+
+| Track | GPU ms before | after | `g_transp` before | after | fps before | after |
+|---|---|---|---|---|---|---|
+| Milan | 10.32 | 7.82 | 6.02 | 3.53 | 85.8 | 88.4 |
+| Demolition derby | 9.59 | 7.27 | 5.57 | 3.23 | 96.3 | 111.7 |
+| Shibuya | 8.34 | 6.38 | 4.78 | 2.84 | 94.4 | 97.9 |
+
+The render thread needs 8-10 ms a frame there, so it sets the frame rate and little of the GPU
+time shows in fps; Milan's fps ranges overlap (82.7-88.9 before, 84.2-92.5 after). This answers
+row 654 as well: with spectators on both sides of the road the pixels are marked one by one, so a
+rectangle for each side is no longer needed.
+
+`GRID_CROWD_DEPTH=ab` runs the depth step in every other frame of one race, which cancels the
+load. Depth and colour draw together, without and with it: Milan 3.74 -> 3.15 ms, derby
+2.37 -> 1.90 ms, Shibuya 3.72 -> 3.37 ms; the render thread spends up to 0.2 ms more on encoding.
+`GRID_CROWD_DEPTH=0` leaves the step out and `=opaque` limits it to opaque batches.
+
+Pictures: 38 matched frames each of Milan, the derby and Shibuya at 1080p, and 39 from the first
+ticks of Milan, equal the old executable's, except for the key hint strip (it follows the wall
+clock) and one Milan frame with 119 pixels, which two runs of the old executable show as well.
+
 ## Checking the apparent CPU slowdown (Q62)
 
 The F1611 private-centre control already had much higher CPU times than F1604.

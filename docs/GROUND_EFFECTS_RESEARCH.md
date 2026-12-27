@@ -625,7 +625,7 @@ failed shader trial and exact control records are in G340.
 - Cost is bounded: nothing starts 400 m from the camera, at most 10 contacts a tick are looked at,
   at most 80 systems end by themselves, one scrape runs, and all systems share 12,000 particles
   (3,000 on Android).
-- Not ported: the contact effects and rim sparks in replays (row 761).
+- Replays start them again from the recorded contacts and wheels (REPLAY.md 3.2, F1882).
 - AUTHORED: single effects start at most 60 times a second instead of once per shown frame, and a
   contact without effects does not use up that turn.
 - Drawing by particle type (`effects/config.xml`): `sparks` and `basicAdditive` are added to the picture;

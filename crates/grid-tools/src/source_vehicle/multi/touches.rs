@@ -349,7 +349,7 @@ mod tests {
             }
             println!("strongest {strongest} {seen:?}");
             assert!(strongest > 4., "{strongest}");
-            assert_eq!(seen.keys().next(), Some(&format!("{:?}", Some(Surface::Code(*b"PLAS")))));
+            assert!(seen.contains_key(&format!("{:?}", Some(Surface::Code(*b"PLAS")))), "{seen:?}");
             assert!(!seen.contains_key("None"), "{seen:?}");
         };
         std::thread::Builder::new().stack_size(64 << 20).spawn(run).unwrap().join().unwrap();

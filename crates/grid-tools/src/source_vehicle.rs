@@ -3232,6 +3232,36 @@ mod tests {
 
     #[test]
     #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS"]
+    fn a_car_at_rest_sinks_half_a_substep_and_stays() {
+        let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+        let root = Path::new(&root);
+        let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        for id in ["lac", "911", "dbr"] {
+            let route = crate::route::Route::new(crate::route::DONINGTON).unwrap();
+            let mut car = Runtime::load(root, &route, &Car::new(id).unwrap(), "slot_00", 200679).unwrap();
+            let geometry = car.prepare_body_geometry(root, &table).unwrap();
+            let mut settled = [0.; 16];
+            for tick in 1..=3000 {
+                car.tick_with_body_geometry(Controls::default(), &geometry).unwrap();
+                if tick == 1200 {
+                    settled = car.pose();
+                }
+            }
+            let moved: [f32; 3] = std::array::from_fn(|k| car.pose()[12 + k] - settled[12 + k]);
+            assert!(moved.iter().all(|m| m.abs() < 1e-4), "{id} {moved:?}");
+            // Cars that stand still in recordings of the original keep a speed
+            // of -0.0051 m/s: gravity over half a suspension substep, 1/960 s
+            // there. The pose the suspension commits holds them up; a world step
+            // that moved them with that speed would bring it to zero.
+            let substeps = (DELTA * 1000.).trunc();
+            let wanted = -9.81 * DELTA / substeps / 2.;
+            let speed = car.velocity()[1];
+            assert!((speed / wanted - 1.).abs() < 0.03, "{id} {speed} {wanted}");
+        }
+    }
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS"]
     fn source_driving_cqtc_boundary() {
         let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
         let root = Path::new(&root);
@@ -3280,11 +3310,11 @@ mod tests {
         let center: [f32; 3] =
             std::array::from_fn(|j| ((points[0][j] + points[1][j]) + points[2][j]) / 3.);
         for runtime in [&mut enabled, &mut legacy] {
-            let p = &mut runtime.state.car.owner.physical;
+            let mut pose = runtime.pose();
             for j in 0..3 {
-                p[0x1c0 / 4 + j] = center[j].to_bits();
+                pose[12 + j] += center[j] - f32::from_bits(runtime.state.car.owner.physical[0x1c0 / 4 + j]);
             }
-            runtime.state.world.groups.bodies[0] = *p;
+            runtime.set_pose_at_rest(pose);
         }
         let hits = geometry
             .contacts(
@@ -3582,9 +3612,9 @@ mod tests {
         enabled.reset();
         legacy.reset();
         for r in [&mut enabled, &mut legacy] {
-            let p = &mut r.state.car.owner.physical;
-            p[0x1c4 / 4] = (f32::from_bits(p[0x1c4 / 4]) - 0.12).to_bits();
-            r.state.world.groups.bodies[0] = *p;
+            let mut pose = r.pose();
+            pose[13] -= 0.12;
+            r.set_pose_at_rest(pose);
         }
         let mut generated = 0;
         let mut responses = 0;

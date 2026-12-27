@@ -29,6 +29,8 @@ struct SceneSky {
 struct EarlySky {
     view: Option<RetainedViewEntity>,
     phase: SortedRenderPhase<Transparent3d>,
+    /// Drawn this frame at the end of the opaque pass ([`tail`]).
+    drawn: std::sync::atomic::AtomicBool,
 }
 
 pub(super) fn install(app: &mut App) {
@@ -52,6 +54,48 @@ pub(super) fn install(app: &mut App) {
                 .in_set(Core3dSystems::MainPass),
         )
         .add_systems(Render, restore.in_set(RenderSystems::Cleanup));
+    // Issue 102: the sky can go at the end of the opaque pass (one load and
+    // store of colour and depth less), research only for now (see below).
+    render.add_systems(bevy::render::RenderStartup, choose_sky_pass);
+}
+
+/// Where the sky draws: in its own pass before the transmissive pass. The
+/// opaque-pass path of F1887 washed out Donington's clouds on the desktop (a
+/// dark cloud 115 -> 212 in display values, exterior-look, 27 December): some
+/// pass between the opaque pass and the old sky pass writes over the
+/// background, which the own pass used to cover. `GRID_SKY_OWN_PASS=0` keeps
+/// the opaque-pass path for research until that is found.
+fn sky_in_opaque_pass(switch: Option<&str>) -> bool {
+    switch == Some("0")
+}
+
+fn choose_sky_pass(mut commands: Commands) {
+    let switch = crate::dev::var("GRID_SKY_OWN_PASS").ok();
+    let opaque = sky_in_opaque_pass(switch.as_deref());
+    if opaque {
+        commands.insert_resource(bevy::core_pipeline::core_3d::MainOpaquePassTail(tail));
+    }
+    println!(
+        "source_sky version=1 pass={} switch={}",
+        if opaque { "opaque" } else { "own" },
+        switch.as_deref().unwrap_or("none")
+    );
+}
+
+fn tail<'w>(
+    world: &'w World,
+    entity: Entity,
+    view: &ExtractedView,
+    pass: &mut bevy::render::render_phase::TrackedRenderPass<'w>,
+) {
+    let early = world.resource::<EarlySky>();
+    if early.view != Some(view.retained_view_entity) || crate::ornament_phase_witness::stage_a_armed(world) {
+        return;
+    }
+    match early.phase.render(pass, world, entity) {
+        Err(error) => error!("source sky transmission draw failed: {error:?}"),
+        Ok(()) => early.drawn.store(true, std::sync::atomic::Ordering::Relaxed),
+    }
 }
 
 fn extract(
@@ -135,6 +179,13 @@ fn draw(
     if early.view != Some(view.retained_view_entity) {
         return;
     }
+    if early.drawn.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        if !*reported {
+            println!("source_sky main_transmission_background=true in_opaque_pass=true");
+            *reported = true;
+        }
+        return;
+    }
     stage_a.copy::<0>(entity, view, target, &mut context);
     let mut pass = context.begin_tracked_render_pass(RenderPassDescriptor {
         label: Some("sky before transmission"),
@@ -172,5 +223,19 @@ fn restore(
             .and_then(|phase| phase.items.get_mut(&key))
     {
         item.batch_range = early_item.batch_range;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The sky keeps its own pass unless `GRID_SKY_OWN_PASS=0` asks for the
+    /// opaque-pass path (research only, F1887's washed-out clouds).
+    #[test]
+    fn sky_keeps_its_own_pass_unless_switched() {
+        use super::sky_in_opaque_pass as opaque;
+        assert!(!opaque(None));
+        assert!(!opaque(Some("1")));
+        assert!(opaque(Some("0")));
+        assert!(!opaque(Some("x")));
     }
 }

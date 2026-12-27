@@ -129,7 +129,13 @@ fn ai_cars(catalogue: &Catalogue, career: &Career, event_id: i32, rng: &mut Mt) 
 /// [`Catalogue::guest_group`] then take over a drawn non-key team's cars as
 /// the player's group did, counting only cars whose vehicle has a `_hero`
 /// livery, and race in that livery ([`Catalogue::hero_livery`]) for their
-/// own team. Not ported: Le Mans fields (`lemans_restrictions`).
+/// own team.
+///
+/// The team mate of an own-team event drives the player's car model: after
+/// the field is built 0x649C60 gives the player's and the team mate's
+/// entries the team's one livery (`vehicle_livery.id`, +0x20) [V].
+///
+/// The events with `use_lemans_selection` have [`lemans_field`] instead.
 pub fn field(
     catalogue: &Catalogue,
     career: &Career,
@@ -158,13 +164,7 @@ pub fn field(
     if offer.is_none()
         && let Some(t) = &career.team_mate
     {
-        group.push(FieldCar {
-            entrant: Entrant::TeamMate,
-            driver_id: Some(t.driver_id),
-            team_id: 0,
-            livery_id: player_livery,
-            skill: catalogue.drivers.get(&t.driver_id).map_or(0.5, |d| d.skill),
-        });
+        group.push(mate_car(catalogue, t.driver_id, player_livery));
     }
     // Team → field indices of its eligible AI cars, by team id (0x65EF50).
     let include_key = offer.is_some();
@@ -181,12 +181,7 @@ pub fn field(
     };
     for (member, &i) in group.into_iter().zip(&targets) {
         let team_id = cars[i].team_id;
-        let livery_id = if member.entrant == Entrant::Player { member.livery_id } else { cars[i].livery_id };
-        cars[i] = FieldCar {
-            team_id,
-            livery_id,
-            ..member
-        };
+        cars[i] = FieldCar { team_id, ..member };
     }
     if offer.is_none() && career.guests_due_in(catalogue, event_id) {
         place_guests(catalogue, &mut cars, rng);
@@ -198,6 +193,107 @@ pub fn field(
         cars.insert(0, player_car(player_livery));
     }
     cars
+}
+
+/// The player's car in a Le Mans selection event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LeMansCar {
+    pub vehicle_id: i32,
+    pub livery_id: i32,
+}
+
+impl LeMansCar {
+    /// The team's own car: the vehicle in its `_user` livery (its first one
+    /// when it has none).
+    pub fn own(catalogue: &Catalogue, vehicle_id: i32) -> Self {
+        let mut of = catalogue.liveries.iter().filter(|(_, l)| l.0 == vehicle_id);
+        let first = of.clone().next();
+        let livery_id = of.find(|(_, l)| l.1.ends_with("_user")).or(first).map_or(0, |(&id, _)| id);
+        Self { vehicle_id, livery_id }
+    }
+}
+
+/// Whether a Le Mans selection event takes the 24 Hours' field (the events
+/// of the `le_mans` region's tiers), else the Le Mans Series' [I: the mode's
+/// virtual +0x98 decides it, not read].
+pub fn is_lemans_24(catalogue: &Catalogue, event: &super::data::Event) -> bool {
+    catalogue.tier(event.tier_id).is_some_and(|t| t.region == super::data::Region::LeMans)
+}
+
+/// The field of a Le Mans selection event (0x676A80 → 0x663860) [V]: the
+/// player, then one car per `lemans_restrictions` row of the player's vehicle
+/// and the race's kind, in table order, with the row's driver and livery.
+/// No draw, no car limit.
+/// - Own-team event: the hired team mate takes the `teammate_replace` row's
+///   seat, in the team's livery and so in the player's model (0x649C60). The
+///   team's livery is a `_user` one, which no row names, so no row is left
+///   out.
+/// - Driver offer: the row in the offer's own livery is left out, since the
+///   player drives that car; no own team mate.
+pub fn lemans_field(catalogue: &Catalogue, career: &Career, entry: Entry, own: LeMansCar) -> Vec<FieldCar> {
+    let (event_id, car, offer) = match entry {
+        Entry::Event(id) => (id, own, false),
+        Entry::Offer(id) => match catalogue.driver_offers.get(&id) {
+            Some(o) => {
+                let car = LeMansCar {
+                    vehicle_id: o.vehicle_id.unwrap_or(own.vehicle_id),
+                    livery_id: o.vehicle_livery_id,
+                };
+                (o.event_id, car, true)
+            }
+            None => return vec![player_car(own.livery_id)],
+        },
+    };
+    let lemans_24 = catalogue.event(event_id).is_some_and(|e| is_lemans_24(catalogue, e));
+    let mate = career.team_mate.as_ref().filter(|_| !offer);
+    let mut cars = vec![player_car(car.livery_id)];
+    for row in &catalogue.lemans_rivals {
+        if row.player_vehicle_id != car.vehicle_id || row.lemans_24 != lemans_24 {
+            continue;
+        }
+        if let Some(mate) = mate.filter(|_| row.teammate_replace) {
+            cars.push(mate_car(catalogue, mate.driver_id, car.livery_id));
+        } else if !offer || row.livery_id != car.livery_id {
+            let driver = catalogue.drivers.get(&row.driver_id);
+            let team_id = driver.map_or(0, |d| d.team_id);
+            cars.push(FieldCar {
+                entrant: Entrant::Ai { driver: row.driver_id, team: team_id },
+                driver_id: Some(row.driver_id),
+                team_id,
+                livery_id: row.livery_id,
+                skill: driver.map_or(0.5, |d| d.skill),
+            });
+        }
+    }
+    cars
+}
+
+/// The grid of a career Le Mans selection race (0x5BDCF0) [V]: field indices
+/// in slot order. The cars start in field order; `n` passes swap each pair
+/// of neighbouring slots when `int(0, 10)` is above 5; then a stable sort by
+/// `keys[i]`, car i's `lemans_sort_order`. The player is not placed: neither
+/// the pool row's grid position nor the free race's grid option
+/// ([`crate::series::lemans_grid`]) counts.
+pub fn lemans_grid(keys: &[i32], rng: &mut Mt) -> Vec<usize> {
+    let n = keys.len();
+    let mut order: Vec<usize> = (0..n).collect();
+    for _ in 0..n {
+        for slot in 1..n {
+            if rng.range(0, 10) > 5 {
+                order.swap(slot - 1, slot);
+            }
+        }
+    }
+    order.sort_by_key(|&i| keys[i]);
+    order
+}
+
+/// Each car's class sort key for [`lemans_grid`].
+pub fn lemans_keys(catalogue: &Catalogue, cars: &[FieldCar]) -> Vec<i32> {
+    let class = |c: &FieldCar| catalogue.vehicles.get(&catalogue.liveries.get(&c.livery_id)?.0).map(|v| v.class_id);
+    cars.iter()
+        .map(|c| class(c).and_then(|id| catalogue.lemans_class_order.get(&id)).copied().unwrap_or(0))
+        .collect()
 }
 
 /// The 0x66D350 draw [V]: the lowest-index `n` cars of a team drawn among
@@ -247,6 +343,17 @@ fn place_guests(catalogue: &Catalogue, cars: &mut [FieldCar], rng: &mut Mt) {
             livery_id: catalogue.hero_livery(vehicle).unwrap_or(cars[i].livery_id),
             skill: catalogue.drivers.get(driver).map_or(0.5, |d| d.skill),
         };
+    }
+}
+
+/// The hired team mate's car, in the team's livery.
+fn mate_car(catalogue: &Catalogue, driver_id: i32, livery_id: i32) -> FieldCar {
+    FieldCar {
+        entrant: Entrant::TeamMate,
+        driver_id: Some(driver_id),
+        team_id: 0,
+        livery_id,
+        skill: catalogue.drivers.get(&driver_id).map_or(0.5, |d| d.skill),
     }
 }
 

@@ -61,6 +61,16 @@ fn bounded(path: &Path, limit: usize) -> Result<Vec<u8>, Box<dyn std::error::Err
     }
     Ok(bytes)
 }
+/// The recording `layer` among a bank's `names`. A bank of six that misspells
+/// one of them (`up_exh` for `up_ex`, the downloadable Volvo C30) gives the
+/// recording left over.
+fn recording_index(names: &[&str], layer: &str) -> Option<usize> {
+    let left = |i: &usize| !LAYERS.contains(&names[*i]);
+    names.iter().position(|n| *n == layer).or_else(|| {
+        let missing = LAYERS.iter().filter(|l| !names.contains(l)).count();
+        (missing == 1 && names.len() == LAYERS.len()).then(|| (0..names.len()).find(left))?
+    })
+}
 fn f(b: &[u8], at: usize) -> f32 {
     f32::from_le_bytes(b[at..at + 4].try_into().unwrap())
 }
@@ -77,31 +87,26 @@ impl Bank {
         root: &Path,
         car: &crate::car::Car,
     ) -> Result<Arc<Self>, Box<dyn std::error::Error>> {
-        let setup_bytes = bounded(&root.join("audio/carsetup.bin"), 4 * 1024 * 1024)?;
-        let setup = audio_car_setup::read(&setup_bytes, car.stem())?;
-        let dic = bounded(&root.join("audio/CMSamples.dic"), 16 * 1024 * 1024)?;
+        let setup_file = crate::extra_content::car_setup(root, car.stem())?;
+        let setup_doc = setup_file.document();
+        let setup = audio_car_setup::select(&setup_doc, car.stem())?;
+        let (dic, wip) = crate::extra_content::sound_bank(root, setup.engine_bank)?;
         let dictionary = audio_dictionary::read(&dic)?;
         let source = dictionary
             .banks
             .iter()
             .find(|b| b.name == setup.engine_bank)
             .ok_or("missing continuous engine bank")?;
-        if source.extension != "WIP" || source.samples.len() != 6 {
+        if source.extension != "WIP" || source.samples.len() < LAYERS.len() {
             return Err("continuous bank layout".into());
         }
-        let wip = bounded(
-            &root.join(format!("audio/{}.WIP", setup.engine_bank)),
-            64 * 1024 * 1024,
-        )?;
+        let wip = bounded(&wip, 64 * 1024 * 1024)?;
         let ini = bounded(&root.join(setup.engine_ini), 1024 * 1024)?;
         let curves = engine_audio_control::read_curves(std::str::from_utf8(&ini)?)?;
         let shift = engine_audio_shift::Settings::read(std::str::from_utf8(&ini)?)?;
         let mut layers = Vec::with_capacity(6);
         for (slot, name) in LAYERS.iter().enumerate() {
-            let index = source
-                .samples
-                .iter()
-                .position(|s| &s.name == name)
+            let index = recording_index(&source.samples.iter().map(|s| s.name).collect::<Vec<_>>(), name)
                 .ok_or("missing continuous engine recording")?;
             let sample = &source.samples[index];
             let bytes = source.mono_pcm16(index, &wip)?;
@@ -111,10 +116,11 @@ impl Bank {
                 setup.throttle_frames
             };
             // Nine banks' idle or throttle recordings are one frame shorter
-            // than carsetup says (eng_sal throttle 454681 of 454682). The
-            // controller's length (0x2C0) is the PCM's own, below.
+            // than carsetup says (eng_sal throttle 454681 of 454682), and those
+            // of three downloadable cars two frames longer. The controller's
+            // length (0x2C0) is the PCM's own, below.
             let pcm_frames = bytes.len() / 2;
-            if sample.rate != 32000 || !(pcm_frames == frames as usize || pcm_frames + 1 == frames as usize) {
+            if sample.rate != 32000 || pcm_frames.abs_diff(frames as usize) > 2 {
                 return Err("continuous setup/PCM rate or extent mismatch".into());
             }
             let pcm = bytes
@@ -154,6 +160,12 @@ impl Bank {
             whine: None,
             shift,
         }))
+    }
+}
+impl Bank {
+    /// Recording `layer` (0..6, [`LAYERS`]): its rate and samples.
+    pub fn recording(&self, layer: usize) -> (u32, &[f32]) {
+        (self.layers[layer].rate, &self.layers[layer].pcm)
     }
 }
 #[derive(Clone, Copy)]
@@ -229,7 +241,8 @@ pub struct Mixer {
     handbrake_latch: [bool; 3],
     /// The twelve engine voices' Treble filter (42DE60 publishes car +0xA6A4 to each;
     /// `audio_mix::ai_engine_treble_db`); the mechanical voices are not filtered.
-    pub treble: crate::audio_mix::Lowpass,
+    /// One each for EngineBay and Exhaust.
+    treble: [crate::audio_mix::Lowpass; 2],
     /// The voices that hold a channel of the shared voice pool (`voice_pool`,
     /// A32B70), one bit per slot; a clear bit is silent until the pool gives
     /// the voice a channel again.
@@ -240,7 +253,15 @@ pub struct Mixer {
     /// Each voice's full level in dB (voice + group, clamped to -96.3..0), the
     /// pool's rank (+0x70), as of the last block.
     pub levels: [f32; 12],
+    /// Off only to compare: the gains step at the block instead of gliding ([`GLIDE`]).
+    pub glide: bool,
+    /// Each voice's gain before this block's; 0 for a voice it started.
+    before: [f32; 12],
 }
+/// Samples in which a voice reaches its new gain: the original's OpenAL library takes a gain in 16
+/// equal steps over 512 samples at 44.1 kHz, a started voice from 0; a pitch acts at once
+/// (docs/AUDIO_RESEARCH.md §61).
+pub const GLIDE: usize = 557;
 /// Every engine voice may sound (no pool, or the pool has room).
 pub const ALL_VOICES: u16 = 0xFFF;
 /// A stolen or restarted voice fades over 240 samples (5 ms at 48 kHz) instead
@@ -299,7 +320,22 @@ pub(crate) fn exhaust(c: &[u8; CONTROLLER_BYTES], shift: &Shift) -> Exhaust {
     Exhaust { change: f(c, 0x304), rpm: f(c, 0x48), up, since_shift, limiter: c[0xd0] != 0 }
 }
 
+/// An engine voice as the backend plays it this block (`Mixer::voice`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Voice {
+    pub active: bool,
+    /// Its place in the recording, in samples.
+    pub position: f64,
+    /// Samples of the recording per output sample.
+    pub step: f64,
+    pub gain: f32,
+}
 impl Mixer {
+    /// Voice `slot` (0..12, playing recording `slot % 6`) after the last sample.
+    pub fn voice(&self, slot: usize) -> Voice {
+        let c = &self.cursors[slot];
+        Voice { active: c.active && c.fade > 0., position: c.position, step: c.step, gain: c.gain }
+    }
     pub fn new(bank: Arc<Bank>) -> Self {
         let mut result = Self {
             bank,
@@ -328,10 +364,12 @@ impl Mixer {
             stalled: true,
             random: 1,
             handbrake_latch: [false; 3],
-            treble: crate::audio_mix::Lowpass::default(),
+            treble: Default::default(),
             mask: ALL_VOICES,
             mask_fade: MASK_FADE,
             levels: [crate::voice_pool::FLOOR_DB; 12],
+            glide: true,
+            before: [0.; 12],
         };
         result.reset();
         result
@@ -476,6 +514,7 @@ impl Mixer {
             engine.delta,
             [service; 3],
         )?;
+        self.before = self.cursors.map(|c| c.gain);
         for (slot, cursor) in self.cursors.iter_mut().enumerate() {
             let layer = &self.bank.layers[slot % 6];
             cursor.step = f64::from((layer.rate as f32 * f(&self.voices[slot], 0x18) + 0.5) as u32)
@@ -500,6 +539,7 @@ impl Mixer {
                 * f64::from(self.bank.layers[slot % 6].rate)
                 / 1_000_000.;
             cursor.active = true;
+            self.before[slot] = 0.;
         }
         self.diagnostics.frames += 1;
         Ok(())
@@ -509,7 +549,17 @@ impl Mixer {
     pub fn block_due(&self) -> bool {
         self.remaining == 0
     }
+    /// The engine voices' Treble as a GAINHF ([`crate::audio_mix::Lowpass::set`]).
+    pub fn set_treble(&mut self, gain_hf: f32, rate: f32) {
+        self.treble.iter_mut().for_each(|t| t.set(gain_hf, rate));
+    }
+    /// One output sample of the whole car.
     pub fn sample(&mut self, control: Control) -> f32 {
+        self.places(control).iter().sum()
+    }
+    /// One output sample per emitter, by `mech_audio`'s indices (GearBox, Exhaust, EngineBay,
+    /// Cockpit): the original gives OpenAL each voice at its own.
+    pub fn places(&mut self, control: Control) -> [f32; 4] {
         let control = Control::unpack(control.pack());
         if self.generation != Some(control.generation) {
             self.reset();
@@ -524,7 +574,7 @@ impl Mixer {
         };
         self.gain += (target - self.gain).clamp(-1. / 480., 1. / 480.);
         if self.gain == 0. {
-            return 0.;
+            return [0.; 4];
         }
         let running = if control.normalized_rpm > 0. { 1. } else { 0. };
         self.running += (running - self.running).clamp(-1. / 480., 1. / 480.);
@@ -533,12 +583,14 @@ impl Mixer {
                 self.failure = Some(error);
                 self.diagnostics.failed_blocks += 1;
                 self.gain = 0.;
-                return 0.;
+                return [0.; 4];
             }
             self.remaining = BLOCK;
         }
         self.remaining -= 1;
-        let mut value = 0.;
+        // Slots 0-2 and 6-8 are the engine's, the others the exhaust's (`bus_db`).
+        let mut voices = [0.; 2];
+        let along = if self.glide { ((BLOCK - self.remaining) as f32 / GLIDE as f32).min(1.) } else { 1. };
         for (slot, cursor) in self.cursors.iter_mut().enumerate() {
             if !cursor.active {
                 continue;
@@ -555,19 +607,21 @@ impl Mixer {
             if cursor.fade > 0. && cursor.position >= 0. && cursor.position < (pcm.len() - 1) as f64 {
                 let index = cursor.position as usize;
                 let fraction = (cursor.position - index as f64) as f32;
-                value += (pcm[index] + (pcm[index + 1] - pcm[index]) * fraction) * (cursor.gain * cursor.fade);
+                voices[slot / 3 % 2] += (pcm[index] + (pcm[index + 1] - pcm[index]) * fraction) * ((self.before[slot] + (cursor.gain - self.before[slot]) * along) * cursor.fade);
             }
             cursor.position += cursor.step;
         }
-        let mut value = self.treble.process(value) * self.running;
-        if let Some(mech) = &mut self.mech {
-            value += mech.sample();
+        let mut out = self.mech.as_mut().map_or([0.; 4], |mech| mech.sample(self.glide));
+        for (k, place) in [mech_audio::BAY_EMITTER, mech_audio::EXHAUST_EMITTER].into_iter().enumerate() {
+            out[place] += self.treble[k].process(voices[k]) * self.running;
         }
-        let value = value * self.gain;
-        if value.abs() > 0.98 {
+        let mut gain = self.gain;
+        let sum = (out.iter().sum::<f32>() * gain).abs();
+        if sum > 0.98 {
             self.diagnostics.clipped_samples += 1;
+            gain *= 0.98 / sum;
         }
-        value.clamp(-0.98, 0.98)
+        out.map(|v| v * gain)
     }
 }
 
@@ -594,6 +648,16 @@ pub(crate) mod tests {
             whine: None,
             shift: engine_audio_shift::Settings::NONE,
         })
+    }
+    #[test]
+    fn one_misspelt_recording_is_the_one_left_over() {
+        let names = ["dn_en", "dn_ex", "up_en", "up_en_load", "up_ex_load", "up_exh"];
+        assert_eq!(LAYERS.map(|l| recording_index(&names, l)), [0, 2, 3, 1, 5, 4].map(Some));
+        assert_eq!(recording_index(&["dn_en", "dn_ex", "up_en", "up_en_load", "a", "b"], "up_ex"), None);
+        assert_eq!(recording_index(&names[..5], "up_ex"), None);
+        // The Bugatti's bank also holds mixed recordings, which stay unused.
+        let more = ["dn_en", "dn_ex", "dn_mx", "up_en", "up_en_load", "up_ex", "up_ex_load", "up_mx"];
+        assert_eq!(LAYERS.map(|l| recording_index(&more, l)), [0, 3, 4, 1, 5, 6].map(Some));
     }
     #[test]
     fn continuous_state_survives_boundaries_and_reset_repeats_pcm() {
@@ -628,6 +692,31 @@ pub(crate) mod tests {
                 .collect::<Vec<_>>()
         );
         assert!(a.failure.is_none());
+    }
+
+    /// The first layers (engine) sound at the bay, the last ones (exhaust) at the exhaust, and
+    /// each alone has the level it has in the whole.
+    #[test]
+    fn engine_and_exhaust_sound_at_their_own_places() {
+        let c = Control { normalized_rpm: 0.5, throttle: 0.5, audible: true, generation: 1, gear: 0 };
+        let run = |bus_db: [f32; 2]| {
+            let mut m = Mixer::new(bank());
+            m.bus_db = bus_db;
+            let mut power = [0f64; 4];
+            for _ in 0..48_000 {
+                for (p, v) in power.iter_mut().zip(m.places(c)) {
+                    *p += f64::from(v * v);
+                }
+            }
+            assert!(m.failure.is_none());
+            power
+        };
+        let both = run([-9., -9.]);
+        let (engine, exhaust) = (run([-9., f32::NEG_INFINITY]), run([f32::NEG_INFINITY, -9.]));
+        assert_eq!((both[mech_audio::GEARBOX_EMITTER], both[mech_audio::COCKPIT_EMITTER]), (0., 0.));
+        assert!(engine[mech_audio::BAY_EMITTER] > 1. && engine[mech_audio::EXHAUST_EMITTER] == 0., "{engine:?}");
+        assert!(exhaust[mech_audio::EXHAUST_EMITTER] > 1. && exhaust[mech_audio::BAY_EMITTER] == 0., "{exhaust:?}");
+        assert!((both[mech_audio::BAY_EMITTER] / engine[mech_audio::BAY_EMITTER] - 1.).abs() < 1e-6);
     }
 
     /// 4223D0: each AI car's engine has its own pitch offset; it survives a restart, and the
@@ -695,6 +784,33 @@ pub(crate) mod tests {
         let (before, after) = (excess(false), excess(true));
         println!("engine_grid lacetti cars=11 idle={idle:.3} in_step_db={before:.2} offset_db={after:.2}");
         assert!(before > 10. && after < 1.5, "{before} {after}");
+    }
+
+    /// §61: a new gain is reached over `GLIDE` samples and a pitch at once, as in the original's
+    /// OpenAL library. Without it every block of a crossfade starts with a step in the wave.
+    #[test]
+    fn gains_glide_and_do_not_step_at_the_blocks() {
+        let bank = bank();
+        let control = |k: usize| Control {
+            normalized_rpm: 0.5,
+            throttle: if (k / 25).is_multiple_of(2) { 1. } else { 0. },
+            audible: true,
+            generation: 1,
+            gear: 0,
+        };
+        // The largest second difference at a block's first sample over the typical one inside blocks.
+        let seam = |glide: bool| {
+            let mut m = Mixer::new(bank.clone());
+            m.glide = glide;
+            let wave: Vec<f32> = (0..200 * BLOCK).map(|i| m.sample(control(i / BLOCK))).collect();
+            assert!(m.failure.is_none(), "{:?}", m.failure);
+            let bend = |i: usize| (wave[i + 1] - 2. * wave[i] + wave[i - 1]).abs();
+            let mean = |at: &dyn Fn(usize) -> usize| (10..199).map(|k| bend(at(k)).max(bend(at(k) - 1))).sum::<f32>() / 189.;
+            mean(&|k| k * BLOCK) / mean(&|k| k * BLOCK + BLOCK / 2)
+        };
+        let (step, glide) = (seam(false), seam(true));
+        // A straight glide still bends the wave a little where it starts; the step is gone.
+        assert!(step > 100. * glide, "stepping {step}, gliding {glide}");
     }
 
     /// A voice that loses its pool channel fades out over 240 samples and

@@ -11,9 +11,10 @@ use bevy::{
     prelude::*,
 };
 use grid_tools::{
-    audio_mix::{self, Table},
-    collision_audio::{AI, Bank, Car, Heights, LOOP_SLOTS, Listener, Mixer, PANEL_COLL, TUMBLE, TUMBLE_SLOTS, WORLD_COLL, contacts_of},
-    damage_audio::{self, Damage, Place},
+    audio_mix::{self, FilterGroup, Table},
+    collision_audio::{AI, Bank, Car, EXTRA_SLOTS, Heights, LOOP_SLOTS, Listener, Mixer, PANEL_COLL, Play, TUMBLE, TUMBLE_SLOTS, WORLD_COLL, contacts_of},
+    damage_audio::{self, Condition, Damage, Failures, Place},
+    extra_damage_audio::{self as extra, Extra, Touching},
     source_vehicle::{DELTA, Runtime, multi::Contacted},
     voice_pool::{IMPORTANT, UNIMPORTANT, VITAL, full_level_db},
 };
@@ -46,20 +47,43 @@ pub(crate) struct CollisionSound {
     /// Heights per field model; `car_model[k]` selects car k's.
     heights: Vec<Heights>,
     car_model: Vec<usize>,
-    /// Per field model: the carsetup EngineBay and Cockpit offsets.
-    emitters: Vec<[[f32; 3]; 2]>,
+    /// Per field model: the carsetup EngineBay, Cockpit and GearBox offsets.
+    emitters: Vec<[[f32; 3]; 3]>,
+    /// Per field model: its front and rear bumper are chrome steel.
+    steel: Vec<[bool; 2]>,
+    /// Every car's extra damage sounds; empty while they are off.
+    extra: Vec<Extra>,
     /// The player's damage sounds.
     damage: Damage,
+    /// Each car's tyres, wheels, engine and gearbox as last heard.
+    failures: Vec<Failures>,
     /// The shown replay's own loop state; `None` without a replay.
     replay: Option<ReplayLoops>,
-    starts: Sender<Start>,
+    starts: Starts,
     last: Option<(u64, u64)>,
     /// The loops were hushed and no tick has run since.
     hushed: bool,
     /// One-shots waiting for the voice pool's verdict (`release_shots`).
-    waiting: Vec<(u64, Start)>,
+    waiting: Vec<(u64, FilterGroup, Start)>,
     shots: u64,
 }
+
+/// The two voices these sounds are mixed in, one per camera filter group: the
+/// cockpit view dulls the engine's damage and the opponents' hits twice as
+/// much as the player's own hits, wheels and displacements (0x4283C0).
+struct Starts([Sender<Start>; 2]);
+impl Starts {
+    fn send(&self, filter: FilterGroup, start: Start) {
+        let _ = self.0[filter as usize].send(start);
+    }
+    /// The end of loop `slot`, whichever voice plays it.
+    fn stop(&self, slot: usize) {
+        self.0.iter().for_each(|s| drop(s.send(Start::Stop(slot))));
+    }
+}
+
+/// A model's EngineBay, Cockpit and GearBox offsets without its engine bank.
+pub(crate) const OFFSETS: [[f32; 3]; 3] = [[0., 0., 2.], [0., 0.5, 0.], [0., 0.2, 1.]];
 
 /// The track props' sounds (`audioProps.bin`).
 #[derive(Resource)]
@@ -91,7 +115,7 @@ impl CollisionSound {
         self.shots += 1;
         let key = voice_pool::key(Kind::Collision, car, self.shots);
         pool.start_shot(key, priority, u8::try_from(group).unwrap_or(u8::MAX), level_db, seconds);
-        self.waiting.push((key, start));
+        self.waiting.push((key, FilterGroup::of(group), start));
     }
     /// A loop (car k's scrape, the player's damage loops) holds a channel
     /// while it sounds; without one it plays silent.
@@ -100,10 +124,10 @@ impl CollisionSound {
         pool.hold(key, priority, u8::try_from(group).unwrap_or(u8::MAX), level_db);
         pool.allowed(key)
     }
-    /// Car `k`'s carsetup EngineBay and Cockpit offsets.
-    fn offsets(&self, k: usize) -> [[f32; 3]; 2] {
+    /// Car `k`'s carsetup EngineBay, Cockpit and GearBox offsets.
+    fn offsets(&self, k: usize) -> [[f32; 3]; 3] {
         let model = self.car_model.get(k).copied().unwrap_or(0);
-        self.emitters.get(model).copied().unwrap_or([[0., 0., 2.], [0., 0.5, 0.]])
+        self.emitters.get(model).copied().unwrap_or(OFFSETS)
     }
     /// 455FA0 → 454560: car `k`'s tumble loop at level `x`, at the cockpit, on
     /// group slot +0 (Panel Coll for the player, AI otherwise) at the car's
@@ -125,10 +149,15 @@ impl CollisionSound {
         let heard = volume_db >= grid_tools::collision_audio::QUIETEST
             && self.held_loop(pool, k, TUMBLE_KEY, priority, group_id, level);
         let gain = if heard { audio_mix::backend_gain(volume_db, group, distance_db) } else { 0. };
-        let _ = self.starts.send(Start::Scrape(TUMBLE_SLOTS + k, curve.variety.clone(), pitch, gain, listener.gains(at)));
+        let start = Start::Scrape(TUMBLE_SLOTS + k, curve.variety.clone(), pitch, gain, listener.gains(at));
+        self.starts.send(FilterGroup::of(group_id), start);
     }
     /// The player's damage loops at their levels.
     fn damage_loops(&self, pool: &mut VoicePool, loops: &[damage_audio::Loop], on: &Emitters, hearing: &Hearing) {
+        self.car_loops(pool, 0, (1, LOOP_SLOTS), loops, on, hearing);
+    }
+    /// Loops of car `k`; `first` is the voice pool's and the mixer's slot of loop slot 0.
+    fn car_loops(&self, pool: &mut VoicePool, k: usize, first: (usize, usize), loops: &[damage_audio::Loop], on: &Emitters, hearing: &Hearing) {
         for l in loops {
             let Some(variety) = self.bank.varieties.get(&l.variety) else { continue };
             let (at, from) = (on.at(l.place), hearing.of(l.group));
@@ -136,17 +165,18 @@ impl CollisionSound {
                 audio_mix::distance_db(at.distance(from.position), variety.min_distance, variety.max_distance);
             let group = (hearing.group_db)(l.group);
             let level = level_db(l.volume_db, group, distance_db);
-            let gain = if self.held_loop(pool, 0, 1 + l.slot, IMPORTANT, l.group, level) {
+            let gain = if self.held_loop(pool, k, first.0 + l.slot, car_priority(k), l.group, level) {
                 audio_mix::backend_gain(l.volume_db, group, distance_db)
             } else {
                 0.
             };
             let pan = from.gains(at);
-            let _ = self.starts.send(Start::Scrape(LOOP_SLOTS + l.slot, l.variety.clone(), l.pitch, gain, pan));
+            from.note(&l.variety, at, gain);
+            self.starts.send(FilterGroup::of(l.group), Start::Scrape(first.1 + l.slot, l.variety.clone(), l.pitch, gain, pan));
         }
     }
-    /// The player's damage and suspension one-shots.
-    fn damage_shots(&mut self, pool: &mut VoicePool, shots: Vec<damage_audio::Shot>, on: &Emitters, hearing: &Hearing) {
+    /// One-shots of car `k`: the player's damage and suspension, every car's flat tyres.
+    fn damage_shots(&mut self, pool: &mut VoicePool, k: usize, shots: Vec<damage_audio::Shot>, on: &Emitters, hearing: &Hearing) {
         for shot in shots {
             let Some(variety) = self.bank.varieties.get(&shot.variety) else { continue };
             let (at, from) = (on.at(shot.place), hearing.of(shot.group));
@@ -158,7 +188,7 @@ impl CollisionSound {
                 let pan = from.gains(at);
                 let level = level_db(shot.volume_db, group, distance_db);
                 let start = Start::Shot(shot.variety, shot.pitch, gain, pan);
-                self.shot(pool, 0, IMPORTANT, shot.group, level, start);
+                self.shot(pool, k, car_priority(k), shot.group, level, start);
             }
         }
     }
@@ -166,7 +196,20 @@ impl CollisionSound {
     fn stop_damage(&self, pool: &mut VoicePool, slots: impl IntoIterator<Item = usize>) {
         for slot in slots {
             pool.release(voice_pool::key(Kind::Scrape, 0, (1 + slot) as u64));
-            let _ = self.starts.send(Start::Stop(LOOP_SLOTS + slot));
+            self.starts.stop(LOOP_SLOTS + slot);
+        }
+    }
+    /// Car `k`'s extra damage sounds of one frame: `loops` at their levels, and what `frame` stops
+    /// and starts.
+    fn extra_sounds(&mut self, pool: &mut VoicePool, k: usize, loops: &[damage_audio::Loop], frame: damage_audio::Frame, on: &Emitters, hearing: &Hearing) {
+        self.stop_extra(pool, k, frame.stops);
+        self.car_loops(pool, k, (EXTRA_KEY, EXTRA_SLOTS + k * extra::SLOTS), loops, on, hearing);
+        self.damage_shots(pool, k, frame.shots, on, hearing);
+    }
+    fn stop_extra(&self, pool: &mut VoicePool, k: usize, slots: impl IntoIterator<Item = usize>) {
+        for slot in slots {
+            pool.release(voice_pool::key(Kind::Scrape, k, (EXTRA_KEY + slot) as u64));
+            self.starts.stop(EXTRA_SLOTS + k * extra::SLOTS + slot);
         }
     }
     /// Ends every loop a replay started (it closed or jumped).
@@ -174,9 +217,41 @@ impl CollisionSound {
         self.stop_damage(pool, 0..damage_audio::SLOTS);
         for k in 0..replay.tumble.len() {
             pool.release(voice_pool::key(Kind::Scrape, k, TUMBLE_KEY as u64));
-            let _ = self.starts.send(Start::Stop(TUMBLE_SLOTS + k));
+            self.starts.stop(TUMBLE_SLOTS + k);
+            self.stop_extra(pool, k, 0..extra::SLOTS);
         }
     }
+}
+
+/// A car's +0xA3C4: the player's sounds are Important, the others' not.
+fn car_priority(k: usize) -> u8 {
+    if k == 0 { IMPORTANT } else { UNIMPORTANT }
+}
+
+/// What car `k` drags over the road and the ground under its flat tyres (`extra_damage_audio`).
+fn touching(driving: &super::Driving, bank: &Bank, k: usize, runtime: &Runtime, steel: [bool; 2]) -> Touching {
+    let mut out = Touching::default();
+    let props = match &driving.opponents {
+        Some(o) => o.multi.dynamic_props(),
+        None => driving.runtime.dynamic_props(),
+    };
+    let pose = Mat4::from_cols_array(&runtime.pose());
+    for ride in props.iter().flat_map(|p| &p.rides).filter(|r| r.car == k) {
+        let speed = Vec3::from_array(ride.velocity).length();
+        let out_of = Vec3::from_array(ride.point) - pose.w_axis.truncate();
+        let place = [pose.x_axis, pose.z_axis].map(|axis| out_of.dot(axis.truncate()));
+        let material = extra::material(ride.part, steel);
+        let ground = driving.runtime.track_surface_at(ride.point, ride.normal);
+        out.slide(material, speed, place, extra::soft(bank, ground, material != extra::Material::Body));
+    }
+    let words = &runtime.state.car.owner.vehicle;
+    for i in (0..4).filter(|&i| Condition::vehicle(words).flat[i]) {
+        let token = words[(0x1990 + 0x150 * i + 0xc0) / 4];
+        if extra::soft(bank, runtime.surfaces().mechanics_name(token), true) {
+            out.soft_wheel(i);
+        }
+    }
+    out
 }
 
 /// Who hears a sound this frame, and the group levels.
@@ -192,11 +267,11 @@ impl Hearing<'_> {
     }
 }
 
-/// Where a car's sounds sit: its pose, its carsetup EngineBay and Cockpit
-/// offsets and its wheels' anchors.
+/// Where a car's sounds sit: its pose, its carsetup EngineBay, Cockpit and
+/// GearBox offsets and its wheels' anchors.
 struct Emitters {
     pose: Mat4,
-    offsets: [[f32; 3]; 2],
+    offsets: [[f32; 3]; 3],
     wheels: [[f32; 3]; 4],
 }
 impl Emitters {
@@ -204,7 +279,9 @@ impl Emitters {
         self.pose.transform_point3(Vec3::from_array(match place {
             Place::EngineBay => self.offsets[0],
             Place::Cockpit => self.offsets[1],
+            Place::Gearbox => self.offsets[2],
             Place::Wheel(i) => self.wheels[i.min(3)],
+            Place::At(at) => at,
         }))
     }
 }
@@ -226,6 +303,8 @@ struct ReplayLoops {
     /// The player's loops and each car's tumble level at the last tick.
     loops: Vec<damage_audio::Loop>,
     tumble: Vec<Option<f32>>,
+    /// Each car's extra damage sounds and their loops at the last tick.
+    extra: Vec<(Extra, Vec<damage_audio::Loop>)>,
 }
 impl ReplayLoops {
     fn new(bank: Arc<Bank>, cars: &[replay::frame::Car], time: f64) -> Self {
@@ -237,6 +316,7 @@ impl ReplayLoops {
             time,
             loops: Vec::new(),
             tumble: vec![None; cars.len()],
+            extra: vec![Default::default(); cars.len()],
         }
     }
     /// The replay went backwards, looped or skipped more than it plays.
@@ -270,6 +350,34 @@ impl ReplayLoops {
     }
 }
 
+impl ReplayLoops {
+    /// `advanced` ticks of car `k`'s extra damage sounds: what stops and starts.
+    fn step_extra(&mut self, bank: &Bank, k: usize, car: &replay::frame::Car, advanced: u32) -> damage_audio::Frame {
+        let mut out = damage_audio::Frame::default();
+        let Some((extra, loops)) = self.extra.get_mut(k) else { return out };
+        let e = &car.effects;
+        let input = extra::Input {
+            touching: Touching(e.touching),
+            wheels: std::array::from_fn(|i| extra::Wheel {
+                flat: e.wheel_exclusions >> i & 0x11 == 1,
+                grounded: e.wheels[i].token != 0,
+                spin: e.wheels[i].omega,
+                radius: e.wheels[i].radius,
+                load: e.wheels[i].load,
+            }),
+            speed: car.velocity.length(),
+            worn: Some(e.worn),
+        };
+        for _ in 0..advanced {
+            let frame = extra.frame(bank, &input, k == 0, DELTA);
+            *loops = frame.loops;
+            out.stops.extend(frame.stops);
+            out.shots.extend(frame.shots);
+        }
+        out
+    }
+}
+
 /// The player's damage sound inputs from its recorded state.
 fn replayed_input(car: &replay::frame::Car) -> damage_audio::Input {
     let e = &car.effects;
@@ -292,15 +400,17 @@ fn replayed_input(car: &replay::frame::Car) -> damage_audio::Input {
 /// The voice-pool key slot of a car's tumble loop (its scrape is 0, the
 /// player's damage loops 1 + slot).
 const TUMBLE_KEY: usize = 100;
+/// The first voice-pool key slot of a car's extra damage loops.
+const EXTRA_KEY: usize = 110;
 
 /// Sends the one-shots the pool granted and forgets the ones it dropped.
 fn release_shots(mut sound: ResMut<CollisionSound>, pool: Res<VoicePool>) {
     let sound = &mut *sound;
-    for (key, start) in std::mem::take(&mut sound.waiting) {
+    for (key, filter, start) in std::mem::take(&mut sound.waiting) {
         if pool.pending(key) {
-            sound.waiting.push((key, start));
+            sound.waiting.push((key, filter, start));
         } else if pool.granted().contains(&key) {
-            let _ = sound.starts.send(start);
+            sound.starts.send(filter, start);
         }
     }
 }
@@ -308,6 +418,7 @@ fn release_shots(mut sound: ResMut<CollisionSound>, pool: Res<VoicePool>) {
 #[derive(Asset, TypePath)]
 pub(crate) struct CollisionSource {
     bank: Arc<Bank>,
+    filter: FilterGroup,
     starts: Mutex<Option<Receiver<Start>>>,
 }
 pub(crate) struct Decoder {
@@ -363,7 +474,11 @@ impl Decodable for CollisionSource {
             mixer: super::voice_out::with_channels(Mixer::new(self.bank.clone(), RATE), Mixer::set_channels),
             starts: self.starts.lock().ok().and_then(|mut s| s.take()),
             count: 0,
-            out: super::voice_out::Out::spatial("collision").group(super::voice_out::FilterGroup::InCar),
+            out: super::voice_out::Out::spatial(match self.filter {
+                FilterGroup::InCar => "collision",
+                FilterGroup::Main => "collision_main",
+            })
+            .group(self.filter),
         }
     }
 }
@@ -373,11 +488,12 @@ pub(crate) fn install(
     bank: Arc<Bank>,
     table: Option<Arc<Table>>,
     heights: Vec<Heights>,
-    emitters: Vec<[[f32; 3]; 2]>,
+    emitters: Vec<[[f32; 3]; 3]>,
     car_model: Vec<usize>,
+    steel: Vec<[bool; 2]>,
 ) {
     app.add_audio_source::<CollisionSource>();
-    install_systems(app, bank, table, heights, emitters, car_model);
+    install_systems(app, bank, table, heights, emitters, car_model, steel);
 }
 /// `install` without the device playback (the race-start mix test).
 pub(crate) fn install_systems(
@@ -385,11 +501,14 @@ pub(crate) fn install_systems(
     bank: Arc<Bank>,
     table: Option<Arc<Table>>,
     heights: Vec<Heights>,
-    emitters: Vec<[[f32; 3]; 2]>,
+    emitters: Vec<[[f32; 3]; 3]>,
     car_model: Vec<usize>,
+    steel: Vec<[bool; 2]>,
 ) {
-    let (starts, receiver) = channel();
-    let source = CollisionSource { bank: bank.clone(), starts: Mutex::new(Some(receiver)) };
+    let [main, in_car] = [FilterGroup::Main, FilterGroup::InCar].map(|filter| {
+        let (starts, receiver) = channel();
+        (starts, CollisionSource { bank: bank.clone(), filter, starts: Mutex::new(Some(receiver)) })
+    });
     app.insert_resource(CollisionSound {
         listener: Listener::new(bank.clone()),
         bank,
@@ -397,15 +516,18 @@ pub(crate) fn install_systems(
         heights,
         car_model,
         emitters,
+        steel,
+        extra: Vec::new(),
         damage: Damage::default(),
+        failures: Vec::new(),
         replay: None,
-        starts,
+        starts: Starts([main.0, in_car.0]),
         last: None,
         hushed: false,
         waiting: Vec::new(),
         shots: 0,
     })
-    .insert_resource(PendingSource(Some(source)))
+    .insert_resource(PendingSource(vec![main.1, in_car.1]))
     .init_resource::<GlassBreaks>()
     .init_resource::<PartSeparations>()
     .init_resource::<LooseParts>()
@@ -427,7 +549,7 @@ pub(crate) fn install_systems(
 fn audibility(mut sound: ResMut<CollisionSound>, driving: Res<super::Driving>, listening: super::engine_sound::Listening) {
     let audible = !driving.paused && driving.failure.is_none() && !listening.stopped(&driving);
     if !audible && !sound.hushed {
-        let _ = sound.starts.send(Start::Hush);
+        sound.starts.0.iter().for_each(|s| drop(s.send(Start::Hush)));
         sound.hushed = true;
         log_line!("collision_audio version=2 event=hush paused={} failure={}", driving.paused, driving.failure.is_some());
     }
@@ -437,11 +559,11 @@ fn audibility(mut sound: ResMut<CollisionSound>, driving: Res<super::Driving>, l
 #[cfg(test)]
 pub(crate) fn test_loop(sound: &CollisionSound, gain: f32) {
     let variety = sound.bank.varieties.iter().find(|(_, v)| !v.samples.is_empty()).map(|(k, _)| k.clone()).unwrap();
-    let _ = sound.starts.send(Start::Scrape(0, variety, 1., gain, super::voice_out::front([1.; 2])));
+    sound.starts.send(FilterGroup::InCar, Start::Scrape(0, variety, 1., gain, super::voice_out::front([1.; 2])));
 }
 
 #[derive(Resource)]
-struct PendingSource(Option<CollisionSource>);
+struct PendingSource(Vec<CollisionSource>);
 
 /// Windows that cracked or smashed since the last tick, as (car, window in
 /// `WINDOWS` order, smashed): the damage parts' glass found from the
@@ -465,7 +587,7 @@ pub(crate) struct LooseParts {
 }
 
 fn start(mut commands: Commands, mut pending: ResMut<PendingSource>, mut assets: ResMut<Assets<CollisionSource>>) {
-    if let Some(source) = pending.0.take() {
+    for source in pending.0.drain(..) {
         // ONCE: the decoder never ends; LOOP's rodio `repeat_infinite` would
         // keep every sample played to replay it (F482).
         commands.spawn((AudioPlayer(assets.add(source)), PlaybackSettings::ONCE));
@@ -494,8 +616,19 @@ pub(crate) fn tick(
     if sound.last.is_some_and(|(segment, _)| segment != now.0) {
         // A new segment: the player's damage voices start again.
         sound.damage = Damage::default();
+        sound.failures.clear();
         for slot in 0..damage_audio::SLOTS {
-            let _ = sound.starts.send(Start::Stop(LOOP_SLOTS + slot));
+            sound.starts.stop(LOOP_SLOTS + slot);
+        }
+    }
+    let extra_on = listening.extra_damage();
+    if !extra_on || sound.last.is_some_and(|(segment, _)| segment != now.0) {
+        let worn: Vec<_> = sound.extra.iter().filter(|_| extra_on).map(Extra::resumed).collect();
+        for k in 0..std::mem::replace(&mut sound.extra, worn).len() {
+            sound.stop_extra(&mut pool, k, 0..extra::SLOTS);
+        }
+        if let Some(pending) = pending.as_mut() {
+            pending.1.clear();
         }
     }
     if sound.last == Some(now) || now.1 == 0 || driving.paused || driving.failure.is_some() {
@@ -606,6 +739,17 @@ pub(crate) fn tick(
         for &(_, id, speed, position) in loose.slams.iter().filter(|(car, ..)| *car == k) {
             sound.listener.slam(&car, id, speed, position, &mut plays);
         }
+        // 433380, 4334B0, 4335C0 and 43BED0: a burst tyre, a lost wheel, a
+        // dead engine, a damaged gearbox. Kept for the replay like the hits.
+        if sound.failures.len() <= k {
+            sound.failures.resize_with(k + 1, Failures::default);
+        }
+        let condition = Condition::vehicle(&runtime.state.car.owner.vehicle);
+        let burst = if extra_on { extra::burst(&sound.bank) } else { damage_audio::BURST };
+        for shot in sound.failures[k].step(&sound.bank, &mut sound.listener, condition, k == 0, burst) {
+            let position = on.at(shot.place).to_array();
+            plays.push(Play { variety: shot.variety, volume_db: shot.volume_db, pitch: shot.pitch, position, group: shot.group });
+        }
         priorities.resize(plays.len(), car_priority);
         // 458780 after the step: the scrape loop's level, pitch and place.
         if let Some(voice) = sound.listener.scrape_frame(k, &car)
@@ -621,15 +765,36 @@ pub(crate) fn tick(
                 0.
             };
             let pan = listener.gains(position + Vec3::from_array(voice.offset));
-            let _ = sound.starts.send(Start::Scrape(k, voice.variety, voice.pitch, gain, pan));
+            sound.starts.send(FilterGroup::of(voice.group), Start::Scrape(k, voice.variety, voice.pitch, gain, pan));
         }
         // 457BE0's player calls: suspension, engine, brake and steering damage.
         if k == 0 {
             let input = damage_audio::Input::vehicle(&runtime.state.car.owner.vehicle, runtime.velocity());
-            let frame = sound.damage.frame(&sound.bank, &mut sound.listener, &input, DELTA);
+            let mut frame = sound.damage.frame(&sound.bank, &mut sound.listener, &input, DELTA);
+            if extra_on {
+                extra::steam(&sound.bank, &mut frame.loops);
+            }
             sound.stop_damage(&mut pool, frame.stops);
             sound.damage_loops(&mut pool, &frame.loops, &on, &hearing);
-            sound.damage_shots(&mut pool, frame.shots, &on, &hearing);
+            sound.damage_shots(&mut pool, 0, frame.shots, &on, &hearing);
+        }
+        if extra_on {
+            let steel = sound.steel.get(model).copied().unwrap_or_default();
+            let touching = touching(&driving, &sound.bank, k, runtime, steel);
+            let input = extra::Input::vehicle(&runtime.state.car.owner.vehicle, runtime.velocity(), touching);
+            if sound.extra.len() <= k {
+                sound.extra.resize_with(k + 1, Extra::default);
+            }
+            let mut frame = sound.extra[k].frame(&sound.bank, &input, k == 0, DELTA);
+            if let Some(pending) = pending.as_mut() {
+                let all = &mut pending.1;
+                if all.len() <= k {
+                    all.resize(k + 1, Default::default());
+                }
+                all[k] = (touching.0, sound.extra[k].worn());
+            }
+            let loops = std::mem::take(&mut frame.loops);
+            sound.extra_sounds(&mut pool, k, &loops, frame, &on, &hearing);
         }
         for (i, (play, priority)) in plays.into_iter().zip(priorities).enumerate() {
             if let Some(pending) = pending.as_mut() {
@@ -743,20 +908,29 @@ fn replayed(
         None => ReplayLoops::new(bank.clone(), &shown.cars, time),
     };
     let frame = loops.step(&bank, &shown.cars, time, session.advanced);
-    let on = |k: usize, car: &replay::frame::Car| Emitters {
-        pose: car.pose.to_mat4(),
-        offsets: sound.offsets(k),
-        wheels: car.geometry.map(|g| g.anchor),
-    };
-    for (k, (car, level)) in shown.cars.iter().zip(&loops.tumble).enumerate() {
+    let on: Vec<Emitters> = (shown.cars.iter().enumerate())
+        .map(|(k, car)| Emitters {
+            pose: car.pose.to_mat4(),
+            offsets: sound.offsets(k),
+            wheels: car.geometry.map(|g| g.anchor),
+        })
+        .collect();
+    for (k, (on, level)) in on.iter().zip(&loops.tumble).enumerate() {
         if let Some(x) = *level {
-            sound.tumble_loop(&mut pool, k, x, &on(k, car), &hearing);
+            sound.tumble_loop(&mut pool, k, x, on, &hearing);
         }
     }
-    let on = on(0, player);
+    if listening.extra_damage() {
+        extra::steam(&bank, &mut loops.loops);
+        for (k, car) in shown.cars.iter().enumerate() {
+            let frame = loops.step_extra(&bank, k, car, session.advanced);
+            let levels = loops.extra.get(k).map_or(&[][..], |e| &e.1);
+            sound.extra_sounds(&mut pool, k, levels, frame, &on[k], &hearing);
+        }
+    }
     sound.stop_damage(&mut pool, frame.stops);
-    sound.damage_loops(&mut pool, &loops.loops, &on, &hearing);
-    sound.damage_shots(&mut pool, frame.shots, &on, &hearing);
+    sound.damage_loops(&mut pool, &loops.loops, &on[0], &hearing);
+    sound.damage_shots(&mut pool, 0, frame.shots, &on[0], &hearing);
     sound.replay = Some(loops);
     for shot in &session.heard {
         let Some(variety) = sound.bank.varieties.get(&shot.variety) else { continue };
@@ -832,6 +1006,92 @@ mod tests {
         released[0].effects.damage.brake = 0.;
         let frame = one.step(&bank, &released, ticks(7), 1);
         assert_eq!(frame.stops, [damage_audio::BRAKE_SLOT]);
+    }
+
+    /// The recorded contacts and flat tyres make the extra sounds of the live race.
+    #[test]
+    fn a_replay_scrapes_and_thumps_as_the_race_did() {
+        let mut bank = Bank::default();
+        for name in ["CarScrapeSideRoad", "RimRolling", "RimScraping", "FlappingWheels"] {
+            let curve = grid_tools::collision_audio::Curve {
+                variety: name.into(), min_vel: 0., max_vel: 1., min_vol: 0., max_vol: 0., min_pitch: 1., max_pitch: 1.,
+            };
+            bank.infos.insert(name.into(), curve);
+        }
+        let bank = Arc::new(bank);
+        let mut car = car(20., 0.);
+        let mut touching = Touching::default();
+        touching.slide(extra::Material::Body, 20., [0.5, -2.], false);
+        car.effects.touching = touching.0;
+        car.effects.wheel_exclusions = 0b0100_0110;
+        car.effects.wheels.iter_mut().for_each(|w| w.omega = 20. / w.radius);
+        let mut live = Extra::default();
+        let input = extra::Input {
+            touching,
+            // Wheel 2 is flat and off.
+            wheels: std::array::from_fn(|i| extra::Wheel {
+                flat: i == 1,
+                grounded: true,
+                spin: car.effects.wheels[i].omega,
+                radius: car.effects.wheels[i].radius,
+                load: 9000.,
+            }),
+            speed: car.velocity.length(),
+            worn: None,
+        };
+        let mut replayed = ReplayLoops::new(bank.clone(), std::slice::from_ref(&car), 0.);
+        let mut thumps = 0;
+        // 48 m under three times the nominal load: the metal is heard.
+        for _ in 0..150 {
+            let race = live.frame(&bank, &input, true, DELTA);
+            car.effects.worn = live.worn();
+            let shown = replayed.step_extra(&bank, 0, &car, 1);
+            assert_eq!((&race.loops, &race.shots), (&replayed.extra[0].1, &shown.shots));
+            thumps += shown.shots.len();
+        }
+        assert!(thumps > 3, "{thumps}");
+        assert_eq!(replayed.extra[0].1.iter().map(|l| l.slot).collect::<Vec<_>>(), [0, 4, 12]);
+    }
+
+    /// Seen from the driver's seat, a sound at each wheel (a burst, the thumps, the rim) comes from
+    /// that wheel's side; on headphones with HRTF also from in front or behind. x is the car's left.
+    #[test]
+    fn a_wheels_sounds_come_from_its_corner_of_the_cockpit() {
+        use grid_tools::{binaural, speaker_pan::Layout};
+        // The car somewhere on the track, turned by 2 radians.
+        let on = Emitters {
+            pose: Mat4::from_rotation_translation(Quat::from_rotation_y(2.), Vec3::new(120., 3., -40.)),
+            offsets: OFFSETS,
+            wheels: [[0.75, 0., -1.3], [-0.75, 0., -1.3], [0.75, 0., 1.3], [-0.75, 0., 1.3]],
+        };
+        let seat = super::super::car_listener::Ear { position: on.pose.transform_point3(Vec3::new(0., 0.6, -0.1)), ..super::super::car_listener::Ear::of_car(on.pose) };
+        let mut brightness = [0f32; 4];
+        for (i, (left, front)) in [(true, false), (false, false), (true, true), (false, true)].into_iter().enumerate() {
+            let heard = seat.hears(on.at(Place::Wheel(i)));
+            assert_eq!((heard[0] < 0., heard[2] > 0.), (left, front), "wheel {i}: {heard:?}");
+            let g = Layout::Stereo.gains(heard);
+            let (near, far) = if left { (g[0], g[1]) } else { (g[1], g[0]) };
+            assert!(near > 1.5 * far, "wheel {i}: {g:?}");
+            // HRTF: a short noise at the wheel, by the energy at each ear.
+            let gains = Layout::Binaural.gains(heard);
+            let mut head = binaural::Renderer::new(RATE as f32);
+            let (mut ears, mut treble, mut last, mut seed) = ([0f32; 2], 0f32, [0f32; 2], 1u32);
+            for _ in 0..9600 {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let noise = seed as f32 / u32::MAX as f32 - 0.5;
+                let e = head.process(&gains.map(|g| g * noise));
+                for k in 0..2 {
+                    ears[k] += e[k] * e[k];
+                    treble += (e[k] - last[k]).powi(2);
+                }
+                last = e;
+            }
+            let (near, far) = if left { (ears[0], ears[1]) } else { (ears[1], ears[0]) };
+            assert!(near > 2. * far, "wheel {i}: {ears:?}");
+            brightness[i] = treble / (ears[0] + ears[1]);
+        }
+        // The front wheels are brighter than the rear ones: how a head tells them apart.
+        assert!(brightness[2] > 1.05 * brightness[0] && brightness[3] > 1.05 * brightness[1], "{brightness:?}");
     }
 
     /// A rewind, a loop to the start and a long skip start the loops again;

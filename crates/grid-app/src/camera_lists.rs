@@ -65,20 +65,18 @@ pub(crate) fn install(app: &mut App) {
     if !enabled() {
         return;
     }
-    let removed = [
-        app.remove_systems_in_set(PostUpdate, check_visibility_cpu_culling, ScheduleCleanupPolicy::RemoveSystemsOnly),
-        app.remove_systems_in_set(PostUpdate, check_visibility_ranges, ScheduleCleanupPolicy::RemoveSystemsOnly),
-    ];
-    if !matches!(removed, [Ok(1), Ok(1)]) {
-        println!("camera_lists replaced={removed:?}");
-    }
-    app.add_systems(
-        PostUpdate,
-        (
-            collect.in_set(VisibilitySystems::CheckVisibility),
-            check_visibility_ranges.in_set(VisibilitySystems::CheckVisibility).run_if(table_is_read),
-        ),
-    );
+    app.add_systems(PostUpdate, collect.in_set(VisibilitySystems::CheckVisibility));
+    crate::main_systems::remove_systems(app, |app| {
+        let removed = [
+            app.remove_systems_in_set(PostUpdate, check_visibility_cpu_culling, ScheduleCleanupPolicy::RemoveSystemsOnly),
+            app.remove_systems_in_set(PostUpdate, check_visibility_ranges, ScheduleCleanupPolicy::RemoveSystemsOnly),
+        ];
+        if !matches!(removed, [Ok(1), Ok(1)]) {
+            println!("camera_lists replaced={removed:?}");
+        }
+        // In here, or a removal that waits would take this one as well.
+        app.add_systems(PostUpdate, check_visibility_ranges.in_set(VisibilitySystems::CheckVisibility).run_if(table_is_read));
+    });
 }
 
 /// Whether anything reads Bevy's `VisibleEntityRanges`.
@@ -129,8 +127,17 @@ impl View {
     }
 }
 
-type Classes = HashMap<TypeId, Vec<Entity>>;
+/// What one thread found.
+#[derive(Default)]
+struct Found {
+    /// Per camera, by visibility class.
+    lists: Vec<HashMap<TypeId, Vec<Entity>>>,
+    /// Entities some camera sees.
+    seen: Vec<Entity>,
+}
 
+/// Goes through the tables by columns: most entities are hidden, and one of
+/// those costs a look at its flag instead of fetching all its components.
 #[allow(clippy::type_complexity)]
 fn collect(
     mut cameras: Query<(
@@ -143,20 +150,20 @@ fn collect(
         Has<NoCpuCulling>,
         Has<Camera3d>,
     )>,
-    mut scene: Query<
+    scene: Query<
         (
             Entity,
             &InheritedVisibility,
-            &mut ViewVisibility,
             Option<&VisibilityClass>,
             Option<&RenderLayers>,
             (Option<&Aabb>, Option<&Sphere>, &GlobalTransform),
             Has<NoFrustumCulling>,
             Option<&VisibilityRange>,
         ),
-        Without<NoCpuCulling>,
+        (With<ViewVisibility>, Without<NoCpuCulling>),
     >,
-    mut queues: Local<Parallel<Vec<Classes>>>,
+    mut marks: Query<&mut ViewVisibility, Without<NoCpuCulling>>,
+    mut queues: Local<Parallel<Found>>,
 ) {
     let views: Vec<_> = cameras
         .iter()
@@ -175,21 +182,26 @@ fn collect(
     if views.is_empty() {
         return;
     }
-    scene.par_iter_mut().for_each_init(
-        || {
-            let mut queue = queues.borrow_local_mut();
-            let len = views.len().max(queue.len());
-            queue.resize_with(len, default);
-            queue
+    let tables: Vec<_> = scene.contiguous_iter().expect("components in columns").collect();
+    crate::columns::each_block(
+        &crate::columns::blocks(tables.iter().map(|table| table.0.len())),
+        &queues,
+        |queue| {
+            let len = views.len().max(queue.lists.len());
+            queue.lists.resize_with(len, default);
         },
-        |queue, (entity, shown, mut seen, classes, layers, (aabb, sphere, place), unculled, range)| {
-            if !shown.get() {
-                return;
+        |queue, table, rows| for row in rows {
+            let (entities, shown, classes, layers, (aabb, sphere, place), unculled, range) = tables[table];
+            if !shown[row].get() {
+                continue;
             }
+            let (entity, place, layers) = (entities[row], &place[row], layers.map(|l| &l[row]));
+            let (classes, aabb, sphere) = (classes.map(|c| &c[row]), aabb.map(|a| &a[row]), sphere.map(|s| &s[row]));
+            let range = range.map(|r| &r[row]);
             let solid = classes.is_some_and(|c| c.as_slice() == [TypeId::of::<Mesh3d>()]);
             let mut moved = None;
             let mut visible = false;
-            for (view, queue) in views.iter().zip(queue.iter_mut()) {
+            for (view, queue) in views.iter().zip(queue.lists.iter_mut()) {
                 if view.flat && solid || !layers.map_or(view.default_layer, |l| view.layers.intersects(l)) {
                     continue;
                 }
@@ -215,15 +227,20 @@ fn collect(
                 }
             }
             if visible {
-                seen.set_visible();
+                queue.seen.push(entity);
             }
         },
     );
+    for entity in queues.iter_mut().flat_map(|queue| queue.seen.drain(..)) {
+        if let Ok(mut seen) = marks.get_mut(entity) {
+            seen.set_visible();
+        }
+    }
     for (i, view) in views.iter().enumerate() {
         let Ok((_, mut lists, ..)) = cameras.get_mut(view.entity) else { continue };
         lists.clear_all();
         for queue in queues.iter_mut() {
-            for (class, found) in queue.get_mut(i).into_iter().flatten() {
+            for (class, found) in queue.lists.get_mut(i).into_iter().flatten() {
                 lists.get_mut(*class).append(found);
             }
         }

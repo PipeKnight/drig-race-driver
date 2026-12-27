@@ -344,6 +344,7 @@ fn purchased_route_splits_resolve_on_every_route() {
                     object_two_sided_materials: Default::default(),
                     object_reversed_csm_materials: Default::default(),
                     object_opaque_csm_materials: Default::default(),
+                    no_env_pass_materials: Default::default(),
                     mapped_ornaments: Default::default(),
                     garage_surfaces: Default::default(),
                     object_emissive_materials: Default::default(),
@@ -657,7 +658,7 @@ fn deformation_wheel_presentation_keeps_pivots_and_reset() {
         replay::stream::Stream::new(replay::stream::Limits::default(), None),
         None,
     );
-    recording.record(0, &[&runtime], None, None, |_, _| None, |_| Vec::new(), &mut Vec::new());
+    recording.record(0, &[&runtime], None, None, |_, _| None, |_| Vec::new(), &mut Vec::new(), &mut Vec::new(), &[]);
     let mut damaged = false;
     for _ in 0..600 {
         runtime
@@ -688,7 +689,7 @@ fn deformation_wheel_presentation_keeps_pivots_and_reset() {
         assert_eq!(runtime.state.car.owner.vehicle, before);
     }
     assert!(damaged);
-    recording.record(0, &[&runtime], None, None, |_, _| None, |_| Vec::new(), &mut Vec::new());
+    recording.record(0, &[&runtime], None, None, |_, _| None, |_| Vec::new(), &mut Vec::new(), &mut Vec::new(), &[]);
     let before = runtime.state.car.owner.vehicle.clone();
     let field = grid_tools::body_deformation::Field::read(&before).unwrap();
     let mut changed = 0;
@@ -1641,7 +1642,7 @@ fn replay_crowd_windows(root: &Path) {
             tick,
             cars: vec![car],
             props: None,
-            shots: Vec::new(),
+            touches: Vec::new(), shots: Vec::new(),
         };
         let bytes = encoder.encode(&sample, recording.next());
         assert!(recording.push(tick, &bytes));
@@ -1793,8 +1794,9 @@ fn held_loops(root: &Path) -> Vec<String> {
         grid_tools::collision_audio::Bank::load(root).unwrap(),
         mix.clone(),
         vec![grid_tools::collision_audio::Heights::of(root, &model).unwrap()],
-        vec![[[0., 0., 2.], [0., 0.5, 0.]]],
+        vec![collision_sound::OFFSETS],
         vec![0],
+        vec![[false; 2]],
     );
     tyre_sound::install_systems(&mut app, grid_tools::tyre_audio::Bank::load(root).unwrap(), mix);
     // A window run's start hold: no tick until the warm-up is done (row 273).
@@ -1802,7 +1804,8 @@ fn held_loops(root: &Path) -> Vec<String> {
     app.update();
     fn decoder<T: Asset + Decodable>(app: &mut App) -> T::Decoder {
         let world = app.world_mut();
-        let handle = world.query::<&AudioPlayer<T>>().single(world).unwrap().0.clone();
+        // The collision sounds have two voices: the last one is the player's own hits.
+        let handle = world.query::<&AudioPlayer<T>>().iter(world).last().unwrap().0.clone();
         world.resource::<Assets<T>>().get(&handle).unwrap().decoder()
     }
     let mut sources: [Box<dyn Iterator<Item = f32>>; 3] = [
@@ -1998,8 +2001,9 @@ fn race_start_mix(root: &Path, route: &Route, stem: &str) -> Vec<String> {
         grid_tools::collision_audio::Bank::load(root).unwrap(),
         mix.clone(),
         vec![grid_tools::collision_audio::Heights::of(root, &model).unwrap()],
-        vec![[[0., 0., 2.], [0., 0.5, 0.]]],
+        vec![collision_sound::OFFSETS],
         vec![0],
+        vec![[false; 2]],
     );
     hud_sound::install_systems(&mut app, grid_tools::hud_audio::Bank::load(root).unwrap(), mix.clone());
     tyre_sound::install_systems(&mut app, grid_tools::tyre_audio::Bank::load(root).unwrap(), mix);
@@ -2007,7 +2011,8 @@ fn race_start_mix(root: &Path, route: &Route, stem: &str) -> Vec<String> {
     app.update();
     fn decoder<T: Asset + Decodable>(app: &mut App) -> T::Decoder {
         let world = app.world_mut();
-        let handle = world.query::<&AudioPlayer<T>>().single(world).unwrap().0.clone();
+        // The collision sounds have two voices: the last one is the player's own hits.
+        let handle = world.query::<&AudioPlayer<T>>().iter(world).last().unwrap().0.clone();
         world.resource::<Assets<T>>().get(&handle).unwrap().decoder()
     }
     let mut engine = decoder::<engine_sound::EngineSource>(&mut app);

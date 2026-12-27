@@ -308,7 +308,7 @@ fn borrows_texture_base_and_builds_standard_dds_header() {
 }
 
 #[test]
-fn preserves_nonfinite_normals_without_accepting_nonfinite_positions() {
+fn preserves_nonfinite_normals_and_drops_triangles_with_nonfinite_positions() {
     let mut bytes = fixture();
     let tree = pssg::read_tree(&bytes).unwrap();
     let node = (0..tree.nodes.len())
@@ -320,6 +320,10 @@ fn preserves_nonfinite_normals_without_accepting_nonfinite_positions() {
     let meshes = mesh::read_meshes(&tree).unwrap();
     assert_eq!(meshes[0].nonfinite_normals, 1);
     assert!(meshes[0].normals[0][0].is_nan());
+    // The fixture's only triangle uses the vertex: nothing is left to draw.
+    bytes[offset..offset + 4].copy_from_slice(&f32::NAN.to_be_bytes());
+    let tree = pssg::read_tree(&bytes).unwrap();
+    assert!(mesh::read_meshes(&tree).is_err());
 }
 
 #[test]

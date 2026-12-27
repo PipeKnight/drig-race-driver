@@ -13,7 +13,7 @@
 #ifdef SKINNED
 #import bevy_pbr::skinning
 #endif
-#import bevy_render::color_operations::srgb_to_linear
+#import bevy_render::color_operations::{linear_to_srgb, srgb_to_linear}
 
 struct FinishLight {
     sun: vec4f,
@@ -38,9 +38,11 @@ struct Inputs {
 @group(#{MATERIAL_BIND_GROUP}) @binding(105) var specular_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(106) var tint_mask: texture_2d<f32>;
 #ifdef GRID_CHARACTER_HEAD
-// character_head_rd4.fx: EdgePaleColour, EdgeDarkColour, TSubSurfaceFallofMap.
+// character_head_rd4.fx: EdgePaleColour, EdgeDarkColour, TSubSurfaceFallofMap,
+// TEnvironmentMap. w of the first colour: 1 with a cube.
 @group(#{MATERIAL_BIND_GROUP}) @binding(110) var<uniform> edges: array<vec4f, 2>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(111) var falloff_map: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(112) var cube_map: texture_cube<f32>;
 #endif
 
 #ifdef GRID_DAY_SHADOW_MASK
@@ -148,8 +150,11 @@ fn fragment(in: BodyVertex) -> @location(0) vec4f {
     var lit = diffuse.rgb * tint * (direct + fill) + glint;
 #ifdef GRID_CHARACTER_HEAD
     // fp_new_head: where the gloss map's green marks skin, light scattered at
-    // the edges and three highlight lobes replace the single one. Its cube
-    // reflection (gloss red x blue) is not drawn.
+    // the edges and three highlight lobes replace the single one.
+    let mirrored = reflect(normalize(ray), normal);
+    let reflected = linear_to_srgb(textureSample(cube_map, body_sampler, vec3f(mirrored.xy, -mirrored.z)).rgb)
+        * (0.8 * gloss.r * gloss.b * edges[0].w);
+    lit += reflected;
     let facing = abs(dot(normal, normalize(ray)));
     let falloff = textureSample(falloff_map, body_sampler, vec2f(1.0 - facing, 0.75)).r;
     if gloss.g > 0.0 {
@@ -158,7 +163,7 @@ fn fragment(in: BodyVertex) -> @location(0) vec4f {
             * falloff * (0.2 + 0.8 * visible) * gloss.g;
         let along = saturate(dot(reflect(normalize(ray), normal), sun));
         let lobes = 0.015 * pow(along, 2.0) + 0.5 * pow(along, 5.0) + 0.15 * pow(along, 32.0);
-        lit = diffuse.rgb * tint * (direct + fill) + scattered + 1.6 * specular * body.light.sun.rgb * lobes;
+        lit = diffuse.rgb * tint * (direct + fill) + reflected + scattered + 1.6 * specular * body.light.sun.rgb * lobes;
     }
 #endif
     let code = mix(lit, body.fog.rgb, fog);

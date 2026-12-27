@@ -184,6 +184,7 @@ pub(crate) fn append_car(
     let mut low = low_lod(root, model, anchor, &prefix, &car.bindings);
     low.high_frames = metadata.frames;
     low.exhausts = metadata.exhausts.into_iter().map(|(part, matrix)| (part, anchor * matrix)).collect();
+    low.smoke_nodes = metadata.smoke_nodes.into_iter().map(|(name, matrix)| (name, anchor * matrix)).collect();
     let mut authored = metadata.bounds;
     low.high_ao_bounds = authored.ao;
     if let Some(association) = &low.lamp_association { association.report(); }
@@ -299,16 +300,8 @@ pub(crate) fn low_lod(
                 );
             }
             mesh.insert_indices(Indices::U16(draw.indices.clone()));
-            let normals = if source.normals.is_empty() {
-                vec![]
-            } else {
-                source.normals[draw.vertices.clone()].to_vec()
-            };
-            if normals.is_empty() || normals.iter().any(|n| n.iter().any(|v| !v.is_finite())) {
-                mesh.compute_smooth_normals();
-            } else {
-                mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-            }
+            let normals = source.normals.get(draw.vertices.clone()).unwrap_or_default();
+            crate::vertex_basis::insert_normals(&mut mesh, normals);
             if let Some(controls) = car_materials::shader_controls(source, draw.vertices.clone()) {
                 mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, controls);
             }
@@ -366,7 +359,7 @@ pub(crate) fn low_lod(
 /// (docs/MODS.md section 5), so the opponents' field stays the original's.
 pub(crate) fn livery_count(root: &Path, model: &CarModel) -> usize {
     (0..100)
-        .take_while(|&i| root.join(model.livery(i)).is_file())
+        .take_while(|&i| grid_tools::extra_content::ships_livery(model.stem(), &root.join(model.livery(i))))
         .count()
 }
 
@@ -398,7 +391,7 @@ pub(crate) fn choose_player_livery(root: &Path, model: &CarModel, wanted: usize)
         println!("player_livery wanted={wanted:02} car={} missing; using 00", model.stem());
         return 0;
     }
-    let source = grid_formats::game_fs::extra_liveries(model.stem())
+    let source = grid_tools::extra_content::mod_liveries(model.stem())
         .into_iter()
         .find(|(n, _)| *n == wanted)
         .map_or_else(|| "install".to_owned(), |(_, m)| format!("mod:{m}"));
@@ -451,7 +444,10 @@ impl LiveryOrigin {
         high: &BTreeMap<String, Vec<u8>>,
     ) -> Option<Self> {
         let path = root.join(model.livery(index));
-        if !path.is_file() || grid_formats::game_fs::overlay().is_some_and(|mods| mods.lookup(&path).is_some()) {
+        let modded = grid_formats::game_fs::overlay().is_some_and(|mods| mods.lookup(&path).is_some());
+        if !grid_tools::extra_content::ships_livery(model.stem(), &path)
+            || modded && !grid_tools::extra_content::is_pack_car(model.stem())
+        {
             return None;
         }
         let prefix = namespace.map(model_prefix).unwrap_or_default();

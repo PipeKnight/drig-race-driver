@@ -127,6 +127,16 @@ fn visibility(in: SurfaceVertex, normal: vec3f) -> f32 {
 @fragment
 fn fragment(in: SurfaceVertex) -> @location(0) vec4f {
     let diffuse = textureSample(diffuse_map, surface_sampler, in.uv);
+#ifdef GRID_COCKPIT_NET
+    // interior_netting.fx: alpha test > 0.1, the sun from either side.
+    if diffuse.a <= 0.1 {
+        discard;
+    }
+    let net_normal = normalize(in.normal);
+    let net_light = min(visibility(in, net_normal), shell_visibility(in.world_position, in.position.xy))
+        * abs(dot(net_normal, light.sun_direction.xyz));
+    return vec4f(srgb_to_linear(saturate(diffuse.rgb * (light.ambient.rgb + net_light))), 1.0);
+#else
 #ifdef GRID_BAR_DISPLAY
     // Compare the filtered mask, then select both layers at the same UV.
     // The light maps can be a different resolution from the face.
@@ -183,4 +193,5 @@ fn fragment(in: SurfaceVertex) -> @location(0) vec4f {
 #endif
 #endif
     return vec4f(srgb_to_linear(saturate(colour)), diffuse.a);
+#endif
 }

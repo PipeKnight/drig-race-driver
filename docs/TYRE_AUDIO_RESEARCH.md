@@ -119,7 +119,7 @@ sets `W+40 = body+1990+i*150` (the physical wheel record, order RL, RR, FL, FR),
 | +168 | 1 - |cos β| from scrub/skid routine (β below) |
 | +16C | kickup weight: reset 1.0 each frame, += 20·peel² |
 | +17C | wheel+40 (suspension displacement) change since last frame (player only) |
-| +1A0 | sound position (player: car-relative rotated anchor; AI: world — *inferred from structure*) |
+| +1A0 | sound position (player: car-relative rotated anchor; AI: world), used by every voice (verified in 456640 and its callees, AUDIO_RESEARCH §62) |
 
 Per frame `457BE0` (car audio update) computes speed from the linked linear
 velocity and calls `456640(dt, &velocity, &pose)`:

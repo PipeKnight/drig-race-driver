@@ -599,6 +599,8 @@ impl Source {
         Ok(VertexBuffers { positions, normals })
     }
 }
+mod head;
+pub(crate) use head::{Head, Look};
 #[cfg(test)]
 mod flag_attachment;
 

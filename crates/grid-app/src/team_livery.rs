@@ -221,7 +221,7 @@ pub fn load(root: &Path, model: &CarModel, prefix: &str, design: &Design) -> Res
 /// Whether `model` ships a `livery_user` package (the `*_user` rows of
 /// `vehicle_livery`).
 pub fn available(root: &Path, model: &CarModel) -> bool {
-    grid_tools::install::resolve_case(root, &package(model)).is_file()
+    grid_formats::game_fs::is_file(grid_tools::install::resolve_case(root, &package(model)))
 }
 
 /// Puts `design` on the player (`car.textures`) and on opponent `teammate`

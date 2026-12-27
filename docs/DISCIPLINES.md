@@ -156,8 +156,7 @@ far); our cars the Chevrolet Lacetti (FWD) and BMW 320si (RWD).
 - Driver offers [D]: objectives position, beat team, finish without damage, `time_trial`,
   `top_speed` (speed test) with their own stats screens.
 - Engine: a career head-to-head opens on the staged pair (§7, F1766) and ends with the
-  engineer's head-to-head line. The original's own results scene is not ported (row
-  631).
+  engineer's head-to-head line, then its own results scene (below).
 
 ## 2. Drift scoring [V]
 
@@ -898,6 +897,19 @@ pre-results scene, or on the grid) was not traced.
     info glyphs (0x599650 before, 0x599820 after); `end` arms the pre-fade hold before the race
     and starts `drift_results_loop_0` after it; `loop_end` flips +0x180 and starts the other
     loop, so the two results loops alternate until the scene leaves.
+  - Head-to-head [D 0x599A30, V recorded 27 December 2026]: `head_to_head_results_sequence` with the
+    same clips on the pair's grid, the two cars that raced and their names and teams. Nothing counts
+    up: after 1 s both race times stand there, `--:--.--` for a driver without one; 3 s later
+    `drift_results_winner` and `drift_results_loser`, or `net_lobby_status_retired` for a loser who is out,
+    and 4 s after that the scene leaves. A drift one shows points
+    instead [I: the function's discipline 3 branch]. Every staged scene comes after the statistics
+    and leads to the replay; a head-to-head's replay ends the race without a results board
+    (`c_post_post_replay_current_event_type_decision`), a Drift GP's opens the scoreboard. A driver who
+    retires from the pause menu gets the ordinary results. Port: `Kind::HeadToHead` in
+    `post_race/drift_scene.rs`, for the career's head-to-heads. A Midnight Touge links to the same
+    scene and also ends after its replay (`c_post_post_touge_stats_decision` and the round decision's
+    `midnight` link [D]; not recorded); the career does the same, Race Day still shows its table
+    (row 882).
   - Results timing [D 0x59D220, 0x599A30]. After `pre_score_count_delay` (1 s) the player's
     drift score and the rival's count up on the panels `C.pre_race_info_1.left` /
     `C.pre_race_info_2.right` over `points_countup_time` (5 s, at the larger score's rate); 1.2 s

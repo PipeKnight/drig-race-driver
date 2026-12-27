@@ -81,15 +81,18 @@ fn seed_colour(p: vec2i) -> vec4f {
 }
 
 #ifdef GRID_LAMP_SEED_SAMPLES
+// The seed also clears the coverage mask inside its transfer area, so the
+// span targets need no full-target clear (issue 102, desktop F1877).
 struct CoverSampleSeed {
     @location(0) rgba: vec4f,
+    @location(1) touched: f32,
     @builtin(frag_depth) depth: f32,
 }
 
 @fragment
 fn seed_samples(@builtin(position) position: vec4f) -> CoverSampleSeed {
     let p = vec2i(position.xy);
-    return CoverSampleSeed(seed_colour(p), textureLoad(seed_depth, p, 0));
+    return CoverSampleSeed(seed_colour(p), 0.0, textureLoad(seed_depth, p, 0));
 }
 
 #ifdef GRID_LAMP_OPAQUE_BACKING
@@ -109,17 +112,23 @@ fn seed_opaque_backing(@builtin(position) position: vec4f,
         textureLoad(lens_writes, p, 0).r == 0.0 &&
         all(current.rgb == textureLoad(reference_colour, p, 0).rgb) {
         let value = textureLoad(backing_colour, p, i32(lane));
-        return CoverSampleSeed(vec4f(working_to_code(value.rgb), saturate(current.a)),
+        return CoverSampleSeed(vec4f(working_to_code(value.rgb), saturate(current.a)), 0.0,
                                select(z0, z1, lane == 1u));
     }
-    return CoverSampleSeed(seed_colour(p), depth);
+    return CoverSampleSeed(seed_colour(p), 0.0, depth);
 }
 #endif
 #else
-// Reads working main colour. Output goes to RGB10A2 with no blending.
+// Reads working main colour. Output goes to RGB10A2 with no blending; the
+// coverage mask is cleared inside the transfer area.
+struct CoverSeed {
+    @location(0) rgba: vec4f,
+    @location(1) touched: f32,
+}
+
 @fragment
-fn seed(@builtin(position) position: vec4f) -> @location(0) vec4f {
-    return seed_colour(vec2i(position.xy));
+fn seed(@builtin(position) position: vec4f) -> CoverSeed {
+    return CoverSeed(seed_colour(vec2i(position.xy)), 0.0);
 }
 
 // Reads RGB10A2 and its R8 activity mask. Output replaces touched main pixels.

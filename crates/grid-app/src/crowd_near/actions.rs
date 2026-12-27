@@ -1,6 +1,6 @@
 //! Regular spectator action slots. The shown clock, not the set of
 //! visible meshes, determines who shares a clip (including after a seek).
-use super::{Baked, PoseSource, crowd_selected_clip, sample_clip_frame};
+use super::{Baked, Look, PoseSource, crowd_selected_clip, sample_clip_frame};
 use crate::{crowd_billboards::appearance::draw, mesh_stream::MeshStream};
 use bevy::prelude::*;
 use std::{collections::BTreeMap, sync::Arc};
@@ -302,7 +302,7 @@ impl Schedule {
 
 pub(super) struct Slot {
     mesh: Handle<Mesh>,
-    shown: Option<Choice>,
+    shown: Option<(Choice, Option<Look>)>,
 }
 
 impl Baked {
@@ -311,8 +311,8 @@ impl Baked {
         Some(super::interpolate(&take.palettes, choice.phase))
     }
 
-    pub(super) fn action_frame(&self, choice: Choice) -> Option<super::VertexBuffers> {
-        self.rig.as_ref()?.deform_palette(&self.action_palette(choice)?).ok()
+    pub(super) fn action_frame(&self, choice: Choice, look: Option<Look>) -> Option<super::VertexBuffers> {
+        self.rig.as_ref()?.deform_palette(&self.looking(self.action_palette(choice)?, look)).ok()
     }
 
     pub(super) fn same_actions(&self, other: &Self) -> bool {
@@ -377,23 +377,23 @@ impl super::PoseMeshes {
     pub(in crate::crowd_billboards) fn action_pose(
         &mut self,
         body: &Baked,
-        choice: Choice,
+        (choice, look): (Choice, Option<Look>),
         meshes: &mut Assets<Mesh>,
         stream: Option<&MeshStream>,
     ) -> Option<Handle<Mesh>> {
         let slot = self.actions.get_mut(choice.lane)?;
-        if slot.shown != Some(choice) {
-            let key = super::PoseKey::Action(choice);
-            self.ready.publish(meshes, &slot.mesh, key, stream, || body.action_frame(choice))?;
-            slot.shown = Some(choice);
+        if slot.shown != Some((choice, look)) {
+            let key = super::PoseKey::Action(choice, look);
+            self.ready.publish(meshes, &slot.mesh, key, stream, || body.action_frame(choice, look))?;
+            slot.shown = Some((choice, look));
         }
         Some(slot.mesh.clone())
     }
 
     /// The mesh `action_pose` would write; `None` when it shows `choice`.
-    pub(super) fn action_mesh(&self, choice: Choice) -> Option<AssetId<Mesh>> {
+    pub(super) fn action_mesh(&self, choice: Choice, look: Option<Look>) -> Option<AssetId<Mesh>> {
         let slot = self.actions.get(choice.lane)?;
-        (slot.shown != Some(choice)).then(|| slot.mesh.id())
+        (slot.shown != Some((choice, look))).then(|| slot.mesh.id())
     }
 }
 

@@ -741,10 +741,7 @@ impl MapView {
     /// [`Self::from_database`] from the installation at `root`, else the
     /// built-in values.
     pub fn load(root: &std::path::Path, route: &str) -> Self {
-        grid_formats::game_fs::read(root.join("database/schema.bin"))
-            .and_then(|s| grid_formats::game_fs::read(root.join("database/database.bin")).map(|d| (s, d)))
-            .ok()
-            .and_then(|(s, d)| grid_formats::database::read(&s, &d).ok())
+        grid_tools::read_database(root).ok()
             .and_then(|db| Self::from_database(&db, route))
             .unwrap_or_default()
     }
@@ -764,10 +761,11 @@ impl MapView {
 }
 
 /// A map-plane point (world x, z at height 0) seen by the minimap camera:
-/// view-space position, or `None` behind the near plane.
+/// view-space position, or `None` before the near or behind the far plane (a
+/// wreck taken off the track stands far away).
 fn map_view_point(view: Mat4, p: [f32; 3]) -> Option<Vec3> {
     let v = view.transform_point3(Vec3::new(p[0], 0., p[2]));
-    (v.z <= -MAP_NEAR).then_some(v)
+    (-MAP_FAR..=-MAP_NEAR).contains(&v.z).then_some(v)
 }
 
 /// A view-space point on the minimap target, in the mask's local space: the
@@ -778,9 +776,10 @@ fn map_target(projection: Mat4, v: Vec3, centre: Vec2, radius: f32) -> Vec2 {
 }
 
 /// Sutherland-Hodgman: the part of `poly` on the side of `inside`, with
-/// `cut` giving the crossing point of an edge.
-fn clip_polygon<T: Copy>(poly: &[T], inside: impl Fn(T) -> bool, cut: impl Fn(T, T) -> T) -> Vec<T> {
-    let mut out = Vec::with_capacity(poly.len() + 2);
+/// `cut` giving the crossing point of an edge. It replaces `out`, so that a
+/// caller that clips thousands of triangles a frame keeps two buffers.
+fn clip_polygon<T: Copy>(poly: &[T], out: &mut Vec<T>, inside: impl Fn(T) -> bool, cut: impl Fn(T, T) -> T) {
+    out.clear();
     for i in 0..poly.len() {
         let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
         match (inside(a), inside(b)) {
@@ -790,7 +789,6 @@ fn clip_polygon<T: Copy>(poly: &[T], inside: impl Fn(T) -> bool, cut: impl Fn(T,
             (false, false) => {}
         }
     }
-    out
 }
 
 /// The track ribbon the minimap camera sees, in the mask's local space and
@@ -828,6 +826,8 @@ fn map_ribbon(
     // Inside every side of the ring polygon: no cut needed.
     let safe = radius * (std::f32::consts::PI / RING_SIDES as f32).cos();
     let segments = if open { n - 1 } else { n };
+    let mut near: Vec<Vec3> = Vec::with_capacity(8);
+    let (mut poly, mut cut): (Vec<Vec2>, Vec<Vec2>) = (Vec::with_capacity(16), Vec::with_capacity(16));
     for i in 0..segments {
         let j = (i + 1) % n;
         let [l0, r0] = sides[i];
@@ -836,8 +836,9 @@ fn map_ribbon(
             if tri.iter().all(|v| v.z > -MAP_NEAR) {
                 continue;
             }
-            let near = clip_polygon(&tri, |v| v.z <= -MAP_NEAR, |a, b| a.lerp(b, (-MAP_NEAR - a.z) / (b.z - a.z)));
-            let mut poly: Vec<Vec2> = near.iter().map(|v| map_target(projection, *v, centre, radius)).collect();
+            clip_polygon(&tri, &mut near, |v| v.z <= -MAP_NEAR, |a, b| a.lerp(b, (-MAP_NEAR - a.z) / (b.z - a.z)));
+            poly.clear();
+            poly.extend(near.iter().map(|v| map_target(projection, *v, centre, radius)));
             let lo = poly.iter().fold(Vec2::INFINITY, |a, p| a.min(*p));
             let hi = poly.iter().fold(Vec2::NEG_INFINITY, |a, p| a.max(*p));
             if hi.x < centre.x - radius || lo.x > centre.x + radius || hi.y < centre.y - radius || lo.y > centre.y + radius {
@@ -848,7 +849,8 @@ fn map_ribbon(
                     let (a, b) = (ring[k], ring[(k + 1) % RING_SIDES]);
                     let edge = b - a;
                     let side = |p: Vec2| edge.perp_dot(p - a);
-                    poly = clip_polygon(&poly, |p| side(p) >= 0., |p, q| p.lerp(q, side(p) / (side(p) - side(q))));
+                    clip_polygon(&poly, &mut cut, |p| side(p) >= 0., |p, q| p.lerp(q, side(p) / (side(p) - side(q))));
+                    std::mem::swap(&mut poly, &mut cut);
                     if poly.len() < 3 {
                         break;
                     }
@@ -1134,6 +1136,7 @@ mod tests {
         // view's centre, -tan(2.73)/tan(30) of the half-height.
         let car = at([0., 0., 0.]).unwrap();
         assert!(car.x.abs() < 1e-5 && (car.y + 0.083).abs() < 0.005, "{car}");
+        assert!(at([0., 0., 50_000.]).is_none(), "a wreck off the track is not on the map");
         // The route ahead goes up the map, the car's right (Bevy: -X for a
         // +Z heading) to the right; the eye's elevation is ignored.
         assert!(at([0., 0., 150.]).unwrap().y > 0.3);

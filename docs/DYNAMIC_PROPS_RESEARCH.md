@@ -305,8 +305,10 @@ and added subentities and constraint count), `grid_tools::dynamic_props`
   and AE2FA0's cylinder handlers (F549, BOX_CONTACTS.md "Cylinder pairs and piece mass");
   box against box through an authored separating-axis generator (face axes of both hulls;
   the triangle-soup pair query lost stacked pieces once they overlapped beyond the
-  margin). Authored budgets: 8
-  track and 4 pair contacts per piece, pool +12 slots per piece up to 256. [I]
+  margin). A piece keeps up to 20 contacts
+  per pair, car and track source, as the original (`PIECE_CONTACTS`; 4 and 8, authored,
+  until [F1883](../log/F1883.md)); the pool starts with
+  12 slots per piece and grows.
 - **Single car.** `vehicle_world` now admits further dynamic bodies after the car
   (shapes after the statics, deformation registration slot None, body events skip
   piece-only contacts); with no pieces every guard is as before.

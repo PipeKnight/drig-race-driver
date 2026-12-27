@@ -167,6 +167,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let tb = textureSampleBias(normals, normals_sampler, next_view(in.uv), view.mip_bias + ATLAS_BIAS).xyz * 2.0 - 1.0;
     let t = mix(ta, tb, view_weight(in));
     let n = normalize(R * t.x + vec3(0.0, 1.0, 0.0) * t.y + A * t.z);
+#ifdef GRID_CARD_ONE_LIGHTING
+    // One call of Bevy's lighting for both cases (issue 102): the code, and so
+    // the registers, of the whole lighting function exist once in the shader.
+    let L = lights.directional_lights[sun].direction_to_light;
+    let N = normalize(n + L * lighting.x);
+    if brightest > 0.0 {
+        pbr.N = N;
+        pbr.world_normal = N;
+        pbr.material.reflectance = vec3(0.0);
+    }
+    var out: FragmentOutput;
+    out.color = apply_pbr_lighting(pbr);
+    if brightest > 0.0 {
+#else
     if brightest > 0.0 {
         let L = lights.directional_lights[sun].direction_to_light;
         let N = normalize(n + L * lighting.x);
@@ -175,6 +189,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr.material.reflectance = vec3(0.0);
         var out: FragmentOutput;
         out.color = apply_pbr_lighting(pbr);
+#endif
         // sat(N.L + density) in place of Bevy's sat(N.L), for the sun.
         let ndotl = dot(N, L);
         let lift = saturate(ndotl + lighting.y) - saturate(ndotl);
@@ -192,11 +207,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let added = pbr.material.base_color.rgb / 3.14159265 * lights.directional_lights[sun].color.rgb
             * lift * shadow * view.exposure;
         out.color = vec4(out.color.rgb + added, out.color.a);
+#ifndef GRID_CARD_ONE_LIGHTING
         out.color = main_pass_post_lighting_processing(pbr, out.color);
         return out;
+#endif
     }
+#ifndef GRID_CARD_ONE_LIGHTING
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr);
+#endif
     out.color = main_pass_post_lighting_processing(pbr, out.color);
     return out;
 }

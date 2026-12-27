@@ -53,7 +53,7 @@ pixels, checked by tests or identity runs, never by eye alone.
 | Bevy `trace_chrome` | Bevy 0.19.1, tracing-chrome 0.7.2, tracing 0.1.44, tracing-subscriber 0.3.23 | Per-system spans. grid-app feature `trace` (off by default). |
 | `tools/chrome_trace_summary.py` (new) | this commit, bundled Python 3.12.14 | Streams a trace (1.5 GB for 33 s) and reports busy time per thread and the largest spans per frame. |
 | `GRID_CPU_CLUSTERING=1` (new, F380) | grid-app | Bevy's CPU light clustering (the Android path) instead of GPU clustering; rendering only. |
-| `GRID_ASSET_COUNTS=1` (new, F482) | grid-app | Every 600 frames: spawned entities and Mesh/StandardMaterial/Image counts of the main world; entities, prepared meshes and images of the render world; wgpu's live buffers, textures, views, bind groups, samplers and pipelines and its GPU allocator total. Flat counts with a growing process rule out assets, entities and GPU objects (see "Memory growth"). |
+| `GRID_ASSET_COUNTS=1` (new, F482) | grid-app | Every 600 frames: spawned entities and Mesh/StandardMaterial/Image counts of the main world; entities, prepared meshes and images of the render world; wgpu's live buffers, textures, views, bind groups, samplers and pipelines and its GPU allocator total; the mesh streaming's tables and staging buffer (`stream_tables`). Flat counts with a growing process rule out assets, entities and GPU objects (see "Memory growth"). |
 | `tools/sample_profile.py` | F305 | User-mode stack sampler, for the headless race. With Bevy's ~30 threads it samples each thread too rarely to time systems, so the app was timed with the two tools above. |
 
 Commands (private paths as in docs/SOAK_TESTING.md):
@@ -2465,7 +2465,19 @@ keeps Bevy's `check_visibility_cpu_culling` and `check_visibility_ranges`.
   it: a point or spot light with a shadow map, `GRID_SUN_LISTS=0` or `GRID_SHADOW_TRACE=1`.
 - The frustum test gives Bevy's result (sphere, then box; near plane, no far plane) with one centre per box.
 - The test `one_pass_equals_bevys_systems` compares both paths in 100 random scenes.
+- Both this pass and the one for the sun go through the tables in blocks of rows (`columns.rs` `each_block`, F1929); a hidden
+  object costs a look at its flag. 23-35 % fewer main-thread instructions for the cameras, about 30 % for the sun.
 - With the phone preset at Donington: 6.5-6.7 % of the main thread's instructions instead of 9.7-9.8 %.
+
+### Moved objects by whole columns (F1918)
+
+`crates/grid-app/src/moved_things.rs` replaces Bevy's `mark_dirty_trees` and `sync_simple_transforms` in `PostUpdate`.
+`GRID_MOVED_THINGS=0` keeps them.
+
+- The change ticks of `Transform`, `GlobalTransform` (added) and `ChildOf` lie side by side in the tables. One pass compares
+  them (`columns.rs`) and lists what moved; only that is visited. About 2,000 of 22,000 objects move in a frame.
+- The test `things_move_as_with_bevys_systems` compares places and change marks with Bevy's systems over 200 random frames.
+- With the phone preset at Donington: 0.8 M instructions a frame instead of 2.0 M, with Bevy's `propagate_parent_transforms`.
 
 ### Flat cameras (F1857)
 
@@ -2476,6 +2488,21 @@ class is `Mesh3d` out of its list. `GRID_FLAT_VIEWS=1` fills both as Bevy does.
 - An entity that only a flat camera would see is no longer marked visible, so systems that follow `ViewVisibility` skip it.
 - A camera that draws `Mesh3d` entities needs `Camera3d`.
 - With the phone preset and 12 cars: 4-15 % fewer instructions a frame on the main thread (Donington, Milan, Shibuya).
+
+### Packing changed vertices (F1865)
+
+`mesh_stream::pack_attributes` turns the changed part of a mesh into vertex buffer bytes: rippling scenery, moving cloth, car
+batches, trees and dents. It writes one attribute at a time with a copy of fixed size (4, 8, 12 or 16 bytes) in blocks of 256
+vertices. A copy of variable size was a function call per vertex and attribute. The bytes are Bevy's (test
+`packed_spans_match_bevy_packing`).
+
+### Material checks (F1874)
+
+Bevy's `check_entities_needing_specialization` runs per material type and finds the entities whose mesh or material changed.
+Patched in `third_party/bevy_pbr/src/material.rs`, `GRID_SPEC_CHECK=0` restores Bevy's way:
+
+- The mesh of every entity is looked up only in frames with an added mesh. The components of modified meshes are already marked.
+- The same walk marks the meshes of changed materials. Bevy walks all entities a second time for that.
 
 ### Car parts per frame (F1851)
 
@@ -2604,8 +2631,12 @@ verifies both the Automatic smoke path and actual shadow profiling on Vulkan.
 
 The start line `frame_split version=1 backend=... adapter=... timestamp_query=...
 inside_encoders=... inside_passes=... gpu_markers=on|off reason=...` names what the adapter
-supports. A marker is an empty compute pass with a beginning timestamp, so it needs only
-`TIMESTAMP_QUERY`, which Metal on Apple GPUs has; the shadow cascades use the render pass
+supports. A marker is a timestamp written straight into the open command buffer
+(`direct_markers=true`, needs `TIMESTAMP_QUERY_INSIDE_ENCODERS`). An adapter without that feature,
+and `GRID_FRAME_GPU=pass` for comparisons, gets the older way: an empty compute pass with a beginning
+timestamp, which needs only `TIMESTAMP_QUERY`. wgpu gives every compute pass a command buffer of its
+own, and with those markers NVIDIA's Windows driver held single submits for 15 to 70 ms in half of the
+runs (row 736, [F1866](../log/F1866.md)). The shadow cascades use the render pass
 descriptor's timestamps. Without the feature the line says `gpu_markers=off reason=...` and
 `frame_stats` says `gpu=off`; the CPU split is unchanged. `GRID_FRAME_GPU=0` turns the
 markers off. They run only while the counter is shown (`gpu=hidden` otherwise).
@@ -2619,7 +2650,7 @@ both: no timestamps inside passes, and on macOS no marker after the last pass of
 ### Cost
 
 The CPU split reads `Instant::now()` about 20 times per frame and takes an uncontended mutex
-per point. While the counter is shown, the markers add one empty compute pass per marker
+per point. While the counter is shown, the markers add one timestamp each
 (two per frame, four or five per 3D view, three per display view), the cascades' pass
 timestamps, and one query resolve with a readback of at most 2 KiB per frame (a ring of three).
 
@@ -2664,6 +2695,11 @@ frame times with half-millisecond buckets from 5 to 20 ms and edges at 0, 25, 33
 `tools/frame_split_smoke.ps1` sums the histograms over the driving windows and prints the 1 %
 low (the bucket that holds the slowest 1 % of frames), the share of slow frames, the slowest
 window's split and whether the machine was idle at the start and the end.
+Since F1876 only windows in which the race runs count (`sim_ticks_per_s` at least 30). Before,
+the script skipped two windows, while the loading cover lasts 4 to 17, and behind it the render
+thread pauses 20 ms a frame for the pipeline compiles: 1 % lows of 18 to 25 FPS in older results
+are mostly such frames. Mean FPS was up to 16 % too low, in a few runs 1 to 3 % too high, so compare old and
+new results only after `-CheckOnly` on the old logs.
 
 ### A/B on Windows (RTX 4070, i7-12700, Vulkan, 1280x800 window, Fifo at 165 Hz)
 
@@ -6253,6 +6289,10 @@ Developer release builds carry no system names (player builds do since row 514).
 same settings and environment (`GRID_PERF_TIMING` adds systems), prints
 `main_system_name <schedule>/#<index> <path>` and exits.
 
+Taking a system out of a schedule builds it, and the timer reaches only systems of a schedule that is not built yet. So such code
+goes through `main_systems::remove_systems`, which waits for the timer. Before F1865 the timer
+missed about 200 systems of `PostUpdate` unless `GRID_CAMERA_LISTS=0` and `GRID_SUN_LISTS=0` were set.
+
 `GRID_RENDER_SYSTEMS=<frames>` (`main_systems/render.rs`, also off by default) does the same for the render
 world's `Render` schedule and prints a timeline instead of a ranking:
 - `render_systems window=N frames= systems=`, then
@@ -6945,6 +6985,9 @@ of the current build (`names-*.txt` regenerated at d7476643a):
   part's `OrnamentLevel`, `Visibility`, `RenderLayers` or `VisibilityRange`.
   `GRID_ORNAMENT_SKIP=0` writes every part as before; `check` writes every part and prints
   `ornament_skip_check frames= quiet_parts= wrong=`, the parts a skip would have left wrong.
+- An instance keeps its level until the camera has moved as far as the nearest distance at which
+  the level could change ([F1947](../log/F1947.md), `Reach`); `GRID_ORNAMENT_SKIP=0` measures each one in
+  every frame, `check` counts any that a skip would have left wrong. 35-47 % fewer instructions in `select`.
 - Identity: `a_quiet_part_follows_changes_from_other_systems`; in game, `wrong=0` over 32.8M
   quiet parts (Milan) and 50.9M (Le Mans).
 
@@ -6985,8 +7028,8 @@ Mean ms per frame, or per update for the dents:
 - Crowd (F1663): each moving cell packs its cards into its own buffer on the compute pool, the
   main thread streams them in cell order. `GRID_CROWD_CARD_WRITE=batch` is the old path, `check`
   compares the bytes (`different=0` over 852,000 cells).
-- Ornaments (F1662): `select` visits the parts in parallel (`GRID_ORNAMENT_PARTS=serial` is the old
-  loop) and `shadow_proxies` skips quiet parts by a flag per entity index
+- Ornaments (F1662): `select` visited the parts in parallel (since 26 December it compares change
+  ticks a table column at a time instead; `GRID_ORNAMENT_PARTS=serial` still asks each part) and `shadow_proxies` skips quiet parts by a flag per entity index
   (`GRID_ORNAMENT_PROXY_SKIP=0` / `check`, `unmarked=0`). `GRID_ORNAMENT_SECTIONS=1` prints the
   loop times. The instance loop stays serial: two rewrites of it were slower.
 - Player dents (F1664): the opponents' in-place path (F1581), switch `GRID_DENT_IN_PLACE=0`.

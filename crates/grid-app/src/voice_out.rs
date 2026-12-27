@@ -122,6 +122,10 @@ impl Speakers {
 pub(crate) fn layout() -> Layout {
     if HRTF.load(Ordering::Relaxed) { Layout::Binaural } else { output_layout() }
 }
+/// The headphone mode plays.
+pub(crate) fn headphones() -> bool {
+    HRTF.load(Ordering::Relaxed)
+}
 /// The device's layout the mix is played in: [`layout`], or stereo in the headphone mode.
 pub(crate) fn output_layout() -> Layout {
     Layout::from_channels(u16::from(CHANNELS.load(Ordering::Relaxed)))
@@ -369,7 +373,7 @@ struct Dc {
     frames: u32,
 }
 static VOICE_IDS: AtomicU32 = AtomicU32::new(0);
-/// `Stereo<grid_app::engine_sound::Decoder>` and the like: the module names the voice.
+/// `grid_app::engine_sound::Decoder` and the like: the module names the voice.
 fn short_label(label: &'static str) -> &'static str {
     if label.contains("::") { label.trim_end_matches('>').rsplit("::").nth(1).unwrap_or(label) } else { label }
 }

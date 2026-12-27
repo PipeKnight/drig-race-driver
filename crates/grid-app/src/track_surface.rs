@@ -262,7 +262,24 @@ pub(crate) const SOURCE_BINORMAL: MeshVertexAttribute =
 
 /// IDs are package-local; include the material identity when selecting draws.
 #[derive(Component)]
+#[component(immutable, on_insert = mark_focus_part)]
 pub struct SourcePart(pub String);
+
+/// The [`SourcePart`] belongs to the focus car (`car0/`), set with it: a query
+/// finds the car's hundred parts without reading the name of every piece of
+/// the track.
+#[derive(Component)]
+pub struct FocusPart;
+
+fn mark_focus_part(mut world: bevy::ecs::world::DeferredWorld, context: bevy::ecs::lifecycle::HookContext) {
+    let entity = context.entity;
+    let focus = world.get::<SourcePart>(entity).is_some_and(|part| part.0.starts_with("car0/"));
+    if focus {
+        world.commands().entity(entity).insert(FocusPart);
+    } else if world.get::<FocusPart>(entity).is_some() {
+        world.commands().entity(entity).remove::<FocusPart>();
+    }
+}
 
 #[derive(Asset, TypePath, Clone, Debug)]
 pub(crate) struct Surface {
@@ -930,20 +947,15 @@ impl NormalBasis {
         let normal = source.normals.get(vertices.clone())?;
         let linear = Mat3::from_mat4(Mat4::from_cols_array(transform));
         let to_world = |values: &[[f32; 3]]| {
-            if linear == Mat3::IDENTITY {
-                values.to_vec()
-            } else {
-                values.iter().map(|&v| (linear * Vec3::from_array(v)).to_array()).collect()
+            let mut values = crate::vertex_basis::directions(values);
+            if linear != Mat3::IDENTITY {
+                values.iter_mut().for_each(|v| *v = (linear * Vec3::from_array(*v)).to_array());
             }
+            values
         };
         let tangent = to_world(source.tangents.get(vertices.clone())?);
         let binormal = to_world(source.binormals.get(vertices)?);
-        let finite_basis = [normal, &tangent, &binormal]
-            .into_iter()
-            .flatten()
-            .flatten()
-            .all(|component| component.is_finite());
-        (finite_basis && !normal.is_empty()).then_some(Self { tangent, binormal })
+        (!normal.is_empty()).then_some(Self { tangent, binormal })
     }
 
     pub(crate) fn insert(self, mesh: &mut Mesh) {
@@ -1363,6 +1375,21 @@ pub(crate) fn install_reflection(
     Ok(())
 }
 
+/// Issue 102: the road hands its one sun-shadow fetch to Bevy's directional
+/// loop (`GRID_SUN_SHADOW_GIVEN`), which then gives any other shadow-mapped
+/// directional light no shadow on the road. A race has one, the sun
+/// (scene_setup.rs); a second one is logged once.
+fn second_shadowed_light(lights: Query<&DirectionalLight>, mut warned: Local<bool>) {
+    if *warned {
+        return;
+    }
+    let count = lights.iter().filter(|light| light.shadow_maps_enabled).count();
+    if count > 1 {
+        error!("track_surface version=1 event=second_shadowed_light count={count}");
+        *warned = true;
+    }
+}
+
 pub fn install(
     app: &mut App,
     root: &Path,
@@ -1424,13 +1451,44 @@ pub fn install(
             app.insert_resource(InfieldLighting::Fixed(light));
         }
     }
-    let skip_replaced = cfg!(target_os = "macos")
+    // Fully replaced ordinary lighting is skipped on every platform (G465 on
+    // macOS, issue 102 elsewhere); `GRID_ROAD_REPLACED_LIGHT=1` (or the older
+    // `GRID_METAL_ROAD_LIGHT=0`) computes it as the reference.
+    let skip_replaced = !crate::dev::var("GRID_ROAD_REPLACED_LIGHT").is_ok_and(|v| v == "1")
         && !crate::dev::var("GRID_METAL_ROAD_LIGHT").is_ok_and(|v| v == "0");
+    // Without reflective roads no material takes the reflective path: compile
+    // it out (`GRID_ROAD_KEEP_REFLECTIVE=1` keeps it, as the reference).
+    let no_reflective = !reflective_enabled(settings)
+        && !crate::dev::var("GRID_ROAD_KEEP_REFLECTIVE").is_ok_and(|v| v == "1");
     let mut defs = Vec::new();
     if skip_replaced {
         defs.push("GRID_SKIP_REPLACED_ROAD_LIGHT".into());
     }
-    println!("track_surface skip_replaced_light={skip_replaced}");
+    if no_reflective {
+        defs.push("GRID_ROAD_NO_REFLECTIVE".into());
+    }
+    // Issue 102: one sun-shadow fetch per road fragment, handed to Bevy's
+    // directional loop (third_party/README.md). `GRID_ROAD_SHADOW_EACH=1`
+    // fetches it in each of the three places, as before.
+    let shadow_once = !crate::dev::var("GRID_ROAD_SHADOW_EACH").is_ok_and(|v| v == "1");
+    if shadow_once {
+        defs.push("GRID_ROAD_SUN_SHADOW_ONCE".into());
+        defs.push("GRID_SUN_SHADOW_GIVEN".into());
+        app.add_systems(PostUpdate, second_shadowed_light);
+    }
+    // Issue 102 research: `GRID_ROAD_DROP=lowpass,normal,second,macro,skids,
+    // specular,contact,ordinary` compiles those features out of the road shader
+    // to measure their cost and their effect on the picture. Never a default.
+    let drop: Vec<String> = crate::dev::var("GRID_ROAD_DROP")
+        .map(|v| v.split(',').map(|s| s.trim().to_ascii_uppercase()).filter(|s| !s.is_empty()).collect())
+        .unwrap_or_default();
+    for feature in &drop {
+        defs.push(format!("GRID_ROAD_DROP_{feature}").into());
+    }
+    println!(
+        "track_surface skip_replaced_light={skip_replaced} no_reflective={no_reflective} sun_shadow_once={shadow_once} drop={}",
+        drop.join(",").to_ascii_lowercase()
+    );
     app.world_mut().resource_mut::<Assets<Shader>>().insert(
         SHADER.id(),
         Shader::from_wgsl_with_defs(
@@ -1837,6 +1895,19 @@ pub(crate) fn attach(
 mod tests {
     use super::*;
     #[test]
+    fn a_focus_car_part_carries_its_marker() {
+        let mut world = World::new();
+        let car = world.spawn(SourcePart("car0/Car Body Paint".into())).id();
+        let others = ["car1/Car Body Paint", "don_road", "car0"].map(|name| world.spawn(SourcePart(name.into())).id());
+        let marked = |world: &mut World| world.query_filtered::<Entity, With<FocusPart>>().iter(world).collect::<Vec<_>>();
+        assert_eq!(marked(&mut world), [car]);
+        // A part that gets another name follows it, both ways.
+        world.entity_mut(others[1]).insert(SourcePart("car0/Cabin".into()));
+        world.entity_mut(car).insert(SourcePart("don_road".into()));
+        assert_eq!(marked(&mut world), [others[1]]);
+    }
+
+    #[test]
     fn wet_bindings_fit_both_fragment_limits() {
         let mut limits = bevy::render::settings::WgpuLimits {
             max_samplers_per_shader_stage: 16,
@@ -2088,23 +2159,22 @@ mod tests {
 
     #[test]
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
-    fn purchased_infield_normals_resolve_with_source_bases_or_fallback() {
+    fn purchased_infield_normals_keep_their_source_bases() {
         let root = std::path::PathBuf::from(
             std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required"),
         );
-        for (path, draw_id, map, finite_basis) in [
-            ("tracks/europe/le_mans/route_0", "!Wp", "lem_edge_n.tga", true),
+        for (path, draw_id, map) in [
+            ("tracks/europe/le_mans/route_0", "!Wp", "lem_edge_n.tga"),
             (
                 "tracks/usa/washington/route_0",
                 "route/!cK",
                 "was_feature1_n.tga",
-                true,
             ),
+            // This one has invalid vectors in a few vertices.
             (
                 "tracks/usa/washington/route_2",
                 "route/!Q",
                 "was_feature1_n.tga",
-                false,
             ),
         ] {
             let route = Route::new(path).unwrap();
@@ -2115,7 +2185,8 @@ mod tests {
                 Some(map)
             );
             assert_eq!(&source.normal_maps[map][84..88], b"DXT5");
-            assert_eq!(draw.normal_basis.is_some(), finite_basis, "{path} {draw_id}");
+            let basis = draw.normal_basis.as_ref().unwrap_or_else(|| panic!("{path} {draw_id}"));
+            assert!(basis.tangent.iter().chain(&basis.binormal).flatten().all(|v| v.is_finite()));
         }
     }
 

@@ -128,6 +128,8 @@ pub struct Leaderboards {
     /// (99999 = none in the original) [V 0x59B3B0]. [I] Kept in the career
     /// save; where the original stores it was not traced.
     pub best_driver: Option<u32>,
+    /// The same for the player's team (`best_team_leaderboard_pos`) [V].
+    pub best_team: Option<u32>,
 }
 
 /// The Driver Rankings speech (`StateDriverLeaderboardSpeech`
@@ -145,6 +147,15 @@ pub const DRIVER_MILESTONES: [(u32, &str); 4] = [
     (49, "Leaderboard_Driver_Top_50"),
 ];
 
+/// The Team Rankings' milestones (`speech_team_leaderboard`); that state has
+/// no climbing line (`speech=UNUSED`) [D].
+pub const TEAM_MILESTONES: [(u32, &str); 4] = [
+    (0, "Leaderboard_Team_Top"),
+    (9, "Leaderboard_Team_Top_10"),
+    (19, "Leaderboard_Team_Top_20"),
+    (49, "Leaderboard_Team_Top_50"),
+];
+
 /// What one update adds (the arguments of 0x665560 / 0x665890).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Update {
@@ -154,7 +165,8 @@ pub struct Update {
     pub money: u32,
     /// The hired teammate's driver id and reputation from the event.
     pub team_mate: Option<(i32, u32)>,
-    /// Leave the team list alone (driver offers) [I].
+    /// Leave the team list alone: a driver offer before the team exists, or
+    /// the one whose pay founds it (0x678BD0) [V].
     pub drivers_only: bool,
     /// Routine B: only the Le Mans teams gain earnings.
     pub le_mans: bool,
@@ -165,21 +177,137 @@ fn int(rng: &mut Mt, lo: u32, hi: u32) -> u32 {
     super::ebay::int(rng, lo, hi)
 }
 
-/// Stable descending sort by value, then ranks and changes (introsort
-/// 0x693BF0 + 0x67D540) [V]. [I] The original's order of equal values is
-/// that of its introsort; the port keeps the list order.
+/// Descending by value with the original's own sort (0x693BF0, the C++
+/// runtime's introsort), then ranks and changes (0x67D540) [V]. The places
+/// of equal values, and with them the next update's draws, follow from it.
 fn sort_and_rank(list: &mut [Entry]) {
-    list.sort_by_key(|e| std::cmp::Reverse(e.value));
+    introsort(list, list.len(), |a, b| a.value > b.value);
     for (i, e) in list.iter_mut().enumerate() {
         e.change = (i as i64 - e.rank as i64) as i16;
         e.rank = i as u32;
     }
 }
 
+/// `std::sort` of the original's compiler (0x693BF0: the partition 0x68D820,
+/// the pivot 0x6877E0, the insertion sort 0x68DA30) [V]. Its order of equal
+/// elements is not that of a stable sort. The heap sort it falls back to
+/// after too many partitions is replaced by a stable sort (no list of the
+/// shipped data gets there).
+fn introsort<T: Copy>(mut list: &mut [T], mut ideal: usize, before: fn(&T, &T) -> bool) {
+    while list.len() > 32 {
+        if ideal == 0 {
+            list.sort_by(|a, b| before(b, a).cmp(&before(a, b)));
+            return;
+        }
+        let (lo, hi) = partition(list, before);
+        ideal = ideal / 2 + ideal / 2 / 2;
+        let (left, rest) = list.split_at_mut(lo);
+        let right = &mut rest[hi - lo..];
+        let (small, large) = if left.len() < right.len() { (left, right) } else { (right, left) };
+        introsort(small, ideal, before);
+        list = large;
+    }
+    insertion_sort(list, before);
+}
+
+/// Stable, as the original's.
+fn insertion_sort<T: Copy>(list: &mut [T], before: fn(&T, &T) -> bool) {
+    for i in 1..list.len() {
+        let mut j = i;
+        while j > 0 && before(&list[i], &list[j - 1]) {
+            j -= 1;
+        }
+        list[j..=i].rotate_right(1);
+    }
+}
+
+/// Orders three elements (0x6877E0's step).
+fn median3<T>(l: &mut [T], a: usize, m: usize, b: usize, before: fn(&T, &T) -> bool) {
+    if before(&l[m], &l[a]) {
+        l.swap(m, a);
+    }
+    if before(&l[b], &l[m]) {
+        l.swap(b, m);
+    }
+    if before(&l[m], &l[a]) {
+        l.swap(m, a);
+    }
+}
+
+/// The three-way partition 0x68D820: the range of the pivot's equals.
+fn partition<T>(l: &mut [T], before: fn(&T, &T) -> bool) -> (usize, usize) {
+    let len = l.len();
+    let (mid, last) = (len / 2, len - 1);
+    if last > 40 {
+        let step = (last + 1) / 8;
+        median3(l, 0, step, 2 * step, before);
+        median3(l, mid - step, mid, mid + step, before);
+        median3(l, last - 2 * step, last - step, last, before);
+        median3(l, step, mid, last - step, before);
+    } else {
+        median3(l, 0, mid, last, before);
+    }
+    let same = |a: &T, b: &T| !before(a, b) && !before(b, a);
+    let (mut p, mut q) = (mid, mid + 1);
+    while p > 0 && same(&l[p - 1], &l[p]) {
+        p -= 1;
+    }
+    while q < len && same(&l[q], &l[p]) {
+        q += 1;
+    }
+    let (mut up, mut down) = (q, p);
+    loop {
+        while up < len {
+            if before(&l[p], &l[up]) {
+            } else if before(&l[up], &l[p]) {
+                break;
+            } else {
+                l.swap(q, up);
+                q += 1;
+            }
+            up += 1;
+        }
+        while down > 0 {
+            if before(&l[down - 1], &l[p]) {
+            } else if before(&l[p], &l[down - 1]) {
+                break;
+            } else {
+                p -= 1;
+                l.swap(p, down - 1);
+            }
+            down -= 1;
+        }
+        if down == 0 && up == len {
+            return (p, q);
+        }
+        if down == 0 {
+            if q != up {
+                l.swap(p, q);
+            }
+            q += 1;
+            l.swap(p, up);
+            p += 1;
+            up += 1;
+        } else if up == len {
+            down -= 1;
+            p -= 1;
+            if down != p {
+                l.swap(down, p);
+            }
+            q -= 1;
+            l.swap(p, q);
+        } else {
+            down -= 1;
+            l.swap(up, down);
+            up += 1;
+        }
+    }
+}
+
 /// The AI teams' per-update earnings targets (0x665C50) [V]: `(E, R)` by
-/// team id, every `team` row. `N` is the team table's row count. Computed in
-/// single precision as the original; `R` from the unrounded `E`, both
-/// truncated.
+/// team id, every `team` row. `N` is the team table's row count. `E` in
+/// single precision, `R` on the x87 without rounding in between and from the
+/// unrounded `E`, both truncated [V recorded: every team of an update].
 pub fn targets(catalogue: &Catalogue) -> BTreeMap<i32, (u32, u32)> {
     let s = &catalogue.leaderboard_setup;
     let n = catalogue.team_leaderboard.len() as u32;
@@ -197,19 +325,20 @@ pub fn targets(catalogue: &Catalogue) -> BTreeMap<i32, (u32, u32)> {
         if catalogue.le_mans_teams.contains(&id) {
             e *= 0.8;
         }
-        let spread = ((s.bot_rand + (s.top_rand - s.bot_rand) * shape) as f64 * e as f64) as i64;
+        let (top, bot) = (s.top_rand as f64, s.bot_rand as f64);
+        let spread = (((top - bot) * shape as f64 + bot) * e as f64) as i64;
         out.insert(id, (e as i64 as u32, spread as u32));
     }
     out
 }
 
 impl Leaderboards {
-    /// Init (0x66E990): empty while the team is not founded.
-    pub fn new(catalogue: &Catalogue, founded: bool) -> Self {
+    /// Init (0x66E990) [V]: both lists stand from the first day of a career,
+    /// long before the team: the player with no reputation and the drivers
+    /// with their `leaderboard_rank`, and the teams with no earnings. Places
+    /// follow the sort, without changes.
+    pub fn new(catalogue: &Catalogue) -> Self {
         let mut lb = Self::default();
-        if !founded {
-            return lb;
-        }
         lb.drivers.push(Entry { id: PLAYER, ..Entry::default() });
         for &(id, rank) in &catalogue.driver_leaderboard {
             if lb.drivers.len() >= DRIVER_CAP {
@@ -225,9 +354,6 @@ impl Leaderboards {
                 lb.teams.push(Entry { id, ..Entry::default() });
             }
         }
-        // [I] The original sorts only the team list here; the driver list
-        // keeps table order until the first update. The port ranks both so
-        // that a page opened before the next event shows ordered places.
         sort_and_rank(&mut lb.drivers);
         sort_and_rank(&mut lb.teams);
         for e in lb.drivers.iter_mut().chain(lb.teams.iter_mut()) {
@@ -236,16 +362,12 @@ impl Leaderboards {
         lb
     }
 
-    /// The team is founded (0x674610): init, then the player's team entry
-    /// (0x64A6B0, value 0) at the end of the team list [V]. [I] The original
-    /// init trigger after founding was not traced.
-    pub fn found_team(catalogue: &Catalogue) -> Self {
-        let mut lb = Self::new(catalogue, true);
-        if lb.teams.len() < TEAM_CAP {
-            let rank = lb.teams.len() as u32;
-            lb.teams.push(Entry { id: PLAYER, rank, ..Entry::default() });
+    /// The team is founded (0x674610): the player's team joins the list's end
+    /// with nothing earned and place 0 until the next sort (0x64A6B0) [V].
+    pub fn add_player_team(&mut self) {
+        if self.teams.len() < TEAM_CAP && self.player_team().is_none() {
+            self.teams.push(Entry { id: PLAYER, ..Entry::default() });
         }
-        lb
     }
 
     pub fn player(&self) -> Option<&Entry> {
@@ -323,8 +445,7 @@ impl Leaderboards {
         }
     }
 
-    /// The player's Driver Rankings place, 0-based (`None` before the team
-    /// is founded).
+    /// The player's Driver Rankings place, 0-based (`None` for an empty list).
     pub fn player_place(&self) -> Option<u32> {
         self.drivers.iter().find(|e| e.id == PLAYER).map(|e| e.rank)
     }
@@ -337,26 +458,18 @@ impl Leaderboards {
     /// the best place then becomes the current one. Without a climb the
     /// best place stays.
     pub fn driver_speech(&mut self) -> Option<&'static str> {
-        let current = self.player_place()?;
-        let Some(best) = self.best_driver else {
-            self.best_driver = Some(current);
-            return None;
-        };
-        if current >= best {
-            return None;
-        }
-        self.best_driver = Some(current);
-        // The walk stops at the first milestone the current place reaches.
-        if let Some(&(place, speech)) = DRIVER_MILESTONES.iter().find(|(m, _)| current <= *m)
-            && place < best
-        {
-            return Some(speech);
-        }
-        (best - current >= MIN_GAIN_FOR_SPEECH).then_some(DRIVER_CLIMBING_SPEECH)
+        climb(self.player_place()?, &mut self.best_driver, &DRIVER_MILESTONES, Some(DRIVER_CLIMBING_SPEECH))
     }
 
-    /// Season end (0x665BA0): every team's earnings, place and change return
-    /// to 0 and the list is resorted; the drivers keep their reputation [V].
+    /// The same on entering Team Rankings, with milestones only [V].
+    pub fn team_speech(&mut self) -> Option<&'static str> {
+        let current = self.player_team()?.rank;
+        climb(current, &mut self.best_team, &TEAM_MILESTONES, None)
+    }
+
+    /// Season end (0x665BA0): every team's earnings and change return to 0.
+    /// The sort of equal values leaves the order, so the teams keep their
+    /// places; the drivers keep their reputation too [V].
     pub fn end_season(&mut self) {
         for e in &mut self.teams {
             *e = Entry { id: e.id, ..Entry::default() };
@@ -366,6 +479,30 @@ impl Leaderboards {
             e.change = 0;
         }
     }
+}
+
+/// 0x59B3B0, shared by both rankings.
+fn climb(
+    current: u32,
+    kept: &mut Option<u32>,
+    milestones: &[(u32, &'static str)],
+    climbing: Option<&'static str>,
+) -> Option<&'static str> {
+    let Some(best) = *kept else {
+        *kept = Some(current);
+        return None;
+    };
+    if current >= best {
+        return None;
+    }
+    *kept = Some(current);
+    // The walk stops at the first milestone the current place reaches.
+    if let Some(&(place, speech)) = milestones.iter().find(|(m, _)| current <= *m)
+        && place < best
+    {
+        return Some(speech);
+    }
+    climbing.filter(|_| best - current >= MIN_GAIN_FOR_SPEECH)
 }
 
 #[cfg(test)]
@@ -382,15 +519,22 @@ mod tests {
         }
     }
 
+    /// The lists of a new career with the player's team added.
+    fn founded(c: &Catalogue) -> Leaderboards {
+        let mut lb = Leaderboards::new(c);
+        lb.add_player_team();
+        lb
+    }
+
     #[test]
-    fn empty_until_founded() {
+    fn the_lists_stand_before_the_team_which_joins_last_with_place_0() {
         let c = catalogue();
-        assert_eq!(Leaderboards::new(&c, false), Leaderboards::default());
-        let lb = Leaderboards::found_team(&c);
+        assert_eq!(Leaderboards::new(&c).teams.iter().map(|e| e.id).collect::<Vec<_>>(), [1, 2, 4]);
+        let lb = founded(&c);
         assert_eq!(lb.drivers.iter().map(|e| e.id).collect::<Vec<_>>(), [10, 11, 12, PLAYER]);
         // The various team 3 is left out; the player's team is last.
         assert_eq!(lb.teams.iter().map(|e| e.id).collect::<Vec<_>>(), [1, 2, 4, PLAYER]);
-        assert_eq!(lb.player_team().unwrap().rank, 3);
+        assert_eq!(lb.player_team().unwrap().rank, 0);
     }
 
     #[test]
@@ -415,7 +559,7 @@ mod tests {
     #[test]
     fn update_pays_player_and_redraws_rivals() {
         let c = catalogue();
-        let mut lb = Leaderboards::found_team(&c);
+        let mut lb = founded(&c);
         lb.update(
             &c,
             Update { reputation: 700, money: 50_000, ..Update::default() },
@@ -433,7 +577,7 @@ mod tests {
         assert!(lb.drivers.iter().enumerate().all(|(i, e)| e.rank == i as u32));
         assert_eq!(lb.player_team().unwrap().value, 50_000);
         // The same counter gives the same draws.
-        let mut again = Leaderboards::found_team(&c);
+        let mut again = founded(&c);
         again.update(&c, Update { reputation: 700, money: 50_000, ..Update::default() });
         assert_eq!(lb, again);
     }
@@ -441,7 +585,7 @@ mod tests {
     #[test]
     fn rivals_do_not_jump_a_player_who_was_ahead() {
         let c = catalogue();
-        let mut lb = Leaderboards::found_team(&c);
+        let mut lb = founded(&c);
         lb.drivers.iter_mut().find(|e| e.id == PLAYER).unwrap().value = 1100;
         lb.update(&c, Update { reputation: 1, drivers_only: true, ..Update::default() });
         // Driver 10 draws in [1000, 1300): it keeps 1000 unless the draw ≤ 1101.
@@ -454,7 +598,7 @@ mod tests {
     #[test]
     fn le_mans_pays_only_le_mans_teams_and_season_end_resets_teams() {
         let c = catalogue();
-        let mut lb = Leaderboards::found_team(&c);
+        let mut lb = founded(&c);
         lb.update(&c, Update { reputation: 10, money: 5, le_mans: true, ..Update::default() });
         let value = |lb: &Leaderboards, id| lb.teams.iter().find(|e| e.id == id).unwrap().value;
         assert!(value(&lb, 2) > 0);
@@ -477,7 +621,7 @@ mod tests {
         assert_eq!(c.team_leaderboard.len(), 250);
         assert_eq!(c.driver_leaderboard.len(), 499);
         assert!(!c.le_mans_teams.is_empty() && c.le_mans_teams.len() < LE_MANS_TEAM_CAP, "{:?}", c.le_mans_teams);
-        let lb = Leaderboards::found_team(&c);
+        let lb = founded(&c);
         assert_eq!(lb.drivers.len(), 500);
         let various = c.team_types.values().filter(|&&t| t == 4).count();
         assert_eq!(lb.teams.len(), 250 - various + 1);

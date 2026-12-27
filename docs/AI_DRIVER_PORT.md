@@ -435,8 +435,11 @@ Without the table every car uses 1.0 as before.
   -0.05. The arguments come from the profile options that 0x4CF0E0 copies (+0x3C `driveraid_brake`,
   +0x34 `driveraid_traction`, +0x40 `driveraid_steering`; zero is off, as in `bonus_factor`
   0x64A3F0). AUTHORED: the port's graded 25 % and 50 % aids count as on.
-- Not ported: a fourth deduction of 0.05 in career mode while the flag read by 0x628F20 is 0. Who
-  clears it is unknown (backlog row 555).
+- A career without a team: -0.05 in game mode 0 (own events and driver offers) while the byte read by
+  0x628F20 is 0. The byte is career +0x30, "the team is founded": 0x66F640 sets it when the team is
+  founded, 0x66F4F0 and 0x64EC60 clear it, and 0x4DD215 calls 0x66F640 on the object 0x628F20 reads
+  [V]. 0x40A630 passes the game mode (its value 4 selects `test_drive`), so the first race (mode 6) is
+  not concerned. The port hands it over as `[game] career_no_team`.
 - Car: the team-mate (type 1) gets +0.25 when the event's discipline is the driver's
   `favourite_discipline_id`; a driver of a `primary_key` team (Ravenwest: drivers 489 and 490) gets
   +0.5, except head-to-head. The result is clamped to 0..1.
@@ -716,7 +719,7 @@ Mechanics:
 AUTHORED where not recovered (most items are now recovered statically; see
 docs/AI_MISTAKES_PACING_RESEARCH.md §2.9 and its port plan §7.7. The port still runs the
 authored versions listed here):
-- visibility_loss is not ported: no smoke value exists in the simulation;
+- visibility_loss is not ported: it never fires with the shipped data (row 583);
 - block and draft stay off as in the data;
 - the brake_lock wheel and wobble draws use the driver's MT19937 (authored seed); the choreographer
   uses its own seeded MT19937.

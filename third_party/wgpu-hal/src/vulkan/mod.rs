@@ -311,6 +311,8 @@ struct RayTracingDeviceExtensionFunctions {
 #[derive(Clone, Debug)]
 struct PrivateCapabilities {
     image_view_usage: bool,
+    /// DRIG patch (row 463): `VK_ATTACHMENT_STORE_OP_NONE` may be used (Vulkan 1.3).
+    store_op_none: bool,
     timeline_semaphores: bool,
     texture_d24: bool,
     texture_d24_s8: bool,
@@ -1473,6 +1475,71 @@ fn get_unexpected_err(_err: vk::Result) -> crate::DeviceError {
 /// Returns [`crate::DeviceError::OutOfMemory`].
 fn get_oom_err(_err: vk::Result) -> crate::DeviceError {
     crate::DeviceError::OutOfMemory
+}
+
+/// DRIG patch (row 341): `vkGetDeviceFaultInfoEXT` of one device.
+pub struct FaultReader(ash::ext::device_fault::Device);
+
+impl FaultReader {
+    /// The driver's description, the faulting addresses and the vendor's codes, a line each.
+    ///
+    /// # Safety
+    ///
+    /// The device is lost and not yet destroyed.
+    pub unsafe fn read(&self) -> Vec<alloc::string::String> {
+        let text = |chars: &[core::ffi::c_char]| {
+            let bytes: Vec<u8> = chars.iter().take_while(|c| **c != 0).map(|c| *c as u8).collect();
+            alloc::string::String::from_utf8_lossy(&bytes).into_owned()
+        };
+        let get = self.0.fp().get_device_fault_info_ext;
+        let mut counts = vk::DeviceFaultCountsEXT::default();
+        let result = unsafe { get(self.0.device(), &mut counts, core::ptr::null_mut()) };
+        if result != vk::Result::SUCCESS {
+            return vec![format!("no fault report: {result:?}")];
+        }
+        let mut addresses =
+            vec![vk::DeviceFaultAddressInfoEXT::default(); counts.address_info_count as usize];
+        let mut vendor =
+            vec![vk::DeviceFaultVendorInfoEXT::default(); counts.vendor_info_count as usize];
+        counts.vendor_binary_size = 0;
+        let mut info = vk::DeviceFaultInfoEXT {
+            p_address_infos: addresses.as_mut_ptr(),
+            p_vendor_infos: vendor.as_mut_ptr(),
+            ..Default::default()
+        };
+        let result = unsafe { get(self.0.device(), &mut counts, &mut info) };
+        if result != vk::Result::SUCCESS && result != vk::Result::INCOMPLETE {
+            return vec![format!("no fault report: {result:?}")];
+        }
+        let mut lines = vec![format!(
+            "description={:?} addresses={} vendor_infos={}",
+            text(&info.description),
+            counts.address_info_count,
+            counts.vendor_info_count
+        )];
+        for a in addresses.iter().take(counts.address_info_count as usize) {
+            let kind = match a.address_type {
+                vk::DeviceFaultAddressTypeEXT::NONE => "none",
+                vk::DeviceFaultAddressTypeEXT::READ_INVALID => "invalid read",
+                vk::DeviceFaultAddressTypeEXT::WRITE_INVALID => "invalid write",
+                vk::DeviceFaultAddressTypeEXT::EXECUTE_INVALID => "invalid execute",
+                _ => "instruction pointer",
+            };
+            lines.push(format!(
+                "address={:#x} precision={:#x} type={kind:?}",
+                a.reported_address, a.address_precision
+            ));
+        }
+        for v in vendor.iter().take(counts.vendor_info_count as usize) {
+            lines.push(format!(
+                "vendor={:?} code={:#x} data={:#x}",
+                text(&v.description),
+                v.vendor_fault_code,
+                v.vendor_fault_data
+            ));
+        }
+        lines
+    }
 }
 
 /// Returns [`crate::DeviceError::Lost`] or panics if the `device_lost_panic`

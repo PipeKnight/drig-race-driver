@@ -188,13 +188,16 @@ pub enum ScaleType {
     CubicDecelerate,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Default))]
 pub enum ShapeLocation {
+    #[cfg_attr(test, default)]
     Volume,
     Surface,
     Pivot,
 }
 /// One `<emitter>` of a particle-system library; absent attributes stay `None`.
 #[derive(Debug, Clone)]
+#[cfg_attr(test, derive(Default))]
 pub struct Emitter {
     pub id: u32,
     pub name: String,
@@ -234,6 +237,7 @@ pub struct Emitter {
     pub colour: [Option<[f32; 3]>; 2],
 }
 #[derive(Debug, Clone)]
+#[cfg_attr(test, derive(Default))]
 pub struct Birth {
     pub emitter: usize,
     pub start: Option<f32>,
@@ -629,6 +633,7 @@ pub fn apply(v: [f32; 3], m: &Rows) -> [f32; 3] {
 /// Kickup configuration (`vehiclepfxconfig.xml`, `tunePfx.xml`) and the
 /// driver's manager constants.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(test, derive(Default))]
 pub struct Tuning {
     /// Speed band upper bounds: static, low, medium (vehicle pfx +C6C/+C68/+C64).
     pub speed_bands: [f32; 3],
@@ -655,6 +660,7 @@ pub const SMOKE_TEXTURES: [&str; 5] = [
 ];
 
 /// Loaded kickup smoke data.
+#[cfg_attr(test, derive(Default))]
 pub struct Library {
     /// Kickup systems with only their smoke emitters (births re-indexed).
     pub systems: Vec<System>,
@@ -922,8 +928,6 @@ pub struct Drive {
     pub fraction: f32,
     /// Inherited emitter velocity (body linear velocity).
     pub velocity: [f32; 3],
-    /// Drift mode active for this car (rear Drift_effect runs only then).
-    pub drift: bool,
 }
 impl Drive {
     pub const IDLE: Drive = Drive {
@@ -931,7 +935,6 @@ impl Drive {
         speed: 0.,
         fraction: 0.,
         velocity: [0.; 3],
-        drift: false,
     };
 }
 
@@ -1007,8 +1010,10 @@ pub struct Pfx {
     particles: Vec<Particle>,
     random: Random,
     serial: u64,
-    /// Particles spawned by the last update.
-    pub spawned: usize,
+    /// By how many the living particles changed in the last update: the
+    /// original compares the length of its list with the one before
+    /// (0x8AEC91..0x8AECB0), so births that deaths make up for do not count.
+    pub changed: usize,
     /// Spawns refused by the pool cap or full system slots.
     pub dropped: u64,
 }
@@ -1022,14 +1027,14 @@ impl Pfx {
             // AUTHORED seed.
             random: Random(0x1234_5678),
             serial: 0,
-            spawned: 0,
+            changed: 0,
             dropped: 0,
         }
     }
     pub fn clear(&mut self) {
         self.instances.clear();
         self.particles.clear();
-        self.spawned = 0;
+        self.changed = 0;
     }
     pub fn particle_count(&self) -> usize {
         self.particles.len()
@@ -1090,6 +1095,18 @@ impl Pfx {
         }
         s.created.iter_mut().for_each(|c| *c = true);
     }
+    /// Whether an emitter the system already has spawns next to nothing at
+    /// this rate factor (0x659B70..0x65A3DA).
+    fn idle(&self, key: u64, rate: f32) -> bool {
+        self.instances
+            .iter()
+            .filter(|s| s.key == Some(key))
+            .flat_map(|s| {
+                let system = &self.library.systems[s.system];
+                (s.emitters.iter()).map(|e| &system.emitters[system.births[e.birth].emitter])
+            })
+            .any(|e| e.rate > 0. && e.rate * rate < 0.001)
+    }
     /// Driver reset of the system time (0x65A3DA) while not emitting.
     pub fn reset_time(&mut self, key: u64) {
         if let Some(s) = self.instances.iter_mut().find(|s| s.key == Some(key)) {
@@ -1131,8 +1148,11 @@ impl Pfx {
                         &mul(&euler_rows(birth.orientation), &f.rows),
                         &f.parent_rows,
                     );
-                    // relPosition is added to the system translation unrotated.
-                    let local = std::array::from_fn(|i| birth.position[i] + f.origin[i]);
+                    // relPosition turns with the system: on a wheel +z is
+                    // behind it and +x its outer side, mirrored left and
+                    // right (measured in recorded starts, research 4.1).
+                    let turned = apply(birth.position, &f.rows);
+                    let local = std::array::from_fn(|i| turned[i] + f.origin[i]);
                     let world = apply(local, &f.parent_rows);
                     (rows, std::array::from_fn(|i| world[i] + f.parent_origin[i]))
                 })
@@ -1145,11 +1165,11 @@ impl Pfx {
                 let previous = e.previous.unwrap_or(origin);
                 e.previous = Some(origin);
                 let base = def.rate.max(0.);
-                let rate = if def.name == "Drift_effect" && !s.drive.drift {
-                    0.
-                } else {
-                    (base * s.drive.rate).clamp(0., 5. * base)
-                };
+                // `Drift_effect` too: the original means to keep it for drift
+                // events, but looks its name up when it takes the system
+                // (0x65906D), whose list of emitters is still empty then
+                // (0x882FA0), so the condition never applies.
+                let rate = (base * s.drive.rate).clamp(0., 5. * base);
                 let mut count = 0usize;
                 if !e.burst_done {
                     e.burst_done = true;
@@ -1181,7 +1201,7 @@ impl Pfx {
                 }
             }
         }
-        self.spawned = 0;
+        let before = self.particles.len();
         for (serial, system, emitter, birth, rows, at, drive) in spawns {
             if self.particles.len() >= limit {
                 self.dropped += 1;
@@ -1189,7 +1209,6 @@ impl Pfx {
             }
             let p = self.spawn(serial, system, emitter, birth, rows, at, &drive);
             self.particles.push(p);
-            self.spawned += 1;
         }
         let systems = &library.systems;
         let instances = &self.instances;
@@ -1232,6 +1251,7 @@ impl Pfx {
             }
             true
         });
+        self.changed = self.particles.len().abs_diff(before);
         // A stopped instance ends with its emitters; its emitter-relative
         // particles end with it.
         self.instances.retain(|s| {
@@ -1558,8 +1578,8 @@ impl Smoke {
     pub fn tick(&mut self, cars: &[CarInput], eye: [f32; 3], dt: f32) {
         let library = self.pfx.library.clone();
         let tuning = &library.tuning;
-        // Particle budget from the particles generated by the last update.
-        let target = 1. - (self.pfx.spawned as f32 / tuning.max_particle_peak).min(1.);
+        // Particle budget from the change of the last update.
+        let target = 1. - (self.pfx.changed as f32 / tuning.max_particle_peak).min(1.);
         self.budget = if target > self.budget {
             self.budget + 0.5 * (target - self.budget)
         } else {
@@ -1645,24 +1665,18 @@ impl Smoke {
                         speed: n.speed,
                         fraction: n.fraction,
                         velocity: car.velocity,
-                        drift: false,
                     }
                 };
                 state.intensity = drive.rate;
                 let frame = wheel_frame(w, reverse, car_rows, car.origin());
-                if self.pfx.hold(key(i, reverse), system, frame, drive) {
-                    // 0x65A3DA: system time restarts while a non-drift
-                    // emitter's live rate is below 0.001.
-                    let base = library.systems[system]
-                        .births
-                        .iter()
-                        .map(|b| &library.systems[system].emitters[b.emitter])
-                        .filter(|e| e.name != "Drift_effect" && e.rate > 0.)
-                        .map(|e| e.rate)
-                        .fold(f32::MAX, f32::min);
-                    if base == f32::MAX || base * drive.rate < 0.001 {
-                        self.pfx.reset_time(key(i, reverse));
-                    }
+                // 0x65A3DA: system time restarts while an emitter's live rate
+                // is below 0.001, but not under a wheel in the air, whose
+                // rates are only set to zero (0x65A3FD).
+                if self.pfx.hold(key(i, reverse), system, frame, drive)
+                    && w.token != 0
+                    && self.pfx.idle(key(i, reverse), drive.rate)
+                {
+                    self.pfx.reset_time(key(i, reverse));
                 }
             }
         }
@@ -1763,6 +1777,106 @@ mod tests {
             max_particle_peak: 100.,
             particle_limit: 12000,
         }
+    }
+
+    /// A system with one emitter from the start and one from 0.5 s.
+    fn two_stage_pfx() -> Pfx {
+        let emitter = |id, name: &str| Emitter {
+            id,
+            name: name.into(),
+            rate: 60.,
+            life: Some(0.1),
+            ..Default::default()
+        };
+        let birth = |emitter, start| Birth {
+            emitter,
+            start: Some(start),
+            end: Some(-1.),
+            ..Default::default()
+        };
+        Pfx::new(std::sync::Arc::new(Library {
+            systems: vec![System {
+                name: "two".into(),
+                emitters: vec![emitter(0, "early"), emitter(1, "late")],
+                births: vec![birth(0, 0.), birth(1, 0.5)],
+            }],
+            ..Default::default()
+        }))
+    }
+
+    /// Where the original's emitters stand at a driving wheel, seen in recorded
+    /// starts: Drift_effect (relPosition -0.4 0.7 0.8) 0.8 m behind the
+    /// contact point and 0.4 m inside it, on both sides of the car.
+    #[test]
+    fn a_source_stands_turned_with_its_wheel() {
+        let mut pfx = two_stage_pfx();
+        std::sync::Arc::get_mut(&mut pfx.library).unwrap().systems[0].births[0].position = [-0.4, 0.7, 0.8];
+        for (key, left) in [(1, true), (2, false)] {
+            let side = if left { -0.8 } else { 0.8 };
+            let wheel = WheelInput {
+                token: 1,
+                rim: false,
+                contact: [side, 0., -1.4],
+                spin: 10.,
+                load: 0.,
+                excess: 0.,
+                handbraked: false,
+                rear_term: 0.,
+                steer: [0.; 2],
+                front: false,
+                left,
+            };
+            pfx.hold(key, 0, wheel_frame(&wheel, false, IDENTITY, [0.; 3]), Drive::IDLE);
+            pfx.update(1. / 60., 1000);
+            let at = pfx.instances.iter().find(|s| s.key == Some(key)).unwrap().emitter_frames[0].1;
+            let expected = [side / 2., 0.7, -2.2];
+            assert!((0..3).all(|i| (at[i] - expected[i]).abs() < 1e-5), "{left} {at:?}");
+        }
+    }
+
+    #[test]
+    fn the_drift_emitter_smokes_like_the_others() {
+        let mut pfx = two_stage_pfx();
+        let library = std::sync::Arc::get_mut(&mut pfx.library).unwrap();
+        library.systems[0].emitters[1].name = "Drift_effect".into();
+        let drive = Drive { rate: 1., ..Drive::IDLE };
+        for _ in 0..60 {
+            pfx.hold(1, 0, Frame::WORLD, drive);
+            pfx.update(1. / 60., 1000);
+        }
+        let of = |emitter| pfx.particles.iter().filter(|p| p.emitter == emitter).count();
+        assert!(of(1) > 3 && of(1).abs_diff(of(0)) <= 1, "{} {}", of(0), of(1));
+    }
+
+    #[test]
+    fn the_budget_follows_the_change_of_the_living_particles() {
+        let mut pfx = two_stage_pfx();
+        let drive = Drive { rate: 1., ..Drive::IDLE };
+        let mut changes = Vec::new();
+        for _ in 0..20 {
+            pfx.hold(1, 0, Frame::WORLD, drive);
+            pfx.update(1. / 60., 1000);
+            changes.push(pfx.changed);
+        }
+        // One a tick at first; after a life of 0.1 s every birth replaces a death.
+        assert!(changes[1..5].iter().all(|&c| c == 1), "{changes:?}");
+        assert!(changes[10..].iter().all(|&c| c == 0), "{changes:?}");
+    }
+
+    #[test]
+    fn only_an_existing_emitter_can_hold_the_clock_back() {
+        let mut pfx = two_stage_pfx();
+        pfx.hold(1, 0, Frame::WORLD, Drive::IDLE);
+        assert!(!pfx.idle(1, 0.), "nothing exists yet, the clock runs");
+        pfx.update(1. / 60., 1000);
+        assert!(pfx.idle(1, 0.) && !pfx.idle(1, 1.));
+        // Rates at zero without a reset, as under a wheel in the air: the late
+        // emitter is there when the wheel comes down.
+        for _ in 0..40 {
+            pfx.hold(1, 0, Frame::WORLD, Drive::IDLE);
+            pfx.update(1. / 60., 1000);
+        }
+        assert_eq!(pfx.instances[0].emitters.len(), 2);
     }
 
     #[test]

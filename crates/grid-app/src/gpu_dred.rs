@@ -17,9 +17,11 @@
 //! DRED only records for devices created after it is switched on, so
 //! [`enable`] runs before the renderer creates its device
 //! (`texture_upload::render_creation`), in every build. It is process-wide and
-//! touches only D3D12: Vulkan and the other backends do not see it. wgpu-hal
-//! 29 has no DRED support of its own and no `VK_EXT_device_fault` (backlog row 341),
-//! so on Vulkan only the adapter and wgpu's message are reported.
+//! touches only D3D12: Vulkan and the other backends do not see it.
+//!
+//! On Vulkan (Windows and Linux) the driver's `VK_EXT_device_fault` report is
+//! read: its description, the addresses that faulted and the vendor's codes
+//! (backlog row 341; wgpu-hal is patched for it, third_party/README.md).
 //!
 //! [`Probe`] keeps the adapter and, on DX12, the raw device for the
 //! device-lost callback (`gpu_loss::install`); its [`Probe::report`] is plain
@@ -45,6 +47,8 @@ pub struct Probe {
     info: wgpu::AdapterInfo,
     #[cfg(windows)]
     d3d12: Option<windows::Win32::Graphics::Direct3D12::ID3D12Device>,
+    #[cfg(any(windows, target_os = "linux"))]
+    vulkan: Option<wgpu::hal::vulkan::FaultReader>,
 }
 
 impl Probe {
@@ -53,6 +57,9 @@ impl Probe {
         Self {
             #[cfg(windows)]
             d3d12: imp::raw_device(device, &info),
+            #[cfg(any(windows, target_os = "linux"))]
+            // SAFETY: only reads the device's function table.
+            vulkan: unsafe { device.as_hal::<wgpu::hal::api::Vulkan>() }.and_then(|d| d.fault_reader()),
             info,
         }
     }
@@ -66,9 +73,18 @@ impl Probe {
         false
     }
 
+    /// True when the Vulkan driver's fault report can be read.
+    pub fn has_vulkan_fault(&self) -> bool {
+        #[cfg(any(windows, target_os = "linux"))]
+        return self.vulkan.is_some();
+        #[cfg(not(any(windows, target_os = "linux")))]
+        false
+    }
+
     /// The lines of a device-lost report: the adapter, then on DX12 the
-    /// removed reason and the DRED data.
-    pub fn report(&self) -> Vec<String> {
+    /// removed reason and the DRED data, on Vulkan the driver's fault report.
+    /// `lost` is false for a device this process destroyed itself.
+    pub fn report(&self, lost: bool) -> Vec<String> {
         let info = &self.info;
         let mut lines = vec![format!(
             "gpu_loss_adapter backend={:?} name={:?} type={:?} driver={:?} driver_info={:?} vendor=0x{:04X} device=0x{:04X}",
@@ -79,8 +95,18 @@ impl Probe {
             imp::report(device, &mut lines);
             return lines;
         }
+        #[cfg(any(windows, target_os = "linux"))]
+        if let Some(vulkan) = &self.vulkan
+            && lost
+        {
+            // SAFETY: the callback runs while wgpu still holds the lost device.
+            let fault = unsafe { vulkan.read() };
+            lines.extend(fault.into_iter().map(|l| format!("gpu_loss_details vulkan {l}")));
+            return lines;
+        }
         if info.backend == wgpu::Backend::Vulkan {
-            lines.push("gpu_loss_details none: wgpu 29 does not expose VK_EXT_device_fault".into());
+            let why = if lost { "the driver has no VK_EXT_device_fault" } else { "the device was destroyed, not lost" };
+            lines.push(format!("gpu_loss_details none: {why}"));
         }
         lines
     }

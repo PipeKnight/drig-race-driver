@@ -20,7 +20,7 @@ pub(crate) fn start_driving(
     ai_characteristics: &Option<PathBuf>,
     opponent_drivers: &[Option<i32>],
     teammate: Option<usize>,
-    career_event: Option<i32>,
+    ai_race: grid_tools::ai_difficulty::Race,
     ai_specials: &grid_tools::ai_teams::Specials,
     ai_format: Option<&str>,
     body_events: &Option<settings::Private>,
@@ -30,7 +30,7 @@ pub(crate) fn start_driving(
     trial_laps: Option<u32>,
     race_limit: Option<f64>,
     demolition: bool,
-    drift: bool,
+    rules: &str,
     touge: Option<touge_event::Format>,
     smoke_boundary: smoke_boundary::Mode,
     player_slot: usize,
@@ -194,15 +194,12 @@ pub(crate) fn start_driving(
             let car_ai: Vec<AiData> = field[1..=n].iter().map(|m| by_model[m].clone()).collect();
             // The event's and each car's difficulty; the virtual results below
             // take only the star level of the plain ratio (docs/AI_DRIVER_PORT.md).
-            let ratio = ai_settings.difficulty;
+            let ratio = ai_settings.level_ratio();
             let cars: Vec<&str> = field[..=n].iter().map(|m| m.stem()).collect();
             let difficulties = grid_tools::ai_difficulty::Field::load(
                 root,
-                grid_tools::ai_difficulty::Race {
-                    event: career_event,
-                    format: ai_format.unwrap_or("single_race"),
-                },
-                ratio,
+                ai_race,
+                ai_settings.difficulty,
                 &cars,
                 &player_aids,
                 opponent_drivers,
@@ -312,11 +309,7 @@ pub(crate) fn start_driving(
                 )?),
             };
             let pacing = grid_tools::ai_pacing::Field::new(
-                grid_tools::ai_pacing::Data::load_for(
-                    root,
-                    ai_settings,
-                    if drift { "drift_battle" } else { "circuit" },
-                )?,
+                grid_tools::ai_pacing::Data::load_for(root, ai_settings, rules)?,
                 ai_settings.clone(),
                 &ai.line,
                 trial_laps.unwrap_or(1),
@@ -326,6 +319,7 @@ pub(crate) fn start_driving(
                 mistakes,
                 ai_seed.base,
             )
+            .with_time_limit(race_limit.unwrap_or(0.))
             .with_teams(&ai.line, ai_specials.clone(), &positions)
             .with_progress(&ai.line, &progress, &positions)
             .with_classes(

@@ -127,6 +127,8 @@ pub struct Session {
     /// Collision one-shots of the frames the replay crossed forward this
     /// frame (`Replay::shots_between`), played by `collision_sound::replayed`.
     pub heard: Vec<frame::Shot>,
+    /// The recorded contacts of the ticks of `advanced`, for `contact_sparks`.
+    pub touched: Vec<frame::Touch>,
     /// Replay ticks crossed forward this frame, at most [`MAX_ADVANCED`]:
     /// the tyre and whine models run once per crossed tick.
     pub advanced: u32,
@@ -148,7 +150,7 @@ pub struct Session {
 pub const MAX_ADVANCED: u32 = 8;
 /// A forward step longer than this (ticks) is a seek: its one-shots are not
 /// played.
-const SEEK_TICKS: u64 = 60;
+pub(crate) const SEEK_TICKS: u64 = 60;
 
 /// The collision one-shots played since the last recorded frame
 /// (`collision_sound::tick`); the next replay frame takes them
@@ -156,7 +158,23 @@ const SEEK_TICKS: u64 = 60;
 /// (`BroadcastMessage_AudioCollsion`, 42D580) into the replay's collision
 /// channel (0x68A250, +0x2234); docs/REPLAY.md 2.7.
 #[derive(Resource, Default)]
-pub struct PendingShots(pub Vec<frame::Shot>);
+pub struct PendingShots(
+    pub Vec<frame::Shot>,
+    /// What each car drags over the road since the last tick and its flat tyres' wear
+    /// (`frame::Effects::touching`, `worn`).
+    pub Vec<([u32; 2], [u8; 4])>,
+);
+
+/// The contacts since the last recorded frame that could start an effect
+/// (`contact_sparks::tick`), taken by the next one as [`PendingShots`] are.
+#[derive(Resource, Default)]
+pub struct PendingTouches(pub Vec<frame::Touch>);
+impl PendingTouches {
+    /// Per frame, that is per two ticks. AUTHORED; twelve cars in a heap stay
+    /// below it.
+    pub const LIMIT: usize = 64;
+}
+
 impl PendingShots {
     /// Bound while nothing records (a replay or a Flashback re-run holds it).
     pub const LIMIT: usize = 256;
@@ -641,7 +659,8 @@ impl Replay {
 
     /// Records the cars and props if `tick` is due (see [`sample_due`]).
     /// `shots` holds the collision one-shots played since the last frame
-    /// ([`PendingShots`]); the frame takes them.
+    /// ([`PendingShots`]); the frame takes them. `touching` is each car's
+    /// (`frame::Effects::touching`, `worn`).
     #[allow(clippy::too_many_arguments)]
     pub fn record(
         &mut self,
@@ -652,9 +671,12 @@ impl Replay {
         lost: impl Fn(usize, usize) -> Option<Mat4>,
         parts: impl Fn(usize) -> Vec<frame::Part>,
         shots: &mut Vec<frame::Shot>,
+        touches: &mut Vec<frame::Touch>,
+        touching: &[([u32; 2], [u8; 4])],
     ) {
         let Some(player) = runtimes.first() else {
             shots.clear();
+            touches.clear();
             return;
         };
         // The race holds while a replay plays. A Flashback re-runs its ticks
@@ -663,10 +685,13 @@ impl Replay {
         // stream, so recording resumes when the session ends.
         if self.session.is_some() {
             shots.clear();
+            touches.clear();
             return;
         }
         let tick = player.ticks;
         self.prepare_recording(segment, tick, player.route().subroute(), shots);
+        // Of this race, not of the one before a restart.
+        touches.retain(|t| t.tick <= tick && tick - t.tick < SEEK_TICKS);
         // Lap starts of the player (Started, then every Finished).
         if self.seen != Some((segment, tick)) {
             self.seen = Some((segment, tick));
@@ -688,15 +713,18 @@ impl Replay {
                 .map(|(i, r)| {
                     let mut car = car(r, |w| lost(i, w), parts(i));
                     if i > 0 {
-                        // Only the player has damage loops (457BE0).
-                        car.effects.damage = frame::DamageEffects::default();
+                        // Only the player has damage loops (457BE0); the engine's
+                        // level also makes it smoke.
+                        car.effects.damage = frame::DamageEffects { engine: car.effects.damage.engine, ..Default::default() };
                     }
                     car.effects.staged_smoke = smoking == Some(i);
+                    (car.effects.touching, car.effects.worn) = touching.get(i).copied().unwrap_or_default();
                     car
                 })
                 .collect(),
             props,
             shots: std::mem::take(shots),
+            touches: std::mem::take(touches),
         };
         let target = snapshot.cars[0].pose.translation();
         if let Some(d) = &self.director {
@@ -738,6 +766,30 @@ impl Replay {
             i -= 1;
         }
         found.into_iter().rev().flatten().collect()
+    }
+
+    /// The recorded contacts after tick `after` up to tick `upto`.
+    pub fn touches_between(&mut self, after: u64, upto: u64) -> Vec<frame::Touch> {
+        let frames = self.stream.frames();
+        let Some(mut i) = self.stream.at_or_before(upto) else {
+            return Vec::new();
+        };
+        // The ticks after a frame are in the next one.
+        if self.stream.tick(i) < upto && i + 1 < frames.end {
+            i += 1;
+        }
+        let mut found = Vec::new();
+        while let Some(frame) = self.stream.read(i).and_then(|b| frame::decode(&b)) {
+            if frame.tick <= after {
+                break;
+            }
+            found.push(frame.touches);
+            if i <= frames.start {
+                break;
+            }
+            i -= 1;
+        }
+        found.into_iter().rev().flatten().filter(|t| t.tick > after && t.tick <= upto).collect()
     }
 
     /// Frame `frame` with its shared items resolved.
@@ -954,6 +1006,7 @@ impl Replay {
             idle: 0.,
             laps: self.laps.iter().map(|&t| seconds(t)).collect(),
             heard: Vec::new(),
+            touched: Vec::new(),
             advanced: 0,
             held: true,
             words: Vec::new(),
@@ -974,15 +1027,12 @@ fn car(runtime: &Runtime, lost: impl Fn(usize) -> Option<Mat4>, parts: Vec<frame
     let (wheels, road) = (runtime.wheels(), runtime.road_travel());
     let deformation = runtime
         .deformation_enabled
-        .then(|| grid_tools::body_deformation::Field::read(&runtime.state.car.owner.vehicle).ok())
+        .then(|| grid_tools::body_deformation::Field::read_current(&runtime.state.car.owner.vehicle).ok())
         .flatten()
-        .map(|field| {
-            let (nodes, active) = field.current();
-            Deformation {
-                active,
-                wheel_fade: crate::ground_ao::fade::wheel_rows(&runtime.state.car.owner.vehicle),
-                nodes: nodes.to_vec(),
-            }
+        .map(|(nodes, active)| Deformation {
+            active,
+            wheel_fade: crate::ground_ao::fade::wheel_rows(&runtime.state.car.owner.vehicle),
+            nodes,
         });
     Car {
         pose: Pose::from_mat4(Mat4::from_cols_array(&runtime.pose())),
@@ -1041,6 +1091,10 @@ pub fn effects(runtime: &Runtime) -> frame::Effects {
         drive_throttle: f(0x185c),
         starter: byte(0x1860) != 0,
         turbo_damage: crate::engine_sound::turbo_damage(b),
+        radiator_damage: (f(0xcdf8).clamp(0., 1.) * 63.).round() as u8,
+        lamps: [f32::from(f(0xe20) > 0.), f32::from(runtime.reverse_gear())],
+        touching: [0; 2],
+        worn: [0; 4],
         damage: frame::DamageEffects {
             engine: f(0xcdfc),
             brake: f(0xe20),
@@ -1132,18 +1186,21 @@ pub fn install(
     replay.other_director = other_route.and_then(load);
     app.insert_resource(replay)
         .init_resource::<PendingShots>()
+        .init_resource::<PendingTouches>()
         .add_systems(
             FixedUpdate,
             record
                 .after(crate::drive_tick)
                 .after(crate::damage_parts::tick)
-                .after(crate::collision_sound::tick),
+                .after(crate::collision_sound::tick)
+                .after(crate::contact_sparks::tick),
         )
+        // Before all of `Update`, so that a frame reads one replay time.
         .add_systems(
-            Update,
+            RunFixedMainLoop,
             control
-                .before(crate::pause_menu::update)
-                .before(crate::post_race::update),
+                .after(crate::shown_alpha)
+                .in_set(RunFixedMainLoopSystems::AfterFixedMainLoop),
         )
         .add_systems(Update, frame_camera.in_set(crate::engine_sound::PlaceView).after(crate::drive_present).after(control))
         .add_systems(
@@ -1169,18 +1226,22 @@ pub fn record(
     mut replay: ResMut<Replay>,
     driving: Res<crate::Driving>,
     damage: Option<Res<crate::damage_parts::DamageParts>>,
-    pending: Option<ResMut<PendingShots>>,
+    (pending, touches): (Option<ResMut<PendingShots>>, Option<ResMut<PendingTouches>>),
     grid_presentation: Option<Res<crate::race_start::Presentation>>,
 ) {
     if grid_presentation.is_some_and(|p| !p.lights()) {
         if let Some(mut pending) = pending {
             pending.0.clear();
         }
+        if let Some(mut touches) = touches {
+            touches.0.clear();
+        }
         return;
     }
-    let mut none = Vec::new();
-    let shots = match pending {
-        Some(p) => &mut p.into_inner().0,
+    let mut none = PendingShots::default();
+    let mut untouched = Vec::new();
+    let PendingShots(shots, touching) = match pending {
+        Some(p) => p.into_inner(),
         None => &mut none,
     };
     let runtimes: Vec<&Runtime> = std::iter::once(&driving.runtime)
@@ -1206,6 +1267,8 @@ pub fn record(
         |car, wheel| damage.as_ref().and_then(|d| d.lost_wheel(car, wheel)),
         |car| damage.as_ref().map_or_else(Vec::new, |d| d.shown_parts(car)),
         shots,
+        touches.map_or(&mut untouched, |t| &mut t.into_inner().0),
+        touching,
     );
     if replay.session.is_none() {
         replay.record_flag_cues(
@@ -1315,6 +1378,7 @@ pub fn control(
         return;
     };
     session.heard.clear();
+    session.touched.clear();
     session.advanced = 0;
     session.held = true;
     *shifts = crate::input::ShiftQueue::default();
@@ -1415,6 +1479,10 @@ pub fn control(
     } else {
         Vec::new()
     };
+    let touched = match advanced {
+        0 => Vec::new(),
+        n => replay.touches_between(to - u64::from(n), to),
+    };
     let shown = replay.state_at(time);
     let frame = replay
         .stream
@@ -1433,6 +1501,7 @@ pub fn control(
     }
     session.advanced = advanced;
     session.heard = heard;
+    session.touched = touched;
     if let Some(shown) = &session.shown {
         if session.words.is_empty() {
             let opponents = driving.opponents.iter().flat_map(|o| o.multi.cars.iter().skip(1));
@@ -1445,7 +1514,7 @@ pub fn control(
 }
 
 /// The replay tick at `time` (simulation seconds).
-fn tick_at(time: f64) -> u64 {
+pub(crate) fn tick_at(time: f64) -> u64 {
     (time / f64::from(DELTA)).max(0.).floor() as u64
 }
 

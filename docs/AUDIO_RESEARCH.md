@@ -698,9 +698,10 @@ is the "Generic Software" device, whose pan law is implementation-defined.
   - the Car listener for the player's groups is at the player's car, facing the camera's way
     [I: 43F7A0's chase blend from the car pose to the camera is not reconstructed].
 - Per source:
-  - opponent engine and tyres: one pan per car, from the car's position;
+  - opponent engine and tyres: one pan per car, from the car's position (the tyres since §62: at their wheel);
   - the player's engine (EngineBay (0, 0, 4), Exhaust (0, 0, −4)) and its mixed four wheels:
-    centred [I: per-emitter and per-wheel panning would need stereo inside those mixers];
+    centred [I: per-emitter and per-wheel panning would need stereo inside those mixers; the wheels
+    are apart since §62];
   - collisions: each one-shot is panned by its contact point at its start (the player's from
     the car, AI cars' from the camera), and each car's scrape loop by its emitter every tick;
   - HUD: already stereo and 2D (centred).
@@ -2729,7 +2730,7 @@ the car's centre with the camera's orientation [I, F529].
   emitters' gains weighted by their group and distance levels (`speaker_pan::power_mix`) [I:
   OpenAL pans the two groups' sources separately; the mechanical one-shots in that voice share
   the pan]. Its distance terms use the Car listener's position.
-- The player's tyres (one source at the car's centre), scrapes, hits and the damage loops of the
+- The player's tyres (one source at the car's centre; since §62 one per wheel), scrapes, hits and the damage loops of the
   car groups use the Car listener; the opponents and WorldColl keep the camera listener.
 - Visible effect: chase and cockpit views keep the player's car centred (front/back on surround
   layouts); Detached views place it to the side the car is on, at a quarter of the camera's
@@ -2877,8 +2878,8 @@ Reproduce: build the release grid-app, then for each view and layout write `sett
 This is a port-only option, off by default, so the default mix stays the original-like stereo.
 
 **Switch.** `[sound] hrtf = on` in `settings.ini`, or Sound Setup → "3D headphones (HRTF)" in the
-pause menu (saved with the other sound keys; it applies at the next race start, shown as
-"(next race)"). Only a stereo output uses it: with `speakers = quad/5.1/7.1`, or `auto` on a
+pause menu (saved with the other sound keys; it applies at the next race start, and the
+row has the asterisk of such rows, docs/SETTINGS.md). Only a stereo output uses it: with `speakers = quad/5.1/7.1`, or `auto` on a
 multichannel device, the log says `audio_output version=1 hrtf=ignored reason=not_stereo` and the
 menu shows "(stereo only)". On start the log line is
 `audio_output version=1 hrtf=on speakers=24 rate=48000`.
@@ -4024,8 +4025,10 @@ has listened to the port's result.
 
 ## 58. The exhaust flame (2026-12-23, row 571)
 
-Static reading of the unpacked executable and the shipped effect files; the original was not
-recorded.
+Static reading of the unpacked executable and the shipped effect files. Pictures of the original
+agree: a Supra on a touge (recorded on 23 December, six pictures a second) shows the same flame with a
+white core while the throttle is tapped above about 5,500 rpm, again and again, and none below or at
+steady throttle [V]. A full-throttle upshift is open (row 896).
 
 **When [D static].** The backfire (0x451260) and the limiter cut (0x414970) write 8 to vehicle
 +0x21DC when they start and 0xB when they end (§23, §54). The vehicle effects update 0x6758B0 calls
@@ -4064,3 +4067,248 @@ TYRE_SMOKE_RESEARCH.md §4. One mesh holds every car's flames.
   (row 616).
 - A run without an audio device shows no flame unless `GRID_EXHAUST_FLAMES` is set (developer
   build): the trigger needs the engine bank.
+
+## 59. A dragging part, a flat tyre and a failing engine (2026-12-26, row 681)
+
+Static, from the unpacked executable, the shipped `audio/*.bin` and offline renders. The original was
+not run for this.
+
+### 59.1 A dragging part makes no impact sound [D]
+
+9D7FE0 keeps a hanging part above the road (VISUAL_DAMAGE_PARTS_RESEARCH.md, "Lines to the road") and
+leaves mass x sliding speed in the part's body (+0x240, flag +0x40C). The per-frame pass 0x44E100
+(§53.5) plays the impact of a body with that flag, yet it never sees it. The scheduler 0x89E7A0 runs
+its tasks in ascending order:
+
+| order | task | what it does to the flag |
+| --- | --- | --- |
+| 2 | 0xA00A40 (object `game+0x218C`, registered by 0x632B10): every car's 0x629F60, 0x9EE3E0, 0x9ED8E0, 9D7FE0 | sets it, and calls the contact effects 0x65CDE0 at once, which read it |
+| 8 | "Physics Stage 1" (0x5E7F30, 0xA72930, 0xB7B850): 0xB0FC90 for every body, also of sleeping islands | clears it |
+| 0x19 | audio manager 0x4549F0, 0x454620, 0x44E100 | reads it: set only for bodies that collided in the step |
+
+A hanging part does not collide, so its flag is never set at order 0x19. There is no scrape loop
+either: the rolling loop 0x454D60 is unreachable (§53.6). A hanging part is heard when it rattles
+(`BumperDangling` and its kind, by the car's turning), slams or comes off.
+
+F1854 had ported the pass with the impulse still set. Each variety then played again after its cooldown
+of 0.1 to 0.3 s, 30 impacts in 5.6 s at 25 m/s. `PropWorld::rest_on_road` runs after the port's step and
+no longer writes the impulse. Parts and wheels that lie or bounce on the road collide and sound as before.
+
+### 59.2 The camera filter goes by mix group [D]
+
+0x4283C0 puts Panel Coll, World Coll, Wheels, Skids, Displacement and Other Mech in InCarFilter, all other
+groups in MainFilter (§39). In the cockpit MainFilter takes the InCar preset's whole Treble (-13 dB),
+InCarFilter half. The port mixed all of `collision_sound` in one InCar voice, so the damaged engine
+(Engine) and the opponents' hits, scrapes and tumbling (AI) were too bright in the cockpit. Now there are
+two voices, and `FilterGroup::of` picks one by mix group. Outside the cockpit both filters are equal.
+
+### 59.3 Sounds of failing parts [D]
+
+| function | whose | when | sound | place, group |
+| --- | --- | --- | --- | --- |
+| 0x453C50 | player | engine level (+0xCDFC) above `DamageEscapeSteam` minVel 0.2 | loop `EscapeSteam`, -20 to -1 dB, x = (level + clamp(2(r - 0.5), 0, 1))/2, r the engine speed over its maximum | GearBox (+0x7D0), Gearbox |
+| 0x43BED0 | player | the gear (+0x196C) changes while the gearbox level (+0xCE04) is above `DamageGear` minVel 0.7 | `GearDamage` by the level, with cooldown | GearBox, Gearbox |
+| 0x4334B0 | every car | a tyre goes flat (+0x22E0 + i), once per wheel | `dam_wheelsep`, 0 dB, pitch 1 (0x426410) | the wheel, Wheels |
+| 0x433380 | every car | a wheel comes off (+0x22E4 + i), once per wheel | the same | the wheel, Wheels |
+| 0x4335C0 | every car | the car is terminally damaged (0x99A720) and the engine level is 1 | `dam_engblow`, 0 dB, pitch 1 (0x4262D0) | EngineBay, Engine |
+
+Opponents use the AI group. **A flat tyre has no rolling sound of its own**: `RimRolling` and
+`RimScraping` are at -48 dB in the shipped data and 0x453F90 and 0x4541E0 have no caller, nor has
+`FlappingWheels` (0x43BF50, only from 0x448BC0, which nothing calls). After the burst the wheel sounds
+through the ordinary tyre loops (TYRE_AUDIO_RESEARCH.md).
+
+The engine failure needs level 1, and `standard.hdm`, which every car names, caps it at 0.8
+([DAMAGE_SMOKE.md](DAMAGE_SMOKE.md)): in a normal race it is not heard, in the original either.
+
+Port: `damage_audio::{Damage::steam, Failures}`, played by `collision_sound`. Differences: the steam stops
+when the damage is gone (a flashback) and the original never stops it [I]; the two samples played by name
+use the distances of the `EngineBlow` variety (corrected in §60.3) [I]; a car that is damaged before its first tick
+is not heard to fail. The one-shots are kept for the replay with the car's hits; the steam runs from the
+recorded engine level.
+
+### 59.4 The three views, measured
+
+`grid-damage-audio` plays each sound alone for 2 s on the Lacetti. Per view: mix group level / heard level
+/ heard above 2.5 kHz, in dB (dBFS RMS). The player's own groups are heard from the Car listener, World Coll
+from the camera.
+
+| sound | filter | chase | bonnet | cockpit |
+| --- | --- | --- | --- | --- |
+| engine damage loop, its loudest | Main | -14.0 / -32.8 / -39.0 | -8.0 / -26.8 / -33.0 | -9.0 / -31.6 / -40.8 |
+| steam, level 1 | Main | -23.0 / -40.8 / -48.5 | -18.0 / -31.3 / -39.0 | -10.0 / -26.1 / -36.7 |
+| gearbox clunk, level 1 | Main | -23.0 / silent / silent | -18.0 / -40.1 / -54.4 | -10.0 / -32.8 / -51.0 |
+| engine failure | Main | -14.0 / -30.0 / -38.7 | -8.0 / -23.9 / -32.6 | -9.0 / -26.9 / -39.3 |
+| tyre burst, front wheel | InCar | -9.0 / -25.2 / -36.4 | -7.0 / -23.1 / -34.3 | -6.0 / -22.7 / -35.8 |
+| rear bumper rattle, its loudest | InCar | -10.0 / -39.3 / -55.2 | -9.0 / -38.3 / -54.2 | -9.0 / -38.6 / -55.7 |
+| (removed) dragging impact, hard | InCar | -8.0 / -22.9 / -32.3 | -7.0 / -21.9 / -31.3 | -7.0 / -22.9 / -34.9 |
+
+- Gain at 5 kHz in the cockpit: 0.47 for Main, 0.69 for InCar, 1 in the other views. With the InCar filter the engine loop had
+  -37.8 dB above 2.5 kHz in the cockpit instead of -40.8: 3 dB too bright.
+- The Gearbox group is 13 dB louder in the cockpit than in chase, so steam is mainly a cockpit sound, and the
+  clunk (8.91 m away in chase, preset `geardamage`) is not heard in chase at all.
+- All levels are those of the original's group table, distance law and filter, computed, not compared by ear.
+
+## 60. Extra damage sounds: what the game holds unused (2026-12-26, row 804)
+
+The owner wants to hear a part that drags over the road, and a tyre burst that is no metal clang (listening
+check of §59). The original has neither. `[sound] extra_damage` ("Extra damage sounds", on by default) adds
+them; off, the race sounds as the original. Static, from the shipped files and the unpacked executable.
+
+### 60.1 Samples and functions nothing uses [D]
+
+Measured on the raw samples: the tonal share is the energy in lines at least 9 dB above the spectrum around them.
+
+| sample | variety | length | character | in the original |
+| --- | --- | --- | --- | --- |
+| `dam_tyreblow` | none: `TyreBlow` names `dam_tyreflap` | 1.85 s | a bang below 600 Hz, then air; no lines | unused |
+| `dam_wheelsep` | none, played by name | 0.42 s | even to 9 kHz, lines at 1.2, 2.7, 3.4, 5.1 kHz | a lost wheel, and a burst tyre (0x4334B0) |
+| `dam_tyreflap` | `FlappingWheels` | 0.21 s | one thump at 107 Hz | 0x43BF50, dead; -48 to -40 dB |
+| `dam_rimroll` | `RimRolling` | 2.3 s loop | lines at 400, 791 Hz; 59 % tonal | 0x4541E0, no caller; -48 dB |
+| `dam_rimscrape` | `RimScraping` | 2.35 s loop | lines at 469, 938, 1953 Hz; 59 % tonal, steady | 0x453F90, no caller; -48 dB |
+| `sp_sideroad` | `ScrapeSideRoad` | 2.55 s loop | hoarse, a hum at 59 Hz, no other lines | a car's side on the road |
+| `sp_sidemetal` | `ScrapeSideMetal` | 2.82 s loop | bright (half above 4 kHz), no lines | unused: no road material names it |
+
+0x448BC0 is the finished rule for a flat tyre: for each wheel whose tyre is flat it adds |angular speed
+(+0x104)| x dt, and at every 6.28 it plays `FlappingWheels` at the wheel (0x43BF50) with the car's speed.
+Nothing calls it.
+
+### 60.2 Port (`extra_damage_audio`) [AUTHORED, from those samples]
+
+| moment | sound | level, pitch |
+| --- | --- | --- |
+| a hanging part slides on the road (`PropWorld::rides`) | one loop per car and material | -16 to 0 dB, 0.85 to 1.2, over 1 to 25 m/s of the part's sliding speed |
+| bumper, door, wing, bonnet: painted | the road material's own scrape info (`CarScrapeSideRoad`, on grass `CarScrapeSideOther`) | |
+| chrome bumper | `CarScrapeSideMetal`, on grass and loose ground `CarScrapeSideOther` | |
+| exhaust | `RimScraping`, on grass and loose ground `CarScrapeSideOther` | |
+| a tyre bursts | `dam_tyreblow` | +6 dB, 1: at 0 dB the engine hid it at 1 to 3 kHz; a lost wheel keeps `dam_wheelsep` at 0 dB |
+| a flat tyre turns | `FlappingWheels` once a turn (0x448BC0), at least 60 ms apart | -18 to -4 dB, 0.9 to 1.1, over 0.5 to 15 m/s |
+| a flat tyre rolls on a hard surface | `RimRolling` | -22 to -8 dB, 0.8 to 1.25, over 2 to 40 m/s |
+| its wheel slides (car speed less rolling speed) | `RimScraping` | -16 to -2 dB, 0.9 to 1.1, over 2 to 20 m/s |
+| the rim of a worn tyre rolls on a hard surface (§60.4) | `RimScraping` | -12 to 2 dB, 0.85 to 1.1, over 2 to 30 m/s |
+
+- A dragged part never plays an impact. Its loop swells in 30 ms and fades in 120 ms, so a part that bounces chatters.
+- Groups: Panel Coll for the parts, Wheels for the wheels; AI for the other cars. All cars have them, and replays
+  repeat them from the recorded contacts (`frame::Effects::touching`) and wheels.
+- **Steel or plastic.** The car model names each mesh's material. "Shiny Metal" covers 40 to 100 % of a bumper's
+  triangles on `cha` (front), `fmj` (front), `df3` (rear), `ply`, `bos` and `stk`, and at most about 12 % on every other
+  car. A share from 25 % on is steel (`steel_bumpers`). "Bare Metal" does not tell: the modern prototypes'
+  undertrays have it too.
+- Own recordings take the place of a sample by their file name (`crates/grid-app/assets/sounds/README.md`).
+
+### 60.3 Correction of §59.3: the distances of `EngineBlow` [D]
+
+Its preset is named `1_100`, but holds minDist 5 and maxDist 100. The port had read 1 and 100 from the name and
+used them for `dam_wheelsep`, so a burst tyre and a lost wheel faded from 1 m on (0.1 dB too quiet in the chase view, more for the other cars). It now takes the
+variety's own distances, with the extra sounds on or off.
+
+### 60.4 A flat tyre wears down to its rim [AUTHORED, the owner's idea and choice, 2026-12-27]
+
+- **Wear** counts the metres a flat tyre rolls on the ground, times its load over 3 kN (0 to 3), and is full at 200 m.
+  Not time: a car that stands does not wear its tyre. Sound only; the car drives as before.
+- **Flapping** gets up to 6 dB louder until 40 % of the wear and dies down to its old level over the last 30 %.
+- **Metal** comes through from 40 % on: `RimRolling` rises by up to 12 dB, and `RimScraping` starts 24 dB below its
+  level (the last row of the table in 60.2) and reaches it at full wear. On grass and loose ground the metal is silent.
+- A hop keeps the wear, and so does a flashback to a moment when the tyre was already flat (then up to the rewound
+  distance too much). A whole tyre starts anew. A replay records it (`frame::Effects::worn`), so a jump in the replay
+  hears the right stage.
+- All cars have it. It is part of "Extra damage sounds"; off, the original plays.
+
+## 61. The engine's timbre: our mixer against the original's library and recording (2026-12-27, row 72)
+
+The owner still hears the engine as "artificial". Tested here: the resampler, the 16 ms gain steps, gear changes.
+
+### 61.1 The same commands through the original's own library [V]
+
+`grid-engine-backend` drives a car at full throttle through its gears, off and on again, writes what our mixer plays
+and the same twelve voices as commands (start, pitch, gain, every 16 ms). `tools/play_engine_commands.c` gives the
+commands to the original's `OpenAL32.dll` and `wrap_oal.dll` ("Generic Software", recorded digitally, at most 1.1 ms late).
+
+- Cars `lac` (quiet) and `bos` (loud), chase and cockpit: each third-octave band from 150 Hz to 16 kHz agrees within
+  0.4 dB, below 150 Hz within 0.8 dB. The linear resampler is the original's timbre, not a fault of the port.
+- The library takes a new gain in 16 equal steps over 512 samples at 44.1 kHz (11.6 ms), a started voice from 0; a new
+  pitch acts at once. Our mixer set a gain at the first sample of the block, a small step in the wave. The mixer now
+  glides over 557 samples at 48 kHz (`GLIDE`); so do the starter, gearbox and whine voices (`mech_audio`).
+- The steps were 18 to 24 dB below the engine in every band above 150 Hz, and a 62.5 Hz modulation from them is not
+  measurable. The glide is the original's behaviour. It is hardly audible and does not explain "artificial".
+
+### 61.2 Gear changes: the revs fall at once in both games [V]
+
+The original's own data (captures of 18 October, car +0x1894 per physics step), full throttle:
+
+| revs after / before the upshift | 1 to 2 | 2 to 3 | 3 to 4 | time |
+| --- | --- | --- | --- | --- |
+| original, `lac` and `bmw` | 0.584 | 0.749 | 0.807 | one physics step |
+| original, an LMP1 car | 0.608 | 0.736 | 0.815 | one physics step |
+| port, `lac` | 0.587 | 0.752 | 0.808 | one tick |
+
+- What one hears is 0x422A40's smoothing: a quarter of the difference per drawn frame, 60 to 110 ms from 15 to 85 % of
+  the drop at 60 frames a second. The port has the same rule per 16 ms tick. The pitch in F1737's recording takes 70 to
+  125 ms, in our engine alone 60 to 70 ms by the same measurement. No difference in the drivetrain was found.
+- At more frames a second the original's pitch falls faster; the port does not copy that.
+- Gears 5 and 6 are not in the captures. Their rule is the same code (0x9B3F30, VEHICLE_GEARING.md).
+
+### 61.3 Against F1737's recording [V, one car]
+
+`lac`, chase, full throttle at equal revs: bands from 200 Hz to 6.4 kHz agree within about 1 dB, and the sound is
+as tonal. Not compared, as no recording has them: idle, lifting off, a loud car, the cockpit.
+
+The owner listened to our `lac` and `bos` before and after the change and accepted the engine as it is
+(27 December 2026), so row 72 is closed.
+
+## 62. Where every sound sits (2026-12-27, rows 876 to 879)
+
+The owner asked whether each sound comes from its own place, left or right and, with HRTF, in front or behind.
+
+### 62.1 The original's tyres [D]
+
+456640 sets each wheel-audio object's position `W+1A0` every frame: the wheel's anchor (wheel record +0, x to the car's
+left, z ahead) turned by the car's pose. For the player that is relative to the car (Car listener, §38); for the other
+cars the car's position is added (camera listener). Every tyre voice starts and is moved there: roll 455410, peel and
+slide 44F330, skid and scrub 44FE60, kick-up 4443D0. The other cars play wheel object 0 only, the rear left one.
+The game gives OpenAL one mono source a voice, so a locked front left wheel is heard from the front left.
+
+### 62.2 The port
+
+| sound | before | now |
+| --- | --- | --- |
+| the player's tyres (roll, peel, slide, skid, scrub, kick-up) | four wheels mixed, at the car's centre | each wheel at its anchor |
+| the other cars' tyres | the car's centre | wheel 0, as the original |
+| a dragged part (§60, no original) | the middle of the front or rear end | where it touches the road, in steps of 0.1 m across and 0.2 m along |
+| burst, lost wheel, flat tyre, rim | the wheel | unchanged |
+| hits, scrapes, rattles, slams, glass, props, damage loops | their contact or part | unchanged |
+| engine (with turbo and starter), exhaust (with backfire), gearbox, cockpit sounds; every car | one voice whose pan mixes engine and exhaust by level | with HRTF, quad, 5.1 and 7.1 each at its own emitter; in stereo unchanged |
+
+- `tyre_audio::Mixer::wheels` gives one signal a wheel, `stereo::Spread` pans each in the output's layout (stereo, quad,
+  5.1, 7.1, HRTF) and glides like every other voice. Each wheel's pan has the power of a centred voice, so the tyres
+  are as loud as before; the reverb gets the same sum.
+- A replay keeps a dragged part's contact beside its speed (`Touching`).
+- In the chase view the four wheels are close together straight ahead; the difference is heard in the car.
+
+- `engine_audio_continuous::Mixer::places` gives one signal for each of GearBox, Exhaust, EngineBay and Cockpit (the
+  emitter indices of `mech_audio`); their sum is the old mix (up to rounding), and the camera's Treble filter runs on
+  each. In stereo all four keep the old mixed pan, because the owner accepted that sound (row 72). For the player's own
+  car the emitters lie on the middle line anyway; for a rival close beside the camera the original's engine and exhaust
+  are a little apart in stereo too: row 888.
+- While all places of a voice share one pan (engines in stereo), `Spread` pans their sum once, so stereo costs no
+  extra pans.
+
+### 62.3 Checks
+
+- `a_wheels_sounds_come_from_its_corner_of_the_cockpit`: a sound at each wheel from the driver's seat is on its side in
+  stereo and, rendered with HRTF, louder at the near ear and brighter from the front wheels than from the rear ones.
+- `a_spread_voice_keeps_its_emitters_apart`; the wheels' order and sides on the Lacetti's own data in
+  `source_launch_peels_then_rolls_reproducibly`.
+- `wheel_pans_cost` (ignored test, release, one thread of a busy x86-64 server, best of five): a voice with one pan takes
+  45 ns a frame in stereo and 86 ns with HRTF, one with four places 57 and 117 ns, one whose four places share a pan 48
+  and 92 ns. Four places cost 0.06 % and 0.15 % of a core a voice. A single run before measured up to 0.64 %. Not
+  measured on a phone: row 875.
+- Recordings of one autopilot drive (Lacetti, Donington, one wheel locked after the other, full mix), wheels at their
+  places against all at the car's centre: +0.1 dB in the cockpit in stereo, -0.1 dB there with HRTF, -0.2 dB in the
+  chase view with HRTF. Without the engine banks (the wheels alone, cockpit), left minus right for front left, front
+  right, rear right and rear left: before -6 dB for every wheel (the car's centre is right of the driver); now +3, -5,
+  -5, +4 dB with HRTF and +1, -4, -5, +2 dB in stereo.
+- `engine_and_exhaust_sound_at_their_own_places`: engine and exhaust reach their own outputs, each at its old level.
+- The whole mix of one drive with engine and exhaust apart against the old single voice: stereo -0.2 dB (two runs of the
+  same build differ as much), HRTF -1.4 dB in the cockpit and -0.9 dB in the chase view. The old voice was too loud
+  there: a voice's HRTF gains must add up to √2, but `power_mix` kept the power, so one signal played from two directions
+  came out up to 3 dB louder. In the cockpit the mix with HRTF was 0.8 dB louder than in stereo; it is now 0.4 dB quieter.

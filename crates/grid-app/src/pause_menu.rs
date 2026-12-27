@@ -14,7 +14,7 @@
 //!
 //! AUTHORED presentation: a plain panel instead of the original's animated
 //! `in_game_N_button` glyphs, post-process blur and paused-world camera.
-use crate::menu_panel::{Key, Kind, Line, Owner, Page, Painter, Pointed, Pointer, Prompt};
+use crate::menu_panel::{Applies, Key, Kind, Line, Owner, Page, Painter, Pointed, Pointer, Prompt};
 use crate::input::{Action, Actions, ShiftQueue};
 use crate::hud_layout::{HudLayout, Margin};
 use bevy::prelude::*;
@@ -77,6 +77,10 @@ const CAREER_RACE: [Button; 7] = [
     button(Link::QuitToGarage, "pause_mainmenu_button_quit"),
     button(Link::SponsorObjectives, "pause_mainmenu_button_sponsor_objectives"),
 ];
+
+/// The career race's menu in Pro Mode: 0x54C870 hides `restart` and
+/// `exit_confirm` (Quit to Garage) [D].
+const CAREER_RACE_PRO: [Button; 5] = [CAREER_RACE[0], CAREER_RACE[1], CAREER_RACE[3], CAREER_RACE[4], CAREER_RACE[6]];
 
 /// `pause_mainmenu_test_drive`, itemflow order [D].
 pub const TEST_DRIVE: [Button; 6] = [
@@ -150,6 +154,9 @@ pub enum Screen {
     Setup(Setup),
     /// `pause_sponsor_objectives` (`ScreenPauseSponsorObjectives`).
     Sponsors,
+    /// Which rows of the Sound Setup wait for the next race
+    /// ([`PauseMenu::waiting`]); any answer goes on to Options.
+    Told,
 }
 
 /// One sponsor on the car, a row of the Sponsor Objectives page (fill
@@ -199,6 +206,12 @@ pub struct Options {
     /// `[sound] speakers`: the port's Speakers row (Auto, Mono, Stereo, Quad, 5.1, 7.1;
     /// voice_out.rs). It takes effect at the next race start.
     pub speakers: crate::voice_out::Speakers,
+    /// `[sound] extra_damage`: the port's own damage sounds (`grid_tools::extra_damage_audio`),
+    /// on by default. Off, the race sounds as the original. It takes effect at once.
+    pub extra_damage: bool,
+    /// `[game] extra_content`: cars and tracks that the original's game mode does not
+    /// offer (`grid_tools::extra_content`), off by default. One value for a whole run.
+    pub extra_content: bool,
 }
 
 impl Default for Options {
@@ -219,6 +232,8 @@ impl Default for Options {
             tunes: [[20, 100], [0, 100], [0, 100]],
             hrtf: false,
             speakers: crate::voice_out::Speakers::Auto,
+            extra_damage: true,
+            extra_content: false,
         }
     }
 }
@@ -296,6 +311,8 @@ pub(crate) enum Field {
     MultiTurn,
     Speakers,
     Hrtf,
+    ExtraDamage,
+    ExtraContent,
 }
 
 pub(crate) const SOUND: [(&str, Field); 3] = [
@@ -317,6 +334,8 @@ pub(crate) const HUD: [(&str, Field); 3] = [
     ("HUD side margin", Field::HudMarginX),
     ("HUD top and bottom margin", Field::HudMarginY),
 ];
+/// The port's own row of PC Settings > System for what the game offers.
+pub(crate) const CONTENT: [(&str, Field); 1] = [("Extra content", Field::ExtraContent)];
 const ADVANCED: [(&str, Field); 8] = [
     ("controllerSetup_steerDeadzone", Field::Tune(0, 0)),
     ("controllerSetup_steerSaturation", Field::Tune(0, 1)),
@@ -329,12 +348,20 @@ const ADVANCED: [(&str, Field); 8] = [
 ];
 
 /// The port's own Sound Setup rows after the original three: the speaker layout
-/// (`[sound] speakers`, with the mono output) and the optional binaural headphone mode
-/// (`[sound] hrtf`). Their labels are not in the language table.
+/// (`[sound] speakers`, with the mono output), the optional binaural headphone mode
+/// (`[sound] hrtf`) and the extra damage sounds (`[sound] extra_damage`).
+/// Their labels are not in the language table.
 const SPEAKERS_LABEL: &str = "Speakers";
 const HRTF_LABEL: &str = "3D headphones (HRTF)";
-const SOUND_ROWS: [(&str, Field); 5] =
-    [SOUND[0], SOUND[1], SOUND[2], (SPEAKERS_LABEL, Field::Speakers), (HRTF_LABEL, Field::Hrtf)];
+const EXTRA_DAMAGE_LABEL: &str = "Extra damage sounds";
+const SOUND_ROWS: [(&str, Field); 6] = [
+    SOUND[0],
+    SOUND[1],
+    SOUND[2],
+    (SPEAKERS_LABEL, Field::Speakers),
+    (HRTF_LABEL, Field::Hrtf),
+    (EXTRA_DAMAGE_LABEL, Field::ExtraDamage),
+];
 
 fn fields(setup: Setup) -> &'static [(&'static str, Field)] {
     match setup {
@@ -372,6 +399,8 @@ pub struct PauseMenu {
     pub save_to: Option<std::path::PathBuf>,
     /// Career owns the event and can keep it open when leaving this race.
     pub(crate) career: bool,
+    /// The career race is in Pro Mode.
+    pub(crate) pro_mode: bool,
     /// The placed sponsors in slot order (major, then minor), for a career
     /// race of the player's own team; `None` has no Sponsor Objectives
     /// button (driver offers, the intro race).
@@ -391,9 +420,14 @@ pub struct PauseMenu {
     pub(crate) settings_item: bool,
     /// PC Settings is up over the menu; the menu waits until it closes.
     pub(crate) settings_open: bool,
+    /// What [`Screen::Told`] names.
+    told: Vec<Field>,
     /// The main menu's Options list ([`install_menu_options`]): opened at
     /// Options, whose Back closes it.
     standalone: bool,
+    /// One screen of the list alone, opened from the garage's Options
+    /// ([`PauseMenu::open_setup`]): its Back closes the menu.
+    alone: bool,
 }
 
 impl PauseMenu {
@@ -413,6 +447,7 @@ impl PauseMenu {
             repeat: Repeat::default(),
             save_to: None,
             career: false,
+            pro_mode: false,
             sponsors: None,
             sounds: Vec::new(),
             darken: None,
@@ -420,12 +455,17 @@ impl PauseMenu {
             can_retire_event: false,
             settings_item: false,
             settings_open: false,
+            told: Vec::new(),
             standalone: false,
+            alone: false,
         }
     }
 
     pub fn buttons(&self) -> &'static [Button] {
         match self.variant {
+            Variant::FreeRace if self.career && self.pro_mode => {
+                &CAREER_RACE_PRO[..CAREER_RACE_PRO.len() - usize::from(self.sponsors.is_none())]
+            }
             Variant::FreeRace if self.career && self.sponsors.is_some() => &CAREER_RACE,
             Variant::FreeRace if self.career => &CAREER_RACE[..CAREER_RACE.len() - 1],
             Variant::FreeRace => &FREE_RACE,
@@ -470,8 +510,19 @@ impl PauseMenu {
         self.sounds.push(grid_tools::hud_audio::Cue::ScreenWhooshIn);
     }
 
+    /// Opens one screen of the list without the list, as the original's
+    /// `optionsmain` links to it [D].
+    pub(crate) fn open_setup(&mut self, setup: Setup) {
+        self.open_options();
+        self.alone = true;
+        self.screen = Screen::Setup(setup);
+        self.row = 0;
+        self.undo = self.values;
+    }
+
     pub(crate) fn close(&mut self) {
         self.open = false;
+        self.alone = false;
         self.screen = Screen::Main;
         self.darken = None;
         self.retiring = false;
@@ -521,7 +572,7 @@ impl PauseMenu {
             self.sounds.extend(cue);
             // A confirmation is a `ScreenYesNo` popup over the menu.
             let popup = |open: bool, screen: Screen| {
-                open && matches!(screen, Screen::Confirm(_) | Screen::RetireChoice)
+                open && matches!(screen, Screen::Confirm(_) | Screen::RetireChoice | Screen::Told)
             };
             self.sounds.extend(crate::hud_sound::overlay_cue(popup(open, screen), popup(self.open && !shut, self.screen)));
             if shut {
@@ -659,10 +710,20 @@ impl PauseMenu {
                 }
                 None
             }
+            Screen::Told => {
+                if back || nav.select {
+                    self.screen = Screen::Options;
+                }
+                None
+            }
             Screen::Setup(setup) => {
                 let rows = fields(setup);
                 if back {
-                    self.screen = Screen::Options;
+                    self.told = self.waiting(setup);
+                    self.screen = if self.told.is_empty() { Screen::Options } else { Screen::Told };
+                    if self.alone {
+                        self.close();
+                    }
                     return Some(Command::Save(self.values, setup == Setup::Advanced));
                 }
                 if nav.button3 && self.values != self.undo {
@@ -680,6 +741,27 @@ impl PauseMenu {
                 (self.values != before).then_some(Command::Apply(self.values))
             }
         }
+    }
+
+    /// The rows of `setup` changed since it was opened that the running race
+    /// does not follow; none in the main menu, whose next race has them.
+    fn waiting(&self, setup: Setup) -> Vec<Field> {
+        use crate::voice_out;
+        let (now, before) = (&self.values, &self.undo);
+        let headphones = now.speakers != voice_out::Speakers::Mono
+            && voice_out::output_layout() == grid_tools::speaker_pan::Layout::Stereo;
+        fields(setup)
+            .iter()
+            .map(|row| row.1)
+            .filter(|field| {
+                !self.standalone
+                    && match field {
+                        Field::Speakers => now.speakers != before.speakers && now.speakers != voice_out::Speakers::applied(),
+                        Field::Hrtf => now.hrtf != before.hrtf && now.hrtf != voice_out::headphones() && headphones,
+                        _ => false,
+                    }
+            })
+            .collect()
     }
 
     fn confirm(&mut self, confirm: Confirm) {
@@ -715,17 +797,29 @@ pub(crate) fn copy(to: &mut Options, field: Field, from: &Options) {
         Field::Linearity => to.linearity = from.linearity,
         Field::Speakers => to.speakers = from.speakers,
         Field::Hrtf => to.hrtf = from.hrtf,
+        Field::ExtraDamage => to.extra_damage = from.extra_damage,
+        Field::ExtraContent => to.extra_content = from.extra_content,
         Field::MultiTurn => {}
     }
 }
 
 /// `field`'s language id, or the port's own label.
 pub(crate) fn label(field: Field) -> &'static str {
-    let rows = SOUND_ROWS.iter().chain(&SCREEN).chain(&HUD).chain(&ADVANCED);
+    let rows = SOUND_ROWS.iter().chain(&SCREEN).chain(&HUD).chain(&CONTENT).chain(&ADVANCED);
     rows.into_iter().find(|r| r.1 == field).map_or("", |r| r.0)
 }
 
 /// `field`'s help line in PC Settings (AUTHORED).
+/// When a change of the option takes effect (voice_out.rs sets the output up
+/// once, before a race's first voice).
+pub(crate) fn applies(field: Field) -> Applies {
+    match field {
+        Field::Speakers | Field::Hrtf => Applies::NextRace,
+        Field::ExtraContent => Applies::Restart,
+        _ => Applies::Now,
+    }
+}
+
 pub(crate) fn help(field: Field) -> &'static str {
     match field {
         Field::Effects => "Engines, tyres, collisions and menu sounds.",
@@ -733,6 +827,10 @@ pub(crate) fn help(field: Field) -> &'static str {
         Field::Music => "Menu and replay music.",
         Field::Speakers => "The speaker layout the race is mixed for. Auto: what the system reports.",
         Field::Hrtf => "Places sounds around you on headphones. Needs a stereo output.",
+        Field::ExtraDamage => "Scraping parts, flat tyres and a duller tyre burst. Off: as in the original.",
+        Field::ExtraContent => {
+            "Cars that the original game holds but does not offer, and your own car packs. Off: as in the original."
+        }
         Field::LapTimer => "The lap and its times.",
         Field::Position => "Your place in the race.",
         Field::MiniMap => "The small map of the track.",
@@ -764,6 +862,8 @@ pub(crate) fn value(values: &Options, field: Field, labels: &Labels) -> String {
         Field::HudMarginY => values.hud.margin_y.label(Margin::END),
         Field::Speakers => values.speakers.label().into(),
         Field::Hrtf => on(values.hrtf),
+        Field::ExtraDamage => on(values.extra_damage),
+        Field::ExtraContent => on(values.extra_content),
         Field::MultiTurn => "--".into(),
     }
 }
@@ -879,6 +979,8 @@ pub(crate) fn change(values: &mut Options, field: Field, up: bool) {
         // 20 steps, as the option's integer slider (`wheelLinearity` /20) [D].
         Field::Linearity => values.linearity = step_percent(values.linearity, TUNE_STEP, up, 0, 100),
         Field::Hrtf => values.hrtf = !values.hrtf,
+        Field::ExtraDamage => values.extra_damage = !values.extra_damage,
+        Field::ExtraContent => values.extra_content = !values.extra_content,
         Field::Speakers => values.speakers = values.speakers.step(up),
         Field::MultiTurn => {}
     }
@@ -948,7 +1050,10 @@ impl Labels {
             .map_err(|e| e.to_string())
             .and_then(|b| grid_formats::language::read(&b).map_err(|e| e.to_string()))
         {
-            Ok(language) => Self(Some(language)),
+            Ok(mut language) => {
+                grid_tools::extra_content::add_texts(root, "eng", &mut language);
+                Self(Some(language))
+            }
             Err(error) => {
                 warn!("Menu labels unavailable, showing string ids: {error}");
                 Self(None)
@@ -1040,6 +1145,8 @@ impl PauseMenu {
                     .collect();
                 view.prompts = prompts(false, "default_buttontext_back", None);
             }
+            // [`PauseMenu::page`] makes it.
+            Screen::Told => {}
             Screen::Options => {
                 view.title = l("pause_options_screen_title");
                 view.rows = self
@@ -1073,7 +1180,6 @@ impl PauseMenu {
                     .enumerate()
                     .map(|(i, (id, field))| {
                         let value = match field {
-                            Field::Speakers => speakers_value(v.speakers),
                             Field::Hrtf => hrtf_value(v.hrtf, v.speakers, value(v, Field::Hrtf, labels)),
                             field => value(v, *field, labels),
                         };
@@ -1087,7 +1193,6 @@ impl PauseMenu {
                     })
                     .collect();
                 view.prompts = vec![
-                    Prompt::new(Key::Change, "Change"),
                     Prompt::new(Key::Back, l("default_buttontext_back")),
                     Prompt::new(Key::Button3, l("default_buttontext_undo")),
                 ];
@@ -1098,6 +1203,11 @@ impl PauseMenu {
 
     /// The view as the shared panel shows it.
     pub fn page(&self, labels: &Labels) -> Page {
+        if self.screen == Screen::Told {
+            let names: Vec<String> = self.told.iter().map(|f| labels.get(label(*f)).to_owned()).collect();
+            let text = Applies::NextRace.told(&names).unwrap_or_default();
+            return Page::message(labels.get("sound_setup_screen_title").to_owned(), text, labels);
+        }
         let view = self.view(labels);
         let fields: &[(&str, Field)] = match self.screen {
             Screen::Setup(setup) => fields(setup),
@@ -1120,7 +1230,7 @@ impl PauseMenu {
                     label,
                     value,
                     marks: Vec::new(),
-                    note: "",
+                    applies: fields.get(i).map_or(Applies::Now, |(_, field)| applies(*field)),
                     enabled,
                     selected,
                     selectable,
@@ -1141,7 +1251,7 @@ impl PauseMenu {
             Screen::Options => &mut self.options,
             Screen::Setup(_) => &mut self.row,
             Screen::RetireChoice | Screen::Confirm(_) => &mut self.answer,
-            Screen::Sponsors => return,
+            Screen::Sponsors | Screen::Told => return,
         };
         if std::mem::replace(row, line) != line {
             self.sounds.push(grid_tools::hud_audio::Cue::UdlrMove);
@@ -1170,27 +1280,18 @@ impl PauseMenu {
     }
 }
 
-/// The HRTF row's value: on/off, and when that is not what plays now, why (it needs a
-/// stereo output and applies at the next race start; voice_out.rs).
+/// The HRTF row's value: on/off, and why it cannot play (it needs a stereo output;
+/// voice_out.rs).
 fn hrtf_value(chosen: bool, speakers: crate::voice_out::Speakers, on: String) -> String {
     use grid_tools::speaker_pan::Layout;
-    let playing = crate::voice_out::layout() == Layout::Binaural;
     let note = if chosen && speakers == crate::voice_out::Speakers::Mono {
         " (not in mono)"
     } else if chosen && crate::voice_out::output_layout() != Layout::Stereo {
         " (stereo only)"
-    } else if chosen != playing {
-        " (next race)"
     } else {
         ""
     };
     format!("{on}{note}")
-}
-
-/// The Speakers row's value, with "(next race)" while the race plays another choice.
-fn speakers_value(chosen: crate::voice_out::Speakers) -> String {
-    let note = if chosen != crate::voice_out::Speakers::applied() { " (next race)" } else { "" };
-    format!("{}{note}", chosen.label())
 }
 
 /// Initial option values from the settings and the input map.
@@ -1214,6 +1315,8 @@ pub fn initial_options(settings: &crate::settings::Settings, actions: Option<&Ac
             margin_y: settings.osd_hud_margin_y.unwrap_or(base.hud.margin_y),
         },
         hrtf: settings.sound_hrtf.unwrap_or(base.hrtf),
+        extra_damage: settings.sound_extra_damage.unwrap_or(base.extra_damage),
+        extra_content: settings.extra_content.unwrap_or(base.extra_content),
         speakers: settings
             .sound_speakers
             .as_deref()
@@ -1284,7 +1387,10 @@ fn menu_options_update(
         }
         if front.options_list {
             *was_open = true;
-            menu.open_options();
+            match front.setup.take() {
+                Some(setup) => menu.open_setup(setup),
+                None => menu.open_options(),
+            }
             crate::hud_sound::drain(&mut menu.sounds, sink.as_deref());
             log_line!("drive_menu version=1 action=options_list");
         }
@@ -1352,9 +1458,12 @@ fn restart_veil(share: f32) -> f32 {
     1. - k.powf(2.2)
 }
 
-/// How far the pause effect is in (0 = race, 1 = paused) after `dt` seconds.
-fn pause_share(share: f32, open: bool, dt: f32) -> f32 {
-    if open {
+/// How far the pause effect is in (0 = race, 1 = paused) after `dt` seconds;
+/// behind a post-race board it is there at once.
+pub(crate) fn pause_share(share: f32, open: bool, board: bool, dt: f32) -> f32 {
+    if board {
+        1.
+    } else if open {
         (share + dt / PAUSE_IN).min(1.)
     } else {
         (share - dt / PAUSE_OUT).max(0.)
@@ -1367,12 +1476,16 @@ struct RaceBloom(f32);
 
 fn pause_bloom(
     menu: Res<PauseMenu>,
+    (post, replay): (Option<Res<crate::post_race::PostRace>>, Option<Res<crate::replay::Replay>>),
     time: Res<Time<Real>>,
     mut share: Local<f32>,
     mut commands: Commands,
     mut cameras: Query<(Entity, &mut bevy::post_process::bloom::Bloom, Option<&RaceBloom>)>,
 ) {
-    let next = pause_share(*share, menu.open, time.delta_secs());
+    let post = post.filter(|_| !replay.is_some_and(|replay| replay.owns_input()));
+    let board = post.as_ref().is_some_and(|post| post.board_effect());
+    let open = menu.open || post.is_some_and(|post| post.wreck_effect());
+    let next = pause_share(*share, open, board, time.delta_secs());
     if next == *share && next == 0. {
         return;
     }
@@ -1737,13 +1850,19 @@ pub(crate) mod tests {
         menu.can_retire_event = true;
         let questions = [Confirm::Restart, Confirm::RetireRace, Confirm::RetireEvent, Confirm::FinishTestDrive, Confirm::ResetCar, Confirm::Exit];
         let setups = [Setup::Sound, Setup::Screen, Setup::Advanced];
-        [Screen::Main, Screen::Options, Screen::RetireChoice]
+        menu.told = vec![Field::Speakers, Field::Hrtf];
+        [Screen::Main, Screen::Options, Screen::RetireChoice, Screen::Told]
             .into_iter()
             .chain(questions.map(Screen::Confirm))
             .chain(setups.map(Screen::Setup))
             .map(|screen| {
                 menu.screen = screen;
-                menu.page(labels)
+                let mut page = menu.page(labels);
+                if screen == Screen::Told {
+                    // The id's underscores hang lower than any title's letters.
+                    page.title = "Sound Setup".into();
+                }
+                page
             })
             .collect()
     }
@@ -1768,11 +1887,12 @@ pub(crate) mod tests {
     fn the_pause_effect_fades_in_and_out() {
         let mut s = 0.;
         for _ in 0..3 {
-            s = pause_share(s, true, 0.1);
+            s = pause_share(s, true, false, 0.1);
         }
         assert!((s - 1.).abs() < 1e-5);
-        assert!((pause_share(1., false, 0.145) - 0.5).abs() < 1e-5);
-        assert_eq!(pause_share(0.2, false, 1.), 0.);
+        assert!((pause_share(1., false, false, 0.145) - 0.5).abs() < 1e-5);
+        assert_eq!(pause_share(0., false, true, 0.01), 1., "a post-race board has it at once");
+        assert_eq!(pause_share(0.2, false, false, 1.), 0.);
     }
 
     /// The system on a race camera: the bloom drops to 0.4 of the race's
@@ -1973,6 +2093,22 @@ pub(crate) mod tests {
         app.world_mut().resource_mut::<PauseMenu>().close();
         app.update();
         assert!(!app.world().resource::<crate::front_end::FrontEnd>().busy());
+
+        // One screen alone, from the garage's Options: Back saves it and
+        // closes the menu, without the list.
+        app.world_mut().resource_mut::<crate::front_end::FrontEnd>().ask_setup(Setup::Screen);
+        app.update();
+        let mut menu = app.world_mut().resource_mut::<PauseMenu>();
+        assert_eq!((menu.open, menu.screen), (true, Screen::Setup(Setup::Screen)));
+        let saved = menu.step(press(|n| n.back = true));
+        assert_eq!(saved, Some(Command::Save(menu.values, false)));
+        assert!(!menu.open);
+        app.update();
+        assert!(!app.world().resource::<crate::front_end::FrontEnd>().busy());
+        // The list afterwards is the list again.
+        app.world_mut().resource_mut::<crate::front_end::FrontEnd>().ask_options_list();
+        app.update();
+        assert_eq!(app.world().resource::<PauseMenu>().screen, Screen::Options);
     }
 
     fn press(f: impl Fn(&mut Nav)) -> Nav {
@@ -2276,11 +2412,15 @@ pub(crate) mod tests {
         let view = menu.view(&labels);
         let (label, value, enabled, active) = &view.rows[menu.row];
         assert_eq!((label.as_str(), *enabled, *active), (SPEAKERS_LABEL, true, true));
-        assert!(value.starts_with("Mono"), "{value}");
+        assert_eq!(value, "Mono");
+        let page = menu.page(&labels);
+        assert_eq!(page.lines.iter().filter(|l| l.applies == Applies::NextRace).count(), 2);
+        assert_eq!(page.footnote(), "* Applies from the next race");
         // The headphone mode says it does not play in mono.
         menu.values.hrtf = true;
         let view = menu.view(&labels);
         assert!(view.rows[menu.row + 1].1.ends_with("(not in mono)"), "{:?}", view.rows[menu.row + 1]);
+        menu.values.hrtf = false;
         // Left twice wraps back past Auto to 7.1; leaving autosaves the choice.
         menu.step(press(|n| n.left = true));
         menu.step(press(|n| n.left = true));
@@ -2289,6 +2429,30 @@ pub(crate) mod tests {
             menu.step(press(|n| n.back = true)),
             Some(Command::Save(v, false)) if v.speakers == Speakers::Surround71
         ));
+        // The race plays on as it is: said once, then Options.
+        assert_eq!(menu.screen, Screen::Told);
+        let page = menu.page(&labels);
+        assert!(page.popup && page.question == format!("Applies from the next race: {SPEAKERS_LABEL}."), "{}", page.question);
+        assert_eq!(menu.step(press(|n| n.select = true)), None);
+        assert_eq!((menu.open, menu.screen), (true, Screen::Options));
+        // Unchanged, or back to what plays: nothing to say.
+        for steps in [0, 1] {
+            menu.step(press(|n| n.select = true));
+            menu.row = fields(Setup::Sound).iter().position(|(_, f)| *f == Field::Speakers).unwrap();
+            for _ in 0..steps {
+                menu.step(press(|n| n.right = true));
+            }
+            menu.step(press(|n| n.back = true));
+            assert_eq!(menu.screen, Screen::Options, "{:?}", menu.values.speakers);
+        }
+        // The main menu's list says nothing: its next race starts with them.
+        let mut list = PauseMenu::menu_options(false, Options::default());
+        list.open_options();
+        list.step(press(|n| n.select = true));
+        list.row = menu.row;
+        list.step(press(|n| n.right = true));
+        list.step(press(|n| n.back = true));
+        assert_eq!((list.values.speakers, list.screen), (Speakers::Mono, Screen::Options));
     }
 
     #[test]
@@ -2387,6 +2551,13 @@ pub(crate) mod tests {
         assert_eq!(screen("pause_mainmenu_career_race"), career);
         assert_eq!(screen("pause_mainmenu_driver_offers"), career[..career.len() - 1]);
         assert_eq!(screen("pause_mainmenu_intro_race"), career[..career.len() - 1]);
+        // Pro Mode: the same without restart and exit_confirm (0x54C870).
+        let mut pro = PauseMenu::new(Variant::FreeRace, false, false, Options::default());
+        (pro.career, pro.pro_mode, pro.sponsors) = (true, true, Some(Vec::new()));
+        let hidden = |b: &&Button| !matches!(b.link, Link::Restart | Link::QuitToGarage);
+        assert_eq!(pro.buttons(), CAREER_RACE.iter().filter(hidden).copied().collect::<Vec<_>>());
+        pro.sponsors = None;
+        assert_eq!(pro.buttons().len(), 4);
         let options = |id: &str| {
             screen(id)
                 .into_iter()
@@ -2431,10 +2602,10 @@ pub(crate) mod tests {
             ("t_pause_st_osd_optionsscreen", Setup::Screen),
             ("t_pause_st_adv_optionsscreen", Setup::Advanced),
         ] {
-            // The port's own rows (Speakers, HRTF) are not in the original layout.
+            // The port's own rows (Speakers, HRTF, Extra damage sounds) are not in the original layout.
             let ours: Vec<String> = fields(setup)
                 .iter()
-                .filter(|(s, _)| *s != HRTF_LABEL && *s != SPEAKERS_LABEL)
+                .filter(|(s, _)| ![SPEAKERS_LABEL, HRTF_LABEL, EXTRA_DAMAGE_LABEL].contains(s))
                 .map(|(s, _)| (*s).to_owned())
                 .collect();
             assert_eq!(headers(id), ours, "{id}");

@@ -77,14 +77,15 @@ impl State {
             && self.rows.iter().all(|r| r.frame.is_some() && r.phase.is_some() && r.readback && r.png)
     }
 }
-// Current Groups pilot admits at most six distinct source draws per captured phase.
+// Current Groups pilot admits at most a skid and the smoke Groups as distinct source draws per captured phase.
+use super::tyre_smoke::GROUPS;
 #[derive(Default)]
 struct RelevantItems { seen: Vec<u64>, skids: usize, smoke: usize }
 impl RelevantItems {
     fn admit(&mut self, entity: u64, skid: bool) -> Result<(), &'static str> {
         if self.seen.contains(&entity) { return Err("duplicate relevant MainEntity"); }
-        if self.seen.len()>=6 || (skid && self.skids>=1) || (!skid && self.smoke>=5) {
-            return Err("relevant draws exceed one skid/five Groups smoke bound");
+        if self.seen.len()>GROUPS || (skid && self.skids>=1) || (!skid && self.smoke>=GROUPS) {
+            return Err("relevant draws exceed the skid/Groups smoke bound");
         }
         self.seen.push(entity);
         if skid { self.skids+=1; } else { self.smoke+=1; } Ok(())
@@ -266,7 +267,7 @@ fn extract(audit: Extract<Res<Audit>>, frame: Extract<Res<FrameCount>>,
         audit.fail("BMW runtime damage/contact/opponent activation differs from guarded solo fixture");return;
     }
     let handles=smoke_owner.as_ref().map(|owner|owner.mesh_handles());
-    if audit.profile==Profile::BmwIstanbul90 && handles.is_none_or(|handles|handles.len()!=5
+    if audit.profile==Profile::BmwIstanbul90 && handles.is_none_or(|handles|handles.len()!=GROUPS
         || handles.iter().enumerate().any(|(i,h)|handles[..i].iter().any(|old|old.id()==h.id()))) {
         audit.fail("BMW smoke owner must expose five unique Groups mesh handles");return;
     }
@@ -292,7 +293,7 @@ fn extract(audit: Extract<Res<Audit>>, frame: Extract<Res<FrameCount>>,
             snapshot.covers.insert(e,meta);
         }
     }
-    if audit.profile==Profile::BmwIstanbul90 && (owned_smoke.len()!=5 || !cover_counts.complete()) {
+    if audit.profile==Profile::BmwIstanbul90 && (owned_smoke.len()!=GROUPS || !cover_counts.complete()) {
         audit.fail("BMW source metadata must contain exactly6windows/3head/8rear cover draws");return;
     }
     if audit.profile==Profile::BmwIstanbul90 {
@@ -438,16 +439,16 @@ mod tests {
         }
     }
     #[test]
-    fn six_distinct_source_draws_fit_but_duplicate_and_sixth_smoke_do_not() {
+    fn a_skid_and_the_groups_fit_but_a_duplicate_and_one_more_smoke_do_not() {
         let mut r=RelevantItems::default();
-        for entity in 10..15 {r.admit(entity,false).unwrap();}
-        assert_eq!((r.smoke,r.skids,r.seen.len()),(5,0,5));
-        assert!(r.admit(15,false).is_err()); // Sixth distinct smoke rejected before serialization.
-        assert_eq!(r.seen.len(),5);
+        for entity in 0..GROUPS as u64 {r.admit(10+entity,false).unwrap();}
+        assert_eq!((r.smoke,r.skids,r.seen.len()),(GROUPS,0,GROUPS));
+        assert!(r.admit(30,false).is_err()); // One more smoke rejected before serialization.
+        assert_eq!(r.seen.len(),GROUPS);
         assert!(r.admit(10,true).is_err()); // Same MainEntity cannot be reclassified/repeated.
-        r.admit(20,true).unwrap();assert_eq!((r.smoke,r.skids,r.seen.len()),(5,1,6));
+        r.admit(20,true).unwrap();assert_eq!((r.smoke,r.skids,r.seen.len()),(GROUPS,1,GROUPS+1));
         assert!(r.admit(20,true).is_err());assert!(r.admit(21,true).is_err());
-        assert_eq!(r.seen.len(),6);
+        assert_eq!(r.seen.len(),GROUPS+1);
     }
     #[test]
     fn async_completion_can_reverse_but_each_entity_phase_and_png_must_match() {

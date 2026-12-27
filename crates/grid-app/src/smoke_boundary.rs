@@ -1,6 +1,7 @@
-//! Bounded five-group direct-boundary control; independently authored.
+//! Bounded smoke-group direct-boundary control; independently authored.
 //! Moves existing prepared draws only. No material, pipeline, simulation or sample changes.
 use super::smoke_boundary_core as core;
+use super::tyre_smoke::GROUPS;
 mod live;
 pub(crate) mod attachments;
 pub(crate) mod native_diagnostic;
@@ -450,14 +451,14 @@ fn extract(
         return;
     };
     let handles = smoke.mesh_handles();
-    if handles.len() != 5
+    if handles.len() != GROUPS
         || handles
             .iter()
             .enumerate()
             .any(|(i, h)| handles[..i].iter().any(|old| old.id() == h.id()))
     {
         if snapshot.shot.is_some() {
-            audit.fail("boundary ownership not five unique Groups mesh handles");
+            audit.fail("boundary ownership not the unique Groups mesh handles");
         }
         return;
     }
@@ -466,7 +467,7 @@ fn extract(
             snapshot.groups.push(entity.into());
         }
     }
-    if snapshot.groups.len() != 5 {
+    if snapshot.groups.len() != GROUPS {
         snapshot.groups.clear();
         if snapshot.shot.is_some() {
             audit.fail("boundary selected source group entities missing/aliased");
@@ -522,7 +523,7 @@ fn apply_barrier(
         audit.fail("boundary previous route still active");
         return;
     }
-    if snapshot.groups.len() != 5 {
+    if snapshot.groups.len() != GROUPS {
         unavailable(&audit, &snapshot, "boundary selected ownership not ready");
         return;
     }
@@ -574,16 +575,16 @@ fn apply_barrier(
         .values()
         .filter(|i| snapshot.groups.contains(&i.main_entity()))
         .collect();
-    if selected.len() != 5 {
+    if selected.len() != GROUPS {
         unavailable(
             &audit,
             &snapshot,
-            "boundary selected phase lacks five Groups",
+            "boundary selected phase lacks the Groups",
         );
         return;
     }
     let mut details = format!(
-        "barrier frame={} tick={} camera={:?} target={:?} retained_view={:?} groups=5\n",
+        "barrier frame={} tick={} camera={:?} target={:?} retained_view={:?} groups={GROUPS}\n",
         snapshot.frame, snapshot.tick, snapshot.camera, snapshot.target, view.retained_view_entity,
     );
     for item in selected {
@@ -672,7 +673,7 @@ fn prepare(
         Ok(()) => {
             route.stage = Some(Stage::Prepared);
             let text = format!(
-                "prepared groups=5 ranges={:?} owned={} masked=true\n",
+                "prepared groups={GROUPS} ranges={:?} owned={} masked=true\n",
                 route.ranges,
                 route.frame.owned.items.len()
             );
@@ -764,7 +765,7 @@ fn finalize(
             if let Err(e) = core::restore(phase, &mut route.frame, &proof) {
                 audit.fail(e);
             }
-            let exact = route.ranges.len() == 5
+            let exact = route.ranges.len() == GROUPS
                 && route.ranges.iter().all(|(key, range)| {
                     phase.items.get(key).is_some_and(|i| {
                         i.batch_range == *range && i.draw_function == ids.0.standard

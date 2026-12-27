@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     crowd_population::{Prepared as Metadata, Resolution, Template},
-    crowd_pose::{PosePolicy, Source, VertexBuffers},
+    crowd_pose::{Head, Look, PosePolicy, Source, VertexBuffers},
     crowd_preview::{shader_texture, unique_texture},
     crowd_selected_clip::{self, BoundClip, ExplicitClipBinding},
     replay::flag_phase,
@@ -39,6 +39,7 @@ pub(in crate::crowd_billboards) struct ActorGroup {
 pub(in crate::crowd_billboards) struct Frame {
     pub(in crate::crowd_billboards) body: VertexBuffers,
     pub(in crate::crowd_billboards) hand: [f32; 16],
+    palette: Vec<[f32; 16]>,
 }
 
 pub(in crate::crowd_billboards) struct Clip {
@@ -58,9 +59,19 @@ pub(in crate::crowd_billboards) struct Prepared {
     pub(in crate::crowd_billboards) groups: Vec<ActorGroup>,
     pub(in crate::crowd_billboards) clips: BTreeMap<usize, Clip>,
     pub(in crate::crowd_billboards) total_vertices: usize,
+    rig: Source,
+    /// All flag officials' maps have `hasHeadLook`.
+    head: Option<Head>,
 }
 
 impl Prepared {
+    /// The body between two frames with the head turned to `look`.
+    pub(in crate::crowd_billboards) fn looking(&self, a: &Frame, b: &Frame, weight: f32, look: Look) -> Option<VertexBuffers> {
+        let mut palette = super::between(&a.palette, &b.palette, weight);
+        self.head.as_ref()?.turn(&mut palette, look);
+        self.rig.deform_palette(&palette).ok()
+    }
+
     pub(in crate::crowd_billboards) fn phase_clips(
         &self,
         group: &ActorGroup,
@@ -279,7 +290,7 @@ pub(in crate::crowd_billboards) fn prepare(
     let plan = plan_lod(used_vertices, budget::MAX_FRAME_VERTICES, &vertices, &costs)
         .ok_or("authored flags exceed the shared baked pose allocation")?;
     let (modifier, _, _) = modifiers[plan.lod];
-    let rig = Source::read(&geometry, skin_id, modifier)?;
+    let mut rig = Source::read(&geometry, skin_id, modifier)?;
     let prior = rig.saved_locals();
     let policy = || PosePolicy::AbsoluteLocalChannelsIgnoringSourceDelta { mirrored: false };
     let hand = rig.named_node(HAND)?;
@@ -304,10 +315,10 @@ pub(in crate::crowd_billboards) fn prepare(
                 // Include the authored end. Transitions do not wrap back
                 // to the first pose, unlike walking cycles.
                 let coordinate = clip.first + clip.duration * i as f32 / (clip.samples - 1) as f32;
-                let (body, hand) = sample_clip_frame(&clip.bound, coordinate, |channels| {
-                    rig.sample_with_node(&prior, channels, policy(), hand)
-                })?;
-                Ok(Frame { body, hand })
+                sample_clip_frame(&clip.bound, coordinate, |channels| {
+                    let (body, hand) = rig.sample_with_node(&prior, channels, policy(), hand)?;
+                    Ok(Frame { body, hand, palette: rig.sample_palette(&prior, channels)? })
+                })
             })
             .collect::<AnyResult<_>>()?;
         frame_count += frames.len();
@@ -326,13 +337,15 @@ pub(in crate::crowd_billboards) fn prepare(
     }
     Ok(Some(Prepared {
         modifier: modifier.to_vec(),
-        uv: rig.uv,
-        indices: rig.indices,
+        uv: std::mem::take(&mut rig.uv),
+        indices: std::mem::take(&mut rig.indices),
         diffuse,
         tint,
         foot_offset: anchor,
         groups,
         clips: prepared,
         total_vertices: plan.total,
+        head: rig.head(),
+        rig,
     }))
 }
