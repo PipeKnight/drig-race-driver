@@ -500,7 +500,7 @@ pub enum Stage {
     Stats,
     /// The finish flow's replay, before the classification is finalised.
     FinishReplay,
-    /// Drift GP: the results scene before the stats
+    /// The staged results scene between the stats and the replay
     /// (`c_post_drift_gp_results_sequence`, [`drift_scene`]).
     DriftScene,
     Results,
@@ -545,12 +545,16 @@ pub struct PostRace {
     pub drift: bool,
     /// The regular race's Stats → replay → Results branch.
     pub(crate) finish_replay: bool,
-    /// A Drift GP with its results scene loaded ([`drift_scene`]).
+    /// A Drift GP or a career head-to-head with its results scene loaded
+    /// ([`drift_scene`]): it follows the stats and leads to the replay.
     pub(crate) drift_scene: bool,
+    /// A career head-to-head or Midnight Touge: the replay after its scene ends the race
+    /// (flow.xml `c_post_post_replay_current_event_type_decision` [D, V]).
+    head_to_head: bool,
     /// Continue pressed during the results scene, for [`drift_scene`].
     scene_continue: bool,
     pub(crate) race_day_drift_gp: bool,
-    drift_gp_replay_pending: bool,
+    scene_replay_pending: bool,
     pub(crate) results_mode: ResultsMode,
     /// The career race is in Pro Mode, or the career's first race.
     pub(crate) wreck_rules: (bool, bool),
@@ -600,9 +604,10 @@ impl PostRace {
             drift: false,
             finish_replay: false,
             drift_scene: false,
+            head_to_head: false,
             scene_continue: false,
             race_day_drift_gp: false,
-            drift_gp_replay_pending: false,
+            scene_replay_pending: false,
             results_mode: ResultsMode::Other,
             wreck_rules: (false, false),
             player_name: None,
@@ -697,16 +702,16 @@ impl PostRace {
             if self.drift_scene {
                 self.stage = Stage::DriftScene;
             } else {
-                self.queue_drift_gp_replay();
+                self.queue_scene_replay();
             }
         } else {
             self.on_retire();
         }
     }
 
-    fn queue_drift_gp_replay(&mut self) {
+    fn queue_scene_replay(&mut self) {
         self.stage = Stage::FinishReplay;
-        self.drift_gp_replay_pending = true;
+        self.scene_replay_pending = true;
     }
 
     pub fn wreck_pills(&self) -> &'static [(Pill, &'static str)] {
@@ -769,22 +774,16 @@ impl PostRace {
     /// The player crossed the line for the last time.
     pub fn on_finish(&mut self) {
         if self.stage == Stage::Hidden {
-            self.stage = if self.drift_scene && !self.race_day_drift_gp { Stage::DriftScene } else { Stage::Stats };
+            self.stage = Stage::Stats;
             self.stat_page = 0;
             self.stat_time = 0.;
         }
     }
 
-    /// The paired scene leads to Replay in Race Day.
+    /// The paired scene leads to the replay.
     pub(crate) fn end_drift_scene(&mut self) {
         if self.stage == Stage::DriftScene {
-            if self.race_day_drift_gp {
-                self.queue_drift_gp_replay();
-            } else {
-                self.stage = Stage::Stats;
-                self.stat_page = 0;
-                self.stat_time = 0.;
-            }
+            self.queue_scene_replay();
         }
     }
 
@@ -898,7 +897,7 @@ impl PostRace {
 
     pub fn reset(&mut self, segment: u64) {
         let race_day_drift_gp = self.race_day_drift_gp;
-        let touge_scene = self.touge_scene;
+        let (touge_scene, head_to_head) = (self.touge_scene, self.head_to_head);
         let player_name = self.player_name.take();
         let (repeat, drift, finish_replay, drift_scene, results_mode, wreck_restarts) = (
             self.repeat,
@@ -911,6 +910,7 @@ impl PostRace {
         *self = Self::new(self.variant);
         self.race_day_drift_gp = race_day_drift_gp;
         self.touge_scene = touge_scene;
+        self.head_to_head = head_to_head;
         self.player_name = player_name;
         self.segment = segment;
         self.wreck_restarts = wreck_restarts;
@@ -1345,19 +1345,26 @@ pub fn update(
         post.stage = post.first_results();
         Some(Command::Finalize)
     } else if post.stage == Stage::FinishReplay {
-        if std::mem::take(&mut post.drift_gp_replay_pending) && scripted_continue.is_none()
+        if leave.leaving() {
+            return;
+        }
+        if std::mem::take(&mut post.scene_replay_pending) && scripted_continue.is_none()
             && let Some(replay) = replay.as_mut()
             && replay.window(crate::replay::Kind::Full).is_some_and(|(start, end)| start < end)
         {
             replay.request(crate::replay::Kind::Full, crate::replay::Origin::Results);
             log_line!(
-                "drive_post_race version=1 segment={} tick={} stage=finish_replay reason=drift_gp",
+                "drive_post_race version=1 segment={} tick={} stage=finish_replay reason=scene",
                 driving.segment, driving.runtime.ticks,
             );
             return;
         }
         // The replay owns even its exit frame. Advance here on the next
         // frame, also covering a request that could not start.
+        if post.head_to_head {
+            leave.event();
+            return;
+        }
         if let Some(fade) = leave.overlay() {
             fade.fade_to_clear(crate::transition::Speed::Normal, "post_race_results");
         }
@@ -1370,15 +1377,18 @@ pub fn update(
     let Some(command) = command else {
         return;
     };
-    if command == Command::Finalize && leaving_stats && post.race_day_drift_gp && post.drift_scene
-        && scripted_continue.is_none()
+    // Without a replay the stats lead to the results (`no_replay` [D]).
+    if command == Command::Finalize && leaving_stats && post.drift_scene
         && replay.as_ref().is_some_and(|replay| {
             replay.window(crate::replay::Kind::Full).is_some_and(|(start, end)| start < end)
         })
     {
         post.stage = Stage::DriftScene;
+        if post.head_to_head {
+            finalize_standings(&mut driving, trial.as_deref(), None);
+        }
         if let Some(fade) = leave.overlay() {
-            fade.fade_to_black(crate::transition::Speed::Normal, "drift_gp_results");
+            fade.fade_to_black(crate::transition::Speed::Normal, "paired_results");
         }
         return;
     }
@@ -2848,6 +2858,24 @@ mod tests {
     }
 
     #[test]
+    fn a_staged_scene_follows_the_stats_and_leads_to_the_replay() {
+        for (race_day, head_to_head) in [(true, false), (false, false), (false, true)] {
+            let mut post = PostRace::new(Variant::FreeRace);
+            post.drift_scene = true;
+            post.race_day_drift_gp = race_day;
+            post.head_to_head = head_to_head;
+            post.on_finish();
+            assert_eq!(post.stage, Stage::Stats);
+            post.stage = Stage::DriftScene;
+            post.end_drift_scene();
+            assert_eq!(post.stage, Stage::FinishReplay);
+            assert!(post.scene_replay_pending);
+            post.reset(1);
+            assert!(post.drift_scene && post.head_to_head == head_to_head && !post.scene_replay_pending);
+        }
+    }
+
+    #[test]
     fn race_day_drift_gp_uses_stats_then_exits_from_its_scoreboard() {
         let mut post = PostRace::new(Variant::FreeRace);
         post.drift = true;
@@ -2860,14 +2888,14 @@ mod tests {
             post.stage = Stage::DriftScene;
             post.end_drift_scene();
             assert_eq!(post.stage, Stage::FinishReplay);
-            assert!(post.drift_gp_replay_pending);
+            assert!(post.scene_replay_pending);
             post.stage = post.first_results();
             assert_eq!(post.stage, Stage::Scoreboard);
             assert_eq!(post.step(press(|n| n.select = true)), Some(Command::Continue));
             assert_eq!(post.stage, Stage::Scoreboard);
             post.reset(segment as u64 + 1);
             assert!(post.race_day_drift_gp && !post.retired_from_race);
-            assert!(!post.drift_gp_replay_pending);
+            assert!(!post.scene_replay_pending);
         }
     }
 

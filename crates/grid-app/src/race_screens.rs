@@ -183,7 +183,19 @@ pub(crate) fn install_player_screens(
             Err(error) => warn!("Results camera unavailable for {}: {error}", route.path()),
         }
     }
-    if let Err(error) = post_race::drift_scene::install(app, root, route, driving, profile, touge_legs) {
+    // The staged pair is the event's own intro (main.rs). A Midnight Touge
+    // links to the head-to-head's scene (`c_post_post_touge_stats_decision` [D]).
+    let head_to_head = career_result.is_some()
+        && (midnight || touge.is_none() && profile.career_speech.as_ref().is_some_and(|race| race.head_to_head))
+        && app.world().contains_resource::<crate::race_start::drift_stage::LoadedPair>();
+    let scene = if touge_legs {
+        post_race::drift_scene::Kind::Touge
+    } else if head_to_head {
+        post_race::drift_scene::Kind::HeadToHead
+    } else {
+        post_race::drift_scene::Kind::DriftGp
+    };
+    if let Err(error) = post_race::drift_scene::install(app, root, route, driving, profile, scene) {
         warn!("Staged results scene unavailable for {}: {error}", route.path());
     }
     match post_race::StatsCamera::load(root) {

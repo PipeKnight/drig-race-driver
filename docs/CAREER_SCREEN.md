@@ -330,7 +330,7 @@ The model is `grid_tools::career::leaderboard` (CAREER_RESEARCH §7): the lists 
 
 - **Offered** once `Career::event_open` opens them: after every other event of the tier is won (0x656D40) [V; I "won"]. The label reads "Head-to-head: <event>". On the purchased data the port can run 69, 70, 71, 72, 78 (the International final) and 79. 73, 75 and 77 drop out because their layout or car cannot be raced in the port. 76 is a drift battle (`competition_format` 3).
 - **Field** [V 0x66D1C0]: the event's `event_driver` rows, one rival in every shipped head-to-head, plus the player. Nobody's car is taken over and the hired team mate does not race (`field::field`). The grid uses the usual `field::grid`, so the race is a 2-car race with `opponents = 1`. No `points` key is written.
-- **Payout** [V 0x6788D0]: a win pays `prize_money_for_first` and no reputation; the International head-to-head completes the game (`game_completed`). The payout page starts with "Head-to-head: won" or "lost" (AUTHORED text; `Payout::head_to_head`), then Prize Money, Sponsorship Money, Total, Balance and Season's Earnings.
+- **Payout** [V 0x6788D0]: a win pays `prize_money_for_first` and no reputation; the International head-to-head completes the game (`game_completed`). No reward page follows the closing scene (docs/DISCIPLINES.md section 7): GRID World opens [V recorded 27 December 2026].
 - Not ported: the `head_to_head_rewards` car or its `alt_reward_amount` (the branch through 0x65AD90 was not traced), and the completion video.
 
 ## Team mate and sponsors (F466)

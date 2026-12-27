@@ -1,4 +1,4 @@
-//! Drift GP: the results scene after the finish, before the stats
+//! Drift GP: the results scene between the stats and the replay
 //! (`c_post_drift_gp_results_sequence`, the StateRaceIntroDrift state
 //! `drift_results_sequence`; docs/DISCIPLINES.md section 7).
 //!
@@ -10,6 +10,10 @@
 //! `points_countup_time`, `pre_result_text_delay` later the winner or loser
 //! text shows, and `pre_fade_timeout` after that the scene leaves. Continue
 //! finishes the counts first and leaves on a second press (0x59D220).
+//!
+//! A career head-to-head ends in the same scene
+//! (`head_to_head_results_sequence`): the two cars that raced, their race
+//! times, and [`Kind::HeadToHead`]'s longer delays before the result.
 //!
 //! The two scores count in float [`Counter`]s with the original's tick
 //! sounds (a loop while counting, a finish tick), and the result plays the
@@ -42,6 +46,27 @@ pub(crate) struct Timing {
     pub countup: f32,
     pub text_delay: f32,
     pub pre_fade: f32,
+}
+
+/// Whose scene the pair plays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    DriftGp,
+    /// Pro Touge's combined result, reached from its boards.
+    Touge,
+    /// A career head-to-head or Midnight Touge.
+    HeadToHead,
+}
+
+impl Kind {
+    /// The StateRaceIntroDrift state with its parameters.
+    fn state_id(self) -> &'static str {
+        match self {
+            Kind::DriftGp => "drift_results_sequence",
+            Kind::Touge => "touge_round_2_results_sequence",
+            Kind::HeadToHead => "head_to_head_results_sequence",
+        }
+    }
 }
 
 /// Where 0x599A30 stands.
@@ -257,8 +282,14 @@ pub(crate) fn stingers(tree: &pssg::Tree<'_>, scene: &osd::Scene<'_>) -> Result<
 #[derive(Clone, Debug)]
 pub(crate) struct Score {
     pub counters: [Counter; 2],
-    /// Larger drift score or smaller combined Touge duration wins (0x599A30).
+    /// Larger drift score, smaller combined Touge duration or the
+    /// head-to-head's order wins (0x599A30).
     pub player_wins: bool,
+    /// What a head-to-head shows from the start, player first: the race
+    /// times, in a drift event the points (0x599A30 on discipline 3).
+    pub standing: Option<[String; 2]>,
+    /// Who is out of the race: RETIRED instead of the loser's text.
+    pub out: [bool; 2],
     finish_ticks: [bool; 2],
     stingers: Vec<Stinger>,
     /// Cues already dispatched per stinger.
@@ -278,11 +309,34 @@ impl Score {
         Self::with_counters([player, rival], player.target < rival.target, [true, false], stingers)
     }
 
+    /// A head-to-head from the classification: the times stand from the start.
+    pub(super) fn head_to_head(rows: &[super::Row], stingers: Vec<Stinger>) -> Self {
+        use super::Cell;
+        let row = |car: usize| rows.iter().find(|row| row.car == car);
+        let total = rows.iter().find_map(|row| match row.time {
+            Cell::Total(time) => Some(time),
+            _ => None,
+        });
+        let time = |car| match row(car)? {
+            super::Row { time: Cell::Total(time), .. } => Some(*time),
+            super::Row { time: Cell::Gap(gap), estimated: false, .. } => total.map(|total| total + gap),
+            _ => None,
+        };
+        let standing = |car| match row(car).and_then(|row| row.score) {
+            Some(points) => crate::drift_event::grouped(points),
+            None => time(car).map_or_else(|| "--:--.--".into(), crate::race_hud::osd_clock),
+        };
+        let mut score = Self::with_counters(Counter::pair(0, 0, 0.), row(0).is_some_and(|row| row.position == 1), [false; 2], stingers);
+        score.standing = Some([standing(0), standing(1)]);
+        score.out = [0, 1].map(|car| row(car).is_some_and(|row| matches!(row.time, Cell::Out(..))));
+        score
+    }
+
     fn with_counters(
         counters: [Counter; 2], player_wins: bool, finish_ticks: [bool; 2], stingers: Vec<Stinger>,
     ) -> Self {
         let sent = vec![0; stingers.len()];
-        Self { counters, player_wins, finish_ticks, stingers, sent, result_at: None }
+        Self { counters, player_wins, standing: None, out: [false; 2], finish_ticks, stingers, sent, result_at: None }
     }
 
     /// Advances the counts and the reveal from the clock's step `before` →
@@ -316,10 +370,11 @@ impl Score {
 
 #[derive(Resource)]
 pub(crate) struct DriftScene {
+    kind: Kind,
     reveal: Reveal,
     /// The player's standing pose on slot 0 of the pair ([`drift_stage::Stage`]).
     player_pose: Mat4,
-    /// Pro Touge uses the live rival model. Drift GP stages its separate model.
+    /// Pro Touge and a head-to-head use the live rival model. Drift GP stages its separate model.
     rival_pose: Option<Mat4>,
     timing: Timing,
     clock: Clock,
@@ -348,7 +403,7 @@ impl DriftScene {
     }
 }
 
-/// Drift GP reuses its intro pair. Pro Touge places the two loaded cars on
+/// Drift GP reuses its intro pair, a head-to-head its own. Pro Touge places the two loaded cars on
 /// the same type-5 grid, without touching either driving runtime.
 pub(crate) fn install(
     app: &mut App,
@@ -356,19 +411,21 @@ pub(crate) fn install(
     route: &Route,
     driving: &crate::Driving,
     profile: &crate::settings::Settings,
-    touge: bool,
+    kind: Kind,
 ) -> Result<(), Box<dyn Error>> {
     let loaded_pair;
-    let (markers, player_pose, staged_rival, state_id) = if touge {
+    let touge = kind == Kind::Touge;
+    let live_rival = kind != Kind::DriftGp;
+    let (markers, player_pose, staged_rival) = if live_rival {
         let pair = if let Some(pair) = app.world().get_resource::<drift_stage::LoadedPair>() {
             pair
         } else {
             loaded_pair = drift_stage::LoadedPair::load(root, route, driving)?;
             &loaded_pair
         };
-        (&pair.markers, pair.player_pose, pair.rival_pose, "touge_round_2_results_sequence")
+        (&pair.markers, pair.player_pose, pair.rival_pose)
     } else if let Some(stage) = app.world().get_resource::<drift_stage::Stage>() {
-        (&stage.markers, stage.player_pose, stage.rival_pose, "drift_results_sequence")
+        (&stage.markers, stage.player_pose, stage.rival_pose)
     } else {
         return Ok(())
     };
@@ -376,7 +433,11 @@ pub(crate) fn install(
         route, track: driving.runtime.track(), cars: 2, player_slot: 0, introduces: None,
         intro: race_start::Intro::DriftGp(markers),
     };
-    let Source { reveal, timing, stingers, panels } = race_start::drift_results(root, grid, state_id)?;
+    let Source { reveal, mut timing, stingers, panels } = race_start::drift_results(root, grid, kind.state_id())?;
+    if kind == Kind::HeadToHead {
+        // Nothing counts: 0x599A30 takes both counters as done.
+        timing.countup = 0.;
+    }
     let winner_reveal_seconds = panels.as_ref().map_or(0., panels::Design::winner_reveal_seconds);
     let bodies = [player_pose, staged_rival];
     let panel_corners = markers.each_ref().map(|marker| marker.corners);
@@ -384,7 +445,7 @@ pub(crate) fn install(
         let zone = reveal.panel_lighting().ok_or("paired scene has no lighting cue")?;
         let world = app.world();
         let labels = world.resource::<crate::pause_menu::Labels>();
-        let drivers = world.resource::<super::DriverRoster>().paired_drivers(labels, profile, touge);
+        let drivers = world.resource::<super::DriverRoster>().paired_drivers(labels, profile, live_rival);
         panels?.install_results(app, root, zone, (driving.runtime.track(), panel_corners, bodies), drivers)
     };
     if let Err(error) = install_panels() {
@@ -393,8 +454,9 @@ pub(crate) fn install(
     let mut post = app.world_mut().resource_mut::<PostRace>();
     post.drift_scene = !touge;
     post.touge_scene = touge;
+    post.head_to_head = kind == Kind::HeadToHead;
     app.insert_resource(DriftScene {
-        reveal, player_pose, rival_pose: touge.then_some(staged_rival), timing, clock: Clock::new(timing), stingers,
+        kind, reveal, player_pose, rival_pose: live_rival.then_some(staged_rival), timing, clock: Clock::new(timing), stingers,
         score: None, winner_reveal_seconds, captured: [false; 2], playing: false, fading: false,
     })
         .add_systems(Update, advance.after(super::update));
@@ -410,27 +472,31 @@ fn advance(
     mut post: ResMut<PostRace>,
     mut driving: ResMut<crate::Driving>,
     mut scene: ResMut<DriftScene>,
-    event: Option<Res<crate::drift_event::DriftEvent>>,
+    (event, trial, touge_event): (
+        Option<Res<crate::drift_event::DriftEvent>>,
+        Option<Res<crate::time_trial::Trial>>,
+        Option<Res<crate::touge_event::TougeEvent>>,
+    ),
     sink: Option<Res<HudSink>>,
 ) {
     if post.stage != Stage::DriftScene {
         if scene.playing {
             if scene.fading && let Some(fade) = leave.overlay().filter(|fade| !fade.leaving()) {
-                fade.fade_to_clear(crate::transition::Speed::Normal, "drift_gp_scene_interrupted");
+                fade.fade_to_clear(crate::transition::Speed::Normal, "paired_scene_interrupted");
             }
             scene.restore(&mut driving, borders.as_deref_mut(), sink.as_deref());
         }
         post.scene_continue = false;
         return;
     }
-    let touge = scene.rival_pose.is_some();
+    let touge = scene.kind == Kind::Touge;
     if !scene.playing {
-        if (post.race_day_drift_gp || touge) && let Some(fade) = leave.overlay() {
+        if let Some(fade) = leave.overlay() {
             if !fade.done() {
                 return;
             }
             if fade.is_black() {
-                fade.fade_to_clear(Speed::Normal, if touge { "touge_combined_intro" } else { "drift_gp_results" });
+                fade.fade_to_clear(Speed::Normal, if touge { "touge_combined_intro" } else { "paired_results" });
             }
         }
         // The player's car stands on slot 0 again, as the intro staged it.
@@ -457,6 +523,14 @@ fn advance(
                 scene.rival_pose.map(|pose| pose.w_axis.truncate()),
             );
             Score::touge(legs, scene.timing, scene.stingers.clone())
+        } else if scene.kind == Kind::HeadToHead {
+            let rows = super::classification(&driving, trial.as_deref(), event.as_deref(), touge_event.as_deref(), None);
+            let score = Score::head_to_head(&rows, scene.stingers.clone());
+            log_line!(
+                "drive_head_to_head version=1 event=results_scene player_wins={} standing={:?} out={:?}",
+                score.player_wins, score.standing, score.out
+            );
+            score
         } else {
             Score::new(player, rival, scene.timing, scene.stingers.clone())
         });
@@ -528,10 +602,10 @@ fn advance(
                 return;
             }
             post.stage = Stage::Hidden;
-        } else if post.race_day_drift_gp && let Some(fade) = leave.overlay() {
+        } else if let Some(fade) = leave.overlay() {
             if !scene.fading {
                 scene.fading = true;
-                fade.fade_to_black(crate::transition::Speed::Quick, "drift_gp_finish_replay");
+                fade.fade_to_black(crate::transition::Speed::Quick, "paired_finish_replay");
             }
             if !fade.is_black() {
                 return;
@@ -553,6 +627,41 @@ fn stop_loops(sink: Option<&HudSink>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The recorded head-to-head: the time stands from 1 s on, 3 s later the
+    /// winner, 4 s after that the scene leaves; the one who retired has
+    /// dashes and RETIRED.
+    #[test]
+    fn a_head_to_head_shows_both_times_and_who_won() {
+        use super::super::{Cell, Out, Row};
+        let row = |car, position, time, estimated| Row {
+            position, car, name: String::new(), time, estimated, best: None, vehicle: String::new(),
+            score: None, touge: None, class: None, points: None,
+        };
+        let shown = |rows: &[Row]| {
+            let score = Score::head_to_head(rows, Vec::new());
+            (score.player_wins, score.standing.unwrap(), score.out)
+        };
+        let dashes = "--:--.--";
+        assert_eq!(
+            shown(&[row(0, 1, Cell::Total(93.06), false), row(1, 2, Cell::Out(Out::Retired, 0), false)]),
+            (true, ["01:33.06", dashes].map(String::from), [false, true])
+        );
+        assert_eq!(
+            shown(&[row(1, 1, Cell::Total(90.), false), row(0, 2, Cell::Gap(1.5), false)]),
+            (false, ["01:31.50", "01:30.00"].map(String::from), [false; 2])
+        );
+        // An estimated finish is no time of the driver's own.
+        assert_eq!(shown(&[row(0, 1, Cell::Total(90.), false), row(1, 2, Cell::Gap(9.), true)]).1[1], dashes);
+        // The drift head-to-head shows points.
+        let points = |car, position, score| Row { score: Some(score), ..row(car, position, Cell::Running, false) };
+        assert_eq!(shown(&[points(1, 1, 90_500), points(0, 2, 400)]), (false, ["400", "90,500"].map(String::from), [false; 2]));
+        let mut clock = Clock::new(Timing { score_delay: 1., countup: 0., text_delay: 3., pre_fade: 4. });
+        for (seconds, beat) in [(0.9, Beat::Opening), (0.2, Beat::Counted), (3., Beat::Result), (3.8, Beat::Result), (0.2, Beat::Done)] {
+            clock.advance(seconds);
+            assert_eq!(clock.beat(), beat);
+        }
+    }
 
     const TIMING: Timing = Timing { score_delay: 1., countup: 5., text_delay: 1.2, pre_fade: 2. };
 

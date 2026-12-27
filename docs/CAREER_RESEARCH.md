@@ -652,7 +652,7 @@ AUTHORED or [I] in the port:
 1. Routine A vs B (game-mode virtual +0x98) and the class-position flag at run +0x48.
 2. Answered in §14.1: tier availability (granted licences). Still open: the initial licence value
    (-1 or 0) and the "Licences" fact formula.
-3. The writer of event record +0x64 (head-to-head unlock); the `head_to_head_rewards` car branch.
+3. The writer of event record +0x64 (head-to-head unlock). The `head_to_head_rewards` car branch is answered: nothing gives a car (GARAGE_WORLD.md "Presentations").
 4. Answered in §5.1: the no-damage flag. Still open: 0x652200 (record +0x5C) in the event money.
 5. Answered in §6 and §16: the offer slots move on after every offer; no event pot.
 6. Answered in §7: N, 0x62CEB0 and the update. Still open: the meaning of the 0.25 factor, the init trigger and
@@ -975,11 +975,11 @@ rules and compares amounts, slots, pool sizes and a digest of both ranking lists
 | First team livery | `<default_livery>` | first choice of each table | as the original |
 | Before the team exists | the career opens on Driver Offers; Back leaves it | GRID World | as the original |
 | Pages after an event | drivers, teams, Hall of Fame if moved, sponsors, team mate's sponsors, reputation, bank, new sponsor offers, garage scenes, eBay, season end | standings and sponsors a second time as text; no page for new sponsors | as the original, except the garage scenes |
-| After a head-to-head | its closing scene, then the menu | a bank page | row 859, row 633 |
+| After a head-to-head | its closing scene, then the menu | a bank page | as the original |
 | Reputation of an offer | on the list and on Race Options, with the factor | not shown | on the offer's page and on Race Options; the list is row 781 |
 | eBay sale | the seller sets length (one event), start price (40 % of the price as new) and Buy It Now (the price as new) | four events at fixed prices | as the original |
 | Wash Car | on the car's page | missing | as the original |
-| Garage scenes | first, second and third garage, team founded, licences, first sponsor; the second one asks for a team mate | none | as the original, but for the licences and a car won: row 614, row 852 |
+| Garage scenes | first, second and third garage, team founded, licences, first sponsor; the second one asks for a team mate | none | as the original, but for the licences: row 614. No car is ever won (GARAGE_WORLD.md "Presentations") |
 | Season count | when the race starts | when it pays | row 853 |
 | Team mate page | three results and the current one; also searched by winnings | the whole list | row 854 |
 | Event page | tabs for history, Hall of Fame and tracks | one page | row 856 |

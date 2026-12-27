@@ -33,7 +33,7 @@ Drift GP (`discipline = drift_grand_prix`, no opponents, `[game] car` from the D
 so the pre-race pair staging and the post-race `drift_results_sequence` scene run (row 54,
 docs/DISCIPLINES.md section 7; the solo field's autopilot drives, `drive_tick::SoloPilot`); it
 requires the staged pair with the rival's intro cue (`race_start_drift_stage event=ready`) and the
-scene's start and Done lines before the stats board, with the counts and the winner
+scene's start and Done lines after the stats board, with the counts and the winner
 (`drift_scene=Result … counts=… player_wins=…`). `--drift-rival STEM[:LIVERY]`
 names the staged rival as a career Drift GP does (`[drive] drift_rival_car` / `drift_rival_livery`)
 and requires the ready line to name that car. A drift scene also leaves
@@ -184,8 +184,8 @@ def main():
             problems.append('no staged pair with its intro cue line')
         if start < 0 or done < start:
             problems.append('no drift results scene start and Done')
-        elif stats >= 0 and stats < done:
-            problems.append('the stats board showed before the drift results scene ended')
+        elif stats < 0 or stats > start:
+            problems.append('the stats board did not show before the drift results scene')
     rules = re.findall(r'drive_race_manager version=1 rules=(\w+)', text)
     events = len(re.findall(r'drive_ai_event .* event=\w+ .*start ahead=', text))
     finish = re.findall(r'drive_trial_event .*type=finish .*', text)[-2:]

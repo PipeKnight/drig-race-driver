@@ -173,7 +173,7 @@ Eleven tables have names that the exe does not hold: `career_license`, `driver_p
 | Files without a definition | 157, without the driver names | lost wheel, light tyre damage, team lap record, spare drivers, 14 Le Mans retirements, 10 derby openings, rolls onto the roof, two cars meeting on the derby's crossing, great drifts, 17 "key team driver" lines, replies for an online host (countdown 30, 20 and 10, kick votes), 14 lines of the demo |
 
 - [O] `End_Event_Retired_Hard` (three takes) advises an easier level after a retirement. `Le_Mans_Win`, `win_man_1` to `4` praise a win. `Starting_Team_name_chosen_random` jokes about a random team name. `Driver_Offers` explains what offers are good for.
-- [O] The line after the international final, `Reward_Head_To_Head_Won_Final`, is recorded, and the exe asks for it, but the event file has no message for it: silent in the original too (row 633).
+- [O] The line after the international final, `Reward_Head_To_Head_Won_Final`, is recorded, and the exe asks for it, but the event file has no message for it: silent in the original too (DISCIPLINES.md section 7).
 - [O] Some conditions that look usable never come true: [SPEECH_CAREER_PARAMETERS.md](SPEECH_CAREER_PARAMETERS.md) lists them.
 - To restore: each line needs a message, a condition and a priority. In the extras mode only, because the original stays silent.
 

@@ -70,7 +70,8 @@ pub(super) fn states(from: Option<&Place>, to: &Place, s: &Screen) -> Vec<&'stat
                 _ => {}
             }
             // `present_f_main_vehicle_speech`: the car a won head-to-head brings.
-            if matches!(from, Some(Page::Rewards(..))) && s.rewarded.as_ref().is_some_and(|r| r.payout.head_to_head && r.first) {
+            // The race leads here at once, or over the team's news.
+            if from.is_none_or(|p| matches!(p, Page::Rewards(..))) && s.rewarded.as_ref().is_some_and(|r| r.payout.head_to_head && r.first) {
                 all.push("speech_vehicle_unlock");
             }
             if !s.scenes && !c.sponsor_offers.is_empty() {
@@ -265,6 +266,9 @@ mod tests {
         // A won head-to-head is remarked on the way back to GRID World.
         let payout = Payout { head_to_head: true, position: Some(0), ..Default::default() };
         s.rewarded = Some(Rewarded { payout, event: None, offer: None, first: true, licence: false });
-        assert_eq!(walk(&s, Some(at(2)), Page::Home), ["speech_vehicle_unlock", "first_sponsor_speech", "speech_career_menu"]);
+        for from in [Some(at(2)), None] {
+            assert_eq!(walk(&s, from, Page::Home), ["speech_vehicle_unlock", "first_sponsor_speech", "speech_career_menu"]);
+        }
+        assert!(walk(&s, Some(Page::Team), Page::Home).is_empty());
     }
 }

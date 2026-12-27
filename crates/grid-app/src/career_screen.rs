@@ -2743,7 +2743,7 @@ impl Screen {
             && match self.page {
                 Page::DriverOffers => self.offers_first(),
                 Page::Livery(_) | Page::TeamMate => self.on_way_in,
-                Page::SeasonEnd | Page::Home => true,
+                Page::TeamName(_) | Page::SeasonEnd | Page::Home => true,
                 _ => false,
             };
         let due = way_in.then(|| self.career.due_scene(&self.cat)).flatten();
@@ -4068,7 +4068,7 @@ impl Screen {
             payout,
         });
         self.cursor = 0;
-        self.page = Page::Rewards(pages, 0);
+        self.page = if pages.is_empty() { Page::Home } else { Page::Rewards(pages, 0) };
         Ok(())
     }
 
@@ -5026,6 +5026,8 @@ fn auto_action(s: &Screen, target: Auto) -> Action {
         (Page::LeMans, Auto::Event(_)) => Action::Go(Page::Events(Region::LeMans)),
         (Page::LeMans, Auto::Offer(_) | Auto::FirstOffer) => Action::Go(Page::DriverOffers),
         (Page::Home, _) if s.current.is_some() => Action::Go(Page::Event),
+        // A head-to-head comes back without reward pages.
+        (Page::Home, Auto::Event(_)) if s.rewarded.is_some() => Action::Quit,
         (Page::Home, Auto::Event(id)) if offer(id).is_some() => Action::Go(Page::Regions),
         (Page::Home, Auto::Offer(_) | Auto::FirstOffer) if driver_offer().is_some() => {
             Action::Go(Page::DriverOffers)
@@ -5894,7 +5896,10 @@ pub fn reward_pages(
             Reward::Reputation(t.points),
         );
     }
-    page(text("bank_rewards_screen_title", "Bank Account"), t.bank, Reward::Bank(t.bank_rows));
+    // Nor a bank page: the race's closing scene leads straight on [V recorded].
+    if !head_to_head {
+        page(text("bank_rewards_screen_title", "Bank Account"), t.bank, Reward::Bank(t.bank_rows));
+    }
     page(text("rewards_sponsors_title", "New Sponsor Offers"), t.sponsors, Reward::Quiet);
     page("Team News".into(), [t.news, ebay].concat(), Reward::Quiet);
     // What the loading screen shows before the rewards where it can
@@ -6052,6 +6057,9 @@ mod tests {
         s.career.team_founded = true;
         s.page = s.landing(Page::Home);
         assert!(matches!(s.page, Page::TeamName(_)) && run(&mut s).is_none());
+        // A team founded before the first garage was seen: that comes first.
+        s.career.presented = Some(Default::default());
+        assert_eq!(run(&mut s), Some((GarageScene::FirstGarage, 31.)));
         s.career.team_name = "Test".into();
         s.career.sponsor_offers.push(71);
         s.page = Page::Livery(s.livery_draft().unwrap());
@@ -6824,8 +6832,7 @@ speech_wrecked_races = 0
         let failed = reward_pages(text, Vec::new(), Default::default(), Some(false), false, failed, Vec::new());
         assert_eq!(titles(&failed), ["Driver Offer Update", "Bank Account"]);
         let h2h = reward_pages(text, Vec::new(), Default::default(), None, true, PayoutText { sponsors: Vec::new(), ..t }, Vec::new());
-        assert_eq!(titles(&h2h), ["Bank Account"]);
-        assert!(h2h.iter().all(|p| !p.on_loading));
+        assert_eq!(titles(&h2h), [""; 0]);
     }
 
     fn key(text: &str, code: bevy::input::keyboard::KeyCode) -> bevy::input::keyboard::KeyboardInput {

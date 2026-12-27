@@ -450,7 +450,7 @@ def exercise(process, events, out, args):
             row = expect(fr"drift_scene={beat} .*counts=\[(\d+), (\d+)\] player_wins=(\w+)")
             if tuple(map(int, row.groups()[:2])) != scores or row[3] != str(scores[0] > scores[1]).lower():
                 raise RuntimeError(f"Wrong count or winner: {row[0]}")
-        expect("stage=finish_replay reason=drift_gp$")
+        expect("stage=finish_replay reason=scene$")
         expect(r"event=start kind=Full origin=Results .* frames=[1-9]\d* ")
         if finish:
             expect("event=fade_to_clear .*reason=post_race_replay$")

@@ -353,7 +353,12 @@ fn draw_results(
     for (side, panel) in panels.iter_mut().enumerate() {
         let (count, winner, result_at) = score.map_or((String::new(), false, None), |score| {
             let shown = score.counters[side].shown();
-            let count = if scene.rival_pose.is_some() {
+            let count = if let Some(standing) = &score.standing {
+                match beat {
+                    Beat::Opening => String::new(),
+                    _ => standing[side].clone(),
+                }
+            } else if scene.kind == super::Kind::Touge {
                 format!("{:02}:{:02}.{:02}", shown / 6000, shown / 100 % 60, shown % 100)
             } else if beat == Beat::Opening {
                 String::new()
@@ -363,7 +368,7 @@ fn draw_results(
             (count, score.player_wins == (side == 0), score.result_at)
         });
         let result_id = if winner { "drift_results_winner" }
-            else if side == 0 && post.retired_from_race { "net_lobby_status_retired" }
+            else if side == 0 && post.retired_from_race || score.is_some_and(|score| score.out[side]) { "net_lobby_status_retired" }
             else { "drift_results_loser" };
         let frame = result_at.map_or(panel.default_frame, |at| {
             panel.winner_reveal.at(panel.default_frame, scene.clock.elapsed - at).0
