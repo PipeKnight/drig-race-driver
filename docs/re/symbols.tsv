@@ -2573,7 +2573,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0074F620	crowd_install_three_payloads_zero_timer	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:799		[D]		payload addresses and passes them to `0x0074F620`. That setter retains the
 0x0074F720	crowd_advance_and_evaluate	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:185	G346	[D]		advances one person's clip timer; without a blend set lays the look controller's pose (+0x54) over the clip with weight 0.8 x +0x34
 0x0074F9B3		label	not ported	docs/CROWD_ANIMATION_RESEARCH.md:322				inside 0x0074F720; All twelve primary/secondary/combined buffer headers read across those four actors contain 35 slots, followed by value-array and weight-array pointers. Corre...
-0x0074FAB0	organism_rebind_day_night_material	func	not ported	docs/NIGHT_LIGHTS.md:139	F1440	[D]		Rebinds an organism instance material through vtable +0x4C, choosing one of two stored shader slots by the bool
+0x0074FAB0	organism_rebind_day_night_material	func	not ported	docs/NIGHT_LIGHTS.md:139	F1440	[D]		Rebinds an organism instance material through vtable +0x4C, choosing one of two stored shader slots by the bool; night +0x244 (kept when empty), day +0x2A8
 0x0074FC50	crowd_pose_has_demand	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md#attachment-demand-and-consumption		[D]		Any attachment with instance count or refresh request.
 0x0074FD30	crowd_pose_output_size	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md#attachment-demand-and-consumption		[D]		Sum mesh output sizes for requested or processed attachments.
 0x00750010	crowd_pose_consume_demand	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md#attachment-demand-and-consumption		[D]		Process enabled pose attachments, mark +0x341 and clear count and refresh.
@@ -2605,7 +2605,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0075C3F0	crowd_integrate_excitement	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md#spectator-slot-selection		[D]		Speed-dependent rate times absolute delta; clamp to the unit interval.
 0x0075C8A0	crowd_select_camera_flash_cells	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:282	G289	[D]		Targeted shared-master analysis of `0x0075C8A0` connects flash cadence with selected source crowd cells. It scans the cell array in source order, selects at ...
 0x0075CC70	crowd_copy_auxiliary_records	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md#attachment-demand-and-consumption		[D]		Copy 0x50-byte records in a separate branch from pose instances.
-0x0075CE70	crowd_create_instanced_shader	func	not ported	docs/GARAGE_WORLD.md		[D]		looks up <group>_instanced in the shader pack for a crowd model's shader
+0x0075CE70	crowd_create_instanced_shader	func	not ported	docs/GARAGE_WORLD.md		[D]		looks up <group>_instanced in the shader pack for a crowd model's shader; stores the created shader at +0x1E0 and its lamp-mask twin, the night slot, at +0x244 (crowd_rd4S, crowd_rd4_nocullS)
 0x0075D630	crowd_actor_configure_render_scene	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:532		[D]		actor setup `0x0075D630` stores its third argument unchanged at that scene field.
 0x0075DE80	crowd_prepare_view_lod	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md#spectator-slot-selection		[D]		Read view position and LOD override before the speed update.
 0x0075DF70	crowd_select_render_lists	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:123		[D]		The separate `0x0075DF70` render-list builder selects LOD/distance/budget lists; it is not the GPU corner writer. Bounded assembly of `0x00773400` shows an u...

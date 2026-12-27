@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1946](log/F1946.md) | 2026-12-27 | People stand in the light of lamps and headlights at night |
 | [F1945](log/F1945.md) | 2026-12-27 | Playable versions of 27 December, 6c7b2f479 and bb0f3b1a4 |
 | [F1944](log/F1944.md) | 2026-12-27 | Rivals held at a limit jump when it widens |
 | [F1943](log/F1943.md) | 2026-12-27 | The garage's scenes of the career |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1889](log/F1889.md) | 2026-12-26 | Settings that wait for the next race have an asterisk and one footnote |
 | [F1888](log/F1888.md) | 2026-12-26 | Codex and OpenCode leftovers saved, archived and removed |
 | [F1887](log/F1887.md) | 2026-12-26 | Sky inside the opaque pass on the desktop, OSD MSAA discarded at resolve |
-| [F1886](log/F1886.md) | 2026-12-26 | Issue 102: the road fetches the sun shadow once |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
