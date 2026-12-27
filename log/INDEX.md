@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1949](F1949.md) | 2026-12-27 | The Race Day window check knows the new results table and start lights |
 | [F1948](F1948.md) | 2026-12-27 | One invalid vertex no longer costs a whole part its shading |
 | [F1947](F1947.md) | 2026-12-27 | A roadside object's level of detail is worked out again only after the camera has moved far enough to change it |
 | [F1946](F1946.md) | 2026-12-27 | People stand in the light of lamps and headlights at night |

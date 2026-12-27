@@ -546,7 +546,7 @@ def exercise(process, events, out, args):
             if not leg:
                 expect("event=run_end run=1 ")
                 expect("event=run_start run=2 subroute=1 slots=kept$")
-        if holds != [312] * (3 if restart else 2):
+        if holds != [124] * (3 if restart else 2):
             raise RuntimeError(f"Unexpected paired countdowns: {holds}")
         if not retire_early:
             expect("event=combined_start ")
@@ -753,7 +753,7 @@ def check_pair(text, out, mode):
         rows = [r.split("|") for r in re.findall(r"^drive_post_race_table .*cells=(.*)$", section, re.M)[:3]]
         if len(rows) != 3 or rows[0] != ["Pos", "Name", "Time", "Vehicle", "Team", "Penalty"]:
             raise RuntimeError(f"Missing leg {leg+1} board: {rows}")
-        if any(len(row) != 6 or row[0] != str(rank) for rank, row in enumerate(rows[1:], 1)):
+        if any(len(row) != 6 or row[0] != f"{rank:02}" for rank, row in enumerate(rows[1:], 1)):
             raise RuntimeError(f"Invalid leg rows: {rows}")
         identities = {(r[1], r[3], r[4]) for r in rows[1:]}
         if (len(identities) != 2 or sum(name == "You" for name, _, _ in identities) != 1
@@ -814,7 +814,7 @@ def check_day(text, rows):
         if float(distance) > previous:
             raise RuntimeError("Endurance field is not in descending progress order")
         previous = float(distance)
-        if (row[0] != place or row[4] != category.upper() or row[2] != result
+        if (row[0] != place.zfill(2) or row[4] != category.upper() or row[2] != result
                 or row[1] != ("You" if car == "0" else name)):
             raise RuntimeError(f"Classification mismatch at {place}: {row}, {name} {category} {result}")
         if not ((status == "Finished" and result == "1440:00.00")
@@ -1023,7 +1023,7 @@ def check_field(text, case, rewind_progress=None):
     if not board or int(board[1]) != size or len(rows) != size + 1 or any(len(r) != 6 for r in rows):
         raise RuntimeError(f"Expected a stable {size}-car table: {rows[:2]}")
     header, *rows = rows
-    if any(row[0] != str(i) for i, row in enumerate(rows, 1)) or sum(r[1] == "You" for r in rows) != 1:
+    if any(row[0] != f"{i:02}" for i, row in enumerate(rows, 1)) or sum(r[1] == "You" for r in rows) != 1:
         raise RuntimeError("Bad rank order or player identity")
     if not case.endswith("-finish"):
         retired = re.search(r"^drive_menu .*tick=(\d+) action=retire-race ", text, re.M)
