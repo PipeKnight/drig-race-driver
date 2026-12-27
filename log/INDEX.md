@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1928](F1928.md) | 2026-12-27 | San Francisco tyre walls: same data, but a clipped corner stops the original's car |
 | [F1927](F1927.md) | 2026-12-27 | Hits that write rivals off in the original leave the port's wheels almost whole |
 | [F1926](F1926.md) | 2026-12-26 | Rivals stuck on tyre heaps follow scripted mistakes |
 | [F1925](F1925.md) | 2026-12-27 | The APK's file check races as a phone does |
