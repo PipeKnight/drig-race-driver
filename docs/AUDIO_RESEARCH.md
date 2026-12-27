@@ -4253,7 +4253,7 @@ as tonal. Not compared, as no recording has them: idle, lifting off, a loud car,
 The owner listened to our `lac` and `bos` before and after the change and accepted the engine as it is
 (27 December 2026), so row 72 is closed.
 
-## 62. Where every sound sits (2026-12-27, rows 876 to 873)
+## 62. Where every sound sits (2026-12-27, rows 876 to 879)
 
 The owner asked whether each sound comes from its own place, left or right and, with HRTF, in front or behind.
 
@@ -4274,7 +4274,7 @@ The game gives OpenAL one mono source a voice, so a locked front left wheel is h
 | a dragged part (§60, no original) | the middle of the front or rear end | where it touches the road, in steps of 0.1 m across and 0.2 m along |
 | burst, lost wheel, flat tyre, rim | the wheel | unchanged |
 | hits, scrapes, rattles, slams, glass, props, damage loops | their contact or part | unchanged |
-| engine and exhaust | one voice whose pan mixes both places | unchanged: row 879 |
+| engine (with turbo and starter), exhaust (with backfire), gearbox, cockpit sounds; every car | one voice whose pan mixes engine and exhaust by level | with HRTF, quad, 5.1 and 7.1 each at its own emitter; in stereo unchanged |
 
 - `tyre_audio::Mixer::wheels` gives one signal a wheel, `stereo::Spread` pans each in the output's layout (stereo, quad,
   5.1, 7.1, HRTF) and glides like every other voice. Each wheel's pan has the power of a centred voice, so the tyres
@@ -4282,13 +4282,31 @@ The game gives OpenAL one mono source a voice, so a locked front left wheel is h
 - A replay keeps a dragged part's contact beside its speed (`Touching`).
 - In the chase view the four wheels are close together straight ahead; the difference is heard in the car.
 
+- `engine_audio_continuous::Mixer::places` gives one signal for each of GearBox, Exhaust, EngineBay and Cockpit (the
+  emitter indices of `mech_audio`); their sum is the old mix (up to rounding), and the camera's Treble filter runs on
+  each. In stereo all four keep the old mixed pan, because the owner accepted that sound (row 72). For the player's own
+  car the emitters lie on the middle line anyway; for a rival close beside the camera the original's engine and exhaust
+  are a little apart in stereo too: row 888.
+- While all places of a voice share one pan (engines in stereo), `Spread` pans their sum once, so stereo costs no
+  extra pans.
+
 ### 62.3 Checks
 
 - `a_wheels_sounds_come_from_its_corner_of_the_cockpit`: a sound at each wheel from the driver's seat is on its side in
   stereo and, rendered with HRTF, louder at the near ear and brighter from the front wheels than from the rear ones.
 - `a_spread_voice_keeps_its_emitters_apart`; the wheels' order and sides on the Lacetti's own data in
   `source_launch_peels_then_rolls_reproducibly`.
-- `wheel_pans_cost` (ignored test, release, one thread of a busy x86-64 server): the player's four pans instead of one
-  take 145 instead of 95 ns a frame in stereo and 311 instead of 178 ns with HRTF, 0.24 % and 0.64 % of one core.
-  Not measured on a phone: row 875.
-- The loudness was not compared on recordings of whole drives; the equal power holds for each wheel by itself.
+- `wheel_pans_cost` (ignored test, release, one thread of a busy x86-64 server, best of five): a voice with one pan takes
+  45 ns a frame in stereo and 86 ns with HRTF, one with four places 57 and 117 ns, one whose four places share a pan 48
+  and 92 ns. Four places cost 0.06 % and 0.15 % of a core a voice. A single run before measured up to 0.64 %. Not
+  measured on a phone: row 875.
+- Recordings of one autopilot drive (Lacetti, Donington, one wheel locked after the other, full mix), wheels at their
+  places against all at the car's centre: +0.1 dB in the cockpit in stereo, -0.1 dB there with HRTF, -0.2 dB in the
+  chase view with HRTF. Without the engine banks (the wheels alone, cockpit), left minus right for front left, front
+  right, rear right and rear left: before -6 dB for every wheel (the car's centre is right of the driver); now +3, -5,
+  -5, +4 dB with HRTF and +1, -4, -5, +2 dB in stereo.
+- `engine_and_exhaust_sound_at_their_own_places`: engine and exhaust reach their own outputs, each at its old level.
+- The whole mix of one drive with engine and exhaust apart against the old single voice: stereo -0.2 dB (two runs of the
+  same build differ as much), HRTF -1.4 dB in the cockpit and -0.9 dB in the chase view. The old voice was too loud
+  there: a voice's HRTF gains must add up to √2, but `power_mix` kept the power, so one signal played from two directions
+  came out up to 3 dB louder. In the cockpit the mix with HRTF was 0.8 dB louder than in stereo; it is now 0.4 dB quieter.

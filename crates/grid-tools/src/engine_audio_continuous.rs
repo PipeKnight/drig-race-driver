@@ -241,7 +241,8 @@ pub struct Mixer {
     handbrake_latch: [bool; 3],
     /// The twelve engine voices' Treble filter (42DE60 publishes car +0xA6A4 to each;
     /// `audio_mix::ai_engine_treble_db`); the mechanical voices are not filtered.
-    pub treble: crate::audio_mix::Lowpass,
+    /// One each for EngineBay and Exhaust.
+    treble: [crate::audio_mix::Lowpass; 2],
     /// The voices that hold a channel of the shared voice pool (`voice_pool`,
     /// A32B70), one bit per slot; a clear bit is silent until the pool gives
     /// the voice a channel again.
@@ -363,7 +364,7 @@ impl Mixer {
             stalled: true,
             random: 1,
             handbrake_latch: [false; 3],
-            treble: crate::audio_mix::Lowpass::default(),
+            treble: Default::default(),
             mask: ALL_VOICES,
             mask_fade: MASK_FADE,
             levels: [crate::voice_pool::FLOOR_DB; 12],
@@ -548,7 +549,17 @@ impl Mixer {
     pub fn block_due(&self) -> bool {
         self.remaining == 0
     }
+    /// The engine voices' Treble as a GAINHF ([`crate::audio_mix::Lowpass::set`]).
+    pub fn set_treble(&mut self, gain_hf: f32, rate: f32) {
+        self.treble.iter_mut().for_each(|t| t.set(gain_hf, rate));
+    }
+    /// One output sample of the whole car.
     pub fn sample(&mut self, control: Control) -> f32 {
+        self.places(control).iter().sum()
+    }
+    /// One output sample per emitter, by `mech_audio`'s indices (GearBox, Exhaust, EngineBay,
+    /// Cockpit): the original gives OpenAL each voice at its own.
+    pub fn places(&mut self, control: Control) -> [f32; 4] {
         let control = Control::unpack(control.pack());
         if self.generation != Some(control.generation) {
             self.reset();
@@ -563,7 +574,7 @@ impl Mixer {
         };
         self.gain += (target - self.gain).clamp(-1. / 480., 1. / 480.);
         if self.gain == 0. {
-            return 0.;
+            return [0.; 4];
         }
         let running = if control.normalized_rpm > 0. { 1. } else { 0. };
         self.running += (running - self.running).clamp(-1. / 480., 1. / 480.);
@@ -572,12 +583,13 @@ impl Mixer {
                 self.failure = Some(error);
                 self.diagnostics.failed_blocks += 1;
                 self.gain = 0.;
-                return 0.;
+                return [0.; 4];
             }
             self.remaining = BLOCK;
         }
         self.remaining -= 1;
-        let mut value = 0.;
+        // Slots 0-2 and 6-8 are the engine's, the others the exhaust's (`bus_db`).
+        let mut voices = [0.; 2];
         let along = if self.glide { ((BLOCK - self.remaining) as f32 / GLIDE as f32).min(1.) } else { 1. };
         for (slot, cursor) in self.cursors.iter_mut().enumerate() {
             if !cursor.active {
@@ -595,19 +607,21 @@ impl Mixer {
             if cursor.fade > 0. && cursor.position >= 0. && cursor.position < (pcm.len() - 1) as f64 {
                 let index = cursor.position as usize;
                 let fraction = (cursor.position - index as f64) as f32;
-                value += (pcm[index] + (pcm[index + 1] - pcm[index]) * fraction) * ((self.before[slot] + (cursor.gain - self.before[slot]) * along) * cursor.fade);
+                voices[slot / 3 % 2] += (pcm[index] + (pcm[index + 1] - pcm[index]) * fraction) * ((self.before[slot] + (cursor.gain - self.before[slot]) * along) * cursor.fade);
             }
             cursor.position += cursor.step;
         }
-        let mut value = self.treble.process(value) * self.running;
-        if let Some(mech) = &mut self.mech {
-            value += mech.sample(self.glide);
+        let mut out = self.mech.as_mut().map_or([0.; 4], |mech| mech.sample(self.glide));
+        for (k, place) in [mech_audio::BAY_EMITTER, mech_audio::EXHAUST_EMITTER].into_iter().enumerate() {
+            out[place] += self.treble[k].process(voices[k]) * self.running;
         }
-        let value = value * self.gain;
-        if value.abs() > 0.98 {
+        let mut gain = self.gain;
+        let sum = (out.iter().sum::<f32>() * gain).abs();
+        if sum > 0.98 {
             self.diagnostics.clipped_samples += 1;
+            gain *= 0.98 / sum;
         }
-        value.clamp(-0.98, 0.98)
+        out.map(|v| v * gain)
     }
 }
 
@@ -678,6 +692,31 @@ pub(crate) mod tests {
                 .collect::<Vec<_>>()
         );
         assert!(a.failure.is_none());
+    }
+
+    /// The first layers (engine) sound at the bay, the last ones (exhaust) at the exhaust, and
+    /// each alone has the level it has in the whole.
+    #[test]
+    fn engine_and_exhaust_sound_at_their_own_places() {
+        let c = Control { normalized_rpm: 0.5, throttle: 0.5, audible: true, generation: 1, gear: 0 };
+        let run = |bus_db: [f32; 2]| {
+            let mut m = Mixer::new(bank());
+            m.bus_db = bus_db;
+            let mut power = [0f64; 4];
+            for _ in 0..48_000 {
+                for (p, v) in power.iter_mut().zip(m.places(c)) {
+                    *p += f64::from(v * v);
+                }
+            }
+            assert!(m.failure.is_none());
+            power
+        };
+        let both = run([-9., -9.]);
+        let (engine, exhaust) = (run([-9., f32::NEG_INFINITY]), run([f32::NEG_INFINITY, -9.]));
+        assert_eq!((both[mech_audio::GEARBOX_EMITTER], both[mech_audio::COCKPIT_EMITTER]), (0., 0.));
+        assert!(engine[mech_audio::BAY_EMITTER] > 1. && engine[mech_audio::EXHAUST_EMITTER] == 0., "{engine:?}");
+        assert!(exhaust[mech_audio::EXHAUST_EMITTER] > 1. && exhaust[mech_audio::BAY_EMITTER] == 0., "{exhaust:?}");
+        assert!((both[mech_audio::BAY_EMITTER] / engine[mech_audio::BAY_EMITTER] - 1.).abs() < 1e-6);
     }
 
     /// 4223D0: each AI car's engine has its own pitch offset; it survives a restart, and the
