@@ -164,6 +164,25 @@ brake_for_vehicle, retire, collided_obstruction, contacted_vehicle, on_track,
 visibility_loss, avoid, cornering, race_finished, is_terminally_damaged, lost_control.
 **Disabled: draft, block, drift** — so draft and block never fire in a default race.
 
+**Tests and behaviours that a format switches off (row 584)** [D]. A test that is off is never
+created, and its readers take the missing test as not fired [V]: the follow setup 0x789700
+(tests +0x1C, brake_for_vehicle), the overtake score 0x78A2C0 (falls back to attempt_overtake),
+race_damaged 0x78A690 and retire 0x78B300 (tests +0x20). Every section of `ai_driver_config.xml`:
+
+| Section | Off | Port |
+|---|---|---|
+| `single_race`, `pro_touge` | nothing more | no change |
+| `single_demolition_race` | tests brake_for_vehicle, retire, visibility_loss; behaviours race_damaged, draft, block, controlled_stop | row 584 (tests); the behaviours were ported |
+| `midnight_touge` | test brake_for_vehicle | row 584 |
+| `drift_battle` | behaviours race_damaged, draft, block, controlled_stop | ported |
+| `touge_traffic` (civilian cars) | all but nine tests, among them attempt_overtake and retire; all but the behaviours it names. brake_for_vehicle stays on | behaviours ported; the tests now too, no effect found |
+| `drift_grand_prix`, `drift_freestyle` | every behaviour but controlled_stop; no test | not loaded |
+| `test_drive` | every behaviour but race and recovery; no test | not loaded |
+| `network_player`, `network_remote` | behaviour block | not loaded |
+| `garage` | everything | not loaded |
+
+`default="false"` on a group switches off that group only.
+
 ## 4. Tests [V]
 
 Test object: +0 vtable, +4 type, +8 fired, +9 enabled; vtable = {+0 0x7157D0, +4 update,
@@ -245,8 +264,10 @@ forward, +0x50 right, +0xA0 velocity, +0xB0 heading, +0xD0 speed, +0xF0 front po
 - maxObservableViewDistance (cfg+0xC0C, 200), maxObservableVehicles (+0xC20, 5),
   maxObservableVehiclesRear (+0xC34, 2) are copied by 0x79F550 to the observer manager
   (+0x54/+0x58/+0x5C) and by 0x790360 to every per-driver observer (+0x20 distance,
-  +0x18 maximum, +0x1C = min(maximum, rear)) [V]. The selection routine that applies them
-  was **not located** (open). The tests iterate whatever this list contains.
+  +0x18 maximum, +0x1C = min(maximum, rear)) [V]. The selection routine is 0x7ACA60
+  (`observable`). The tests iterate whatever this list contains.
+- The derby's section sets 8, 0 and 3000: a driver watches up to eight cars, none behind him
+  (row 584). No other section names these keys.
 - All distances below are **Euclidean / projections on the car axes**, not along-track: the
   overtake, alongside and brake tests use bumper points and own forward/right vectors; only
   the side choice and limit room use the planned racing-line offset (§1) [V].

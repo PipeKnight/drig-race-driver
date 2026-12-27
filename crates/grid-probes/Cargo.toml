@@ -907,6 +907,11 @@ path = "src/bin/grid-barrier-impact.rs"
 test = false
 
 [[bin]]
+name = "grid-midnight-touge"
+path = "src/bin/grid-midnight-touge.rs"
+test = false
+
+[[bin]]
 name = "grid-crowd-selection"
 path = "src/bin/grid-crowd-selection.rs"
 test = false

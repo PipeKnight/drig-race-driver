@@ -1132,7 +1132,7 @@ impl AiData {
         let bytes = read_doc(&root.join("ai/ai_driver_config.xml"))?;
         let config = binxml::read(&bytes)?;
         let mut driver = ai::config(&config, "ai_driver_config", &[("default", None)])?;
-        let mut switches = BTreeMap::new();
+        let mut switches: BTreeMap<String, f32> = BTreeMap::new();
         for section in std::iter::once("default").chain(format) {
             // A format without its own section keeps the defaults.
             if section != "default"
@@ -1140,11 +1140,14 @@ impl AiData {
             {
                 driver.extend(values);
             }
-            // `<behaviour default="false">`: what the group does not name is off.
-            if ai::config_defaults_off(&config, section) {
-                switches.values_mut().for_each(|v| *v = 0.);
-            }
-            for group in ["behaviour", "behaviourTest"] {
+            for (group, prefix) in [("behaviour", "behaviour_"), ("behaviourTest", "test_")] {
+                // `<behaviour default="false">`: what the group does not name is off.
+                if ai::config_defaults_off(&config, section, group) {
+                    switches
+                        .iter_mut()
+                        .filter(|(name, _)| name.starts_with(prefix))
+                        .for_each(|(_, v)| *v = 0.);
+                }
                 if let Ok(values) =
                     ai::config(&config, "ai_driver_config", &[(section, None), (group, None)])
                 {
@@ -1315,6 +1318,17 @@ pub struct Parameters {
     /// behaviour_race_damaged and behaviour_controlled_stop switches.
     race_damaged: bool,
     controlled_stop: bool,
+    /// `test_brake_for_vehicle`, `test_retire` and `test_attempt_overtake`: a
+    /// driver whose format switches a test off never creates it, and every
+    /// reader (0x789700, 0x78A2C0, 0x78A690, 0x78B300) takes a missing test
+    /// as not fired. A derby and a Midnight Touge run without the first, a
+    /// derby without the second.
+    test_brake_for_vehicle: bool,
+    test_retire: bool,
+    test_attempt_overtake: bool,
+    /// maxObservableVehicles, maxObservableVehiclesRear and
+    /// maxObservableViewDistance (cfg +0xC20/+0xC34/+0xC0C, §5.2).
+    observable: (usize, usize, f32),
     /// behaviour_race_start switch and rsEndSpeed1/2, rsOffsetMergeFactor1/2,
     /// rsTimeout (driver config +0xACC/+0xAE0/+0xAF4/+0xB08/+0xB1C; built-in
     /// merge factors 0.25 and 1.0).
@@ -1759,6 +1773,14 @@ impl Parameters {
             tg_non_optimal_speed_factor: d_or("tgNonOptimalSpeedFactor", 0.8),
             race_damaged: on("behaviour_race_damaged"),
             controlled_stop: on("behaviour_controlled_stop"),
+            test_brake_for_vehicle: on("test_brake_for_vehicle"),
+            test_retire: on("test_retire"),
+            test_attempt_overtake: on("test_attempt_overtake"),
+            observable: (
+                d_or("maxObservableVehicles", OBSERVABLE_MAX as f32) as usize,
+                d_or("maxObservableVehiclesRear", OBSERVABLE_REAR as f32) as usize,
+                d_or("maxObservableViewDistance", OBSERVABLE_VIEW),
+            ),
             race_start: on("behaviour_race_start"),
             touge_traffic: d_or("trafficBehaviour", 0.) != 0.,
             avoid_oncoming: d_or("avOncomingTraffic", 0.) != 0.,
@@ -2001,8 +2023,9 @@ fn follow_from_brake(
     })
 }
 
-/// maxObservableVehicles, maxObservableVehiclesRear and
-/// maxObservableViewDistance (cfg +0xC20/+0xC34/+0xC0C, §5.2).
+/// The built-in maxObservableVehicles, maxObservableVehiclesRear and
+/// maxObservableViewDistance; only the derby's section names others (8, 0
+/// and 3000).
 const OBSERVABLE_MAX: usize = 5;
 const OBSERVABLE_REAR: usize = 2;
 const OBSERVABLE_VIEW: f32 = 200.;
@@ -2015,15 +2038,13 @@ const OBSERVABLE_VIEW: f32 = 200.;
 /// (types 1 ahead, 2/3 ahead off-axis, 4/5 behind, 6/7 alongside) and the
 /// list is filled by priority: the front car, one rear car, one car on each
 /// side, then the nearest of the rest up to the maximum.
-fn observable(own: &Other, others: &[Other], along: &[f32]) -> Vec<Other> {
-    observable_with(
-        own,
-        others,
-        along,
-        OBSERVABLE_MAX,
-        OBSERVABLE_REAR.min(OBSERVABLE_MAX),
-        OBSERVABLE_VIEW,
-    )
+fn observable(
+    own: &Other,
+    others: &[Other],
+    along: &[f32],
+    (max, rear, view): (usize, usize, f32),
+) -> Vec<Other> {
+    observable_with(own, others, along, max, rear.min(max), view)
 }
 
 #[allow(clippy::neg_cmp_op_on_partial_ord)] // The original's NaN outcomes.
@@ -3772,7 +3793,7 @@ impl AiDriver {
                 data.line.along(centre_arc, s)
             })
             .collect();
-        let observed = observable(&own, others, &along);
+        let observed = observable(&own, others, &along, p.observable);
         let others = &observed[..];
         let f = horizontal(forward);
         // Car-right in the original's sense is our -X (car left is +X).
@@ -3808,7 +3829,7 @@ impl AiDriver {
                 .any(|&c| dot3(horizontal(sub(c, own_rear)), f) > cone)
                 .then_some((*r, e))
         });
-        let candidate = scan_target.map(|(r, _)| r);
+        let candidate = scan_target.map(|(r, _)| r).filter(|_| p.test_brake_for_vehicle);
         if let Some(r) = candidate {
             let r = &r;
             let w = own.half_width() + r.half_width();
@@ -3913,12 +3934,12 @@ impl AiDriver {
                         && along < tr.ov_slow_reject
                         && r.speed() < tr.ov_slow_speed)
             };
-            if ok {
+            if ok && p.test_attempt_overtake {
                 best = along;
                 attempt = Some(*r);
             }
         }
-        if p.avoid_oncoming {
+        if p.avoid_oncoming && p.test_attempt_overtake {
             // @0x77DED6: a traffic car that comes toward us is a target from
             // four times the distance on, when no car ahead qualifies.
             // AUTHORED order: the original takes whichever its list names last.
@@ -4203,7 +4224,8 @@ impl AiDriver {
             (Behaviour::Drift, drift_score),
             (
                 Behaviour::RaceDamaged,
-                if p.race_damaged { faults[3] } else { 0 },
+                // Its score reads the retire test's damage flag +0xE.
+                if p.race_damaged && p.test_retire { faults[3] } else { 0 },
             ),
             (Behaviour::Alongside, if fired { 8 } else { 0 }),
             (
@@ -5626,6 +5648,9 @@ impl AiDriver {
         speed: f32,
         racer_near: impl FnOnce() -> bool,
     ) -> (Behaviour, u8) {
+        if !self.parameters.test_retire {
+            return (Behaviour::Retire, 0);
+        }
         let rs = &self.parameters.rescue;
         // retire stuck timer (0x77E3B0): outside RacingStateRacing, or after
         // moving rtStuckDistanceSq (5 m), the reference, timer and latch
@@ -7395,7 +7420,11 @@ mod tests {
         let ids = |list: Vec<Other>| list.iter().map(|o| o.id).collect::<Vec<_>>();
         // Front 1, rear 3, side type 6 = car 5; the type-7 pick tests
         // against the type-6 minimum and finds nothing; then the nearest.
-        assert_eq!(ids(observable(&own, &others, &along)), vec![1, 3, 5, 6, 7]);
+        let default = (OBSERVABLE_MAX, OBSERVABLE_REAR, OBSERVABLE_VIEW);
+        assert_eq!(
+            ids(observable(&own, &others, &along, default)),
+            vec![1, 3, 5, 6, 7]
+        );
         // Without a rear count, no behind car is picked or filled.
         assert_eq!(
             ids(observable_with(&own, &others, &along, 5, 0, 200.)),
@@ -7695,6 +7724,46 @@ mod tests {
         let lines = |d: AiData| d.brake_lines.iter().map(|b| b.1).collect::<Vec<_>>();
         assert_eq!(lines(data(("driftcor", "drift"))), own);
         assert_ne!(lines(data(("drift", "drift"))), own);
+    }
+
+    #[test]
+    fn a_format_switches_driver_tests_off_and_widens_the_view() {
+        let Some(root) = std::env::var_os("GRID_GAME_ROOT") else {
+            return;
+        };
+        let root = Path::new(&root);
+        let parameters = |format| {
+            let data = AiData::load_for(
+                root,
+                "tracks/europe/donington/route_0",
+                "touring",
+                "lac",
+                format,
+            )
+            .unwrap();
+            Parameters::new(&data, NORMAL_DIFFICULTY, |_| 1.).unwrap()
+        };
+        let tests = |p: &Parameters| {
+            (p.test_brake_for_vehicle, p.test_retire, p.test_attempt_overtake)
+        };
+        for format in [None, Some("single_race"), Some("pro_touge")] {
+            let p = parameters(format);
+            assert_eq!(tests(&p), (true, true, true));
+            assert_eq!(p.observable, (5, 2, 200.));
+        }
+        let derby = parameters(Some("single_demolition_race"));
+        assert_eq!(tests(&derby), (false, false, true));
+        assert_eq!(derby.observable, (8, 0, 3000.));
+        assert_eq!(
+            tests(&parameters(Some("midnight_touge"))),
+            (false, true, true)
+        );
+        // Without the retire test neither the stuck timer nor terminal
+        // damage retires a car.
+        let mut d = AiDriver::new(derby, 7);
+        for _ in 0..100 {
+            assert_eq!(d.retire_test(true, [0.; 3], 0.5, 0., || false).1, 0);
+        }
     }
 
     #[test]

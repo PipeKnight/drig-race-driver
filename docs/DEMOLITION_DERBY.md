@@ -28,7 +28,10 @@ Tags: [V] observed, [D] data, [I] interpretation, AUTHORED port choice.
   - `avOncomingTraffic` true;
   - `avFigureOfEightTrack` true;
   - `avAvoidAlongside` false;
-  - `maxObservableVehicles` 8, …
+  - `maxObservableVehicles` 8, `maxObservableVehiclesRear` 0, `maxObservableViewDistance` 3000;
+  - tests brake_for_vehicle, retire and visibility_loss off: a rival neither brakes for the car
+    ahead nor retires by itself (row 584, AI_OVERTAKING_RESEARCH.md §3);
+  - `waEndSpeed1/2` and `waOffsetMergeFactor1/2` have no reader: the exe does not hold these names.
 - **Strings:** `osd_demolition_dis` "You will be disqualified!", `net_race_results_disqualified` "Disqualified".
 
 ## 2. The original [V unless marked]
