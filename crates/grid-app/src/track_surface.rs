@@ -947,20 +947,15 @@ impl NormalBasis {
         let normal = source.normals.get(vertices.clone())?;
         let linear = Mat3::from_mat4(Mat4::from_cols_array(transform));
         let to_world = |values: &[[f32; 3]]| {
-            if linear == Mat3::IDENTITY {
-                values.to_vec()
-            } else {
-                values.iter().map(|&v| (linear * Vec3::from_array(v)).to_array()).collect()
+            let mut values = crate::vertex_basis::directions(values);
+            if linear != Mat3::IDENTITY {
+                values.iter_mut().for_each(|v| *v = (linear * Vec3::from_array(*v)).to_array());
             }
+            values
         };
         let tangent = to_world(source.tangents.get(vertices.clone())?);
         let binormal = to_world(source.binormals.get(vertices)?);
-        let finite_basis = [normal, &tangent, &binormal]
-            .into_iter()
-            .flatten()
-            .flatten()
-            .all(|component| component.is_finite());
-        (finite_basis && !normal.is_empty()).then_some(Self { tangent, binormal })
+        (!normal.is_empty()).then_some(Self { tangent, binormal })
     }
 
     pub(crate) fn insert(self, mesh: &mut Mesh) {
@@ -2164,23 +2159,22 @@ mod tests {
 
     #[test]
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
-    fn purchased_infield_normals_resolve_with_source_bases_or_fallback() {
+    fn purchased_infield_normals_keep_their_source_bases() {
         let root = std::path::PathBuf::from(
             std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required"),
         );
-        for (path, draw_id, map, finite_basis) in [
-            ("tracks/europe/le_mans/route_0", "!Wp", "lem_edge_n.tga", true),
+        for (path, draw_id, map) in [
+            ("tracks/europe/le_mans/route_0", "!Wp", "lem_edge_n.tga"),
             (
                 "tracks/usa/washington/route_0",
                 "route/!cK",
                 "was_feature1_n.tga",
-                true,
             ),
+            // This one has invalid vectors in a few vertices.
             (
                 "tracks/usa/washington/route_2",
                 "route/!Q",
                 "was_feature1_n.tga",
-                false,
             ),
         ] {
             let route = Route::new(path).unwrap();
@@ -2191,7 +2185,8 @@ mod tests {
                 Some(map)
             );
             assert_eq!(&source.normal_maps[map][84..88], b"DXT5");
-            assert_eq!(draw.normal_basis.is_some(), finite_basis, "{path} {draw_id}");
+            let basis = draw.normal_basis.as_ref().unwrap_or_else(|| panic!("{path} {draw_id}"));
+            assert!(basis.tangent.iter().chain(&basis.binormal).flatten().all(|v| v.is_finite()));
         }
     }
 

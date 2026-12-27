@@ -8,6 +8,7 @@ use crate::{
     effective_lighting, exterior_driver::body,
     timeline_lighting::shared_uniform::{self, Shared, SharedSlot},
     track_surface,
+    vertex_basis::directions,
 };
 use bevy::{
     asset::{RenderAssetUsages, uuid_handle},
@@ -239,15 +240,9 @@ impl Prepared {
         if self.surfaces.get(material).is_some_and(|s| s.face == Face::Mapped)
             && !source.tangents.is_empty()
             && !source.binormals.is_empty()
-            && source
-                .tangents
-                .iter()
-                .chain(&source.binormals)
-                .flatten()
-                .all(|v| v.is_finite())
         {
-            mesh.insert_attribute(track_surface::SOURCE_TANGENT, source.tangents.clone());
-            mesh.insert_attribute(track_surface::SOURCE_BINORMAL, source.binormals.clone());
+            mesh.insert_attribute(track_surface::SOURCE_TANGENT, directions(&source.tangents));
+            mesh.insert_attribute(track_surface::SOURCE_BINORMAL, directions(&source.binormals));
         }
     }
 }

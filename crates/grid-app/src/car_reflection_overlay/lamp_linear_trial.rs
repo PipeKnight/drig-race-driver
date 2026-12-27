@@ -84,7 +84,7 @@ pub(crate) fn retain_lamp_basis(
     // Identity preserves the saved skew and zero tangent/binormal entries.
     if let Some(basis) = NormalBasis::from_draw(source, vertices, &Mat4::IDENTITY.to_cols_array()) {
         basis.insert(mesh);
-        mesh.insert_attribute(SAVED_NORMAL, normal.to_vec());
+        mesh.insert_attribute(SAVED_NORMAL, crate::vertex_basis::directions(normal));
     }
 }
 

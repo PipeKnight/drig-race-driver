@@ -333,11 +333,7 @@ pub fn append(
         if let Some(uv) = source.additional_texcoords.first() {
             geometry.insert_attribute(Mesh::ATTRIBUTE_UV_1, uv.clone());
         }
-        if source.normals.is_empty() || source.nonfinite_normals != 0 {
-            geometry.compute_smooth_normals();
-        } else {
-            geometry.insert_attribute(Mesh::ATTRIBUTE_NORMAL, source.normals.clone());
-        }
+        crate::vertex_basis::insert_normals(&mut geometry, &source.normals);
         let matrices: Vec<_> = p
             .instances
             .iter()

@@ -318,11 +318,7 @@ fn read_package(
         }
         let source = &sources[draw.source];
         let positions = source.positions[draw.vertices.clone()].to_vec();
-        let normals = if source.normals.is_empty() {
-            vec![]
-        } else {
-            source.normals[draw.vertices.clone()].to_vec()
-        };
+        let normals = source.normals.get(draw.vertices.clone()).unwrap_or_default();
         let mut mesh = Mesh::new(
             PrimitiveTopology::TriangleList,
             RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
@@ -351,12 +347,8 @@ fn read_package(
         }
         triangle_count += draw.indices.len() / 3;
         mesh.insert_indices(Indices::U16(draw.indices));
-        if normals.is_empty() || normals.iter().any(|n| n.iter().any(|v| !v.is_finite())) {
-            mesh.compute_smooth_normals();
-            fallback_count += 1;
-        } else {
-            mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-        }
+        fallback_count += usize::from(normals.is_empty());
+        crate::vertex_basis::insert_normals(&mut mesh, normals);
         if !track
             && let Some(controls) = car_materials::shader_controls(source, draw.vertices.clone())
         {
@@ -877,11 +869,7 @@ pub(crate) fn append_objects(
             scenery_ripple::prepare(&mut mesh, &source.colors_argb, &draw.indices);
         }
         mesh.insert_indices(Indices::U16(draw.indices));
-        if source.normals.is_empty() || source.nonfinite_normals != 0 {
-            mesh.compute_smooth_normals();
-        } else {
-            mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, source.normals.clone());
-        }
+        crate::vertex_basis::insert_normals(&mut mesh, &source.normals);
         // The ornament batch submits prototype vertices in placement space.
         // Its instance basis is already supplied by ornaments.bin (F1164).
         let matrices = placements.iter().map(Mat4::from_cols_array).collect::<Vec<_>>();
@@ -1120,11 +1108,7 @@ pub(crate) fn append_entities(
             }
             triangles += draw.indices.len() / 3;
             mesh.insert_indices(Indices::U16(draw.indices));
-            if source.normals.is_empty() || source.nonfinite_normals != 0 {
-                mesh.compute_smooth_normals();
-            } else {
-                mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, source.normals.clone());
-            }
+            crate::vertex_basis::insert_normals(&mut mesh, &source.normals);
             dynamic_props::prepare_mesh(car, &material, source, &mut mesh);
             for placement in placements {
                 if let Some(b) = placement.breakable {

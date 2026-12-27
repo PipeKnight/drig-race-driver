@@ -300,16 +300,8 @@ pub(crate) fn low_lod(
                 );
             }
             mesh.insert_indices(Indices::U16(draw.indices.clone()));
-            let normals = if source.normals.is_empty() {
-                vec![]
-            } else {
-                source.normals[draw.vertices.clone()].to_vec()
-            };
-            if normals.is_empty() || normals.iter().any(|n| n.iter().any(|v| !v.is_finite())) {
-                mesh.compute_smooth_normals();
-            } else {
-                mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-            }
+            let normals = source.normals.get(draw.vertices.clone()).unwrap_or_default();
+            crate::vertex_basis::insert_normals(&mut mesh, normals);
             if let Some(controls) = car_materials::shader_controls(source, draw.vertices.clone()) {
                 mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, controls);
             }

@@ -68,7 +68,7 @@ pub(crate) fn retain(
         basis.insert(mesh);
         // w is validity, not a component of the original normal. The dent
         // projector clears it without changing the streamed mesh layout.
-        mesh.insert_attribute(axis, normal.iter().map(|&[x, y, z]| [x, y, z, 1.]).collect::<Vec<_>>());
+        mesh.insert_attribute(axis, crate::vertex_basis::directions(normal).iter().map(|&[x, y, z]| [x, y, z, 1.]).collect::<Vec<_>>());
     }
 }
 

@@ -40,6 +40,7 @@ mod player;
 mod update;
 mod object_materials;
 mod object_samples;
+mod vertex_basis;
 mod water;
 mod water_probe;
 mod light_shafts;

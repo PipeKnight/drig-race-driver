@@ -688,11 +688,7 @@ pub(crate) fn append(
             false => source.texcoords.clone(),
         };
         geometry.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
-        if source.normals.is_empty() || source.nonfinite_normals != 0 {
-            geometry.compute_smooth_normals();
-        } else {
-            geometry.insert_attribute(Mesh::ATTRIBUTE_NORMAL, source.normals.clone());
-        }
+        crate::vertex_basis::insert_normals(&mut geometry, &source.normals);
         surface.add_basis(&material, source, &mut geometry);
         if let Some(a) = &mut animated
             && let Some(render) = named(&tree, b"RENDERNODE", d.joint)
