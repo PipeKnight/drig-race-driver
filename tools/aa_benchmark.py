@@ -489,6 +489,11 @@ def wait_quiet(config, patience, calm):
         time.sleep(3)
 
 
+def steam_running(processes):
+    # The client can stall the compositor even below the CPU load threshold.
+    return any(name == "steam_osx" for name, _, _ in processes.values())
+
+
 def power_problem():
     if SYSTEM != "darwin":
         return None
@@ -871,6 +876,9 @@ def self_test(config):
                    "  500     1   0:00.00 (bash)\n  501     1   0:00.01 \nnonsense\n  502     1 1-02:00:01 x\n")
     assert rows == {1: ("launchd", 0, 12.34), 412: ("windowserver", 1, 7383.5), 500: ("(bash)", 1, 0.0),
                     501: ("?", 1, 0.01), 502: ("x", 1, 93601.0)}, rows
+    assert steam_running(read_ps("  123 1 0:00.00 /Applications/Steam.app/Contents/MacOS/steam_osx"))
+    assert not steam_running(read_ps("  123 1 0:00.01 /Applications/Steam.app/steam_osx_helper"))
+    assert not steam_running({})
     # Missed by one look, then there again with its whole life of 900 s: only the 1 s since the first look counts.
     shots = [(0.0, None, {5: ("a", 1, 899.0), 6: ("b", 1, 1.0)}), (1.0, None, {6: ("b", 1, 1.0)}),
              (2.0, None, {5: ("a", 1, 900.0), 6: ("b", 1, 1.0)})]
@@ -990,6 +998,9 @@ def main():
     receipt.write_text(json.dumps(stamp), encoding="utf-8")
     if not options.any_machine and (problem := power_problem()):
         parser.error(problem)
+    if SYSTEM == "darwin" and steam_running(snapshot()[2]):
+        print("Warning: Steam is running. It can cause display stalls every five seconds on some Macs. "
+              "For a clean comparison, quit Steam if safe and repeat in a fresh --out directory.", flush=True)
     keep_awake()
     todo = [s for _, _, keys, scenes in work for s in scenes for _ in keys] * passes
     print(f"{len(todo)} runs, about {minutes(config, todo):.0f} minutes. Do not touch the keyboard, the mouse or other "

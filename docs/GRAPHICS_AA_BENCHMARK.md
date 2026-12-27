@@ -201,6 +201,12 @@ If the checkout path contains spaces, set `CARGO_TARGET_DIR` to a path without s
 Otherwise the SDL3 linker search path can end at the first space. Pass the resulting executable to
 the benchmark with `--exe`.
 
+On macOS, quit Steam before collecting a baseline if no other game or download needs it.
+Closing the Steam window can leave the client running. The benchmark checks its process
+snapshot once at startup and warns if it sees `steam_osx`. It never closes other programs
+or rejects a run on this basis. Use a new `--out` directory when repeating the test so
+cached runs from the previous session do not enter the comparison.
+
 ## Run
 
 ```sh
