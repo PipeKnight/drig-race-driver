@@ -2,7 +2,11 @@
 
 What the owner's installation of Race Driver: GRID (Steam, patch 1.3) holds that the game never shows, plays or offers: the first step of [row 138](FIDELITY_BACKLOG.md). Files and the exe were read on 27 December 2026. Nothing was changed in the installation, the game was not started, and nothing is restored yet.
 
-Marks: **[O]** seen in the files, the database or the exe; **[I]** interpretation. "Unused" always names the search behind it (section 1). Speech is paraphrased; no original text, sound or picture is stored in this repository.
+Marks: **[O]** seen in the files, the database or the exe; **[I]** interpretation. "Unused" always names the search behind it (section 1). **Owner, 27 December 2026:** everything here is to be restored, starting with the Porsche. The order is in the backlog rows.
+
+Speech is paraphrased; no original text, sound or picture is stored in this repository.
+
+**Added the same day:** the downloadable packs hold the models of the two Ferraris and the V8 Supercars ([DLC_PACKS.md](DLC_PACKS.md)). The verdicts below are about the installation without them.
 
 ## Summary, most worth restoring first
 
@@ -92,7 +96,7 @@ Limits:
 - [O] What is missing: the folders `cars/430` and `cars/550`, interiors, thumbnails and the tuning files.
 - [O] No event, offer, opponent or Race Day row uses them. Only `network_team_vehicle_livery` does, a table that the exe does not name.
 - [I] The Ferrari F430 GT2 and 550 Maranello GT1, removed late because of the licence.
-- To restore: only as slots for a model that a player adds. The original sounds and set-up would then work from the player's own installation.
+- [O] The Prestige Pack later sold both cars, as "F430 GTC" and "575 GTC". Its rows have new ids, but use the interior rows 26 and 31 of the base game, and it relies on the sounds that the base game holds. So nothing has to be made: the pack's folders complete these cars.
 
 ### 3.3 Tracks
 

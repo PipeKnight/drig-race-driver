@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1935](F1935.md) | 2026-12-27 | Study of the downloadable packs (row 137) |
 | [F1934](F1934.md) | 2026-12-27 | Career rules follow the recorded original |
 | [F1933](F1933.md) | 2026-12-27 | Turning rims stay sharp in the motion blur |
 | [F1932](F1932.md) | 2026-12-27 | Glass and lamp materials no longer pile up in memory during a race |

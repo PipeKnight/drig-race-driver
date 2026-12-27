@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1935](log/F1935.md) | 2026-12-27 | Study of the downloadable packs (row 137) |
 | [F1934](log/F1934.md) | 2026-12-27 | Career rules follow the recorded original |
 | [F1933](log/F1933.md) | 2026-12-27 | Turning rims stay sharp in the motion blur |
 | [F1932](log/F1932.md) | 2026-12-27 | Glass and lamp materials no longer pile up in memory during a race |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1878](log/F1878.md) | 2026-12-26 | The benchmark tool no longer deadlocks with the game |
 | [F1877](log/F1877.md) | 2026-12-26 | Desktop FPS matrix of 26 December against F1549 |
 | [F1876](log/F1876.md) | 2026-12-26 | The 1 % low counted the frames behind the loading cover |
-| [F1875](log/F1875.md) | 2026-12-26 | Issue 102: cheaper tree cards, no light loops without lights |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
