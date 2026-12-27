@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1965](log/F1965.md) | 2026-12-27 | Every fixed prop keeps its own contacts with a car or a loose piece |
 | [F1964](log/F1964.md) | 2026-12-27 | wgpu-core keeps pass command vectors, encoder trackers and the submit scope between uses |
 | [F1963](log/F1963.md) | 2026-12-27 | Engine, exhaust, gearbox and cockpit sound from their own places |
 | [F1962](log/F1962.md) | 2026-12-27 | The crowd pass timed on the owner's graphics card |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1908](log/F1908.md) | 2026-12-27 | The tyre burst is heard over the engine |
 | [F1907](log/F1907.md) | 2026-12-26 | Bare metal on the phone shows its ribs and the sun's warmth |
 | [F1906](log/F1906.md) | 2026-12-26 | Phone round of 26 December: contact shadows confirmed, freezes stay without scrcpy |
-| [F1905](log/F1905.md) | 2026-12-27 | The crowd pass draws the scene again only where it is read |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

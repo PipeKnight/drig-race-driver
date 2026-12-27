@@ -266,7 +266,7 @@ impl Track {
     /// Contacts of one moving hull with the route props, the boundary sheet
     /// and every packed road chunk. As in the original, where each shape
     /// pair's generator fills its own manifold (AEA1F0, capacity per call),
-    /// every one of these sources gets up to `pair_capacity` contacts; only
+    /// each prop box, the sheet and each chunk gets up to `pair_capacity` contacts; only
     /// the world pool share `pool` bounds the sum, so a wall or prop the body
     /// leans on can no longer use up the road's slots (F342).
     pub fn body_contacts<'m>(
@@ -336,7 +336,8 @@ impl Track {
                         matrix,
                         query,
                         bounds,
-                        room(0),
+                        pool,
+                        pair_capacity,
                         self.props_index
                             .as_ref()
                             .map(|index| crate::entity_geometry::KnownBoxes { index }),

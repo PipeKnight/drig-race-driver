@@ -370,12 +370,14 @@ impl Props {
         capacity: usize,
     ) -> Result<Vec<(usize, grid_world::contact_manifold::Contact)>, Error> {
         let mesh = mesh.into();
-        self.contacts_known(mesh, matrix, query, bounds, capacity, None, None)
+        const PAIR: usize = grid_world::MAX_CONTACTS_PER_COLLISION;
+        self.contacts_known(mesh, matrix, query, bounds, capacity, PAIR, None, None)
     }
 
     /// [`Self::contacts`] with a [`BoxIndex`] the caller holds for these
     /// boxes; `bounds` must be `mesh.world_bounds(matrix, query.margin)`.
-    /// Identical results.
+    /// `capacity` is the room for all boxes together, `pair` the most one box
+    /// may add: the original limits each pair of shapes on its own (B39500).
     #[allow(clippy::too_many_arguments)]
     pub fn contacts_known<'m>(
         &self,
@@ -384,6 +386,7 @@ impl Props {
         query: &grid_world::convex_distance::ContactSettings,
         bounds: [[f32; 4]; 2],
         capacity: usize,
+        pair: usize,
         known: Option<KnownBoxes<'_>>,
         directions: Option<&mut PairDirections>,
     ) -> Result<Vec<(usize, grid_world::contact_manifold::Contact)>, Error> {
@@ -416,7 +419,7 @@ impl Props {
             // No room left: the pair keeps its direction (B39500 skips the
             // query at zero capacity).
             if contacts.len() < capacity {
-                let room = (capacity - contacts.len()).min(grid_world::MAX_CONTACTS_PER_COLLISION);
+                let room = (capacity - contacts.len()).min(pair);
                 let generated = match &b.shape {
                     Shape::Box(shape) => grid_world::box_contacts::contacts_cached(
                         mesh,
@@ -457,7 +460,8 @@ impl Props {
         let mesh = mesh.into();
         let bounds = mesh.world_bounds(matrix, query.margin)?;
         let known = index.map(|index| KnownBoxes { index });
-        let contacts = self.contacts_known(mesh, matrix, query, bounds, usize::MAX, known, None)?;
+        const PAIR: usize = grid_world::MAX_CONTACTS_PER_COLLISION;
+        let contacts = self.contacts_known(mesh, matrix, query, bounds, usize::MAX, PAIR, known, None)?;
         let mut boxes: Vec<usize> = contacts.into_iter().map(|c| c.0).collect();
         boxes.dedup();
         Ok(boxes)
@@ -741,6 +745,56 @@ mod tests {
         car.disable(&[1]);
         assert_eq!(Arc::as_ptr(&car.enabled), before);
         assert_eq!(*car.enabled, [false, false, true, true, false, false]);
+    }
+
+    /// A long board across eight posts rests on all of them: each prop box
+    /// has its own contacts (B39500). With one budget of 20 for all props
+    /// the first posts in data order used it up and the last ones held
+    /// nothing. The pool still bounds the sum.
+    #[test]
+    fn a_board_across_many_posts_touches_every_one() {
+        let at = |x: f32, y: f32| {
+            let mut m: grid_world::physical_pose::Matrix =
+                std::array::from_fn(|r| std::array::from_fn(|c| f32::from(r == c)));
+            m[3] = [x, y, 0., 1.];
+            m
+        };
+        let posts: Vec<PropBox> = (0..8)
+            .map(|k| PropBox {
+                template: "post".into(),
+                bounds: [k as f32 - 0.1, -1., -0.1, k as f32 + 0.1, 0., 0.1],
+                positions: Vec::new(),
+                entity: None,
+                limit: f32::MAX,
+                damaged: false,
+                contacts: true,
+                material: *b"DEFA",
+                shape: Shape::Box(BoxShape { matrix: at(k as f32, -0.5), half: [0.1, 0.5, 0.1], margin: 0.02 }),
+            })
+            .collect();
+        let mut track = crate::track::Track::empty();
+        track.attach_props(Props::new(posts));
+        // 44 even directions, as the original's table has.
+        let directions = std::array::from_fn(|i| {
+            let (y, a) = (1. - (i as f32 + 0.5) / 22., i as f32 * 2.399_963);
+            let r = (1. - y * y).sqrt();
+            [r * a.cos(), y, r * a.sin(), 0.]
+        });
+        let query = grid_world::convex_distance::ContactSettings { margin: 0.02, directions };
+        let pose = at(3.5, 0.1);
+        let board = crate::dynamic_props::PieceSpec::loose_panel([7.6, 0.2, 0.5], 0.02, 40., 0.2, pose).unwrap();
+        const PAIR: usize = grid_world::MAX_CONTACTS_PER_COLLISION;
+        let touched = |pool| {
+            let hits = track.body_contacts(board.shapes[0].collider(), pose, &query, PAIR, pool, |_| Ok(false)).unwrap();
+            let mut posts: Vec<usize> = hits.iter().filter_map(|h| h.prop).collect();
+            let n = posts.len();
+            posts.dedup();
+            (n, posts)
+        };
+        let (n, posts) = touched(1000);
+        assert_eq!(posts, [0, 1, 2, 3, 4, 5, 6, 7]);
+        assert!(n > PAIR, "{n}");
+        assert_eq!(touched(10).0, 10);
     }
 
     #[test]

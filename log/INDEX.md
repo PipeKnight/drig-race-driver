@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1965](F1965.md) | 2026-12-27 | Every fixed prop keeps its own contacts with a car or a loose piece |
 | [F1964](F1964.md) | 2026-12-27 | wgpu-core keeps pass command vectors, encoder trackers and the submit scope between uses |
 | [F1963](F1963.md) | 2026-12-27 | Engine, exhaust, gearbox and cockpit sound from their own places |
 | [F1962](F1962.md) | 2026-12-27 | The crowd pass timed on the owner's graphics card |
