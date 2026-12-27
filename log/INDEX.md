@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1942](F1942.md) | 2026-12-27 | A flat tyre grinds down to its rim, and every tyre sounds from its own wheel |
 | [F1941](F1941.md) | 2026-12-27 | Phone freezes: not the time markers and not the camera lists; the search moves to the first eleven changes after ea81293fc |
 | [F1940](F1940.md) | 2026-12-27 | Far wrecks leave the track as in the original |
 | [F1939](F1939.md) | 2026-12-27 | Career pages in the original's order |

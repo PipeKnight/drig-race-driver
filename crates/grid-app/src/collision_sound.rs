@@ -238,10 +238,11 @@ fn touching(driving: &super::Driving, bank: &Bank, k: usize, runtime: &Runtime, 
     let pose = Mat4::from_cols_array(&runtime.pose());
     for ride in props.iter().flat_map(|p| &p.rides).filter(|r| r.car == k) {
         let speed = Vec3::from_array(ride.velocity).length();
-        let rear = (Vec3::from_array(ride.point) - pose.w_axis.truncate()).dot(pose.z_axis.truncate()) < 0.;
+        let out_of = Vec3::from_array(ride.point) - pose.w_axis.truncate();
+        let place = [pose.x_axis, pose.z_axis].map(|axis| out_of.dot(axis.truncate()));
         let material = extra::material(ride.part, steel);
         let ground = driving.runtime.track_surface_at(ride.point, ride.normal);
-        out.slide(material, speed, rear, extra::soft(bank, ground, material != extra::Material::Body));
+        out.slide(material, speed, place, extra::soft(bank, ground, material != extra::Material::Body));
     }
     let words = &runtime.state.car.owner.vehicle;
     for i in (0..4).filter(|&i| Condition::vehicle(words).flat[i]) {
@@ -280,9 +281,7 @@ impl Emitters {
             Place::Cockpit => self.offsets[1],
             Place::Gearbox => self.offsets[2],
             Place::Wheel(i) => self.wheels[i.min(3)],
-            // The bumpers sit about 0.8 m beyond the axles.
-            Place::Front => [0., 0.2, self.wheels.iter().fold(0f32, |z, w| z.max(w[2])) + 0.8],
-            Place::Rear => [0., 0.2, self.wheels.iter().fold(0f32, |z, w| z.min(w[2])) - 0.8],
+            Place::At(at) => at,
         }))
     }
 }
@@ -360,11 +359,14 @@ impl ReplayLoops {
         let input = extra::Input {
             touching: Touching(e.touching),
             wheels: std::array::from_fn(|i| extra::Wheel {
-                flat: e.wheel_exclusions >> i & 0x11 == 1 && e.wheels[i].token != 0,
+                flat: e.wheel_exclusions >> i & 0x11 == 1,
+                grounded: e.wheels[i].token != 0,
                 spin: e.wheels[i].omega,
                 radius: e.wheels[i].radius,
+                load: e.wheels[i].load,
             }),
             speed: car.velocity.length(),
+            worn: Some(e.worn),
         };
         for _ in 0..advanced {
             let frame = extra.frame(bank, &input, k == 0, DELTA);
@@ -621,7 +623,8 @@ pub(crate) fn tick(
     }
     let extra_on = listening.extra_damage();
     if !extra_on || sound.last.is_some_and(|(segment, _)| segment != now.0) {
-        for k in 0..std::mem::take(&mut sound.extra).len() {
+        let worn: Vec<_> = sound.extra.iter().filter(|_| extra_on).map(Extra::resumed).collect();
+        for k in 0..std::mem::replace(&mut sound.extra, worn).len() {
             sound.stop_extra(&mut pool, k, 0..extra::SLOTS);
         }
         if let Some(pending) = pending.as_mut() {
@@ -778,18 +781,18 @@ pub(crate) fn tick(
         if extra_on {
             let steel = sound.steel.get(model).copied().unwrap_or_default();
             let touching = touching(&driving, &sound.bank, k, runtime, steel);
-            if let Some(pending) = pending.as_mut() {
-                let all = &mut pending.1;
-                if all.len() <= k {
-                    all.resize(k + 1, 0);
-                }
-                all[k] = touching.0;
-            }
             let input = extra::Input::vehicle(&runtime.state.car.owner.vehicle, runtime.velocity(), touching);
             if sound.extra.len() <= k {
                 sound.extra.resize_with(k + 1, Extra::default);
             }
             let mut frame = sound.extra[k].frame(&sound.bank, &input, k == 0, DELTA);
+            if let Some(pending) = pending.as_mut() {
+                let all = &mut pending.1;
+                if all.len() <= k {
+                    all.resize(k + 1, Default::default());
+                }
+                all[k] = (touching.0, sound.extra[k].worn());
+            }
             let loops = std::mem::take(&mut frame.loops);
             sound.extra_sounds(&mut pool, k, &loops, frame, &on, &hearing);
         }
@@ -1018,7 +1021,7 @@ mod tests {
         let bank = Arc::new(bank);
         let mut car = car(20., 0.);
         let mut touching = Touching::default();
-        touching.slide(extra::Material::Body, 20., true, false);
+        touching.slide(extra::Material::Body, 20., [0.5, -2.], false);
         car.effects.touching = touching.0;
         car.effects.wheel_exclusions = 0b0100_0110;
         car.effects.wheels.iter_mut().for_each(|w| w.omega = 20. / w.radius);
@@ -1026,19 +1029,69 @@ mod tests {
         let input = extra::Input {
             touching,
             // Wheel 2 is flat and off.
-            wheels: std::array::from_fn(|i| extra::Wheel { flat: i == 1, spin: car.effects.wheels[i].omega, radius: car.effects.wheels[i].radius }),
+            wheels: std::array::from_fn(|i| extra::Wheel {
+                flat: i == 1,
+                grounded: true,
+                spin: car.effects.wheels[i].omega,
+                radius: car.effects.wheels[i].radius,
+                load: 9000.,
+            }),
             speed: car.velocity.length(),
+            worn: None,
         };
         let mut replayed = ReplayLoops::new(bank.clone(), std::slice::from_ref(&car), 0.);
         let mut thumps = 0;
-        for _ in 0..50 {
+        // 48 m under three times the nominal load: the metal is heard.
+        for _ in 0..150 {
             let race = live.frame(&bank, &input, true, DELTA);
+            car.effects.worn = live.worn();
             let shown = replayed.step_extra(&bank, 0, &car, 1);
             assert_eq!((&race.loops, &race.shots), (&replayed.extra[0].1, &shown.shots));
             thumps += shown.shots.len();
         }
         assert!(thumps > 3, "{thumps}");
-        assert_eq!(replayed.extra[0].1.iter().map(|l| l.slot).collect::<Vec<_>>(), [0, 4]);
+        assert_eq!(replayed.extra[0].1.iter().map(|l| l.slot).collect::<Vec<_>>(), [0, 4, 12]);
+    }
+
+    /// Seen from the driver's seat, a sound at each wheel (a burst, the thumps, the rim) comes from
+    /// that wheel's side; on headphones with HRTF also from in front or behind. x is the car's left.
+    #[test]
+    fn a_wheels_sounds_come_from_its_corner_of_the_cockpit() {
+        use grid_tools::{binaural, speaker_pan::Layout};
+        // The car somewhere on the track, turned by 2 radians.
+        let on = Emitters {
+            pose: Mat4::from_rotation_translation(Quat::from_rotation_y(2.), Vec3::new(120., 3., -40.)),
+            offsets: OFFSETS,
+            wheels: [[0.75, 0., -1.3], [-0.75, 0., -1.3], [0.75, 0., 1.3], [-0.75, 0., 1.3]],
+        };
+        let seat = super::super::car_listener::Ear { position: on.pose.transform_point3(Vec3::new(0., 0.6, -0.1)), ..super::super::car_listener::Ear::of_car(on.pose) };
+        let mut brightness = [0f32; 4];
+        for (i, (left, front)) in [(true, false), (false, false), (true, true), (false, true)].into_iter().enumerate() {
+            let heard = seat.hears(on.at(Place::Wheel(i)));
+            assert_eq!((heard[0] < 0., heard[2] > 0.), (left, front), "wheel {i}: {heard:?}");
+            let g = Layout::Stereo.gains(heard);
+            let (near, far) = if left { (g[0], g[1]) } else { (g[1], g[0]) };
+            assert!(near > 1.5 * far, "wheel {i}: {g:?}");
+            // HRTF: a short noise at the wheel, by the energy at each ear.
+            let gains = Layout::Binaural.gains(heard);
+            let mut head = binaural::Renderer::new(RATE as f32);
+            let (mut ears, mut treble, mut last, mut seed) = ([0f32; 2], 0f32, [0f32; 2], 1u32);
+            for _ in 0..9600 {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let noise = seed as f32 / u32::MAX as f32 - 0.5;
+                let e = head.process(&gains.map(|g| g * noise));
+                for k in 0..2 {
+                    ears[k] += e[k] * e[k];
+                    treble += (e[k] - last[k]).powi(2);
+                }
+                last = e;
+            }
+            let (near, far) = if left { (ears[0], ears[1]) } else { (ears[1], ears[0]) };
+            assert!(near > 2. * far, "wheel {i}: {ears:?}");
+            brightness[i] = treble / (ears[0] + ears[1]);
+        }
+        // The front wheels are brighter than the rear ones: how a head tells them apart.
+        assert!(brightness[2] > 1.05 * brightness[0] && brightness[3] > 1.05 * brightness[1], "{brightness:?}");
     }
 
     /// A rewind, a loop to the start and a long skip start the loops again;

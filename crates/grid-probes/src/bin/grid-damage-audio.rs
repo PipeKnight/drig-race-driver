@@ -127,7 +127,7 @@ fn views(bank: &std::sync::Arc<Bank>, table: &Table, engine: &EngineBank, ears: 
     // A part of this material at 40 m/s, once its loop has swelled.
     let loudest = |material| {
         let mut input = extra::Input::default();
-        input.touching.slide(material, 40., true, false);
+        input.touching.slide(material, 40., [0., -2.1], false);
         let mut car = extra::Extra::default();
         let l = (0..60).filter_map(|_| car.frame(bank, &input, true, 0.016).loops.pop()).last()?;
         Some((l.variety, l.volume_db, l.pitch))
@@ -253,8 +253,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Place::Cockpit => engine.cockpit,
                 Place::Gearbox => engine.gearbox,
                 Place::Wheel(i) => WHEELS[i.min(3)],
-                Place::Front => [0., 0.2, 2.1],
-                Place::Rear => [0., 0.2, -2.1],
+                Place::At(at) => at,
             };
             // Engine and Other Mech from the camera, Displacement from the car (grid-app).
             let from = |g: usize| if g == DISPLACEMENT { [0.; 3] } else { ear };

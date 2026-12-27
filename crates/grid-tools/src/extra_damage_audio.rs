@@ -3,7 +3,8 @@
 //! - A hanging part that slides on the road scrapes: one loop per car and [`Material`].
 //! - A tyre bursts with `dam_tyreblow`; the original plays the lost wheel's `dam_wheelsep`.
 //! - A flat tyre thumps once a turn (0x448BC0, which nothing in the original calls), its rim rolls
-//!   and, while the wheel slides, scrapes (0x4541E0 and 0x453F90, no caller; -48 dB in the data).
+//!   and, while the wheel slides, scrapes (0x4541E0 and 0x453F90, no caller; -48 dB in the data). With
+//!   the distance and the load the rubber wears through: it flaps harder, then the rim grinds.
 //!
 //! The project's own recordings ([`OWN`]) replace a sample when the bank has them ([`add_own`]).
 //! Presentation only. Live cars and replays share [`Extra::frame`].
@@ -94,39 +95,50 @@ pub fn soft(bank: &Bank, name: Option<&str>, metal: bool) -> bool {
     bank.car_scrape.get(name).is_some_and(|info| info == SOFT) || metal && LOOSE.iter().any(|l| name.contains(l))
 }
 
-/// What touches the road under one car, in the 32 bits a replay keeps: per [`Material`] the sliding
-/// speed (6 bits of [`SPEED_STEP`], 0 = no contact), at the rear, on soft ground; from bit 24, per
-/// wheel, soft ground under it.
+/// What touches the road under one car, in the two words a replay keeps. The first: per [`Material`]
+/// the sliding speed (6 bits of [`SPEED_STEP`], 0 = no contact) and, in bit 7, soft ground; from bit
+/// 24, per wheel, soft ground under it. The second: per material where it touches, 5 bits each of
+/// [`PLACE_STEP`] to the car's left and ahead of its origin, 16 = 0.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Touching(pub u32);
+pub struct Touching(pub [u32; 2]);
 const SPEED_STEP: f32 = 0.8;
+const PLACE_STEP: [f32; 2] = [0.1, 0.2];
 impl Touching {
-    /// Part of `material` slides at `speed` m/s; the fastest part of a material counts.
-    pub fn slide(&mut self, material: Material, speed: f32, rear: bool, soft: bool) {
+    /// Part of `material` slides at `speed` m/s at `place` (m to the car's left and ahead); the
+    /// fastest part of a material counts.
+    pub fn slide(&mut self, material: Material, speed: f32, place: [f32; 2], soft: bool) {
         let at = 8 * material as u32;
         let speed = ((speed / SPEED_STEP).round() as u32).min(63);
-        if speed > self.0 >> at & 63 {
-            self.0 &= !(255 << at);
-            self.0 |= (speed | u32::from(rear) << 6 | u32::from(soft) << 7) << at;
+        let [state, places] = &mut self.0;
+        if speed > *state >> at & 63 {
+            *state = *state & !(255 << at) | (speed | u32::from(soft) << 7) << at;
+            let step = |k: usize| ((place[k] / PLACE_STEP[k]).round() + 16.).clamp(0., 31.) as u32;
+            let at = 10 * material as u32;
+            *places = *places & !(1023 << at) | (step(0) | step(1) << 5) << at;
         }
     }
     pub fn soft_wheel(&mut self, wheel: usize) {
-        self.0 |= 1 << (24 + wheel);
+        self.0[0] |= 1 << (24 + wheel);
     }
-    /// The sliding speed of `material`, whether at the rear and on soft ground.
-    fn sliding(self, material: Material) -> Option<(f32, bool, bool)> {
-        let bits = self.0 >> (8 * material as u32);
-        (bits & 63 != 0).then_some(((bits & 63) as f32 * SPEED_STEP, bits & 64 != 0, bits & 128 != 0))
+    /// The sliding speed of `material`, where it touches the road and whether on soft ground.
+    fn sliding(self, material: Material) -> Option<(f32, Place, bool)> {
+        let bits = self.0[0] >> (8 * material as u32);
+        let place = self.0[1] >> (10 * material as u32);
+        let metres = |k: usize| ((place >> (5 * k) & 31) as f32 - 16.) * PLACE_STEP[k];
+        let place = Place::At([metres(0), 0.2, metres(1)]);
+        (bits & 63 != 0).then_some(((bits & 63) as f32 * SPEED_STEP, place, bits & 128 != 0))
     }
 }
 
-/// One wheel: whether it rolls on a flat tyre that touches the ground, its angular speed (rad/s) and
-/// its radius.
+/// One wheel: whether its tyre is flat, whether it touches the ground, its angular speed (rad/s), its
+/// radius and its load (N).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Wheel {
     pub flat: bool,
+    pub grounded: bool,
     pub spin: f32,
     pub radius: f32,
+    pub load: f32,
 }
 
 /// What the sounds read of a car, one vehicle tick.
@@ -136,6 +148,8 @@ pub struct Input {
     pub wheels: [Wheel; 4],
     /// |velocity| of the car.
     pub speed: f32,
+    /// [`Extra::worn`] as a replay recorded it; `None`: the wheels wear their tyres.
+    pub worn: Option<[u8; 4]>,
 }
 impl Input {
     pub fn vehicle(words: &[u32], velocity: [f32; 4], touching: Touching) -> Self {
@@ -146,29 +160,40 @@ impl Input {
             wheels: std::array::from_fn(|i| {
                 let o = 0x1990 + 0x150 * i;
                 Wheel {
-                    flat: condition.flat[i] && !condition.off[i] && word(o + 0xc0) != 0,
+                    flat: condition.flat[i] && !condition.off[i],
+                    grounded: word(o + 0xc0) != 0,
                     spin: f32::from_bits(word(o + 0x104)),
                     radius: f32::from_bits(word(o + 0xe0)),
+                    load: f32::from_bits(word(o + 0x138)),
                 }
             }),
             speed: velocity[..3].iter().map(|v| v * v).sum::<f32>().sqrt(),
+            worn: None,
         }
     }
 }
 
-/// Loop slots of a car: a scrape per material, each wheel's rim rolling and scraping.
-pub const SLOTS: usize = 11;
+/// Loop slots of a car: a scrape per material, each wheel's rim rolling, scraping and grinding.
+pub const SLOTS: usize = 15;
 const ROLL_SLOT: usize = 3;
 const SCRAPE_SLOT: usize = 7;
+const GRIND_SLOT: usize = 11;
+/// The metres under [`NOMINAL`] load (N) after which a flat tyre has worn to the rim [AUTHORED, §60.4].
+const WORN: f32 = 200.;
+const NOMINAL: f32 = 3000.;
 
 /// A level in dB and a pitch over a range of speeds in m/s [AUTHORED, §60: set by the measured level
 /// against the engine; the shipped infos are inaudible or, for the scrape, have no speed].
+#[derive(Clone, Copy)]
 struct Range {
     speed: [f32; 2],
     db: [f32; 2],
     pitch: [f32; 2],
 }
 impl Range {
+    fn louder(self, db: f32) -> Self {
+        Self { db: self.db.map(|v| v + db), ..self }
+    }
     fn at(&self, speed: f32) -> (f32, f32) {
         let t = ((speed - self.speed[0]) / (self.speed[1] - self.speed[0])).clamp(0., 1.);
         let mix = |v: [f32; 2]| v[0] + (v[1] - v[0]) * t;
@@ -178,6 +203,8 @@ impl Range {
 const DRAG: Range = Range { speed: [1., 25.], db: [-16., 0.], pitch: [0.85, 1.2] };
 const ROLL: Range = Range { speed: [2., 40.], db: [-22., -8.], pitch: [0.8, 1.25] };
 const SLIDE: Range = Range { speed: [2., 20.], db: [-16., -2.], pitch: [0.9, 1.1] };
+/// The rim of a worn tyre on the road.
+const GRIND: Range = Range { speed: [2., 30.], db: [-12., 2.], pitch: [0.85, 1.1] };
 const THUMP: Range = Range { speed: [0.5, 15.], db: [-18., -4.], pitch: [0.9, 1.1] };
 /// A loop's gain rises in about this time after its contact starts and falls in the second one after
 /// it ends: a bouncing part chatters, it does not click.
@@ -286,14 +313,24 @@ pub struct Extra {
     /// Each wheel's turn since its last thump (rad) and the seconds since then.
     turned: [f32; 4],
     since: [f32; 4],
+    /// How far each flat tyre has worn to the rim, 0..1.
+    worn: [f32; 4],
 }
 impl Extra {
+    /// The wear of the flat tyres in 255ths: what a replay records and [`Extra::frame`] hears.
+    pub fn worn(&self) -> [u8; 4] {
+        self.worn.map(|w| (w * 255.) as u8)
+    }
+    /// After a flashback: silent, with the tyres as worn (a whole tyre starts anew).
+    pub fn resumed(&self) -> Self {
+        Self { worn: self.worn, ..Self::default() }
+    }
     pub fn frame(&mut self, bank: &Bank, input: &Input, player: bool, dt: f32) -> Frame {
         let mut out = Frame::default();
         let own_flat = bank.varieties.contains_key("tyre_flat_loop");
         let info = |name: &str| bank.infos.get(name).map(|c| c.variety.clone());
         for m in MATERIALS {
-            let now = input.touching.sliding(m).and_then(|(speed, rear, soft)| {
+            let now = input.touching.sliding(m).and_then(|(speed, place, soft)| {
                 let variety = match m {
                     // The original's own choice by road material: grass has another scrape.
                     _ if soft => info(SOFT)?,
@@ -303,27 +340,41 @@ impl Extra {
                     Material::Steel => info(STEEL)?,
                     Material::Pipe => info(RIM_SCRAPE)?,
                 };
-                Some((speed, if rear { Place::Rear } else { Place::Front }, variety))
+                Some((speed, place, variety))
             });
             self.hold(m as usize, now, &DRAG, if player { PANEL_COLL } else { AI }, dt, &mut out);
         }
         let group = if player { WHEELS } else { AI };
         for (i, wheel) in input.wheels.iter().enumerate() {
             let place = Place::Wheel(i);
-            let hard = input.touching.0 >> (24 + i) & 1 == 0;
+            let hard = input.touching.0[0] >> (24 + i) & 1 == 0;
             let rolling = (wheel.spin * wheel.radius).abs();
+            let flat = wheel.flat && wheel.grounded;
+            if !wheel.flat {
+                self.worn[i] = 0.;
+            } else if let Some(recorded) = input.worn {
+                self.worn[i] = f32::from(recorded[i]) / 255.;
+            } else if flat {
+                self.worn[i] = (self.worn[i] + rolling * dt * (wheel.load / NOMINAL).clamp(0., 3.) / WORN).min(1.);
+            }
+            let worn = f32::from(self.worn()[i]) / 255.;
+            // The rubber flaps harder until it is gone; the metal comes through from half way on.
+            let flap = 6. * (worn / 0.4).min(1.) * ((1. - worn) / 0.3).clamp(0., 1.);
+            let metal = ((worn - 0.4) / 0.6).clamp(0., 1.);
             let roll = if own_flat { Some("tyre_flat_loop".into()) } else { info(RIM_ROLL).filter(|_| hard) };
-            let now = roll.filter(|_| wheel.flat && rolling > 0.5).map(|v| (rolling, place, v));
+            let now = roll.filter(|_| flat && rolling > 0.5).map(|v| (rolling, place, v));
             let range = Range { pitch: [0.7, 40. / OWN_FLAT_SPEED], ..ROLL };
-            self.hold(ROLL_SLOT + i, now, if own_flat { &range } else { &ROLL }, group, dt, &mut out);
+            self.hold(ROLL_SLOT + i, now, &if own_flat { range } else { ROLL.louder(12. * metal) }, group, dt, &mut out);
             // A locked wheel, or one that goes sideways.
             let slip = input.speed - rolling;
             let scrape = info(RIM_SCRAPE).map(|v| own_or(bank, "rim_scrape_loop", &v).to_owned());
-            let now = scrape.filter(|_| wheel.flat && hard && slip > SLIDE.speed[0]).map(|v| (slip, place, v));
+            let now = scrape.filter(|_| flat && hard && slip > SLIDE.speed[0]).map(|v| (slip, place, v));
             self.hold(SCRAPE_SLOT + i, now, &SLIDE, group, dt, &mut out);
+            let now = info(RIM_SCRAPE).filter(|_| flat && metal > 0. && hard && rolling > 0.5).map(|v| (rolling, place, v));
+            self.hold(GRIND_SLOT + i, now, &GRIND.louder(-24. * (1. - metal)), group, dt, &mut out);
             // 448BC0: a thump each time the wheel has turned by 6.28.
             self.since[i] += dt;
-            if !wheel.flat || own_flat {
+            if !flat || own_flat {
                 self.turned[i] = 0.;
                 continue;
             }
@@ -334,7 +385,7 @@ impl Extra {
                     && let Some(variety) = info(FLAP)
                 {
                     self.since[i] = 0.;
-                    let (volume_db, pitch) = THUMP.at(rolling);
+                    let (volume_db, pitch) = THUMP.louder(flap).at(rolling);
                     out.shots.push(Shot { variety, volume_db, pitch, place, group });
                 }
             }
@@ -400,14 +451,20 @@ mod tests {
     fn a_dragged_part_scrapes_by_its_material_and_speed_and_falls_silent() {
         let bank = bank();
         let mut input = Input { speed: 20., ..Default::default() };
-        input.touching.slide(material("bumper_fm", [false; 2]), 5., false, false);
-        input.touching.slide(material("bumper_bm", [false, true]), 20., true, false);
-        input.touching.slide(material("exhaust_b", [false; 2]), 20., true, false);
+        input.touching.slide(material("bumper_fm", [false; 2]), 5., [0.72, 2.1], false);
+        input.touching.slide(material("bumper_bm", [false, true]), 20., [-0.7, -2.2], false);
+        input.touching.slide(material("exhaust_b", [false; 2]), 20., [9., -9.], false);
         let mut extra = Extra::default();
         let first = extra.frame(&bank, &input, true, DT);
         let settled = (0..30).map(|_| extra.frame(&bank, &input, true, DT)).last().unwrap();
-        let names: Vec<_> = settled.loops.iter().map(|l| (l.slot, l.variety.as_str(), l.place)).collect();
-        assert_eq!(names, [(0, "road", Place::Front), (1, "metal", Place::Rear), (2, "rim", Place::Rear)]);
+        let names: Vec<_> = settled.loops.iter().map(|l| (l.slot, l.variety.as_str())).collect();
+        assert_eq!(names, [(0, "road"), (1, "metal"), (2, "rim")]);
+        // Each at its contact, within half a step of what a replay keeps; the last one is out of its range.
+        for (l, want) in settled.loops.iter().zip([[0.72, 2.1], [-0.7, -2.2], [1.5, -3.2]]) {
+            let Place::At([x, y, z]) = l.place else { panic!("{l:?}") };
+            let near = |at: f32, k: usize| (at - want[k]).abs() < PLACE_STEP[k] / 2. + 1e-4;
+            assert!(near(x, 0) && y == 0.2 && near(z, 1), "{:?} {want:?}", l.place);
+        }
         // It swells within a few ticks, and a faster part is louder and higher.
         assert!(first.loops[0].volume_db < settled.loops[0].volume_db - 3.);
         assert!(settled.loops[1].volume_db > settled.loops[0].volume_db + 6. && settled.loops[1].pitch > settled.loops[0].pitch);
@@ -424,7 +481,7 @@ mod tests {
     #[test]
     fn grass_dulls_every_part() {
         let mut input = Input::default();
-        input.touching.slide(Material::Pipe, 10., true, true);
+        input.touching.slide(Material::Pipe, 10., [0., -2.], true);
         let frame = Extra::default().frame(&bank(), &input, false, DT);
         assert_eq!((frame.loops[0].variety.as_str(), frame.loops[0].group), ("grass", AI));
     }
@@ -433,7 +490,7 @@ mod tests {
     fn a_flat_tyre_thumps_once_a_turn_and_its_rim_scrapes_when_the_wheel_locks() {
         let bank = bank();
         let mut input = Input { speed: 10., ..Default::default() };
-        input.wheels[2] = Wheel { flat: true, spin: 10. / 0.3, radius: 0.3 };
+        input.wheels[2] = Wheel { flat: true, grounded: true, spin: 10. / 0.3, radius: 0.3, load: 0. };
         let mut extra = Extra::default();
         let ran: Vec<_> = (0..625).map(|_| extra.frame(&bank, &input, true, DT)).collect();
         // 100 m on wheels of 1.885 m around.
@@ -450,6 +507,41 @@ mod tests {
         input.wheels[2].spin = 60. / 0.3;
         let fast: usize = (0..625).map(|_| extra.frame(&bank, &input, true, DT).shots.len()).sum();
         assert!(fast as f32 <= 10. / THUMP_GAP, "{fast}");
+    }
+
+    /// The metal comes through after some 80 m under 3 kN and is full at 200 m, sooner under more load.
+    #[test]
+    fn a_flat_tyre_wears_to_its_rim() {
+        let bank = bank();
+        let run = |load: f32, metres: f32| {
+            let mut input = Input { speed: 20., ..Default::default() };
+            input.wheels[1] = Wheel { flat: true, grounded: true, spin: 20. / 0.3, radius: 0.3, load };
+            let mut extra = Extra::default();
+            let ticks = (metres / 20. / DT) as usize;
+            let last = (0..ticks).map(|_| extra.frame(&bank, &input, true, DT)).last().unwrap();
+            (extra, input, last)
+        };
+        let level = |f: &Frame, slot: usize| f.loops.iter().find(|l| l.slot == slot + 1).map(|l| l.volume_db);
+        let (_, _, early) = run(3000., 60.);
+        assert_eq!(level(&early, GRIND_SLOT), None);
+        let (_, _, half) = run(3000., 140.);
+        let (mut extra, mut input, full) = run(3000., 220.);
+        assert!(level(&full, GRIND_SLOT) > level(&half, GRIND_SLOT).map(|db| db + 6.));
+        assert!(level(&full, ROLL_SLOT) > level(&early, ROLL_SLOT).map(|db| db + 11.));
+        assert_eq!((run(6000., 110.).0.worn()[1], extra.worn()), (255, [0, 255, 0, 0]));
+        // A hop and a flashback keep the wear, a whole tyre starts anew.
+        input.wheels[1].grounded = false;
+        extra.frame(&bank, &input, true, DT);
+        assert_eq!((extra.worn()[1], extra.resumed().worn()[1]), (255, 255));
+        // A replay that starts here hears what the race did.
+        input.wheels[1].grounded = true;
+        let mut shown = Extra::default();
+        let seen = Input { worn: Some(extra.worn()), ..input };
+        let last = (0..40).map(|_| shown.frame(&bank, &seen, true, DT)).last().unwrap();
+        assert_eq!(level(&last, GRIND_SLOT).map(f32::round), level(&full, GRIND_SLOT).map(f32::round));
+        input.wheels[1].flat = false;
+        extra.frame(&bank, &input, true, DT);
+        assert_eq!(extra.worn(), [0; 4]);
     }
 
     #[test]
@@ -476,7 +568,7 @@ mod tests {
         assert_eq!(&*bank.sounds[1].pcm, [0.5, -0.5]);
         assert_eq!((burst(&bank), bank.varieties["tyre_burst"].samples.len()), (("tyre_burst", BURST_DB), 2));
         let mut input = Input::default();
-        input.touching.slide(Material::Body, 10., false, false);
+        input.touching.slide(Material::Body, 10., [0., 2.], false);
         assert_eq!(Extra::default().frame(&bank, &input, true, DT).loops[0].variety, "drag_plastic_loop");
         assert!(add_own(&mut bank, "steam_loop.wav", &wav(16, 2, &[0; 8])).is_err());
         assert!(add_own(&mut bank, "other.wav", &wav(16, 1, &[0; 8])).is_err());

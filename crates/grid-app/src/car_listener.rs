@@ -36,6 +36,12 @@ impl Ear {
     pub(crate) fn gains(self, emitter: Vec3) -> super::voice_out::Gains {
         super::stereo::pan_from(self.rotation, self.position, emitter)
     }
+    /// `emitter` in this listener's space: metres right, up and ahead.
+    #[cfg(test)]
+    pub(crate) fn hears(self, emitter: Vec3) -> [f32; 3] {
+        let rel = self.rotation.inverse() * (emitter - self.position);
+        [rel.x, rel.y, -rel.z]
+    }
     /// A GRID_AUDIO_RECORD geometry row (`voice_out::record`, AUDIO_RESEARCH §41): `emitter`
     /// in this listener's space (metres right and ahead) and `value`.
     pub(crate) fn note(self, kind: &str, emitter: Vec3, value: f32) {

@@ -698,9 +698,10 @@ is the "Generic Software" device, whose pan law is implementation-defined.
   - the Car listener for the player's groups is at the player's car, facing the camera's way
     [I: 43F7A0's chase blend from the car pose to the camera is not reconstructed].
 - Per source:
-  - opponent engine and tyres: one pan per car, from the car's position;
+  - opponent engine and tyres: one pan per car, from the car's position (the tyres since §62: at their wheel);
   - the player's engine (EngineBay (0, 0, 4), Exhaust (0, 0, −4)) and its mixed four wheels:
-    centred [I: per-emitter and per-wheel panning would need stereo inside those mixers];
+    centred [I: per-emitter and per-wheel panning would need stereo inside those mixers; the wheels
+    are apart since §62];
   - collisions: each one-shot is panned by its contact point at its start (the player's from
     the car, AI cars' from the camera), and each car's scrape loop by its emitter every tick;
   - HUD: already stereo and 2D (centred).
@@ -2729,7 +2730,7 @@ the car's centre with the camera's orientation [I, F529].
   emitters' gains weighted by their group and distance levels (`speaker_pan::power_mix`) [I:
   OpenAL pans the two groups' sources separately; the mechanical one-shots in that voice share
   the pan]. Its distance terms use the Car listener's position.
-- The player's tyres (one source at the car's centre), scrapes, hits and the damage loops of the
+- The player's tyres (one source at the car's centre; since §62 one per wheel), scrapes, hits and the damage loops of the
   car groups use the Car listener; the opponents and WorldColl keep the camera listener.
 - Visible effect: chase and cockpit views keep the player's car centred (front/back on surround
   layouts); Detached views place it to the side the car is on, at a quarter of the camera's
@@ -4181,6 +4182,7 @@ Nothing calls it.
 | a flat tyre turns | `FlappingWheels` once a turn (0x448BC0), at least 60 ms apart | -18 to -4 dB, 0.9 to 1.1, over 0.5 to 15 m/s |
 | a flat tyre rolls on a hard surface | `RimRolling` | -22 to -8 dB, 0.8 to 1.25, over 2 to 40 m/s |
 | its wheel slides (car speed less rolling speed) | `RimScraping` | -16 to -2 dB, 0.9 to 1.1, over 2 to 20 m/s |
+| the rim of a worn tyre rolls on a hard surface (§60.4) | `RimScraping` | -12 to 2 dB, 0.85 to 1.1, over 2 to 30 m/s |
 
 - A dragged part never plays an impact. Its loop swells in 30 ms and fades in 120 ms, so a part that bounces chatters.
 - Groups: Panel Coll for the parts, Wheels for the wheels; AI for the other cars. All cars have them, and replays
@@ -4196,6 +4198,18 @@ Nothing calls it.
 Its preset is named `1_100`, but holds minDist 5 and maxDist 100. The port had read 1 and 100 from the name and
 used them for `dam_wheelsep`, so a burst tyre and a lost wheel faded from 1 m on (0.1 dB too quiet in the chase view, more for the other cars). It now takes the
 variety's own distances, with the extra sounds on or off.
+
+### 60.4 A flat tyre wears down to its rim [AUTHORED, the owner's idea and choice, 2026-12-27]
+
+- **Wear** counts the metres a flat tyre rolls on the ground, times its load over 3 kN (0 to 3), and is full at 200 m.
+  Not time: a car that stands does not wear its tyre. Sound only; the car drives as before.
+- **Flapping** gets up to 6 dB louder until 40 % of the wear and dies down to its old level over the last 30 %.
+- **Metal** comes through from 40 % on: `RimRolling` rises by up to 12 dB, and `RimScraping` starts 24 dB below its
+  level (the last row of the table in 60.2) and reaches it at full wear. On grass and loose ground the metal is silent.
+- A hop keeps the wear, and so does a flashback to a moment when the tyre was already flat (then up to the rewound
+  distance too much). A whole tyre starts anew. A replay records it (`frame::Effects::worn`), so a jump in the replay
+  hears the right stage.
+- All cars have it. It is part of "Extra damage sounds"; off, the original plays.
 
 ## 61. The engine's timbre: our mixer against the original's library and recording (2026-12-27, row 72)
 
@@ -4235,3 +4249,46 @@ The original's own data (captures of 18 October, car +0x1894 per physics step), 
 
 `lac`, chase, full throttle at equal revs: bands from 200 Hz to 6.4 kHz agree within about 1 dB, and the sound is
 as tonal. Not compared, as no recording has them: idle, lifting off, a loud car, the cockpit.
+
+The owner listened to our `lac` and `bos` before and after the change and accepted the engine as it is
+(27 December 2026), so row 72 is closed.
+
+## 62. Where every sound sits (2026-12-27, rows 876 to 873)
+
+The owner asked whether each sound comes from its own place, left or right and, with HRTF, in front or behind.
+
+### 62.1 The original's tyres [D]
+
+456640 sets each wheel-audio object's position `W+1A0` every frame: the wheel's anchor (wheel record +0, x to the car's
+left, z ahead) turned by the car's pose. For the player that is relative to the car (Car listener, §38); for the other
+cars the car's position is added (camera listener). Every tyre voice starts and is moved there: roll 455410, peel and
+slide 44F330, skid and scrub 44FE60, kick-up 4443D0. The other cars play wheel object 0 only, the rear left one.
+The game gives OpenAL one mono source a voice, so a locked front left wheel is heard from the front left.
+
+### 62.2 The port
+
+| sound | before | now |
+| --- | --- | --- |
+| the player's tyres (roll, peel, slide, skid, scrub, kick-up) | four wheels mixed, at the car's centre | each wheel at its anchor |
+| the other cars' tyres | the car's centre | wheel 0, as the original |
+| a dragged part (§60, no original) | the middle of the front or rear end | where it touches the road, in steps of 0.1 m across and 0.2 m along |
+| burst, lost wheel, flat tyre, rim | the wheel | unchanged |
+| hits, scrapes, rattles, slams, glass, props, damage loops | their contact or part | unchanged |
+| engine and exhaust | one voice whose pan mixes both places | unchanged: row 879 |
+
+- `tyre_audio::Mixer::wheels` gives one signal a wheel, `stereo::Spread` pans each in the output's layout (stereo, quad,
+  5.1, 7.1, HRTF) and glides like every other voice. Each wheel's pan has the power of a centred voice, so the tyres
+  are as loud as before; the reverb gets the same sum.
+- A replay keeps a dragged part's contact beside its speed (`Touching`).
+- In the chase view the four wheels are close together straight ahead; the difference is heard in the car.
+
+### 62.3 Checks
+
+- `a_wheels_sounds_come_from_its_corner_of_the_cockpit`: a sound at each wheel from the driver's seat is on its side in
+  stereo and, rendered with HRTF, louder at the near ear and brighter from the front wheels than from the rear ones.
+- `a_spread_voice_keeps_its_emitters_apart`; the wheels' order and sides on the Lacetti's own data in
+  `source_launch_peels_then_rolls_reproducibly`.
+- `wheel_pans_cost` (ignored test, release, one thread of a busy x86-64 server): the player's four pans instead of one
+  take 145 instead of 95 ns a frame in stereo and 311 instead of 178 ns with HRTF, 0.24 % and 0.64 % of one core.
+  Not measured on a phone: row 875.
+- The loudness was not compared on recordings of whole drives; the equal power holds for each wheel by itself.

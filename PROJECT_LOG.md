@@ -172,7 +172,7 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
 The full list is [docs/FIDELITY_BACKLOG.md](docs/FIDELITY_BACKLOG.md) (rows 1–90; "Top 10 by gameplay
 impact" at its head). The most visible now:
 1. Rivals lost in a full field on San Francisco and Spa (row 554).
-2. Missing sounds and the artificial engine (rows 70–72).
+2. Missing sounds (rows 70, 71).
 3. Force feedback, wheel input and pad rumble on Windows (F602), pad and phone vibration on Android (F604) need the owner's wheel test (row 22).
 4. Le Mans body-contact blow-up (row 90).
 5. Drift Battle stand-in cars and low AI drift scores (rows 36, 52).
@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1942](log/F1942.md) | 2026-12-27 | A flat tyre grinds down to its rim, and every tyre sounds from its own wheel |
 | [F1941](log/F1941.md) | 2026-12-27 | Phone freezes: not the time markers and not the camera lists; the search moves to the first eleven changes after ea81293fc |
 | [F1940](log/F1940.md) | 2026-12-27 | Far wrecks leave the track as in the original |
 | [F1939](log/F1939.md) | 2026-12-27 | Career pages in the original's order |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1885](log/F1885.md) | 2026-12-26 | A stuck game start waited for its own unread output |
 | [F1884](log/F1884.md) | 2026-12-26 | A bumper part leaning on another lies down instead of wandering over the road |
 | [F1883](log/F1883.md) | 2026-12-26 | Loose pieces keep up to twenty contacts per pair, as the original does |
-| [F1882](log/F1882.md) | 2026-12-26 | Replays show car lamps, sparks and scrapes |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

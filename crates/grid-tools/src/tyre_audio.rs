@@ -757,14 +757,15 @@ pub fn bus_levels(
         })
     })
 }
-/// World position of each wheel's anchor (vehicle +1990 + i*150, car frame).
+/// Each wheel's anchor in the car's frame (vehicle +1990 + i*150): rear left, rear right, front left,
+/// front right, x to the car's left, z ahead.
+pub fn wheel_anchors(vehicle: &[u32]) -> [[f32; 3]; 4] {
+    std::array::from_fn(|i| std::array::from_fn(|k| f(vehicle, 0x1990 + i * 0x150 + 4 * k)))
+}
+/// World position of each wheel's anchor.
 pub fn wheel_positions(vehicle: &[u32], physical: &[u32]) -> [[f32; 3]; 4] {
     let m: [f32; 16] = std::array::from_fn(|i| f(physical, 0x1d0 + i * 4));
-    std::array::from_fn(|i| {
-        let o = 0x1990 + i * 0x150;
-        let a = [f(vehicle, o), f(vehicle, o + 4), f(vehicle, o + 8)];
-        std::array::from_fn(|r| m[r] * a[0] + m[4 + r] * a[1] + m[8 + r] * a[2] + m[12 + r])
-    })
+    wheel_anchors(vehicle).map(|a| std::array::from_fn(|r| m[r] * a[0] + m[4 + r] * a[1] + m[8 + r] * a[2] + m[12 + r]))
 }
 
 /// Independent looping mixer at the output rate: linear interpolation over the
@@ -796,10 +797,15 @@ impl Mixer {
             bus_db: [CHASE_BUS_DB; 4],
         }
     }
-    /// One output sample. `audible=false` ramps every voice to silence.
+    /// One output sample, the four wheels together.
     pub fn sample(&mut self, voices: &[[Voice; VOICES]; 4], audible: bool) -> f32 {
-        let mut out = 0.;
-        for ((wheel, targets), buses) in self.slots.iter_mut().zip(voices).zip(self.bus_db) {
+        self.wheels(voices, audible).iter().sum()
+    }
+    /// One output sample per wheel: each wheel's voices sound at its own anchor (W+1A0, 456640).
+    /// `audible=false` ramps every voice to silence.
+    pub fn wheels(&mut self, voices: &[[Voice; VOICES]; 4], audible: bool) -> [f32; 4] {
+        let mut wheels = [0.; 4];
+        for (((wheel, targets), buses), out) in self.slots.iter_mut().zip(voices).zip(self.bus_db).zip(&mut wheels) {
             for (c, ((slot, voice), bus)) in wheel.iter_mut().zip(targets).zip(buses).enumerate() {
                 if c == KICK {
                     // A one-shot: each new generation plays its sample once
@@ -829,7 +835,7 @@ impl Mixer {
                         continue;
                     }
                     let frac = (slot.position - slot.position.floor()) as f32;
-                    out += (pcm[i] + (pcm[i + 1] - pcm[i]) * frac) * slot.gain;
+                    *out += (pcm[i] + (pcm[i + 1] - pcm[i]) * frac) * slot.gain;
                     slot.position += f64::from(voice.pitch.clamp(0.5, 2.)) * f64::from(self.bank.rates[index])
                         / f64::from(self.rate);
                     continue;
@@ -867,11 +873,11 @@ impl Mixer {
                 let frac = (slot.position - slot.position.floor()) as f32;
                 let a = pcm[i];
                 let b = pcm[(i + 1) % pcm.len()];
-                out += (a + (b - a) * frac) * slot.gain;
+                *out += (a + (b - a) * frac) * slot.gain;
                 slot.position = (slot.position + step) % length;
             }
         }
-        out
+        wheels
     }
 }
 
@@ -980,6 +986,9 @@ mod tests {
                 let run = || {
                     let mut runtime = Runtime::lacetti(root, "slot_00", 200679).unwrap();
                     let mut driver = Driver::new(bank.clone());
+                    // Rear left, rear right, front left, front right; x to the left, z ahead.
+                    let corners = wheel_anchors(&runtime.state.car.owner.vehicle).map(|a| (a[0] > 0.5, a[2] > 0.5));
+                    assert_eq!(corners, [(true, false), (false, false), (true, true), (false, true)]);
                     let mut trace = Vec::new();
                     for tick in 0..400 {
                         runtime

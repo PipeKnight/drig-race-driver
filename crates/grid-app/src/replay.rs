@@ -160,8 +160,9 @@ pub(crate) const SEEK_TICKS: u64 = 60;
 #[derive(Resource, Default)]
 pub struct PendingShots(
     pub Vec<frame::Shot>,
-    /// What each car drags over the road since the last tick (`frame::Effects::touching`).
-    pub Vec<u32>,
+    /// What each car drags over the road since the last tick and its flat tyres' wear
+    /// (`frame::Effects::touching`, `worn`).
+    pub Vec<([u32; 2], [u8; 4])>,
 );
 
 /// The contacts since the last recorded frame that could start an effect
@@ -659,7 +660,7 @@ impl Replay {
     /// Records the cars and props if `tick` is due (see [`sample_due`]).
     /// `shots` holds the collision one-shots played since the last frame
     /// ([`PendingShots`]); the frame takes them. `touching` is each car's
-    /// (`frame::Effects::touching`).
+    /// (`frame::Effects::touching`, `worn`).
     #[allow(clippy::too_many_arguments)]
     pub fn record(
         &mut self,
@@ -671,7 +672,7 @@ impl Replay {
         parts: impl Fn(usize) -> Vec<frame::Part>,
         shots: &mut Vec<frame::Shot>,
         touches: &mut Vec<frame::Touch>,
-        touching: &[u32],
+        touching: &[([u32; 2], [u8; 4])],
     ) {
         let Some(player) = runtimes.first() else {
             shots.clear();
@@ -717,7 +718,7 @@ impl Replay {
                         car.effects.damage = frame::DamageEffects { engine: car.effects.damage.engine, ..Default::default() };
                     }
                     car.effects.staged_smoke = smoking == Some(i);
-                    car.effects.touching = touching.get(i).copied().unwrap_or(0);
+                    (car.effects.touching, car.effects.worn) = touching.get(i).copied().unwrap_or_default();
                     car
                 })
                 .collect(),
@@ -1092,7 +1093,8 @@ pub fn effects(runtime: &Runtime) -> frame::Effects {
         turbo_damage: crate::engine_sound::turbo_damage(b),
         radiator_damage: (f(0xcdf8).clamp(0., 1.) * 63.).round() as u8,
         lamps: [f32::from(f(0xe20) > 0.), f32::from(runtime.reverse_gear())],
-        touching: 0,
+        touching: [0; 2],
+        worn: [0; 4],
         damage: frame::DamageEffects {
             engine: f(0xcdfc),
             brake: f(0xe20),

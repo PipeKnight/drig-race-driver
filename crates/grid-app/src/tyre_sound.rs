@@ -3,10 +3,7 @@
 //! every opponent (wheel object 0, peel/slide/skid; 457BE0); the audio thread
 //! mixes looping car_surfaces voices at the original group and distance levels
 //! (docs/AUDIO_RESEARCH.md). Presentation only, never feeds physics.
-use bevy::{
-    audio::{AddAudioSource, ChannelCount, SampleRate, Source},
-    prelude::*,
-};
+use bevy::{audio::AddAudioSource, prelude::*};
 use grid_tools::{
     audio_mix::Table,
     audio_pacing::Paced,
@@ -15,14 +12,13 @@ use grid_tools::{
     tyre_audio::{self, Bank, Driver, Inputs, KICK, Mixer, ROLL, SKID, VOICES, Voice},
     voice_pool::{IMPORTANT, UNIMPORTANT},
 };
-use super::stereo::{Pan, Stereo};
+use super::stereo::{Pan, Spread};
 use super::voice_pool::{self, Kind, VoicePool};
 use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
 };
 
 const RATE: u32 = grid_tools::engine_audio::RATE;
@@ -45,8 +41,8 @@ pub(crate) struct TyreSound {
     /// Car 0 is the player; car k is opponent k of the shared world.
     drivers: Vec<Driver>,
     shared: Vec<Shared>,
-    /// Each car's stereo pan (`stereo`).
-    pans: Vec<Pan>,
+    /// The pan of each car's wheels (`stereo`).
+    pans: Vec<[Pan; 4]>,
     audible: Arc<AtomicBool>,
     last: Option<(u64, u64)>,
     /// Each car's driver while a replay is shown, run once per crossed replay
@@ -92,7 +88,7 @@ pub(crate) struct TyreSource {
     bank: Arc<Bank>,
     shared: Shared,
     audible: Arc<AtomicBool>,
-    pan: Pan,
+    pans: [Pan; 4],
     /// The player's wheels and skids are in the InCar filter group, an opponent's in AI (Main).
     group: super::voice_out::FilterGroup,
 }
@@ -105,8 +101,9 @@ pub(crate) struct Decoder {
     count: usize,
 }
 impl Iterator for Decoder {
-    type Item = f32;
-    fn next(&mut self) -> Option<f32> {
+    /// Each wheel's sample.
+    type Item = [f32; 4];
+    fn next(&mut self) -> Option<[f32; 4]> {
         if self.count.is_multiple_of(64) {
             // Never block the audio thread; keep the previous targets if busy.
             if let Ok(mut frame) = self.shared.try_lock() {
@@ -120,27 +117,12 @@ impl Iterator for Decoder {
             self.playing = self.audible.load(Ordering::Relaxed);
         }
         self.count = self.count.wrapping_add(1);
-        let value = self.mixer.sample(&self.voices, self.playing);
-        Some(if value.is_finite() { value } else { 0. })
-    }
-}
-impl Source for Decoder {
-    fn current_span_len(&self) -> Option<usize> {
-        None
-    }
-    fn channels(&self) -> ChannelCount {
-        ChannelCount::new(1).unwrap()
-    }
-    fn sample_rate(&self) -> SampleRate {
-        SampleRate::new(RATE).unwrap()
-    }
-    fn total_duration(&self) -> Option<Duration> {
-        None
+        Some(self.mixer.wheels(&self.voices, self.playing).map(|v| if v.is_finite() { v } else { 0. }))
     }
 }
 impl Decodable for TyreSource {
-    type Decoder = Stereo<Decoder>;
-    fn decoder(&self) -> Stereo<Decoder> {
+    type Decoder = Spread<Decoder, 4>;
+    fn decoder(&self) -> Spread<Decoder, 4> {
         let frame = self.shared.lock().unwrap().clone();
         let mut mixer = Mixer::new(self.bank.clone(), RATE);
         mixer.bus_db = frame.levels;
@@ -152,7 +134,7 @@ impl Decodable for TyreSource {
             playing: false,
             count: 0,
         };
-        Stereo::new(decoder, self.pan.clone(), RATE).group(self.group)
+        Spread::new(decoder, self.pans.clone(), RATE).group(self.group)
     }
 }
 
@@ -185,15 +167,15 @@ fn start(
             voices: Paced::new(driver.voices()),
             levels: [[f32::NEG_INFINITY; VOICES]; 4],
         }));
-        let pan = Pan::centre();
+        let pans: [Pan; 4] = std::array::from_fn(|_| Pan::centre());
         let handle = assets.add(TyreSource {
             bank: sound.bank.clone(),
             shared: shared.clone(),
             audible: sound.audible.clone(),
-            pan: pan.clone(),
+            pans: pans.clone(),
             group: if car == 0 { super::voice_out::FilterGroup::InCar } else { super::voice_out::FilterGroup::Main },
         });
-        sound.pans.push(pan);
+        sound.pans.push(pans);
         // ONCE: the decoder never ends; LOOP's rodio `repeat_infinite` would
         // keep every sample played to replay it (F482).
         commands.spawn((AudioPlayer(handle), PlaybackSettings::ONCE));
@@ -419,18 +401,22 @@ fn audibility(
         let distances = tyre_audio::wheel_positions(vehicle, physical).map(|p| Vec3::from_array(p).distance(from));
         let levels =
             tyre_audio::bus_levels(sound.table.as_deref(), &modes, camera, car == 0, trim, distances);
-        // Opponents' tyres (AI group) are heard from the camera; the
-        // player's four wheels are mixed into one source at the car's centre
-        // heard by the Car listener [I: no per-wheel panning].
-        if let Some(pan) = sound.pans.get(car) {
+        // 456640: every wheel's voices sit at its anchor (W+1A0). The player's are heard by the
+        // Car listener, the opponents' (AI group) by the camera; those have wheel 0 only (457BE0).
+        if let Some(pans) = sound.pans.get(car) {
             // Where the car is drawn this frame, as its engine (row 154).
-            let at = match (replay, driving.shown_pose(car)) {
-                (None, Some(shown)) => shown.w_axis.truncate(),
-                _ => Vec3::new(pose[12], pose[13], pose[14]),
+            let shown = match (replay, driving.shown_pose(car)) {
+                (None, Some(shown)) => shown,
+                _ => Mat4::from_cols_array(&pose),
             };
-            pan.set(if car == 0 { car_ear.gains(at) } else { listening.heard(ear, at) });
-            // The voice rows carry the nearest wheel's distance, the one the levels cull on.
-            pan.locate(car as i32, distances.iter().copied().fold(f32::MAX, f32::min), tyre_audio::DISTANCES.iter().map(|d| d.1).fold(0., f32::max));
+            let sounding = if car == 0 { 4 } else { 1 };
+            for (pan, anchor) in pans.iter().zip(tyre_audio::wheel_anchors(vehicle)).take(sounding) {
+                let at = shown.transform_point3(Vec3::from_array(anchor));
+                pan.set(if car == 0 { car_ear.gains(at) } else { listening.heard(ear, at) });
+            }
+            // The voice rows carry the nearest sounding wheel's distance, the one the levels cull on.
+            let nearest = distances[..sounding].iter().copied().fold(f32::MAX, f32::min);
+            pans[0].locate(car as i32, nearest, tyre_audio::DISTANCES.iter().map(|d| d.1).fold(0., f32::max));
         }
         let mut levels = levels;
         if sound.pooled.len() <= car {

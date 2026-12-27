@@ -44,9 +44,8 @@ pub enum Place {
     /// Wheel i (453A70 and 4560E0 transform the wheel record by the car
     /// matrix +0xA3F0).
     Wheel(usize),
-    /// The front and the rear end, low over the road (`extra_damage_audio`).
-    Front,
-    Rear,
+    /// A point in the car's frame (`extra_damage_audio`).
+    At([f32; 3]),
 }
 
 /// What the damage sounds read of the player's car, one vehicle tick.
