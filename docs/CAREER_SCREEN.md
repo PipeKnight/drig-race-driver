@@ -242,7 +242,7 @@ Diagnostics: `GRID_CAREER_AUTO=first` starts the first race; the other values sk
 
 - Each career race writes `flashbacks USED MAXIMUM` to `career-race.result` (the race's flashback manager at the finish), the event file keeps it after the race's `result` line, and the log line `drive_career event=race_result` names both.
 - The payout adds per finished race `(maximum − used) × flashback_bonus / maximum` (the whole bonus with no flashbacks), `flashback_bonus` from the `difficulty` row of the event tier's rank and the race's star level (`rules::flashback_bonus`, `Payout::flashback_bonus`), for own events, head-to-heads and driver offers [V 0x66DB80, 0x6A22A0, 0x652200]. It counts in the money, the Total and Season's Earnings.
-- The payout page lists the bank rows in the original's order (0x555620): Prize Money, Sponsorship Money, Team Win Bonus, Flashback Bonus, then Teammate Prize Money only with a team mate. Head-to-heads and driver offers show their own first rows, then Flashback Bonus.
+- The payout page lists the bank rows in the original's order (0x555620): Prize Money, Sponsorship Money, Team Win Bonus, Flashback Bonus, then Teammate Prize Money only with a team mate. Head-to-heads and driver offers show their own first rows, then Flashback Bonus; a driver offer has the Team Win Bonus row before it, at 0. Every amount is converted to the player's currency (CAREER_RESEARCH.md section 15).
 - Not ported: the original counts Season's Earnings in a leaderboard entry (CAREER_RESEARCH §3.1); the port's `Career::season_earnings` gives the same sum. The balance shown before the team is founded (+40,000) is not copied.
 
 ## eBay Motors (F487)

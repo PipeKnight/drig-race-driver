@@ -602,8 +602,9 @@ pub(crate) fn pause_sponsors(dir: &Path, root: &Path) -> Option<Vec<crate::pause
         return None;
     }
     let career = save::load(&dir.join(SAVE)).ok()?;
-    let cat = Catalogue::load(root).inspect_err(|e| eprintln!("pause menu: no sponsor objectives ({e})")).ok()?;
-    Some(sponsor_rows(&cat, &career, &Labels::load(root)))
+    let labels = Labels::load(root);
+    let cat = catalogue(root, &labels).inspect_err(|e| eprintln!("pause menu: no sponsor objectives ({e})")).ok()?;
+    Some(sponsor_rows(&cat, &career, &labels))
 }
 
 fn sponsor_rows(cat: &Catalogue, career: &Career, labels: &Labels) -> Vec<crate::pause_menu::SponsorRow> {
@@ -613,7 +614,7 @@ fn sponsor_rows(cat: &Catalogue, career: &Career, labels: &Labels) -> Vec<crate:
             Some(crate::pause_menu::SponsorRow {
                 name: sponsor_name(cat, labels, offer.sponsor_id),
                 major: slot == 0,
-                objective: format!("{}: {}", sponsor_objective(labels, offer), money(offer.money_reward)),
+                objective: format!("{}: {}", sponsor_objective(labels, offer), cat.money(offer.money_reward)),
             })
         })
         .collect()
@@ -743,11 +744,11 @@ pub fn offer_runs(
         out.push(OfferRun {
             offer_id: id,
             label: format!(
-                "{kind} for {}: {event} - {} (fee ${}, bonus ${})",
+                "{kind} for {}: {event} - {} (fee {}, bonus {})",
                 team_name(cat, offer.team_id, labels),
                 objective_text(cat, offer, labels, star),
-                thousands(if kind == "Race" { grid_tools::career::rules::appearance_fee(offer) } else { 0 }),
-                thousands(offer.objective_money_bonus),
+                cat.money(if kind == "Race" { grid_tools::career::rules::appearance_fee(offer) } else { 0 }),
+                cat.money(offer.objective_money_bonus),
             ),
             car,
             field_cars,
@@ -1511,8 +1512,8 @@ pub fn standings_lines(
 /// The payout lines: the bank, the reputation and the news, in that order
 /// (the reward screens' text, [`payout_text`]).
 #[cfg(test)]
-pub fn payout_lines(p: &Payout, c: &Career) -> Vec<String> {
-    let t = payout_text(p, c);
+pub fn payout_lines(cat: &Catalogue, p: &Payout, c: &Career) -> Vec<String> {
+    let t = payout_text(cat, p, c);
     [t.bank, t.reputation, t.news].concat()
 }
 
@@ -1535,8 +1536,8 @@ pub struct PayoutText {
 /// The payout's text by reward screen (the original's bank text names,
 /// English; `bank_rewards_balance_desc`, `bank_rewards_season_earnings_desc`
 /// [D]).
-pub fn payout_text(p: &Payout, c: &Career) -> PayoutText {
-    let money = |v: i64| format!("${}", thousands(v));
+pub fn payout_text(cat: &Catalogue, p: &Payout, c: &Career) -> PayoutText {
+    let money = |v: i64| cat.money(v);
     let offer = p.driver_offer_wages != 0 || p.driver_offer_bonus != 0 || p.driver_offer_reputation != 0;
     let mut lines = Vec::new();
     let mut bank_rows = Vec::new();
@@ -1550,11 +1551,13 @@ pub fn payout_text(p: &Payout, c: &Career) -> PayoutText {
         lines.push(format!("Flashback Bonus: {}", money(p.flashback_bonus)));
         bank_rows.extend([p.prize, p.sponsor_money, p.flashback_bonus]);
     } else if offer || p.position.is_none() && p.prize == 0 && p.sponsor_money == 0 {
-        // A driver offer pays its own lines (bank_rewards_do_*) [D].
+        // A driver offer pays its own lines (bank_rewards_do_*) [D]; the
+        // team win row stays, with nothing in it [V 27 December 2026].
         lines.push(format!("Driver Offer Wages: {}", money(p.driver_offer_wages)));
         lines.push(format!("Driver Offer Rewards: {}", money(p.driver_offer_bonus)));
+        lines.push(format!("Team Win Bonus: {}", money(p.team_win_bonus)));
         lines.push(format!("Flashback Bonus: {}", money(p.flashback_bonus)));
-        bank_rows.extend([p.driver_offer_wages, p.driver_offer_bonus, p.flashback_bonus]);
+        bank_rows.extend([p.driver_offer_wages, p.driver_offer_bonus, p.team_win_bonus, p.flashback_bonus]);
     } else {
         lines.push(match p.position {
             Some(pos) => format!("Championship position: {}", pos + 1),
@@ -1615,11 +1618,6 @@ fn listing_state(state: grid_tools::career::ebay::ListingState) -> &'static str 
     }
 }
 
-/// Money as the career pages write it.
-pub(crate) fn money(v: i64) -> String {
-    format!("${}", thousands(v))
-}
-
 fn thousands(v: i64) -> String {
     let digits = v.unsigned_abs().to_string();
     let mut out = String::new();
@@ -1640,7 +1638,7 @@ pub fn status_lines(cat: &Catalogue, c: &Career) -> Vec<String> {
             .map_or("?".to_owned(), |rank| rank.name.clone())
     };
     let mut lines = vec![
-        format!("Money: ${}", thousands(c.money)),
+        format!("Money: {}", cat.money(c.money)),
         format!(
             "Reputation: {} pts (overall rank {})",
             thousands(c.total_reputation()),
@@ -2620,7 +2618,7 @@ impl Screen {
         };
         let value = match board {
             Board::Drivers => format!("{} pts", thousands(i64::from(e.value))),
-            Board::Teams => format!("${}", thousands(i64::from(e.value))),
+            Board::Teams => self.cat.money(i64::from(e.value)),
         };
         let change = match e.change {
             0 => String::new(),
@@ -2709,7 +2707,7 @@ impl Screen {
     fn totals_lines(&self, t: SeasonTotals) -> Vec<String> {
         vec![
             format!("{} {}", self.text("eos_event_wins_header", "Event Wins:"), t.event_wins),
-            format!("{} ${}", self.text("eos_money_won_header", "Money Won:"), thousands(t.money)),
+            format!("{} {}", self.text("eos_money_won_header", "Money Won:"), self.cat.money(t.money)),
             format!(
                 "{} {} pts",
                 self.text("eos_rep_earned_header", "Reputation Earned:"),
@@ -2859,7 +2857,7 @@ impl Screen {
                     let o = &self.offers[i];
                     let e = &self.cat.events[&o.event_id];
                     rows.push((
-                        format!("{}: {} - ${}", o.label, self.tier_name(e.tier_id), thousands(e.prize_money_for_first)),
+                        format!("{}: {} - {}", o.label, self.tier_name(e.tier_id), self.cat.money(e.prize_money_for_first)),
                         Action::Go(Page::Details(i)),
                     ));
                 }
@@ -2877,10 +2875,10 @@ impl Screen {
                         } else if let Some(v) = self.event_vehicle(o.event_id, stem).filter(|v| v.purchasable) {
                             rows.push((
                                 format!(
-                                    "{}: {} - ${}",
+                                    "{}: {} - {}",
                                     self.text("buy_new_button_header", "Buy New"),
                                     self.names.car(stem),
-                                    thousands(v.purchase_price)
+                                    self.cat.money(v.purchase_price)
                                 ),
                                 Action::BuyNew(v.id),
                             ));
@@ -2954,7 +2952,7 @@ impl Screen {
                         "Signing fee: {}",
                         self.team_fee
                             .and_then(|i| self.cat.fee_ranges.get(i))
-                            .map_or("Any".to_owned(), |(lo, hi)| format!("${} - ${}", thousands(*lo), thousands(*hi)))
+                            .map_or("Any".to_owned(), |(lo, hi)| format!("{} - {}", self.cat.money(*lo), self.cat.money(*hi)))
                     ),
                     Action::CycleFee,
                 ));
@@ -2967,10 +2965,10 @@ impl Screen {
                     {
                         rows.push((
                             format!(
-                                "{} {} - fee ${}, keeps {}% of winnings, rank {}",
+                                "{} {} - fee {}, keeps {}% of winnings, rank {}",
                                 h.first_name,
                                 h.surname,
-                                thousands(h.signing_fee),
+                                self.cat.money(h.signing_fee),
                                 h.winnings_percentage,
                                 h.rank_id
                             ),
@@ -3020,7 +3018,7 @@ impl Screen {
                     let listed = self.career.ebay.listings.iter().any(|l| l.vehicle_id == c.vehicle_id);
                     if !listed {
                         rows.push((
-                            format!("{} - you receive ${}", self.text("sell_vehicle_button_header", "Sell Car"), thousands(value)),
+                            format!("{} - you receive {}", self.text("sell_vehicle_button_header", "Sell Car"), self.cat.money(value)),
                             Action::SellCar(*i),
                         ));
                     }
@@ -3180,12 +3178,12 @@ impl Screen {
     fn garage_row(&self, c: &grid_tools::career::state::OwnedCar) -> String {
         let v = self.cat.vehicles.get(&c.vehicle_id);
         format!(
-            "{}{}: {} race wins, {} event wins - value ${}",
+            "{}{}: {} race wins, {} event wins - value {}",
             self.car_name(c.vehicle_id),
             v.and_then(|v| v.region).map_or(String::new(), |r| format!(" ({})", self.region_name(r))),
             c.race_wins,
             c.event_wins,
-            thousands(v.map_or(0, |v| v.sale_price))
+            self.cat.money(v.map_or(0, |v| v.sale_price))
         )
     }
 
@@ -3252,10 +3250,10 @@ impl Screen {
     /// [D]) and the Buy It Now price.
     fn used_row(&self, u: &grid_tools::career::ebay::UsedCar) -> String {
         format!(
-            "{}: {} miles - ${}",
+            "{}: {} miles - {}",
             self.car_name(u.vehicle_id),
             thousands(u.miles as i64),
-            thousands(u.price)
+            self.cat.money(u.price)
         )
     }
 
@@ -3278,20 +3276,20 @@ impl Screen {
         let v = self.cat.vehicles.get(&c.vehicle_id);
         match self.career.ebay.listings.iter().find(|l| l.vehicle_id == c.vehicle_id) {
             Some(l) => format!(
-                "{}: listed, {} - bid ${}, {} event(s) left (start ${}, fixed ${})",
+                "{}: listed, {} - bid {}, {} event(s) left (start {}, fixed {})",
                 self.car_name(c.vehicle_id),
                 listing_state(l.state),
-                thousands(l.bid),
+                self.cat.money(l.bid),
                 l.remaining,
-                thousands(l.start_price),
-                thousands(l.fixed_price)
+                self.cat.money(l.start_price),
+                self.cat.money(l.fixed_price)
             ),
             None => format!(
-                "Sell {} on eBay: {} events, start ${}, fixed ${}",
+                "Sell {} on eBay: {} events, start {}, fixed {}",
                 self.car_name(c.vehicle_id),
                 self.cat.ebay.max_auction_length,
-                thousands(v.map_or(0, |v| v.sale_price)),
-                thousands(v.map_or(0, |v| v.purchase_price))
+                self.cat.money(v.map_or(0, |v| v.sale_price)),
+                self.cat.money(v.map_or(0, |v| v.purchase_price))
             ),
         }
     }
@@ -3340,9 +3338,9 @@ impl Screen {
                 );
                 match o.paid {
                     Some(amount) => format!(
-                        "eBay: your {} sold for ${}; it has been removed from your garage.",
+                        "eBay: your {} sold for {}; it has been removed from your garage.",
                         self.car_name(l.vehicle_id),
-                        thousands(amount)
+                        self.cat.money(amount)
                     ),
                     None => format!(
                         "eBay: {} - {}{}",
@@ -3402,9 +3400,9 @@ impl Screen {
             "not on the car".into()
         };
         format!(
-            "{}: {objective}, ${} per race - {slot}",
+            "{}: {objective}, {} per race - {slot}",
             self.sponsor_name(o.sponsor_id),
-            thousands(o.money_reward)
+            self.cat.money(o.money_reward)
         )
     }
 
@@ -3422,11 +3420,11 @@ impl Screen {
                     String::new()
                 };
                 let line = format!(
-                    "Sponsor {}{}: you {}{mate} - ${}",
+                    "Sponsor {}{}: you {}{mate} - {}",
                     self.sponsor_name(p.sponsor_id),
                     if p.major { " (major)" } else { "" },
                     met(p.player_met),
-                    thousands(p.money)
+                    self.cat.money(p.money)
                 );
                 (line, p.money)
             })
@@ -3445,8 +3443,8 @@ impl Screen {
                 self.tier_name(e.tier_id)
             ),
             format!(
-                "Prize money for first: ${}   Reputation pot: {} pts",
-                thousands(e.prize_money_for_first),
+                "Prize money for first: {}   Reputation pot: {} pts",
+                self.cat.money(e.prize_money_for_first),
                 thousands(e.reputation_pot)
             ),
             format!("{}:", self.text("cpodium_details_raceinfo_tab", "Race Info")),
@@ -3477,18 +3475,19 @@ impl Screen {
             Page::Options(_) | Page::Aids(_) | Page::TestTrack(_) => Vec::new(),
             page if page.popup() => Vec::new(),
             _ => vec![format!(
-                "{}: ${}",
+                "{}: {}",
                 self.text("bank_rewards_screen_title", "Bank Account"),
-                thousands(self.career.money)
+                self.cat.money(self.career.money)
             )],
         };
         match &self.page {
             Page::Home => {
                 if !self.career.team_founded {
-                    lines.push(format!(
-                        "No race team yet: drive for other teams until the bank reaches ${} to found your own.",
-                        thousands(self.cat.start_money)
-                    ));
+                    // The header's `amount_required_for_team` (0x4E3C60): what
+                    // the bank still lacks [V].
+                    let missing = self.cat.money((self.cat.start_money - self.career.money).max(0));
+                    lines.push("No race team yet: drive for other teams to earn the money for your own.".into());
+                    lines.push(self.text("amount_required_for_team", "Cash required: [VALUE]").replace("[VALUE]", &missing));
                 }
                 if self.offers.is_empty() && self.driver_offers.is_empty() {
                     lines.push("No open event or driver offer can run in the port yet.".into());
@@ -3701,10 +3700,10 @@ impl Screen {
                     lines.push("Your team owns no cars yet.".into());
                 }
                 lines.push(format!(
-                    "eBay: {} listed, {} sold for ${} so far.",
+                    "eBay: {} listed, {} sold for {} so far.",
                     self.career.ebay.listings.len(),
                     self.career.ebay.sold,
-                    thousands(self.career.ebay.earned)
+                    self.cat.money(self.career.ebay.earned)
                 ));
             }
             Page::Car(i) => {
@@ -3791,7 +3790,7 @@ impl Screen {
                 Vec::new(),
                 Some(met),
                 false,
-                payout_text(&payout, &self.career),
+                payout_text(&self.cat, &payout, &self.career),
                 ebay,
             );
             self.rewarded = Some(voice::Rewarded {
@@ -3867,7 +3866,7 @@ impl Screen {
             sponsors,
             None,
             head_to_head,
-            payout_text(&payout, &self.career),
+            payout_text(&self.cat, &payout, &self.career),
             ebay,
         );
         self.rewarded = Some(voice::Rewarded {
@@ -4292,11 +4291,12 @@ impl LoadingStandings {
                     major: if pay.major { labels.get("major_sponsor_objective_identifier").to_owned() } else { String::new() },
                     met,
                     money: paid,
-                    reward: if met { money(paid) } else { labels.get("sponsor_objective_failed_report").to_owned() },
+                    reward: if met { cat.money(paid) } else { labels.get("sponsor_objective_failed_report").to_owned() },
                 })
             })
             .collect();
         (!lines.is_empty()).then(|| crate::results_art::SponsorUpdate {
+            currency: cat.currency.clone(),
             team_mate,
             title: labels.get("sponsor_objectives_update_title").to_owned(),
             name,
@@ -5277,7 +5277,7 @@ fn act(
                     "drive_career version=1 event=bought vehicle={vehicle} price={price} money={}",
                     s.career.money
                 );
-                s.message = format!("Bought a new {} for ${}.", s.car_name(vehicle), thousands(price));
+                s.message = format!("Bought a new {} for {}.", s.car_name(vehicle), s.cat.money(price));
                 false
             })
         }
@@ -5290,7 +5290,7 @@ fn act(
                     "drive_career version=1 event=sold vehicle={vehicle} price={price} money={}",
                     s.career.money
                 );
-                s.message = format!("Sold the {} for ${}.", s.car_name(vehicle), thousands(price));
+                s.message = format!("Sold the {} for {}.", s.car_name(vehicle), s.cat.money(price));
                 s.page = Page::Garage;
                 s.cursor = 0;
                 false
@@ -5307,7 +5307,7 @@ fn act(
                         u.price,
                         s.career.money
                     );
-                    s.message = format!("Bought a used {} for ${}.", s.car_name(u.vehicle_id), thousands(u.price));
+                    s.message = format!("Bought a used {} for {}.", s.car_name(u.vehicle_id), s.cat.money(u.price));
                     let of = match s.page {
                         Page::Ebay(of) => of,
                         _ => None,
@@ -5918,9 +5918,24 @@ mod tests {
         let mut c = Career::new();
         c.money = 52000;
         c.season_earnings = 61500;
-        let lines = payout_lines(&Payout { position: Some(0), prize: 30000, ..Payout::default() }, &c);
-        let at = lines.iter().position(|l| l == "Total: $30,000").unwrap();
-        assert_eq!(lines[at + 1..at + 3], ["Balance: $52,000", "Season's Earnings: $61,500"]);
+        let lines = payout_lines(&Catalogue::default(), &Payout { position: Some(0), prize: 30000, ..Payout::default() }, &c);
+        let at = lines.iter().position(|l| l == "Total: $60,000").unwrap();
+        assert_eq!(lines[at + 1..at + 3], ["Balance: $104,000", "Season's Earnings: $123,000"]);
+        // The original's first driver offer, won: 8,000 more in its save,
+        // and the rows of its bank page (27 December 2026).
+        c.money = 8000;
+        let offer = Payout { driver_offer_wages: 4000, driver_offer_bonus: 1000, flashback_bonus: 3000, ..Payout::default() };
+        assert_eq!(
+            payout_lines(&Catalogue::default(), &offer, &c)[..6],
+            [
+                "Driver Offer Wages: $8,000",
+                "Driver Offer Rewards: $2,000",
+                "Team Win Bonus: $0",
+                "Flashback Bonus: $6,000",
+                "Total: $16,000",
+                "Balance: $16,000"
+            ]
+        );
     }
 
     #[test]
@@ -6274,14 +6289,14 @@ speech_wrecked_races = 0
         let mut lose = c.clone();
         let p = apply_event(&cat, &mut lose, o.event_id, &[lost], &RaceSettings::default()).unwrap();
         assert_eq!((p.prize, p.reputation()), (0, 0));
-        assert_eq!(payout_lines(&p, &lose)[0], "Head-to-head: lost");
+        assert_eq!(payout_lines(&cat, &p, &lose)[0], "Head-to-head: lost");
         let won = grid_tools::career::state::result(&[Entrant::Player, rival]);
         let mut win = c.clone();
         let p = apply_event(&cat, &mut win, o.event_id, &[won], &RaceSettings::default()).unwrap();
         assert_eq!((p.prize, p.reputation()), (event.prize_money_for_first, 0));
-        let lines = payout_lines(&p, &win);
+        let lines = payout_lines(&cat, &p, &win);
         assert_eq!(lines[0], "Head-to-head: won");
-        assert!(lines.contains(&format!("Prize Money: ${}", thousands(event.prize_money_for_first))));
+        assert!(lines.contains(&format!("Prize Money: {}", cat.money(event.prize_money_for_first))));
     }
 
     /// eBay on the purchased data: a used Lacetti bought for the team
@@ -6439,8 +6454,8 @@ speech_wrecked_races = 0
             new_sponsor_offers: vec![7],
             ..Payout::default()
         };
-        let t = payout_text(&p, &c);
-        assert!(t.bank.contains(&"Balance: $52,000".to_owned()));
+        let t = payout_text(&Catalogue::default(), &p, &c);
+        assert!(t.bank.contains(&"Balance: $104,000".to_owned()));
         assert!(t.reputation[0].starts_with("Reputation: 400 pts"));
         assert_eq!(t.news, ["New sponsor offers: 1"]);
         let text = |_: &str, fallback: &str| fallback.to_owned();

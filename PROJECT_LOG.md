@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1921](log/F1921.md) | 2026-12-27 | Career money in the player's currency: dollars show twice the stored amount |
 | [F1920](log/F1920.md) | 2026-12-27 | Phone night of 27 December: no single change causes the freezes, the road saves half a millisecond |
 | [F1919](log/F1919.md) | 2026-12-27 | Sky fix confirmed on six tracks; road registers and lamp passes closed |
 | [F1918](log/F1918.md) | 2026-12-27 | The phone's main thread looks for changes in whole columns, and the Le Mans clock steps ten times a second |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1864](log/F1864.md) | 2026-12-26 | Issue 102: the road shader skips dead lighting on every platform |
 | [F1863](log/F1863.md) | 2026-12-26 | Walkers in races step as fast as they get on |
 | [F1862](log/F1862.md) | 2026-12-26 | Walkers face the way they walk |
-| [F1861](log/F1861.md) | 2026-12-26 | Frame cost of the people in the garages |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -878,3 +878,52 @@ row 60). Labels as above.
 - Port: `rules::player_team_first` pays on a tie (test `a_tied_team_standing_goes_to_the_player`)
   and adds an AI car of team 0 to the player's sum (test
   `an_ai_car_without_a_team_counts_for_the_player`).
+
+## 15. Money on screen (27 December 2026)
+
+### 15.1 The conversion [V]
+- The database, the saves and every rule hold pounds. Only the text is converted, by one routine:
+  `FEMoney` 0x4DF4A0 (20 callers: the header and its "Cash required" 0x4E3C60, driver offers, event prizes, car
+  prices, fee ranges, sponsors 0x4E1F80 and 0x54E580, the bank 0x555620, eBay messages, loading facts 0x4E4ED0).
+- The currency is the player's: 0x4D65B0 reads the profile's `player_nationality_id`, 0x4D57F0 that
+  `nationality` row's `currency_id`. Neither the language nor a setting takes part.
+- Shown amount: `(int)(stored × conversion_rate + 0.5f)` in single precision (0x4DF637), digits in groups of three
+  with the currency's separator, put into the language's `currency_value_string` (`[SYMBOL][VALUE]` in English).
+
+| `currency` row | rate | separator | nationalities |
+|---|---|---|---|
+| pounds_sterling | 1 | comma | 4 (English, Scottish, Welsh, Northern Irish) |
+| dollars | 2 | comma | 24 (American, Japanese and others) |
+| euros | 1.5 | dot | 32 |
+| yen | 230 | dot | none |
+
+- The eBay price step (1000, §13.2) keeps every shown price whole at all four rates.
+- The bank speech's milestones use the same rate (0x521EA0, docs/CAREER_GUIDE_SPEECH.md).
+
+### 15.2 Stored and shown in the running original [V]
+An American profile; the bank read from memory at each step, the page photographed.
+
+| Where | stored | shown |
+|---|---|---|
+| Header | 900,000 / 4,960,000 / 40,797,500 | $1,800,000 / $9,920,000 / $81,595,000 |
+| Offer 2 (Hudson Tech): fee, bonus | 4,000 / 1,000 | $8,000 / $2,000 |
+| Its bank page: wages, rewards, team win, flashback, total | 4,000 / 1,000 / 0 / 3,000 / 8,000 | $8,000 / $2,000 / $0 / $6,000 / $16,000 |
+| A sold Mustang Boss 302: bank before and after, "Sale Value" | + 29,000 | $58,000 |
+| "Cash required" with a bank of 0 and of 8,000 | 40,000 / 32,000 | $80,000 / $64,000 |
+
+- So `start_race_team` = 40,000 stands. Founding took 40,000 from a bank of 5,000,000.
+- "Cash required" is what is still missing, not the whole sum.
+- A driver offer's bank page keeps the Team Win Bonus row, at 0.
+- An offer race that was retired from fails both goals and pays 0 in every row.
+
+### 15.3 Port
+- `career::currency::Currency` (rate, symbol, separator, pattern) sits in the catalogue; `Catalogue::money` is the only
+  way the career pages, the pause menu, the reward pages and the sponsor update write money. Saves, prices and rules
+  are unchanged.
+- AUTHORED: the port has no nationality choice yet; `PLAYER_NATIONALITY` is American, so amounts are in dollars.
+
+### 15.4 Corrections and addresses from the same runs [V]
+- Career profile (0x61C810): the five reputations are at +0x15FC to +0x160C and the thresholds from +0x1610, not
+  at +0x15F0.
+- The player's car has a controller that swaps between a human and a computer driver (0x81C140). The game asks for the
+  computer when a race is retired from (0x585E96), and a computer driver finishes whole career races.

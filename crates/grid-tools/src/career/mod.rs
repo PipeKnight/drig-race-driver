@@ -1,6 +1,7 @@
 //! The original's career ("GRID World"): catalogue, state, results and
 //! saves (docs/CAREER_RESEARCH.md).
 pub mod carry;
+pub mod currency;
 pub mod data;
 pub mod ebay;
 pub mod field;

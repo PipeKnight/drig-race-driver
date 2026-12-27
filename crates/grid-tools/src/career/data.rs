@@ -19,19 +19,19 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-type Result<T> = std::result::Result<T, Error>;
+pub(super) type Result<T> = std::result::Result<T, Error>;
 
-fn table<'a>(db: &'a Database, name: &str) -> Result<&'a Table> {
+pub(super) fn table<'a>(db: &'a Database, name: &str) -> Result<&'a Table> {
     db.table(name)
         .ok_or_else(|| Error(format!("database table {name} absent")))
 }
 
-fn int(row: &Row<'_>, column: &str) -> Result<i32> {
+pub(super) fn int(row: &Row<'_>, column: &str) -> Result<i32> {
     row.int(column)
         .ok_or_else(|| Error(format!("database column {column} absent")))
 }
 
-fn float(row: &Row<'_>, column: &str) -> Result<f32> {
+pub(super) fn float(row: &Row<'_>, column: &str) -> Result<f32> {
     row.float(column)
         .ok_or_else(|| Error(format!("database column {column} absent")))
 }
@@ -42,7 +42,7 @@ fn number_or_zero(row: &Row<'_>, column: &str) -> f32 {
     row.float(column).or_else(|| row.int(column).map(|v| v as f32)).unwrap_or(0.)
 }
 
-fn text(row: &Row<'_>, column: &str) -> Result<String> {
+pub(super) fn text(row: &Row<'_>, column: &str) -> Result<String> {
     row.text(column)
         .map(str::to_owned)
         .ok_or_else(|| Error(format!("database column {column} absent")))
@@ -571,6 +571,8 @@ pub struct Catalogue {
     /// `currency.conversion_rate` of every row: the price rounding step
     /// (`ebay::currency_round`, 0x639A80) [D].
     pub currency_rates: Vec<f64>,
+    /// What the pages show money in.
+    pub currency: super::currency::Currency,
     /// `gameconfig/ebay.xml` (the shipped values when absent).
     pub ebay: super::ebay::Settings,
     pub livery_choices: LiveryChoices,
@@ -590,10 +592,11 @@ pub struct Catalogue {
 }
 
 impl Catalogue {
-    /// Replaces the names that are language keys: the database has the key
+    /// Takes the currency's symbols from the language and replaces the names that are language keys: the database has the key
     /// itself (`leg_1a`) for the legends of an event, the language file the
     /// name under `db_<key>` [D]. `text` looks a language key up.
     pub fn localize_names(&mut self, text: impl Fn(&str) -> Option<String>) {
+        self.currency.localize(&text);
         let names = self
             .drivers
             .values_mut()
@@ -605,6 +608,11 @@ impl Catalogue {
                 *name = local.trim().to_owned();
             }
         }
+    }
+
+    /// Stored money as the pages write it (`FEMoney`, 0x4DF4A0) [V].
+    pub fn money(&self, stored: i64) -> String {
+        self.currency.text(stored)
     }
 
     /// The index of a career rank (0x62C280: the rank's place among the
@@ -1107,6 +1115,7 @@ impl Catalogue {
                 .rows()
                 .map(|r| float(&r, "conversion_rate").map(f64::from))
                 .collect::<Result<_>>()?,
+            currency: super::currency::Currency::of_nationality(db, super::currency::PLAYER_NATIONALITY)?,
             ebay: super::ebay::Settings::default(),
             livery_choices: LiveryChoices::from_database(db)?,
             driver_leaderboard,

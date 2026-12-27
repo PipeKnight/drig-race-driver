@@ -169,8 +169,7 @@ pub(super) fn speak(
     };
     let rewarded = s.rewarded.clone();
     let moment = Moment {
-        // The port shows every amount in dollars, unconverted (AUTHORED).
-        currency: Some(("dollars", 1.)),
+        currency: Some((s.cat.currency.name.as_str(), s.cat.currency.rate)),
         tier: s.shown_tier(),
         event,
         mates: mate.map(|new| (mate_before.flatten().map(rank), rank(new))),

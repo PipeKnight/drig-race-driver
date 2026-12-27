@@ -236,6 +236,7 @@ pub(crate) enum LoadingBoard {
 /// `teammate_sponsor_update` for the team mate's (fill 0x54E580) [D].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct SponsorUpdate {
+    pub(crate) currency: grid_tools::career::currency::Currency,
     pub(crate) team_mate: bool,
     pub(crate) title: String,
     /// The driver judged.
@@ -2267,7 +2268,7 @@ pub(crate) fn install_loading_boards(
                         Shape::Text { layout: text_layout, field } => {
                             // The sum adds up in the order the gadgets turn up.
                             let text = match board {
-                                LoadingBoard::Sponsors(s) if value => crate::career_screen::money(
+                                LoadingBoard::Sponsors(s) if value => s.currency.text(
                                     reveals.iter().zip(&s.lines).filter(|((_, turn), _)| *turn < step).map(|(_, l)| l.money).sum(),
                                 ),
                                 _ => board.text(*field, row),
