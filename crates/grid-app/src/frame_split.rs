@@ -1476,8 +1476,18 @@ fn overlap_enabled(default_on: bool) -> bool {
         && bevy::tasks::ComputeTaskPool::try_get().is_some_and(|pool| pool.thread_num() > 1)
 }
 
+/// On by default on Windows and Linux (docs/GRAPHICS_AA_COST.md, "Shared
+/// scheduling rule"); not measured on Android, macOS has its own rule.
 pub(crate) fn overlap_view_encoding() -> bool {
-    overlap_enabled(cfg!(windows))
+    overlap_enabled(cfg!(any(windows, target_os = "linux")))
+}
+
+/// Which views finish their prepass and shadows while the main draws are
+/// recorded: the player's view, with or without motion blur (the Type2
+/// marker comes only with it), and every Type2 view. Mirrors and reflection
+/// faces are small and finish long before the main view.
+fn splits_before_opaque(type2: bool, order: isize) -> bool {
+    type2 || (order == 0 && !cfg!(target_os = "macos"))
 }
 
 #[cfg(target_os = "macos")]
@@ -1497,7 +1507,7 @@ fn view_marker<const K: u8>(
     let (entity, camera, type2) = view.into_inner();
     // Reuse the existing dependency edges, even when F9 is off. Split
     // before recording the marker so it stays with the following pass.
-    if K == K_C3_MAIN && type2 {
+    if K == K_C3_MAIN && splits_before_opaque(type2, camera.order) {
         // Finish the prepass while recording the main draws. This moves
         // CPU work forward without submitting any command buffer early.
         #[cfg(target_os = "macos")]
@@ -2512,6 +2522,15 @@ mod tests {
             "{}",
             lines[0]
         );
+    }
+
+    #[test]
+    fn the_players_view_is_split_without_motion_blur_too() {
+        // Type2 marks a view with motion blur; order 0 is the player's view.
+        assert!(splits_before_opaque(true, 0) && splits_before_opaque(true, -1));
+        assert_eq!(splits_before_opaque(false, 0), !cfg!(target_os = "macos"));
+        // A mirror and the first reflection face.
+        assert!(!splits_before_opaque(false, -1) && !splits_before_opaque(false, -20));
     }
 
     #[cfg(target_os = "macos")]

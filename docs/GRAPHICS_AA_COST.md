@@ -846,7 +846,7 @@ can cost more in the queue call, so compare the full render time and FPS.
 
 ### Shared scheduling rule
 
-Start the prepass and shadow work at the existing Type2 main-view marker
+Start the prepass and shadow work at the existing main-view marker
 before opaque, whether the FPS counter is visible or not. The earlier point
 gives the prefix more time to finish on Donington and also helps native
 DLAA, where the optical replay is absent. For a sampled opaque backing,
@@ -857,7 +857,10 @@ changes neither draw order nor attachments. Submit once at the usual point,
 with completed tasks, deferred encoders and prefinished buffers in list order.
 
 `GRID_VIEW_OVERLAP=0` restores the F1604 scheduling boundaries with deferred
-finish. The default is on for Windows; other platforms can test with `1`.
+finish. The default is on for Windows and Linux; other platforms can test
+with `1`. The player's view is split with and without motion blur; until
+27 December only views with the Type2 marker were, which a player without
+motion blur does not have. Measurements on Linux: "Split on Linux" below.
 It requires the shared view encoder, parallel finish and a compute pool
 with at least two workers. `GRID_LAMP_SPLIT=0` still suppresses replay
 splits independently of the prepass boundary.
@@ -910,6 +913,29 @@ the car or road regions. Across 18 SMAA positions there were 42 such
 pixels in the car region and 43 in the road region, with no gaps over 64
 in either. These are repeat comparisons, not a pixel identity claim.
 Local panels: `before-after.png`, `shi-240.jpg`, `dlaa-ab.png`, `dlss.png`.
+
+### Split on Linux
+
+27 December 2026, RTX 4000 SFF Ada, 1920x1080, frames held at 60 FPS, no
+other timing or build on the machine. Mean render schedule in ms over frames
+500 to 1050, three runs per arm in the order A B B A A B. A =
+`GRID_VIEW_OVERLAP=0`, B = default.
+
+| Scene | A | B | Change |
+|---|---:|---:|---:|
+| Garage 1 | 3.33 | 2.47 | -0.86 |
+| Garage 2 | 3.16 | 2.49 | -0.67 |
+| Garage 3 | 3.39 | 2.73 | -0.65 |
+| Washington, 11 rivals | 6.26 | 5.35 | -0.91 |
+| Shibuya, 11 rivals | 7.36 | 6.42 | -0.94 |
+| Washington, no motion blur | 5.48 | 4.99 | -0.49 |
+
+Without the split one buffer, the main view, takes 1.33 of the 1.39 ms the
+render thread waits in garage 1 and 1.44 of 1.49 ms in garage 3. With it the
+wait is 0.66 and 0.87 ms, and the part after the cut still ends last. Further
+cuts before transparency and before postprocessing were tried and dropped:
+their gain was within the spread of the runs, and without motion blur the
+first of them lost 0.4 ms.
 
 ### Where native AA spends CPU time (row 485)
 
