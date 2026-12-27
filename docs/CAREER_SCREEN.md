@@ -17,12 +17,13 @@ Since F771 the screen follows the original's GRID World page tree (`states.xml`/
 | a region | `podium_choose_event_*` | its open events, sorted by tier `order_index`, then event `order_index`: "tier: event (n races, first $)" | Race Events |
 | event details | `career_podium_event_details` (Race Info tab) | Select Car; the info shows region, tier, prize for first, reputation pot, each race (route, laps) and the cars | the region |
 | Select Car | `event_vehicle_select`, `buy_vehicle_buttons` | each event car the team owns (starts the event with it), Buy New for each purchasable car it does not own, Buy On eBay | event details |
-| Driver Offers | `driver_offers_select` | the offers the port can run, with their car | GRID World |
+| Driver Offers | `driver_offers_select` | the offers the port can run, with their car | GRID World; the main menu until the team exists |
 | offer details | `driver_offers_details` | Accept the offer; the info shows team, car, track and objective | Driver Offers |
 | My Team | `team_management` | Team Mate, Sponsors, Change Name, Branding, Team Rankings, Driver Rankings (own team only) | GRID World |
 | Team Mate, Sponsors | team mate search, sponsor designer | as before (F466); Sponsors: eight slots, a slot's Replace / Remove / Swap (F808) | My Team |
 | View Cars | `view_vehicles` | the team's cars; Buy On eBay | GRID World |
-| a car | car options (`sell_vehicle_button_header`, `sell_on_ebay_button_header`) | Sell, List on eBay | View Cars |
+| a car | car options (`sell_vehicle_button_header`, `sell_on_ebay_button_header`) | Test Drive, Sell Car (asks first), Sell on eBay, Wash Car; a listed car: Test Drive, Wash Car. The last car cannot be sold | View Cars |
+| Sell on eBay | `sell_vehicle_ebay` | length (1 to 4 events), start price, Buy It Now; Left/Right step them, a held key faster; Sell on eBay | the car |
 | Buy On eBay | eBay Motors | used cars of the open events' models the team does not own (from Select Car: that event's models only) | Select Car or View Cars |
 | the event | (in-event state) | each race and its place, the standings so far, Next race / Abandon event | — (Escape: GRID World) |
 | rewards | the post-event screens (below) | Continue | — (Escape: Continue) |
@@ -38,14 +39,20 @@ Car ownership is enforced as in the original: an event starts only with a car of
 
 ### Rewards after an event or a driver offer
 
-The original shows the post-event results as a series of screens (`states.xml` `f_e_*`; order [D] from `flow.xml`). The port shows them as pages in that order and skips an empty one:
-1. **Event Standings - Drivers** (`driver_event_standings_title`/`_subtitle`): the event points table (own-team events with points).
-2. **Sponsors**: each placed sponsor's objectives for the last race (player and team mate met/failed) and its pay.
-3. **Driver Offers**: "Objective: achieved/failed" and the reputation (driver offers); **Reputation Earned** (`eos_rep_earned_header`) for other events; none for a head-to-head (it pays no reputation, F478).
-4. **Bank Account** (`bank_rewards_screen_title`): the bank rows (Championship position, Prize Money, Teammate Prize Money, Team Win Bonus, Sponsorship Money, Flashback Bonus, total, Balance, Season's Earnings).
-5. **Team News**: new sponsor offers and the eBay sales and bids of this event.
+The original shows the post-event results as a series of screens (`states.xml` `f_e_*`; order [V], recorded, CAREER_RESEARCH.md §16). The port shows them as pages in that order and skips an empty one:
+1. **Event Standings - Drivers** (`driver_event_standings_*`): the event points table (own-team events with points).
+2. **Event Standings - Teams** (`team_event_standings_*`).
+3. **Hall of Fame** (`hall_of_fame_*`): only when the win moved the player in it.
+4. **Sponsor Objectives** (`sponsor_objectives_update_title`): the last race's verdict and pay for the player, then a page for the team mate when he raced.
+5. **Driver Offer Update** (`do_update_screen_title`), after a driver offer instead of 1 to 4: objective, wages and reward.
+6. **Reputation Earned** (`eos_rep_earned_header`): only when points were earned.
+7. **Bank Account** (`bank_rewards_screen_title`): the bank rows, total, Balance, Season's Earnings.
+8. **New Sponsor Offers** (`rewards_sponsors_title`): name, objective and money of each.
+9. **Team News** (AUTHORED): the founded team, unlocked cars and the eBay sales and bids. The original has garage scenes and popups for them.
 
-The standings and sponsor lines are computed before the event is paid (`apply_event_in_classes` moves the money). Continue (or Escape) goes to the next page, and after the last one to GRID World.
+Where the loading screen after the race shows 1 to 4 with their own artwork (FRONT_END_FLOW.md "Loading standings extras"), the rewards start with 6 (`skip_reward_standings`).
+
+The standings and sponsor lines are computed before the event is paid (`apply_event_in_classes` moves the money). Continue (or Escape) goes to the next page, and after the last one to GRID World, or to Driver Offers until the team exists.
 
 ## What the screen shows
 
@@ -134,6 +141,7 @@ Driver offers on the home page, after the open events:
   - the offer's car (`vehicle_livery` → `vehicle`) is in `series::RACEABLE`;
   - its one `driver_offer_track` race is on a surveyed layout and has laps, or a time limit when its event is a drift freestyle. The row's time limit counts for nothing else: offer 5 has a stray one of 4 s.
   - Every offer of the shipped data passes (test `a_new_career_drives_offers_until_the_team_is_founded`). A new career shows 2 (Lacetti, Washington), 15 (Porsche 911 at Jarama, finish 3rd or better) and 25 (350Z, Yokohama, beat a rival team).
+- **First page.** After the first race and until the team exists the career opens on Driver Offers, and every offer leads back there. Back leads to the main menu [V, §16].
 - **Row text:** "Race/Test for TEAM: EVENT - OBJECTIVE (fee, bonus) [car]". The team and event names are `db_*` language strings when present. The objective is in English (AUTHORED wording after `db_race_offer_*`).
 - **Race offers:** since F474 the offer event's `event_driver` field [V 0x674020]. The player takes the lowest-index car of `driver_offer.team_id`, in the offer's livery; that team's other cars are AI team mates; the own team mate does not race. The grid slot comes from `driver_offer_track` `player_grid_position_base/range`. An offer of a Le Mans selection event (e.g. 15, lms_gt2) has the Le Mans field of the offer's car.
 - **Test offers** (time trial, speed test): the port's Time Trial (no opponents) on the layout. AUTHORED: the original's test session is a separate mode.
@@ -148,7 +156,7 @@ Driver offers on the home page, after the open events:
   - `per_race_wage` for a finished race, nothing for one that was retired from;
   - with the objective met, `objective_money_bonus` and `objective_reputation_bonus` with the race options' factor, to the offer tier's region;
   - no event prize or reputation pot.
-  - The payout page shows "Objective: achieved/failed", Driver Offer Wages, Driver Offer Rewards, Total and Reputation.
+  - The offer's page and Race Options show the reputation it would pay (`rules::offer_reputation`).
 - **Files:** the event file has an `offer ID` line, and `best`/`top` lines after the race. The race result file adds `best SECONDS` and `top MPH`.
 
 AUTHORED: an event's car is lent to the player. Buying a car (`Career::buy_car`) has no screen yet, and the `bos` is not an entry car of any raceable rookie event.

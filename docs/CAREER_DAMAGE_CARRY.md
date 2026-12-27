@@ -144,9 +144,11 @@ the retail executable's; no decompiled text is quoted.
 - [O] The screen is part of the finished game: the pages `view_vehicle_buttons`
   and `view_vehicle_buttons_nosale` of the player's own cars have a Wash pill
   (`system/states.bin`), which leads through `wash_vehicle_confirm` to
-  `wash_vehicle`, a `StateWashVehicle` (`system/flow.bin`). [I] That state sends
-  the message; it does not belong to the cut repair mechanic
-  ([CUT_CONTENT.md](CUT_CONTENT.md) 4.4). Not ported.
+  `wash_vehicle`, a `StateWashVehicle` (`system/flow.bin`). [V, 27 December 2026] That state sends
+  the message after a two-second notice; every team car has the pill, a listed one
+  included. It does not belong to the cut repair mechanic
+  ([CUT_CONTENT.md](CUT_CONTENT.md) 4.4).
+  The port has it (`Career::wash_car`).
 
 ## The port
 
@@ -191,8 +193,6 @@ the retail executable's; no decompiled text is quoted.
   - The damage and detachment model is unchanged: the restore only sets
     node positions, node health and the fourth float, as the original.
 - Not ported:
-  - the wash (a pill on the page of an owned car), so carried dirt saturates at the car's
-    maximum after 100 miles;
   - the scratch and dent scalars (no visible consumer);
   - the snapshot callers and follow-up calls listed above (rows 314-316).
 - [I] Whether the original re-applies the carried dirt on a restart is not

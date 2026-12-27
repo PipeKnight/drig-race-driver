@@ -297,6 +297,7 @@ mod tests {
                 title: String::new(),
                 lines: Vec::new(),
                 reward,
+                on_loading: false,
             }],
             0,
         )

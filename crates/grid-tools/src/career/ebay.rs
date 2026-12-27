@@ -537,6 +537,47 @@ pub fn sale_value(catalogue: &Catalogue, rng: &mut Mt, vehicle_id: i32, race_win
     ((noise + x) * price as f64 * 0.01f32 as f64) as i64
 }
 
+/// The step of the sale page's prices (`IBEbaySellCombo basic_interval`,
+/// 20,000 steps at most) [D `states.xml` `sell_vehicle_ebay`].
+pub const SALE_STEP: i64 = 500;
+const SALE_MAX: i64 = 20_000 * SALE_STEP;
+/// The longest sale (`IBEbayEventDuration end_range`) [D].
+const SALE_EVENTS: i32 = 4;
+
+/// What the seller asks on the eBay sale page (`sell_vehicle_ebay`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SaleTerms {
+    /// Events until the auction ends.
+    pub events: i32,
+    pub start: i64,
+    /// Buy It Now.
+    pub fixed: i64,
+}
+
+impl SaleTerms {
+    /// How the page opens: one event, 40 % of the price as new, Buy It Now
+    /// at the price as new [V recorded 27 December 2026; the rounding to the
+    /// step I].
+    pub fn of(purchase_price: i64) -> Self {
+        let step = |money: i64| (money / SALE_STEP * SALE_STEP).clamp(0, SALE_MAX);
+        Self { events: 1, start: step(purchase_price * 2 / 5), fixed: step(purchase_price) }
+    }
+
+    pub fn step_events(&mut self, by: i32) {
+        self.events = (self.events + by).clamp(1, SALE_EVENTS);
+    }
+
+    /// Never above Buy It Now (`combo_guard_max`).
+    pub fn step_start(&mut self, steps: i64) {
+        self.start = (self.start + steps * SALE_STEP).clamp(0, self.fixed);
+    }
+
+    /// Never below the start price (`combo_guard_min`).
+    pub fn step_fixed(&mut self, steps: i64) {
+        self.fixed = (self.fixed + steps * SALE_STEP).clamp(self.start, SALE_MAX);
+    }
+}
+
 impl super::Career {
     /// Buys a used car (0x65F540): the model must not be owned and the
     /// price affordable; the car joins the garage with its history, its
@@ -815,6 +856,24 @@ mod tests {
             buyer: 0,
             state: ListingState::Listed,
         }
+    }
+
+    #[test]
+    fn a_sale_opens_at_the_originals_prices_and_keeps_start_below_buy_it_now() {
+        // The free car, 55,000 as new.
+        let mut t = SaleTerms::of(55_000);
+        assert_eq!(t, SaleTerms { events: 1, start: 22_000, fixed: 55_000 });
+        t.step_events(-1);
+        assert_eq!(t.events, 1);
+        t.step_events(9);
+        assert_eq!(t.events, 4);
+        t.step_start(100);
+        assert_eq!(t.start, 55_000);
+        t.step_fixed(-1);
+        assert_eq!(t.fixed, 55_000);
+        t.step_start(-1_000);
+        t.step_fixed(100_000);
+        assert_eq!((t.start, t.fixed), (0, 10_000_000));
     }
 
     #[test]

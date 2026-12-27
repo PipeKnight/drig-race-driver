@@ -971,6 +971,11 @@ mod tests {
         assert!(!c.record_deformation(44, [1; grid_world::deformation_snapshot::BYTES]), "not owned");
         assert!(c.record_deformation(43, [1; grid_world::deformation_snapshot::BYTES]));
         assert_eq!(c.cars[0].carry.deformation, Some([1; grid_world::deformation_snapshot::BYTES]));
+        // Washing takes the dirt only.
+        c.wash_car(0).unwrap();
+        assert_eq!((c.cars[0].carry.wash_m, c.cars[0].carry.terminal_damage), (0., 1));
+        assert!(c.cars[0].carry.deformation.is_some() && c.wash_car(1).is_err());
+        assert!(!c.can_sell(), "the last car stays");
         c.sell_car(&cat, 0).unwrap();
         c.buy_car(&cat, 43).unwrap();
         assert_eq!(c.cars[0].carry, carry::Carry::default(), "0x5E96F0/0x5E96E0 at the sale");

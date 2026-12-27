@@ -49,9 +49,6 @@ pub(super) fn states(from: Option<&Place>, to: &Place, s: &Screen) -> Vec<&'stat
         // only their voice [I: one a visit]. Then GRID World's own remark.
         Page::Home if from.is_none_or(|p| matches!(p, Page::Rewards(..) | Page::SeasonStart | Page::Livery(_))) => {
             let mut all = Vec::new();
-            if !c.team_founded {
-                all.push("trigger_after_first_race_speech");
-            }
             if c.garages(&s.cat) >= 3 {
                 all.push("speech_garage_three_unlock");
             } else if c.garages(&s.cat) == 2 {
@@ -69,6 +66,10 @@ pub(super) fn states(from: Option<&Place>, to: &Place, s: &Screen) -> Vec<&'stat
         }
         Page::TeamName(_) if c.team_name.is_empty() => vec!["trigger_describe_team_name"],
         Page::Livery(_) if c.team_livery.is_none() => vec!["trigger_entered_team_name", "trigger_describe_livery"],
+        // Until the team exists the career opens here.
+        Page::DriverOffers if !c.team_founded && from.is_none_or(|p| matches!(p, Page::Rewards(..))) => {
+            vec!["trigger_after_first_race_speech", "speech_intro_driver_offers"]
+        }
         Page::DriverOffers if !matches!(from, Some(Page::OfferDetails(_))) => vec!["speech_intro_driver_offers"],
         Page::Team if matches!(from, Some(Page::Home)) => vec!["speech_intro_team_management"],
         Page::Regions if matches!(from, Some(Page::Home)) => vec!["trigger_describe_podium"],
@@ -79,7 +80,7 @@ pub(super) fn states(from: Option<&Place>, to: &Place, s: &Screen) -> Vec<&'stat
             vec!["speech_intro_event_options", "speech_event_options_guidance"]
         }
         Page::Ebay(_) => vec!["speech_intro_ebay_buy"],
-        Page::Car(_) if matches!(from, Some(Page::Garage)) => vec!["speech_intro_ebay_sell"],
+        Page::SellEbay(..) => vec!["speech_intro_ebay_sell"],
         // Turning the board's pages is no new visit.
         Page::Rankings { board, .. } if !matches!(from, Some(Page::Rankings { board: b, .. }) if b == board)
             && !matches!(from, Some(Page::RankHire(_))) =>
@@ -91,7 +92,7 @@ pub(super) fn states(from: Option<&Place>, to: &Place, s: &Screen) -> Vec<&'stat
         }
         Page::SeasonStart => vec!["speech_new_season"],
         Page::Rewards(pages, at) => match pages.get(*at).map(|p| &p.reward) {
-            Some(Reward::Reputation(_) | Reward::Offer(_)) => vec!["speech_little_rep_remains", "speech_license_unlocks"],
+            Some(Reward::Reputation(_)) => vec!["speech_little_rep_remains", "speech_license_unlocks"],
             Some(Reward::Bank(_)) => vec!["speech_bank_account_reward"],
             _ => Vec::new(),
         },
@@ -217,7 +218,7 @@ mod tests {
             ids
         };
         assert_eq!(states(None, &Place::MainMenu, &s), ["trigger_speech_enter_main_menu"]);
-        assert_eq!(walk(&s, None, Page::Home), ["trigger_after_first_race_speech", "speech_career_menu"]);
+        assert_eq!(walk(&s, None, Page::DriverOffers), ["trigger_after_first_race_speech", "speech_intro_driver_offers"]);
         assert_eq!(walk(&s, None, Page::TeamName(String::new())), ["trigger_describe_team_name"]);
         s.career.team_founded = true;
         s.career.team_name = "Team".into();
@@ -234,7 +235,7 @@ mod tests {
         let board = |top| Page::Rankings { board: Board::Drivers, top, season_end: false };
         assert_eq!(walk(&s, Some(Page::Team), board(0)), ["speech_intro_driver_leaders", "speech_driver_leaderboard"]);
         assert!(walk(&s, Some(board(0)), board(10)).is_empty());
-        let page = |reward| RewardPage { title: String::new(), lines: Vec::new(), reward };
+        let page = |reward| RewardPage { title: String::new(), lines: Vec::new(), reward, on_loading: false };
         let pages = vec![page(Reward::Quiet), page(Reward::Reputation(1)), page(Reward::Bank(vec![1]))];
         let at = |i| Page::Rewards(pages.clone(), i);
         assert!(walk(&s, None, at(0)).is_empty());

@@ -276,6 +276,10 @@ pub(super) enum Choice {
     TestRegion,
     TestTrack,
     TestType,
+    /// The eBay sale's length and prices.
+    SaleEvents,
+    SaleStart,
+    SaleFixed,
 }
 
 /// A layout the test drive offers.
@@ -480,6 +484,7 @@ impl Screen {
                     && let Some(offer) = self.cat.driver_offers.get(&o.offer_id)
                 {
                     lines.push(format!("Objective: {}", objective_text(&self.cat, offer, &self.labels, star)));
+                    lines.push(self.offer_reputation(offer));
                 }
             }
         }
@@ -538,7 +543,34 @@ impl Screen {
             Choice::TestRegion | Choice::TestTrack | Choice::TestType => {
                 self.test_layout = step_layout(&self.test_layouts, self.test_layout, choice, back);
             }
+            Choice::SaleEvents | Choice::SaleStart | Choice::SaleFixed => {
+                let steps = self.sale_steps(choice, back, std::time::Instant::now());
+                let Page::SellEbay(_, terms) = &mut self.page else { return };
+                match choice {
+                    Choice::SaleEvents => terms.step_events(steps.signum() as i32),
+                    Choice::SaleStart => terms.step_start(steps),
+                    _ => terms.step_fixed(steps),
+                }
+            }
         }
+    }
+
+    /// The price steps of one press: a held direction speeds up, as the
+    /// original's price rows do (`IBEbaySellCombo` 5 to 2000 steps a second
+    /// in 20 s [D]; the port's stages AUTHORED).
+    fn sale_steps(&mut self, choice: Choice, back: bool, now: std::time::Instant) -> i64 {
+        const HELD: f32 = 0.3;
+        let run = match self.sale_run {
+            Some((c, b, at, run)) if c == choice && b == back && (now - at).as_secs_f32() < HELD => run + 1,
+            _ => 0,
+        };
+        self.sale_run = Some((choice, back, now, run));
+        let steps = match run {
+            ..10 => 1,
+            10..30 => 10,
+            _ => 100,
+        };
+        if back { -steps } else { steps }
     }
 
     /// Undo on Driver Assists: the values the page opened with.
@@ -783,8 +815,10 @@ mod tests {
         assert!(saved.first_race_done);
         // It pays nothing.
         assert_eq!((saved.money, saved.total_reputation()), (0, 0));
-        assert_eq!(s.page, Page::Home);
-        assert!(s.actions().len() > 2);
+        // No team yet: Driver Offers is the career's first page, and Back
+        // leads to the main menu.
+        assert_eq!((s.page.clone(), s.parent(), s.goes_back()), (Page::DriverOffers, None, true));
+        assert_eq!(s.actions().last().unwrap().1, Action::Quit);
         std::fs::remove_dir_all(&dir).ok();
     }
 

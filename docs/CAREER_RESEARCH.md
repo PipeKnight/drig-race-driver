@@ -973,12 +973,12 @@ rules and compares amounts, slots, pool sizes and a digest of both ranking lists
 | Head-to-head | prize and Flashback Bonus for a win only | sponsors paid too, and a lost one its Flashback Bonus | as the original |
 | New sponsor offers | easiest first | hardest first | as the original |
 | First team livery | `<default_livery>` | first choice of each table | as the original |
-| Before the team exists | the career opens on Driver Offers; Back leaves it | GRID World | row 857 |
-| Pages after an event | drivers, teams, Hall of Fame if moved, sponsors, team mate's sponsors, reputation, bank, new sponsor offers, garage scenes, eBay, season end | no teams' table, other places | row 858 |
+| Before the team exists | the career opens on Driver Offers; Back leaves it | GRID World | as the original |
+| Pages after an event | drivers, teams, Hall of Fame if moved, sponsors, team mate's sponsors, reputation, bank, new sponsor offers, garage scenes, eBay, season end | standings and sponsors a second time as text; no page for new sponsors | as the original, except the garage scenes |
 | After a head-to-head | its closing scene, then the menu | a bank page | row 859, row 633 |
-| Reputation of an offer | on the list and on Race Options, with the factor | not shown | row 860 |
-| eBay sale | the seller sets length (one event), start price (40 % of the price as new) and Buy It Now (the price as new) | fixed | row 850 |
-| Wash Car | on the car's page | missing | row 851 |
+| Reputation of an offer | on the list and on Race Options, with the factor | not shown | on the offer's page and on Race Options; the list is row 781 |
+| eBay sale | the seller sets length (one event), start price (40 % of the price as new) and Buy It Now (the price as new) | four events at fixed prices | as the original |
+| Wash Car | on the car's page | missing | as the original |
 | Garage scenes | first, second and third garage, team founded, licences, first sponsor; the second one asks for a team mate | none | rows 614 and 775, row 852 |
 | Season count | when the race starts | when it pays | row 853 |
 | Team mate page | three results and the current one; also searched by winnings | the whole list | row 854 |

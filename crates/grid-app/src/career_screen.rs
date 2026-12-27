@@ -1560,7 +1560,9 @@ pub struct PayoutText {
     /// the screens' counters count (`panel_sound`).
     pub bank_rows: Vec<i64>,
     pub points: i64,
-    /// Team news: unlocked cars, the founded team, new sponsor offers.
+    /// The new sponsor offers, a line each.
+    pub sponsors: Vec<String>,
+    /// Team news: unlocked cars, the founded team.
     pub news: Vec<String>,
 }
 
@@ -1578,9 +1580,8 @@ pub fn payout_text(cat: &Catalogue, p: &Payout, c: &Career) -> PayoutText {
         // [V 0x6788D0]; the text is AUTHORED.
         lines.push(format!("Head-to-head: {}", if p.position == Some(0) { "won" } else { "lost" }));
         lines.push(format!("Prize Money: {}", money(p.prize)));
-        lines.push(format!("Sponsorship Money: {}", money(p.sponsor_money)));
         lines.push(format!("Flashback Bonus: {}", money(p.flashback_bonus)));
-        bank_rows.extend([p.prize, p.sponsor_money, p.flashback_bonus]);
+        bank_rows.extend([p.prize, p.flashback_bonus]);
     } else if offer || p.position.is_none() && p.prize == 0 && p.sponsor_money == 0 {
         // A driver offer pays its own lines (bank_rewards_do_*) [D]; the
         // team win row stays, with nothing in it [V 27 December 2026].
@@ -1630,10 +1631,7 @@ pub fn payout_text(cat: &Catalogue, p: &Payout, c: &Career) -> PayoutText {
             thousands(p.reputation_bonus)
         )
     }];
-    if !p.new_sponsor_offers.is_empty() {
-        news.push(format!("New sponsor offers: {}", p.new_sponsor_offers.len()));
-    }
-    PayoutText { bank: lines, reputation, bank_rows, points: p.reputation(), news }
+    PayoutText { bank: lines, reputation, bank_rows, points: p.reputation(), sponsors: Vec::new(), news }
 }
 
 /// A sale listing's state in words (the `ebay_msg_*` popups [D]).
@@ -2141,6 +2139,10 @@ enum Page {
     LeMans,
     /// Skip Le Mans 24hr (`confirm_reject_lemans`): Yes / No.
     ConfirmSkipLeMans,
+    /// Sell Car's question (`sell_vehicle_confirm`) for the team's car `i`.
+    SellConfirm(usize),
+    /// Sell on eBay (`sell_vehicle_ebay`): the team's car `i`, the terms.
+    SellEbay(usize, grid_tools::career::ebay::SaleTerms),
     /// The team name keyboard (`keyboard_title_*_team_name_pc`): the text
     /// typed so far.
     TeamName(String),
@@ -2191,6 +2193,8 @@ pub struct RewardPage {
     pub lines: Vec<String>,
     /// What the screen counts, for its sounds.
     pub reward: Reward,
+    /// Also a page of the loading screen after the race.
+    pub on_loading: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2221,8 +2225,10 @@ enum Action {
     ClearSponsorSlot(usize),
     /// Buys `used[i]`.
     BuyUsed(usize),
-    /// Lists the team's car `i` on eBay.
+    /// Lists the team's car `i` on eBay at the page's terms.
     ListCar(usize),
+    /// Washes the team's car `i`.
+    WashCar(usize),
     /// Sells the team's car `i` to the dealer.
     SellCar(usize),
     /// Races the team's cars of vehicle `.0` in livery `.1` (0: the team
@@ -2278,6 +2284,9 @@ struct Screen {
     team_fee: Option<usize>,
     /// The eBay used cars on show (`Ebay::offers` of the shown models).
     used: Vec<grid_tools::career::ebay::UsedCar>,
+    /// The last step on the eBay sale page: row, direction, time and how many
+    /// before it without a pause.
+    sale_run: Option<(Choice, bool, std::time::Instant, u32)>,
     /// Widget and popup sounds not yet played (`hud_sound::drain`).
     sounds: Vec<grid_tools::hud_audio::Cue>,
     /// The panels' own animation sounds.
@@ -2302,7 +2311,7 @@ impl Page {
     fn popup(&self) -> bool {
         matches!(
             self,
-            Page::ConfirmSkipLeMans | Page::SponsorClear(_) | Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk | Page::ExitAsk
+            Page::ConfirmSkipLeMans | Page::SellConfirm(_) | Page::SponsorClear(_) | Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk | Page::ExitAsk
         )
     }
 
@@ -2341,6 +2350,7 @@ impl Screen {
             team_region: None,
             team_fee: None,
             used: Vec::new(),
+            sale_run: None,
             sounds: Vec::new(),
             panel_sound: Default::default(),
             extra_liveries: BTreeMap::new(),
@@ -2408,9 +2418,11 @@ impl Screen {
             Page::Rankings { .. } => Page::Team,
             Page::RankHire(top) => Page::Rankings { board: Board::Drivers, top: *top, season_end: false },
             Page::DriverOffers | Page::Events(Region::LeMans) if self.lemans_pending() => Page::LeMans,
+            Page::DriverOffers if self.offers_first() => return None,
             Page::Regions | Page::DriverOffers | Page::Team | Page::Garage => Page::Home,
             Page::Events(_) => Page::Regions,
             Page::ConfirmSkipLeMans => Page::LeMans,
+            Page::SellConfirm(i) | Page::SellEbay(i, _) => Page::Car(*i),
             Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk | Page::ExitAsk => Page::Home,
             Page::TeamName(_) | Page::Livery(_) => Page::Team,
             Page::Details(i) => match self.offers.get(*i).and_then(|o| self.event_region(o.event_id)) {
@@ -2438,6 +2450,7 @@ impl Screen {
     fn goes_back(&self) -> bool {
         match &self.page {
             Page::Home | Page::Event => true,
+            Page::DriverOffers if self.offers_first() => true,
             // A new team must be named.
             Page::TeamName(_) if self.career.team_name.is_empty() => false,
             _ => self.parent().is_some(),
@@ -2526,6 +2539,8 @@ impl Screen {
             Page::SeasonStart => self.text("season_start_info_title", "Start Of Season"),
             Page::LeMans => self.text("lemans_driver_offers_trackinfo_title", "Le Mans"),
             Page::ConfirmSkipLeMans => self.text("lemans_confirm_exit_title", "Skip Le Mans 24hr"),
+            Page::SellConfirm(_) => self.text("are_you_sure", "Are you sure?"),
+            Page::SellEbay(..) => self.text("sell_on_ebay_button_header", "Sell on eBay"),
             Page::ResumeEvent => self.text("confirm_load_saved_event_title", "Unfinished Event"),
             Page::DiscardEvent => self.text("confirm_discard_saved_event_title", "Retire from event?"),
             Page::UpdateAsk => "Updates".into(),
@@ -2673,12 +2688,28 @@ impl Screen {
         }
     }
 
-    /// Where a walk to GRID World lands: the team name keyboard once the
-    /// team is founded without a name, End Of Season once the season has
-    /// ended (no event in progress), else GRID World. [I] The original's
-    /// order of these screens was not traced.
+    /// Whether the career opens on Driver Offers in place of GRID World:
+    /// after the first race, until the team exists [V 27 December 2026].
+    /// Back leads from there to the main menu.
+    fn offers_first(&self) -> bool {
+        self.career.first_race_done && !self.career.team_founded
+    }
+
+    /// Whether the page is the one the career opens on.
+    fn on_front(&self) -> bool {
+        self.page == Page::Home || self.page == Page::DriverOffers && self.offers_first()
+    }
+
+    /// Where a walk to GRID World lands: Driver Offers until the team
+    /// exists, the team name keyboard once it is founded without a name,
+    /// End Of Season once the season has ended (no event in progress), else
+    /// GRID World.
     fn landing(&self, page: Page) -> Page {
-        if page != Page::Home || self.current.is_some() {
+        if page != Page::Home {
+            page
+        } else if self.offers_first() {
+            Page::DriverOffers
+        } else if self.current.is_some() {
             page
         } else if self.career.team_founded && self.career.team_name.is_empty() {
             Page::TeamName(String::new())
@@ -2783,6 +2814,7 @@ impl Screen {
             (Page::Team, 2) => "team_management_team_name_button_subtitle",
             (Page::Team, 3) => "team_management_design_livery_button_subtitle",
             (Page::LeMans, 2) | (Page::ConfirmSkipLeMans, _) => "lemans_confirm_exit_subtitle",
+            (Page::SellConfirm(_), _) => "sell_vehicle_confirm_subtitle",
             (Page::SponsorClear(_), _) => "sponsor_empty_slot_confirm_subtitle",
             (Page::TeamName(_), _) => self.name_key(false),
             _ => return String::new(),
@@ -2923,6 +2955,12 @@ impl Screen {
                     let (name, _) = o.label.split_once(" - ").unwrap_or((&o.label, ""));
                     rows.push((name.to_owned(), Action::Go(Page::OfferDetails(i))));
                 }
+                if self.offers_first() {
+                    if self.current.is_some() {
+                        rows.push(("Event in progress".into(), Action::Go(Page::Event)));
+                    }
+                    rows.push((self.text("career_menu_buttontext_back", "Main Menu"), Action::Quit));
+                }
             }
             Page::OfferDetails(i) => {
                 if self.driver_offers.get(*i).is_some() {
@@ -3050,14 +3088,20 @@ impl Screen {
                     if !listed {
                         rows.push((
                             format!("{} - you receive {}", self.text("sell_vehicle_button_header", "Sell Car"), self.cat.money(value)),
-                            Action::SellCar(*i),
+                            Action::Go(Page::SellConfirm(*i)),
+                        ));
+                        let terms = self.cat.vehicles.get(&c.vehicle_id).map_or(0, |v| v.purchase_price);
+                        let terms = grid_tools::career::ebay::SaleTerms::of(terms);
+                        rows.push((
+                            self.text("sell_on_ebay_button_header", "Sell on eBay"),
+                            Action::Go(Page::SellEbay(*i, terms)),
                         ));
                     }
+                    rows.push((self.text("wash_vehicle_button_header", "Wash Car"), Action::WashCar(*i)));
                     if !self.test_layouts.is_empty() {
                         let test = self.text("testdrive_button_header", "Test Drive");
                         rows.insert(0, (test, Action::Go(Page::TestTrack(*i))));
                     }
-                    rows.push((self.sell_row(c), Action::ListCar(*i)));
                     if let Some(row) = self.car_livery_row(c.vehicle_id) {
                         rows.push(row);
                     }
@@ -3155,6 +3199,26 @@ impl Screen {
                 rows.push((self.text("lemans_select_reject", "Skip Le Mans 24hr"), Action::Go(Page::ConfirmSkipLeMans)));
                 rows.push((self.text("career_menu_screen_title", "GRID World"), Action::Go(Page::Home)));
                 return rows;
+            }
+            Page::SellConfirm(i) => {
+                rows.push((self.text("yes", "Yes"), Action::SellCar(*i)));
+                rows.push((self.text("no", "No"), Action::Go(Page::Car(*i))));
+                return rows;
+            }
+            Page::SellEbay(i, terms) => {
+                let events = match terms.events {
+                    1 => self.text("ebay_event_non_plural", "event"),
+                    _ => self.text("ebay_event_plural", "events"),
+                };
+                for (key, fallback, value, choice) in [
+                    ("ebay_sell_auction_duration", "Duration", format!("{} {events}", terms.events), Choice::SaleEvents),
+                    ("ebay_sell_start_price", "Start price", self.cat.money(terms.start), Choice::SaleStart),
+                    ("ebay_sell_fixed_price", "Buy It Now", self.cat.money(terms.fixed), Choice::SaleFixed),
+                ] {
+                    let name = self.text(key, fallback);
+                    rows.push((format!("{}: {value}", name.trim_end_matches(':')), Action::Step(choice)));
+                }
+                rows.push((self.text("sell_on_ebay_button_header", "Sell on eBay"), Action::ListCar(*i)));
             }
             Page::ConfirmSkipLeMans => {
                 rows.push((self.text("yes", "Yes"), Action::RefuseLeMans));
@@ -3301,28 +3365,17 @@ impl Screen {
         )
     }
 
-    /// A team car on the sell page: its listing, or the AUTHORED listing
-    /// the row creates.
-    fn sell_row(&self, c: &grid_tools::career::state::OwnedCar) -> String {
-        let v = self.cat.vehicles.get(&c.vehicle_id);
-        match self.career.ebay.listings.iter().find(|l| l.vehicle_id == c.vehicle_id) {
-            Some(l) => format!(
-                "{}: listed, {} - bid {}, {} event(s) left (start {}, fixed {})",
-                self.car_name(c.vehicle_id),
-                listing_state(l.state),
-                self.cat.money(l.bid),
-                l.remaining,
-                self.cat.money(l.start_price),
-                self.cat.money(l.fixed_price)
-            ),
-            None => format!(
-                "Sell {} on eBay: {} events, start {}, fixed {}",
-                self.car_name(c.vehicle_id),
-                self.cat.ebay.max_auction_length,
-                self.cat.money(v.map_or(0, |v| v.sale_price)),
-                self.cat.money(v.map_or(0, |v| v.purchase_price))
-            ),
-        }
+    /// Where a listed car's auction stands.
+    fn listing_line(&self, c: &grid_tools::career::state::OwnedCar) -> Option<String> {
+        let l = self.career.ebay.listings.iter().find(|l| l.vehicle_id == c.vehicle_id)?;
+        Some(format!(
+            "On eBay: {} - bid {}, {} event(s) left (start {}, Buy It Now {})",
+            listing_state(l.state),
+            self.cat.money(l.bid),
+            l.remaining,
+            self.cat.money(l.start_price),
+            self.cat.money(l.fixed_price)
+        ))
     }
 
     /// The used cars of the models an open event races (`Some(i)`: offer
@@ -3439,25 +3492,21 @@ impl Screen {
 
     /// The last race's sponsor objectives (paid with the event): one line
     /// and its money each.
-    fn sponsor_lines(&self, last: &RaceResult) -> Vec<(String, i64)> {
+    fn sponsor_lines(&self, last: &RaceResult, team_mate: bool) -> Vec<(String, i64)> {
         self.career
             .sponsor_pay(&self.cat, last)
             .into_iter()
-            .map(|p| {
-                let met = |b: bool| if b { "met" } else { "failed" };
-                let mate = if self.career.team_mate.is_some() {
-                    format!(", team mate {}", met(p.teammate_met))
-                } else {
-                    String::new()
-                };
+            .filter_map(|p| {
+                let met = if team_mate { p.teammate_met } else { p.player_met };
+                let paid = grid_tools::career::rules::sponsor_race_pay(self.cat.sponsor_offer(p.offer_id)?, p.major, met, false);
                 let line = format!(
-                    "Sponsor {}{}: you {}{mate} - {}",
+                    "{}{}: {} - {}",
                     self.sponsor_name(p.sponsor_id),
                     if p.major { " (major)" } else { "" },
-                    met(p.player_met),
-                    self.cat.money(p.money)
+                    if met { "met" } else { "failed" },
+                    self.cat.money(paid)
                 );
-                (line, p.money)
+                Some((line, paid))
             })
             .collect()
     }
@@ -3493,6 +3542,21 @@ impl Screen {
         lines
     }
 
+    /// The header's `amount_required_for_team` (0x4E3C60): what the bank
+    /// still lacks for the own team [V].
+    fn cash_required(&self) -> String {
+        let missing = self.cat.money((self.cat.start_money - self.career.money).max(0));
+        self.text("amount_required_for_team", "Cash required: [VALUE]").replace("[VALUE]", &missing)
+    }
+
+    /// What an offer pays in reputation when its objective is met, with the
+    /// race options and aids as they stand [V 27 December 2026].
+    fn offer_reputation(&self, o: &grid_tools::career::data::DriverOffer) -> String {
+        let settings = options::race_settings(self.career.race_options, &self.aids.values());
+        let points = grid_tools::career::rules::offer_reputation(&self.cat, o, &settings);
+        format!("Reputation: {} pts", thousands(points))
+    }
+
     fn info(&self) -> Vec<String> {
         let mut lines = match &self.page {
             Page::Home => status_lines(&self.cat, &self.career),
@@ -3514,11 +3578,8 @@ impl Screen {
         match &self.page {
             Page::Home => {
                 if !self.career.team_founded {
-                    // The header's `amount_required_for_team` (0x4E3C60): what
-                    // the bank still lacks [V].
-                    let missing = self.cat.money((self.cat.start_money - self.career.money).max(0));
                     lines.push("No race team yet: drive for other teams to earn the money for your own.".into());
-                    lines.push(self.text("amount_required_for_team", "Cash required: [VALUE]").replace("[VALUE]", &missing));
+                    lines.push(self.cash_required());
                 }
                 if self.offers.is_empty() && self.driver_offers.is_empty() {
                     lines.push("No open event or driver offer can run in the port yet.".into());
@@ -3549,6 +3610,9 @@ impl Screen {
                 }
             }
             Page::DriverOffers => {
+                if self.offers_first() {
+                    lines.push(self.cash_required());
+                }
                 if self.driver_offers.is_empty() {
                     lines.push("No driver offer that the port can run.".into());
                 }
@@ -3561,6 +3625,7 @@ impl Screen {
                     lines.push(format!("Car: {}   Track: {}", self.names.car(&run.car), self.names.route(&run.race.1)));
                     let star = self.career.race_options.star_level;
                     lines.push(format!("Objective: {}", objective_text(&self.cat, o, &self.labels, star)));
+                    lines.push(self.offer_reputation(o));
                 }
             }
             Page::Team => {
@@ -3740,10 +3805,17 @@ impl Screen {
             Page::Car(i) => {
                 if let Some(c) = self.career.cars.get(*i) {
                     lines.push(self.garage_row(c));
-                    lines.push(
-                        "On eBay a bid of 70, 80, 90, 100 % of its value comes in each event; at the fixed price it sells at once."
-                            .into(),
-                    );
+                    lines.extend(self.listing_line(c));
+                }
+            }
+            Page::SellConfirm(i) => {
+                if let Some(v) = self.career.cars.get(*i).and_then(|c| self.cat.vehicles.get(&c.vehicle_id)) {
+                    lines.push(format!("{} - you receive {}", self.car_name(v.id), self.cat.money(v.sale_price)));
+                }
+            }
+            Page::SellEbay(i, _) => {
+                if let Some(c) = self.career.cars.get(*i) {
+                    lines.push(self.garage_row(c));
                 }
             }
             Page::Ebay(_) => {
@@ -3818,7 +3890,7 @@ impl Screen {
             let pages = reward_pages(
                 |k, f| self.text(k, f),
                 Vec::new(),
-                Vec::new(),
+                [Vec::new(), Vec::new()],
                 Some(met),
                 false,
                 payout_text(&self.cat, &payout, &self.career),
@@ -3841,18 +3913,33 @@ impl Screen {
         // reward screens show them, before the event pays.
         let standings = match event_points(&self.cat, &e).filter(|_| !retired) {
             Some(points) => {
+                let boards = LoadingStandings { event: e.clone(), career: self.career.clone(), won_now: true };
+                let rest = boards.pages(&self.cat, &self.labels, &self.player, &CarNames::new());
                 let mate = self
                     .career
                     .team_mate
                     .as_ref()
                     .map_or_else(|| "Team mate".into(), |t| self.driver_name(t.driver_id));
                 let rows = grid_tools::career::rules::event_standings(&self.cat, e.event_id, &points, &e.results);
-                standings_lines(&rows, &e, &self.player, &mate)
+                let mut pages = vec![(
+                    format!(
+                        "{} - {}",
+                        self.text("driver_event_standings_title", "Event Standings"),
+                        self.text("driver_event_standings_subtitle", "Drivers")
+                    ),
+                    standings_lines(&rows, &e, &self.player, &mate),
+                )];
+                pages.extend(rest.into_iter().filter_map(board_text));
+                pages
             }
             None => Vec::new(),
         };
-        let sponsors = e.results.last().map(|r| self.sponsor_lines(r)).unwrap_or_default();
         let head_to_head = self.cat.event(e.event_id).is_some_and(|ev| ev.head_to_head);
+        let mate_raced = e.results.iter().flat_map(|r| &r.order).any(|c| c.entrant == Entrant::TeamMate);
+        let sponsors = [false, true].map(|mate| match e.results.last() {
+            Some(last) if !head_to_head && (!mate || mate_raced) => self.sponsor_lines(last, mate),
+            _ => Vec::new(),
+        });
         // Each car's class: the `vehicle_class_id` of its model (AUTHORED:
         // the first vehicle row of the stem; the original reads the
         // driver's livery row, 0x66BBA0). The F424 field has none.
@@ -3894,15 +3981,9 @@ impl Screen {
             self.career.total_reputation()
         );
         self.current = None;
-        let pages = reward_pages(
-            |k, f| self.text(k, f),
-            standings,
-            sponsors,
-            None,
-            head_to_head,
-            payout_text(&self.cat, &payout, &self.career),
-            ebay,
-        );
+        let mut text = payout_text(&self.cat, &payout, &self.career);
+        text.sponsors = payout.new_sponsor_offers.iter().map(|&id| self.sponsor_row(id)).collect();
+        let pages = reward_pages(|k, f| self.text(k, f), standings, sponsors, None, head_to_head, text, ebay);
         self.rewarded = Some(voice::Rewarded {
             event: Some(e.event_id),
             offer: None,
@@ -4589,11 +4670,10 @@ pub(crate) fn loading_auto() -> bool {
 #[cfg(not(target_os = "android"))]
 pub(crate) fn skip_reward_standings(app: &mut App) {
     let Some(mut screen) = app.world_mut().get_resource_mut::<Screen>() else { return };
-    let title = format!("{} - {}", screen.text("driver_event_standings_title", "Event Standings"), screen.text("driver_event_standings_subtitle", "Drivers"));
     if let Page::Rewards(pages, 0) = &mut screen.page
-        && pages.len() > 1 && pages[0].title == title
+        && pages.iter().any(|p| !p.on_loading)
     {
-        pages.remove(0);
+        pages.retain(|p| !p.on_loading);
     }
 }
 
@@ -4891,6 +4971,8 @@ fn auto_action(s: &Screen, target: Auto) -> Action {
                     .map(|v| Action::BuyNew(v.id))
             })
             .unwrap_or(Action::Quit),
+        (Page::DriverOffers, _) if s.offers_first() && s.current.is_some() => Action::Go(Page::Event),
+        (Page::DriverOffers, Auto::Event(_) | Auto::Season | Auto::FirstRace) if s.offers_first() => Action::Quit,
         (Page::DriverOffers, _) => driver_offer().map_or(Action::Quit, |i| Action::Go(Page::OfferDetails(i))),
         (Page::OfferDetails(i), _) => Action::Go(Page::Options(Entry::Offer(*i))),
         (Page::Options(entry), _) => Action::Enter(entry.clone()),
@@ -4989,7 +5071,7 @@ fn update(
         return;
     }
     if let Some(config) = updates.as_deref()
-        && screen.page == Page::Home
+        && screen.on_front()
         && crate::update::ask_due(config)
     {
         screen.page = Page::UpdateAsk;
@@ -5095,7 +5177,9 @@ fn update(
         keys.clear();
     }
     let garage_home = garage.is_some() && screen.page == Page::Home;
-    if garage_home && (nav.back || nav.pause) {
+    let main_menu = nav.back || nav.pause
+        || nav.select && screen.page != Page::Home && screen.actions().get(pointed.line.unwrap_or(screen.cursor)).is_some_and(|r| r.1 == Action::Quit);
+    if garage.is_some() && screen.on_front() && main_menu {
         if let Some(camera) = camera.as_deref_mut()
             && camera.enter_zone(1, false)
         {
@@ -5258,6 +5342,11 @@ fn act(
                 screen.refresh_used(of);
             }
             let page = screen.landing(page);
+            // `cant_sell_last_vehicle`: the car's page stays.
+            if matches!(page, Page::SellConfirm(_) | Page::SellEbay(..)) && !screen.career.can_sell() {
+                screen.message = screen.text("cant_sell_last_vehicle_subtitle", "You cannot sell your last car.");
+                return;
+            }
             log_line!("drive_career version=1 event=page page={}", page_name(&page));
             // Finding and paging keep the cursor on its row.
             let same = matches!((&screen.page, &page),
@@ -5356,25 +5445,28 @@ fn act(
                 None => Ok(false),
             }
         }
+        Action::WashCar(i) => {
+            let s = &mut *screen;
+            s.career.wash_car(i).and_then(|()| s.save()).map(|()| {
+                s.message = s.text("wash_vehicle_confirm_subtitle", "Your car has been washed.");
+                log_line!("drive_career version=1 event=washed car={i}");
+                false
+            })
+        }
         Action::ListCar(i) => {
             let s = &mut *screen;
             match s.career.cars.get(i).cloned() {
                 Some(car) => {
-                    // AUTHORED: the port has no price entry; start at the
-                    // dealer's sale price, fixed at the new price, the
-                    // longest duration.
-                    let (start, fixed) = s
-                        .cat
-                        .vehicles
-                        .get(&car.vehicle_id)
-                        .map_or((0, 0), |v| (v.sale_price, v.purchase_price));
-                    let duration = s.cat.ebay.max_auction_length;
+                    let Page::SellEbay(_, terms) = s.page else { return };
+                    let (start, fixed, duration) = (terms.start, terms.fixed, terms.events);
                     s.career.list_on_ebay(&s.cat, i, start, fixed, duration).and_then(|()| s.save()).map(|()| {
                         log_line!(
                             "drive_career version=1 event=ebay_listed vehicle={} start={start} fixed={fixed} duration={duration}",
                             car.vehicle_id
                         );
                         s.message = format!("{} listed on eBay.", s.car_name(car.vehicle_id));
+                        s.page = Page::Garage;
+                        s.cursor = 0;
                         false
                     })
                 }
@@ -5507,7 +5599,7 @@ fn act(
         }
         // Answered in `update`, which holds the update config.
         Action::UpdateAnswer(_) => {
-            screen.page = Page::Home;
+            screen.page = screen.landing(Page::Home);
             screen.cursor = 0;
             Ok(false)
         }
@@ -5560,6 +5652,8 @@ fn page_name(page: &Page) -> String {
         Page::TestTrack(car) => format!("test_track:{car}"),
         Page::LeMans => "lemans".into(),
         Page::ConfirmSkipLeMans => "confirm_skip_lemans".into(),
+        Page::SellConfirm(i) => format!("sell_confirm:{i}"),
+        Page::SellEbay(i, _) => format!("sell_ebay:{i}"),
         Page::ResumeEvent => "resume_event".into(),
         Page::DiscardEvent => "discard_event".into(),
         Page::UpdateAsk => "update_ask".into(),
@@ -5643,14 +5737,28 @@ fn randomise_livery(l: &mut TeamLivery, choices: &grid_tools::career::LiveryChoi
     }
 }
 
-/// The screens after an event in the original's order (driver standings,
-/// sponsors, reputation, bank; a driver offer's update in place of the
-/// standings and sponsors), then the team news and the eBay messages.
-/// Empty screens are left out. `text(key, fallback)` gives a title.
+/// The text of the team standings and the Hall of Fame (the drivers and
+/// the sponsors have lines of their own).
+fn board_text(board: crate::results_art::LoadingBoard) -> Option<(String, Vec<String>)> {
+    use crate::results_art::LoadingBoard as B;
+    let (B::Teams(view) | B::HallOfFame(view)) = board else { return None };
+    let lines = view.table.iter().skip(1).map(|[place, name, team, _, count, _]| {
+        let who = [name.as_str(), team].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(", ");
+        format!("    {place:>2}. {who} - {count}")
+    });
+    Some((format!("{} - {}", view.title, view.body), lines.collect()))
+}
+
+/// The screens after an event in the original's order (drivers', teams'
+/// standings, Hall of Fame, the player's and the team mate's sponsors,
+/// reputation, bank, new sponsor offers; a driver offer's update in place
+/// of the standings and sponsors) [V 27 December 2026], then the team news
+/// and the eBay messages. Empty screens are left out, the reputation's when
+/// none was earned. `text(key, fallback)` gives a title.
 pub fn reward_pages(
     text: impl Fn(&str, &str) -> String,
-    standings: Vec<String>,
-    sponsors: Vec<(String, i64)>,
+    standings: Vec<(String, Vec<String>)>,
+    sponsors: [Vec<(String, i64)>; 2],
     objective: Option<bool>,
     head_to_head: bool,
     t: PayoutText,
@@ -5659,38 +5767,45 @@ pub fn reward_pages(
     let mut pages = Vec::new();
     let mut page = |title: String, lines: Vec<String>, reward: Reward| {
         if !lines.is_empty() {
-            pages.push(RewardPage { title, lines, reward });
+            pages.push(RewardPage { title, lines, reward, on_loading: false });
         }
     };
-    page(
-        format!(
-            "{} - {}",
-            text("driver_event_standings_title", "Event Standings"),
-            text("driver_event_standings_subtitle", "Drivers")
-        ),
-        standings,
-        Reward::Quiet,
-    );
-    let (sponsors, sponsor_money) = sponsors.into_iter().unzip();
-    page(text("team_management_current_sponsors_button_title", "Sponsors"), sponsors, Reward::Sponsors(sponsor_money));
-    match objective {
-        Some(met) => {
-            let mut lines = vec![format!("Objective: {}", if met { "achieved" } else { "failed" })];
-            lines.extend(t.reputation);
-            // The offer's total is its wages and reward, the bank's first rows.
-            let total = t.bank_rows.iter().take(2).sum();
-            page(text("driver_offers_screen_title", "Driver Offers"), lines, Reward::Offer(total));
-        }
-        // A head-to-head pays no reputation [V 0x6788D0].
-        None if head_to_head => {}
-        None => page(
+    let boards = !standings.is_empty();
+    for (title, lines) in standings {
+        page(title, lines, Reward::Quiet);
+    }
+    let sponsor_title = text("sponsor_objectives_update_title", "Sponsor Objectives");
+    for (lines, whose) in sponsors.into_iter().zip(["", "Team Mate"]) {
+        let (lines, money) = lines.into_iter().unzip();
+        let title = if whose.is_empty() { sponsor_title.clone() } else { format!("{sponsor_title} - {whose}") };
+        page(title, lines, Reward::Sponsors(money));
+    }
+    if let Some(met) = objective {
+        // The offer's total is its wages and reward, the bank's first rows.
+        let total = t.bank_rows.iter().take(2).sum();
+        let mut lines = vec![format!("Objective: {}", if met { "achieved" } else { "failed" })];
+        lines.extend(t.bank.iter().take(2).cloned());
+        page(text("do_update_screen_title", "Driver Offer Update"), lines, Reward::Offer(total));
+    }
+    // A head-to-head pays no reputation [V 0x6788D0].
+    if !head_to_head && t.points > 0 {
+        page(
             text("eos_rep_earned_header", "Reputation Earned:").trim_end_matches(':').to_owned(),
             t.reputation,
             Reward::Reputation(t.points),
-        ),
+        );
     }
     page(text("bank_rewards_screen_title", "Bank Account"), t.bank, Reward::Bank(t.bank_rows));
+    page(text("rewards_sponsors_title", "New Sponsor Offers"), t.sponsors, Reward::Quiet);
     page("Team News".into(), [t.news, ebay].concat(), Reward::Quiet);
+    // What the loading screen shows before the rewards where it can
+    // (`LoadingStandings::pages`).
+    for page in &mut pages {
+        page.on_loading = boards && !matches!(page.reward, Reward::Offer(_) | Reward::Reputation(_) | Reward::Bank(_));
+        if matches!(page.reward, Reward::Reputation(_) | Reward::Bank(_)) {
+            break;
+        }
+    }
     pages
 }
 
@@ -6504,13 +6619,15 @@ speech_wrecked_races = 0
         let t = payout_text(&Catalogue::default(), &p, &c);
         assert!(t.bank.contains(&"Balance: $104,000".to_owned()));
         assert!(t.reputation[0].starts_with("Reputation: 400 pts"));
-        assert_eq!(t.news, ["New sponsor offers: 1"]);
+        let t = PayoutText { sponsors: vec!["NOS".into()], ..t };
         let text = |_: &str, fallback: &str| fallback.to_owned();
         let titles = |pages: &[RewardPage]| pages.iter().map(|p| p.title.clone()).collect::<Vec<_>>();
         let event = reward_pages(
             text,
-            vec!["     1. You - 20 pts".into()],
-            Vec::new(),
+            [("Drivers", "     1. You - 20 pts"), ("Teams", "     1. My Team - 20")]
+                .map(|(title, line)| (title.to_owned(), vec![line.to_owned()]))
+                .into(),
+            [("Sponsor X: met - $1".to_owned(), 1), ("Sponsor X: failed - $0".to_owned(), 0)].map(|l| vec![l]),
             None,
             false,
             t.clone(),
@@ -6518,14 +6635,31 @@ speech_wrecked_races = 0
         );
         assert_eq!(
             titles(&event),
-            ["Event Standings - Drivers", "Reputation Earned", "Bank Account", "Team News"]
+            [
+                "Drivers",
+                "Teams",
+                "Sponsor Objectives",
+                "Sponsor Objectives - Team Mate",
+                "Reputation Earned",
+                "Bank Account",
+                "New Sponsor Offers",
+                "Team News"
+            ]
         );
-        assert_eq!(event[3].lines, ["New sponsor offers: 1", "eBay: sold"]);
-        let offer = reward_pages(text, Vec::new(), Vec::new(), Some(true), false, t.clone(), Vec::new());
-        assert_eq!(titles(&offer), ["Driver Offers", "Bank Account", "Team News"]);
+        assert_eq!((&event[6].lines[0], &event[7].lines[0]), (&"NOS".to_owned(), &"eBay: sold".to_owned()));
+        // The loading screen has shown what comes before the reputation.
+        assert_eq!(event.iter().map(|p| p.on_loading).collect::<Vec<_>>(), [true, true, true, true, false, false, false, false]);
+        let offer = reward_pages(text, Vec::new(), Default::default(), Some(true), false, t.clone(), Vec::new());
+        assert_eq!(titles(&offer), ["Driver Offer Update", "Reputation Earned", "Bank Account", "New Sponsor Offers"]);
+        assert!(offer.iter().all(|p| !p.on_loading));
         assert_eq!(offer[0].lines[0], "Objective: achieved");
-        let h2h = reward_pages(text, Vec::new(), vec![("Sponsor X: you met - $1".into(), 1)], None, true, t, Vec::new());
-        assert_eq!(titles(&h2h), ["Sponsors", "Bank Account", "Team News"]);
+        // Nothing earned: no reputation page.
+        let failed = PayoutText { points: 0, sponsors: Vec::new(), ..t.clone() };
+        let failed = reward_pages(text, Vec::new(), Default::default(), Some(false), false, failed, Vec::new());
+        assert_eq!(titles(&failed), ["Driver Offer Update", "Bank Account"]);
+        let h2h = reward_pages(text, Vec::new(), Default::default(), None, true, PayoutText { sponsors: Vec::new(), ..t }, Vec::new());
+        assert_eq!(titles(&h2h), ["Bank Account"]);
+        assert!(h2h.iter().all(|p| !p.on_loading));
     }
 
     fn key(text: &str, code: bevy::input::keyboard::KeyCode) -> bevy::input::keyboard::KeyboardInput {
@@ -6648,6 +6782,31 @@ speech_wrecked_races = 0
     /// The sponsor designer pages (F808): eight slots; a slot lists the
     /// available offers best first, with Remove and Swap only when filled;
     /// Remove opens a Yes/No popup; Swap lists the other seven slots.
+    /// The page of the free car: Sell asks first, eBay opens its terms, and a
+    /// listed car can only be washed.
+    fn a_car_page_sells_and_washes(cat: &Catalogue, career: &Career, root: &Path) {
+        let mut s = Screen::new(cat.clone(), career.clone(), std::env::temp_dir(), Labels::default(), root.into());
+        let of = |s: &Screen| s.actions().into_iter().map(|r| r.1).collect::<Vec<_>>();
+        s.page = Page::Car(0);
+        let terms = grid_tools::career::ebay::SaleTerms { events: 1, start: 22_000, fixed: 55_000 };
+        assert_eq!(of(&s), [Action::Go(Page::SellConfirm(0)), Action::Go(Page::SellEbay(0, terms)), Action::WashCar(0)]);
+        s.page = Page::SellConfirm(0);
+        assert_eq!((of(&s), s.parent()), (vec![Action::SellCar(0), Action::Go(Page::Car(0))], Some(Page::Car(0))));
+        s.page = Page::SellEbay(0, terms);
+        assert_eq!(of(&s).last(), Some(&Action::ListCar(0)));
+        s.step_choice(Choice::SaleStart, true);
+        s.step_choice(Choice::SaleEvents, false);
+        assert_eq!(s.page, Page::SellEbay(0, grid_tools::career::ebay::SaleTerms { events: 2, start: 21_500, fixed: 55_000 }));
+        // Held, a price speeds up.
+        (0..10).for_each(|_| s.step_choice(Choice::SaleFixed, false));
+        s.step_choice(Choice::SaleFixed, false);
+        assert!(matches!(s.page, Page::SellEbay(_, t) if t.fixed == 55_000 + 20 * 500), "{:?}", s.page);
+        s.career.list_on_ebay(cat, 0, 21_500, 65_000, 2).unwrap();
+        s.page = Page::Car(0);
+        assert_eq!(of(&s), [Action::WashCar(0)]);
+        assert!(s.info().iter().any(|l| l.starts_with("On eBay: listed")), "{:?}", s.info());
+    }
+
     /// Mod liveries in the career (docs/MODS.md section 5): the Car page of
     /// a model a mod adds liveries for steps through the team livery and
     /// each mod livery; the choice is saved, the player's car in the
@@ -6669,6 +6828,7 @@ speech_wrecked_races = 0
             carry: Default::default(),
         });
         let car = career.cars.len() - 1;
+        a_car_page_sells_and_washes(&cat, &career, &root);
         let dir = std::env::temp_dir().join(format!("grid-career-livery-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut s = Screen::new(cat, career, dir.clone(), Labels::default(), root.clone());

@@ -934,6 +934,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004D4F40	free_race_start	func	crates/grid-app/src/event_menu.rs grid-app::event_menu::le_mans_drive	docs/LE_MANS.md	F1369	[V]		free race start: reads the chosen minutes (0x4D4C50) and calls 0x67B790
 0x004D50B0	race_day_car_open	func	not ported	docs/EVENT_MENU.md		[V]		rank <= licence of the region or of International (0x639150), or bonus all_race_day, own car, bonus car
 0x004D5420		func	not ported	docs/FLASHBACK.md:50		[D]		options 0x4D5420 and a career state 0x58ABC0) [D]:
+0x004D5530	can_sell_vehicle	func	crates/grid-tools/src/career/state.rs can_sell	docs/CAREER_RESEARCH.md §16		[V]		owned cars (+0x15EC) at least the config value (config +0x38)
 0x004D5730	results_driver_flag_file_string	func	not ported	docs/RACE_HUD.md:1154	F1080	[D]		localizes `first_name_string_id` and `surname_string_id`. `0x4D5730` resolves
 0x004D57F0	nationality_currency_id	func	crates/grid-tools/src/career/currency.rs Currency::of_nationality	docs/CAREER_RESEARCH.md		[V]		nationality.currency_id of the player (0x4D65B0) or a driver
 0x004D6300	is_team_mate	func	crates/grid-tools/src/career/state.rs:759 grid-tools::career::state::leaderboard_hire	docs/CAREER_RESEARCH.md:499	F1134	[V]		mate (0x4D6300) and before the team takes a team mate (0x4DBE90;
@@ -983,7 +984,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004E1F80	sponsor_reward_text	func	crates/grid-app/src/career_screen.rs sponsor_rows	docs/PAUSE_MENU.md	F1705	[D]		event_sponsor_offer.money_reward as money, not doubled
 0x004E20A0	career_received_sponsor_count	func	not ported		F808	[V]		Task (coordinator, after F799): step 2 of the livery series, second half: the sponsor designer. Static analysis only (`tools/re/grid_re.py dis`/`decompile`, ...
 0x004E20D0	career_available_sponsor_at	func	not ported		F808	[V]		Task (coordinator, after F799): step 2 of the livery series, second half: the sponsor designer. Static analysis only (`tools/re/grid_re.py dis`/`decompile`, ...
-0x004E26F0	car_wash_message_send	func	not ported	docs/CAREER_DAMAGE_CARRY.md:122 ; docs/FIDELITY_BACKLOG.md:212		[D]		| 144 | career/damage | Partly ported (row 144 change): an owned career car in the team's user livery carries its dirt between races (0x63D0B0 maintained lev...
+0x004E26F0	car_wash_message_send	func	crates/grid-tools/src/career/state.rs wash_car	docs/CAREER_DAMAGE_CARRY.md:122 ; docs/FIDELITY_BACKLOG.md:212		[D]		StateWashVehicle (Wash Car on a team car's page): | 144 | career/damage | Partly ported (row 144 change): an owned career car in the team's user livery carries its dirt between races (0x63D0B0 maintained lev...
 0x004E2750	FeRender_Setup	func	crates/grid-app/src/fe_world.rs:75 grid-app::fe_world::LOADING	docs/FRONT_END_FLOW.md:154 ; docs/RACE_HUD.md:820	F813	[D]	LOADING	`reflection_load.dds` (loaded by 0x4E2750, chosen by 0x4DCFA0 outside the
 0x004E30C0		func	not ported	docs/GARAGE_WORLD.md:27		[V]		[V] The reflection cube follows a mode in 0x4DCFA0 (called from 0x4E30C0 and the message handler 0x4ED780):
 0x004E3660	number_format	func	crates/grid-app/src/post_race.rs:1268 grid-app::post_race (in stat_page)	docs/FIDELITY_BACKLOG.md:222 ; docs/RACE_HUD.md:1012	F1094	[D]		(0x4D17D0) through the same number formatter 0x4E3660, which
@@ -1034,6 +1035,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004FF7B0		func	not ported	docs/PHASE0.md:78				The nearby function releases objects and clears pointers; an upstream routine at `0x004ff7b0` has a deleting-destructor pattern. **Interpretation, medium con...
 0x005000A0	main_menu_career_subtitle	func	not ported	docs/CAREER_SCREEN.md	F1868	[D]		main_menu_career_button_subtitle_race until the first race is done
 0x005003C0	leaderboard_hover_sound	func	not ported	docs/AUDIO_RESEARCH.md §55		[I]		plays leaderboard_ud_hover
+0x00500910	state_vehicle_sell_check_enter	func	not ported	docs/CAREER_RESEARCH.md §16		[V]		`VehicleSellCheck` (can_sell_vehicle): yes / no by 0x4D5530
 0x00500E40	CarouselBase::update	func	crates/grid-app/src/career_screen.rs:4645 grid-app::career_screen::step_livery ; crates/grid-app/src/livery_carousel.rs:12 grid-app::livery_carousel	docs/AUDIO_RESEARCH.md:2314 ; docs/CAREER_SCREEN.md:190 ; docs/LIVERY_CAROUSEL.md:26	F816 F807	[V]	step_livery	designer's carousels do (CarouselBase update 0x500E40, index `order` − 1,
 0x005011B0	CarouselBase::set_index	func	not ported	docs/LIVERY_CAROUSEL.md:26	F816	[V]		[V] 0x500E40 (CarouselBase::update) steps the index by the input and does not wrap; at an end it plays `dead_end` and holds, otherwise it fires `carousel_rot...
 0x005035D0	GridOption	func	crates/grid-app/src/settings.rs:1617 grid-app::settings::GridOption	docs/SCREEN_FLOW.md:112	F756	[D]		lists Front, Middle, Back, Random (0x5035D0 [D]) with Random the default
@@ -1974,7 +1976,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00656100	add_money	func	crates/grid-tools/src/career/state.rs:260 grid-tools::career::state::add_money	docs/CAREER_RESEARCH.md:115 ; docs/re/ACHIEVEMENTS_RE.md:40				`initial_vehicle_id` car (0x66F640, 0x656100). Returns true when the
 0x006561F0	apply_gameplay_bonuses	func	not ported	docs/BODY_IMPACT_HANDLER.md	F1688	[V]		race reset: no_damage -> B13, ai_driver -> manager object +C4 -> +440 = 0, speed_boost -> 9BA420, repulsor_field -> car+0x308 = 1 (player car)
 0x006563A0	award_bonus_vehicles	func	not ported	docs/BONUS_CODES.md	F1686	[V]		reads bonus_vehicle_unlock rows (vehicle_id, award) and awards the cars
-0x00656530	car_wash_message_handler	func	not ported	docs/CAREER_DAMAGE_CARRY.md:115		[D]		not a function entry in the master analysis; [D] `car_wash_message_handler` 0x656530 handles a message (vtable
+0x00656530	car_wash_message_handler	func	crates/grid-tools/src/career/state.rs wash_car	docs/CAREER_DAMAGE_CARRY.md:115		[D]		StateWashVehicle (Wash Car on a team car's page): not a function entry in the master analysis; [D] `car_wash_message_handler` 0x656530 handles a message (vtable
 0x006566AE		label	not ported	docs/DRIVING_ASSISTS_RESEARCH.md:45		[D]		inside 0x006565E0; when the options are applied and at race set-up (callers 57AD79, 6566AE, 65B897) [D]:
 0x00656760	end_season_step	func	crates/grid-tools/src/career/state.rs:546 grid-tools::career::state::end_season	docs/CAREER_RESEARCH.md:149		[V]		an ended season: advances the three offer slots, then archives the season (0x62CCA0)
 0x006569C0		func	not ported	docs/CAREER_RESEARCH.md:350				Buying** (0x6569C0): `vehicle.purchase_price` from the bank, only if it is affordable.

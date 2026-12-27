@@ -822,6 +822,20 @@ impl Career {
         true
     }
 
+    /// Whether the team may sell a car, to the dealer or on eBay: never its
+    /// last one (`can_sell_vehicle` 0x500910, 0x4D5530, popup
+    /// `cant_sell_last_vehicle`) [V; the least count, a config value, I].
+    pub fn can_sell(&self) -> bool {
+        self.cars.len() > 1
+    }
+
+    /// Wash Car (`wash_vehicle`, 0x4E26F0 → 0x656530) [V]: the distance since
+    /// the last wash back to 0. Dents and broken parts stay.
+    pub fn wash_car(&mut self, index: usize) -> Result<(), String> {
+        self.cars.get_mut(index).ok_or("no such car")?.carry.wash_m = 0.;
+        Ok(())
+    }
+
     /// Sells a car for its `sale_price` ("You will receive [VALUE]") [D].
     pub fn sell_car(&mut self, catalogue: &Catalogue, index: usize) -> Result<i64, String> {
         if index >= self.cars.len() {
@@ -1480,10 +1494,8 @@ pub fn apply_driver_offer(
         .map(|r| rules::flashback_bonus(catalogue, tier.rank_id, settings.star_level, r))
         .sum();
     if objective_met && finished > 0 {
-        let reputation = offer.objective_reputation_bonus;
-        let factor = rules::bonus_factor(catalogue, tier.rank_id, settings);
         payout.driver_offer_bonus = offer.objective_money_bonus;
-        payout.driver_offer_reputation = reputation + rules::reputation_bonus(reputation, factor);
+        payout.driver_offer_reputation = rules::offer_reputation(catalogue, offer, settings);
     }
     career.ensure_leaderboards(catalogue);
     career.add_reputation(catalogue, tier.region, payout.reputation());

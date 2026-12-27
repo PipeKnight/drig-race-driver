@@ -206,6 +206,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1939](log/F1939.md) | 2026-12-27 | Career pages in the original's order |
+| [F1938](log/F1938.md) | 2026-12-27 | Garage: wash a car, set the eBay sale |
 | [F1937](log/F1937.md) | 2026-12-27 | A hard start smokes as thickly as the original's |
 | [F1936](log/F1936.md) | 2026-12-27 | Online play for GRID: revival projects, how the original sent cars, ways for DRIG |
 | [F1935](log/F1935.md) | 2026-12-27 | Study of the downloadable packs (row 137) |
@@ -264,8 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1882](log/F1882.md) | 2026-12-26 | Replays show car lamps, sparks and scrapes |
 | [F1881](log/F1881.md) | 2026-12-26 | The original never blinds its drivers by smoke: row 583 closed |
 | [F1880](log/F1880.md) | 2026-12-26 | Spectators turn their heads to the player's car |
-| [F1879](log/F1879.md) | 2026-12-26 | The career's pages speak with the guide's voice |
-| [F1878](log/F1878.md) | 2026-12-26 | The benchmark tool no longer deadlocks with the game |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

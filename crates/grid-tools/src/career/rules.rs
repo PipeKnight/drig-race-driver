@@ -358,6 +358,15 @@ pub fn is_test_offer(offer: &DriverOffer) -> bool {
     matches!(offer.objective, OfferObjective::TimeTrial | OfferObjective::SpeedTest)
 }
 
+/// The reputation a driver offer pays when its objective is met:
+/// `objective_reputation_bonus` with the race options' factor on top
+/// (0x678BD0) [V recorded: 225 pays 203 at Normal].
+pub fn offer_reputation(catalogue: &Catalogue, offer: &DriverOffer, settings: &RaceSettings) -> i64 {
+    let base = offer.objective_reputation_bonus;
+    let rank = catalogue.tier(offer.tier_id).map_or(0, |t| t.rank_id);
+    base + reputation_bonus(base, bonus_factor(catalogue, rank, settings))
+}
+
 /// The appearance fee on a driver offer's page: `per_race_wage × races`
 /// (0x637980, 0x674CC2) [V]. It is paid per race finished.
 pub fn appearance_fee(offer: &DriverOffer) -> i64 {
