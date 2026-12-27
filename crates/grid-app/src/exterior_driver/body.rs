@@ -16,7 +16,7 @@ use bevy::{
     },
     prelude::*,
     render::render_resource::{
-        AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError,
+        AsBindGroup, ColorWrites, RenderPipelineDescriptor, SpecializedMeshPipelineError,
     },
     shader::ShaderRef,
 };
@@ -126,11 +126,17 @@ pub(crate) struct Head {
     pub falloff: Handle<Image>,
     /// `EdgePaleColour` and `EdgeDarkColour`.
     pub edges: [Vec4; 2],
+    /// `TEnvironmentMap`: the scene's static map, which 0x73B630 gives every
+    /// shader group of the pack.
+    pub cube: Option<Handle<Image>>,
+    /// `character_visor_rd4`: the same program, blended by the diffuse alpha.
+    pub glass: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Program {
     head: bool,
+    glass: bool,
 }
 
 #[derive(Asset, AsBindGroup, TypePath, Clone)]
@@ -160,12 +166,16 @@ pub(crate) struct Body {
     edges: [Vec4; 2],
     #[texture(111, visibility(fragment))]
     falloff: Handle<Image>,
+    /// Read by the head program alone.
+    #[texture(112, dimension = "cube", visibility(fragment))]
+    cube: Option<Handle<Image>>,
     head: bool,
+    glass: bool,
 }
 
 impl From<&Body> for Program {
     fn from(body: &Body) -> Self {
-        Self { head: body.head }
+        Self { head: body.head, glass: body.glass }
     }
 }
 
@@ -190,6 +200,12 @@ impl MaterialExtension for Body {
         if descriptor.vertex.shader == SHADER {
             if key.bind_group_data.head && let Some(fragment) = &mut descriptor.fragment {
                 fragment.shader_defs.push("GRID_CHARACTER_HEAD".into());
+            }
+            if key.bind_group_data.glass && let Some(fragment) = &mut descriptor.fragment {
+                // The image's alpha is not the glass's to change.
+                for target in fragment.targets.iter_mut().flatten() {
+                    target.write_mask = ColorWrites::COLOR;
+                }
             }
             let mut attributes = vec![
                 Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
@@ -286,10 +302,14 @@ pub(crate) fn prepare_character(
         image(&names[3])?,
     ];
     let program = head.is_some();
-    let Head { falloff, edges } = head.unwrap_or(Head { falloff: Handle::default(), edges: [Vec4::ZERO; 2] });
+    let Head { falloff, mut edges, cube, glass } = head.unwrap_or(Head {
+        falloff: Handle::default(), edges: [Vec4::ZERO; 2], cube: None, glass: false,
+    });
+    edges[0].w = f32::from(cube.is_some());
     Some(materials.add(Material {
         base: StandardMaterial {
             opaque_render_method: bevy::material::OpaqueRendererMethod::Forward,
+            alpha_mode: if glass { AlphaMode::Blend } else { AlphaMode::Opaque },
             ..default()
         },
         extension: Body {
@@ -302,7 +322,9 @@ pub(crate) fn prepare_character(
             shell_depth: crate::cockpit::ownership::SHELL_DEPTH,
             edges,
             falloff,
+            cube,
             head: program,
+            glass,
         },
     }))
 }
