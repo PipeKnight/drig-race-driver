@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1947](log/F1947.md) | 2026-12-27 | A roadside object's level of detail is worked out again only after the camera has moved far enough to change it |
 | [F1946](log/F1946.md) | 2026-12-27 | People stand in the light of lamps and headlights at night |
 | [F1945](log/F1945.md) | 2026-12-27 | Playable versions of 27 December, 6c7b2f479 and bb0f3b1a4 |
 | [F1944](log/F1944.md) | 2026-12-27 | Rivals held at a limit jump when it widens |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1890](log/F1890.md) | 2026-12-26 | The Progress section shows how DRIG's own Rust code grew |
 | [F1889](log/F1889.md) | 2026-12-26 | Settings that wait for the next race have an asterisk and one footnote |
 | [F1888](log/F1888.md) | 2026-12-26 | Codex and OpenCode leftovers saved, archived and removed |
-| [F1887](log/F1887.md) | 2026-12-26 | Sky inside the opaque pass on the desktop, OSD MSAA discarded at resolve |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

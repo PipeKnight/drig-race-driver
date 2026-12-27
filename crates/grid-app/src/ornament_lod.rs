@@ -386,6 +386,112 @@ pub struct Lods {
     warming: Option<bool>,
     /// The camera position of the last frame (cut detection).
     eye: Option<Vec3>,
+    reach: Reach,
+}
+
+/// How far the camera may move before an instance has to be measured again
+/// (row 758). An instance's distance changes by a bounded amount for each
+/// metre the camera moves, so one far from every distance at which its level
+/// changes keeps that level for a known stretch, whatever the direction.
+#[derive(Default)]
+struct Reach {
+    /// The length of the camera's path since the start.
+    travel: f64,
+    /// Per instance the path length up to which its level holds.
+    until: Vec<f64>,
+    /// The view's `k` and per type [`switches`] for it.
+    k: f32,
+    switches: Vec<Vec<f32>>,
+}
+
+/// An instance this close to a switch, metres, is measured in every frame:
+/// far more than the rounding of the distances.
+const REACH_MARGIN: f32 = 0.05;
+
+/// The distances at which a type's level can change in a view of `k`: the
+/// ends of its ranges and the middle of its overlaps ([`level`]), by the
+/// inverse of [`metric`].
+fn switches(kind: &Type, k: f32) -> Vec<f32> {
+    let far = kind.distances[2];
+    let ends = (0..kind.levels.max(1)).flat_map(|i| {
+        let [r0, r1, r2] = range(kind, i);
+        [r0, r1, r0 + 0.5 * r2]
+    });
+    // `v` = 1 only means inside the box or at it: no switch.
+    let distances = ends.filter(|&v| v != 1.).map(|v| {
+        let y = 1. - v;
+        far * (y * k / (1. + y * (k - 1.)))
+    });
+    distances.chain([far]).collect()
+}
+
+/// How far the camera may move from `eye` before the instance can reach a
+/// switch. Its distance is that of its centre less the box's half extents
+/// along the view direction. Within half the centre's distance `r` that
+/// direction turns by at most `2 / r` a metre.
+fn holds_for(instance: &Instance, switches: &[f32], eye: Vec3) -> f32 {
+    let r = ((instance.min + instance.max) * 0.5).distance(eye);
+    let half = (instance.max - instance.min).length() * 0.5;
+    let d = near_distance(instance.min, instance.max, eye);
+    let gap = switches.iter().map(|s| (d - s).abs()).fold(f32::INFINITY, |a, b| if a < b { a } else { b });
+    let far = (gap - REACH_MARGIN) / (1. + 2. * half / r);
+    // Not a number (a box at the camera, an empty type) holds for nothing.
+    if far > 0. { far.min(r * 0.5) } else { 0. }
+}
+
+impl Lods {
+    /// Each instance's level and fade for this frame's camera. `mode`
+    /// [`Skip::Off`] measures every instance; [`Skip::Check`] too, and counts
+    /// those that a skip would have left wrong. `changed` hears of each
+    /// change of a level. Returns the numbers of skipped and wrong ones.
+    fn follow(
+        &mut self,
+        (eye, k): (Vec3, f32),
+        (step, cut): (f32, bool),
+        mode: Skip,
+        mut changed: impl FnMut(&Instance, &Type, u8, u8),
+    ) -> (u64, u64) {
+        let reach = &mut self.reach;
+        reach.travel += self.eye.map_or(0., |last| f64::from(last.distance(eye)));
+        self.eye = Some(eye);
+        if reach.k != k || reach.until.len() != self.instances.len() {
+            reach.k = k;
+            reach.switches = self.types.iter().map(|kind| switches(kind, k)).collect();
+            reach.until.clear();
+        }
+        if cut {
+            reach.until.clear();
+        }
+        reach.until.resize(self.instances.len(), f64::NEG_INFINITY);
+        let (mut skipped, mut wrong) = (0, 0);
+        let instances = self.instances.iter().zip(&mut self.shown).zip(&mut self.fades).zip(&mut self.faded);
+        for ((((instance, shown), fade), faded), until) in instances.zip(&mut reach.until) {
+            let holds = reach.travel < *until;
+            if holds && mode == Skip::On {
+                *faded = false;
+                skipped += 1;
+                continue;
+            }
+            let kind = &self.types[instance.kind as usize];
+            let new = level(kind, metric(instance.min, instance.max, eye, k, kind.distances[2]));
+            if new != *shown {
+                changed(instance, kind, *shown, new);
+            }
+            let before = *fade;
+            fade.advance(new, step, cut);
+            *faded = *fade != before;
+            if holds {
+                skipped += 1;
+                wrong += u64::from(new != *shown || *faded);
+            }
+            *shown = new;
+            // A finished fade stays as it is while the level does.
+            if mode != Skip::Off && fade.t >= 1. {
+                *until = reach.travel + f64::from(holds_for(instance, &reach.switches[instance.kind as usize], eye));
+            }
+        }
+        (skipped, wrong)
+    }
 }
 
 pub(crate) const NONE: u8 = u8::MAX;
@@ -667,6 +773,7 @@ impl Lods {
             faded: vec![true; levels.instances.len()],
             warming: None,
             eye: None,
+            reach: Reach::default(),
             types: levels.types,
             instances: levels.instances,
             authored_count: levels.authored_count,
@@ -674,12 +781,17 @@ impl Lods {
     }
 }
 
+/// The distance to the near side of a box, along the direction to its centre.
+fn near_distance(min: Vec3, max: Vec3, eye: Vec3) -> f32 {
+    let dir = ((min + max) * 0.5 - eye).normalize_or_zero();
+    let near = Vec3::select(dir.cmpgt(Vec3::ZERO), min, max);
+    (near - eye).dot(dir)
+}
+
 /// `v` of an instance (0x965790): 1 inside the box, 0 at or beyond `far`.
 /// `k = tan(27.5 deg) / tan(fov/2)`.
 pub fn metric(min: Vec3, max: Vec3, eye: Vec3, k: f32, far: f32) -> f32 {
-    let dir = ((min + max) * 0.5 - eye).normalize_or_zero();
-    let near = Vec3::select(dir.cmpgt(Vec3::ZERO), min, max);
-    let d = (near - eye).dot(dir);
+    let d = near_distance(min, max, eye);
     if d <= 0. {
         1.
     } else if d >= far {
@@ -828,8 +940,8 @@ pub fn level(kind: &Type, v: f32) -> u8 {
 }
 
 /// `GRID_ORNAMENT_SKIP`: `0` writes every part each frame as before
-/// (F1587); `check` writes every part and counts the
-/// parts a skip would have left wrong.
+/// (F1587) and measures every instance; `check` does both and counts the
+/// parts and instances a skip would have left wrong.
 #[derive(Clone, Copy, PartialEq)]
 enum Skip {
     Off,
@@ -893,34 +1005,24 @@ pub(crate) fn select(
     let k = REFERENCE_HALF_FOV.tan() / (lens.fov * 0.5).tan();
     let lods = &mut *lods;
     let cut = lods.eye.is_none_or(|last| last.distance(eye) > CUT_METRES) || !fade_enabled();
-    lods.eye = Some(eye);
     let step = time.map_or(0., |t| t.delta_secs()) / FADE_SECONDS;
     *frame += 1;
     let trace = trace_enabled().then(|| projection.get_clip_from_view() * view.to_matrix().inverse());
     sections.start(sections_enabled());
-    let instances = lods.instances.iter().zip(&mut lods.shown).zip(&mut lods.fades).zip(&mut lods.faded);
-    for (((instance, shown), fade), faded) in instances {
-        let kind = &lods.types[instance.kind as usize];
-        let v = metric(instance.min, instance.max, eye, k, kind.distances[2]);
-        let new = level(kind, v);
+    let mode = skip_mode();
+    let (held, mut wrong) = lods.follow((eye, k), (step, cut), mode, |instance, kind, shown, new| {
         if let Some(clip_from_world) = trace
-            && new != *shown
             && *frame > 1
         {
-            trace_change(*frame, instance, kind, *shown, new, eye, lens.fov, clip_from_world);
+            trace_change(*frame, instance, kind, shown, new, eye, lens.fov, clip_from_world);
         }
-        *shown = new;
-        let before = *fade;
-        fade.advance(new, step, cut);
-        *faded = *fade != before;
-    }
+    });
     sections.mark(0);
     let caster = RenderLayers::layer(0);
     let shadow_only = crate::car_batch::shadow_layer();
     // Pipeline warm-up (behind a cover): every level is drawn and casts; the
     // warm-up owns the ranges meanwhile.
     let warming = warm.is_some_and(|w| w.showing_all());
-    let mode = skip_mode();
     let all = mode == Skip::Off || lods.warming != Some(warming);
     lods.warming = Some(warming);
     let removed: bevy::ecs::entity::EntityHashSet =
@@ -935,7 +1037,7 @@ pub(crate) fn select(
             && !removed.contains(&entity)
     };
     let faded = if lods.faded.contains(&true) { &lods.faded[..] } else { &[] };
-    let (mut quiet_parts, mut wrong) = (0, 0);
+    let mut quiet_parts = held;
     if mode == Skip::On && !all && parts_scanned() && changed_parts(&parts.p0(), faded, &removed, &mut changed, &mut todo) {
         let mut parts = parts.p1();
         for &entity in &*todo {
@@ -1196,6 +1298,66 @@ mod tests {
         assert_eq!(at(&scenery, 115.), 1);
         assert_eq!(at(&scenery, 305.), 1);
         assert_eq!(at(&scenery, 315.), 2);
+    }
+
+    /// 4,000 frames of a random drive among 300 instances of every kind of
+    /// type: skipping those whose level holds gives the levels, fades and
+    /// marks of measuring all, through cuts, turns of the zoom and stops.
+    #[test]
+    fn held_levels_equal_measured_ones() {
+        let mut state = 5u32;
+        let mut random = move |n: u32| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 8) % n
+        };
+        let types: Vec<Type> = (0..24)
+            .map(|i| {
+                let d0 = 5. + random(80) as f32;
+                let d1 = d0 + random(150) as f32;
+                Type {
+                    distances: [d0, d1, d1 + 1. + random(400) as f32],
+                    levels: (i % 4) as u8,
+                    scenery: i % 3 == 0,
+                    impostor: i % 5 == 0,
+                    route_probe_key: None,
+                    reflection_group: false,
+                }
+            })
+            .collect();
+        let instances: Vec<Instance> = (0..300)
+            .map(|_| {
+                let mut at = |spread: u32| random(spread) as f32 - spread as f32 / 2.;
+                let min = Vec3::new(at(1200), at(20), at(1200));
+                let size = Vec3::new(random(60) as f32, random(20) as f32, random(9) as f32);
+                Instance { kind: random(24), min, max: min + size, authored_id: None }
+            })
+            .collect();
+        let lods = || Lods::new(Levels { types: types.clone(), instances: instances.clone(), ..Default::default() });
+        let (mut all, mut held) = (lods(), lods());
+        let (mut eye, mut speed, mut k) = (Vec3::ZERO, Vec3::X, 1.);
+        let (mut skipped, mut changes) = (0, 0);
+        for frame in 0..4000 {
+            match random(200) {
+                0 => k = [1., 1.3, 0.8][random(3) as usize],
+                1..=20 => speed = Vec3::new(random(200) as f32 - 100., random(6) as f32 - 3., random(200) as f32 - 100.) / 70.,
+                21..=23 => speed = Vec3::ZERO,
+                _ => {}
+            }
+            if eye.length() > 700. {
+                speed = -eye.normalize();
+            }
+            let cut = random(500) == 0;
+            eye += if cut { Vec3::new(random(300) as f32, 0., random(300) as f32) } else { speed };
+            let time = (0.04, cut || frame == 0);
+            let (none, _) = all.follow((eye, k), time, Skip::Off, |_, _, _, _| changes += 1);
+            assert_eq!(none, 0);
+            skipped += held.follow((eye, k), time, Skip::On, |_, _, _, _| {}).0;
+            assert_eq!(all.shown, held.shown, "frame {frame}");
+            assert_eq!(all.fades, held.fades, "frame {frame}");
+            assert_eq!(all.faded, held.faded, "frame {frame}");
+        }
+        assert!(changes > 1000, "{changes}");
+        assert!(skipped > 4000 * 300 * 7 / 10, "{skipped}");
     }
 
     #[test]

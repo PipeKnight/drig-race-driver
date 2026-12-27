@@ -6985,6 +6985,9 @@ of the current build (`names-*.txt` regenerated at d7476643a):
   part's `OrnamentLevel`, `Visibility`, `RenderLayers` or `VisibilityRange`.
   `GRID_ORNAMENT_SKIP=0` writes every part as before; `check` writes every part and prints
   `ornament_skip_check frames= quiet_parts= wrong=`, the parts a skip would have left wrong.
+- An instance keeps its level until the camera has moved as far as the nearest distance at which
+  the level could change ([F1947](../log/F1947.md), `Reach`); `GRID_ORNAMENT_SKIP=0` measures each one in
+  every frame, `check` counts any that a skip would have left wrong. 35-47 % fewer instructions in `select`.
 - Identity: `a_quiet_part_follows_changes_from_other_systems`; in game, `wrong=0` over 32.8M
   quiet parts (Milan) and 50.9M (Le Mans).
 
