@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1960](F1960.md) | 2026-12-27 | Memory in a long race levels off after ten minutes; names of shadow passes are freed |
 | [F1959](F1959.md) | 2026-12-27 | Garage people no longer jump between two clips |
 | [F1958](F1958.md) | 2026-12-27 | Rivals reach the San Francisco walls as often as in the original and lose less speed there |
 | [F1957](F1957.md) | 2026-12-27 | The recorded San Francisco races had four car models, not twelve Skylines |

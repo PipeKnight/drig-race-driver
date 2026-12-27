@@ -221,6 +221,12 @@ remaining gap at the eight-write cap. The direct path owns the complete CPU data
 and still needs a full upload after allocation. Run the range tests and the ignored
 Metal readback in `crates/grid-app/tests/metal_upload_ranges.rs` after changes.
 
+### Names of render pass spans (row 791)
+
+In `bevy_render/src/diagnostic/mod.rs`, `PassSpanGuard::end` frees the span's name before it forgets the
+guard. Upstream (0.19.1, and its main branch on 27 December 2026) leaks every name that is not a constant.
+Test: `crates/grid-app/tests/pass_name.rs`.
+
 ## wgpu-core 29.0.4
 
 - Upstream: crates.io `wgpu-core` 29.0.4, crate sha256

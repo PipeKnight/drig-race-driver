@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1960](log/F1960.md) | 2026-12-27 | Memory in a long race levels off after ten minutes; names of shadow passes are freed |
 | [F1959](log/F1959.md) | 2026-12-27 | Garage people no longer jump between two clips |
 | [F1958](log/F1958.md) | 2026-12-27 | Rivals reach the San Francisco walls as often as in the original and lose less speed there |
 | [F1957](log/F1957.md) | 2026-12-27 | The recorded San Francisco races had four car models, not twelve Skylines |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1903](log/F1903.md) | 2026-12-26 | Extra damage sounds: parts scrape, tyres burst without the clang |
 | [F1902](log/F1902.md) | 2026-12-26 | Loose pieces search their contacts with a tenth less work |
 | [F1901](log/F1901.md) | 2026-12-26 | RecompLauncher: all four Launcher Support rows |
-| [F1900](log/F1900.md) | 2026-12-26 | Career: easier until the team is founded, an engineer who remembers |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
