@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1930](log/F1930.md) | 2026-12-27 | Inventory of cut and unused content (row 138) |
 | [F1929](log/F1929.md) | 2026-12-27 | Camera and sun lists skip hidden objects by whole columns, and replay frames copy only the moved dent nodes |
 | [F1928](log/F1928.md) | 2026-12-27 | San Francisco tyre walls: same data, but a clipped corner stops the original's car |
 | [F1927](log/F1927.md) | 2026-12-27 | Hits that write rivals off in the original leave the port's wheels almost whole |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1873](log/F1873.md) | 2026-12-26 | Issue 102: one shared sun-shadow fetch on the road costs more in the Mali model |
 | [F1872](log/F1872.md) | 2026-12-26 | Drift boards and the wreck page stand as in the original, with its pause effect behind the results |
 | [F1871](log/F1871.md) | 2026-12-26 | A dragging bumper no longer knocks, and failing parts are heard |
-| [F1870](log/F1870.md) | 2026-12-26 | The radiator's steam is a faint haze by day, as in the original |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

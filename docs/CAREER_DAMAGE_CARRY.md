@@ -141,8 +141,12 @@ the retail executable's; no decompiled text is quoted.
   from 0x57FBF0, entry `+0x40` of vtable 0xCDA700. That vtable is built at
   0x57FB5C/0x57FB72 (outside a function), in 0x5A6A10 and in 0x5ABA00;
   0x5ABA00 is registered as a factory in the map at 0xE5BC88 by 0x5B37E0.
-- [I] The screen that sends it is not identified. It may belong to the cut
-  repair mechanic (row 138). Not ported.
+- [O] The screen is part of the finished game: the pages `view_vehicle_buttons`
+  and `view_vehicle_buttons_nosale` of the player's own cars have a Wash pill
+  (`system/states.bin`), which leads through `wash_vehicle_confirm` to
+  `wash_vehicle`, a `StateWashVehicle` (`system/flow.bin`). [I] That state sends
+  the message; it does not belong to the cut repair mechanic
+  ([CUT_CONTENT.md](CUT_CONTENT.md) 4.4). Not ported.
 
 ## The port
 
@@ -187,7 +191,7 @@ the retail executable's; no decompiled text is quoted.
   - The damage and detachment model is unchanged: the restore only sets
     node positions, node health and the fourth float, as the original.
 - Not ported:
-  - the wash (sender unidentified), so carried dirt saturates at the car's
+  - the wash (a pill on the page of an owned car), so carried dirt saturates at the car's
     maximum after 100 miles;
   - the scratch and dent scalars (no visible consumer);
   - the snapshot callers and follow-up calls listed above (rows 314-316).

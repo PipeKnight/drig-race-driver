@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1930](F1930.md) | 2026-12-27 | Inventory of cut and unused content (row 138) |
 | [F1929](F1929.md) | 2026-12-27 | Camera and sun lists skip hidden objects by whole columns, and replay frames copy only the moved dent nodes |
 | [F1928](F1928.md) | 2026-12-27 | San Francisco tyre walls: same data, but a clipped corner stops the original's car |
 | [F1927](F1927.md) | 2026-12-27 | Hits that write rivals off in the original leave the port's wheels almost whole |
