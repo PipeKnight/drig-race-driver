@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1962](F1962.md) | 2026-12-27 | The crowd pass timed on the owner's graphics card |
 | [F1961](F1961.md) | 2026-12-27 | My Team and the rankings stand in the garage as the original's |
 | [F1960](F1960.md) | 2026-12-27 | Memory in a long race levels off after ten minutes; names of shadow passes are freed |
 | [F1959](F1959.md) | 2026-12-27 | Garage people no longer jump between two clips |

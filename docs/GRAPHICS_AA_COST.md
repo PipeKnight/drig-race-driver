@@ -654,6 +654,21 @@ is the crowd pass with the lamp passes:
 | Demolition derby | 9.7 (9.4-10.1) | 7.2 (7.1-7.4) | 2 |
 | Shibuya | 10.7 (10.4-10.9) | 9.6 (8.7-10.5) | 2 |
 
+On the owner's PC (RTX 4070, driver 621.47, no other load, 1,400 ticks a run, two runs of each in
+the order old, new, new, old; 2560x1440 Enhanced SMAA, native, no vsync), the commit before against
+the commit with the new order. Mean of the driving windows, GPU ranges of old and new never overlap:
+
+| Track | GPU ms before | after | `g_transp` before | after | fps before | after |
+|---|---|---|---|---|---|---|
+| Milan | 10.32 | 7.82 | 6.02 | 3.53 | 85.8 | 88.4 |
+| Demolition derby | 9.59 | 7.27 | 5.57 | 3.23 | 96.3 | 111.7 |
+| Shibuya | 8.34 | 6.38 | 4.78 | 2.84 | 94.4 | 97.9 |
+
+The render thread needs 8-10 ms a frame there, so it sets the frame rate and little of the GPU
+time shows in fps; Milan's fps ranges overlap (82.7-88.9 before, 84.2-92.5 after). This answers
+row 654 as well: with spectators on both sides of the road the pixels are marked one by one, so a
+rectangle for each side is no longer needed.
+
 `GRID_CROWD_DEPTH=ab` runs the depth step in every other frame of one race, which cancels the
 load. Depth and colour draw together, without and with it: Milan 3.74 -> 3.15 ms, derby
 2.37 -> 1.90 ms, Shibuya 3.72 -> 3.37 ms; the render thread spends up to 0.2 ms more on encoding.
