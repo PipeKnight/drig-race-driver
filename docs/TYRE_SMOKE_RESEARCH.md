@@ -180,15 +180,23 @@ emitter frac (+0x224) = clamp(frac + spdT, 0, 1);  emitter inherit velocity = bo
   multiplies the particle alpha [V: `0x8A9CC0` writes `particle+0x6C · age alpha` into lane 3
   of the colour]. The rate and the alpha both grow with s − lo, so the density of the cloud
   grows with its square.
-- System time is reset to 0 whenever a non-drift emitter's live rate is below 0.001
-  (`0x65A3DA`).
+- System time is reset to 0 whenever a non-drift emitter that already exists has a live rate below
+  0.001 (`0x65A3DA`), except under a wheel without contact: there the rates are set to 0 and the
+  time runs on (`0x65A240`, `0x65A3FD`). A held system at rest therefore has the emitters whose
+  birth starts first and waits with the others.
+- Checked against the recorded San Francisco race: the first smoke of two rivals shows the three
+  emitters of `K_AI_Tarmac` 0, 1 and 3 frames apart (births at 0, 0.1 and 0.2 s), so the clock of a
+  car on the grid stands at 0.
 - **downforce** (`special downforce`, material+0x220) is never read in this chain; fadetime
   is reachable only on a path whose guard fields are always 0 [V].
 
 ### 3.3 Budget and distance [V]
 
-- `budget = 1 − min(|generated|/maxParticlePeak, 1)` from the particle manager's counters
-  (+0x398/+0x39C); a rising budget moves half-way per frame, a falling one applies at once.
+- `budget = 1 − min(|change|/maxParticlePeak, 1)`; the change is the number of living particles
+  after the last update (+0x398) minus the number after the one before (+0x39C). The manager's
+  update copies the length of its particle list there after every step (`0x8AEC91..0x8AECB0`), so
+  births that deaths make up for cost nothing. A rising budget moves half-way per frame, a falling
+  one applies at once.
 - Effective ignore distance = ignoreDist·budget (cars farther from the camera have their
   effects stopped, `0x6298D0`); effective reduction distance = reductionDist·budget.
 

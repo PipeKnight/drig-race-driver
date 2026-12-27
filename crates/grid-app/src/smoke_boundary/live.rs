@@ -681,6 +681,10 @@ fn barrier(
         .values()
         .filter(|i| snapshot.groups.contains(&i.main_entity()))
         .collect();
+    if selected.is_empty() && snapshot.sprites == 0 {
+        // Nobody smokes: the groups are hidden and there is nothing to order.
+        return;
+    }
     if selected.len() != GROUPS
         || snapshot.groups.iter().any(|group| {
             selected

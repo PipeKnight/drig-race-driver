@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1922](F1922.md) | 2026-12-27 | Smoke counts living particles and hides while nobody smokes |
 | [F1921](F1921.md) | 2026-12-27 | Career money in the player's currency: dollars show twice the stored amount |
 | [F1920](F1920.md) | 2026-12-27 | Phone night of 27 December: no single change causes the freezes, the road saves half a millisecond |
 | [F1919](F1919.md) | 2026-12-27 | Sky fix confirmed on six tracks; road registers and lamp passes closed |

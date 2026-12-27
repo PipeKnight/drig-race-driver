@@ -142,6 +142,8 @@ pub(crate) struct TyreSmoke {
     /// Groups whose mesh already draws nothing: an empty group leaves it
     /// untouched instead of rewriting it every frame (F392).
     hidden: Vec<bool>,
+    /// Whether the groups' entities are visible, all or none (`groups_shown`).
+    shown: bool,
     /// Camera position of the last drawn frame (distance level of detail).
     eye: [f32; 3],
     /// Sprites drawn in the last frame.
@@ -311,6 +313,7 @@ pub(crate) fn install(
                 entities: Vec::new(),
                 quads: Vec::new(),
                 hidden: Vec::new(),
+                shown: true,
                 eye: [0.; 3],
                 drawn: 0,
                 light,
@@ -325,7 +328,11 @@ pub(crate) fn install(
             .add_systems(FixedUpdate, tick.after(super::drive_tick));
             match mode {
                 SmokeOrder::Groups => {
-                    app.add_systems(PostUpdate, draw.after(TransformSystems::Propagate));
+                    app.add_systems(
+                        PostUpdate,
+                        draw.after(TransformSystems::Propagate)
+                            .before(VisibilitySystems::VisibilityPropagate),
+                    );
                 }
                 SmokeOrder::Sprites => {
                     app.add_systems(
@@ -501,8 +508,20 @@ pub(crate) fn tick(
     }
 }
 
+/// Drawn frames for which the groups stay visible without a sprite, so that
+/// their pipelines build behind the loading cover (smoke_reduced::queue).
+const WARM_FRAMES: u64 = 600;
+
+/// The groups are drawn all or none: the ordered pass (smoke_boundary/live.rs)
+/// takes them together. While nobody smokes they cost the render world a
+/// marked, reduced and composed pass of nothing.
+fn groups_shown(sprites: usize, frames: u64) -> bool {
+    sprites > 0 || frames < WARM_FRAMES
+}
+
 fn draw(
     mut state: ResMut<TyreSmoke>,
+    mut visibility: Query<&mut Visibility>,
     camera: Single<&GlobalTransform, With<crate::ViewerCamera>>,
     mut meshes: ResMut<Assets<Mesh>>,
     stream: Res<MeshStream>,
@@ -548,6 +567,15 @@ fn draw(
         let corners = quads.iter().flat_map(|q| q.positions.map(Vec3::from_array));
         let centre = Aabb::enclosing(corners).map_or(Vec3::ZERO, |aabb| aabb.center.into());
         stream.sort_centre(state.entities[k], centre);
+    }
+    let shown = groups_shown(total, state.frames);
+    if shown != state.shown {
+        state.shown = shown;
+        for &entity in &state.entities {
+            if let Ok(mut visibility) = visibility.get_mut(entity) {
+                *visibility = if shown { Visibility::Inherited } else { Visibility::Hidden };
+            }
+        }
     }
     state.drawn = total;
     state.frames += 1;
@@ -791,6 +819,13 @@ mod sprite_pool_tests {
     fn set(app: &mut App, values: Vec<(usize, Quad)>) {
         app.world_mut().resource_mut::<Frame>().0 = values;
         app.update();
+    }
+
+    #[test]
+    fn groups_without_a_sprite_hide_only_after_the_warm_up() {
+        assert!(groups_shown(0, 0) && groups_shown(0, WARM_FRAMES - 1));
+        assert!(!groups_shown(0, WARM_FRAMES));
+        assert!(groups_shown(1, 0) && groups_shown(1, WARM_FRAMES));
     }
 
     #[test]
@@ -1148,6 +1183,7 @@ mod sprite_visibility_reset_regression {
                     entities: vec![],
                     quads: vec![],
                     hidden: vec![],
+                    shown: true,
                     eye: [0.; 3],
                     drawn: 0,
                     light: Default::default(),
