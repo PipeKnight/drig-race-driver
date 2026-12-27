@@ -16,7 +16,7 @@ This file is the working plan. Details stay where they were measured: GPU in [AN
 
 ## 2. Measured runs
 
-Common to all: DRIG `919b7033756f` plus local changes, Donington, 12 Lacetti, autopilot, 1067×480, 60 Hz, sound off, 130 s. Folder names are under `local/android-bench/` on the development PC.
+Common to all: DRIG `919b7033756f` plus local changes, Donington, 12 Lacetti, autopilot, 1067×480, 60 Hz, sound off, 130 s. Folder names are under `local/android-bench/` on the development PC; since 27 December 2026 they are in the HSE cloud, `R:/HSE/Projects/grid/evidence/2026/2026-12-27-android-notes/android-part*.zip`.
 
 Series `s1`, 22 December, order L F N P P N F L L F N P. Each cell lists the three runs in that order. "Over 33.3" is the time the slowest of the three workers must lose for 30 FPS.
 
