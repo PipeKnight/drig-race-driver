@@ -1,7 +1,9 @@
 //! Front-end glyph instancing (docs/RACE_HUD.md §6.6): a front-end package
 //! defines each glyph once, as the subtree of a node `<glyph>_root`, and
 //! places it with instance nodes `kind/glyph=instance` (`screen/`, `gadget/`,
-//! `object/`, `component/`, `kitpart/`) that have no children of their own.
+//! `object/`, `component/`, `kitpart/`). An instance may have children of its
+//! own beside the glyph: the texts on a plate, the cases on a slate. In the two
+//! front-end databases 8 instances do, and none repeats a node of its glyph [D].
 //! Drawing a screen therefore walks its tree and, at every instance, grafts
 //! the glyph's definition below the instance's transform, recursively. A
 //! definition is looked up in the instancing package first, then in the other
@@ -104,7 +106,7 @@ impl Walker<'_, '_> {
         for &c in &children[scene][node] {
             self.walk(scene, c, &world, Some(me));
         }
-        if !children[scene][node].is_empty() || self.stack.len() > MAX_DEPTH {
+        if self.stack.len() > MAX_DEPTH {
             return;
         }
         let Some(glyph) = instance_glyph(&self.scenes[scene].nodes[node].id) else {
@@ -158,6 +160,20 @@ mod tests {
         assert_eq!(instance_glyph("null=table"), None);
         assert_eq!(instance_glyph("leaderboards_root"), None);
         assert_eq!(instance_glyph("/x=y"), None);
+    }
+
+    #[test]
+    fn an_instance_keeps_its_own_children_beside_its_glyph() {
+        let front = scene(&[
+            ("plate_root", None, 0.),
+            ("null=face", Some(0), 1.),
+            ("offers_root", None, 0.),
+            ("component/plate=pill", Some(2), 10.),
+            ("text=header", Some(3), 2.),
+        ]);
+        let placed = expand(&[&front], 0, 2);
+        let drawn: Vec<(&str, f32)> = placed.iter().map(|p| (front.nodes[p.node].id.as_str(), p.world[12])).collect();
+        assert_eq!(drawn, [("offers_root", 0.), ("component/plate=pill", 10.), ("text=header", 12.), ("null=face", 11.)]);
     }
 
     #[test]

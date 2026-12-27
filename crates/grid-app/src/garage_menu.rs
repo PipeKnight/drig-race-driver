@@ -805,12 +805,21 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
         .chain(rankings.iter().flat_map(|_| rankings::flags(&bundle)))
         .collect();
     let mut images = HashMap::new();
-    for tex in texture::read_named(&bundle, &texture_names)? {
-        let (dds, _) = tex.validated_dds();
-        let sampler = osd_scene::sampler(texture::wrap(&bundle, tex.id)?);
-        let image =
-            crate::texture_upload::image_linear_ui(&dds, sampler, RenderAssetUsages::RENDER_WORLD)?;
-        images.insert(String::from_utf8_lossy(tex.id).into_owned(), image);
+    let mut take = |bundle: &pssg::Tree<'_>, names: &[&[u8]]| -> MenuResult<()> {
+        for tex in texture::read_named(bundle, names)? {
+            let (dds, _) = tex.validated_dds();
+            let sampler = osd_scene::sampler(texture::wrap(bundle, tex.id)?);
+            let image =
+                crate::texture_upload::image_linear_ui(&dds, sampler, RenderAssetUsages::RENDER_WORLD)?;
+            images.insert(String::from_utf8_lossy(tex.id).into_owned(), image);
+        }
+        Ok(())
+    };
+    take(&bundle, &texture_names)?;
+    if pages.is_some() {
+        let bytes = read(pages::PICTURES)?;
+        let tree = pssg::read_tree(&bytes)?;
+        take(&tree, &pages::pictures(&tree))?;
     }
     let cube_bytes = read(&format!("frontend/b_{room_name}.pssg"))?;
     let cube_tree = pssg::read_tree(&cube_bytes)?;
@@ -1576,7 +1585,10 @@ mod tests {
             assert!(prepared.rankings.is_some());
             let depth = prepared.rankings.as_ref().and_then(rankings::Art::plate_depth);
             assert!(depth.is_some_and(|z| z.abs() < 0.2), "the rows rest on their default frame: {depth:?}");
-            assert!(prepared.pages.is_some());
+            let boards = prepared.pages.as_ref().map(pages::Art::boards);
+            assert_eq!(boards, Some([(1, 1); 3]), "each offer has a plate and a car's picture");
+            let cars = prepared.images.keys().filter(|name| name.starts_with(pages::OFFER_CARS)).count();
+            assert!(cars > 40, "{cars} pictures of offered cars");
             assert_eq!(links(team), ["team_name", "team_branding", "team_mates", "sponsors", "tleaderboard", "dleaderboard"]);
             assert_eq!(links(options), ["manageprofile", "driving", "osd", "graphicspc", "sound", PC_SETTINGS]);
             assert_eq!(links(driving), ["driveraids", "controllersetup"]);

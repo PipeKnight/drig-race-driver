@@ -226,7 +226,8 @@ impl DriverAids {
                 .enumerate()
                 .map(|(i, (aid, id, _))| (l(id), aid.value(&self.values, labels), true, i == self.row))
                 .collect(),
-            prompts: change_prompts(labels, l("default_buttontext_undo")),
+            // The original's strip has no hint for changing a value.
+            prompts: change_prompts(labels, l("default_buttontext_undo")).split_off(1),
             ..View::default()
         }
     }

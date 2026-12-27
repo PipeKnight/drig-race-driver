@@ -1,5 +1,5 @@
 // The original's front-end materials fe3d_generic, fe3d_genericGD,
-// fe3d_genericGPD, fe3d_genericGMPD, fe3d_genericI and fe3d_ramp, ported from the original vertex and fragment
+// fe3d_genericGPD, fe3d_genericGMPD, fe3d_genericI, fe3d_genericIGMD and fe3d_ramp, ported from the original vertex and fragment
 // programs of shaderpack.pssg (docs/RACE_HUD.md §6.7). The arithmetic runs
 // on raw (gamma-space) texture values as the original's does; the result is
 // converted for the sRGB target at the end.
@@ -8,7 +8,7 @@
 struct Material {
     // DiffuseColour, Alpha
     colour: vec4<f32>,
-    // GlowAmount, family (0 generic, 1 GD, 2 GPD, 3 I, 4 GMPD, 5 ramp), Emmisive, SpecularLevel
+    // GlowAmount, family (0 generic, 1 GD, 2 GPD, 3 I, 4 GMPD, 5 ramp, 6 IGMD), Emmisive, SpecularLevel
     a: vec4<f32>,
     // FresnelMin, FresnelMax, FresnelPower, SpecularPow
     b: vec4<f32>,
@@ -188,13 +188,23 @@ fn fragment(i: Out) -> @location(0) vec4<f32> {
         tint = mix(vec3(1.0), p.rgb, gdp.z * m.d.x);
     }
     specular = specular * pattern_spec * (1.0 - dirt_amount * m.c.y);
+    var alpha = colour.a;
+    // IGMD: the picture tints the colour, and the glow is as strong as the
+    // tinted colour's three parts together [D].
+    var glowing = 1.0;
+    if family == 6u {
+        let picture = textureSample(diffuse, diffuse_sampler, i.uv);
+        tint = picture.rgb;
+        alpha *= picture.a;
+        glowing = dot(tint * colour.rgb, vec3(1.0));
+    }
     let base = mix(tint * colour.rgb, d.rgb, dirt_amount * m.c.y);
     let result = base * lit + specular;
     // Glow: the colour falling off from the node's bounds centre (GMPD: along
     // the per-vertex TEXCOORD1 vector).
     let g = 1.0 - saturate(dot(i.bounds, i.bounds) * 0.33);
-    let glow = g * colour.rgb * (1.0 - dirt_amount * m.c.z) * gdp.x + specular * 0.25;
+    let glow = g * glowing * colour.rgb * (1.0 - dirt_amount * m.c.z) * gdp.x + specular * 0.25;
     // The original's programs end in `mad_sat`: cut at 1 before the merge [D].
     let rgb = saturate(mix(result, glow, m.a.x));
-    return vec4(srgb_to_linear(graded(rgb)), saturate(colour.a));
+    return vec4(srgb_to_linear(graded(rgb)), saturate(alpha));
 }

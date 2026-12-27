@@ -17,7 +17,7 @@ Since F771 the screen follows the original's GRID World page tree (`states.xml`/
 | a region | `podium_choose_event_*` | its open events, sorted by tier `order_index`, then event `order_index`: "tier: event (n races, first $)" | Race Events |
 | event details | `career_podium_event_details` (Race Info tab) | Select Car; the info shows region, tier, prize for first, reputation pot, each race (route, laps) and the cars | the region |
 | Select Car | `event_vehicle_select`, `buy_vehicle_buttons` | each event car the team owns (starts the event with it), Buy New for each purchasable car it does not own, Buy On eBay | event details |
-| Driver Offers | `driver_offers_select` | the offers the port can run, with their car | GRID World; the main menu until the team exists |
+| Driver Offers | `driver_offers_select` | the offers the port can run, with their car; the original's glyph `driver_offers` with its boards (`garage_menu_pages.rs`, F1974) | GRID World; the main menu until the team exists |
 | offer details | `driver_offers_details` | Accept the offer; the info shows team, car, track and objective | Driver Offers |
 | My Team | `team_management` | Team Mate, Sponsors, Change Name, Branding, Team Rankings, Driver Rankings (own team only) | GRID World |
 | Team Mate, Sponsors | team mate search, sponsor designer | as before (F466); Sponsors: eight slots, a slot's Replace / Remove / Swap (F808) | My Team |

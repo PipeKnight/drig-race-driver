@@ -1594,7 +1594,7 @@ fn time_text(row: &Row, l: &dyn Fn(&'static str) -> String) -> String {
 }
 
 /// Ordinal for the stats screen: 1st, 2nd, 3rd, 4th… (`ordinalsuffix_*l`).
-fn ordinal(n: usize, l: &dyn Fn(&'static str) -> String) -> String {
+pub(crate) fn ordinal(n: usize, l: &dyn Fn(&'static str) -> String) -> String {
     let suffix = match (n % 10, n % 100) {
         (1, x) if x != 11 => "ordinalsuffix_1l",
         (2, x) if x != 12 => "ordinalsuffix_2l",
