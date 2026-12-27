@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1953](F1953.md) | 2026-12-27 | Owner decisions of 27 December: online, V8 cars, same result everywhere |
 | [F1952](F1952.md) | 2026-12-27 | Cold driving and phone recordings and the last D: files archived |
 | [F1951](F1951.md) | 2026-12-27 | Type2 grade bind groups kept between frames; mesh sample phases keep their maps |
 | [F1950](F1950.md) | 2026-12-27 | A career head-to-head ends in its own scene |
