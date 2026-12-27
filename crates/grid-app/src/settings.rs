@@ -459,6 +459,14 @@ impl DiagnosticsSlot {
 }
 static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 static MODS_DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+static EXTRA_CONTENT: OnceLock<bool> = OnceLock::new();
+
+/// Whether this run offers content that the original does not
+/// (`[game] extra_content`, grid_tools::extra_content). The first settings of
+/// the run decide, so that its menus and races see the same cars.
+pub fn extra_content() -> bool {
+    EXTRA_CONTENT.get().copied().unwrap_or(false)
+}
 
 /// The mods folder of this run (`[game] mods`, docs/MODS.md): `<data dir>/mods`
 /// unless set; None when `off`.
@@ -632,6 +640,9 @@ pub struct Settings {
     /// `[game] mods`: the player's mods folder (docs/MODS.md). None: `<data dir>/mods`;
     /// an empty path: `off`. A relative path is relative to the data dir.
     pub mods: Option<PathBuf>,
+    /// `[game] extra_content = on|off`: cars and tracks that the original's
+    /// game mode does not offer (docs/DLC_PACKS.md). None: off.
+    pub extra_content: Option<bool>,
     pub route: Option<String>,
     /// `[game] subroute`: a point-to-point route's direction, 0 (the
     /// `forwards` progress route) or 1 (`reverse`; docs/TOUGE.md).
@@ -995,6 +1006,13 @@ impl Settings {
                         "off" => Some(PathBuf::new()),
                         dir_value => Some(data_dir.join(dir_value)),
                     }
+                }
+                ("game", "extra_content") => {
+                    self.extra_content = Some(match value {
+                        "on" => true,
+                        "off" => false,
+                        _ => return Err("[game] extra_content must be on or off".into()),
+                    })
                 }
                 ("game", "route") => self.route = Some(value.into()),
                 ("game", "subroute") => {
@@ -1809,7 +1827,8 @@ pub fn save_input(path: &Path, input: &crate::input::Settings) -> Result<(), Str
 /// Saves the pause menu's options in the settings file `path`
 /// (`<data dir>/settings.ini`), as the original autosaves its profile when
 /// a settings screen is left (`*_st_*_autosave`, docs/PAUSE_MENU.md):
-/// `[sound] effects / speech / music / speakers / hrtf / extra_damage` (`speakers` only when not `auto`), `[osd] lap_timer / position / minimap / dials /
+/// `[sound] effects / speech / music / speakers / hrtf / extra_damage` (`speakers` only when not `auto`),
+/// `[game] extra_content` (only when on), `[osd] lap_timer / position / minimap / dials /
 /// speed_units` and, with `tunes`, the `[input]` dead zones and saturations.
 pub fn save_options(path: &Path, o: &crate::pause_menu::Options, tunes: bool) -> Result<(), String> {
     let old = match grid_formats::game_fs::read_to_string(path) {
@@ -1849,6 +1868,8 @@ pub fn save_options(path: &Path, o: &crate::pause_menu::Options, tunes: bool) ->
             ("speed_units", Some(if o.mph { "mph" } else { "kph" }.into())),
         ],
     );
+    // Off is the game as it is, and needs no line.
+    new = with_keys(&new, "game", &[("extra_content", o.extra_content.then(|| "on".to_owned()))]);
     if tunes {
         let items: Vec<String> = TUNE_KEYS
             .iter()
@@ -2028,6 +2049,7 @@ pub fn load_race(args: &[String]) -> Result<Settings, Box<dyn std::error::Error>
 fn install_paths(args: &[String], settings: &Settings) {
     let _ = DATA_DIR.set(data_dir_flag(args));
     let _ = MODS_DIR.set(settings.mods.clone());
+    let _ = EXTRA_CONTENT.set(settings.extra_content.unwrap_or(false));
     crate::achievements::launcher::start(data_dir());
 }
 
@@ -2630,6 +2652,7 @@ display_mode_hz = 30
             mph: true,
             hrtf: true,
             extra_damage: false,
+            extra_content: true,
             speakers: crate::voice_out::Speakers::Mono,
             hud: crate::hud_layout::HudLayout { scale: 70, margin_x: Margin::Percent(4), ..Default::default() },
             ..Default::default()
@@ -2655,6 +2678,12 @@ display_mode_hz = 30
         assert_eq!((back.effects, back.speech, back.music), (40, 30, 0));
         assert_eq!((s.sound_hrtf, back.hrtf), (Some(true), true));
         assert_eq!((s.sound_extra_damage, back.extra_damage), (Some(false), false));
+        assert_eq!((s.extra_content, back.extra_content), (Some(true), true));
+        // Off, its line goes away.
+        let off = crate::pause_menu::Options { extra_content: false, ..o };
+        save_options(&file, &off, false).unwrap();
+        assert!(!grid_formats::game_fs::read_to_string(&file).unwrap().contains("extra_content"));
+        std::fs::write(&file, &text).unwrap();
         assert_eq!((s.sound_speakers.as_deref(), back.speakers), (Some("mono"), crate::voice_out::Speakers::Mono));
         // Linearity belongs to the Advanced screen: still the default.
         assert_eq!(back.linearity, 70);

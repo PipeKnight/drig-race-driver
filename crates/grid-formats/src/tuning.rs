@@ -15,15 +15,14 @@ impl<'a> Row<'a> {
     /// The row as the original tokenizer 0x00991240 stages it for the positional
     /// decoders: exactly 360 cells. The tokenizer clears every cell before it reads
     /// the file, so cells that a short row never reaches stay empty (decoded like any
-    /// empty cell). A trailing comma after cell 359 writes no text and is dropped.
-    /// A longer row would overrun into the next row's cells; it is refused.
+    /// empty cell). A longer row overruns into the next row's cells, which no decoder
+    /// reads in the one-row car files. The cars of the downloadable packs have 20 such
+    /// cells, all empty or zero; those are dropped, any other text there is refused.
     pub fn staged(&self) -> Result<Row<'a>> {
         let mut fields = self.fields.clone();
-        if fields.len() == STAGED_CELLS + 1 && fields[STAGED_CELLS].is_empty() {
-            fields.pop();
-        }
-        if fields.len() > STAGED_CELLS {
-            return fail(STAGED_CELLS, "tuning row exceeds 360 staged cells");
+        let empty = |f: &&str| f.is_empty() || f.parse::<f64>().is_ok_and(|v| v == 0.);
+        if let Some(at) = fields.iter().skip(STAGED_CELLS).position(|f| !empty(f)) {
+            return fail(STAGED_CELLS + at, "tuning row exceeds 360 staged cells");
         }
         fields.resize(STAGED_CELLS, "");
         Ok(Row { fields })
@@ -100,7 +99,7 @@ mod tests {
         assert!(t.rows[0].number(5).is_err());
     }
     #[test]
-    fn staged_rows_pad_short_rows_drop_the_final_comma_and_refuse_overruns() {
+    fn staged_rows_pad_short_rows_drop_empty_surplus_cells_and_refuse_others() {
         let short = Row {
             fields: vec!["car", "car", "Standard"],
         };
@@ -116,8 +115,10 @@ mod tests {
         full[STAGED_CELLS] = "2";
         assert!(Row { fields: full.clone() }.staged().is_err());
         full[STAGED_CELLS] = "";
-        full.push("");
-        assert!(Row { fields: full }.staged().is_err());
+        full.extend(["0.000000", ""]);
+        assert_eq!(Row { fields: full.clone() }.staged().unwrap().fields, vec!["1"; STAGED_CELLS]);
+        full.push("0.5");
+        assert_eq!(Row { fields: full }.staged().unwrap_err().offset, STAGED_CELLS + 3);
     }
     #[test]
     fn rejects_unsupported_framing_and_nonfinite_numeric_requests() {

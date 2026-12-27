@@ -82,20 +82,24 @@ impl Bank {
     /// The mechanical sounds from the `mec_*` bank `bank` (e.g. "mec_dbr").
     pub fn load(root: &Path, bank: &str) -> Result<Arc<Self>, String> {
         let audio = root.join("audio");
+        let (list, file) = crate::extra_content::sound_bank(root, bank)?;
         Ok(Arc::new(Self::parse(
             bank,
+            &list,
             &read(&audio.join("CMSamples.dic"))?,
-            &read(&audio.join(format!("{bank}.WIP")))?,
+            &read(&file)?,
             &read(&audio.join(format!("{GENMEC}.WIP")))?,
             &read(&audio.join("audioVarieties.bin"))?,
             &read(&audio.join("CollisionInfos.bin"))?,
         )?))
     }
 
-    /// `data` is the mec bank's WIP, `genmec` the `car_genmec` bank's.
+    /// `dictionary` lists the mec bank and `common` the `car_genmec` bank;
+    /// `data` and `genmec` are their WIP files.
     pub fn parse(
         name: &str,
         dictionary: &[u8],
+        common: &[u8],
         data: &[u8],
         genmec: &[u8],
         varieties: &[u8],
@@ -107,6 +111,7 @@ impl Bank {
             .iter()
             .find(|b| b.name == name)
             .ok_or_else(|| format!("{name} bank absent"))?;
+        let common = audio_dictionary::read(common).map_err(|e| format!("{e:?}"))?;
         let curves = read_infos(infos)?;
         let doc = binxml::read(varieties).map_err(|e| format!("audioVarieties: {e:?}"))?;
         let presets: HashMap<&str, (f32, f32)> = doc
@@ -192,7 +197,7 @@ impl Bank {
             let samples = vec![sounds.len() - 1];
             out.insert(info.to_owned(), Info { curve: flat(info), samples, min_distance, max_distance });
         }
-        let general = dictionary
+        let general = common
             .banks
             .iter()
             .find(|b| b.name == GENMEC)

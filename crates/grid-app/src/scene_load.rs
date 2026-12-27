@@ -577,16 +577,7 @@ pub(crate) fn append_route_split(
     Ok(())
 }
 
-/// `sscanf(value, "%f")` as 0x9522F0 reads `lod_distance_0N`: the longest
-/// leading number (Okutama route 4 has `150.0.00`, read as 150); none
-/// leaves the field unchanged.
-pub(crate) fn scan_f32(value: &str) -> Option<f32> {
-    let v = value.trim_start();
-    let end = v
-        .find(|c: char| !(c.is_ascii_digit() || "+-.eE".contains(c)))
-        .unwrap_or(v.len());
-    (1..=end).rev().find_map(|i| v[..i].parse::<f32>().ok())
-}
+pub(crate) use grid_formats::scan_f32;
 
 /// The ornament types and instances of a route (docs/TRACK_LOD.md): level
 /// counts from the library, distances from `ornament_attributes.xml`, the

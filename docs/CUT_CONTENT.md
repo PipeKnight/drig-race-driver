@@ -14,7 +14,7 @@ Speech is paraphrased; no original text, sound or picture is stored in this repo
 
 | # | Find | State | DiRT | What it needs | What the player gets | Row |
 |---:|---|---|---|---|---|---|
-| 1 | Porsche 911 GT3, drivable only through four driver offers and the two Le Mans disciplines of Race Day (3.1) | complete | no | a menu entry in the extras mode | the car in GT2 in Race Day and in the own team | row 828 |
+| 1 | **Restored (F1955).** Porsche 911 GT3, drivable only through four driver offers and the two Le Mans disciplines of Race Day (3.1) | complete | no | a menu entry in the extras mode | the car in GT2 in Race Day and in the own team | row 828 |
 | 2 | About 200 recorded engineer lines that no event plays (5.1) | complete | some derby lines perhaps | a message and a condition for each line | a livelier engineer: lost wings and windscreen, encouragement, derby exits, advice after a bad race | row 829 |
 | 3 | Saving a replay, with a Replay Theatre (6.1) | usable with work: button, icon, key and texts, no function | texts perhaps | our own replay file and a list | save a race and watch it later | row 830 |
 | 4 | A prize for each of the ten head-to-heads: the rival's car, or money (4.1) | complete as data | no | reading the table; an extras option, since it changes the career's balance | win the champion's car | row 831 |
@@ -87,7 +87,7 @@ Limits:
 - [O] The Race Day pools let it start in the Le Mans Series and the 24 Hours; GT2 in Race Day leaves it out.
 - [O] The unused pool `gt2_fer_por` lists six tracks: Spa, Nürburgring, Jarama, Istanbul, Donington and Le Mans. Its name is not in the exe.
 - [I] The pool's name and tracks suggest that the licence limited Ferrari and Porsche to real circuits. If so, the open handling was a legal matter and not a missing piece.
-- To restore: allow it in the extras mode for Race Day GT2 and for the own team. Its weak AI handling is fixed ([F1696](../log/F1696.md)). A price has to be invented; it belongs near the other GT2 cars.
+- Restored (F1955): with "Extra content" on (off by default) it is on sale and races in Race Day GT2 and in the career's two GT2 events. The price is the mean of the other two GT2 cars. How it works: [DLC_PACKS.md](DLC_PACKS.md) section 4.
 
 ### 3.2 Two Ferraris
 

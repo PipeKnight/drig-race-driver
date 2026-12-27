@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1955](log/F1955.md) | 2026-12-27 | Extra content: the Porsche 911 GT3 is on sale, the packs' 18 cars and Bathurst can be raced |
 | [F1954](log/F1954.md) | 2026-12-27 | How the original predicts a remote car between messages |
 | [F1953](log/F1953.md) | 2026-12-27 | Owner decisions of 27 December: online, V8 cars, same result everywhere |
 | [F1952](log/F1952.md) | 2026-12-27 | Cold driving and phone recordings and the last D: files archived |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1898](log/F1898.md) | 2026-12-26 | Steady lamps cost no walk over the lamp parts |
 | [F1897](log/F1897.md) | 2026-12-26 | Row 788: the light loops and tree cards do not cause the phone freezes |
 | [F1896](log/F1896.md) | 2026-12-26 | The mesh streaming forgets the sort centres of things that are gone |
-| [F1895](log/F1895.md) | 2026-12-26 | The main menu's Options are the original's garage screens |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

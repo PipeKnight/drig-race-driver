@@ -180,6 +180,12 @@ pub const RACEABLE: [&str; 42] = [
     "cam", "df3", "fmj", "tch", "ccx", "zon", "bos", "cor", "imp", "mop", "gto", "soa", "s15", "rx7",
 ];
 
+/// Whether the port races `stem`: [`RACEABLE`], or a car of an installed pack
+/// (extra content, docs/DLC_PACKS.md).
+pub fn is_raceable(stem: &str) -> bool {
+    RACEABLE.contains(&stem) || crate::extra_content::is_pack_car(stem)
+}
+
 /// Whether a series' events still need GRID_SERIES_EXPERIMENTAL=1 (a car of
 /// its fields outside [`RACEABLE`]). None since F463: the Mustang Boss's
 /// zero-area collision faces keep the original's NaN planes.
@@ -292,7 +298,7 @@ impl Series {
     pub fn raceable_cars(&self) -> Vec<Car> {
         self.cars
             .iter()
-            .filter(|c| RACEABLE.contains(&c.stem()))
+            .filter(|c| is_raceable(c.stem()))
             .cloned()
             .collect()
     }
@@ -846,7 +852,7 @@ impl Event {
     fn check_raceable(player: &Car, opponents: &[Entry]) -> Result<(), Box<dyn std::error::Error>> {
         let experimental = std::env::var_os("GRID_SERIES_EXPERIMENTAL").is_some();
         for car in std::iter::once(player).chain(opponents.iter().map(|e| &e.car)) {
-            if !experimental && !RACEABLE.contains(&car.stem()) {
+            if !experimental && !is_raceable(car.stem()) {
                 return Err(format!(
                     "{car} cannot race yet (docs/SERIES.md); set GRID_SERIES_EXPERIMENTAL=1 to try"
                 )

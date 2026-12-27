@@ -95,7 +95,7 @@ impl Car {
             "rx7" => "Mazda RX-7",
             "gto" => "Pontiac GTO RMR",
             "mop" => "Dodge Charger",
-            other => other,
+            other => crate::extra_content::car_name(other).unwrap_or(other),
         }
     }
     pub fn is_default(&self) -> bool {

@@ -74,8 +74,22 @@ struct Picture {
 pub(super) struct Pictures(HashMap<String, Picture>);
 
 impl Pictures {
+    /// The game's pictures, with those of the player's packs (extra content).
     pub(super) fn load(root: &Path) -> super::MenuResult<Self> {
-        let bytes = game_fs::read(root.join(BUNDLE))?;
+        let mut out = Self::read(root, BUNDLE)?;
+        for file in grid_tools::extra_content::picture_files() {
+            match Self::read(root, &file) {
+                Ok(more) => more.0.into_iter().for_each(|(id, picture)| {
+                    out.0.entry(id).or_insert(picture);
+                }),
+                Err(error) => warn!("Race Day pictures of {file} unavailable: {error}"),
+            }
+        }
+        Ok(out)
+    }
+
+    fn read(root: &Path, file: &str) -> super::MenuResult<Self> {
+        let bytes = game_fs::read(root.join(file))?;
         let tree = pssg::read_tree(&bytes)?;
         let mut wraps = HashMap::new();
         for node in (0..tree.nodes.len()).filter(|&i| tree.name(i) == b"TEXTURE") {

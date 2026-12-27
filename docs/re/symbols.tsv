@@ -304,6 +304,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00429560	forward_cinematic_crowd_override	func	not ported	docs/AUDIO_RESEARCH.md:3113		[D]		small_crowd/race_end_method options through 0x429560 and 0x427950.
 0x00429570	hud_stop_effect_by_name	func	crates/grid-tools/src/hud_audio.rs:433 grid-tools::hud_audio::Player::stop	docs/AUDIO_RESEARCH.md		[D]		bare name in the front end ([mgr+0x29064] != 0), else low_%s, retry with the other form; calls 0x4282B0
 0x00429640	replay_state_mix	func	crates/grid-app/src/engine_sound.rs grid-app::engine_sound::mix_mode	docs/AUDIO_RESEARCH.md §33		[O]		The mix mode by the replay state: 1 Normal, 2/3/5 PausedReplay, not in EndOfRace; stores the state in the race interface +0x24
+0x0042A3E0	dlc_audio_folder	func	not ported	docs/DLC_PACKS.md		[O]		builds audio/DLC%i/ from the pack number
+0x0042A5A0	dlc_carsetup_path	func	not ported	docs/DLC_PACKS.md		[O]		builds audio/carsetup_%i.xml from the pack number
 0x0042A9C0		func	not ported	docs/MUSIC_RESEARCH.md:52				Opening (0x42A9C0).** 15 ticks after the chooser runs, it creates a master voice and 7
 0x0042AEA0	swoosh_init	func	not ported	docs/AUDIO_RESEARCH.md §52	F1417	[O]		probe directions +0x1D0..+0x210, lengths 10 m (probes 0-3) and 25 m (probe 4); level -48; zeroes +0x370/+0x371
 0x0042B570		func	not ported	docs/AUDIO_RESEARCH.md:14				`20261018T1805095405303Z` (41FAE0 loader, 41F570 constructor, 42B570 reload),
@@ -1263,6 +1265,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0057F630		func	not ported	docs/REPLAY.md:293 ; docs/FLASHBACK.md:80	F778	[I]		input queries `push ID; call [vtable+0x2C]` exist for Jump In 0x1C (0x57B220, 0x57F630, 0x6DE370)
 0x0057FC60	tick_garage_zone_transition	func	not ported	docs/GARAGE_WORLD.md:49		[V]		not a function entry in the master analysis; [V] `enter_garage_zone_state` (0x586CF0) attaches a garage listener, reads the previous zone, writes the destination immediately, clears the pending flag and...
 0x0057FF90	race_difficulty_level	func	crates/grid-app/src/career_screen/options.rs	docs/CAREER_SCREEN.md	F1868	[D]		star level of the race; mode 6 uses level 1
+0x00580670	StateEnumerateDLC	func	not ported	docs/DLC_PACKS.md		[D]		looks for *.id in the game folder and only then goes on
+0x00580760	dlc_content_name	func	not ported	docs/DLC_PACKS.md		[D]		passes the name win_dlc to the content system
 0x00580D00	save_garage_zone	func	crates/grid-app/src/garage_world.rs present	docs/GARAGE_WORLD.md:60		[V]		[V] `save_garage_zone` (0x580D00) copies the current zone into the state at +0x98. `restore_garage_zone` (0x580E20) restores a nonnegative saved zone when +0...
 0x00580D39		label	not ported	docs/GARAGE_WORLD.md:44				inside 0x00580D00; | `garage_zone_manager` | 0xCC1350 | 0x4CE086, 0x5105C6, 0x51063A, 0x5106E8, 0x580D39, 0x580E58, 0x58158B, 0x5882F7, 0x58ECCE, 0x58EE83, 0x59FB3F, 0x5AD4D0 |
 0x00580DB0	garage_presentation_set_flags	func	crates/grid-tools/src/career/state.rs scene_shown	docs/GARAGE_WORLD.md		[V]		sets onceOnlyFlag (+0x38) and saveFlag (+0x58) on the way out
@@ -2813,6 +2817,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0077FFE0	link_ref_fraction	func	crates/grid-tools/src/ai_driver.rs grid-tools::ai_driver	docs/AI_AVOID_RECOVERY_RESEARCH.md:398 ; docs/AI_DRIVER_PORT.md		[V]		fraction d0/(d0+d1) of the front point between the link's two gate lines, clamped 0..1; ported as Line::view_arc (F1693)
 0x007804B0		func	crates/grid-tools/src/ai_driver.rs:291 grid-tools::ai_driver::curve	docs/AI_DRIVER_RESEARCH.md:172		[V]		gates G0, G3 (the link's start or end where none exists, 0x7804B0)
 0x00780520		func	crates/grid-tools/src/ai_driver.rs:292 grid-tools::ai_driver::curve	docs/AI_DRIVER_RESEARCH.md:176	F497	[V]		are moved by 0x780520 to G2 + 2·proj(G1 − G2 on G0 − G2) and
+0x007813C0	ai_vehicle_type_fixed_name	func	not ported	docs/DLC_PACKS.md		[D]		builds the type name that 0x7A2560 asks for when types are missing; empty in the image
 0x00781410	vehicle_type_slot	func	crates/grid-tools/src/ai_driver.rs:874 grid-tools::ai_driver (in AiData::load_named)	docs/AI_DRIVER_PORT.md:228	F1291	[D]		slot 0/1/2 of the driver's AI vehicle-type record (driver+0x9E4) = +4/+8/+0xC; [I] the vehicle row's ai_vehicle_type_config/_statistics/_track in schema order
 0x00781AB0		func	not ported	docs/AI_DRIVER_PORT.md:120 ; docs/AI_DRIVER_RESEARCH.md:136		[D]		Defaults (vehicle config ctor 0x781AB0) 1, 20, 0, 0.5, 2.
 0x00782D20	stop_at_limits	func	crates/grid-tools/src/ai_driver.rs:2738 grid-tools::ai_driver::stop_at_limits	docs/FIRST_CORNER_LIVE.md:344 ; docs/FIDELITY_BACKLOG.md:90 ; docs/AI_DRIVER_RESEARCH.md:229	F674 F606 F455	[V]		0x782D20 as 0x7878F0 and 0x788030 use it: a positive offset stops at the
@@ -3001,6 +3006,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x007A0000		label	not ported	docs/AI_DRIVER_RESEARCH.md:344				inside 0x0079FF80; with displacement 0xB3 in 0x770000–0x7A0000 found only those two; 0x7835F5 is
 0x007A0ED0		func	not ported	docs/AI_AVOID_RECOVERY_RESEARCH.md:147		[V]		Gate +0x10 = position and gate +0x20 = normal are parsed by 0x7A0ED0 [V].
 0x007A1AC0	race_ai_holder_ctor	func	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md	F1719	[V]		0x50-byte holder at AI manager +8; +0x20 race block, +0x4C race interface 0xCAF924
+0x007A2260	load_ai_vehicle_type_statistics	func	not ported	docs/DLC_PACKS.md		[D]		loads one vehicle_type entry of ai_vehicle_statistics.xml through 0x777CF0
+0x007A2560	load_ai_vehicle_statistics	func	not ported	docs/DLC_PACKS.md		[D]		loads the asked vehicle_type entries, then one of a fixed name when some are missing
 0x007A2C80		func	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md:398				(0x7A2C80), `req+0x9C` = dfOffsetMergeFactor (cfg+0x540, 2.5).
 0x007A2D30	dot_normalized_dir_delta	func	not ported	docs/AI_OVERTAKING_RESEARCH.md:252 ; docs/AI_OVERTAKING_RESEARCH.md §6.1		[V]		front to r's rear along own heading (0x7A2D30), `closing = own.speed − r.speed`; ; dot(normalize(dir), b - a); rsqrtps + 1 Newton step, no zero guard; brake_for_vehicle gaps
 0x007A2EA0	vec_perp_xz	func	not ported	docs/AI_PATH_OBSTACLE_SCAN.md:191 ; docs/AI_AVOID_RECOVERY_LIVE.md:83 ; docs/AI_AVOID_RECOVERY_RESEARCH.md:146 ; docs/AI_PATH_OBSTACLE_SCAN.md §3		[V]		`t = (−g.normal.z, 0, g.normal.x)` (0x7A2EA0 rotation). | note: merge retained theirs comment: perp = (-vN.z, 0, vN.x, 0) # 0x7A2EA0 | note: merge retained additional doc provenance: docs/AI_DRIVER_RESEARCH.md:215 ; (-z, 0, x, 0)

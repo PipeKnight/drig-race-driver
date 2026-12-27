@@ -1126,8 +1126,7 @@ impl AiData {
                 ..*r
             })
             .collect();
-        let bytes = read_doc(&root.join("ai/ai_vehicle_statistics.xml"))?;
-        let statistics = ai::statistics(&binxml::read(&bytes)?, car)?;
+        let statistics = crate::extra_content::ai_statistics(root, car)?;
         let (brake_tables, cruise_tables) = (statistics.brake, statistics.cruise);
         let bytes = read_doc(&root.join("ai/ai_driver_config.xml"))?;
         let config = binxml::read(&bytes)?;

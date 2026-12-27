@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1955](F1955.md) | 2026-12-27 | Extra content: the Porsche 911 GT3 is on sale, the packs' 18 cars and Bathurst can be raced |
 | [F1954](F1954.md) | 2026-12-27 | How the original predicts a remote car between messages |
 | [F1953](F1953.md) | 2026-12-27 | Owner decisions of 27 December: online, V8 cars, same result everywhere |
 | [F1952](F1952.md) | 2026-12-27 | Cold driving and phone recordings and the last D: files archived |

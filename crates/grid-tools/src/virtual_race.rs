@@ -548,9 +548,7 @@ pub fn free_run_estimator(
 /// [`world_record`] from the game's `database/schema.bin` and
 /// `database/database.bin` under `root`.
 pub fn load_world_record(root: &std::path::Path, route: &str) -> Result<f32, Box<dyn std::error::Error>> {
-    let schema = grid_formats::game_fs::read(root.join("database/schema.bin"))?;
-    let data = grid_formats::game_fs::read(root.join("database/database.bin"))?;
-    Ok(world_record(&grid_formats::database::read(&schema, &data)?, route))
+    Ok(world_record(&crate::read_database(root)?, route))
 }
 
 /// The circuit race's lap estimator for an event on `route` at the AI

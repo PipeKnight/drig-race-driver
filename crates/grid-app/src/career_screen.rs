@@ -175,7 +175,7 @@ pub fn career_plan(
         .map(|c| {
             let model = cat.liveries.get(&c.livery_id).and_then(|(vehicle, file)| {
                 let stem = &cat.vehicles.get(vehicle)?.stem;
-                (grid_tools::series::RACEABLE.contains(&stem.as_str()) && exists(&format!("cars/{stem}")))
+                (grid_tools::series::is_raceable(stem) && exists(&format!("cars/{stem}")))
                     .then(|| (stem.clone(), livery_index(file)))
             });
             let (stem, livery) = match c.entrant {
@@ -382,7 +382,7 @@ fn mod_liveries(cat: &Catalogue, root: &Path) -> BTreeMap<String, Vec<(usize, St
     let mut out = BTreeMap::new();
     for v in cat.vehicles.values() {
         let Ok(model) = grid_tools::car::Car::new(&v.stem) else { continue };
-        let extras: Vec<(usize, String)> = grid_formats::game_fs::extra_liveries(&v.stem)
+        let extras: Vec<(usize, String)> = grid_tools::extra_content::mod_liveries(&v.stem)
             .into_iter()
             .filter(|(n, _)| grid_formats::game_fs::is_file(root.join(model.livery(*n))))
             .map(|(n, m)| (n, m.to_owned()))
@@ -712,7 +712,7 @@ pub fn offer_runs(
         cat.vehicles
             .get(id)
             .map(|v| v.stem.clone())
-            .filter(|stem| grid_tools::series::RACEABLE.contains(&stem.as_str()) && exists(&format!("cars/{stem}")))
+            .filter(|stem| grid_tools::series::is_raceable(stem) && exists(&format!("cars/{stem}")))
     };
     let mut out = Vec::new();
     for &id in ids {
@@ -4817,6 +4817,14 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     };
     // A first race left without a result starts again from the main menu.
     let current = current.filter(|e| returning || !options::is_first_race(&cat, e));
+    // Nor does an event whose cars are not in the game now (extra content
+    // turned off since).
+    let known = |stem: &str| cat.vehicles.values().any(|v| v.stem == stem);
+    let current = current.filter(|e| e.field.iter().all(|f| known(&f.stem)));
+    // An event under way still counts its race into the car that drives it.
+    if current.is_none() {
+        career.park_cars(&cat);
+    }
     let saved_unfinished = !returning && current.as_ref().and_then(InProgress::next).is_some();
     let mut screen = Screen::new(cat, career, dir, Labels::load(&root), root.clone());
     screen.current = current;

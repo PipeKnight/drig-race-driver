@@ -91,6 +91,8 @@ Not done yet:
 - Importing mods through the Android picker.
 - Packs as single archives: the folder takes extracted files only.
 
+A folder with a downloadable pack of the original (its `database`, `cars`, `tracks` and other folders) is read as a pack when "Extra content" is on ([DLC_PACKS.md](DLC_PACKS.md) section 4). The liveries of its cars are their own, not extra liveries.
+
 ## 6. Policy
 
 The engine, the repository, releases and the README never download mods, never link to them and never name where to get them (FIDELITY_BACKLOG row 137, F977, F979). The engine only reads what the player has put in the mods folder. No mod files are committed; the tests use synthetic files (`game_fs` tests), and checks with real mods read ignored `local/` folders.

@@ -61,6 +61,16 @@ fn bounded(path: &Path, limit: usize) -> Result<Vec<u8>, Box<dyn std::error::Err
     }
     Ok(bytes)
 }
+/// The recording `layer` among a bank's `names`. A bank of six that misspells
+/// one of them (`up_exh` for `up_ex`, the downloadable Volvo C30) gives the
+/// recording left over.
+fn recording_index(names: &[&str], layer: &str) -> Option<usize> {
+    let left = |i: &usize| !LAYERS.contains(&names[*i]);
+    names.iter().position(|n| *n == layer).or_else(|| {
+        let missing = LAYERS.iter().filter(|l| !names.contains(l)).count();
+        (missing == 1 && names.len() == LAYERS.len()).then(|| (0..names.len()).find(left))?
+    })
+}
 fn f(b: &[u8], at: usize) -> f32 {
     f32::from_le_bytes(b[at..at + 4].try_into().unwrap())
 }
@@ -77,31 +87,26 @@ impl Bank {
         root: &Path,
         car: &crate::car::Car,
     ) -> Result<Arc<Self>, Box<dyn std::error::Error>> {
-        let setup_bytes = bounded(&root.join("audio/carsetup.bin"), 4 * 1024 * 1024)?;
-        let setup = audio_car_setup::read(&setup_bytes, car.stem())?;
-        let dic = bounded(&root.join("audio/CMSamples.dic"), 16 * 1024 * 1024)?;
+        let setup_file = crate::extra_content::car_setup(root, car.stem())?;
+        let setup_doc = setup_file.document();
+        let setup = audio_car_setup::select(&setup_doc, car.stem())?;
+        let (dic, wip) = crate::extra_content::sound_bank(root, setup.engine_bank)?;
         let dictionary = audio_dictionary::read(&dic)?;
         let source = dictionary
             .banks
             .iter()
             .find(|b| b.name == setup.engine_bank)
             .ok_or("missing continuous engine bank")?;
-        if source.extension != "WIP" || source.samples.len() != 6 {
+        if source.extension != "WIP" || source.samples.len() < LAYERS.len() {
             return Err("continuous bank layout".into());
         }
-        let wip = bounded(
-            &root.join(format!("audio/{}.WIP", setup.engine_bank)),
-            64 * 1024 * 1024,
-        )?;
+        let wip = bounded(&wip, 64 * 1024 * 1024)?;
         let ini = bounded(&root.join(setup.engine_ini), 1024 * 1024)?;
         let curves = engine_audio_control::read_curves(std::str::from_utf8(&ini)?)?;
         let shift = engine_audio_shift::Settings::read(std::str::from_utf8(&ini)?)?;
         let mut layers = Vec::with_capacity(6);
         for (slot, name) in LAYERS.iter().enumerate() {
-            let index = source
-                .samples
-                .iter()
-                .position(|s| &s.name == name)
+            let index = recording_index(&source.samples.iter().map(|s| s.name).collect::<Vec<_>>(), name)
                 .ok_or("missing continuous engine recording")?;
             let sample = &source.samples[index];
             let bytes = source.mono_pcm16(index, &wip)?;
@@ -111,10 +116,11 @@ impl Bank {
                 setup.throttle_frames
             };
             // Nine banks' idle or throttle recordings are one frame shorter
-            // than carsetup says (eng_sal throttle 454681 of 454682). The
-            // controller's length (0x2C0) is the PCM's own, below.
+            // than carsetup says (eng_sal throttle 454681 of 454682), and those
+            // of three downloadable cars two frames longer. The controller's
+            // length (0x2C0) is the PCM's own, below.
             let pcm_frames = bytes.len() / 2;
-            if sample.rate != 32000 || !(pcm_frames == frames as usize || pcm_frames + 1 == frames as usize) {
+            if sample.rate != 32000 || pcm_frames.abs_diff(frames as usize) > 2 {
                 return Err("continuous setup/PCM rate or extent mismatch".into());
             }
             let pcm = bytes
@@ -628,6 +634,16 @@ pub(crate) mod tests {
             whine: None,
             shift: engine_audio_shift::Settings::NONE,
         })
+    }
+    #[test]
+    fn one_misspelt_recording_is_the_one_left_over() {
+        let names = ["dn_en", "dn_ex", "up_en", "up_en_load", "up_ex_load", "up_exh"];
+        assert_eq!(LAYERS.map(|l| recording_index(&names, l)), [0, 2, 3, 1, 5, 4].map(Some));
+        assert_eq!(recording_index(&["dn_en", "dn_ex", "up_en", "up_en_load", "a", "b"], "up_ex"), None);
+        assert_eq!(recording_index(&names[..5], "up_ex"), None);
+        // The Bugatti's bank also holds mixed recordings, which stay unused.
+        let more = ["dn_en", "dn_ex", "dn_mx", "up_en", "up_en_load", "up_ex", "up_ex_load", "up_mx"];
+        assert_eq!(LAYERS.map(|l| recording_index(&more, l)), [0, 3, 4, 1, 5, 6].map(Some));
     }
     #[test]
     fn continuous_state_survives_boundaries_and_reset_repeats_pcm() {

@@ -623,7 +623,7 @@ pub(crate) fn append(
     exterior: &crate::shadow_layout::ExteriorBounds,
 ) -> Result<Cockpit, Box<dyn Error>> {
     let file = |stem: &str, ext: &str| grid_tools::install::resolve_case(root, &format!("interiors/{stem}/int_{stem}.{ext}"));
-    let stem = if file(stem, "pssg").is_file() { stem } else { "n12" };
+    let stem = if grid_formats::game_fs::is_file(file(stem, "pssg")) { stem } else { "n12" };
     let bytes = read(&file(stem, "pssg"))?;
     let tree = pssg::read_tree(&bytes)?;
     let surface = surface::Prepared::read(&tree, root).unwrap_or_else(|error| {

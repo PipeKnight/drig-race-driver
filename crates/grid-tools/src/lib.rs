@@ -19,6 +19,7 @@ pub mod crowd_audio;
 pub mod crowd_flags;
 pub mod crowd_selection;
 pub mod damage_audio;
+pub mod extra_content;
 pub mod extra_damage_audio;
 pub mod damage_smoke;
 pub mod career;
@@ -92,12 +93,15 @@ pub mod voice_pool;
 /// The installation's NDBS database (`database/schema.bin` with
 /// `database/database.bin`). A missing file is named in the error: a bare
 /// `os error 2` was all a bundled APK without `database/` showed (F539).
-/// The names match in any letter case on case-sensitive storage.
+/// The names match in any letter case on case-sensitive storage. With extra
+/// content on, its rows are in the result ([`extra_content`]).
 pub fn read_database(
     root: &std::path::Path,
 ) -> Result<grid_formats::database::Database, Box<dyn std::error::Error>> {
     let file = |name: &str| {
         grid_formats::game_fs::read(install::resolve_case(root, name)).map_err(|e| format!("{name}: {e}"))
     };
-    Ok(grid_formats::database::read(&file("database/schema.bin")?, &file("database/database.bin")?)?)
+    let mut db = grid_formats::database::read(&file("database/schema.bin")?, &file("database/database.bin")?)?;
+    extra_content::apply(root, &mut db);
+    Ok(db)
 }

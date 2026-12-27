@@ -42,9 +42,7 @@ pub enum Mode {
 impl Mode {
     /// From the route's `track_model` row (folder, file and route strings).
     pub fn for_route(root: &Path, route: &Route) -> Result<Self, Box<dyn std::error::Error>> {
-        let schema = grid_formats::game_fs::read(root.join("database/schema.bin"))?;
-        let data = grid_formats::game_fs::read(root.join("database/database.bin"))?;
-        let db = grid_formats::database::read(&schema, &data)?;
+        let db = crate::read_database(root)?;
         let parts: Vec<&str> = route.path().split('/').collect();
         let (folder, file, layout) = (parts[1], parts[2], parts[3]);
         let row = db

@@ -239,6 +239,7 @@ fn read_meshes_retaining_skin<'a>(
         let mut binormals = None;
         let mut colors = None;
         let mut texcoords = Vec::new();
+        let mut float_texcoords = Vec::new();
         let mut skin_indices = None;
         let mut skin_weights = None;
         let mut weights: Option<Vec<[f32; 4]>> = None;
@@ -332,7 +333,8 @@ fn read_meshes_retaining_skin<'a>(
                         }
                         values
                     } else {
-                        floats(data, count, offset, stride, true)?
+                        // Checked with the triangles below.
+                        floats(data, count, offset, stride, false)?
                     };
                     if positions.replace(values).is_some() {
                         return fail(tree.nodes[stream].offset, "duplicate position stream");
@@ -356,7 +358,8 @@ fn read_meshes_retaining_skin<'a>(
                     }
                 }
                 (b"ST", b"float2") => {
-                    texcoords.push(floats(data, count, offset, stride, true)?);
+                    float_texcoords.push(texcoords.len());
+                    texcoords.push(floats(data, count, offset, stride, false)?);
                 }
                 (b"ST", b"half2") => {
                     texcoords.push(halves::<2>(data, count, offset, stride)?);
@@ -420,7 +423,7 @@ fn read_meshes_retaining_skin<'a>(
                 }
             }
         }
-        let Some(positions) = positions else {
+        let Some(mut positions) = positions else {
             return fail(tree.nodes[source].offset, "position stream absent");
         };
         match (weights, joints) {
@@ -441,9 +444,9 @@ fn read_meshes_retaining_skin<'a>(
             (None, None) => {}
             _ => return fail(tree.nodes[source].offset, "skin weight and index streams differ"),
         }
-        let normals = normals.unwrap_or_default();
-        let tangents = tangents.unwrap_or_default();
-        let binormals = binormals.unwrap_or_default();
+        let mut normals = normals.unwrap_or_default();
+        let mut tangents = tangents.unwrap_or_default();
+        let mut binormals = binormals.unwrap_or_default();
         let colors_argb = colors.unwrap_or_default();
         if (!normals.is_empty() && normals.len() != positions.len())
             || (!tangents.is_empty() && tangents.len() != positions.len())
@@ -453,7 +456,7 @@ fn read_meshes_retaining_skin<'a>(
         {
             return fail(tree.nodes[source].offset, "mesh stream lengths differ");
         }
-        let texcoords_first = if texcoords.is_empty() {
+        let mut texcoords_first = if texcoords.is_empty() {
             vec![]
         } else {
             texcoords.remove(0)
@@ -510,6 +513,42 @@ fn read_meshes_retaining_skin<'a>(
                 tree.nodes[index_source].offset,
                 "declared maximum index differs from buffer",
             );
+        }
+        // Two tree meshes of the downloadable Bathurst hold vertices whose
+        // position is not a number. A graphics card draws no triangle with such
+        // a vertex; the vertices are cleared so that bounds stay finite.
+        let broken: Vec<usize> =
+            (0..positions.len()).filter(|&i| positions[i].iter().any(|v| !v.is_finite())).collect();
+        if !broken.is_empty() {
+            indices = indices
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .filter(|t| t.iter().all(|&i| broken.binary_search(&usize::from(i)).is_err()))
+                .flatten()
+                .copied()
+                .collect();
+            let Some(&whole) = indices.first() else {
+                return fail(tree.nodes[source].offset, "nonfinite vertex component");
+            };
+            let place = positions[usize::from(whole)];
+            for &i in &broken {
+                positions[i] = place;
+                for stream in [&mut normals, &mut tangents, &mut binormals] {
+                    if let Some(v) = stream.get_mut(i) {
+                        *v = [0., 1., 0.];
+                    }
+                }
+                for uv in std::iter::once(&mut texcoords_first).chain(&mut texcoords) {
+                    if let Some(v) = uv.get_mut(i) {
+                        *v = [0., 0.];
+                    }
+                }
+            }
+        }
+        let float_uv = |k: usize| if k == 0 { Some(&texcoords_first) } else { texcoords.get(k - 1) };
+        if float_texcoords.iter().filter_map(|&k| float_uv(k)).flatten().flatten().any(|v| !v.is_finite()) {
+            return fail(tree.nodes[source].offset, "nonfinite vertex component");
         }
         let nonfinite_normals = normals
             .iter()

@@ -136,6 +136,9 @@ pub struct Career {
     /// Chosen in the livery designer; `None` until then.
     pub team_livery: Option<TeamLivery>,
     pub cars: Vec<OwnedCar>,
+    /// Cars of the team that the game does not offer now: extra content is off
+    /// ([`Self::park_cars`]).
+    pub parked_cars: Vec<OwnedCar>,
     pub team_mate: Option<HiredTeamMate>,
     /// Signing fees paid in total (+0xA10) [V].
     pub team_mate_spending: i64,
@@ -276,6 +279,7 @@ impl Career {
             team_name: String::new(),
             team_livery: None,
             cars: Vec::new(),
+            parked_cars: Vec::new(),
             team_mate: None,
             team_mate_spending: 0,
             season_earnings: 0,
@@ -770,6 +774,20 @@ impl Career {
                 self.head_to_heads.insert(e.id);
             }
         }
+    }
+
+    /// Sets aside the team's cars that `catalogue` does not sell, which only the
+    /// extra content brings (`crate::extra_content`), and takes back those it
+    /// sells again: turning that setting off and on loses no car. A listing of a
+    /// car set aside ends without a sale.
+    pub fn park_cars(&mut self, catalogue: &Catalogue) {
+        let sold = |c: &OwnedCar| catalogue.vehicles.get(&c.vehicle_id).is_some_and(|v| v.purchasable);
+        let (back, mut parked): (Vec<_>, Vec<_>) = std::mem::take(&mut self.parked_cars).into_iter().partition(sold);
+        let (mut cars, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut self.cars).into_iter().partition(sold);
+        self.ebay.listings.retain(|l| !gone.iter().any(|c| c.vehicle_id == l.vehicle_id));
+        cars.extend(back);
+        parked.extend(gone);
+        (self.cars, self.parked_cars) = (cars, parked);
     }
 
     /// Buys a car: `purchase_price` from the bank (0x65F652) [V]. The car

@@ -23,6 +23,7 @@ Grammar:
 |---|---|---|---|
 | `[game]` | `root` | `auto` (Steam first, then registered GOG on Windows) or a folder | `--game-root` |
 | | `mods` | `auto` (default: `<data dir>/mods`), `off` or a folder (relative to the data dir): files there shadow the install's files ([MODS.md](MODS.md)) | – |
+| | `extra_content` | `off` (default) or `on`: offers cars and tracks that the original game mode does not, such as the Porsche 911 GT3, and reads the downloadable packs that the player's own folder holds ([DLC_PACKS.md](DLC_PACKS.md)) | – |
 | | `route` | `tracks/<region>/<track>/<route>` | `--route` |
 | | `car` | `cars/<stem>` name, e.g. `lac` (default) or `bmw` | `--car` |
 | | `livery` | the player's livery number `NN` of `cars/<stem>/livery_NN` (default 0, the original's). A number whose high-detail package is missing falls back to 0 with a log line. The event menu writes it for a mod livery ([MODS.md](MODS.md) section 5) | `--livery` |
@@ -136,7 +137,7 @@ The pause menu (Escape/P, pad Start; [PAUSE_MENU.md](PAUSE_MENU.md)) starts from
 | Audio | the Sound Setup's `[sound]` values |
 | Controls | the driver aids; `[input] device`, `force_feedback`, `feedback_force`, `feedback_friction`, `feedback_effects`, the dead zones and saturations; on a phone also `touch` and the `tilt` keys |
 | Buttons and keys | `[input] bind_*`: 22 driving actions for the keyboard, the gamepad and (Windows) the wheel |
-| System | the Screen Setup's `[osd]` switches, the HUD size and margins, version, the settings file's place, reset of everything |
+| System | the Screen Setup's `[osd]` switches, the HUD size and margins, `[game] extra_content` (applies at the next start), version, the settings file's place, reset of everything |
 
 - Leaving the hub saves the changed values in `<data dir>/settings.ini` and keeps the other keys and comments. The race's pause menu and these pages share one set of values.
 - Undo (Ctrl / X) takes the open page back to what it was when it opened. Reset to default (Shift / Y, or the page's last row) asks first; the System page resets all pages.

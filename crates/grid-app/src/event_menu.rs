@@ -408,11 +408,11 @@ impl Kind {
 pub(crate) const DEMOLITION_CAR: &str = "stk";
 
 /// Whether a discipline's field takes a car: the demolition stock car, else
-/// the raceable cars (`series::RACEABLE`).
+/// the raceable cars (`series::is_raceable`).
 pub(crate) fn runs_car(kind: Kind, stem: &str) -> bool {
     match kind {
         Kind::Demolition => stem == DEMOLITION_CAR,
-        _ => grid_tools::series::RACEABLE.contains(&stem),
+        _ => grid_tools::series::is_raceable(stem),
     }
 }
 
@@ -468,10 +468,7 @@ impl Catalog {
     /// from `root`, a route or car whose folder is missing is left out (the
     /// phone's data subset).
     pub fn load(root: &Path, labels: &Labels) -> Self {
-        let db = grid_formats::game_fs::read(root.join("database/schema.bin"))
-            .and_then(|s| grid_formats::game_fs::read(root.join("database/database.bin")).map(|d| (s, d)))
-            .ok()
-            .and_then(|(s, d)| grid_formats::database::read(&s, &d).ok());
+        let db = grid_tools::read_database(root).ok();
         let present = |path: &str| grid_formats::game_fs::is_dir(root.join(path));
         let mut capacities = BTreeMap::new();
         let mut catalog = Self::build(db.as_ref(), labels, &present, |path, paired| {
@@ -485,7 +482,7 @@ impl Catalog {
         let stems: BTreeSet<String> = catalog.types.iter().flat_map(|t| t.cars.iter().cloned()).collect();
         for stem in stems {
             let Ok(model) = grid_tools::car::Car::new(&stem) else { continue };
-            let extras: Vec<(usize, String)> = grid_formats::game_fs::extra_liveries(&stem)
+            let extras: Vec<(usize, String)> = grid_tools::extra_content::mod_liveries(&stem)
                 .into_iter()
                 .filter(|(n, _)| grid_formats::game_fs::is_file(root.join(model.livery(*n))))
                 .map(|(n, m)| (n, m.to_owned()))
@@ -521,7 +518,9 @@ impl Catalog {
             out
         };
         let touring = cars(&[grid_tools::car::LACETTI, grid_tools::car::BMW]);
-        let raceable = cars(&grid_tools::series::RACEABLE);
+        let packs = grid_tools::extra_content::pack_cars();
+        let mut raceable = cars(&grid_tools::series::RACEABLE);
+        raceable.extend(cars(&packs.iter().map(String::as_str).collect::<Vec<_>>()));
         let mut types = vec![
             EventType {
                 kind: Kind::Race,

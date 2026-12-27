@@ -430,8 +430,9 @@ pub struct Speech {
 /// last argument (+0xD4, 0x41E26B) the carsetup readers 0x41E2E0 and 0x4264B0 set to
 /// `stricmp(openCockpit, "true") == 0` (docs/SPEECH_AUDIO_RESEARCH.md §13).
 pub fn open_cockpit(root: &Path, car: &crate::car::Car) -> Result<bool, String> {
-    let bytes = grid_formats::game_fs::read(root.join("audio/carsetup.bin")).map_err(|e| format!("audio/carsetup.bin: {e}"))?;
-    let setup = grid_formats::audio_car_setup::read(&bytes, car.stem()).map_err(|e| format!("carsetup: {e:?}"))?;
+    let setup = crate::extra_content::car_setup(root, car.stem())?;
+    let setup = setup.document();
+    let setup = grid_formats::audio_car_setup::select(&setup, car.stem()).map_err(|e| format!("carsetup: {e:?}"))?;
     Ok(setup.open_cockpit)
 }
 

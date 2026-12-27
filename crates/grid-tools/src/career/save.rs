@@ -66,9 +66,10 @@ pub fn write(c: &Career) -> Result<String, Error> {
         let [a, b, d] = l.colours;
         put(format!("team_livery {} {a} {b} {d} {}", l.pattern, l.number));
     }
-    for car in &c.cars {
+    let owned = c.cars.iter().map(|car| ("car", car)).chain(c.parked_cars.iter().map(|car| ("parked_car", car)));
+    for (key, car) in owned {
         put(format!(
-            "car {} {} {} {} {} {:?} {:?} {}{}",
+            "{key} {} {} {} {} {} {:?} {:?} {}{}",
             car.vehicle_id,
             car.livery,
             car.race_wins,
@@ -272,7 +273,7 @@ pub fn read(text: &str) -> Result<Career, Error> {
             "team_founded" => c.team_founded = flag(f.next(), key)?,
             "team_name" => c.team_name = rest.to_owned(),
             // Older saves end after the livery: a car with no history.
-            "car" => c.cars.push(OwnedCar {
+            "car" | "parked_car" => (if key == "car" { &mut c.cars } else { &mut c.parked_cars }).push(OwnedCar {
                 vehicle_id: num(f.next(), key)?,
                 livery: num(f.next(), key)?,
                 race_wins: f.next().map_or(Ok(0), |v| num(Some(v), key))?,
@@ -438,6 +439,37 @@ mod tests {
         let text = write(&c).unwrap();
         assert!(text.contains("\nevent_win 7 3\n"), "{text}");
         assert_eq!(read(&text).unwrap(), c);
+    }
+
+    /// A car of the extra content waits outside the garage while it is not sold.
+    #[test]
+    fn a_car_that_is_not_sold_now_is_kept_aside_and_comes_back() {
+        let vehicle = |id, purchasable| (id, crate::career::data::Vehicle {
+            id, stem: format!("car{id}"), region: None, class_id: 1, purchasable, purchase_price: 10, sale_price: 5,
+            can_enter_le_mans: false, max_maintained_dirt: 0., max_maintained_scratches: 0., max_maintained_dents: 0.,
+        });
+        let mut cat = crate::career::Catalogue { vehicles: [vehicle(1, true), vehicle(2, true)].into(), ..Default::default() };
+        let mut c = Career::new();
+        c.money = 20;
+        c.buy_car(&cat, 2).unwrap();
+        c.buy_car(&cat, 1).unwrap();
+        let both = c.clone();
+        c.park_cars(&cat);
+        assert_eq!(c, both);
+        let off = crate::career::Catalogue { vehicles: [vehicle(1, true)].into(), ..Default::default() };
+        c.park_cars(&off);
+        let ids = |cars: &[OwnedCar]| cars.iter().map(|c| c.vehicle_id).collect::<Vec<_>>();
+        assert_eq!((ids(&c.cars), ids(&c.parked_cars)), (vec![1], vec![2]));
+        let text = write(&c).unwrap();
+        assert!(text.contains("\nparked_car 2 "), "{text}");
+        let mut c = read(&text).unwrap();
+        cat.vehicles.get_mut(&2).unwrap().purchasable = false;
+        c.park_cars(&cat);
+        assert_eq!(ids(&c.parked_cars), [2]);
+        cat.vehicles.get_mut(&2).unwrap().purchasable = true;
+        c.park_cars(&cat);
+        assert_eq!((ids(&c.cars), ids(&c.parked_cars)), (vec![1, 2], vec![]));
+        assert!(!write(&c).unwrap().contains("parked_car"));
     }
 
     /// A save from before the first race and the race options: a career under

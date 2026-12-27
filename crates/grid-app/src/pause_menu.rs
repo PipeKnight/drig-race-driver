@@ -209,6 +209,9 @@ pub struct Options {
     /// `[sound] extra_damage`: the port's own damage sounds (`grid_tools::extra_damage_audio`),
     /// on by default. Off, the race sounds as the original. It takes effect at once.
     pub extra_damage: bool,
+    /// `[game] extra_content`: cars and tracks that the original's game mode does not
+    /// offer (`grid_tools::extra_content`), off by default. One value for a whole run.
+    pub extra_content: bool,
 }
 
 impl Default for Options {
@@ -230,6 +233,7 @@ impl Default for Options {
             hrtf: false,
             speakers: crate::voice_out::Speakers::Auto,
             extra_damage: true,
+            extra_content: false,
         }
     }
 }
@@ -308,6 +312,7 @@ pub(crate) enum Field {
     Speakers,
     Hrtf,
     ExtraDamage,
+    ExtraContent,
 }
 
 pub(crate) const SOUND: [(&str, Field); 3] = [
@@ -329,6 +334,8 @@ pub(crate) const HUD: [(&str, Field); 3] = [
     ("HUD side margin", Field::HudMarginX),
     ("HUD top and bottom margin", Field::HudMarginY),
 ];
+/// The port's own row of PC Settings > System for what the game offers.
+pub(crate) const CONTENT: [(&str, Field); 1] = [("Extra content", Field::ExtraContent)];
 const ADVANCED: [(&str, Field); 8] = [
     ("controllerSetup_steerDeadzone", Field::Tune(0, 0)),
     ("controllerSetup_steerSaturation", Field::Tune(0, 1)),
@@ -791,13 +798,14 @@ pub(crate) fn copy(to: &mut Options, field: Field, from: &Options) {
         Field::Speakers => to.speakers = from.speakers,
         Field::Hrtf => to.hrtf = from.hrtf,
         Field::ExtraDamage => to.extra_damage = from.extra_damage,
+        Field::ExtraContent => to.extra_content = from.extra_content,
         Field::MultiTurn => {}
     }
 }
 
 /// `field`'s language id, or the port's own label.
 pub(crate) fn label(field: Field) -> &'static str {
-    let rows = SOUND_ROWS.iter().chain(&SCREEN).chain(&HUD).chain(&ADVANCED);
+    let rows = SOUND_ROWS.iter().chain(&SCREEN).chain(&HUD).chain(&CONTENT).chain(&ADVANCED);
     rows.into_iter().find(|r| r.1 == field).map_or("", |r| r.0)
 }
 
@@ -807,6 +815,7 @@ pub(crate) fn label(field: Field) -> &'static str {
 pub(crate) fn applies(field: Field) -> Applies {
     match field {
         Field::Speakers | Field::Hrtf => Applies::NextRace,
+        Field::ExtraContent => Applies::Restart,
         _ => Applies::Now,
     }
 }
@@ -819,6 +828,9 @@ pub(crate) fn help(field: Field) -> &'static str {
         Field::Speakers => "The speaker layout the race is mixed for. Auto: what the system reports.",
         Field::Hrtf => "Places sounds around you on headphones. Needs a stereo output.",
         Field::ExtraDamage => "Scraping parts, flat tyres and a duller tyre burst. Off: as in the original.",
+        Field::ExtraContent => {
+            "Cars that the original game holds but does not offer, and your own car packs. Off: as in the original."
+        }
         Field::LapTimer => "The lap and its times.",
         Field::Position => "Your place in the race.",
         Field::MiniMap => "The small map of the track.",
@@ -851,6 +863,7 @@ pub(crate) fn value(values: &Options, field: Field, labels: &Labels) -> String {
         Field::Speakers => values.speakers.label().into(),
         Field::Hrtf => on(values.hrtf),
         Field::ExtraDamage => on(values.extra_damage),
+        Field::ExtraContent => on(values.extra_content),
         Field::MultiTurn => "--".into(),
     }
 }
@@ -967,6 +980,7 @@ pub(crate) fn change(values: &mut Options, field: Field, up: bool) {
         Field::Linearity => values.linearity = step_percent(values.linearity, TUNE_STEP, up, 0, 100),
         Field::Hrtf => values.hrtf = !values.hrtf,
         Field::ExtraDamage => values.extra_damage = !values.extra_damage,
+        Field::ExtraContent => values.extra_content = !values.extra_content,
         Field::Speakers => values.speakers = values.speakers.step(up),
         Field::MultiTurn => {}
     }
@@ -1036,7 +1050,10 @@ impl Labels {
             .map_err(|e| e.to_string())
             .and_then(|b| grid_formats::language::read(&b).map_err(|e| e.to_string()))
         {
-            Ok(language) => Self(Some(language)),
+            Ok(mut language) => {
+                grid_tools::extra_content::add_texts(root, "eng", &mut language);
+                Self(Some(language))
+            }
             Err(error) => {
                 warn!("Menu labels unavailable, showing string ids: {error}");
                 Self(None)
@@ -1299,6 +1316,7 @@ pub fn initial_options(settings: &crate::settings::Settings, actions: Option<&Ac
         },
         hrtf: settings.sound_hrtf.unwrap_or(base.hrtf),
         extra_damage: settings.sound_extra_damage.unwrap_or(base.extra_damage),
+        extra_content: settings.extra_content.unwrap_or(base.extra_content),
         speakers: settings
             .sound_speakers
             .as_deref()

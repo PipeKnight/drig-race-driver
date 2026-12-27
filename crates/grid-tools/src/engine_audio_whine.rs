@@ -93,8 +93,9 @@ impl Settings {
     /// Gearwhine CollisionInfo.
     pub fn load(root: &Path, car: &Car) -> Result<Self, String> {
         let read = |path: &str| grid_formats::game_fs::read(root.join(path)).map_err(|e| format!("{path}: {e}"));
-        let setup = read("audio/carsetup.bin")?;
-        let setup = audio_car_setup::read(&setup, car.stem()).map_err(|e| format!("carsetup: {e:?}"))?;
+        let setup = crate::extra_content::car_setup(root, car.stem())?;
+        let setup = setup.document();
+        let setup = audio_car_setup::select(&setup, car.stem()).map_err(|e| format!("carsetup: {e:?}"))?;
         let gear = read(setup.gear_ini)?;
         let engine = read(setup.engine_ini)?;
         let infos = read_infos(&read("audio/CollisionInfos.bin")?)?;

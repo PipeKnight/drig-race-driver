@@ -176,7 +176,9 @@ pub fn entries(category: Category) -> Vec<Entry> {
             vec![Header("Shown in the race")],
             fields(&crate::pause_menu::SCREEN),
             fields(&crate::pause_menu::HUD),
-            vec![Header("This game"), Row(S::Version), Row(S::File)],
+            vec![Header("This game")],
+            fields(&crate::pause_menu::CONTENT),
+            vec![Row(S::Version), Row(S::File)],
         ]
         .concat(),
     };
@@ -724,7 +726,7 @@ mod tests {
         assert_eq!(shown.footnote(), "* Applies from the next race");
         let notes: Vec<_> = CATEGORIES.iter().map(|c| page(c.0, 1, &values, context, &labels).footnote()).collect();
         assert_eq!(notes[0], "** Applies when the game is started again");
-        assert_eq!((notes[2].as_str(), notes[3].as_str(), notes[5].as_str(), notes[6].as_str()), ("", shown.footnote().as_str(), "", ""));
+        assert_eq!((notes[2].as_str(), notes[3].as_str(), notes[5].as_str(), notes[6].as_str()), ("", shown.footnote().as_str(), "", notes[0].as_str()));
         assert_eq!(hub(0, &labels).footnote(), "");
         let aid = Setting::Aid(Aid::Traction);
         assert_eq!(aid.applies(context), Applies::NextRace);

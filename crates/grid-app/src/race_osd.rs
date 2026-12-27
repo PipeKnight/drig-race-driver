@@ -741,10 +741,7 @@ impl MapView {
     /// [`Self::from_database`] from the installation at `root`, else the
     /// built-in values.
     pub fn load(root: &std::path::Path, route: &str) -> Self {
-        grid_formats::game_fs::read(root.join("database/schema.bin"))
-            .and_then(|s| grid_formats::game_fs::read(root.join("database/database.bin")).map(|d| (s, d)))
-            .ok()
-            .and_then(|(s, d)| grid_formats::database::read(&s, &d).ok())
+        grid_tools::read_database(root).ok()
             .and_then(|db| Self::from_database(&db, route))
             .unwrap_or_default()
     }

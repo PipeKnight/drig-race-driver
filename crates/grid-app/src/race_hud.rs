@@ -410,10 +410,7 @@ impl WorldRecord {
 
     /// [`Self::from_database`] from the installation at `root`.
     pub fn load(root: &std::path::Path, route: &str, car: &str) -> Self {
-        let db = grid_formats::game_fs::read(root.join("database/schema.bin"))
-            .and_then(|s| grid_formats::game_fs::read(root.join("database/database.bin")).map(|d| (s, d)))
-            .ok()
-            .and_then(|(s, d)| grid_formats::database::read(&s, &d).ok());
+        let db = grid_tools::read_database(root).ok();
         Self(db.and_then(|db| Self::from_database(&db, route, car)))
     }
 }

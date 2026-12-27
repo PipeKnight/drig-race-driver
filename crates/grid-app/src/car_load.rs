@@ -359,7 +359,7 @@ pub(crate) fn low_lod(
 /// (docs/MODS.md section 5), so the opponents' field stays the original's.
 pub(crate) fn livery_count(root: &Path, model: &CarModel) -> usize {
     (0..100)
-        .take_while(|&i| root.join(model.livery(i)).is_file())
+        .take_while(|&i| grid_tools::extra_content::ships_livery(model.stem(), &root.join(model.livery(i))))
         .count()
 }
 
@@ -391,7 +391,7 @@ pub(crate) fn choose_player_livery(root: &Path, model: &CarModel, wanted: usize)
         println!("player_livery wanted={wanted:02} car={} missing; using 00", model.stem());
         return 0;
     }
-    let source = grid_formats::game_fs::extra_liveries(model.stem())
+    let source = grid_tools::extra_content::mod_liveries(model.stem())
         .into_iter()
         .find(|(n, _)| *n == wanted)
         .map_or_else(|| "install".to_owned(), |(_, m)| format!("mod:{m}"));
@@ -444,7 +444,10 @@ impl LiveryOrigin {
         high: &BTreeMap<String, Vec<u8>>,
     ) -> Option<Self> {
         let path = root.join(model.livery(index));
-        if !path.is_file() || grid_formats::game_fs::overlay().is_some_and(|mods| mods.lookup(&path).is_some()) {
+        let modded = grid_formats::game_fs::overlay().is_some_and(|mods| mods.lookup(&path).is_some());
+        if !grid_tools::extra_content::ships_livery(model.stem(), &path)
+            || modded && !grid_tools::extra_content::is_pack_car(model.stem())
+        {
             return None;
         }
         let prefix = namespace.map(model_prefix).unwrap_or_default();

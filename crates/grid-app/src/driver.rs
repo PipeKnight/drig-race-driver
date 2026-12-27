@@ -148,7 +148,7 @@ pub fn append(
         return Ok(None);
     };
     let anims = grid_tools::install::resolve_case(root, &format!("interiors/{stem}/int_{stem}_driver_anims.pssg"));
-    if !anims.is_file() {
+    if !grid_formats::game_fs::is_file(&anims) {
         return Ok(None);
     }
     let model = Model::read(root)?;
@@ -448,7 +448,7 @@ impl Model {
     /// when the car has no such clip.
     pub fn neutral(&self, root: &Path, stem: &str) -> Result<Option<Vec<Mat4>>, Box<dyn Error>> {
         let anims = grid_tools::install::resolve_case(root, &format!("interiors/{stem}/int_{stem}_driver_anims.pssg"));
-        if !anims.is_file() {
+        if !grid_formats::game_fs::is_file(&anims) {
             return Ok(None);
         }
         let sets = neanim::read_sets(&pssg::read_tree(&read(&anims)?)?)?;
