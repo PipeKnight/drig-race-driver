@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1951](log/F1951.md) | 2026-12-27 | Type2 grade bind groups kept between frames; mesh sample phases keep their maps |
 | [F1950](log/F1950.md) | 2026-12-27 | A career head-to-head ends in its own scene |
 | [F1949](log/F1949.md) | 2026-12-27 | The Race Day window check knows the new results table and start lights |
 | [F1948](log/F1948.md) | 2026-12-27 | One invalid vertex no longer costs a whole part its shading |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1894](log/F1894.md) | 2026-12-26 | Smoke and steam get the original's light, by day and at night |
 | [F1893](log/F1893.md) | 2026-12-26 | Brake spins start only while the brake line brakes: row 630 |
 | [F1892](log/F1892.md) | 2026-12-26 | Lamp lane seeds read the scene depth directly |
-| [F1891](log/F1891.md) | 2026-12-26 | The phone's interface, ornaments and car shadow look only at what changed |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

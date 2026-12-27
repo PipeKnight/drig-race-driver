@@ -506,6 +506,7 @@ pub fn install(app: &mut App) {
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         render
             .init_resource::<Scratch>()
+            .init_resource::<StageGroups>()
             .add_systems(RenderStartup, initialize)
             .add_systems(
                 Core3d,
@@ -900,11 +901,123 @@ struct StageBindings<'a> {
     layout: BindGroupLayout,
     sampler: &'a Sampler,
     uniform: BindingResource<'a>,
+    /// The uniform buffer behind `uniform`; it is reallocated when it grows.
+    uniform_buffer: Option<BufferId>,
     motion_viewport: &'a Buffer,
     index: u32,
+    groups: &'a StageGroups,
+    frame: u32,
+}
+
+/// Issue 102 / render thread: the Type2 stages' bind groups, kept between
+/// frames instead of created for every stage every frame (Milan 1080p: about
+/// a third of the render thread's `create_bind_group`). The key holds the IDs
+/// of everything bound; Bevy never reuses those IDs, so a texture or buffer
+/// recreated by a resize, a render scale, a preset change or a new race gets a
+/// new key and can never meet an old group. Groups unused for
+/// [`STAGE_GROUP_FRAMES`] frames are dropped, which also releases the old
+/// textures (a few frames late; ping-pong inputs alternate every frame).
+/// `GRID_TYPE2_GROUP_CACHE=0` creates them every time again (reference).
+#[derive(Resource, Default)]
+struct StageGroups(std::sync::Mutex<StageGroupCache>);
+
+/// How many frames a bind group stays cached without being used.
+const STAGE_GROUP_FRAMES: u32 = 3;
+
+struct StageGroupCache<G = BindGroup> {
+    groups: bevy::platform::collections::HashMap<StageGroupKey, (G, u32)>,
+    frame: u32,
+    created: u64,
+    hits: u64,
+}
+
+impl<G> Default for StageGroupCache<G> {
+    fn default() -> Self {
+        Self { groups: default(), frame: 0, created: 0, hits: 0 }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct StageGroupKey {
+    layout: BindGroupLayoutId,
+    sampler: SamplerId,
+    views: [TextureViewId; 4],
+    uniform: Option<BufferId>,
+    motion_viewport: BufferId,
+}
+
+fn stage_group_cache() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = crate::dev::var("GRID_TYPE2_GROUP_CACHE").as_deref() != Ok("0");
+        println!("type2_group_cache version=1 enabled={on}");
+        on
+    })
+}
+
+impl<G: Clone> StageGroupCache<G> {
+    /// Drop the groups unused for [`STAGE_GROUP_FRAMES`] frames, once per frame.
+    fn start_frame(&mut self, frame: u32) {
+        if self.frame != frame {
+            self.frame = frame;
+            self.groups.retain(|_, (_, used)| frame.wrapping_sub(*used) <= STAGE_GROUP_FRAMES);
+            if frame % 600 == 0 {
+                println!(
+                    "type2_group_cache version=2 frame={frame} created={} hits={} live={}",
+                    self.created,
+                    self.hits,
+                    self.groups.len()
+                );
+            }
+        }
+    }
+
+    /// The cached group for `key`, or a new one from `create`.
+    fn get(&mut self, key: StageGroupKey, frame: u32, create: impl FnOnce() -> G) -> G {
+        self.start_frame(frame);
+        if let Some((group, used)) = self.groups.get_mut(&key) {
+            *used = frame;
+            self.hits += 1;
+            return group.clone();
+        }
+        let group = create();
+        self.created += 1;
+        self.groups.insert(key, (group.clone(), frame));
+        group
+    }
 }
 
 impl StageBindings<'_> {
+    fn group(&self, ctx: &mut RenderContext, views: [&TextureView; 4]) -> BindGroup {
+        let create = |ctx: &mut RenderContext| {
+            ctx.render_device().create_bind_group(
+                "Type2 stage",
+                &self.layout,
+                &BindGroupEntries::sequential((
+                    views[0],
+                    views[1],
+                    views[2],
+                    self.sampler,
+                    self.uniform.clone(),
+                    views[3],
+                    self.motion_viewport.as_entire_buffer_binding(),
+                )),
+            )
+        };
+        if !stage_group_cache() {
+            return create(ctx);
+        }
+        let key = StageGroupKey {
+            layout: self.layout.id(),
+            sampler: self.sampler.id(),
+            views: views.map(|view| view.id()),
+            uniform: self.uniform_buffer,
+            motion_viewport: self.motion_viewport.id(),
+        };
+        let mut cache = self.groups.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        cache.get(key, self.frame, || create(ctx))
+    }
+
     fn draw(
         &self,
         ctx: &mut RenderContext,
@@ -912,19 +1025,7 @@ impl StageBindings<'_> {
         [source, other, previous, adapted]: [&TextureView; 4],
         output: &TextureView,
     ) {
-        let group = ctx.render_device().create_bind_group(
-            "Type2 stage",
-            &self.layout,
-            &BindGroupEntries::sequential((
-                source,
-                other,
-                previous,
-                self.sampler,
-                self.uniform.clone(),
-                adapted,
-                self.motion_viewport.as_entire_buffer_binding(),
-            )),
-        );
+        let group = self.group(ctx, [source, other, previous, adapted]);
         let mut pass = ctx
             .command_encoder()
             .begin_render_pass(&RenderPassDescriptor {
@@ -956,6 +1057,7 @@ fn prepare_scene(
     cache: Res<PipelineCache>,
     uniforms: Res<ComponentUniforms<EffectUniform>>,
     frame: Res<FrameCount>,
+    groups: Res<StageGroups>,
     mut ctx: RenderContext,
     mut scratch: ResMut<Scratch>,
 ) {
@@ -975,8 +1077,11 @@ fn prepare_scene(
         layout: cache.get_bind_group_layout(&pipeline.layout),
         sampler: &pipeline.sampler,
         uniform: binding,
+        uniform_buffer: uniforms.uniforms().buffer().map(|buffer| buffer.id()),
         motion_viewport: &images.motion_viewport,
         index: index.index(),
+        groups: &groups,
+        frame: frame.0,
     };
     stage_a.copy::<2>(entity, extracted, target, &mut ctx);
     if effect.tone_threshold.w > 0. {
@@ -1007,6 +1112,7 @@ fn draw(
     #[cfg(target_os = "macos")] mut high: Local<Option<Images>>,
     #[cfg(target_os = "macos")] thin_frames: Query<&thin::Frame>,
     #[cfg(target_os = "macos")] mut thin_pass: Option<ResMut<thin::Pass>>,
+    groups: Res<StageGroups>,
     mut ctx: RenderContext,
     mut scratch: ResMut<Scratch>,
 ) {
@@ -1161,8 +1267,11 @@ fn draw(
         layout: cache.get_bind_group_layout(&pipeline.layout),
         sampler: &pipeline.sampler,
         uniform: binding,
+        uniform_buffer: uniforms.uniforms().buffer().map(|buffer| buffer.id()),
         motion_viewport: &images.motion_viewport,
         index: index.index(),
+        groups: &groups,
+        frame: frame.0,
     };
     #[cfg(not(target_os = "macos"))]
     let early: Option<(TextureView, TextureView, UVec2)> = None;
@@ -1295,6 +1404,54 @@ fn draw(
     images.current = prev;
     images.resized_bloom = None;
     images.initialized = true;
+}
+
+#[cfg(test)]
+mod stage_group_tests {
+    use super::*;
+
+    fn key(views: [TextureViewId; 4]) -> StageGroupKey {
+        StageGroupKey {
+            layout: BindGroupLayoutId::new(),
+            sampler: SamplerId::new(),
+            views,
+            uniform: Some(BufferId::new()),
+            motion_viewport: BufferId::new(),
+        }
+    }
+
+    /// A recreated input (resize, render scale, preset, new race) has a new ID,
+    /// so it never gets the old group; unused groups leave after a few frames,
+    /// ping-pong inputs keep theirs.
+    #[test]
+    fn stage_groups_follow_their_inputs() {
+        let mut cache = StageGroupCache::<u32>::default();
+        let views = || [(); 4].map(|_| TextureViewId::new());
+        let (a, b) = (key(views()), key(views()));
+        let mut next = 0;
+        let mut make = || {
+            next += 1;
+            next
+        };
+        // Frames 1..=10 alternate a and b like a history ping-pong.
+        let first = [cache.get(a, 1, &mut make), cache.get(b, 2, &mut make)];
+        for frame in 3..=10 {
+            let k = if frame % 2 == 1 { a } else { b };
+            assert_eq!(cache.get(k, frame, &mut make), first[(frame as usize + 1) % 2]);
+        }
+        assert_eq!((cache.created, cache.hits), (2, 8));
+        // The same inputs with one view recreated: a new group.
+        let mut recreated = a;
+        recreated.views[2] = TextureViewId::new();
+        assert_eq!(cache.get(recreated, 11, &mut make), 3);
+        // Nobody asks for a or b again: both leave the cache.
+        for frame in 12..=11 + STAGE_GROUP_FRAMES {
+            cache.get(recreated, frame, &mut make);
+        }
+        cache.start_frame(12 + STAGE_GROUP_FRAMES);
+        assert!(!cache.groups.contains_key(&a) && !cache.groups.contains_key(&b));
+        assert!(cache.groups.contains_key(&recreated));
+    }
 }
 
 #[cfg(test)]

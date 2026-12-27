@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1951](F1951.md) | 2026-12-27 | Type2 grade bind groups kept between frames; mesh sample phases keep their maps |
 | [F1950](F1950.md) | 2026-12-27 | A career head-to-head ends in its own scene |
 | [F1949](F1949.md) | 2026-12-27 | The Race Day window check knows the new results table and start lights |
 | [F1948](F1948.md) | 2026-12-27 | One invalid vertex no longer costs a whole part its shading |
