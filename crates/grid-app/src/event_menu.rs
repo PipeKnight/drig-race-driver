@@ -2164,8 +2164,11 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     println!("drive_input {input_settings} pad_preset={pad} menu=on");
     let data = crate::settings::data_dir();
     menu.lap_bests = crate::achievements::race::Progress::load(data).lap_bests;
+    // Phones have no garage behind the menu (below). The mobile preset leaves
+    // it out on a desktop as well: the APK's file check (trace_bundle_files.ps1)
+    // runs the menu that way and must read the files a phone reads.
     #[cfg(not(target_os = "android"))]
-    let garage = if hosted {
+    let garage = if hosted && !crate::mobile::enabled() {
         match crate::garage_world::prepare_race_day(&root, data).and_then(|garage| {
             crate::hosted_garage_app(&root, &profile, garage, crate::garage_world::HostedMenu::RaceDay)
         }) {

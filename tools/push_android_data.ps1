@@ -55,12 +55,8 @@ $items = @(
     # and v0.1.4 on a phone lost all collision sounds without the bank.
     'audio\env_trackprops.WIP',
     'audio\audioProps.bin',
-    # The menu garage's ambience (tracks\frontend\garage_01, level 1).
-    'audio\gar_level1.WIA',
-    # The crowd's hand flags and the cloth of the menu's garage (row 645).
+    # The crowd's hand flags (row 645). The garage behind the menus is desktop only.
     'anims\props_flag_large.clo',
-    'tracks\frontend\garage_01\basewind.xml',
-    'tracks\frontend\garage_01\lod_overrides.xml',
     'track_sponsors\tag_heuer\sponsor_minor.pssg',
     'track_sponsors\bridgestone\sponsor_event.pssg',
     'cars\lac',

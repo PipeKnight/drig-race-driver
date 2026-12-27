@@ -386,6 +386,24 @@ final class GridImporter {
         return installed != null && !installed.isEmpty() && !manifest.version.equals(installed);
     }
 
+    /**
+     * An older complete import holds every file of this list, because the list
+     * only lost files since: nothing to ask or to copy. Files that are no
+     * longer listed stay where they are.
+     */
+    static boolean covered(File dataDir, Manifest manifest) {
+        if (!olderComplete(dataDir, manifest)) {
+            return false;
+        }
+        Map<String, String> done = journal(dataDir);
+        for (Entry entry : resumeManifest(dataDir, manifest).entries) {
+            if (!copied(dataDir, entry, done, true)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /** An import was started and not finished (the launcher offers to continue). */
     static boolean interrupted(File dataDir, Manifest manifest) {
         return new File(dataDir, JOURNAL).isFile() && !upToDate(dataDir, manifest);
@@ -538,6 +556,11 @@ final class GridImporter {
             write(new File(dataDir, SETTINGS + ".part"), settings);
             replace(new File(dataDir, SETTINGS + ".part"), settingsFile);
         }
+        mark(dataDir, manifest);
+    }
+
+    /** Records that the files of this list are in place. */
+    static void mark(File dataDir, Manifest manifest) throws IOException {
         File markerPart = new File(dataDir, MARKER + ".part");
         write(markerPart, (manifest.version + "\n").getBytes(StandardCharsets.UTF_8));
         replace(markerPart, new File(dataDir, MARKER));

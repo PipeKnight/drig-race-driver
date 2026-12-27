@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1925](F1925.md) | 2026-12-27 | The APK's file check races as a phone does |
 | [F1924](F1924.md) | 2026-12-27 | Walking spectators and marshals have their own sizes |
 | [F1923](F1923.md) | 2026-12-27 | Derby and Touge races follow the race manager's own rules for their format |
 | [F1922](F1922.md) | 2026-12-27 | Smoke counts living particles and hides while nobody smokes |
