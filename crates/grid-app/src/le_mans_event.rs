@@ -16,6 +16,10 @@
 use bevy::prelude::*;
 use grid_tools::time_of_day::{self, Headlights, Mode, Timeline};
 
+/// How long the race HUD keeps one reading of a clock that runs faster than
+/// the race: ten readings a second (AUTHORED).
+const CLOCK_SHOWN_SECONDS: f64 = 0.1;
+
 #[derive(Resource)]
 pub(crate) struct LeMansEvent {
     /// Real time limit (s) of the time-limited race; `None` on the Le Mans
@@ -123,13 +127,22 @@ impl LeMansEvent {
             .collect()
     }
 
-    /// HUD line: clock, time remaining, headlights.
+    /// HUD line: clock, time remaining, headlights. A day that runs faster
+    /// than the race is shown in steps of [`CLOCK_SHOWN_SECONDS`] of the race:
+    /// its seconds are too fast to read, and each new text lays out the whole
+    /// interface again (row 627).
     pub fn hud(&self, race_time: Option<f64>, headlight_intensity: f64) -> String {
-        let clock = time_of_day::clock_text(self.time_of_day);
+        // Whole seconds of the day; 1e-6 covers the rounding of the fractions.
+        let step = self.scale.map_or(1., |scale| (scale * CLOCK_SHOWN_SECONDS).floor().max(1.));
+        let seconds = self.time_of_day * time_of_day::DAY_SECONDS;
+        let shown = if step > 1. { (seconds / step + 1e-6).floor() * step } else { seconds };
+        let clock = time_of_day::clock_text(shown / time_of_day::DAY_SECONDS);
         let lights = if headlight_intensity > 0. { "  lights on" } else { "" };
         match (self.limit, self.scale) {
             (Some(limit), Some(scale)) => {
                 let left = (limit - race_time.unwrap_or(0.)).max(0.) * scale;
+                // Rounded up: it reaches zero at the end, not before.
+                let left = if step > 1. { (left / step - 1e-6).ceil() * step } else { left };
                 format!(
                     "Le Mans {clock}  remaining {}{lights}",
                     time_of_day::clock_text(left / time_of_day::DAY_SECONDS)
@@ -361,6 +374,27 @@ mod tests {
         assert_eq!(event.hud(Some(360.), 0.), "Le Mans 15:00:00  remaining 12:00:00");
         let lap_race = LeMansEvent::new(None, Mode::Timeline, vec![], None);
         assert_eq!(lap_race.hud(Some(500.), 0.), "Le Mans 15:00:00");
+    }
+
+    /// The day runs 120 times as fast as the race: the line changes ten times
+    /// a second, at once when the lights go on, and the countdown is at zero
+    /// only when the race is over.
+    #[test]
+    fn a_fast_clock_changes_ten_times_a_second() {
+        let mut event = LeMansEvent::new(Some(720.), Mode::Timeline, vec![], None);
+        let mut lines = Vec::new();
+        for tick in 0..=600 {
+            let time = tick as f64 / 60.;
+            event.time_of_day = time_of_day::day_fraction(time, event.scale);
+            lines.push(event.hud(Some(time), 0.));
+        }
+        assert_eq!(lines[0], "Le Mans 15:00:00  remaining 24:00:00");
+        assert_eq!(lines[600], "Le Mans 15:20:00  remaining 23:40:00");
+        let changes = lines.windows(2).filter(|l| l[0] != l[1]).count();
+        assert!((95..=205).contains(&changes), "{changes}");
+        assert!(event.hud(Some(10.), 1.).ends_with("lights on"));
+        assert!(event.hud(Some(719.99), 0.).ends_with("remaining 00:00:12"));
+        assert!(event.hud(Some(720.), 0.).ends_with("remaining 00:00:00"));
     }
 
     #[test]

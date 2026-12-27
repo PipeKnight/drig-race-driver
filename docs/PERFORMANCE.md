@@ -2467,6 +2467,16 @@ keeps Bevy's `check_visibility_cpu_culling` and `check_visibility_ranges`.
 - The test `one_pass_equals_bevys_systems` compares both paths in 100 random scenes.
 - With the phone preset at Donington: 6.5-6.7 % of the main thread's instructions instead of 9.7-9.8 %.
 
+### Moved objects by whole columns (F1918)
+
+`crates/grid-app/src/moved_things.rs` replaces Bevy's `mark_dirty_trees` and `sync_simple_transforms` in `PostUpdate`.
+`GRID_MOVED_THINGS=0` keeps them.
+
+- The change ticks of `Transform`, `GlobalTransform` (added) and `ChildOf` lie side by side in the tables. One pass compares
+  them (`columns.rs`) and lists what moved; only that is visited. About 2,000 of 22,000 objects move in a frame.
+- The test `things_move_as_with_bevys_systems` compares places and change marks with Bevy's systems over 200 random frames.
+- With the phone preset at Donington: 0.8 M instructions a frame instead of 2.0 M, with Bevy's `propagate_parent_transforms`.
+
 ### Flat cameras (F1857)
 
 A camera without `Camera3d` draws no 3D mesh and no shadow, such as the one that shows the scaled picture and the HUD.

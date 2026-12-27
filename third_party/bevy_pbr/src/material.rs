@@ -15,7 +15,7 @@ use bevy_core_pipeline::{
     tonemapping::Tonemapping,
 };
 use bevy_derive::{Deref, DerefMut};
-use bevy_ecs::change_detection::Tick;
+use bevy_ecs::change_detection::{ContiguousRef, Tick};
 use bevy_ecs::system::SystemParam;
 use bevy_ecs::{
     prelude::*,
@@ -914,6 +914,51 @@ fn drig_spec_check_upstream() -> bool {
     *OFF.get_or_init(|| std::env::var("GRID_SPEC_CHECK").is_ok_and(|v| v.trim() == "0"))
 }
 
+/// DRIG patch: whether some row of a table column changed since the system's
+/// last run. Compares the ticks side by side, without an early end.
+fn drig_any_changed<T>(column: &ContiguousRef<T>) -> bool {
+    let (last, this) = (column.last_run_tick(), column.this_run_tick());
+    let ticks = column.changed_ticks_slice().iter();
+    ticks.fold(false, |any, tick| any | tick.is_newer_than(last, this))
+}
+
+/// DRIG patch: the change ticks of the meshes and materials.
+type DrigTicks<'w, 's, M> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        Option<Ref<'static, Mesh3d>>,
+        Ref<'static, MeshMaterial3d<M>>,
+    ),
+>;
+
+/// DRIG patch: lists the entities whose [`Mesh3d`] or [`MeshMaterial3d`]
+/// changed. Hardly any did, and comparing the ticks of a whole column costs
+/// far less than a filter called for each entity. `false` when the components
+/// do not lie in columns.
+fn drig_changed_rows<M: Material>(ticks: &DrigTicks<M>, changed: &mut Vec<Entity>) -> bool {
+    let Ok(tables) = ticks.contiguous_iter() else {
+        return false;
+    };
+    for (entities, mesh, material) in tables {
+        let mesh = mesh.filter(drig_any_changed);
+        if mesh.is_none() && !drig_any_changed(&material) {
+            continue;
+        }
+        let (last, this) = (material.last_run_tick(), material.this_run_tick());
+        let meshes = mesh.as_ref().map(|m| m.changed_ticks_slice());
+        for (i, tick) in material.changed_ticks_slice().iter().enumerate() {
+            if tick.is_newer_than(last, this)
+                || meshes.is_some_and(|m| m[i].is_newer_than(last, this))
+            {
+                changed.push(entities[i]);
+            }
+        }
+    }
+    true
+}
+
 /// Finds 3D entities that have changed in such a way as to potentially require
 /// specialization and adds them to the [`EntitiesNeedingSpecialization`] list.
 pub fn check_entities_needing_specialization<M>(
@@ -943,8 +988,11 @@ pub fn check_entities_needing_specialization<M>(
             ),
         >,
         Query<&mut Mesh3d, Or<(Changed<MeshMaterial3d<M>>, AssetChanged<MeshMaterial3d<M>>)>>,
+        DrigTicks<M>,
+        Query<Entity, AssetChanged<MeshMaterial3d<M>>>,
     )>,
     mut mesh_events: MessageReader<AssetEvent<Mesh>>,
+    mut material_events: MessageReader<AssetEvent<M>>,
     mut par_local: Local<Parallel<Vec<Entity>>>,
     mut entities_needing_specialization: ResMut<EntitiesNeedingSpecialization<M>>,
     mut removed_mesh_3d_components: RemovedComponents<Mesh3d>,
@@ -973,12 +1021,21 @@ pub fn check_entities_needing_specialization<M>(
             AssetEvent::Added { .. } | AssetEvent::LoadedWithDependencies { .. }
         );
     }
+    // The system that notes which assets changed also writes these events.
+    let materials_changed = material_events.read().count() > 0;
     if !drig_spec_check_upstream() {
         let changed = &mut entities_needing_specialization.changed;
         if added {
             changed.extend(queries.p0().iter());
-        } else {
+        } else if !drig_changed_rows(&queries.p3(), changed) {
             changed.extend(queries.p1().iter());
+        } else if materials_changed {
+            let found = changed.len();
+            changed.extend(queries.p4().iter());
+            if found > 0 && changed.len() > found {
+                changed.sort_unstable();
+                changed.dedup();
+            }
         }
         let mut of_changed_materials = queries.p2();
         for entity in changed.iter() {

@@ -89,6 +89,7 @@ mod body_occlusion;
 mod body_specular;
 mod camera;
 mod camera_lists;
+mod moved_things;
 mod cine;
 mod columns;
 mod route_audit;

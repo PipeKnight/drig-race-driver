@@ -71,7 +71,30 @@ struct ShadowProxies {
     marked: Vec<bool>,
 }
 
+type Levelled<'w, 's> = Query<'w, 's, (Entity, &'static OrnamentLevel), With<RenderLayers>>;
+
 impl ShadowProxies {
+    /// The parts that may have something to do in a frame: those of a fading
+    /// instance and those marked, in query order. Two columns answer that;
+    /// fetching everything [`shadow_proxies`] needs for each of thousands of
+    /// quiet parts took 3-4 % of the main thread (row 627).
+    fn candidates(&self, parts: &Levelled, fading: &[bool]) -> Vec<Entity> {
+        let mut out = Vec::new();
+        if self.proxies.is_empty() && !fading.contains(&true) {
+            return out;
+        }
+        let wanted = |part: Entity, level: &OrnamentLevel| fading[level.instance as usize] || self.marked(part);
+        if let Ok(tables) = parts.contiguous_iter() {
+            for (entities, levels) in tables {
+                let rows = entities.iter().zip(levels);
+                out.extend(rows.filter(|&(&part, level)| wanted(part, level)).map(|(&part, _)| part));
+            }
+        } else {
+            out.extend(parts.iter().filter(|&(part, level)| wanted(part, level)).map(|(part, _)| part));
+        }
+        out
+    }
+
     fn marked(&self, part: Entity) -> bool {
         self.marked.get(part.index_u32() as usize).copied().unwrap_or(false)
     }
@@ -501,6 +524,7 @@ fn shadow_proxies(
         ),
         With<RenderLayers>,
     >,
+    levels: Levelled,
     mut tags: Query<&mut MeshTag, Without<OrnamentLevel>>,
     standard: Res<Assets<StandardMaterial>>,
     mut materials: ResMut<Assets<ShadowMaterial>>,
@@ -512,9 +536,17 @@ fn shadow_proxies(
     let warming = warm.is_some_and(|w| w.proxies());
     let skip = proxy_skip();
     let mut unmarked = 0;
-    for (part, level, mesh, material, mapped_base, transform, aabb, shadowless, twin, tag, reverse_cull) in &parts {
-        let fade = lods.fades[level.instance as usize];
-        let presence = fade.presence().filter(|&(appearing, step)| appearing || step > 0);
+    let presence = |fade: Fade| fade.presence().filter(|&(appearing, step)| appearing || step > 0);
+    let list: Vec<Entity> = if skip == Skip::On && !warming {
+        let fading: Vec<bool> = lods.fades.iter().map(|&fade| presence(fade).is_some()).collect();
+        state.candidates(&levels, &fading)
+    } else {
+        levels.iter().map(|(part, _)| part).collect()
+    };
+    for (part, level, mesh, material, mapped_base, transform, aabb, shadowless, twin, tag, reverse_cull)
+        in parts.iter_many(&list)
+    {
+        let presence = presence(lods.fades[level.instance as usize]);
         // Without a presence step or the warm-up the part casts no proxy, so
         // only a part that holds one has anything to do.
         if presence.is_none() && !warming && skip != Skip::Off && !state.marked(part) {
@@ -1375,6 +1407,39 @@ mod tests {
         }
         let found = app.world().resource::<Found>();
         assert!(found.0 > 1000 && found.1 > 10_000, "{} {}", found.0, found.1);
+    }
+
+    /// 300 parts in several tables: the candidates are the marked parts and
+    /// those of a fading instance, in query order, and none without either.
+    #[test]
+    fn only_fading_and_marked_parts_are_looked_at() {
+        let mut world = World::new();
+        let mut state = ShadowProxies::default();
+        for i in 0..300u32 {
+            let mut part = world.spawn((OrnamentLevel { instance: i % 40, level: 0 }, RenderLayers::layer(0)));
+            match i % 4 {
+                0 => _ = part.insert(Name::new("another table")),
+                1 => _ = part.remove::<RenderLayers>(),
+                _ => {}
+            }
+            let part = part.id();
+            if i % 23 == 0 {
+                state.mark(part, true);
+                state.proxies.insert(part, (part, false));
+            }
+        }
+        let mut query = bevy::ecs::system::SystemState::<Levelled>::new(&mut world);
+        let parts = query.get(&world).unwrap();
+        let fading: Vec<bool> = (0..40).map(|i| i % 9 == 0).collect();
+        let expected: Vec<Entity> = parts
+            .iter()
+            .filter(|(part, level)| fading[level.instance as usize] || state.marked(*part))
+            .map(|(part, _)| part)
+            .collect();
+        assert!((30..100).contains(&expected.len()), "{}", expected.len());
+        assert_eq!(state.candidates(&parts, &fading), expected);
+        state.proxies.clear();
+        assert!(state.candidates(&parts, &[false; 40]).is_empty());
     }
 
     #[test]

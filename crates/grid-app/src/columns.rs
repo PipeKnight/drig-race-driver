@@ -22,3 +22,12 @@ pub(crate) fn any_added<T>(column: &ContiguousRef<T>) -> bool {
     let (last, this) = (column.last_run_tick(), column.this_run_tick());
     column.added_ticks_slice().iter().fold(false, |any, tick| any | tick.is_newer_than(last, this))
 }
+
+/// Sets `added` for each row of `column` that was added since the system's
+/// last run (`Ref::is_added`).
+pub(crate) fn mark_added<T>(added: &mut [bool], column: &ContiguousRef<T>) {
+    let (last, this) = (column.last_run_tick(), column.this_run_tick());
+    for (added, tick) in added.iter_mut().zip(column.added_ticks_slice()) {
+        *added |= tick.is_newer_than(last, this);
+    }
+}

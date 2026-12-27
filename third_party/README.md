@@ -397,7 +397,9 @@ Metal readback in `crates/grid-app/tests/metal_upload_ranges.rs` after changes.
     the entities it found, instead of a second walk per material type in
     `mark_meshes_as_changed_if_their_materials_changed`. Test
     `material_checks_find_what_bevys_filter_finds` in `crates/grid-app/src/main_systems.rs`.
-    `GRID_SPEC_CHECK=0` restores both.
+    `GRID_SPEC_CHECK=0` restores both. Since 27 December 2026 it compares the change ticks of
+    whole table columns (`drig_changed_rows`) and asks for changed material assets only in frames
+    with such an event; the same test compares it with Bevy's filter.
   - `src/material.rs` (row 462, F1735): `get_mesh_instance_world_from_local`
     reads the input uniform with a bounds check and `get_unchecked` instead of upstream's `get`,
     which scans the whole free-index list on every call. The index comes from the entity's live

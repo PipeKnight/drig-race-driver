@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1918](log/F1918.md) | 2026-12-27 | The phone's main thread looks for changes in whole columns, and the Le Mans clock steps ten times a second |
 | [F1917](log/F1917.md) | 2026-12-27 | The garages' people: own sizes, glass visors, reflections |
 | [F1916](log/F1916.md) | 2026-12-27 | The engine's volume glides as in the original |
 | [F1915](log/F1915.md) | 2026-12-27 | Derby and Midnight Touge rivals no longer brake for the car ahead |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1861](log/F1861.md) | 2026-12-26 | Frame cost of the people in the garages |
 | [F1860](log/F1860.md) | 2026-12-25 | Slow phones: up to eight ticks a frame, so the race keeps its speed |
 | [F1859](log/F1859.md) | 2026-12-25 | Brake and reversing lamps light in every race |
-| [F1858](log/F1858.md) | 2026-12-26 | Damaged radiators steam, damaged engines and turbos smoke |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

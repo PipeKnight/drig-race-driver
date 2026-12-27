@@ -1481,6 +1481,47 @@ fn encoded_diffuse(
     }).clone()
 }
 
+type PartTicks<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        Ref<'static, MeshMaterial3d<StandardMaterial>>,
+        Ref<'static, Mesh3d>,
+        Option<Ref<'static, RenderLayers>>,
+    ),
+    Without<OverlayOf>,
+>;
+
+/// The parts whose material, mesh or layers changed. Nearly every part is
+/// quiet, so the change ticks are compared a table column at a time.
+fn changed_parts(parts: &PartTicks) -> Vec<Entity> {
+    use crate::columns::{any_changed, mark_changed};
+    let mut out = Vec::new();
+    let Ok(tables) = parts.contiguous_iter() else {
+        let changed = parts.iter().filter(|(_, material, mesh, layers)| {
+            material.is_changed() || mesh.is_changed() || layers.as_ref().is_some_and(|l| l.is_changed())
+        });
+        out.extend(changed.map(|p| p.0));
+        return out;
+    };
+    let mut changed = Vec::new();
+    for (entities, material, mesh, layers) in tables {
+        if !(any_changed(&material) || any_changed(&mesh) || layers.as_ref().is_some_and(any_changed)) {
+            continue;
+        }
+        changed.clear();
+        changed.resize(entities.len(), false);
+        mark_changed(&mut changed, &material);
+        mark_changed(&mut changed, &mesh);
+        if let Some(layers) = &layers {
+            mark_changed(&mut changed, layers);
+        }
+        out.extend(entities.iter().zip(&changed).filter_map(|(&entity, &changed)| changed.then_some(entity)));
+    }
+    out
+}
+
 /// Create, update or remove each part's overlay when its material, mesh or
 /// layers change.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -1491,17 +1532,7 @@ fn follow(
     source_light: Option<Res<SourceFinishLight>>,
     full_source: Option<Res<FullSourceFinish>>,
     night: Option<Res<crate::night_lights::Admission>>,
-    changed: Query<
-        Entity,
-        (
-            Without<OverlayOf>,
-            Or<(
-                Changed<MeshMaterial3d<StandardMaterial>>,
-                Changed<Mesh3d>,
-                Changed<RenderLayers>,
-            )>,
-        ),
-    >,
+    ticks: PartTicks,
     mut unlayered: RemovedComponents<RenderLayers>,
     parts: Query<
         (
@@ -1529,7 +1560,7 @@ fn follow(
     // again) is back on the default layer: a removal is not a change, and
     // the overlay would stay on the hidden layer until the part's mesh or
     // material next changed.
-    let mut todo: Vec<Entity> = changed.iter().collect();
+    let mut todo = changed_parts(&ticks);
     todo.extend(unlayered.read());
     let Some(cube) = cube else {
         return;
@@ -1720,6 +1751,65 @@ mod tests {
             let expected = native_weight * (0.50 / 0.30);
             assert!((disc_emission(celsius + 273.15) - expected).abs() < 4e-7);
         }
+    }
+
+    /// Random changes of 150 parts, some with layers, some of them overlays:
+    /// the search by columns finds what Bevy's change filters find.
+    #[test]
+    #[allow(clippy::type_complexity)]
+    fn the_changed_parts_are_those_the_change_filters_find() {
+        type Filter = (
+            Without<OverlayOf>,
+            Or<(Changed<MeshMaterial3d<StandardMaterial>>, Changed<Mesh3d>, Changed<RenderLayers>)>,
+        );
+        #[derive(Resource, Default)]
+        struct Found(Vec<Entity>, Vec<Entity>);
+        let mut app = App::new();
+        app.init_resource::<Found>().add_systems(
+            Update,
+            |ticks: PartTicks, filter: Query<Entity, (Filter, With<Mesh3d>, With<MeshMaterial3d<StandardMaterial>>)>, mut found: ResMut<Found>| {
+                *found = Found(changed_parts(&ticks), filter.iter().collect());
+            },
+        );
+        let mut state = 3u32;
+        let mut random = move |n: usize| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 8) as usize % n
+        };
+        let world = app.world_mut();
+        let parts: Vec<Entity> = (0..150)
+            .map(|i| {
+                let mut part = world.spawn((Mesh3d::default(), MeshMaterial3d::<StandardMaterial>::default()));
+                if i % 3 == 0 {
+                    part.insert(RenderLayers::layer(i % 5));
+                }
+                part.id()
+            })
+            .collect();
+        for i in (0..150).step_by(10) {
+            world.entity_mut(parts[i]).insert(OverlayOf);
+        }
+        let (mut found, mut quiet) = (0, 0);
+        for frame in 0..200 {
+            for _ in 0..random(4) {
+                let mut part = app.world_mut().entity_mut(parts[random(150)]);
+                match random(4) {
+                    0 => part.get_mut::<Mesh3d>().unwrap().set_changed(),
+                    1 => part.get_mut::<MeshMaterial3d<StandardMaterial>>().unwrap().set_changed(),
+                    2 => _ = part.insert(RenderLayers::layer(frame % 7)),
+                    _ => _ = part.remove::<RenderLayers>(),
+                }
+            }
+            app.update();
+            let mut lists = app.world_mut().resource_mut::<Found>();
+            let Found(a, b) = &mut *lists;
+            a.sort();
+            b.sort();
+            assert_eq!(a, b, "{frame}");
+            found += a.len();
+            quiet += usize::from(a.is_empty());
+        }
+        assert!(found > 200 && quiet > 20, "{found} {quiet}");
     }
 
     #[test]

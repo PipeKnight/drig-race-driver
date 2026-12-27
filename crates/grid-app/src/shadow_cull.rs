@@ -44,6 +44,7 @@ pub(crate) fn traced() -> bool {
 
 pub fn install(app: &mut App) {
     crate::camera_lists::install(app);
+    crate::moved_things::install(app);
     crate::sun_lists::install(app);
     if enabled() && !crate::sun_lists::enabled() {
         app.add_systems(
