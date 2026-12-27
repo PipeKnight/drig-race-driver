@@ -82,14 +82,16 @@ AngelWare is the closest match in age, purpose and licence [I].
 
 This decides what DRIG can do, so it was read in full.
 
-- [D] **Sampling, 0x6EA080.** The sender fills one state from its own car: position (absolute, or relative to a node of the route), orientation as a quaternion clamped to ±1, linear velocity, angular velocity, steering, two flags (brake, and throttle above 0.1), a time or progress value and the node's index.
+- [D] **Sampling, 0x6EA080.** The sender fills one state from its own car: position (absolute, or relative to a node of the route), orientation as a quaternion clamped to ±1, linear velocity, angular velocity, steering, two flags (brake, and throttle above 0.1), the progress round the route (0 to 1) and the node's index.
 - [D] **Applying, 0x6E2A90.** The receiver keeps a real car in its own physics world. It sets the received steering, then corrects the velocities by feedback: with `dt` the step,
   - `v += ((v_received - v) * 15 + position_error * 22.5) * dt`;
   - `w += ((w_received - w) * 15 + rotation_error * 60) * dt`.
   - Vertical position error is treated separately (factor 6). When the car is more than 3.5 m away (12.25 m² in the code), it is put at the received state instead.
+- [D] **Prediction, 0x6E8780.** The receiver keeps the last 8 states with their times in milliseconds (0x6E9060). For the present moment it continues the last two: velocity with their acceleration, cut to 36 m/s²; position as the mean of the line through both and the path from the last velocity. It refuses when there are fewer than two states or a gap reaches 500 ms.
+- [D] **Packing, 0x6E92B0.** One message carries one time and an entry per player (0x7084D0). Each entry has a detail level: 0 nothing, 1 and 2 only the motion block, 3 and 4 also steering, the two flags and progress, 5 the raw 0x60 bytes. What an entry leaves out keeps its predicted value. 0x7044F0 sets the level for each pair of players by distance: 0 beyond 900 m, 1 beyond 800 m, 2 beyond 700 m, nearer 3 or 4 by further tests [the tests are not fully read].
 - [D] **Damage, 0x70D0E0 and 0x710C50.** The owner of the car packs its deformation (up to 0x32C bytes) and part states (up to 0x20 bytes) and sends them now and then. The receiver holds the update back until its copy of the car is far enough from a reference point [I: the camera], so the player does not see the shape jump.
 - [I] So every machine decides about its own car. There is no lockstep and no server that computes the race. Two players can see slightly different contacts.
-- **Not found:** how often states are sent, how they are packed into bits, how the receiver bridges missing packets, and whether track objects are shared.
+- **Not found:** how often states are sent, the bit ranges of the motion block (0x6E1C70), what the car does when a gap exceeds 500 ms, and whether track objects are shared.
 
 ## 5. What DRIG has and what is missing
 
@@ -131,5 +133,5 @@ The owner decides whether the authors are contacted, with which text, and when o
 - No online race was watched. For RaceNet Reloaded, Warehouse and NOBK, "online races work" rests on their own statements, the wiki and one player guide.
 - Player numbers are single readings of public pages.
 - The features of RaceNet Reloaded's launcher, lobbies and guides are behind a Steam sign-in and were not read.
-- The rate and packing of the original's car states, and the effect of a different program checksum (section 4).
+- The send rate and bit ranges of the original's car states, and the effect of a different program checksum (section 4).
 - That GRID's channel between players equals the one AngelWare documents for another game of that time.
