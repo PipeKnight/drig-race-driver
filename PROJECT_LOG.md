@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1957](log/F1957.md) | 2026-12-27 | The recorded San Francisco races had four car models, not twelve Skylines |
 | [F1956](log/F1956.md) | 2026-12-27 | Dev server dashboard: a status page for any Linux machine |
 | [F1955](log/F1955.md) | 2026-12-27 | Extra content: the Porsche 911 GT3 is on sale, the packs' 18 cars and Bathurst can be raced |
 | [F1954](log/F1954.md) | 2026-12-27 | How the original predicts a remote car between messages |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1900](log/F1900.md) | 2026-12-26 | Career: easier until the team is founded, an engineer who remembers |
 | [F1899](log/F1899.md) | 2026-12-26 | The drive tick's checks look at whole blocks and skip the far road |
 | [F1898](log/F1898.md) | 2026-12-26 | Steady lamps cost no walk over the lamp parts |
-| [F1897](log/F1897.md) | 2026-12-26 | Row 788: the light loops and tree cards do not cause the phone freezes |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

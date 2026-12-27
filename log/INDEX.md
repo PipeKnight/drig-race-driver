@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1957](F1957.md) | 2026-12-27 | The recorded San Francisco races had four car models, not twelve Skylines |
 | [F1956](F1956.md) | 2026-12-27 | Dev server dashboard: a status page for any Linux machine |
 | [F1955](F1955.md) | 2026-12-27 | Extra content: the Porsche 911 GT3 is on sale, the packs' 18 cars and Bathurst can be raced |
 | [F1954](F1954.md) | 2026-12-27 | How the original predicts a remote car between messages |
