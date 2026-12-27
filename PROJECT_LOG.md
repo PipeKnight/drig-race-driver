@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1920](log/F1920.md) | 2026-12-27 | Phone night of 27 December: no single change causes the freezes, the road saves half a millisecond |
 | [F1919](log/F1919.md) | 2026-12-27 | Sky fix confirmed on six tracks; road registers and lamp passes closed |
 | [F1918](log/F1918.md) | 2026-12-27 | The phone's main thread looks for changes in whole columns, and the Le Mans clock steps ten times a second |
 | [F1917](log/F1917.md) | 2026-12-27 | The garages' people: own sizes, glass visors, reflections |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1863](log/F1863.md) | 2026-12-26 | Walkers in races step as fast as they get on |
 | [F1862](log/F1862.md) | 2026-12-26 | Walkers face the way they walk |
 | [F1861](log/F1861.md) | 2026-12-26 | Frame cost of the people in the garages |
-| [F1860](log/F1860.md) | 2026-12-25 | Slow phones: up to eight ticks a frame, so the race keeps its speed |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

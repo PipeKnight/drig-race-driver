@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1920](F1920.md) | 2026-12-27 | Phone night of 27 December: no single change causes the freezes, the road saves half a millisecond |
 | [F1919](F1919.md) | 2026-12-27 | Sky fix confirmed on six tracks; road registers and lamp passes closed |
 | [F1918](F1918.md) | 2026-12-27 | The phone's main thread looks for changes in whole columns, and the Le Mans clock steps ten times a second |
 | [F1917](F1917.md) | 2026-12-27 | The garages' people: own sizes, glass visors, reflections |
