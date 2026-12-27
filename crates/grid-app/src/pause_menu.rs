@@ -1176,7 +1176,6 @@ impl PauseMenu {
                     })
                     .collect();
                 view.prompts = vec![
-                    Prompt::new(Key::Change, "Change"),
                     Prompt::new(Key::Back, l("default_buttontext_back")),
                     Prompt::new(Key::Button3, l("default_buttontext_undo")),
                 ];

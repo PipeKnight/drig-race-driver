@@ -685,8 +685,15 @@ pub(crate) mod colour {
     pub const DARK_LETTERS: Color = Color::srgb(0.16, 0.16, 0.16);
     pub const PROMPT: Color = Color::srgb(0.6, 0.6, 0.595);
     /// A question's title and an answer that is not chosen [M].
-    pub const ASK: Color = Color::srgb(0.72, 0.72, 0.71);
+    pub const ASK: Color = Color::srgb(0.66, 0.655, 0.645);
     pub const ANSWER: Color = Color::srgb(0.25, 0.25, 0.25);
+    /// The words of the button hints, of a question, of an answer that is not
+    /// chosen, and the plate of the chosen one [M: the original's back buffer
+    /// at 1920x1080, nine pages in the garage and in races].
+    pub const HINT: Color = Color::srgb(0.44, 0.44, 0.43);
+    pub const ASKED: Color = Color::srgb(0.48, 0.47, 0.45);
+    pub const ANSWER_TEXT: Color = Color::srgb(0.655, 0.655, 0.65);
+    pub const ANSWER_CHOSEN: Color = Color::srgb(0.855, 0.706, 0.14);
     /// The strip under the picture that holds the prompts.
     /// [M] what is behind it keeps 0.24 of its shown brightness.
     pub const STRIP: Color = Color::srgba(0., 0., 0., 0.955);
@@ -842,7 +849,7 @@ pub fn spawn(commands: &mut Commands, camera: Entity, owner: Owner, z: i32, arro
                     TextLayout { linebreak: LineBreak::NoWrap, ..default() },
                     Node::default(),
                 ));
-                strip.spawn((text(What::Asked, 20., colour::PROMPT), full()));
+                strip.spawn((text(What::Asked, 20., colour::ASKED), full()));
                 strip
                     .spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, ..default() })
                     .with_children(|row| {
@@ -854,7 +861,7 @@ pub fn spawn(commands: &mut Commands, camera: Entity, owner: Owner, z: i32, arro
                                 BackgroundColor(Color::NONE),
                             ))
                             .with_child((
-                                text(What::AnswerText(i), 20., colour::PROMPT),
+                                text(What::AnswerText(i), 20., colour::ANSWER_TEXT),
                                 TextLayout { linebreak: LineBreak::NoWrap, ..default() },
                                 Node::default(),
                             ));
@@ -868,7 +875,9 @@ pub fn spawn(commands: &mut Commands, camera: Entity, owner: Owner, z: i32, arro
                     left: px(0.),
                     right: px(0.),
                     align_items: AlignItems::Center,
-                    column_gap: u(12.),
+                    // [M] The gaps and the size of the key pictures: 14, 7.5
+                    // and 29 pixels at 1920x1080.
+                    column_gap: u(9.3),
                     padding: UiRect::left(percent(11.6)),
                     ..default()
                 },
@@ -884,7 +893,7 @@ pub fn spawn(commands: &mut Commands, camera: Entity, owner: Owner, z: i32, arro
                     ))
                     .with_children(|prompt| {
                         spawn_pics(prompt, owner, Place::Prompt(i), PROMPT_PICS);
-                        prompt.spawn((text(What::PromptText(i), 20., colour::PROMPT), Node::default()));
+                        prompt.spawn((text(What::PromptText(i), 20., colour::HINT), Node::default()));
                     });
                 }
             });
@@ -1180,10 +1189,10 @@ impl Painter<'_, '_> {
                 What::Body => (page.body.clone(), colour::HELP, 18. * small),
                 What::Tip => (page.help.clone(), colour::PROMPT, tip_size(&page.help, aspect) * overlay),
                 What::Ask => (page.title.clone(), colour::ASK, 28. * overlay),
-                What::Asked => (page.question.clone(), colour::PROMPT, 20. * overlay),
+                What::Asked => (page.question.clone(), colour::ASKED, 20. * overlay),
                 What::AnswerText(i) => {
                     let Some(l) = page.lines.get(i).filter(|_| page.popup) else { continue };
-                    let tint = if l.selected { colour::CHOSEN_TEXT } else { colour::PROMPT };
+                    let tint = if l.selected { colour::CHOSEN_TEXT } else { colour::ANSWER_TEXT };
                     (l.label.clone(), tint, if touch { 26. } else { 20. * overlay })
                 }
                 What::Help if low => (page.help.clone(), colour::PROMPT, 20. * overlay),
@@ -1191,7 +1200,7 @@ impl Painter<'_, '_> {
                 What::Footnote => (page.footnote(), colour::HELP, NOTE_TEXT * small),
                 What::PromptText(i) => {
                     let shown = page.prompts.get(i).map(|p| if prompts[i].is_empty() { p.shown(device) } else { p.text.clone() });
-                    (shown.unwrap_or_default(), colour::PROMPT, 20. * hints)
+                    (shown.unwrap_or_default(), colour::HINT, 20. * hints)
                 }
                 What::Label(i) => {
                     let Some(l) = line(i) else { continue };
@@ -1309,7 +1318,7 @@ impl Painter<'_, '_> {
                 What::Popup | What::Strip => Some(colour::STRIP),
                 What::Cell(i) => Some(if slider(i).is_some() { Color::BLACK.with_alpha(0.12) } else { Color::NONE }),
                 What::Prompt(_) => Some(if touch { colour::STRIP } else { Color::NONE }),
-                What::Answer(i) => Some(if page.lines.get(i).is_some_and(|l| l.selected) { colour::CHOSEN } else { colour::ANSWER }),
+                What::Answer(i) => Some(if page.lines.get(i).is_some_and(|l| l.selected) { colour::ANSWER_CHOSEN } else { colour::ANSWER }),
                 What::Pic(place, i) => Some(match pic(place, i) {
                     Some((Pic::Cap(_), _)) => colour::CAP,
                     _ => Color::NONE,
@@ -1479,13 +1488,13 @@ impl Painter<'_, '_> {
                 }
                 What::PromptText(i) => {
                     next.flex_shrink = if touch { 1. } else { 0. };
-                    next.margin.left = u(if prompts[i].is_empty() { 0. } else { 6. });
+                    next.margin.left = u(if prompts[i].is_empty() { 0. } else { 3.7 });
                     true
                 }
                 What::Marks(i) => !lines[i].is_empty(),
                 What::Pic(place, i) => match pic(place, i) {
                     Some((pic, first)) => {
-                        let side = u(if matches!(place, Place::Prompt(_)) { 19. * hints } else { 27. });
+                        let side = u(if matches!(place, Place::Prompt(_)) { 20.4 * hints } else { 27. });
                         let cap = matches!(pic, Pic::Cap(_));
                         next.height = side;
                         next.width = if matches!(pic, Pic::Art(..)) { side } else { Val::Auto };

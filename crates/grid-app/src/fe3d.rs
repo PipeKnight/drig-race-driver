@@ -453,6 +453,8 @@ pub struct Constants {
     /// x: 1 for a reflection cube with linear light (the race's own,
     /// `car_reflections::SceneryEnvironment`), 0 for the raw texels of a file.
     /// y: 1 for letters, which see only the corner of the dirt map.
+    /// z: how many of the game's units one unit of the drawn world is: the
+    /// scales of dirt and pattern are in the game's (0: one).
     pub letters: Vec4,
     /// How the race camera is turned (a quaternion): the pause menu stands in
     /// the race's world before it and mirrors what is there.

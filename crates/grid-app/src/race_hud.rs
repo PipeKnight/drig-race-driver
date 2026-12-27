@@ -390,7 +390,11 @@ impl WorldRecord {
     /// `route` is `tracks/<folder>/<file>/<route>`, `car` the vehicle's
     /// folder stem (`vehicle.file_string`).
     pub fn from_database(db: &grid_formats::database::Database, route: &str, car: &str) -> Option<f64> {
-        let model = crate::race_osd::track_model(db, route)?.int("id")?;
+        Self::on(db, crate::race_osd::track_model(db, route)?.int("id")?, car)
+    }
+
+    /// [`Self::from_database`] on a known track model.
+    pub fn on(db: &grid_formats::database::Database, model: i32, car: &str) -> Option<f64> {
         let grade = db
             .table("vehicle")?
             .rows()

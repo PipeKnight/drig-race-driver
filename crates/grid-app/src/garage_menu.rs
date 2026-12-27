@@ -198,8 +198,8 @@ struct Text {
 }
 
 enum CardPiece {
-    PersonalBest(osd::TextLayout, [f32; 6]),
-    WorldRecord,
+    /// The player's best lap (false) or the world record (true).
+    Record(osd::TextLayout, [f32; 6], bool),
     CarImage,
     RouteGrid,
     Route(String),
@@ -209,6 +209,7 @@ enum CardPiece {
 pub(crate) struct RaceDayPreview {
     pub(crate) picture: String,
     pub(crate) personal_best: String,
+    pub(crate) world_record: String,
     pub(crate) route: Option<String>,
 }
 
@@ -496,6 +497,7 @@ struct Prepared {
     materials: Vec<osd::Material>,
     images: HashMap<String, Image>,
     reflection: Image,
+    lights: HashMap<u8, fe3d::Lights>,
     focus: FocusArt,
     motions: Vec<GlyphFocus>,
     fonts: HashMap<String, osd_scene::Font>,
@@ -715,10 +717,9 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
                 race_row,
                 info,
                 card: match preview {
-                    Some(PreviewPiece::PersonalBest) => node.text.clone()
-                        .map(|layout| CardPiece::PersonalBest(layout, node.bounds)),
+                    Some(piece @ (PreviewPiece::PersonalBest | PreviewPiece::WorldRecord)) => node.text.clone()
+                        .map(|layout| CardPiece::Record(layout, node.bounds, matches!(piece, PreviewPiece::WorldRecord))),
                     Some(PreviewPiece::CarImage) => Some(CardPiece::CarImage),
-                    Some(PreviewPiece::WorldRecord) => Some(CardPiece::WorldRecord),
                     Some(PreviewPiece::RouteGrid) => Some(CardPiece::RouteGrid),
                     Some(PreviewPiece::Route(key)) => Some(CardPiece::Route(key.to_ascii_lowercase())),
                     _ => None,
@@ -787,11 +788,15 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
         .ok_or("no garage reflection cube")?;
     let mut reflection = osd_scene::cube(cube);
     reflection.texture_descriptor.format = TextureFormat::Rgba8Unorm;
+    let lights = (1..=23)
+        .filter_map(|zone| Some((zone, fe3d::Lights::read(&params, room_name, Some(&format!("zone_{zone:02}")))?)))
+        .collect();
     Ok(Prepared {
         screens,
         materials,
         images,
         reflection,
+        lights,
         focus,
         motions,
         fonts,
@@ -817,7 +822,8 @@ struct Label {
     translations: Vec<(usize, Mat4)>,
     race_row: Option<RowPiece>,
     info: Option<InfoPiece>,
-    best_layout: Option<(osd::TextLayout, [f32; 6])>,
+    /// A lap record's line; true for the world record.
+    best_layout: Option<(osd::TextLayout, [f32; 6], bool)>,
     last_text: String,
     car_picture: bool,
     main_hit: Option<(usize, [f32; 6])>,
@@ -831,6 +837,15 @@ fn pressable(id: &str) -> bool {
 /// Invisible Bevy UI button placed over the animated garage row.
 #[derive(Component)]
 pub(crate) struct GarageHit(pub(crate) usize);
+
+/// What shines on the letters of a garage: each zone's lights, and the room
+/// the metal mirrors. For the pages that write their own headings
+/// (metal_letters.rs).
+#[derive(Resource)]
+pub(crate) struct Air {
+    pub(crate) lights: HashMap<u8, fe3d::Lights>,
+    pub(crate) mirror: Handle<Image>,
+}
 
 #[derive(Resource)]
 pub(crate) struct Menu {
@@ -957,6 +972,7 @@ pub(crate) fn install(
         materials,
         images,
         reflection,
+        lights,
         focus,
         motions,
         fonts,
@@ -965,6 +981,7 @@ pub(crate) fn install(
     fe3d::plugin(app);
     let world = app.world_mut();
     let reflection = world.resource_mut::<Assets<Image>>().add(reflection);
+    world.insert_resource(Air { lights, mirror: reflection.clone() });
     let textures: HashMap<_, _> = images
         .into_iter()
         .map(|(name, image)| (name, world.resource_mut::<Assets<Image>>().add(image)))
@@ -990,7 +1007,7 @@ pub(crate) fn install(
                 // The card's text is a foreground layer. Centre depth varies
                 // with the camera angle and can put the opaque map over it.
                 sort_bias: match &text.card {
-                    Some(CardPiece::PersonalBest(..) | CardPiece::WorldRecord) => f32::INFINITY,
+                    Some(CardPiece::Record(..)) => f32::INFINITY,
                     _ => 0.,
                 },
                 reflection: reflection.clone(),
@@ -1023,8 +1040,8 @@ pub(crate) fn install(
                 car_picture: matches!(text.card, Some(CardPiece::CarImage)),
             };
             match text.card {
-                Some(CardPiece::PersonalBest(layout, bounds)) => {
-                    label.best_layout = Some((layout, bounds));
+                Some(CardPiece::Record(layout, bounds, world)) => {
+                    label.best_layout = Some((layout, bounds, world));
                 }
                 Some(CardPiece::Route(key)) => {
                     preview_bank.add_route(key, label, text.mesh, render_material);
@@ -1229,7 +1246,7 @@ fn draw(
         });
         let mut material = materials.get_mut(&material.0);
         let mut dynamic_text = label.best_layout.as_ref().zip(menu.preview.as_ref())
-            .map(|((layout, bounds), preview)| (layout, &preview.personal_best, bounds));
+            .map(|((layout, bounds, world), preview)| (layout, if *world { &preview.world_record } else { &preview.personal_best }, bounds));
         if let Some((piece, line)) = label.info.as_ref().zip(menu.info_line.as_ref()) {
             if let [words, number] = &menu.info_pieces[..] {
                 let span = |p: &InfoPiece, text: &str| {
@@ -1290,7 +1307,7 @@ fn draw(
             mesh.0 = meshes.add(fe3d::mesh(&glyphs, bounds, material.values.a.y as u32));
             label.last_text.clone_from(text);
             if label.best_layout.is_some() {
-                log_line!("raceday_personal_best text={text:?}");
+                log_line!("raceday_record text={text:?}");
             }
         }
         let world = screen.mount * Mat4::from_translation(page_offset) * shape;
@@ -1319,7 +1336,11 @@ fn draw(
                 material.values.colour = FocusArt::xyz(&menu.focus.diffuse, frame).extend(material.values.colour.w);
                 material.values.a.x = menu.focus.glow.sample(frame);
             }
+            // [M] Its lights stand in the room, although `d1_locked` is set:
+            // turned with the camera, Driving Options is far too dark.
             material.constants = screen.lights.constants(None, None, 0.);
+            // The garage stands here at a hundredth of its size.
+            material.constants.letters.z = 1. / crate::garage_world::TRACK_SCALE;
         }
     }
     for (hit, mut node) in &mut hits {
@@ -1403,8 +1424,7 @@ mod tests {
                 if id == RACE_DAY_SELECT {
                     for personal in [true, false] {
                         let record = screen.texts.iter().filter(|piece| match &piece.card {
-                            Some(CardPiece::PersonalBest(..)) => personal,
-                            Some(CardPiece::WorldRecord) => !personal,
+                            Some(CardPiece::Record(_, _, world)) => personal != *world,
                             _ => false,
                         }).collect::<Vec<_>>();
                         assert_eq!(record.len(), 1, "room {room}: personal={personal}");

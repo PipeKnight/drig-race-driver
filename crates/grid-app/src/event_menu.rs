@@ -261,6 +261,8 @@ pub struct Catalog {
     stock_liveries: BTreeMap<String, BTreeMap<String, Vec<LiveryRow>>>,
     car_labels: BTreeMap<String, String>,
     team_design: Option<crate::team_livery::Design>,
+    /// The world records of the layouts: route -> car stem -> seconds.
+    records: BTreeMap<String, BTreeMap<String, f64>>,
 }
 
 type LiveryRow = (Livery, String);
@@ -478,6 +480,7 @@ impl Catalog {
         });
         if let Some(db) = &db {
             catalog.read_stock_liveries(root, labels, db);
+            catalog.read_records(db);
         }
         let stems: BTreeSet<String> = catalog.types.iter().flat_map(|t| t.cars.iter().cloned()).collect();
         for stem in stems {
@@ -1328,9 +1331,6 @@ impl Menu {
         } else {
             let mut prompts = Vec::new();
             let steps = view.rows.get(self.cursor).is_some_and(|row| !row.1.is_empty());
-            if steps {
-                prompts.push(Prompt::new(Key::Change, "Change"));
-            }
             // On Race Day's first page Select goes on from every row.
             if self.page == Page::Selection {
                 prompts.push(Prompt::new(Key::Select, label(labels, "raceday_buttontext_to_race", "Continue")));
@@ -1970,6 +1970,18 @@ pub fn list_routes(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 impl Catalog {
+    fn read_records(&mut self, db: &grid_formats::database::Database) {
+        for kind in &self.types {
+            for layout in &kind.layouts {
+                let known = self.records.entry(layout.route.clone()).or_default();
+                let missing: Vec<_> = kind.cars.iter().filter(|car| !known.contains_key(*car)).collect();
+                if missing.is_empty() { continue; }
+                let Some(model) = crate::race_osd::track_model(db, &layout.route).and_then(|m| m.int("id")) else { continue };
+                known.extend(missing.into_iter().filter_map(|car| Some((car.clone(), crate::race_hud::WorldRecord::on(db, model, car)?))));
+            }
+        }
+    }
+
     /// Player's IBLiveryCombo (0x4EA3B0): table order, selected vehicle ID
     /// and discipline limit. `not_in_free_race` belongs to the AI picker.
     fn read_stock_liveries(
@@ -2682,7 +2694,13 @@ fn present(
             personal_best: labels.get("free_race_text_pbest").replace(
                 "[PB]",
                 menu.choice.direction.subroute().and_then(|side| menu.lap_bests.get(&menu.choice.route, side, car))
-                    .map(crate::race_hud::lap_time).as_deref()
+                    .map(crate::race_hud::osd_clock).as_deref()
+                    .unwrap_or_else(|| labels.get("test_track_select_no_recorded_time")),
+            ),
+            world_record: labels.get("free_race_text_wrecord").replace(
+                "[WR]",
+                menu.catalog.records.get(&menu.choice.route).and_then(|cars| cars.get(car))
+                    .map(|&seconds| crate::race_hud::osd_clock(seconds)).as_deref()
                     .unwrap_or_else(|| labels.get("test_track_select_no_recorded_time")),
             ),
         }
@@ -2901,10 +2919,23 @@ env PATH=/x
         let page = m.sheet(&m.view(&labels), &m.on_panel, true, &labels);
         assert_eq!((page.lines.len(), page.title.as_str(), page.foot), (1, "", true));
         assert!(!page.lines[0].selected);
-        assert_eq!(page.prompts.len(), 3, "Change, Continue, Back");
+        assert_eq!(page.prompts.len(), 2, "Continue, Back, as in the original");
         m.point(0);
         assert_eq!(m.cursor, last);
         assert!(m.sheet(&m.view(&labels), &m.on_panel, true, &labels).lines[0].selected);
+    }
+
+    /// [M] The original's Race Day card: Okutama Grand Circuit, Toyota Supra.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT purchased source"]
+    fn the_card_has_the_world_record_of_the_layout_and_the_car() {
+        let root = PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let catalog = Catalog::load(&root, &Labels::default());
+        let times: BTreeSet<String> = catalog.records.iter()
+            .filter(|(route, _)| route.to_ascii_lowercase().contains("okutama"))
+            .flat_map(|(_, cars)| cars.values().map(|&s| crate::race_hud::osd_clock(s)))
+            .collect();
+        assert!(times.contains("01:53.97"), "{times:?}");
     }
 
     fn catalog() -> Catalog {
