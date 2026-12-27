@@ -34,6 +34,26 @@ matched side images cover Charger, Lacetti and Supra. The historical
 `sides`, `variants`, `transition` and `procedural_camera` checks still
 fail. Their original masks and thresholds are retained.
 
+### Parts, programs and loose pieces (rows 710, 711, 752, 753)
+
+- [D] `interior_nozclear.fx` has the programs and passes of `interior.fx`. It holds the outer parts
+  seen from the seat ("matt clipping shader", "shiny clipping shader") of bos, cre, df3, fmj, r10
+  and zon. The port draws them with the same material; they keep their depth against the bodywork
+  instead of the cockpit's own depth.
+- [D] `interior_netting.fx` is the window net of gtr: texture × (ambient light + shadow × |N·L|),
+  lit from both sides, with an alpha test at 0.1 and alpha to coverage. The port has the light and
+  the alpha test (`surface::Face::Net`). Its crack map and dust are not ported.
+- [D] Leather and shiny plastic of bos and sal bind an occlusion map but neither a normal nor a
+  specular map. 0x61AC00 gives them the first program that holds all their maps; without a specular
+  map nothing is reflected. The port draws them as a normal-mapped surface with a flat normal [I].
+- **Loose pieces of the outer body.** The port adds the exterior shell to the cockpit, so that wide
+  and turned views have no holes; the original never draws it there. Some shells also hold small
+  separate pieces: the 'Cuda's mirror housing and the Corolla's wiper arms. The interior file has
+  its own copy of both at its own place, so the cockpit showed two. `cockpit/standing.rs` splits
+  every connected piece with a diagonal under 1 m (AUTHORED) that reaches into the authored
+  head-cam's picture off the shell. The cockpit leaves these pieces out; every other view keeps
+  them. Lamps and wheels are never split. The start prints `cockpit_standing`.
+
 ### Earlier visibility and shadow experiments
 
 The original's `active_nodes` (for example Lacetti's bonnet, front doors, front wings, mirrors,
@@ -528,6 +548,7 @@ Needles:
 
 Backlight (`interior_set_backlight` (0x9FE6A0)):
 - The shaders listed in `backlight_shaders` get EmissiveMapScale 0.3 while the player's headlights are on, and their file value (0 for Lacetti) otherwise.
+  One shader is an exception: the pass that records the file values (0xA12010) sets "digital drift gauge" (0xD199D8) to 1.0 first, so the drift cars' angle display glows by day (row 754; `dash::DRIFT_GAUGE`).
 - 0.3 applies whenever `emissive_scale` is present, whatever its text; without it the default is 0.15.
 - All 43 cockpits list the three dial shaders, and most also list their digital speedometer or tachometer display; every file has `emissive_scale` (0.3 or 1.5 in the text, so 0.3) [V].
 - When it switches (private notes `local/cam/cockpit/backlight_spec.txt`, static analysis):

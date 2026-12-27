@@ -28,6 +28,7 @@ use std::{
 pub(crate) mod focus_lod;
 pub(crate) mod lining;
 pub(crate) mod ownership;
+mod standing;
 pub(crate) mod surface;
 pub(crate) mod windscreen;
 
@@ -612,8 +613,7 @@ pub struct InteriorPart;
 
 /// Appends the cockpit of the player's model `stem` to `car` (material and
 /// texture keys under `car0/interior/`), placed by `anchor` like the body's
-/// parts. Draws of other shader groups than interior.fx, interior_alpha.fx,
-/// interior_windscreen.fx, mirror.fx, lcd_text.fx and motec.fx are skipped.
+/// parts. Draws of other shader groups than those of [`kind`] are skipped.
 pub(crate) fn append(
     root: &Path,
     stem: &str,
@@ -662,17 +662,9 @@ pub(crate) fn append(
     let mut slots = BTreeMap::new();
     for d in draws {
         let group = groups.get(d.material).copied().unwrap_or_default();
-        let kind = match group.strip_prefix(b"#").unwrap_or(group) {
-            b"interior.fx" => "",
-            b"interior_alpha.fx" => "alpha/",
-            b"interior_windscreen.fx" => "glass/",
-            b"lcd_text.fx" => "lcd/",
-            b"motec.fx" => "motec/",
-            b"mirror.fx" => "mirror/",
-            _ => {
-                skipped += 1;
-                continue;
-            }
+        let Some(kind) = kind(group.strip_prefix(b"#").unwrap_or(group)) else {
+            skipped += 1;
+            continue;
         };
         let material = format!("car0/interior/{kind}{}", utf8(d.material));
         let mirror = kind == "mirror/";
@@ -753,6 +745,15 @@ pub(crate) fn append(
         &slots,
     );
     active.extend(surround.iter().cloned());
+    // A piece of the shell in front of the driver would cover the interior's own.
+    match crate::camera::Views::load(root, stem) {
+        Ok(views) => {
+            let picture = standing::Picture::of(&views);
+            let (pieces, triangles) = picture.map_or((0, 0), |p| standing::split(&mut car.parts, &surround, anchor, &p));
+            println!("cockpit_standing stem={stem} pieces={pieces} triangles={triangles}");
+        }
+        Err(error) => println!("cockpit_standing stem={stem} unavailable: {error}"),
+    }
     let steering = animated.as_ref().and_then(|a| a.clip("steering").map(|c| a.duration(c)));
     println!(
         "cockpit stem={stem} parts={} skipped={skipped} triangles={triangles} textures={} active_nodes={} wheel_parts={} steering_seconds={} animated_parts={} slot_joints={}",
@@ -807,6 +808,28 @@ pub(crate) fn append(
 
 /// `interior_xml_parse` (0xA13AC0) partitions the authored active nodes by
 /// component IDs 0x18–0x1D, then publishes up to six at 0x8FDB50.
+/// Role prefix of `interior_nozclear.fx`: drawn as the rest of the cabin, but
+/// hidden by the bodywork in front of it.
+pub(crate) const WORLD: &str = "world/";
+/// Role prefix of `interior_netting.fx` and its alpha test.
+pub(crate) const NET: &str = "net/";
+pub(crate) const NET_ALPHA: f32 = 0.1;
+
+/// The role prefix of a cockpit shader group's materials.
+fn kind(group: &[u8]) -> Option<&'static str> {
+    Some(match group {
+        b"interior.fx" => "",
+        b"interior_nozclear.fx" => WORLD,
+        b"interior_alpha.fx" => "alpha/",
+        b"interior_netting.fx" => NET,
+        b"interior_windscreen.fx" => "glass/",
+        b"lcd_text.fx" => "lcd/",
+        b"motec.fx" => "motec/",
+        b"mirror.fx" => "mirror/",
+        _ => return None,
+    })
+}
+
 fn shadow_components(active: &[String]) -> BTreeSet<String> {
     let components: Vec<_> = active.iter()
         .filter(|name| focus_lod::COMPONENTS.contains(&name.as_str())).collect();

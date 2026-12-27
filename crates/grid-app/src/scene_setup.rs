@@ -331,6 +331,8 @@ pub(crate) fn setup(
                         || name.starts_with("interior/alpha/")
                     {
                         AlphaMode::Mask(0.5)
+                    } else if name.strip_prefix("interior/").is_some_and(|role| role.starts_with(cockpit::NET)) {
+                        AlphaMode::Mask(cockpit::NET_ALPHA)
                     } else if name.starts_with(route_cloth_cache::MATERIAL_PREFIX) {
                         // The source cloth draw passes alpha values greater than 25.
                         AlphaMode::Mask((25.0_f32 / 255.0).next_up())
@@ -796,6 +798,7 @@ pub(crate) fn setup(
                         entity.insert(cockpit::ownership::FocusCaster);
                     }
                     if windscreen.is_none()
+                        && !role.starts_with(cockpit::WORLD)
                         && !glass
                         && !mirror
                         && let Some(base) = materials.get(&material)

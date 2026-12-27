@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1911](log/F1911.md) | 2026-12-27 | Cockpits show the original's parts, and only those |
 | [F1910](log/F1910.md) | 2026-12-27 | Shibuya's five per cent is one step of the light meter |
 | [F1909](log/F1909.md) | 2026-12-27 | A Le Mans replay shows the light of its own moment |
 | [F1908](log/F1908.md) | 2026-12-27 | The tyre burst is heard over the engine |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1854](log/F1854.md) | 2026-12-25 | Touge car sounds and scraping parts |
 | [F1853](log/F1853.md) | 2026-12-25 | A loose piece that slides under an open kerb is lifted onto it |
 | [F1852](log/F1852.md) | 2026-12-25 | The player's car has the original's rounded nine-piece hull while no other car is near |
-| [F1851](log/F1851.md) | 2026-12-26 | Whole cars skip the look at their parts |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
