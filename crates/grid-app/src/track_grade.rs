@@ -961,7 +961,7 @@ impl<G: Clone> StageGroupCache<G> {
         if self.frame != frame {
             self.frame = frame;
             self.groups.retain(|_, (_, used)| frame.wrapping_sub(*used) <= STAGE_GROUP_FRAMES);
-            if frame % 600 == 0 {
+            if frame.is_multiple_of(600) {
                 println!(
                     "type2_group_cache version=2 frame={frame} created={} hits={} live={}",
                     self.created,

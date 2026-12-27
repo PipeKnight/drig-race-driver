@@ -466,6 +466,7 @@ pub(crate) fn install(
 type SceneTransition<'w> =
     (Option<Res<'w, Time<Real>>>, Leave<'w>, Option<ResMut<'w, Borders>>, Option<Res<'w, crate::career_screen::ResultPath>>);
 
+#[allow(clippy::type_complexity)]
 fn advance(
     mut commands: Commands,
     (time, mut leave, mut borders, result_path): SceneTransition,
