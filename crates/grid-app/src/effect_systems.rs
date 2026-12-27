@@ -531,6 +531,7 @@ pub(crate) fn add(app: &mut App, root: &Path, names: &[&str]) -> Result<(), Box<
     println!("effect_systems systems={} textures={}", known.len(), sheets.len());
     app.insert_resource(systems);
     if first {
+        crate::display_blend::install_cards(app)?;
         app.add_systems(Startup, start).add_systems(
             Update,
             present
@@ -547,7 +548,7 @@ fn start(
     mut effects: ResMut<EffectSystems>,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<crate::display_blend::CardMaterial>>,
     lit: Option<ResMut<Assets<SmokeMaterial>>>,
     (smoke, depth): (Option<Res<TyreSmoke>>, Option<Res<SmokeDepth>>),
 ) {
@@ -594,7 +595,7 @@ fn start(
                     cull_mode: None,
                     ..default()
                 };
-                commands.entity(entity).insert(MeshMaterial3d(materials.add(material)));
+                commands.entity(entity).insert(MeshMaterial3d(materials.add(crate::display_blend::card(material))));
             }
         }
         effects.slots.push(Slot { entity, mesh, drawn: false, quads: default(), guest });

@@ -22,6 +22,10 @@ struct Params {
 struct View {
     clip_from_world: mat4x4<f32>,
     world_position: vec3<f32>,
+    // 1: `soft` of the reflecting scene materials is the race's live cube
+    live: f32,
+    // the game camera's axes in the world (right, up, back)
+    game_camera: mat3x3<f32>,
 }
 
 struct Draw {
@@ -53,7 +57,9 @@ struct Vertex {
 
 struct Out {
     @builtin(position) clip: vec4<f32>,
-    @location(0) uv: vec2<f32>,
+    // centroid: at the rim of a quad the pixel's middle lies outside it and
+    // would read the next face of an atlas
+    @location(0) @interpolate(perspective, centroid) uv: vec2<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) world: vec3<f32>,
     @location(3) @interpolate(flat) rim: u32,
@@ -82,25 +88,26 @@ fn vertex(v: Vertex, @builtin(instance_index) instance: u32) -> Out {
 
 // The original computes on the stored (sRGB) values; its textures are not
 // decoded [D: every OSD pixel program of the shaderpack]. Bevy samples them
-// decoded and wants a linear result, so both ends convert.
+// decoded, so they are encoded again. The result stays in stored values: the
+// scene's image holds them, blends on them as the original's frame does, and
+// osd_display.wgsl lays the whole over the picture.
 fn stored(c: vec3<f32>) -> vec3<f32> {
     let v = max(c, vec3(0.0));
     return select(1.055 * pow(v, vec3(1.0 / 2.4)) - 0.055, v * 12.92, v <= vec3(0.0031308));
 }
 
-fn linear(c: vec3<f32>) -> vec3<f32> {
-    let v = max(c, vec3(0.0));
-    return select(pow((v + 0.055) / 1.055, vec3(2.4)), v / 12.92, v <= vec3(0.04045));
-}
-
 // The cubes are addressed with x and z turned round [D].
 const CUBE: vec3<f32> = vec3(-1.0, 1.0, -1.0);
 
-// The scene's environment with its contrast, brightness and desaturation. The
-// original reads the race's live environment cube here, turned by the game
-// camera; the scene's own cube stands in for it (AUTHORED).
-fn environment(r: vec3<f32>) -> vec3<f32> {
-    let e = (stored(textureSample(soft, soft_sampler, r * CUBE).rgb) - 0.5) * draw.p.c.x + draw.p.c.y + 0.5;
+// The surroundings with their contrast, brightness and desaturation: the race's
+// live environment cube, turned by the game camera [D]. Where the race has
+// none, the scene's own cube stands in for it (AUTHORED). `r` is the turned
+// eye direction before the model matrix.
+fn environment(model: mat4x4<f32>, r: vec3<f32>) -> vec3<f32> {
+    let turned = select(r, view.game_camera * r, view.live > 0.5);
+    let direction = (model * vec4(turned, 0.0)).xyz * CUBE;
+    let seen = min(stored(textureSample(soft, soft_sampler, direction).rgb), vec3(1.0));
+    let e = (seen - 0.5) * draw.p.c.x + draw.p.c.y + 0.5;
     return mix(e, vec3((e.x + e.y + e.z) / 3.0), draw.p.c.z);
 }
 
@@ -114,7 +121,8 @@ fn fragment(i: Out) -> @location(0) vec4<f32> {
     // Not the usual reflection: the eye direction is turned about the normal
     // and the model matrix applied once more [D].
     let model = maths::affine3_to_square(draw.world_from_local);
-    let r = (model * vec4(n - 2.0 * dot(n, eye) * eye, 0.0)).xyz;
+    let turned = n - 2.0 * dot(n, eye) * eye;
+    let r = (model * vec4(turned, 0.0)).xyz;
     var rgb = colour;
     var a = alpha;
     switch mode {
@@ -146,7 +154,7 @@ fn fragment(i: Out) -> @location(0) vec4<f32> {
         // osd3d_reflect_colour: LightMap along the normal plus the environment
         case 5u: {
             let light = stored(textureSample(sharp, sharp_sampler, n * CUBE).rgb);
-            rgb = colour * (light * draw.p.b.w + environment(r) * draw.p.b.z);
+            rgb = colour * (light * draw.p.b.w + environment(model, turned) * draw.p.b.z);
         }
         // osd3d_reflect_colour_text(_flat): LightMap along the normal plus Emap
         case 6u: {
@@ -159,7 +167,7 @@ fn fragment(i: Out) -> @location(0) vec4<f32> {
         case 7u: {
             let t = textureSample(diffuse, diffuse_sampler, i.uv);
             let light = stored(textureSample(sharp, sharp_sampler, n * CUBE).rgb);
-            rgb = stored(t.rgb) * colour * (light * draw.p.b.w + environment(r) * draw.p.b.z);
+            rgb = stored(t.rgb) * colour * (light * draw.p.b.w + environment(model, turned) * draw.p.b.z);
             a = clamp(t.a * (draw.p.b.w + draw.p.b.z), 0.0, 1.0) * alpha;
         }
         // osd3d_flat_image, and osd2d_font with its glyph atlas
@@ -170,7 +178,7 @@ fn fragment(i: Out) -> @location(0) vec4<f32> {
         }
     }
     if i.rim != 0u {
-        return vec4(0.0, 0.0, 0.0, 0.65 * clamp(a, 0.0, 1.0));
+        return vec4(0.0, 0.0, 0.0, 0.38 * clamp(a, 0.0, 1.0));
     }
-    return vec4(linear(min(rgb, vec3(1.0))), clamp(a, 0.0, 1.0));
+    return vec4(clamp(rgb, vec3(0.0), vec3(1.0)), clamp(a, 0.0, 1.0));
 }

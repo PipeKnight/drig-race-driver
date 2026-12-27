@@ -48,7 +48,8 @@ No lighting term: water is not lit by the sun.
 list; `water.rs` reads them from land.pssg itself, with the same transforms.
 
 The arithmetic above is ported as written. AUTHORED:
-- Colour constants are decoded from sRGB; the original computes in display space.
+- The colours are computed and blended on display values, as in the original; until
+  27 December 2026 the port did both in linear light.
 - `time` is seconds.
 - The port's fog replaces the program's own.
 - A missing vertex colour reads as white (no bump, opaque); missing tangents are generated.

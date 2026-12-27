@@ -241,6 +241,7 @@ pub fn install(app: &mut App, root: &Path, route: &Route) -> Result<(), Box<dyn 
         }
     }
     source.cubes = super::water_probe::install(app, source.origins.clone());
+    crate::display_blend::install(app)?;
     app.world_mut().resource_mut::<Assets<Shader>>().insert(
         SHADER.id(),
         Shader::from_wgsl(include_str!("water.wgsl"), "grid_water.wgsl"),
@@ -290,9 +291,10 @@ fn spawn(
         .map(|(name, probe)| {
             let d = &source.definitions[&name];
             let c = |key: &str, i: usize| d.constants.get(key).and_then(|v| v.get(i)).copied().unwrap_or(0.);
-            let colour = |key: &str| Color::srgb(c(key, 0), c(key, 1), c(key, 2)).to_linear().to_vec3();
+            let colour = |key: &str| Vec3::new(c(key, 0), c(key, 1), c(key, 2));
             let base = StandardMaterial {
-                alpha_mode: AlphaMode::Blend,
+                // water.wgsl multiplies by alpha itself.
+                alpha_mode: AlphaMode::Premultiplied,
                 unlit: true,
                 ..default()
             };

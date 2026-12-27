@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1914](F1914.md) | 2026-12-27 | The rev counter and four effects blend as the original's |
 | [F1913](F1913.md) | 2026-12-27 | The sky back in its own pass: the opaque-pass path washed out the clouds |
 | [F1912](F1912.md) | 2026-12-26 | The garage's letters and plates have the original's scuffs |
 | [F1911](F1911.md) | 2026-12-27 | Cockpits show the original's parts, and only those |

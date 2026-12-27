@@ -6,6 +6,7 @@
     pbr_functions::main_pass_post_lighting_processing,
     mesh_view_bindings as view_bindings,
 }
+#import grid::display_blend::{display_blend, to_display, to_linear}
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var normal_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var normal_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var<uniform> deep: vec4<f32>;
@@ -40,11 +41,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     // The cube at reflect(I, bumped), z negated (the original's lookup and
     // Bevy's cube convention agree); alpha 1, so no RGBM division.
     let r = reflect(to_point, bumped);
-    let env = textureSample(environment, environment_sampler, vec3<f32>(r.x, r.y, -r.z)).rgb;
+    // The original computes and blends on display values.
+    let env = min(to_display(textureSample(environment, environment_sampler, vec3<f32>(r.x, r.y, -r.z)).rgb), vec3<f32>(1.0));
     let reflected = env * reflection.rgb * reflection.w
         * mix(fresnel.x, 1.0, pow(edge, fresnel.y));
     let colour = mix(deep.rgb, shallow.rgb, edge) * deep.w + reflected;
     var out: FragmentOutput;
-    out.color = main_pass_post_lighting_processing(pbr, vec4<f32>(colour, in.color.a));
+    let lit = main_pass_post_lighting_processing(pbr, vec4<f32>(to_linear(colour), in.color.a));
+    out.color = display_blend(to_display(lit.rgb), saturate(lit.a), 0.1);
     return out;
 }

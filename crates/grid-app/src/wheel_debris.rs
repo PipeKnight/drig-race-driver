@@ -434,6 +434,7 @@ pub(crate) fn install(app: &mut App, root: &Path) -> Result<(), Box<dyn std::err
         loaded.systems.len(),
         loaded.slots.len()
     );
+    crate::display_blend::install_cards(app)?;
     app.insert_resource(PendingDebris(Some(loaded)))
         .add_systems(Startup, start)
         .add_systems(FixedUpdate, simulate.after(super::wheel_ground::update))
@@ -472,7 +473,7 @@ fn start(
     mut pending: ResMut<PendingDebris>,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<crate::display_blend::CardMaterial>>,
 ) {
     let Some(loaded) = pending.0.take() else {
         return;
@@ -488,7 +489,7 @@ fn start(
             }
         };
         let mesh = meshes.add(empty.build(i, Vec3::X, Vec3::Y));
-        let material = materials.add(StandardMaterial {
+        let material = materials.add(crate::display_blend::card(StandardMaterial {
             base_color_texture: Some(image),
             alpha_mode: AlphaMode::Blend,
             unlit: !lit,
@@ -496,7 +497,7 @@ fn start(
             double_sided: true,
             cull_mode: None,
             ..default()
-        });
+        }));
         let entity = commands
             .spawn((
                 Name::new(format!("wheel debris {name}")),

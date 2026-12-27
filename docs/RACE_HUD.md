@@ -1498,8 +1498,19 @@ compute on the stored (sRGB) values, without decoding:
   dark key to the lit one, so both lights stayed lit.
 - The light cube is read along the normal n, the environment along r = model × (n − 2 (n·e) e), e
   towards the eye; both directions are used with x and z negated.
-- environment = the race's live environment cube, turned by the game camera, with contrast,
-  brightness and desaturation. The port reads the scene's own soft cube there (AUTHORED).
+- environment = the race's live environment cube `_TEnvironmentMap`, turned by the game camera
+  (`_GameCamMatrix`), with contrast, brightness and desaturation (the dial's centre: 3, −1 and
+  0.85; reflection 0.5, light 1, alpha 0.45). The port reads the car reflections' live cube, turned
+  by the race camera; without one (reflections off) the scene's own soft cube (AUTHORED).
+- **Blending** [D]. The programs' results are blended on the stored values too. The port's OSD image
+  therefore holds display values (`Rgba8Unorm`), so its layers blend among themselves as in the
+  original, and `osd_display.wgsl` puts it over the picture with `display_blend`. Until 27 December
+  2026 both steps blended linear values: the half-transparent dark disc and the damage icons came
+  out too light, without the dark centre (row 728). The front end's 3D texts, which use the same
+  shaders, keep their linear composition (`OsdDisplay::new`).
+- **Edges.** Texture coordinates are interpolated at the covered part of a pixel (centroid). At the
+  dial's top and bottom the multisampled edge otherwise read the neighbouring face of the atlas as
+  thin yellow lines.
 - Before, the port read both cubes along the usual reflection and multiplied linear values, so the
   leader's pill was orange instead of yellow and the dark pills were nearly black.
 

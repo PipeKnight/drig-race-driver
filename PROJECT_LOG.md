@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1914](log/F1914.md) | 2026-12-27 | The rev counter and four effects blend as the original's |
 | [F1913](log/F1913.md) | 2026-12-27 | The sky back in its own pass: the opaque-pass path washed out the clouds |
 | [F1912](log/F1912.md) | 2026-12-26 | The garage's letters and plates have the original's scuffs |
 | [F1911](log/F1911.md) | 2026-12-27 | Cockpits show the original's parts, and only those |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1857](log/F1857.md) | 2026-12-26 | Flat cameras get no 3D meshes and no sun shadow lists |
 | [F1856](log/F1856.md) | 2026-12-25 | Every menu and heading in the original's letters; questions and value rows as the original has them |
 | [F1855](log/F1855.md) | 2026-12-25 | Particles of every contact of a car, and of a flat wheel's rim |
-| [F1854](log/F1854.md) | 2026-12-25 | Touge car sounds and scraping parts |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
