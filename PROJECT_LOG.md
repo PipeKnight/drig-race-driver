@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1910](log/F1910.md) | 2026-12-27 | Shibuya's five per cent is one step of the light meter |
 | [F1909](log/F1909.md) | 2026-12-27 | A Le Mans replay shows the light of its own moment |
 | [F1908](log/F1908.md) | 2026-12-27 | The tyre burst is heard over the engine |
 | [F1907](log/F1907.md) | 2026-12-26 | Bare metal on the phone shows its ribs and the sun's warmth |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1853](log/F1853.md) | 2026-12-25 | A loose piece that slides under an open kerb is lifted onto it |
 | [F1852](log/F1852.md) | 2026-12-25 | The player's car has the original's rounded nine-piece hull while no other car is near |
 | [F1851](log/F1851.md) | 2026-12-26 | Whole cars skip the look at their parts |
-| [F1850](log/F1850.md) | 2026-12-25 | Push gates on the helper machine run Clippy |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
