@@ -1,4 +1,5 @@
 //! Supplied assisted command shaping and motion feedback, followed by four wheels.
+use grid_math::SimMath;
 use crate::{
     Error, spawn,
     steering_coefficients::{self, AssistedTail, Input, State},
@@ -93,10 +94,10 @@ pub fn calculate(
     let deadzone = p.command_deadzone_fdc * f32::from_bits(0x3f7d70a4);
     let shaped = if conditioned < 0. {
         let base = -0.0 - ((deadzone + conditioned).min(0.) / (1. - deadzone));
-        -0.0 - (f64::from(base).powf(f64::from(exponent)) as f32)
+        -0.0 - (f64::from(base).sim_powf(f64::from(exponent)) as f32)
     } else {
         let base = (conditioned - deadzone).max(0.) / (1. - deadzone);
-        f64::from(base).powf(f64::from(exponent)) as f32
+        f64::from(base).sim_powf(f64::from(exponent)) as f32
     };
     let speed = input.command.speed_scalar;
     let mut scale = input.scale_e54;
@@ -133,7 +134,7 @@ pub fn calculate(
         let inverse = (1. - (seed * squared) * seed) * (seed * 0.5) + seed;
         let dot = std::array::from_fn::<_, 4, _>(|i| (inverse * v[i]) * motion.matrix[2][i]);
         let cosine = ((dot[1] + dot[0]) + (dot[3] + dot[2])).clamp(-1., 1.);
-        let angle = f64::from(cosine).acos() as f32;
+        let angle = f64::from(cosine).sim_acos() as f32;
         let fraction = ((angle - p.minimum_angle_1028)
             / (p.maximum_angle_1024 - p.minimum_angle_1028))
             .clamp(0., 1.);

@@ -1,3 +1,4 @@
+use grid_math::SimMath;
 use super::*;
 use crate::route::Route;
 use grid_formats::progress::{Point, Route as ProgressRoute};
@@ -91,7 +92,7 @@ fn assets() -> (PathBuf, Vec<u8>) {
 /// the placement (still, first gear, at the point) and two seconds later.
 fn check_placed(car: &Runtime, reset: &Reset, rest: bool) {
     let p = car.pose();
-    let drift = (p[12] - reset.point[0]).hypot(p[14] - reset.point[2]);
+    let drift = (p[12] - reset.point[0]).sim_hypot(p[14] - reset.point[2]);
     let along = p[8] * reset.heading[0] + p[10] * reset.heading[2];
     let mut cache = grid_world::rectangle_cull::Cache::default();
     let below = car
@@ -241,7 +242,7 @@ fn flipped_on(route: Route) {
         top = top.max(speed(&car));
     }
     let p = car.pose();
-    let driven = (p[12] - from[12]).hypot(p[14] - from[14]);
+    let driven = (p[12] - from[12]).sim_hypot(p[14] - from[14]);
     println!("drive-off in 4 s: {driven} m, top speed {top}, final {}", speed(&car));
     assert!(driven > 10., "drives off: {driven} m");
 }
@@ -518,7 +519,7 @@ fn a_refused_solo_tick_is_recovered_on_the_reset_line() {
             speeds.push(speed(&car));
         }
         let p = car.pose();
-        let driven = (p[12] - from[12]).hypot(p[14] - from[14]);
+        let driven = (p[12] - from[12]).sim_hypot(p[14] - from[14]);
         println!("drives on from gear {gear}: {driven} m, speed {} -> {}, gear {}", speeds[124], speeds[249], car.gear());
         assert!(driven > 2., "drives on: {driven} m");
         assert!(speeds[249] > speeds[124] && speeds[249] > 1., "gains speed: {} -> {}", speeds[124], speeds[249]);

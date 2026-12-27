@@ -9,6 +9,7 @@
 //! player driven only by a seeded [`Rng`] and the session state, so a seed
 //! reproduces a run; [`Step`] records are the per-tick inputs a replay feeds
 //! back without the chaos driver.
+use grid_math::SimMath;
 use crate::{
     ai_driver::{AiData, AiDriver, NORMAL_DIFFICULTY, Other, Parameters, View},
     car::Car,
@@ -899,7 +900,7 @@ fn touching(contacts: &[(bool, [f32; 3], [f32; 3])], centre: [f32; 3]) -> bool {
 /// (both ends included) over which no packed road triangle lies
 /// ([`crate::track::Track::triangles_under`]).
 fn hole_on_path(track: &crate::track::Track, from: [f32; 2], to: [f32; 2]) -> Option<[f32; 2]> {
-    let length = (to[0] - from[0]).hypot(to[1] - from[1]);
+    let length = (to[0] - from[0]).sim_hypot(to[1] - from[1]);
     let steps = (length / PATH_STEP).ceil() as usize;
     (0..=steps)
         .map(|k| {
@@ -1618,7 +1619,7 @@ impl Session {
     fn line_note(&self, position: [f32; 3]) -> String {
         self.centreline
             .iter()
-            .map(|(_, p)| ((p[0] - position[0]).hypot(p[2] - position[2]), p[1]))
+            .map(|(_, p)| ((p[0] - position[0]).sim_hypot(p[2] - position[2]), p[1]))
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map_or_else(String::new, |(d, y)| {
                 format!("{d:.0} m from the centreline at height {y:.0}")
@@ -1848,7 +1849,7 @@ fn bearing(pose: [f32; 16], aim: [f32; 3]) -> f32 {
     let to = [aim[0] - pose[12], aim[2] - pose[14]];
     let x = to[0] * pose[0] + to[1] * pose[2];
     let z = to[0] * pose[8] + to[1] * pose[10];
-    x.atan2(z)
+    x.sim_atan2(z)
 }
 
 /// Steering toward a world point (as `dynamic_props::PropPursuit`).

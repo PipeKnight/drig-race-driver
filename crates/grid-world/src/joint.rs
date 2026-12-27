@@ -4,6 +4,7 @@
 //! 0x330-byte object, so the row stages (AF4890, AF71C0/AF9430) can read it
 //! word for word; pointer words (vtable, bodies, world, list links) are not
 //! part of the port's state. Research: docs/JOINTS_RESEARCH.md.
+use grid_math::SimMath;
 use crate::contact_groups::Body;
 
 pub(crate) type V = [f32; 4];
@@ -441,7 +442,7 @@ fn limit(j: &mut Joint, o: usize, value: f32) {
 
 /// CRT acos (0xBF4067) on the x87 double, rounded to the f32 store.
 pub(crate) fn acos(c: f32) -> f32 {
-    f64::from(c).acos() as f32
+    f64::from(c).sim_acos() as f32
 }
 
 /// 0x772670 (the verified `pose::rotation`) as rows.

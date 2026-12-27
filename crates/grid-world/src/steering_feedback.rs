@@ -1,4 +1,5 @@
 //! Supplied motion feedback used by the assisted steering coefficient writer.
+use grid_math::SimMath;
 use crate::Error;
 
 #[derive(Clone, Copy, Debug)]
@@ -56,7 +57,7 @@ pub fn calculate(input: Input) -> Result<f32, Error> {
     let p2: [f32; 4] = std::array::from_fn(|i| input.matrix[2][i] * velocity[i]);
     let lateral = (p0[1] + p0[0]) + (p0[3] + p0[2]);
     let longitudinal = (p2[3] + p2[2]) + (p2[1] + p2[0]);
-    let angle = (f64::from(lateral) / f64::from(longitudinal)).atan();
+    let angle = (f64::from(lateral) / f64::from(longitudinal)).sim_atan();
     let blend = f64::from(blend);
     let result = ((1. - blend) * f64::from(requested) + angle * blend) as f32;
     if result.is_finite() {

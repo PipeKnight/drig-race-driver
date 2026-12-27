@@ -56,6 +56,9 @@ jobs:
       - name: Install the pinned toolchain
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # The simulation's maths gives the same bits on macOS as on the others (docs/TOOLCHAIN.md "The same race on every system").
+      - name: Simulation maths
+        run: cargo test --release --locked -p grid-math
       - name: Build and verify the Apple Silicon player
         run: |
           test "$(uname -m)" = arm64

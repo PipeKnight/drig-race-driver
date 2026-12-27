@@ -830,6 +830,21 @@ function Invoke-Sanity([string]$Log) {
             $problems.Add('docs/FIDELITY_BACKLOG.md still holds a row without a number: run tools/push_main.ps1 again (this run started with a version that does not number rows)')
         }
     }
+    # The platform's sin, powf ... round differently on each system; the simulation must not call them
+    # (docs/TOOLCHAIN.md "The same race on every system").
+    $mathTool = Join-Path $repo 'tools\check_sim_math.py'
+    $mathChanged = @($classes | Where-Object { $_.Path -like 'crates/*.rs' -or $_.Path -eq 'tools/check_sim_math.py' }).Count -gt 0
+    if ($mathChanged -and (Test-Path -LiteralPath $mathTool)) {
+        if (-not $python) { $notes.Add('Rust files changed but no Python found; simulation maths not checked') }
+        else {
+            $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+            $msg = & $python -I $mathTool 2>&1
+            $code = $LASTEXITCODE
+            $ErrorActionPreference = $saved
+            $notes.Add("check_sim_math.py: exit $code")
+            if ($code -ne 0) { foreach ($m in @($msg | Select-Object -First 10)) { $problems.Add("$m") } }
+        }
+    }
     # The owner queue links backlog rows; an open item whose rows were all closed must be
     # updated in the same commit (docs/OWNER_QUEUE.md, F1042).
     $queueTool = Join-Path $repo 'tools\owner_queue.py'

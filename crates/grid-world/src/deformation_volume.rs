@@ -1,5 +1,6 @@
 //! Ordered convex plane intersection used by deformation cell integration.
 //! This module is not yet admitted into source vehicle startup.
+use grid_math::SimMath;
 use crate::{Error, spawn::reference_seed};
 pub const VERTICES: usize = 128;
 pub const TRIANGLES: usize = 256;
@@ -149,7 +150,7 @@ pub fn calculate(
             .map(|i| {
                 let d = difference(result.vertices[*i], center);
                 (
-                    f64::from(dot(d, basis1)).atan2(f64::from(dot(d, basis0))) as f32,
+                    f64::from(dot(d, basis1)).sim_atan2(f64::from(dot(d, basis0))) as f32,
                     *i,
                 )
             })

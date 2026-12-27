@@ -1,4 +1,5 @@
 //! Grid marker rectangles. Full vehicle placement/contact remains separate.
+use grid_math::SimMath;
 use crate::{Result, fail, pssg::Tree, scene};
 #[derive(Clone, Copy, Debug)]
 pub struct Marker {
@@ -42,7 +43,7 @@ impl Marker {
     /// Diagnostic horizontal frame; preserves marker origin, not final spawn height.
     pub fn horizontal_preview(&self) -> Result<[f32; 16]> {
         let [x, _, z] = self.forward;
-        let length = x.hypot(z);
+        let length = x.sim_hypot(z);
         if length <= f32::EPSILON {
             return fail(0, "grid heading has no horizontal direction");
         }

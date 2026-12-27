@@ -2100,6 +2100,8 @@ impl MultiRuntime {
 
 #[cfg(test)]
 mod tests {
+
+    use grid_math::SimMath;
     /// 0x4022F0: a broken barrier's 7000 kg rail blocks a car as a wall does,
     /// a 499 kg tyre bale, a formula car (550 kg) and anything moving do not;
     /// a contact without force adds nothing, and only the road is a floor.
@@ -2275,7 +2277,7 @@ mod tests {
                 eprintln!("pushed from {:?} to {:?}, car 0 {:?} {:?}, contacts {contacts}, retired {:?} {:?}", &start[12..15], &p[12..15],
                     &multi.cars[0].pose()[12..15], multi.cars[0].velocity(), multi.retirement(0).map(|r| r.error.0), multi.retirement(1).map(|r| r.error.0));
                 assert!(contacts > 0, "the car on the road is hit");
-                assert!((p[12] - start[12]).hypot(p[14] - start[14]) > 1., "and pushed");
+                assert!((p[12] - start[12]).sim_hypot(p[14] - start[14]) > 1., "and pushed");
                 // A hanging bonnet goes with it, a mirror that came off stays.
                 use crate::loose_parts::State;
                 assert!(multi.force_part(1, "bonnet", State::Loose).unwrap());
@@ -2301,7 +2303,7 @@ mod tests {
                     multi.tick(&[brake, drive]).unwrap();
                 }
                 let v = multi.cars[1].velocity();
-                assert!(v[0].hypot(v[2]) > 5., "it drives again {v:?}");
+                assert!(v[0].sim_hypot(v[2]) > 5., "it drives again {v:?}");
                 multi.reset();
                 assert!(multi.hidden(1));
             })

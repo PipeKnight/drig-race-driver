@@ -11,6 +11,7 @@ license.workspace = true
 hw-sse = ["grid-world/hw-sse"]
 
 [dependencies]
+grid-math = { path = "../grid-math" }
 grid-formats = { path = "../grid-formats" }
 grid-world = { path = "../grid-world" }
 # Per-car work on Bevy's compute pool, shared with grid-app (docs/PERFORMANCE.md).

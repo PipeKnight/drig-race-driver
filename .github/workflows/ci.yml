@@ -82,6 +82,9 @@ jobs:
           cache-on-failure: true
       - name: Clippy (workspace, -D warnings)
         run: cargo clippy --release --workspace --all-targets -- -D warnings
+      # The simulation's maths gives the same bits as on Linux (docs/TOOLCHAIN.md "The same race on every system").
+      - name: Simulation maths
+        run: cargo test --release -p grid-math
 
   # `cfg(target_os = "android")` code compiles only for an Android target (F779, L11). The same
   # command as tools\build_android.ps1 -Clippy: the NDK and cargo-ndk versions that script pins.

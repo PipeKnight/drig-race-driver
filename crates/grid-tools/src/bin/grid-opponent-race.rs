@@ -6,6 +6,7 @@
 //! (anywhere in the arguments) selects the circuit; Donington route_0 by default.
 //! `--cars STEM[,STEM...]` (anywhere) sets the car model of each grid slot,
 //! cycled over the field (`bmw,lac` alternates); all Lacetti by default.
+use grid_math::SimMath;
 use std::collections::HashMap;
 use grid_tools::{
     ai_driver::{AiData, AiDriver, NORMAL_DIFFICULTY, Other, Parameters, View},
@@ -917,7 +918,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             if let Some((ahead, i)) = nearest {
                 let soon = ahead + REFERENCE_FORESIGHT * f64::from(speed(i) - speed(k));
                 if soon < want {
-                    controls[k].throttle *= (soon.max(0.) / want).powf(1.5).clamp(0.2, 1.) as f32;
+                    controls[k].throttle *= (soon.max(0.) / want).sim_powf(1.5).clamp(0.2, 1.) as f32;
                 }
             }
         }
@@ -1074,7 +1075,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 // rel[r][c]: the part's axis r in car axes.
                 let rel: [[f32; 3]; 3] = std::array::from_fn(|r| std::array::from_fn(|c| dot(frame[r], axis(c))));
                 let cos = ((rel[0][0] + rel[1][1] + rel[2][2] - 1.) * 0.5).clamp(-1., 1.);
-                let angle = cos.acos().to_degrees();
+                let angle = cos.sim_acos().to_degrees();
                 let v = [rel[1][2] - rel[2][1], rel[2][0] - rel[0][2], rel[0][1] - rel[1][0]];
                 let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-9);
                 let from = [frame[3][0] - pose[12], frame[3][1] - pose[13], frame[3][2] - pose[14], 0.];
@@ -1289,7 +1290,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         // row 2) and yaw rate, as FIRST_CORNER_LIVE §16 reads them
                         // from the original's capture.
                         let slip = (p[8] * v[2] - p[10] * v[0])
-                            .atan2(p[8] * v[0] + p[10] * v[2])
+                            .sim_atan2(p[8] * v[0] + p[10] * v[2])
                             .to_degrees();
                         format!(
                             "{:?}/o{:.2}/e{:.2}/lt{:.1}/gt{:.1}/h{:.3}/c{}/arc{:.1}/L{}/R{}/b{slip:.1}/w{:.2}/g{}/a{}/s{}/f{}/d{}{}/k{:.4}/la{:.1}/u{:.2}",

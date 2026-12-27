@@ -1,5 +1,6 @@
 //! Actual post-force driver interval through speed, RPM, camber and assists.
 //! The following chassis-motion routine and earlier world scheduling are separate.
+use grid_math::SimMath;
 use crate::{Error, spawn, vehicle_force::BODY_WORDS};
 
 const FIELDS: &[usize] = &[
@@ -89,7 +90,7 @@ pub fn apply(body: &mut [u32; BODY_WORDS], delta: f32) -> Result<(), Error> {
         if b[0x21f4 / 4] & bit != 0 {
             let w = 0x1990 + i * 0x150;
             let ratio = (f(b, w + 0x40) - f(b, w + 0x190)) / (f(b, w) - f(b, w + 0x150));
-            let angle = f64::from(ratio).atan() as f32;
+            let angle = f64::from(ratio).sim_atan() as f32;
             set(b, w + 0xec, -0.0 - angle);
             set(b, w + 0x23c, angle);
         }

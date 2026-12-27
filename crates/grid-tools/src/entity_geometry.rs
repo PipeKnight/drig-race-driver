@@ -741,6 +741,7 @@ impl BoxIndex {
 
 #[cfg(test)]
 mod tests {
+    use grid_math::SimMath;
     use super::*;
     use std::collections::BTreeMap;
 
@@ -838,7 +839,7 @@ mod tests {
         let directions = std::array::from_fn(|i| {
             let (y, a) = (1. - (i as f32 + 0.5) / 22., i as f32 * 2.399_963);
             let r = (1. - y * y).sqrt();
-            [r * a.cos(), y, r * a.sin(), 0.]
+            [r * a.sim_cos(), y, r * a.sim_sin(), 0.]
         });
         let query = grid_world::convex_distance::ContactSettings { margin: 0.02, directions };
         let pose = at(3.5, 0.1);

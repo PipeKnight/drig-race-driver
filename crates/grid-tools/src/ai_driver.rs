@@ -28,6 +28,7 @@
 //! off), visibility_loss (never fires with the shipped data, row 583), start-line reaction. The random offset generator is an authored LCG (the original RNG
 //! stream is not identified). Characteristic values default to 1.0 (the live
 //! player-slot set); the difficulty default is the live Normal value 0.606.
+use grid_math::SimMath;
 use crate::source_vehicle::Controls;
 use grid_formats::{ai, binxml};
 use std::{collections::BTreeMap, path::Path};
@@ -148,7 +149,7 @@ fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
 }
 fn heading(d: [f32; 3]) -> f32 {
-    d[0].atan2(d[2])
+    d[0].sim_atan2(d[2])
 }
 fn wrap(a: f32) -> f32 {
     let tau = std::f32::consts::TAU;
@@ -541,7 +542,7 @@ impl Line {
             return 0.;
         }
         let (a, b) = (self.lateral[links[first].0], self.lateral[last]);
-        let kappa = (f64::from(dot2(a, b).clamp(-1., 1.)).acos() as f32) / sum;
+        let kappa = (f64::from(dot2(a, b).clamp(-1., 1.)).sim_acos() as f32) / sum;
         if b[2] * a[0] - b[0] * a[2] > 0. {
             -kappa
         } else {
@@ -2314,7 +2315,7 @@ fn observable_with(
             let lateral = dot3(right, d);
             let euclid = dot3(d, d).sqrt();
             // Angle between own forward and the direction to the car.
-            let angle = (dot3(own.forward, d) / euclid).acos().to_degrees();
+            let angle = (dot3(own.forward, d) / euclid).sim_acos().to_degrees();
             let gap = dot3(own.forward, sub(o.rear(), own_front)) - 1.;
             let kind = if lateral - w >= 0. || -lateral - w >= 0. {
                 if gap > 0. {
@@ -2635,7 +2636,7 @@ fn contact_reaction(own: &Other, speed: f32, other: &Other, kind: u8) -> (bool, 
             let relative = sub(velocity(own), v);
             // A car sliding sideways across our nose is not followed.
             let along = dot3(normalize(v), other.forward).abs();
-            let slide = along.min(1.).acos().to_degrees();
+            let slide = along.min(1.).sim_acos().to_degrees();
             (
                 dot3(relative, relative).sqrt() > SLOW_SPEED && slide <= CONTACT_FOLLOW_ANGLE,
                 0.,
@@ -2718,7 +2719,7 @@ fn path_obstacle_scan(
     let centre = own.position;
     // Own heading +0xB0: the travel direction, not flattened (§6).
     let heading = own.heading();
-    let cos_similar = (f64::from(cfg.similar_angle).cos() as f32).abs();
+    let cos_similar = (f64::from(cfg.similar_angle).sim_cos() as f32).abs();
     let mut best_time = f32::MAX;
     for (index, rec) in others.iter().enumerate() {
         if let Some(kind) = contact_classify(own, rec, cfg.contact_zone)
@@ -3024,7 +3025,7 @@ impl Drift {
     fn drifting_grip(&self, angle: f32, outside: f32, [half_width, length]: [f32; 2]) -> [f32; 4] {
         let (fit, reach) = (outside - half_width, length + half_width);
         let limit = if fit < reach {
-            (fit / reach).asin().to_degrees()
+            (fit / reach).sim_asin().to_degrees()
         } else {
             90.
         };
@@ -3692,7 +3693,7 @@ fn air_slip(velocity: [f32; 4], forward: [f32; 3], left: [f32; 3]) -> f32 {
     if !(lv > 0. && ln > 0.) {
         return 0.;
     }
-    let a = (dot3(v, n) / (lv * ln)).clamp(-1., 1.).acos();
+    let a = (dot3(v, n) / (lv * ln)).clamp(-1., 1.).sim_acos();
     if dot3(v, left) > 0. { a } else { -a }
 }
 
@@ -4092,7 +4093,7 @@ impl AiDriver {
         let mut brake_follow: Option<(Other, f32)> = None;
         let cone = (tr.view_angle.to_radians())
             .clamp(0., std::f32::consts::PI)
-            .cos();
+            .sim_cos();
         // Path-obstacle scan 0x78B560, before the tests.
         let scan = path_obstacle_scan(
                 &own,
@@ -4126,7 +4127,7 @@ impl AiDriver {
             let own_heading = own.heading();
             let same = dot3(own_heading, r.heading());
             let closing = speed - r.speed();
-            if same > tr.pass_angle.cos().abs() && (gap_r > tr.buffer || gap_l > tr.buffer) {
+            if same > tr.pass_angle.sim_cos().abs() && (gap_r > tr.buffer || gap_l > tr.buffer) {
                 let allowed = remap(
                     gap_r.max(gap_l) - tr.buffer,
                     0.,
@@ -4149,7 +4150,7 @@ impl AiDriver {
                 }
             }
             if pass_vehicle.is_none() {
-                let similar = same > tr.similar_angle.cos().abs();
+                let similar = same > tr.similar_angle.sim_cos().abs();
                 let (dist, closing) = if similar {
                     (dot3(sub(r.rear(), own_front), own_heading), closing)
                 } else if let Some((_, e)) = scan_target {
@@ -4310,7 +4311,7 @@ impl AiDriver {
         let tbone_contact = contact.map(|(r, kind)| {
             let theta = dot3(f, horizontal(r.forward))
                 .clamp(-1., 1.)
-                .acos()
+                .sim_acos()
                 .to_degrees();
             let relative: [f32; 3] = std::array::from_fn(|k| v[k] - r.velocity[k]);
             tbone_contact(kind, theta, dot3(relative, relative).sqrt(), r.speed())
@@ -4350,7 +4351,7 @@ impl AiDriver {
                 && !r.traffic
                 && dot2(f, horizontal(r.forward)) >= 0.
                 && travel.is_some_and(|t| {
-                    (-dot2(horizontal(r.forward), t)).clamp(-1., 1.).acos() > rs.av_max_racing_angle
+                    (-dot2(horizontal(r.forward), t)).clamp(-1., 1.).sim_acos() > rs.av_max_racing_angle
                 });
             let inert = closing <= rs.av_min_speed_normal
                 && (rs.braking_buffer <= distance || closing >= rs.av_min_speed_slow);
@@ -5176,7 +5177,7 @@ impl AiDriver {
         // negative when the look-ahead point lies on the car lateral's
         // negative side; kept when the look-ahead is not positive.
         let cos = dot2(here_lateral, lateral).clamp(-1., 1.);
-        let mut angle = f64::from(cos).acos() as f32;
+        let mut angle = f64::from(cos).sim_acos() as f32;
         if dot2(sub(point, here_point), here_lateral) < 0. {
             angle = -angle;
         }
@@ -5215,7 +5216,7 @@ impl AiDriver {
             // never true, so the "against corner" pair always applies.
             let direction = [here_lateral[2], 0., -here_lateral[0]];
             let cos = dot2(direction, horizontal(forward)).clamp(-1., 1.);
-            let angle = (f64::from(cos).acos() as f32).abs().to_degrees();
+            let angle = (f64::from(cos).sim_acos() as f32).abs().to_degrees();
             let [angle_min, angle_max] = p.pid_corner_angle;
             let factor = if angle > angle_min {
                 remap(angle, angle_min, angle_max, 1., 0.)
@@ -5232,7 +5233,7 @@ impl AiDriver {
         let heading_error = if self.view_lost && request.target.is_none() {
             0.
         } else {
-            dot2(to_target, right).atan2(dot2(to_target, forward))
+            dot2(to_target, right).sim_atan2(dot2(to_target, forward))
         };
 
         // Next brake line ahead and its corner speed (0x792C80) with the
@@ -5358,7 +5359,7 @@ impl AiDriver {
                 } else {
                     clamp01((distance - coast) / (d - coast))
                 };
-                line_brake = ratio.powf(p.brake_cruise_exponent);
+                line_brake = ratio.sim_powf(p.brake_cruise_exponent);
                 if line_brake > 0. {
                     self.activate_mistake(&[BRAKE_HEAVY, BRAKE_LIGHT, BRAKE_LOCK]);
                 }
@@ -6512,13 +6513,13 @@ mod tests {
         for i in 0..n - 1 {
             let h = i as f32 * turn;
             let p = points[i];
-            points.push([p[0] + 10.5 * h.sin(), 0., p[2] + 10.5 * h.cos()]);
+            points.push([p[0] + 10.5 * h.sim_sin(), 0., p[2] + 10.5 * h.sim_cos()]);
         }
         let mut line = super::Line::test_polyline(points, false);
         line.lateral = (0..n)
             .map(|i| {
                 let h = i as f32 * turn;
-                [-h.cos(), 0., h.sin()]
+                [-h.sim_cos(), 0., h.sim_sin()]
             })
             .collect();
         line
@@ -6568,10 +6569,10 @@ mod tests {
         // direction, and only a car on a window link has one.
         let mut line = turning_line(60, 0.);
         let h = 0.2f32;
-        line.lateral[6] = [-h.cos(), 0., h.sin()];
+        line.lateral[6] = [-h.sim_cos(), 0., h.sim_sin()];
         let p = [1., 0., line.start[6] + 5.];
         let travel = line.gate_travel_at(4, p).unwrap();
-        assert!((travel[0] - h.sin()).abs() < 1e-5 && (travel[2] - h.cos()).abs() < 1e-5);
+        assert!((travel[0] - h.sim_sin()).abs() < 1e-5 && (travel[2] - h.sim_cos()).abs() < 1e-5);
         // The next link has its own gate.
         let travel = line.gate_travel_at(4, [1., 0., line.start[7] + 5.]).unwrap();
         assert!(travel[0].abs() < 1e-5 && (travel[2] - 1.).abs() < 1e-5);
@@ -6924,7 +6925,7 @@ mod tests {
                 if random(30) != 0 {
                     heading += random(100) as f32 / 100. - 0.5;
                     let step = 1. + random(15) as f32;
-                    at = [at[0] + heading.sin() * step, random(30) as f32, at[2] + heading.cos() * step];
+                    at = [at[0] + heading.sim_sin() * step, random(30) as f32, at[2] + heading.sim_cos() * step];
                 }
             }
             let line = Line::test_polyline(points, round % 2 == 0);

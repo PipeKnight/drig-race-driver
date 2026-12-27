@@ -19,6 +19,7 @@
 //! contacts. A cap disk against a mesh face is AEB8D0: the face clipped to
 //! the cap circle (AE1BD0) when the disk is the reference, else the disk as a
 //! triangle (AE2210) and polygon clipping (AEB630).
+use grid_math::SimMath;
 use crate::{
     Error,
     box_contacts::{self, Touch},
@@ -404,7 +405,7 @@ fn disk_triangle(
         x_axis
     };
     let angle = f32::from_bits(0x4006_0a92);
-    let (sin, cos) = angle.sin_cos();
+    let (sin, cos) = angle.sim_sin_cos();
     let rotate = |v: V| -> V {
         let k = cross(normal, v);
         let d = dot(normal, v);

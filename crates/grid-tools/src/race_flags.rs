@@ -21,6 +21,7 @@
 //!   Green and chequered have no HUD element.
 //!
 //! Positions are arc lengths along the AI racing line ([`Line::arc`]).
+use grid_math::SimMath;
 use crate::ai_driver::Line;
 use std::path::Path;
 
@@ -235,7 +236,7 @@ impl CarSample {
         };
         Self {
             position: f64::from(arc),
-            angle: cos.clamp(-1., 1.).acos(),
+            angle: cos.clamp(-1., 1.).sim_acos(),
             speed: velocity[0] * direction[0] + velocity[2] * direction[2],
             racing,
         }

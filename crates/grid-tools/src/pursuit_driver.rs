@@ -2,6 +2,7 @@
 //! the purchased progress centreline with a curvature speed limit. Same policy
 //! as the validated `grid-practice-drive` diagnostic; replaced once the original
 //! AI driver is recovered (docs/AI_DRIVER_RESEARCH.md).
+use grid_math::SimMath;
 use crate::source_vehicle::Controls;
 
 #[derive(Clone)]
@@ -92,7 +93,7 @@ impl PursuitDriver {
         let dz = target[2] - position[2];
         let local_x = dx * pose[0] + dz * pose[2];
         let curvature = 2. * local_x / (dx * dx + dz * dz).max(1.);
-        let steering = (self.gain * (curvature * 2.65).atan() / 0.45).clamp(-1., 1.) as f32;
+        let steering = (self.gain * (curvature * 2.65).sim_atan() / 0.45).clamp(-1., 1.) as f32;
         let desired = self
             .maximum_speed
             .min((3.5 / curvature.abs().max(0.002)).sqrt())

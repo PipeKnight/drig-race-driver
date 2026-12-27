@@ -8,6 +8,7 @@
 //! drives them, and reports where they are. Progress is metres along the
 //! route in the race's direction; traffic drives against it.
 
+use grid_math::SimMath;
 use crate::ai_driver::{AiData, AiDriver, Line, Other, Parameters, RaceView, View};
 use crate::car::Car as Model;
 use crate::route::Route;
@@ -240,9 +241,9 @@ impl Traffic {
 /// same race again when a Flashback replays its ticks.
 pub fn in_view(pose: &[f32; 16], other: &[f32; 16]) -> bool {
     let to = [other[12] - pose[12], other[14] - pose[14]];
-    let distance = to[0].hypot(to[1]);
+    let distance = to[0].sim_hypot(to[1]);
     let ahead = to[0] * pose[8] + to[1] * pose[10];
-    distance < 300. && ahead > 0.5 * distance * pose[8].hypot(pose[10])
+    distance < 300. && ahead > 0.5 * distance * pose[8].sim_hypot(pose[10])
 }
 
 /// The civilian cars of one race: the manager, a driver for each car and the
@@ -584,7 +585,7 @@ mod tests {
                     }
                     for t in fleet.others(&multi) {
                         let v = t.velocity;
-                        let speed = v[0].hypot(v[2]);
+                        let speed = v[0].sim_hypot(v[2]);
                         fastest = fastest.max(speed);
                         let race = data.line.direction(data.line.arc(t.position));
                         if speed > 5. && v[0] * race[0] + v[2] * race[2] < 0. {
@@ -594,7 +595,7 @@ mod tests {
                         }
                         for r in &racers {
                             let d = [t.position[0] - r.position[0], t.position[2] - r.position[2]];
-                            met += usize::from(d[0].hypot(d[1]) < 15.);
+                            met += usize::from(d[0].sim_hypot(d[1]) < 15.);
                         }
                     }
                 }
