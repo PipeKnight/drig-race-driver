@@ -573,6 +573,7 @@ pub fn install(
     let defs: Vec<Fe3dMaterial> = lines
         .iter()
         .map(|l| Fe3dMaterial {
+            two_sided: false,
             cull_back_faces: false,
             solid: true,
             sort_bias: 0.,
@@ -923,6 +924,7 @@ mod tests {
         let materials: Vec<_> = (0..3)
             .map(|_| {
                 app.world_mut().resource_mut::<Assets<Fe3dMaterial>>().add(Fe3dMaterial {
+                    two_sided: false,
                     cull_back_faces: false,
                     solid: false,
                     sort_bias: 0.,

@@ -8,6 +8,7 @@ pub mod field;
 pub mod guide;
 pub mod intro;
 pub mod leaderboard;
+pub mod podium;
 pub mod rules;
 pub mod save;
 pub mod state;
@@ -57,6 +58,8 @@ mod tests {
             name: format!("e{id}"),
             tier_id,
             discipline_id: 24,
+            discipline: "Touring_Car".into(),
+            podium_picture: String::new(),
             competition_format_id: 1,
             head_to_head,
             use_lemans_selection: false,
@@ -856,6 +859,36 @@ mod tests {
         assert_eq!(c.rank(&cat, Region::Europe), 3);
         assert_eq!(c.licences(&cat), 7);
         assert!(c.tier_open(&cat, 14));
+    }
+
+    /// The podium's boxes: what each asks for, and what its events offer.
+    #[test]
+    fn the_podium_shows_what_each_licence_opens() {
+        let mut cat = tiny();
+        cat.events.get_mut(&34).unwrap().vehicles = vec![43];
+        for (id, slot) in [(7, 0), (34, 4)] {
+            cat.events.get_mut(&id).unwrap().order_index = slot;
+        }
+        let mut c = founded();
+        c.reputation[Region::Europe as usize] = 35_600;
+        let boxes = c.podium(&cat);
+        assert_eq!(boxes.iter().map(podium::PodiumBox::name).collect::<Vec<_>>(), ["rookie_2", "pro_2", "international"]);
+        let [rookie, pro, last] = boxes.as_slice() else { panic!() };
+        assert_eq!((rookie.open, pro.open, last.open), (true, false, false));
+        // The International box does not say what it asks for.
+        assert_eq!((rookie.required, pro.required, last.required), (None, Some(44_400), None));
+        assert_eq!(rookie.slates.iter().map(|s| s.slot).collect::<Vec<_>>(), ["top_left", "bottom_left"]);
+        // New it costs 55,000; a used one on eBay may be cheaper.
+        let used = c.ebay.clone().cheapest(&cat, 43).unwrap();
+        assert!(used < 55_000);
+        assert_eq!(rookie.slates[1].label, podium::Label::From(used));
+        assert!(rookie.rival.as_ref().is_some_and(|r| !r.open && !r.won && r.prize == 500_000));
+        c.money = 60_000;
+        c.buy_car(&cat, 43).unwrap();
+        assert_eq!(c.podium(&cat)[0].slates[1].label, podium::Label::New);
+        c.event_results.insert(34, 2);
+        let entered = &c.podium(&cat)[0].slates[1];
+        assert_eq!((entered.label, entered.best), (podium::Label::None, Some(2)));
     }
 
     #[test]

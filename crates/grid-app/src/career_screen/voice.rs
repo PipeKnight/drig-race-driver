@@ -48,6 +48,8 @@ pub(super) fn states(from: Option<&Place>, to: &Place, s: &Screen) -> Vec<&'stat
                 GarageScene::SecondGarage => vec!["speech_garage_two_unlock"],
                 GarageScene::ThirdGarage => vec!["speech_garage_three_unlock"],
                 GarageScene::FirstSponsor => vec!["first_sponsor_speech"],
+                // The licences' lines are spoken over the reputation.
+                _ => Vec::new(),
             };
         }
         Place::Page(page) => page,

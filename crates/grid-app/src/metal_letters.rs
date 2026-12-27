@@ -289,6 +289,7 @@ fn spawn(
     let materials = [0, 1].map(|i| {
         let m = &p.words[i].material;
         Fe3dMaterial {
+            two_sided: false,
             cull_back_faces: true,
             solid: true,
             sort_bias: 0.,

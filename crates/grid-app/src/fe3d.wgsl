@@ -4,11 +4,12 @@
 // on raw (gamma-space) texture values as the original's does; the result is
 // converted for the sRGB target at the end.
 #import bevy_pbr::{mesh_functions, view_transformations::position_world_to_clip, mesh_view_bindings::view}
+#import grid::display_blend::{display_blend, display_layer}
 
 struct Material {
     // DiffuseColour, Alpha
     colour: vec4<f32>,
-    // GlowAmount, family (0 generic, 1 GD, 2 GPD, 3 I, 4 GMPD, 5 ramp, 6 IGMD), Emmisive, SpecularLevel
+    // GlowAmount, family (0 generic, 1 GD, 2 GPD, 3 I, 4 GMPD, 5 ramp, 6 IGMD, 7 IGM, 8 IGD), Emmisive, SpecularLevel
     a: vec4<f32>,
     // FresnelMin, FresnelMax, FresnelPower, SpecularPow
     b: vec4<f32>,
@@ -38,7 +39,9 @@ struct Constants {
     // x: 1 for a reflection cube with linear light, 0 for one with raw
     // (gamma-space) texels. y: 1 for letters, which see only the corner
     // of the dirt map. z: how many of the game's units one unit of the
-    // drawn world is, for the scale of dirt and pattern (0: one).
+    // drawn world is, for the scale of dirt and pattern (0: one). w: 1 to
+    // blend on display values, as the original does, 2 to do so for each
+    // colour by itself (PER_COLOUR).
     letters: vec4<f32>,
     // How the race camera is turned (a quaternion), for the reflection.
     turn: vec4<f32>,
@@ -124,8 +127,35 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(pow((c1 + 0.055) / 1.055, vec3(2.4)), c1 / 12.92, c1 <= vec3(0.04045));
 }
 
+struct Painted {
+#ifdef PER_COLOUR
+    @location(0) @blend_src(0) light: vec4<f32>,
+    @location(0) @blend_src(1) kept: vec4<f32>,
+#else
+    @location(0) colour: vec4<f32>,
+#endif
+}
+
 @fragment
-fn fragment(i: Out) -> @location(0) vec4<f32> {
+fn fragment(i: Out) -> Painted {
+    let shaded = shade(i);
+    // Clear parts of a picture must not hide what is drawn behind them later.
+    if shaded.a < 0.002 {
+        discard;
+    }
+#ifdef PER_COLOUR
+    let layer = display_layer(linear_to_srgb(shaded.rgb), shaded.a, 0.1);
+    return Painted(vec4(layer.light, shaded.a), vec4(layer.kept, 1.0 - shaded.a));
+#else
+    if k.letters.w > 0.0 && shaded.a < 1.0 {
+        let blend = display_blend(linear_to_srgb(shaded.rgb), shaded.a, 0.1);
+        return Painted(vec4(blend.rgb / max(blend.a, 1e-4), blend.a));
+    }
+    return Painted(shaded);
+#endif
+}
+
+fn shade(i: Out) -> vec4<f32> {
     let family = u32(m.a.y + 0.5);
     let n = normalize(i.normal);
     let v = normalize(view.world_position - i.world);
@@ -186,6 +216,15 @@ fn fragment(i: Out) -> @location(0) vec4<f32> {
         let p = textureSample(pattern, pattern_sampler, uv / m.c.w);
         pattern_spec = gdp.z * (p.a - 1.0) + 1.0;
         tint = mix(vec3(1.0), p.rgb, gdp.z * m.d.x);
+    }
+    if family >= 7u {
+        // A picture that glows by its brightness; `IGD` with dirt over it.
+        let t = textureSample(diffuse, diffuse_sampler, i.uv) * colour;
+        let grime = select(0.0, d.a, family == 8u);
+        let shown = mix(t.rgb, d.rgb, grime * m.c.y) * lit + specular;
+        let far = 1.0 - saturate(dot(i.bounds, i.bounds) * 0.33);
+        let shine = far * colour.rgb * (t.r + t.g + t.b) * (1.0 - grime * m.c.z) * gdp.x + specular * 0.25;
+        return vec4(srgb_to_linear(graded(saturate(mix(shown, shine, m.a.x)))), saturate(t.a));
     }
     specular = specular * pattern_spec * (1.0 - dirt_amount * m.c.y);
     var alpha = colour.a;

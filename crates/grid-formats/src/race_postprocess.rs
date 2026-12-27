@@ -34,6 +34,8 @@ pub struct RaceEffects {
     pub exterior: RaceEffect,
     pub interior: RaceEffect,
     pub pause: Option<PauseEffect>,
+    /// The garage's picture while a box of the podium opens (`FE_pyrbeam`).
+    pub beam: Option<RaceEffect>,
 }
 
 /// The pause target either uses a saved track effect or modifies the copied race view.
@@ -299,6 +301,7 @@ pub fn read(
         exterior: exterior.finish()?,
         interior: interior.finish()?,
         pause,
+        beam: None,
     })
 }
 
@@ -321,6 +324,7 @@ pub fn read_menu(global: &[u8]) -> Result<RaceEffects> {
         exterior: still,
         interior: still,
         pause: Some(PauseEffect::Saved(load(15, "feblur")?)),
+        beam: Some(load(12, "FE_pyrbeam")?),
     })
 }
 

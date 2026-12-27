@@ -23,9 +23,11 @@
 //!   `career-race.ini` and the race's result `career-race.result`.
 //! - The `--career` entry is desktop only.
 use crate::menu_panel::{Key, Kind, Line, Owner, Page as Sheet, Painter, Pointer, Prompt};
+use crate::career_podium::Content;
 use crate::pause_menu::{Labels, Nav, Repeat};
 use bevy::prelude::*;
 use grid_tools::career::data::EventRace;
+use grid_tools::career::podium::box_name;
 use grid_tools::career::{
     Career, Catalogue, Classified, Entrant, Flashbacks, GarageScene, Payout, RaceResult, RaceSettings, Region,
     SeasonEntry, SeasonState, SeasonTotals, TeamLivery, apply_driver_offer, apply_event_in_classes, apply_retired_event, save,
@@ -2976,7 +2978,12 @@ impl Screen {
                 _ => false,
             };
         let due = way_in.then(|| self.career.due_scene(&self.cat)).flatten();
-        due.filter(|&scene| scene == GarageScene::NewCar || !matches!(self.page, Page::Livery(_)))
+        due.filter(|&scene| match self.page {
+            Page::Livery(_) => scene == GarageScene::NewCar,
+            // The second garage leads on to its team mate; the podium waits.
+            Page::TeamMate => scene.licence().is_none(),
+            _ => true,
+        })
     }
 
     /// Whether the page on show waits for the garage's scenes.
@@ -3000,7 +3007,11 @@ impl Screen {
             return true;
         }
         let Some(scene) = self.next_scene(camera.zone()) else { return false };
-        if camera.present(scene.animation()) {
+        let shows = match scene.licence().and_then(|(region, rank)| box_name(region, rank)) {
+            Some(glyph) => camera.present_box(&glyph, scene.animation()),
+            None => camera.present(scene.animation()),
+        };
+        if shows {
             log_line!("drive_career version=1 event=garage_scene scene={}", scene.flag());
             self.scene = Some(scene);
             true
@@ -3008,6 +3019,17 @@ impl Screen {
             self.career.scene_shown(scene);
             false
         }
+    }
+
+    /// The podium's boxes that wait for their scene, and its animation.
+    fn podium_scenes(&self) -> Vec<(String, &'static str)> {
+        let mut career = self.career.clone();
+        let mut all = Vec::new();
+        while let Some(scene) = career.due_scene(&self.cat) {
+            career.scene_shown(scene);
+            all.extend(scene.licence().and_then(|(region, rank)| Some((box_name(region, rank)?, scene.animation()))));
+        }
+        all
     }
 
     /// Notes that the way to GRID World has led over the team mate page.
@@ -3023,6 +3045,11 @@ impl Screen {
             }
         }
         Ok(())
+    }
+
+    /// The team's name, or the one it starts with.
+    fn team_title(&self) -> String {
+        if self.career.team_name.is_empty() { self.default_team_name() } else { self.career.team_name.clone() }
     }
 
     /// The default team name (`default_player_team_name`).
@@ -5132,7 +5159,18 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     } else {
         None
     };
-    let mut app = if let Some(app) = garage {
+    let mut app = if let Some(mut app) = garage {
+        // A licence is won in a race, and the garage loads after it.
+        let scenes = screen.podium_scenes();
+        if !scenes.is_empty() {
+            let phase = crate::garage_world::career_phase(&screen.career, &screen.cat);
+            let content = Content::new(&screen.career, &screen.cat, &screen.labels, screen.team_title());
+            let shown = crate::garage_world::room(&db, phase)
+                .and_then(|room| crate::career_podium::install(&mut app, &root, &room, &content, &scenes));
+            if let Err(error) = shown {
+                eprintln!("Career podium unavailable: {error}");
+            }
+        }
         app
     } else {
         if screen.saved_unfinished && auto().is_none() {
@@ -6407,6 +6445,13 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let mut s = Screen::new(cat, Career::new(), dir.clone(), Labels::default(), root.clone());
         let mut camera = crate::garage_world::GarageCamera::load(&root, crate::garage_world::DATABASE, "garage_01", 2).unwrap();
+        // The licence it will win.
+        let mut winner = s.career.clone();
+        winner.reputation[Region::Europe as usize] = 97_500;
+        let content = Content::new(&winner, &s.cat, &s.labels, String::new());
+        let scene = GarageScene::EuropePro;
+        let glyph = scene.licence().and_then(|(region, rank)| box_name(region, rank)).unwrap();
+        camera.pans = crate::career_podium::flights(&root, "garage_01", &content, &[(glyph, scene.animation())]);
         // Runs the scene that is due to its end; its name and its length.
         let mut run = |s: &mut Screen| {
             let hidden = s.behind_scene(Some(&camera));
@@ -6456,12 +6501,31 @@ mod tests {
         assert_eq!(s.page, Page::TeamMate);
         assert_eq!(run(&mut s), Some((GarageScene::SecondGarage, 31.)));
         assert_eq!(run(&mut s), Some((GarageScene::FirstSponsor, 20.)));
-        s.page = s.landing(Page::Home);
-        assert_eq!((s.page.clone(), run(&mut s)), (Page::Home, None));
-        // A save from before the scenes has nothing to catch up on.
-        s.career.presented = None;
+        assert_eq!(run(&mut s), None, "the licence waits for the team mate");
+        s.page = Page::Home;
+        assert_eq!(run(&mut s), Some((GarageScene::EuropePro, 10.)));
+        assert_eq!(run(&mut s), None);
+        // A save from before the scenes has nothing to catch up on, nor one
+        // from before the licences' scenes.
+        let seen = s.career.presented.take();
         s.career.ensure_scenes(&s.cat);
         assert_eq!(s.career.due_scene(&s.cat), None);
+        s.career.presented = seen;
+        s.career.licence_scenes = false;
+        s.career.reputation = [250_000, 80_000, 80_000, 0, 0];
+        s.career.ensure_scenes(&s.cat);
+        assert_eq!(s.career.due_scene(&s.cat), Some(GarageScene::ThirdGarage), "none of the licences");
+        s.career.scene_shown(GarageScene::ThirdGarage);
+        assert_eq!(s.career.due_scene(&s.cat), None);
+        // Every other licence, in the flow's order.
+        s.career.presented = Some(GarageScene::ALL[..5].iter().copied().collect());
+        s.career.reputation = [400_000, 300_000, 300_000, 0, 0];
+        let mut order = Vec::new();
+        while let Some(scene) = s.career.due_scene(&s.cat) {
+            s.career.scene_shown(scene);
+            order.push(scene);
+        }
+        assert_eq!(order, GarageScene::ALL[5..]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

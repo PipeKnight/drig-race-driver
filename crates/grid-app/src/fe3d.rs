@@ -21,9 +21,13 @@ use bevy::{
     mesh::{MeshVertexAttribute, MeshVertexBufferLayoutRef},
     pbr::{MaterialPipeline, MaterialPipelineKey},
     prelude::*,
-    render::render_resource::{
-        AsBindGroup, BlendComponent, BlendFactor, BlendOperation, BlendState, CompareFunction,
-        Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError, VertexFormat,
+    render::{
+        render_resource::{
+            AsBindGroup, BlendComponent, BlendFactor, BlendOperation, BlendState, CompareFunction,
+            Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError, VertexFormat,
+        },
+        renderer::RenderDevice,
+        settings::WgpuFeatures,
     },
     shader::ShaderRef,
 };
@@ -31,6 +35,9 @@ use grid_formats::osd;
 use std::collections::HashMap;
 
 const SHADER: Handle<Shader> = uuid_handle!("3f1c9a7e-52b4-4d0e-9a61-8e2f4b7c1d95");
+/// The same program for a device that blends each colour by itself. Its
+/// `enable` line is an error on other devices, so they never see it.
+const PER_COLOUR: Handle<Shader> = uuid_handle!("5faa127e-18cc-496e-b5d3-e95ee8da56da");
 
 /// Per vertex: the position relative to its node's saved bounds,
 /// `2 (p − min) / (max − min) − 1` (0 on an axis without extent), for the
@@ -471,6 +478,9 @@ pub const I: u32 = 3;
 pub const GMPD: u32 = 4;
 pub const RAMP: u32 = 5;
 pub const IGMD: u32 = 6;
+/// A picture that glows by its own brightness; `M` as in [`GMPD`].
+pub const IGM: u32 = 7;
+pub const IGD: u32 = 8;
 
 /// The shader family of a front-end effect, `None` for effects this module
 /// does not draw.
@@ -484,6 +494,18 @@ pub fn family(effect: &str) -> Option<u32> {
         "fe3d_ramp" => Some(RAMP),
         "fe3d_genericIGMD" => Some(IGMD),
         _ => None,
+    }
+}
+
+/// [`family`] with the effects only the career podium has: the other screens
+/// leave their pieces of these out.
+pub fn podium_family(effect: &str) -> Option<u32> {
+    match effect.trim_end_matches(".fx") {
+        // Without a dirt map, which is then blended with nothing.
+        "fe3d_genericGP" => Some(GPD),
+        "fe3d_genericIGM" => Some(IGM),
+        "fe3d_genericIGD" => Some(IGD),
+        _ => family(effect),
     }
 }
 
@@ -514,7 +536,7 @@ pub(crate) fn one_sided(m: &osd::Material) -> bool {
 
 /// The values of a scene material of a known family.
 pub fn values(m: &osd::Material) -> Option<Values> {
-    let family = family(&m.effect)? as f32;
+    let family = podium_family(&m.effect)? as f32;
     let f = |n: &str, d: f32| m.floats(n).and_then(|v| v.first().copied()).unwrap_or(d);
     let colour = m.floats("DiffuseColour").filter(|v| v.len() >= 3).map_or(Vec3::ONE, |v| Vec3::new(v[0], v[1], v[2]));
     let ramp_colour = m.floats("RampColour").filter(|v| v.len() >= 3).map_or(colour, |v| Vec3::new(v[0], v[1], v[2]));
@@ -542,6 +564,8 @@ pub struct Fe3dMaterial {
     /// it: its walls follow its front in the file. The flat screens still
     /// use layers instead (FIDELITY_BACKLOG).
     pub(crate) solid: bool,
+    /// Whether a solid piece has both sides (`TwoSided`).
+    pub(crate) two_sided: bool,
     /// The front end blends without depth testing. Keep geometry sorting
     /// except for explicit background and foreground layers of a panel.
     pub(crate) sort_bias: f32,
@@ -572,6 +596,7 @@ pub struct Fe3dMaterial {
 pub struct Sides {
     cull: bool,
     solid: bool,
+    per_colour: bool,
 }
 
 impl Sides {
@@ -584,7 +609,7 @@ impl Sides {
 
 impl From<&Fe3dMaterial> for Sides {
     fn from(material: &Fe3dMaterial) -> Self {
-        Self { cull: material.cull_back_faces || material.solid, solid: material.solid }
+        Self { cull: (material.cull_back_faces || material.solid) && !material.two_sided, solid: material.solid, per_colour: material.constants.letters.w > 1. }
     }
 }
 
@@ -640,6 +665,16 @@ impl Material for Fe3dMaterial {
                 },
             });
         }
+        if key.bind_group_data.per_colour
+            && let Some(fragment) = descriptor.fragment.as_mut()
+        {
+            fragment.shader = PER_COLOUR;
+            fragment.shader_defs.push("PER_COLOUR".into());
+            if let Some(target) = fragment.targets.first_mut().and_then(|t| t.as_mut()) {
+                let add = |dst_factor| BlendComponent { src_factor: BlendFactor::One, dst_factor, operation: BlendOperation::Add };
+                target.blend = Some(BlendState { color: add(BlendFactor::Src1), alpha: add(BlendFactor::Src1Alpha) });
+            }
+        }
         Ok(())
     }
 }
@@ -655,7 +690,7 @@ pub fn mesh(m: &osd::Mesh, bounds: &[f32; 6], family: u32) -> Mesh {
         m.positions.iter().enumerate().map(|(i, _)| {
             [m.colors_argb.get(i).map_or(0., |argb| f32::from(argb[1]) / 255.), 0., 0.]
         }).collect()
-    } else if family == GMPD || family == IGMD {
+    } else if family == GMPD || family == IGMD || family == IGM {
         // [D] o8 = TEXCOORD1.xyz (GMPD; [I] IGMD, by its name's M); [I] zero
         // without the stream.
         if m.texcoord1.len() == m.positions.len() { m.texcoord1.clone() } else { vec![[0.; 3]; m.positions.len()] }
@@ -686,8 +721,26 @@ pub fn plugin(app: &mut App) {
         return;
     }
     app.add_plugins(MaterialPlugin::<Fe3dMaterial>::default());
-    let shader = Shader::from_wgsl(include_str!("fe3d.wgsl"), "grid_fe3d.wgsl");
-    let _ = app.world_mut().resource_mut::<Assets<Shader>>().insert(SHADER.id(), shader);
+    crate::display_blend::install(app).expect("display blend shader handle");
+    let source = include_str!("fe3d.wgsl");
+    let mut shaders = app.world_mut().resource_mut::<Assets<Shader>>();
+    let _ = shaders.insert(SHADER.id(), Shader::from_wgsl(source, "grid_fe3d.wgsl"));
+    let per_colour = Shader::from_wgsl(format!("enable dual_source_blending;\n{source}"), "grid_fe3d_per_colour.wgsl");
+    let _ = shaders.insert(PER_COLOUR.id(), per_colour);
+    app.add_systems(Startup, blend_per_colour);
+}
+
+/// Materials that blend on display values do so for each colour by itself
+/// where the device can.
+fn blend_per_colour(device: Option<Res<RenderDevice>>, mut materials: ResMut<Assets<Fe3dMaterial>>) {
+    if !device.is_some_and(|device| device.features().contains(WgpuFeatures::DUAL_SOURCE_BLENDING)) {
+        return;
+    }
+    for (_, material) in materials.iter_mut() {
+        if material.constants.letters.w == 1. {
+            material.constants.letters.w = 2.;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -709,6 +762,7 @@ mod tests {
     fn blank() -> Fe3dMaterial {
         let image = Handle::default;
         Fe3dMaterial {
+            two_sided: false,
             cull_back_faces: false,
             solid: false,
             sort_bias: 0.,

@@ -3925,6 +3925,7 @@ the shipped files, by panel:
 | `sponsor_objective`, `do_update_info` | `postrace_driveroffer_whack` with `postrace_bank_whooshes` | played |
 | `race_licence` `enter` | `postrace_bank_whooshes` | played |
 | `race_licence`, a new licence | the four `new_license_*` samples | open, row 614 |
+| the podium's licence scene (GARAGE_WORLD.md "The podium") | `podium_climax`, `podium_rumble`, `fe_select`, `podium_open` | played |
 | `car_select` car change; `driver_offers`, event details tabs; `career_podium` | `car_select_left`/`_right`; `tab_slide_down`/`_up`; `podium_lower`/`_raise` | played |
 | `options_*`, tabs inside a panel, `car_region_select`, `comp_tree_name`, event slates | tab, zoom and slate moves | open, row 615 |
 | `list_items`, `new_sponsors` | fly-ins, sponsor offers | no code names these events [I: never played] |

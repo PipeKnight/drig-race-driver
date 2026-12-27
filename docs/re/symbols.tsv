@@ -720,6 +720,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0047DCC0	update_intro_look_target	func	crates/grid-app/src/race_start/reveal/focus.rs:182 grid-app::race_start::reveal::focus (in offset)	docs/FRONT_END_FLOW.md:484	F1073	[D]		0x47DCC0: same cubic as the FE event easing, with tangents 0/max fraction.
 0x0047E080	intro_ground_height	func	not ported	docs/FRONT_END_FLOW.md:513	F1061	[D]		the ground at its current X/Z plus the saved height. Both use `0x47E080`,
 0x0047E140	update_intro_height_lock	func	crates/grid-app/src/race_start/reveal.rs:286 grid-app::race_start::reveal::HeightLock	docs/FRONT_END_FLOW.md:512	F1066 F1061	[D]		0x487A80 / 0x47E140: the two receivers retain their own ground clearance.
+0x0047E2A0	camera_vibration_update	func	crates/grid-app/src/garage_world.rs grid-app::garage_world::Shake	docs/GARAGE_WORLD.md		[D]		X and Y of a camera vector += scale x noise(rate x dt) x time left / time
+0x0047E4F0	camera_vibration_start	func	crates/grid-app/src/garage_world.rs grid-app::garage_world::vibrations	docs/GARAGE_WORLD.md		[D]		reads scale, rate, time of a camera_vibration style
 0x0047E600	intro_zoom_effect_update	func	crates/grid-app/src/race_start/reveal/zoom.rs	docs/FRONT_END_FLOW.md	F1442 F1709	[D]		per frame: random target every rate s (LCG), move toward target at lerp(start,end)*dt, FOV (+0x34) / 2^current
 0x0047E770	camera_spring_component_ctor	func	crates/grid-app/src/camera_spring.rs:47 grid-app::camera_spring::DEFAULT	docs/FRONT_END_FLOW.md:228	F820	[D]		The constructor's defaults (0x47B250, 0x47E770) [D].
 0x0047E890	camera_spring_component_update	func	crates/grid-app/src/camera_spring.rs:124 grid-app::camera_spring::angles	docs/FRONT_END_FLOW.md:243	F820	[I]	angles	The component's update (0x47E890) turns the camera with 0x47C7F0 by
@@ -933,7 +935,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004D1890		func	crates/grid-app/src/drift_event.rs:405 grid-app::drift_event (in board)	docs/DISCIPLINES.md:238	F362			The stats screen's count comes from 0x4D1890 (not traced); the
 0x004D27F0	tier_tile_unlocked	func	not ported	docs/CAREER_RESEARCH.md:798	F771	[V]		0x4D27F0 (`tier_tile_unlocked`): a tier tile is unlocked when the tile is valid and 0x628EF0
 0x004D2B70	sponsor_objective_text	func	crates/grid-app/src/career_screen.rs sponsor_objective	docs/PAUSE_MENU.md	F1705	[D]		type_string_id text with [POSITION] = objective_details
-0x004D3A70	fe_trigger_camera_shake	func	not ported	docs/RACE_HUD.md:1066	F1379	[D]		Front-end trigger `camera_shake`
+0x004D3A70	fe_trigger_camera_shake	func	crates/grid-app/src/garage_world.rs grid-app::garage_world::Shake	docs/GARAGE_WORLD.md ; docs/RACE_HUD.md:1066	F1379	[D]		Front-end trigger `camera_shake`
 0x004D4C50	free_race_minutes	func	not ported	docs/LE_MANS.md	F1369	[V]		getter of free_race_times.minutes by the option id
 0x004D4F40	free_race_start	func	crates/grid-app/src/event_menu.rs grid-app::event_menu::le_mans_drive	docs/LE_MANS.md	F1369	[V]		free race start: reads the chosen minutes (0x4D4C50) and calls 0x67B790
 0x004D50B0	race_day_car_open	func	not ported	docs/EVENT_MENU.md		[V]		rank <= licence of the region or of International (0x639150), or bonus all_race_day, own car, bonus car
@@ -993,7 +995,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004E30C0		func	not ported	docs/GARAGE_WORLD.md:27		[V]		[V] The reflection cube follows a mode in 0x4DCFA0 (called from 0x4E30C0 and the message handler 0x4ED780):
 0x004E3660	number_format	func	crates/grid-app/src/post_race.rs:1268 grid-app::post_race (in stat_page)	docs/FIDELITY_BACKLOG.md:222 ; docs/RACE_HUD.md:1012	F1094	[D]		(0x4D17D0) through the same number formatter 0x4E3660, which
 0x004E3C60	career_header_fill	func	crates/grid-app/src/career_screen.rs	docs/CAREER_RESEARCH.md		[V]		player_group: bank, reputation, amount_required_for_team = founding sum less the bank
-0x004E4890	fill_required_to_unlock	func	not ported	docs/CAREER_RESEARCH.md:807		[V]		cheat or debug path). 0x4E4890 (`fill_required_to_unlock`) fills the tile's "required to unlock"
+0x004E4890	fill_required_to_unlock	func	crates/grid-tools/src/career/podium.rs grid-tools::career::podium	docs/CAREER_RESEARCH.md:807		[V]		cheat or debug path). 0x4E4890 (`fill_required_to_unlock`) fills the tile's "required to unlock"
 0x004E4A20	career_slot_sponsor	func	not ported		F808	[V]		Task (coordinator, after F799): step 2 of the livery series, second half: the sponsor designer. Static analysis only (`tools/re/grid_re.py dis`/`decompile`, ...
 0x004E4A80	career_clear_slot	func	crates/grid-tools/src/career/state.rs:866 grid-tools::career::state::clear_sponsor_slot	docs/CAREER_SCREEN.md:240	F808	[V]		0x522490 sets the flag that 0x509030 acts on with 0x4E4A80) [V static].
 0x004E4ED0	fact_slot_build	func	crates/grid-app/src/loading_stats.rs:133 grid-app::loading_stats::values	docs/FRONT_END_FLOW.md:297	F821	[D]	values	Which facts [D 0x4EA770, 0x4EF1A0, 0x4E4ED0, 0x4D6D40]: the 38 slots of
@@ -1015,6 +1017,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004EC4C0	collect_loading_bracket	func	not ported	docs/FRONT_END_FLOW.md:536		[V]		5 and 6 (Drift GP, pro touge, midnight touge); `collect_loading_bracket` (0x4EC4C0) assigns 3/4
 0x004EC820	lemans_results_order	func	crates/grid-tools/src/race.rs:562 grid-tools::race::lemans_results_order ; crates/grid-app/src/le_mans_event.rs:11 grid-app::le_mans_event	docs/LE_MANS.md:106	F429 G130	[V]		Le Mans results order [V 0x4EC820]: every car by progress, times its
 0x004EC9A0	last_race_sponsor_report	func	crates/grid-app/src/career_screen.rs LoadingStandings::sponsors	docs/FRONT_END_FLOW.md	F1705	[D]		per placed sponsor: major, player met, team mate met, reward
+0x004ECC00	event_has_car_or_price	func	crates/grid-tools/src/career/podium.rs grid-tools::career::podium	docs/GARAGE_WORLD.md		[D]		whether the team has a car for the event, and the lowest purchase_price above 0
 0x004ED0B0	career_build_available_sponsors	func	crates/grid-tools/src/career/state.rs:888 grid-tools::career::state::available_sponsors	docs/CAREER_SCREEN.md:238	F808	[V]	available_sponsors	The offers not on the car, best first (0x4ED0B0) [V static]: the
 0x004ED780		func	not ported	docs/GARAGE_WORLD.md:27 ; docs/RACE_HUD.md:831		[V]		[V] The reflection cube follows a mode in 0x4DCFA0 (called from 0x4E30C0 and the message handler 0x4ED780):
 0x004EDA90	update_front_end_camera_outputs	func	not ported	docs/RACE_HUD.md:1143	F1081	[D]		standard Results branch the switch flag is false: the `0x4EDA90` frame
@@ -1078,6 +1081,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0050A200		func	not ported	docs/MECHANICAL_DAMAGE.md:118				FUN_0050A200 is a related per-component "health" getter, 1 − round(level × 100)/100, for eight types
 0x0050CE30	LiveryDesignerRoot::parse	func	crates/grid-app/src/livery_carousel.rs:41 grid-app::livery_carousel::SEPARATION	docs/LIVERY_CAROUSEL.md:23	F816 F807	[V]	SEPARATION	read by 0x50CE30 into +0x3B8; the port has no states.bin reader).
 0x0050D080	LiveryDesigner::layout_ring	func	crates/grid-app/src/livery_carousel.rs:9 grid-app::livery_carousel	docs/LIVERY_CAROUSEL.md:25	F816	[V]		0x50D080 (item i of a carousel is the template turned by i × separation
+0x0050DAC0	podium_box_name	func	crates/grid-tools/src/career/podium.rs grid-tools::career::podium::box_name	docs/GARAGE_WORLD.md		[D]		rookie_N, pro_N, expert_N, international
+0x0050DB50	podium_slate_path	func	crates/grid-tools/src/career/podium.rs grid-tools::career::podium::slots	docs/GARAGE_WORLD.md		[D]		<box>.top.<slot> of an event by rank and order_index
+0x0050DD40	podium_slate_labels	func	crates/grid-app/src/career_podium.rs grid-app::career_podium::fill	docs/GARAGE_WORLD.md		[D]		new sticker, no-car sticker with the price, the cup and its metal
 0x0050FB40	ScreenDriverLeaderboard_load	func	not ported	docs/CAREER_RESEARCH.md:161	F792 F774	[V]		ScreenDriverLeaderboard loader 0x50FB40 [V]); the port shows them too (§7).
 0x005105B0		func	not ported	docs/GARAGE_WORLD.md:61		[V]		[V] The shared screen hooks at 0x5105B0 and 0x5106C0 use `attach_garage_screen` (0x4CF220) and `detach_garage_screen` (0x4CF2B0). Attach names the screen slo...
 0x005105C6		label	not ported	docs/GARAGE_WORLD.md:44				inside 0x005105B0; | `garage_zone_manager` | 0xCC1350 | 0x4CE086, 0x5105C6, 0x51063A, 0x5106E8, 0x580D39, 0x580E58, 0x58158B, 0x5882F7, 0x58ECCE, 0x58EE83, 0x59FB3F, 0x5AD4D0 |
@@ -1135,6 +1141,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00524270	wreck_row_1_speed	func	crates/grid-app/src/post_race.rs grid-app::post_race::PostRace::wreck_view	docs/RACE_HUD.md	F1872	[D]		row_1: terminal_damage_speed as whole mph or km/h
 0x00524330	wreck_row_2_force	func	crates/grid-app/src/post_race.rs grid-app::post_race::PostRace::wreck_view	docs/RACE_HUD.md	F1872	[D]		row_2: terminal_damage_force as "%.2fG"
 0x005243D0	wreck_row_3_damage	func	crates/grid-app/src/post_race.rs grid-app::post_race::PostRace::wreck_view	docs/RACE_HUD.md	F1872	[D]		row_3: int(this+0x1B8 x 100) as "%d%%"
+0x00527630	podium_box_fill	func	crates/grid-app/src/career_podium.rs grid-app::career_podium::fill	docs/GARAGE_WORLD.md		[D]		name, missing reputation, lid, beam, licence picture, head-to-head logo
+0x00527B30	podium_head_to_head_fill	func	crates/grid-app/src/career_podium.rs grid-app::career_podium::fill	docs/GARAGE_WORLD.md		[D]		the board: discipline, both teams, prize, the picture of the car
+0x00528020	podium_slate_fill	func	crates/grid-app/src/career_podium.rs grid-app::career_podium::fill	docs/GARAGE_WORLD.md		[D]		discipline, event name, picture, sponsor logo
 0x00529090	state_career_podium_speech_condition	func	crates/grid-tools/src/career/guide.rs	docs/CAREER_GUIDE_SPEECH.md		[V]		head-to-head hint once per rank and region tier
 0x00529A20	driver_offer_update_message	func	crates/grid-app/src/career_screen/panel_sound.rs	docs/AUDIO_RESEARCH.md §55	F1741	[D]		driver offer screen: whacks for fee and bonus, then the total's count
 0x0052B760	colour_carousel_fill_pill	func	crates/grid-app/src/livery_carousel.rs:12 grid-app::livery_carousel	docs/LIVERY_CAROUSEL.md:28	F816 F807	[V]		RGB / 255 (0x52B760 → 0x514950); the clamp at the ends (0x500E40); the
@@ -1148,6 +1157,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x005317C0	sponsor_designer_root_update	func	not ported		F808	[V]		not a function entry in the master analysis; Task (coordinator, after F799): step 2 of the livery series, second half: the sponsor designer. Static analysis only (`tools/re/grid_re.py dis`/`decompile`, ...
 0x005317E0	sponsor_designer_swap_slots	func	crates/grid-tools/src/career/state.rs:874 grid-tools::career::state::swap_sponsor_slots	docs/CAREER_SCREEN.md:241	F808	[V]	swap_sponsor_slots	not a function entry in the master analysis; (0x5317E0: two 0x4E6EE0 calls) [V static].
 0x00532080	screen_terminal_damage_enter	func	crates/grid-app/src/results_art.rs grid-app::results_art::Screen::Wreck	docs/RACE_HUD.md	F1872	[D]		lighting zone event (dark with use_track_tone_map), then the three rows
+0x00533AA0	career_podium_refresh	func	crates/grid-app/src/career_podium.rs grid-app::career_podium::prepare	docs/GARAGE_WORLD.md		[D]		ScreenCareerPodium fills every box and slate
 0x00536150	net_screen_flag_set	func	not ported	docs/RACE_HUD.md	F1678	[D]		ScreenNetBase method; only setter of HUD byte +0x655 (online lobby flag)
 0x00537170	post_race_stats_set_camera_state	func	crates/grid-app/src/results_art.rs grid-app::results_art::AFTER_RACE_CAMERA	docs/RACE_HUD.md:960	F826 ; F1872	[D]		plays chase_close_back from 14:9, else chase_close_back_43; the boards stand at the end of the _43 clip in both shapes [M]
 0x00537270	post_race_stats_fill_position	func	crates/grid-app/src/post_race.rs:1214 grid-app::post_race::StatKind	docs/RACE_HUD.md:965	F826	[D]		dispatches on the stat id: 1 position 0x537270, 6 fastest lap 0x51E0D0,
@@ -1273,6 +1283,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00580E20	restore_garage_zone	func	crates/grid-app/src/garage_world.rs present	docs/GARAGE_WORLD.md:60		[V]		[V] `save_garage_zone` (0x580D00) copies the current zone into the state at +0x98. `restore_garage_zone` (0x580E20) restores a nonnegative saved zone when +0...
 0x00580E58		label	not ported	docs/GARAGE_WORLD.md:44				inside 0x00580E20; | `garage_zone_manager` | 0xCC1350 | 0x4CE086, 0x5105C6, 0x51063A, 0x5106E8, 0x580D39, 0x580E58, 0x58158B, 0x5882F7, 0x58ECCE, 0x58EE83, 0x59FB3F, 0x5AD4D0 |
 0x00580F30	garage_presentation_message	func	crates/grid-app/src/garage_world.rs present	docs/GARAGE_WORLD.md		[V]		end_presentation, or the completion of the animation of its own name (+0x78), clears +0x9C
+0x00581010	new_podium_level_trigger	func	crates/grid-app/src/career_podium.rs grid-app::career_podium::Podium::cue	docs/GARAGE_WORLD.md		[D]		colour_change, fade_text, box_open, fade_beam, international_up/_reveal, beam1..6, shake
+0x00581550	new_podium_level_exit	func	crates/grid-app/src/garage_world.rs grid-app::garage_world::GarageCamera	docs/GARAGE_WORLD.md		[D]		enter_NN of the kept zone, hides the beam
 0x0058158B		func	not ported	docs/GARAGE_WORLD.md:47	F1031	[V]		not a function entry in the master analysis; [V] `find_garage_zone_manager` (0x4CE080) checks whether the named manager exists. Its current zone is the integer at +8. The assembly around 0x58158B compar...
 0x00581DD0	read_garage_zone_state	func	not ported	docs/GARAGE_WORLD.md:48		[V]		[V] `register_garage_zone_factory` (0x5AFDC0) registers `create_garage_zone_state` (0x5AD6B0), which allocates 0x48 bytes and calls `init_garage_zone_state` ...
 0x00581E30	finish_garage_zone_transition	func	not ported	docs/GARAGE_WORLD.md:49		[V]		not a function entry in the master analysis; [V] `enter_garage_zone_state` (0x586CF0) attaches a garage listener, reads the previous zone, writes the destination immediately, clears the pending flag and...
@@ -1321,6 +1333,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00587580	ebay_after_event	func	crates/grid-tools/src/career/ebay.rs:611 grid-tools::career::ebay::ebay_after_event	docs/CAREER_RESEARCH.md:742				not a function entry in the master analysis; After a career event (0x587580 → 0x65ABA0, 0x65E9E0) [I: once per
 0x00587870		func	not ported	docs/FRONT_END_FLOW.md:309	F1140	[D]		`StateEndRace::enter` (`0x58E930`) calls `0x587870`, which reaches the finished writer
 0x00587AC0		func	not ported		F1140			not a function entry in the master analysis; Mapped the entered-counter writer statically: `StateCurrentEventStart` (vtable `0xCD7F6C`, update `0x59E470`) calls `0x5E94A0` at `0x59E6BC` only with profil...
+0x00588280	new_podium_level_enter	func	crates/grid-app/src/career_podium.rs grid-app::career_podium::Podium::sees	docs/GARAGE_WORLD.md		[D]		podium lighting, beam and lid of the box on, lids of boxes not presented yet, smoke emitters at top.s2 and top.s
 0x005882F7		func	not ported	docs/GARAGE_WORLD.md:72				not a function entry in the master analysis; | `garage_zone_manager` | 0xCC1350 | 0x5882F7, 0x58EE83, 0x5AD4D0 |
 0x00589390	dispatch_garage_zone_transition	func	not ported	docs/GARAGE_WORLD.md:49		[V]		[V] `enter_garage_zone_state` (0x586CF0) attaches a garage listener, reads the previous zone, writes the destination immediately, clears the pending flag and...
 0x00589CA0	enter_pan_to_vehicle	func	not ported	docs/FRONT_END_FLOW.md:426		[V]		`osd_on_time` and `fade_off_time`; `enter_pan_to_vehicle` (`0x589CA0`) sends `pauseenter`

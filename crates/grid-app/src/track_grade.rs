@@ -444,6 +444,9 @@ fn set_effect(
             .effects
             .pause
             .map_or(effect, |pause| pause.blend(effect, *share));
+        if let (Some(beam), Some(garage)) = (effects.effects.beam, &garage) {
+            effect = race_postprocess::PauseEffect::Saved(beam).blend(effect, garage.beam());
+        }
         effects.postprocess.filter_balance(&mut effect.balance);
         if effects.postprocess.no_bloom {
             effect.bloom_amount = 0.;
@@ -1524,6 +1527,7 @@ mod motion_mode_tests {
             exterior,
             interior: exterior,
             pause: None,
+            beam: None,
         }
     }
 

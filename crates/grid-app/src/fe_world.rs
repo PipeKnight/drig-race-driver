@@ -197,10 +197,15 @@ fn translation(animations: &[&osd::Animation], node: &osd::Node) -> Option<[osd:
 
 pub(crate) fn path(scene: &osd::Scene<'_>, animations: &[&osd::Animation], node: usize) -> Path3 {
     let n = &scene.nodes[node];
+    path_below(n, animations, n.parent.map_or(Mat4::IDENTITY, |p| mat(&scene.world(p))))
+}
+
+/// The path of a node that stands somewhere else than in its file.
+pub(crate) fn path_below(n: &osd::Node, animations: &[&osd::Animation], parent: Mat4) -> Path3 {
     Path3 {
         curves: translation(animations, n),
         rest: Vec3::new(n.local[12], n.local[13], n.local[14]),
-        parent: n.parent.map_or(Mat4::IDENTITY, |p| mat(&scene.world(p))),
+        parent,
     }
 }
 

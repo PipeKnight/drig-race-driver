@@ -1066,6 +1066,7 @@ pub(crate) fn install(
                     .unwrap_or_default()
             };
             let mut render_material = fe3d::Fe3dMaterial {
+                two_sided: false,
                 cull_back_faces: text.race_row.as_ref().is_some_and(|piece| piece.backplate),
                 solid: text.solid,
                 // The card's text is a foreground layer. Centre depth varies

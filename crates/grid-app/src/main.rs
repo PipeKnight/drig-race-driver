@@ -122,6 +122,7 @@ mod window_response;
 mod window_phase_audit;
 mod window_transitions;
 mod car_numbers;
+mod career_podium;
 mod career_screen;
 mod clearcoat_prepass;
 mod reset_fade;

@@ -224,6 +224,10 @@ pub struct Event {
     pub name: String,
     pub tier_id: i32,
     pub discipline_id: i32,
+    /// `discipline.name_string_id` and `podium_image_file_string`, for the
+    /// career podium.
+    pub discipline: String,
+    pub podium_picture: String,
     pub competition_format_id: i32,
     pub head_to_head: bool,
     pub use_lemans_selection: bool,
@@ -776,6 +780,10 @@ impl Catalogue {
             event_offers.entry(offer.event_id).or_default().push(offer);
         }
         let livery = |r: &Row<'_>, c: &str| r.int(c).filter(|n| *n > 0);
+        let disciplines = table(db, "discipline")?
+            .rows()
+            .map(|r| Ok((int(&r, "id")?, text(&r, "name_string_id")?)))
+            .collect::<Result<BTreeMap<_, _>>>()?;
         let mut events = BTreeMap::new();
         for r in table(db, "event")?.rows() {
             let id = int(&r, "id")?;
@@ -791,6 +799,8 @@ impl Catalogue {
                     name: text(&r, "name_string_id")?,
                     tier_id: int(&r, "tier_id")?,
                     discipline_id: int(&r, "discipline")?,
+                    discipline: disciplines.get(&int(&r, "discipline")?).cloned().unwrap_or_default(),
+                    podium_picture: r.text("podium_image_file_string").unwrap_or_default().to_owned(),
                     competition_format_id: int(&r, "competition_format_id")?,
                     head_to_head: int(&r, "head_to_head")? != 0,
                     use_lemans_selection: int(&r, "use_lemans_selection")? != 0,

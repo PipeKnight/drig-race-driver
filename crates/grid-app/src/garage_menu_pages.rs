@@ -409,6 +409,7 @@ pub(super) fn install(app: &mut App, art: Art, textures: &HashMap<String, Handle
                 car: source.texture("TDiffuseMap") == Some("basic_image.tga"),
                 states: art.values[piece.material].map(|values| assets.add(Fe3dMaterial {
                     cull_back_faces: fe3d::one_sided(source),
+                    two_sided: false,
                     solid,
                     sort_bias: piece.layer,
                     reflection: reflection.clone(),

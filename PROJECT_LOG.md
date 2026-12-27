@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1983](log/F1983.md) | 2026-12-27 | A new licence opens its box on the career podium |
 | [F1982](log/F1982.md) | 2026-12-28 | Every car wears its race number |
 | [F1981](log/F1981.md) | 2026-12-28 | Bathurst has its map in the menu, and the original also falls back to default AI data |
 | [F1980](log/F1980.md) | 2026-12-28 | Garages are drawn at twice the size up to 1080 rows |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1926](log/F1926.md) | 2026-12-26 | Rivals stuck on tyre heaps follow scripted mistakes |
 | [F1925](log/F1925.md) | 2026-12-27 | The APK's file check races as a phone does |
 | [F1924](log/F1924.md) | 2026-12-27 | Walking spectators and marshals have their own sizes |
-| [F1923](log/F1923.md) | 2026-12-27 | Derby and Touge races follow the race manager's own rules for their format |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

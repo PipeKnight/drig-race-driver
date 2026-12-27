@@ -2230,6 +2230,7 @@ pub(crate) fn install_loading_boards(
                         values.colour = colour.extend(values.colour.w);
                     }
                     let handle = world.resource_mut::<Assets<Fe3dMaterial>>().add(Fe3dMaterial {
+                        two_sided: false,
                         cull_back_faces: m.one_sided,
                         solid: m.solid,
                         sort_bias: layer,
@@ -2710,6 +2711,7 @@ fn spawn(
         .iter()
         .map(|m| {
             let authored = Fe3dMaterial {
+                two_sided: false,
                 cull_back_faces: m.one_sided,
                 solid: m.solid,
                 sort_bias: if m.backdrop { f32::NEG_INFINITY } else { 0. },
