@@ -13,6 +13,12 @@ fn vec3(b: &[u32], o: usize) -> [f32; 3] {
 /// The joint's two anchors in the world, and the part's turn against the car:
 /// signed about the joint's axis (car axes), and what is left beside it.
 fn state(car: &Runtime, part: &str, axis: [f32; 3]) -> (f32, f32, f32) {
+    let (gap, angle, beside) = turned(car, part, axis);
+    (gap, angle, beside.iter().map(|v| v * v).sum::<f32>().sqrt())
+}
+
+/// [`state`] with the turn beside the axis as a vector in car axes.
+fn turned(car: &Runtime, part: &str, axis: [f32; 3]) -> (f32, f32, [f32; 3]) {
     let w = car.props.as_ref().unwrap().hanging(0, part).expect("a hanging part");
     let groups = &car.state.world.groups;
     let joint = &groups.joints[w.hinge.unwrap().joint].joint;
@@ -34,7 +40,7 @@ fn state(car: &Runtime, part: &str, axis: [f32; 3]) -> (f32, f32, f32) {
     // The joint's range counts the car's turn against the part.
     let turn = [r[2][1] - r[1][2], r[0][2] - r[2][0], r[1][0] - r[0][1]].map(|v| v * 0.5);
     let about = (0..3).map(|k| turn[k] * axis[k]).sum::<f32>();
-    let beside = (0..3).map(|k| (turn[k] - about * axis[k]).powi(2)).sum::<f32>().sqrt();
+    let beside = std::array::from_fn(|k| turn[k] - about * axis[k]);
     (gap, about.clamp(-1., 1.).asin(), beside)
 }
 
@@ -98,6 +104,60 @@ fn every_car_has_hinges_for_its_swinging_parts() {
     assert!(moved.iter().all(|m| !m.starts_with("lac ")));
 }
 
+/// A weave at rising speed with a hanging exhaust: in the bends it turns
+/// sideways, comes back and stays on its joint. No recording of the original
+/// shows a loose exhaust; this follows from the original's body pose and joint
+/// code.
+#[test]
+#[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS"]
+fn a_hanging_exhaust_swings_in_bends_and_comes_back() {
+    run(|| {
+        let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+        let root = Path::new(&root);
+        let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        let route = Route::new(crate::route::DONINGTON).unwrap();
+        let mut car = Runtime::load(root, &route, &Car::new("lac").unwrap(), "slot_00", 200679).unwrap();
+        let geometry = car.prepare_body_geometry(root, &table).unwrap();
+        let throttle = Controls { throttle: 1., ..Controls::default() };
+        for _ in 0..30 {
+            car.tick_with_body_geometry(throttle, &geometry).unwrap();
+        }
+        const PART: &str = "exhaust_bl";
+        let nodes = car.panel_nodes.clone().unwrap();
+        let h = crate::loose_hinge::hinge(PART, &nodes, &car.loose_parts, false).unwrap();
+        *car.parts.states.get_mut(PART).unwrap() = State::Loose;
+        car.parts.pending_loose.push(PART);
+        let turn = grid_world::pose::rotation([h.axis[0], h.axis[1], h.axis[2], 0.], h.turn).unwrap();
+        let axis = [turn[0][0], turn[0][1], turn[0][2]];
+        car.add_loose_wheels([false; 4]).unwrap();
+        let trace = std::env::var_os("HINGE_TRACE").is_some();
+        let mut sideways = Vec::new();
+        for tick in 0..600 {
+            let steering = match tick {
+                0..130 => 0.,
+                _ if (tick / 40) % 2 == 0 => 0.1,
+                _ => -0.1,
+            };
+            car.tick_with_body_geometry(Controls { steering, ..throttle }, &geometry).unwrap();
+            assert_eq!(car.parts().state(PART), Some(State::Loose), "tick {tick}");
+            let (gap, angle, beside) = turned(&car, PART, axis);
+            assert!(gap < 0.035, "tick {tick}: {gap}");
+            if trace {
+                eprintln!("X {tick} {gap:.5} {angle:.5} {:.5} {:.5} {:.5}", beside[0], beside[1], beside[2]);
+            }
+            sideways.push(beside.iter().map(|v| v * v).sum::<f32>().sqrt());
+        }
+        let (widest, most) = sideways.iter().copied().enumerate().skip(40).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+        let after = sideways[widest..].iter().copied().fold(f32::MAX, f32::min);
+        let step = sideways[40..].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0., f32::max);
+        eprintln!("hanging_exhaust widest={most:.4} at {widest}, least after it {after:.4}, largest step {step:.4}");
+        assert!(most < 0.1, "{most}");
+        assert!(after < 0.02, "{after}");
+        // A swing, no tremble.
+        assert!(step < 0.02, "{step}");
+    });
+}
+
 /// Hang each swinging part of the Lacetti on its own while the car
 /// accelerates and turns: the joint holds and the part turns only about its
 /// hinge, inside its range. Then a part comes off where it hangs.
@@ -136,6 +196,8 @@ fn loose_parts_swing_on_their_joints_and_come_off_in_place() {
             assert_eq!(car.state.world.groups.joints.len(), 1);
             let mut w = (0f32, f32::MAX, f32::MIN, 0f32);
             let mut held = 160;
+            // The widest turn of the part in one tick.
+            let (mut last, mut swing) = (0f32, 0f32);
             // Later the turn ends at the wall.
             for tick in 0..160 {
                 let steering = if tick < 130 { 0. } else { 0.4 };
@@ -150,20 +212,26 @@ fn loose_parts_swing_on_their_joints_and_come_off_in_place() {
                         car.velocity().iter().map(|v| v * v).sum::<f32>().sqrt(), car.impacts().len());
                 }
                 // The first steps bring a part inside its range.
+                let turn = (angle - last).abs();
+                last = angle;
                 if tick >= 40 {
+                    swing = swing.max(turn);
                     w = (w.0.max(gap), w.1.min(angle), w.2.max(angle), w.3.max(beside));
                 }
             }
             let mass = car.props.as_ref().unwrap().hanging(0, part).map_or(0., |l| l.spec.mass);
-            eprintln!("P {part} light={} mass={mass:.3} range=[{:.3},{:.3}] angle=[{:.3},{:.3}] gap={:.4} beside={:.4} held={held} state={:?}",
+            eprintln!("P {part} light={} mass={mass:.3} range=[{:.3},{:.3}] angle=[{:.3},{:.3}] gap={:.4} beside={:.4} swing={swing:.4} held={held} state={:?}",
                 h.light, h.low, h.high, w.1, w.2, w.0, w.3, car.parts().state(part));
             // The rear bumper's joints are 0.75 m from the middle of the part
             // (the corners' node is on the car's centre line, the middle hangs
             // from one end): with that lever the solver's passes leave it 5 cm
             // low.
-            let slack: f32 = if part.starts_with("bumper_b") { 0.1 } else { 0.03 };
+            // The exhaust: see `a_hanging_exhaust_swings_in_bends_and_comes_back`.
+            let slack: f32 = if part.starts_with("bumper_b") || part.starts_with("exhaust") { 0.1 } else { 0.03 };
             // The headwind presses the bonnet against its stop.
-            let stop = if *part == "bonnet" { 0.1 } else { slack };
+            // A stop holds a part only once it is past it (AEED10), so a door
+            // that slams shut ends up to one tick of its swing beyond.
+            let stop = if *part == "bonnet" { 0.1 } else { slack.max(swing) };
             if held < 160 || w.0 > 0.035 || w.3 > slack || w.1 < h.low - stop || w.2 > h.high + stop {
                 failures.push(*part);
             }

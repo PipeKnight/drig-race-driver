@@ -4923,7 +4923,12 @@ mod tests {
                 };
                 let (mut serial, mut parallel) = (field(false), field(true));
                 let mut car_contacts = 0;
-                for tick in 1..=1500 {
+                // 1500 ticks, and at least 200 after two cars first touched.
+                let mut end = 6000;
+                for tick in 1..=6000 {
+                    if tick > end {
+                        break;
+                    }
                     step(&mut serial, tick);
                     step(&mut parallel, tick);
                     assert_eq!(
@@ -4932,6 +4937,9 @@ mod tests {
                     );
                     assert!(words(&serial.0) == words(&parallel.0), "state at tick {tick}");
                     car_contacts += serial.0.last_car_contacts;
+                    if end == 6000 && car_contacts > 0 {
+                        end = (tick + 200).clamp(1500, 5999);
+                    }
                 }
                 let threads = crate::parallel::threads();
                 eprintln!(

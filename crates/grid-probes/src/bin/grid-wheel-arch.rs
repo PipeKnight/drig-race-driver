@@ -24,10 +24,17 @@ use std::{collections::BTreeMap, path::Path};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 type V3 = [f32; 3];
-const CELL: f32 = 0.01;
-const Z: usize = 110;
-const Y: usize = 70;
-const X: usize = 60;
+/// Small, because a cell keeps its outermost point: on a sloping wing a larger
+/// one hides a tyre that comes out by less than the slope across it.
+const CELL: f32 = 0.004;
+const Z: usize = 276;
+const Y: usize = 176;
+const X: usize = 150;
+/// Where the maps begin below and inside the wheel's anchor (m).
+const BELOW: f32 = 0.15;
+const INSIDE: f32 = 0.4;
+/// Cells in a square centimetre.
+const SQUARE_CM: f32 = 1e-4 / (CELL * CELL);
 const NONE: f32 = -9.;
 
 /// Outermost surfaces around one wheel, in cells: sideways per (y, z) and
@@ -47,12 +54,12 @@ impl Maps {
         if !(0. ..Z as f32).contains(&k) {
             return;
         }
-        let j = y / CELL + 15.;
+        let j = (y + BELOW) / CELL;
         if (0. ..Y as f32).contains(&j) {
             let c = &mut self.side[j as usize * Z + k as usize];
             *c = c.max(out);
         }
-        let i = out / CELL + 40.;
+        let i = (out + INSIDE) / CELL;
         if y > 0. && (0. ..X as f32).contains(&i) {
             let c = &mut self.top[i as usize * Z + k as usize];
             *c = c.max(y);
@@ -68,6 +75,8 @@ struct Wheel {
     outline: Vec<(f32, f32)>,
     radius: f32,
     anchor: V3,
+    /// The suspension's axis: a wheel also moves sideways as it rises.
+    axis: V3,
 }
 
 /// The body's triangles in the car's frame.
@@ -97,8 +106,8 @@ impl Wheel {
         let (sc, cc) = pose.camber.sin_cos();
         let (sy, cy) = (pose.yaw * self.side).sin_cos();
         for &(r, out) in &self.outline {
-            for a in -20..=200 {
-                let (s, c) = (a as f32).to_radians().sin_cos();
+            for a in -40..=400 {
+                let (s, c) = (a as f32 * 0.5).to_radians().sin_cos();
                 let (y, z) = (r * s, r * c);
                 let (x1, y1) = (out * cc - y * sc, out * sc + y * cc);
                 let (x2, z2) = (x1 * cy + z * sy, z * cy - x1 * sy);
@@ -107,15 +116,16 @@ impl Wheel {
                     std::array::from_fn(|k| (0..3).map(|c| m[c][k] * v[c]).sum())
                 });
                 let v: V3 = std::array::from_fn(|k| v[k] + pose.moved[k]);
-                maps.put(v[0] * self.side - pose.inward, v[1] + pose.travel, v[2]);
+                let [x, y, z]: V3 = std::array::from_fn(|k| v[k] + self.axis[k] * pose.travel);
+                maps.put(x * self.side - pose.inward, y, z);
             }
         }
         maps
     }
 
     /// How far (m) the tyre comes out through panels that cover it at rest:
-    /// sideways, upwards; the fifth deepest cell, so that one edge cell does
-    /// not count. And the number of cells (cm²) by more than 5 mm sideways.
+    /// sideways, upwards; two square centimetres of the deepest cells do not
+    /// count. And the area (cm²) by more than 5 mm sideways.
     fn poke(&self, pose: Pose) -> (f32, f32, usize) {
         let tyre = self.tyre(pose);
         let face = self.outline.iter().map(|o| o.1).fold(NONE, f32::max);
@@ -131,8 +141,9 @@ impl Wheel {
         let top = over(&tyre.top, &self.body.top, &|i| {
             self.rest.top[i] > NONE && self.body.top[i] > self.rest.top[i]
         });
-        let fifth = |v: &[f32]| v.get(4).copied().unwrap_or(-1.).max(-1.);
-        (fifth(&side), fifth(&top), side.iter().take_while(|d| **d > 0.005).count())
+        // Two square centimetres of edge cells do not count.
+        let deep = |v: &[f32]| v.get((2. * SQUARE_CM) as usize).copied().unwrap_or(-1.).max(-1.);
+        (deep(&side), deep(&top), side.iter().take_while(|d| **d > 0.005).count() / SQUARE_CM as usize)
     }
 }
 
@@ -157,8 +168,8 @@ fn wheels(root: &Path, car: &Car, runtime: &Runtime) -> Result<(Vec<Wheel>, Body
                 q[2] + offset[2] - anchor[2],
             ]
         };
-        let mut face: BTreeMap<i32, f32> = BTreeMap::new();
-        let mut tread: BTreeMap<i32, f32> = BTreeMap::new();
+        let mut face: BTreeMap<i32, (f32, f32)> = BTreeMap::new();
+        let mut tread: BTreeMap<i32, (f32, f32)> = BTreeMap::new();
         for draw in &draws {
             let joint = String::from_utf8_lossy(draw.joint);
             let name = joint.split_once('_').map_or("", |j| j.1);
@@ -169,10 +180,14 @@ fn wheels(root: &Path, car: &Car, runtime: &Runtime) -> Result<(Vec<Wheel>, Body
             if name == format!("tyre_{suffix}") {
                 for p in points {
                     let r = p[1].hypot(p[2]);
-                    let f = face.entry((r / 0.01) as i32).or_insert(NONE);
-                    *f = f.max(p[0]);
-                    let t = tread.entry((p[0] / 0.01).floor() as i32).or_insert(0.);
-                    *t = t.max(r);
+                    let f = face.entry((r / 0.01) as i32).or_insert((r, NONE));
+                    if p[0] > f.1 {
+                        *f = (r, p[0]);
+                    }
+                    let t = tread.entry((p[0] / 0.01).floor() as i32).or_insert((0., 0.));
+                    if r > t.0 {
+                        *t = (r, p[0]);
+                    }
                 }
                 continue;
             }
@@ -189,10 +204,22 @@ fn wheels(root: &Path, car: &Car, runtime: &Runtime) -> Result<(Vec<Wheel>, Body
                 }
             }
         }
-        let radius = tread.values().copied().fold(0., f32::max);
-        let mut outline: Vec<(f32, f32)> = face.iter().map(|(r, x)| ((*r as f32 + 0.5) * 0.01, *x)).collect();
-        outline.extend(tread.iter().map(|(x, r)| (*r, (*x as f32 + 0.5) * 0.01)));
-        let mut wheel = Wheel { side, body: Maps::new(), rest: Maps::new(), outline, radius, anchor };
+        let radius = tread.values().map(|t| t.0).fold(0., f32::max);
+        // The outline from the rim's edge over the shoulder to the inner side,
+        // filled in between the mesh's own rings.
+        let mut rings: Vec<(f32, f32)> = face.values().copied().collect();
+        rings.extend(tread.values().rev());
+        let mut outline = Vec::new();
+        for pair in rings.windows(2) {
+            let ((r0, x0), (r1, x1)) = (pair[0], pair[1]);
+            let n = ((r1 - r0).hypot(x1 - x0) / (CELL * 0.5)).ceil().max(1.) as usize;
+            outline.extend((0..n).map(|k| {
+                let t = k as f32 / n as f32;
+                (r0 + (r1 - r0) * t, x0 + (x1 - x0) * t)
+            }));
+        }
+        outline.extend(rings.last());
+        let mut wheel = Wheel { side, body: Maps::new(), rest: Maps::new(), outline, radius, anchor, axis: poses[i].axis };
         wheel.rest = wheel.tyre(Pose::default());
         wheel.body = arch(&panels, &wheel);
         out.push(wheel);

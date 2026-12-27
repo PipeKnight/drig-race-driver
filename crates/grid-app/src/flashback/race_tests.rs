@@ -344,18 +344,22 @@ fn a_flashback_brings_back_a_wreck_taken_off_the_track() {
         let mut reference = start();
         let mut expected = std::collections::BTreeMap::new();
         let mut idle = 0;
-        let stood = loop {
-            let before = place(&reference);
+        // Where the wreck is at each tick: it stands, but its springs may move
+        // the last bit of its height.
+        let mut stood = std::collections::BTreeMap::new();
+        loop {
+            stood.insert(ticks(&reference), place(&reference));
             drive_on(&mut reference, &mut idle);
             expected.insert(ticks(&reference), state(&reference));
             if hidden(&reference) {
-                break before;
+                break;
             }
             assert!(ticks(&reference) < 4000, "the wreck stays");
-        };
+        }
         let gone = ticks(&reference);
         let player = reference.world().resource::<Driving>().runtime.pose();
-        let away = (player[12] - stood[0]).hypot(player[14] - stood[2]);
+        let last = stood.values().next_back().unwrap();
+        let away = (player[12] - last[0]).hypot(player[14] - last[2]);
         eprintln!("wreck_removed tick={gone} straight={away:.0}");
         assert!(away > 125. && place(&reference)[0] > 40_000.);
         let (now, end) = (gone + 40, gone + 160);
@@ -383,7 +387,7 @@ fn a_flashback_brings_back_a_wreck_taken_off_the_track() {
         let target = jump_in(&mut app);
         assert!(target < gone, "{target} {gone}");
         assert!(!hidden(&app));
-        assert_eq!(place(&app), stood, "back where it stood");
+        assert_eq!(place(&app), stood[&target], "back where it stood");
         assert_eq!(state(&app), expected[&target]);
         transition(&mut app);
         while ticks(&app) < end {

@@ -4,6 +4,8 @@ Recorded 10 October 2026. The complete supported original `9F1E10` now matches o
 
 `grid-world::suspension_vehicle::apply` takes owned bounded state and a world-query callback, returns the saved force-view inertia, and commits state only on success. It supports four active wheels and the source-selected extra-tyre-axes-off branch. `grid-suspension-contact` runs this boundary for SF01 requests; SP01 still selects whole preparation only.
 
+The committed pose is also where the car body ends the tick, see [WORLD_BODY_ADVANCE](WORLD_BODY_ADVANCE.md) "A car body ends on the suspension's pose".
+
 ## Joined behavior
 
 The wrapper saves incoming inertia to context6F0 and force-view48..50, computes speed-dependent alternate inertia into context6FC, then restores incoming body inertia. The recovered `98FCA0` arithmetic first normalizes/clamps speed, then compares that normalized value with the same stored intervals again for a second scaling stage. Rust retains that observed behavior. Alternate inertia is recorded even though the selected normal-axis branch uses the original inertia.

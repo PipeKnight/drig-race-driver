@@ -24,6 +24,28 @@ Private evidence: `local/behavior/world-physical-tick-{debug,release}-20261011-f
 
 Existing Python3.12.14, Rust1.99.0, MSVC14.44.35207/SDK10.0.26100.0 strict x86/SSE2 and Capstone5.0.6 reused; no installation. Steam130resources and executable unchanged at09:16:03.857543UTC (`local/scene/preservation-20261011-world-advance.json`). No further desktop input/settings changes. Expired overnight automation remains paused.
 
+## A car body ends on the suspension's pose
+
+27 December 2026, [F1967](../log/F1967.md). The world stage above advances every body with its new velocity. For a car that is one integration too many: the suspension wrapper `9F1E10` has already moved the car and committed a pose ([SUSPENSION_VEHICLE](SUSPENSION_VEHICLE.md)), and the tyre forces change the velocity afterwards.
+
+**What went wrong [V].** The port let the world step integrate the car again from the old pose with the new velocity and dropped the committed pose. In a bend the two poses lie 4 to 6 mm apart sideways (`a * dt * dt`). The next preparation compares the present pose with the saved one (car +0xB40) and takes the difference for wheel travel. The suspension axes lean by twice the camber (17 degrees at the 911's rear), so left and right wheels got opposite false damper speeds, 0.06 m/s per g on the 911, and these worked against the springs: the body leaned two to three times as far as the original's.
+
+**What the original does.** In recordings of its races with the 911, the dbr and the spk the physics body moves per step exactly as the suspension commits it: sideways with the old velocity to 0.03 mm (the new one would be 3 mm off), upwards by 0.44 to 0.54 of the velocity change, as in the port's own committed pose (0.53) [V]. Its false damper speed is 0.006 to 0.011 m/s per g on the 911. Springs, dampers, anti-roll words and axes of both programs are equal [V]. Which function writes the pose into the physics body was not found by reading the code [I] (row 889); checked and excluded: `A69840`/`A69860` (velocities only), `A69780` and the callers of `A696F0` in the car code (resets), `A14F80` (impacts), `AD7EC0` (boxes).
+
+**Standing cars [V].** A second, independent sign: in four recordings the standing car keeps a vertical speed of -0.0051 m/s and does not move. That is gravity over half a suspension substep (1/60 s in 16 substeps: 0.00511 m/s), which the committed pose carries; a world step that moved the car with it would bring it to zero, as the port's did. The port has -0.0049 now (0.016 s in 16 substeps).
+
+**The port.** `vehicle_bridge::start_from_committed` gives the world step the start pose from which its own advance ends on the committed pose (car +0x15E0). Velocities, contacts and other bodies are untouched. It applies to every car that the suspension moves, for the player and the opponents.
+
+Lean per g of sideways acceleration, corrected for each car's mass centre, above 28 m/s:
+
+| car | original | before | now |
+|---|---|---|---|
+| 911 | 0.98 to 1.22 | 2.5 to 2.7 | 1.07 to 1.09 |
+| dbr | 1.29 to 1.51 | 2.1 to 2.2 | 1.31 to 1.42 |
+| spk | 1.32 to 1.50 | 2.4 to 2.7 | 1.49 to 1.70 |
+
+In a slalom without contacts the cars lean 32 to 61 % less per g and turn in 0 to 2.9 % quicker (dbr 2.1 %); sideways grip stays within 2.2 %. The best laps of the AI cars change by +0.07 % on average (-0.13 to +0.35 %, 24 pairs of car and track).
+
 ## Remaining first-lap dependencies
 
 This is not whole `AD8D70`, live cadence, geometric contact/group production or active callback integration. Shapes, body links, registered callbacks, wake-manager mutation and group-head behavior remain absent in this joined boundary. [F187](VEHICLE_OUTER_WRAPPER.md) also shows why synchronous `A09A80` cannot simply stand in for the registered racing job. Next establish vehicle/job-to-world ownership and ordering, join authoritative contacts/callbacks, complete source initialization and connect the resulting carried state to Bevy input/rendering. The project completion estimate is unchanged.

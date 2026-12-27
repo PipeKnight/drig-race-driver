@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1967](log/F1967.md) | 2026-12-27 | Cars lean as little as in the original |
 | [F1966](log/F1966.md) | 2026-12-27 | San Francisco recordings hold four car models: rows 658 and 827 corrected |
 | [F1965](log/F1965.md) | 2026-12-27 | Every fixed prop keeps its own contacts with a car or a loose piece |
 | [F1964](log/F1964.md) | 2026-12-27 | wgpu-core keeps pass command vectors, encoder trackers and the submit scope between uses |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1910](log/F1910.md) | 2026-12-27 | Shibuya's five per cent is one step of the light meter |
 | [F1909](log/F1909.md) | 2026-12-27 | A Le Mans replay shows the light of its own moment |
 | [F1908](log/F1908.md) | 2026-12-27 | The tyre burst is heard over the engine |
-| [F1907](log/F1907.md) | 2026-12-26 | Bare metal on the phone shows its ribs and the sun's warmth |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
