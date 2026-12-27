@@ -401,13 +401,9 @@ impl WheelDebris {
                 let speed = (spec.speed + spec.speed_variation * r.signed()).max(0.) * speed_scale;
                 let pick = r.unit();
                 let frame = spec.cumulative.iter().position(|&c| pick < c).unwrap_or(0) as u32;
-                let side = if wheel.left { -1. } else { 1. };
                 let particle = Particle {
                     look: spec.look,
-                    position: wheel.point
-                        + right * spec.position.x * side
-                        + up * spec.position.y
-                        + forward * spec.position.z,
+                    position: birth_place(wheel, spec.position),
                     velocity: direction * speed + wheel.velocity * spec.inherit,
                     ground: wheel.point.y,
                     age: 0.,
@@ -594,9 +590,36 @@ fn present(
     super::ground_effect_assets::charge(super::ground_effect_assets::DEBRIS, start);
 }
 
+/// Where an emitter's `relPosition` lies at a wheel. It turns with the
+/// wheel's frame like the tyre smoke's (`tyre_smoke::wheel_frame`): +z is
+/// behind the contact point and +x on its outer side, on both sides of the
+/// car (docs/TYRE_SMOKE_RESEARCH.md 4.1).
+fn birth_place(wheel: &Wheel, position: Vec3) -> Vec3 {
+    // The car's +x; left wheels have anchor x < 0.
+    let across = wheel.normal.cross(wheel.forward) * if wheel.left { -1. } else { 1. };
+    wheel.point + across * position.x + wheel.normal * position.y - wheel.forward * position.z
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The same places as the smoke's test, seen in the original's starts.
+    #[test]
+    fn debris_starts_behind_the_wheel_on_both_sides() {
+        for left in [true, false] {
+            let side = if left { -0.8 } else { 0.8 };
+            let wheel = Wheel {
+                point: Vec3::new(side, 0., -1.4),
+                normal: Vec3::Y,
+                forward: Vec3::Z,
+                left,
+                ..Default::default()
+            };
+            let at = birth_place(&wheel, Vec3::new(-0.4, 0.7, 0.8));
+            assert!(at.distance(Vec3::new(side / 2., 0.7, -2.2)) < 1e-5, "{left} {at}");
+        }
+    }
 
     #[test]
     fn original_bands_load_and_slip() {

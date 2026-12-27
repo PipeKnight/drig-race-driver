@@ -68,8 +68,8 @@ Presentation only: it reads vehicle state and never feeds physics.
   - The hit-material height (+A4) is not added.
   - The car-local frame is not offset by body+1630.
 - **Not modelled:**
-  - Drift mode (`Drift_effect` never runs; its 2-particle burst does).
-  - car+0x65 (AI rate ×0.15).
+  - The drift mode of rivals (car+0x65: rate ×0.15). `Drift_effect` runs in every race, as in
+    the original ([research](TYRE_SMOKE_RESEARCH.md) 3.2).
   - Wet kickup (the original never parses it).
 - **Stopped systems:** emitter-relative particles (Burnout_circles, 0.2 s life) vanish with
   their stopped system.

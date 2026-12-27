@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1937](log/F1937.md) | 2026-12-27 | A hard start smokes as thickly as the original's |
 | [F1936](log/F1936.md) | 2026-12-27 | Online play for GRID: revival projects, how the original sent cars, ways for DRIG |
 | [F1935](log/F1935.md) | 2026-12-27 | Study of the downloadable packs (row 137) |
 | [F1934](log/F1934.md) | 2026-12-27 | Career rules follow the recorded original |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1880](log/F1880.md) | 2026-12-26 | Spectators turn their heads to the player's car |
 | [F1879](log/F1879.md) | 2026-12-26 | The career's pages speak with the guide's voice |
 | [F1878](log/F1878.md) | 2026-12-26 | The benchmark tool no longer deadlocks with the game |
-| [F1877](log/F1877.md) | 2026-12-26 | Desktop FPS matrix of 26 December against F1549 |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -170,8 +170,14 @@ emitter frac (+0x224) = clamp(frac + spdT, 0, 1);  emitter inherit velocity = bo
 ```
 
 - Without contact (wheel+0xC0 = 0) rate and speed are 0. Emitters with base rate ≤ 0 are
-  skipped. The emitter named `Drift_effect` runs only on rear wheels while the drift object
-  at mgr+0x90 has an entry for the car (drift events) [V; drift mode I].
+  skipped.
+- **`Drift_effect` runs in every race.** The driver means to allow it only on rear wheels while the
+  drift object at mgr+0x90 has an entry for the car. It asks for the emitter's number (mgr+0x94) and
+  whether there is one (mgr+0x98) right after it takes a system (`0x65906D`), and the search
+  (`0x882FA0`) walks the emitters born so far. A new system has none, so the answer is always no and
+  the condition never applies [V]. Seen in a recorded start in Washington: from 0.75 s of system time
+  on, 140 particles a second from each rear wheel, up to 26 living ones each, growing from 0.32 to
+  1.2 m. DRIG left this emitter out until row 796.
 - car+0x64 is the choreographer's `tyre_smoke` flag [V]: the runner 0x408E50 clears it on every
   car each step, the running event's update 0x401690 sets it on its own car. Ported as
   `ai_pacing::Field::smoking`.
@@ -180,7 +186,7 @@ emitter frac (+0x224) = clamp(frac + spdT, 0, 1);  emitter inherit velocity = bo
   multiplies the particle alpha [V: `0x8A9CC0` writes `particle+0x6C · age alpha` into lane 3
   of the colour]. The rate and the alpha both grow with s − lo, so the density of the cloud
   grows with its square.
-- System time is reset to 0 whenever a non-drift emitter that already exists has a live rate below
+- System time is reset to 0 whenever an emitter that already exists has a live rate below
   0.001 (`0x65A3DA`), except under a wheel without contact: there the rates are set to 0 and the
   time runs on (`0x65A240`, `0x65A3FD`). A held system at rest therefore has the emitters whose
   birth starts first and waits with the others.
@@ -245,8 +251,11 @@ held `0x8A98B0` / `0x8A99C0` (80 slots), re-request `0x8A9AF0`, stop `0x882EC0`,
   (sys+0x478) ≥ start; emitter duration = end − start, or unlimited if end < 0 or the
   system is held (sys+0x4D0). A per-birth flag prevents a second spawn.
 - Emitter frame: rotation = birth rows (relOrientation, `Rx·Ry·Rz`, row-vector) × system
-  rotation; translation = relPosition + system translation (relPosition is **not** rotated
-  by the system orientation, 0x898B7D–0x898C9A). Emitters emit along local +Z.
+  rotation; translation = relPosition × system rotation + system translation. Emitters emit along
+  local +Z. An earlier reading of 0x898B7D–0x898C9A had relPosition unrotated; five recorded starts
+  (Washington, Shibuya; both rear wheels) show it turned, to 1 cm for all seven sources that differ
+  in place. On a wheel, relPosition +z is therefore **behind** the contact point and +x on its outer
+  side: Drift_effect (−.4 .7 .8) stands 0.8 m behind the wheel and 0.4 m inside it [V].
 - Stop: hold cleared, every emitter's duration set to its current age; existing particles
   live out their life.
 - Spawn count per update = floor(rate·dt + carry); `number` is a one-time burst. Particles

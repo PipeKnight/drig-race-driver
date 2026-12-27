@@ -928,8 +928,6 @@ pub struct Drive {
     pub fraction: f32,
     /// Inherited emitter velocity (body linear velocity).
     pub velocity: [f32; 3],
-    /// Drift mode active for this car (rear Drift_effect runs only then).
-    pub drift: bool,
 }
 impl Drive {
     pub const IDLE: Drive = Drive {
@@ -937,7 +935,6 @@ impl Drive {
         speed: 0.,
         fraction: 0.,
         velocity: [0.; 3],
-        drift: false,
     };
 }
 
@@ -1099,7 +1096,7 @@ impl Pfx {
         s.created.iter_mut().for_each(|c| *c = true);
     }
     /// Whether an emitter the system already has spawns next to nothing at
-    /// this rate factor (0x659B70..0x65A3DA); the drift emitter does not count.
+    /// this rate factor (0x659B70..0x65A3DA).
     fn idle(&self, key: u64, rate: f32) -> bool {
         self.instances
             .iter()
@@ -1108,7 +1105,7 @@ impl Pfx {
                 let system = &self.library.systems[s.system];
                 (s.emitters.iter()).map(|e| &system.emitters[system.births[e.birth].emitter])
             })
-            .any(|e| e.name != "Drift_effect" && e.rate > 0. && e.rate * rate < 0.001)
+            .any(|e| e.rate > 0. && e.rate * rate < 0.001)
     }
     /// Driver reset of the system time (0x65A3DA) while not emitting.
     pub fn reset_time(&mut self, key: u64) {
@@ -1151,8 +1148,11 @@ impl Pfx {
                         &mul(&euler_rows(birth.orientation), &f.rows),
                         &f.parent_rows,
                     );
-                    // relPosition is added to the system translation unrotated.
-                    let local = std::array::from_fn(|i| birth.position[i] + f.origin[i]);
+                    // relPosition turns with the system: on a wheel +z is
+                    // behind it and +x its outer side, mirrored left and
+                    // right (measured in recorded starts, research 4.1).
+                    let turned = apply(birth.position, &f.rows);
+                    let local = std::array::from_fn(|i| turned[i] + f.origin[i]);
                     let world = apply(local, &f.parent_rows);
                     (rows, std::array::from_fn(|i| world[i] + f.parent_origin[i]))
                 })
@@ -1165,11 +1165,11 @@ impl Pfx {
                 let previous = e.previous.unwrap_or(origin);
                 e.previous = Some(origin);
                 let base = def.rate.max(0.);
-                let rate = if def.name == "Drift_effect" && !s.drive.drift {
-                    0.
-                } else {
-                    (base * s.drive.rate).clamp(0., 5. * base)
-                };
+                // `Drift_effect` too: the original means to keep it for drift
+                // events, but looks its name up when it takes the system
+                // (0x65906D), whose list of emitters is still empty then
+                // (0x882FA0), so the condition never applies.
+                let rate = (base * s.drive.rate).clamp(0., 5. * base);
                 let mut count = 0usize;
                 if !e.burst_done {
                     e.burst_done = true;
@@ -1665,7 +1665,6 @@ impl Smoke {
                         speed: n.speed,
                         fraction: n.fraction,
                         velocity: car.velocity,
-                        drift: false,
                     }
                 };
                 state.intensity = drive.rate;
@@ -1803,6 +1802,50 @@ mod tests {
             }],
             ..Default::default()
         }))
+    }
+
+    /// Where the original's emitters stand at a driving wheel, seen in recorded
+    /// starts: Drift_effect (relPosition -0.4 0.7 0.8) 0.8 m behind the
+    /// contact point and 0.4 m inside it, on both sides of the car.
+    #[test]
+    fn a_source_stands_turned_with_its_wheel() {
+        let mut pfx = two_stage_pfx();
+        std::sync::Arc::get_mut(&mut pfx.library).unwrap().systems[0].births[0].position = [-0.4, 0.7, 0.8];
+        for (key, left) in [(1, true), (2, false)] {
+            let side = if left { -0.8 } else { 0.8 };
+            let wheel = WheelInput {
+                token: 1,
+                rim: false,
+                contact: [side, 0., -1.4],
+                spin: 10.,
+                load: 0.,
+                excess: 0.,
+                handbraked: false,
+                rear_term: 0.,
+                steer: [0.; 2],
+                front: false,
+                left,
+            };
+            pfx.hold(key, 0, wheel_frame(&wheel, false, IDENTITY, [0.; 3]), Drive::IDLE);
+            pfx.update(1. / 60., 1000);
+            let at = pfx.instances.iter().find(|s| s.key == Some(key)).unwrap().emitter_frames[0].1;
+            let expected = [side / 2., 0.7, -2.2];
+            assert!((0..3).all(|i| (at[i] - expected[i]).abs() < 1e-5), "{left} {at:?}");
+        }
+    }
+
+    #[test]
+    fn the_drift_emitter_smokes_like_the_others() {
+        let mut pfx = two_stage_pfx();
+        let library = std::sync::Arc::get_mut(&mut pfx.library).unwrap();
+        library.systems[0].emitters[1].name = "Drift_effect".into();
+        let drive = Drive { rate: 1., ..Drive::IDLE };
+        for _ in 0..60 {
+            pfx.hold(1, 0, Frame::WORLD, drive);
+            pfx.update(1. / 60., 1000);
+        }
+        let of = |emitter| pfx.particles.iter().filter(|p| p.emitter == emitter).count();
+        assert!(of(1) > 3 && of(1).abs_diff(of(0)) <= 1, "{} {}", of(0), of(1));
     }
 
     #[test]

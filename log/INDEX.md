@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1937](F1937.md) | 2026-12-27 | A hard start smokes as thickly as the original's |
 | [F1936](F1936.md) | 2026-12-27 | Online play for GRID: revival projects, how the original sent cars, ways for DRIG |
 | [F1935](F1935.md) | 2026-12-27 | Study of the downloadable packs (row 137) |
 | [F1934](F1934.md) | 2026-12-27 | Career rules follow the recorded original |

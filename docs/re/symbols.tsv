@@ -3538,6 +3538,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0087F460	PostprocessNamedEffectConstruct	func	not ported	docs/ORIGINAL_POSTPROCESS.md	G373	[D]		common effect constructor installs D0655C
 0x008807E0	profile_key_table	data	not ported	docs/RACE_HUD.md	F1442	[D]		profile key/value table: 0x40-byte keys, 0x128-byte entries
 0x00882EC0	tyre_smoke_stop	func	crates/grid-tools/src/tyre_smoke.rs:1052 grid-tools::tyre_smoke::stop	docs/TYRE_SMOKE_RESEARCH.md:217			stop	Stop (0x882EC0 / release 0x886840): emission ends, particles live on.
+0x00882FA0	particle_system_find_emitter	func	crates/grid-tools/src/tyre_smoke.rs grid-tools::tyre_smoke::Pfx::update	docs/TYRE_SMOKE_RESEARCH.md 3.2		[V]		vtable 0xD09F40 +0x10: number of the first living emitter of that name (list +0x408..+0x40C, name +0x240), 0x57 when none; +0x0C counts them, +0x18 fetches one
 0x00883830	postprocess_link_input_to_output_port	func	not ported	docs/ORIGINAL_POSTPROCESS.md:170		[D]		`0x00883830` writes the consumer input's linked producer-output pointer and
 0x008840B0	plugin_list_finalise	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md	G355	[D]		Configured ordinary finalise state2 -> callback+14 -> successful AL promotes state3; not actor readiness.
 0x008841A0	plugin_list_update_scalar_dispatch	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:664	G346	[A]		The list owner at table0x00D08490 has virtual+0x04=`0x008841A0`. This dispatcher
