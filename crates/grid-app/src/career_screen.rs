@@ -27,7 +27,7 @@ use crate::pause_menu::{Labels, Nav, Repeat};
 use bevy::prelude::*;
 use grid_tools::career::data::EventRace;
 use grid_tools::career::{
-    Career, Catalogue, Classified, Entrant, Flashbacks, Payout, RaceResult, RaceSettings, Region,
+    Career, Catalogue, Classified, Entrant, Flashbacks, GarageScene, Payout, RaceResult, RaceSettings, Region,
     SeasonEntry, SeasonState, SeasonTotals, TeamLivery, apply_driver_offer, apply_event_in_classes, apply_retired_event, save,
 };
 use std::collections::BTreeMap;
@@ -2284,6 +2284,13 @@ struct Screen {
     team_fee: Option<usize>,
     /// The eBay used cars on show (`Ebay::offers` of the shown models).
     used: Vec<grid_tools::career::ebay::UsedCar>,
+    /// The 3D garage is there to play its scenes; set by [`Screen::play_scenes`].
+    scenes: bool,
+    /// The one that plays now.
+    scene: Option<GarageScene>,
+    /// The page on show stands on the way to GRID World: the founded team's
+    /// first look, or the team mate page that opened by itself.
+    on_way_in: bool,
     /// The last step on the eBay sale page: row, direction, time and how many
     /// before it without a pause.
     sale_run: Option<(Choice, bool, std::time::Instant, u32)>,
@@ -2350,6 +2357,9 @@ impl Screen {
             team_region: None,
             team_fee: None,
             used: Vec::new(),
+            scenes: false,
+            scene: None,
+            on_way_in: false,
             sale_run: None,
             sounds: Vec::new(),
             panel_sound: Default::default(),
@@ -2424,6 +2434,8 @@ impl Screen {
             Page::ConfirmSkipLeMans => Page::LeMans,
             Page::SellConfirm(i) | Page::SellEbay(i, _) => Page::Car(*i),
             Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk | Page::ExitAsk => Page::Home,
+            // The founded team's first name and look lead on to GRID World.
+            Page::Livery(_) | Page::TeamMate if self.on_way_in => Page::Home,
             Page::TeamName(_) | Page::Livery(_) => Page::Team,
             Page::Details(i) => match self.offers.get(*i).and_then(|o| self.event_region(o.event_id)) {
                 Some(region) => Page::Events(region),
@@ -2701,8 +2713,9 @@ impl Screen {
     }
 
     /// Where a walk to GRID World lands: Driver Offers until the team
-    /// exists, the team name keyboard once it is founded without a name,
-    /// End Of Season once the season has ended (no event in progress), else
+    /// exists, the team name keyboard once it is founded without a name, the
+    /// team mate page once after the first Pro licence, End Of Season once
+    /// the season has ended (no event in progress), else
     /// GRID World.
     fn landing(&self, page: Page) -> Page {
         if page != Page::Home {
@@ -2713,11 +2726,74 @@ impl Screen {
             page
         } else if self.career.team_founded && self.career.team_name.is_empty() {
             Page::TeamName(String::new())
+        } else if self.career.team_mate_due(&self.cat) {
+            Page::TeamMate
         } else if self.career.season_state() == SeasonState::Ended {
             Page::SeasonEnd
         } else {
             Page::Home
         }
+    }
+
+    /// The scene the garage plays before the page on show. They stand on the
+    /// way into the career: before the page it opens on, and between the name
+    /// and the look of the founded team.
+    fn next_scene(&self, zone: u8) -> Option<GarageScene> {
+        let way_in = zone == 2
+            && match self.page {
+                Page::DriverOffers => self.offers_first(),
+                Page::Livery(_) | Page::TeamMate => self.on_way_in,
+                Page::SeasonEnd | Page::Home => true,
+                _ => false,
+            };
+        let due = way_in.then(|| self.career.due_scene(&self.cat)).flatten();
+        due.filter(|&scene| scene == GarageScene::NewCar || !matches!(self.page, Page::Livery(_)))
+    }
+
+    /// Whether the page on show waits for the garage's scenes.
+    fn behind_scene(&self, camera: Option<&crate::garage_world::GarageCamera>) -> bool {
+        self.scene.is_some() || camera.is_some_and(|c| self.next_scene(c.zone()).is_some())
+    }
+
+    /// Starts the scene that is due and ends the one that has played; true
+    /// while one runs.
+    fn play_scenes(&mut self, camera: &mut crate::garage_world::GarageCamera) -> bool {
+        self.scenes = true;
+        if self.scene.is_some() && camera.presenting() {
+            return true;
+        }
+        if let Some(scene) = self.scene.take() {
+            self.career.scene_shown(scene);
+            if let Err(error) = self.save() {
+                warn!("career: {error}");
+            }
+            // What stands behind it is a frame away.
+            return true;
+        }
+        let Some(scene) = self.next_scene(camera.zone()) else { return false };
+        if camera.present(scene.animation()) {
+            log_line!("drive_career version=1 event=garage_scene scene={}", scene.flag());
+            self.scene = Some(scene);
+            true
+        } else {
+            self.career.scene_shown(scene);
+            false
+        }
+    }
+
+    /// Notes that the way to GRID World has led over the team mate page.
+    fn present_team_mates(&mut self) -> Result<(), String> {
+        if !matches!(self.page, Page::TeamMate | Page::Livery(_)) {
+            self.on_way_in = false;
+        } else if self.page == Page::TeamMate && self.career.team_mate_due(&self.cat) {
+            self.on_way_in = true;
+            // The scene in front of the page notes itself at its end.
+            if !self.scenes {
+                self.career.scene_shown(GarageScene::SecondGarage);
+                return self.save();
+            }
+        }
+        Ok(())
     }
 
     /// The default team name (`default_player_team_name`).
@@ -4734,6 +4810,7 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     career.first_race_done |= auto().is_some_and(|a| a != Auto::FirstRace);
     // A save from before the leaderboards port, or a seeded founded team.
     career.ensure_leaderboards(&cat);
+    career.ensure_scenes(&cat);
     let current = match grid_formats::game_fs::read_to_string(dir.join(EVENT)) {
         Ok(text) => Some(InProgress::read(&text)?),
         Err(_) => None,
@@ -4751,6 +4828,7 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     screen.extra_liveries = mod_liveries(&screen.cat, &root);
     screen.collect()?;
     screen.page = screen.landing(screen.page.clone());
+    screen.present_team_mates()?;
     if let Some(stem) = &test_drive
         && screen.page == Page::Home
         && let Some(car) = screen.career.cars.iter().position(|c| screen.stem(c.vehicle_id) == *stem)
@@ -5085,6 +5163,12 @@ fn update(
     // A right click must not leave a page that offers no way back.
     pointed.nav.back &= screen.goes_back();
     nav = pointed.merge(nav, &mut actions);
+    if let Some(camera) = camera.as_deref_mut()
+        && screen.play_scenes(camera)
+    {
+        keys.clear();
+        return;
+    }
     if let (Some(camera), Some(garage)) = (camera.as_deref_mut(), garage.as_deref_mut())
         && camera.zone() == OPTIONS_ZONE
     {
@@ -5485,6 +5569,10 @@ fn act(
                 .map(|()| {
                     log_line!("drive_career version=1 event=hired driver={driver} money={}", s.career.money);
                     s.message = format!("Hired {}.", s.driver_name(driver));
+                    if s.on_way_in {
+                        s.page = s.landing(Page::Home);
+                        s.cursor = 0;
+                    }
                     false
                 })
         }
@@ -5554,7 +5642,15 @@ fn act(
             s.career.team_name = name;
             s.save().map(|()| {
                 log_line!("drive_career version=1 event=team_named name={:?}", s.career.team_name);
-                s.page = if first { s.landing(Page::Home) } else { Page::Team };
+                // The founded team's look comes next (`present_f_main_livery_designer`) [D].
+                s.page = match s.livery_draft() {
+                    Some(l) if first && s.career.team_livery.is_none() => {
+                        s.on_way_in = true;
+                        Page::Livery(l)
+                    }
+                    _ if first => s.landing(Page::Home),
+                    _ => Page::Team,
+                };
                 log_line!("drive_career version=1 event=page page={}", page_name(&s.page));
                 s.cursor = 0;
                 false
@@ -5591,7 +5687,7 @@ fn act(
                     l.colours[2],
                     l.number
                 );
-                s.page = Page::Team;
+                s.page = if s.on_way_in { s.landing(Page::Home) } else { Page::Team };
                 log_line!("drive_career version=1 event=page page={}", page_name(&s.page));
                 s.cursor = 0;
                 false
@@ -5611,6 +5707,9 @@ fn act(
             return;
         }
     };
+    if let Err(error) = screen.present_team_mates() {
+        warn!("career: {error}");
+    }
     match result {
         Ok(true) => {
             *done = true;
@@ -5826,10 +5925,11 @@ fn carousel_view(
 /// Shows the carousel on the Team Branding page, below the panel.
 fn livery_carousel(
     screen: Res<Screen>,
+    camera: Option<Res<crate::garage_world::GarageCamera>>,
     mut shown: ResMut<crate::livery_carousel::Shown>,
 ) {
     let view = match &screen.page {
-        Page::Livery(l) if !crate::settings::diagnostics().livery_carousel_off => Some(
+        Page::Livery(l) if !crate::settings::diagnostics().livery_carousel_off && !screen.behind_scene(camera.as_deref()) => Some(
             screen
                 .actions()
                 .get(screen.cursor)
@@ -5855,7 +5955,7 @@ fn present_garage(
 ) {
     let (Some(camera), Some(mut menu)) = (camera, menu) else { return };
     let in_main = matches!(camera.zone(), 1 | OPTIONS_ZONE);
-    menu.visible = in_main || screen.page == Page::Home;
+    menu.visible = !screen.behind_scene(Some(&camera)) && (in_main || screen.page == Page::Home);
     menu.asleep = screen.page.popup();
 }
 
@@ -5883,7 +5983,7 @@ fn present(
         }
         Sheet { body: note.unwrap_or_default(), prompts, foot: true, ..Sheet::default() }
     };
-    let page = Some(if words { foot() } else { screen.sheet() });
+    let page = (!screen.behind_scene(camera.as_deref())).then(|| if words { foot() } else { screen.sheet() });
     painter.show(Owner::Page, page, device);
 }
 
@@ -5912,6 +6012,72 @@ mod tests {
             distance_m: None,
             deformation: None,
         }
+    }
+
+    /// The garage's scenes on the way into the career, each once, with the
+    /// page behind them out of sight and saved as seen.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn the_garage_shows_its_scenes_once() {
+        let root = PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let cat = Catalogue::load(&root).unwrap();
+        let dir = std::env::temp_dir().join(format!("grid-scenes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = Screen::new(cat, Career::new(), dir.clone(), Labels::default(), root.clone());
+        let mut camera = crate::garage_world::GarageCamera::load(&root, crate::garage_world::DATABASE, "garage_01", 2).unwrap();
+        // Runs the scene that is due to its end; its name and its length.
+        let mut run = |s: &mut Screen| {
+            let hidden = s.behind_scene(Some(&camera));
+            if !s.play_scenes(&mut camera) {
+                assert!(!hidden);
+                return None;
+            }
+            let scene = s.scene.unwrap();
+            let mut seconds = 0.;
+            while s.scene.is_some() {
+                assert!(hidden && s.behind_scene(Some(&camera)));
+                camera.step(1. / 32.);
+                seconds += 1. / 32.;
+                s.play_scenes(&mut camera);
+            }
+            assert!(save::load(&dir.join(SAVE)).unwrap().scene_seen(scene));
+            Some((scene, f32::round(seconds)))
+        };
+        s.career.first_race_done = true;
+        s.page = s.landing(Page::Home);
+        assert_eq!(s.page, Page::DriverOffers);
+        assert_eq!(run(&mut s), Some((GarageScene::FirstGarage, 31.)));
+        assert_eq!(run(&mut s), None, "once");
+        // The founded team: its name, its car, its look.
+        s.career.team_founded = true;
+        s.page = s.landing(Page::Home);
+        assert!(matches!(s.page, Page::TeamName(_)) && run(&mut s).is_none());
+        s.career.team_name = "Test".into();
+        s.career.sponsor_offers.push(71);
+        s.page = Page::Livery(s.livery_draft().unwrap());
+        assert_eq!(run(&mut s), None, "Team Branding from My Team");
+        s.on_way_in = true;
+        assert_eq!(run(&mut s), Some((GarageScene::NewCar, 20.)));
+        assert_eq!(run(&mut s), None, "the first sponsor waits for the next page");
+        s.career.team_livery = s.livery_draft();
+        s.career.sponsor_offers.clear();
+        s.page = s.landing(Page::Home);
+        assert_eq!((s.page.clone(), run(&mut s)), (Page::Home, None));
+        // The first Pro licence and the first sponsor.
+        s.career.reputation[Region::Europe as usize] = 97_500;
+        s.career.sponsor_offers.push(71);
+        s.page = s.landing(Page::Home);
+        s.present_team_mates().unwrap();
+        assert_eq!(s.page, Page::TeamMate);
+        assert_eq!(run(&mut s), Some((GarageScene::SecondGarage, 31.)));
+        assert_eq!(run(&mut s), Some((GarageScene::FirstSponsor, 20.)));
+        s.page = s.landing(Page::Home);
+        assert_eq!((s.page.clone(), run(&mut s)), (Page::Home, None));
+        // A save from before the scenes has nothing to catch up on.
+        s.career.presented = None;
+        s.career.ensure_scenes(&s.cat);
+        assert_eq!(s.career.due_scene(&s.cat), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -6938,6 +7104,23 @@ speech_wrecked_races = 0
         assert_eq!(s.actions(), vec![("OK: My Team".to_owned(), Action::NameTeam("My Team".into()))]);
         s.career.team_name = "My Team".into();
         assert_eq!(s.landing(Page::Home), Page::Home);
+        // The founded team's designer leads on to GRID World.
+        s.page = Page::Livery(s.livery_draft().unwrap());
+        assert_eq!(s.parent(), Some(Page::Team));
+        s.on_way_in = true;
+        assert_eq!(s.parent(), Some(Page::Home));
+        // The first Pro licence brings the team mate page once.
+        s.career.reputation[Region::Europe as usize] = 97_500;
+        assert_eq!(s.landing(Page::Home), Page::TeamMate);
+        s.page = s.landing(Page::Home);
+        s.present_team_mates().unwrap();
+        assert_eq!((s.parent(), s.landing(Page::Home)), (Some(Page::Home), Page::Home));
+        assert!(save::load(&dir.join(SAVE)).unwrap().scene_seen(GarageScene::SecondGarage));
+        s.page = Page::Team;
+        s.present_team_mates().unwrap();
+        s.page = Page::TeamMate;
+        assert_eq!(s.parent(), Some(Page::Team), "from My Team later on");
+        s.career.reputation[Region::Europe as usize] = 0;
         s.refresh_offers(&routes, &Labels::default(), &root);
         let lemans = s.career.lemans_offers_shown(&s.cat);
         eprintln!(

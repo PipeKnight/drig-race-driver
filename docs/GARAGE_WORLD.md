@@ -71,6 +71,13 @@ This doc covers what draws behind the GRID World menus and the livery designer, 
   same-zone camera blend and the original magnets are the shared path for these pages.
   See the [asset verification](../log/F1246.md).
 
+## Presentations (`StateGarageEntryPresentation`)
+
+- [V] `StateGarageEntryPresentation` (vtable 0xCDAC28) sends its `animation` as an event to `G` and keeps the zone it stood in (0x580D00). It answers `NEXT` (0x57A220) once `end_presentation`, or the event's own completion, has come (0x580F30). On the way out it sets the save's `onceOnlyFlag` and `saveFlag` (0x580DB0) and, unless `resetCamOnExit` is false, sends `enter_NN` for the kept zone (0x580E20). No input is read: a presentation cannot be skipped.
+- [O] The three garage banks have the same events. `<name>_prepare` fades to black in 0.5 s. `introduction` shows `tourcam_02`, `_05`, `_08`, `_01` and `_07` for 6, 5, 7, 6 and 6 s, `car_unlock` and `first_sponsor` show `car_unlock_01`, `_03`, `_02` and `_05` for 4, 5, 4 and 6 s, each behind a quick fade. `second_arc` has the podium's `ppan_NN`.
+- [D] The flow asks in this order (`present_f_main_decide_*`): first garage after the first race, the founded team, second garage with the first Pro licence, third garage, a car won, first sponsor, then the podium's licence scenes. The founded team types its name, sees its new car and goes to the livery designer; the second garage leads on to the choice of a team mate.
+- Port: `Career::due_scene` (once each, saved in `presented`), `GarageCamera::present` and `Screen::play_scenes`; the page behind a scene is out of sight and takes no input. The scenes of a career that is already past them do not play after the fact. Not ported: a car won, `second_arc`, the podium (row 614), `cameraspring`.
+
 ## Remaining code references
 
 | String | String VA | Referenced at |

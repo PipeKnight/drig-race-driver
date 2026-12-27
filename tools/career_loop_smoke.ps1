@@ -15,7 +15,7 @@
 # -PagesOnly runs only the career screen (no supervisor, no race), so its
 # shots show the pages before the race; it ends with the hand-off code 22.
 # -Season walks a seeded season (GRID_CAREER_SEED=season, GRID_CAREER_AUTO=season):
-# team name, Team Branding, the Le Mans
+# team name, the garage's scenes, Team Branding, the Le Mans
 # choice, Skip Le Mans, End Of Season, Start Of Season, quit (exit 0); the
 # Team Branding page must show its 3D pattern carousel (docs/LIVERY_CAROUSEL.md).
 # The career screen's front-end sound source must start (the F772 sink);
@@ -115,8 +115,8 @@ $seasonSteps = @(
     @('career opens', 'drive_career version=1 event=open '),
     @('sounds start', 'hud_audio version=1 event=queued .*cues=menu,screen'),
     @('team named', 'drive_career version=1 event=team_named name="My Team"'),
-    @('my team page', 'drive_career version=1 event=page page=team'),
     @('team branding page', 'drive_career version=1 event=page page=livery'),
+    @('new car scene', 'drive_career version=1 event=garage_scene scene=new_car'),
     @('carousel shown', 'livery_carousel version=1 event=shown kind=pattern '),
     @('livery kept', 'drive_career version=1 event=team_livery '),
     @('le mans choice', 'drive_career version=1 event=page page=lemans'),

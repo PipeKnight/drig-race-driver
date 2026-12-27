@@ -141,6 +141,7 @@ Driver offers on the home page, after the open events:
   - the offer's car (`vehicle_livery` → `vehicle`) is in `series::RACEABLE`;
   - its one `driver_offer_track` race is on a surveyed layout and has laps, or a time limit when its event is a drift freestyle. The row's time limit counts for nothing else: offer 5 has a stray one of 4 s.
   - Every offer of the shipped data passes (test `a_new_career_drives_offers_until_the_team_is_founded`). A new career shows 2 (Lacetti, Washington), 15 (Porsche 911 at Jarama, finish 3rd or better) and 25 (350Z, Yokohama, beat a rival team).
+- **Scenes.** In the 3D garage the career opens with a scene when one is due (GARAGE_WORLD.md "Presentations"): the first garage, the founded team's car, the second and third garage, the first sponsor. The founded team's name leads to its car, that to Team Branding, and Back or a choice there to GRID World.
 - **First page.** After the first race and until the team exists the career opens on Driver Offers, and every offer leads back there. Back leads to the main menu [V, §16].
 - **Row text:** "Race/Test for TEAM: EVENT - OBJECTIVE (fee, bonus) [car]". The team and event names are `db_*` language strings when present. The objective is in English (AUTHORED wording after `db_race_offer_*`).
 - **Race offers:** since F474 the offer event's `event_driver` field [V 0x674020]. The player takes the lowest-index car of `driver_offer.team_id`, in the offer's livery; that team's other cars are AI team mates; the own team mate does not race. The grid slot comes from `driver_offer_track` `player_grid_position_base/range`. An offer of a Le Mans selection event (e.g. 15, lms_gt2) has the Le Mans field of the offer's car.
@@ -337,7 +338,7 @@ The model is `grid_tools::career::leaderboard` (CAREER_RESEARCH §7): the lists 
 Two home-page rows once the team exists: "Team mate: NAME" and "Sponsors: N received, M placed".
 
 **Team mate page** (`Career::can_hire`, `search`, `hire_driver`):
-- **When** [I]: hiring opens with the first licence (two garages). The original forces its team mate screen at that point (flow.xml `force_buy_team_mates`); its access predicate was not found. Before that the page says "We're not ready to hire a team mate yet…" (`team_mate_noccess_subtitle` [D]).
+- **When** [V recorded]: hiring opens with the first Pro licence (two garages). Once, after the second garage's scene, the way to GRID World leads over this page (`force_buy_team_mates`); hiring or Back goes on to GRID World. Before that the page says "We're not ready to hire a team mate yet…" (`team_mate_noccess_subtitle` [D]).
 - **Applicants** [V 0x662850, 0x662AB0]: the `driver` rows with `can_be_hired` of the ranks and regions the licences opened (`Career::team_mate_pool`; 131 at the founding, 345 in all). The `team_mate` table is not read by the original.
 - **Filters** [V filter 0x638A60]: Region (Any, Europe, United States, Japan) and Signing fee (Any or one `team_mate_fee_range` row). AUTHORED: the list is sorted by fee, then driver id, and capped to the rows that fit.
 - **Hiring** [V 0x6994E0]: pays the `signing_fee` once (only if affordable) and replaces any current team mate with no refund. The team mate keeps `winnings_percentage` % of his own prize money [V], so the team gets the rest (Teammate Prize Money).

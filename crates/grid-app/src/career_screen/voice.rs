@@ -5,7 +5,7 @@ use super::*;
 use crate::guide_voice::GuideVoice;
 use grid_tools::career::data::OfferObjective;
 use grid_tools::career::guide::{Moment, Reward as Earned};
-use grid_tools::career::Payout;
+use grid_tools::career::{GarageScene, Payout};
 
 /// The event behind the Rewards pages, for the guide's comment.
 #[derive(Clone, Debug, PartialEq)]
@@ -21,6 +21,8 @@ pub(super) struct Rewarded {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Place {
     MainMenu,
+    /// A scene of the garage.
+    Scene(GarageScene),
     Page(Page),
 }
 
@@ -37,40 +39,55 @@ pub(super) struct Seen {
 /// belongs to the page's way in: coming back to it from a page below stays
 /// silent, as the original's `back=true` links pass the parent by.
 pub(super) fn states(from: Option<&Place>, to: &Place, s: &Screen) -> Vec<&'static str> {
-    let Place::Page(page) = to else { return vec!["trigger_speech_enter_main_menu"] };
+    let page = match to {
+        Place::MainMenu => return vec!["trigger_speech_enter_main_menu"],
+        Place::Scene(scene) => {
+            return match scene {
+                GarageScene::FirstGarage => vec!["trigger_after_first_race_speech"],
+                GarageScene::NewCar => vec!["trigger_entered_team_name", "trigger_describe_livery"],
+                GarageScene::SecondGarage => vec!["speech_garage_two_unlock"],
+                GarageScene::ThirdGarage => vec!["speech_garage_three_unlock"],
+                GarageScene::FirstSponsor => vec!["first_sponsor_speech"],
+            };
+        }
+        Place::Page(page) => page,
+    };
     let from = match from {
         Some(Place::Page(page)) => Some(page),
         _ => None,
     };
     let c = &s.career;
     match page {
-        // The presentations on entering the career (`present_f_main_*`)
-        // stand behind the garage's animation in the original; the port has
-        // only their voice [I: one a visit]. Then GRID World's own remark.
-        Page::Home if from.is_none_or(|p| matches!(p, Page::Rewards(..) | Page::SeasonStart | Page::Livery(_))) => {
+        // The garage's scenes speak for themselves ([`Place::Scene`]); the
+        // pages without the 3D garage have only their voice [I: one a
+        // visit]. Then GRID World's own remark.
+        Page::Home if from.is_none_or(|p| matches!(p, Page::Rewards(..) | Page::SeasonStart | Page::Livery(_) | Page::TeamMate)) => {
             let mut all = Vec::new();
-            if c.garages(&s.cat) >= 3 {
-                all.push("speech_garage_three_unlock");
-            } else if c.garages(&s.cat) == 2 {
-                all.push("speech_garage_two_unlock");
+            match c.garages(&s.cat) {
+                _ if s.scenes => {}
+                3 => all.push("speech_garage_three_unlock"),
+                2 => all.push("speech_garage_two_unlock"),
+                _ => {}
             }
             // `present_f_main_vehicle_speech`: the car a won head-to-head brings.
             if matches!(from, Some(Page::Rewards(..))) && s.rewarded.as_ref().is_some_and(|r| r.payout.head_to_head && r.first) {
                 all.push("speech_vehicle_unlock");
             }
-            if !c.sponsor_offers.is_empty() {
+            if !s.scenes && !c.sponsor_offers.is_empty() {
                 all.push("first_sponsor_speech");
             }
             all.push("speech_career_menu");
             all
         }
         Page::TeamName(_) if c.team_name.is_empty() => vec!["trigger_describe_team_name"],
-        Page::Livery(_) if c.team_livery.is_none() => vec!["trigger_entered_team_name", "trigger_describe_livery"],
+        Page::Livery(_) if c.team_livery.is_none() && !s.scenes => vec!["trigger_entered_team_name", "trigger_describe_livery"],
         // Until the team exists the career opens here.
-        Page::DriverOffers if !c.team_founded && from.is_none_or(|p| matches!(p, Page::Rewards(..))) => {
+        Page::DriverOffers if !s.scenes && !c.team_founded && from.is_none_or(|p| matches!(p, Page::Rewards(..))) => {
             vec!["trigger_after_first_race_speech", "speech_intro_driver_offers"]
         }
         Page::DriverOffers if !matches!(from, Some(Page::OfferDetails(_))) => vec!["speech_intro_driver_offers"],
+        // The second garage: its line, then the offer of a team mate.
+        Page::TeamMate if s.on_way_in && !s.scenes => vec!["speech_garage_two_unlock"],
         Page::Team if matches!(from, Some(Page::Home)) => vec!["speech_intro_team_management"],
         Page::Regions if matches!(from, Some(Page::Home)) => vec!["trigger_describe_podium"],
         Page::Events(_) if !matches!(from, Some(Page::Details(_))) => vec!["speech_suggest_head_2_head"],
@@ -131,7 +148,11 @@ pub(super) fn speak(
         return;
     }
     // While the garage camera travels the place is where it goes.
+    if screen.scene.is_none() && screen.behind_scene(camera.as_deref()) {
+        return;
+    }
     let place = match camera {
+        _ if screen.scene.is_some() => Place::Scene(screen.scene.expect("checked")),
         Some(camera) if matches!(camera.zone(), 1 | crate::garage_menu::OPTIONS_ZONE) => Place::MainMenu,
         _ => Place::Page(screen.page.clone()),
     };

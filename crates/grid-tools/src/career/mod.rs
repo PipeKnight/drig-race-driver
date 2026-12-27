@@ -16,7 +16,7 @@ pub use data::{Catalogue, Event, LiveryChoices, Region};
 pub use rules::{Classified, Entrant, Flashbacks, RaceResult, RaceSettings};
 pub use state::{
     RaceOptions,
-    Career, LeaderboardHire, Payout, SeasonEntry, SeasonState, SeasonTotals, SponsorPay, TeamLivery, apply_driver_offer,
+    Career, GarageScene, LeaderboardHire, Payout, SeasonEntry, SeasonState, SeasonTotals, SponsorPay, TeamLivery, apply_driver_offer,
     apply_event, apply_event_in_classes, apply_retired_event,
 };
 

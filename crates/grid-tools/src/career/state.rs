@@ -116,6 +116,9 @@ pub struct Career {
     /// The first race was finished (profile value `done_first_career_race`,
     /// 0x4C7250 / 0x4C72C0) [V]: until then GRID World starts that race.
     pub first_race_done: bool,
+    /// The garage's scenes that have played (the `presented_*` flags); `None`
+    /// from a save written before them ([`Career::ensure_scenes`]).
+    pub presented: Option<BTreeSet<GarageScene>>,
     pub race_options: RaceOptions,
     /// Bank balance (main_career +0x15EC) [V].
     pub money: i64,
@@ -218,12 +221,52 @@ pub enum LeaderboardHire {
     Hire,
 }
 
+/// A camera tour of the garage that plays once as the player enters the career
+/// (`StateGarageEntryPresentation`, states.xml), in the order they are asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum GarageScene {
+    /// After the first race.
+    FirstGarage,
+    /// The founded team's first car, after its name was typed.
+    NewCar,
+    /// The first Pro licence.
+    SecondGarage,
+    ThirdGarage,
+    /// The first sponsor offers.
+    FirstSponsor,
+}
+
+impl GarageScene {
+    pub const ALL: [Self; 5] = [Self::FirstGarage, Self::NewCar, Self::SecondGarage, Self::ThirdGarage, Self::FirstSponsor];
+
+    /// The save's word for it.
+    pub fn flag(self) -> &'static str {
+        match self {
+            Self::FirstGarage => "first_garage",
+            Self::NewCar => "new_car",
+            Self::SecondGarage => "second_garage",
+            Self::ThirdGarage => "third_garage",
+            Self::FirstSponsor => "first_sponsor",
+        }
+    }
+
+    /// The event of the garage's animation bank that plays it [D].
+    pub fn animation(self) -> &'static str {
+        match self {
+            Self::FirstGarage | Self::SecondGarage | Self::ThirdGarage => "introduction",
+            Self::NewCar => "car_unlock",
+            Self::FirstSponsor => "first_sponsor",
+        }
+    }
+}
+
 impl Career {
     /// A new career: `start_money` is not given; the player starts with no
     /// money and no team and earns it with driver offers (0x674610) [V].
     pub fn new() -> Self {
         Self {
             first_race_done: false,
+            presented: Some(BTreeSet::new()),
             race_options: RaceOptions::default(),
             money: 0,
             reputation: [0; 5],
@@ -920,11 +963,55 @@ impl Career {
             .collect()
     }
 
-    /// Whether the teammate screen is open. [I] The original forces it
-    /// right after the first licence (second garage, flow.xml
-    /// `force_buy_team_mates`); its own access predicate was not found.
+    /// Whether the teammate screen is open: from the first licence on, which
+    /// brings the second garage [V recorded].
     pub fn can_hire(&self, catalogue: &Catalogue) -> bool {
         self.team_founded && self.garages(catalogue) >= 2
+    }
+
+    /// The next scene the garage has to show the player who enters the career,
+    /// in the flow's order (`present_f_main_decide_*`) [D]; each plays once.
+    pub fn due_scene(&self, catalogue: &Catalogue) -> Option<GarageScene> {
+        let named = self.team_founded && !self.team_name.is_empty();
+        GarageScene::ALL.into_iter().find(|&scene| {
+            !self.scene_seen(scene)
+                && match scene {
+                    GarageScene::FirstGarage => self.first_race_done,
+                    // Between the name and the look of the new team.
+                    GarageScene::NewCar => named && self.team_livery.is_none(),
+                    _ if !named => false,
+                    GarageScene::SecondGarage => self.garages(catalogue) >= 2,
+                    GarageScene::ThirdGarage => self.garages(catalogue) >= 3,
+                    GarageScene::FirstSponsor => !self.sponsor_offers.is_empty(),
+                }
+        })
+    }
+
+    pub fn scene_seen(&self, scene: GarageScene) -> bool {
+        self.presented.as_ref().is_some_and(|seen| seen.contains(&scene))
+    }
+
+    pub fn scene_shown(&mut self, scene: GarageScene) {
+        self.presented.get_or_insert_default().insert(scene);
+    }
+
+    /// A save from before the scenes: what the career has already passed
+    /// does not play after the fact.
+    pub fn ensure_scenes(&mut self, catalogue: &Catalogue) {
+        if self.presented.is_none() {
+            self.presented = Some(BTreeSet::new());
+            while let Some(scene) = self.due_scene(catalogue) {
+                self.scene_shown(scene);
+            }
+        }
+    }
+
+    /// Whether the way to GRID World leads over the team mate page: once,
+    /// after the first Pro licence (`unlocked_first_pro_license` 0x57A280,
+    /// then `force_buy_team_mates`) [V]. Not when the team has a mate, which
+    /// only a save from before this rule can have.
+    pub fn team_mate_due(&self, catalogue: &Catalogue) -> bool {
+        !self.scene_seen(GarageScene::SecondGarage) && self.team_mate.is_none() && self.can_hire(catalogue)
     }
 
     /// The teammate search (0x638A60) [V filter] in the drivers the licences

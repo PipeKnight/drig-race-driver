@@ -1205,12 +1205,13 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00579F70	StateFlashbackTransition_exit	func	not ported	docs/FLASHBACK.md:147	F775	[D]		Exit 0x579F70: 0xE6E004 = 0; `selectOnCarCamera` selects the saved camera again; time scale 1.
 0x00579FE0	StateFlashbackTransition_load	func	crates/grid-app/src/flashback.rs:479 grid-app::flashback::Effects	docs/FLASHBACK.md:131 ; docs/REPLAY_DIRECTOR_RESEARCH.md:205	F775	[D]	Effects	read by StateFlashbackTransition 0x579FE0): each flash starts at
 0x0057A140	state_flashback_transition_time_update	func	crates/grid-app/src/post_race.rs:304 grid-app::post_race::wreck_time_scale	docs/FLASHBACK.md:184	F780	[D]	wreck_time_scale	not a function entry in the master analysis; rampSlowMo (0x57A140) gives min(0.1 + (2 × its elapsed)², 1) [D]. The
-0x0057A250	state_check_first_garage	func	not ported	docs/CAREER_RESEARCH.md §16		[V]		condition of the career garage scene
+0x0057A220	garage_presentation_poll	func	crates/grid-app/src/garage_world.rs presenting	docs/GARAGE_WORLD.md		[V]		StateGarageEntryPresentation: NEXT once +0x9C (running) is clear
+0x0057A250	state_check_first_garage	func	crates/grid-tools/src/career/state.rs due_scene	docs/CAREER_RESEARCH.md §16		[V]		condition of the career garage scene
 0x0057A260	state_check_second_arc	func	not ported	docs/CAREER_RESEARCH.md §16		[V]		condition of the scene of the founded team
-0x0057A280	state_check_second_garage	func	not ported	docs/CAREER_RESEARCH.md §16		[V]		condition of the second garage scene
-0x0057A2A0	state_check_third_garage	func	not ported	docs/CAREER_RESEARCH.md §16		[V]		condition of the third garage scene
+0x0057A280	state_check_second_garage	func	crates/grid-tools/src/career/state.rs due_scene	docs/CAREER_RESEARCH.md §16		[V]		condition of the second garage scene
+0x0057A2A0	state_check_third_garage	func	crates/grid-tools/src/career/state.rs due_scene	docs/CAREER_RESEARCH.md §16		[V]		condition of the third garage scene
 0x0057A2C0	state_check_unlocked_vehicle	func	not ported	docs/CAREER_RESEARCH.md §16		[V]		career +0x84 > 0
-0x0057A2E0	state_check_first_sponsor	func	not ported	docs/CAREER_RESEARCH.md §16		[V]		condition of the first sponsor scene
+0x0057A2E0	state_check_first_sponsor	func	crates/grid-tools/src/career/state.rs due_scene	docs/CAREER_RESEARCH.md §16		[V]		condition of the first sponsor scene
 0x0057A840	prepare_pan_vehicle_camera	func	crates/grid-app/src/race_start.rs grid-app::race_start::Presentation::start_state	docs/FRONT_END_FLOW.md:432 ; docs/FIRST_CORNER_LIVE.md	F1421	[V]		StateInGamePanToVehicle enter (vtable 0xCDB184 slot 3): S = 1 for every car at 0x57A8B3 | needs a live trace. The camera setup (`0x57A840`) can temporarily choose `chase_close`
 0x0057A980	read_pan_timers	func	not ported	docs/FRONT_END_FLOW.md:425		[V]		[V] `StateInGamePanToVehicle` uses vtable `0xCDB184`. `read_pan_timers` (`0x57A980`) reads
 0x0057A9C0	pan_to_vehicle_exit	func	crates/grid-app/src/race_start.rs grid-app::race_start::Presentation::start_state	docs/FIRST_CORNER_LIVE.md	F1421	[V]		StateInGamePanToVehicle exit (slot 10): S = 0 for every car (0x404500)
@@ -1260,10 +1261,12 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0057F630		func	not ported	docs/REPLAY.md:293 ; docs/FLASHBACK.md:80	F778	[I]		input queries `push ID; call [vtable+0x2C]` exist for Jump In 0x1C (0x57B220, 0x57F630, 0x6DE370)
 0x0057FC60	tick_garage_zone_transition	func	not ported	docs/GARAGE_WORLD.md:49		[V]		not a function entry in the master analysis; [V] `enter_garage_zone_state` (0x586CF0) attaches a garage listener, reads the previous zone, writes the destination immediately, clears the pending flag and...
 0x0057FF90	race_difficulty_level	func	crates/grid-app/src/career_screen/options.rs	docs/CAREER_SCREEN.md	F1868	[D]		star level of the race; mode 6 uses level 1
-0x00580D00	save_garage_zone	func	not ported	docs/GARAGE_WORLD.md:60		[V]		[V] `save_garage_zone` (0x580D00) copies the current zone into the state at +0x98. `restore_garage_zone` (0x580E20) restores a nonnegative saved zone when +0...
+0x00580D00	save_garage_zone	func	crates/grid-app/src/garage_world.rs present	docs/GARAGE_WORLD.md:60		[V]		[V] `save_garage_zone` (0x580D00) copies the current zone into the state at +0x98. `restore_garage_zone` (0x580E20) restores a nonnegative saved zone when +0...
 0x00580D39		label	not ported	docs/GARAGE_WORLD.md:44				inside 0x00580D00; | `garage_zone_manager` | 0xCC1350 | 0x4CE086, 0x5105C6, 0x51063A, 0x5106E8, 0x580D39, 0x580E58, 0x58158B, 0x5882F7, 0x58ECCE, 0x58EE83, 0x59FB3F, 0x5AD4D0 |
-0x00580E20	restore_garage_zone	func	not ported	docs/GARAGE_WORLD.md:60		[V]		[V] `save_garage_zone` (0x580D00) copies the current zone into the state at +0x98. `restore_garage_zone` (0x580E20) restores a nonnegative saved zone when +0...
+0x00580DB0	garage_presentation_set_flags	func	crates/grid-tools/src/career/state.rs scene_shown	docs/GARAGE_WORLD.md		[V]		sets onceOnlyFlag (+0x38) and saveFlag (+0x58) on the way out
+0x00580E20	restore_garage_zone	func	crates/grid-app/src/garage_world.rs present	docs/GARAGE_WORLD.md:60		[V]		[V] `save_garage_zone` (0x580D00) copies the current zone into the state at +0x98. `restore_garage_zone` (0x580E20) restores a nonnegative saved zone when +0...
 0x00580E58		label	not ported	docs/GARAGE_WORLD.md:44				inside 0x00580E20; | `garage_zone_manager` | 0xCC1350 | 0x4CE086, 0x5105C6, 0x51063A, 0x5106E8, 0x580D39, 0x580E58, 0x58158B, 0x5882F7, 0x58ECCE, 0x58EE83, 0x59FB3F, 0x5AD4D0 |
+0x00580F30	garage_presentation_message	func	crates/grid-app/src/garage_world.rs present	docs/GARAGE_WORLD.md		[V]		end_presentation, or the completion of the animation of its own name (+0x78), clears +0x9C
 0x0058158B		func	not ported	docs/GARAGE_WORLD.md:47	F1031	[V]		not a function entry in the master analysis; [V] `find_garage_zone_manager` (0x4CE080) checks whether the named manager exists. Its current zone is the integer at +8. The assembly around 0x58158B compar...
 0x00581DD0	read_garage_zone_state	func	not ported	docs/GARAGE_WORLD.md:48		[V]		[V] `register_garage_zone_factory` (0x5AFDC0) registers `create_garage_zone_state` (0x5AD6B0), which allocates 0x48 bytes and calls `init_garage_zone_state` ...
 0x00581E30	finish_garage_zone_transition	func	not ported	docs/GARAGE_WORLD.md:49		[V]		not a function entry in the master analysis; [V] `enter_garage_zone_state` (0x586CF0) attaches a garage listener, reads the previous zone, writes the destination immediately, clears the pending flag and...

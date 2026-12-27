@@ -101,8 +101,8 @@ Different from the original:
 
 - A page with an introduction that blocks opens at once; the line plays over it and ends when the player leaves
   (AUTHORED: the port has no waiting step in front of its pages).
-- The garage presentations around the lines (garages, sponsors, team mate, the head-to-head's car) are missing (row 775);
-  their lines are spoken on entering GRID World.
+- Without the 3D garage, whose scenes speak their own lines (GARAGE_WORLD.md "Presentations"), the lines of the garages,
+  of the sponsors and of the founded team are spoken on entering the page behind them. The scene of a car won is missing.
 - The hint on a tier takes the highest open tier of the region, as the port has one page for all of them [I].
 - `Ebay_Buy_Help` on button 4 and the two lines of the bracket (row 575) have no page to belong to.
 

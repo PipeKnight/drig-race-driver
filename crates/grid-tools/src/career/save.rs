@@ -6,7 +6,7 @@
 //! Database rows are referred to by their database ids, as the original
 //! does.
 use super::data::Region;
-use super::state::{Career, HiredTeamMate, MINOR_SLOTS, OwnedCar, SeasonEntry, SeasonTotals, TeamLivery};
+use super::state::{Career, GarageScene, HiredTeamMate, MINOR_SLOTS, OwnedCar, SeasonEntry, SeasonTotals, TeamLivery};
 
 pub const MAGIC: &str = "grid-career";
 pub const VERSION: u32 = 1;
@@ -46,6 +46,9 @@ pub fn write(c: &Career) -> Result<String, Error> {
     let mut lines = vec![format!("{MAGIC} {VERSION}")];
     let mut put = |s: String| lines.push(s);
     put(format!("first_race_done {}", c.first_race_done as u8));
+    if let Some(presented) = &c.presented {
+        put(presented.iter().fold("presented".to_owned(), |line, s| line + " " + s.flag()));
+    }
     let o = c.race_options;
     put(format!("race_options {} {} {}", o.star_level, o.pro_mode as u8, o.head_camera as u8));
     put(format!("money {}", c.money));
@@ -230,10 +233,19 @@ pub fn read(text: &str) -> Result<Career, Error> {
     // Saves from before the offer slots have no `offer_slots` line.
     let mut c = Career { offer_slots: None, ..Career::new() };
     let mut first_race = None;
+    let mut presented = None;
     for line in lines {
         let (key, rest) = line.split_once(' ').unwrap_or((line, ""));
         let mut f = rest.split(' ');
         match key {
+            "presented" => {
+                presented = Some(
+                    f.filter(|flag| !flag.is_empty()).map(|flag| {
+                        GarageScene::ALL.into_iter().find(|s| s.flag() == flag).ok_or_else(|| Error(format!("no garage scene {flag}")))
+                    })
+                    .collect::<Result<_, _>>()?,
+                );
+            }
             "first_race_done" => first_race = Some(flag(f.next(), key)?),
             "race_options" => {
                 c.race_options = super::state::RaceOptions {
@@ -394,6 +406,7 @@ pub fn read(text: &str) -> Result<Career, Error> {
         }
     }
     c.first_race_done = first_race.unwrap_or_else(|| c.has_progress());
+    c.presented = presented;
     c.ebay.loaded();
     Ok(c)
 }
