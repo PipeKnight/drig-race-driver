@@ -349,7 +349,8 @@ function Get-Class([string]$Path) {
     if ($p -like 'crates/*') { return New-Class 3 '' 'unknown crate path' }
     if ($p -eq 'tools/identity.tsv') { return New-Class 3 '' 'identity hashes' }
     if ($p -like 'tools/*') {
-        $hits = @(Get-RustNaming @($p, $leaf))
+        # A bare README.md in Rust means another folder's file (assets/sounds), not the generated tool index.
+        $hits = @(Get-RustNaming $(if ($leaf -eq 'README.md') { @($p) } else { @($p, $leaf) }))
         if ($hits.Count) { return New-Class 2 '' "tool named by crate source ($(($hits[0] -split ':')[0]))" }
         return New-Class 0 '' 'tool script, not used by any crate'
     }
@@ -604,7 +605,7 @@ function Get-CodeKey {
     $tools = @($entries | ForEach-Object { ($_ -split "`t", 2)[1] } | Where-Object { $_ -like 'tools/*' })
     $named = @{}
     $hitText = (@(Get-RustNaming @($tools + @($tools | ForEach-Object { Split-Path -Leaf $_ }) | Sort-Object -Unique)) -join "`n")
-    foreach ($t in $tools) { if ($hitText.Contains($t) -or $hitText.Contains((Split-Path -Leaf $t))) { $named[$t] = $true } }
+    foreach ($t in $tools) { $leaf = Split-Path -Leaf $t; if ($hitText.Contains($t) -or ($leaf -ne 'README.md' -and $hitText.Contains($leaf))) { $named[$t] = $true } }
     $text = New-Object System.Text.StringBuilder
     [void]$text.AppendLine("prepush-key 2")
     [void]$text.AppendLine("script $((Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash)")

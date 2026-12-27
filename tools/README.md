@@ -610,6 +610,8 @@ description is the first header found. Rows with a single file are validators wi
 | deck_estimate | Steam Deck estimate: runs the phone bench's race on CPU/GPU stand-ins of this PC and scales it to the Deck (docs/STEAM_DECK_ESTIMATE.md). | [deck_estimate.ps1](deck_estimate.ps1) | [STEAM_DECK_ESTIMATE](../docs/STEAM_DECK_ESTIMATE.md) |
 | dep_affected | Workspace crates a dependency change can affect (F994 item 2), for tools/prepush.ps1. | [dep_affected.py](dep_affected.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | desktop_dlaa | Validate the private Windows DLSS SDK, runtime and licence for player and developer builds. | [desktop_dlaa.ps1](desktop_dlaa.ps1) |  |
+| dev_dashboard | (no header comment) | [dev_dashboard/dev_dashboard.html](dev_dashboard/dev_dashboard.html) |  |
+| dev_dashboard | Status page of a Linux development server: CPU, GPU, memory, disk and, if wanted, its jobs and queues. | [dev_dashboard/dev_dashboard.py](dev_dashboard/dev_dashboard.py) | [DEV_DASHBOARD](../docs/DEV_DASHBOARD.md) |
 | diagnose_headlight_points | Report source headlight point selection from saved per-model data (CPU only). | [diagnose_headlight_points.py](diagnose_headlight_points.py) | [TRACK_ENVIRONMENT](../docs/TRACK_ENVIRONMENT.md) |
 | disk_audit | Disk audit: which agent (Claude, Codex), project or shared data uses the disk, and what grew. | [disk_audit.py](disk_audit.py) | [DISK_USAGE](../docs/DISK_USAGE.md) |
 | drift_soak | Headless Drift Battle soak on every Drift Battle layout: score and AI-quality summary. | [drift_soak.py](drift_soak.py) | [DISCIPLINES](../docs/DISCIPLINES.md) |
@@ -677,6 +679,7 @@ description is the first header found. Rows with a single file are validators wi
 | symbols_merge_test | Self-test of tools/symbols_merge.py: rows and columns of both sides are combined, real clashes refused. | [symbols_merge_test.py](symbols_merge_test.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | test_check_public_apk | Exercise tools/check_public_apk.py on synthetic APKs: a code-only layout passes, game data fails closed. | [tests/test_check_public_apk.py](tests/test_check_public_apk.py) | [ANDROID](../docs/ANDROID.md) |
 | test_crash_repro | Run one libtest binary N times in parallel mode and print a crash verdict (F922: the grid-app test process killed by an access violation in a GPU driver). | [test_crash_repro.ps1](test_crash_repro.ps1) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
+| test_dev_dashboard | Self-test of tools/dev_dashboard: history, time windows and made-up machines with AMD, Intel, ARM and no graphics. | [tests/test_dev_dashboard.py](tests/test_dev_dashboard.py) | [DEV_DASHBOARD](../docs/DEV_DASHBOARD.md) |
 | test_hooks | Self-test of the git hooks (tools/hooks/check_commit.py through .githooks/): real commits in a scratch repository, one per rule, each expected to pass or be refused. | [hooks/test_hooks.py](hooks/test_hooks.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | test_present_jerk | A smooth pass on uneven hand-offs, independent of the Bevy frame counter. | [tests/test_present_jerk.py](tests/test_present_jerk.py) |  |
 | test_progress_features | Rules and dated score of the features checklist (tools/progress_features.py). | [tests/test_progress_features.py](tests/test_progress_features.py) |  |
