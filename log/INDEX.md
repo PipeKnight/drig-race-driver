@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1981](F1981.md) | 2026-12-28 | Bathurst has its map in the menu, and the original also falls back to default AI data |
 | [F1980](F1980.md) | 2026-12-28 | Garages are drawn at twice the size up to 1080 rows |
 | [F1979](F1979.md) | 2026-12-27 | A loose boot lid balances at its hinge and no longer trembles |
 | [F1978](F1978.md) | 2026-12-27 | The 911's rear wheel stands where the original's does; the test camera was too high |

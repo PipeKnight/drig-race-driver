@@ -391,7 +391,8 @@ pub struct Field {
 ///   vehicle counts towards achievements, has an AI livery, its statistics
 ///   name is not "banned" and, with `match_vehicle_class`, its class is the
 ///   player's. While more than four remain one is removed at random. The
-///   player's vehicle replaces the first when its model is missing.
+///   player's vehicle replaces the first when its model is missing; without
+///   an AI livery of its own the second vehicle does.
 /// - Drivers: the 16 `free_race_drivers` in table order, reduced to
 ///   `max_cars` by removing index `rng(0, len) % len`; entry i gets driver i.
 /// - Entry i drives vehicle `(i / k) % len` (k = max(max_cars / 4, 1)) in
@@ -445,6 +446,9 @@ pub fn build_field(
         .find(|v| v.int("count_towards_achievement") == Some(1))
         .ok_or(format!("no counting vehicle row for {player}"))?;
     let player_id = player_row.int("id");
+    let banned = |v: grid_formats::database::Row<'_>| {
+        v.text("ai_vehicle_type_statistics").unwrap_or("").contains("banned")
+    };
     let mut list: Vec<Option<i32>> = Vec::new();
     for r in restrictions.rows() {
         if pool_name_of(r.int("free_race_track_pool_id")) != Some(pool_name) {
@@ -455,10 +459,7 @@ pub fn build_field(
         };
         let keep = v.int("count_towards_achievement") == Some(1)
             && !ai_liveries(v.int("id")).is_empty()
-            && !v
-                .text("ai_vehicle_type_statistics")
-                .unwrap_or("")
-                .contains("banned")
+            && !banned(v)
             && (!match_class || v.int("vehicle_class_id") == player_row.int("vehicle_class_id"));
         if keep {
             list.push(v.int("id"));
@@ -473,8 +474,15 @@ pub fn build_field(
         list.remove((vehicle_rng.range(0, n) % n) as usize);
     }
     let model = |id: Option<i32>| vehicle(id).and_then(|v| v.int("vehicle_model_id"));
-    if !list.iter().any(|&id| model(id) == model(player_id)) {
-        list[0] = player_id;
+    // 0x660370..0x6604A3 [D]: a car that no AI driver may take (all its liveries
+    // `not_in_free_race`, as the Le Mans prototypes') leaves its place to the
+    // second vehicle, and one with "banned" statistics changes nothing.
+    if !banned(player_row) && !list.iter().any(|&id| model(id) == model(player_id)) {
+        if !ai_liveries(player_id).is_empty() {
+            list[0] = player_id;
+        } else if let Some(&second) = list.get(1) {
+            list[0] = second;
+        }
     }
     let mut manager = Mt::new(seed.wrapping_add(1));
     if let Some(entries) = livery_drivers(db, &list, max_cars, &mut manager)? {
@@ -1111,6 +1119,20 @@ mod tests {
             assert!(models.contains(&"c5r"), "seed {seed}");
             models.dedup();
             assert_eq!(models.len(), 4, "seed {seed}");
+        }
+        // Prototype: the R10's liveries are for Le Mans only, so no AI driver
+        // takes one and the second vehicle fills the player's place.
+        let prototype = build_field(&db, "prototype", 12, &Car::new("r10").unwrap(), 1).unwrap();
+        assert!(prototype.entries.iter().all(|e| e.car.stem() != "r10"));
+        assert_eq!(prototype.entries[0].car, prototype.entries[3].car);
+        // Every car of every circuit series gets a field.
+        for name in CIRCUIT_SERIES.iter().filter(|n| !n.starts_with("le_mans")) {
+            for car in Series::from_database(&db, name).unwrap().cars {
+                for seed in 0..4 {
+                    let field = build_field(&db, name, 12, &car, seed).unwrap();
+                    assert_eq!(field.entries.len(), 12, "{name} {car}");
+                }
+            }
         }
         // The player index is drawn from the seed.
         let players: std::collections::BTreeSet<usize> = (0..40)

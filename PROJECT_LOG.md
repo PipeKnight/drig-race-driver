@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1981](log/F1981.md) | 2026-12-28 | Bathurst has its map in the menu, and the original also falls back to default AI data |
 | [F1980](log/F1980.md) | 2026-12-28 | Garages are drawn at twice the size up to 1080 rows |
 | [F1979](log/F1979.md) | 2026-12-27 | A loose boot lid balances at its hinge and no longer trembles |
 | [F1978](log/F1978.md) | 2026-12-27 | The 911's rear wheel stands where the original's does; the test camera was too high |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1924](log/F1924.md) | 2026-12-27 | Walking spectators and marshals have their own sizes |
 | [F1923](log/F1923.md) | 2026-12-27 | Derby and Touge races follow the race manager's own rules for their format |
 | [F1922](log/F1922.md) | 2026-12-27 | Smoke counts living particles and hides while nobody smokes |
-| [F1921](log/F1921.md) | 2026-12-27 | Career money in the player's currency: dollars show twice the stored amount |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

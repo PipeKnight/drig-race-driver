@@ -2828,7 +2828,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0077FFE0	link_ref_fraction	func	crates/grid-tools/src/ai_driver.rs grid-tools::ai_driver	docs/AI_AVOID_RECOVERY_RESEARCH.md:398 ; docs/AI_DRIVER_PORT.md		[V]		fraction d0/(d0+d1) of the front point between the link's two gate lines, clamped 0..1; ported as Line::view_arc (F1693)
 0x007804B0		func	crates/grid-tools/src/ai_driver.rs:291 grid-tools::ai_driver::curve	docs/AI_DRIVER_RESEARCH.md:172		[V]		gates G0, G3 (the link's start or end where none exists, 0x7804B0)
 0x00780520		func	crates/grid-tools/src/ai_driver.rs:292 grid-tools::ai_driver::curve	docs/AI_DRIVER_RESEARCH.md:176	F497	[V]		are moved by 0x780520 to G2 + 2·proj(G1 − G2 on G0 − G2) and
-0x007813C0	ai_vehicle_type_fixed_name	func	not ported	docs/DLC_PACKS.md		[D]		builds the type name that 0x7A2560 asks for when types are missing; empty in the image
+0x007813C0	ai_vehicle_type_fixed_name	func	not ported	docs/DLC_PACKS.md		[D]		builds the type name `default`, which 0x7A2560 asks for when types are missing (text written by 0xC79E50 at start)
 0x00781410	vehicle_type_slot	func	crates/grid-tools/src/ai_driver.rs:874 grid-tools::ai_driver (in AiData::load_named)	docs/AI_DRIVER_PORT.md:228	F1291	[D]		slot 0/1/2 of the driver's AI vehicle-type record (driver+0x9E4) = +4/+8/+0xC; [I] the vehicle row's ai_vehicle_type_config/_statistics/_track in schema order
 0x00781AB0		func	not ported	docs/AI_DRIVER_PORT.md:120 ; docs/AI_DRIVER_RESEARCH.md:136		[D]		Defaults (vehicle config ctor 0x781AB0) 1, 20, 0, 0.5, 2.
 0x00782D20	stop_at_limits	func	crates/grid-tools/src/ai_driver.rs:2738 grid-tools::ai_driver::stop_at_limits	docs/FIRST_CORNER_LIVE.md:344 ; docs/FIDELITY_BACKLOG.md:90 ; docs/AI_DRIVER_RESEARCH.md:229	F674 F606 F455	[V]		0x782D20 as 0x7878F0 and 0x788030 use it: a positive offset stops at the
@@ -5900,6 +5900,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00C79C60		func	not ported	docs/RESET_AND_RESPAWN_RESEARCH.md:393				not a function entry in the master analysis; 0x20-byte buffer, filled at start-up by 0xC79C60–0xC79D40 through 0xA66940 (copy into a
 0x00C79D40		func	not ported	docs/RESET_AND_RESPAWN_RESEARCH.md:393				not a function entry in the master analysis; 0x20-byte buffer, filled at start-up by 0xC79C60–0xC79D40 through 0xA66940 (copy into a
 0x00C79D60		func	crates/grid-tools/src/ai_driver.rs:289 grid-tools::ai_driver::curve	docs/AI_DRIVER_RESEARCH.md:180		[V]		Catmull-Rom segment (0x7786B0, basis 0xE7A230 set by 0xC79D60) through
+0x00C79E50	init_ai_vehicle_type_default_name	func	not ported	docs/DLC_PACKS.md		[D]		static initialiser: copies `default` (0xCAFF10) into the name object at 0xE4D088
 0x00C79F90		func	not ported	docs/BARRIER_COLLISION.md:46				not a function entry in the master analysis; from the class registered at 0xC79F90 / 0xC7A560 (parent 0xF5F450).
 0x00C7A560		func	not ported	docs/BARRIER_COLLISION.md:46				not a function entry in the master analysis; from the class registered at 0xC79F90 / 0xC7A560 (parent 0xF5F450).
 0x00C7B545		func	not ported	docs/TYRE_AUDIO_RESEARCH.md:248				not a function entry in the master analysis; Sample Index E9C1B4 (registration strings at C7B545..C7B68A).

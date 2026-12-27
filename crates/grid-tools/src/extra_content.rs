@@ -581,11 +581,21 @@ pub(crate) fn apply(root: &Path, db: &mut Database) {
 /// The packs' menu picture files (`frontend/b_DLC_N.pssg`), as paths in the
 /// game folder.
 pub fn picture_files() -> Vec<String> {
+    menu_files("b_DLC_")
+}
+
+/// The packs' menu scenes (`frontend/fe_DLC_N.pssg`), which hold the maps of
+/// their tracks, as paths in the game folder.
+pub fn map_files() -> Vec<String> {
+    menu_files("fe_DLC_")
+}
+
+fn menu_files(prefix: &str) -> Vec<String> {
     state().map_or_else(Vec::new, |s| {
         if s.packs.is_empty() {
             return Vec::new();
         }
-        PACKS.map(|n| format!("frontend/b_DLC_{n}.pssg")).filter(|f| game_fs::is_file(s.root.join(f))).collect()
+        PACKS.map(|n| format!("frontend/{prefix}{n}.pssg")).filter(|f| game_fs::is_file(s.root.join(f))).collect()
     })
 }
 

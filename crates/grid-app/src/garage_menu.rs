@@ -545,9 +545,17 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
     let animations = persistent.root_animations(&persistent_tree, button)?;
     let focus = FocusArt::read(animations.into_iter().find(|animation| animation.event("activate").is_some())
         .ok_or("no garage button focus animation")?)?;
-    let scenes = [&source, &persistent];
+    // The player's packs (extra content) bring the maps of their tracks.
+    let pack_bytes: Vec<_> = if race_day { grid_tools::extra_content::map_files() } else { Vec::new() }
+        .iter()
+        .filter_map(|file| read(file).ok())
+        .collect();
+    let pack_trees: Vec<_> = pack_bytes.iter().filter_map(|bytes| pssg::read_tree(bytes).ok()).collect();
+    let packs: Vec<_> = pack_trees.iter().filter_map(|tree| osd::read_scene(tree).ok()).collect();
+    let own = [&source, &persistent];
+    let scenes: Vec<_> = own.into_iter().chain(&packs).collect();
     let motions = if race_day {
-        row_animations(&scenes, &[&source_tree, &persistent_tree])?
+        row_animations(&own, &[&source_tree, &persistent_tree])?
     } else {
         Vec::new()
     };
@@ -579,7 +587,7 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
         }
         // The two-button menu is in the persistent file, the others are not.
         let root_name = format!("{}_root", definition.glyph);
-        let (home, glyph_root) = scenes.iter().enumerate()
+        let (home, glyph_root) = own.iter().enumerate()
             .find_map(|(home, scene)| Some((home, scene.node(&root_name)?)))
             .ok_or_else(|| format!("no {} root", definition.glyph))?;
         let home_tree = [&source_tree, &persistent_tree][home];
@@ -608,8 +616,8 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
             .event("exit")
             .ok_or_else(|| format!("{id} has no exit event"))?
             .clone();
-        let placed = osd_glyph::expand_with(
-            &scenes,
+        let mut placed = osd_glyph::expand_with(
+            &own,
             home,
             glyph_root,
             &Mat4::IDENTITY.to_cols_array(),
@@ -623,6 +631,9 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
                 local
             },
         );
+        if id == RACE_DAY_SELECT {
+            preview::add_maps(&scenes, own.len(), &mut placed);
+        }
         let mut texts = Vec::new();
         let mut title_bound = false;
         for (index, p) in placed.iter().enumerate() {
