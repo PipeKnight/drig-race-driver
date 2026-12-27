@@ -3299,6 +3299,10 @@ pub struct AiDriver {
     /// toward the same request at the same rate as `offset` (+0xE0) but stops
     /// at the limits at the car. The PID error is measured from it.
     offset_here: f32,
+    /// Whether each planned offset stood at a limit after the last tick,
+    /// [left, right]: view +0x238/+0x239 for `offset`, +0x23A/+0x23B for
+    /// `offset_here`.
+    at_limits: [[bool; 2]; 2],
     desired_offset: f32,
     offset_timer: f32,
     alone: bool,
@@ -3369,25 +3373,46 @@ fn clamp01(x: f32) -> f32 {
 /// width (view +0x60 = car state +0x110). When that edge lies past the racing
 /// line, on the other side, the offset is set to the line (0x782D20 clears
 /// its signed limit distance before 0x779CB0 writes the offset).
-fn stop_at_limits(offset: f32, limits: [f32; 2], half_width: f32) -> f32 {
+///
+/// Also returns whether the offset stands at the [left, right] limit: it was
+/// stopped there, or it is on the line and that limit is nearer than our half
+/// width.
+fn stop_at_limits(offset: f32, limits: [f32; 2], half_width: f32) -> (f32, [bool; 2]) {
     if offset > 0. {
         let edge = limits[1] - half_width;
         if 0. < edge && edge < offset {
-            return edge;
+            return (edge, [false, true]);
         }
         if edge < 0. {
-            return 0.;
+            return (0., [false, true]);
         }
     } else if offset < 0. {
         let edge = limits[0] + half_width;
         if offset < edge && edge < 0. {
-            return edge;
+            return (edge, [true, false]);
         }
         if edge > 0. {
-            return 0.;
+            return (0., [true, false]);
         }
+    } else {
+        return (offset, limits.map(|limit| limit.abs() < half_width));
     }
-    offset
+    (offset, [false; 2])
+}
+
+/// One tick of a planned offset toward the request at its merge rate (0x7878F0
+/// at the look-ahead, 0x788030 at the car). An offset that stood at a limit
+/// goes to a request beyond it at once and the clamp that follows holds it:
+/// it keeps to a limit that moves, and it jumps when the request changes from
+/// the racing limits to the wider track limits.
+fn merge_offset(offset: f32, desired: f32, merge: f32, at: [bool; 2], dt: f32) -> f32 {
+    let beyond_right = at[1] && offset >= 0. && offset < desired;
+    let beyond_left = at[0] && offset <= 0. && desired < offset;
+    if beyond_left || beyond_right {
+        desired
+    } else {
+        approach(offset, desired, merge, merge, dt)
+    }
 }
 
 /// The airborne steering angle of 0x77AC50 in the +E30 convention: the angle
@@ -3523,6 +3548,7 @@ impl AiDriver {
             curvature: 0.,
             offset: 0.,
             offset_here: 0.,
+            at_limits: [[false; 2]; 2],
             desired_offset: 0.,
             offset_timer: 0.,
             alone: false,
@@ -3743,6 +3769,9 @@ impl AiDriver {
                 self.look_ahead,
                 self.offset,
             );
+            // The original does not merge on that tick; its limit flags are new
+            // ones, from the clamp on the new line.
+            self.at_limits[0] = [false; 2];
             self.racing_line = kind;
         }
         let data = data.on(kind);
@@ -4899,16 +4928,9 @@ impl AiDriver {
             request.desired_offset = own_lateral;
             request.merge = f32::MAX;
         }
-        // Both planned offsets move toward the request at its merge rate
-        // (0x7878F0 at the look-ahead, 0x788030 at the car).
-        for offset in [&mut self.offset, &mut self.offset_here] {
-            *offset = approach(
-                *offset,
-                request.desired_offset,
-                request.merge,
-                request.merge,
-                dt,
-            );
+        // Both planned offsets move toward the request.
+        for (offset, at) in [&mut self.offset, &mut self.offset_here].into_iter().zip(self.at_limits) {
+            *offset = merge_offset(*offset, request.desired_offset, request.merge, at, dt);
         }
         let followed = request.follow.map(|(r, distance)| {
             let gap = dot3(sub(r.rear(), own_front), sub(r.rear(), own_front)).sqrt() - distance;
@@ -4938,7 +4960,7 @@ impl AiDriver {
         };
         // 0x7878F0 / 0x782D20 at the look-ahead limits.
         let half_width = own.half_width();
-        self.offset = stop_at_limits(self.offset, limits, half_width);
+        (self.offset, self.at_limits[0]) = stop_at_limits(self.offset, limits, half_width);
         // 0x788030 stops the planned offset at the car the same way at the
         // limits there (the +0x150 block's limit links).
         let limits_car = if request.track_limits {
@@ -4946,7 +4968,7 @@ impl AiDriver {
         } else {
             limits_here
         };
-        self.offset_here = stop_at_limits(self.offset_here, limits_car, half_width);
+        (self.offset_here, self.at_limits[1]) = stop_at_limits(self.offset_here, limits_car, half_width);
         // 0x798E90: the angle between the line laterals at the car (+0x180)
         // and at the look-ahead (+0xC0), acos of their clamped dot product,
         // negative when the look-ahead point lies on the car lateral's
@@ -6544,16 +6566,34 @@ mod tests {
     fn offsets_stop_at_the_limits_or_on_the_line() {
         // Half width 1: the edges are the limits moved 1 m inward.
         let limits = [-4., 3.];
-        assert_eq!(stop_at_limits(1.5, limits, 1.), 1.5);
-        assert_eq!(stop_at_limits(2.5, limits, 1.), 2.);
-        assert_eq!(stop_at_limits(-3.5, limits, 1.), -3.);
-        assert_eq!(stop_at_limits(0., limits, 1.), 0.);
+        assert_eq!(stop_at_limits(1.5, limits, 1.), (1.5, [false; 2]));
+        assert_eq!(stop_at_limits(2.5, limits, 1.), (2., [false, true]));
+        assert_eq!(stop_at_limits(-3.5, limits, 1.), (-3., [true, false]));
+        assert_eq!(stop_at_limits(0., limits, 1.), (0., [false; 2]));
         // An edge past the line (Donington's left racing limit 0.5 m from
         // the line) puts the offset on the line (0x782D20).
-        assert_eq!(stop_at_limits(-3., [-0.5, 3.], 1.), 0.);
-        assert_eq!(stop_at_limits(2., [-4., 0.8], 1.), 0.);
+        assert_eq!(stop_at_limits(-3., [-0.5, 3.], 1.), (0., [true, false]));
+        assert_eq!(stop_at_limits(2., [-4., 0.8], 1.), (0., [false, true]));
+        // On the line it counts as at a limit nearer than the half width.
+        assert_eq!(stop_at_limits(0., [-0.5, 3.], 1.), (0., [true, false]));
         // An edge exactly on the line leaves it.
-        assert_eq!(stop_at_limits(-3., [-1., 3.], 1.), -3.);
+        assert_eq!(stop_at_limits(-3., [-1., 3.], 1.), (-3., [false; 2]));
+    }
+
+    #[test]
+    fn an_offset_at_a_limit_jumps_when_the_limits_widen() {
+        // 5 m/s, half width 1; the racing limit 0.5 m left of the line holds
+        // the car on it, the track limit there is 9 m away.
+        let (racing, track, dt) = ([-0.5, 3.], [-9., 6.], 1. / 60.);
+        let (on_line, at) = stop_at_limits(merge_offset(0., -2., 4., [false; 2], dt), racing, 1.);
+        assert_eq!((on_line, at), (0., [true, false]));
+        // A side contact asks for 7.5 m more and takes the track limits.
+        let (offset, at) = stop_at_limits(merge_offset(on_line, -9.5, 5., at, dt), track, 1.);
+        assert_eq!((offset, at), (-8., [true, false]));
+        // Away from a limit, or back from one, it moves at the merge rate.
+        assert_eq!(merge_offset(0., -9.5, 5., [false; 2], dt), -5. * dt);
+        assert_eq!(merge_offset(offset, 0., 5., at, dt), -8. + 5. * dt);
+        assert_eq!(merge_offset(0., 2., 5., [true, false], dt), 5. * dt);
     }
 
     #[test]

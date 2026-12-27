@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1944](log/F1944.md) | 2026-12-27 | Rivals held at a limit jump when it widens |
 | [F1943](log/F1943.md) | 2026-12-27 | The garage's scenes of the career |
 | [F1942](log/F1942.md) | 2026-12-27 | A flat tyre grinds down to its rim, and every tyre sounds from its own wheel |
 | [F1941](log/F1941.md) | 2026-12-27 | Phone freezes: not the time markers and not the camera lists; the search moves to the first eleven changes after ea81293fc |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1887](log/F1887.md) | 2026-12-26 | Sky inside the opaque pass on the desktop, OSD MSAA discarded at resolve |
 | [F1886](log/F1886.md) | 2026-12-26 | Issue 102: the road fetches the sun shadow once |
 | [F1885](log/F1885.md) | 2026-12-26 | A stuck game start waited for its own unread output |
-| [F1884](log/F1884.md) | 2026-12-26 | A bumper part leaning on another lies down instead of wandering over the road |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

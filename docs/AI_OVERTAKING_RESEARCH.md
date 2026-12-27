@@ -580,7 +580,8 @@ contact type, AI_AVOID_RECOVERY_RESEARCH.md §3.5):
 The shift goes through 0x77BCB0, which also sets the merge rate to **contactOffsetMergeFactor**
 (cfg +0xBF8, shipped 5.0, built-in 1.0) and the limit types to the track limits (3/4). The next
 tick starts from the common setup again, so the reaction lasts as long as the boxes (0.1 m contactZone)
-overlap.
+overlap. A car whose planned offset stood at a racing limit does not move at that merge rate: its
+offset jumps to the request or the track limit at once (limit flags, AI_DRIVER_RESEARCH.md §3 item 8).
 
 [O] Three recorded Milan races (355,075 samples above 5 m/s, 2.6 % in contact): follow distance 0.5 on
 the touching car in 1,151 of 1,154 samples of types 1 and 2, merge 5.0 in 3,924 of 3,934 samples of
