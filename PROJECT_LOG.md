@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1927](log/F1927.md) | 2026-12-27 | Hits that write rivals off in the original leave the port's wheels almost whole |
 | [F1926](log/F1926.md) | 2026-12-26 | Rivals stuck on tyre heaps follow scripted mistakes |
 | [F1925](log/F1925.md) | 2026-12-27 | The APK's file check races as a phone does |
 | [F1924](log/F1924.md) | 2026-12-27 | Walking spectators and marshals have their own sizes |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1870](log/F1870.md) | 2026-12-26 | The radiator's steam is a faint haze by day, as in the original |
 | [F1869](log/F1869.md) | 2026-12-26 | The career guide's voice: rules, play counts and save (part 1) |
 | [F1868](log/F1868.md) | 2026-12-25 | Career race options first race and test drive |
-| [F1867](log/F1867.md) | 2026-12-26 | Career Le Mans field, rivals and team mate |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
