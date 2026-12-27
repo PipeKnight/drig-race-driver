@@ -461,6 +461,16 @@ and `bind_group_layout_entries`.
 Bind slot zero as one buffer even when other arrays require padding. On upgrade run the
 `grid-app` test `shared_buffer` with `--ignored` on a GPU and check both mapped paths in a race.
 
+### Freed slots of extended materials
+
+`bevy_pbr/src/material_bind_groups.rs`, `get_bindless_index_table`: upstream 0.19.1 compares the
+wrong way round in its binary search. An extended material has two index tables, so freeing one
+never found the table of its base and left the base's data slot and its texture and sampler
+references behind on every change. The fix is upstream's own, by ssbr
+(<https://github.com/bevyengine/bevy/pull/25848>, MIT or Apache-2.0, merged after 0.19.1); only
+the comment is ours. `crates/grid-app/tests/shared_buffer.rs` covers it (GPU, prepush's full
+tier). On upgrade drop the patch once the release contains that pull request.
+
 ### Pre-upscale lighting and cockpit visibility
 
 In `bevy_pbr`, `render/clustered_forward.wgsl` selects light tiles using

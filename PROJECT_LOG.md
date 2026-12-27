@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1932](log/F1932.md) | 2026-12-27 | Glass and lamp materials no longer pile up in memory during a race |
 | [F1931](log/F1931.md) | 2026-12-27 | Phone: Haruna at night shows the freezes in minutes, and a change since 25 December causes them |
 | [F1930](log/F1930.md) | 2026-12-27 | Inventory of cut and unused content (row 138) |
 | [F1929](log/F1929.md) | 2026-12-27 | Camera and sun lists skip hidden objects by whole columns, and replay frames copy only the moved dent nodes |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1875](log/F1875.md) | 2026-12-26 | Issue 102: cheaper tree cards, no light loops without lights |
 | [F1874](log/F1874.md) | 2026-12-26 | Material checks look up a mesh only when one was added |
 | [F1873](log/F1873.md) | 2026-12-26 | Issue 102: one shared sun-shadow fetch on the road costs more in the Mali model |
-| [F1872](log/F1872.md) | 2026-12-26 | Drift boards and the wreck page stand as in the original, with its pause effect behind the results |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
