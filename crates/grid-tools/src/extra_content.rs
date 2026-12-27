@@ -158,7 +158,10 @@ impl State {
             let file = |name: &str| read(&self.root, name).ok();
             grid_formats::database::read(&file("database/schema.bin")?, &file("database/database.bin")?).ok()
         };
-        let Some(mut db) = Some(()).filter(|_| !self.cars.is_empty()).and_then(|_| db()) else { return };
+        if self.cars.is_empty() {
+            return;
+        }
+        let Some(mut db) = db() else { return };
         self.apply(&mut db);
         let mut texts = read(&self.root, "language/language_eng.lng")
             .ok()
@@ -598,7 +601,7 @@ mod tests {
         assert_eq!(price(4), [1, 277000, 167000]);
         assert_eq!((price(5), price(6)), ([0; 3], [0; 3]));
         let new = |name: &str| -> Vec<Vec<Value>> {
-            db.table(name).unwrap().rows.iter().filter(|r| r.iter().any(|v| *v == Value::Int(FIRST_OWN_ID))).cloned().collect()
+            db.table(name).unwrap().rows.iter().filter(|r| r.contains(&Value::Int(FIRST_OWN_ID))).cloned().collect()
         };
         let ints = |v: &[i32]| v.iter().map(|v| Value::Int(*v)).collect::<Vec<_>>();
         // Two of the three peers race discipline 5; one races 6.

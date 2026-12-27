@@ -1670,7 +1670,7 @@ fn tip_size(help: &str, aspect: f32) -> f32 {
 }
 
 /// The size of the overlay's texts on a window of `aspect`, 1 at 16:9.
-fn overlay_scale(aspect: f32) -> f32 {
+pub(crate) fn overlay_scale(aspect: f32) -> f32 {
     (bar_fit(aspect).strip / bar_fit(16. / 9.).strip).min(1.)
 }
 

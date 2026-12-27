@@ -341,7 +341,7 @@ impl GarageCamera {
     }
 
     /// The separate SetCamera receiver does not start/restart a zone event.
-    fn set_screen_camera(&mut self, suffix: &str) -> bool {
+    pub(crate) fn set_screen_camera(&mut self, suffix: &str) -> bool {
         self.queue(
             &format!("zone_{:02}{suffix}", self.zone),
             "subzone",

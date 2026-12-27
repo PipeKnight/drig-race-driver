@@ -1058,6 +1058,8 @@ fn play_seconds(motions: &[Motion], play: Play) -> f32 {
 #[derive(Clone, Debug)]
 struct MaterialDef {
     backdrop: bool,
+    /// Its back faces are not drawn.
+    one_sided: bool,
     /// Of a text: its solid letters hide their own far sides.
     solid: bool,
     values: fe3d::Values,
@@ -1152,7 +1154,7 @@ fn animation_states(a: &osd::Animation) -> Vec<(&str, [Option<Vec3>; 2])> {
 /// animation of fePersistentDatabase keys dozens of components together, and
 /// their merged windows end at other times (the cursor pill would read 0.2 in
 /// both states); the 1.67 s state animations of each component do not.
-fn state_colours<'s>(s: &'s osd::Scene) -> HashMap<&'s str, [Option<Vec3>; 2]> {
+pub(crate) fn state_colours<'s>(s: &'s osd::Scene) -> HashMap<&'s str, [Option<Vec3>; 2]> {
     type Ranked = ((bool, f32), [Option<Vec3>; 2]);
     let mut best: HashMap<&str, Ranked> = HashMap::new();
     for a in &s.animations {
@@ -1496,6 +1498,7 @@ fn layout_items(
             let name = |n: &str| m.texture(n).map(str::to_owned);
             materials.push(MaterialDef {
                 backdrop,
+                one_sided: fe3d::one_sided(m),
                 solid: node.text.is_some(),
                 values,
                 sharp: m.texture("TR1").is_some_and(|t| t.contains("sharp")),
@@ -1546,7 +1549,7 @@ fn layout_items(
 /// the strip's items take these states, the lit pill `activate`]. From the
 /// shortest such animation (the first of equal ones); `None` where none
 /// keys the material.
-fn event_values(s: &osd::Scene, id: &str, base: fe3d::Values) -> [Option<fe3d::Values>; 2] {
+pub(crate) fn event_values(s: &osd::Scene, id: &str, base: fe3d::Values) -> [Option<fe3d::Values>; 2] {
     let mut best: Option<(f32, [Option<fe3d::Values>; 2])> = None;
     for a in &s.animations {
         let channels: Vec<(&str, &osd::Channel)> = a
@@ -2227,7 +2230,7 @@ pub(crate) fn install_loading_boards(
                         values.colour = colour.extend(values.colour.w);
                     }
                     let handle = world.resource_mut::<Assets<Fe3dMaterial>>().add(Fe3dMaterial {
-                        cull_back_faces: false,
+                        cull_back_faces: m.one_sided,
                         solid: m.solid,
                         sort_bias: layer,
                         reflection: reflection.clone(),
@@ -2707,7 +2710,7 @@ fn spawn(
         .iter()
         .map(|m| {
             let authored = Fe3dMaterial {
-                cull_back_faces: false,
+                cull_back_faces: m.one_sided,
                 solid: m.solid,
                 sort_bias: if m.backdrop { f32::NEG_INFINITY } else { 0. },
                 reflection: if m.sharp { sharp.clone() } else { soft.clone() },

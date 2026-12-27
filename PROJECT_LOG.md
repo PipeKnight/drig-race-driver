@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1961](log/F1961.md) | 2026-12-27 | My Team and the rankings stand in the garage as the original's |
 | [F1960](log/F1960.md) | 2026-12-27 | Memory in a long race levels off after ten minutes; names of shadow passes are freed |
 | [F1959](log/F1959.md) | 2026-12-27 | Garage people no longer jump between two clips |
 | [F1958](log/F1958.md) | 2026-12-27 | Rivals reach the San Francisco walls as often as in the original and lose less speed there |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1904](log/F1904.md) | 2026-12-27 | Lamp spans load their targets instead of clearing them |
 | [F1903](log/F1903.md) | 2026-12-26 | Extra damage sounds: parts scrape, tyres burst without the clang |
 | [F1902](log/F1902.md) | 2026-12-26 | Loose pieces search their contacts with a tenth less work |
-| [F1901](log/F1901.md) | 2026-12-26 | RecompLauncher: all four Launcher Support rows |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

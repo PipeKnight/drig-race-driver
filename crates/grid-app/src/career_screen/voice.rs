@@ -254,7 +254,7 @@ mod tests {
         let options = Page::Options(Entry::Offer(0));
         assert_eq!(walk(&s, Some(Page::OfferDetails(0)), options.clone()), ["speech_intro_event_options", "speech_event_options_guidance"]);
         assert!(walk(&s, Some(Page::Aids(Entry::Offer(0))), options).is_empty());
-        let board = |top| Page::Rankings { board: Board::Drivers, top, season_end: false };
+        let board = |top| Page::Rankings { board: Board::Drivers, top, at: top, season_end: false };
         assert_eq!(walk(&s, Some(Page::Team), board(0)), ["speech_intro_driver_leaders", "speech_driver_leaderboard"]);
         assert!(walk(&s, Some(board(0)), board(10)).is_empty());
         let page = |reward| RewardPage { title: String::new(), lines: Vec::new(), reward, on_loading: false };

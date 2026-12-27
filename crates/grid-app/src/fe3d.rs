@@ -504,6 +504,12 @@ pub struct Values {
     pub ramp_limits: Vec4,
 }
 
+/// Whether the front end draws only the front faces of a material: its files
+/// say `TwoSided` per material [D].
+pub(crate) fn one_sided(m: &osd::Material) -> bool {
+    m.floats("TwoSided").and_then(|v| v.first()).is_some_and(|v| *v == 0.)
+}
+
 /// The values of a scene material of a known family.
 pub fn values(m: &osd::Material) -> Option<Values> {
     let family = family(&m.effect)? as f32;

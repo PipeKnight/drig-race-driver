@@ -35,6 +35,7 @@ use std::path::{Path, PathBuf};
 
 mod options;
 mod panel_sound;
+mod status_bar;
 mod voice;
 pub(crate) use options::Rules;
 use options::{Choice, Entry};
@@ -649,6 +650,8 @@ struct Names {
     cars: CarNames,
     /// Venue and layout by route folder.
     routes: BTreeMap<String, String>,
+    /// The flag of each driver's nationality.
+    flags: BTreeMap<i32, String>,
 }
 
 impl Names {
@@ -656,6 +659,7 @@ impl Names {
         let layouts = options::layout_names(db, labels);
         Self {
             cars: car_names(root, labels),
+            flags: driver_flags(db),
             routes: layouts
                 .into_iter()
                 .filter_map(|(id, (venue, layout))| Some((routes.get(&id)?.clone(), format!("{venue}, {layout}"))))
@@ -675,6 +679,14 @@ impl Names {
     fn route(&self, route: &str) -> String {
         self.routes.get(route).map_or_else(|| route_name(route), String::clone)
     }
+}
+
+/// `nationality.file_string` by driver.
+fn driver_flags(db: &grid_formats::database::Database) -> BTreeMap<i32, String> {
+    let (Some(drivers), Some(nations)) = (db.table("driver"), db.table("nationality")) else { return BTreeMap::new() };
+    let nations: BTreeMap<i32, String> =
+        nations.rows().filter_map(|n| Some((n.int("id")?, n.text("file_string")?.to_owned()))).collect();
+    drivers.rows().filter_map(|d| Some((d.int("id")?, nations.get(&d.int("nationality_id")?)?.clone()))).collect()
 }
 
 /// The catalogue with the drivers' names in the player's language.
@@ -2152,7 +2164,8 @@ enum Page {
     /// `eos_team_leaderboard`, My Team's leaderboard buttons): the season
     /// leaderboard from row `top`; after End Of Season (`season_end`)
     /// Continue leads on instead of Back.
-    Rankings { board: Board, top: usize, season_end: bool },
+    /// The first entry on show and the chosen one.
+    Rankings { board: Board, top: usize, at: usize, season_end: bool },
     /// Hire driver (`driver_leaderboard_purchase_driver`, the in-season
     /// Driver Rankings' button4, 0x546ED0): the drivers on show from row
     /// `top` that the button is live for, one row each ([I] the original
@@ -2311,6 +2324,8 @@ struct Screen {
     test_layout: usize,
     /// The player's name on the standings ([`crate::settings::Settings::player_label`]).
     player: String,
+    /// The same on the line over the career pages: the original's own default.
+    player_name: String,
 }
 
 impl Page {
@@ -2370,6 +2385,7 @@ impl Screen {
             rewarded: None,
             test_layout: 0,
             player: "You".into(),
+            player_name: "Player One".into(),
         }
     }
 
@@ -2418,6 +2434,10 @@ impl Screen {
     /// leaves the event in progress).
     fn parent(&self) -> Option<Page> {
         Some(match &self.page {
+            // The season's team rankings lead back to the drivers' [M].
+            Page::Rankings { board: Board::Teams, season_end: true, .. } => {
+                self.rank_page(Board::Drivers, grid_tools::career::leaderboard::PLAYER, true)
+            }
             Page::Home
             | Page::Event
             | Page::Rewards(..)
@@ -2426,7 +2446,7 @@ impl Screen {
             | Page::Rankings { season_end: true, .. }
             | Page::LeMans => return None,
             Page::Rankings { .. } => Page::Team,
-            Page::RankHire(top) => Page::Rankings { board: Board::Drivers, top: *top, season_end: false },
+            Page::RankHire(top) => Page::Rankings { board: Board::Drivers, top: *top, at: *top, season_end: false },
             Page::DriverOffers | Page::Events(Region::LeMans) if self.lemans_pending() => Page::LeMans,
             Page::DriverOffers if self.offers_first() => return None,
             Page::Regions | Page::DriverOffers | Page::Team | Page::Garage => Page::Home,
@@ -2580,7 +2600,157 @@ impl Screen {
         let entries = self.board(board);
         let at = entries.iter().position(|e| e.id == id).unwrap_or(0);
         let top = at.saturating_sub(RANK_FIND_OFFSET).min(entries.len().saturating_sub(RANK_ROWS));
-        Page::Rankings { board, top, season_end }
+        Page::Rankings { board, top, at, season_end }
+    }
+
+    /// Moves the chosen entry of the garage's table by `by`, or to the entry
+    /// `to`, and the list by `scroll` rows; the chosen one stays on show.
+    fn rank_move(&mut self, by: i32, to: Option<usize>, scroll: i32) -> bool {
+        let Page::Rankings { board, top, at, season_end } = self.page else { return false };
+        let len = self.board(board).len();
+        let Some(last) = len.checked_sub(1) else { return false };
+        let slid = top.saturating_add_signed(scroll as isize).min(len.saturating_sub(RANK_ROWS));
+        let at_now = to.unwrap_or(at).saturating_add_signed(by as isize).min(last);
+        let at_now = if scroll == 0 { at_now } else { at_now.clamp(slid, (slid + RANK_ROWS - 1).min(last)) };
+        let top_now = slid.min(at_now).max((at_now + 1).saturating_sub(RANK_ROWS));
+        self.page = Page::Rankings { board, top: top_now, at: at_now, season_end };
+        (top, at) != (top_now, at_now)
+    }
+
+    /// Whom the find button looks for: the player, and once he is chosen the
+    /// team mate (`stringid`, `stringid1` of its hint [D]).
+    fn rank_find(&self) -> Option<(i32, String)> {
+        use grid_tools::career::leaderboard::PLAYER;
+        let Page::Rankings { board, at, .. } = self.page else { return None };
+        let entries = self.board(board);
+        let mate = self.career.team_mate.as_ref().map(|t| t.driver_id)
+            .filter(|id| board == Board::Drivers && entries.iter().any(|e| e.id == *id));
+        let (key, fallback, id) = match (board, mate) {
+            (Board::Teams, _) => ("team_leaderboard_goto_player", "Find my team", PLAYER),
+            (_, Some(mate)) if entries.get(at).is_some_and(|e| e.id == PLAYER) => {
+                ("driver_leaderboard_goto_team_mate", "Find my team mate", mate)
+            }
+            _ => ("driver_leaderboard_goto_player", "Find me", PLAYER),
+        };
+        entries.iter().any(|e| e.id == id).then(|| (id, self.text(key, fallback)))
+    }
+
+    /// The chosen driver, where the hire button is live.
+    fn rank_hireable(&self) -> Option<i32> {
+        use grid_tools::career::LeaderboardHire;
+        let Page::Rankings { board: Board::Drivers, at, season_end: false, .. } = self.page else { return None };
+        let id = self.board(Board::Drivers).get(at)?.id;
+        (self.career.leaderboard_hire(&self.cat, id) != LeaderboardHire::Unavailable).then_some(id)
+    }
+
+    /// The garage's table of the open Rankings page.
+    fn rank_table(&self) -> Option<crate::garage_menu::rankings::Table> {
+        use crate::garage_menu::rankings::{Kind, Row, Table};
+        use grid_tools::career::leaderboard::PLAYER;
+        let Page::Rankings { board, top, at, season_end } = self.page else { return None };
+        let entries = self.board(board);
+        let events = self.career.season.len();
+        let own_team = || {
+            if self.career.team_name.is_empty() { self.default_team_name() } else { self.career.team_name.clone() }
+        };
+        let place = self.text("driver_leaderboard_table_position", "Pos");
+        let team = self.text("driver_leaderboard_table_team", "Team");
+        let row = |e: &grid_tools::career::leaderboard::Entry| match board {
+            Board::Drivers => Row {
+                position: (e.rank + 1).to_string(),
+                name: match self.cat.drivers.get(&e.id) {
+                    _ if e.id == PLAYER => self.player_name.clone(),
+                    Some(d) => format!("{} {}", d.first_name, d.surname),
+                    None => String::new(),
+                },
+                team: match self.cat.drivers.get(&e.id) {
+                    _ if e.id == PLAYER => own_team(),
+                    Some(d) => team_name(&self.cat, d.team_id, &self.labels),
+                    None => String::new(),
+                },
+                value: thousands(i64::from(e.value)),
+                // [M] The player without a nationality has the Earth.
+                flag: Some(self.names.flags.get(&e.id).cloned().unwrap_or_else(|| "f_earth".into())),
+                change: Some(e.change),
+            },
+            // [M] No places before the first event, and no mark of a change.
+            Board::Teams => Row {
+                position: if events == 0 { "-".into() } else { (e.rank + 1).to_string() },
+                name: if e.id == PLAYER { own_team() } else { team_name(&self.cat, e.id, &self.labels) },
+                value: self.cat.money(i64::from(e.value)),
+                ..Row::default()
+            },
+        };
+        Some(Table {
+            kind: match board {
+                Board::Drivers => Kind::Drivers,
+                Board::Teams => Kind::Teams,
+            },
+            title: self.title(),
+            caption: match board {
+                Board::Drivers => self.text("driver_leaderboard_table_title2", "All Time Standings"),
+                Board::Teams if season_end => self.text("table_title_end_of_season", "End of Season"),
+                Board::Teams => self.after_events(),
+            },
+            headings: match board {
+                Board::Drivers => Row {
+                    position: place,
+                    name: self.text("driver_leaderboard_table_name", "Driver"),
+                    team,
+                    value: self.text("driver_leaderboard_table_reputation", "Reputation"),
+                    ..Row::default()
+                },
+                Board::Teams => Row {
+                    position: place,
+                    name: team,
+                    value: self.text("team_leaderboard_table_earnings", "Earnings"),
+                    ..Row::default()
+                },
+            },
+            rows: entries.iter().skip(top).take(RANK_ROWS).map(row).collect(),
+            top,
+            total: entries.len(),
+            chosen: at.saturating_sub(top),
+        })
+    }
+
+    /// The page the garage shows with the original's own glyph.
+    fn glyph_page(&self) -> Option<crate::garage_menu::pages::View> {
+        let end = match self.page {
+            Page::SeasonEnd => true,
+            Page::SeasonStart => false,
+            _ => return None,
+        };
+        let mut texts = std::collections::HashMap::from([("wreath/season".to_owned(), format!("{:02}", self.career.season_number))]);
+        if end {
+            let t = self.career.season_totals();
+            texts.insert("title".into(), self.text("season_end_info_title", "End Of Season"));
+            for (item, key, fallback, value) in [
+                ("stat_1", "eos_event_wins_header", "Event Wins:", t.event_wins.to_string()),
+                ("stat_2", "eos_money_won_header", "Money Won:", self.cat.money(t.money)),
+                ("stat_3", "eos_rep_earned_header", "Reputation Earned:", thousands(t.reputation)),
+            ] {
+                texts.insert(format!("{item}/header"), self.text(key, fallback));
+                texts.insert(format!("{item}/content"), value);
+            }
+        } else {
+            texts.insert("title".into(), self.text("season_start_info_title", "Start Of Season"));
+        }
+        Some(crate::garage_menu::pages::View {
+            glyph: crate::garage_menu::pages::SEASON,
+            page: u8::from(end),
+            texts,
+            hidden: Vec::new(),
+        })
+    }
+
+    /// `After N Events`, the season's.
+    fn after_events(&self) -> String {
+        let events = self.career.season.len();
+        let plural = if events == 1 { ("event_non_plural", "Event") } else { ("event_plural", "Events") };
+        self.text("driver_leaderboard_table_title1", "After [EVENT_COUNT] [EVENT_PLURAL]")
+            .replace("[EVENT_COUNT]", &events.to_string())
+            .replace("[EVENT_PLURAL]", &self.text(plural.0, plural.1))
     }
 
     /// Hire driver on a Driver Rankings row (0x546ED0 input) [V]: the
@@ -2912,6 +3082,43 @@ impl Screen {
         }
     }
 
+    /// The garage's 3D words stand for this page: GRID World, and My Team
+    /// once there is one.
+    fn garage_words(&self) -> bool {
+        match self.page {
+            Page::Home => true,
+            Page::Team => self.career.team_founded,
+            _ => false,
+        }
+    }
+
+    /// Whether the garage is seen through the pages' own camera: the
+    /// original's words stand before the zone's camera, its tables and value
+    /// pages before `zone_NN_sub` (`persistentdatacommon.xml`, `camera` [D]).
+    /// `None` leaves it as it is (a question over a page).
+    fn turns(&self, zone: u8, options: bool) -> Option<bool> {
+        match zone {
+            OPTIONS_ZONE => Some(options),
+            2 if self.page.popup() => None,
+            2 => Some(!self.garage_words() && !matches!(self.page, Page::TeamName(_))),
+            _ => Some(false),
+        }
+    }
+
+    /// What a button of My Team opens (`team_management` [D]).
+    fn team_action(&self, link: &str) -> Option<Action> {
+        let me = grid_tools::career::leaderboard::PLAYER;
+        Some(Action::Go(match link {
+            "team_name" => Page::TeamName(self.career.team_name.clone()),
+            "team_branding" => Page::Livery(self.livery_draft()?),
+            "team_mates" => Page::TeamMate,
+            "sponsors" => Page::Sponsors,
+            "tleaderboard" => self.rank_page(Board::Teams, me, false),
+            "dleaderboard" => self.rank_page(Board::Drivers, me, false),
+            _ => return None,
+        }))
+    }
+
     fn home_action(&self, link: &str) -> Option<Action> {
         let pending = self.lemans_pending();
         Some(Action::Go(match link {
@@ -3210,7 +3417,7 @@ impl Screen {
                 let p = self.rank_page(Board::Drivers, grid_tools::career::leaderboard::PLAYER, true);
                 return vec![("Continue".into(), Action::Go(p))];
             }
-            Page::Rankings { board, top, season_end } => {
+            Page::Rankings { board, top, season_end, .. } => {
                 use grid_tools::career::leaderboard::PLAYER;
                 let (board, top, season_end) = (*board, *top, *season_end);
                 if season_end {
@@ -3239,11 +3446,11 @@ impl Screen {
                 let len = self.board(board).len();
                 if top > 0 {
                     let top = top.saturating_sub(RANK_ROWS);
-                    rows.push(("Previous".into(), Action::Go(Page::Rankings { board, top, season_end })));
+                    rows.push(("Previous".into(), Action::Go(Page::Rankings { board, top, at: top, season_end })));
                 }
                 if top + RANK_ROWS < len {
                     let top = (top + RANK_ROWS).min(len.saturating_sub(RANK_ROWS));
-                    rows.push(("Next".into(), Action::Go(Page::Rankings { board, top, season_end })));
+                    rows.push(("Next".into(), Action::Go(Page::Rankings { board, top, at: top, season_end })));
                 }
                 if season_end {
                     return rows;
@@ -3636,20 +3843,8 @@ impl Screen {
     fn info(&self) -> Vec<String> {
         let mut lines = match &self.page {
             Page::Home => status_lines(&self.cat, &self.career),
-            // Pages that spend nothing need the room for their own text.
-            Page::Event
-            | Page::Rankings { .. }
-            | Page::SeasonEnd
-            | Page::SeasonStart
-            | Page::TeamName(_)
-            | Page::Livery(_) => Vec::new(),
-            Page::Options(_) | Page::Aids(_) | Page::TestTrack(_) => Vec::new(),
-            page if page.popup() => Vec::new(),
-            _ => vec![format!(
-                "{}: {}",
-                self.text("bank_rewards_screen_title", "Bank Account"),
-                self.cat.money(self.career.money)
-            )],
+            // The money stands on the line over the page (`status_bar`).
+            _ => Vec::new(),
         };
         match &self.page {
             Page::Home => {
@@ -3767,12 +3962,7 @@ impl Screen {
                 if entries.is_empty() {
                     lines.push("The rankings start when your team is founded.".into());
                 }
-                let events = self.career.season.len();
-                let plural = if events == 1 { ("event_non_plural", "Event") } else { ("event_plural", "Events") };
-                let after = self
-                    .text("driver_leaderboard_table_title1", "After [EVENT_COUNT] [EVENT_PLURAL]")
-                    .replace("[EVENT_COUNT]", &events.to_string())
-                    .replace("[EVENT_PLURAL]", &self.text(plural.0, plural.1));
+                let after = self.after_events();
                 lines.push(match board {
                     Board::Drivers => format!(
                         "{} - {}",
@@ -4833,6 +5023,7 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     screen.test_layouts = options::test_layouts(&db, &labels);
     screen.names = Names::load(&root, &db, &routes, &labels);
     screen.player = profile.player_label().to_owned();
+    screen.player_name = profile.player_name.clone().unwrap_or_else(|| screen.text("default_player_name", "Player One"));
     screen.extra_liveries = mod_liveries(&screen.cat, &root);
     screen.collect()?;
     screen.page = screen.landing(screen.page.clone());
@@ -4969,6 +5160,7 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     crate::pause_menu::install_menu_options(&mut app, options_list);
     app.configure_sets(Update, crate::front_end::OptionsMenu.after(update));
     crate::menu_panel::install(&mut app, Owner::Page);
+    status_bar::install(&mut app, &root);
     app.insert_resource(screen)
         .insert_resource(Lookup { routes, root })
         .insert_resource(labels)
@@ -5143,6 +5335,7 @@ fn update(
     mut garage: Option<ResMut<crate::garage_menu::Menu>>,
     updates: Option<Res<crate::update::Config>>,
     mut options: Option<ResMut<crate::front_end::FrontEnd>>,
+    mut rankings: Option<ResMut<crate::garage_menu::rankings::Rankings>>,
 ) {
     let mut pointed = pointer.read(Owner::Page);
     // In-app update (docs/UPDATES.md), as on Race Day: the health report of
@@ -5270,7 +5463,7 @@ fn update(
     } else {
         keys.clear();
     }
-    let garage_home = garage.is_some() && screen.page == Page::Home;
+    let garage_words = garage.is_some() && screen.garage_words();
     let main_menu = nav.back || nav.pause
         || nav.select && screen.page != Page::Home && screen.actions().get(pointed.line.unwrap_or(screen.cursor)).is_some_and(|r| r.1 == Action::Quit);
     if garage.is_some() && screen.on_front() && main_menu {
@@ -5286,9 +5479,44 @@ fn update(
         sounds(&mut screen.sounds, &nav, Some(&Action::Quit), false, false, false, sink.as_deref());
         return;
     }
-    let garage_moved = garage.as_deref_mut().filter(|_| garage_home)
-        .is_some_and(|menu| menu.step(2, nav.up, nav.down));
-    let rows = if garage_home { Vec::new() } else { screen.actions() };
+    let garage_moved = garage.as_deref_mut().filter(|_| garage_words).is_some_and(|menu| {
+        let mut moved = menu.step(2, nav.up, nav.down);
+        if nav == Nav::default()
+            && let Some((_, hit)) = main_clicks.iter().find(|(state, _)| **state == Interaction::Pressed)
+            && let Some(activate) = menu.press_main(hit.0)
+        {
+            nav.select = activate;
+            moved = !activate;
+        }
+        moved
+    });
+    // The garage's table of a Rankings page: the keys move the chosen entry.
+    let table = rankings.as_deref_mut().filter(|_| matches!(screen.page, Page::Rankings { .. }));
+    let in_table = table.is_some();
+    let mut table_moved = false;
+    if let Some(table) = table {
+        let (pressed, scroll) = table.pointed();
+        let on = |way: bool| i32::from(way);
+        // Left and right turn a whole table (AUTHORED).
+        let by = on(nav.down) - on(nav.up) + (on(nav.right) - on(nav.left)) * RANK_ROWS as i32;
+        let to = match screen.page {
+            Page::Rankings { top, .. } => pressed.map(|row| top + row),
+            _ => None,
+        };
+        table_moved = screen.rank_move(by, to, scroll);
+        if nav.button3 && let Some((id, _)) = screen.rank_find()
+            && let Page::Rankings { board, season_end, .. } = screen.page
+        {
+            let found = screen.rank_page(board, id, season_end);
+            table_moved |= found != screen.page;
+            screen.page = found;
+        }
+        if table_moved {
+            screen.message.clear();
+        }
+        screen.cursor = 0;
+    }
+    let rows = if garage_words || in_table { Vec::new() } else { screen.actions() };
     let n = rows.len().max(1);
     let mut chosen = None;
     let cursor_before = screen.cursor;
@@ -5330,11 +5558,21 @@ fn update(
         screen.undo_aids();
     }
     if nav.select {
-        chosen = if garage_home {
-            garage.as_deref().and_then(|menu| menu.selected_link(2)).and_then(|link| screen.home_action(link))
+        chosen = if garage_words {
+            garage.as_deref().and_then(|menu| menu.selected_link(2)).and_then(|link| match screen.page {
+                Page::Team => screen.team_action(link),
+                _ => screen.home_action(link),
+            })
+        } else if in_table {
+            // After a season Continue leads on; else a row opens nothing.
+            matches!(screen.page, Page::Rankings { season_end: true, .. })
+                .then(|| screen.actions().into_iter().next()).flatten().map(|r| r.1)
         } else {
             rows.get(screen.cursor).map(|r| r.1.clone())
         };
+    }
+    if nav.button4 && in_table {
+        chosen = screen.rank_hireable().map(Action::RankHire);
     }
     if nav.back || nav.pause {
         chosen = Some(match (&screen.page, screen.parent()) {
@@ -5356,7 +5594,7 @@ fn update(
         }
     }
     let Some(action) = chosen else {
-        let moved = garage_moved || screen.cursor != cursor_before;
+        let moved = garage_moved || table_moved || screen.cursor != cursor_before;
         if let Some(changed) = side {
             screen.sounds.extend(crate::hud_sound::menu_cue(&nav, false, false, changed, true));
         }
@@ -5963,12 +6201,42 @@ fn livery_carousel(
 #[allow(clippy::type_complexity)]
 fn present_garage(
     screen: Res<Screen>,
-    camera: Option<Res<crate::garage_world::GarageCamera>>,
+    camera: Option<ResMut<crate::garage_world::GarageCamera>>,
     menu: Option<ResMut<crate::garage_menu::Menu>>,
+    rankings: Option<ResMut<crate::garage_menu::rankings::Rankings>>,
+    pages: Option<ResMut<crate::garage_menu::pages::Pages>>,
+    options: Option<Res<crate::front_end::FrontEnd>>,
+    mut turned: Local<(u8, bool)>,
 ) {
-    let (Some(camera), Some(mut menu)) = (camera, menu) else { return };
+    let (Some(mut camera), Some(mut menu)) = (camera, menu) else { return };
+    // A move to another zone leaves the pages' camera by itself.
+    // So does a scene: it has its own camera and ends at the zone's.
+    let scene = screen.behind_scene(Some(&camera));
+    if scene || turned.0 != camera.zone() {
+        *turned = (camera.zone(), false);
+    }
+    if !scene
+        && let Some(sub) = screen.turns(camera.zone(), options.is_some_and(|o| o.busy()))
+        && sub != turned.1
+        && camera.set_screen_camera(if sub { "_sub" } else { "" })
+    {
+        turned.1 = sub;
+    }
     let in_main = matches!(camera.zone(), 1 | OPTIONS_ZONE);
-    menu.visible = !screen.behind_scene(Some(&camera)) && (in_main || screen.page == Page::Home);
+    menu.visible = !scene && (in_main || screen.garage_words());
+    if let Some(mut rankings) = rankings {
+        rankings.show(screen.rank_table().filter(|_| !in_main && !scene));
+    }
+    if let Some(mut pages) = pages {
+        pages.show(screen.glyph_page().filter(|_| !in_main && !scene));
+    }
+    // A page over My Team leaves its words, so that they come back at the
+    // button that opened it.
+    match screen.page {
+        Page::Team if !in_main => menu.show(Some(crate::garage_menu::TEAM)),
+        Page::Home if camera.zone() == 2 => menu.show(None),
+        _ => {}
+    }
     menu.asleep = screen.page.popup();
 }
 
@@ -5977,22 +6245,50 @@ fn present(
     screen: Res<Screen>,
     camera: Option<Res<crate::garage_world::GarageCamera>>,
     menu: Option<Res<crate::garage_menu::Menu>>,
+    (rankings, pages): (
+        Option<Res<crate::garage_menu::rankings::Rankings>>,
+        Option<Res<crate::garage_menu::pages::Pages>>,
+    ),
     actions: Option<Res<crate::input::Actions>>,
     mut painter: Painter,
 ) {
     let main = camera.as_ref().is_some_and(|c| c.zone() == 1);
     let options = camera.as_ref().is_some_and(|c| c.zone() == OPTIONS_ZONE);
-    let words = camera.is_some() && menu.is_some_and(|m| m.visible) && !screen.page.saved_event_prompt();
+    let table = rankings.is_some() && !main && !options && matches!(screen.page, Page::Rankings { .. });
+    let glyphs = pages.is_some() && !main && !options && matches!(screen.page, Page::SeasonEnd | Page::SeasonStart);
+    let words = table || glyphs || camera.is_some() && menu.is_some_and(|m| m.visible) && !screen.page.saved_event_prompt();
     let device = actions.map(|a| a.menu_device()).unwrap_or_default();
     // Under the garage's words: the button hints, and in the main menu what a
     // choice answered, or a found update, which is installed from Race Day
     // (its update row).
     let foot = || {
         let update = || crate::update::row().map(|row| format!("Race Day: {row}"));
-        let note = Some(screen.message.clone()).filter(|m| !m.is_empty()).or_else(|| update().filter(|_| main)).filter(|_| main || options);
+        let note = Some(screen.message.clone()).filter(|m| !m.is_empty()).or_else(|| update().filter(|_| main)).filter(|_| main || options || table);
         let mut prompts = vec![Prompt::new(Key::Select, screen.text("default_buttontext_select", "Select"))];
         if !main {
-            prompts.push(Prompt::new(Key::Back, screen.text("default_buttontext_back", "Back")));
+            let (key, fallback) = match screen.page {
+                Page::Home if !options => ("career_menu_buttontext_back", "Main Menu"),
+                _ => ("default_buttontext_back", "Back"),
+            };
+            prompts.push(Prompt::new(Key::Back, screen.text(key, fallback)));
+        }
+        if glyphs {
+            prompts.truncate(1);
+            prompts[0].text = screen.text("default_buttontext_continue", "Continue");
+        }
+        if table {
+            // As the original's own screens: Back, find, hire; after a
+            // season Continue first, and Back only on the teams'.
+            if matches!(screen.page, Page::Rankings { season_end: true, .. }) {
+                prompts[0].text = screen.text("default_buttontext_continue", "Continue");
+                prompts.truncate(1 + usize::from(screen.goes_back()));
+            } else {
+                prompts.remove(0);
+            }
+            prompts.extend(screen.rank_find().map(|(_, label)| Prompt::new(Key::Button3, label)));
+            prompts.extend(screen.rank_hireable().map(|_| {
+                Prompt::new(Key::Button4, screen.text("driver_leaderboard_purchase_driver", "Hire driver"))
+            }));
         }
         Sheet { body: note.unwrap_or_default(), prompts, foot: true, ..Sheet::default() }
     };
@@ -6392,7 +6688,7 @@ speech_wrecked_races = 0
         assert_eq!(thousands(-1234567), "-1,234,567");
     }
 
-    fn catalogue() -> (Catalogue, BTreeMap<i32, String>, PathBuf) {
+    pub(super) fn catalogue() -> (Catalogue, BTreeMap<i32, String>, PathBuf) {
         let root = PathBuf::from(std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required"));
         let schema = grid_formats::game_fs::read(root.join("database/schema.bin")).unwrap();
         let data = grid_formats::game_fs::read(root.join("database/database.bin")).unwrap();
@@ -7191,7 +7487,13 @@ speech_wrecked_races = 0
         else {
             panic!("{:?}", s.actions())
         };
+        s.page = Page::SeasonEnd;
+        let end = s.glyph_page().unwrap();
+        assert_eq!(end.texts["stat_2/content"], s.cat.money(s.career.season_totals().money));
+        assert_eq!((end.texts.len(), end.texts["title"].as_str()), (8, "End Of Season"));
         s.page = teams;
+        assert_eq!(s.rank_table().unwrap().caption, "End of Season");
+        assert!(matches!(s.parent(), Some(Page::Rankings { board: Board::Drivers, season_end: true, .. })));
         assert!(s.info().iter().any(|l| l.starts_with("> ") || l.starts_with('>')));
         assert_eq!(s.actions()[0].1, Action::EndSeason);
         assert!(s.actions().iter().all(|(label, _)| label != "Back"));
@@ -7201,6 +7503,26 @@ speech_wrecked_races = 0
         assert!(rows.iter().any(|(_, a)| matches!(a, Action::Go(Page::Rankings { board: Board::Teams, season_end: false, .. }))));
         s.page = s.rank_page(Board::Drivers, grid_tools::career::leaderboard::PLAYER, false);
         assert_eq!(s.parent(), Some(Page::Team));
+        assert_eq!((s.turns(2, false), s.turns(1, false), s.turns(OPTIONS_ZONE, true)), (Some(true), Some(false), Some(true)));
+        // The garage's table: the player is chosen and on show; the keys and
+        // the list's own movement keep the chosen entry on it.
+        let table = s.rank_table().unwrap();
+        assert_eq!((table.rows.len(), table.total), (RANK_ROWS, s.career.leaderboards.drivers.len()));
+        assert_eq!(table.rows[table.chosen].name, "Player One");
+        assert_eq!(table.rows[table.chosen].flag.as_deref(), Some("f_earth"));
+        let start = s.page.clone();
+        assert!(s.rank_move(-100_000, None, 0));
+        assert!(matches!(s.page, Page::Rankings { top: 0, at: 0, .. }), "{:?}", s.page);
+        assert!(!s.rank_move(-1, None, 0));
+        assert!(s.rank_move(RANK_ROWS as i32, None, 0));
+        assert!(matches!(s.page, Page::Rankings { top: 1, at: 12, .. }), "{:?}", s.page);
+        assert!(s.rank_move(0, None, 20));
+        assert!(matches!(s.page, Page::Rankings { top: 21, at: 21, .. }), "{:?}", s.page);
+        assert!(s.rank_move(0, Some(25), 0));
+        assert!(matches!(s.page, Page::Rankings { top: 21, at: 25, .. }), "{:?}", s.page);
+        let (me, _) = s.rank_find().unwrap();
+        s.page = s.rank_page(Board::Drivers, me, false);
+        assert_eq!(s.page, start);
         let next = s.actions().into_iter().find(|(l, _)| l == "Next" || l == "Previous");
         assert!(next.is_some(), "{:?}", s.actions());
         // Hire driver: on the in-season driver board once a team mate can be

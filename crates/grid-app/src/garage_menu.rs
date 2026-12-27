@@ -14,13 +14,20 @@ use crate::{
 #[path = "garage_menu_preview.rs"]
 mod preview;
 use preview::PreviewPiece;
+#[path = "garage_menu_rankings.rs"]
+pub(crate) mod rankings;
+#[path = "garage_menu_pages.rs"]
+pub(crate) mod pages;
 
 /// The first screen of a zone is the one its camera shows unless a page is
 /// asked for ([`Menu::open`]): the main menu's Options and its Driving page,
 /// with and without a force feedback device, stand in `g_zone_options` [D].
-const MENUS: [(u8, &str); 5] =
-    [(1, "g_main"), (2, "career_menu"), (OPTIONS_ZONE, OPTIONS), (OPTIONS_ZONE, DRIVING), (OPTIONS_ZONE, DRIVING_FEEDBACK)];
+const MENUS: [(u8, &str); 6] =
+    [(1, "g_main"), (2, CAREER), (2, TEAM), (OPTIONS_ZONE, OPTIONS), (OPTIONS_ZONE, DRIVING), (OPTIONS_ZONE, DRIVING_FEEDBACK)];
 pub(crate) const OPTIONS_ZONE: u8 = 4;
+const CAREER: &str = "career_menu";
+/// My Team, the second screen of GRID World's zone.
+pub(crate) const TEAM: &str = "team_management";
 const OPTIONS: &str = "optionsmain";
 pub(crate) const DRIVING: &str = "optionsdriving_standard";
 pub(crate) const DRIVING_FEEDBACK: &str = "optionsdriving_ffb";
@@ -81,6 +88,9 @@ fn definition(states: &binxml::Document<'_>, id: &str) -> MenuResult<Definition>
         .to_owned();
     let mut buttons = HashMap::new();
     let mut labels = HashMap::new();
+    // An item stands on the part of the glyph with its name, or on the one it
+    // names itself (`Item [id=teammate glyph=button_3]`).
+    let mut parts = HashMap::new();
     let mut order = None;
     for (index, item) in states
         .elements
@@ -94,6 +104,8 @@ fn definition(states: &binxml::Document<'_>, id: &str) -> MenuResult<Definition>
         let Some(name) = attr(item, "id").filter(|_| item.name == "Item") else {
             continue;
         };
+        let part = attr(item, "glyph").unwrap_or(name);
+        parts.insert(name, part);
         for binding in states.elements.iter().filter(|e| e.parent == Some(index)) {
             match binding.name {
                 "IBSelectableSimple" => {
@@ -105,7 +117,7 @@ fn definition(states: &binxml::Document<'_>, id: &str) -> MenuResult<Definition>
                     if let Some(label) = attr(binding, "string") {
                         labels.insert(
                             (
-                                name.to_owned(),
+                                part.to_owned(),
                                 attr(binding, "text_glyph").unwrap_or(name).to_owned(),
                             ),
                             label.to_owned(),
@@ -121,7 +133,7 @@ fn definition(states: &binxml::Document<'_>, id: &str) -> MenuResult<Definition>
         .split_whitespace()
         .filter_map(|item| {
             buttons.get(item).map(|&link| Button {
-                item: item.to_owned(),
+                item: parts[item].to_owned(),
                 link: link.to_owned(),
             })
         })
@@ -502,6 +514,23 @@ struct Prepared {
     motions: Vec<GlyphFocus>,
     fonts: HashMap<String, osd_scene::Font>,
     pictures: preview::Pictures,
+    rankings: Option<rankings::Art>,
+    pages: Option<pages::Art>,
+}
+
+/// Reads `font` of the front end into `fonts`, once.
+fn load_font(path: &Path, fonts: &mut HashMap<String, osd_scene::Font>, font: &str) -> MenuResult<()> {
+    if fonts.contains_key(font) {
+        return Ok(());
+    }
+    let file = ["PSSG", "pssg"]
+        .iter()
+        .map(|ext| path.join(format!("frontend/fonts/{font}.{ext}")))
+        .find(|p| game_fs::is_file(p))
+        .ok_or_else(|| format!("missing font {font}"))?;
+    let bytes = game_fs::read(file)?;
+    fonts.insert(font.to_owned(), osd_scene::font(osd::read_font(&pssg::read_tree(&bytes)?)?));
+    Ok(())
 }
 
 fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> MenuResult<Prepared> {
@@ -662,16 +691,7 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
                     materials.len() - 1
                 });
             let mesh = if let Some(layout) = &node.text {
-                if !fonts.contains_key(&layout.font) {
-                    let font_path = ["PSSG", "pssg"]
-                        .iter()
-                        .map(|ext| path.join(format!("frontend/fonts/{}.{ext}", layout.font)))
-                        .find(|p| game_fs::is_file(p))
-                        .ok_or_else(|| format!("missing font {}", layout.font))?;
-                    let bytes = game_fs::read(font_path)?;
-                    let tree = pssg::read_tree(&bytes)?;
-                    fonts.insert(layout.font.clone(), osd_scene::font(osd::read_font(&tree)?));
-                }
+                load_font(path, &mut fonts, &layout.font)?;
                 let text = osd_scene::text_mesh(
                     &fonts[&layout.font],
                     match preview {
@@ -765,11 +785,24 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
     }
     let bundle_bytes = read(BUNDLE)?;
     let bundle = pssg::read_tree(&bundle_bytes)?;
+    // Without the table the text page stands for the rankings.
+    let rankings = (!race_day)
+        .then(|| rankings::read(path, &source, &persistent, &persistent_tree, (room, room_name), (common.as_str(), params.as_str()), &mut fonts))
+        .and_then(|art| art.inspect_err(|error| warn!("No rankings table: {error}")).ok());
+    let pages = (!race_day)
+        .then(|| {
+            let scenes = [(&source, &source_tree), (&persistent, &persistent_tree)];
+            pages::read(path, scenes, (room, room_name), (common.as_str(), params.as_str()), &mut fonts)
+        })
+        .and_then(|art| art.inspect_err(|error| warn!("No glyph pages: {error}")).ok());
     let texture_names: Vec<_> = materials
         .iter()
+        .chain(rankings.iter().flat_map(|r| &r.materials))
+        .chain(pages.iter().flat_map(|p| &p.materials))
         .flat_map(|m| ["TDirt1", "TPattern", "TDiffuseMap"].map(|slot| m.texture(slot)))
         .flatten()
         .map(str::as_bytes)
+        .chain(rankings.iter().flat_map(|_| rankings::flags(&bundle)))
         .collect();
     let mut images = HashMap::new();
     for tex in texture::read_named(&bundle, &texture_names)? {
@@ -808,6 +841,8 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
         } else {
             preview::Pictures::default()
         },
+        rankings,
+        pages,
     })
 }
 
@@ -831,7 +866,7 @@ struct Label {
 
 /// Screens whose words take clicks.
 fn pressable(id: &str) -> bool {
-    matches!(id, "g_main" | OPTIONS | DRIVING | DRIVING_FEEDBACK)
+    matches!(id, "g_main" | CAREER | TEAM | OPTIONS | DRIVING | DRIVING_FEEDBACK)
 }
 
 /// Invisible Bevy UI button placed over the animated garage row.
@@ -915,6 +950,13 @@ impl Menu {
         }
     }
 
+    /// Shows `page` from now on; nothing changes when it is open already.
+    pub(crate) fn show(&mut self, page: Option<&'static str>) {
+        if self.requested_page != page {
+            self.open(page, page.is_none());
+        }
+    }
+
     /// A page of its zone is open that is not the zone's first screen.
     pub(crate) fn deeper(&self) -> bool {
         self.requested_page.is_some()
@@ -977,6 +1019,8 @@ pub(crate) fn install(
         motions,
         fonts,
         pictures,
+        rankings,
+        pages,
     } = prepare(root, room, &Labels::load(root), race_day)?;
     fe3d::plugin(app);
     let world = app.world_mut();
@@ -1095,6 +1139,12 @@ pub(crate) fn install(
             .before(bevy::asset::AssetEventSystems),
     );
     crate::text_layers::install(app);
+    if let Some(art) = rankings {
+        rankings::install(app, art, &textures, &reflection);
+    }
+    if let Some(art) = pages {
+        pages::install(app, art, &textures, &reflection);
+    }
     if race_day {
         app.insert_resource(preview_bank)
             .add_systems(Update, preview::update.after(GarageCameraUpdate));
@@ -1519,10 +1569,15 @@ mod tests {
         let labels = Labels::load(&install);
         for room in 1..=3 {
             let prepared = prepare(&install, &format!("garage_{room:02}"), &labels, false).unwrap();
-            let [main, career, options, driving, feedback] = prepared.screens.as_slice() else {
-                panic!("five screens")
+            let [main, career, team, options, driving, feedback] = prepared.screens.as_slice() else {
+                panic!("six screens")
             };
             let links = |s: &Screen| s.buttons.iter().map(|b| b.link.clone()).collect::<Vec<_>>();
+            assert!(prepared.rankings.is_some());
+            let depth = prepared.rankings.as_ref().and_then(rankings::Art::plate_depth);
+            assert!(depth.is_some_and(|z| z.abs() < 0.2), "the rows rest on their default frame: {depth:?}");
+            assert!(prepared.pages.is_some());
+            assert_eq!(links(team), ["team_name", "team_branding", "team_mates", "sponsors", "tleaderboard", "dleaderboard"]);
             assert_eq!(links(options), ["manageprofile", "driving", "osd", "graphicspc", "sound", PC_SETTINGS]);
             assert_eq!(links(driving), ["driveraids", "controllersetup"]);
             assert_eq!(links(feedback), ["driveraids", "controllersetup", "ffb", "advsetup"]);
@@ -1553,7 +1608,7 @@ mod tests {
                     "view_vehicles"
                 ]
             );
-            for screen in [main, career, options, driving, feedback] {
+            for screen in [main, career, team, options, driving, feedback] {
                 assert!(screen.mount.is_finite());
                 assert!((screen.mount.x_axis.length() - 0.03).abs() < 0.0001);
                 assert!(screen.texts.iter().any(|text| text.button.is_none()));
