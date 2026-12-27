@@ -606,6 +606,7 @@ impl Catalog {
                     "legal_touge" => Kind::ProTouge,
                     "Demolition_D" => Kind::Demolition,
                     "Le_Mans" => Kind::LeMans,
+                    name if grid_tools::extra_content::is_extra_series(name) => Kind::Series,
                     // Any other free-race discipline is not offered
                     // (docs/EVENT_MENU.md).
                     _ => continue,

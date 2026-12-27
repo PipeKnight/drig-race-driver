@@ -11,7 +11,9 @@
 //!   a Race Day discipline.
 //!
 //! No car is named here: the rules read the database only. Prices and places
-//! are AUTHORED, because the original holds none for these cars.
+//! are AUTHORED, because the original holds none for these cars. A pack may also
+//! hold cars without any database row (the V8 pack); their rows are data of our
+//! own, `data/extra_rows.tsv`, used only when the player has the cars.
 use grid_formats::database::{Database, Table, Value};
 use grid_formats::{ai, audio_car_setup, audio_dictionary, binxml, game_fs, language::Language, xml_document};
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,6 +29,12 @@ const MERGED: [&str; 11] = [
     "country", "free_race_restrictions", "free_race_track_pool", "manufacturer", "track", "track_model",
     "vehicle", "vehicle_interior", "vehicle_livery", "vehicle_model", "world_record",
 ];
+/// Rows of our own for pack cars that have none (its header explains the form).
+const OWN_ROWS: &str = include_str!("../data/extra_rows.tsv");
+/// First id of a track pool that [`OWN_ROWS`] copies; its rows refer to it.
+const FIRST_OWN_POOL: i32 = 8001;
+/// `event_driver.event_id` of a driver who belongs to a livery wherever it races.
+pub const NO_EVENT: i32 = -1;
 /// Ids of the rows made here start above every id of the game and the packs.
 const FIRST_OWN_ID: i32 = 9000;
 
@@ -41,6 +49,10 @@ struct State {
     /// Maker and model of each pack car. Kept for the whole run, as the names in
     /// `car::Car::label` are: a run installs the packs once.
     names: BTreeMap<String, &'static str>,
+    /// Track pools to copy: the new name and the pool it copies.
+    pools: Vec<(String, String)>,
+    /// Race Day disciplines of [`OWN_ROWS`].
+    disciplines: BTreeSet<String>,
 }
 
 static STATE: RwLock<Option<Arc<State>>> = RwLock::new(None);
@@ -68,6 +80,16 @@ pub fn enabled() -> bool {
 /// Whether `stem` is a car of an installed pack.
 pub fn is_pack_car(stem: &str) -> bool {
     state().is_some_and(|s| s.cars.contains(stem))
+}
+
+/// The Race Day disciplines that only the extra content has, as `series` names.
+pub fn extra_series() -> Vec<String> {
+    state().map_or_else(Vec::new, |s| s.disciplines.iter().map(|d| d.to_ascii_lowercase()).collect())
+}
+
+/// Whether `name` is a Race Day discipline that only the extra content has.
+pub fn is_extra_series(name: &str) -> bool {
+    state().is_some_and(|s| s.disciplines.iter().any(|d| d.eq_ignore_ascii_case(name)))
 }
 
 /// The liveries that mods add to `stem` (docs/MODS.md section 5). A pack's car
@@ -137,6 +159,8 @@ impl State {
     fn load(root: &Path) -> Self {
         let mut out = Self { root: root.to_path_buf(), ..Self::default() };
         let Ok(schema) = read(root, "database/schema.bin") else { return out };
+        let base = read(root, "database/database.bin").ok().and_then(|b| grid_formats::database::read(&schema, &b).ok());
+        let Some(base) = base else { return out };
         for pack in PACKS {
             let name = format!("database/dlc-database-a{pack}.bin");
             let Ok(bytes) = read(root, &name) else { continue };
@@ -148,20 +172,39 @@ impl State {
                 Err(e) => eprintln!("extra_content: {name}: {e:?}; this pack is left out"),
             }
         }
+        out.add_own_rows(&base, |stem| game_fs::is_dir(root.join("cars").join(stem)));
         out.drop_missing();
-        out.name_cars();
+        out.name_cars(base);
         out
     }
 
-    fn name_cars(&mut self) {
-        let db = || {
-            let file = |name: &str| read(&self.root, name).ok();
-            grid_formats::database::read(&file("database/schema.bin")?, &file("database/database.bin")?).ok()
+    /// Adds [`OWN_ROWS`] when one of their cars is `installed` and no database
+    /// of the game, a pack or a mod has a row for any of them.
+    fn add_own_rows(&mut self, base: &Database, installed: impl Fn(&str) -> bool) {
+        let own = match own_rows(OWN_ROWS, base) {
+            Ok(own) => own,
+            Err(e) => return eprintln!("extra_content: own rows: {e}"),
         };
+        let stems = |tables: &[Table]| -> BTreeSet<String> {
+            let vehicles = tables.iter().filter(|t| t.name == "vehicle").flat_map(Table::rows);
+            vehicles.filter_map(|v| v.text("file_string").map(str::to_owned)).collect()
+        };
+        let cars = stems(&own.tables);
+        if !cars.iter().any(|c| installed(c)) || !cars.is_disjoint(&(&stems(&base.tables) | &stems(&self.rows))) {
+            return;
+        }
+        let disciplines = own.tables.iter().filter(|t| t.name == "free_race_discipline").flat_map(Table::rows);
+        self.disciplines = disciplines.filter_map(|d| d.text("name_string_id").map(str::to_owned)).collect();
+        self.pools = own.pools;
+        for table in own.tables {
+            self.add_table(table);
+        }
+    }
+
+    fn name_cars(&mut self, mut db: Database) {
         if self.cars.is_empty() {
             return;
         }
-        let Some(mut db) = db() else { return };
         self.apply(&mut db);
         let mut texts = read(&self.root, "language/language_eng.lng")
             .ok()
@@ -200,13 +243,16 @@ impl State {
 
     fn add(&mut self, db: Database) {
         for table in db.tables {
-            if !MERGED.contains(&table.name.as_str()) || table.rows.is_empty() {
-                continue;
+            if MERGED.contains(&table.name.as_str()) && !table.rows.is_empty() {
+                self.add_table(table);
             }
-            match self.rows.iter_mut().find(|t| t.name == table.name) {
-                Some(have) => have.rows.extend(table.rows),
-                None => self.rows.push(table),
-            }
+        }
+    }
+
+    fn add_table(&mut self, table: Table) {
+        match self.rows.iter_mut().find(|t| t.name == table.name) {
+            Some(have) => have.rows.extend(table.rows),
+            None => self.rows.push(table),
         }
     }
 
@@ -256,6 +302,7 @@ impl State {
                 added.rows.iter().filter(|r| !matches!(r[key], Value::Int(id) if have.contains(&id))).cloned(),
             );
         }
+        self.copy_pools(db);
         // The packs' vehicles do not count as models of the base game; Race Day
         // takes a car by its counting row.
         if let Some(table) = db.tables.iter_mut().find(|t| t.name == "vehicle") {
@@ -270,6 +317,89 @@ impl State {
         }
         offer_cars(db, |stem| game_fs::is_dir(self.root.join("cars").join(stem)));
     }
+}
+
+impl State {
+    /// Adds the track pools of [`OWN_ROWS`]: the rows of another pool under a new
+    /// name, the tracks of the packs first.
+    fn copy_pools(&self, db: &mut Database) {
+        let packs = self.rows.iter().filter(|t| t.name == "free_race_track_pool").flat_map(Table::rows);
+        let packs: BTreeSet<i32> = packs.filter_map(|r| r.int("id")).collect();
+        let Some(table) = db.tables.iter_mut().find(|t| t.name == "free_race_track_pool") else { return };
+        let (Some(key), Some(name)) = (column(table, "id"), column(table, "name")) else { return };
+        let mut id = FIRST_OWN_POOL;
+        for (new, from) in &self.pools {
+            if table.rows().any(|r| r.text("name") == Some(new)) {
+                continue;
+            }
+            let mut rows: Vec<Vec<Value>> =
+                table.rows.iter().filter(|r| matches!(&r[name], Value::Text(n) if n == from)).cloned().collect();
+            rows.sort_by_key(|r| !matches!(r[key], Value::Int(id) if packs.contains(&id)));
+            for mut row in rows {
+                row[key] = Value::Int(id);
+                row[name] = Value::Text(new.clone());
+                table.rows.push(row);
+                id += 1;
+            }
+        }
+    }
+}
+
+struct OwnRows {
+    tables: Vec<Table>,
+    pools: Vec<(String, String)>,
+}
+
+/// Reads the form of [`OWN_ROWS`] with the columns of `base`.
+fn own_rows(text: &str, base: &Database) -> Result<OwnRows, String> {
+    let mut out = OwnRows { tables: Vec::new(), pools: Vec::new() };
+    // The columns that the rows below give, as places in the table's row.
+    let mut given: Vec<usize> = Vec::new();
+    let mut empty: Vec<Value> = Vec::new();
+    for (line, text) in (1..).zip(text.lines()).filter(|(_, l)| !l.is_empty() && !l.starts_with('#')) {
+        let mut cells = text.split('\t');
+        let first = cells.next().unwrap_or("");
+        if first == "@pool" {
+            let (Some(new), Some(from)) = (cells.next(), cells.next()) else {
+                return Err(format!("line {line}: a pool needs two names"));
+            };
+            out.pools.push((new.into(), from.into()));
+        } else if let Some(name) = first.strip_prefix('[').and_then(|n| n.strip_suffix(']')) {
+            let table = base.table(name).ok_or(format!("line {line}: no table {name}"))?;
+            let row = table.rows.first().ok_or(format!("line {line}: table {name} has no row"))?;
+            empty = row
+                .iter()
+                .map(|v| match v {
+                    Value::Int(_) => Value::Int(0),
+                    Value::Float(_) => Value::Float(0.),
+                    Value::Bool(_) => Value::Bool(false),
+                    Value::Text(_) => Value::Text(String::new()),
+                })
+                .collect();
+            given = cells
+                .map(|c| column(table, c).ok_or(format!("line {line}: {name} has no column {c}")))
+                .collect::<Result<_, _>>()?;
+            out.tables.push(Table { name: name.into(), columns: table.columns.clone(), rows: Vec::new() });
+        } else {
+            let table = out.tables.last_mut().ok_or(format!("line {line}: a row before a table"))?;
+            let cells: Vec<&str> = text.split('\t').collect();
+            if cells.len() != given.len() {
+                return Err(format!("line {line}: {} cells for {} columns", cells.len(), given.len()));
+            }
+            let mut row = empty.clone();
+            for (&at, cell) in given.iter().zip(cells) {
+                let bad = || format!("line {line}: `{cell}` in {}", table.columns[at]);
+                row[at] = match &row[at] {
+                    Value::Int(_) => Value::Int(cell.parse().map_err(|_| bad())?),
+                    Value::Float(_) => Value::Float(cell.parse().map_err(|_| bad())?),
+                    Value::Bool(_) => Value::Bool(cell.parse::<u8>().map_err(|_| bad())? != 0),
+                    Value::Text(_) => Value::Text(cell.into()),
+                };
+            }
+            table.rows.push(row);
+        }
+    }
+    Ok(out)
 }
 
 /// What [`offer_cars`] needs to know of one car.
@@ -527,6 +657,37 @@ pub fn ai_statistics(root: &Path, car: &str) -> Result<ai::Statistics, Box<dyn s
     Ok(ai::statistics(&doc, "default")?)
 }
 
+/// A route's `ai_vehicle_track.xml`: the braking data of each AI class. The
+/// packs bring a copy of every base route's file (`ai_vehicle_trackN.xml`) with
+/// their own classes; it is taken only when the game's file lists none of
+/// `classes` for the track `ai_track`.
+pub fn ai_vehicle_track(
+    root: &Path,
+    route: &str,
+    ai_track: &str,
+    classes: [&str; 2],
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let folder = root.join(route);
+    let base = game_fs::read(folder.join("ai_vehicle_track.xml"))?;
+    if !enabled() {
+        return Ok(base);
+    }
+    let lists = |bytes: &[u8]| -> Result<bool, grid_formats::Error> {
+        let doc = binxml::read(bytes)?;
+        let names = ai::class_names_on(&doc, ai_track)?;
+        Ok(classes.iter().any(|c| names.iter().any(|n| n == c)))
+    };
+    if !lists(&base)? {
+        for pack in PACKS {
+            let Ok(bytes) = game_fs::read(folder.join(format!("ai_vehicle_track{pack}.xml"))) else { continue };
+            if lists(&bytes)? {
+                return Ok(bytes);
+            }
+        }
+    }
+    Ok(base)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -641,6 +802,86 @@ mod tests {
         assert_eq!(vehicles.rows().find(|r| r.int("id") == Some(1)).unwrap().int("purchasable"), Some(1));
         assert!(db.table("event").unwrap().rows().all(|r| r.int("id") != Some(70)));
         assert_eq!(db.table("free_race_restrictions").unwrap().rows.len(), 5);
+    }
+
+    #[test]
+    fn own_rows_take_the_tables_columns_and_refuse_what_does_not_fit() {
+        let base = database();
+        let text = "# note\n@pool\tnew\told\n\n[event]\tid\thead_to_head\n8001\t1\n[vehicle]\tid\tfile_string\n8002\tabc\n";
+        let own = own_rows(text, &base).unwrap();
+        assert_eq!(own.pools, [("new".to_owned(), "old".to_owned())]);
+        assert_eq!(own.tables[0].rows, [[Value::Int(8001), Value::Bool(true)]]);
+        assert_eq!(own.tables[1].rows[0][..2], [Value::Int(8002), Value::Text("abc".into())]);
+        assert_eq!(own.tables[1].rows[0][2..], base.tables[0].rows[0][2..].iter().map(|v| match v {
+            Value::Bool(_) => Value::Bool(false),
+            _ => Value::Int(0),
+        }).collect::<Vec<_>>());
+        for bad in ["[nothing]\tid", "[event]\twidth", "8001\t1", "[event]\tid\n1\t2", "[event]\tid\nx", "@pool\tnew"] {
+            assert!(own_rows(bad, &base).is_err(), "{bad}");
+        }
+    }
+
+    /// The cars that the V8 pack holds without rows: with their folders in place
+    /// they make a series of their own, each livery with its driver.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn own_rows_make_a_series_for_the_v8_cars() {
+        let root = PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let file = |name: &str| read(&root, name).unwrap();
+        let base =
+            grid_formats::database::read(&file("database/schema.bin"), &file("database/database.bin")).unwrap();
+        let mut state = State { root: root.clone(), ..State::default() };
+        state.add_own_rows(&base, |_| false);
+        assert!(state.rows.is_empty() && state.disciplines.is_empty());
+        state.add_own_rows(&base, |stem| stem == "hve");
+        let mut db = base.clone();
+        state.apply(&mut db);
+        // Every id is new and every reference leads to a row.
+        for own in &state.rows {
+            let ids = |db: &Database| -> Vec<i32> { db.table(&own.name).unwrap().rows().filter_map(|r| r.int("id")).collect() };
+            let was: BTreeSet<i32> = ids(&base).into_iter().collect();
+            let new: Vec<i32> = own.rows().filter_map(|r| r.int("id")).collect();
+            assert!(new.iter().all(|id| !was.contains(id)), "{}", own.name);
+            assert_eq!(ids(&db).iter().collect::<BTreeSet<_>>().len(), ids(&db).len(), "{}", own.name);
+        }
+        for (table, column, to) in [
+            ("vehicle", "vehicle_model_id", "vehicle_model"),
+            ("vehicle", "vehicle_class_id", "vehicle_class"),
+            ("vehicle", "vehicle_interior_id", "vehicle_interior"),
+            ("vehicle", "vehicle_grade_id", "vehicle_grade"),
+            ("vehicle_model", "manufacturer_id", "manufacturer"),
+            ("vehicle_livery", "vehicle_id", "vehicle"),
+            ("vehicle_livery", "driver_suit_id", "driver_suit"),
+            ("driver", "team_id", "team"),
+            ("driver", "ai_driver_id", "ai_driver"),
+            ("driver", "nationality_id", "nationality"),
+            ("event_driver", "driver_id", "driver"),
+            ("event_driver", "vehicle_livery_id", "vehicle_livery"),
+            ("free_race_restrictions", "vehicle_id", "vehicle"),
+            ("free_race_restrictions", "free_race_discipline_id", "free_race_discipline"),
+            ("free_race_restrictions", "free_race_track_pool_id", "free_race_track_pool"),
+        ] {
+            for row in state.rows.iter().find(|t| t.name == table).unwrap().rows() {
+                let id = row.int(column);
+                assert!(db.table(to).unwrap().rows().any(|r| r.int("id") == id), "{table}.{column} {id:?}");
+            }
+        }
+        let series = crate::series::Series::from_database(&db, "v8").unwrap();
+        assert_eq!(series.cars.iter().map(|c| c.stem()).collect::<Vec<_>>(), ["fbf", "hve"]);
+        let touring = crate::series::Series::from_database(&db, "touring").unwrap();
+        assert_eq!(series.layouts.len(), touring.layouts.len());
+        assert_eq!(touring, crate::series::Series::from_database(&base, "touring").unwrap());
+        for seed in 0..20 {
+            let field = crate::series::build_field(&db, "v8", 12, &series.cars[1], seed).unwrap();
+            assert!(field.own_drivers);
+            let liveries: BTreeSet<&str> = field.entries.iter().map(|e| e.livery.as_str()).collect();
+            let drivers: BTreeSet<Option<i32>> = field.entries.iter().map(|e| e.driver).collect();
+            assert_eq!((liveries.len(), drivers.len()), (12, 12));
+        }
+        // The career sees neither the drivers nor the teams.
+        let (own, was) = [&db, &base].map(|db| crate::career::data::Catalogue::from_database(db).unwrap()).into();
+        assert_eq!((own.driver_leaderboard, own.team_leaderboard), (was.driver_leaderboard, was.team_leaderboard));
+        assert_eq!(own.hireable, was.hireable);
     }
 
     #[test]

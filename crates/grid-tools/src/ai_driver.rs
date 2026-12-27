@@ -1094,7 +1094,7 @@ impl AiData {
         let bytes = read_doc(&root.join(route).join("ai_track.xml"))?;
         let track_doc = binxml::read(&bytes)?;
         let track = ai::track_named(&track_doc, ai_track, "optimal")?;
-        let bytes = read_doc(&root.join(route).join("ai_vehicle_track.xml"))?;
+        let bytes = crate::extra_content::ai_vehicle_track(root, route, ai_track, [class, track_class])?;
         let vehicle_doc = binxml::read(&bytes)?;
         // [V] The per-line class map (0x78E820, 0x792C80) is keyed by the
         // driver's first AI vehicle type (0x79ED20: slot 0 of the three

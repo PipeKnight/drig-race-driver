@@ -454,15 +454,7 @@ pub(crate) fn parse(
                     .ok_or("--livery needs a livery number")?
             }
             "--series" => {
-                let name = args.next().ok_or("--series needs a series name")?.to_ascii_lowercase();
-                if !grid_tools::series::is_offered(&name) {
-                    return Err(format!(
-                        "--series needs one of {}",
-                        grid_tools::series::offered()
-                    )
-                    .into());
-                }
-                series = Some(name);
+                series = Some(args.next().ok_or("--series needs a series name")?.to_ascii_lowercase());
             }
             "--opponent-cars" => {
                 opponent_cars = Some(CarModel::list(
