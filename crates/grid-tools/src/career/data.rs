@@ -576,6 +576,9 @@ pub struct Catalogue {
     /// `gameconfig/ebay.xml` (the shipped values when absent).
     pub ebay: super::ebay::Settings,
     pub livery_choices: LiveryChoices,
+    /// The livery a new profile starts with (`<default_livery>`), of an
+    /// installation; [`Catalogue::start_livery`].
+    pub default_livery: Option<super::state::TeamLivery>,
     /// `driver.leaderboard_rank` of the rows that have one, table order [D]
     /// (the driver leaderboard's start values, 0x66E990).
     pub driver_leaderboard: Vec<(i32, u32)>,
@@ -662,7 +665,24 @@ impl Catalogue {
             catalogue.leaderboard_setup =
                 super::leaderboard::Setup::from_document(&grid_formats::binxml::read(&bytes)?)?;
         }
+        catalogue.read_default_livery(root)?;
         Ok(catalogue)
+    }
+
+    /// Reads the default livery of `frontend/persistentdataupdate.xml`.
+    pub fn read_default_livery(&mut self, root: &std::path::Path) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let profile = root.join("frontend/persistentdataupdate.xml");
+        if grid_formats::game_fs::exists(&profile) {
+            let new = grid_formats::default_livery::read(&grid_formats::game_fs::read_to_string(profile)?)?;
+            self.default_livery =
+                Some(super::state::TeamLivery { pattern: new.pattern, colours: new.colours, number: new.number });
+        }
+        Ok(())
+    }
+
+    /// The team's livery until the player designs one.
+    pub fn start_livery(&self) -> Option<super::state::TeamLivery> {
+        self.default_livery.or_else(|| super::state::TeamLivery::first(&self.livery_choices))
     }
 
     pub fn from_database(db: &Database) -> Result<Self> {
@@ -1118,6 +1138,7 @@ impl Catalogue {
             currency: super::currency::Currency::of_nationality(db, super::currency::PLAYER_NATIONALITY)?,
             ebay: super::ebay::Settings::default(),
             livery_choices: LiveryChoices::from_database(db)?,
+            default_livery: None,
             driver_leaderboard,
             team_leaderboard,
             le_mans_teams,

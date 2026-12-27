@@ -1997,10 +1997,12 @@ impl Catalog {
         };
         let team = grid_tools::career::save::load(&crate::settings::data_dir().join(crate::career_screen::SAVE)).ok();
         let named_team = team.as_ref().is_some_and(|team| team.team_founded && !team.team_name.trim().is_empty());
-        if let Ok(catalogue) = grid_tools::career::data::Catalogue::from_database(db) {
+        if let Ok(mut catalogue) = grid_tools::career::data::Catalogue::from_database(db) {
+            if let Err(error) = catalogue.read_default_livery(root) {
+                eprintln!("default livery: {error}");
+            }
             let choices = &catalogue.livery_choices;
-            let design = team.as_ref().and_then(|team| team.team_livery)
-                .or_else(|| grid_tools::career::TeamLivery::first(choices));
+            let design = team.as_ref().and_then(|team| team.team_livery).or_else(|| catalogue.start_livery());
             self.team_design = design.and_then(|design| crate::team_livery::Design::from_choice(choices, design));
         }
         for event in &self.types {

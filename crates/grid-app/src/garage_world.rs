@@ -462,7 +462,10 @@ pub(crate) fn prepare(
     camera.phase = phase;
     camera.team = Catalogue::from_database(database)
         .map_err(Box::<dyn Error>::from)
-        .and_then(|catalogue| crate::garage_cars::Team::load(install, &catalogue, career))
+        .and_then(|mut catalogue| {
+            catalogue.read_default_livery(install)?;
+            crate::garage_cars::Team::load(&catalogue, career)
+        })
         .inspect_err(|error| eprintln!("garage cars unavailable: {error}"))
         .ok();
     Ok((route, camera))

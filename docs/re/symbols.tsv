@@ -886,9 +886,12 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004CAD50	race_is_pro_mode	func	crates/grid-app/src/career_screen/options.rs grid-app::career_screen::Rules::pro_mode	docs/CAREER_SCREEN.md	F1868	[D]		profile `pro_mode` in game mode 0 with an event, else false
 0x004CAD80	available	func	crates/grid-tools/src/flashback.rs:72 grid-tools::flashback::available ; crates/grid-app/src/replay.rs:287 grid-app::replay	docs/FLASHBACK.md:68	F366	[D]		0x542A00: 0x937150 and 0x4CAD80).
 0x004CADD0		func	not ported	docs/FLASHBACK.md:70		[D]		Using one: `used += 1` (0x6A2260) through 0x4CADD0, called only from 0x59AFA0 [D], the enter
+0x004CAE90	won_final_h2h	func	not ported	docs/CAREER_RESEARCH.md §16		[V]		profile +0x89
+0x004CAED0	reputation_gained	func	not ported	docs/CAREER_RESEARCH.md §16		[V]		career +0x6C
 0x004CAF50	payout_region_has_no_licence	func	crates/grid-tools/src/career/guide.rs	docs/CAREER_GUIDE_SPEECH.md		[V]		payout +0x78 is International or Le Mans, or the flag +0x11
 0x004CAFA0	payout_gave_licence	func	crates/grid-tools/src/career/guide.rs	docs/CAREER_GUIDE_SPEECH.md		[V]		payout +0x80
 0x004CB040		func	not ported	docs/CAREER_RESEARCH.md:238		[V]		+0xB0 (0x4CB040). Routine A (0x665560) and B (0x665890) add the event's credited money after each
+0x004CB090	rewards_pending	func	not ported	docs/CAREER_RESEARCH.md §16		[V]		career +0x3E70: the event has reward pages; not set by a head-to-head
 0x004CB300	sponsor_handle_valid	func	not ported		F808	[V]		Task (coordinator, after F799): step 2 of the livery series, second half: the sponsor designer. Static analysis only (`tools/re/grid_re.py dis`/`decompile`, ...
 0x004CB350	sponsor_name_text	func	crates/grid-app/src/career_screen.rs sponsor_name	docs/PAUSE_MENU.md	F1705	[D]		sponsor.name_string_id
 0x004CB3D0	sponsor_logo_name	func	crates/grid-app/src/career_screen.rs LoadingStandings::sponsors	docs/FRONT_END_FLOW.md	F1705	[D]		<sponsor.file_string>_%d
@@ -1017,7 +1020,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004EFE40		func	not ported	docs/FRONT_END_FLOW.md:577		[V]		[V] The string `FileStreamThreadHighPriorityHack` is registered by FUN_004EFE40, beside
 0x004F0900	node_resolve_rooted_matrix	func	crates/grid-app/src/source_trees.rs:48 grid-app::source_trees::full_tree_transform	docs/SOURCE_VEGETATION.md#full-tree-transforms		[D]		Resolve local +0x50 against parent's rooted matrix into +0x90.
 0x004F0FF0	wrapper_eq	func	not ported	docs/CAREER_RESEARCH.md:682		[V]		comparison wrapper (==) used by the licence checks (§14.1).
-0x004F10B0	is_test_offer	func	crates/grid-tools/src/career/rules.rs:355 grid-tools::career::rules::is_test_offer			[V]		appearance fee (0x4F10B0, 0x674940) [V].
+0x004F10B0	season_state_of	func	crates/grid-tools/src/career/rules.rs:355 grid-tools::career::rules::is_test_offer			[V]		the season state of the object at career +0x1620 (count +0x28, refused +0x2C): 0 running, 1 Le Mans pending, 2 ended; was misread as a test-offer flag
 0x004F11D0	race_context_ctor	func		docs/re/ACHIEVEMENTS_RE.md:17		[D]		The race context that the race-side checks read (grid, positions, even
 0x004F2300	build_front_end_event_message	func	not ported	docs/FRONT_END_FLOW.md:452		[D]		zoom overrides. The named event constructor is `0x4F2300`. The distance cue dispatch
 0x004F23E0		func	not ported	docs/TEAM_LIVERY.md:24	F798	[V]		[V] The number is `livery_number.number_string` (0x5E9160 → 0x4F23E0);
@@ -1200,6 +1203,12 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00579F70	StateFlashbackTransition_exit	func	not ported	docs/FLASHBACK.md:147	F775	[D]		Exit 0x579F70: 0xE6E004 = 0; `selectOnCarCamera` selects the saved camera again; time scale 1.
 0x00579FE0	StateFlashbackTransition_load	func	crates/grid-app/src/flashback.rs:479 grid-app::flashback::Effects	docs/FLASHBACK.md:131 ; docs/REPLAY_DIRECTOR_RESEARCH.md:205	F775	[D]	Effects	read by StateFlashbackTransition 0x579FE0): each flash starts at
 0x0057A140	state_flashback_transition_time_update	func	crates/grid-app/src/post_race.rs:304 grid-app::post_race::wreck_time_scale	docs/FLASHBACK.md:184	F780	[D]	wreck_time_scale	not a function entry in the master analysis; rampSlowMo (0x57A140) gives min(0.1 + (2 × its elapsed)², 1) [D]. The
+0x0057A250	state_check_first_garage	func	not ported	docs/CAREER_RESEARCH.md §16		[V]		condition of the career garage scene
+0x0057A260	state_check_second_arc	func	not ported	docs/CAREER_RESEARCH.md §16		[V]		condition of the scene of the founded team
+0x0057A280	state_check_second_garage	func	not ported	docs/CAREER_RESEARCH.md §16		[V]		condition of the second garage scene
+0x0057A2A0	state_check_third_garage	func	not ported	docs/CAREER_RESEARCH.md §16		[V]		condition of the third garage scene
+0x0057A2C0	state_check_unlocked_vehicle	func	not ported	docs/CAREER_RESEARCH.md §16		[V]		career +0x84 > 0
+0x0057A2E0	state_check_first_sponsor	func	not ported	docs/CAREER_RESEARCH.md §16		[V]		condition of the first sponsor scene
 0x0057A840	prepare_pan_vehicle_camera	func	crates/grid-app/src/race_start.rs grid-app::race_start::Presentation::start_state	docs/FRONT_END_FLOW.md:432 ; docs/FIRST_CORNER_LIVE.md	F1421	[V]		StateInGamePanToVehicle enter (vtable 0xCDB184 slot 3): S = 1 for every car at 0x57A8B3 | needs a live trace. The camera setup (`0x57A840`) can temporarily choose `chase_close`
 0x0057A980	read_pan_timers	func	not ported	docs/FRONT_END_FLOW.md:425		[V]		[V] `StateInGamePanToVehicle` uses vtable `0xCDB184`. `read_pan_timers` (`0x57A980`) reads
 0x0057A9C0	pan_to_vehicle_exit	func	crates/grid-app/src/race_start.rs grid-app::race_start::Presentation::start_state	docs/FIRST_CORNER_LIVE.md	F1421	[V]		StateInGamePanToVehicle exit (slot 10): S = 0 for every car (0x404500)
@@ -1234,6 +1243,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0057E260	post_race_replay_link	func	not ported	docs/RACE_HUD.md:1028	F1067	[D]		not a function entry in the master analysis; enter 0x59AED0), fades in, and holds in `StateReplay` until exit or loop (0x57E260).
 0x0057EA40	touge_round_two_scene_retirement_link	func	crates/grid-app/src/post_race.rs:1320	docs/TOUGE.md	F1610	[D]		Skips the combined scene on the Touge retirement flag or local car result status 3.
 0x0057EAA0	hof_decision_link	func	not ported	docs/FRONT_END_FLOW.md	F1442	[D]		StateRewardsDecisionHoF: view if 0x585F70 else bypass
+0x0057EB00	bank_reward_decision	func	not ported	docs/CAREER_RESEARCH.md §16		[V]		whether the bank page is shown
+0x0057EBD0	sponsor_reward_decision	func	not ported	docs/CAREER_RESEARCH.md §16		[V]		whether the sponsor pages are shown
+0x0057EC10	rewards_exit_decision	func	not ported	docs/CAREER_RESEARCH.md §16		[V]		where the reward pages lead
 0x0057EC57		label	not ported		F1120			inside 0x0057EC10; Native team-fixture launch from F1119 reached the initial selector getter, but stopped before calling AddMoney: the debugger used the loading-phase owner for...
 0x0057EF60	state_main_menu_welcome_alternative	func	not ported	docs/CAREER_GUIDE_SPEECH.md		[V]		true while the team has no name
 0x0057EFA0	state_blocking_speech_enter	func	not ported	docs/CAREER_GUIDE_SPEECH.md		[V]		clears the speech queue, then speaks when the condition holds
@@ -1279,7 +1291,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00585B20	intro_player_grid_entry	func	crates/grid-app/src/race_start/drift_stage.rs LoadedPair::standing	docs/DISCIPLINES.md §7	F1742	[D]		entrant of the player (driver +0x1C = 2, via 0x4E1340); first car of the scripted intro's pair and of its name panels
 0x00585BD0	intro_first_other_entrant	func	crates/grid-app/src/race_start/drift_stage.rs LoadedPair::standing	docs/DISCIPLINES.md §7	F1742	[D]		first of entrants 0 and 1 that is not the player; second car of the scripted intro's pair and of its name panels, except where the discipline names it (the derby's camera takes grid cars 0 and 1)
 0x00585E00	StateRetireRace::enter	func	not ported	docs/RACE_RULES_RESEARCH.md:79 ; docs/RACE_HUD.md:134 ; docs/FRONT_END_FLOW.md	F308 F1241	[V]		Vtable 0xCDA2A4. Finalises a retired race; the Race Day flow then jumps directly toward Results.
+0x00585ED0	rewards_enter_decision	func	not ported	docs/CAREER_RESEARCH.md §16		[V]		the first reward page
 0x00585F70	hof_entry_pending	func	not ported	docs/FRONT_END_FLOW.md	F1442	[D]		not a function entry in the master analysis; Hall of Fame page predicate: game+0x131, or event record checks (0x4D1DB0, 0x4CB270, 0x4CAF90, 0x4CAFB0)
+0x00586030	reputation_reward_decision	func	not ported	docs/CAREER_RESEARCH.md §16		[V]		whether the reputation page is shown
 0x00586190	state_speech_trigger_post	func	not ported	docs/CAREER_GUIDE_SPEECH.md		[V]		enter's speak step of the front-end speech states: takes the message name from +0x3C and posts it to the speech manager
 0x005861F0	state_speech_trigger_condition	func	crates/grid-tools/src/career/guide.rs	docs/CAREER_GUIDE_SPEECH.md		[V]		StateSpeechTrigger +0x38: speech name present
 0x00586210	state_speech_trigger_name	func	crates/grid-tools/src/career/guide.rs	docs/CAREER_GUIDE_SPEECH.md		[V]		StateSpeechTrigger +0x3C: the `speech` attribute
@@ -1928,8 +1942,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00650C09		label	not ported		F512 F510 F509	[V]		inside 0x00650A30; new identities (rebuilt `grid-opponent-race` first): solo 18b369f9…a6ee (was 79a990f6…4bcc), 12-car c235bab2…8552 (was 40cd67ca…ab8d), 12-car with DF01 and c...
 0x00650FA0		func	crates/grid-tools/src/career/state.rs:442 grid-tools::career::state::driver_offers_shown	docs/CAREER_RESEARCH.md:407		[V]		The driver offers on show (0x651480, 0x650FA0) [V partial]: three
 0x00651480	driver_offers_shown	func	crates/grid-tools/src/career/state.rs:442 grid-tools::career::state::driver_offers_shown	docs/CAREER_RESEARCH.md:407		[V]		The driver offers on show (0x651480, 0x650FA0) [V partial]: three
-0x00651920		func	crates/grid-tools/src/career/state.rs:449 grid-tools::career::state::driver_offers_shown	docs/CAREER_RESEARCH.md:408				driven offer, met or not, moves the slot on (0x651920 after the race)
-0x00651A10	lemans_offers_shown	func	crates/grid-tools/src/career/state.rs:500 grid-tools::career::state::lemans_offers_shown ; crates/grid-app/src/career_screen.rs:3265 grid-app::career_screen (in refresh_offers)	docs/CAREER_RESEARCH.md:170 ; docs/CAREER_SCREEN.md:191	F774	[V]		Driver Offers the Le Mans offers (0x651A10) [V].
+0x006516A0	reset_offer_slots	func	crates/grid-tools/src/career/state.rs add_reputation	docs/CAREER_RESEARCH.md §16		[V]		a new licence: region slot 0, the International one all three; with a higher overall rank the Le Mans slots too
+0x00651920	advance_offer_slot	func	crates/grid-tools/src/career/state.rs:449 grid-tools::career::state::driver_offers_shown	docs/CAREER_RESEARCH.md:408		[V]		the next driver_offer.order_index of the slot, past the end 0
+0x00651A10	advance_lemans_offer_slot	func	crates/grid-tools/src/career/state.rs:500 grid-tools::career::state::lemans_offers_shown ; crates/grid-app/src/career_screen.rs:3265 grid-app::career_screen (in refresh_offers)	docs/CAREER_RESEARCH.md:170 ; docs/CAREER_SCREEN.md:191	F774	[V]		as 0x651920 for the Le Mans slots; one offer per tier in the shipped data
 0x00652010	sponsor_race_pay	func	crates/grid-tools/src/career/rules.rs:237 grid-tools::career::rules::sponsor_race_pay ; crates/grid-tools/src/career/state.rs:685 grid-tools::career::state::sponsor_pay	docs/CAREER_RESEARCH.md:233 ; docs/CAREER_SCREEN.md:246	F466	[V]		slot, 0x652010 pay) [V]: the player and the teammate are checked
 0x00652200		func	crates/grid-tools/src/career/mod.rs:341 grid-tools::career (in each_finished_race_pays_the_flashback_bonus_for_unused_flashbacks) ; crates/grid-tools/src/career/state.rs:952 grid-tools::career::state	docs/CAREER_RESEARCH.md:218 ; docs/CAREER_SCREEN.md:142	F494	[V]		A driver offer pays it too (0x678BD0 / 0x678EE0 call 0x652200).
 0x00652270		func	crates/grid-tools/src/career/state.rs:1205 grid-tools::career::state::apply_driver_offer	docs/CAREER_RESEARCH.md:235 ; docs/CAREER_SCREEN.md:123		[V]		Pays a driver offer for another team (0x674940, 0x652270) [V]: the
@@ -1961,7 +1976,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006563A0	award_bonus_vehicles	func	not ported	docs/BONUS_CODES.md	F1686	[V]		reads bonus_vehicle_unlock rows (vehicle_id, award) and awards the cars
 0x00656530	car_wash_message_handler	func	not ported	docs/CAREER_DAMAGE_CARRY.md:115		[D]		not a function entry in the master analysis; [D] `car_wash_message_handler` 0x656530 handles a message (vtable
 0x006566AE		label	not ported	docs/DRIVING_ASSISTS_RESEARCH.md:45		[D]		inside 0x006565E0; when the options are applied and at race set-up (callers 57AD79, 6566AE, 65B897) [D]:
-0x00656760		func	crates/grid-tools/src/career/state.rs:546 grid-tools::career::state::end_season	docs/CAREER_RESEARCH.md:149		[V]		Ends an ended season (0x4DBB20, 0x656760) [V]: archives it and
+0x00656760	end_season_step	func	crates/grid-tools/src/career/state.rs:546 grid-tools::career::state::end_season	docs/CAREER_RESEARCH.md:149		[V]		an ended season: advances the three offer slots, then archives the season (0x62CCA0)
 0x006569C0		func	not ported	docs/CAREER_RESEARCH.md:350				Buying** (0x6569C0): `vehicle.purchase_price` from the bank, only if it is affordable.
 0x00656B20		func	not ported	docs/CAREER_RESEARCH.md:351				Selling** (0x656B20): the fixed `sale_price`, with no wear factor.
 0x00656D40	event_open	func	crates/grid-tools/src/career/state.rs:412 grid-tools::career::state::event_open	docs/CAREER_RESEARCH.md:128 ; docs/CAREER_SCREEN.md:219		[V]	update_head_to_head	Head-to-head events made available (0x656D40 -> 0x64EA20) [V].
@@ -2010,6 +2025,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00660E90	player_team_position	func	crates/grid-tools/src/career/rules.rs:293 grid-tools::career::rules::player_team_first ; crates/grid-tools/src/career/state.rs:1021 grid-tools::career::state::apply_event_in_classes ; crates/grid-tools/src/career/data.rs:1081 grid-tools::career::data	docs/CAREER_RESEARCH.md:212 ; docs/FIDELITY_BACKLOG.md:120	F793 F771	[V]	player_team_first	(0x660E90); routine A does the same for `use_lemans_selection` events;
 0x00661830		func	not ported	docs/LE_MANS.md:110 ; docs/SPEECH_CAREER_PARAMETERS.md:138	F429 G130	[V]		[V observation, I bug] 0x661830 takes best lap and time of result row i
 0x00662850	HiredTeamMate	func	crates/grid-tools/src/career/state.rs:70 grid-tools::career::state::HiredTeamMate ; crates/grid-tools/src/career/data.rs:320 grid-tools::career::data::Hireable ; crates/grid-tools/src/career/mod.rs:970 grid-tools::career (in catalogue_reads_the_career_tables)	docs/CAREER_RESEARCH.md:383 ; docs/CAREER_SCREEN.md:230	F466	[V]	Hireable	The hire pool is `driver.can_be_hired` (345 rows) [D, V 0x662850].
+0x00662AB0	open_team_mates	func	crates/grid-tools/src/career/state.rs open_team_mates	docs/CAREER_RESEARCH.md §16		[V]		moves every hireable driver of a rank and region into the pool (0x699310 one by one)
 0x00663470		func	crates/grid-tools/src/career/field.rs:120 grid-tools::career::field::field					test offer: the player alone (0x663470);
 0x00663650	add_civilian_traffic	func	not ported	docs/VEHICLE_TUNING.md:45		[D]		When +0x9E8 is set: reads driver and civilian_traffic (liveries 313-317, car tra), random start row, adds count traffic drivers.
 0x00663860	lemans_series	func	crates/grid-app/src/career_screen.rs:577 grid-app::career_screen::lemans_series ; crates/grid-tools/src/career/data.rs:1085 grid-tools::career::data ; crates/grid-tools/src/series.rs:336 grid-tools::series	docs/SERIES.md:194 ; docs/CAREER_SCREEN.md:75 ; docs/CAREER_RESEARCH.md:715	F793 F614 F507	[V]	LeMansRun build_lemans_field driver_id le_mans_series prepare_on_grid	0x663860 (docs/LE_MANS.md §2.5).
@@ -2045,6 +2061,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0066AD40	vehicle_pfx_bind_car	func	not ported	docs/DAMAGE_SMOKE.md		[D]		copies the damage effect settings +C30..+C60 into the 0x240-byte per-car record
 0x0066B1D0	rank_promotion_check	func	crates/grid-tools/src/career/state.rs:320 grid-tools::career::state::licence_countdown	docs/CAREER_RESEARCH.md:61	F774	[V]	licence_countdown	The licence countdown (+0x1694) [V 0x66B1D0]: 7 at the start, one
 0x0066BBA0	in_class	func	crates/grid-tools/src/career/rules.rs:249 grid-tools::career::rules::in_class ; crates/grid-app/src/career_screen.rs:3216 grid-app::career_screen (in collect)	docs/CAREER_RESEARCH.md:202	F495	[V]	class_position	driver's livery row, 0x66BBA0). The F424 field has none.
+0x0066BF60	load_tier_events	func	not ported	docs/CAREER_RESEARCH.md §16		[V]		a tier's events or driver offers; kind 1 race_offer*, kind 2 the time trials and speed tests
 0x0066CD80	multi_part_race_new	func	not ported	docs/FLASHBACK.md:287 ; docs/FLASHBACK.md §2.1	F795 F1443	[D]		multi-part race class constructor (base 0x66BA00, then vtable 0xCE93F0) | build multi-part races (constructors 0x641BE0, 0x66CD80, 0x670B20 reached through the
 0x0066D1C0		func	crates/grid-app/src/career_screen.rs:5336 grid-app::career_screen (in head_to_heads_race_the_rival_alone) ; crates/grid-tools/src/career/field.rs:121 grid-tools::career::field::field	docs/CAREER_SCREEN.md:220	F478	[V]		The rows plus the player [V 0x66D1C0]: one rival, no team mate.
 0x0066D350	team_draw	func	crates/grid-tools/src/career/field.rs:203 grid-tools::career::field::team_draw ; crates/grid-tools/src/series.rs:341 grid-tools::series::Field	docs/SERIES.md:508 ; docs/CAREER_RESEARCH.md:679 ; docs/CAREER_SCREEN.md:69	F614 F474 F401	[V]	place_guests	(0x66D350, `cand[rng(0, k)]`); without such a team each overwrites a
@@ -2108,9 +2125,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0067875F		label	crates/grid-tools/src/career/rules.rs:74 grid-tools::career::rules::reputation_bonus			[V]		inside 0x006781F0; `floor(base × F + 0.5)` in f32 (0x6786FB–0x67875F) [V].
 0x006788D0		func	crates/grid-app/src/career_screen.rs:1212 grid-app::career_screen (in payout_text) ; crates/grid-tools/src/career/mod.rs:1294 grid-tools::career ; crates/grid-tools/src/career/state.rs:964 grid-tools::career::state	docs/CAREER_RESEARCH.md:185 ; docs/CAREER_SCREEN.md:221	F522 F514 F478	[V]		[V 0x6788D0]; the text is AUTHORED.
 0x006788DD		label	not ported	docs/CAREER_RESEARCH.md:228	F522	[V]		inside 0x006788D0; All five reward routines sum it: A 0x677F98, B 0x6786E0, head-to-head 0x6788DD, driver offers
-0x00678BD0		func	crates/grid-tools/src/career/mod.rs:341 grid-tools::career (in each_finished_race_pays_the_flashback_bonus_for_unused_flashbacks) ; crates/grid-tools/src/career/state.rs:1209 grid-tools::career::state::apply_driver_offer	docs/CAREER_RESEARCH.md:190		[I]		A driver offer pays it too (0x678BD0 / 0x678EE0 call 0x652200).
+0x00678BD0	pay_driver_offer	func	crates/grid-tools/src/career/mod.rs:341 grid-tools::career (in each_finished_race_pays_the_flashback_bonus_for_unused_flashbacks) ; crates/grid-tools/src/career/state.rs:1209 grid-tools::career::state::apply_driver_offer	docs/CAREER_RESEARCH.md:190		[V]		reward routine of offer kind 1: wages, objective, flashbacks; drivers-only ranking update without a team or when founding it
 0x00678CEE		label	not ported	docs/CAREER_RESEARCH.md:229		[V]		inside 0x00678BD0; 0x678CEE and 0x678FFE (calls of 0x652200).
-0x00678EE0		func	crates/grid-tools/src/career/mod.rs:341 grid-tools::career (in each_finished_race_pays_the_flashback_bonus_for_unused_flashbacks) ; crates/grid-tools/src/career/state.rs:1210 grid-tools::career::state::apply_driver_offer	docs/CAREER_RESEARCH.md:190		[V]		A driver offer pays it too (0x678BD0 / 0x678EE0 call 0x652200).
+0x00678EE0	pay_test_offer	func	crates/grid-tools/src/career/mod.rs:341 grid-tools::career (in each_finished_race_pays_the_flashback_bonus_for_unused_flashbacks) ; crates/grid-tools/src/career/state.rs:1210 grid-tools::career::state::apply_driver_offer	docs/CAREER_RESEARCH.md:190		[V]		as 0x678BD0 for kind 2
 0x00678FFE		label	not ported	docs/CAREER_RESEARCH.md:229		[V]		inside 0x00678EE0; 0x678CEE and 0x678FFE (calls of 0x652200).
 0x006791F0	update_task_init	func	not ported	docs/UTF8_CODEPAGE_STARTUP_CRASH.md:51 ; docs/START_FORMATION.md	F1421			race-world setup: grid-manager ctor 0x916DB0 (seeds the formation Mt) and registers the reset handler 0x65B2C0 | not a function entry in the master analysis; | 0x006791F0 | `update_task_init` | Update-task init (vtable 0xCE96B0). |
 0x006797F0		func	not ported	docs/RESET_AND_RESPAWN_RESEARCH.md:58		[V]		not a function entry in the master analysis; Construction (race set-up 0x6797F0) [V]:
@@ -2165,17 +2182,21 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006850F0	result	func	crates/grid-tools/src/virtual_race.rs:266 grid-tools::virtual_race::result	docs/DISCIPLINES.md:480	F367	[I]		(0x6850F0 → 0x67D6C0 → 0x680B20), remove it (0x67D660);
 0x00685190		func	not ported	docs/DISCIPLINES.md:496	F367	[I]		0x6850F0 result of one car, +0x14 0x685190, +0x18 0x67FFB0 (the lap estimate of a
 0x00685990		func	not ported	docs/FLASHBACK.md:279	F794	[D]		(registered at 0x679BE1 through 0x685990, and called by the race set-up 0x669700 at 0x669FD4),
+0x006877E0	leaderboard_median	func	crates/grid-tools/src/career/leaderboard.rs median3	docs/CAREER_RESEARCH.md §16		[V]		pivot of 0x68D820: nine elements above 40
 0x00689520	crowd_set_max_shadow	func	not ported	docs/SUN_SHADOWS.md#people-in-race-shadow-passes	F1824	[D]		stores crowd_max_shadow of lod_overrides.xml, read by the crowd submit as actor +0x540
 0x0068A250	replay_collision_channel_new	func	crates/grid-app/src/replay/frame.rs:218 grid-app::replay::frame::Shot ; crates/grid-app/src/replay.rs:147 grid-app::replay::PendingShots	docs/AUDIO_RESEARCH.md:948 ; docs/REPLAY.md:207	F803	[O]	Shot frame_Shot	channel (0x68A250, +0x2234); docs/REPLAY.md 2.7.
 0x0068A460	replay_collision_channel_reset	func	not ported	docs/REPLAY.md:210	F803	[D]		stored messages through 0x693080 to the same subscribers; 0x68A460 resets it. The messages
 0x0068A580	replay_collision_channel_write	func	crates/grid-app/src/collision_sound.rs:265 grid-app::collision_sound::tick	docs/AUDIO_RESEARCH.md:949 ; docs/REPLAY.md:208	F803	[O]		(42D580 → 0x68A580).
 0x0068ADA0		func	not ported	docs/CAREER_RESEARCH.md:820		[I]		0x68ADA0 lookup; [I] the available flags 0x64E9B0 sets). So the original saves the licences.
+0x0068D820	leaderboard_partition	func	crates/grid-tools/src/career/leaderboard.rs partition	docs/CAREER_RESEARCH.md §16		[V]		three-way partition of 0x693BF0
+0x0068DA30	leaderboard_insertion_sort	func	crates/grid-tools/src/career/leaderboard.rs insertion_sort	docs/CAREER_RESEARCH.md §16		[V]		last step of 0x693BF0 up to 32 elements
 0x0068F970	team_sum_insertion_sort	func	crates/grid-tools/src/career/rules.rs:293 grid-tools::career::rules::player_team_first	docs/CAREER_RESEARCH.md:841	F771	[V]		(0x660E90 `player_team_position` returns 0). Its sort (0x68F970) puts
 0x00693080	replay_channel_redispatch	func	crates/grid-app/src/collision_sound.rs:473 grid-app::collision_sound::replayed	docs/AUDIO_RESEARCH.md:950 ; docs/REPLAY.md:210	F803	[O]		(0x694190 → 0x693080) to the live handler 436300 [D static]; whether its
-0x00693BF0	sort_and_rank	func	crates/grid-tools/src/career/leaderboard.rs:169 grid-tools::career::leaderboard::sort_and_rank	docs/CAREER_RESEARCH.md:490		[V]		0x693BF0 + 0x67D540) [V]. [I] The original's order of equal values is
+0x00693BF0	leaderboard_introsort	func	crates/grid-tools/src/career/leaderboard.rs:169 grid-tools::career::leaderboard::sort_and_rank	docs/CAREER_RESEARCH.md:490		[V]		std::sort of the leaderboards, descending by value
 0x00694190	replay_collision_channel_read	func	crates/grid-app/src/collision_sound.rs:473 grid-app::collision_sound::replayed	docs/AUDIO_RESEARCH.md:950 ; docs/REPLAY.md:209	F803	[O]		(0x694190 → 0x693080) to the live handler 436300 [D static]; whether its
 0x00697D60		func	not ported	docs/DISCIPLINES.md:247				0x65F250, 0x5A42B0) with the Settings object at +8 (vtable 0xCEA030: 0x697D60, the parser 0x62FAE0,
 0x00697D80		func	not ported	docs/DISCIPLINES.md:246				the drift manager: FUN_00668720 builds it (vtable 0xCEA03C: 0x697D80, the per-step update
+0x00699310	open_one_team_mate	func	not ported	docs/CAREER_RESEARCH.md §16		[V]		moves the first driver of a rank and region from the withheld list to the pool
 0x006994E0	state_hire	func	crates/grid-tools/src/career/state.rs:645 grid-tools::career::state::hire	docs/CAREER_RESEARCH.md:389 ; docs/CAREER_SCREEN.md:232	F466	[V]	hire hire_driver	Hires a teammate for his `signing_fee` (0x6994E0) [V]; replaces the
 0x00699A20		func	not ported	docs/CAREER_RESEARCH.md:364		[D]		After an event, 0x673B20 → 0x699A20 → 0x67F000 unlocks every pool offer of that event with
 0x0069B120		func	not ported	docs/SPEECH_CAREER_PARAMETERS.md:161		[O]		`driver_offer.objective_type_id` (0x66E3A0) [O]. Sponsor objectives live elsewhere (0x69B120).

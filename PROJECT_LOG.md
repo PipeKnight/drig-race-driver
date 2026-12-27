@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1934](log/F1934.md) | 2026-12-27 | Career rules follow the recorded original |
 | [F1933](log/F1933.md) | 2026-12-27 | Turning rims stay sharp in the motion blur |
 | [F1932](log/F1932.md) | 2026-12-27 | Glass and lamp materials no longer pile up in memory during a race |
 | [F1931](log/F1931.md) | 2026-12-27 | Phone: Haruna at night shows the freezes in minutes, and a change since 25 December causes them |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1877](log/F1877.md) | 2026-12-26 | Desktop FPS matrix of 26 December against F1549 |
 | [F1876](log/F1876.md) | 2026-12-26 | The 1 % low counted the frames behind the loading cover |
 | [F1875](log/F1875.md) | 2026-12-26 | Issue 102: cheaper tree cards, no light loops without lights |
-| [F1874](log/F1874.md) | 2026-12-26 | Material checks look up a mesh only when one was added |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

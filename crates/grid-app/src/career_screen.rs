@@ -275,6 +275,17 @@ pub fn career_race<'a>(cat: &'a Catalogue, event_id: i32, next: &Planned) -> Opt
     Some((event.competition_format_id, race))
 }
 
+/// The format and the race of a driver offer: its own row
+/// (`driver_offer_track`: laps, time limit), with the rivals' scores of its
+/// event's row on the same layout.
+fn offer_race(cat: &Catalogue, offer: &grid_tools::career::data::DriverOffer) -> Option<(i32, EventRace)> {
+    let event = cat.event(offer.event_id)?;
+    let own = offer.races.first()?;
+    let pool = event.races.iter().find(|r| r.track_model_id == own.track_model_id);
+    let race = EventRace { base_results: pool.map(|r| r.base_results.clone()).unwrap_or_default(), ..own.clone() };
+    Some((event.competition_format_id, race))
+}
+
 /// `profile` with `key = value` in `[section]` (the old line dropped;
 /// `None` only drops it). A missing section is appended.
 fn set_key(profile: &str, section: &str, key: &str, value: Option<&str>) -> String {
@@ -708,8 +719,12 @@ pub fn offer_runs(
         let Some(offer) = cat.driver_offers.get(&id) else {
             continue;
         };
-        // The Le Mans 24 Hours is a time-limited race the port runs.
-        let lemans_24 = cat.event(offer.event_id).and_then(|e| lemans_series(cat, e)) == Some(LE_MANS_24);
+        // A time trial or speed test runs on its own, whatever the event is.
+        let format = cat.event(offer.event_id).map_or(1, |e| e.competition_format_id);
+        let format = if grid_tools::career::rules::is_test_offer(offer) { 1 } else { format };
+        let Some(kind) = crate::event_menu::Kind::from_competition_format(format) else {
+            continue;
+        };
         let Some(car) = offer.vehicle_id.as_ref().and_then(raceable) else {
             continue;
         };
@@ -719,7 +734,13 @@ pub fn offer_runs(
         let Some(route) = routes.get(&race.track_model_id) else {
             continue;
         };
-        if race.laps < 1 || (race.time_limit_seconds != 0 && !lemans_24) || !surveyed(route) || !exists(route) {
+        // The time limit counts for a freestyle; offer 5 has one of 4 s in a
+        // race of two laps, which the original drives by its laps [V recorded].
+        let runs = match kind {
+            crate::event_menu::Kind::Freestyle => race.time_limit_seconds > 0 && crate::event_menu::supported(kind, route),
+            _ => race.laps > 0 && surveyed(route),
+        };
+        if !runs || !exists(route) {
             continue;
         }
         let mut field_cars = vec![car.clone()];
@@ -747,7 +768,7 @@ pub fn offer_runs(
                 "{kind} for {}: {event} - {} (fee {}, bonus {})",
                 team_name(cat, offer.team_id, labels),
                 objective_text(cat, offer, labels, star),
-                cat.money(if kind == "Race" { grid_tools::career::rules::appearance_fee(offer) } else { 0 }),
+                cat.money(grid_tools::career::rules::appearance_fee(offer)),
                 cat.money(offer.objective_money_bonus),
             ),
             car,
@@ -1111,6 +1132,11 @@ impl InProgress {
         self.races.get(self.results.len())
     }
 
+    /// The player's car in the database.
+    fn vehicle<'a>(&self, cat: &'a Catalogue) -> Option<&'a grid_tools::career::data::Vehicle> {
+        cat.vehicles.values().find(|v| v.stem == self.car)
+    }
+
     /// Adds the race to the owned car's carried wear (row 144): the metres
     /// driven and a terminal-damage count, as 0x60F950 does for a car in a
     /// `_user` livery (stats+0x60, stats+0x98). The race reports a distance
@@ -1118,7 +1144,12 @@ impl InProgress {
     fn carry_wear(&self, out: &RaceOut, career: &mut Career, cat: &Catalogue) {
         let wrecked = out.wrecked;
         career.wrecked_races += u32::from(wrecked);
-        let Some(vehicle) = cat.vehicles.values().find(|v| v.stem == self.car) else { return };
+        let Some(vehicle) = self.vehicle(cat) else { return };
+        // The history an owned car takes to eBay counts the team's own races.
+        if self.offer.is_none() {
+            let won = out.result.position(Entrant::Player) == Some(0);
+            career.record_race(vehicle.id, out.distance_m.unwrap_or(0.) as f64, won, wrecked);
+        }
         // 0x60F950 packs the deformation body into the vehicle history
         // whenever the team owns the model, without the livery test [D].
         if let Some(snapshot) = out.deformation
@@ -2663,10 +2694,10 @@ impl Screen {
         self.text("default_player_team_name", "My Team")
     }
 
-    /// The livery the designer opens with: the team's, else the first
-    /// choice of each table (AUTHORED).
+    /// The livery the designer opens with: the team's, else a new
+    /// profile's.
     fn livery_draft(&self) -> Option<TeamLivery> {
-        self.career.team_livery.or_else(|| TeamLivery::first(&self.cat.livery_choices))
+        self.career.team_livery.or_else(|| self.cat.start_livery())
     }
 
     /// A Team Branding row: the part's header and its choice.
@@ -3839,6 +3870,9 @@ impl Screen {
         // The event achievements of its recorded rounds (Gentleman Driver,
         // Winning Streak).
         crate::achievements::race::event_paid(e.event_id, e.results.len(), !retired && payout.position == Some(0));
+        if let Some(vehicle) = e.vehicle(cat).filter(|_| payout.position == Some(0)) {
+            self.career.record_event_win(vehicle.id);
+        }
         let ebay = self.ebay_lines();
         self.save()?;
         let _ = std::fs::remove_file(&event_path);
@@ -4109,13 +4143,17 @@ fn write_next_profile(dir: &Path, cat: &Catalogue, labels: &Labels, career: &Car
         if let Some(series) = &e.lemans {
             profile = set_key(&profile, "game", "series", Some(series));
         }
-        match career_race(cat, e.event_id, next) {
+        let race = match offer {
+            Some(offer) => offer_race(cat, offer),
+            None => career_race(cat, e.event_id, next).map(|(format, race)| (format, race.clone())),
+        };
+        match race {
             Some((format, race)) => {
                 // AUTHORED: the clock draws a Midnight Touge's direction.
                 let seed = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |d| d.subsec_nanos() >> 10);
-                with_competition_format(profile, format, race, seed)
+                with_competition_format(profile, format, &race, seed)
             }
             None => profile,
         }
@@ -5387,7 +5425,7 @@ fn act(
         }
         Action::EndSeason => {
             let s = &mut *screen;
-            if s.career.end_season() {
+            if s.career.end_season(&s.cat) {
                 s.save().map(|()| {
                     log_line!(
                         "drive_career version=1 event=season_ended season={} event_wins={} money_won={} reputation_earned={}",
@@ -5982,6 +6020,7 @@ mod tests {
         c.reputation[Region::Europe as usize] = 80000;
         c.money = 100000;
         assert!(c.can_hire(&cat));
+        c.ensure_leaderboards(&cat);
         let cheapest = c.search(&cat, Some(Region::Europe), None)[0].clone();
         c.hire_driver(&cat, cheapest.driver_id).unwrap();
         assert_eq!(c.money, 100000 - cheapest.signing_fee);
@@ -6404,18 +6443,26 @@ speech_wrecked_races = 0
         assert!(offers(&cat, &career, &routes, &Labels::default(), exists).is_empty());
         let runs = offer_runs(&cat, &career.driver_offers_shown(&cat), &routes, &Labels::default(), 1, exists);
         let ids: Vec<i32> = runs.iter().map(|r| r.offer_id).collect();
-        // US 2 (Lacetti, Washington) and 7 (time trial, Washington GP),
-        // Europe 15 and 16, Japan 25 (350Z, Yokohama) and, since Okutama
-        // loads (F663), 27: the offers on show whose car and layout the port
-        // races.
-        assert_eq!(ids, [2, 7, 15, 16, 25, 27]);
-        assert_eq!(runs[1].race.1, "tracks/usa/washington/route_0");
-        assert!(runs[5].race.1.starts_with("tracks/japan/okutama/"), "{:?}", runs[5].race);
-        let r15 = &runs[2];
+        // US 2 (Lacetti, Washington), Europe 15, Japan 25 (350Z, Yokohama).
+        assert_eq!(ids, [2, 15, 25]);
+        // The port can run every offer the slots come to, test offers too.
+        let all: Vec<i32> = cat.driver_offers.keys().copied().collect();
+        let runs_all = offer_runs(&cat, &all, &routes, &Labels::default(), 1, exists);
+        let missing: Vec<&i32> = all.iter().filter(|id| !runs_all.iter().any(|r| r.offer_id == **id)).collect();
+        assert!(missing.is_empty(), "{missing:?}");
+        // A lap race whose row has a stray time limit, and a freestyle.
+        let race = |id: i32| offer_race(&cat, &cat.driver_offers[&id]).unwrap();
+        assert_eq!((race(5).0, race(5).1.laps, race(5).1.time_limit_seconds), (1, 2, 4));
+        let (format, freestyle) = race(60);
+        let profile = with_competition_format("[drive]\nlaps = 1\nopponents = 7\n[game]\n".into(), format, &freestyle, 1);
+        assert!(profile.contains("discipline = drift_freestyle") && profile.contains("time_limit = 90"), "{profile}");
+        assert!(!profile.contains("laps"), "{profile}");
+        let r15 = &runs[1];
         assert_eq!(r15.car, "911");
         assert_eq!(r15.race.1, "tracks/europe/jarama/route_0");
         assert!(r15.field_cars.len() > 1, "race offers have a field");
-        assert_eq!(runs[3].field_cars, ["bmw"], "test offers run solo");
+        let r16 = runs_all.iter().find(|r| r.offer_id == 16).unwrap();
+        assert_eq!(r16.field_cars, ["bmw"], "test offers run solo");
         // Offer 15 (finish no lower than 3rd): 2nd meets it, 4th does not.
         assert!(offer_met(&cat, 15, &out(&[1, 0, 2, 3], false), true));
         assert!(!offer_met(&cat, 15, &out(&[1, 2, 3, 0], false), true));
@@ -6426,16 +6473,16 @@ speech_wrecked_races = 0
         lap.best_lap = Some(107.2);
         assert!(!offer_met(&cat, 16, &lap, true));
         // Paying 15 met: 3,000 fee + 2,000 bonus, 180 reputation to Europe.
-        let p = apply_driver_offer(&cat, &mut career, 15, true, &[], &Default::default()).unwrap();
+        let plain = RaceSettings { star_level: 2, traction_control: true, steering_assist: true, braking_assist: true, ..Default::default() };
+        let p = apply_driver_offer(&cat, &mut career, 15, true, &[out(&[1, 0, 2, 3], false).result], &plain).unwrap();
         assert_eq!((p.driver_offer_wages, p.driver_offer_bonus, p.reputation()), (3000, 2000, 180));
         assert_eq!(career.reputation[Region::Europe as usize], 180);
-        // The slot moves on to offer 17, the next Europe race offer by order_index.
+        // The slot moves on to offer 16, the next one by order_index.
         let ids: Vec<i32> = offer_runs(&cat, &career.driver_offers_shown(&cat), &routes, &Labels::default(), 1, exists)
             .iter()
             .map(|r| r.offer_id)
             .collect();
-        assert!(!ids.contains(&15) && ids.contains(&16));
-        assert!(career.driver_offers_shown(&cat).contains(&17));
+        assert_eq!(ids, [2, 16, 25]);
         // Rival objective: AI cars 1 and 2 drive for the rival team.
         assert!(offer_met(&cat, 19, &out(&[0, 3, 1, 2], false), true));
         assert!(!offer_met(&cat, 19, &out(&[3, 1, 0, 2], false), true));
@@ -6841,7 +6888,7 @@ speech_wrecked_races = 0
         assert_eq!(s.career.team_mate.as_ref().map(|t| t.driver_id), Some(ok));
         assert!(s.message.starts_with("Hired "), "{}", s.message);
         s.page = s.rank_page(Board::Drivers, grid_tools::career::leaderboard::PLAYER, false);
-        assert!(s.career.end_season());
+        assert!(s.career.end_season(&s.cat));
         assert_eq!(s.career.season_number, 2);
         assert_eq!(s.landing(Page::Home), Page::Home);
         let _ = std::fs::remove_dir_all(&dir);

@@ -103,6 +103,13 @@ pub fn write(c: &Career) -> Result<String, Error> {
     for o in &c.completed_offers {
         put(format!("completed_offer {o}"));
     }
+    if let Some([us, europe, japan]) = c.offer_slots {
+        put(format!("offer_slots {us} {europe} {japan}"));
+    }
+    if !c.team_mate_pool.is_empty() {
+        let ids: Vec<String> = c.team_mate_pool.iter().map(i32::to_string).collect();
+        put(format!("team_mate_pool {}", ids.join(" ")));
+    }
     for (e, pos) in &c.event_results {
         put(format!("event_result {e} {pos}"));
     }
@@ -169,9 +176,12 @@ pub fn write(c: &Career) -> Result<String, Error> {
     super::ebay::write(&c.ebay, &mut put);
     let mut body = lines.join("\n");
     body.push('\n');
-    let sum = fnv1a(body.as_bytes());
-    body.push_str(&format!("checksum {sum:016x}\n"));
-    Ok(body)
+    Ok(sealed(&body))
+}
+
+/// The document of these lines: their checksum added.
+pub(super) fn sealed(body: &str) -> String {
+    format!("{body}checksum {:016x}\n", fnv1a(body.as_bytes()))
 }
 
 fn num<T: std::str::FromStr>(s: Option<&str>, key: &str) -> Result<T, Error> {
@@ -217,7 +227,8 @@ pub fn read(text: &str) -> Result<Career, Error> {
     if version != VERSION {
         return Err(Error(format!("unsupported version {version}")));
     }
-    let mut c = Career::new();
+    // Saves from before the offer slots have no `offer_slots` line.
+    let mut c = Career { offer_slots: None, ..Career::new() };
     let mut first_race = None;
     for line in lines {
         let (key, rest) = line.split_once(' ').unwrap_or((line, ""));
@@ -306,6 +317,8 @@ pub fn read(text: &str) -> Result<Career, Error> {
             "completed_offer" => {
                 c.completed_offers.insert(num(f.next(), key)?);
             }
+            "offer_slots" => c.offer_slots = Some([num(f.next(), key)?, num(f.next(), key)?, num(f.next(), key)?]),
+            "team_mate_pool" => c.team_mate_pool = f.map(|v| num(Some(v), key)).collect::<Result<_, _>>()?,
             "event_result" => {
                 let e = num(f.next(), key)?;
                 c.event_results.insert(e, num(f.next(), key)?);

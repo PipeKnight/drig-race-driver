@@ -21,6 +21,9 @@ pub use state::{
 };
 
 #[cfg(test)]
+mod recorded;
+
+#[cfg(test)]
 mod tests {
     use super::data::*;
     use super::*;
@@ -430,7 +433,8 @@ mod tests {
         assert_eq!(p.prize, 30000);
         assert_eq!(p.reputation(), 20000);
         assert_eq!(p.team_win_bonus, 20000);
-        assert_eq!(p.new_sponsor_offers, [71, 72, 73]);
+        // Third place's offer first, as recorded.
+        assert_eq!(p.new_sponsor_offers, [73, 72, 71]);
         assert_eq!(c.money, 50000);
         assert_eq!(c.reputation[Region::Europe as usize], 20000);
         assert_eq!(c.reputation_pots[&7], 20000);
@@ -509,22 +513,24 @@ mod tests {
     fn driver_offer_money_founds_the_team() {
         let cat = tiny();
         let mut c = Career::new();
-        let p = apply_driver_offer(&cat, &mut c, 12, true, &[], &Default::default()).unwrap();
+        let three = vec![result(&[P, ai(1)]); 3];
+        let p = apply_driver_offer(&cat, &mut c, 12, true, &three, &plain()).unwrap();
         assert_eq!(p.driver_offer_wages, 13500);
         assert_eq!(p.driver_offer_bonus, 1500);
         assert_eq!(c.reputation[Region::UnitedStates as usize], 150);
         assert!(!c.team_founded);
         assert!(c.season.is_empty(), "seasons start with the team");
-        apply_driver_offer(&cat, &mut c, 12, true, &[], &Default::default()).unwrap();
-        let p = apply_driver_offer(&cat, &mut c, 12, false, &[], &Default::default()).unwrap();
+        apply_driver_offer(&cat, &mut c, 12, true, &three, &plain()).unwrap();
+        let p = apply_driver_offer(&cat, &mut c, 12, false, &three, &plain()).unwrap();
         assert!(p.team_founded);
         assert!(c.team_founded);
         // 15000 + 15000 + 13500 - 40000.
         assert_eq!(c.money, 3500);
         assert_eq!(c.cars[0].vehicle_id, 43);
-        // [I] The offer whose money founds the team is not counted: the
-        // season counter runs before the credit in this port.
+        // The offer whose money founds the team is not counted, neither as
+        // a race of the season nor in its earnings [V recorded].
         assert!(c.season.is_empty());
+        assert_eq!(c.season_earnings, 0);
         apply_driver_offer(&cat, &mut c, 12, false, &[], &Default::default()).unwrap();
         assert_eq!(c.season, [SeasonEntry::DriverOffer(12)]);
     }
@@ -558,6 +564,8 @@ mod tests {
         assert!(c.hire_driver(&cat, 8).is_err());
         c.reputation[Region::Europe as usize] = 80000;
         assert!(c.can_hire(&cat));
+        assert!(c.search(&cat, None, None).is_empty(), "no licence, no drivers");
+        c.ensure_leaderboards(&cat);
         assert_eq!(c.search(&cat, Some(Region::Europe), Some(0)).len(), 1);
         assert!(c.search(&cat, Some(Region::Japan), None).is_empty());
         assert!(c.search(&cat, None, Some(1)).len() == 1, "10,000 is in both ranges");
@@ -590,6 +598,7 @@ mod tests {
         let mut lost = cat.clone();
         lost.hireable[0].region_id = 9;
         assert_eq!(c.leaderboard_hire(&lost, 8), LeaderboardHire::Rejected);
+        c.ensure_leaderboards(&cat);
         c.hire_driver(&cat, 8).unwrap();
         assert_eq!(c.leaderboard_hire(&cat, 8), LeaderboardHire::Unavailable, "already the team mate");
         // The popup line: drawn 1..3 until every licence is held, then 1.
@@ -778,18 +787,49 @@ mod tests {
         let cat = tiny();
         let mut c = Career::new();
         assert_eq!(c.driver_offers_shown(&cat), [12]);
-        apply_driver_offer(&cat, &mut c, 12, false, &[], &Default::default()).unwrap();
-        assert!(c.driver_offers_shown(&cat).is_empty());
+        // Missed or not, the next one comes, after the last the first again;
+        // time trials take their turn like races [V 0x651920].
+        let mut cat = cat;
+        for (id, order_index, objective) in [(16, 2, OfferObjective::TimeTrial), (17, 3, OfferObjective::BeatRival)] {
+            let offer = DriverOffer { id, order_index, objective, ..cat.driver_offers[&12].clone() };
+            cat.driver_offers.insert(id, offer);
+        }
+        for next in [16, 17, 12] {
+            let id = c.driver_offers_shown(&cat)[0];
+            apply_driver_offer(&cat, &mut c, id, false, &[], &Default::default()).unwrap();
+            assert_eq!(c.driver_offers_shown(&cat), [next]);
+        }
+        // An older save has no slots: the first offer not driven yet.
+        let old = save::write(&c).unwrap();
+        let old: Vec<&str> = old.lines().filter(|l| !l.starts_with("offer_slots") && !l.starts_with("completed_offer 17") && !l.starts_with("checksum")).collect();
+        let mut old = save::read(&save::sealed(&(old.join("\n") + "\n"))).unwrap();
+        assert_eq!(old.driver_offers_shown(&cat), [17]);
+        old.ensure_leaderboards(&cat);
+        assert_eq!(old.offer_slots, Some([3, 0, 0]));
+        // A new licence starts the region's list from its first offer.
+        c.offer_slots = Some([2, 0, 0]);
+        let mut races = founded();
+        races.offer_slots = Some([2, 2, 2]);
+        races.reputation[Region::Europe as usize] = 79_999;
+        apply_event(&cat, &mut races, 7, &[result(&[P])], &plain()).unwrap();
+        assert_eq!(races.offer_slots, Some([2, 0, 2]));
     }
 
     #[test]
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
-    fn a_new_career_shows_one_race_and_one_test_offer_per_region() {
+    fn a_new_career_shows_one_offer_per_region() {
         let cat = catalogue();
-        let c = Career::new();
-        // US rookie: 2 (race), 7 (time trial); Europe rookie: 15, 16;
-        // Japan rookie: 25, 27 (speed test) - first by order_index [D].
-        assert_eq!(c.driver_offers_shown(&cat), [2, 7, 15, 16, 25, 27]);
+        let mut c = Career::new();
+        assert_eq!(c.driver_offers_shown(&cat), [2, 15, 25]);
+        // The second rookie offer of Europe is a time trial [D].
+        c.offer_slots = Some([9, 1, 0]);
+        assert_eq!(c.driver_offers_shown(&cat), [14, 16, 25]);
+        // Every slot can go round: the lists have no gaps.
+        for tier in cat.tiers.iter().filter(|t| t.driver_offers) {
+            let mut order: Vec<i32> = cat.driver_offers.values().filter(|o| o.tier_id == tier.id).map(|o| o.order_index).collect();
+            order.sort_unstable();
+            assert_eq!(order, (0..order.len() as i32).collect::<Vec<_>>(), "tier {}", tier.id);
+        }
         let bmw = &cat.driver_offers[&23];
         assert_eq!(cat.vehicles[&bmw.vehicle_id.unwrap()].stem, "bmw");
         assert_eq!(bmw.races.len(), 1);
@@ -852,7 +892,7 @@ mod tests {
         assert_eq!(c.season_state(), SeasonState::Running);
         apply_event(&cat, &mut c, 34, &races, &plain()).unwrap();
         assert_eq!(c.season_state(), SeasonState::LeMansPending);
-        assert!(!c.end_season());
+        assert!(!c.end_season(&cat));
         // Season's Earnings: every payout of the season, cleared at its end.
         assert!(c.money > before);
         assert_eq!(c.season_earnings, c.money - before);
@@ -863,7 +903,7 @@ mod tests {
         assert!(totals.reputation > 0);
         c.refuse_lemans();
         assert_eq!(c.season_state(), SeasonState::Ended);
-        assert!(c.end_season());
+        assert!(c.end_season(&cat));
         assert_eq!(c.previous_totals, totals);
         assert_eq!(c.season_totals(), SeasonTotals::default());
         assert_eq!(c.season_earnings, 0);
@@ -1319,7 +1359,7 @@ mod tests {
         let mut offers = Vec::new();
         while !c.team_founded {
             let id = *c.driver_offers_shown(&cat).first().expect("a driver offer");
-            earned += apply_driver_offer(&cat, &mut c, id, true, &[], &plain()).unwrap().money();
+            earned += apply_driver_offer(&cat, &mut c, id, true, &[result(&[P])], &plain()).unwrap().money();
             offers.push(id);
             assert!(offers.len() < 40, "the team is never founded: {offers:?}");
         }
@@ -1424,7 +1464,7 @@ mod tests {
             }
             eprintln!("season {season}: opening {opening}; {}", trail.join("; "));
             assert_eq!(c.season_state(), SeasonState::Ended);
-            assert!(c.end_season());
+            assert!(c.end_season(&cat));
             if lemans_with_mate {
                 break;
             }
@@ -1476,7 +1516,7 @@ mod tests {
             .map(|o| o.id)
             .collect();
         for id in offers.iter().cycle().take(40) {
-            apply_driver_offer(&cat, &mut c, *id, true, &[], &Default::default()).unwrap();
+            apply_driver_offer(&cat, &mut c, *id, true, &[result(&[P])], &plain()).unwrap();
             if c.team_founded {
                 break;
             }

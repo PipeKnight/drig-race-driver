@@ -226,11 +226,13 @@ pub fn sponsor_objective_met(offer: &SponsorOffer, pos: usize, result: &Classifi
 
 /// The offers an event result unlocks (0x673B20 / predicate 0x67F000) [V]:
 /// every offer of the event with `pos < position_to_unlock`, so a win
-/// unlocks all three, second place two, third place one.
+/// unlocks all three, second place two, third place one. The easiest one
+/// comes first in the original's list [V recorded].
 pub fn unlocked_offers(event: &Event, pos: usize) -> impl Iterator<Item = &SponsorOffer> {
     event
         .sponsor_offers
         .iter()
+        .rev()
         .filter(move |o| (pos as i32) < o.position_to_unlock)
 }
 
@@ -351,14 +353,13 @@ pub fn offer_objective_met(
     }
 }
 
-/// A test offer (time trial or speed test) has its own slots and pays no
-/// appearance fee (0x4F10B0, 0x674940) [V].
+/// A time trial or a speed test: the player drives alone (0x663470) [V].
 pub fn is_test_offer(offer: &DriverOffer) -> bool {
     matches!(offer.objective, OfferObjective::TimeTrial | OfferObjective::SpeedTest)
 }
 
-/// The appearance fee of a driver offer: `per_race_wage × races`
-/// (0x637980, 0x674CC2) [V].
+/// The appearance fee on a driver offer's page: `per_race_wage × races`
+/// (0x637980, 0x674CC2) [V]. It is paid per race finished.
 pub fn appearance_fee(offer: &DriverOffer) -> i64 {
     offer.per_race_wage * offer.races.len().max(1) as i64
 }

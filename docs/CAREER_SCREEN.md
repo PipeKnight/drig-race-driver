@@ -125,15 +125,15 @@ Mapping to `career` types:
 A new save starts as the original's does [V 0x674610]: `Career::new()`, no team and no money. Own-team events stay closed until the team exists. The player drives **driver offers** for other teams, and the money they pay founds the team when the bank reaches `start_race_team` (40,000). Founding [V 0x674610 → 0x66F640] spends the 40,000, activates the team, grants the rookie licences in all three regions and gives the free `initial_vehicle_id` 43 (`bos`). The payout page then says so. Saves made with F424 (team already founded) load unchanged.
 
 Driver offers on the home page, after the open events:
-- **Which** (`Career::driver_offers_shown`, CAREER_RESEARCH.md §6) [V partial, I]:
-  - three region slots (`tier.order_index` 0 US, 1 Europe, 2 Japan);
-  - each shows one race offer and one test offer: the first offer by `driver_offer.order_index` not driven yet, in the region's driver-offer tier of the player's rank there (the International offer tiers at overall rank 3);
-  - a driven offer moves its slot on, whether its objective was met or not [I];
+- **Which** (`Career::driver_offers_shown`, CAREER_RESEARCH.md §6) [V]:
+  - three region slots (`tier.order_index` 0 US, 1 Europe, 2 Japan), one offer each, from the region's driver-offer tier of the player's rank there (the International offer tiers at overall rank 3);
+  - a driven offer moves its slot to the next `driver_offer.order_index`, whether its objective was met or not, and after the last one to the first; time trials and speed tests take their turn;
+  - the season's end moves every slot, a new licence sets its region's slot back to the first offer;
   - while Le Mans is pending, the Le Mans offer tiers are shown instead (`Career::lemans_offers_shown`, below).
 - **Which the port runs** (`offer_runs`, AUTHORED filter):
   - the offer's car (`vehicle_livery` → `vehicle`) is in `series::RACEABLE`;
-  - its one `driver_offer_track` race is a lap race on a surveyed layout.
-  - Others are not listed. On F463's main a new career has four: 2 (Lacetti, Washington), 15 (Porsche 911 at Jarama, finish 3rd or better), 16 (BMW 320si time trial at the Nürburgring) and 25 (350Z, Yokohama, beat a rival team).
+  - its one `driver_offer_track` race is on a surveyed layout and has laps, or a time limit when its event is a drift freestyle. The row's time limit counts for nothing else: offer 5 has a stray one of 4 s.
+  - Every offer of the shipped data passes (test `a_new_career_drives_offers_until_the_team_is_founded`). A new career shows 2 (Lacetti, Washington), 15 (Porsche 911 at Jarama, finish 3rd or better) and 25 (350Z, Yokohama, beat a rival team).
 - **Row text:** "Race/Test for TEAM: EVENT - OBJECTIVE (fee, bonus) [car]". The team and event names are `db_*` language strings when present. The objective is in English (AUTHORED wording after `db_race_offer_*`).
 - **Race offers:** since F474 the offer event's `event_driver` field [V 0x674020]. The player takes the lowest-index car of `driver_offer.team_id`, in the offer's livery; that team's other cars are AI team mates; the own team mate does not race. The grid slot comes from `driver_offer_track` `player_grid_position_base/range`. An offer of a Le Mans selection event (e.g. 15, lms_gt2) has the Le Mans field of the offer's car.
 - **Test offers** (time trial, speed test): the port's Time Trial (no opponents) on the layout. AUTHORED: the original's test session is a separate mode.
@@ -144,10 +144,10 @@ Driver offers on the home page, after the open events:
   - time trial: the player's best lap below `target_time_secs[star level]`;
   - speed test: the top speed at least `target_speed_mph[star level]`. AUTHORED: sampled once per frame from the player's velocity (`TopSpeed`).
   - The star level is the chosen difficulty's.
-- **Pay** (`career::apply_driver_offer`) [V 0x674940, 0x652270]:
-  - race offers pay the appearance fee `per_race_wage × races` (each offer has one race [D]);
-  - with the objective met, `objective_money_bonus` and `objective_reputation_bonus` to the offer tier's region;
-  - [I] no event prize or reputation pot for an offer race.
+- **Pay** (`career::apply_driver_offer`) [V 0x678BD0, 0x652270]:
+  - `per_race_wage` for a finished race, nothing for one that was retired from;
+  - with the objective met, `objective_money_bonus` and `objective_reputation_bonus` with the race options' factor, to the offer tier's region;
+  - no event prize or reputation pot.
   - The payout page shows "Objective: achieved/failed", Driver Offer Wages, Driver Offer Rewards, Total and Reputation.
 - **Files:** the event file has an `offer ID` line, and `best`/`top` lines after the race. The race result file adds `best SECONDS` and `top MPH`.
 
@@ -241,7 +241,7 @@ Diagnostics: `GRID_CAREER_AUTO=first` starts the first race; the other values sk
 ## Flashback Bonus and bank rows (F494)
 
 - Each career race writes `flashbacks USED MAXIMUM` to `career-race.result` (the race's flashback manager at the finish), the event file keeps it after the race's `result` line, and the log line `drive_career event=race_result` names both.
-- The payout adds per finished race `(maximum − used) × flashback_bonus / maximum` (the whole bonus with no flashbacks), `flashback_bonus` from the `difficulty` row of the event tier's rank and the race's star level (`rules::flashback_bonus`, `Payout::flashback_bonus`), for own events, head-to-heads and driver offers [V 0x66DB80, 0x6A22A0, 0x652200]. It counts in the money, the Total and Season's Earnings.
+- The payout adds per finished race `(maximum − used) × flashback_bonus / maximum` (the whole bonus with no flashbacks), `flashback_bonus` from the `difficulty` row of the event tier's rank and the race's star level (`rules::flashback_bonus`, `Payout::flashback_bonus`), for own events, won head-to-heads and driver offers [V 0x66DB80, 0x6A22A0, 0x652200]. It counts in the money, the Total and Season's Earnings.
 - The payout page lists the bank rows in the original's order (0x555620): Prize Money, Sponsorship Money, Team Win Bonus, Flashback Bonus, then Teammate Prize Money only with a team mate. Head-to-heads and driver offers show their own first rows, then Flashback Bonus; a driver offer has the Team Win Bonus row before it, at 0. Every amount is converted to the player's currency (CAREER_RESEARCH.md section 15).
 - Not ported: the original counts Season's Earnings in a leaderboard entry (CAREER_RESEARCH §3.1); the port's `Career::season_earnings` gives the same sum. The balance shown before the team is founded (+40,000) is not copied.
 
@@ -330,7 +330,7 @@ Two home-page rows once the team exists: "Team mate: NAME" and "Sponsors: N rece
 
 **Team mate page** (`Career::can_hire`, `search`, `hire_driver`):
 - **When** [I]: hiring opens with the first licence (two garages). The original forces its team mate screen at that point (flow.xml `force_buy_team_mates`); its access predicate was not found. Before that the page says "We're not ready to hire a team mate yet…" (`team_mate_noccess_subtitle` [D]).
-- **Applicants** [V 0x662850, 0x649320]: every `driver` row with `can_be_hired` (345 [D]). The `team_mate` table is not read by the original.
+- **Applicants** [V 0x662850, 0x662AB0]: the `driver` rows with `can_be_hired` of the ranks and regions the licences opened (`Career::team_mate_pool`; 131 at the founding, 345 in all). The `team_mate` table is not read by the original.
 - **Filters** [V filter 0x638A60]: Region (Any, Europe, United States, Japan) and Signing fee (Any or one `team_mate_fee_range` row). AUTHORED: the list is sorted by fee, then driver id, and capped to the rows that fit.
 - **Hiring** [V 0x6994E0]: pays the `signing_fee` once (only if affordable) and replaces any current team mate with no refund. The team mate keeps `winnings_percentage` % of his own prize money [V], so the team gets the rest (Teammate Prize Money).
 - **In the race:** since F474 the team mate drives the second car of the player's team in the career field, under his own name. The result marks it `Entrant::TeamMate` (token `t`), so his prize share, the team standings and his sponsor objectives count. Event files from F466 keep the AI car 1 rule (`TEAMMATE_CAR`). Driver offers have no own team mate [V 0x674020].
