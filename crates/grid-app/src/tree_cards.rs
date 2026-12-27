@@ -18,6 +18,7 @@ const SHADER: Handle<Shader> = uuid_handle!("6b1d2f0e-6a39-4c55-9f4e-1c8a2e7d5b3
 pub(crate) type CardMaterial = ExtendedMaterial<StandardMaterial, CardLight>;
 
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+#[bind_group_data(Lighting)]
 pub struct CardLight {
     #[texture(100)]
     #[sampler(101)]
@@ -26,6 +27,68 @@ pub struct CardLight {
     // coverage sharpens the alpha around the depth pass's cut.
     #[uniform(102)]
     lighting: Vec4,
+    shader: Lighting,
+}
+
+impl From<&CardLight> for Lighting {
+    fn from(card: &CardLight) -> Self { card.shader }
+}
+
+/// How the shader lights a card (row 845). The picture is the same.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Lighting {
+    calls: Calls,
+    /// The clustered light loops stay in the shader even where the scene has
+    /// no point or spot light.
+    loops: bool,
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Calls {
+    /// Bevy's lighting is called in both branches.
+    Two,
+    /// Once, after a branch (issue 102: fewer registers on Mali).
+    One,
+    /// Once, without a branch around it.
+    Flat,
+    /// As `Flat`, and the sun's shadow is fetched once.
+    Given,
+}
+
+impl Lighting {
+    const MALI: Self = Self { calls: Calls::One, loops: false };
+    const OTHERS: Self = Self { calls: Calls::Two, loops: true };
+    /// ARM's PCI vendor number.
+    const ARM: u32 = 0x13B5;
+
+    /// The cheap shader was made for Mali. An Adreno 740 hung on it for about
+    /// 0.4 s many times a race.
+    fn for_vendor(vendor: u32) -> Self {
+        if vendor == Self::ARM { Self::MALI } else { Self::OTHERS }
+    }
+
+    /// `GRID_TREE_CARD=two|one|flat|given[+loops|-loops]` for comparisons.
+    fn choose(self, choice: Option<&str>) -> Self {
+        let Some(choice) = choice else { return self };
+        let calls = match choice.split(['+', '-']).next() {
+            Some("one") => Calls::One,
+            Some("flat") => Calls::Flat,
+            Some("given") => Calls::Given,
+            _ => Calls::Two,
+        };
+        Self { calls, loops: !choice.ends_with("-loops") }
+    }
+
+    fn defs(self) -> &'static [&'static str] {
+        match self.calls {
+            Calls::Two => &[],
+            Calls::One => &["GRID_CARD_ONE_LIGHTING"],
+            Calls::Flat => &["GRID_CARD_FLAT"],
+            Calls::Given => &["GRID_CARD_FLAT", "GRID_CARD_SHADOW_ONCE", "GRID_SUN_SHADOW_GIVEN"],
+        }
+    }
 }
 impl MaterialExtension for CardLight {
     fn fragment_shader() -> ShaderRef {
@@ -44,6 +107,13 @@ impl MaterialExtension for CardLight {
     ) -> Result<(), SpecializedMeshPipelineError> {
         if let Some(fragment) = &mut descriptor.fragment {
             crate::track_grade::clear_main_colour_alpha(key.mesh_key, fragment);
+            if fragment.shader == SHADER {
+                let lighting = key.bind_group_data;
+                fragment.shader_defs.extend(lighting.defs().iter().map(|&def| def.into()));
+                if lighting.loops {
+                    fragment.shader_defs.retain(|def| *def != "NO_CLUSTERED_LIGHTS".into());
+                }
+            }
         }
         Ok(())
     }
@@ -71,19 +141,19 @@ pub fn install(app: &mut App, cards: Cards) {
     }
     app.world_mut()
         .resource_mut::<Assets<Shader>>()
-        .insert(SHADER.id(), Shader::from_wgsl_with_defs(include_str!("tree_cards.wgsl"), "grid_tree_cards.wgsl",
-            // GRID_TREE_CARD_LEGACY=1 keeps the two lighting calls (reference).
-            if crate::dev::var("GRID_TREE_CARD_LEGACY").is_ok_and(|v| v == "1") { Vec::new() } else { vec!["GRID_CARD_ONE_LIGHTING".into()] }))
+        .insert(SHADER.id(), Shader::from_wgsl(include_str!("tree_cards.wgsl"), "grid_tree_cards.wgsl"))
         .expect("tree card shader");
     app.insert_resource(cards)
         .add_plugins(MaterialPlugin::<CardMaterial>::default())
         .add_systems(PostStartup, attach);
 }
 
+#[allow(clippy::too_many_arguments)] // a Bevy system
 fn attach(
     mut commands: Commands,
     cards: Res<Cards>,
     settings: Res<super::graphics::Settings>,
+    adapter: Option<Res<bevy::render::renderer::RenderAdapterInfo>>,
     query: Query<(Entity, &Name, &MeshMaterial3d<StandardMaterial>)>,
     standard: Res<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
@@ -99,6 +169,8 @@ fn attach(
         })
         .collect();
     let alpha = CardAlpha::from_env(crate::dev::var("GRID_CARD_ALPHA").ok().as_deref());
+    let shader = Lighting::for_vendor(adapter.as_ref().map_or(0, |info| info.vendor))
+        .choose(crate::dev::var("GRID_TREE_CARD").ok().as_deref());
     let mut handles = BTreeMap::new();
     let mut attached = 0;
     for (entity, name, base) in &query {
@@ -115,6 +187,7 @@ fn attach(
                     extension: CardLight {
                         normals: normals[key].clone(),
                         lighting: Vec4::new(*wrap, *density, FRAME_SIGN, alpha.sharpen()),
+                        shader,
                     },
                 })
             })
@@ -126,7 +199,7 @@ fn attach(
         attached += 1;
     }
     println!(
-        "tree_cards attached={attached} parts={} materials={} normal_atlases={} lighting=source-lowlod alpha={}",
+        "tree_cards attached={attached} parts={} materials={} normal_atlases={} lighting=source-lowlod alpha={} shader={shader:?}",
         cards.parts.len(),
         handles.len(),
         normals.len(),
@@ -188,6 +261,20 @@ impl CardAlpha {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Row 845: only Mali takes the shader made for it.
+    #[test]
+    fn only_mali_lights_a_card_with_one_call() {
+        assert_eq!(Lighting::for_vendor(0x13B5), Lighting { calls: Calls::One, loops: false });
+        // Adreno, NVIDIA, AMD, Intel, Apple and an unknown adapter.
+        for vendor in [0x5143, 0x10DE, 0x1002, 0x8086, 0x106B, 0] {
+            assert_eq!(Lighting::for_vendor(vendor), Lighting { calls: Calls::Two, loops: true });
+        }
+        let other = Lighting::OTHERS;
+        assert_eq!(other.choose(Some("one-loops")), Lighting::MALI);
+        assert_eq!(other.choose(Some("flat")), Lighting { calls: Calls::Flat, loops: true });
+        assert_eq!(other.choose(None), other);
+    }
 
     #[test]
     fn masked_cards_take_the_chosen_alpha() {
