@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1940](log/F1940.md) | 2026-12-27 | Far wrecks leave the track as in the original |
 | [F1939](log/F1939.md) | 2026-12-27 | Career pages in the original's order |
 | [F1938](log/F1938.md) | 2026-12-27 | Garage: wash a car, set the eBay sale |
 | [F1937](log/F1937.md) | 2026-12-27 | A hard start smokes as thickly as the original's |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1883](log/F1883.md) | 2026-12-26 | Loose pieces keep up to twenty contacts per pair, as the original does |
 | [F1882](log/F1882.md) | 2026-12-26 | Replays show car lamps, sparks and scrapes |
 | [F1881](log/F1881.md) | 2026-12-26 | The original never blinds its drivers by smoke: row 583 closed |
-| [F1880](log/F1880.md) | 2026-12-26 | Spectators turn their heads to the player's car |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

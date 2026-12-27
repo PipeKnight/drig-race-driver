@@ -730,7 +730,7 @@ B = 0, backwards flag drv+0x316C = 0):
   - throttle cap = throttle_confidence × coLetPassThrottleRatio (cfg+0xB80, XML 0.8);
   - a side flag (`dot(D, own right) < 0`) goes to the race offsets 0x78A4D0 [I use].
   - The **block** test refuses to fire for that car (§5).
-- Removal of unsafe retired cars [V static, F1923; not ported, row 824]. With
+- Removal of unsafe retired cars [V static, F1923; ported, F1940]. With
   `remove_unsafe_retires` 0x4047E0 calls 0x401CB0 for every AI car that has retired and stopped
   (vehicle +0x2E64 = 3) unless it stands at a retire point (driver +0x2D19). While the player is
   more than `removal_distance_track` (350 m) away along the track and more than
@@ -742,6 +742,15 @@ B = 0, backwards flag drv+0x316C = 0):
     the track, measured on the player's own path (good to some tens of metres). The others were
     beyond both limits when they retired and went within 0.1 s. The one that stayed retired 9 m from
     the player, 5 s before the race ended. +0x2D19 was 0 for all, so the exception is untested.
+  - The first removal attempt comes one manager tick after the state change. The track distance is
+    the progress-track gap, the shorter way round on a circuit (0x90BDB0). A finished rival (state 1) is never
+    removed. 0x9DE090(0) also attaches every hanging part again (0x9D7C70, part state 2 to 0); a
+    part that came off (state 4) stays where it lies.
+  - The original's other readers of +0x2E68: a camera on such a car stands still (0x82C550), and
+    the marshals count it as no incident (0x94A6E0). Neither the standings nor the damage pages ask.
+  - Port: `ai_pacing::Field::take_wrecks_away` decides, `MultiRuntime::leave` carries it out, in
+    the app, the race tool and the soak test alike. The car gets no controls and is no obstacle to
+    the other drivers. Retired cars never leave the results.
   The lapping and team-mate yield distances are read by 0x404860 (AI_CHOREOGRAPHER_PORT.md §2.1).
 
 ### 4.3 Corner speed with A and B (0x792C80) [V]

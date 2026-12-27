@@ -687,7 +687,7 @@ driver's own offsets, +0x2D18 and +0x2D19 (request at driver +0x2CE0), which the
 did not cover. 0x4047E0 turns +0x38 into vehicle +0x2E64 = 3, and with the format's
 `remove_unsafe_retires` it takes the wreck out of the world once the player is far away
 (AI_MISTAKES_PACING_RESEARCH.md §4.2). +0x39 marks a car that reached a retire point; it stays.
-The port still leaves every wreck where it stopped: row 824.
+The port does the same since F1940; the port plan below is obsolete.
 
 [V]
 - 0x783490 resets the request every tick:

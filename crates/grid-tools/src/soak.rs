@@ -1285,7 +1285,9 @@ impl Session {
             }
             for (i, driver) in race.drivers.iter_mut().enumerate() {
                 let car = &race.multi.cars[i + 1];
-                all.push(if held {
+                all.push(if race.multi.hidden(i + 1) {
+                    Controls::default()
+                } else if held {
                     Controls {
                         throttle: driver.held_throttle(crate::ai_driver::START_STATE_AT_LIGHTS, DELTA),
                         handbrake: true,
@@ -1295,7 +1297,7 @@ impl Session {
                     let others: Vec<Other> = cars
                         .iter()
                         .enumerate()
-                        .filter(|&(j, _)| j != i + 1)
+                        .filter(|&(j, _)| j != i + 1 && !race.multi.hidden(j))
                         .map(|(_, o)| *o)
                         .collect();
                     let view = View::of(car, race.multi.obstruction(i + 1));
@@ -1675,6 +1677,10 @@ impl Session {
                 ));
             }
             let position = [pose[12], pose[13], pose[14]];
+            // A wreck the race manager took off the track stands far away.
+            if i < snapshot.cars && self.race.as_ref().is_some_and(|r| r.multi.hidden(i)) {
+                continue;
+            }
             // A piece without a collision shape (a shapeless armco post)
             // falls through the world once its joints let go, in the
             // original too [I]; it is held below the world.

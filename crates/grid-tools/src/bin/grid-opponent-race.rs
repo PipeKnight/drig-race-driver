@@ -815,6 +815,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 grid_tools::source_vehicle::DELTA,
             );
             drop(field_cars);
+            field.carry_out_removals(&mut multi);
             for line in &field.log {
                 println!("pacing tick={} {line}", multi.ticks);
             }
@@ -856,11 +857,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let mut controls: Vec<Controls> = Vec::with_capacity(cars);
         for (i, (car, driver)) in multi.cars.iter().zip(&mut drivers).enumerate() {
             controls.push(match driver {
+                // A wreck taken off the track drives no more.
+                _ if multi.hidden(i) => Controls::default(),
                 Driver::Ai(ai) => {
                     let others: Vec<Other> = positions
                         .iter()
                         .enumerate()
-                        .filter(|&(j, _)| j != i)
+                        .filter(|&(j, _)| j != i && !multi.hidden(j))
                         .map(|(_, p)| *p)
                         .collect();
                     let view = View::of(car, multi.obstruction(i));

@@ -2960,6 +2960,8 @@ struct Failure {
     point: Option<[f32; 3]>,
     /// The car stops for good at its retire point (behaviour +0x40).
     stop: bool,
+    /// It stands there: request byte +0x39, written anew by every update.
+    at_point: bool,
 }
 
 /// avoid test (0x79A960) memory and behaviour object (0x79C600): remembered
@@ -4318,6 +4320,7 @@ impl AiDriver {
             self.alone = true;
         }
         // Common setup 0x7978D0: request reset, merge tgOffsetMergeFactor.
+        self.failure.at_point = false;
         let mut request = Request {
             desired_offset: self.offset,
             merge: rs.tg_merge,
@@ -5512,6 +5515,7 @@ fn drive_to_retire_point(
     if speed < stopped_speed {
         state.stop = true;
         state.removal = true;
+        state.at_point = true;
     }
     if state.stop {
         request.force_brake = true;
@@ -5604,10 +5608,14 @@ impl AiDriver {
     }
     /// The retire drive has stopped the car: terminal damage, the stuck
     /// latch, failures or damage (0x79C6E0 and 0x79A090 below
-    /// rtStoppedSpeed set req+0x38; its reader is not traced, the removal
-    /// meaning is [I]).
+    /// rtStoppedSpeed set req+0x38, which 0x4047E0 reads).
     pub fn removal_requested(&self) -> bool {
         self.failure.removal
+    }
+    /// The car stands at a retire point beside the track (driver +0x2D19):
+    /// the race manager leaves it there.
+    pub fn at_retire_point(&self) -> bool {
+        self.failure.at_point
     }
 
     /// A draw in [0, 1] on the driver's generator (`float(0, 1)`, 0xA683B0).
@@ -6517,7 +6525,7 @@ mod tests {
         // Within 2 m the stop latches: the brake holds from the next update.
         assert!(!run(&mut state, None, 8.5, 3.).force_brake);
         assert!(run(&mut state, None, 9., 2.).force_brake && !state.removal);
-        assert!(run(&mut state, None, 9., 0.4).force_brake && state.removal);
+        assert!(run(&mut state, None, 9., 0.4).force_brake && state.removal && state.at_point);
         // Too fast again with a line in view lets the point go.
         let mut state = Failure {
             point: Some(point),

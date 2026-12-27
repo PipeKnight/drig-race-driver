@@ -764,10 +764,11 @@ impl MapView {
 }
 
 /// A map-plane point (world x, z at height 0) seen by the minimap camera:
-/// view-space position, or `None` behind the near plane.
+/// view-space position, or `None` before the near or behind the far plane (a
+/// wreck taken off the track stands far away).
 fn map_view_point(view: Mat4, p: [f32; 3]) -> Option<Vec3> {
     let v = view.transform_point3(Vec3::new(p[0], 0., p[2]));
-    (v.z <= -MAP_NEAR).then_some(v)
+    (-MAP_FAR..=-MAP_NEAR).contains(&v.z).then_some(v)
 }
 
 /// A view-space point on the minimap target, in the mask's local space: the
@@ -1138,6 +1139,7 @@ mod tests {
         // view's centre, -tan(2.73)/tan(30) of the half-height.
         let car = at([0., 0., 0.]).unwrap();
         assert!(car.x.abs() < 1e-5 && (car.y + 0.083).abs() < 0.005, "{car}");
+        assert!(at([0., 0., 50_000.]).is_none(), "a wreck off the track is not on the map");
         // The route ahead goes up the map, the car's right (Bevy: -X for a
         // +Z heading) to the right; the eye's elevation is ignored.
         assert!(at([0., 0., 150.]).unwrap().y > 0.3);

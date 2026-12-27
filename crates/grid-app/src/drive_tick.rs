@@ -278,7 +278,10 @@ pub(crate) fn drive_tick(
         let traffic = opponents.traffic.as_ref().map_or_else(Vec::new, |t| t.others(&opponents.multi));
         for (i, driver) in opponents.drivers.iter_mut().enumerate() {
             let car = &opponents.multi.cars[i + 1];
-            all.push(if held {
+            all.push(if opponents.multi.hidden(i + 1) {
+                // A wreck taken off the track drives no more.
+                grid_tools::source_vehicle::Controls::default()
+            } else if held {
                 // The start controller's S for this car: the intro and pan
                 // cameras hold or rev the field, the lights give S = 0.
                 let state = grid_presentation
@@ -293,7 +296,7 @@ pub(crate) fn drive_tick(
                 let others: Vec<Other> = cars
                     .iter()
                     .enumerate()
-                    .filter(|&(j, _)| j != i + 1)
+                    .filter(|&(j, _)| j != i + 1 && !opponents.multi.hidden(j))
                     .map(|(_, o)| *o)
                     .chain(traffic.iter().copied())
                     .collect();

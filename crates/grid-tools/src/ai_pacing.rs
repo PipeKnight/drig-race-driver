@@ -431,6 +431,12 @@ struct Record {
     blown: Option<usize>,
     engine: Option<EngineFailure>,
     gate: bool,
+    /// The car raced at the last manager tick.
+    raced: bool,
+    /// Retired and stopped (vehicle +0x2E64 = 3).
+    out: bool,
+    /// Taken off the track (vehicle +0x2E68).
+    away: bool,
 }
 
 #[derive(Clone)]
@@ -522,6 +528,10 @@ pub struct Field {
     /// The car whose running event has the `tyre_smoke` flag (participant +0x64,
     /// 0x401690): its kick-up rate is three times the usual (0x6358B0).
     pub smoking: Option<usize>,
+    /// The wrecks the last tick takes off the track (0x401CB0). The caller
+    /// carries it out with `MultiRuntime::leave`, as
+    /// [`Self::tick_with_player`] does.
+    pub removals: Vec<usize>,
 }
 
 /// Race distance on the progress track. The original's race distance is
@@ -744,6 +754,7 @@ impl Field {
             log: Vec::new(),
             messages: Vec::new(),
             smoking: None,
+            removals: Vec::new(),
         };
         field.reset(line, positions);
         field
@@ -854,6 +865,7 @@ impl Field {
         self.selected_trigger = None;
         self.log.clear();
         self.messages.clear();
+        self.removals.clear();
         self.smoking = None;
         self.records = positions
             .iter()
@@ -960,11 +972,13 @@ impl Field {
     pub fn tick(&mut self, line: &Line, cars: &mut [Car<'_>], dt: f32) -> Vec<Option<Output>> {
         self.log.clear();
         self.messages.clear();
+        self.removals.clear();
         // 0x408E50 clears every car's flag before the running event sets its own.
         self.smoking = None;
         let arcs: Vec<Option<f64>> = cars
             .iter()
-            .map(|c| c.racing.then(|| self.arc(line, c.position)))
+            .zip(&self.records)
+            .map(|(c, r)| (c.racing && !r.away).then(|| self.arc(line, c.position)))
             .collect();
         for (r, arc) in self.records.iter_mut().zip(arcs) {
             if let Some(arc) = arc {
@@ -1000,6 +1014,7 @@ impl Field {
             if self.settings.mistakes {
                 self.events(cars, &place, reference, dt);
             }
+            self.take_wrecks_away(line, cars);
             self.lapping_yield();
             self.race_start(cars, reference);
         }
@@ -1130,6 +1145,17 @@ impl Field {
                 o.apply(car);
             }
         }
+        self.carry_out_removals(multi);
+    }
+
+    /// Takes this tick's [`Self::removals`] out of the shared world.
+    pub fn carry_out_removals(&mut self, multi: &mut crate::source_vehicle::multi::MultiRuntime) {
+        for &car in &self.removals {
+            // Refused for a car held after a failed stage of its own: it stays.
+            if let Err(error) = multi.leave(car) {
+                self.log.push(format!("removed car={car} refused={:?}", error.0));
+            }
+        }
     }
 
     /// Conveyor belt slots (0x403E20).
@@ -1186,6 +1212,48 @@ impl Field {
             }
             self.records[car].a = a;
             self.slots[k] = s;
+        }
+    }
+
+    /// The retired cars (0x4047E0, 0x401CB0). An AI car that has retired and
+    /// stopped goes off the track, with the format's `remove_unsafe_retires`,
+    /// once the reference car is farther than both removal distances: along
+    /// the track (either way round, 0x90BDB0) and in a straight line. A car
+    /// that stands at its retire point stays, and so does a finished one
+    /// (vehicle +0x2E64 = 1).
+    fn take_wrecks_away(&mut self, line: &Line, cars: &[Car<'_>]) {
+        let Some(player) = cars.get(self.reference).map(|c| c.position) else {
+            return;
+        };
+        for (i, car) in cars.iter().enumerate() {
+            if let Some(driver) = car.driver.as_deref().filter(|_| i != self.reference) {
+                let stopped = driver.removal_requested();
+                self.wreck(line, i, car, player, stopped, driver.at_retire_point());
+            }
+        }
+    }
+
+    /// One car of [`Self::take_wrecks_away`]: `stopped` is the driver's removal
+    /// request, `beside` that it stands at its retire point.
+    fn wreck(&mut self, line: &Line, i: usize, car: &Car<'_>, player: [f32; 3], stopped: bool, beside: bool) {
+        // The standings retire a car at the end of the tick its driver asks in.
+        let raced = std::mem::replace(&mut self.records[i].raced, car.racing) || car.racing;
+        let r = &self.records[i];
+        if !r.out {
+            self.records[i].out = raced && car.finish.is_none() && stopped;
+            return;
+        }
+        let m = &self.data.choreographer.manager;
+        if r.away || beside || !m.remove_unsafe_retires {
+            return;
+        }
+        let gap = self.arc(line, car.position) - self.arc(line, player);
+        let gap = if self.open() { gap } else { wrap(gap, self.length) }.abs() as f32;
+        let straight = (0..3).map(|k| (car.position[k] - player[k]).powi(2)).sum::<f32>().sqrt();
+        if gap > m.removal_distance_track && straight > m.removal_distance_crow {
+            self.records[i].away = true;
+            self.removals.push(i);
+            self.log.push(format!("removed car={i} track={gap:.0} straight={straight:.0}"));
         }
     }
 
@@ -2005,11 +2073,76 @@ mod tests {
             assert!(touge.triggers.is_empty() && touge.events.is_empty(), "{format}");
             assert_eq!(touge.manager.race_start_distance, [0.; 2], "{format}");
         }
+        let removes = |kind, format| {
+            let m = load(kind, format).manager;
+            m.remove_unsafe_retires.then_some([m.removal_distance_track, m.removal_distance_crow])
+        };
+        for (kind, format) in [
+            (Kind::Race, None), (Kind::Race, Some("drift_battle")), (Kind::FirstRace, None), (Kind::LeMans24, None),
+        ] {
+            assert_eq!(removes(kind, format), Some([350., 125.]), "{kind:?} {format:?}");
+        }
+        for format in ["single_demolition_race", "pro_touge", "midnight_touge", "drift_grand_prix", "drift_freestyle"] {
+            assert_eq!(removes(Kind::Race, Some(format)), None, "{format}");
+        }
         let day = load(Kind::LeMans24, None);
         assert!(day.triggers.len() == 3 && day.triggers.iter().all(|t| t.use_time_limit));
         let first = load(Kind::FirstRace, None);
         assert!(first.conveyor.is_none() && first.triggers.len() == 3);
         assert!(!load(Kind::TestDrive, None).manager.enable);
+    }
+
+    /// 0x4047E0 and 0x401CB0: a rival that has retired and stopped goes once
+    /// the player is beyond both distances; the San Francisco recordings show
+    /// 128 m straight with 444 m of track, and 340 m of track with 340 m straight.
+    #[test]
+    fn a_wreck_goes_once_the_player_is_far_away_both_ways() {
+        let points = |f: fn(f32) -> [f32; 3]| (0..200).map(|i| f(i as f32 * 10.)).collect::<Vec<_>>();
+        // 2 km out and back, 100 m apart: near in a straight line, far along the track.
+        let hairpin = points(|s| if s < 1000. { [s, 0., 0.] } else { [2000. - s, 0., 100.] });
+        let line = Line::test_polyline(hairpin, false);
+        let (mut field, _, positions) = conveyor_field(8, 7);
+        field.length = f64::from(line.length);
+        let m = &mut field.data.choreographer.manager;
+        m.remove_unsafe_retires = true;
+        (m.removal_distance_track, m.removal_distance_crow) = (350., 125.);
+        let at = |position: [f32; 3], racing| Car {
+            position, velocity: [0.; 4], racing, finish: None, damage: 0., driver: None,
+        };
+        let wreck = [500., 0., 0.];
+        // Whether the wreck goes with the player at `player`, after its retirement there.
+        let goes = |field: &mut Field, player: [f32; 3], beside: bool| {
+            field.reset(&line, &positions);
+            field.removals.clear();
+            field.wreck(&line, 1, &at(wreck, true), player, false, false);
+            assert!(field.removals.is_empty(), "it races");
+            field.wreck(&line, 1, &at(wreck, false), player, true, beside);
+            assert!(field.removals.is_empty(), "retired this tick");
+            field.wreck(&line, 1, &at(wreck, false), player, true, beside);
+            let gone = field.removals == [1];
+            field.removals.clear();
+            field.wreck(&line, 1, &at(wreck, false), player, true, beside);
+            assert!(!gone || field.removals.is_empty(), "only once");
+            gone
+        };
+        assert!(!goes(&mut field, [509., 0., 0.], false), "9 m away");
+        assert!(!goes(&mut field, [840., 0., 0.], false), "340 m along the track");
+        assert!(goes(&mut field, [860., 0., 0.], false), "360 m ahead");
+        assert!(goes(&mut field, [140., 0., 0.], false), "360 m behind");
+        // On the way back: the track is long, the straight line decides.
+        assert!(!goes(&mut field, [570., 0., 100.], false), "122 m straight");
+        assert!(goes(&mut field, [580., 0., 100.], false), "128 m straight");
+        assert!(!goes(&mut field, [860., 0., 0.], true), "it stands at its retire point");
+        field.data.choreographer.manager.remove_unsafe_retires = false;
+        assert!(!goes(&mut field, [860., 0., 0.], false), "a derby keeps its wrecks");
+        // A car that finished before it stopped stays.
+        field.data.choreographer.manager.remove_unsafe_retires = true;
+        field.reset(&line, &positions);
+        for _ in 0..3 {
+            let car = Car { finish: Some(90.), ..at(wreck, false) };
+            field.wreck(&line, 1, &car, [860., 0., 0.], true, false);
+        }
+        assert!(field.removals.is_empty());
     }
 
     /// A `use_time_limit` trigger (the 24 Hours) opens its windows and counts
