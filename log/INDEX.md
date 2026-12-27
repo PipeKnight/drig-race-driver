@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1973](F1973.md) | 2026-12-28 | Rows 903 and 904: rare day freezes counted in turn, and the tree card shaders on a desktop card |
 | [F1972](F1972.md) | 2026-12-27 | Phone freezes: the one-call tree card shader hangs the Adreno 740; only Mali keeps it |
 | [F1971](F1971.md) | 2026-12-27 | The main view's commands are finished in two parts on Linux too |
 | [F1970](F1970.md) | 2026-12-27 | The two V8 Supercars race: a series of their own from the player's pack |
