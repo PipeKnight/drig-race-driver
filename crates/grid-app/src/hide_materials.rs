@@ -5,7 +5,7 @@
 //! nothing.
 use crate::*;
 use bevy::camera::visibility::VisibilitySystems;
-use bevy::ecs::{entity::EntityHashMap, query::QueryFilter};
+use bevy::ecs::{entity::EntityHashSet, query::QueryFilter};
 use bevy::mesh::skinning::SkinnedMesh;
 use std::time::Instant;
 
@@ -25,27 +25,27 @@ fn turn(mut turns: ResMut<Turns>) {
     }
 }
 
-/// Hides the kind `name` while it is its turn, then gives each mesh back what it had. What the game itself
-/// hides in the meantime is not noticed.
+/// Hides the kind `name` while it is its turn. It overrides the result that spreads to the views, not the
+/// `Visibility` the game writes: merged track batches and ornament levels write theirs every frame, which
+/// used to bring them back. When the turn ends, each mesh gets what the game says by then (a frame later).
 fn add<F: QueryFilter + 'static>(app: &mut App, name: &'static str) {
-    let hide = move |turns: Res<Turns>, mut meshes: Query<(Entity, &mut Visibility), F>, mut had: Local<EntityHashMap<Visibility>>| {
+    let hide = move |turns: Res<Turns>, mut meshes: Query<(Entity, &mut InheritedVisibility, &mut Visibility), F>, mut had: Local<EntityHashSet>| {
         if turns.lists[turns.now].iter().any(|n| n == name) {
-            for (entity, mut visibility) in &mut meshes {
-                if *visibility != Visibility::Hidden {
-                    had.insert(entity, *visibility);
-                    *visibility = Visibility::Hidden;
+            for (entity, mut shown, _) in &mut meshes {
+                if shown.get() {
+                    *shown = InheritedVisibility::HIDDEN;
+                    had.insert(entity);
                 }
             }
         } else {
-            for (entity, before) in had.drain() {
-                if let Ok((_, mut visibility)) = meshes.get_mut(entity) {
-                    *visibility = before;
+            for entity in had.drain() {
+                if let Ok((_, _, mut visibility)) = meshes.get_mut(entity) {
+                    visibility.set_changed();
                 }
             }
         }
     };
-    // After the systems that show and hide things, before the result spreads to the views.
-    app.add_systems(PostUpdate, hide.before(VisibilitySystems::VisibilityPropagate));
+    app.add_systems(PostUpdate, hide.after(VisibilitySystems::VisibilityPropagate).before(VisibilitySystems::CheckVisibility));
 }
 
 type Of<M> = With<MeshMaterial3d<M>>;
@@ -94,24 +94,43 @@ pub fn install(app: &mut App) {
 mod tests {
     use super::*;
 
+    /// What the views see of a standard mesh, one the game hides, a crowd card and a standard mesh whose
+    /// visibility the game writes every frame, as the merged track batches do.
     #[test]
     fn a_named_kind_is_hidden_on_its_turn_and_comes_back() {
         let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::asset::AssetPlugin::default(),
+            TransformPlugin,
+            bevy::camera::visibility::VisibilityPlugin,
+        ))
+        .init_asset::<Mesh>()
+        .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
         assert!(!kind(&mut app, "nothing"));
         plan(&mut app, "standard; ;crowd", 1000.);
+        #[derive(Component)]
+        struct Rewritten;
+        let rewrite = |mut all: Query<&mut Visibility, With<Rewritten>>| {
+            for mut visibility in &mut all {
+                *visibility = Visibility::Inherited;
+            }
+        };
+        app.add_systems(PostUpdate, rewrite.before(VisibilitySystems::VisibilityPropagate));
         let world = app.world_mut();
         let named = world.spawn((MeshMaterial3d::<StandardMaterial>::default(), Visibility::Visible)).id();
         let off = world.spawn((MeshMaterial3d::<StandardMaterial>::default(), Visibility::Hidden)).id();
         let other = world.spawn((MeshMaterial3d::<crowd_preview::CrowdMaterial>::default(), Visibility::Inherited)).id();
+        let batch = world.spawn((MeshMaterial3d::<StandardMaterial>::default(), Visibility::Inherited, Rewritten)).id();
         let mut at = |seconds: f64| {
             app.world_mut().resource_mut::<Turns>().since = Instant::now() - std::time::Duration::from_secs_f64(seconds);
             app.update();
-            [named, off, other].map(|e| *app.world().get::<Visibility>(e).unwrap())
+            app.update();
+            [named, off, other, batch].map(|e| app.world().get::<InheritedVisibility>(e).unwrap().get())
         };
-        use Visibility::{Hidden, Inherited, Visible};
-        assert_eq!(at(1.), [Hidden, Hidden, Inherited]);
-        assert_eq!(at(1001.), [Visible, Hidden, Inherited]);
-        assert_eq!(at(2001.), [Visible, Hidden, Hidden]);
-        assert_eq!(at(3001.), [Hidden, Hidden, Inherited]);
+        assert_eq!(at(1.), [false, false, true, false]);
+        assert_eq!(at(1001.), [true, false, true, true]);
+        assert_eq!(at(2001.), [true, false, false, true]);
+        assert_eq!(at(3001.), [false, false, true, false]);
     }
 }
