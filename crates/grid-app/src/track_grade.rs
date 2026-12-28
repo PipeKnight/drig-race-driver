@@ -141,10 +141,11 @@ pub fn load(root: &Path, route: &Route) -> Result<RaceEffects, Box<dyn std::erro
     let effects = race_postprocess::read(
         &global,
         selected.as_ref().map(|(_, bytes)| bytes.as_slice()),
-        Some(race_postprocess::PauseSources {
+        Some(race_postprocess::FrontEndSources {
             common: &common,
             render: &render,
             track_name: route.track_name(),
+            route_id: route.path().rsplit('/').next().unwrap_or_default(),
         }),
     )?;
     let source = selected
@@ -381,12 +382,13 @@ type EffectView<'w> = (
 );
 
 /// What else sets the picture effect: the pause menu, a Le Mans event, the
-/// garage's camera and the boards after a race.
+/// garage's camera, the boards after a race and the intro before it.
 type MenuState<'w> = (
     Option<Res<'w, crate::pause_menu::PauseMenu>>,
     Option<Res<'w, crate::le_mans_event::LeMansEvent>>,
     Option<Res<'w, crate::garage_world::GarageCamera>>,
     Option<Res<'w, crate::post_race::PostRace>>,
+    Option<Res<'w, crate::race_start::Presentation>>,
 );
 
 #[expect(clippy::too_many_arguments)] // Separate camera, adaptation and image resources.
@@ -396,7 +398,7 @@ fn set_effect(
     cameras: Option<Res<crate::camera::Cameras>>,
     replay: Option<Res<crate::replay::Replay>>,
     history: Option<Res<history::History>>,
-    (menu, event, garage, post): MenuState,
+    (menu, event, garage, post, start): MenuState,
     static_timeline: Option<Res<StaticTimeline>>,
     time: Res<Time<Real>>,
     mut share: Local<f32>,
@@ -431,6 +433,8 @@ fn set_effect(
                 .as_deref()
                 .map(|sample| (&sample.timeline, sample.day_fraction))
         });
+    let intro = start.filter(|_| !replay.as_ref().is_some_and(|replay| replay.owns_input()))
+        .and_then(|start| start.intro_picture());
     for (view, effects, current, motion_view) in &views {
         if history.is_some() {
             commands.entity(view).insert(history::GradeRoute {
@@ -447,6 +451,11 @@ fn set_effect(
         let (effect, scale) = current_timeline.map_or((saved, 1.), |(timeline, day_fraction)| {
             timeline_effect(saved, timeline, day_fraction, head_camera)
         });
+        let effect = match (intro, effects.effects.intro) {
+            (Some(crate::race_start::Picture::Grid), Some(intro)) => intro.grid,
+            (Some(crate::race_start::Picture::Staged), Some(intro)) => intro.staged,
+            _ => effect,
+        };
         let mut effect = effects
             .effects
             .pause
@@ -1535,6 +1544,7 @@ mod motion_mode_tests {
             interior: exterior,
             pause: None,
             beam: None,
+            intro: None,
         }
     }
 

@@ -263,6 +263,14 @@ fn intro_audio_mode(phase: Phase, reveals: bool, scripted: bool) -> Option<usize
         .then_some(if scripted { NORMAL } else { INTRO })
 }
 
+/// Which of the two intro effects the picture takes (`fepause_race_intro` or
+/// `fepause_drift_intro`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Picture {
+    Grid,
+    Staged,
+}
+
 #[derive(Resource)]
 pub(crate) struct Presentation {
     source: Source,
@@ -461,6 +469,13 @@ impl Presentation {
             Phase::Approach | Phase::FadeOut => Some(reveal.duration + self.approach.seconds()),
             _ => None,
         }
+    }
+
+    /// The picture effect of the intro's cameras. The in-game cameras bring the
+    /// race's own back (0x607BC0 names `Effect_0000` for their view every frame).
+    pub(crate) fn intro_picture(&self) -> Option<Picture> {
+        self.reveal_shot()?;
+        Some(if self.source.scripted_intro { Picture::Staged } else { Picture::Grid })
     }
 
     pub(crate) fn reveal_shot(&self) -> Option<crate::camera::Shot> {
@@ -942,6 +957,7 @@ mod tests {
             let mut p = Presentation::new(source);
             assert_eq!(p.intro_cue(None), Some("DemoDerbyHighlight"));
             assert!(p.stages_intro_actors() && !p.uses_drift_stage());
+            assert_eq!(p.intro_picture(), Some(Picture::Staged));
             p.advance(0., true, false, None);
             p.advance(0.1, true, false, None);
             assert_eq!((p.phase, p.start_state(0), p.start_state(7)), (Phase::Reveal, 3, 3));
@@ -1031,6 +1047,12 @@ mod tests {
             let place = stand.beside(level, slot.corners, Mat4::from_translation(centre), shown.right);
             let name = panel.middle(place, Field::Name) - centre;
             assert!(name.length() < 6. && name.y > 0.5, "{path}: {name:?}");
+
+            // The intro's picture leaves with its cameras.
+            let mut p = Presentation::new(source);
+            assert_eq!(p.intro_picture(), Some(Picture::Grid), "{path}");
+            p.phase = Phase::Pan;
+            assert_eq!(p.intro_picture(), None, "{path}");
         }
     }
 

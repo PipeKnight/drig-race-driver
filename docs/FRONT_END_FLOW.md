@@ -780,6 +780,20 @@ Detroit: an ordinary race and a derby].
   dirt and the scratches are scaled in centimetres and lie on each letter for itself: the vertex program
   (`feig3d_genericGPD…vp_instanced`) takes the letter's own file coordinates times the lengths of its
   instance's rows [D].
+- **Picture.** `flow.bin` runs two states before every intro [V data, D code]. `*_copy_game_pps` (0x5A03E0) copies the
+  tone map, bloom, final mix and colour balance of the running effect `Effect_0000` into `fepause_race_intro` or
+  `fepause_drift_intro` of `postprocess/effects.xml` (their motion blur stays: at most 30 and 15.7922 pixels), then 0x4CD6C0 lays an
+  override of `frontend/persistentdatarender.xml` over it. `*_enable_blur` shows the effect at once. The in-game view names
+  `Effect_0000` again every frame (0x607BC0).
+
+  | Intro | Override | What it sets |
+  |---|---|---|
+  | grid | `intro_post_process` | bloom 0.4, no vignette, eye adaptation 0 to 1 at rate 1 |
+  | grid, route with `use_track_tone_map` (0x58E5D0; not looked at in Haruna) | `intro_post_process_no_tonemap` | bloom 0.4, no vignette |
+  | drift, touge, head-to-head, derby, driver offer | `drift_intro_post_process` | bloom 0.4, vignette 0.5 |
+
+  Port: `race_postprocess::intro_effects`, chosen by `Presentation::intro_picture` ([F2025](../log/F2025.md)). [M] Milan, the title shot against
+  the original's back buffer: median error 1.3 to 1.8 of 255 levels, 9 to 29 before.
 - **Lens.** The last step of the chain 0x4AF060 is the front end's lens 0x48F080 (vtable 0xCB85A0): the
   intro and the staged results show 0.954 of the authored view, and beyond 14:9 still less (0.835 at 16:9)
   [D]. [M] On the recorded derby (1280x1024) the skyline is 1.05 times as large as the authored lens gives,

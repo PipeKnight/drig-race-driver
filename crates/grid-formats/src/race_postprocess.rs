@@ -36,6 +36,16 @@ pub struct RaceEffects {
     pub pause: Option<PauseEffect>,
     /// The garage's picture while a box of the podium opens (`FE_pyrbeam`).
     pub beam: Option<RaceEffect>,
+    /// What the cameras of a race intro show (`intro_effects`).
+    pub intro: Option<IntroEffects>,
+}
+
+/// The race's picture as the intro cameras show it, for the grid intro and
+/// for the staged ones (drift, touge, head-to-head, derby).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IntroEffects {
+    pub grid: RaceEffect,
+    pub staged: RaceEffect,
 }
 
 /// The pause target either uses a saved track effect or modifies the copied race view.
@@ -54,10 +64,12 @@ pub struct PauseOverride {
     pub scene_amount: Option<f32>,
 }
 
-pub struct PauseSources<'a> {
+pub struct FrontEndSources<'a> {
     pub common: &'a [u8],
     pub render: &'a [u8],
     pub track_name: &'a str,
+    /// The route's folder name, e.g. `route_1`.
+    pub route_id: &'a str,
 }
 
 /// Read the installed hardware setting that selects the Type2 render graph.
@@ -141,7 +153,7 @@ fn source_float(text: &str) -> Result<f32> {
 
 type Parameters = BTreeMap<String, String>;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Slots {
     bloom: Parameters,
     mix: Parameters,
@@ -166,6 +178,11 @@ impl Slots {
         if effect.chain.is_some_and(|chain| chain != expected) {
             return fail(effect.element, "unsupported race postprocess chain");
         }
+        self.apply_groups(&effect.groups)?;
+        Ok(true)
+    }
+
+    fn apply_groups(&mut self, groups: &[postprocess::Group<'_>]) -> Result<()> {
         for (name, destination) in [
             ("BloomFromDsX4", &mut self.bloom),
             ("FinalMix", &mut self.mix),
@@ -173,7 +190,7 @@ impl Slots {
             ("MotionBlur", &mut self.motion),
             ("ColourBalance", &mut self.balance),
         ] {
-            let mut groups = effect.groups.iter().filter(|group| group.name == name);
+            let mut groups = groups.iter().filter(|group| group.name == name);
             let Some(group) = groups.next() else { continue };
             if groups.next().is_some() {
                 return fail(group.element, "duplicate race postprocess group");
@@ -196,7 +213,7 @@ impl Slots {
                     .map(|(key, value)| (key.to_owned(), value.trim().to_owned())),
             );
         }
-        Ok(true)
+        Ok(())
     }
 
     fn finish(&self) -> Result<RaceEffect> {
@@ -266,7 +283,7 @@ impl Slots {
 pub fn read(
     global: &[u8],
     selected_track: Option<&[u8]>,
-    pause_sources: Option<PauseSources<'_>>,
+    front_end: Option<FrontEndSources<'_>>,
 ) -> Result<RaceEffects> {
     let global = xml_document::read(global)?;
     let global_effects = postprocess::read(&global.document())?;
@@ -293,10 +310,14 @@ pub fn read(
             local_pause = saved_pause.apply(&effects, 17, "fepause_final")?;
         }
     }
+    let intro = front_end
+        .as_ref()
+        .map(|sources| intro_effects(&global_effects, &exterior, sources))
+        .transpose()?;
     let pause = if local_pause {
         Some(PauseEffect::Saved(saved_pause.finish()?))
     } else {
-        pause_sources
+        front_end
             .map(pause_override)
             .transpose()?
             .map(PauseEffect::Override)
@@ -306,6 +327,7 @@ pub fn read(
         interior: interior.finish()?,
         pause,
         beam: None,
+        intro,
     })
 }
 
@@ -320,6 +342,7 @@ pub fn read_menu(global: &[u8]) -> Result<RaceEffects> {
         interior: still,
         pause: Some(PauseEffect::Saved(travel)),
         beam: Some(beam),
+        intro: None,
     })
 }
 
@@ -327,7 +350,7 @@ pub fn read_menu(global: &[u8]) -> Result<RaceEffects> {
 /// colours on chain Type4, which is Type2 with a depth blur (not read here).
 pub fn read_loading(global: &[u8]) -> Result<RaceEffects> {
     let [effect] = front_end(global, [(19, "fe_loading_world")], "Type4")?;
-    Ok(RaceEffects { exterior: effect, interior: effect, pause: None, beam: None })
+    Ok(RaceEffects { exterior: effect, interior: effect, pause: None, beam: None, intro: None })
 }
 
 fn front_end<const N: usize>(global: &[u8], wanted: [(i32, &str); N], chain: &str) -> Result<[RaceEffect; N]> {
@@ -344,8 +367,42 @@ fn front_end<const N: usize>(global: &[u8], wanted: [(i32, &str); N], chain: &st
     Ok(found.map(|effect| effect.expect("every slot was filled")))
 }
 
-/// Saved track metadata selects the dedicated ultra-dark pause profile.
-fn uses_track_pause_tone_map(sources: &PauseSources<'_>) -> Result<bool> {
+/// The effects `fepause_race_intro` and `fepause_drift_intro` as `system/flow.bin`
+/// sets them up before an intro: `StateCopyPostProcessEffect` (0x5A03E0) copies
+/// every group of the race's own effect but the motion blur, then lays the front
+/// end's override over it. A grid intro takes `intro_post_process`, or the one
+/// that keeps the track's eye adaptation where the route says
+/// `use_track_tone_map`. 0x58E5D0 does not look at Haruna's routes, which so
+/// take the first.
+fn intro_effects(global: &Effects<'_>, race: &Slots, sources: &FrontEndSources<'_>) -> Result<IntroEffects> {
+    let owned = xml_document::read(sources.render)?;
+    let doc = owned.document();
+    let load = |id, name, section| -> Result<RaceEffect> {
+        let mut own = Slots::default();
+        if !own.apply(global, id, name)? {
+            return fail(0, "global race intro effect missing");
+        }
+        let mut slots = Slots { motion: own.motion, ..race.clone() };
+        let effect = override_effect(&doc, section)?;
+        let groups = doc.elements[effect]
+            .children
+            .clone()
+            .map(|i| postprocess::read_group(&doc, i))
+            .collect::<Result<Vec<_>>>()?;
+        slots.apply_groups(&groups)?;
+        slots.finish()
+    };
+    let keeps = sources.track_name != "haruna" && keeps_track_tone_map(sources, sources.route_id)?;
+    let grid = if keeps { "intro_post_process_no_tonemap" } else { "intro_post_process" };
+    Ok(IntroEffects {
+        grid: load(18, "fepause_race_intro", grid)?,
+        staged: load(21, "fepause_drift_intro", "drift_intro_post_process")?,
+    })
+}
+
+/// `use_track_tone_map` of one of the track's routes under `race_intro`; the
+/// pause menu asks for the route `pause`.
+fn keeps_track_tone_map(sources: &FrontEndSources<'_>, route_id: &str) -> Result<bool> {
     let owned = xml_document::read(sources.common)?;
     let doc = owned.document();
     let root = &doc.elements[0];
@@ -364,7 +421,7 @@ fn uses_track_pause_tone_map(sources: &PauseSources<'_>) -> Result<bool> {
         }
         for route in node.children.clone() {
             let node = &doc.elements[route];
-            if node.name == "route" && postprocess::attr(route, node, "id")? == Some("pause") {
+            if node.name == "route" && postprocess::attr(route, node, "id")? == Some(route_id) {
                 return Ok(postprocess::attr(route, node, "use_track_tone_map")? == Some("true"));
             }
         }
@@ -372,27 +429,30 @@ fn uses_track_pause_tone_map(sources: &PauseSources<'_>) -> Result<bool> {
     Ok(false)
 }
 
-fn pause_override(sources: PauseSources<'_>) -> Result<PauseOverride> {
-    let section = if uses_track_pause_tone_map(&sources)? {
+/// The one `Effect` of a section of `persistentdatarender.xml`.
+fn override_effect(doc: &crate::binxml::Document<'_>, section: &str) -> Result<usize> {
+    let unique_child = |parent: usize, name: &str| {
+        let mut matches = doc.elements[parent]
+            .children
+            .clone()
+            .filter(|&i| doc.elements[i].name == name);
+        match (matches.next(), matches.next()) {
+            (Some(i), None) => Ok(i),
+            _ => fail(0, "missing or ambiguous front-end picture override"),
+        }
+    };
+    unique_child(unique_child(0, section)?, "Effect")
+}
+
+fn pause_override(sources: FrontEndSources<'_>) -> Result<PauseOverride> {
+    let section = if keeps_track_tone_map(&sources, "pause")? {
         "pause_post_process_ultra_dark"
     } else {
         "pause_post_process"
     };
     let owned = xml_document::read(sources.render)?;
     let doc = owned.document();
-    let root = &doc.elements[0];
-    let unique_child = |parent: &crate::binxml::Element<'_>, name: &str| {
-        let mut matches = parent
-            .children
-            .clone()
-            .filter(|&i| doc.elements[i].name == name);
-        match (matches.next(), matches.next()) {
-            (Some(i), None) => Ok(i),
-            _ => fail(0, "missing or ambiguous pause override"),
-        }
-    };
-    let base = unique_child(root, section)?;
-    let effect = unique_child(&doc.elements[base], "Effect")?;
+    let effect = override_effect(&doc, section)?;
     if postprocess::attr(effect, &doc.elements[effect], "name")? != Some("fepause_final") {
         return fail(effect, "unexpected pause source effect");
     }
@@ -474,10 +534,11 @@ mod tests {
 
         let load = |route: &str| {
             let track = crate::game_fs::read(root.join(route).join("effects.xml")).unwrap();
-            let pause = PauseSources {
+            let pause = FrontEndSources {
                 common: &common,
                 render: &render,
                 track_name: route.split(['/', '\\']).nth(2).unwrap(),
+                route_id: route.split(['/', '\\']).nth(3).unwrap_or("route_0"),
             };
             read(&global, Some(&track), Some(pause)).unwrap_or_else(|err| panic!("{route}: {err}"))
         };
@@ -513,6 +574,28 @@ mod tests {
         assert_eq!(ultra_dark.scene_amount, 1.6532);
         assert_eq!(ultra_dark.bloom_amount, 0.2659);
         assert_eq!(ultra_dark.balance, shibuya.exterior.balance);
+        // The intro cameras: the race's picture with less bloom, the eye fully
+        // open on a grid and the vignette on a stage.
+        let detroit = load("tracks/usa/detroit");
+        let intro = detroit.intro.unwrap();
+        let expected = RaceEffect {
+            bloom_amount: 0.4,
+            luminance_min: 0.,
+            luminance_max: 1.,
+            adapt_max: 1.,
+            motion_partition: 1.,
+            motion_blur_length: 30.,
+            ..detroit.exterior
+        };
+        assert_eq!(RaceEffect { balance: detroit.exterior.balance, ..intro.grid }, expected);
+        assert_eq!(intro.grid.balance.vignette_amount, 0.);
+        assert_eq!(intro.grid.balance.contrast, detroit.exterior.balance.contrast);
+        assert_eq!(intro.staged.balance.vignette_amount, 0.5);
+        assert_eq!(intro.staged.luminance_min, detroit.exterior.luminance_min);
+        assert_eq!((intro.staged.bloom_amount, intro.staged.motion_blur_length), (0.4, 15.7922));
+        // Shibuya's routes keep the track's own adaptation, Haruna never does.
+        assert_eq!(shibuya.intro.unwrap().grid.luminance_min, shibuya.exterior.luminance_min);
+        assert_eq!(haruna.intro.unwrap().grid.luminance_min, 0.);
         for track in fs::read_dir(root.join("tracks")).unwrap() {
             let region = track.unwrap().path();
             if !region.is_dir() || region.ends_with("frontend") {
