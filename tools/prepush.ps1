@@ -158,7 +158,8 @@ its `probe` answers, the cargo, render smoke and soak steps run there on this wo
 this PC's locks, while the identity check (its hashes are Windows hashes) runs here. The gate stays
 completely local when the helper is off (-Local, GRID_GATE_HELPER=0, no such file) or does not
 answer, and when the change needs Windows (Get-WindowsReason): dependencies, manifests or the
-toolchain; sound, input and force feedback files; functions that hold Windows-only code. Helper
+toolchain; sound, input and force feedback files; functions that hold Windows-only code or stand in
+it (tools/windows_reason.py). Helper
 steps carry " @helper" in their command, so a pass there never covers a local step; a local pass
 covers the helper's step. The coordinator runs -Full -Local on main once a day.
 A gate or precheck on the helper also runs CI's Linux Clippy (`clippy --release --workspace --all-targets
@@ -529,24 +530,17 @@ function Get-WindowsReason {
         if ($p -match '^(third_party/(?!README\.md$)|Cargo\.|\.cargo/|rust-toolchain)|(^|/)(Cargo\.toml|build\.rs)$') { return "$p (dependencies, build settings)" }
         if ($p -match '^crates/(?!grid-probes/).*(sound|audio|speech|reverb|input|force_feedback|ffb|windows)[^/]*(\.rs$|/)') { return "$p (sound, input or Windows code)" }
     }
-    # -W: the whole function around every changed line. A hunk that changes only module declarations,
-    # one-line imports or comments does not count for the Windows-only lines beside them (F1712).
-    $win = '\b(cfg|cfg_attr)!?\(.*\bwindows\b|\bwindows(_sys)?::'
-    $file = ''; $seen = $false; $code = $false
-    foreach ($l in @(Invoke-Git diff --no-renames -W $mergeBase '--' 'crates/*.rs' ':!crates/grid-probes') + '@@') {
-        if ($l -like '@@*' -or $l -like 'diff --git *') {
-            if ($seen -and $code) { return "$file (Windows-only code in a changed function)" }
-            $seen = $false; $code = $false; continue
-        }
-        if ($l -like '+++ b/*') { $file = $l.Substring(6); continue }
-        if ($l -like '--- *' -or $l -like '+++ *') { continue }
-        $changedLine = $l -match '^[+-]'
-        if ($l -match $win) { $seen = $true; if ($changedLine) { $code = $true } }
-        if ($changedLine -and $l -notmatch '^[+-]\s*(//.*|(pub(\([a-z]+\))?\s+)?(mod\s+\w+|use\s+[^;{]+(\{[^{}]*\})?)\s*;\s*)?$') { $code = $true }
-    }
-    foreach ($p in @(Invoke-Git ls-files --others --exclude-standard '--' 'crates/*.rs')) {
-        if ($p -notlike 'crates/grid-probes/*' -and (Select-String -LiteralPath (Join-Path $repo $p) -Pattern '\b(cfg|cfg_attr)!?\(.*\bwindows\b|\bwindows(_sys)?::' -Quiet)) { return "$p (Windows-only code)" }
-    }
+    # Windows-only code in the changed functions or around them. Without a clear answer: this PC.
+    if (-not @($changed | Where-Object { $_ -like 'crates/*.rs' -and $_ -notlike 'crates/grid-probes/*' }).Count) { return $null }
+    $python = Get-Python
+    if (-not $python) { return 'no Python to look for Windows-only code (GRID_PYTHON)' }
+    $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    $json = & $python -I (Join-Path $repo 'tools\windows_reason.py') --repo $repo --base $mergeBase 2>$null
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = $saved
+    try { $found = ($json -join "`n") | ConvertFrom-Json } catch { $found = $null }
+    if ($code -ne 0 -or -not $found -or $found.PSObject.Properties.Name -notcontains 'reason') { return "tools/windows_reason.py gave no answer ($(if ($found -and $found.error) { $found.error } else { "exit $code" }))" }
+    if ($found.reason) { return $found.reason }
     return $null
 }
 function Invoke-Helper([string[]]$HelperArgs, [int]$Seconds) {

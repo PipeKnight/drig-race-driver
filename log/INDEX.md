@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2005](F2005.md) | 2026-12-28 | The push gate looks for Windows-only code function by function |
 | [F2004](F2004.md) | 2026-12-28 | The preview build of March 2008 compared with the final game |
 | [F2003](F2003.md) | 2026-12-28 | The minimap's brake light works for the V8 cars |
 | [F2002](F2002.md) | 2026-12-28 | Dev server dashboard lists other queues of the same machine |

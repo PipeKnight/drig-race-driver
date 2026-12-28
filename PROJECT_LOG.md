@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2005](log/F2005.md) | 2026-12-28 | The push gate looks for Windows-only code function by function |
 | [F2004](log/F2004.md) | 2026-12-28 | The preview build of March 2008 compared with the final game |
 | [F2003](log/F2003.md) | 2026-12-28 | The minimap's brake light works for the V8 cars |
 | [F2002](log/F2002.md) | 2026-12-28 | Dev server dashboard lists other queues of the same machine |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1948](log/F1948.md) | 2026-12-27 | One invalid vertex no longer costs a whole part its shading |
 | [F1947](log/F1947.md) | 2026-12-27 | A roadside object's level of detail is worked out again only after the camera has moved far enough to change it |
 | [F1946](log/F1946.md) | 2026-12-27 | People stand in the light of lamps and headlights at night |
-| [F1945](log/F1945.md) | 2026-12-27 | Playable versions of 27 December, 6c7b2f479 and bb0f3b1a4 |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

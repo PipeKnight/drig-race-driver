@@ -696,6 +696,8 @@ description is the first header found. Rows with a single file are validators wi
 | vendor_times | Shared functions: which third_party crates match the build-dir seed, and fixed file times for them. | [vendor_times.ps1](vendor_times.ps1) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | video_brightness | Mean brightness of every frame of a video, and its short dips: for a phone's screen recording (adb screenrecord). | [video_brightness.py](video_brightness.py) | [ANDROID](../docs/ANDROID.md) |
 | window_check | Interactive window check of the replay and Flashback: records a race, plays it back with the replayed effects, jumps in and races on (F-entry of the replay effects). | [replay_window_check.py](replay_window_check.py) | [REPLAY](../docs/REPLAY.md) |
+| windows_reason | Why a change of Rust code must be checked on Windows: the push gate's rule for its helper machine. | [windows_reason.py](windows_reason.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
+| windows_reason_test | Self-test of tools/windows_reason.py: which changes of Rust code the push gate must check on Windows. | [windows_reason_test.py](windows_reason_test.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 
 ## Candidates to retire
 

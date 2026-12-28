@@ -355,8 +355,11 @@ The whole gate stays on this PC when:
 - `-Local` or `GRID_GATE_HELPER=0` is given, no helper is configured or it does not answer;
 - the change touches dependencies, manifests, build scripts, the toolchain or `.cargo`;
 - it touches a sound, input or force feedback file;
-- a changed function holds Windows-only code (`cfg(windows)`, `windows::`); a new `mod` line, a one-line
-  `use` or a comment beside such code does not count.
+- a changed function holds Windows-only code (`cfg(windows)`, `not(unix)`, `windows::`), or a `mod`, an
+  `impl` or a file around it is Windows-only. `tools/windows_reason.py` reads the Rust text for this, so a
+  changed test beside a Windows-only test does not count, nor does a comment. Without a clear answer
+  (no Python, git fails, text that does not parse) the gate stays here. Self-test:
+  `py -I tools/windows_reason_test.py`.
 
 Of the last 72 pushes that changed code, 48 would have used the helper. The price: an error that
 only Windows shows, in code none of these rules names, can reach main. CI still runs Windows
