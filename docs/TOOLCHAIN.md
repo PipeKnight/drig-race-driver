@@ -179,6 +179,10 @@ under `#[cfg(windows)]` (F1461, `dead_code` from `-D warnings`). Since F1461 pus
 newest finished CI run on main failed (`gh run list`; it never blocks a push, which may be the
 fix). Linux tests run only on CI; `cargo t` in WSL takes about 7 min.
 
+**Compiler warnings fail the gate.** A build step fails when its log holds a compiler warning from `crates/` and names the first one (`tools/crate_warnings.ps1`); skipped steps are listed as unchecked. It reads the log only and takes no build time; Clippy's own rules are still checked in CI.
+
+**One large compiler at a time when memory is short.** With less than 24 GiB of free commit, the gate and the precheck build the grid-app binary before its test program instead of both at once (`tools/build_order.ps1`, about 7.5 GB each); the step's status says which way was taken.
+
 **Clippy only in CI (F1462).** The owner preferred a short push_main to catching every Clippy
 error before the push: a red main now shows in the banner, and the next push fixes it. Since
 F1462 prepush runs no Windows, Linux or Android Clippy by default; CI runs all three on every

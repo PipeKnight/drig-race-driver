@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1991](log/F1991.md) | 2026-12-28 | The push gate fails on compiler warnings, and runs one large compiler at a time when memory is short |
 | [F1990](log/F1990.md) | 2026-12-28 | The start watch on Windows: dumps, second attempt and the first loops |
 | [F1989](log/F1989.md) | 2026-12-28 | A start that hangs ends after a deadline, and graphics devices are made one at a time |
 | [F1988](log/F1988.md) | 2026-12-27 | Lamp clusters keep their spheres and visibility changes are found by whole columns: patched bevy_light and bevy_camera |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1934](log/F1934.md) | 2026-12-27 | Career rules follow the recorded original |
 | [F1933](log/F1933.md) | 2026-12-27 | Turning rims stay sharp in the motion blur |
 | [F1932](log/F1932.md) | 2026-12-27 | Glass and lamp materials no longer pile up in memory during a race |
-| [F1931](log/F1931.md) | 2026-12-27 | Phone: Haruna at night shows the freezes in minutes, and a change since 25 December causes them |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

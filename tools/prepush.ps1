@@ -116,6 +116,15 @@ waits. The exception is a crate with no local test step (grid-probes, settings, 
 grid-tools CLI): its own Clippy stays, so it still compiles before the push. -Clippy (or
 GRID_PREPUSH_CLIPPY=1) restores the steps described in the next two paragraphs.
 
+Little memory: a test step's compile builds the grid-app binary and its test program at the same
+time, two compilers of about 7.5 GB each. With less than 24 GiB of free commit when the step
+starts, the binary is built first in a cargo call of its own (tools\build_order.ps1); the second
+call reuses it. The step's status says which way was taken.
+
+Compiler warnings: a build step whose log holds a warning from crates/ fails and names the first
+one (tools\crate_warnings.ps1). It only reads the log, so it costs no build time. Steps covered by
+a cached pass or skipped print nothing; the summary calls them unchecked.
+
 Linux Clippy (F1461): the GitHub CI's Linux job runs `cargo clippy --release --workspace
 --all-targets -- -D warnings` on ubuntu-24.04. Desktop Clippy on Windows compiles away
 `cfg(windows)` code, so an item that only Windows code uses (row 198's DX12_LOSS static) is dead
@@ -204,6 +213,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'build_lock.ps1')
+. (Join-Path $PSScriptRoot 'crate_warnings.ps1')
+. (Join-Path $PSScriptRoot 'build_order.ps1')
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH" }
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 Set-Location -LiteralPath $repo
@@ -948,6 +959,7 @@ function Receive-HelperStep($s, [string]$Log) {
 $coveredRun = @($cargoSteps | Where-Object { $covered.ContainsKey($_.Name) })
 $allCovered = ($cargoSteps.Count -gt 0 -and $coveredRun.Count -eq $cargoSteps.Count)
 $cachedNote = if ($coveredRun.Count) { "$($coveredRun.Count) of $($cargoSteps.Count) cargo steps covered by passes with the same code key ($(@($cached.tiers) -join ', '); last at $($cached.finished_local), run $($cached.out))" } else { $null }
+$warningsRead = New-Object System.Collections.Generic.List[string]
 try {
 foreach ($s in $steps) {
     $n++
@@ -956,7 +968,7 @@ foreach ($s in $steps) {
     if ($failedAny -and -not $KeepGoing) { $results.Add([pscustomobject]@{ Name = $s.Name; Command = $s.Command; Status = 'skipped'; Seconds = 0; Waited = 0; Lock = $s.Lock }); continue }
     if ($s.Kind -eq 'linux' -and $env:GRID_PREPUSH_LINUX -eq '0') { Write-Host "prepush: $($s.Name) skipped (GRID_PREPUSH_LINUX=0)"; $results.Add([pscustomobject]@{ Name = $s.Name; Command = $s.Command; Status = 'skipped (GRID_PREPUSH_LINUX=0)'; Seconds = 0; Waited = 0; Lock = $s.Lock }); continue }
     if ($s.Kind -eq 'android' -and $androidSkip) { Write-Host "prepush: $($s.Name) $androidSkip"; $results.Add([pscustomobject]@{ Name = $s.Name; Command = $s.Command; Status = $androidSkip; Seconds = 0; Waited = 0; Lock = $s.Lock }); continue }
-    $t0 = Get-Date; $waited = 0; $code = 1; $linuxSkip = $false
+    $t0 = Get-Date; $waited = 0; $code = 1; $linuxSkip = $false; $orderNote = ''
     # One hold per run of steps of the same lock kind; a different kind (or none) gives it back first.
     if ($gateLock -and $gateLock.Kind -ne $s.Lock) { Exit-BuildLock $gateLock -Outcome $(if ($failedAny) { 'failed' } else { 'ok' }); $gateLock = $null }
     if ($helper -and $s.Kind -ne 'sanity' -and -not $helperRun) { $helperRun = Start-HelperRun; $helperDeadline = (Get-Date).AddMinutes($HelperMinutes) }
@@ -986,7 +998,17 @@ foreach ($s in $steps) {
     if ($s.Lock -eq 'helper') { $code = Receive-HelperStep $s $log }
     else { switch ($s.Kind) {
         'sanity' { $code = Invoke-Sanity $log }
-        'cargo' { $code = Invoke-Logged $log $cargo $s.Command }
+        'cargo' {
+            # One 7 GB compiler at a time while memory is short ("Little memory" above).
+            $freeGiB = (Get-BuildLockCommit).Headroom / 1GB
+            $order = Get-AppBuildOrder $s.Command $freeGiB
+            if ($order) { $orderNote = "$(if ($order -eq 'apart') { 'grid-app binary first, then its tests' } else { 'grid-app binary and tests together' }), $([Math]::Round($freeGiB)) GiB free" }
+            if ($order -eq 'apart') {
+                Write-Host "prepush: $($s.Name): $orderNote"
+                $code = Invoke-Logged $log $cargo $AppBinaryCommand
+                if ($code -eq 0) { $code = Invoke-CmdLine "`"$cargo`" $($s.Command) >> `"$log`" 2>&1" }
+            } else { $code = Invoke-Logged $log $cargo $s.Command }
+        }
         'identity' { $code = Invoke-Identity $log }
         'render' { $code = Invoke-RenderSmoke $log }
         'android' { $code = Invoke-Logged $log 'powershell' "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $repo 'tools\build_android.ps1')`" -Clippy" }
@@ -1003,6 +1025,10 @@ foreach ($s in $steps) {
             Remove-Item Env:\GRID_AI_CHARACTERISTICS -ErrorAction SilentlyContinue
         }
     } }
+    # A warning from our own crates fails the step that compiled it ("Compiler warnings" above).
+    $crateWarnings = @(if ($code -eq 0 -and -not $stepTimedOut -and $s.Kind -eq 'cargo' -and $s.Lock -ne 'gpu') { Get-CrateWarnings $log })
+    if ($s.Name -like 'build-*' -and $s.Kind -eq 'cargo') { $warningsRead.Add($s.Name) }
+    if ($crateWarnings.Count) { $code = 1 }
     $secs = [int]((Get-Date) - $t0).TotalSeconds
     $status = if ($stepTimedOut) { 'TIMEOUT' } elseif ($linuxSkip) { 'skipped (no WSL Linux toolchain; see docs/LINUX.md)' } elseif ($code -eq 0) { 'pass' } else { 'FAIL' }
     if ($stepTimedOut) {
@@ -1013,6 +1039,10 @@ foreach ($s in $steps) {
         foreach ($l in $hang) { Write-Host "    $l" }
         $timeoutReport = @($verdict) + $hang
         Write-BuildLockTimeoutLine ("prepush: pid {0} in {1}: step {2} reached its deadline after {3} s ({4}); killed {5} process(es): {6}" -f $PID, $repo, $s.Name, $secs, $limitNote, $stepKilled.Count, ($stepKilled -join ' '))
+    } elseif ($crateWarnings.Count) {
+        $failedAny = $true
+        $status += " ($($crateWarnings.Count) compiler warning(s), first: $($crateWarnings[0]))"
+        Write-Host "prepush: $($s.Name) FAILED: $($crateWarnings.Count) compiler warning(s) in crates/; first: $($crateWarnings[0]); see $log"
     } elseif ($code -ne 0) {
         $failedAny = $true
         Write-Host "prepush: $($s.Name) FAILED (exit $code); last lines of $log"
@@ -1043,6 +1073,7 @@ foreach ($s in $steps) {
             $status += " ($passed passed, $fails failed)"
         }
     }
+    if ($orderNote) { $status += " ($orderNote)" }
     # What the helper wants said about a step (a result it judged by its own rule), never silent.
     if ($s.Lock -eq 'helper' -and (Test-Path -LiteralPath $log)) { foreach ($l in @(Get-Content -LiteralPath $log | Where-Object { $_ -like 'helper: *' })) { $status += " [$l]" } }
     if ($s.Kind -eq 'soak' -and (Test-Path -LiteralPath $log)) {
@@ -1061,6 +1092,9 @@ $stepsDone = $true
     Remove-BuildLockGpuReservation $gpuPlace; if ($gateLock) { Exit-BuildLock $gateLock -Outcome $(if ($failedAny) { 'failed' } elseif ($stepsDone) { 'ok' } else { 'error' }); $gateLock = $null } }
 $total = [int]((Get-Date) - $started).TotalSeconds
 if ($cachedNote) { Write-Host "prepush: cargo steps skipped, $cachedNote" }
+$warningsUnread = @($steps | Where-Object { $_.Kind -eq 'cargo' -and $_.Name -like 'build-*' -and -not $warningsRead.Contains($_.Name) } | ForEach-Object { $_.Name })
+$warningsNote = if ($warningsRead.Count + $warningsUnread.Count) { "compiler warnings: $(if ($warningsRead.Count) { "checked in $($warningsRead -join ', ')" })$(if ($warningsRead.Count -and $warningsUnread.Count) { '; ' })$(if ($warningsUnread.Count) { "unchecked (skipped): $($warningsUnread -join ', ')" })" } else { $null }
+if ($warningsNote) { Write-Host "prepush: $warningsNote" }
 # Record the pass, unless files changed while the checks ran (the key is taken again).
 $recorded = $null
 $ranPassed = @($results | Where-Object { $_.Name -ne 'sanity' -and $_.Status -like 'pass*' })
@@ -1094,6 +1128,7 @@ $md.Add('')
 $md.Add("- HEAD $head, merge base $mergeBase, $Base $baseHead")
 $md.Add("- $tierLine")
 $md.Add("- total $total s")
+if ($warningsNote) { $md.Add("- $warningsNote") }
 if ($codeKey) { $md.Add("- code key $($codeKey.Key) ($($codeKey.Paths) paths)" + $(if ($recorded) { ", pass recorded in $recorded" } else { '' })) }
 if ($cachedNote) {
     $md.Add("- $cachedNote")
