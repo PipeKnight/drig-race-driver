@@ -1880,6 +1880,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G530](G0530.md) | 2026-12-28 | Reuse vehicle strip masks in the macOS screen contact pass |
 | [G529](G0529.md) | 2026-12-28 | Recheck fullscreen presentation with Steam after a fresh macOS login |
 | [G528](G0528.md) | 2026-12-28 | Cull sun casters outside the projected camera slice on macOS |
 | [G527](G0527.md) | 2026-12-28 | Let AppKit manage fullscreen menus without growing the hidden window list |

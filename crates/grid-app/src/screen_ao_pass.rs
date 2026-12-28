@@ -88,6 +88,8 @@ pub(super) fn install(app: &mut App) {
 }
 
 fn prepare(mut commands: Commands, triangle: Res<FullscreenShader>, cache: Res<PipelineCache>) {
+    let use_strips = cfg!(target_os = "macos")
+        && crate::dev::var("GRID_ROAD_AO_CELLS").as_deref() != Ok("off");
     let prepare_variant = |multisampled| {
         let layout = BindGroupLayoutDescriptor::new(
             "source screen AO bindings",
@@ -106,17 +108,20 @@ fn prepare(mut commands: Commands, triangle: Res<FullscreenShader>, cache: Res<P
                 ),
             ),
         );
+        let mut shader_defs = Vec::new();
+        if multisampled {
+            shader_defs.push("MULTISAMPLED".into());
+        }
+        if use_strips {
+            shader_defs.push("GRID_SCREEN_AO_STRIPS".into());
+        }
         let id = cache.queue_render_pipeline(RenderPipelineDescriptor {
             label: Some("source screen AO".into()),
             layout: vec![layout.clone()],
             vertex: triangle.to_vertex_state(),
             fragment: Some(FragmentState {
                 shader: SHADER,
-                shader_defs: if multisampled {
-                    vec!["MULTISAMPLED".into()]
-                } else {
-                    vec![]
-                },
+                shader_defs,
                 entry_point: Some("screen_ao".into()),
                 targets: vec![Some(ColorTargetState {
                     format: FORMAT,
