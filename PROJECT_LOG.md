@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1998](log/F1998.md) | 2026-12-28 | The race numbers' digits were missing on every phone; a test compares the import list with the sources |
 | [F1997](log/F1997.md) | 2026-12-28 | A hard crash destroys the engine and ends the car's race |
 | [F1996](log/F1996.md) | 2026-12-28 | One driver offer opens below its board, with its event and its car |
 | [F1995](log/F1995.md) | 2026-12-28 | The Team Mate page in the original's artwork |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1941](log/F1941.md) | 2026-12-27 | Phone freezes: not the time markers and not the camera lists; the search moves to the first eleven changes after ea81293fc |
 | [F1940](log/F1940.md) | 2026-12-27 | Far wrecks leave the track as in the original |
 | [F1939](log/F1939.md) | 2026-12-27 | Career pages in the original's order |
-| [F1938](log/F1938.md) | 2026-12-27 | Garage: wash a car, set the eBay sale |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

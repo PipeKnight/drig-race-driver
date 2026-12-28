@@ -67,10 +67,12 @@ cars/cor/cor_gen_high.pssg
 cars/cor/cor_gen_low.pssg
 cars/cor/cor_highLOD.pssg
 cars/cor/cor_lowLOD.pssg
+cars/cor/decals.xml
 cars/cor/livery_00/textures_high/cor_tex_high_00.pssg
 cars/cor/livery_00/textures_low/cor_tex_low_00.pssg
 cars/cor/livery_01/textures_high/cor_tex_high_01.pssg
 cars/cor/livery_01/textures_low/cor_tex_low_01.pssg
+cars/gto/decals.xml
 cars/gto/gto.csv
 cars/gto/gto.ned
 cars/gto/gto.ppts
@@ -82,6 +84,7 @@ cars/gto/gto_lowLOD.pssg
 cars/gto/livery_00/textures_high/gto_tex_high_00.pssg
 cars/gto/livery_01/textures_high/gto_tex_high_01.pssg
 cars/gto/livery_01/textures_low/gto_tex_low_01.pssg
+cars/imp/decals.xml
 cars/imp/imp.csv
 cars/imp/imp.ned
 cars/imp/imp.ppts
@@ -94,6 +97,7 @@ cars/imp/livery_00/textures_high/imp_tex_high_00.pssg
 cars/imp/livery_00/textures_low/imp_tex_low_00.pssg
 cars/imp/livery_01/textures_high/imp_tex_high_01.pssg
 cars/imp/livery_01/textures_low/imp_tex_low_01.pssg
+cars/rx7/decals.xml
 cars/rx7/livery_00/textures_high/rx7_tex_high_00.pssg
 cars/rx7/livery_00/textures_low/rx7_tex_low_00.pssg
 cars/rx7/livery_01/textures_high/rx7_tex_high_01.pssg
@@ -106,6 +110,7 @@ cars/rx7/rx7_gen_high.pssg
 cars/rx7/rx7_gen_low.pssg
 cars/rx7/rx7_highLOD.pssg
 cars/rx7/rx7_lowLOD.pssg
+cars/user_liveries/numbers/font0.pssg
 characters/anims/driver_anims.pssg
 characters/models/driver_model.pssg
 cutscene/prerace.xml
