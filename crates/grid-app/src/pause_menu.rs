@@ -215,6 +215,10 @@ pub struct Options {
     /// `[game] extra_content`: cars and tracks that the original's game mode does not
     /// offer (`grid_tools::extra_content`), off by default. One value for a whole run.
     pub extra_content: bool,
+    /// `[game] speech_language`; `None` is the installed game's own.
+    pub voices: Option<grid_tools::voices::Voices>,
+    /// `[game] audio_name`.
+    pub audio_name: crate::voice_choice::AudioName,
 }
 
 impl Default for Options {
@@ -238,6 +242,8 @@ impl Default for Options {
             speakers: crate::voice_out::Speakers::Auto,
             extra_damage: true,
             extra_content: false,
+            voices: None,
+            audio_name: None,
         }
     }
 }
@@ -318,6 +324,8 @@ pub(crate) enum Field {
     Hrtf,
     ExtraDamage,
     ExtraContent,
+    Voices,
+    AudioName,
 }
 
 pub(crate) const SOUND: [(&str, Field); 3] = [
@@ -342,6 +350,10 @@ pub(crate) const HUD: [(&str, Field); 4] = [
 ];
 /// The port's own row of PC Settings > System for what the game offers.
 pub(crate) const CONTENT: [(&str, Field); 1] = [("Extra content", Field::ExtraContent)];
+/// The port's own rows of PC Settings > Audio for who speaks. The original has no choice of
+/// voices and asks for the audio name on its profile page.
+pub(crate) const VOICES: [(&str, Field); 2] =
+    [("Voices", Field::Voices), ("edit_profile_commentary_button_title", Field::AudioName)];
 const ADVANCED: [(&str, Field); 8] = [
     ("controllerSetup_steerDeadzone", Field::Tune(0, 0)),
     ("controllerSetup_steerSaturation", Field::Tune(0, 1)),
@@ -806,13 +818,15 @@ pub(crate) fn copy(to: &mut Options, field: Field, from: &Options) {
         Field::Hrtf => to.hrtf = from.hrtf,
         Field::ExtraDamage => to.extra_damage = from.extra_damage,
         Field::ExtraContent => to.extra_content = from.extra_content,
+        Field::Voices => to.voices = from.voices,
+        Field::AudioName => to.audio_name = from.audio_name,
         Field::MultiTurn => {}
     }
 }
 
 /// `field`'s language id, or the port's own label.
 pub(crate) fn label(field: Field) -> &'static str {
-    let rows = SOUND_ROWS.iter().chain(&SCREEN).chain(&HUD).chain(&CONTENT).chain(&ADVANCED);
+    let rows = SOUND_ROWS.iter().chain(&SCREEN).chain(&HUD).chain(&CONTENT).chain(&VOICES).chain(&ADVANCED);
     rows.into_iter().find(|r| r.1 == field).map_or("", |r| r.0)
 }
 
@@ -821,7 +835,7 @@ pub(crate) fn label(field: Field) -> &'static str {
 /// once, before a race's first voice).
 pub(crate) fn applies(field: Field) -> Applies {
     match field {
-        Field::Speakers | Field::Hrtf => Applies::NextRace,
+        Field::Speakers | Field::Hrtf | Field::Voices | Field::AudioName => Applies::NextRace,
         Field::ExtraContent => Applies::Restart,
         _ => Applies::Now,
     }
@@ -838,6 +852,8 @@ pub(crate) fn help(field: Field) -> &'static str {
         Field::ExtraContent => {
             "Cars that the original game holds but does not offer, and your own car packs. Off: as in the original."
         }
+        Field::Voices => "The language of the race engineer, the announcer and the career's guide. Auto: the language of your game.",
+        Field::AudioName => "What the engineer and the guide call you. Auto: your own name if they can say it, else Jack in English.",
         Field::LapTimer => "The lap and its times.",
         Field::Position => "Your place in the race.",
         Field::MiniMap => "The small map of the track.",
@@ -873,6 +889,8 @@ pub(crate) fn value(values: &Options, field: Field, labels: &Labels) -> String {
         Field::Hrtf => on(values.hrtf),
         Field::ExtraDamage => on(values.extra_damage),
         Field::ExtraContent => on(values.extra_content),
+        Field::Voices => crate::voice_choice::voices_label(values.voices),
+        Field::AudioName => crate::voice_choice::name_label(values.voices, values.audio_name, labels.get("on_off_off")),
         Field::MultiTurn => "--".into(),
     }
 }
@@ -991,6 +1009,8 @@ pub(crate) fn change(values: &mut Options, field: Field, up: bool) {
         Field::Hrtf => values.hrtf = !values.hrtf,
         Field::ExtraDamage => values.extra_damage = !values.extra_damage,
         Field::ExtraContent => values.extra_content = !values.extra_content,
+        Field::Voices => values.voices = crate::voice_choice::step_voices(values.voices, up),
+        Field::AudioName => values.audio_name = crate::voice_choice::step_name(values.voices, values.audio_name, up),
         Field::Speakers => values.speakers = values.speakers.step(up),
         Field::MultiTurn => {}
     }
@@ -1056,6 +1076,7 @@ pub struct Labels(pub Option<Language>);
 
 impl Labels {
     pub fn load(root: &std::path::Path) -> Self {
+        crate::voice_choice::set_root(root);
         let path = root.join("language").join("language_eng.lng");
         match grid_formats::game_fs::read(&path)
             .map_err(|e| e.to_string())
@@ -1329,6 +1350,8 @@ pub fn initial_options(settings: &crate::settings::Settings, actions: Option<&Ac
         hrtf: settings.sound_hrtf.unwrap_or(base.hrtf),
         extra_damage: settings.sound_extra_damage.unwrap_or(base.extra_damage),
         extra_content: settings.extra_content.unwrap_or(base.extra_content),
+        voices: settings.speech_language,
+        audio_name: settings.audio_name,
         speakers: settings
             .sound_speakers
             .as_deref()

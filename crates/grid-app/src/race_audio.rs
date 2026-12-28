@@ -114,6 +114,7 @@ pub(crate) fn install_race_audio(
         } else {
             (false, false)
         };
+        let voice = speech_sound::Voice::of(profile, root);
         if (driving.opponents.is_some() || drift)
             && let Err(error) = speech_sound::install(
                 app,
@@ -121,7 +122,7 @@ pub(crate) fn install_race_audio(
                 mix.clone(),
                 player_slot,
                 speech_identities(root, opponent_drivers, profile.teammate),
-                speech_sound::audio_name(profile),
+                voice.clone(),
                 profile.career_speech.clone().map(|mut c| {
                     c.points = profile.points.clone().unwrap_or_default();
                     c
@@ -153,7 +154,7 @@ pub(crate) fn install_race_audio(
         let offer = profile.career_speech.as_ref().map(|race| race.offer_intro.as_str()).filter(|name| !name.is_empty());
         let cue = offer.filter(|_| intro && !rival_team).or(cue);
         if let Some(cue) = cue
-            && let Err(error) = speech_sound::install_intro(app, root, mix.clone(), cue, series_seed(profile.series_seed))
+            && let Err(error) = speech_sound::install_intro(app, root, voice.language, mix.clone(), cue, series_seed(profile.series_seed))
         {
             warn!("Intro speech unavailable; starting without it: {error}");
         }

@@ -11,6 +11,7 @@ use grid_tools::{
     audio_mix::{self, Table},
     source_vehicle::DELTA,
     speech::{self, Collector, Entry, Identities, Kind, Line, Manager, RaceView, Rules},
+    voices::{self, Voices},
 };
 use std::{
     path::PathBuf,
@@ -26,8 +27,6 @@ const RATE: u32 = grid_tools::engine_audio::RATE;
 /// 0x42FFC0 plays a line with group 14, a PA line with 15 [I: Codriver and 3DSpeech].
 pub(crate) const CODRIVER: usize = 14;
 const PA: usize = 15;
-/// The installation's speech language [AUTHORED: the port has no language option].
-pub(crate) const LANGUAGE: &str = "en";
 /// The engineer's play counts, a file of the data dir. The original keeps them in the
 /// profile, which every kind of race shares (0x437B50, 0x437C60).
 const COUNTS: &str = "speech-counts.txt";
@@ -45,6 +44,7 @@ pub(crate) enum Command {
 #[derive(Resource)]
 pub(crate) struct SpeechSound {
     root: PathBuf,
+    language: &'static str,
     table: Option<Arc<Table>>,
     manager: Manager,
     collector: Collector,
@@ -207,12 +207,13 @@ impl Decodable for SpeechSource {
 pub(crate) fn list_files(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let profile = crate::settings::load(args)?;
     let root = crate::game_root(profile.root.clone())?;
-    let names = audio_name(&profile)
+    let voice = Voice::of(&profile, &root);
+    let names = voice.name.as_deref()
         .map(|name| speech::player_name_lines(name).into_iter().chain(speech::guide_name_lines(name)))
         .into_iter()
         .flatten();
     for line in Rules::load(&root)?.playable_lines().into_iter().chain(names) {
-        let path = line.path(std::path::Path::new(""), LANGUAGE);
+        let path = line.path(std::path::Path::new(""), voice.language.folder());
         if grid_formats::game_fs::is_file(root.join(&path)) {
             println!("{}", path.to_string_lossy().replace('\\', "/"));
         }
@@ -220,13 +221,33 @@ pub(crate) fn list_files(args: &[String]) -> Result<(), Box<dyn std::error::Erro
     Ok(())
 }
 
-/// The profile's audio name: `[game] audio_name`, `M_46` (Jack) by default [AUTHORED: the
-/// owner's choice; the original asks for a name on its profile screen], `off` for none.
-pub(crate) fn audio_name(profile: &crate::settings::Settings) -> Option<&str> {
-    match profile.audio_name.as_deref() {
-        Some("off") => None,
-        Some(name) => Some(name),
-        None => Some("M_46"),
+/// Whose voices speak, and the name they call the player.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Voice {
+    pub language: Voices,
+    pub name: Option<String>,
+}
+
+impl Voice {
+    /// `[game] speech_language` and `audio_name`. A name belongs to its language, as in the
+    /// original, which asks again after a change (0x502450); the port keeps a name that both
+    /// languages have, else says none [AUTHORED]. Without a choice it is the spoken name
+    /// that equals the player's (0x51F1E0), else Jack in English [AUTHORED: the owner's choice; the
+    /// original's profile screen always asks] and none in the other languages.
+    pub(crate) fn of(profile: &crate::settings::Settings, root: &std::path::Path) -> Self {
+        let language = Voices::choose(root, profile.speech_language);
+        let name = match profile.audio_name {
+            Some(None) => None,
+            Some(Some((of, id))) => {
+                voices::carried(of, id, language, |v| voices::spoken_names(root, v)).map(|id| id.to_string())
+            }
+            None => profile
+                .player_name
+                .as_deref()
+                .and_then(|player| voices::name_like(&voices::spoken_names(root, language), player).map(|n| n.id.to_string()))
+                .or_else(|| (language == Voices::English).then(|| "M_46".into())),
+        };
+        Self { language, name }
     }
 }
 
@@ -238,7 +259,7 @@ pub(crate) fn install(
     table: Option<Arc<Table>>,
     player_slot: usize,
     identities: Identities,
-    audio_name: Option<&str>,
+    voice: Voice,
     career: Option<speech::CareerRace>,
     open_cockpit: bool,
     track: Track,
@@ -250,14 +271,14 @@ pub(crate) fn install(
     let counted = load_counts(&mut manager, crate::settings::data_dir());
     println!("speech_audio version=1 event=counts messages={counted}");
     manager.set_ai_names(identities.entries.iter().map(|i| i.name_file.clone()).collect());
-    manager.set_player_name(audio_name);
+    manager.set_player_name(voice.name.as_deref());
     let keys: Vec<String> = identities.entries.iter().map(|i| format!("{}/{}", i.key, i.team)).collect();
     println!(
         "speech_audio version=1 event=drivers keys={} teammate={} teammate_number={} audio_name={}",
         keys.join(","),
         identities.teammate.map_or(-1, |t| t as i64),
         identities.teammate_number,
-        audio_name.unwrap_or("off")
+        voice.name.as_deref().unwrap_or("off")
     );
     if let Some(c) = &career {
         println!(
@@ -267,6 +288,7 @@ pub(crate) fn install(
     }
     app.insert_resource(SpeechSound {
         root,
+        language: voice.language.folder(),
         table,
         manager,
         collector: Collector::default(),
@@ -288,7 +310,7 @@ pub(crate) fn install(
     .add_systems(FixedUpdate, tick.after(super::drive_tick))
     .add_systems(Last, store_counts_on_exit);
     queue_source(app, source);
-    println!("speech_audio version=1 event=queued rate={RATE} line_rate={} language={LANGUAGE} events={} messages={lines} group=Codriver", speech::LINE_RATE, speech::SLICE.join(","));
+    println!("speech_audio version=1 event=queued rate={RATE} line_rate={} language={} events={} messages={lines} group=Codriver", speech::LINE_RATE, voice.language.folder(), speech::SLICE.join(","));
     Ok(())
 }
 
@@ -376,6 +398,7 @@ pub(crate) struct IntroVoice {
 pub(crate) fn install_intro(
     app: &mut App,
     root: &std::path::Path,
+    language: Voices,
     table: Option<Arc<Table>>,
     cue: &str,
     seed: u32,
@@ -385,7 +408,7 @@ pub(crate) fn install_intro(
         .ok_or_else(|| format!("intro speech {cue} missing from the bank"))?;
     let index = grid_tools::series::Mt::new(seed).range(0, speech.variations.len() as u32) as usize;
     let line = Line { message: speech.name, folder: speech.folder, file: speech.variations[index].clone(), pa: false };
-    let path = line.path(root, LANGUAGE);
+    let path = line.path(root, language.folder());
     let bytes = grid_formats::game_fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
     let (samples, tail) = bytes.as_chunks::<2>();
     if !tail.is_empty() || samples.len() < 2 {
@@ -740,8 +763,8 @@ fn tick(
     }
     let fresh = (sound.last != Some(now) || speaks_on) && now.1 != 0 && driving.failure.is_none();
     let since = sound.last.replace(now);
-    let root = sound.root.clone();
-    let exists = |line: &Line| grid_formats::game_fs::is_file(line.path(&root, LANGUAGE));
+    let (root, language) = (sound.root.clone(), sound.language);
+    let exists = |line: &Line| grid_formats::game_fs::is_file(line.path(&root, language));
     // A flashback jump-in: 0x452520(0) and `usedFlashback` [I: taken when the flashback manager
     // counts one used].
     let used = flashback.as_ref().map_or(0, |f| f.manager.used);
@@ -838,7 +861,7 @@ fn tick(
         sound.ends = time;
     }
     if let Some(line) = out.play {
-        let path = line.path(&root, LANGUAGE);
+        let path = line.path(&root, language);
         match grid_formats::game_fs::read(&path) {
             Ok(bytes) => {
                 let samples: Arc<[i16]> = bytes.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
@@ -862,6 +885,29 @@ fn tick(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn the_voice_and_the_name_follow_the_settings() {
+        let root = PathBuf::from(std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT"));
+        let of = |text: &str| {
+            let mut settings = crate::settings::Settings::default();
+            settings.apply(text, std::path::Path::new(".")).unwrap();
+            let voice = Voice::of(&settings, &root);
+            (voice.language, voice.name.unwrap_or("off".into()))
+        };
+        let english = "[game]\nspeech_language = english\n";
+        let german = "[game]\nspeech_language = german\n";
+        assert_eq!(of(english), (Voices::English, "M_46".into()));
+        assert_eq!(of(german), (Voices::German, "off".into()));
+        assert_eq!(of(&format!("{english}audio_name = off\nplayer_name = Adam Smith\n")).1, "off");
+        assert_eq!(of(&format!("{english}player_name = adam smith\n")).1, "M_02");
+        assert_eq!(of(&format!("{german}player_name = Tobias\n")).1, "M_46");
+        assert_eq!(of(&format!("{german}audio_name = german M_03\n")).1, "M_03");
+        // English M_03 is Alan, whom the German voices do not know; both know Alexander.
+        assert_eq!(of(&format!("{german}audio_name = M_05\n")).1, "M_01");
+        assert_eq!(of(&format!("{german}audio_name = M_03\n")).1, "off");
+    }
 
     /// The engineer remembers over races and starts what he said how often; a missing or
     /// foreign file is an empty memory.

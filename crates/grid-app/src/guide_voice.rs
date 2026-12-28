@@ -2,7 +2,7 @@
 //! a page that opens names its speech state, `grid_tools::career::guide`
 //! picks the line, and the race engineer's manager plays it, after the
 //! player's name, on the Codriver group. Presentation only.
-use crate::speech_sound::{self, Command, LANGUAGE, SpeechSource};
+use crate::speech_sound::{self, Command, SpeechSource, Voice};
 use bevy::prelude::*;
 use grid_tools::{
     audio_mix::{self, Table},
@@ -18,6 +18,7 @@ use std::{
 #[derive(Resource)]
 pub(crate) struct GuideVoice {
     root: PathBuf,
+    language: &'static str,
     guide: Guide,
     manager: Manager,
     commands: Sender<Command>,
@@ -32,7 +33,7 @@ pub(crate) struct GuideVoice {
 
 /// Nothing without the installation's speech files. Without an audio device
 /// the rules still run, as they keep the career's best places and counts.
-pub(crate) fn install(app: &mut App, root: &Path, speech: u8, audio_name: Option<&str>, career: &Career) {
+pub(crate) fn install(app: &mut App, root: &Path, speech: u8, who: Voice, career: &Career) {
     let device = !crate::frame_pacing::audio_off() && app.is_plugin_added::<bevy::audio::AudioPlugin>();
     let level = match Table::load(root) {
         // The front end's mix, as the garage's ambience.
@@ -48,13 +49,13 @@ pub(crate) fn install(app: &mut App, root: &Path, speech: u8, audio_name: Option
     let seed = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(1, |t| t.subsec_nanos());
-    match voice(root, level, audio_name, career, seed) {
+    match voice(root, level, &who, career, seed) {
         Ok((voice, source)) => {
             if device {
                 speech_sound::queue_source(app, source);
             }
             app.insert_resource(voice).add_systems(Update, play);
-            log_line!("guide_voice version=1 event=queued device={device} level={level:.1} audio_name={}", audio_name.unwrap_or("off"));
+            log_line!("guide_voice version=1 event=queued device={device} level={level:.1} audio_name={} language={}", who.name.as_deref().unwrap_or("off"), who.language.folder());
         }
         Err(error) => warn!("The guide's voice is unavailable: {error}"),
     }
@@ -63,12 +64,12 @@ pub(crate) fn install(app: &mut App, root: &Path, speech: u8, audio_name: Option
 fn voice(
     root: &Path,
     level: f32,
-    audio_name: Option<&str>,
+    who: &Voice,
     career: &Career,
     seed: u32,
 ) -> Result<(GuideVoice, SpeechSource), String> {
     let mut manager = Manager::new(Arc::new(Rules::load(root)?), seed);
-    manager.set_guide_player_name(audio_name);
+    manager.set_guide_player_name(who.name.as_deref());
     for (message, total) in &career.guide.played {
         manager.set_total(message, *total);
     }
@@ -76,6 +77,7 @@ fn voice(
     group_db[0].store(level.to_bits(), Ordering::Relaxed);
     let voice = GuideVoice {
         root: root.to_owned(),
+        language: who.language.folder(),
         guide: Guide::load(root)?,
         manager,
         commands,
@@ -151,14 +153,14 @@ impl GuideVoice {
     fn frame(&mut self, delta: f32) {
         self.playing = (self.playing - delta).max(0.);
         let root = &self.root;
-        let exists = |line: &Line| grid_formats::game_fs::is_file(line.path(root, LANGUAGE));
+        let exists = |line: &Line| grid_formats::game_fs::is_file(line.path(root, self.language));
         let out = self.manager.frame(delta, &Params::default(), self.playing > 0., false, &exists);
         if out.stop {
             self.playing = 0.;
             let _ = self.commands.send(Command::Stop);
         }
         let Some(line) = out.play else { return };
-        let path = line.path(root, LANGUAGE);
+        let path = line.path(root, self.language);
         match grid_formats::game_fs::read(&path) {
             Ok(bytes) => {
                 let samples: Arc<[i16]> = bytes.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
@@ -197,7 +199,8 @@ mod tests {
         let root = PathBuf::from(std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT"));
         let cat = Catalogue::load(&root).unwrap();
         let mut career = Career::new();
-        let (voice, source) = voice(&root, 0., Some("M_46"), &career, 1).unwrap();
+        let who = Voice { language: Default::default(), name: Some("M_46".into()) };
+        let (voice, source) = voice(&root, 0., &who, &career, 1).unwrap();
         let mut decoder = source.decoder();
         let mut app = App::new();
         app.init_resource::<Time>().insert_resource(voice).add_systems(Update, play);

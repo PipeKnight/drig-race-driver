@@ -5456,7 +5456,7 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     let effects = profile.sound_effects.unwrap_or(crate::pause_menu::Options::default().effects);
     crate::hud_sound::install_front_end(&mut app, &root, effects);
     let voice_level = profile.sound_speech.unwrap_or(crate::pause_menu::Options::default().speech);
-    crate::guide_voice::install(&mut app, &root, voice_level, crate::speech_sound::audio_name(&profile), &screen.career);
+    crate::guide_voice::install(&mut app, &root, voice_level, crate::speech_sound::Voice::of(&profile, &root), &screen.career);
     crate::frame_pacing::install_window_shots(&mut app);
     // The main menu's Options list (Sound, Screen, Advanced, PC Settings; row 411).
     let options_list = crate::pause_menu::PauseMenu::menu_options(

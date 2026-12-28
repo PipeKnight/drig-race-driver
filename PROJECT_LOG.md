@@ -205,6 +205,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2017](log/F2017.md) | 2026-12-27 | Engineer lines the original never plays |
+| [F2016](log/F2016.md) | 2026-12-28 | The voices in the game's own language and the player's name |
 | [F2015](log/F2015.md) | 2026-12-28 | Reputation page after an event with the burst of a new licence |
 | [F2014](log/F2014.md) | 2026-12-28 | Loose boot lids move freely again, without friction |
 | [F2013](log/F2013.md) | 2026-12-28 | The drift meter in every view, if the player wants it |
@@ -263,8 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1960](log/F1960.md) | 2026-12-27 | Memory in a long race levels off after ten minutes; names of shadow passes are freed |
 | [F1959](log/F1959.md) | 2026-12-27 | Garage people no longer jump between two clips |
 | [F1958](log/F1958.md) | 2026-12-27 | Rivals reach the San Francisco walls as often as in the original and lose less speed there |
-| [F1957](log/F1957.md) | 2026-12-27 | The recorded San Francisco races had four car models, not twelve Skylines |
-| [F1956](log/F1956.md) | 2026-12-27 | Dev server dashboard: a status page for any Linux machine |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2017](F2017.md) | 2026-12-27 | Engineer lines the original never plays |
+| [F2016](F2016.md) | 2026-12-28 | The voices in the game's own language and the player's name |
 | [F2015](F2015.md) | 2026-12-28 | Reputation page after an event with the burst of a new licence |
 | [F2014](F2014.md) | 2026-12-28 | Loose boot lids move freely again, without friction |
 | [F2013](F2013.md) | 2026-12-28 | The drift meter in every view, if the player wants it |

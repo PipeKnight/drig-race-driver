@@ -5,6 +5,7 @@
 //! Order: built-in defaults, then `<data dir>/settings.ini` if present, then
 //! each `--settings FILE` in order, then the other command-line flags.
 //! Relative private-data paths resolve against the data dir.
+use grid_tools::voices::{NameId, Voices};
 use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, PoisonError, RwLock};
 
@@ -707,9 +708,13 @@ pub struct Settings {
     pub race_day_circuit_results: bool,
     /// `[game] audio_name`: the profile's audio name the race engineer says,
     /// `M_01`…`M_100`, `F_01`…`F_55` or `N_01`…`N_42` (language ids
-    /// `commentary_name_*`), or `off` ("Disable Audio Name"). Default `M_46`
-    /// (Jack, docs/SPEECH_AUDIO_RESEARCH.md §18).
-    pub audio_name: Option<String>,
+    /// `commentary_name_*`), or `off` ("Disable Audio Name"): `Some(None)`.
+    /// A name belongs to its language, English unless another stands before it
+    /// (`french M_12`). Absent: `speech_sound::Voice::of`.
+    pub audio_name: crate::voice_choice::AudioName,
+    /// `[game] speech_language`: the voices; `None` (`auto`) is the installed
+    /// game's own language.
+    pub speech_language: Option<Voices>,
     /// `[game] player_name`: the player's first and last name (the original
     /// profile's `Player_FirstName`, `Player_LastName`, docs/RACE_HUD.md),
     /// shown on the results, the standings and the race HUD. Empty or absent
@@ -1134,6 +1139,16 @@ impl Settings {
                     self.teammate =
                         Some(value.parse().map_err(|_| at("[game] teammate needs an opponent number".into()))?)
                 }
+                // Before the career's `speech_*` values.
+                ("game", "speech_language") => {
+                    self.speech_language = if value.trim().eq_ignore_ascii_case("auto") {
+                        None
+                    } else {
+                        Some(Voices::parse(value.trim()).ok_or_else(|| {
+                            at("[game] speech_language needs auto, english, french, german, italian or spanish".into())
+                        })?)
+                    };
+                }
                 ("game", key) if key.starts_with("speech_") => {
                     let c = self.career_speech.get_or_insert_with(Default::default);
                     let int = |v: &str| v.trim().parse::<i32>().map_err(|_| at(format!("[game] {key} needs a number")));
@@ -1183,15 +1198,13 @@ impl Settings {
                     self.player_name = (!name.is_empty()).then_some(name);
                 }
                 ("game", "audio_name") => {
-                    let name = value.trim();
-                    let valid = name == "off"
-                        || name.split_once('_').is_some_and(|(kind, n)| {
-                            matches!(kind, "M" | "F" | "N") && n.len() >= 2 && n.bytes().all(|b| b.is_ascii_digit())
-                        });
-                    if !valid {
-                        return Err(at("[game] audio_name needs M_nn, F_nn, N_nn or off".into()));
-                    }
-                    self.audio_name = Some(name.to_owned());
+                    let (language, name) = value.trim().rsplit_once(' ').unwrap_or(("english", value.trim()));
+                    let language = Voices::parse(language.trim());
+                    self.audio_name = Some(match (language, NameId::parse(name)) {
+                        _ if name == "off" => None,
+                        (Some(language), Some(id)) => Some((language, id)),
+                        _ => return Err(at("[game] audio_name needs M_nn, F_nn, N_nn (french M_nn for another language) or off".into())),
+                    });
                 }
                 ("game", "series") => {
                     // `scene_args::parse` checks the name: the extra content, whose
@@ -1842,7 +1855,7 @@ pub fn save_input(path: &Path, input: &crate::input::Settings) -> Result<(), Str
 /// (`<data dir>/settings.ini`), as the original autosaves its profile when
 /// a settings screen is left (`*_st_*_autosave`, docs/PAUSE_MENU.md):
 /// `[sound] effects / speech / music / speakers / hrtf / extra_damage` (`speakers` only when not `auto`),
-/// `[game] extra_content` (only when on), `[osd] lap_timer / position / minimap / dials /
+/// `[game] extra_content` (only when on), `speech_language` and `audio_name` (only when chosen), `[osd] lap_timer / position / minimap / dials /
 /// speed_units` and, with `tunes`, the `[input]` dead zones and saturations.
 pub fn save_options(path: &Path, o: &crate::pause_menu::Options, tunes: bool) -> Result<(), String> {
     let old = match grid_formats::game_fs::read_to_string(path) {
@@ -1883,8 +1896,16 @@ pub fn save_options(path: &Path, o: &crate::pause_menu::Options, tunes: bool) ->
             ("speed_units", Some(if o.mph { "mph" } else { "kph" }.into())),
         ],
     );
-    // Off is the game as it is, and needs no line.
-    new = with_keys(&new, "game", &[("extra_content", o.extra_content.then(|| "on".to_owned()))]);
+    // Off is the game as it is, and needs no line; nor do voices without a choice.
+    new = with_keys(
+        &new,
+        "game",
+        &[
+            ("extra_content", o.extra_content.then(|| "on".to_owned())),
+            ("speech_language", o.voices.map(|v| v.name().to_owned())),
+            ("audio_name", crate::voice_choice::name_text(o.audio_name)),
+        ],
+    );
     if tunes {
         let items: Vec<String> = TUNE_KEYS
             .iter()
@@ -2669,6 +2690,8 @@ display_mode_hz = 30
             hrtf: true,
             extra_damage: false,
             extra_content: true,
+            voices: Some(Voices::German),
+            audio_name: Some(Some((Voices::German, NameId::parse("F_07").unwrap()))),
             speakers: crate::voice_out::Speakers::Mono,
             hud: crate::hud_layout::HudLayout { scale: 70, margin_x: Margin::Percent(4), ..Default::default() },
             ..Default::default()
@@ -2695,6 +2718,14 @@ display_mode_hz = 30
         assert_eq!((s.sound_hrtf, back.hrtf), (Some(true), true));
         assert_eq!((s.sound_extra_damage, back.extra_damage), (Some(false), false));
         assert_eq!((s.extra_content, back.extra_content), (Some(true), true));
+        assert_eq!((back.voices, back.audio_name), (o.voices, o.audio_name));
+        assert!(text.contains("audio_name = german F_07"), "{text}");
+        for (name, line) in [(None, None), (Some(None), Some("off")), (Some(Some((Voices::English, NameId::parse("M_100").unwrap()))), Some("M_100"))] {
+            save_options(&file, &crate::pause_menu::Options { audio_name: name, voices: None, ..o }, false).unwrap();
+            let text = grid_formats::game_fs::read_to_string(&file).unwrap();
+            assert!(!text.contains("speech_language"), "{text}");
+            assert_eq!(text.lines().find_map(|l| l.strip_prefix("audio_name = ")), line);
+        }
         // Off, its line goes away.
         let off = crate::pause_menu::Options { extra_content: false, ..o };
         save_options(&file, &off, false).unwrap();
@@ -2863,6 +2894,23 @@ mod player_flag_tests {
             assert_eq!((s.player_name.as_deref(), s.player_label()), (None, "You"));
         }
         assert!(read(&format!("[game]\nplayer_name = {}\n", "x".repeat(PLAYER_NAME_MAX + 1))).is_err());
+    }
+
+    #[test]
+    fn a_spoken_name_keeps_its_language() {
+        let read = |text: &str| {
+            let mut s = Settings::default();
+            s.apply(&format!("[game]\n{text}\n"), Path::new(".")).map(|()| (s.speech_language, s.audio_name))
+        };
+        let named = |language, id: &str| Some(Some((language, NameId::parse(id).unwrap())));
+        assert_eq!(read("audio_name = F_03").unwrap().1, named(Voices::English, "F_03"));
+        assert_eq!(read("audio_name = French N_42").unwrap().1, named(Voices::French, "N_42"));
+        assert_eq!(read("audio_name = off").unwrap().1, Some(None));
+        assert_eq!(read("speech_language = italian").unwrap().0, Some(Voices::Italian));
+        assert_eq!(read("speech_language = auto").unwrap(), (None, None));
+        for wrong in ["audio_name = Jack", "audio_name = dutch M_01", "speech_language = dutch"] {
+            assert!(read(wrong).is_err(), "{wrong}");
+        }
     }
 
     fn with_flags(file: &str, flags: &str) -> Settings {

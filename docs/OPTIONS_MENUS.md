@@ -69,7 +69,7 @@ Each screen is an item flow of these behaviours [D]:
 | Display | Graphics screen: resolution, refresh rate, aspect, vsync, multisampling, gamma [D] | window mode and size, render height, frame latency |
 | Graphics | Graphics "overall" preset and Advanced (15 items; editing one makes the preset read Custom, 0x553D40 [V]) | Base/Enhanced, Picture rows, anti-aliasing and DLSS |
 | Performance | none; physics and particles sit in Advanced [I] | FPS limit, refresh pacing, perf switches |
-| Audio | Sound: hardware acceleration, Effects, Speech, Music (slider_of 0x411DE0 [V]) | Speakers layout, mono, HRTF |
+| Audio | Sound: hardware acceleration, Effects, Speech, Music (slider_of 0x411DE0 [V]) | Speakers layout, mono, HRTF, Voices, Audio Name (in the original on the profile page) |
 | Controls | Driver Aids, Force Feedback, Advanced Controls (0x654C20 applies them to every binding [V]) | input device choice, touch and tilt on phones |
 | Buttons and keys | `pc_con_setup` [D] | none |
 | System | Profile, Bonus codes, OSD units are the nearest [D] | language, game root and mods folder |

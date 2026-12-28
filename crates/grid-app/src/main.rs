@@ -281,6 +281,7 @@ mod source_trees;
 mod tree_cards;
 mod speech_sound;
 mod reverb_sound;
+mod voice_choice;
 mod voice_out;
 mod car_baked_shading;
 mod car_batch;

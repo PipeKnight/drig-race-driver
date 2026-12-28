@@ -159,6 +159,56 @@ pub fn install_dir(acf: &str) -> Option<String> {
     })
 }
 
+/// The installed game's language: what the original reads, the registry value `LANGUAGE`
+/// (0x5B3AB0), else the language Steam keeps in the app manifest beside the installation. `None`
+/// without either (a copied folder, a phone) or in a language the game does not have.
+pub fn game_language(root: &Path) -> Option<crate::voices::Voices> {
+    if let Some(code) = registry_language() {
+        return crate::voices::Voices::parse(&code);
+    }
+    let apps = root.parent()?.parent()?;
+    let acf = grid_formats::game_fs::read_to_string(apps.join(format!("appmanifest_{STEAM_APP_ID}.acf"))).ok()?;
+    crate::voices::Voices::parse(&manifest_language(&acf)?)
+}
+
+/// `language` of an app manifest (`UserConfig` or `MountedConfig`).
+fn manifest_language(acf: &str) -> Option<String> {
+    tokens(acf).windows(2).find_map(|w| match w {
+        [Token::Text(k), Token::Text(v)] if k.eq_ignore_ascii_case("language") => Some(v.clone()),
+        _ => None,
+    })
+}
+
+#[cfg(not(windows))]
+fn registry_language() -> Option<String> {
+    None
+}
+
+#[cfg(windows)]
+fn registry_language() -> Option<String> {
+    use windows_sys::{
+        Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6432KEY, RegGetValueW},
+        w,
+    };
+    let mut text = [0u16; 32];
+    let mut size = size_of_val(&text) as u32;
+    // SAFETY: the key and value names are null-terminated, and `size` gives the writable byte
+    // capacity of `text`. The original is a 32-bit program, so its key is in the 32-bit view.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            w!(r"SOFTWARE\Codemasters\GRID"),
+            w!("LANGUAGE"),
+            RRF_RT_REG_SZ | RRF_SUBKEY_WOW6432KEY,
+            std::ptr::null_mut(),
+            text.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    let len = text.iter().position(|&unit| unit == 0)?;
+    (status == 0 && len > 0).then(|| String::from_utf16_lossy(&text[..len]))
+}
+
 enum Token {
     Text(String),
     Open,
@@ -426,6 +476,25 @@ mod tests {
         );
         let old = "\"LibraryFolders\" { \"TimeNextStatsReport\" \"1\" \"1\" \"/home/u/steam lib\" // note\n }";
         assert_eq!(library_folders(old), [PathBuf::from("/home/u/steam lib")]);
+    }
+
+    #[test]
+    fn the_games_language_is_steams_choice() {
+        let acf = |name: &str| format!("\"AppState\"\n{{\n\t\"installdir\"\t\t\"Grid\"\n\t\"UserConfig\"\n\t{{\n\t\t\"language\"\t\t\"{name}\"\n\t}}\n}}");
+        assert_eq!(manifest_language(&acf("german")).as_deref(), Some("german"));
+        assert_eq!(manifest_language("\"AppState\" { \"appid\" \"12750\" }"), None);
+        let dir = std::env::temp_dir().join(format!("grid-language-{}", std::process::id()));
+        let root = dir.join("steamapps/common/Grid");
+        std::fs::create_dir_all(&root).unwrap();
+        // On a PC with the game's registry value, that one counts.
+        if registry_language().is_none() {
+            assert_eq!(game_language(&root), None);
+            for (name, language) in [("german", Some(crate::voices::Voices::German)), ("russian", None)] {
+                std::fs::write(dir.join("steamapps/appmanifest_12750.acf"), acf(name)).unwrap();
+                assert_eq!(game_language(&root), language);
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

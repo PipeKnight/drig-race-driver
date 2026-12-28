@@ -1047,3 +1047,30 @@ collector offsets (race block +0x60, player record +0x10C).
 **Checks.** `purchased_rules_play_the_discipline_lines` plays the shipped rules through scripted
 races of each kind, `purchased_drift_tracks` reads the tracks, and two unit tests cover the
 counters.
+
+## 21. The language and the player's name [O static, D]
+
+**The language.** The original has one language for texts and voices and no menu for it.
+- 0x5B3AB0 reads the value `LANGUAGE` of `HKLM\SOFTWARE\Codemasters\GRID` (32-bit view): `eng`, `fre`,
+  `ger`, `ita`, `spa`, in any letter case. Another text or none leaves the language alone.
+  `installscript.vdf` lets Steam write the value from the language chosen in Steam.
+- 0x413A60 gives the folder below `audio/speech`: `en`, `fr`, `ge`, `it`, `sp`; 0x476970 the code of
+  `language/language_*.lng`.
+- All five folders ship. Each has the same 3,333 files but for the names; Spanish lacks one phrase.
+
+**The names.** `commentary_name_*` of the language file: 100 men, 55 women and 42 nicknames in English; 50, 25
+and 42 in the others. A number is another name in each language: `M_46` is Jack, Steven, Tobias, Tino, Raúl.
+- `StateCommentaryNameCreator` (0x51F1E0) runs after the first name was typed. It compares the name with
+  the men, the women and the nicknames in turn (0x4721D0, any letter case) and takes the first that equals it. Its
+  loop stops before the last name of each list.
+- `StateCheckForInvalidAudioCommentaryName` (0x502450) compares the language kept with the name with
+  the game's. After a change the profile screen asks for a name again.
+
+**The port.**
+- `grid_tools::voices`; `install::game_language` reads the registry value, else the language in Steam's
+  `appmanifest_12750.acf` (Linux, and a PC without the value). `[game] speech_language` overrides it [AUTHORED].
+  Missing voices give English.
+- PC Settings > Audio has both choices (`voice_choice`). The lists come from the installation.
+- `speech_sound::Voice::of`: a chosen name belongs to its language. With other voices it is the name spelled
+  the same (`voices::carried`: Alexander is `M_05` in English, `M_01` in German), else none [AUTHORED]. Without a choice the player's
+  name is looked up as above (the last names too), else Jack in English [AUTHORED] and no name in the others.

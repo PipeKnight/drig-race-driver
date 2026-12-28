@@ -143,6 +143,8 @@ pub fn entries(category: Category) -> Vec<Entry> {
         Category::Audio => [
             vec![Header("Volume")],
             fields(&crate::pause_menu::SOUND),
+            vec![Header("Speech")],
+            fields(&crate::pause_menu::VOICES),
             vec![Header("Race"), Row(S::Option(Field::ExtraDamage))],
             vec![Header("Output"), Row(S::Option(Field::Speakers)), Row(S::Option(Field::Hrtf))],
         ]
@@ -549,7 +551,7 @@ mod tests {
         for (row, ..) in crate::picture::ROWS {
             assert!(all.contains(&Setting::Picture(row)), "{row:?}");
         }
-        for (_, field) in crate::pause_menu::SOUND.iter().chain(&crate::pause_menu::SCREEN) {
+        for (_, field) in crate::pause_menu::SOUND.iter().chain(&crate::pause_menu::SCREEN).chain(&crate::pause_menu::VOICES) {
             assert!(all.contains(&Setting::Option(*field)), "{field:?}");
         }
         for (aid, ..) in crate::front_end::AIDS {
@@ -634,10 +636,16 @@ mod tests {
         };
         let contexts = [Context::default(), Context { auto_rows: Some(1440), feedback: true, ..Context::default() }];
         let (mut seen, mut least, mut tight) = (std::collections::BTreeSet::new(), 20f32, 0f32);
-        for (row, context) in rows().flat_map(|r| contexts.map(|c| (r, c))) {
+        // The spoken names are other lists in each language.
+        let voices = |r: Setting| {
+            let of = grid_tools::voices::Voices::ALL.map(Some);
+            if r == Setting::Option(Field::AudioName) { of.to_vec() } else { vec![None] }
+        };
+        for (row, context, voices) in rows().flat_map(|r| contexts.map(|c| (r, c))).flat_map(|(r, c)| voices(r).into_iter().map(move |v| (r, c, v))) {
             for up in [false, true] {
                 let mut values = Values::defaults();
-                for _ in 0..60 {
+                values.options.voices = voices;
+                for _ in 0..if voices.is_some() { 100 } else { 60 } {
                     let line = row.line(&values, context, &labels, true);
                     let size = fit(&line, 20.);
                     let width = needs(&line, size, text);
@@ -741,7 +749,7 @@ mod tests {
     fn the_cursor_skips_headers_and_wraps() {
         let page = entries(Category::Audio);
         assert_eq!(first_row(&page), 1);
-        assert_eq!(step_row(&page, 3, false), 5, "over Race");
+        assert_eq!(step_row(&page, 3, false), 5, "over Speech");
         assert_eq!(step_row(&page, 5, true), 3);
         assert_eq!(step_row(&page, 1, true), page.len() - 1);
         assert_eq!(step_row(&page, page.len() - 1, false), 1);
