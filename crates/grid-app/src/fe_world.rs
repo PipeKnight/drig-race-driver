@@ -4,17 +4,14 @@
 //! uses it for `loading_root` and `load_cam`; any other front-end world
 //! (another root, camera or lighting group) goes through the same [`Spec`].
 //!
-//! - Surfaces: the `fe3d_tracksurface` pixel program [D, shaderpack
-//!   disassembly, `local/front-end-flow/shaders/`]: colour = texture ×
-//!   instance colour × (ambient + Emmisive × (1 − ambient)), plus a
-//!   box-projected cube reflection (`r_min`/`r_max`, `r_gamma`, `r_scale`)
-//!   times a Fresnel term of at most `FresnelMax` and the texture's alpha;
-//!   alpha = the instance colour's. Its vertex program passes no lighting, so
-//!   the group's directional lights do not reach these surfaces [D]. Ported
-//!   whole in `fe_world.wgsl` ([`Surface`]), with the material's
-//!   `DiffuseColour` as the instance colour [I]; the box, gamma and scale
-//!   come from the parameter group and its zone ([`Spec::zone`]), the cube
-//!   from the bundle ([`Spec::reflection`]).
+//! - Surfaces: the original draws this world with the `pregarage` mapping of
+//!   `fe_shadersetup.xml`, so `fe3d_tracksurface` becomes
+//!   `feir3d_tracksurface` [D; that the loading world takes this mapping: V,
+//!   by the brightness in the original's pictures]. Its pixel program lights
+//!   the texture with the group's ambient, its overhead light and the
+//!   spotlight between `camera=lightsource` and `target=lightsource`
+//!   (`fe_world.wgsl`, [`Surface`], [`lights`]); the letters and boards in
+//!   the world get the same lights (`fe3d.rs`).
 //! - Camera: `camera=NAME` looks at `target=NAME` (the saved matrix's view
 //!   axis points at the target, roll free [D]); both follow their
 //!   `Translation` channels from the world's start (held before the first
@@ -62,7 +59,7 @@ pub struct Spec<'a> {
     /// The group's zone the world is seen in, whose values replace the
     /// group's own.
     pub zone: Option<&'a str>,
-    /// The bundle's cubemap its surfaces reflect.
+    /// The bundle's cubemap that the letters and boards in it reflect.
     pub reflection: &'a str,
     /// The `frontend/persistentdatarender.xml` `<camera_tweaks>` block
     /// whose `noise_tweaks` move its camera.
@@ -73,8 +70,7 @@ pub struct Spec<'a> {
 /// fe_paramcontrol.xml]. Its stats screen sits in `l_zone_loading_stats`,
 /// zone 9 [D flow.xml]. The cube is the renderer's default one,
 /// `reflection_load.dds` (loaded by 0x4E2750, chosen by 0x4DCFA0 outside the
-/// garage and track modes) [D]; that the tracksurface's `TR1` is that
-/// default is [I] (its materials name no cube).
+/// garage and track modes) [D].
 pub const LOADING: Spec<'static> = Spec {
     package: "frontend/fePersistentDatabase.pssg",
     bundle: "frontend/b_persistent.pssg",
@@ -88,27 +84,42 @@ pub const LOADING: Spec<'static> = Spec {
 
 const SHADER: Handle<Shader> = uuid_handle!("3d1c6f0a-8b52-4e7d-9a41-5f2e0c7b9d18");
 
-/// A `fe3d_tracksurface` surface (`fe_world.wgsl`).
+/// A `feir3d_tracksurface` surface (`fe_world.wgsl`).
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
 pub struct Surface {
     #[texture(0)]
     #[sampler(1)]
     diffuse: Handle<Image>,
-    #[texture(2, dimension = "cube")]
-    #[sampler(3)]
-    reflection: Handle<Image>,
-    #[uniform(4)]
+    #[uniform(2)]
     params: SurfaceParams,
 }
 
-/// The pixel program's constants: `_refMinGamma`, `_refMaxScale`, the
-/// texture factor (with the instance alpha) and FresnelMin/Max/Power.
+/// The pixel program's constants, as `fe_world.wgsl` names them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
 pub struct SurfaceParams {
-    min_gamma: Vec4,
-    max_scale: Vec4,
-    factor: Vec4,
-    fresnel: Vec4,
+    colour: Vec4,
+    ambient: Vec4,
+    overhead_dir: Vec4,
+    overhead: Vec4,
+    spot_place: Vec4,
+    spot_toward: Vec4,
+    spot_light: Vec4,
+}
+
+impl SurfaceParams {
+    fn new(material: &osd::Material, light: &crate::fe3d::Constants) -> Self {
+        let value = |name: &str, default: f32| material.floats(name).and_then(|v| v.first().copied()).unwrap_or(default);
+        let colour = material.floats("DiffuseColour").filter(|c| c.len() >= 3).map_or(Vec3::ONE, |c| Vec3::new(c[0], c[1], c[2]));
+        SurfaceParams {
+            colour: colour.extend(value("Alpha", 1.)),
+            ambient: light.ambient.truncate().extend(value("Emmisive", 0.)),
+            overhead_dir: light.d3dir.truncate().extend(value("SpecularPow", 1.)),
+            overhead: light.d3col.truncate().extend(value("SpecularLevel", 0.) * light.d1colss.w),
+            spot_place: light.spot_place,
+            spot_toward: light.spot_toward,
+            spot_light: light.spot_light,
+        }
+    }
 }
 
 impl Material for Surface {
@@ -221,54 +232,24 @@ pub(crate) fn path_below(n: &osd::Node, animations: &[&osd::Animation], parent: 
     }
 }
 
-/// The `<Param name="NAME" … />` element of a parameter group: the zone's
-/// own when `zone` names one that sets it, else the group's own (before its
-/// first `Zone`). A zone replaces the group's value once the screen has
-/// entered it [I; the blend between zones is not ported].
-fn param<'x>(xml: &'x str, group: &str, zone: Option<&str>, name: &str) -> Option<&'x str> {
-    let start = xml.find(&format!("<ParameterGroup name=\"{group}\""))?;
-    let body = &xml[start..];
-    let body = &body[..body.find("</ParameterGroup>")?];
-    let find = |scope: &'x str| -> Option<&'x str> {
-        let at = scope.find(&format!("name=\"{name}\""))?;
-        Some(&scope[at..at + scope[at..].find("/>")?])
+/// The original opens the loading world, like the garages, at 1:100
+/// (0x4CD600 passes 0.01 to 0x4A7B70) [V]. The port draws it in the scene's
+/// own units.
+const WORLD_SCALE: f32 = 0.01;
+
+/// The world's lights: its group and zone, with the spotlight where the
+/// scene has its two nodes. The spotlight's reach is a length in the scaled
+/// world.
+pub(crate) fn lights(scene: &osd::Scene<'_>, params: &str, spec: &Spec) -> Option<crate::fe3d::Lights> {
+    let mut lights = crate::fe3d::Lights::read(params, spec.lights, spec.zone)?;
+    let root = scene.node(spec.root);
+    let place = |id: &str| {
+        let node = scene.node_in(root?, id)?;
+        Some(mat(&scene.world(node)).transform_point3(Vec3::ZERO))
     };
-    let zoned = zone.and_then(|zone| {
-        let z = &body[body.find(&format!("<Zone id=\"{zone}\""))?..];
-        find(&z[..z.find("</Zone>")?])
-    });
-    zoned.or_else(|| find(&body[..body.find("<Zone").unwrap_or(body.len())]))
-}
-
-/// The number in `key="…"` of a `Param` element.
-fn attr(line: &str, key: &str) -> Option<f32> {
-    let v = &line[line.find(&format!("{key}=\""))? + key.len() + 2..];
-    v[..v.find('"')?].trim().parse().ok()
-}
-
-/// An RGB parameter (`valueR`/`valueG`/`valueB`, 0–255) as 0–1.
-pub fn group_colour(xml: &str, group: &str, zone: Option<&str>, name: &str) -> Option<[f32; 3]> {
-    let line = param(xml, group, zone, name)?;
-    Some([attr(line, "valueR")? / 255., attr(line, "valueG")? / 255., attr(line, "valueB")? / 255.])
-}
-
-/// A scalar parameter (`value`).
-pub fn group_value(xml: &str, group: &str, zone: Option<&str>, name: &str) -> Option<f32> {
-    attr(param(xml, group, zone, name)?, "value")
-}
-
-/// A vector parameter (`valueX`/`valueY`/`valueZ`), read as x, y, z: the
-/// reader 0x4C9A70 stores them in that order, whatever the file's comment
-/// about swapped axes says [D].
-pub fn group_vector(xml: &str, group: &str, zone: Option<&str>, name: &str) -> Option<Vec3> {
-    let line = param(xml, group, zone, name)?;
-    Some(Vec3::new(attr(line, "valueX")?, attr(line, "valueY")?, attr(line, "valueZ")?))
-}
-
-/// The unlit factor of a `fe3d_tracksurface` surface per channel: instance
-/// colour × (ambient + emissive × (1 − ambient)).
-pub fn surface_factor(colour: [f32; 3], emissive: f32, ambient: [f32; 3]) -> [f32; 3] {
-    std::array::from_fn(|i| colour[i] * (ambient[i] + emissive * (1. - ambient[i])))
+    lights.spot.place = place("camera=lightsource").zip(place("target=lightsource")).map(<[Vec3; 2]>::from);
+    lights.spot.size /= WORLD_SCALE;
+    Some(lights)
 }
 
 /// Whether an instance node belongs to a front-end screen (`screen/…=…`).
@@ -316,17 +297,7 @@ pub fn install(
     database: &grid_formats::pssg::Tree<'_>,
 ) -> Result<Entity, String> {
     let WorldAssets { scene, bundle, params } = assets;
-    let lights = |name: &str| format!("no {} {name}", spec.lights);
-    let ambient = group_colour(params, spec.lights, spec.zone, "ambient").ok_or_else(|| lights("ambient"))?;
-    let value = |name: &str| group_value(params, spec.lights, spec.zone, name).ok_or_else(|| lights(name));
-    let vector = |name: &str| group_vector(params, spec.lights, spec.zone, name).ok_or_else(|| lights(name));
-    let min_gamma = vector("r_min")?.extend(value("r_gamma")?);
-    let max_scale = vector("r_max")?.extend(value("r_scale")?);
-    let cubes = grid_formats::osd::read_cubemaps(bundle).map_err(|e| format!("{}: {e}", spec.bundle))?;
-    let cube = cubes
-        .iter()
-        .find(|c| c.id == spec.reflection)
-        .ok_or(format!("{}: no {}", spec.bundle, spec.reflection))?;
+    let light = lights(scene, params, spec).ok_or_else(|| format!("no {} lights", spec.lights))?.constants(None, None, 0.);
     let root = scene.node(spec.root).ok_or(format!("no {}", spec.root))?;
     let (nodes, screens) = drawn(scene, root);
     let animations = scene.root_animations(database, root).map_err(|error| error.to_string())?;
@@ -367,9 +338,8 @@ pub fn install(
     let world = app.world_mut();
     world
         .resource_mut::<Assets<Shader>>()
-        .insert(SHADER.id(), Shader::from_wgsl(include_str!("fe_world.wgsl"), "grid_fe_world.wgsl"))
+        .insert(SHADER.id(), Shader::from_wgsl(concat!(include_str!("fe_world.wgsl"), include_str!("fe_spot.wgsl")), "grid_fe_world.wgsl"))
         .map_err(|e| e.to_string())?;
-    let reflection = world.resource_mut::<Assets<Image>>().add(crate::osd_scene::cube(cube));
     let mut textures = HashMap::new();
     let mut materials = HashMap::new();
     let mut parts = Vec::new();
@@ -419,20 +389,10 @@ pub fn install(
                     Some(name) => textures[name].clone(),
                     None => None,
                 };
-                let colour = m.floats("DiffuseColour").filter(|c| c.len() >= 3).map_or([1.; 3], |c| [c[0], c[1], c[2]]);
-                let emissive = m.floats("Emmisive").and_then(|v| v.first().copied()).unwrap_or(0.);
-                let fresnel = |name: &str, default: f32| m.floats(name).and_then(|v| v.first().copied()).unwrap_or(default);
                 let handle = world.resource_mut::<Assets<Surface>>().add(Surface {
                     // No texture: white (the default image).
                     diffuse: texture.unwrap_or_default(),
-                    reflection: reflection.clone(),
-                    params: SurfaceParams {
-                        min_gamma,
-                        max_scale,
-                        // The instance colour is the material's DiffuseColour, opaque [I].
-                        factor: Vec3::from(surface_factor(colour, emissive, ambient)).extend(1.),
-                        fresnel: Vec4::new(fresnel("FresnelMin", 0.), fresnel("FresnelMax", 0.), fresnel("FresnelPower", 1.), 0.),
-                    },
+                    params: SurfaceParams::new(m, &light),
                 });
                 materials.insert(render.material, handle.clone());
                 handle
@@ -442,14 +402,12 @@ pub fn install(
         parts.push((Mesh3d(mesh), MeshMaterial3d(material), Transform::from_matrix(mat(&placed.world))));
     }
     println!(
-        "fe_world root={} parts={} grafted={grafted} screens_left={screens} materials={} textures={} reflection={} r_gamma={} r_scale={} camera={} fov={:.1}",
+        "fe_world root={} parts={} grafted={grafted} screens_left={screens} materials={} textures={} spotlight={} camera={} fov={:.1}",
         spec.root,
         parts.len(),
         materials.len(),
         textures.len(),
-        spec.reflection,
-        min_gamma.w,
-        max_scale.w,
+        light.spot_light.w > 0.,
         spec.camera,
         camera.fov_degrees
     );
@@ -511,38 +469,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn a_zone_replaces_only_the_values_it_sets() {
-        let xml = r#"<ParameterGroup name="loading" >
-            <Param name="ambient" valueR="5" valueG="20" valueB="36" />
-            <Param name="r_gamma" value="1.5" />
-            <!-- NOTE: valueY - max Z -->
-            <Param name="r_min" valueX="-5.139" valueY="0.132" valueZ="-7.832" />
-            <Zone id="zone_01"><Param name="ambient" valueR="15" valueG="36" valueB="58" /></Zone>
-            <Zone id="zone_09"><Param name="r_gamma" value="1.0" /></Zone>
-            </ParameterGroup>
-            <ParameterGroup name="ingame" ><Param name="r_scale" value="3" /></ParameterGroup>"#;
-        let c = group_colour(xml, "loading", None, "ambient").unwrap();
-        assert!((c[0] - 5. / 255.).abs() < 1e-6 && (c[2] - 36. / 255.).abs() < 1e-6);
-        assert_eq!(group_colour(xml, "loading", Some("zone_09"), "ambient"), Some(c));
-        assert!((group_colour(xml, "loading", Some("zone_01"), "ambient").unwrap()[0] - 15. / 255.).abs() < 1e-6);
-        assert_eq!(group_value(xml, "loading", None, "r_gamma"), Some(1.5));
-        assert_eq!(group_value(xml, "loading", Some("zone_09"), "r_gamma"), Some(1.));
-        assert_eq!(group_value(xml, "loading", Some("zone_01"), "r_gamma"), Some(1.5));
-        assert_eq!(group_vector(xml, "loading", Some("zone_09"), "r_min"), Some(Vec3::new(-5.139, 0.132, -7.832)));
-        assert!(group_value(xml, "loading", None, "r_scale").is_none(), "another group's value");
-        assert!(group_colour(xml, "other", None, "ambient").is_none());
-    }
-
-    #[test]
-    fn the_surface_factor_follows_the_pixel_program() {
-        // Emmisive 0.5 with no ambient halves the texture; full ambient keeps it.
-        assert_eq!(surface_factor([1.; 3], 0.5, [0.; 3]), [0.5; 3]);
-        assert_eq!(surface_factor([1.; 3], 0.5, [1.; 3]), [1.; 3]);
-        let f = surface_factor([1.; 3], 0.75, [0.2; 3]);
-        assert!((f[0] - 0.8).abs() < 1e-6);
     }
 
     fn node(id: &str, parent: Option<usize>, x: f32) -> osd::Node {
@@ -704,12 +630,15 @@ mod tests {
         let ids: Vec<_> = cubes.iter().map(|c| (c.id.as_str(), c.size)).collect();
         assert_eq!(ids, [(LOADING.reflection, 128)]);
         let params = grid_formats::game_fs::read_to_string(Path::new(&root).join("frontend/fe_paramcontrol.xml")).unwrap();
-        let get = |name| group_value(&params, LOADING.lights, LOADING.zone, name);
-        assert_eq!((get("r_gamma"), get("r_scale")), (Some(1.), Some(1.)));
-        assert_eq!(group_value(&params, LOADING.lights, None, "r_gamma"), Some(1.5));
-        assert_eq!(group_vector(&params, LOADING.lights, LOADING.zone, "r_max"), Some(Vec3::new(3.737, 4.235, 9.674)));
-        let ambient = group_colour(&params, LOADING.lights, LOADING.zone, "ambient").unwrap();
-        assert!((ambient[2] - 36. / 255.).abs() < 1e-6, "zone 9 keeps the group's ambient");
+        // The spotlight stands behind the camera and reaches the whole
+        // world but the sky, warmer than white.
+        let lights = lights(&scene, &params, &LOADING).unwrap();
+        assert!(lights.d1.locked && lights.d2.locked && lights.d3_locked);
+        assert_eq!((lights.spot.falloff, lights.spot.intensity, lights.spot.size.round()), (150., 1.5, 300_000.));
+        let [from, to] = lights.spot.place.unwrap();
+        assert!(from.distance(Vec3::new(-306.231, 201.382, 334.895)) < 0.01 && to.distance(Vec3::new(-34.518, -105.294, -25.375)) < 0.01);
+        assert_eq!((lights.r_gamma, lights.r_scale), (1., 1.));
+        assert!((lights.ambient - Vec3::new(5., 20., 36.)).length() < 1e-3, "zone 9 keeps the group's ambient");
         // Every drawn material has the program's Fresnel constants.
         for p in &nodes {
             if let Some(r) = &scene.nodes[p.node].render {

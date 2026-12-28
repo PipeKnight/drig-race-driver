@@ -8,7 +8,8 @@
 //! read as `FE::MaterialLibrary` does (0x4D04B0 zones, 0x4D6EE0 values,
 //! defaults of 0x4CFA70) and turned into the shader's global constants as
 //! 0x4DFC00 does (light directions 0x4CFE40, the glow pulse). Shader
-//! arithmetic: the `feig3d_*` (in-game) programs of `shaderpack.pssg`, the
+//! arithmetic: the `feig3d_*` (in-game) programs of `shaderpack.pssg`, with
+//! the spotlight of `feir3d_*` where a world has one ([`Spot`]), the
 //! instance streams of `frontend/fe_shadersetup.xml` (`DiffuseColour` and
 //! `Alpha`, `GlowAmount`).
 //! Textures hold raw (gamma-space) values (`Rgba8Unorm`): the original's
@@ -139,9 +140,42 @@ pub struct Directional {
     pub bearing: f32,
     pub diff_scale: f32,
     pub spec_scale: f32,
-    /// Turned by the library's node (0x4CFE40): the camera, or the one a
-    /// `material` cue names.
+    /// Whether the direction turns with the linked node ([`Lights::constants`]).
     pub locked: bool,
+}
+
+/// The spotlight (`s1_*`) of the worlds drawn with the `feir3d_*` programs:
+/// it stands at `camera=lightsource` and points at `target=lightsource`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+    /// 0–255 per channel.
+    pub colour: Vec3,
+    /// The full cone in degrees.
+    pub falloff: f32,
+    pub intensity: f32,
+    /// Its reach.
+    pub size: f32,
+    /// Where it stands and what it points at. Without a place there is no
+    /// spot: the in-game and garage programs have none.
+    pub place: Option<[Vec3; 2]>,
+}
+
+impl Default for Spot {
+    /// The constructor's values (0x4CFA70).
+    fn default() -> Self {
+        Spot { colour: Vec3::new(60., 54., 46.), falloff: 120., intensity: 1.7, size: 1000., place: None }
+    }
+}
+
+impl Spot {
+    /// `_c1posfalloff`, `_c1dirsize` and `_c1colintesity` (0x4DFC00).
+    pub(crate) fn constants(&self) -> [Vec4; 3] {
+        self.place.map_or([Vec4::ZERO; 3], |[from, to]| [
+            from.extend(self.falloff),
+            (from - to).normalize_or_zero().extend(self.size),
+            (self.colour / 255.).extend(self.intensity),
+        ])
+    }
 }
 
 /// The lighting of one zone (FE::MaterialLibrary parameter block, +0x154 …
@@ -153,6 +187,7 @@ pub struct Lights {
     pub d2: Directional,
     pub d3_colour: Vec3,
     pub d3_locked: bool,
+    pub spot: Spot,
     pub r_min: Vec3,
     pub r_max: Vec3,
     pub r_gamma: f32,
@@ -166,14 +201,17 @@ pub struct Lights {
 }
 
 impl Default for Lights {
-    /// The constructor's values (0x4CFA70); colours and directions zero.
+    /// The constructor's values (0x4CFA70); colours and directions zero, the
+    /// first two lights locked (+0x16C, +0x184).
     fn default() -> Self {
+        let locked = Directional { locked: true, ..Directional::default() };
         Lights {
             ambient: Vec3::ZERO,
-            d1: Directional::default(),
-            d2: Directional::default(),
+            d1: locked,
+            d2: locked,
             d3_colour: Vec3::ZERO,
             d3_locked: false,
+            spot: Spot::default(),
             r_min: Vec3::ZERO,
             r_max: Vec3::ZERO,
             r_gamma: 0.,
@@ -197,7 +235,7 @@ impl Lights {
             bearing: p.scalar(&format!("{n}_bearing"), 0.),
             diff_scale: p.scalar(&format!("{n}_diff_scale"), 0.),
             spec_scale: p.scalar(&format!("{n}_spec_scale"), 0.),
-            locked: p.scalar(&format!("{n}_locked"), 0.) != 0.,
+            locked: p.scalar(&format!("{n}_locked"), 1.) != 0.,
         };
         Lights {
             ambient: p.vec3("ambient"),
@@ -205,6 +243,13 @@ impl Lights {
             d2: dir("d2"),
             d3_colour: p.vec3("d3_colour"),
             d3_locked: p.scalar("d3_locked", 0.) != 0.,
+            spot: Spot {
+                colour: p.get("s1_colour").map_or(d.spot.colour, |_| p.vec3("s1_colour")),
+                falloff: p.scalar("s1_falloff", d.spot.falloff),
+                intensity: p.scalar("s1_intensity", d.spot.intensity),
+                size: p.scalar("s1_size", d.spot.size),
+                place: None,
+            },
             r_min: p.vec3("r_min"),
             r_max: p.vec3("r_max"),
             r_gamma: p.scalar("r_gamma", d.r_gamma),
@@ -223,25 +268,29 @@ impl Lights {
         ParamSet::read(xml, group, zone).map(|p| Lights::from_params(&p))
     }
 
-    /// The shader's global constants (0x4DFC00). `camera` is the
-    /// world matrix of the library's node (for locked lights), `sun` the race's sun
+    /// The shader's global constants (0x4DFC00). `node` is the
+    /// world matrix of the node that the locked lights turn with, `None` for
+    /// one that is not turned: the glyph that the `material` cue names, else
+    /// the glyph that plays the cue (0x4DCCE0 links it at +0x124) [D]. It is
+    /// not the camera, unless that glyph hangs on it. `sun` the race's sun
     /// (bearing, elevation) in turns, for an unlocked third light, `pulse`
     /// the glow phase's triangle value ([`Pulse::value`]).
-    pub fn constants(&self, camera: Option<&Mat4>, sun: Option<[f32; 2]>, pulse: f32) -> Constants {
+    pub fn constants(&self, node: Option<&Mat4>, sun: Option<[f32; 2]>, pulse: f32) -> Constants {
         let rgb = |c: Vec3| c / 255.;
         let light = |d: &Directional| {
             (
-                direction(d.bearing, d.elevation, d.locked.then_some(camera).flatten()).extend(d.diff_scale),
+                direction(d.bearing, d.elevation, d.locked.then_some(node).flatten()).extend(d.diff_scale),
                 rgb(d.colour).extend(d.spec_scale),
             )
         };
         let (d1dirds, d1colss) = light(&self.d1);
         let (d2dirds, d2colss) = light(&self.d2);
+        let [spot_place, spot_toward, spot_light] = self.spot.constants();
         let d3dir = if self.d3_locked {
             direction(0.25, 0.422_222_23, None)
         } else {
             match sun {
-                Some([bearing, elevation]) => direction(bearing, elevation, camera),
+                Some([bearing, elevation]) => direction(bearing, elevation, node),
                 None => direction(0.25, 0.422_222_23, None),
             }
         };
@@ -260,17 +309,20 @@ impl Lights {
             grade_tint: Vec4::ZERO,
             letters: Vec4::ZERO,
             turn: Quat::IDENTITY.into(),
+            spot_place,
+            spot_toward,
+            spot_light,
         }
     }
 }
 
 /// A light direction from its bearing and elevation in turns (0x4CFE40):
-/// `(sin 2πa cos πb, sin πb, cos 2πa cos πb)`, through the world matrix
-/// of the library's node when the light is locked to it.
-pub fn direction(bearing: f32, elevation: f32, camera: Option<&Mat4>) -> Vec3 {
+/// `(sin 2πa cos πb, sin πb, cos 2πa cos πb)`, through the linked
+/// node's world matrix when the light is locked.
+pub fn direction(bearing: f32, elevation: f32, node: Option<&Mat4>) -> Vec3 {
     let (a, b) = (std::f32::consts::TAU * bearing, std::f32::consts::PI * elevation);
     let d = Vec3::new(a.sin() * b.cos(), b.sin(), a.cos() * b.cos());
-    match camera {
+    match node {
         Some(m) => m.transform_vector3(d).normalize_or_zero(),
         None => d,
     }
@@ -331,6 +383,13 @@ impl Lights {
             d2: dir(&self.d2, &to.d2),
             d3_colour: v(self.d3_colour, to.d3_colour),
             d3_locked: flag(self.d3_locked, to.d3_locked),
+            spot: Spot {
+                colour: v(self.spot.colour, to.spot.colour),
+                falloff: f(self.spot.falloff, to.spot.falloff),
+                intensity: f(self.spot.intensity, to.spot.intensity),
+                size: f(self.spot.size, to.spot.size),
+                place: self.spot.place.or(to.spot.place),
+            },
             r_min: v(self.r_min, to.r_min),
             r_max: v(self.r_max, to.r_max),
             r_gamma: f(self.r_gamma, to.r_gamma),
@@ -467,6 +526,10 @@ pub struct Constants {
     /// How the race camera is turned (a quaternion): the pause menu stands in
     /// the race's world before it and mirrors what is there.
     pub turn: Vec4,
+    /// The spotlight ([`Spot::constants`], fe_spot.wgsl); zero: none.
+    pub spot_place: Vec4,
+    pub spot_toward: Vec4,
+    pub spot_light: Vec4,
 }
 
 // ------------------------------------------------------------------ material
@@ -743,7 +806,7 @@ pub fn plugin(app: &mut App) {
     }
     app.add_plugins(MaterialPlugin::<Fe3dMaterial>::default());
     crate::display_blend::install(app).expect("display blend shader handle");
-    let source = include_str!("fe3d.wgsl");
+    let source = concat!(include_str!("fe3d.wgsl"), include_str!("fe_spot.wgsl"));
     let mut shaders = app.world_mut().resource_mut::<Assets<Shader>>();
     let _ = shaders.insert(SHADER.id(), Shader::from_wgsl(source, "grid_fe3d.wgsl"));
     let per_colour = Shader::from_wgsl(format!("enable dual_source_blending;\n{source}"), "grid_fe3d_per_colour.wgsl");
@@ -767,6 +830,43 @@ fn blend_per_colour(device: Option<Res<RenderDevice>>, mut materials: ResMut<Ass
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_spotlight_shines_only_where_a_world_places_one() {
+        let xml = r#"<ParameterGroup name="loading" >
+            <Param name="d1_bearing" value="0.25" /> <Param name="s1_colour" valueR="74" valueG="68" valueB="60" />
+            <Param name="s1_falloff" value="150.0" /> <Param name="s1_intensity" value="1.5" /> <Param name="s1_size" value="3000.0" />
+            <Zone id="zone_09"><Param name="d2_locked" value="false" /></Zone>
+            </ParameterGroup>"#;
+        let mut lights = Lights::read(xml, "loading", Some("zone_09")).unwrap();
+        // Locked unless the file says otherwise.
+        assert!(lights.d1.locked && !lights.d2.locked && !lights.d3_locked);
+        let none = lights.constants(None, None, 0.);
+        assert_eq!([none.spot_place, none.spot_toward, none.spot_light], [Vec4::ZERO; 3]);
+        lights.spot.place = Some([Vec3::new(0., 10., 0.), Vec3::ZERO]);
+        let c = lights.lerp(&Lights { spot: Spot { place: None, ..lights.spot }, ..lights }, 1.).constants(None, None, 0.);
+        assert_eq!(c.spot_place, Vec4::new(0., 10., 0., 150.));
+        assert_eq!(c.spot_toward, Vec4::new(0., 1., 0., 3000.));
+        assert!((c.spot_light - Vec4::new(74. / 255., 68. / 255., 60. / 255., 1.5)).length() < 1e-6);
+    }
+
+    /// The garages and the race name the lock of both lights in their group,
+    /// so the constructor's default reaches the loading world alone.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn only_the_loading_world_leaves_its_lights_to_the_default_lock() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let bytes = grid_formats::game_fs::read(root.join("frontend/fe_paramcontrol.xml")).unwrap();
+        let xml = String::from_utf8_lossy(&bytes);
+        let names = |group: &str| {
+            let p = ParamSet::read(&xml, group, None).unwrap();
+            p.get("d1_locked").is_some() && p.get("d2_locked").is_some()
+        };
+        for group in ["garage_01", "garage_02", "garage_03", "ingame"] {
+            assert!(names(group), "{group}");
+        }
+        assert!(!names("loading"));
+    }
 
     /// A letter's walls follow its front in the font's files (I, O, U, S), so
     /// a solid material hides what lies behind and what faces away [D].
@@ -848,9 +948,9 @@ mod tests {
         assert!((d - Vec3::X).length() < 1e-6);
         let d = direction(0., 0.5, None);
         assert!((d - Vec3::Y).length() < 1e-6);
-        // Locked: through the camera's rotation.
-        let cam = Mat4::from_rotation_y(std::f32::consts::FRAC_PI_2) * Mat4::from_translation(Vec3::new(5., 0., 0.));
-        let d = direction(0., 0., Some(&cam));
+        // Locked: through the linked node's rotation.
+        let node = Mat4::from_rotation_y(std::f32::consts::FRAC_PI_2) * Mat4::from_translation(Vec3::new(5., 0., 0.));
+        let d = direction(0., 0., Some(&node));
         assert!((d - Vec3::X).length() < 1e-5, "{d}");
     }
 

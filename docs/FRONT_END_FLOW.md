@@ -99,8 +99,8 @@ position), `zone_03`, `zone_04`, `tree_cam`. Anchors for the FE panels that appe
 - The scene is lit by the `loading` parameter group in `fe_paramcontrol.xml` (ambient 5/20/36,
   one directional light). Zone 9 has its own light values [D]. A floor reflection fades from grey
   30 to 5 over 30 units of height (`loading_reflection`) [D].
-- Post effect `fe_loading_world` (id 19, chain Type4): fast tone map and a 4x-downsampled bloom
-  [D effects.xml].
+- Post effect `fe_loading_world` (id 19, chain Type4): see "The loading world's light and
+  picture" below.
 - **The drawn meshes and their shader (F784).** Below `loading_root` six nodes carry meshes, all
   with effect `fe3d_tracksurface.fx`, `DiffuseColour` (1, 1, 1), `FresnelMax` 0.2, one-sided:
   `building`, `barriers`, `gantry` (material `barrier`, texture `extra_text`, Emmisive 0.5),
@@ -126,17 +126,76 @@ position), `zone_03`, `zone_04`, `tree_cam`. Anchors for the FE panels that appe
   (−104.96, −80.00, 169.71) at 1.0 s to (−148.68, −85.16, 144.59) and the target from
   (−44.25, −54.22, −17.12) to (−51.83, −63.96, −16.85) [D]: a slow drift and turn.
 - **Port (F784, `fe_world.rs`).** The loading screen draws these meshes from the install,
-  each texture from the bundle where it has one (`Spec::bundle`), unlit, texture × `DiffuseColour` × (ambient + Emmisive (1 − ambient)) with the `loading`
-  group's ambient (an sRGB factor on the texture, so the product is the original's gamma-space
-  one [I]; the instance colour taken as `DiffuseColour` [I]), no back-face culling [I], no tone
-  map. The camera follows the two `Translation` channels by the screen's own clock (held before
+  each texture from the bundle where it has one (`Spec::bundle`), lit as below since F2023
+  (before that unlit, about half as bright), no back-face culling [D, `feir3d_*`]. The camera follows the two `Translation` channels by the screen's own clock (held before
   1.0 s and after 18.333 s), vertical FOV 55.4 [I]. The same `fe_world::Spec` takes any other
-  root, camera and lighting group. Open: the floor reflection (`loading_reflection`) and the
-  `fe_loading_world` post effect. The noise rotation, the stick spring, the cube reflection and
+  root, camera and lighting group. Open: the floor reflection (`loading_reflection`). The noise rotation, the stick spring, the cube reflection and
   the stat panel are ported (next items); the particle emitter draws nothing (below).
   F1033 shares the parsed database, bundle, lighting XML and localization between the world
   and its stat panel. They borrow the data during app construction.
-- **Cube reflection (F813, static analysis).** `fe3d_tracksurface.cg.fp` in full [D, shaderpack
+- **The loading world's light and picture (F2023).**
+  - The original does not draw the materials with the effects their files name.
+    `frontend/fe_shadersetup.xml` maps every `fe3d_*` effect to an instanced one, by one of seven
+    lists (registered at 0x4D75E0: `instanced`, `instancedDepth`, `ingame`, `ingameDepth`,
+    `pregarage`, `overlay`, `overlay_aa`) [D]. The loading world wears the list `pregarage`: the
+    `feir3d_*` groups, whose pixel programs are `*.cg.fp_reflection`. [V] by brightness: the
+    original's pictures fit only these programs (table at the end of this item); which code picks the list was not
+    traced. Whether a garage screen uses this list is open.
+  - `feir3d_tracksurface` [D, shaderpack disassembly]: light = ambient + 6 × overhead + 3 × spot,
+    then light + Emmisive × (1 − light); colour = sat(texture × v2 × light + the overhead light's
+    highlight × texture alpha). It has no cube reflection.
+  - `feir3d_generic*`, the letters and boards: the arithmetic of `feig3d_*` plus 1 × spot [D].
+  - Spot [D, 0x4DFC00 and the programs]: it stands at `camera=lightsource` (−306.2, 201.4, 334.9)
+    and points at `target=lightsource` (−34.5, −105.3, −25.4). Colour `s1_colour` 74/68/60,
+    `s1_falloff` the full cone in degrees (150), `s1_size` its reach (3000), `s1_intensity` 1.5.
+    The reach is a length in the scaled world: 0x4CD600 opens `loading` with the scale 0.01 [V], as
+    the garages, so it is 300,000 of the scene's units. The buildings, 5,000 to 9,000 units away,
+    get nearly all of the light [V, by brightness].
+    Its share is N·L × cone × (sat(1 − distance / reach) × intensity)², cone = the cosine's way
+    from the cone's edge to its axis. The sky lies beyond the reach.
+  - The overhead light is `d3_colour` along bearing 0.25, elevation 0.4222 (`d3_locked`).
+  - Lights 1 and 2 are locked: the constructor 0x4CFA70 starts them so, and only
+    the `loading` group leaves the value out (garages and `ingame` name it). Locked does not mean
+    to the camera [D]: 0x4CFE40 turns them with the node linked at the library's +0x124, and only
+    the `material` cue links one (0x4DCCE0): the node its `glyph` names, or with an empty name
+    the glyph that plays the cue. Here that is `loading_root` (`enter_09`, zone 9, `glyph` empty),
+    which is not turned, so both lights stand still in the world. In the garages they stand in the
+    room as well (F1912 [M]).
+  - Picture effect `fe_loading_world` [D effects.xml]: Type2 with the colours of `fenoblur`, and
+    a depth blur around the camera's target (`useSystemFocusDistance`, falloff 10.4, amount 0.9).
+  - The camera's lens is the garage's (0x48F080, docs/GARAGE_WORLD.md). The strips of the menus
+    stay, and "LOADING, PLEASE WAIT" with its circle stands in capitals at the picture's lower
+    right (docs/SCREEN_FLOW.md 2.6).
+  - Original's brightness over the port's (value + 0.0649, so that the grading's offset drops out),
+    pictures at 1920x1080 [M]:
+
+    | place | reach 3000 units | reach 300,000 units | with the stand-in for the mask |
+    |---|---|---|---|
+    | sky | 1.04 | 1.04 | 1.05 |
+    | tank | 1.5 to 2.1 | 1.00 | 1.00 to 1.05 |
+    | gantry | 1.6 to 1.7 | 1.06 | 1.03 |
+    | wall and rails | not measured without letters | 0.77 to 0.91 | 0.95 to 0.99 |
+    | kerb and road | not measured without letters | 0.78 to 0.88 | 0.98 to 1.11 |
+
+  - The rest of the difference near the camera is the shadow mask that the programs read
+    (`TShadowMask`): dark, it takes away the overhead light and half of the surfaces' spotlight, and
+    the letters' whole spotlight. The pictures fit a mask of 0.25 to 0.55 up to 8 m from the eye and
+    of 1 from the gantry on (14 m) [M]. How the original fills it in this world is not known. The
+    port has a stand-in by distance, `front_end_mask`: up to 8 m 0.4, or 0.55 on what faces the
+    overhead light (kerb and road), 1 from 14 m [M].
+  - The strips above and below the picture (`scroller_bg`, 85 % black) keep 15 % of the picture's
+    display value [M: 12.4 of 98 above, 4.4 of 29 below]. The port blends light, so
+    `transition::STRIP_COLOUR` is fitted to both.
+  - A space has an advance in the fonts' `NEGLYPHMETRICS` (code 32: 0.245 em in `microgramma*`,
+    0.263 in `swiss_black*`) but no shape [D]. `osd::Font::space` carries it; the letters of this
+    screen use it, so a line fitted to its box has the original's size (2.5 % larger than before).
+  - Port: `fe_world.wgsl`, `fe_spot.wgsl`, `fe3d::Spot`, `fe_world::lights`,
+    `loading_screen::install_picture`, `track_grade/depth_blur.rs`. Phones keep their
+    multisampling and go without the depth blur. Not ported: the true shadow
+    mask, so the letters cast no shadow on the barrier.
+- **Cube reflection (F813, static analysis; no longer drawn since F2023).** This program
+  belongs to the list `instanced`, which the loading world does not wear; the quad below was the
+  port's own.  `fe3d_tracksurface.cg.fp` in full [D, shaderpack
   disassembly]: V = normalize(eye − pos), N = normalize(normal), f = sat((1 − N·V)^FresnelPower);
   R = N(−2 N·V) + V; ray = normalize(−R / (r_max − r_min)); d = 2·ray (1e-5 on an axis at zero);
   p = sat((pos − r_min)/(r_max − r_min)); q = p + d·min((sat(p + d) − p)/d) (where the ray leaves

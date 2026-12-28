@@ -27,7 +27,7 @@ Its alpha channel is `Anim!169`, a BEZIERFLOAT with keys frame 0 → 0 and frame
 - Going into the race: the screen goes to black with `fade_to_black_quickest` (0.5 s) on Go; the race starts black and plays `overlay_fade_off` (fade to clear, 1.0 s) when the world is ready.
 - Leaving the race (pause Exit/Retire, results Continue): `overlay_fade_on_hh`, fade to black in 1.0 s, then the front end loads.
 - `FUN_004A4560` handles the overlay's event-finished messages. When `border_off` finishes with the loading flag set, it plays the loading component's `fade_on` and `circle_rotate`: "Loading, please wait" (language id `loading`) with a turning circle, on black, bottom right.
-- The circle is drawn by the procedural shader `feov_ramp.fx`, not a texture. Its colours and ramp keys are data (§1.4); its mesh is not reachable, so DRIG's ring geometry is AUTHORED.
+- The circle is drawn by the procedural shader `feov_ramp.fx`, not a texture. Its colours and ramp keys are data (§1.4); its mesh is not reachable, so DRIG's ring geometry is measured on a picture (§2.6).
 
 ### 1.3 Not ported (yet)
 
@@ -44,7 +44,7 @@ Read from `frontend/fePersistentDatabase.pssg` with `grid-fe-anim` (crates/grid-
 - `FUN_004A4560`: when `border_off` finishes with the loading flag set, the loading text and circle come on. So the bars slide off under black, then "Loading" shows.
 - **Circle.** `load_circle_anim` (`Anim!164`, 3.333 s, played by `circle_rotate`, looped [I]) animates the ring material's `RampMin` (0, 0), (1.6667, 0), (3.3333, 1.2) and `RampMax` (0, -0.2), (1.6667, 1.0); `RampSoftness` 0.2. The ring material (`feov_ramp.fx`) is grey 0.65 at alpha 0.5; the centre disk (`load_circle_disk`, `feov_colour.fx`) is yellow (0.9272, 0.8058, 0.0312) at alpha 0.5.
 - [I] The ramp: alpha share = clamp((max - u)/soft + 1) × clamp((u - min)/soft + 1) along the ring coordinate u. The keys fit it exactly: empty at 0 and 3.333 s, full at 1.667 s. The shader itself is not decoded.
-- The ring mesh sits in a component instance library the scene reader does not reach. DRIG's ring size (28 px, 5 px wide, 10 px disk) and its place (bottom right, beside the text) are AUTHORED.
+- The ring mesh sits in a component instance library the scene reader does not reach. DRIG's ring size and place are measured on the original's picture (§2.6).
 
 ## 2. DRIG
 
@@ -98,7 +98,9 @@ The loading overlay's sounds (`hud_sound::loading_cues`) follow `Fade::loading`:
 
 - `transition::borders(app)` (after `transition::install`) gives a screen the overlay's bars (§1.4): two black nodes over the screen, under the fade, at the frame-0 shares. When the screen leaves, the fade goes black, then the bars slide off in 0.3 s (`screen_transition version=1 event=border_off seconds=0.30`), then "Loading" shows, as `FUN_004A4560` orders it. The event menu calls it; another front-end screen (the career screens) opts in with the same line.
 - The race has no bars (§1.3). Its intros and staged results have slimmer ones, at frame 0.3333 (`Borders::over_scene`, docs/FRONT_END_FLOW.md).
-- The circle: a 56 x 56 ring texture redrawn each loading frame (`transition::ring_texels`, anti-aliased edges), whose alpha follows the ramp of §1.4 (`transition::ramp_share`) clockwise from the top (direction and start AUTHORED: the ramp coordinate lives in the unread ring mesh), from empty when "Loading" shows, looped every 3.333 s, around the yellow disk.
+- The loading screen keeps the bars and the see-through strips inside them (31 units, 85 % black) for as long as it shows (F2023): `transition::spawn_bars_with_strips` and `fit_strips`.
+- The loading row, "LOADING, PLEASE WAIT" in capitals with its circle, lies at the picture's lower right in the overlay's units: `transition::loading_row`, placed by `fit_loading`. Its place, the ring's size (44.7 units, 11.3 wide) and the greys are read off the original's picture at 1920x1080 [M].
+- The circle: a ring texture of 128 x 128 redrawn each loading frame (`transition::ring_texels`, anti-aliased edges), whose alpha follows the ramp of §1.4 (`transition::ramp_share`) clockwise from the top (direction and start AUTHORED: the ramp coordinate lives in the unread ring mesh), from empty when "Loading" shows, looped every 3.333 s. The yellow disk of the data does not show in the original's loading screen [M], so it is not drawn.
 
 ## 3. Race Options: Difficulty and Grid Position
 

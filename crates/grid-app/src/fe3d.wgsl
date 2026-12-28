@@ -46,6 +46,10 @@ struct Constants {
     letters: vec4<f32>,
     // How the race camera is turned (a quaternion), for the reflection.
     turn: vec4<f32>,
+    // The spotlight (fe_spot.wgsl); zero: none.
+    spot_place: vec4<f32>,
+    spot_toward: vec4<f32>,
+    spot_light: vec4<f32>,
 }
 
 fn turned(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
@@ -193,11 +197,14 @@ fn shade(i: Out) -> vec4<f32> {
         + spec(k.d1dirds.xyz, r) * k.d1colss.rgb * m.a.w * k.d1colss.w
         + spec(k.d2dirds.xyz, r) * k.d2colss.rgb * m.a.w * k.d2colss.w
         + spec(k.d3dir.xyz, r) * k.d3col.rgb * m.a.w * k.d1colss.w;
-    // No screen-space shadow mask: its sample is 1.
+    // The screen-space shadow mask is 1, but for the stand-in in a world
+    // with a spotlight.
+    let mask = front_end_mask(distance(view.world_position, i.world), dot(k.d3dir.xyz, n), k.spot_light);
     var lit = k.ambient.rgb
         + saturate(dot(k.d1dirds.xyz, n)) * k.d1colss.rgb * k.d1dirds.w
         + saturate(dot(k.d2dirds.xyz, n)) * k.d2colss.rgb * k.d2dirds.w
-        + saturate(dot(k.d3dir.xyz, n)) * k.d3col.rgb * 6.0;
+        + mask * saturate(dot(k.d3dir.xyz, n)) * k.d3col.rgb * 6.0
+        + mask * front_end_spot(i.world, n, k.spot_place, k.spot_toward, k.spot_light);
     lit = lit + m.a.z * (1.0 - lit);
     let colour = m.colour;
     if family == 0u {

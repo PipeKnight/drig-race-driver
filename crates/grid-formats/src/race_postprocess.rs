@@ -152,6 +152,10 @@ struct Slots {
 
 impl Slots {
     fn apply(&mut self, description: &Effects<'_>, id: i32, name: &str) -> Result<bool> {
+        self.apply_chain(description, id, name, "Type2")
+    }
+
+    fn apply_chain(&mut self, description: &Effects<'_>, id: i32, name: &str, expected: &str) -> Result<bool> {
         let mut selected = description.effects.iter().filter(|effect| effect.id == id);
         let Some(effect) = selected.next() else {
             return Ok(false);
@@ -159,7 +163,7 @@ impl Slots {
         if selected.next().is_some() || effect.name != name || effect.template.is_some() {
             return fail(effect.element, "invalid Type2 race effect identity");
         }
-        if effect.chain.is_some_and(|chain| chain != "Type2") {
+        if effect.chain.is_some_and(|chain| chain != expected) {
             return fail(effect.element, "unsupported race postprocess chain");
         }
         for (name, destination) in [
@@ -310,22 +314,34 @@ pub fn read(
 /// cues of the front-end events). The garage's own track file is not shown.
 /// The travelling effect takes the pause slot, which blends in the same way.
 pub fn read_menu(global: &[u8]) -> Result<RaceEffects> {
-    let owned = xml_document::read(global)?;
-    let effects = postprocess::read(&owned.document())?;
-    let load = |id, name| -> Result<RaceEffect> {
-        let mut slots = Slots::default();
-        if !slots.apply(&effects, id, name)? {
-            return fail(0, "menu effect missing");
-        }
-        slots.finish()
-    };
-    let still = load(13, "fenoblur")?;
+    let [still, travel, beam] = front_end(global, [(13, "fenoblur"), (15, "feblur"), (12, "FE_pyrbeam")], "Type2")?;
     Ok(RaceEffects {
         exterior: still,
         interior: still,
-        pause: Some(PauseEffect::Saved(load(15, "feblur")?)),
-        beam: Some(load(12, "FE_pyrbeam")?),
+        pause: Some(PauseEffect::Saved(travel)),
+        beam: Some(beam),
     })
+}
+
+/// The effect of the loading screen's world, `fe_loading_world`: the menus'
+/// colours on chain Type4, which is Type2 with a depth blur (not read here).
+pub fn read_loading(global: &[u8]) -> Result<RaceEffects> {
+    let [effect] = front_end(global, [(19, "fe_loading_world")], "Type4")?;
+    Ok(RaceEffects { exterior: effect, interior: effect, pause: None, beam: None })
+}
+
+fn front_end<const N: usize>(global: &[u8], wanted: [(i32, &str); N], chain: &str) -> Result<[RaceEffect; N]> {
+    let owned = xml_document::read(global)?;
+    let effects = postprocess::read(&owned.document())?;
+    let mut found = [None; N];
+    for (slot, (id, name)) in found.iter_mut().zip(wanted) {
+        let mut slots = Slots::default();
+        if !slots.apply_chain(&effects, id, name, chain)? {
+            return fail(0, "front-end effect missing");
+        }
+        *slot = Some(slots.finish()?);
+    }
+    Ok(found.map(|effect| effect.expect("every slot was filled")))
 }
 
 /// Saved track metadata selects the dedicated ultra-dark pause profile.
@@ -443,6 +459,9 @@ mod tests {
         assert_eq!(RaceEffect { motion_blur_length: 3., ..travel }, menu.exterior);
         assert_eq!(menu.exterior.balance.contrast, 1.4026);
         assert_eq!(menu.exterior.scene_amount, 0.6753);
+        let loading = read_loading(&global).unwrap();
+        assert_eq!(loading.exterior, loading.interior);
+        assert_eq!(RaceEffect { motion_blur_length: 3., ..loading.exterior }, menu.exterior);
     }
 
     #[test]

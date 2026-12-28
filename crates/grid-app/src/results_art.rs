@@ -2171,12 +2171,11 @@ fn loading_tables_bind_shipped_columns_and_assets() {
     assert!(kept.offset(&own, 1, Play::Exit, 0.).unwrap().length() < 0.01);
 }
 
-/// Mount the career pages in the loading world and share its camera,
+/// Mount the career pages in the loading world, seen by its camera, with its
 /// textures and reflection. No separate post-race camera or render target.
 pub(crate) fn install_loading_boards(
     app: &mut App,
     root: &Path,
-    camera: Entity,
     assets: &crate::fe_world::WorldAssets<'_>,
     boards: &[LoadingBoard],
 ) -> Result<Vec<crate::loading_screen::BoardTiming>, String> {
@@ -2189,7 +2188,7 @@ pub(crate) fn install_loading_boards(
     let cube = cubes.iter().find(|c| c.id == spec.reflection).ok_or("loading reflection missing")?;
     let mut cube = osd_scene::cube(cube);
     cube.texture_descriptor.format = TextureFormat::Rgba8Unorm;
-    let lights = fe3d::Lights::read(assets.params, spec.lights, spec.zone).unwrap_or_default();
+    let lights = crate::fe_world::lights(&assets.scene, assets.params, spec).unwrap_or_default();
     fe3d::plugin(app);
     let world = app.world_mut();
     let mut image_assets = world.resource_mut::<Assets<Image>>();
@@ -2314,7 +2313,7 @@ pub(crate) fn install_loading_boards(
         });
     }
     app.insert_resource(LoadingLayouts {
-        layouts: kept, materials: board_materials, lights, camera, pulse: fe3d::Pulse::default(),
+        layouts: kept, materials: board_materials, lights, pulse: fe3d::Pulse::default(),
     }).add_systems(
         Update, update_loading_boards.after(crate::loading_screen::ProgressUpdate),
     );
@@ -2354,7 +2353,6 @@ struct LoadingLayouts {
     layouts: Vec<LoadingLayout>,
     materials: Vec<Handle<Fe3dMaterial>>,
     lights: fe3d::Lights,
-    camera: Entity,
     pulse: fe3d::Pulse,
 }
 
@@ -2393,7 +2391,6 @@ fn update_loading_boards(
     progress: Res<crate::loading_screen::Progress>,
     time: Res<Time>,
     mut boards: ResMut<LoadingLayouts>,
-    cameras: Query<&GlobalTransform>,
     mut materials: ResMut<Assets<Fe3dMaterial>>,
     mut items: Query<(&LoadingItem, &mut Visibility, &mut Transform)>,
 ) {
@@ -2401,8 +2398,8 @@ fn update_loading_boards(
     if current.is_some() {
         let boards = &mut *boards;
         boards.pulse.advance(time.delta_secs(), boards.lights.g_rate);
-        let camera = cameras.get(boards.camera).ok().map(GlobalTransform::to_matrix);
-        let constants = boards.lights.constants(camera.as_ref(), None, boards.pulse.value(boards.lights.g_swing));
+        // The locked lights hang on `loading_root`, which is not turned.
+        let constants = boards.lights.constants(None, None, boards.pulse.value(boards.lights.g_swing));
         for handle in &boards.materials {
             if let Some(mut material) = materials.get_mut(handle) && material.constants != constants {
                 material.constants = constants;

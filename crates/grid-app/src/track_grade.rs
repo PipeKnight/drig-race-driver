@@ -1,4 +1,6 @@
 //! Source Type2 bloom, luminance adaptation and final merge for the race view.
+#[path = "track_grade/depth_blur.rs"]
+pub(crate) mod depth_blur;
 #[path = "track_grade/history.rs"]
 pub(crate) mod history;
 #[path = "track_grade/overlay.rs"]
@@ -160,6 +162,11 @@ pub fn load_menu(root: &Path) -> Result<RaceEffects, Box<dyn std::error::Error>>
     let effects = race_postprocess::read_menu(&grid_formats::game_fs::read(root.join("postprocess/effects.xml"))?)?;
     println!("graphics_grade chain=Type2 menu={:?}", effects.exterior);
     Ok(effects)
+}
+
+/// The picture effect of the loading screen's world.
+pub fn load_loading(root: &Path) -> Result<RaceEffects, Box<dyn std::error::Error>> {
+    Ok(race_postprocess::read_loading(&grid_formats::game_fs::read(root.join("postprocess/effects.xml"))?)?)
 }
 
 #[derive(Component, Clone, Copy)]

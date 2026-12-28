@@ -741,7 +741,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004807B0	find_fe_child_by_name	func	not ported	docs/GARAGE_WORLD.md:53		[V]		[V, F1032/F1064] The camera manager registers `handle_fe_setcamera` (0x494EB0) under `setcamera` in 0x4AEF00. The callback resets only when `reset` is `true`...
 0x00480800	fe_find_node_path	func	not ported	docs/RACE_HUD.md:1066	F1379	[D]		Finds a front-end node by a dotted path (the material trigger's glyph)
 0x00480A00		func	not ported	docs/GARAGE_WORLD.md:82		[V]		[V] The receiver is `apply_placement_matrix` (0x489FD0), dispatched by the shared glyph message handler at 0x48FDFD using token 0xDAACDC. It reads the receiv...
-0x00480BD0	fe_attach_glyph	func	crates/grid-app/src/scene_letters.rs grid-app::scene_letters::Letters	docs/RACE_HUD.md:1066	F1379	[D]		Links a glyph node into a material library (+0x124); 0x4CFE40 turns the lights by its world matrix
+0x00480BD0	fe_attach_glyph	func	crates/grid-app/src/scene_letters.rs grid-app::scene_letters::Letters	docs/RACE_HUD.md:1066	F1379	[D]		Links a glyph node into a material library's list (+0x124); locked lights turn with that node (0x4CFE40), not with the camera
 0x00480C00	GlyphAnchor_update	func	crates/grid-app/src/results_art.rs grid-app::results_art::pile_lift	docs/RACE_HUD.md	F1872	[D]		moves the content by factor * (size - load size) - (min - load min): with factor -0.5 its middle stays where the file has it
 0x00481910	set_glyph_magnet	func	not ported	docs/GARAGE_WORLD.md:63		[V]		[V] The attach message is `SetMagnet` (token 0xDAAC9C). `dispatch_set_glyph_magnet` (0x490140) calls virtual +0x40, resolving to `set_glyph_magnet` (0x481910...
 0x004822B0	glyph_node_span	func	not ported	docs/RACE_HUD.md:941	F825	[O]		(0x4822B0); scale = |B| / |S|, and the scalee's local is T(B.min − S.min·scale, saved y, z) · diag(scale, 1, 1).
@@ -835,6 +835,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004ADAC0	flow_add_link	func	not ported	docs/RACE_HUD.md:1055	F1379	[D]		Adds a flow link
 0x004AEF00		func	not ported	docs/GARAGE_WORLD.md:53		[V]		[V, F1032/F1064] The camera manager registers `handle_fe_setcamera` (0x494EB0) under `setcamera` in 0x4AEF00. The callback resets only when `reset` is `true`...
 0x004AF060	race_intro_camera_effect_chain	func	not ported	docs/FRONT_END_FLOW.md:514	F1061	[D]		chain of the front end camera: height lock, look, noise, spring, zoom and last the lens 0x0048F080 (vtable 0xCB85A0)
+0x004B0390		func	not ported	docs/FRONT_END_FLOW.md	F2023	[D]		called before the mapping lists are read (0x4D7590)
+0x004B04E0		func	not ported	docs/FRONT_END_FLOW.md	F2023	[D]		helper of 0x4B0600, reads one entry of a mapping list
+0x004B0600		func	not ported	docs/FRONT_END_FLOW.md	F2023	[D]		reads one mapping list of frontend/fe_shadersetup.xml (effect -> instanced effect); called once per list at 0x4D759F-0x4D75DB
 0x004B07E0	ScreenOverlay_ctor	func	crates/grid-app/src/hud_sound.rs:72 grid-app::hud_sound::overlay_cue	docs/AUDIO_RESEARCH.md:2373	F788	[O]		shown; the constructor 0x4B07E0 turns the sound on). It follows the
 0x004B09B0	glyph_node_types_register	func	not ported	docs/FRONT_END_FLOW.md:397 ; docs/RACE_HUD.md:926	F825 F821	[D]		pssg]. The `pfx` prefix makes the node a `GlyphParticleSystem` [D: the node-type table 0x4B09B0
 0x004B0ED0	flow_load_node	func	not ported	docs/RACE_HUD.md:1055	F1379	[D]		Flow node loader (flow.bin); how unknown links resolve not traced
@@ -922,6 +925,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004CCD80	garage_load_bundle	func	not ported	docs/GARAGE_WORLD.md:23	F810 F809	[V]		[V] 0x4CCD80 loads the garage bundle `frontend/b_garage_%02d.pssg` once, when its flags allow it (+4/+5/+6 clear, +7 set), and then clears +7.
 0x004CD100	garage_world_set_active	func	not ported	docs/GARAGE_WORLD.md:16 ; docs/SUN_SHADOWS.md:45	F1055 F809	[V]		[V] The world for garage N loads in 0x4CD100 (it switches on the "garage on" byte +0x6D):
 0x004CD3B0		func	not ported	docs/FRONT_END_FLOW.md:220				The wiring to the loading camera goes through component tables (0x490410 from 0x4CD3B0,
+0x004CD600		func	not ported	docs/FRONT_END_FLOW.md	F2023	[V]		opens or closes the front-end world `loading` (scale 0.01, through 0x4A7B70)
 0x004CE080	find_garage_zone_manager	func	not ported	docs/CAR_LOD.md:78 ; docs/GARAGE_WORLD.md:47		[V]		[V] `find_garage_zone_manager` (0x4CE080) checks whether the named manager exists. Its current zone is the integer at +8. The assembly around 0x58158B compar...
 0x004CE086		label	not ported	docs/GARAGE_WORLD.md:44				inside 0x004CE080; | `garage_zone_manager` | 0xCC1350 | 0x4CE086, 0x5105C6, 0x51063A, 0x5106E8, 0x580D39, 0x580E58, 0x58158B, 0x5882F7, 0x58ECCE, 0x58EE83, 0x59FB3F, 0x5AD4D0 |
 0x004CE0A0		func	not ported	docs/RACE_HUD.md:602				setup registers itself there, 0x4CE0A0) and also calls 0x60BEF0 with M. Its one caller 0x582BF0
@@ -936,7 +940,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004CF9E0	livery_random_pattern	func	crates/grid-app/src/career_screen.rs:4670 grid-app::career_screen::randomise_livery	docs/CAREER_SCREEN.md:190	F807	[V]		in `order` (0x4CF9E0, 0x4CFA10, 0x4CFA40).
 0x004CFA10	livery_random_number	func	crates/grid-app/src/career_screen.rs:4670 grid-app::career_screen::randomise_livery	docs/CAREER_SCREEN.md:190	F807	[V]		in `order` (0x4CF9E0, 0x4CFA10, 0x4CFA40).
 0x004CFA40	livery_random_colour	func	crates/grid-app/src/career_screen.rs:4670 grid-app::career_screen::randomise_livery	docs/CAREER_SCREEN.md:190	F807	[V]		in `order` (0x4CF9E0, 0x4CFA10, 0x4CFA40).
-0x004CFA70	FeMaterialLibrary_Defaults	func	crates/grid-app/src/fe3d.rs:161 grid-app::fe3d::default	docs/RACE_HUD.md:813	F810		default fe3d_default	defaults of 0x4CFA70) and turned into the shader's global constants as
+0x004CFA70	FeMaterialLibrary_Defaults	func	crates/grid-app/src/fe3d.rs:161 grid-app::fe3d::default	docs/RACE_HUD.md:813	F810		default fe3d_default	defaults of 0x4CFA70) and turned into the shader's global constants as; locks lights 1 and 2 to the linked node (+0x5b, +0x61 = 1) unless the group says otherwise; spot defaults 60/54/46, falloff 120, intensity 1.7, size 1000 (F2023)
 0x004CFE40	FeMaterialLibrary_LightDirections	func	crates/grid-app/src/fe3d.rs:255 grid-app::fe3d::direction	docs/FRONT_END_FLOW.md ; docs/RACE_HUD.md:815	F810		direction	turns locked lights and an unlocked sun by the world matrix of the node at the library +0x124; 0x4DFC00 does (light directions 0x4CFE40, the glow pulse). Shader
 0x004D0100	FeMaterialLibrary_ZoneEase	func	crates/grid-app/src/fe3d.rs:290 grid-app::fe3d::zone_weight	docs/RACE_HUD.md:814	F810		zone_weight	A zone change's blend weight at `t` (0–1 of its duration), as 0x4D0100
 0x004D04B0	FeMaterialLibrary_ReadZones	func	crates/grid-app/src/fe3d.rs:99 grid-app::fe3d::read	docs/RACE_HUD.md:813	F810		fe3d_read read	read as `FE::MaterialLibrary` does (0x4D04B0 zones, 0x4D6EE0 values,
@@ -968,7 +972,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004D7140	lighting_group_read	func	not ported	docs/FRONT_END_FLOW.md:147	F813	[D]		not a function entry in the master analysis; group reader 0x4D7140 that reads r_gamma +0x1A0, r_scale +0x1A4, r_min +0x10, r_max +0x20);
 0x004D71D4	fe_material_dirt_level_read	label	crates/grid-app/src/metal_letters.rs grid-app::metal_letters	docs/PAUSE_MENU.md		[D]		reads `dirt_Level` (0.7) straight into the material constants at +0x1A8
 0x004D73B0	FeMaterialLibrary_SetZone	func	crates/grid-app/src/fe3d.rs grid-app::fe3d::ZoneBlend::start	docs/RACE_HUD.md:1066	F1379	[D]		Starts a zone change: zone 0x4D0930; delay +0x14C (0.25), duration +0x150 (0.5); from +0x140 = old target +0x144 unless duration 0 or instant; elapsed +0x148 = 0
-0x004D75E0		func	not ported	docs/GARAGE_WORLD.md:75				not a function entry in the master analysis; | `pregarage` | 0xCC1D0C | 0x4D75E0 |
+0x004D75E0		func	not ported	docs/GARAGE_WORLD.md:75				not a function entry in the master analysis; | `pregarage` | 0xCC1D0C | 0x4D75E0 |; the seven mapping lists of fe_shadersetup.xml are registered here (F2023)
 0x004D8D20	race_discipline_record	func	crates/grid-app/src/race_start/letters.rs grid-app::race_start::letters	docs/FRONT_END_FLOW.md		[D]		Discipline of the race: in Race Day (mode 5) of the chosen kind of race, else of the event.
 0x004D8FB0	event_knock_out_round	func	crates/grid-app/src/race_start/letters.rs grid-app::race_start::letters	docs/FRONT_END_FLOW.md		[D]		Round index of such an event, else -1.
 0x004D99B0		func	not ported	docs/RACE_HUD.md:1232				FUN_004d99b0 holds), `friends` (FUN_004d9a00) or `deactivate`; FUN_00475f70 builds the state
@@ -997,7 +1001,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004DF4A0	money_text	func	crates/grid-tools/src/career/currency.rs Currency::text	docs/CAREER_RESEARCH.md		[V]		FEMoney::getString: (int)(stored * conversion_rate + 0.5f), groups of three, currency_value_string
 0x004DF740	results_localize_driver_name	func	not ported	docs/RACE_HUD.md:1153	F1080	[D]		The native row fill `0x54D270` gets the driver label via `0x4DF740`, which
 0x004DFAD0	fact_list_next	func	crates/grid-app/src/loading_stats.rs:9 grid-app::loading_stats	docs/FRONT_END_FLOW.md:302	F821	[D]		in that order, wrapping (0x4DFAD0). The port keeps no profile statistics
-0x004DFC00	FeMaterialLibrary_BuildConstants	func	crates/grid-app/src/fe3d.rs:218 grid-app::fe3d::constants	docs/FRONT_END_FLOW.md:167 ; docs/RACE_HUD.md:814	F819 F810	[D]	Pulse constants	0x4DFC00 does (light directions 0x4CFE40, the glow pulse). Shader
+0x004DFC00	FeMaterialLibrary_BuildConstants	func	crates/grid-app/src/fe3d.rs:218 grid-app::fe3d::constants	docs/FRONT_END_FLOW.md:167 ; docs/RACE_HUD.md:814	F819 F810	[D]	Pulse constants	0x4DFC00 does (light directions 0x4CFE40, the glow pulse). Shader; s1 spotlight: stands at camera=lightsource, points at target=lightsource; reach s1_size, full cone s1_falloff in degrees (F2023)
 0x004E031F		label	not ported	docs/FRONT_END_FLOW.md:167	F819	[D]		inside 0x004DFC00; The constant builder 0x4DFC00 (0x4E031F–0x4E0393) only inserts w into `_refMinGamma` and
 0x004E0393		label	not ported	docs/FRONT_END_FLOW.md:167	F819	[D]		inside 0x004DFC00; The constant builder 0x4DFC00 (0x4E031F–0x4E0393) only inserts w into `_refMinGamma` and
 0x004E0D80	active_track_file_string	func	not ported	docs/RACE_HUD.md:1065		[D]	route_string	and `route_string` (0x4E0D80, 0x4E0EB0), applies it to the target y component in the

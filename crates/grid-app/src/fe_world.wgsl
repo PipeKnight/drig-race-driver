@@ -1,29 +1,30 @@
-// The `fe3d_tracksurface` pixel program of a front-end world's surfaces
-// (fe_world.rs, docs/FRONT_END_FLOW.md "The drawn meshes and their shader").
-// [D, shaderpack disassembly]: colour = texture × instance colour × (ambient +
-// Emmisive × (1 − ambient)) plus a box-projected cube reflection raised to
-// r_gamma, × r_scale, × a Fresnel term between FresnelMin and FresnelMax, ×
-// the texture's alpha; saturated; alpha = the instance colour's. The original
-// works on the stored (sRGB) values, so the textures are re-encoded after the
-// sampler's decode and the result is decoded for the linear target.
+// The `feir3d_tracksurface` pixel program of a front-end world's surfaces
+// (`fe3d_tracksurface.cg.fp_reflection` in shaderpack.pssg [D],
+// docs/FRONT_END_FLOW.md "The loading world's light"): light = ambient +
+// 6 x the overhead light + 3 x the spotlight, moved toward 1 by Emmisive;
+// colour = texture x instance colour x light + the overhead light's
+// highlight x the texture's alpha. The original works on the stored (sRGB)
+// values, so the textures are re-encoded after the sampler's decode and the
+// result is decoded for the linear target. fe_spot.wgsl is appended.
 #import bevy_pbr::{forward_io::VertexOutput, mesh_view_bindings::view}
 
 struct Surface {
-    // xyz r_min, w r_gamma (`_refMinGamma`).
-    min_gamma: vec4<f32>,
-    // xyz r_max, w r_scale (`_refMaxScale`).
-    max_scale: vec4<f32>,
-    // rgb: instance colour × (ambient + Emmisive × (1 − ambient)); a: instance alpha.
-    factor: vec4<f32>,
-    // FresnelMin, FresnelMax, FresnelPower.
-    fresnel: vec4<f32>,
+    // DiffuseColour, Alpha.
+    colour: vec4<f32>,
+    // Ambient, Emmisive.
+    ambient: vec4<f32>,
+    // The overhead light's direction, SpecularPow.
+    overhead_dir: vec4<f32>,
+    // Its colour, SpecularLevel x d1_spec_scale.
+    overhead: vec4<f32>,
+    spot_place: vec4<f32>,
+    spot_toward: vec4<f32>,
+    spot_light: vec4<f32>,
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var diffuse: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var diffuse_sampler: sampler;
-@group(#{MATERIAL_BIND_GROUP}) @binding(2) var reflection: texture_cube<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(3) var reflection_sampler: sampler;
-@group(#{MATERIAL_BIND_GROUP}) @binding(4) var<uniform> s: Surface;
+@group(#{MATERIAL_BIND_GROUP}) @binding(2) var<uniform> s: Surface;
 
 fn encode(linear: vec3<f32>) -> vec3<f32> {
     let c = max(linear, vec3(0.0));
@@ -37,29 +38,20 @@ fn decode(stored: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    let pos = in.world_position.xyz;
-    let v = normalize(view.world_position - pos);
+    let world = in.world_position.xyz;
     let n = normalize(in.world_normal);
-    let nv = dot(v, n);
-    let fresnel = clamp(pow(max(1.0 - nv, 0.0), s.fresnel.z), 0.0, 1.0);
-    // The eye vector mirrored about the normal; its negation, in units of
-    // the reflection box, is the ray.
-    let r = n * (-2.0 * nv) + v;
-    let inv = 1.0 / (s.max_scale.xyz - s.min_gamma.xyz);
-    let ray = normalize(-r * inv);
-    // Twice the unit ray; an axis at exactly zero gets 1e-5 so the divide
-    // below stays finite.
-    let d = 2.0 * ray + select(vec3(0.0), vec3(1e-5), ray == vec3(0.0));
-    // The point in the box (clamped to it), and where the ray leaves it
-    // (at most one ray length on).
-    let p = clamp((pos - s.min_gamma.xyz) * inv, vec3(0.0), vec3(1.0));
-    let exit = (clamp(p + d, vec3(0.0), vec3(1.0)) - p) / d;
-    let q = d * min(min(exit.x, exit.y), exit.z) + p;
-    let dir = (q * 2.0 - 1.0) * vec3(-1.0, 1.0, -1.0);
-    let cube = encode(textureSample(reflection, reflection_sampler, dir).rgb);
+    let v = normalize(view.world_position - world);
+    let overhead = s.overhead_dir.xyz;
+    // The program lets half of the spotlight through where the mask is dark.
+    let mask = front_end_mask(distance(view.world_position, world), dot(overhead, n), s.spot_light);
+    var light = s.ambient.rgb
+        + 6.0 * mask * saturate(dot(overhead, n)) * s.overhead.rgb
+        + 3.0 * (0.5 + 0.5 * mask) * front_end_spot(world, n, s.spot_place, s.spot_toward, s.spot_light);
+    light += s.ambient.w * (1.0 - light);
+    // The eye vector mirrored about the normal, negated.
+    let r = v - 2.0 * dot(v, n) * n;
+    let highlight = pow(saturate(dot(overhead, -r)), s.overhead_dir.w) * s.overhead.rgb * s.overhead.w;
     let texel = textureSample(diffuse, diffuse_sampler, in.uv);
-    let refl = pow(cube, vec3(s.min_gamma.w)) * s.max_scale.w
-        * clamp(mix(s.fresnel.x, s.fresnel.y, fresnel), 0.0, 1.0) * texel.a;
-    let rgb = clamp(encode(texel.rgb) * s.factor.rgb + refl, vec3(0.0), vec3(1.0));
-    return vec4(decode(rgb), clamp(s.factor.a, 0.0, 1.0));
+    let rgb = saturate(encode(texel.rgb) * s.colour.rgb * light + highlight * texel.a);
+    return vec4(decode(rgb), saturate(s.colour.a));
 }

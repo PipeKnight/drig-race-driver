@@ -415,7 +415,7 @@ mod tests {
     fn the_font_registers_and_has_its_metrics() {
         let mut b = ring(66);
         b.kerning.clear();
-        let font = osd::Font { ascender: 0.9, descender: -0.2, glyphs: vec![ring(65), b] };
+        let font = osd::Font { ascender: 0.9, descender: -0.2, space: 0., glyphs: vec![ring(65), b] };
         let bytes = truetype(&font, "Ring");
         let mut app = App::new();
         app.add_plugins((

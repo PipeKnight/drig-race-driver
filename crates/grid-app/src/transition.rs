@@ -217,17 +217,34 @@ struct Loading;
 /// The line under "Loading" while a first start compiles for long.
 #[derive(Component)]
 struct Preparing;
+/// The row of the loading text and circle, and its parts.
 #[derive(Component)]
-struct Circle;
+pub(crate) struct LoadingRow;
+#[derive(Component)]
+pub(crate) enum LoadingPart {
+    Words,
+    Ring,
+}
 /// The loading ring's texture, redrawn each frame while loading.
 #[derive(Component)]
 pub(crate) struct RingImage(Handle<Image>);
 #[derive(Component)]
 struct Bars;
 #[derive(Component)]
-struct Bar {
+pub(crate) struct Bar {
     top: bool,
 }
+/// The see-through strip inside a bar.
+#[derive(Component)]
+pub(crate) struct Strip {
+    top: bool,
+}
+/// `scroller_bg`: its height in the overlay's units, and 85 % black [D]. The
+/// original blends display values, so 15 % of the picture's value stays. The
+/// port blends light, where that share grows toward the dark; a trace of grey
+/// under the black keeps both the bright upper and the dark lower strip.
+const STRIP_UNITS: f32 = 31.;
+const STRIP_COLOUR: Color = Color::linear_rgba(0.0007, 0.0007, 0.0007, 0.9775);
 
 // ---- The overlay's bars ----------------------------------------------------
 
@@ -306,7 +323,7 @@ fn bar_fit_at(aspect: f32, frame: f32) -> BarFit {
     BarFit {
         top: ((top * full - cut) / shown).max(0.),
         bottom: ((bottom * full - cut) / shown).max(0.),
-        strip: 31. / shown,
+        strip: STRIP_UNITS / shown,
     }
 }
 
@@ -377,7 +394,7 @@ pub fn install(app: &mut App, loading: &str, start: Start) {
                 .before(crate::replay::control)
                 .in_set(RunFixedMainLoopSystems::AfterFixedMainLoop),
         )
-        .add_systems(Update, (spawn, present.after(crate::post_race::update), preparing).chain());
+        .add_systems(Update, (spawn, present.after(crate::post_race::update), preparing, fit_loading).chain());
     add_window_show(app);
 }
 
@@ -757,40 +774,120 @@ pub(crate) fn ring_image(images: &mut Assets<Image>) -> Handle<Image> {
     ))
 }
 
-/// The "Loading" text and circle at the bottom right (AUTHORED placement),
-/// with `extra` on the row; shared by the overlay and the loading screen.
+/// The "LOADING, PLEASE WAIT" text and circle in the picture's lower right
+/// corner, with `extra` on the row; shared by the overlay and the loading
+/// screen. [`fit_loading`] places and sizes it.
 pub(crate) fn loading_row(screen: &mut ChildSpawnerCommands, text: String, ring: Option<Handle<Image>>, extra: impl Bundle) {
     screen
         .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                right: px(56.),
-                bottom: px(44.),
-                align_items: AlignItems::Center,
-                column_gap: px(16.),
-                ..default()
-            },
+            LoadingRow,
+            Node { position_type: PositionType::Absolute, align_items: AlignItems::Center, ..default() },
             extra,
         ))
         .with_children(|row| {
             row.spawn((
-                Text::new(text),
-                TextFont {
-                    font_size: FontSize::Px(20.),
-                    ..default()
-                },
-                TextColor(Color::srgb(0.85, 0.87, 0.9)),
+                LoadingPart::Words,
+                Text::new(text.to_uppercase()),
+                TextLayout::no_wrap(),
+                TextFont::default(),
+                TextColor(Color::srgb(LOADING_GREY, LOADING_GREY, LOADING_GREY)),
             ));
-            row.spawn((
-                Circle,
-                Node {
-                    width: px(RING_SIZE),
-                    height: px(RING_SIZE),
-                    ..default()
-                },
-            ))
-            .with_children(|circle| spawn_ring(circle, ring));
+            let mut circle = row.spawn((LoadingPart::Ring, Node::default()));
+            if let Some(ring) = ring {
+                circle.insert((RingImage(ring.clone()), ImageNode::new(ring)));
+            }
         });
+}
+
+/// One unit of the overlay's camera as a share of the window's height.
+fn unit_share(aspect: f32) -> f32 {
+    bar_fit(aspect).strip / STRIP_UNITS
+}
+
+/// Places the loading row by the window's shape, in the overlay's units
+/// around the middle of the screen, like the bars.
+pub(crate) fn fit_loading(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut rows: Query<&mut Node, (With<LoadingRow>, Without<LoadingPart>)>,
+    mut parts: Query<(&LoadingPart, &mut Node, Option<&mut TextFont>), Without<LoadingRow>>,
+) {
+    let aspect = window_aspect(&windows);
+    let share = unit_share(aspect);
+    let units = |n: f32| Val::Vh(100. * share * n);
+    for mut node in &mut rows {
+        let right = percent(100. * (0.5 - LOADING_RIGHT * share / aspect).max(0.01));
+        let bottom = Val::Vh(100. * (0.5 - (LOADING_DOWN + RING_SIZE / 2.) * share));
+        if (node.right, node.bottom) != (right, bottom) {
+            (node.right, node.bottom) = (right, bottom);
+        }
+    }
+    for (part, mut node, font) in &mut parts {
+        match part {
+            LoadingPart::Words => {
+                let size = FontSize::Vh(100. * share * LOADING_FONT);
+                if let Some(mut font) = font
+                    && font.font_size != size
+                {
+                    font.font_size = size;
+                    node.margin.right = units(LOADING_GAP);
+                }
+            }
+            LoadingPart::Ring => {
+                let side = units(RING_SIZE);
+                if node.width != side {
+                    (node.width, node.height) = (side, side);
+                }
+            }
+        }
+    }
+}
+
+fn window_aspect(windows: &Query<&Window, With<PrimaryWindow>>) -> f32 {
+    windows.iter().next().map_or(16. / 9., |w| w.width() / w.height().max(1.))
+}
+
+/// The bars, and the see-through strips inside them, of a screen without
+/// the overlay (the loading screen); [`fit_strips`] sizes them.
+pub(crate) fn spawn_bars_with_strips(commands: &mut Commands, camera: Entity) {
+    commands
+        .spawn((
+            Bars,
+            Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() },
+            GlobalZIndex(BARS_Z),
+            UiTargetCamera(camera),
+            Pickable::IGNORE,
+        ))
+        .with_children(|screen| {
+            for top in [true, false] {
+                let node = Node { position_type: PositionType::Absolute, left: px(0.), right: px(0.), ..default() };
+                screen.spawn((Bar { top }, node.clone(), BackgroundColor(Color::BLACK), Pickable::IGNORE));
+                screen.spawn((Strip { top }, node, BackgroundColor(STRIP_COLOUR), Pickable::IGNORE));
+            }
+        });
+}
+
+pub(crate) fn fit_strips(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut last: Local<Option<f32>>,
+    mut bars: Query<(&Bar, &mut Node), Without<Strip>>,
+    mut strips: Query<(&Strip, &mut Node), Without<Bar>>,
+) {
+    let aspect = window_aspect(&windows);
+    if bars.is_empty() || *last == Some(aspect) {
+        return;
+    }
+    *last = Some(aspect);
+    let fit = bar_fit(aspect);
+    let share = |s: f32| Val::Vh(100. * s);
+    for (bar, mut node) in &mut bars {
+        *(if bar.top { &mut node.top } else { &mut node.bottom }) = px(0.);
+        node.height = share(if bar.top { fit.top } else { fit.bottom });
+    }
+    for (strip, mut node) in &mut strips {
+        let at = share(if strip.top { fit.top } else { fit.bottom });
+        *(if strip.top { &mut node.top } else { &mut node.bottom }) = at;
+        node.height = share(fit.strip);
+    }
 }
 
 /// Redraws every loading circle `t` seconds after it started.
@@ -815,19 +912,27 @@ const RAMP_MAX: [(f32, f32); 2] = [(0., -0.2), (1.6667, 1.)];
 const RAMP_SOFTNESS: f32 = 0.2;
 const CIRCLE_SECONDS: f32 = 3.3333;
 /// The ring material `matinst=load_circle_anim` (feov_ramp.fx): grey 0.65
-/// at alpha 0.5 inside the ramp window, `RampAlpha` 0 outside it [D].
-const RING_GREY: f32 = 0.65;
-const RING_ALPHA: f32 = 0.5;
-/// The disk `matinst=load_circle_disk` (feov_colour.fx): yellow at alpha
-/// 0.5 [D].
-const DISK_COLOUR: [f32; 4] = [0.9272, 0.8058, 0.0312, 0.5];
-/// The ring's geometry, AUTHORED: its mesh lives in a component instance
-/// library the scene reader does not reach. Pixels.
-const RING_SIZE: f32 = 28.;
-const RING_WIDTH: f32 = 5.;
-const DISK_SIZE: f32 = 10.;
-/// The ring texture's side: twice the ring's size, for a smooth edge.
-const RING_TEXELS: u32 = 56;
+/// at alpha 0.5 inside the ramp window, `RampAlpha` 0 outside it [D]. The
+/// original blends display values, our UI blends light: so an opaque ring of
+/// the grey that the original shows over the dark road, 91 [M], and its
+/// alpha to the power of [`BLEND_GAMMA`].
+const RING_GREY: f32 = 91. / 255.;
+const BLEND_GAMMA: f32 = 2.2;
+/// The words' grey over the road, for the same reason [M].
+const LOADING_GREY: f32 = 118. / 255.;
+/// The row in the overlay's units, read off the original's loading screen at
+/// 1920x1080 [M]: the ring's size and width, how far its right edge lies
+/// from the middle of the screen and its centre below it, the gap to the
+/// words and their font size. (`load_circle_disk`, a yellow disk of the same
+/// component, does not show there.)
+const RING_SIZE: f32 = 44.7;
+const RING_WIDTH: f32 = 11.3;
+const LOADING_RIGHT: f32 = 568.7;
+const LOADING_DOWN: f32 = 273.7;
+const LOADING_GAP: f32 = 7.3;
+const LOADING_FONT: f32 = 21.9;
+/// The ring texture's side: more than the ring has at 2160 lines.
+const RING_TEXELS: u32 = 128;
 
 /// The share of the ring's alpha at ramp coordinate `u` (0 at the top to 1,
 /// clockwise [I]) `t` seconds into the animation. [I] for the shader
@@ -859,7 +964,7 @@ pub fn ring_texels(t: f32, rgba: &mut [u8]) {
             let a = if cover > 0. {
                 // Clockwise from the top; y points down.
                 let u = (dx.atan2(-dy) / std::f32::consts::TAU).rem_euclid(1.);
-                RING_ALPHA * cover * ramp_share(t, u)
+                (cover * ramp_share(t, u)).powf(BLEND_GAMMA)
             } else {
                 0.
             };
@@ -869,35 +974,6 @@ pub fn ring_texels(t: f32, rgba: &mut [u8]) {
             }
         }
     }
-}
-
-fn spawn_ring(ring: &mut ChildSpawnerCommands, image: Option<Handle<Image>>) {
-    let centre = RING_SIZE / 2.;
-    if let Some(image) = image {
-        ring.spawn((
-            RingImage(image.clone()),
-            ImageNode::new(image),
-            Node {
-                position_type: PositionType::Absolute,
-                width: px(RING_SIZE),
-                height: px(RING_SIZE),
-                ..default()
-            },
-        ));
-    }
-    let [r, g, b, a] = DISK_COLOUR;
-    ring.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(centre - DISK_SIZE / 2.),
-            top: px(centre - DISK_SIZE / 2.),
-            width: px(DISK_SIZE),
-            height: px(DISK_SIZE),
-            border_radius: BorderRadius::MAX,
-            ..default()
-        },
-        BackgroundColor(Color::srgba(r, g, b, a)),
-    ));
 }
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -915,7 +991,7 @@ fn present(
 ) {
     if let Some(borders) = borders {
         // The pages place their texts by the same rule (`menu_panel.rs`).
-        let aspect = windows.iter().next().map_or(16. / 9., |w| w.width() / w.height().max(1.));
+        let aspect = window_aspect(&windows);
         let BarFit { top, bottom, .. } = bar_fit_at(aspect, borders.frame());
         for (bar, mut node) in &mut bars {
             let height = percent(100. * if bar.top { top } else { bottom });
@@ -1442,6 +1518,27 @@ mod tests {
         assert!(full(2.0) > full(2.5) && full(2.5) > full(3.0));
     }
 
+    /// Read off the original's loading screen at 1920x1080.
+    #[test]
+    fn the_loading_screen_stands_where_the_original_has_it() {
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 2., "{a} {b}");
+        let (w, h) = (1920., 1080.);
+        let fit = bar_fit(w / h);
+        near(fit.top * h, 94.5);
+        near((fit.top + fit.strip) * h, 134.);
+        near((1. - fit.bottom - fit.strip) * h, 934.5);
+        let unit = unit_share(w / h) * h;
+        near(w / 2. + LOADING_RIGHT * unit, 1697.5);
+        near(h / 2. + LOADING_DOWN * unit, 895.);
+        near(w / 2. + (LOADING_RIGHT - RING_SIZE - LOADING_GAP) * unit, 1630.);
+        // Inside the picture and the window on every shape.
+        for aspect in [5. / 4., 4. / 3., 16. / 10., 16. / 9., 21. / 9., 32. / 9.] {
+            let (fit, unit) = (bar_fit(aspect), unit_share(aspect));
+            assert!(LOADING_RIGHT * unit < aspect / 2., "{aspect}");
+            assert!(0.5 + (LOADING_DOWN + RING_SIZE / 2.) * unit < 1. - fit.bottom, "{aspect}");
+        }
+    }
+
     #[test]
     fn the_ring_texture_follows_the_ramp() {
         let side = RING_TEXELS as usize;
@@ -1452,10 +1549,10 @@ mod tests {
         };
         let top = (side / 2, 2);
         let right = (side - 3, side / 2);
-        // Empty at the start, half alpha all round when full, never inside.
+        // Empty at the start, solid all round when full, never inside.
         assert_eq!(alpha(0., top.0, top.1), 0);
-        assert_eq!(alpha(1.6667, top.0, top.1), 128);
-        assert_eq!(alpha(1.6667, right.0, right.1), 128);
+        assert_eq!(alpha(1.6667, top.0, top.1), 255);
+        assert_eq!(alpha(1.6667, right.0, right.1), 255);
         assert_eq!(alpha(1.6667, side / 2, side / 2), 0);
         // Filling clockwise: the right side before the left.
         assert!(alpha(0.6, right.0, right.1) > alpha(0.6, 2, side / 2));

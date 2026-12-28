@@ -11,13 +11,19 @@
 //!   circle and the `loading` text are the transition overlay's
 //!   (transition.rs, F779), in the same place, so a hand-off from the
 //!   overlay's "Loading" does not move it.
+//! - The world is seen through the front end's lens ([`narrow`]) and the
+//!   picture effect `fe_loading_world` (warm, darker at its edges, with a
+//!   glow, and what lies behind the barrier out of focus; `track_grade`), behind the front end's black bars, which stay on
+//!   for the whole load [M].
 //! - Without the install's world (a read error, or `GRID_LOADING_WORLD=off`
 //!   for A/B shots) it falls back to a plain dark screen.
 //! - Its own small app: no audio, no gamepad, no size request.
 
 use crate::pause_menu::Labels;
-use crate::transition::{RingImage, draw_rings, loading_row, ring_image};
+use crate::transition::{RingImage, draw_rings, fit_loading, fit_strips, loading_row, ring_image};
+use crate::track_grade::depth_blur::DepthBlur;
 use bevy::prelude::*;
+use bevy::render::render_resource::TextureUsages;
 use std::path::Path;
 use crate::career_screen::LoadingStandings;
 
@@ -158,6 +164,31 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn the_world_wears_the_loading_effect_of_the_menus() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let [loading, menu] = [crate::track_grade::load_loading(&root).unwrap(), crate::track_grade::load_menu(&root).unwrap()];
+        assert!(loading.pause.is_none());
+        let [a, b] = [loading.exterior.balance, menu.exterior.balance];
+        assert_eq!((a.contrast, a.tint_rgb, a.tint_amount), (b.contrast, b.tint_rgb, b.tint_amount));
+        assert!((a.contrast - 1.4026).abs() < 1e-4 && a.vignette_amount > 0.8);
+    }
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn the_picture_goes_onto_a_camera_that_is_already_there() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let mut app = App::new();
+        app.init_resource::<Assets<bevy::shader::Shader>>();
+        app.insert_sub_app(bevy::render::RenderApp, bevy::app::SubApp::new());
+        let camera = app.world_mut().spawn((Camera3d::default(), Projection::Perspective(PerspectiveProjection::default()))).id();
+        install_picture(&mut app, &root, camera, crate::graphics::PostprocessOptions::default());
+        let camera = app.world().entity(camera);
+        assert!(camera.contains::<crate::track_grade::TrackGrade>() && camera.contains::<SavedLens>());
+        assert_eq!(camera.contains::<DepthBlur>(), !crate::mobile::enabled());
+    }
+
+    #[test]
     fn career_loading_waits_for_every_page_then_uses_its_direction() {
         let timing = BoardTiming { enter: 0.4, exit: 0.4, max_scroll: 2, blocked: false };
         for exit in [false, true] {
@@ -263,10 +294,10 @@ pub(crate) fn app(args: &[String], career: Option<CareerLoad>) -> Result<App, Bo
     crate::hud_sound::install_loading_screen(&mut app, &root, crate::pause_menu::initial_options(&profile, None).effects);
     crate::ui_font::install(&mut app);
     crate::front_font::install_plain(&mut app, &root);
-    app.insert_resource(ClearColor(Color::srgb(0.055, 0.07, 0.095)))
+    app.insert_resource(ClearColor(Color::BLACK))
         .insert_resource(Text2Show(text))
         .add_systems(Startup, spawn)
-        .add_systems(Update, (advance.in_set(ProgressUpdate), animate).chain());
+        .add_systems(Update, (advance.in_set(ProgressUpdate), animate, fit_loading, fit_strips).chain());
     let shot_name = match career.as_ref() {
         Some(career) if career.exit => "loading-career-exit",
         Some(_) => "loading-career-entry",
@@ -289,7 +320,10 @@ pub(crate) fn app(args: &[String], career: Option<CareerLoad>) -> Result<App, Bo
     };
     // The player's controls, as in the menus: the pad's right stick (Fe View
     // Tweak) turns the world's camera on its spring (camera_spring.rs).
-    if camera.is_some() {
+    if let Some(camera) = camera {
+        let mut postprocess = crate::graphics::PostprocessOptions::default();
+        crate::picture::Picture::from_settings(&profile).apply_postprocess(true, &mut postprocess);
+        install_picture(&mut app, &root, camera, postprocess);
         let input = profile.input()?;
         let (actions, pad) = crate::input::load(&root, &input, false)?;
         println!("loading_input {input} pad_preset={pad}");
@@ -302,6 +336,65 @@ pub(crate) fn app(args: &[String], career: Option<CareerLoad>) -> Result<App, Bo
     app.insert_resource(progress).insert_resource(WorldCamera(camera))
         .insert_resource(ContinueHint(labels.get("default_buttontext_continue").to_owned()));
     Ok(app)
+}
+
+/// The world camera's view angle as the scene saves it. A page with a lens of
+/// its own writes it here; [`narrow`] alone writes the `Projection`.
+#[derive(Component)]
+pub(crate) struct SavedLens(pub(crate) f32);
+
+/// The picture effect and the lens of the world's camera. Without the effect
+/// file the world stays as it is drawn.
+fn install_picture(app: &mut App, root: &Path, camera: Entity, postprocess: crate::graphics::PostprocessOptions) {
+    let world = app.world_mut();
+    if let Some(Projection::Perspective(lens)) = world.get::<Projection>(camera) {
+        let saved = SavedLens(lens.fov);
+        world.entity_mut(camera).insert(saved);
+        app.add_systems(Update, narrow);
+    }
+    match crate::track_grade::load_loading(root) {
+        Ok(effects) => {
+            let blur = !crate::mobile::enabled();
+            // Before the camera carries the component: Bevy registers what it needs only then.
+            crate::track_grade::install(app);
+            if blur {
+                crate::track_grade::depth_blur::install(app);
+            }
+            let world = app.world_mut();
+            let near = world.get::<Projection>(camera).map_or(0.1, |projection| match projection {
+                Projection::Perspective(lens) => lens.near,
+                _ => 0.1,
+            });
+            world.entity_mut(camera).insert((
+                bevy::camera::Hdr,
+                crate::track_grade::TrackGrade::new(effects, None, postprocess),
+            ));
+            // The phone keeps its multisampling and goes without the blur.
+            if blur {
+                if let Some(mut camera) = world.get_mut::<Camera3d>(camera) {
+                    let usage = TextureUsages::from(camera.depth_texture_usages) | TextureUsages::TEXTURE_BINDING;
+                    camera.depth_texture_usages = usage.into();
+                }
+                world.entity_mut(camera).insert((
+                    Msaa::Off,
+                    bevy::anti_alias::smaa::Smaa { preset: bevy::anti_alias::smaa::SmaaPreset::Ultra },
+                    DepthBlur { focus: 198.1, falloff: 1040., amount: 0.9, near },
+                ));
+            }
+        }
+        Err(error) => eprintln!("loading screen: no picture effect ({error})"),
+    }
+}
+
+fn narrow(mut cameras: Query<(&SavedLens, &mut Projection)>) {
+    for (saved, mut projection) in &mut cameras {
+        let Projection::Perspective(lens) = projection.bypass_change_detection() else { continue };
+        let fov = crate::camera::front_end_fov(saved.0, lens.aspect_ratio);
+        if lens.fov != fov {
+            lens.fov = fov;
+            projection.set_changed();
+        }
+    }
 }
 
 /// The pages of a loading screen: name and timing.
@@ -333,7 +426,7 @@ fn install_world(
     let mut timings: NamedBoards = if boards.is_empty() {
         Vec::new()
     } else {
-        match crate::results_art::install_loading_boards(app, root, camera, &assets, boards) {
+        match crate::results_art::install_loading_boards(app, root, &assets, boards) {
             Ok(timings) => boards.iter().map(crate::results_art::LoadingBoard::name).zip(timings).collect(),
             Err(error) => {
                 eprintln!("loading screen: no standings artwork ({error})");
@@ -349,7 +442,7 @@ fn install_world(
         }
     }
     if !exit && !crate::dev::var_os("GRID_LOADING_STATS").is_some_and(|v| v == "off")
-        && let Err(e) = crate::loading_stats::install(app, root, camera, &assets, labels, imperial)
+        && let Err(e) = crate::loading_stats::install(app, root, &assets, labels, imperial)
     {
         eprintln!("loading screen: no stat panel ({e})");
     }
@@ -372,6 +465,7 @@ struct StandingsHint;
 fn spawn(mut commands: Commands, text: Res<Text2Show>, world: Res<WorldCamera>, hint: Res<ContinueHint>, mut images: ResMut<Assets<Image>>) {
     let camera = world.0.unwrap_or_else(|| commands.spawn(Camera2d).id());
     let ring = ring_image(&mut images);
+    crate::transition::spawn_bars_with_strips(&mut commands, camera);
     commands
         .spawn((
             Node {
@@ -386,7 +480,8 @@ fn spawn(mut commands: Commands, text: Res<Text2Show>, world: Res<WorldCamera>, 
         .with_children(|screen| loading_row(screen, text.0.clone(), Some(ring), ()));
     commands.spawn((
         StandingsHint, crate::text_layers::TextLayer::Over, Text::new(hint.0.clone()), TextColor(Color::WHITE),
-        Node { position_type: PositionType::Absolute, right: px(32.), bottom: px(88.), ..default() },
+        Node { position_type: PositionType::Absolute, right: percent(2.), bottom: percent(6.), ..default() },
+        GlobalZIndex(crate::transition::BARS_Z + 1),
         UiTargetCamera(camera), Visibility::Hidden,
     ));
     commands.spawn((

@@ -486,7 +486,6 @@ struct Live {
     materials: Vec<Handle<Fe3dMaterial>>,
     lights: fe3d::Lights,
     pulse: fe3d::Pulse,
-    camera: Option<Entity>,
     cycle: Cycle,
     rand: Rand,
     /// The valid facts' lines, in shown order.
@@ -495,11 +494,10 @@ struct Live {
     cursor: usize,
 }
 
-/// Adds the panel to the loading app, lit for the world's `camera`.
+/// Adds the panel to the loading app.
 pub fn install(
     app: &mut App,
     root: &Path,
-    camera: Entity,
     assets: &crate::fe_world::WorldAssets<'_>,
     labels: &crate::pause_menu::Labels,
     imperial: bool,
@@ -512,7 +510,7 @@ pub fn install(
     let common = String::from_utf8_lossy(&read("frontend/persistentdatacommon.xml")?).into_owned();
     let timing = Timing::read(&common).ok_or("persistentdatacommon.xml: no <loading_stats> times")?;
     let cycle = Cycle::new(timing, animation_events(anim, timing.animations)?, anim.default_frame);
-    let lights = fe3d::Lights::read(params, spec.lights, spec.zone).unwrap_or_default();
+    let lights = crate::fe_world::lights(scene, params, spec).unwrap_or_default();
     let cubes = osd::read_cubemaps(bundle).map_err(|e| format!("{}: {e}", spec.bundle))?;
     let cube = cubes.iter().find(|c| c.id == spec.reflection).ok_or(format!("{}: no {}", spec.bundle, spec.reflection))?;
     // fe3d reads raw (gamma-space) texels.
@@ -543,7 +541,9 @@ pub fn install(
             .ok_or(format!("font {} missing", l.layout.font))?;
         let bytes = read(&path)?;
         let tree = pssg::read_tree(&bytes).map_err(|e| format!("{path}: {e}"))?;
-        by_name.insert(l.layout.font.clone(), osd_scene::font(osd::read_font(&tree).map_err(|e| format!("{path}: {e}"))?));
+        let font = osd::read_font(&tree).map_err(|e| format!("{path}: {e}"))?;
+        let space = font.space;
+        by_name.insert(l.layout.font.clone(), osd_scene::font(font).with_space(space));
     }
     let fonts = lines.iter().map(|l| by_name[&l.layout.font].clone()).collect();
     let stats = Stats::read(crate::settings::data_dir(), root, imperial);
@@ -586,7 +586,7 @@ pub fn install(
         })
         .collect();
     let materials = defs.into_iter().map(|m| world.resource_mut::<Assets<Fe3dMaterial>>().add(m)).collect();
-    spawn(app, Panel { lines, fonts, materials, lights, camera: Some(camera), cycle, rand, facts });
+    spawn(app, Panel { lines, fonts, materials, lights, cycle, rand, facts });
     Ok(())
 }
 
@@ -596,7 +596,6 @@ struct Panel {
     fonts: Vec<osd_scene::Font>,
     materials: Vec<Handle<Fe3dMaterial>>,
     lights: fe3d::Lights,
-    camera: Option<Entity>,
     cycle: Cycle,
     rand: Rand,
     facts: Vec<[String; 3]>,
@@ -628,7 +627,6 @@ fn spawn(app: &mut App, p: Panel) {
         materials: p.materials,
         lights: p.lights,
         pulse: fe3d::Pulse::default(),
-        camera: p.camera,
         cycle: p.cycle,
         rand: p.rand,
         facts: p.facts,
@@ -638,11 +636,10 @@ fn spawn(app: &mut App, p: Panel) {
 }
 
 /// Runs the cycle by the app's clock, places the lines at its key time and
-/// lights them for the world's camera.
+/// lights them.
 fn update(
     live: Option<ResMut<Live>>,
     time: Res<Time>,
-    cameras: Query<&GlobalTransform>,
     mut parts: Query<(&mut Transform, &mut Visibility, &mut Mesh3d)>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<Fe3dMaterial>>,
@@ -695,8 +692,8 @@ fn update(
         }
     }
     live.pulse.advance(dt, live.lights.g_rate);
-    let camera = live.camera.and_then(|c| cameras.get(c).ok()).map(GlobalTransform::to_matrix);
-    let constants = live.lights.constants(camera.as_ref(), None, live.pulse.value(live.lights.g_swing));
+    // The locked lights hang on `loading_root`, which is not turned.
+    let constants = live.lights.constants(None, None, live.pulse.value(live.lights.g_swing));
     for h in &live.materials {
         if let Some(mut m) = materials.get_mut(h)
             && m.constants != constants
@@ -944,7 +941,6 @@ mod tests {
                 fonts: vec![osd_scene::Font::default(); 3],
                 materials,
                 lights: fe3d::Lights::default(),
-                camera: None,
                 cycle: test_cycle(),
                 rand: Rand(1),
                 facts: vec![["Career History".to_owned(), "3 wins".into(), String::new()]],

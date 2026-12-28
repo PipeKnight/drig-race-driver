@@ -1599,6 +1599,7 @@ mod tests {
         font(osd::Font {
             ascender: 0.8,
             descender: -0.2,
+            space: 0.,
             glyphs: vec![glyph('0', 0.4, 0.7, 0.5, 0.7), glyph('.', 0.1, 0.1, 0.2, 0.1)],
         })
     }

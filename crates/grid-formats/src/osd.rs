@@ -1200,6 +1200,8 @@ pub struct Glyph {
 pub struct Font {
     pub ascender: f32,
     pub descender: f32,
+    /// The advance of a space, which has metrics but no shape; 0 without them.
+    pub space: f32,
     pub glyphs: Vec<Glyph>,
 }
 
@@ -1241,6 +1243,7 @@ pub fn read_font(tree: &Tree<'_>) -> Result<Font> {
     }
     font.ascender /= scale;
     font.descender /= scale;
+    font.space = metrics.get(&u32::from(' ')).map_or(0., |m| m.0 / scale);
     for i in 0..tree.nodes.len() {
         if tree.name(i) != b"RENDERNODE" {
             continue;
@@ -1531,6 +1534,7 @@ mod tests {
             let glyphs = &parsed.glyphs;
             assert!(glyphs.len() >= 30, "{font}");
             assert!(parsed.ascender > 0.9 && parsed.descender < -0.2, "{font}");
+            assert!([0.245, 0.263].contains(&parsed.space), "{font}: {}", parsed.space);
             if font == "swiss_time.pssg" {
                 let dot = glyphs.iter().find(|g| g.code == u32::from('.')).unwrap();
                 assert_eq!((dot.advance, dot.bearing_x, dot.bearing_y), (0.264, 0.047, 0.172));
