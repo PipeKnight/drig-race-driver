@@ -2442,6 +2442,21 @@ a second. With the passes at 0.1-0.3 ms on the PC and fill-bound, not pursued. T
 passes on every device but changes the picture; it needs the owner's decision.
 
 
+### Oblique sun and the shadow caster hull
+
+A caster can pass each face test separately even when no point on its shadow ray
+reaches the camera slice. For each edge separating a face the sun crosses from
+one it cannot cross, test a plane along the light through that edge. Support all
+eight slice corners after a small tilt against the light. The box can only move
+away from a separating plane. Allow another 3 m for the world filter on these
+planes in addition to the existing ten texels. Keep the player car map, missing
+bounds and warm-up exceptions unchanged. Both sun list paths use the same test.
+
+The additional planes default to on for macOS. In developer builds use
+`GRID_SHADOW_HULL=0` for the six-face comparison or `GRID_SHADOW_HULL=1` to
+profile other platforms. Setting `GRID_SHADOW_SOFT` retains the six-face path
+because the custom filter can extend beyond the extra margin.
+
 ### Sun shadow lists in one pass (F1835)
 
 `crates/grid-app/src/sun_lists.rs` fills the caster lists of all cascades in one pass. `GRID_SUN_LISTS=0` keeps

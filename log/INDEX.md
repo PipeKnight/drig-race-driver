@@ -1880,6 +1880,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G528](G0528.md) | 2026-12-28 | Cull sun casters outside the projected camera slice on macOS |
 | [G527](G0527.md) | 2026-12-28 | Let AppKit manage fullscreen menus without growing the hidden window list |
 | [G526](G0526.md) | 2026-12-28 | Keep limiter sleep out of main CPU workload measurements |
 | [G525](G0525.md) | 2026-12-28 | Keep only the garage timing counters that Watch uses |
