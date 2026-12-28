@@ -474,6 +474,23 @@ impl GarageCamera {
         )
     }
 
+    /// Goes over to a page's own camera (`setcamera` of its glyph), as one
+    /// goes to a sub-camera; [`Self::set_screen_camera`] comes back.
+    pub(crate) fn set_page_camera(&mut self, page: &crate::garage_menu::pages::PageCamera) -> bool {
+        const NAME: &str = "page";
+        self.cameras.insert(NAME.to_owned(), CameraPath {
+            eye: Path3::fixed(page.eye),
+            target: Path3::fixed(page.target),
+            saved_up: page.up,
+            fov: page.fov_degrees.to_radians(),
+            fov_curve: None,
+            roll_curve: None,
+        });
+        // `durationIntan` 1, `durationOuttan` 0 [D].
+        self.styles.insert(NAME.to_owned(), osd::Clock { duration: page.seconds, tangents: [1., 0.] });
+        self.queue(NAME, NAME, self.now)
+    }
+
     fn queue(&mut self, camera: &str, style: &str, started: f32) -> bool {
         let Some(&clock) = self.styles.get(style) else {
             return false;

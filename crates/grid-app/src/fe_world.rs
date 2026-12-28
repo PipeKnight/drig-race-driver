@@ -140,6 +140,11 @@ pub(crate) struct Path3 {
 }
 
 impl Path3 {
+    /// A place that does not move.
+    pub(crate) fn fixed(at: Vec3) -> Self {
+        Self { curves: None, rest: at, parent: Mat4::IDENTITY }
+    }
+
     pub(crate) fn at(&self, t: f32) -> Vec3 {
         let local = match &self.curves {
             Some([x, y, z]) => Vec3::new(x.sample(t), y.sample(t), z.sample(t)),

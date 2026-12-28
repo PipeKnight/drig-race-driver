@@ -1097,28 +1097,6 @@ impl Career {
         !self.scene_seen(GarageScene::SecondGarage) && self.team_mate.is_none() && self.can_hire(catalogue)
     }
 
-    /// The teammate search (0x638A60) [V filter] in the drivers the licences
-    /// opened ([`Career::team_mate_pool`]): fee within the chosen
-    /// `team_mate_fee_range` (all when `None`) and the region (any when
-    /// `None`). AUTHORED: sorted by fee, then driver id.
-    pub fn search<'a>(
-        &self,
-        catalogue: &'a Catalogue,
-        region: Option<Region>,
-        fee_range: Option<usize>,
-    ) -> Vec<&'a super::data::Hireable> {
-        let range = fee_range.and_then(|i| catalogue.fee_ranges.get(i)).copied();
-        let mut out: Vec<&super::data::Hireable> = catalogue
-            .hireable
-            .iter()
-            .filter(|h| range.is_none_or(|(lo, hi)| h.signing_fee >= lo && h.signing_fee <= hi))
-            .filter(|h| region.is_none_or(|r| h.region_id == r.id()))
-            .filter(|h| self.team_mate_pool.contains(&h.driver_id))
-            .collect();
-        out.sort_by_key(|h| (h.signing_fee, h.driver_id));
-        out
-    }
-
     /// Hires a driver of the pool by id (0x6994E0) [V].
     pub fn hire_driver(&mut self, catalogue: &Catalogue, driver_id: i32) -> Result<(), String> {
         if !self.can_hire(catalogue) {

@@ -1009,7 +1009,8 @@ impl Repeat {
                 out[i] = true;
             }
         } else if let Some(i) = held {
-            self.next -= dt;
+            // One long frame is no held key.
+            self.next -= dt.min(0.1);
             if self.next <= 0. {
                 self.next += REPEAT_RATE;
                 out[i] = true;
@@ -2473,6 +2474,8 @@ pub(crate) mod tests {
         // 1.0 s held: repeats at 0.35, 0.50, 0.65, 0.80, 0.95.
         assert_eq!(fired, 5);
         assert_eq!(r.update([false; 4], 0.01), [false; 4]);
+        // A key down over one slow frame moves once.
+        assert_eq!((r.update(held, 0.7)[0], r.update(held, 0.7)[0]), (true, false));
     }
 
     #[test]

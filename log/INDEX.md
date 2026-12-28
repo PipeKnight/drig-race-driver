@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1996](F1996.md) | 2026-12-28 | One driver offer opens below its board, with its event and its car |
+| [F1995](F1995.md) | 2026-12-28 | The Team Mate page in the original's artwork |
 | [F1994](F1994.md) | 2026-12-28 | The packs' online events are championships of the career |
 | [F1993](F1993.md) | 2026-12-28 | Windows functions shared by several modules are declared once |
 | [F1992](F1992.md) | 2026-12-28 | Archive the cold soak, playtest and phone logs of local/ to the HSE cloud |

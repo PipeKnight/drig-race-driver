@@ -12,6 +12,7 @@ pub mod podium;
 pub mod rules;
 pub mod save;
 pub mod state;
+pub mod team_mates;
 
 pub use data::{Catalogue, Event, LiveryChoices, Region};
 pub use rules::{Classified, Entrant, Flashbacks, RaceResult, RaceSettings};
@@ -567,15 +568,14 @@ mod tests {
         assert!(c.hire_driver(&cat, 8).is_err());
         c.reputation[Region::Europe as usize] = 80000;
         assert!(c.can_hire(&cat));
-        assert!(c.search(&cat, None, None).is_empty(), "no licence, no drivers");
+        let any = team_mates::Search::default();
+        assert!(c.team_mate_search(&cat, &any).is_empty(), "no licence, no drivers");
         c.ensure_leaderboards(&cat);
-        assert_eq!(c.search(&cat, Some(Region::Europe), Some(0)).len(), 1);
-        assert!(c.search(&cat, Some(Region::Japan), None).is_empty());
-        assert!(c.search(&cat, None, Some(1)).len() == 1, "10,000 is in both ranges");
+        assert_eq!(c.team_mate_search(&cat, &any).len(), 1);
         c.hire_driver(&cat, 8).unwrap();
         assert_eq!(c.money, 40000);
         assert_eq!(c.team_mate.as_ref().unwrap().winnings_percentage, 20);
-        assert!(c.search(&cat, None, None).is_empty(), "the current one is left out");
+        assert!(c.team_mate_search(&cat, &any).is_empty(), "the current one is left out");
     }
 
     #[test]
@@ -1448,7 +1448,8 @@ mod tests {
                     c.buy_car(&cat, vehicle).unwrap();
                 }
                 if c.team_mate.is_none() && c.can_hire(&cat) {
-                    let cheapest = c.search(&cat, None, None).first().map(|h| (h.driver_id, h.signing_fee));
+                    let pool = cat.hireable.iter().filter(|h| c.team_mate_pool.contains(&h.driver_id));
+                    let cheapest = pool.map(|h| (h.driver_id, h.signing_fee)).min_by_key(|&(id, fee)| (fee, id));
                     if let Some((driver, fee)) = cheapest.filter(|&(_, fee)| fee <= c.money / 2) {
                         c.hire_driver(&cat, driver).unwrap();
                         trail.push(format!("hired {driver} for {fee}"));

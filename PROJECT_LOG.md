@@ -205,6 +205,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1996](log/F1996.md) | 2026-12-28 | One driver offer opens below its board, with its event and its car |
+| [F1995](log/F1995.md) | 2026-12-28 | The Team Mate page in the original's artwork |
 | [F1994](log/F1994.md) | 2026-12-28 | The packs' online events are championships of the career |
 | [F1993](log/F1993.md) | 2026-12-28 | Windows functions shared by several modules are declared once |
 | [F1992](log/F1992.md) | 2026-12-28 | Archive the cold soak, playtest and phone logs of local/ to the HSE cloud |
@@ -263,8 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1939](log/F1939.md) | 2026-12-27 | Career pages in the original's order |
 | [F1938](log/F1938.md) | 2026-12-27 | Garage: wash a car, set the eBay sale |
 | [F1937](log/F1937.md) | 2026-12-27 | A hard start smokes as thickly as the original's |
-| [F1936](log/F1936.md) | 2026-12-27 | Online play for GRID: revival projects, how the original sent cars, ways for DRIG |
-| [F1935](log/F1935.md) | 2026-12-27 | Study of the downloadable packs (row 137) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

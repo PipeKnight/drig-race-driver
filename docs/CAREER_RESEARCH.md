@@ -390,7 +390,8 @@ The win and the unlock [V, 20 October 2026; research notes `H2H_REWARD.md`]:
   - Each candidate has `signing_fee`, `winnings_percentage`, rank, region and the linked
     `ai_driver.Virtual_Performance` (0x649320).
   - Search (0x638A60) filters by fee range (`team_mate_fee_range`), percentage range and region
-    (or Any).
+    (or Any), shows the pool's first three in its order (0x6630D0) and widens the ranges while nobody
+    fits (0x67F140); [CAREER_SCREEN.md](CAREER_SCREEN.md) "Team mate and sponsors".
 - **Hiring** (0x6994E0): the signing fee is paid once and added to a spend total. Firing and replacing
   give no refund.
 - [I] The teammate screen is forced right after the first licence and the second-garage presentation.

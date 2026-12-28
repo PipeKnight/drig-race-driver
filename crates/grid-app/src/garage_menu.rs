@@ -330,10 +330,19 @@ fn row_animations(
             .cloned()
             .ok_or_else(|| format!("missing garage row activation {glyph}"))?)
     }).collect::<MenuResult<Vec<_>>>()?;
+    join_links(&mut animations, trees[1])?;
+    animations.into_iter().map(GlyphFocus::new).collect()
+}
+
+/// Adds the channels whose curves the animations keep in the persistent package.
+fn join_links(animations: &mut [osd::Animation], persistent: &pssg::Tree<'_>) -> MenuResult<()> {
     let external = animations.iter().flat_map(|animation| &animation.external)
         .map(|channel| channel.channel.clone()).collect::<HashSet<_>>();
-    let curves = osd::read_channel_curves(trees[1], external.iter().map(String::as_str))?;
-    for animation in &mut animations {
+    if external.is_empty() {
+        return Ok(());
+    }
+    let curves = osd::read_channel_curves(persistent, external.iter().map(String::as_str))?;
+    for animation in animations {
         for link in animation.external.drain(..) {
             if link.package != "fePersistentDatabase.pssg" {
                 return Err(format!("unloaded garage focus package {}", link.package).into());
@@ -345,7 +354,7 @@ fn row_animations(
             });
         }
     }
-    animations.into_iter().map(GlyphFocus::new).collect()
+    Ok(())
 }
 
 fn row_piece(
@@ -1599,8 +1608,16 @@ mod tests {
             assert!(depth.is_some_and(|z| z.abs() < 0.2), "the rows rest on their default frame: {depth:?}");
             let boards = prepared.pages.as_ref().map(pages::Art::boards);
             assert_eq!(boards, Some([(1, 1); 3]), "each offer has a plate and a car's picture");
+            let (panes, camera) = prepared.pages.as_ref().map(pages::Art::panes).expect("pages");
+            assert!(camera, "an open offer has its camera");
+            assert_eq!([panes[0][0], panes[1][0]], [1, 1], "a tab each: {panes:?}");
+            assert_eq!([panes[0][1], panes[1][1]], [0, 60], "ten dots for each of six rows: {panes:?}");
+            assert!(panes[0][2] > 50 && panes[0][3] == 2 && panes[1][3] == 1, "outlines, flag and grid, logo: {panes:?}");
             let cars = prepared.images.keys().filter(|name| name.starts_with(pages::OFFER_CARS)).count();
             assert!(cars > 40, "{cars} pictures of offered cars");
+            let [slices, labels_there, arrows] = prepared.pages.as_ref().map(pages::Art::team_mates).expect("pages");
+            assert_eq!(slices, 5, "the team mate's chart");
+            assert!(labels_there >= 5 * 4 && arrows >= 3 * 2, "its labels {labels_there}, the filters' arrows {arrows}");
             assert_eq!(links(team), ["team_name", "team_branding", "team_mates", "sponsors", "tleaderboard", "dleaderboard"]);
             assert_eq!(links(options), ["manageprofile", "driving", "osd", "graphicspc", "sound", PC_SETTINGS]);
             assert_eq!(links(driving), ["driveraids", "controllersetup"]);

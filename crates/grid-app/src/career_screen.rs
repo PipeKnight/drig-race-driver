@@ -38,6 +38,7 @@ use std::path::{Path, PathBuf};
 mod options;
 mod panel_sound;
 mod status_bar;
+mod team_mate;
 mod voice;
 pub(crate) use options::Rules;
 use options::{Choice, Entry};
@@ -672,12 +673,87 @@ struct Names {
     routes: BTreeMap<String, String>,
     /// The flag of each driver's nationality.
     flags: BTreeMap<i32, String>,
+    tracks: BTreeMap<i32, TrackCard>,
+    /// By the car's file name.
+    ratings: BTreeMap<String, CarCard>,
+    disciplines: BTreeMap<i32, String>,
+    /// The drivers a team can hire.
+    mates: BTreeMap<i32, team_mate::MateCard>,
+}
+
+/// What an offer's Event pane shows of a layout (`track_model` [D]).
+#[derive(Clone, Debug, Default, PartialEq)]
+struct TrackCard {
+    title: String,
+    flag: String,
+    kilometres: f32,
+    /// `minimap_file_string`: the outline's name in the front end.
+    route: String,
+}
+
+/// What its Car pane shows of a car (`vehicle` [D]).
+#[derive(Clone, Debug, Default, PartialEq)]
+struct CarCard {
+    /// Top speed, acceleration, grip, brakes, cornering: 1 to 10.
+    ratings: [i32; 5],
+    grade: String,
+    maker: String,
+}
+
+/// The tracks, cars and disciplines of the offers' panes.
+fn offer_cards(
+    db: &grid_formats::database::Database,
+    layouts: &BTreeMap<i32, (String, String)>,
+    labels: &Labels,
+) -> (BTreeMap<i32, TrackCard>, BTreeMap<String, CarCard>, BTreeMap<i32, String>) {
+    let column = |table: &str, name: &str| -> BTreeMap<i32, String> {
+        db.table(table).into_iter().flat_map(|t| t.rows())
+            .filter_map(|r| Some((r.int("id")?, r.text(name)?.to_owned())))
+            .collect()
+    };
+    let link = |table: &str, name: &str| -> BTreeMap<i32, i32> {
+        db.table(table).into_iter().flat_map(|t| t.rows()).filter_map(|r| Some((r.int("id")?, r.int(name)?))).collect()
+    };
+    let nations = column("nationality", "file_string");
+    let homes = link("track", "nationality_id");
+    let tracks = db.table("track_model").into_iter().flat_map(|t| t.rows())
+        .filter_map(|r| {
+            let id = r.int("id")?;
+            let (venue, layout) = layouts.get(&id)?;
+            Some((id, TrackCard {
+                title: format!("{venue} - {layout}"),
+                flag: r.int("track_id").and_then(|t| nations.get(homes.get(&t)?)).cloned().unwrap_or_default(),
+                kilometres: r.float("length")?,
+                route: r.text("minimap_file_string")?.to_owned(),
+            }))
+        })
+        .collect();
+    let makers = column("manufacturer", "file_string");
+    let models = link("vehicle_model", "manufacturer_id");
+    let grades = column("vehicle_grade", "name_string_id");
+    let cars = db.table("vehicle").into_iter().flat_map(|t| t.rows())
+        .filter_map(|r| Some((r.text("file_string")?.to_owned(), CarCard {
+            ratings: ["top_speed", "acceleration", "grip", "brakes", "cornering"].map(|name| r.int(name).unwrap_or(0)),
+            grade: r.int("vehicle_grade_id").and_then(|g| grades.get(&g))
+                .map(|g| labels.get(&format!("db_{g}")).to_owned()).unwrap_or_default(),
+            maker: r.int("vehicle_model_id").and_then(|m| makers.get(models.get(&m)?)).cloned().unwrap_or_default(),
+        })))
+        .collect();
+    let disciplines = column("discipline", "name_string_id").into_iter()
+        .map(|(id, name)| (id, labels.get(&format!("db_{name}")).to_owned()))
+        .collect();
+    (tracks, cars, disciplines)
 }
 
 impl Names {
     fn load(root: &Path, db: &grid_formats::database::Database, routes: &BTreeMap<i32, String>, labels: &Labels) -> Self {
         let layouts = options::layout_names(db, labels);
+        let (tracks, ratings, disciplines) = offer_cards(db, &layouts, labels);
         Self {
+            tracks,
+            ratings,
+            disciplines,
+            mates: team_mate::cards(db),
             cars: car_names(root, labels),
             flags: driver_flags(db),
             routes: layouts
@@ -2202,6 +2278,8 @@ enum Page {
     /// `top` that the button is live for, one row each ([I] the original
     /// presses it on the list's selected row).
     RankHire(usize),
+    /// The question before a team mate is hired (`team_mates_hire_new`).
+    MateHire(i32),
 }
 
 /// The leaderboard a Rankings page shows.
@@ -2256,6 +2334,11 @@ enum Action {
     BuyNew(i32),
     CycleRegion,
     CycleFee,
+    CycleShare,
+    /// Fire and Replace: the team mate search opens.
+    OpenMateSearch,
+    /// Its filters are set: search.
+    FindMates,
     Hire(i32),
     /// Approaches a driver from the Driver Rankings
     /// ([`grid_tools::career::Career::leaderboard_hire`]).
@@ -2303,7 +2386,7 @@ enum Action {
 impl Action {
     /// Left and Right step the row's value.
     fn steps(&self) -> bool {
-        matches!(self, Action::CycleRegion | Action::CycleFee | Action::CycleLivery(_) | Action::Step(_))
+        matches!(self, Action::CycleRegion | Action::CycleFee | Action::CycleShare | Action::CycleLivery(_) | Action::Step(_))
     }
 }
 
@@ -2318,14 +2401,16 @@ struct Screen {
     saved_unfinished: bool,
     page: Page,
     cursor: usize,
+    /// The pane in front on a driver offer's page.
+    offer_tab: usize,
     repeat: Repeat,
     dir: PathBuf,
     message: String,
     labels: Labels,
     root: PathBuf,
-    /// Teammate search filters (None = any).
-    team_region: Option<Region>,
-    team_fee: Option<usize>,
+    /// The team mate search's filters, and where its page is while it is open.
+    mate_search: grid_tools::career::team_mates::Search,
+    mate_desk: Option<team_mate::Desk>,
     /// The eBay used cars on show (`Ebay::offers` of the shown models).
     used: Vec<grid_tools::career::ebay::UsedCar>,
     /// The 3D garage is there to play its scenes; set by [`Screen::play_scenes`].
@@ -2364,8 +2449,15 @@ impl Page {
     fn popup(&self) -> bool {
         matches!(
             self,
-            Page::ConfirmSkipLeMans | Page::SellConfirm(_) | Page::SponsorClear(_) | Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk | Page::ExitAsk
+            Page::ConfirmSkipLeMans | Page::SellConfirm(_) | Page::SponsorClear(_) | Page::MateHire(_) | Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk | Page::ExitAsk
         )
+    }
+
+    /// A question of the original with No before Yes, and Yes chosen
+    /// (`ScreenYesNo`, `active_default`) [D].
+    fn yes_no(&self) -> bool {
+        self.saved_event_prompt()
+            || matches!(self, Page::MateHire(_) | Page::SponsorClear(_) | Page::SellConfirm(_) | Page::ConfirmSkipLeMans)
     }
 
     /// A No/Yes popup over the main menu (zone 1 or GRID World's home).
@@ -2395,13 +2487,14 @@ impl Screen {
             saved_unfinished: false,
             page: Page::Home,
             cursor: 0,
+            offer_tab: 0,
             repeat: Repeat::default(),
             dir,
             message: String::new(),
             labels,
             root,
-            team_region: None,
-            team_fee: None,
+            mate_search: team_mate::first_search(),
+            mate_desk: None,
             used: Vec::new(),
             scenes: false,
             scene: None,
@@ -2496,6 +2589,7 @@ impl Screen {
             Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk | Page::ExitAsk => Page::Home,
             // The founded team's first name and look lead on to GRID World.
             Page::Livery(_) | Page::TeamMate if self.on_way_in => Page::Home,
+            Page::MateHire(_) => Page::TeamMate,
             Page::TeamName(_) | Page::Livery(_) => Page::Team,
             Page::Details(i) => match self.offers.get(*i).and_then(|o| self.event_region(o.event_id)) {
                 Some(_) => self.offers.get(*i).map_or(Page::Regions, |o| self.events_page(o.event_id)),
@@ -2596,6 +2690,7 @@ impl Screen {
             Page::DriverOffers | Page::OfferDetails(_) => self.text("driver_offers_screen_title", "Driver Offers"),
             Page::Team => self.text("team_management_screen_title", "My Team"),
             Page::TeamMate => self.text("team_management_team_mates_button_title", "Team Mate"),
+            Page::MateHire(driver) => self.hire_question(*driver).0,
             Page::Sponsors | Page::SponsorSlot(_) | Page::SponsorSwap(_) => {
                 self.text("team_management_current_sponsors_button_title", "Sponsors")
             }
@@ -2759,7 +2854,8 @@ impl Screen {
     /// The page the garage shows with the original's own glyph.
     fn glyph_page(&self) -> Option<crate::garage_menu::pages::View> {
         let end = match self.page {
-            Page::DriverOffers => return self.offers_page(),
+            Page::DriverOffers | Page::OfferDetails(_) => return self.offers_page(),
+            Page::TeamMate | Page::MateHire(_) => return self.mate_page(),
             Page::SeasonEnd => true,
             Page::SeasonStart => false,
             _ => return None,
@@ -2789,17 +2885,24 @@ impl Screen {
 
     /// Driver Offers' boards; `None` without an offer the port can run.
     fn offers_page(&self) -> Option<crate::garage_menu::pages::View> {
-        use crate::garage_menu::pages::{BOARDS, OFFERS, View};
+        use crate::garage_menu::pages::{BOARDS, OFFER_CARS, OFFERS, View};
         if self.driver_offers.is_empty() {
             return None;
         }
         let settings = options::race_settings(self.career.race_options, &self.aids.values());
         let star = self.career.race_options.star_level;
+        let open = match self.page {
+            Page::OfferDetails(i) => Some(i),
+            _ => None,
+        };
+        let chosen = open.unwrap_or(self.cursor);
         let mut view = View {
             glyph: OFFERS,
-            choices: Some((&BOARDS, self.cursor)),
-            // The chosen offer's panes, and the classes of Le Mans.
-            hidden: ["pane_0", "pane_1", "class"].map(str::to_owned).to_vec(),
+            choices: Some((&BOARDS, chosen)),
+            open,
+            tab: self.offer_tab,
+            // The classes of Le Mans.
+            hidden: vec!["class".to_owned()],
             ..View::default()
         };
         view.texts.insert("title".into(), self.text("driver_offers_screen_title", "Driver Offers"));
@@ -2821,9 +2924,66 @@ impl Screen {
             ] {
                 view.texts.insert(format!("{board}/pill/{item}"), text);
             }
-            view.cars.insert((*board).to_owned(), offer.livery.clone());
+            view.pictures.insert((*board).to_owned(), format!("{OFFER_CARS}{}", offer.livery));
+            if i == chosen {
+                self.offer_panes(&mut view, &run.car, offer);
+            }
         }
         Some(view)
+    }
+
+    /// The panes of the chosen offer: its event and its car
+    /// (`driver_offers_tracks`, `driver_offers_car_detail` [D]).
+    fn offer_panes(
+        &self,
+        view: &mut crate::garage_menu::pages::View,
+        car: &str,
+        offer: &grid_tools::career::data::DriverOffer,
+    ) {
+        const MILES: f32 = 0.621_371;
+        let mut text = |key: &str, text: String| {
+            view.texts.insert(key.to_owned(), text);
+        };
+        let event = self.text("driver_offers_pane_title_event", "Event");
+        let title = self.text("driver_offers_pane_title_car", "Car");
+        text("pane_0/tab/tab_header", event.clone());
+        text("pane_0/header", event);
+        text("pane_1/tab/tab_header", title.clone());
+        text("pane_1/header", title);
+        if let Some(event) = self.cat.event(offer.event_id) {
+            let name = self.text(&format!("db_{}", event.name), &event.name);
+            let line = self.names.disciplines.get(&event.discipline_id).map_or(name.clone(), |d| format!("{d} - {name}"));
+            text("pane_0/subheader", line);
+        }
+        if let Some(track) = offer.races.first().and_then(|race| self.names.tracks.get(&race.track_model_id)) {
+            text("pane_0/info/header", track.title.clone());
+            text("pane_0/info/content", format!("{:.2} {}", track.kilometres * MILES, self.text("miles_short", "miles")));
+            view.pictures.insert("flag".to_owned(), format!("image_flag_{}", track.flag));
+            view.pictures.insert("grid".to_owned(), crate::garage_menu::pages::ROUTE_GRID.to_owned());
+            view.route = Some(track.route.clone());
+        }
+        let mut text = |key: String, text: String| {
+            view.texts.insert(key, text);
+        };
+        text("pane_1/subheader".to_owned(), self.names.car(car));
+        let headers = [
+            ("top_speed_rating_header", "Top Speed"),
+            ("acceleration_rating_header", "Acceleration"),
+            ("grip_rating_header", "Grip"),
+            ("brakes_rating_header", "Brakes"),
+            ("cornering_rating_header", "Cornering"),
+            ("vehicle_grade_header", "Grade"),
+        ];
+        for (i, (id, fallback)) in headers.into_iter().enumerate() {
+            text(format!("pane_1/stat_{}/header", i + 1), self.text(id, fallback));
+        }
+        if let Some(card) = self.names.ratings.get(car) {
+            text("pane_1/stat_6/content".to_owned(), card.grade.clone());
+            for (i, rating) in card.ratings.into_iter().enumerate() {
+                view.dots.insert(format!("stat_{}", i + 1), rating);
+            }
+            view.pictures.insert("manufacturer_logo".to_owned(), format!("manufacturer_images_l_{}", card.maker));
+        }
     }
 
     /// `After N Events`, the season's.
@@ -2839,8 +2999,7 @@ impl Screen {
     /// approach is turned down (`leaderboards_driver_not_hireable`, one of
     /// three lines), fails for money (`leaderboards_hire_funds_error`, [I]
     /// the team mate screen's Insufficient Funds strings) or hires him;
-    /// the original then confirms on the team mate screen, the port hires
-    /// at once as that screen's own rows do and shows it.
+    /// the team mate page shows the driver, and hires after its question.
     fn rank_hire(&mut self, driver: i32) -> Result<bool, String> {
         use grid_tools::career::LeaderboardHire;
         let outcome = self.career.leaderboard_hire(&self.cat, driver);
@@ -2883,12 +3042,8 @@ impl Screen {
                 );
             }
             LeaderboardHire::Hire => {
-                self.career.hire_driver(&self.cat, driver)?;
-                self.save()?;
-                log_line!("drive_career version=1 event=hired driver={driver} money={}", self.career.money);
+                self.show_applicant(driver);
                 self.page = Page::TeamMate;
-                self.cursor = 0;
-                self.message = format!("Hired {name}.");
             }
         }
         Ok(false)
@@ -3055,7 +3210,10 @@ impl Screen {
 
     /// Notes that the way to GRID World has led over the team mate page.
     fn present_team_mates(&mut self) -> Result<(), String> {
-        if !matches!(self.page, Page::TeamMate | Page::Livery(_)) {
+        if !matches!(self.page, Page::TeamMate | Page::MateHire(_)) {
+            self.mate_desk = None;
+        }
+        if !matches!(self.page, Page::TeamMate | Page::MateHire(_) | Page::Livery(_)) {
             self.on_way_in = false;
         } else if self.page == Page::TeamMate && self.career.team_mate_due(&self.cat) {
             self.on_way_in = true;
@@ -3173,20 +3331,6 @@ impl Screen {
             _ => return String::new(),
         };
         self.text(key, "")
-    }
-
-    /// Steps the team mate search's region or fee, Any among the choices.
-    fn turn_filter(&mut self, action: &Action, back: bool) {
-        // Place 0 is Any.
-        let turn = |at: usize, choices: usize| (at + if back { choices } else { 1 }) % (choices + 1);
-        if *action == Action::CycleRegion {
-            let regions = [Region::Europe, Region::UnitedStates, Region::Japan];
-            let at = self.team_region.and_then(|r| regions.iter().position(|x| *x == r)).map_or(0, |i| i + 1);
-            self.team_region = turn(at, regions.len()).checked_sub(1).map(|i| regions[i]);
-        } else {
-            let at = self.team_fee.map_or(0, |i| i + 1);
-            self.team_fee = turn(at, self.cat.fee_ranges.len()).checked_sub(1);
-        }
     }
 
     /// The garage's 3D words stand for this page: GRID World, and My Team
@@ -3420,40 +3564,11 @@ impl Screen {
                     }
                 }
             }
-            Page::TeamMate => {
-                rows.push((
-                    format!("Region: {}", self.team_region.map_or("Any", |r| REGIONS[r as usize].1)),
-                    Action::CycleRegion,
-                ));
-                rows.push((
-                    format!(
-                        "Signing fee: {}",
-                        self.team_fee
-                            .and_then(|i| self.cat.fee_ranges.get(i))
-                            .map_or("Any".to_owned(), |(lo, hi)| format!("{} - {}", self.cat.money(*lo), self.cat.money(*hi)))
-                    ),
-                    Action::CycleFee,
-                ));
-                if self.career.can_hire(&self.cat) {
-                    for h in self
-                        .career
-                        .search(&self.cat, self.team_region, self.team_fee)
-                        .into_iter()
-                        .take(ROWS - 3)
-                    {
-                        rows.push((
-                            format!(
-                                "{} {} - fee {}, keeps {}% of winnings, rank {}",
-                                h.first_name,
-                                h.surname,
-                                self.cat.money(h.signing_fee),
-                                h.winnings_percentage,
-                                h.rank_id
-                            ),
-                            Action::Hire(h.driver_id),
-                        ));
-                    }
-                }
+            Page::TeamMate => rows.extend(self.mate_rows()),
+            Page::MateHire(driver) => {
+                rows.push((self.text("no", "No"), Action::Go(Page::TeamMate)));
+                rows.push((self.text("yes", "Yes"), Action::Hire(*driver)));
+                return rows;
             }
             Page::Sponsors => {
                 for slot in 0..grid_tools::career::state::SPONSOR_SLOTS {
@@ -3477,8 +3592,8 @@ impl Screen {
                 }
             }
             Page::SponsorClear(slot) => {
-                rows.push((self.text("yes", "Yes"), Action::ClearSponsorSlot(*slot)));
                 rows.push((self.text("no", "No"), Action::Go(Page::SponsorSlot(*slot))));
+                rows.push((self.text("yes", "Yes"), Action::ClearSponsorSlot(*slot)));
                 return rows;
             }
             Page::Options(entry) => rows.extend(self.options_rows(entry)),
@@ -3610,8 +3725,8 @@ impl Screen {
                 return rows;
             }
             Page::SellConfirm(i) => {
-                rows.push((self.text("yes", "Yes"), Action::SellCar(*i)));
                 rows.push((self.text("no", "No"), Action::Go(Page::Car(*i))));
+                rows.push((self.text("yes", "Yes"), Action::SellCar(*i)));
                 return rows;
             }
             Page::SellEbay(i, terms) => {
@@ -3630,8 +3745,8 @@ impl Screen {
                 rows.push((self.text("sell_on_ebay_button_header", "Sell on eBay"), Action::ListCar(*i)));
             }
             Page::ConfirmSkipLeMans => {
-                rows.push((self.text("yes", "Yes"), Action::RefuseLeMans));
                 rows.push((self.text("no", "No"), Action::Go(Page::LeMans)));
+                rows.push((self.text("yes", "Yes"), Action::RefuseLeMans));
                 return rows;
             }
             Page::ResumeEvent | Page::DiscardEvent => {
@@ -4157,24 +4272,8 @@ impl Screen {
                     name.push_str(" (changed: Confirm keeps it)");
                 }
             }
-            Page::TeamMate => {
-                match &self.career.team_mate {
-                    Some(t) => lines.push(format!(
-                        "Team mate: {}, keeps {}% of his prize money. Hiring another replaces him (no refund).",
-                        self.driver_name(t.driver_id),
-                        t.winnings_percentage
-                    )),
-                    None => lines.push("You currently do not have a team mate.".into()),
-                }
-                if !self.career.can_hire(&self.cat) {
-                    lines.push(
-                        "We're not ready to hire a team mate yet. Concentrate on increasing your reputation for now (first licence)."
-                            .into(),
-                    );
-                } else {
-                    lines.push("Applicants, cheapest first (choose Region / Signing fee to filter):".into());
-                }
-            }
+            Page::TeamMate => lines.extend(self.mate_info()),
+            Page::MateHire(driver) => lines.push(self.hire_question(*driver).1),
             Page::Sponsors => {
                 lines.push(if self.career.sponsor_offers.is_empty() {
                     "Finish in the top three and sponsorship offers will start rolling in.".into()
@@ -5672,12 +5771,23 @@ fn update(
         screen.cursor = line;
     }
     // A press on another board chooses it, on the chosen one opens it.
-    if let Some(board) = pages.as_deref_mut().and_then(|pages| pages.pointed())
-        && screen.page == Page::DriverOffers
-        && board < n
+    // On an open one a press on its board goes on, on a tab turns its panes.
     {
-        nav.select = screen.cursor == board;
-        screen.cursor = board;
+        use crate::garage_menu::pages::Pressed;
+        match (pages.as_deref_mut().and_then(|pages| pages.pointed()), &screen.page) {
+            (Some(Pressed::Choice(board)), Page::DriverOffers) if board < n => {
+                nav.select = screen.cursor == board;
+                screen.cursor = board;
+            }
+            (Some(Pressed::Choice(board)), Page::OfferDetails(open)) if board == *open => nav.select = true,
+            (Some(Pressed::Tab(tab)), Page::OfferDetails(_)) => screen.offer_tab = tab,
+            (None, Page::OfferDetails(_)) if nav.left != nav.right => screen.offer_tab = usize::from(nav.right),
+            (Some(pressed), Page::TeamMate) => nav.select |= screen.mate_pressed(pressed),
+            _ => {}
+        }
+    }
+    if screen.page == Page::TeamMate {
+        screen.compare(&actions, nav.button4);
     }
     if nav.up {
         screen.cursor = (screen.cursor + n - 1) % n;
@@ -5685,7 +5795,7 @@ fn update(
     if nav.down {
         screen.cursor = (screen.cursor + 1) % n;
     }
-    if screen.page.saved_event_prompt() && nav.left != nav.right {
+    if screen.page.yes_no() && nav.left != nav.right {
         screen.cursor = 1 - screen.cursor;
     }
     screen.cursor = screen.cursor.min(n - 1);
@@ -5699,7 +5809,7 @@ fn update(
                 _ => None,
             }
         }
-        (Some(action @ (Action::CycleRegion | Action::CycleFee)), true) => {
+        (Some(action @ (Action::CycleRegion | Action::CycleFee | Action::CycleShare)), true) => {
             screen.turn_filter(action, nav.left);
             Some(true)
         }
@@ -5726,10 +5836,20 @@ fn update(
             rows.get(screen.cursor).map(|r| r.1.clone())
         };
     }
+    // Select searches with the filters as they are; a click on a line of the
+    // text page turns that filter.
+    if nav.select && pointed.line.is_none() && matches!(chosen, Some(Action::CycleRegion | Action::CycleFee | Action::CycleShare)) {
+        chosen = Some(Action::FindMates);
+    }
+    if nav.button3 && screen.page == Page::TeamMate && matches!(rows.first(), Some((_, Action::OpenMateSearch))) {
+        chosen = Some(Action::OpenMateSearch);
+    }
     if nav.button4 && in_table {
         chosen = screen.rank_hireable().map(Action::RankHire);
     }
-    if nav.back || nav.pause {
+    if (nav.back || nav.pause) && screen.page == Page::TeamMate && screen.step_back() {
+        chosen = None;
+    } else if nav.back || nav.pause {
         chosen = Some(match (&screen.page, screen.parent()) {
             (_, Some(page)) => Action::Go(page),
             (Page::Rewards(..), None) => Action::Continue,
@@ -5842,6 +5962,17 @@ fn act(
             // Race Options opens on Go To Race (`active_default`) [D]; back from
             // Driver Assists the cursor is on that row again.
             let aids = matches!(screen.page, Page::Aids(_)).then(|| Action::Go(screen.page.clone()));
+            // Back from an offer, its board is the chosen one; back from the
+            // question before a hire, its driver.
+            let offer = match (&screen.page, &page) {
+                (Page::MateHire(driver), Page::TeamMate) => Some(screen.result_place(*driver)),
+                (Page::OfferDetails(i), Page::DriverOffers) => Some(*i),
+                (Page::DriverOffers, Page::OfferDetails(_)) => {
+                    screen.offer_tab = 0;
+                    None
+                }
+                _ => None,
+            };
             screen.page = page;
             if !same {
                 screen.cursor = match screen.page {
@@ -5849,7 +5980,8 @@ fn act(
                         screen.actions().iter().position(|(_, a)| Some(a) == aids.as_ref()).unwrap_or(0)
                     }
                     Page::Options(_) => screen.actions().len() - 1,
-                    _ => usize::from(screen.page.saved_event_prompt()),
+                    Page::DriverOffers | Page::TeamMate => offer.unwrap_or(0),
+                    _ => usize::from(screen.page.yes_no()),
                 };
             }
             kept.map(|()| false)
@@ -5960,25 +6092,19 @@ fn act(
                 None => Ok(false),
             }
         }
-        Action::CycleRegion | Action::CycleFee => {
+        Action::OpenMateSearch => {
+            screen.open_search();
+            Ok(false)
+        }
+        Action::FindMates => {
+            screen.run_search();
+            Ok(false)
+        }
+        Action::CycleRegion | Action::CycleFee | Action::CycleShare => {
             screen.turn_filter(&action, false);
             Ok(false)
         }
-        Action::Hire(driver) => {
-            let s = &mut *screen;
-            s.career
-                .hire_driver(&s.cat, driver)
-                .and_then(|()| s.save())
-                .map(|()| {
-                    log_line!("drive_career version=1 event=hired driver={driver} money={}", s.career.money);
-                    s.message = format!("Hired {}.", s.driver_name(driver));
-                    if s.on_way_in {
-                        s.page = s.landing(Page::Home);
-                        s.cursor = 0;
-                    }
-                    false
-                })
-        }
+        Action::Hire(driver) => screen.hire_mate(driver).map(|()| false),
         Action::RankHire(driver) => screen.rank_hire(driver),
         Action::PlaceSponsor(slot, offer) => {
             let s = &mut *screen;
@@ -6149,6 +6275,7 @@ fn page_name(page: &Page) -> String {
         Page::SeasonEnd => "season_end".into(),
         Page::Rankings { board, top, .. } => format!("rankings:{}:{top}", format!("{board:?}").to_lowercase()),
         Page::RankHire(top) => format!("rank_hire:{top}"),
+        Page::MateHire(driver) => format!("mate_hire:{driver}"),
         Page::SeasonStart => "season_start".into(),
         Page::Options(_) => "race_options".into(),
         Page::Aids(_) => "driver_assists".into(),
@@ -6354,7 +6481,7 @@ fn livery_carousel(
     }
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn present_garage(
     screen: Res<Screen>,
     camera: Option<ResMut<crate::garage_world::GarageCamera>>,
@@ -6363,6 +6490,7 @@ fn present_garage(
     pages: Option<ResMut<crate::garage_menu::pages::Pages>>,
     options: Option<Res<crate::front_end::FrontEnd>>,
     mut turned: Local<(u8, bool)>,
+    mut zoomed: Local<bool>,
 ) {
     let (Some(mut camera), Some(mut menu)) = (camera, menu) else { return };
     // A move to another zone leaves the pages' camera by itself.
@@ -6370,13 +6498,22 @@ fn present_garage(
     let scene = screen.behind_scene(Some(&camera));
     if scene || turned.0 != camera.zone() {
         *turned = (camera.zone(), false);
+        *zoomed = false;
     }
     if !scene
         && let Some(sub) = screen.turns(camera.zone(), options.is_some_and(|o| o.busy()))
-        && sub != turned.1
-        && camera.set_screen_camera(if sub { "_sub" } else { "" })
     {
-        turned.1 = sub;
+        // An open offer has its glyph's own camera.
+        let page = pages.as_ref().and_then(|pages| pages.camera()).filter(|_| sub);
+        let moved = match page {
+            Some(page) if !*zoomed => camera.set_page_camera(&page),
+            None if *zoomed || sub != turned.1 => camera.set_screen_camera(if sub { "_sub" } else { "" }),
+            _ => false,
+        };
+        if moved {
+            turned.1 = sub;
+            *zoomed = page.is_some();
+        }
     }
     let in_main = matches!(camera.zone(), 1 | OPTIONS_ZONE);
     menu.visible = !scene && (in_main || screen.garage_words());
@@ -6411,7 +6548,7 @@ fn present(
     let main = camera.as_ref().is_some_and(|c| c.zone() == 1);
     let options = camera.as_ref().is_some_and(|c| c.zone() == OPTIONS_ZONE);
     let table = rankings.is_some() && !main && !options && matches!(screen.page, Page::Rankings { .. });
-    let glyphs = pages.is_some() && !main && !options && screen.glyph_page().is_some();
+    let glyphs = pages.is_some() && !main && !options && !screen.page.popup() && screen.glyph_page().is_some();
     let words = table || glyphs || camera.is_some() && menu.is_some_and(|m| m.visible) && !screen.page.saved_event_prompt();
     let device = actions.map(|a| a.menu_device()).unwrap_or_default();
     // Under the garage's words: the button hints, and in the main menu what a
@@ -6419,7 +6556,7 @@ fn present(
     // (its update row).
     let foot = || {
         let update = || crate::update::row().map(|row| format!("Race Day: {row}"));
-        let note = Some(screen.message.clone()).filter(|m| !m.is_empty()).or_else(|| update().filter(|_| main)).filter(|_| main || options || table);
+        let note = Some(screen.message.clone()).filter(|m| !m.is_empty()).or_else(|| update().filter(|_| main)).filter(|_| main || options || table || screen.page == Page::TeamMate);
         let mut prompts = vec![Prompt::new(Key::Select, screen.text("default_buttontext_select", "Select"))];
         if !main {
             let (key, fallback) = match screen.page {
@@ -6431,7 +6568,11 @@ fn present(
             };
             prompts.push(Prompt::new(Key::Back, screen.text(key, fallback)));
         }
-        if glyphs && screen.page != Page::DriverOffers {
+        if matches!(screen.page, Page::OfferDetails(_)) {
+            prompts[0].text = screen.text("enter_event_text", "Enter");
+        } else if glyphs && screen.page == Page::TeamMate {
+            prompts = screen.mate_prompts();
+        } else if glyphs && screen.page != Page::DriverOffers {
             prompts.truncate(1);
             prompts[0].text = screen.text("default_buttontext_continue", "Continue");
         }
@@ -6799,7 +6940,8 @@ mod tests {
         c.money = 100000;
         assert!(c.can_hire(&cat));
         c.ensure_leaderboards(&cat);
-        let cheapest = c.search(&cat, Some(Region::Europe), None)[0].clone();
+        let pool = cat.hireable.iter().filter(|h| c.team_mate_pool.contains(&h.driver_id) && h.region_id == Region::Europe.id());
+        let cheapest = pool.min_by_key(|h| h.signing_fee).unwrap().clone();
         c.hire_driver(&cat, cheapest.driver_id).unwrap();
         assert_eq!(c.money, 100000 - cheapest.signing_fee);
         // bmw_si_tour's offers: 5 (finish, no damage, 3,000), 64 (finish,
@@ -7462,7 +7604,7 @@ speech_wrecked_races = 0
         let terms = grid_tools::career::ebay::SaleTerms { events: 1, start: 22_000, fixed: 55_000 };
         assert_eq!(of(&s), [Action::Go(Page::SellConfirm(0)), Action::Go(Page::SellEbay(0, terms)), Action::WashCar(0)]);
         s.page = Page::SellConfirm(0);
-        assert_eq!((of(&s), s.parent()), (vec![Action::SellCar(0), Action::Go(Page::Car(0))], Some(Page::Car(0))));
+        assert_eq!((of(&s), s.parent()), (vec![Action::Go(Page::Car(0)), Action::SellCar(0)], Some(Page::Car(0))));
         s.page = Page::SellEbay(0, terms);
         assert_eq!(of(&s).last(), Some(&Action::ListCar(0)));
         s.step_choice(Choice::SaleStart, true);
@@ -7572,19 +7714,24 @@ speech_wrecked_races = 0
         assert_eq!((s.parent(), s.sheet().lines.len()), (Some(Page::Home), 2));
         s.page = Page::SponsorClear(0);
         assert!(s.page.popup());
-        assert_eq!(s.actions()[0].1, Action::ClearSponsorSlot(0));
+        assert_eq!(s.actions()[1].1, Action::ClearSponsorSlot(0));
+        assert!(s.page.yes_no(), "No first, Yes chosen");
         // A question on the shared panel: its text, two answers, no facts.
         let sheet = s.sheet();
         assert_eq!((sheet.lines.len(), sheet.prompts.len(), sheet.wide), (2, 2, false));
         assert!(!sheet.question.is_empty() && sheet.body.is_empty());
         assert_eq!(s.parent(), Some(Page::SponsorSlot(0)));
-        // The team mate search's filters step both ways round, Any included.
+        // The team mate search's filters step both ways round, any region included.
         s.page = Page::TeamMate;
-        assert_eq!(s.sheet().lines[0].kind, Kind::Choice);
+        assert!(s.actions().is_empty() && s.mate_page().is_none(), "no mate before the first licence");
+        s.career.team_founded = true;
+        s.career.reputation[Region::Europe as usize] = 97_500;
+        s.open_search();
+        assert_eq!(s.sheet().lines.iter().map(|l| l.kind).collect::<Vec<_>>(), [Kind::Choice; 3]);
         s.turn_filter(&Action::CycleRegion, true);
-        assert_eq!(s.team_region, Some(Region::Japan));
+        assert_eq!(s.mate_search.region, None);
         s.turn_filter(&Action::CycleRegion, false);
-        assert_eq!(s.team_region, None);
+        assert_eq!(s.mate_search.region, Some(Region::Europe));
         s.page = Page::SponsorSwap(0);
         let to: Vec<Action> = s.actions().into_iter().map(|r| r.1).filter(|a| matches!(a, Action::SwapSponsors(..))).collect();
         assert_eq!(to, (1..SPONSOR_SLOTS).map(|t| Action::SwapSponsors(0, t)).collect::<Vec<_>>());
@@ -7604,6 +7751,8 @@ speech_wrecked_races = 0
         let dir = std::env::temp_dir().join(format!("grid-career-season-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut s = Screen::new(cat, career, dir.clone(), Labels::default(), root.clone());
+        let db = grid_tools::read_database(&root).unwrap();
+        s.names = Names::load(&root, &db, &routes, &s.labels);
         assert_eq!(s.landing(Page::Home), Page::TeamName(String::new()));
         s.page = Page::TeamName(String::new());
         assert_eq!(s.actions(), vec![("OK: My Team".to_owned(), Action::NameTeam("My Team".into()))]);
@@ -7625,6 +7774,7 @@ speech_wrecked_races = 0
         s.present_team_mates().unwrap();
         s.page = Page::TeamMate;
         assert_eq!(s.parent(), Some(Page::Team), "from My Team later on");
+        the_team_mate_page_goes_through_its_steps(&mut s);
         s.career.reputation[Region::Europe as usize] = 0;
         s.refresh_offers(&routes, &Labels::default(), &root);
         let lemans = s.career.lemans_offers_shown(&s.cat);
@@ -7759,13 +7909,77 @@ speech_wrecked_races = 0
             .expect("a hireable driver");
         s.rank_hire(ok).unwrap();
         assert_eq!(s.page, Page::TeamMate);
+        assert_eq!(s.actions().into_iter().map(|r| r.1).collect::<Vec<_>>(), [Action::Go(Page::MateHire(ok))]);
+        s.hire_mate(ok).unwrap();
         assert_eq!(s.career.team_mate.as_ref().map(|t| t.driver_id), Some(ok));
-        assert!(s.message.starts_with("Hired "), "{}", s.message);
         s.page = s.rank_page(Board::Drivers, grid_tools::career::leaderboard::PLAYER, false);
         assert!(s.career.end_season(&s.cat));
         assert_eq!(s.career.season_number, 2);
         assert_eq!(s.landing(Page::Home), Page::Home);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Three applicants, the question, the hired mate, the search and its
+    /// results, on a career that may hire and has no mate.
+    fn the_team_mate_page_goes_through_its_steps(s: &mut Screen) {
+        use crate::garage_menu::pages::Pressed;
+        let before = (s.career.money, s.career.team_mate_pool.clone(), s.career.team_mate.take(), s.career.team_mate_spending);
+        s.career.money = 5_000_000;
+        s.career.team_mate_pool = s.cat.hireable.iter().filter(|h| h.rank_id == 1).map(|h| h.driver_id).collect();
+        s.page = Page::TeamMate;
+        s.mate_desk = None;
+        let shown = |s: &Screen| s.mate_page().expect("the page in the garage");
+        let view = shown(s);
+        assert_eq!((view.event.as_deref(), view.hidden.as_slice()), (Some("first_enter"), &["pill_current".to_owned()][..]));
+        assert_eq!((s.actions().len(), view.choices.map(|c| c.1), s.mate_prompts().len()), (3, Some(1), 2));
+        assert!(!s.step_back(), "nothing to go back to");
+        // The second applicant's card, his chart and the question.
+        assert!(!s.mate_pressed(Pressed::Choice(2)));
+        assert!(s.mate_pressed(Pressed::Choice(2)), "a second press asks");
+        let Action::Go(Page::MateHire(driver)) = s.actions()[1].1 else { panic!("a question before the hire") };
+        let view = shown(s);
+        assert_eq!(view.texts["pill_result_2/header"], s.driver_name(driver));
+        assert!(view.texts["pill_result_2/fee_content"].contains("% of winnings"));
+        assert!(!view.texts["pill_result_2/rank_content"].is_empty() && !view.texts["pill_result_2/speciality_content"].is_empty());
+        assert!(view.pictures["pill_result_2/flag"].starts_with("image_flag_"));
+        assert!(view.slices.len() == 5 && view.slices.values().any(|v| *v > 0.));
+        s.page = Page::MateHire(driver);
+        assert!(s.page.popup() && s.parent() == Some(Page::TeamMate));
+        assert_eq!(shown(s).choices.map(|c| c.1), Some(2), "his card stays chosen under the question");
+        s.hire_mate(driver).unwrap();
+        // Up goes his card; Fire and Replace opens the filters.
+        assert_eq!((s.page.clone(), s.career.team_mate.as_ref().map(|t| t.driver_id)), (Page::TeamMate, Some(driver)));
+        let view = shown(s);
+        assert_eq!((view.event.as_deref(), &view.texts["pill_current/header"]), (Some("first_select_2"), &s.driver_name(driver)));
+        assert_eq!(s.actions()[0].1, Action::OpenMateSearch);
+        s.open_search();
+        assert_eq!((shown(s).event.as_deref(), s.actions().len()), (Some("search"), 3));
+        s.mate_pressed(Pressed::Arrow(6, false));
+        assert_eq!((s.cursor, s.mate_search.share), (2, Some(1)));
+        assert_eq!(shown(s).texts["winnings/content"], "11-20%");
+        s.run_search();
+        let results = s.desk().results;
+        assert!(!results.is_empty() && !results.contains(&driver), "{results:?}");
+        assert_eq!((shown(s).event.as_deref(), s.mate_prompts().len()), (Some("results"), 3));
+        // Another mate takes the place without a refund; Back leads step by step.
+        assert!(s.step_back() && s.step_back() && !s.step_back());
+        assert_eq!(shown(s).event.as_deref(), Some("search_cancel"));
+        s.run_search();
+        let money = s.career.money;
+        s.hire_mate(results[0]).unwrap();
+        assert_eq!(shown(s).event.as_deref(), Some("select_1"));
+        assert!(s.career.money <= money);
+        // Without the money the page says so and nobody is hired.
+        s.run_search();
+        s.career.money = -1;
+        let next = s.desk().results[0];
+        s.hire_mate(next).unwrap();
+        assert!(s.career.team_mate.as_ref().is_some_and(|t| t.driver_id == results[0]) && !s.message.is_empty());
+        s.message.clear();
+        s.mate_desk = None;
+        s.cursor = 0;
+        s.mate_search = team_mate::first_search();
+        (s.career.money, s.career.team_mate_pool, s.career.team_mate, s.career.team_mate_spending) = before;
     }
 
     /// Every career event on the purchased data is offered once its tier

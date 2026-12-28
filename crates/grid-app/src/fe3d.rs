@@ -493,6 +493,8 @@ pub fn family(effect: &str) -> Option<u32> {
         "fe3d_genericGMPD" => Some(GMPD),
         "fe3d_ramp" => Some(RAMP),
         "fe3d_genericIGMD" => Some(IGMD),
+        // The slices of a chart: the owner scales the mesh [D].
+        "fe3d_colour_scale" => Some(GENERIC),
         _ => None,
     }
 }

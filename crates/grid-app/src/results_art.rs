@@ -1552,33 +1552,36 @@ fn layout_items(
 pub(crate) fn event_values(s: &osd::Scene, id: &str, base: fe3d::Values) -> [Option<fe3d::Values>; 2] {
     let mut best: Option<(f32, [Option<fe3d::Values>; 2])> = None;
     for a in &s.animations {
-        let channels: Vec<(&str, &osd::Channel)> = a
-            .channels
-            .iter()
-            .filter(|c| c.semantic == osd::Semantic::Parameter)
-            .filter_map(|c| c.target.split_once('#').filter(|(m, _)| *m == id).map(|(_, p)| (p, c)))
-            .collect();
-        let (Some(on), Some(off)) = (a.event("activate"), a.event("deactivate")) else {
-            continue;
-        };
-        if channels.is_empty() {
-            continue;
-        }
-        let at = |e: &osd::Event| {
-            let frame = e.at(a.default_frame, f32::MAX).0;
-            let mut v = base;
-            for (p, c) in &channels {
-                let x: Vec<f32> = c.components.iter().map(|k| k.sample(frame)).collect();
-                set_parameter(&mut v, p, &x);
-            }
-            v
-        };
+        let Some(values) = animation_values(a, id, base) else { continue };
         let length = a.duration();
         if best.as_ref().is_none_or(|b| length < b.0) {
-            best = Some((length, [Some(at(on)), Some(at(off))]));
+            best = Some((length, values.map(Some)));
         }
     }
     best.map_or([None; 2], |b| b.1)
+}
+
+/// The same from one animation; `None` when it does not change the material.
+pub(crate) fn animation_values(a: &osd::Animation, id: &str, base: fe3d::Values) -> Option<[fe3d::Values; 2]> {
+    let channels: Vec<(&str, &osd::Channel)> = a
+        .channels
+        .iter()
+        .filter(|c| c.semantic == osd::Semantic::Parameter)
+        .filter_map(|c| c.target.split_once('#').filter(|(m, _)| *m == id).map(|(_, p)| (p, c)))
+        .collect();
+    let (on, off) = (a.event("activate")?, a.event("deactivate")?);
+    if channels.is_empty() {
+        return None;
+    }
+    Some([on, off].map(|e| {
+        let frame = e.at(a.default_frame, f32::MAX).0;
+        let mut v = base;
+        for (p, c) in &channels {
+            let x: Vec<f32> = c.components.iter().map(|k| k.sample(frame)).collect();
+            set_parameter(&mut v, p, &x);
+        }
+        v
+    }))
 }
 
 /// Sets the parameter `name` of `v` (the names [`fe3d::values`] reads).
