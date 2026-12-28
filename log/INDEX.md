@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2028](F2028.md) | 2026-12-28 | Sponsors and Team Branding stand in the garage |
+| [F2027](F2027.md) | 2026-12-28 | Career pages: the corner's squeezed letters and dark text on gold |
 | [F2026](F2026.md) | 2026-12-28 | Row 785: no pipeline compiles after the warm-up |
 | [F2025](F2025.md) | 2026-12-29 | The race intro has the original's own picture effect |
 | [F2024](F2024.md) | 2026-12-29 | The career pages of the loading screen wear their own light and camera |

@@ -268,7 +268,7 @@ pub(crate) fn art(
         let Some(render) = &node.render else { continue };
         let Some(fill) = fill(i) else { continue };
         let material = &scenes[s].materials[render.material];
-        let Some(family) = fe3d::podium_family(&material.effect) else {
+        let Some(family) = fe3d::any_family(&material.effect) else {
             warn!("front-end screen: no material {} for {}", material.effect, node.id);
             continue;
         };

@@ -417,8 +417,6 @@ fn prepare(path: &Path, room: &str, content: &Content<'_>, scenes: &[(String, &'
     let [Some(soft), Some(sharp)] = all else { return Err("no garage reflection cube".into()) };
     let mut constants = podium.lights.constants(None, None, 0.);
     constants.letters.z = 1. / TRACK_SCALE;
-    // The beam over the dark room (docs/GARAGE_WORLD.md "Light and lens").
-    constants.letters.w = 1.;
     Ok(Prepared { podium, pieces, meshes, materials, images, cubes: [soft, sharp], constants, pans })
 }
 

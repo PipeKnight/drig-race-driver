@@ -114,7 +114,7 @@ The podium is the original's Race Events menu: a glass case for every licence, w
   - the pills are `colour_pills`, `pattern_pills` and `number_pills`, with t = (0, −14.441, 0);
   - main is `main`.
   - The garage_01/02/03_root nodes in the same database are empty (bounds 0).
-- [O] The pills' materials are fe3d effects (hud's `fe3d` module: GENERIC, GD, GPD, I, GMPD). The pills, their ring and their colours are in docs/LIVERY_CAROUSEL.md; the port draws them since F816, without this garage scene behind them.
+- [O] The pills' materials are fe3d effects (hud's `fe3d` module: GENERIC, GD, GPD, I, GMPD). The pills, their ring and their colours are in docs/LIVERY_CAROUSEL.md; the port draws them since F816, in this garage since F2028.
 - [I] The car that shows the livery is the garage world's car at `grid_start_standing_0`. It is seen through the garage zone camera of StateEditGarageCarLivery, not through a model in the front-end database.
 
 ## Light and lens (F1806)

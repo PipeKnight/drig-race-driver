@@ -284,6 +284,8 @@ pub(crate) struct GarageCamera {
     sounds: Vec<String>,
     /// The cars that stand in the garage; none if the team could not be read.
     pub(crate) team: Option<crate::garage_cars::Team>,
+    /// The designers' free view turns the picture about the car.
+    pub(crate) orbit: Option<Mat4>,
 }
 
 impl GarageCamera {
@@ -358,6 +360,7 @@ impl GarageCamera {
             active: Some(active),
             blends: Vec::new(),
             playback: None,
+            orbit: None,
             program: VecDeque::new(),
             presenting: false,
             fade: Fade::clear(),
@@ -379,6 +382,11 @@ impl GarageCamera {
 
     pub(crate) fn travel_blur(&self) -> f32 {
         self.travel_blur.at(self.now)
+    }
+
+    /// Whether it is on its way from one zone to another.
+    pub(crate) fn moving(&self) -> bool {
+        self.playback.is_some()
     }
 
     pub(crate) fn beam(&self) -> f32 {
@@ -754,6 +762,9 @@ fn update_camera(
     let alpha = garage.fade.alpha();
     for (camera, mut transform, mut projection) in &mut viewer {
         *transform = pose.transform();
+        if let Some(orbit) = garage.orbit {
+            *transform = Transform::from_matrix(orbit * transform.to_matrix());
+        }
         if let Projection::Perspective(lens) = &mut *projection {
             lens.fov = crate::camera::front_end_fov(pose.fov, lens.aspect_ratio);
         }

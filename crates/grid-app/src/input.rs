@@ -84,9 +84,11 @@ pub enum Action {
     FeViewTweakRight,
     FeViewTweakUp,
     FeViewTweakDown,
+    /// The overlay's `button6`, the designers' free view.
+    MenuButton6,
 }
 
-pub const ACTIONS: usize = 47;
+pub const ACTIONS: usize = 48;
 
 const ALL: [Action; ACTIONS] = {
     use Action::*;
@@ -138,6 +140,7 @@ const ALL: [Action; ACTIONS] = {
         FeViewTweakRight,
         FeViewTweakUp,
         FeViewTweakDown,
+        MenuButton6,
     ]
 };
 
@@ -190,6 +193,7 @@ const NAMES: [&str; ACTIONS] = [
     "Fe View Tweak Right",
     "Fe View Tweak Up",
     "Fe View Tweak Down",
+    "Temp Left Shoulder",
 ];
 
 impl Action {
@@ -390,6 +394,7 @@ impl ActionMap {
                 button,
             ),
             (MenuButton4, &[KeyCode::ShiftLeft, KeyCode::ShiftRight], button),
+            (MenuButton6, &[KeyCode::F1], button),
         ] {
             for key in keys {
                 map.bind(action, Source::Key(*key), calibration);
@@ -770,6 +775,7 @@ impl Actions {
         // The menu's actions and the one that opens the pause menu.
         let menu = |index: usize| match index {
             i if i == Action::Pause as usize => Some(15),
+            i if i == Action::MenuButton6 as usize => Some(14),
             i => i.checked_sub(Action::MenuLeft as usize).filter(|_| i <= Action::MenuButton4 as usize),
         };
         for (index, (bindings, state)) in self.map.bindings.iter().zip(&mut self.state).enumerate() {
@@ -1229,7 +1235,8 @@ fn scripted_press(t: f32, presses: &[f32]) -> Option<Action> {
 /// Diagnostics `menu_presses = START,STEP,KEYS` (`GRID_MENU_PRESSES`, row
 /// 423): from START seconds of real time, one key of KEYS every STEP
 /// seconds, held 100 ms: `u` `d` `l` `r` menu up/down/left/right, `s`
-/// select, `b` back, `x` button 3 (Undo), `p` pause, `.` nothing. For menu
+/// select, `b` back, `x` button 3 (Undo), `y` 4, `z` 6, `p` pause, `.`
+/// nothing; `U` `D` `L` `R` hold for the whole step. For menu
 /// smoke runs and window screenshots without a keyboard.
 fn menu_press(t: f32, script: &str) -> Option<Action> {
     let (start, step, keys) = menu_script(script)?;
@@ -1238,11 +1245,11 @@ fn menu_press(t: f32, script: &str) -> Option<Action> {
     }
     let i = ((t - start) / step).floor();
     let key = keys.chars().nth(i as usize)?;
-    if t - start - i * step >= 0.1 {
+    if t - start - i * step >= 0.1 && !key.is_ascii_uppercase() {
         return None;
     }
     use Action::*;
-    match key {
+    match key.to_ascii_lowercase() {
         'u' => Some(MenuUp),
         'd' => Some(MenuDown),
         'l' => Some(MenuLeft),
@@ -1251,6 +1258,7 @@ fn menu_press(t: f32, script: &str) -> Option<Action> {
         'b' => Some(MenuBack),
         'x' => Some(MenuButton3),
         'y' => Some(MenuButton4),
+        'z' => Some(MenuButton6),
         'p' => Some(Pause),
         // `g`: from here on the prompts are a pad's ([`sample`]).
         _ => None,
@@ -1274,7 +1282,7 @@ fn menu_script(script: &str) -> Option<(f32, f32, &str)> {
 
 /// A `menu_presses` value [`menu_press`] can run.
 pub(crate) fn menu_presses_valid(script: &str) -> bool {
-    menu_script(script).is_some_and(|(_, _, keys)| keys.chars().all(|c| "udlrsbxypg.".contains(c)))
+    menu_script(script).is_some_and(|(_, _, keys)| keys.chars().all(|c| "udlrsbxyzpg.UDLR".contains(c)))
 }
 
 /// Bevy's default stick dead zone (+-0.05), change threshold (0.01) and

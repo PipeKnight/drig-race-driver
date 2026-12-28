@@ -80,11 +80,16 @@ const PLATES_END: [f32; 4] = [419., 475., 481., 487.];
 const PLATE_TEXT: f32 = 20.;
 const PLATE_TEXT_TOUCH: f32 = 23.;
 /// The room for the rows of a long page.
-const ROWS_ROOM: f32 = 450.;
+const ROWS_ROOM: f32 = 438.;
 /// The room for the help text on a page that has it under its rows.
 const HELP_ROOM: f32 = 80.;
-/// Clear of the solid heading's lower edge.
-const UNDER_HEADING: f32 = 6.;
+/// From the foot of a title's letters to what comes first under it, on every
+/// page: a heading, a row or a text. [M] The original's Race Day: 26 pixels at
+/// 1080 lines. The letters' sides hang 6 below their foot.
+const UNDER_TITLE: f32 = 17.;
+/// How far the box of a flat title, for lack of the solid letters, reaches
+/// below their foot, in heights of the text.
+const TITLE_HANG: f32 = 0.24;
 /// Answers of a question beside each other.
 const ANSWERS: usize = 4;
 /// The way from the window's centre to the button hints in heights of the
@@ -221,6 +226,7 @@ pub enum Key {
     Back,
     Button3,
     Button4,
+    Button6,
 }
 
 impl Key {
@@ -244,8 +250,10 @@ impl Key {
             (Key::Button3, Gamepad) => "X",
             (Key::Button4, Keyboard) => "Shift",
             (Key::Button4, Gamepad) => "Y",
+            (Key::Button6, Keyboard) => "F1",
+            (Key::Button6, Gamepad) => "LB",
             // The prompt itself is the button.
-            (Key::Button3 | Key::Button4, Mouse | Touch) => "",
+            (Key::Button3 | Key::Button4 | Key::Button6, Mouse | Touch) => "",
         }
     }
 }
@@ -261,6 +269,7 @@ impl Key {
             Key::Back => &[K::Escape],
             Key::Button3 => &[K::ControlLeft],
             Key::Button4 => &[K::ShiftLeft],
+            Key::Button6 => &[K::F1],
         };
         let buttons: &[B] = match self {
             Key::Change => &[B::DPadLeft, B::DPadRight],
@@ -268,6 +277,7 @@ impl Key {
             Key::Back => &[B::East],
             Key::Button3 => &[B::West],
             Key::Button4 => &[B::North],
+            Key::Button6 => &[B::LeftTrigger],
         };
         match device {
             MenuDevice::Keyboard => keys.iter().map(|k| Bound::button(Source::Key(*k))).collect(),
@@ -479,6 +489,7 @@ impl Pointed {
             back: nav.back || p.back,
             button3: nav.button3 || p.button3,
             button4: nav.button4 || p.button4,
+            button6: nav.button6 || p.button6,
         }
     }
 }
@@ -601,6 +612,7 @@ impl Pointer<'_, '_> {
                         Key::Back => out.nav.back = true,
                         Key::Button3 => out.nav.button3 = true,
                         Key::Button4 => out.nav.button4 = true,
+                        Key::Button6 => out.nav.button6 = true,
                     }
                 }
                 continue;
@@ -1044,7 +1056,7 @@ impl Painter<'_, '_> {
         // is left has no other button than the prompt itself.
         let touch = device == MenuDevice::Touch && self.touch.is_some();
         if touch && let Some(page) = &mut page {
-            page.prompts.retain(|p| matches!(p.key, Key::Button3 | Key::Button4));
+            page.prompts.retain(|p| matches!(p.key, Key::Button3 | Key::Button4 | Key::Button6));
         }
         let want = if page.is_some() { Visibility::Inherited } else { Visibility::Hidden };
         let mut spawned = false;
@@ -1104,8 +1116,8 @@ impl Painter<'_, '_> {
                 false => HELP_ROOM + 5. + if touch { 0. } else { note },
             };
             // Air over a tall page's metal title, which would touch the strip.
-            let air = if touch { 8. } else { 24. };
-            (720. * (1. - head.max(bars.top) - below) / small - HEADING_BOX - air - help).min(ROWS_ROOM)
+            let air = if touch { 20. } else { 24. };
+            (720. * (1. - head.max(bars.top) - below) / small - HEADING_BOX - UNDER_TITLE + 5. - air - help).min(ROWS_ROOM)
         };
         // The garage's notices, help texts and rows without a place there
         // stand in the lower black bar, as the original's help texts do.
@@ -1383,7 +1395,7 @@ impl Painter<'_, '_> {
                         next.padding = UiRect::ZERO;
                         next.width = if page.lines.is_empty() { percent(84.) } else { u(560. * overlay) };
                     }
-                    next.row_gap = u(if page.metal { GAP_METAL * small } else if compact { 2. } else { 5. * small });
+                    next.row_gap = u(row_gap(page, small));
                     next.margin.bottom = match () {
                         _ if low => px(0.),
                         _ if page.metal => u(UNDER_METAL * small),
@@ -1429,7 +1441,6 @@ impl Painter<'_, '_> {
                     }
                 }
                 What::Question => {
-                    next.margin.top = u(UNDER_HEADING * small);
                     !page.question.is_empty()
                 }
                 What::Tip => {
@@ -1461,7 +1472,6 @@ impl Painter<'_, '_> {
                 }
                 What::AnswerText(_) => true,
                 What::Body => {
-                    next.margin.top = u(if page.title.is_empty() { 0. } else { UNDER_HEADING * small });
                     !page.body.is_empty()
                 }
                 What::Help => {
@@ -1578,6 +1588,9 @@ impl Painter<'_, '_> {
                 }
                 What::Title => {
                     next.height = if heading.is_some() { u(HEADING_BOX * small) } else { Val::Auto };
+                    // The original's pause menu has its own places [M].
+                    let hang = if heading.is_some() { 0. } else { title_hang(&page.title) };
+                    next.margin.bottom = u(if page.metal { 0. } else { (UNDER_TITLE - hang) * small - row_gap(page, small) });
                     !page.title.is_empty()
                 }
                 What::Label(_) => true,
@@ -1617,6 +1630,20 @@ fn has_room(line: &Line) -> bool {
     line.kind != Kind::Header && !line.value.is_empty() || matches!(line.kind, Kind::Choice | Kind::Slider(_))
 }
 
+/// Between the blocks of a page, under each other.
+fn row_gap(page: &Page, small: f32) -> f32 {
+    match () {
+        _ if page.metal => GAP_METAL * small,
+        _ if page.top || page.foot => 2.,
+        _ => 5. * small,
+    }
+}
+
+/// What a flat title's box has below the letters' foot.
+fn title_hang(title: &str) -> f32 {
+    TITLE_HANG * title_size(title)
+}
+
 /// From one row to the next: a long page has lower plates, so that they fit
 /// into `room`.
 fn pitch(rows: usize, room: f32) -> f32 {
@@ -1630,7 +1657,7 @@ fn plates_end(rows: usize, note: f32, small: f32) -> f32 {
     let end = if rows <= 7 {
         PLATES_END[rows.saturating_sub(4)] + note
     } else {
-        357. + (HEADING_BOX + 5. + rows.min(VISIBLE) as f32 * pitch(rows, ROWS_ROOM - note) + note) / 2.
+        357. + (HEADING_BOX + UNDER_TITLE + rows.min(VISIBLE) as f32 * pitch(rows, ROWS_ROOM - note) + note) / 2.
     };
     360. + (end - 360.) * small
 }
@@ -1855,7 +1882,7 @@ pub(crate) mod tests {
         let small = metal_scale(1.25);
         let end = plates_end(5, 0., small);
         assert!((end - 449.3).abs() < 4. && (end - 5. * PLATE_PITCH * small - 296.).abs() < 4., "{end}");
-        let top = |rows: usize| plates_end(rows, 0., 1.) - rows as f32 * pitch(rows, ROWS_ROOM) - HEADING_BOX - 5.;
+        let top = |rows: usize| plates_end(rows, 0., 1.) - rows as f32 * pitch(rows, ROWS_ROOM) - HEADING_BOX - UNDER_TITLE;
         let bars = bar_fit(16. / 9.);
         for (rows, note) in [(12, 0.), (12, NOTE_ROOM), (7, NOTE_ROOM)] {
             let end = plates_end(rows, note, 1.);
@@ -1985,7 +2012,7 @@ pub(crate) mod tests {
         });
         // The last window is a phone, where the prompts are touch buttons.
         let phone = (WINDOWS[WINDOWS.len() - 1], MenuDevice::Touch);
-        let (mut all, mut noted) = (Vec::<String>::new(), 0);
+        let (mut all, mut noted, mut titled) = (Vec::<String>::new(), 0, 0);
         for (size, device) in WINDOWS.map(|size| (size, MenuDevice::Keyboard)).into_iter().chain([phone]) {
             let (mut app, camera) = crate::text_layers::tests::laid_out(size);
             if device == MenuDevice::Touch {
@@ -2033,6 +2060,17 @@ pub(crate) mod tests {
                         all.push(format!("{} at {size}, {device:?}: under the upper bar {:.0}", page.title, text.min.y - below));
                     }
                 }
+                // The owner's rule: a title has the same air under it on every page.
+                let title = rects(app.world(), &mut prompts, |what| what == What::Title);
+                let below = rects(app.world(), &mut prompts, |what| matches!(what, What::Question | What::Body | What::Line(_)));
+                // A question stands in the lower strip, with its title.
+                if let ([title], false) = (title.as_slice(), page.metal || page.popup) {
+                    let small = if page.top || page.foot || page.beside { 1. } else { metal_scale(size.x as f32 / size.y as f32) };
+                    let first = below.iter().map(|r| r.min.y).fold(f32::MAX, f32::min);
+                    let air = (first - title.max.y) * 720. / size.y as f32 / small + title_hang(&page.title);
+                    assert!((air - UNDER_TITLE).abs() < 1.6, "{} at {size}, {device:?}: {air} under the title", page.title);
+                    titled += 1;
+                }
                 // The footnote is there with a mark, under the rows and over
                 // the hints' strip and the help text.
                 let notes = rects(app.world(), &mut prompts, |what| what == What::Footnote);
@@ -2067,6 +2105,7 @@ pub(crate) mod tests {
             }
         }
         assert!(noted > 7 * 60, "{noted} pages with a footnote");
+        assert!(titled > 7 * 60, "{titled} pages with a title over rows");
         // Each kind once, with one example's size and how often it occurs.
         let mut kinds: std::collections::BTreeMap<String, (usize, String)> = default();
         for fault in &all {

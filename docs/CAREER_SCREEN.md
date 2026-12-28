@@ -29,7 +29,7 @@ Since F771 the screen follows the original's GRID World page tree (`states.xml`/
 | the event | (in-event state) | each race and its place, the standings so far, Next race / Abandon event | — (Escape: GRID World) |
 | rewards | the post-event screens (below) | Continue | — (Escape: Continue) |
 | Team name | `keyboard_title_enter` / `edit_team_name_pc_*` (PC keyboard entry) | OK with the typed name | My Team (none while the team is unnamed) |
-| Team Branding | `livery_designer` | Pattern, Primary, Secondary and Tertiary Colour, Number (Left/Right step, Select cycles), Randomise, Confirm | My Team |
+| Team Branding | `livery_designer` | In the garage: Pattern, Colours, Number, each with its ring of pills, Undo, Randomise, Toggle Free View; Back keeps the livery. As text: Pattern, Primary, Secondary and Tertiary Colour, Number (Left/Right step, Select cycles), Randomise, Confirm | My Team |
 | Le Mans | `lemans_select` | Driver Offers (n), Team Entry (n open), Skip Le Mans, GRID World | — |
 | Skip Le Mans? | `confirm_reject_lemans` | Yes (refuse), No | Le Mans |
 | End Of Season | `season_end_info` | Continue (Driver Rankings) | — |
@@ -60,6 +60,8 @@ The standings and sponsor lines are computed before the event is paid (`apply_ev
 ## What the screen shows
 
 - Status (GRID World page; the money, the team and a licence stand on the bar over every page, `career_screen/status_bar.rs`, F1961): money, total reputation and overall rank, the five regional reputations with each region's rank (`Career::rank`), licences out of 7 (`Career::licences`) and the season (`season_number`, `season_state`, counted entries).
+  - Its glyphs [D `fePersistentDatabase.pssg`]: `overlay_info_player`, `overlay_info_rep`, before the team `overlay_info_cash_required`. Letters `swiss_black0`, 23 high; a longer text is squeezed into its box (`clampwidth`: 200 units for money and missing cash, 111.6 for reputation), so the plate never grows beyond 209.
+  - `overlay_pill_highlight`, white with an opacity of 0.13, lies over the upper half of plate and letters: both have two shades (F2027).
 - Open events: `Career::event_open` events that the port can run:
   - every competition format the port has a discipline for (row 182, F1370): single race (1, including head-to-heads, F478, and Le Mans selection events, F507, but not a Le Mans selection head-to-head), demolition (2), drift battle (3), Drift GP (4), drift freestyle (5), pro touge (6) and midnight touge (7). The route must suit the format by the event menu's rule (`event_menu::supported`); see "Career profiles by format" below;
   - at least one `event_vehicle` model the discipline runs (`event_menu::runs_car`: the stock car `stk` in a demolition, else `series::RACEABLE`) whose `cars/<stem>` folder exists. The first one is the player's car, and every one is used for the field;
@@ -362,7 +364,8 @@ Two home-page rows once the team exists: "Team mate: NAME" and "Sponsors: N rece
 - **Remove** (0x522940 → 0x522490, link `empty_slot`): the `s_d_clear_confirm` Yes/No popup (`sponsor_empty_slot_confirm_title` / `_subtitle`, `overlay_on` / `overlay_off`); Yes empties the slot (flag +0x494 from `StateSponsorDesignerUndo` 0x5792F0, acted on by 0x509030 with 0x4E4A80). `Career::clear_sponsor_slot`.
 - **Swap** (0x522970 → 0x522530, link `swap`, then `s_d_swap_view`): pick another slot; the two slots exchange their offers, an empty one included (0x5317E0, two 0x4E6EE0 calls). `Career::swap_sponsor_slots`.
 - **Best-sponsor fill** (`StateApplyBestSponsor`, enter 0x509930): with nothing on the car the best available offer goes in Major. The flow runs it in the first sponsor presentation (`*_first_sponsor_speech` → `apply_first_sponsor`); the port runs it in `apply_event` when an event brings the career's first offers ([I] when the presentation plays). `Career::apply_best_sponsor`.
-- Not ported: the logo variant per slot (root +0x4A4, clamped to the sponsor's `num_logos` by 0x4CB560), the logos on the car (0x4E6DF0 hands each slot to `LiveryEditorPlugin`), the carousel's 3D pills and flip animation (`replace_sponsor`, 0x509550).
+- **In the garage** (`career_screen/designers.rs`, LIVERY_CAROUSEL.md "In the garage") the page is the original's: the slots are a ring of pills, Select lists four offers at a time, button 3 removes, button 4 swaps. The rows above are the text page of devices without the garage. An offer has the mark `sponsor_new` until the list has shown it once (AUTHORED: when the original takes it off is not known; save line `sponsor_seen`).
+- Not ported: the logo variant per slot (root +0x4A4, clamped to the sponsor's `num_logos` by 0x4CB560) with the arrows beside the logo, and the logos on the car (0x4E6DF0 hands each slot to `LiveryEditorPlugin`).
 - Tests: `sponsor_designer_slots_place_swap_and_clear` (grid-tools), `the_sponsor_designer_lists_slots_replacements_remove_and_swap` (grid-app, purchased data).
 
 **Per-race sponsor pay**: after each race of an own-team event, the event page lists each placed sponsor's objective for the player and the team mate, and the money that race earned (`Career::sponsor_pay`, [V 0x66DB80, 0x652010]: `money_reward × 2 in the major slot × (player met + team mate met)`). The money is paid with the event, as Sponsorship Money on the payout page. The no-damage objectives fail when a damage icon of the HUD is lit at the end of the race [D].
@@ -407,4 +410,4 @@ A win also pays the rookie Team Win Bonus of 20,000 (§3.1), because each AI car
 
 ## Not done
 
-- Test offers cannot run unattended: the scripted autopilot exists only in races with opponents. The livery designer's car preview in the garage (the pill carousels are drawn since F816), its Undo, the sponsor designer's 3D carousel, logo variants and logos on the car, the leaderboard speech's audio (the line is chosen and logged), and the original's career look (3D garage backdrop, tiles, car turntable, the bar shutters of the transitions).
+- Test offers cannot run unattended: the scripted autopilot exists only in races with opponents. The sponsors' logo variants and logos on the car, the leaderboard speech's audio (the line is chosen and logged), and the original's career look (3D garage backdrop, tiles, car turntable, the bar shutters of the transitions).

@@ -38,11 +38,11 @@ struct Constants {
     grade_tint: vec4<f32>,
     // x: 1 for a reflection cube with linear light, 0 for one with raw
     // (gamma-space) texels. y: 1 for letters, which see only the corner
-    // of the dirt map. z: letters in the race's scene; how many of the
-    // game's units one unit of the drawn world is, for the scale of dirt and
-    // pattern. w: 1 to
+    // of the dirt map, -1 for letters whose mesh brings each letter's own
+    // place on it. z: how many of the game's units one unit of the drawn
+    // world is, for the scale of dirt and pattern (0: one). w: 1 to
     // blend on display values, as the original does, 2 to do so for each
-    // colour by itself (PER_COLOUR).
+    // colour by itself where the device can (PER_COLOUR).
     letters: vec4<f32>,
     // How the race camera is turned (a quaternion), for the reflection.
     turn: vec4<f32>,
@@ -89,6 +89,17 @@ struct Out {
     @location(5) uv: vec2<f32>,
 }
 
+// Where a vertex lies on the dirt map, before the scale of its node. Most
+// meshes count from their own place. The original's letters all show one point
+// of the map, its corner [M]: docs/PAUSE_MENU.md section 3. Letters in the
+// race's scene count from their own corners, which their mesh brings in the
+// place of texture coordinates.
+fn dirt_place(letters: vec4<f32>, position: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+    let own = select(position, vec3(uv, position.z), letters.y < 0.0);
+    let place = own * select(1.0, letters.z, letters.z > 0.0);
+    return select(place, vec3(0.0), letters.y > 0.0);
+}
+
 @vertex
 fn vertex(v: Vertex) -> Out {
     let model = mesh_functions::get_world_from_local(v.instance_index);
@@ -100,13 +111,7 @@ fn vertex(v: Vertex) -> Out {
         length(vec3(model[0].y, model[1].y, model[2].y)),
         length(vec3(model[0].z, model[1].z, model[2].z)),
     );
-    // The original's letters all show one point of the dirt map, its corner
-    // [M]: docs/PAUSE_MENU.md section 3.
-    // Letters in the scene count from their own corners, which their mesh
-    // brings in the place of texture coordinates.
-    let in_scene = k.letters.z > 0.0;
-    let place = select(v.position, vec3(v.uv, v.position.z) * k.letters.z, in_scene);
-    let scaled = select(rows * place, vec3(0.0), k.letters.y > 0.0);
+    let scaled = rows * dirt_place(k.letters, v.position, v.uv);
     return Out(position_world_to_clip(world.xyz), world.xyz, linear * v.normal, v.normal, scaled, v.bounds, v.uv);
 }
 

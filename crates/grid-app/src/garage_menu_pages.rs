@@ -15,6 +15,8 @@ use crate::{fe3d::{self, Fe3dMaterial}, osd_scene, results_art};
 pub(crate) const SEASON: &str = "end_of_season";
 /// Driver Offers.
 pub(crate) const OFFERS: &str = "driver_offers";
+/// The sign beside the points of reputation, a glyph of its own.
+const REPUTATION_SIGN: &str = "rep_icon_root";
 /// Its boards.
 pub(crate) const BOARDS: [&str; 3] = ["offer_1", "offer_2", "offer_3"];
 /// The offered cars' pictures, named by livery (`..._350_00`), and their file [D].
@@ -137,7 +139,7 @@ struct Label {
 }
 
 /// A node's item: what follows the `=` of its name.
-fn item(name: &str) -> &str {
+pub(super) fn item(name: &str) -> &str {
     name.rsplit_once('=').map_or(name, |(_, item)| item)
 }
 
@@ -239,7 +241,7 @@ struct Piece {
 
 /// Whether a mesh has a back as well as a front: some of its triangles face
 /// against the others. A frame's back wall is larger than its rim.
-fn is_body(mesh: &osd::Mesh) -> bool {
+pub(super) fn is_body(mesh: &osd::Mesh) -> bool {
     let areas: Vec<Vec3> = mesh.indices.as_chunks::<3>().0.iter()
         .map(|corners| {
             let [a, b, c] = corners.map(|i| Vec3::from(mesh.positions[i as usize]));
@@ -316,24 +318,24 @@ pub(crate) struct PageCamera {
 
 /// An animation's event under way.
 #[derive(Clone, Debug)]
-struct Play {
+pub(super) struct Play {
     event: osd::Event,
     from: f32,
     since: f32,
 }
 
 impl Play {
-    fn frame(&self, now: f32) -> f32 {
+    pub(super) fn frame(&self, now: f32) -> f32 {
         self.event.at(self.from, now - self.since).0
     }
 
-    fn done(&self, now: f32) -> bool {
+    pub(super) fn done(&self, now: f32) -> bool {
         now - self.since >= self.event.seconds(self.from)
     }
 }
 
 /// Plays `name` from the frame `play` has reached.
-fn follow(play: &mut Option<Play>, events: &[osd::Event], name: &str, rest: f32, now: f32) {
+pub(super) fn follow(play: &mut Option<Play>, events: &[osd::Event], name: &str, rest: f32, now: f32) {
     let from = play.as_ref().map_or(rest, |p| p.frame(now));
     *play = events.iter().find(|e| e.name == name).map(|event| Play { event: event.clone(), from, since: now });
 }
@@ -475,6 +477,11 @@ pub(super) fn read(
                 };
                 states = animations.iter().find_map(|a| results_art::animation_values(a, &source.id, base));
                 if states.is_some() {
+                    // The sign of the reputation keeps its light ring on the
+                    // chosen board; only the points beside it turn dark [M].
+                    if both[scene].nodes[top].name() == REPUTATION_SIGN {
+                        states = states.map(|[_, other]| [other; 2]);
+                    }
                     break;
                 }
             }
@@ -685,6 +692,13 @@ impl Art {
             count(pane, &|p, _| picture(p)),
         ]);
         (of, self.motions.iter().any(|m| m.camera.is_some()))
+    }
+
+    /// The pieces of the reputation's signs, and those a choice repaints.
+    pub(super) fn signs(&self) -> [usize; 2] {
+        let sign = |p: &&Piece| p.text.is_none() && p.items.iter().any(|item| item == "icon_rp");
+        let repainted = |p: &&Piece| self.values[p.material][1] != self.values[p.material][2];
+        [self.pieces.iter().filter(sign).count(), self.pieces.iter().filter(sign).filter(repainted).count()]
     }
 
     pub(super) fn boards(&self) -> [(usize, usize); 3] {

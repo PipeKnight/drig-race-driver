@@ -205,6 +205,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2028](log/F2028.md) | 2026-12-28 | Sponsors and Team Branding stand in the garage |
+| [F2027](log/F2027.md) | 2026-12-28 | Career pages: the corner's squeezed letters and dark text on gold |
 | [F2026](log/F2026.md) | 2026-12-28 | Row 785: no pipeline compiles after the warm-up |
 | [F2025](log/F2025.md) | 2026-12-29 | The race intro has the original's own picture effect |
 | [F2024](log/F2024.md) | 2026-12-29 | The career pages of the loading screen wear their own light and camera |
@@ -263,8 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1971](log/F1971.md) | 2026-12-27 | The main view's commands are finished in two parts on Linux too |
 | [F1970](log/F1970.md) | 2026-12-27 | The two V8 Supercars race: a series of their own from the player's pack |
 | [F1969](log/F1969.md) | 2026-12-27 | Playable version of 27 December, 209c429ef |
-| [F1968](log/F1968.md) | 2026-12-27 | The water fades into the haze and mirrors the bright sky, as in the original |
-| [F1967](log/F1967.md) | 2026-12-27 | Cars lean as little as in the original |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

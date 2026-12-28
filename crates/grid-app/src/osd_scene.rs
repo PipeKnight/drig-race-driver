@@ -268,16 +268,9 @@ struct Glyph {
 pub(crate) struct Font {
     glyphs: HashMap<char, Glyph>,
     ascender: f32,
-    /// The advance of a space the font lacks.
-    space: f32,
 }
 
 impl Font {
-    pub(crate) fn with_space(mut self, space: f32) -> Self {
-        self.space = space;
-        self
-    }
-
     /// Whether every letter of `text` has a glyph.
     pub(crate) fn covers(&self, text: &str) -> bool {
         text.chars().all(|c| c == ' ' || self.glyphs.contains_key(&c))
@@ -305,7 +298,6 @@ pub(crate) fn font(f: osd::Font) -> Font {
     Font {
         glyphs,
         ascender: f.ascender,
-        space: MISSING,
     }
 }
 
@@ -574,7 +566,6 @@ fn line(font: &Font, text: &str, t: &osd::TextLayout, bounds: &[f32; 6]) -> (Vec
         .enumerate()
         .map(|(i, c)| match font.glyphs.get(c) {
             Some(g) => g.advance + chars.get(i + 1).and_then(|n| g.kerning.get(n)).copied().unwrap_or(0.),
-            None if *c == ' ' => font.space,
             None => MISSING,
         })
         .sum::<f32>()
@@ -630,7 +621,6 @@ fn pens<'a>(
         let glyph = font.glyphs.get(c);
         let advance = match glyph {
             Some(g) => g.advance + chars.get(i + 1).and_then(|n| g.kerning.get(n)).copied().unwrap_or(0.),
-            None if *c == ' ' => font.space,
             None => MISSING,
         };
         let start = pen;
@@ -1599,7 +1589,6 @@ mod tests {
         font(osd::Font {
             ascender: 0.8,
             descender: -0.2,
-            space: 0.,
             glyphs: vec![glyph('0', 0.4, 0.7, 0.5, 0.7), glyph('.', 0.1, 0.1, 0.2, 0.1)],
         })
     }

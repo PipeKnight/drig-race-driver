@@ -74,6 +74,25 @@ pub(crate) fn apply(car: &mut crate::Car, low: &mut [Bank]) {
     println!("livery_borders filled={filled} of={total} ms={:.0}", start.elapsed().as_secs_f64() * 1e3);
 }
 
+/// The coverage of one body picture, for [`filled`].
+pub(crate) fn plan(car: &crate::Car, key: &str) -> Option<Plan> {
+    if crate::dev::var("GRID_LIVERY_BORDERS").is_ok_and(|v| v == "0") {
+        return None;
+    }
+    let size = header(car.textures.get(key)?)?.size;
+    let meshes: Vec<&Mesh> = car.parts.iter()
+        .chain(car.low_lods.iter().flat_map(|l| l.parts.iter().map(|p| &p.1)))
+        .filter(|part| car.bindings.get(&part.material).is_some_and(|k| k == key))
+        .map(|part| &part.mesh)
+        .collect();
+    Some(Plan::new(coverage(&meshes, size)?, size))
+}
+
+/// The livery with its background filled, one outside of [`apply`].
+pub(crate) fn filled(dds: &[u8], plan: &Plan) -> Option<Vec<u8>> {
+    fill(dds, plan, &Light::new())
+}
+
 fn is_body(key: &str) -> bool {
     crate::part_model(key).is_some() && key.ends_with("_main.tga")
 }

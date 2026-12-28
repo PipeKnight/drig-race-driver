@@ -281,7 +281,8 @@ impl Letters {
     ) {
         let mut pulse = fe3d::Pulse::default();
         pulse.advance(elapsed, self.lights.g_rate);
-        let mut constants = self.lights.constants(Some(&self.lock), around.sun(), pulse.value(self.lights.g_swing));
+        let mut constants = self.lights.constants(Some(&self.lock), around.sun(), pulse.value(self.lights.g_swing))
+            .on_letters_in_the_race();
         constants.letters.z = CENTIMETRES;
         let scenery = around.scenery.as_ref().map(|scenery| &scenery.0);
         constants.letters.x = f32::from(u8::from(scenery.is_some()));

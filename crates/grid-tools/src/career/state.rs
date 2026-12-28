@@ -157,6 +157,9 @@ pub struct Career {
     pub previous_totals: SeasonTotals,
     /// Received sponsor offers (`event_sponsor_offer.id`), in arrival order.
     pub sponsor_offers: Vec<i32>,
+    /// Those the Sponsors page has listed: no longer marked as new
+    /// [AUTHORED: when the original takes the mark off is not known].
+    pub sponsors_seen: BTreeSet<i32>,
     pub major_sponsor: Option<i32>,
     pub minor_sponsors: [Option<i32>; MINOR_SLOTS],
     /// Remaining reputation pot per event id (0x65F130 records) [V].
@@ -340,6 +343,7 @@ impl Career {
             season_reputation: 0,
             previous_totals: SeasonTotals::default(),
             sponsor_offers: Vec::new(),
+            sponsors_seen: BTreeSet::new(),
             major_sponsor: None,
             minor_sponsors: [None; MINOR_SLOTS],
             reputation_pots: BTreeMap::new(),

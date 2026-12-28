@@ -158,6 +158,7 @@ mod camera_spring;
 mod fe_graft;
 mod fe_world;
 mod garage_cars;
+mod garage_repaint;
 mod garage_menu;
 mod metal_letters;
 mod garage_sound;
@@ -2687,7 +2688,10 @@ fn scene_app(
         && !app.world().get_resource::<perf_test::PerfTest>().is_some_and(|test| test.active().reflections);
     let car_light = car_reflection_overlay::start_light(app.world(), &root, &route)
         .map_or_else(Default::default, |light| car_baked_shading::Light::new(light.terms()));
-    let sun_tint = car_baked_shading::apply(&mut car, &field, |model| reflection_masks.normal(model), car_light, layer_drawn);
+    let mut sun_tint = car_baked_shading::apply(&mut car, &field, |model| reflection_masks.normal(model), car_light, layer_drawn, garage_car);
+    if let Some(team) = garage_team.as_ref().filter(|_| !mobile::enabled()) {
+        team.repaintable(&mut app, &root, &car, sun_tint.as_mut());
+    }
     if let Some(tint) = sun_tint {
         app.insert_resource(tint);
     }

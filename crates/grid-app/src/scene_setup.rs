@@ -165,6 +165,17 @@ pub(crate) fn setup(
         }
         texture_handles.insert(name.clone(), images.add(image));
     }
+    // The garage paints its cars anew while a livery is designed.
+    if car.track {
+        let bodies: BTreeMap<_, _> = texture_handles.iter()
+            .filter(|(key, _): &(&String, _)| key.ends_with("_main.tga"))
+            .map(|(key, image): (&String, &Handle<Image>)| (key.clone(), image.clone())).collect();
+        commands.queue(move |world: &mut World| {
+            if let Some(mut repaint) = world.get_resource_mut::<garage_repaint::Repaint>() {
+                repaint.bind(&bodies);
+            }
+        });
+    }
     let mut encoded_views = mapped_ornament::Views::default();
     if let Some(bindings) = mesh_light.as_deref_mut()
         && graphics.enhanced() && graphics.track_grade

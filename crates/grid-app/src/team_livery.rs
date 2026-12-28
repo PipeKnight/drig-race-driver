@@ -188,6 +188,39 @@ fn fill_gaps(rgba: &mut [u8], drawn: &[bool], w: usize, h: usize) {
     }
 }
 
+fn pattern(root: &Path, design: &Design) -> Result<Image, Box<dyn Error>> {
+    let bytes = super::read(&root.join("cars/user_liveries/liveries").join(&design.pattern))?;
+    let tree = pssg::read_tree(&bytes)?;
+    texture::read_textures(&tree)?.first().map(decode).ok_or("pattern file without a texture")?
+}
+
+/// What stays the same while a car is painted in one design after another.
+pub(crate) struct Canvas {
+    base: Image,
+    maps: Vec<livery_map::LiveryMap<'static>>,
+}
+
+impl Canvas {
+    pub(crate) fn read(root: &Path, model: &CarModel) -> Result<Self, Box<dyn Error>> {
+        let bytes = super::read(&grid_tools::install::resolve_case(root, &package(model)))?;
+        let tree = pssg::read_tree(&bytes)?;
+        let main = model.texture("main");
+        let base = texture::read_textures(&tree)?.iter().find(|t| t.id == main.as_bytes()).map(decode)
+            .ok_or("livery_user package without the main texture")??;
+        let map_bytes = super::read(&root.join(model.file("_livery.pssg")))?;
+        let maps = livery_map::read(&pssg::read_tree(&map_bytes)?)?.into_iter()
+            .map(|map| livery_map::LiveryMap { id: b"", uv0: map.uv0, uv1: map.uv1, indices: map.indices })
+            .collect();
+        Ok(Self { base, maps })
+    }
+
+    /// The body picture in `design`, without a number.
+    pub(crate) fn paint(&self, root: &Path, design: &Design) -> Result<Vec<u8>, Box<dyn Error>> {
+        let c = composite(&self.base, &pattern(root, design)?, &self.maps, design.colours);
+        Ok(super::car_numbers::opaque_dds(c.rgba, c.width, c.height))
+    }
+}
+
 /// Every texture of `model`'s `livery_user` package, keyed `prefix` + id,
 /// with `<car>_main.tga` replaced by the composite of `design`.
 pub fn load(root: &Path, model: &CarModel, prefix: &str, design: &Design) -> Result<BTreeMap<String, Vec<u8>>, Box<dyn Error>> {
@@ -203,9 +236,7 @@ pub fn load(root: &Path, model: &CarModel, prefix: &str, design: &Design) -> Res
         out.insert(format!("{prefix}{}", String::from_utf8(t.id.to_vec())?), t.validated_dds().0);
     }
     let base = base.ok_or("livery_user package without the main texture")?;
-    let pattern_bytes = super::read(&root.join("cars/user_liveries/liveries").join(&design.pattern))?;
-    let pattern_tree = pssg::read_tree(&pattern_bytes)?;
-    let pattern = texture::read_textures(&pattern_tree)?.first().map(decode).ok_or("pattern file without a texture")??;
+    let pattern = pattern(root, design)?;
     let map_bytes = super::read(&root.join(model.file("_livery.pssg")))?;
     let map_tree = pssg::read_tree(&map_bytes)?;
     let maps = livery_map::read(&map_tree)?;

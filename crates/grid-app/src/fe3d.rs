@@ -34,6 +34,7 @@ use bevy::{
 };
 use grid_formats::osd;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 const SHADER: Handle<Shader> = uuid_handle!("3f1c9a7e-52b4-4d0e-9a61-8e2f4b7c1d95");
 /// The same program for a device that blends each colour by itself. Its
@@ -307,7 +308,7 @@ impl Lights {
             glowdirtpattern: Vec4::new(self.g_variance * pulse + self.g_level, self.dirt, self.pattern, 0.),
             grade: Vec4::ZERO,
             grade_tint: Vec4::ZERO,
-            letters: Vec4::ZERO,
+            letters: 2. * Vec4::W,
             turn: Quat::IDENTITY.into(),
             spot_place,
             spot_toward,
@@ -519,9 +520,13 @@ pub struct Constants {
     pub grade_tint: Vec4,
     /// x: 1 for a reflection cube with linear light (the race's own,
     /// `car_reflections::SceneryEnvironment`), 0 for the raw texels of a file.
-    /// y: 1 for letters, which see only the corner of the dirt map.
+    /// y: 1 for letters, which see only the corner of the dirt map, -1 for
+    /// letters in the race's scene ([`Constants::on_letters_in_the_race`]).
     /// z: how many of the game's units one unit of the drawn world is: the
     /// scales of dirt and pattern are in the game's (0: one).
+    /// w: 2 to blend on display values, as the original does, which never
+    /// encodes on write; 1 to do so with one share for all colours
+    /// ([`Constants::on_a_clear_picture`]).
     pub letters: Vec4,
     /// How the race camera is turned (a quaternion): the pause menu stands in
     /// the race's world before it and mirrors what is there.
@@ -565,11 +570,12 @@ pub fn family(effect: &str) -> Option<u32> {
     }
 }
 
-/// [`family`] with the effects only the career podium has: the other screens
-/// leave their pieces of these out.
-pub fn podium_family(effect: &str) -> Option<u32> {
+/// [`family`] with the effects only the career podium and the sponsor designer
+/// have: the other screens leave their pieces of these out.
+pub fn any_family(effect: &str) -> Option<u32> {
     match effect.trim_end_matches(".fx") {
         // Without a dirt map, which is then blended with nothing.
+        "fe3d_genericG" => Some(GD),
         "fe3d_genericGP" => Some(GPD),
         "fe3d_genericIGM" => Some(IGM),
         "fe3d_genericIGD" => Some(IGD),
@@ -607,7 +613,7 @@ pub(crate) fn one_sided(m: &osd::Material) -> bool {
 
 /// The values of a scene material of a known family.
 pub fn values(m: &osd::Material) -> Option<Values> {
-    let family = podium_family(&m.effect)? as f32;
+    let family = any_family(&m.effect)? as f32;
     let f = |n: &str, d: f32| m.floats(n).and_then(|v| v.first().copied()).unwrap_or(d);
     let colour = m.floats("DiffuseColour").filter(|v| v.len() >= 3).map_or(Vec3::ONE, |v| Vec3::new(v[0], v[1], v[2]));
     let ramp_colour = m.floats("RampColour").filter(|v| v.len() >= 3).map_or(colour, |v| Vec3::new(v[0], v[1], v[2]));
@@ -685,7 +691,7 @@ impl From<&Fe3dMaterial> for Sides {
         Self {
             cull: (material.cull_back_faces || material.solid) && !material.two_sided,
             solid: material.solid,
-            per_colour: material.constants.letters.w > 1. && !adds,
+            per_colour: material.constants.letters.w > 1. && EACH_COLOUR.load(Relaxed) && !adds,
             adds,
         }
     }
@@ -814,17 +820,32 @@ pub fn plugin(app: &mut App) {
     app.add_systems(Startup, blend_per_colour);
 }
 
-/// Materials that blend on display values do so for each colour by itself
-/// where the device can.
-fn blend_per_colour(device: Option<Res<RenderDevice>>, mut materials: ResMut<Assets<Fe3dMaterial>>) {
-    if !device.is_some_and(|device| device.features().contains(WgpuFeatures::DUAL_SOURCE_BLENDING)) {
-        return;
+impl Constants {
+    /// For a screen drawn into a clear picture of its own, which is laid over
+    /// the frame afterwards: the picture's alpha has to carry the share of the
+    /// background that is kept, and there is one for all colours.
+    pub fn on_a_clear_picture(mut self) -> Self {
+        self.letters.w = 1.;
+        self
     }
-    for (_, material) in materials.iter_mut() {
-        if material.constants.letters.w == 1. {
-            material.constants.letters.w = 2.;
-        }
+
+    /// For the letters that stand in the race's scene: dirt counts from each
+    /// letter's own corner (`osd_scene::text_mesh_by_letter`), and they blend
+    /// with the scene's light, whose exposure and grade come after them.
+    pub fn on_letters_in_the_race(mut self) -> Self {
+        self.letters.y = -1.;
+        self.letters.w = 0.;
+        self
     }
+}
+
+/// Whether materials that blend on display values do so for each colour by
+/// itself: where the device can.
+static EACH_COLOUR: AtomicBool = AtomicBool::new(false);
+
+fn blend_per_colour(device: Option<Res<RenderDevice>>) {
+    let can = device.is_some_and(|device| device.features().contains(WgpuFeatures::DUAL_SOURCE_BLENDING));
+    EACH_COLOUR.store(can, Relaxed);
 }
 
 #[cfg(test)]
@@ -882,7 +903,98 @@ mod tests {
         let glowing = Sides::from(&glowing);
         assert!(glowing.adds && !glowing.per_colour && glowing.depth() == (false, CompareFunction::GreaterEqual));
         assert!(!flat.cull && flat.depth() == (false, CompareFunction::Always));
+        // Every screen of the front end blends on display values.
+        let constants = Lights::default().constants(None, None, 0.);
+        assert_eq!((constants.letters.w, constants.on_a_clear_picture().letters.w), (2., 1.));
+        // Only letters in the race bring their own places on the dirt map: any
+        // other mesh would lose its dirt.
+        assert_eq!(constants.letters.y, 0.);
+        assert_eq!(constants.on_letters_in_the_race().letters, Vec4::NEG_Y);
         assert!(Sides::from(&material(true, false)).cull);
+    }
+
+    /// Each kind of page keeps its own way to the dirt map: runs the shader's
+    /// `dirt_place` on the GPU with the marks each of them sets. Before F2027
+    /// the pages in the garage lost their dirt to the letters of the race.
+    #[test]
+    fn every_kind_of_page_keeps_its_own_dirt() {
+        crate::gpu_test_process::in_own_process(check_dirt_places);
+    }
+
+    fn check_dirt_places() {
+        let page = Lights::default().constants(None, None, 0.);
+        let scaled = |mut constants: Constants, z| {
+            constants.letters.z = z;
+            constants
+        };
+        let mut pause = page.on_a_clear_picture();
+        pause.letters.y = 1.;
+        // A vertex at (2, 3, 4) whose texture coordinates are (5, 6).
+        let cases = [
+            ("the results", page.on_a_clear_picture(), [2., 3., 4.]),
+            ("the garage and the podium", scaled(page, 100.), [200., 300., 400.]),
+            ("menu letters in the garage", scaled(page.on_a_clear_picture(), 2.), [4., 6., 8.]),
+            ("menu letters in a race", pause, [0.; 3]),
+            ("letters in the race's scene", scaled(page.on_letters_in_the_race(), 100.), [500., 600., 400.]),
+        ];
+
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = bevy::tasks::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+            println!("no GPU adapter, skipped");
+            return;
+        };
+        let (device, queue) = bevy::tasks::block_on(adapter.request_device(&default())).unwrap();
+        let source = include_str!("fe3d.wgsl");
+        let body = &source[source.find("fn dirt_place(").unwrap()..];
+        let body = &body[..body.find("\n}").unwrap() + 2];
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(format!(
+                "@group(0) @binding(0) var<storage, read_write> rows: array<vec4<f32>>;\n{body}\n\
+                 @compute @workgroup_size(1) fn main(@builtin(global_invocation_id) i: vec3<u32>) {{\n\
+                 rows[i.x] = vec4(dirt_place(rows[i.x], vec3(2.0, 3.0, 4.0), vec2(5.0, 6.0)), 0.0);\n}}"
+            ).into()),
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: None,
+            layout: None,
+            module: &shader,
+            entry_point: Some("main"),
+            compilation_options: default(),
+            cache: None,
+        });
+        let bytes: Vec<u8> = cases.iter().flat_map(|(_, c, _)| c.letters.to_array()).flat_map(f32::to_ne_bytes).collect();
+        let buffer = |usage| device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: bytes.len() as u64,
+            usage,
+            mapped_at_creation: false,
+        });
+        let rows = buffer(wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST);
+        let result = buffer(wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ);
+        queue.write_buffer(&rows, 0, &bytes);
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: rows.as_entire_binding() }],
+        });
+        let mut encoder = device.create_command_encoder(&default());
+        {
+            let mut pass = encoder.begin_compute_pass(&default());
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &group, &[]);
+            pass.dispatch_workgroups(cases.len() as u32, 1, 1);
+        }
+        encoder.copy_buffer_to_buffer(&rows, 0, &result, 0, bytes.len() as u64);
+        queue.submit([encoder.finish()]);
+        let slice = result.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |status| status.unwrap());
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let read = slice.get_mapped_range();
+        let read: Vec<f32> = read.chunks_exact(4).map(|b| f32::from_ne_bytes(b.try_into().unwrap())).collect();
+        for ((name, _, expected), got) in cases.iter().zip(read.chunks_exact(4)) {
+            assert_eq!(&got[..3], expected, "{name}");
+        }
     }
 
     fn blank() -> Fe3dMaterial {
@@ -1055,5 +1167,6 @@ mod tests {
         let got: Vec<_> = names.iter().map(|n| family(n)).collect();
         assert_eq!(got, [Some(GENERIC), Some(GD), Some(GPD), Some(I), Some(GMPD), Some(IGMD)]);
         assert_eq!(family("feov_colour.fx"), None);
+        assert_eq!([family("fe3d_genericG.fx"), any_family("fe3d_genericG.fx")], [None, Some(GD)]);
     }
 }

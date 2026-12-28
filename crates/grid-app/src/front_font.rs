@@ -21,7 +21,7 @@ use std::path::Path;
 
 /// Units per em of the built font.
 const EM: f32 = 2048.;
-/// Advance of a space the font lacks (em, AUTHORED).
+/// Advance of a space should a font lack it (em, AUTHORED).
 const SPACE: f32 = 0.3;
 
 /// A face and the characters it has.
@@ -29,9 +29,20 @@ const SPACE: f32 = 0.3;
 pub struct Face {
     pub font: Handle<Font>,
     chars: BTreeSet<char>,
+    /// Each character's advance and what a following one changes it by (em).
+    advances: BTreeMap<char, (f32, BTreeMap<char, f32>)>,
 }
 
 impl Face {
+    /// The length of a line in em; a character the face lacks counts half.
+    pub fn width(&self, text: &str) -> f32 {
+        let next = text.chars().skip(1).map(Some).chain([None]);
+        text.chars()
+            .zip(next)
+            .map(|(c, next)| self.advances.get(&c).map_or(0.5, |(advance, kerning)| advance + next.and_then(|n| kerning.get(&n)).unwrap_or(&0.)))
+            .sum()
+    }
+
     pub fn covers(&self, text: &str) -> bool {
         text.chars().all(|c| c == '\n' || self.chars.contains(&c))
     }
@@ -75,6 +86,11 @@ pub fn install_plain(app: &mut App, root: &Path) {
 /// keep the default font. With them come the metal letters.
 pub fn install(app: &mut App, root: &Path) {
     crate::metal_letters::install(app, root);
+    install_faces(app, root);
+}
+
+/// The faces alone.
+pub(crate) fn install_faces(app: &mut App, root: &Path) {
     let (title, text) = match (load(root, "microgramma1"), load(root, "swiss_black0")) {
         (Ok(title), Ok(text)) => (title, text),
         (Err(error), _) | (_, Err(error)) => {
@@ -89,9 +105,15 @@ pub fn install(app: &mut App, root: &Path) {
     let mut face = |font: &osd::Font, name: &str| Face {
         font: fonts.add(Font::from_bytes(truetype(font, name))),
         chars: chars(font),
+        advances: advances(font),
     };
     let faces = FrontFonts { title: face(&title, "DRIG title"), text: face(&text, "DRIG text") };
     app.insert_resource(faces);
+}
+
+fn advances(font: &osd::Font) -> BTreeMap<char, (f32, BTreeMap<char, f32>)> {
+    let kerning = |g: &osd::Glyph| g.kerning.iter().filter_map(|&(c, by)| Some((char::from_u32(c)?, by))).collect();
+    font.glyphs.iter().filter_map(|g| Some((char::from_u32(g.code)?, (g.advance, kerning(g))))).collect()
 }
 
 fn chars(font: &osd::Font) -> BTreeSet<char> {
@@ -415,7 +437,7 @@ mod tests {
     fn the_font_registers_and_has_its_metrics() {
         let mut b = ring(66);
         b.kerning.clear();
-        let font = osd::Font { ascender: 0.9, descender: -0.2, space: 0., glyphs: vec![ring(65), b] };
+        let font = osd::Font { ascender: 0.9, descender: -0.2, glyphs: vec![ring(65), b] };
         let bytes = truetype(&font, "Ring");
         let mut app = App::new();
         app.add_plugins((

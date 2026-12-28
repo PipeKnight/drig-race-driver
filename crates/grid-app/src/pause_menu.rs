@@ -273,6 +273,8 @@ pub struct Nav {
     pub back: bool,
     pub button3: bool,
     pub button4: bool,
+    /// The original has no fifth in its menus.
+    pub button6: bool,
 }
 
 /// What the race has to do after a menu step.
@@ -1067,6 +1069,7 @@ pub(crate) fn nav(actions: &Actions, repeat: &mut Repeat, dt: f32) -> Nav {
         back: actions.pressed(MenuBack),
         button3: actions.pressed(MenuButton3),
         button4: actions.pressed(MenuButton4),
+        button6: actions.pressed(MenuButton6),
     }
 }
 

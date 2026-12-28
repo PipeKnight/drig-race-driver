@@ -1572,25 +1572,22 @@ pub(crate) fn event_values(s: &osd::Scene, id: &str, base: fe3d::Values) -> [Opt
 
 /// The same from one animation; `None` when it does not change the material.
 pub(crate) fn animation_values(a: &osd::Animation, id: &str, base: fe3d::Values) -> Option<[fe3d::Values; 2]> {
-    let channels: Vec<(&str, &osd::Channel)> = a
-        .channels
-        .iter()
-        .filter(|c| c.semantic == osd::Semantic::Parameter)
-        .filter_map(|c| c.target.split_once('#').filter(|(m, _)| *m == id).map(|(_, p)| (p, c)))
-        .collect();
     let (on, off) = (a.event("activate")?, a.event("deactivate")?);
-    if channels.is_empty() {
-        return None;
-    }
-    Some([on, off].map(|e| {
-        let frame = e.at(a.default_frame, f32::MAX).0;
-        let mut v = base;
-        for (p, c) in &channels {
+    let at = |e: &osd::Event| values_at(a, id, base, e.at(a.default_frame, f32::MAX).0);
+    Some([at(on)?, at(off)?])
+}
+
+/// The material's values at `frame` of the animation; `None` when it does
+/// not change the material.
+pub(crate) fn values_at(a: &osd::Animation, id: &str, base: fe3d::Values, frame: f32) -> Option<fe3d::Values> {
+    let mut values = None;
+    for c in a.channels.iter().filter(|c| c.semantic == osd::Semantic::Parameter) {
+        if let Some((_, parameter)) = c.target.split_once('#').filter(|(material, _)| *material == id) {
             let x: Vec<f32> = c.components.iter().map(|k| k.sample(frame)).collect();
-            set_parameter(&mut v, p, &x);
+            set_parameter(values.get_or_insert(base), parameter, &x);
         }
-        v
-    }))
+    }
+    values
 }
 
 /// Sets the parameter `name` of `v` (the names [`fe3d::values`] reads).
@@ -2733,7 +2730,7 @@ fn spawn(
     let named: HashMap<String, Handle<Image>> = p.images.into_iter().map(|(k, v)| (k, images.add(v))).collect();
     let texture = |n: &Option<String>| n.as_ref().and_then(|n| named.get(n)).cloned().unwrap_or_else(|| white.clone());
     let lights = p.zones.first().map(|z| z.lights).unwrap_or_default();
-    let constants = lights.constants(None, None, 0.);
+    let constants = lights.constants(None, None, 0.).on_a_clear_picture();
     // Per material: the authored colour (the player's row) and the
     // `deactivate` state colour (the other rows and the fixed items).
     let mut handles_of = |l: &Layout| -> Vec<[Handle<Fe3dMaterial>; 4]> {
@@ -3068,7 +3065,7 @@ fn update(
         live.lights = lights;
     }
     live.pulse.advance(dt, live.lights.g_rate);
-    let constants = live.lights.constants(Some(&live.camera_world), None, live.pulse.value(live.lights.g_swing));
+    let constants = live.lights.constants(Some(&live.camera_world), None, live.pulse.value(live.lights.g_swing)).on_a_clear_picture();
     for h in live.screens.iter().flat_map(|s| &s.materials).flatten().chain(live.badge_materials.values()) {
         if let Some(mut m) = materials.get_mut(h)
             && m.constants != constants

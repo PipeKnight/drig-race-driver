@@ -35,6 +35,7 @@ use grid_tools::career::{
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+mod designers;
 mod options;
 mod panel_sound;
 mod status_bar;
@@ -558,6 +559,20 @@ pub struct OfferRun {
     pub race: (EventRace, String),
 }
 
+/// The place an objective asks for, `3rd`.
+fn objective_place(place: i32, labels: &Labels) -> String {
+    crate::post_race::ordinal(usize::try_from(place).unwrap_or(0), &|key| {
+        let suffix = labels.get(key);
+        match key {
+            _ if suffix != key => suffix.to_owned(),
+            "ordinalsuffix_1l" => "st".to_owned(),
+            "ordinalsuffix_2l" => "nd".to_owned(),
+            "ordinalsuffix_3l" => "rd".to_owned(),
+            _ => "th".to_owned(),
+        }
+    })
+}
+
 /// A driver offer's objective in words (`db_race_offer_*`,
 /// `driver_offer_desc_*` [D], English).
 pub fn objective_text(
@@ -571,15 +586,7 @@ pub fn objective_text(
         let text = labels.get(key);
         if text == key { fallback.to_owned() } else { text.to_owned() }
     };
-    let place = || {
-        let place = usize::try_from(offer.objective_finishing_place).unwrap_or(0);
-        crate::post_race::ordinal(place, &|key| text(key, match key {
-            "ordinalsuffix_1l" => "st",
-            "ordinalsuffix_2l" => "nd",
-            "ordinalsuffix_3l" => "rd",
-            _ => "th",
-        }))
-    };
+    let place = || objective_place(offer.objective_finishing_place, labels);
     match offer.objective {
         O::FinishingPlace => {
             text("db_race_offer_finishing_place", "Finish no lower than [POSITION]").replace("[POSITION]", &place())
@@ -623,7 +630,7 @@ fn sponsor_objective(labels: &Labels, offer: &grid_tools::career::data::SponsorO
             O::Finish => "db_sponsor_offer_finish",
             O::FinishNoDamage => "db_sponsor_offer_finish_no_damage",
         })
-        .replace("[POSITION]", &offer.objective_details.to_string())
+        .replace("[POSITION]", &objective_place(offer.objective_details, labels))
 }
 
 /// The pause menu's Sponsor Objectives rows (0x54CFA0, slot order 0x4CB690)
@@ -2228,6 +2235,9 @@ enum Page {
     SponsorSwap(usize),
     /// Remove's `ScreenYesNo` (`s_d_clear_confirm`) for the slot.
     SponsorClear(usize),
+    /// The `ScreenOK` for the slot when every offer is on the car
+    /// (`s_d_no_offers`).
+    SponsorNone(usize),
     /// View Cars (`view_vehicles`): the team's cars.
     Garage,
     /// One team car (`view_vehicle_buttons`): sell, sell on eBay.
@@ -2274,6 +2284,8 @@ enum Page {
     TeamName(String),
     /// Team Branding (`livery_designer`): the livery being designed.
     Livery(TeamLivery),
+    /// Undo's `ScreenYesNo` (`l_d_undo_confirm`) over the designed livery.
+    LiveryUndo(TeamLivery),
     /// Driver Rankings / Team Rankings (`eos_driver_leaderboard`,
     /// `eos_team_leaderboard`, My Team's leaderboard buttons): the season
     /// leaderboard from row `top`; after End Of Season (`season_end`)
@@ -2418,6 +2430,9 @@ struct Screen {
     /// The team mate search's filters, and where its page is while it is open.
     mate_search: grid_tools::career::team_mates::Search,
     mate_desk: Option<team_mate::Desk>,
+    /// The garage shows Sponsors and Team Branding itself, and where they are.
+    designers: bool,
+    bench: designers::Bench,
     /// The eBay used cars on show (`Ebay::offers` of the shown models).
     used: Vec<grid_tools::career::ebay::UsedCar>,
     /// The 3D garage is there to play its scenes; set by [`Screen::play_scenes`].
@@ -2458,7 +2473,7 @@ impl Page {
     fn popup(&self) -> bool {
         matches!(
             self,
-            Page::ConfirmSkipLeMans | Page::SellConfirm(_) | Page::SponsorClear(_) | Page::MateHire(_) | Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk | Page::ExitAsk
+            Page::LiveryUndo(_) | Page::SponsorNone(_) | Page::ConfirmSkipLeMans | Page::SellConfirm(_) | Page::SponsorClear(_) | Page::MateHire(_) | Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk | Page::ExitAsk
         )
     }
 
@@ -2466,7 +2481,7 @@ impl Page {
     /// (`ScreenYesNo`, `active_default`) [D].
     fn yes_no(&self) -> bool {
         self.saved_event_prompt()
-            || matches!(self, Page::MateHire(_) | Page::SponsorClear(_) | Page::SellConfirm(_) | Page::ConfirmSkipLeMans)
+            || matches!(self, Page::LiveryUndo(_) | Page::MateHire(_) | Page::SponsorClear(_) | Page::SellConfirm(_) | Page::ConfirmSkipLeMans)
     }
 
     /// A No/Yes popup over the main menu (zone 1 or GRID World's home).
@@ -2504,6 +2519,8 @@ impl Screen {
             root,
             mate_search: team_mate::first_search(),
             mate_desk: None,
+            designers: false,
+            bench: designers::Bench::default(),
             used: Vec::new(),
             scenes: false,
             scene: None,
@@ -2614,7 +2631,11 @@ impl Screen {
             Page::Aids(entry) => Page::Options(entry.clone()),
             Page::TeamMate | Page::Sponsors => Page::Team,
             Page::SponsorSlot(_) => Page::Sponsors,
+            Page::SponsorNone(_) => Page::Sponsors,
+            // In the garage both are asked for beside the ring [D].
+            Page::SponsorSwap(_) | Page::SponsorClear(_) if self.designers => Page::Sponsors,
             Page::SponsorSwap(i) | Page::SponsorClear(i) => Page::SponsorSlot(*i),
+            Page::LiveryUndo(l) => Page::Livery(*l),
             Page::Car(_) => Page::Garage,
             Page::Ebay(Some(i)) => Page::Cars(*i),
             Page::Ebay(None) => Page::Garage,
@@ -2705,6 +2726,8 @@ impl Screen {
                 self.text("team_management_current_sponsors_button_title", "Sponsors")
             }
             Page::SponsorClear(_) => self.text("sponsor_empty_slot_confirm_title", "Remove Sponsor"),
+            Page::SponsorNone(_) => self.text("sponsor_no_available_offers_title", "No More Sponsor Offers"),
+            Page::LiveryUndo(_) => self.text("livery_designer_undo_confirm_title", "Are You Sure?"),
             Page::Garage | Page::Car(_) => self.text("career_menu_view_vehicles_button_title", "View Cars"),
             Page::Options(_) | Page::Aids(_) | Page::TestTrack(_) => self.options_title(&self.page),
             Page::Ebay(_) => self.text("buy_on_ebay_button_header", "Buy On eBay"),
@@ -3223,7 +3246,7 @@ impl Screen {
         if !matches!(self.page, Page::TeamMate | Page::MateHire(_)) {
             self.mate_desk = None;
         }
-        if !matches!(self.page, Page::TeamMate | Page::MateHire(_) | Page::Livery(_)) {
+        if !matches!(self.page, Page::TeamMate | Page::MateHire(_) | Page::Livery(_) | Page::LiveryUndo(_)) {
             self.on_way_in = false;
         } else if self.page == Page::TeamMate && self.career.team_mate_due(&self.cat) {
             self.on_way_in = true;
@@ -3250,6 +3273,14 @@ impl Screen {
     /// profile's.
     fn livery_draft(&self) -> Option<TeamLivery> {
         self.career.team_livery.or_else(|| self.cat.start_livery())
+    }
+
+    /// The livery being designed, or the one to be.
+    fn livery_on_show(&self) -> Option<TeamLivery> {
+        match self.page {
+            Page::Livery(l) | Page::LiveryUndo(l) => Some(l),
+            _ => self.livery_draft(),
+        }
     }
 
     /// A Team Branding row: the part's header and its choice.
@@ -3337,6 +3368,8 @@ impl Screen {
             (Page::LeMans, 2) | (Page::ConfirmSkipLeMans, _) => "lemans_confirm_exit_subtitle",
             (Page::SellConfirm(_), _) => "sell_vehicle_confirm_subtitle",
             (Page::SponsorClear(_), _) => "sponsor_empty_slot_confirm_subtitle",
+            (Page::SponsorNone(_), _) => "sponsor_no_available_offers_subtitle",
+            (Page::LiveryUndo(_), _) => "livery_designer_undo_confirm_subtitle",
             (Page::TeamName(_), _) => self.name_key(false),
             _ => return String::new(),
         };
@@ -3602,8 +3635,18 @@ impl Screen {
                 }
             }
             Page::SponsorClear(slot) => {
-                rows.push((self.text("no", "No"), Action::Go(Page::SponsorSlot(*slot))));
+                let no = self.parent().unwrap_or(Page::SponsorSlot(*slot));
+                rows.push((self.text("no", "No"), Action::Go(no)));
                 rows.push((self.text("yes", "Yes"), Action::ClearSponsorSlot(*slot)));
+                return rows;
+            }
+            Page::SponsorNone(_) => {
+                rows.push((self.text("ok", "OK"), Action::Go(Page::Sponsors)));
+                return rows;
+            }
+            Page::LiveryUndo(l) => {
+                rows.push((self.text("no", "No"), Action::Go(Page::Livery(*l))));
+                rows.push((self.text("yes", "Yes"), Action::Go(Page::Livery(self.undone_livery(*l)))));
                 return rows;
             }
             Page::Options(entry) => rows.extend(self.options_rows(entry)),
@@ -4298,6 +4341,8 @@ impl Screen {
                     lines.push(self.text("sponsor_no_available_offers_subtitle", ""));
                 }
             }
+            Page::SponsorNone(_) | Page::LiveryUndo(_) => {}
+            Page::SponsorClear(_) if self.designers => {}
             Page::SponsorSwap(from) | Page::SponsorClear(from) => lines.push(self.slot_row(*from)),
             Page::Garage => {
                 if self.career.cars.is_empty() {
@@ -5639,7 +5684,7 @@ fn options_menu(
     screen.sounds.extend(cues);
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn update(
     mut screen: ResMut<Screen>,
     lookup: Res<Lookup>,
@@ -5656,9 +5701,10 @@ fn update(
     mut garage: Option<ResMut<crate::garage_menu::Menu>>,
     updates: Option<Res<crate::update::Config>>,
     mut options: Option<ResMut<crate::front_end::FrontEnd>>,
-    (mut rankings, mut pages): (
+    (mut rankings, mut pages, mut designer): (
         Option<ResMut<crate::garage_menu::rankings::Rankings>>,
         Option<ResMut<crate::garage_menu::pages::Pages>>,
+        Option<ResMut<crate::garage_menu::designer::Designer>>,
     ),
 ) {
     let mut pointed = pointer.read(Owner::Page);
@@ -5786,6 +5832,31 @@ fn update(
         nav.pause = false;
     } else {
         keys.clear();
+    }
+    screen.tidy_bench();
+    if screen.designing() && !screen.page.popup() {
+        let pressed = designer.as_deref_mut().and_then(|designer| designer.pointed());
+        // The page's parts come in when the camera has arrived.
+        if camera.as_deref().is_some_and(|c| c.moving() || c.zone() != crate::garage_menu::designer::ZONE) {
+            return;
+        }
+        let mut action = screen.design(&nav, designers::Hold::read(&actions), pressed, time.delta_secs());
+        if let Some(target) = auto() {
+            *auto_wait += time.delta_secs();
+            if *auto_wait >= 3. {
+                *auto_wait = 0.;
+                action = Some(auto_action(&screen, target));
+            }
+        }
+        if let Some(action) = action {
+            let pressed = action.clone();
+            act(&mut screen, action, &mut fade, &mut done, &lookup, &labels);
+            let popup = screen.page.popup();
+            sounds(&mut screen.sounds, &nav, Some(&pressed), false, false, popup, sink.as_deref());
+        } else {
+            crate::hud_sound::drain(&mut screen.sounds, sink.as_deref());
+        }
+        return;
     }
     let garage_words = garage.is_some() && screen.garage_words();
     let main_menu = nav.back || nav.pause
@@ -6043,6 +6114,7 @@ fn act(
             // Back from an offer, its board is the chosen one; back from the
             // question before a hire, its driver.
             let offer = match (&screen.page, &page) {
+                (Page::SponsorSlot(slot) | Page::SponsorClear(slot) | Page::SponsorSwap(slot) | Page::SponsorNone(slot), Page::Sponsors) => Some(*slot),
                 (Page::MateHire(driver), Page::TeamMate) => Some(screen.result_place(*driver)),
                 (Page::OfferDetails(i), Page::DriverOffers) => Some(*i),
                 (Page::DriverOffers, Page::OfferDetails(_)) => {
@@ -6058,7 +6130,7 @@ fn act(
                         screen.actions().iter().position(|(_, a)| Some(a) == aids.as_ref()).unwrap_or(0)
                     }
                     Page::Options(_) => screen.actions().len() - 1,
-                    Page::DriverOffers | Page::TeamMate => offer.unwrap_or(0),
+                    Page::DriverOffers | Page::TeamMate | Page::Sponsors => offer.unwrap_or(0),
                     _ => usize::from(screen.page.yes_no()),
                 };
             }
@@ -6187,6 +6259,7 @@ fn act(
         Action::PlaceSponsor(slot, offer) => {
             let s = &mut *screen;
             s.career.place_in_slot(offer, slot).and_then(|()| s.save()).map(|()| {
+                s.bench.flips += 1;
                 s.page = Page::Sponsors;
                 s.cursor = slot;
                 false
@@ -6196,6 +6269,7 @@ fn act(
             let s = &mut *screen;
             s.career.swap_sponsor_slots(from, to);
             s.save().map(|()| {
+                s.bench.flips += u32::from(from != to);
                 s.page = Page::Sponsors;
                 s.cursor = to;
                 false
@@ -6205,6 +6279,7 @@ fn act(
             let s = &mut *screen;
             s.career.clear_sponsor_slot(slot);
             s.save().map(|()| {
+                s.bench.flips += 1;
                 s.page = Page::Sponsors;
                 s.cursor = slot;
                 false
@@ -6350,6 +6425,7 @@ fn page_name(page: &Page) -> String {
         Page::Rewards(pages, at) => format!("rewards:{at}/{}", pages.len()),
         Page::TeamName(_) => "team_name".into(),
         Page::Livery(_) => "livery".into(),
+        Page::LiveryUndo(_) => "livery_undo".into(),
         Page::SeasonEnd => "season_end".into(),
         Page::Rankings { board, top, .. } => format!("rankings:{}:{top}", format!("{board:?}").to_lowercase()),
         Page::RankHire(top) => format!("rank_hire:{top}"),
@@ -6545,7 +6621,7 @@ fn livery_carousel(
     mut shown: ResMut<crate::livery_carousel::Shown>,
 ) {
     let view = match &screen.page {
-        Page::Livery(l) if !crate::settings::diagnostics().livery_carousel_off && !screen.behind_scene(camera.as_deref()) => Some(
+        Page::Livery(l) if !screen.designing() && !crate::settings::diagnostics().livery_carousel_off && !screen.behind_scene(camera.as_deref()) => Some(
             screen
                 .actions()
                 .get(screen.cursor)
@@ -6565,12 +6641,17 @@ fn livery_carousel(
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn present_garage(
-    screen: Res<Screen>,
+    mut screen: ResMut<Screen>,
     camera: Option<ResMut<crate::garage_world::GarageCamera>>,
     menu: Option<ResMut<crate::garage_menu::Menu>>,
     rankings: Option<ResMut<crate::garage_menu::rankings::Rankings>>,
     pages: Option<ResMut<crate::garage_menu::pages::Pages>>,
+    (designer, repaint): (
+        Option<ResMut<crate::garage_menu::designer::Designer>>,
+        Option<ResMut<crate::garage_repaint::Repaint>>,
+    ),
     options: Option<Res<crate::front_end::FrontEnd>>,
+    mut painted: Local<Option<TeamLivery>>,
     mut turned: Local<(u8, bool)>,
     mut zoomed: Local<bool>,
 ) {
@@ -6578,6 +6659,28 @@ fn present_garage(
     // A move to another zone leaves the pages' camera by itself.
     // So does a scene: it has its own camera and ends at the zone's.
     let scene = screen.behind_scene(Some(&camera));
+    let screen = &mut *screen;
+    // The parked cars wear the livery on the bench, else the team's.
+    if let (Some(mut repaint), Some(livery)) = (repaint, screen.livery_on_show())
+        && *painted != Some(livery)
+    {
+        *painted = Some(livery);
+        match crate::garage_cars::Team::wear(&screen.cat.livery_choices, livery) {
+            Ok(wear) => repaint.want(wear),
+            Err(error) => warn!("career: {error}"),
+        }
+    }
+    if let Some(mut designer) = designer {
+        use crate::garage_menu::designer::ZONE;
+        let to = if screen.page.designer() { ZONE } else { 2 };
+        if matches!(camera.zone(), 2 | ZONE) && !scene && camera.zone() != to {
+            // A garage without the way there keeps the text pages.
+            screen.designers = camera.enter_zone(to, false) || to == 2 && screen.designers;
+        }
+        let view = screen.designer_view().filter(|_| camera.zone() == ZONE && !camera.moving() && !scene);
+        camera.orbit = screen.orbit().filter(|_| view.is_some()).and_then(|(glyph, turn)| designer.turned(glyph, turn));
+        designer.show(view);
+    }
     if scene || turned.0 != camera.zone() {
         *turned = (camera.zone(), false);
         *zoomed = false;
@@ -6631,14 +6734,15 @@ fn present(
     let options = camera.as_ref().is_some_and(|c| c.zone() == OPTIONS_ZONE);
     let table = rankings.is_some() && !main && !options && matches!(screen.page, Page::Rankings { .. });
     let glyphs = pages.is_some() && !main && !options && !screen.page.popup() && screen.glyph_page().is_some();
-    let words = table || glyphs || camera.is_some() && menu.is_some_and(|m| m.visible) && !screen.page.saved_event_prompt();
+    let designing = screen.designing() && !screen.page.popup();
+    let words = table || glyphs || designing || camera.is_some() && menu.is_some_and(|m| m.visible) && !screen.page.saved_event_prompt();
     let device = actions.map(|a| a.menu_device()).unwrap_or_default();
     // Under the garage's words: the button hints, and in the main menu what a
     // choice answered, or a found update, which is installed from Race Day
     // (its update row).
     let foot = || {
         let update = || crate::update::row().map(|row| format!("Race Day: {row}"));
-        let note = Some(screen.message.clone()).filter(|m| !m.is_empty()).or_else(|| update().filter(|_| main)).filter(|_| main || options || table || screen.page == Page::TeamMate);
+        let note = Some(screen.message.clone()).filter(|m| !m.is_empty()).or_else(|| update().filter(|_| main)).filter(|_| main || options || table || designing || screen.page == Page::TeamMate);
         let mut prompts = vec![Prompt::new(Key::Select, screen.text("default_buttontext_select", "Select"))];
         if !main {
             let (key, fallback) = match screen.page {
@@ -6652,6 +6756,9 @@ fn present(
         }
         if matches!(screen.page, Page::OfferDetails(_)) {
             prompts[0].text = screen.text("enter_event_text", "Enter");
+        } else if designing {
+            let there = camera.as_ref().is_some_and(|c| c.zone() == crate::garage_menu::designer::ZONE && !c.moving());
+            prompts = if there { screen.design_prompts() } else { Vec::new() };
         } else if glyphs && screen.page == Page::TeamMate {
             prompts = screen.mate_prompts();
         } else if glyphs && screen.page != Page::DriverOffers {
@@ -7817,6 +7924,81 @@ speech_wrecked_races = 0
         s.page = Page::SponsorSwap(0);
         let to: Vec<Action> = s.actions().into_iter().map(|r| r.1).filter(|a| matches!(a, Action::SwapSponsors(..))).collect();
         assert_eq!(to, (1..SPONSOR_SLOTS).map(|t| Action::SwapSponsors(0, t)).collect::<Vec<_>>());
+    }
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn the_garage_shows_both_designers_as_the_original() {
+        use crate::garage_menu::designer::{BRANDING, Content, Pressed, SPONSORS};
+        let (cat, _, root) = catalogue();
+        let mut career = new_career(&cat);
+        career.sponsor_offers = vec![64, 65, 5, 71, 72, 73];
+        let dir = std::env::temp_dir().join(format!("grid-career-designers-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = Screen::new(cat, career, dir.clone(), Labels::default(), root);
+        let hold = designers::Hold::default();
+        let press = |s: &mut Screen, nav: Nav, pressed| s.design(&nav, hold, pressed, 0.02);
+        let (right, down) = (Nav { right: true, ..default() }, Nav { down: true, ..default() });
+        let (select, back) = (Nav { select: true, ..default() }, Nav { back: true, ..default() });
+        s.page = Page::Sponsors;
+        assert!(s.designer_view().is_none(), "no garage, no glyph");
+        s.designers = true;
+        let view = s.designer_view().unwrap();
+        assert_eq!((view.glyph, view.ring.as_ref().unwrap().items.len()), (SPONSORS, 8));
+        assert!(!view.hidden.iter().any(|part| part.ends_with("x2")), "the major one pays double");
+        // A step along the ring, then the list of four of the six offers.
+        assert_eq!(press(&mut s, right, None), None);
+        assert_eq!(s.cursor, 1);
+        assert!(s.designer_view().unwrap().hidden.iter().any(|part| part.ends_with("x2")));
+        assert_eq!(press(&mut s, select, None), Some(Action::Go(Page::SponsorSlot(1))));
+        (s.page, s.cursor) = (Page::SponsorSlot(1), 0);
+        let new = |s: &Screen| s.designer_view().unwrap().contents.keys().filter(|key| key.ends_with("new_icon")).count();
+        assert_eq!((new(&s), s.designer_view().unwrap().ring), (4, None));
+        for _ in 0..7 {
+            press(&mut s, down, None);
+        }
+        assert_eq!((s.cursor, s.designer_view().unwrap().chosen), (5, vec!["main/menu/available/3".to_owned()]));
+        let offers = s.career.available_sponsors(&s.cat);
+        assert_eq!(press(&mut s, Nav::default(), Some(Pressed::Choice(3))), Some(Action::PlaceSponsor(1, offers[5])));
+        assert_eq!(new(&s), 0, "the list has shown them");
+        s.career.place_in_slot(offers[5], 1).unwrap();
+        // Remove and Swap stand beside the ring.
+        (s.page, s.cursor) = (Page::Sponsors, 1);
+        assert_eq!(press(&mut s, Nav { button3: true, ..default() }, None), Some(Action::Go(Page::SponsorClear(1))));
+        assert_eq!(press(&mut s, Nav { button4: true, ..default() }, None), Some(Action::Go(Page::SponsorSwap(1))));
+        s.page = Page::SponsorClear(1);
+        assert_eq!(s.parent(), Some(Page::Sponsors));
+        s.page = Page::SponsorSwap(1);
+        press(&mut s, right, None);
+        assert_eq!(s.designer_view().unwrap().ring.unwrap().marked, Some(1));
+        assert_eq!(press(&mut s, select, None), Some(Action::SwapSponsors(1, 2)));
+        // Team Branding: Colours, Base, one pill on; Back twice, and out.
+        s.page = Page::Home;
+        s.tidy_bench();
+        let first = s.livery_draft().unwrap();
+        s.page = Page::Livery(first);
+        s.tidy_bench();
+        assert_eq!(s.designer_view().unwrap().glyph, BRANDING);
+        press(&mut s, down, None);
+        press(&mut s, select, None);
+        assert!(s.designer_view().unwrap().shown.contains(&("main/liv_titles/4_c_button", "menu_in")));
+        press(&mut s, select, None);
+        let ring = s.designer_view().unwrap().ring.unwrap();
+        assert!(ring.pills == "colour_pills" && matches!(ring.items[0], Content::Colour(_)), "{ring:?}");
+        press(&mut s, Nav { left: ring.index > 0, right: ring.index == 0, ..default() }, None);
+        let Page::Livery(now) = s.page else { panic!("the page stays") };
+        assert!(now.colours[0] != first.colours[0] && now.colours[1..] == first.colours[1..]);
+        assert_eq!(press(&mut s, Nav { button3: true, ..default() }, None), Some(Action::Go(Page::LiveryUndo(now))));
+        s.page = Page::LiveryUndo(now);
+        assert_eq!(s.actions()[1].1, Action::Go(Page::Livery(first)), "Undo brings the first livery back");
+        s.page = Page::Livery(now);
+        assert_eq!([press(&mut s, back, None), press(&mut s, back, None)], [None, None]);
+        // In the free view there is only the car, and Back ends it.
+        press(&mut s, Nav { button6: true, ..default() }, None);
+        assert!(s.designer_view().unwrap().shown.is_empty() && s.design_prompts().len() == 1);
+        assert_eq!(press(&mut s, back, None), None);
+        assert_eq!(press(&mut s, back, None), Some(Action::PaintTeam(now)), "the way out keeps the livery");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// The season pages on the purchased data: a seeded season lands on

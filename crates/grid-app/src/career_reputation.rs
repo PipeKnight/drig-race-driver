@@ -434,7 +434,7 @@ fn prepare(root: &Path, assets: &WorldAssets<'_>, database: &pssg::Tree<'_>, lab
         .iter()
         .filter_map(|p| {
             let node = &scene.nodes[p.mesh.1];
-            let family = fe3d::podium_family(&art.materials[&p.material].effect)?;
+            let family = fe3d::any_family(&art.materials[&p.material].effect)?;
             Some((p.joint, (content.counts(&rig.joints, p.joint)?, node.text.clone()?, node.bounds, family)))
         })
         .collect();

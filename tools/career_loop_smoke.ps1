@@ -117,7 +117,7 @@ $seasonSteps = @(
     @('team named', 'drive_career version=1 event=team_named name="My Team"'),
     @('team branding page', 'drive_career version=1 event=page page=livery'),
     @('new car scene', 'drive_career version=1 event=garage_scene scene=new_car'),
-    @('carousel shown', 'livery_carousel version=1 event=shown kind=pattern '),
+    @('parked car repainted', 'garage_repaint design='),
     @('livery kept', 'drive_career version=1 event=team_livery '),
     @('le mans choice', 'drive_career version=1 event=page page=lemans'),
     @('skip confirm', 'drive_career version=1 event=page page=confirm_skip_lemans'),

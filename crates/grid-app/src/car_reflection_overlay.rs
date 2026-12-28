@@ -1264,6 +1264,7 @@ pub fn install(
     )?;
     app.add_plugins(MaterialPlugin::<Overlay>::default())
         .init_resource::<Reflective>()
+        .init_resource::<OverlayCache>()
         .add_systems(
             PostUpdate,
             (
@@ -1447,10 +1448,17 @@ impl Environment {
     }
 }
 
-#[derive(Default)]
-struct OverlayCache {
+#[derive(Default, Resource)]
+pub(crate) struct OverlayCache {
     materials: HashMap<(AssetId<StandardMaterial>, bool), Handle<Overlay>>,
     encoded: HashMap<(AssetId<Image>, DiffuseSampler), Option<Handle<Image>>>,
+}
+
+impl OverlayCache {
+    /// The copies of a picture whose texels are read encoded.
+    pub(crate) fn of(&self, image: AssetId<Image>) -> impl Iterator<Item = AssetId<Image>> + '_ {
+        self.encoded.iter().filter(move |((of, _), _)| *of == image).filter_map(|(_, copy)| Some(copy.as_ref()?.id()))
+    }
 }
 
 fn encoded_diffuse(
@@ -1554,7 +1562,7 @@ fn follow(
     mut standard: ResMut<Assets<StandardMaterial>>,
     mut overlays: ResMut<Assets<Overlay>>,
     mut images: ResMut<Assets<Image>>,
-    mut cache: Local<OverlayCache>,
+    mut cache: ResMut<OverlayCache>,
 ) {
     // A part whose layers were removed (car_batch drawing it on its own
     // again) is back on the default layer: a removal is not a change, and
@@ -1843,6 +1851,7 @@ mod tests {
             .init_resource::<Assets<Image>>()
             .init_resource::<Assets<Overlay>>()
             .init_resource::<Reflective>()
+            .init_resource::<OverlayCache>()
             .add_systems(Update, follow);
         let cube = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
         app.insert_resource(Environment::working(cube));
@@ -2051,6 +2060,7 @@ mod tests {
             .init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<Overlay>>()
             .init_resource::<Reflective>()
+            .init_resource::<OverlayCache>()
             .add_systems(Update, follow);
         let cube = app
             .world_mut()
@@ -2254,6 +2264,7 @@ mod tests {
             .insert_resource(crate::lamp_materials::Prepared(None));
         app.add_systems(PostStartup, crate::lamp_materials::attach)
             .add_systems(Update, runtime::project)
+            .init_resource::<OverlayCache>()
             .add_systems(PostUpdate, follow);
         app.update();
         let current = |app: &App| {

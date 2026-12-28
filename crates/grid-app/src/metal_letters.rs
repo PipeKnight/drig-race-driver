@@ -49,9 +49,6 @@ const CAPITALS: f32 = 0.67;
 /// camera (`camera1`) but not its lens: that stays the paused view's, 52
 /// degrees for `chase_close` (`cars/*/cameras.xml`).
 const FOV_DEGREES: f32 = 52.;
-/// The gap between two words, in em; the fonts have no space. [M] 0.26 and
-/// 0.29 in the original's pause menu at 2560x1440.
-const SPACE: f32 = 0.28;
 /// The glyphs whose nodes give the two styles.
 const HEADING: &str = "in_game_5_button_root";
 const ENTRY: &str = "in_game_button_root";
@@ -148,7 +145,7 @@ fn prepare(root: &Path) -> Result<Prepared, String> {
     let font = |name: &str| -> Result<osd_scene::Font, String> {
         let bytes = read(&format!("frontend/fonts/{name}.PSSG")).or_else(|_| read(&format!("frontend/fonts/{name}.pssg")))?;
         let tree = pssg::read_tree(&bytes).map_err(|e| format!("{name}: {e}"))?;
-        Ok(osd_scene::font(osd::read_font(&tree).map_err(|e| format!("{name}: {e}"))?).with_space(SPACE))
+        Ok(osd_scene::font(osd::read_font(&tree).map_err(|e| format!("{name}: {e}"))?))
     };
     let fonts = [font(&words[0].layout.font)?, font(&words[1].layout.font)?];
     let bundle_bytes = read(BUNDLE)?;
@@ -298,7 +295,7 @@ fn spawn(
             pattern: white.clone(),
             diffuse: white.clone(),
             values: fe3d::values(m).expect("known front-end family"),
-            constants: p.lights.constants(None, None, 0.),
+            constants: p.lights.constants(None, None, 0.).on_a_clear_picture(),
         }
     });
     let image = images.add(Image::new_target_texture(16, 16, TextureFormat::Rgba8UnormSrgb, None));
@@ -486,7 +483,7 @@ fn draw(
     let air = air.as_ref().zip(garage.as_ref()).filter(|_| graded.is_none());
     let lights = air.and_then(|(air, garage)| air.lights.get(&garage.zone())).copied().unwrap_or(letters.lights);
     let room = air.and_then(|_| viewer.iter().next()).map(|v| Mat4::from_quat(v.2.rotation().inverse()));
-    let mut constants = lights.constants(room.as_ref(), None, 0.);
+    let mut constants = lights.constants(room.as_ref(), None, 0.).on_a_clear_picture();
     // The pulse is seen in glowing letters only (`fe3d.wgsl`, GlowAmount).
     let pulse = lights.constants(None, None, letters.pulse.value(letters.lights.g_swing)).glowdirtpattern;
     constants.letters.y = 1.;

@@ -196,8 +196,8 @@ position), `zone_03`, `zone_04`, `tree_cam`. Anchors for the FE panels that appe
     display value [M: 12.4 of 98 above, 4.4 of 29 below]. The port blends light, so
     `transition::STRIP_COLOUR` is fitted to both.
   - A space has an advance in the fonts' `NEGLYPHMETRICS` (code 32: 0.245 em in `microgramma*`,
-    0.263 in `swiss_black*`) but no shape [D]. `osd::Font::space` carries it; the letters of this
-    screen use it, so a line fitted to its box has the original's size (2.5 % larger than before).
+    0.263 in `swiss_black*`) but no shape [D]. `osd::read_font` keeps it as a glyph without a shape, for
+    every screen, so a line fitted to its box has the original's size (2.5 % larger than before).
   - Port: `fe_world.wgsl`, `fe_spot.wgsl`, `fe3d::Spot`, `fe_world::lights`,
     `loading_screen::install_picture`, `track_grade/depth_blur.rs`. Phones keep their
     multisampling and go without the depth blur. Not ported: the true shadow

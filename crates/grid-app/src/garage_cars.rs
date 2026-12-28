@@ -18,6 +18,23 @@ pub(crate) struct Team {
 }
 
 impl Team {
+    /// What both cars wear in a team livery.
+    pub(crate) fn wear(
+        choices: &grid_tools::career::LiveryChoices,
+        livery: grid_tools::career::TeamLivery,
+    ) -> Result<crate::garage_repaint::Wear, Box<dyn std::error::Error>> {
+        let design = team_livery::Design::from_choice(choices, livery).ok_or("the team livery is not in the database")?;
+        Ok((design, numbers(&choices.numbers, livery.number)?))
+    }
+
+    /// Lets the parked cars be painted anew. Call it after the last step of
+    /// their pictures.
+    pub(crate) fn repaintable(&self, app: &mut App, root: &Path, car: &Car, shading: Option<&mut car_baked_shading::SunTint>) {
+        let keys = [0, MATE].map(|m| format!("{}{}", model_prefix(m), self.car.texture("main"))).to_vec();
+        let shading = shading.map(car_baked_shading::SunTint::take_bodies).unwrap_or_default();
+        crate::garage_repaint::install(app, root, &self.car, (self.design.clone(), self.numbers), keys, car, shading);
+    }
+
     /// The newest car of `career` in the team's livery. Before the player has
     /// a team: the career's first car (`career_global_settings`) in the livery
     /// of a new profile.
@@ -31,12 +48,8 @@ impl Team {
             .and_then(|career| career.team_livery)
             .or_else(|| catalogue.start_livery())
             .ok_or("no livery for the team")?;
-        let choices = &catalogue.livery_choices;
-        Ok(Self {
-            car: CarModel::new(&vehicle.stem)?,
-            design: team_livery::Design::from_choice(choices, livery).ok_or("the team livery is not in the database")?,
-            numbers: numbers(&choices.numbers, livery.number)?,
-        })
+        let (design, numbers) = Self::wear(&catalogue.livery_choices, livery)?;
+        Ok(Self { car: CarModel::new(&vehicle.stem)?, design, numbers })
     }
 
     /// Paints the player's car, already in `car`, in the team's livery.

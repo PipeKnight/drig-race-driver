@@ -224,7 +224,7 @@ The heading and the entries are the original's own art (`metal_letters.rs`), on 
   C, I, J, O, R, S and U (and G in `microgramma2`) follow the front, in the other letters the front
   is last. Without the depth test only the first group is drawn wrong.
 - [M] Measured in the original at 2560x1440: a node's height is the letters' em, its tracking (0.1)
-  a length in the node's units, and a gap between words is 0.28 em (the fonts have no space).
+  a length in the node's units, and a gap between words is the font's own space, 0.245 em (0.263 in the `swiss_black` faces); it has metrics without a node (corrected in F2027, was 0.28 [M]).
 - [D] The camera: 0x597430 plays the clip named after the paused view (`%s_back`, below 14:9
   `%s_back_43`), and 0x4EDA90 takes the place of the menu's `camera1` but the lens of the race camera
   (the node's own 42.65 degrees only with the flags +0x6D or +0x79). For `chase_close`, the view a

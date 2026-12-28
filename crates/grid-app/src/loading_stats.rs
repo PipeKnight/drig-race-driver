@@ -542,8 +542,7 @@ pub fn install(
         let bytes = read(&path)?;
         let tree = pssg::read_tree(&bytes).map_err(|e| format!("{path}: {e}"))?;
         let font = osd::read_font(&tree).map_err(|e| format!("{path}: {e}"))?;
-        let space = font.space;
-        by_name.insert(l.layout.font.clone(), osd_scene::font(font).with_space(space));
+        by_name.insert(l.layout.font.clone(), osd_scene::font(font));
     }
     let fonts = lines.iter().map(|l| by_name[&l.layout.font].clone()).collect();
     let stats = Stats::read(crate::settings::data_dir(), root, imperial);

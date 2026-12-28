@@ -101,6 +101,9 @@ pub fn write(c: &Career) -> Result<String, Error> {
     for o in &c.sponsor_offers {
         put(format!("sponsor_offer {o}"));
     }
+    for o in &c.sponsors_seen {
+        put(format!("sponsor_seen {o}"));
+    }
     if let Some(o) = c.major_sponsor {
         put(format!("major_sponsor {o}"));
     }
@@ -325,6 +328,9 @@ pub fn read(text: &str) -> Result<Career, Error> {
                 }
             }
             "sponsor_offer" => c.sponsor_offers.push(num(f.next(), key)?),
+            "sponsor_seen" => {
+                c.sponsors_seen.insert(num(f.next(), key)?);
+            }
             "major_sponsor" => c.major_sponsor = Some(num(f.next(), key)?),
             "minor_sponsor" => {
                 let slot: usize = num(f.next(), key)?;
