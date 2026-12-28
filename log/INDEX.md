@@ -1872,6 +1872,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G522](G0522.md) | 2026-12-28 | Measure WindowServer query cost across Metal presentation modes |
 | [G521](G0521.md) | 2026-12-27 | Diagnose periodic macOS display stalls during Metal races |
 | [G520](G0520.md) | 2026-12-26 | Break repeated long and short Metal display intervals on macOS |
 | [G519](G0519.md) | 2026-12-26 | Reduce Metal submissions and stage the first rough sky mip |

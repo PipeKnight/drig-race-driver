@@ -124,11 +124,11 @@ Open the image and drag `DRIG.app` to Applications
 or another local folder, then double-click it. This is a private build containing
 proprietary game resources: do not upload the image or application to GitHub.
 
-If the picture freezes briefly every five seconds, try quitting Steam completely
-when it is safe to do so and repeat the same race. On one M4 Mac running macOS 15.7.7,
-periodic window queries from the idle Steam client coincided with stalls even in
-a simple Metal test. Quitting the client stopped that pattern. Other sources of
-slow frames can remain.
+Steam can stay open while you play. If the picture pauses every five seconds,
+note whether it happens again in the same race after your next normal login,
+with the same apps running. On one Mac with thousands of off-screen windows,
+background window queries delayed even a simple Metal test. See the
+[display measurements](../log/G0522.md). The game does not monitor Steam.
 
 Settings, saves and caches go in `DRIG-data` next to the app, or in
 `~/Library/Application Support/GRID Reassembly/` when the adjacent folder is
