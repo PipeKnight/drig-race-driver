@@ -1880,6 +1880,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G525](G0525.md) | 2026-12-28 | Keep only the garage timing counters that Watch uses |
 | [G524](G0524.md) | 2026-12-28 | Recover Metal timing after the compositor releases the window |
 | [G523](G0523.md) | 2026-12-28 | Avoid redundant MetalFX display copies on Apple Silicon |
 | [G522](G0522.md) | 2026-12-28 | Measure WindowServer query cost across Metal presentation modes |
