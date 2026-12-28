@@ -2566,11 +2566,16 @@ counter, or F9).
 
 Main world (the app thread, means per frame over the window):
 
-- `main_ms`: `First` to `Last` of the main schedule, the whole update.
+- `main_ms`: from `First` to the marker in `Last`, before the frame limiter sleeps.
 - `fixed_ms`: the fixed-step loop inside it (simulation ticks).
 - `fixed_max_ms`: the slowest single fixed tick of the window (F851, "Worst fixed tick").
-- `outside_ms`: the rest of the frame: waiting for the render thread, extract, window events.
+- `outside_ms` includes the pacing sleep, waiting for the render thread, extract and window events.
   `main_ms + outside_ms` equals `avg_ms`.
+- `pace_sleep_ms` is the part of `outside_ms` spent sleeping in the frame limiter, including
+  wake-up delay. Older builds could include this sleep in either `main_ms` or `outside_ms` depending
+  on schedule order. Compare their sum across builds.
+- `pace_oversleep_ms` is the part of `pace_sleep_ms` beyond the requested sleep duration.
+  It includes timer and scheduling delays. Do not add these nested fields to the frame time.
 - `extract_ms`: the extract step (runs on the main thread while the render world waits).
 
 Render world (the render thread, means per render frame, they sum to `render_ms`):
@@ -6201,6 +6206,7 @@ as long as the usual frame before it prints one line
 | `main`, `main_cpu` | main schedule wall time and the main thread's CPU time in it (its first and last probes are pinned to the main thread) |
 | `fixed`, `ticks`, `outside` | fixed update wall time and tick count; time outside the main schedule |
 | `extract` | the last extract |
+| `pace_sleep`, `pace_oversleep` | limiter sleep within `outside` and the part of that sleep beyond the request, both in ms |
 | `r_ms`, `r_cpu`, `rstages` | the slowest render frame since the previous main frame, the CPU time of the thread that ran its start probe (`-` when the end probe ran on another pool thread) and its worst stage |
 | `cpu_load`, `faults`, `major` | process CPU over the frame's wall time, page faults, hard (disk) faults (Unix) |
 | `ivcsw`, `vcsw` | involuntary (preempted) and voluntary (waited) context switches (Unix) |

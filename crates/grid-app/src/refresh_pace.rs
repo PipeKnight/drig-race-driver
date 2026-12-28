@@ -364,6 +364,9 @@ pub struct RefreshPace {
     due: Option<Instant>,
     last: Option<Instant>,
     slept: Duration,
+    /// Wall time inside the previous pacing sleep, including wake-up delay.
+    /// The pacer continues to use the requested delay for its decisions.
+    sleep_elapsed: Duration,
     second: Option<Instant>,
     intervals: Vec<f32>,
     work: Vec<f32>,
@@ -382,6 +385,7 @@ impl RefreshPace {
             due: None,
             last: None,
             slept: Duration::ZERO,
+            sleep_elapsed: Duration::ZERO,
             second: None,
             intervals: Vec::with_capacity(256),
             work: Vec::with_capacity(256),
@@ -389,6 +393,11 @@ impl RefreshPace {
             sustained_waits: cfg!(target_os = "macos")
                 && crate::dev::var("GRID_METAL_PACE_WAITS").as_deref() != Ok("0"),
         }
+    }
+
+    /// Last limiter sleep and the part that exceeded the request.
+    pub(crate) fn sleep_times(&self) -> (Duration, Duration) {
+        (self.sleep_elapsed, self.sleep_elapsed.saturating_sub(self.slept))
     }
 
     /// A fixed cap (`None`: none); the lower of it and the pace applies.
@@ -515,9 +524,13 @@ pub(crate) fn pace(
         })
     };
     let sleep = state.frame(Instant::now(), crate::frame_split::last_acquire_ms(), refresh_hz, vsync);
-    if !sleep.is_zero() {
+    state.sleep_elapsed = if sleep.is_zero() {
+        Duration::ZERO
+    } else {
+        let start = Instant::now();
         std::thread::sleep(sleep);
-    }
+        start.elapsed()
+    };
 }
 
 impl RefreshPace {
@@ -779,6 +792,17 @@ mod tests {
         assert_eq!(run(&mut p, 120., 2, 19.5, 6.4), 120.);
         assert_eq!(run(&mut p, 120., 19, 18.6, 6.4), 120.);
         assert_eq!(run(&mut p, 120., 3, 18.6, 6.4), 60.);
+    }
+
+    #[test]
+    fn limiter_wakeup_delay_is_only_the_excess_over_the_request() {
+        let mut pace = RefreshPace::new(Mode::Off, None, Limit::Off);
+        assert_eq!(pace.sleep_times(), (Duration::ZERO, Duration::ZERO));
+        pace.slept = Duration::from_millis(8);
+        pace.sleep_elapsed = Duration::from_millis(10);
+        assert_eq!(pace.sleep_times(), (Duration::from_millis(10), Duration::from_millis(2)));
+        pace.sleep_elapsed = Duration::from_millis(7);
+        assert_eq!(pace.sleep_times(), (Duration::from_millis(7), Duration::ZERO));
     }
 
     #[test]

@@ -630,6 +630,8 @@ struct MainClock {
     /// This frame's fixed loop, outside time and fixed ticks.
     frame_fixed: u64,
     frame_outside: u64,
+    frame_sleep: u64,
+    frame_oversleep: u64,
     frame_ticks: u32,
     /// Main-thread CPU time when the main schedule began.
     begin_cpu: Option<crate::fixed_ticks::ThreadCpu>,
@@ -641,6 +643,8 @@ static MAIN_CLOCK: Mutex<MainClock> = Mutex::new(MainClock {
     fixed_begin: None,
     frame_fixed: 0,
     frame_outside: 0,
+    frame_sleep: 0,
+    frame_oversleep: 0,
     frame_ticks: 0,
 });
 
@@ -707,7 +711,10 @@ impl Slow {
 
 /// Pinned to the main thread (as is `main_end`), so `main_cpu` is the main
 /// thread's CPU time across the main schedule.
-fn main_begin(_main: bevy::ecs::system::NonSendMarker) {
+fn main_begin(
+    _main: bevy::ecs::system::NonSendMarker,
+    pace: Option<Res<crate::refresh_pace::RefreshPace>>,
+) {
     let now = Instant::now();
     let cpu = crate::fixed_ticks::ThreadCpu::now();
     let mut c = MAIN_CLOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -716,10 +723,21 @@ fn main_begin(_main: bevy::ecs::system::NonSendMarker) {
     c.frame_fixed = 0;
     c.frame_ticks = 0;
     c.frame_outside = 0;
+    c.frame_sleep = 0;
+    c.frame_oversleep = 0;
     if let Some(end) = c.last_end {
         let outside = ns(end, now);
         c.frame_outside = outside;
-        with_acc(|a| a.outside += outside);
+        // The previous Last schedule paced after main_end. Attribute its
+        // actual sleep to the same interval as the rest of the inter-frame gap.
+        let (elapsed, excess) = pace.map(|p| p.sleep_times()).unwrap_or_default();
+        c.frame_sleep = outside.min(elapsed.as_nanos() as u64);
+        c.frame_oversleep = c.frame_sleep.min(excess.as_nanos() as u64);
+        with_acc(|a| {
+            a.outside += outside;
+            a.pace_sleep += c.frame_sleep;
+            a.pace_oversleep += c.frame_oversleep;
+        });
     }
 }
 
@@ -817,6 +835,7 @@ fn main_end(
     let main_cpu = c.begin_cpu.take().and_then(crate::fixed_ticks::ThreadCpu::since);
     let frame = c.last_end.map(|end| ns(end, now));
     let (fixed, outside, ticks) = (c.frame_fixed, c.frame_outside, c.frame_ticks);
+    let (pace_sleep, pace_oversleep) = (c.frame_sleep, c.frame_oversleep);
     c.last_end = Some(now);
     drop(c);
     {
@@ -836,6 +855,8 @@ fn main_end(
                 fixed,
                 ticks,
                 outside,
+                pace_sleep,
+                pace_oversleep,
                 extract: LAST_EXTRACT_NS.load(Ordering::Relaxed),
                 render,
                 process: before.zip(process),
@@ -1627,6 +1648,8 @@ struct Acc {
     main: u64,
     fixed: u64,
     outside: u64,
+    pace_sleep: u64,
+    pace_oversleep: u64,
     extract: u64,
     render_frames: u32,
     stages: [u64; 12],
@@ -1923,6 +1946,8 @@ struct Hitch {
     fixed: u64,
     ticks: u32,
     outside: u64,
+    pace_sleep: u64,
+    pace_oversleep: u64,
     extract: u64,
     render: Option<RenderHitch>,
     /// Process counters at the previous and this main frame's end.
@@ -1936,7 +1961,7 @@ impl Hitch {
         let ms = |v: u64| format!("{:.2}", v as f64 / 1e6);
         let opt = |v: Option<u64>| v.map_or("-".into(), ms);
         let mut s = format!(
-            " ms={} main={} main_cpu={} fixed={} ticks={} outside={} extract={}",
+            " ms={} main={} main_cpu={} fixed={} ticks={} outside={} extract={} pace_sleep={} pace_oversleep={}",
             ms(self.frame),
             ms(self.main),
             opt(self.main_cpu),
@@ -1944,6 +1969,8 @@ impl Hitch {
             self.ticks,
             ms(self.outside),
             ms(self.extract),
+            ms(self.pace_sleep),
+            ms(self.pace_oversleep),
         );
         match &self.render {
             Some(r) => {
@@ -1975,11 +2002,13 @@ pub fn window_report(seconds: f64) -> (String, Vec<String>) {
     let gpu_possible = SHOWN.load(Ordering::Relaxed);
     with_acc(|a| {
         let mut s = format!(
-            " main_ms={:.2} fixed_ms={:.2} outside_ms={:.2} extract_ms={:.2}",
+            " main_ms={:.2} fixed_ms={:.2} outside_ms={:.2} extract_ms={:.2} pace_sleep_ms={:.2} pace_oversleep_ms={:.2}",
             per(a.main, a.main_frames),
             per(a.fixed, a.main_frames),
             per(a.outside, a.main_frames),
             per(a.extract, a.main_frames),
+            per(a.pace_sleep, a.main_frames),
+            per(a.pace_oversleep, a.main_frames),
         );
         for (name, sum) in STAGES.iter().zip(a.stages) {
             s += &format!(" {name}={:.2}", per(sum, a.render_frames));
@@ -2141,7 +2170,9 @@ pub fn install(app: &mut App) {
     use bevy::transform::TransformSystems;
     app.add_systems(First, main_begin)
         .add_systems(FixedFirst, fixed_tick)
-        .add_systems(Last, main_end)
+        // Keep the deliberate frame limiter sleep out of main_ms. Both
+        // systems run on the main thread, but either can run first otherwise.
+        .add_systems(Last, main_end.before(crate::refresh_pace::pace))
         .add_systems(
             PostUpdate,
             (
@@ -2342,6 +2373,8 @@ mod tests {
             fixed: 45_000_000,
             ticks: 1,
             outside: 10_000_000,
+            pace_sleep: 7_000_000,
+            pace_oversleep: 500_000,
             extract: 1_000_000,
             render: Some(RenderHitch { stages, cpu: Some(3_000_000) }),
             process: Some((u(0, 100, 10, 20), u(30_000_000, 130, 12, 70))),
@@ -2350,6 +2383,7 @@ mod tests {
         };
         let s = h.fields();
         assert!(s.starts_with(" ms=60.00 main=50.00 main_cpu=2.00 fixed=45.00 ticks=1 outside=10.00 extract=1.00 "), "{s}");
+        assert!(s.contains(" pace_sleep=7.00 pace_oversleep=0.50 "), "{s}");
         assert!(s.contains(" r_ms=48.00 r_cpu=3.00 rstages=48.0/0.0/0.0/40.0/"), "{s}");
         assert!(s.ends_with(" cpu_load=0.50 faults=30 major=0 ivcsw=2 vcsw=50 mesh_up=2 img_kb=2"), "{s}");
         h.main_cpu = None;
@@ -2492,6 +2526,9 @@ mod tests {
             *a = Acc::default();
             a.main_frames = 2;
             a.main = 4_000_000;
+            a.outside = 8_000_000;
+            a.pace_sleep = 5_000_000;
+            a.pace_oversleep = 600_000;
             a.render_frames = 2;
             a.stages[11] = 10_000_000;
             a.worst[11] = 7_000_000;
@@ -2512,6 +2549,8 @@ mod tests {
         });
         let (s, lines) = window_report(1.);
         assert!(s.contains(" main_ms=2.00 "), "{s}");
+        assert!(s.contains(" outside_ms=4.00 "), "{s}");
+        assert!(s.contains(" pace_sleep_ms=2.50 pace_oversleep_ms=0.30 "), "{s}");
         assert!(s.contains(" render_ms=5.00 "), "{s}");
         assert!(s.contains(" rworst=7.0/0.0/0.0/0.0/0.0/0.0/5.5/0.0/0.0/0.0/0.0/0.0 rslow20=1 "), "{s}");
         assert!(s.contains(" gpu=on gpu_ms=15.00 g_pre=1.00 g_shadow=2.00"), "{s}");
@@ -2520,6 +2559,7 @@ mod tests {
         assert!(lines.is_empty());
         let (s, _) = window_report(1.);
         assert!(s.contains(" main_ms=0.00 ") && s.contains(" mesh_up_s=0.0 "), "{s}");
+        assert!(s.contains(" pace_sleep_ms=0.00 pace_oversleep_ms=0.00 "), "{s}");
         assert!(s.contains(" rworst=0.0/") && s.contains(" rslow20=0 "), "{s}");
         // The per-view detail survives resets until it is due.
         for _ in 0..DETAIL_WINDOWS - 3 {
