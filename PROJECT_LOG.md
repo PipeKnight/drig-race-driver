@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2009](log/F2009.md) | 2026-12-29 | The car keeps its own shadow in every view but the bumper one, as the original; the day freezes come mostly with raw and crowd drawn |
 | [F2008](log/F2008.md) | 2026-12-28 | A gate names programs that Windows could not start |
 | [F2007](log/F2007.md) | 2026-12-28 | Row 903: the scenery cutouts' private target is not the cause of the day freezes; the freezes follow one half of the scene |
 | [F2006](log/F2006.md) | 2026-12-28 | A lost part no longer takes the car's shadow with it |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1952](log/F1952.md) | 2026-12-27 | Cold driving and phone recordings and the last D: files archived |
 | [F1951](log/F1951.md) | 2026-12-27 | Type2 grade bind groups kept between frames; mesh sample phases keep their maps |
 | [F1950](log/F1950.md) | 2026-12-27 | A career head-to-head ends in its own scene |
-| [F1949](log/F1949.md) | 2026-12-27 | The Race Day window check knows the new results table and start lights |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2009](F2009.md) | 2026-12-29 | The car keeps its own shadow in every view but the bumper one, as the original; the day freezes come mostly with raw and crowd drawn |
 | [F2008](F2008.md) | 2026-12-28 | A gate names programs that Windows could not start |
 | [F2007](F2007.md) | 2026-12-28 | Row 903: the scenery cutouts' private target is not the cause of the day freezes; the freezes follow one half of the scene |
 | [F2006](F2006.md) | 2026-12-28 | A lost part no longer takes the car's shadow with it |
