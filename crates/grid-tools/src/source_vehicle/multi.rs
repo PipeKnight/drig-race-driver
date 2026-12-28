@@ -1927,7 +1927,6 @@ impl MultiRuntime {
                         crate::body_deformation::move_points(owner, points);
                     });
                     props.lift_lids(&mut self.world.groups.bodies, i, DELTA);
-                    props.brake_lids(&mut self.world.groups.bodies, i);
                 }
             }
         }

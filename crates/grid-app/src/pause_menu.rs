@@ -197,6 +197,9 @@ pub struct Options {
     /// `[osd] hud_scale`, `hud_margin_x`, `hud_margin_y`: the port's own HUD
     /// size and margins (hud_layout.rs), in PC Settings only.
     pub hud: HudLayout,
+    /// `[osd] drift_meter = all`: the drift meter in every view, in PC Settings only. Off, the
+    /// original's rule: only from the bumper and the bonnet.
+    pub drift_meter_all: bool,
     /// Advanced controls, percent: steering, accelerate and brake dead zone
     /// and saturation.
     pub tunes: [[u8; 2]; 3],
@@ -229,6 +232,7 @@ impl Default for Options {
             minimap: true,
             dials: true,
             hud: HudLayout::default(),
+            drift_meter_all: false,
             tunes: [[20, 100], [0, 100], [0, 100]],
             hrtf: false,
             speakers: crate::voice_out::Speakers::Auto,
@@ -306,6 +310,7 @@ pub(crate) enum Field {
     HudScale,
     HudMarginX,
     HudMarginY,
+    DriftMeter,
     Tune(usize, usize),
     Linearity,
     MultiTurn,
@@ -329,10 +334,11 @@ pub(crate) const SCREEN: [(&str, Field); 5] = [
 ];
 /// The port's own rows of PC Settings > System; not in the original's Screen
 /// Setup.
-pub(crate) const HUD: [(&str, Field); 3] = [
+pub(crate) const HUD: [(&str, Field); 4] = [
     ("HUD size", Field::HudScale),
     ("HUD side margin", Field::HudMarginX),
     ("HUD top and bottom margin", Field::HudMarginY),
+    ("Drift meter", Field::DriftMeter),
 ];
 /// The port's own row of PC Settings > System for what the game offers.
 pub(crate) const CONTENT: [(&str, Field); 1] = [("Extra content", Field::ExtraContent)];
@@ -793,6 +799,7 @@ pub(crate) fn copy(to: &mut Options, field: Field, from: &Options) {
         Field::HudScale => to.hud.scale = from.hud.scale,
         Field::HudMarginX => to.hud.margin_x = from.hud.margin_x,
         Field::HudMarginY => to.hud.margin_y = from.hud.margin_y,
+        Field::DriftMeter => to.drift_meter_all = from.drift_meter_all,
         Field::Tune(group, which) => to.tunes[group][which] = from.tunes[group][which],
         Field::Linearity => to.linearity = from.linearity,
         Field::Speakers => to.speakers = from.speakers,
@@ -839,6 +846,7 @@ pub(crate) fn help(field: Field) -> &'static str {
         Field::HudScale => "How large the race display is; 100% is the original. It grows as far as there is room.",
         Field::HudMarginX => "The race display's distance from the left and right edges of the screen: at 0% it touches them.",
         Field::HudMarginY => "The race display's distance from the top and bottom edges of the screen: at 0% it touches them.",
+        Field::DriftMeter => "Your drift angle in drift events. Original views: only from the bumper and the bonnet.",
         Field::Tune(..) | Field::Linearity | Field::MultiTurn => "",
     }
 }
@@ -860,6 +868,7 @@ pub(crate) fn value(values: &Options, field: Field, labels: &Labels) -> String {
         Field::HudScale => format!("{}%", values.hud.scale),
         Field::HudMarginX => values.hud.margin_x.label(Margin::SIDE),
         Field::HudMarginY => values.hud.margin_y.label(Margin::END),
+        Field::DriftMeter => if values.drift_meter_all { "All views" } else { "Original views" }.into(),
         Field::Speakers => values.speakers.label().into(),
         Field::Hrtf => on(values.hrtf),
         Field::ExtraDamage => on(values.extra_damage),
@@ -960,6 +969,7 @@ pub(crate) fn change(values: &mut Options, field: Field, up: bool) {
         Field::MiniMap => values.minimap = !values.minimap,
         Field::Dials => values.dials = !values.dials,
         Field::SpeedUnit => values.mph = !values.mph,
+        Field::DriftMeter => values.drift_meter_all = !values.drift_meter_all,
         Field::HudScale | Field::HudMarginX | Field::HudMarginY => {
             if let Some((value, range, step)) = hud_value(&values.hud, field) {
                 set_hud(&mut values.hud, field, step_percent(value, step, up, *range.start(), *range.end()));
@@ -1315,6 +1325,7 @@ pub fn initial_options(settings: &crate::settings::Settings, actions: Option<&Ac
             margin_x: settings.osd_hud_margin_x.unwrap_or(base.hud.margin_x),
             margin_y: settings.osd_hud_margin_y.unwrap_or(base.hud.margin_y),
         },
+        drift_meter_all: settings.osd_drift_meter_all.unwrap_or(base.drift_meter_all),
         hrtf: settings.sound_hrtf.unwrap_or(base.hrtf),
         extra_damage: settings.sound_extra_damage.unwrap_or(base.extra_damage),
         extra_content: settings.extra_content.unwrap_or(base.extra_content),

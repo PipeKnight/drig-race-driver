@@ -1469,7 +1469,6 @@ impl Runtime {
                 crate::body_deformation::move_points(owner, points);
             });
             props.lift_lids(&mut self.state.world.groups.bodies, 0, DELTA);
-            props.brake_lids(&mut self.state.world.groups.bodies, 0);
         }
         self.accumulate_dirt();
         Ok(())

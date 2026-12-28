@@ -205,6 +205,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2014](log/F2014.md) | 2026-12-28 | Loose boot lids move freely again, without friction |
+| [F2013](log/F2013.md) | 2026-12-28 | The drift meter in every view, if the player wants it |
 | [F2012](log/F2012.md) | 2026-12-28 | Race titles and the introduced car's panel stand in the intro |
 | [F2011](log/F2011.md) | 2026-12-28 | Derby starts: five recordings lie within the port's spread, row 584 closed |
 | [F2010](log/F2010.md) | 2026-12-28 | Rivals free themselves from jams as fast as the original's |
@@ -263,8 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1957](log/F1957.md) | 2026-12-27 | The recorded San Francisco races had four car models, not twelve Skylines |
 | [F1956](log/F1956.md) | 2026-12-27 | Dev server dashboard: a status page for any Linux machine |
 | [F1955](log/F1955.md) | 2026-12-27 | Extra content: the Porsche 911 GT3 is on sale, the packs' 18 cars and Bathurst can be raced |
-| [F1954](log/F1954.md) | 2026-12-27 | How the original predicts a remote car between messages |
-| [F1953](log/F1953.md) | 2026-12-27 | Owner decisions of 27 December: online, V8 cars, same result everywhere |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

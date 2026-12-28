@@ -1701,9 +1701,6 @@ pub struct HingeLink {
     pub follow: crate::loose_hinge::Follow,
     /// A lid the headwind lifts ([`PropWorld::lift_lids`]).
     pub wind: bool,
-    /// The share of its turning against the car that the hinge takes every
-    /// tick ([`PropWorld::brake_lids`]).
-    pub friction: f32,
     /// What keeps it above the road ([`PropWorld::rest_on_road`]).
     pub ground: Option<crate::loose_hinge::Ground>,
 }
@@ -4005,7 +4002,6 @@ impl PropWorld {
                 rest: hung.rest,
                 follow: hung.hinge.follow,
                 wind: hung.wind,
-                friction: if hung.hinge.counterweight { crate::loose_hinge::LID_FRICTION } else { 0. },
                 ground: hung.ground,
             });
             world.groups.joints.push(contact_groups::WorldJoint {
@@ -4224,20 +4220,6 @@ impl PropWorld {
             for (k, up) in lid[1].iter().take(3).enumerate() {
                 let v = f(&bodies[w.body], 0x220 + 4 * k) + push * up;
                 set(&mut bodies[w.body], 0x220 + 4 * k, v);
-            }
-        }
-    }
-
-    /// AUTHORED: the friction in the hinges of car `car`'s lids
-    /// ([`crate::loose_hinge::LID_FRICTION`]).
-    pub fn brake_lids(&self, bodies: &mut [contact_groups::Body], car: usize) {
-        for w in self.wheels.iter().filter(|w| w.car == car) {
-            let Some(friction) = w.hinge.map(|h| h.friction).filter(|&k| k > 0.) else {
-                continue;
-            };
-            for at in [0x210, 0x214, 0x218] {
-                let (own, lid) = (f(&bodies[car], at), f(&bodies[w.body], at));
-                set(&mut bodies[w.body], at, lid + (own - lid) * friction);
             }
         }
     }

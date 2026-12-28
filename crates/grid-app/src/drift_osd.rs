@@ -555,8 +555,9 @@ pub(crate) fn drive(
     };
     let event = event.as_ref().expect("checked above");
     // The meter belongs to the bumper and bonnet views [D 0x6A6330]: every
-    // frame it is shown when the current view's class is 1, else hidden.
-    osd.show(METER, cameras.is_some_and(|c| c.mounted()));
+    // frame it is shown when the current view's class is 1, else hidden,
+    // unless the player wants it in every view (hud_layout.rs places it).
+    osd.show(METER, view.drift_meter_all || cameras.is_some_and(|c| c.mounted()));
     osd.show(POINTS, true);
     let fallback = crate::pause_menu::Labels(None);
     let labels = labels.as_deref().unwrap_or(&fallback);

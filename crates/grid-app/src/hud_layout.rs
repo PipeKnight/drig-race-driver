@@ -364,14 +364,16 @@ impl Taken {
 }
 
 /// What the last places are for; the `f32` is the screen's aspect.
-type Arranged = (HudLayout, Shown, f32, Option<Vec<Button>>, Vec2);
+type Arranged = (HudLayout, Shown, f32, Option<Vec<Button>>, Vec2, bool);
 
 /// Sets [`Places`] for the options, the window and the touch buttons.
+#[allow(clippy::too_many_arguments)]
 pub fn arrange(
     view: Res<crate::race_hud::HudView>,
     osd: Option<Res<crate::osd_scene::Osd>>,
     mobile: Option<Res<crate::touch_controls::Mobile>>,
     safe: Option<Res<crate::safe_area::SafeArea>>,
+    cameras: Option<Res<crate::camera::Cameras>>,
     mut now: ResMut<Places>,
     mut taken: ResMut<Taken>,
     mut last: Local<Option<Arranged>>,
@@ -391,15 +393,61 @@ pub fn arrange(
         long_laps: view.lap.total.is_some_and(|n| n >= 10),
     };
     let keep = safe.map_or(Vec2::ZERO, |safe| safe.keep(aspect));
-    let wanted = Some((view.layout, shown, aspect, buttons, keep));
+    // The middle of the lower edge is free from the bumper and the bonnet only.
+    let aside = view.drift_meter_all && shown.middle == Middle::Drift && !cameras.is_some_and(|c| c.mounted());
+    let wanted = Some((view.layout, shown, aspect, buttons, keep, aside));
     if *last == wanted {
         return;
     }
     *last = wanted;
     let buttons = last.as_ref().and_then(|l| l.3.as_deref());
     now.0 = places_within(view.layout, shown, aspect, side_shift(aspect), buttons, keep);
+    if aside && let Some(place) = meter_aside(&now.0, shown, aspect, side_shift(aspect), buttons, keep) {
+        now.0[Group::Bottom as usize] = place;
+    }
     *taken = Taken::new(&now.0, shown, aspect, side_shift(aspect), buttons, keep);
     println!("osd_layout {:?} aspect={aspect:.3} dial={:?}", view.layout, now.0[Group::Dial as usize]);
+}
+
+/// Half the width of the middle of the screen that the drift meter leaves
+/// free: the steering wheel in the cockpit, the car in the chase views.
+const CENTRE: f32 = 0.36;
+
+/// AUTHORED: where the drift meter stands in the views in which the original
+/// has none (`[osd] drift_meter = all`): right of the minimap, or as near to
+/// it as there is room, at the map's scale or the largest that fits. The other
+/// groups keep `places`, so that a change of view moves nothing else.
+fn meter_aside(places: &[Place; GROUPS], shown: Shown, aspect: f32, side: f32, buttons: Option<&[Button]>, keep: Vec2) -> Option<Place> {
+    let at = |group: Group, b: Box4| on_screen(places[group as usize], group, b, aspect, side);
+    let mut taken: Vec<Box4> = boxes(shown).into_iter().filter(|b| b.0 != Group::Bottom).map(|(g, b)| at(g, b)).collect();
+    if let Some(buttons) = buttons {
+        taken.push(at(Group::Damage, damage(aspect)));
+        taken.extend(buttons.iter().chain(&THUMBS).map(|b| on_layout(b, aspect)));
+    }
+    let map = at(Group::Minimap, MINIMAP);
+    let (left, low) = (map[2] + 2. * GAP, map[1]);
+    let lefts: Vec<f32> = taken.iter().map(|b| b[2] + 2. * GAP).chain([map[0]]).collect();
+    let lows: Vec<f32> = taken.iter().map(|b| b[3] + GAP).chain([low]).collect();
+    let mut scale = places[Group::Minimap as usize].scale;
+    loop {
+        let size = Vec2::new(BOTTOM[2] - BOTTOM[0], BOTTOM[3] - BOTTOM[1]) * scale;
+        let free = |b: &Box4| {
+            b[0] >= keep.x - aspect && b[1] >= keep.y - 1. && b[2] <= -CENTRE && b[3] <= 1. - keep.y && !taken.iter().any(|c| meet(b, c))
+        };
+        let far = |b: &Box4| (b[0] - left).abs() + (b[1] - low).abs();
+        let found = lefts
+            .iter()
+            .flat_map(|&x| lows.iter().map(move |&y| [x, y, x + size.x, y + size.y]))
+            .filter(free)
+            .min_by(|b, c| far(b).total_cmp(&far(c)));
+        if let Some(b) = found {
+            return Some(Place { scale, shift: Vec2::new((b[0] - BOTTOM[0] * scale) / aspect, b[1] - BOTTOM[1] * scale) });
+        }
+        if scale <= LEAST {
+            return None;
+        }
+        scale = (scale - 0.01).max(LEAST);
+    }
 }
 
 /// A button on the screen in fractions of the window, y downwards.
@@ -954,6 +1002,64 @@ mod tests {
                 assert!(least[Group::Dial as usize] >= 0.5 && least[Group::Minimap as usize] >= 0.55, "{least:?}");
             }
         }
+    }
+
+    /// Owner, 28 December 2026: the drift meter in every view. In the chase and
+    /// cockpit views it finds a place beside the middle of the screen, on no
+    /// other group and no button, at every size and margin.
+    #[test]
+    fn the_drift_meter_finds_room_beside_the_middle() {
+        use crate::touch_controls::{Mobile, Setup, Steering};
+        let tilt = crate::tilt::Settings { max_angle: 30., neutral: None, smoothing: 0.05 };
+        let phones: Vec<Mobile> = [Steering::Tilt(tilt), Steering::Drag, Steering::Buttons, Steering::Stick]
+            .into_iter()
+            .flat_map(|s| [(false, false), (false, true), (true, false), (true, true)].map(|h| (s, h)))
+            .map(|(steering, (mirrored, manual))| {
+                let mut mobile = Mobile::new(Setup { mirrored, ..steering.into() });
+                mobile.manual = manual;
+                mobile
+            })
+            .collect();
+        for long_laps in [false, true] {
+            let shown = Shown { middle: Middle::Drift, long_laps };
+            for aspect in ASPECTS {
+                let side = side_shift(aspect);
+                for (k, mobile) in [None].into_iter().chain(phones.iter().map(Some)).enumerate() {
+                    if mobile.is_some() && aspect < 1.3 {
+                        continue;
+                    }
+                    let buttons = mobile.map(|m| m.buttons(aspect));
+                    let (mut least, mut at_100) = (f32::MAX, None);
+                    // The phone's arrangement is slow: every second size there.
+                    let every = if k == 0 { 1 } else { 37 };
+                    for layout in all().step_by(every).chain([HudLayout::default()]) {
+                        let what = || format!("{layout:?} {aspect} phone {k} long {long_laps}");
+                        let p = places(layout, shown, aspect, side, buttons.as_deref());
+                        let place = meter_aside(&p, shown, aspect, side, buttons.as_deref(), Vec2::ZERO).unwrap_or_else(|| panic!("no room: {}", what()));
+                        let b = on_screen(place, Group::Bottom, BOTTOM, aspect, side);
+                        assert!(b[0] >= -aspect - 1e-4 && b[1] >= -1.0001 && b[2] <= -CENTRE + 1e-4 && b[3] <= 1.0001, "{b:?} {}", what());
+                        let others = boxes(shown).into_iter().filter(|o| o.0 != Group::Bottom).map(|(g, o)| on_screen(p[g as usize], g, o, aspect, side));
+                        for c in others.chain(buttons.iter().flatten().map(|c| on_layout(c, aspect))) {
+                            assert!(b[2] <= c[0] || c[2] <= b[0] || b[3] <= c[1] || c[3] <= b[1], "{b:?} on {c:?} {}", what());
+                        }
+                        let share = place.scale / p[Group::Minimap as usize].scale;
+                        least = least.min(share);
+                        at_100 = Some((share, b));
+                    }
+                    if k < 2 {
+                        println!("{aspect:.2} phone {k}: least {least:.2} of the map's scale, default {:.2?}", at_100.unwrap());
+                    }
+                    if k == 0 && aspect > 1.7 {
+                        assert_eq!(at_100.unwrap().0, 1., "{aspect}");
+                    }
+                }
+            }
+        }
+        // At 16:9 it stands on the map's lower edge, right beside it.
+        let still = [Place::default(); GROUPS];
+        let shown = Shown { middle: Middle::Drift, long_laps: false };
+        let b = on_screen(meter_aside(&still, shown, 16. / 9., 0., None, Vec2::ZERO).unwrap(), Group::Bottom, BOTTOM, 16. / 9., 0.);
+        assert!((b[0] - MINIMAP[2] - 2. * GAP).abs() < 1e-4 && (b[1] - MINIMAP[1]).abs() < 1e-4, "{b:?}");
     }
 
     /// Row 647: neither the HUD nor a button lies under the camera or in a

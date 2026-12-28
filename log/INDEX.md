@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2014](F2014.md) | 2026-12-28 | Loose boot lids move freely again, without friction |
+| [F2013](F2013.md) | 2026-12-28 | The drift meter in every view, if the player wants it |
 | [F2012](F2012.md) | 2026-12-28 | Race titles and the introduced car's panel stand in the intro |
 | [F2011](F2011.md) | 2026-12-28 | Derby starts: five recordings lie within the port's spread, row 584 closed |
 | [F2010](F2010.md) | 2026-12-28 | Rivals free themselves from jams as fast as the original's |

@@ -1557,6 +1557,13 @@ compute on the stored (sRGB) values, without decoding:
   at 16:9 and wider and 107 % at 5:4, where the original's groups already fill most of the width.
   A touge (the penalties) takes 145 % at 16:9 and 101 % at 5:4, a drift event (the combo and
   the hint) 134 % and 100 %. At 0 % there is more room: a race takes 140 % at 5:4.
+- `[osd] drift_meter = all` (F2013, owner's wish) shows the drift meter in every view; the default,
+  `original`, keeps the original's two. From the bumper and the bonnet it stands where the original has
+  it. That place, the bottom middle, is the steering wheel in the cockpit and the car in the chase
+  views, so there it stands right of the minimap, on its lower edge and at its scale
+  (`meter_aside`). Where buttons, other groups or a narrow screen take that place, it takes the
+  nearest free one left of the middle, smaller if need be. The other groups do not move or change
+  their size when the view changes.
 - With touch controls the HUD gives way to the buttons as they are drawn (`Mobile::buttons`), also to
   the ones the player moved. The upper groups shrink until no button lies on them. The minimap stands
   under the lap times and the dial under the names, both above the highest button under them, and the

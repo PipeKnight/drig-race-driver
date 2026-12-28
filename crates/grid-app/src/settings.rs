@@ -802,6 +802,9 @@ pub struct Settings {
     pub osd_hud_scale: Option<u8>,
     pub osd_hud_margin_x: Option<crate::hud_layout::Margin>,
     pub osd_hud_margin_y: Option<crate::hud_layout::Margin>,
+    /// `[osd] drift_meter`: `all` shows the drift meter in every view, not
+    /// only in the original's two.
+    pub osd_drift_meter_all: Option<bool>,
     /// `[osd] fps`: the frame-rate counter (default on Android only).
     pub osd_fps: Option<bool>,
     /// `[update] check`: `ask`, `on` or `off` (docs/UPDATES.md; None: the
@@ -1368,6 +1371,13 @@ impl Settings {
                             .map_err(|_| at("`refresh_hz_version` needs a number".into()))?,
                     )
                 }
+                ("osd", "drift_meter") => {
+                    self.osd_drift_meter_all = Some(match value.to_ascii_lowercase().as_str() {
+                        "original" => false,
+                        "all" => true,
+                        _ => return Err(at("`drift_meter` needs original or all".into())),
+                    })
+                }
                 ("osd", "speed_units") => {
                     self.osd_mph = Some(match value.to_ascii_lowercase().as_str() {
                         "kph" | "km/h" => false,
@@ -1867,6 +1877,7 @@ pub fn save_options(path: &Path, o: &crate::pause_menu::Options, tunes: bool) ->
             ("hud_scale", (o.hud.scale != original.scale).then(|| o.hud.scale.to_string())),
             ("hud_margin_x", (o.hud.margin_x != original.margin_x).then(|| o.hud.margin_x.text())),
             ("hud_margin_y", (o.hud.margin_y != original.margin_y).then(|| o.hud.margin_y.text())),
+            ("drift_meter", o.drift_meter_all.then(|| "all".to_owned())),
             ("speed_units", Some(if o.mph { "mph" } else { "kph" }.into())),
         ],
     );
@@ -2467,6 +2478,7 @@ display_mode_hz = 30
             "[osd]\nspeed_units = knots\n",
             "[osd]\nhud_scale = 45\n",
             "[osd]\nhud_margin_x = 21\n",
+            "[osd]\ndrift_meter = on\n",
         ] {
             assert!(Settings::default().apply(text, dir).is_err(), "{text}");
         }
@@ -2695,6 +2707,13 @@ display_mode_hz = 30
         let s = read("[osd]\nhud_margin_x = Original\nhud_margin_y = 15\n");
         assert_eq!((s.osd_hud_margin_x, s.osd_hud_margin_y), (Some(Margin::Original), Some(Margin::Percent(15))));
         assert!(text.contains("hud_scale = 70") && !text.contains("hud_margin_y"), "{text}");
+        // The drift meter's line is there only for the player's own choice.
+        assert!(!text.contains("drift_meter") && !back.drift_meter_all, "{text}");
+        let all = crate::pause_menu::Options { drift_meter_all: true, ..o };
+        save_options(&file, &all, false).unwrap();
+        let kept = grid_formats::game_fs::read_to_string(&file).unwrap();
+        assert!(kept.contains("drift_meter = all") && crate::pause_menu::initial_options(&read(&kept), None).drift_meter_all, "{kept}");
+        std::fs::write(&file, &text).unwrap();
         // Advanced: the tunes replace the old items, the device stays.
         save_options(&file, &o, true).unwrap();
         let text = grid_formats::game_fs::read_to_string(&file).unwrap();

@@ -797,6 +797,8 @@ pub struct HudView {
     pub yellow_flag: bool,
     /// The player's latest touge penalty (the penalty pill).
     pub penalty: Option<crate::touge_event::PenaltyPill>,
+    /// The drift meter in every view, not only in the original's two.
+    pub drift_meter_all: bool,
     /// A drift event whose player has not scored a drift yet (0x6BD480).
     pub undrifted: bool,
     pub show_lap: bool,
@@ -983,6 +985,7 @@ fn frame(
         show_dials: options.dials,
         show_minimap: options.minimap && driving.reset_line.is_some(),
         layout: options.hud,
+        drift_meter_all: options.drift_meter_all,
         hidden,
         stack,
         labels,
