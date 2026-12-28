@@ -2240,6 +2240,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0069E050	osd_clock	func	crates/grid-app/src/race_hud.rs:106 grid-app::race_hud::osd_clock	docs/RACE_HUD.md:478	F763	[D]		The OSD's lap and race timers use the split clock's format (0x69E050 for the lap
 0x0069E1D0		func	not ported	docs/RACE_HUD.md:462				not a function entry in the master analysis; `..._NewWorldRecordMessage`, which only raise a PB or WR flag (0x69E1E0, 0x69E1D0).
 0x0069E1E0		func	not ported	docs/RACE_HUD.md:462				not a function entry in the master analysis; `..._NewWorldRecordMessage`, which only raise a PB or WR flag (0x69E1E0, 0x69E1D0).
+0x0069E3E0	drift_osd_enable	func	not ported	docs/RACE_HUD.md 6.5	F1987	[D]		Sets the drift OSD flag +0x444 and shows the points box once a scorer exists.
 0x0069EA10	split_clock	func	crates/grid-app/src/race_hud.rs:113 grid-app::race_hud::split_clock	docs/RACE_HUD.md:357	F763	[D]		`%02u:%02u.%02u` (0x69EA10): minutes, seconds, hundredths [D format].
 0x0069EAB0		func	crates/grid-app/src/race_hud.rs:180 grid-app::race_hud::position	docs/RACE_HUD.md:357		[D]		(0x69F010, 0x69EAB0: `%s%02u:%02u.%02u` with `+` or `-` [D]).
 0x0069F010	position	func	crates/grid-app/src/race_hud.rs:81 grid-app::race_hud::SplitTimes	docs/RACE_HUD.md:355		[D]	SplitTimes	for its time at a (split, lap) pair, 0x69F010 [D structure; I that the
@@ -2269,6 +2270,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006A3DF0		func	not ported	docs/RACE_HUD.md:437				`minimap_alphacamera` (−1..1) and the render instances (opponent, player, track 0x6A3DF0,
 0x006A4D10		func	not ported	docs/RACE_HUD.md:441				(0x6B2330 → 0x6B1610), start/end (0x6A4D10, only with the +0x64 flag), opponents (0x6AB520,
 0x006A5ED0		func	not ported	docs/RACE_HUD.md:495				not a function entry in the master analysis; HUD widget at HUD+0x6CC (ctor 0x6A5ED0, vtable 0xCEC820, no per-frame update) and hides it; the HUD
+0x006A6330	drift_meter_visible	func	crates/grid-app/src/drift_osd.rs grid-app::drift_osd::drive	docs/RACE_HUD.md 6.5	F1987	[D]		Per frame after 0x6BB130: shows the drift meter (OSD +0x384) while the current view 0x82D190(0) has class +0x6C == 1 (Mounted: bumper, bonnet), else hides it.
 0x006A63B0	format_grouped_int	func	crates/grid-app/src/drift_osd.rs:189 grid-app::drift_osd::roll	docs/RACE_HUD.md:662		[D]		the truncated, grouped value (0x6A63B0).
 0x006A6A00		func	crates/grid-app/src/race_hud.rs:136 grid-app::race_hud::SPLIT_MAX	docs/RACE_HUD.md:358		[D]		left to at least the minimum (0x6BBB70, 0x6A6A00 [D structure]).
 0x006A7050		func	not ported	docs/RACE_HUD.md:365				`object/position_pill=N` (0x69F460), `splittimeN` (0x69F4E0) and the row texts (0x6A7050), and its
@@ -2339,6 +2341,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006B3E80	osd_best_lap_activate	func	crates/grid-app/src/race_osd.rs:257 grid-app::race_osd	docs/RACE_HUD.md:623				The best lap, titled `osd_best` (element +0x400: activate 0x6B3E80,
 0x006B40A0	osd_remaining_time_activate	func	crates/grid-app/src/race_osd.rs:251 grid-app::race_osd	docs/RACE_HUD.md:619				+0x570: activate 0x6B40A0, update 0x6B4110), in hours:minutes
 0x006B4110	osd_remaining_time_update	func	crates/grid-app/src/race_osd.rs:251 grid-app::race_osd	docs/LE_MANS.md:121 ; docs/RACE_HUD.md:619				+0x570: activate 0x6B40A0, update 0x6B4110), in hours:minutes
+0x006B43B0	drift_osd_reset	func	not ported	docs/RACE_HUD.md 6.5	F1987	[D]		Race start: hides the meter and the points box, plays the panel command 3.
 0x006B4410	drift_points_in	func	crates/grid-app/src/drift_osd.rs:262 grid-app::drift_osd::open_combo	docs/RACE_HUD.md:692		[D]		A combo starts [D 0x6BB130 -> 0x6B9730, 0x6B4410]: the panel resets
 0x006B44C0		func	not ported	docs/RACE_HUD.md:692				update calls the mode functions (0x6B4410, 0x6B44C0, 0x6B4570, 0x6B4680), then the tick
 0x006B4570	drift_points_bank	func	crates/grid-app/src/drift_osd.rs:387 grid-app::drift_osd::end	docs/RACE_HUD.md:662		[D]		The combo ends [D 0x6BBF20]: banked (0x6B9850, 0x6B4700, 0x6B4570) or
@@ -2348,7 +2351,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006B4860	multiplier	func	crates/grid-app/src/drift_osd.rs:282 grid-app::drift_osd::multiplier	docs/RACE_HUD.md:661		[D]		The combo multiplier [D 0x6B4860, 0x6B6040]: "X%d" in the points box;
 0x006B48D0	drift_meter_bind	func	not ported	docs/RACE_HUD.md:652		[D]		Meter (`object/drift_main=drift`, bind 0x6B48D0, update 0x6B8D60) [D]: the signed slip value
 0x006B4AA0	drift_meter_reset_max	func	crates/grid-app/src/drift_osd.rs:232 grid-app::drift_osd (in meter)	docs/RACE_HUD.md:655		[D]		angle [D 0x6B4AA0]; otherwise they follow the largest bar [I].
-0x006B4C80		func	not ported	docs/RACE_HUD.md:657		[D]		raise of the max markers (0x6B4C80/0x6B4B90) is not decompiled; the port keeps the highest bar.
+0x006B4B90	drift_meter_raise_max_right	func	crates/grid-app/src/drift_osd.rs grid-app::drift_osd::meter	docs/RACE_HUD.md 6.5	F1987	[D]		Raises the right max marker to a larger bar; seeks its animation at twice the value (0xCB8DA4 = 2.0).
+0x006B4C80	drift_meter_raise_max_left	func	crates/grid-app/src/drift_osd.rs grid-app::drift_osd::meter	docs/RACE_HUD.md 6.5	F1987	[D]		As 0x6B4B90 for the left marker.
 0x006B4E00		func	not ported	docs/RACE_HUD.md:595				The position stacker (0x6B4E00, 0x6B4F90) appends `position_group` (T 2/3 with more than one car,
 0x006B4F90		func	not ported	docs/RACE_HUD.md:595				The position stacker (0x6B4E00, 0x6B4F90) appends `position_group` (T 2/3 with more than one car,
 0x006B5240		func	not ported	docs/AUDIO_RESEARCH.md:1710 ; docs/RACE_HUD.md:360		[O]		constructor 0x6B5240.

@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1987](log/F1987.md) | 2026-12-28 | The drift meter shows only in the bumper and bonnet views, as in the original |
 | [F1986](log/F1986.md) | 2026-12-28 | Rows 903 and 669: the day freezes were not seen with an empty scene; no blinking car shadow on film |
 | [F1985](log/F1985.md) | 2026-12-28 | Name tags over the cars of the team that a driver offer asks to beat |
 | [F1984](log/F1984.md) | 2026-12-28 | Playable version of 28 December, 8160d54ca |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1930](log/F1930.md) | 2026-12-27 | Inventory of cut and unused content (row 138) |
 | [F1929](log/F1929.md) | 2026-12-27 | Camera and sun lists skip hidden objects by whole columns, and replay frames copy only the moved dent nodes |
 | [F1928](log/F1928.md) | 2026-12-27 | San Francisco tyre walls: same data, but a clipped corner stops the original's car |
-| [F1927](log/F1927.md) | 2026-12-27 | Hits that write rivals off in the original leave the port's wheels almost whole |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

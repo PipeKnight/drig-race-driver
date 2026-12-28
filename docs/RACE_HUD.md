@@ -654,7 +654,7 @@ Not traced yet: the post-race art.
 
 The original drives three groups from the player's drift scorer (`grid_tools::drift::Scorer`,
 field offsets as in that file). The race OSD's per-frame bridge 0x6BB130 runs while the scorer
-exists and an OSD flag is set [D; who sets the flag is not traced, I: the drift formats F 2..4].
+exists and an OSD flag is set [D] (+0x444, set by 0x69E3E0 at the first frame with a scorer).
 It posts small commands that the combo attach executes later; the port calls them in the same
 order (`drift_osd::DriftOsd::update`).
 
@@ -663,7 +663,12 @@ order (`drift_osd::DriftOsd::update`).
   `meter_left` to clamp(1 − 2p), `meter_right` to clamp(2p − 1). A side swap after a value above
   0.25 resets `meter_max_left/right` (0x6B4AA0), as does a new combo. The port applies the 0.3 at
   a 60 Hz reference, 1 − 0.7^(60·dt), so the meter does not depend on the frame rate [I]. The
-  raise of the max markers (0x6B4C80/0x6B4B90) is not decompiled; the port keeps the highest bar.
+  max markers (0x6B4C80/0x6B4B90) rise with the highest bar only while a combo runs, and after a
+  side swap they rest until the next combo.
+- The meter shows only in Mounted views, the bumper and the bonnet [D, V] (F1987): 0x6A6330 shows it
+  each frame while the current view's class (+0x6C) is 1 and hides it otherwise, whatever the car
+  does. In the chase and cockpit views the original has no
+  meter; in the chase view that is also seen during a slide that counts.
 - Points box (`object/points_main=points`, bind 0x6BB650) [D]: titles get `osd_points`, the
   total starts at "0" and `points_anim` plays `out`. A new combo plays `in`, hides
   `multiplier_bag` and writes "X1"; each multiplier change writes "X%d" into `multiplier_text`

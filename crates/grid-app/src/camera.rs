@@ -2086,6 +2086,12 @@ impl Cameras {
         rig_audio_camera(&self.views.0[self.shown.unwrap_or(self.current)].rig)
     }
 
+    /// The view on screen is a Mounted one (class 1 at view +0x6C, 0x822300):
+    /// the bumper and the bonnet, and the cockpit's look back.
+    pub fn mounted(&self) -> bool {
+        matches!(self.views.0[self.shown.unwrap_or(self.current)].rig, Rig::Mounted(_))
+    }
+
     /// The view on screen: the current one, or its reverse while looking back.
     fn on_screen(&self, back: bool) -> usize {
         match back {
@@ -2838,6 +2844,8 @@ mod tests {
             assert_eq!(cameras.own_car(), OwnCar::Whole, "nothing shown yet");
             cameras.frame(&at(0), false, Look::default(), |o| o);
             seen.push(cameras.own_car());
+            // The drift meter's views (0x6A6330).
+            assert_eq!(cameras.mounted(), ["bumper", "bonnet"].contains(&ident), "{ident}");
             // Looking back from the bumper shows bumper_reverse: still hidden.
             cameras.frame(&at(1), true, Look::default(), |o| o);
             assert_eq!(cameras.own_car() == OwnCar::Hidden, ident == "bumper", "{ident} back");
