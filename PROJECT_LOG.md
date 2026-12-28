@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2002](log/F2002.md) | 2026-12-28 | Dev server dashboard lists other queues of the same machine |
 | [F2001](log/F2001.md) | 2026-12-28 | The owner takes the original's two contact rules for rivals; the mass set of each kind of event |
 | [F2000](log/F2000.md) | 2026-12-28 | The name tag of the nearer car covers the others |
 | [F1999](log/F1999.md) | 2026-12-28 | Friction in the hinge keeps every loose boot lid calm |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1945](log/F1945.md) | 2026-12-27 | Playable versions of 27 December, 6c7b2f479 and bb0f3b1a4 |
 | [F1944](log/F1944.md) | 2026-12-27 | Rivals held at a limit jump when it widens |
 | [F1943](log/F1943.md) | 2026-12-27 | The garage's scenes of the career |
-| [F1942](log/F1942.md) | 2026-12-27 | A flat tyre grinds down to its rim, and every tyre sounds from its own wheel |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

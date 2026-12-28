@@ -80,6 +80,16 @@ class Case(unittest.TestCase):
         self.assertEqual({x['id']: x['what'] for x in self.d.finished(0, True, 9)['rows']}, {'web-1': 'build', 'web-2': 'tests', 'api-3': 'session script', 'api-4': 'build'})
         self.assertEqual((self.d.minutes('timeout -k 20 45m bash x'), self.d.minutes('timeout 90 bash x'), self.d.minutes('bash x')), (45, 1.5, None))
 
+    def test_more_queues(self):
+        j = self.root / 'other'; j.mkdir(); wait, got = '[q] waiting for a gpu slot since 2026-01-02T10:00:00+02:00\n', '[q] gpu slot 1, started 2026-01-02T10:05:00+02:00\n'
+        for name, log, rc in (('web-1', wait, None), ('web-2', wait + got + 'output\n', None), ('old-3', wait + got, '0'), ('raw-4', 'no line\n', None), ('gone-5', wait, None)):
+            (j / f'{name}.pid').write_text('0' if name == 'gone-5' else '1'); (j / f'{name}.log').write_text(log)
+            if rc: (j / f'{name}.rc').write_text(rc)
+        self.d.alive = lambda pid: pid == '1'
+        q = self.d.more_queue(dict(title='Other', jobs_dir=str(j), topics=[['web-', 'Website']], waiting=r'^\[q\] waiting for a (\w+) slot since (\S+)', running=r'^\[q\] (\w+) slot \d+, started (\S+)'))
+        self.assertEqual([[x['job'] for x in q[k]] for k in ('run', 'wait')], [['web-2'], ['web-1']]); self.assertEqual(q['run'][0]['start'] - q['wait'][0]['start'], 300)
+        self.assertEqual((q['run'][0]['topic'], q['run'][0]['kind']), ('Website', 'gpu'))
+
     def test_page_gets_its_settings(self):
         self.d.C.update(title='</script>My server'); p = self.d.page(); self.assertNotIn('/*UI*/null', p); self.assertNotIn('</script>My', p)
         ui = json.loads(p.split('const UI = ', 1)[1].split(';\n', 1)[0]); self.assertEqual((ui['title'], ui['ranges'][-1], ui['jobs'], ui['gpu']), ('</script>My server', 'max', False, 'none'))
