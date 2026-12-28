@@ -305,6 +305,15 @@ One mechanism for Windows, Linux and macOS, in both builds (`player::setup_outpu
 - The macOS launcher (tools/build_macos.py) only chooses the data folder and the game folder; it no longer redirects anything. It passes the same `--data-dir` to every launch unless the command line has its own.
 - Android writes `Download/GRID-Reassembly/log-<UTC yyyyMMddTHHmmssZ>-<revision>.txt` through MediaStore with the same count of 10 (CrashLog.java, [ANDROID.md](ANDROID.md) "Errors and the log file").
 
+### A start that hangs (backlog rows 526, 789, 887)
+
+A start that waits for the graphics driver or the window system without an answer ends by itself (`crates/grid-app/src/start_watch.rs`, F1989):
+- after 90 s for listing the graphics adapters or making a device;
+- after 45 s in a row in which the whole process computes almost nothing, for the pipeline cache and a screen's first ten frames (compiling shaders does not count);
+- on Windows after 60 s without a frame before the window shows; elsewhere this is only a `start_watch … event=no_answer` line.
+
+The log gets a `start_hang` line and the state of the threads: on Windows the file `DATA_DIR/start-hang.dmp` (thread stacks; read it with `tools/dump_stacks.py`), on Linux one line per thread. The player build then starts the game once more. If that attempt hangs too, a message names the files (a message box when there is no terminal) and the game ends with exit code 31. Developer builds end at the first hang; `GRID_START_RETRY=1` gives them the second attempt, `GRID_START_LIMIT=SECONDS` sets every deadline and `GRID_SIMULATE_START_HANG=adapters|device|frame|loop` makes one hang.
+
 ### GPU device loss report (backlog row 198)
 
 When the GPU device is lost, the game ends with exit code 30 and writes `DATA_DIR/gpu-device-lost.txt` (`gpu_recovery::write_report`, crates/grid-app/src/gpu_recovery.rs). The report holds the UTC time, the revision, `lost_backends=` (every backend lost so far in this revision), the run log path, the exit line and the adapter, driver, removal reason and DRED lines of the loss. A start from Explorer or a shortcut also shows a message box naming the report and the run log.

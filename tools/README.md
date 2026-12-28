@@ -674,6 +674,7 @@ description is the first header found. Rows with a single file are validators wi
 | source_boundary_plans | Scheduled source driving regressions; no whole-original-frame oracle. | [validate_source_boundary_plans.py](validate_source_boundary_plans.py) | [SCHEDULED_DONINGTON_CONTACTS](../docs/SCHEDULED_DONINGTON_CONTACTS.md) |
 | source_drive | Source-only startup, retained original world and independent driving semantics. | [validate_source_drive.py](validate_source_drive.py) |  |
 | stack_sample | Sample a hung thread's call stacks with Windows' own dbghelp (no debugger needed; docs/SCREEN_FLOW.md §2.2). | [stack_sample.ps1](stack_sample.ps1) | [SCREEN_FLOW](../docs/SCREEN_FLOW.md) |
+| start_loop | Starts the game again and again and reports starts that hang before the first picture (backlog rows 526, 789, 887). | [start_loop.py](start_loop.py) | [FIDELITY_BACKLOG](../docs/FIDELITY_BACKLOG.md) |
 | survey_ego_install | Read-only inventory of an EGO-engine install: file magics and the PSSG node/attribute schema. | [survey_ego_install.py](survey_ego_install.py) | [DIRT3_STUDY](../docs/DIRT3_STUDY.md) |
 | symbols_merge | Resolve a rebase conflict in docs/re/symbols.tsv row by row, keyed by address. | [symbols_merge.py](symbols_merge.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | symbols_merge_test | Self-test of tools/symbols_merge.py: rows and columns of both sides are combined, real clashes refused. | [symbols_merge_test.py](symbols_merge_test.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |

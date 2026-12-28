@@ -147,6 +147,7 @@ mod ffb;
 mod macos_pad;
 mod event_menu;
 mod front_end_host;
+mod start_watch;
 mod loading_screen;
 mod loading_stats;
 mod camera_noise;
@@ -475,6 +476,8 @@ fn main() {
         // No line waits for a launcher that does not read its pipe.
         #[cfg(not(target_os = "android"))]
         output_relay::install();
+        #[cfg(not(target_os = "android"))]
+        start_watch::probe();
         mobile::init_threads();
         #[cfg(not(target_os = "android"))]
         player::keep_full_speed();
