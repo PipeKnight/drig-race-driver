@@ -9,7 +9,7 @@
 struct Material {
     // DiffuseColour, Alpha
     colour: vec4<f32>,
-    // GlowAmount, family (0 generic, 1 GD, 2 GPD, 3 I, 4 GMPD, 5 ramp, 6 IGMD, 7 IGM, 8 IGD), Emmisive, SpecularLevel
+    // GlowAmount, family (0 generic, 1 GD, 2 GPD, 3 I, 4 GMPD, 5 ramp, 6 IGMD, 7 IGM, 8 IGD, 9 particle), Emmisive, SpecularLevel
     a: vec4<f32>,
     // FresnelMin, FresnelMax, FresnelPower, SpecularPow
     b: vec4<f32>,
@@ -141,6 +141,9 @@ struct Painted {
 #endif
 }
 
+// The display value behind an added light: the lit wall of the loading world.
+const BEHIND: f32 = 0.35;
+
 @fragment
 fn fragment(i: Out) -> Painted {
     let shaded = shade(i);
@@ -152,6 +155,13 @@ fn fragment(i: Out) -> Painted {
     let layer = display_layer(linear_to_srgb(shaded.rgb), shaded.a, 0.1);
     return Painted(vec4(layer.light, shaded.a), vec4(layer.kept, 1.0 - shaded.a));
 #else
+    if u32(m.a.y + 0.5) == 9u {
+        // The original adds display values. Over a picture of BEHIND this is
+        // the same light; elsewhere it is close.
+        let behind = vec3(BEHIND);
+        let light = srgb_to_linear(min(behind + linear_to_srgb(shaded.rgb) * shaded.a, vec3(1.0))) - srgb_to_linear(behind);
+        return Painted(vec4(light, 0.0));
+    }
     if k.letters.w > 0.0 && shaded.a < 1.0 {
         let blend = display_blend(linear_to_srgb(shaded.rgb), shaded.a, 0.1);
         return Painted(vec4(blend.rgb / max(blend.a, 1e-4), blend.a));
@@ -193,7 +203,7 @@ fn shade(i: Out) -> vec4<f32> {
     if family == 0u {
         return vec4(srgb_to_linear(colour.rgb * lit + specular), saturate(colour.a));
     }
-    if family == 3u {
+    if family == 3u || family == 9u {
         let t = textureSample(diffuse, diffuse_sampler, i.uv) * colour;
         return vec4(srgb_to_linear(t.rgb * lit + specular), saturate(t.a));
     }

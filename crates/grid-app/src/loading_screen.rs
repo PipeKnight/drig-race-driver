@@ -41,6 +41,8 @@ pub(crate) struct BoardTiming {
     pub(crate) enter: f32,
     pub(crate) exit: f32,
     pub(crate) max_scroll: usize,
+    /// The page itself says when Select leaves it ([`Progress::block`]).
+    pub(crate) blocked: bool,
 }
 
 #[derive(Resource)]
@@ -53,15 +55,40 @@ pub(crate) struct Progress {
     elapsed: f32,
     leaving: bool,
     scroll: usize,
+    /// Select does nothing on this page now, and does not leave it.
+    blocked: bool,
+    held: bool,
+    /// Select was pressed in this frame.
+    selected: bool,
 }
 
 impl Progress {
     fn new(exit: bool, boards: NamedBoards) -> Self {
-        Self { exit, boards, index: 0, elapsed: 0., leaving: false, scroll: 0 }
+        let mut new = Self { exit, boards, index: 0, elapsed: 0., leaving: false, scroll: 0, blocked: false, held: false, selected: false };
+        new.open();
+        new
     }
 
     pub(crate) fn board(&self) -> Option<usize> {
         (self.index < self.boards.len()).then_some(self.index)
+    }
+
+    /// The page at `index` starts.
+    fn open(&mut self) {
+        let own = self.boards.get(self.index).is_some_and(|(_, timing)| timing.blocked);
+        (self.elapsed, self.leaving, self.scroll, self.blocked, self.held) = (0., false, 0, own, own);
+    }
+
+    /// Whether the page `board` was shown and left.
+    pub(crate) fn passed(&self, board: usize) -> bool {
+        self.index > board
+    }
+
+    pub(crate) fn selected(&self) -> bool { self.selected }
+
+    /// Whether Select does nothing on the page now, or does not leave it.
+    pub(crate) fn block(&mut self, blocked: bool, held: bool) {
+        (self.blocked, self.held) = (blocked, held);
     }
 
     pub(crate) fn elapsed(&self) -> f32 { self.elapsed }
@@ -78,13 +105,12 @@ impl Progress {
 
     fn step(&mut self, dt: f32, select: bool, up: bool, down: bool) {
         self.elapsed += dt;
+        self.selected = select;
         let Some(&(_, timing)) = self.boards.get(self.index) else { return };
         if self.leaving {
             if self.elapsed >= timing.exit {
                 self.index += 1;
-                self.elapsed = 0.;
-                self.leaving = false;
-                self.scroll = 0;
+                self.open();
                 log_line!("career_loading page={}", self.page());
             }
         } else if self.elapsed >= timing.enter.max(FADE_UP) {
@@ -94,7 +120,7 @@ impl Progress {
             if down {
                 self.scroll = (self.scroll + 1).min(timing.max_scroll);
             }
-            if select {
+            if select && !self.held {
                 self.leaving = true;
                 self.elapsed = 0.;
             }
@@ -110,10 +136,22 @@ pub(crate) fn ready(app: &App, facts_min: f32) -> bool {
     })
 }
 
+/// What the loading screen after an event showed before the rewards.
 #[cfg(not(target_os = "android"))]
-pub(crate) fn showed_exit_standings(app: &App) -> bool {
-    app.world().get_resource::<Progress>().is_some_and(|p| p.exit && !p.boards.is_empty() && p.board().is_none())
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Shown {
+    pub(crate) standings: bool,
+    pub(crate) reputation: bool,
 }
+
+#[cfg(not(target_os = "android"))]
+pub(crate) fn shown_after_event(app: &App) -> Shown {
+    let Some(p) = app.world().get_resource::<Progress>().filter(|p| p.exit && p.board().is_none()) else { return Shown::default() };
+    Shown { standings: p.boards.iter().any(|(name, _)| *name != REPUTATION), reputation: p.boards.iter().any(|(name, _)| *name == REPUTATION) }
+}
+
+/// The name of the reputation page (`career_reputation`).
+const REPUTATION: &str = "reputation";
 
 #[cfg(all(test, not(target_os = "android")))]
 mod tests {
@@ -121,7 +159,7 @@ mod tests {
 
     #[test]
     fn career_loading_waits_for_every_page_then_uses_its_direction() {
-        let timing = BoardTiming { enter: 0.4, exit: 0.4, max_scroll: 2 };
+        let timing = BoardTiming { enter: 0.4, exit: 0.4, max_scroll: 2, blocked: false };
         for exit in [false, true] {
             let mut app = App::new();
             let pages = ["drivers", "teams", "sponsors"];
@@ -145,15 +183,38 @@ mod tests {
             assert_eq!(p.page(), if exit { "rewards" } else { "facts" });
             app.insert_resource(p);
             assert_eq!(ready(&app, 0.8), exit);
-            assert_eq!(showed_exit_standings(&app), exit);
+            assert_eq!(shown_after_event(&app), Shown { standings: exit, reputation: false });
             app.world_mut().resource_mut::<Progress>().step(0.8, false, false, false);
             assert!(ready(&app, 0.8));
 
             app.insert_resource(Progress::new(exit, Vec::new()));
             assert_eq!(app.world().resource::<Progress>().page(), if exit { "rewards" } else { "facts" });
             assert!(ready(&app, 0.8));
-            assert!(!showed_exit_standings(&app));
+            assert_eq!(shown_after_event(&app), Shown::default());
         }
+    }
+
+    /// The reputation page keeps Select until it has counted.
+    #[test]
+    fn a_page_can_hold_select() {
+        let plain = BoardTiming { enter: 0.4, exit: 0.4, ..Default::default() };
+        let own = BoardTiming { blocked: true, ..plain };
+        let mut app = App::new();
+        let mut p = Progress::new(true, vec![("drivers", plain), (REPUTATION, own)]);
+        p.step(0.6, true, false, false);
+        p.step(0.5, false, false, false);
+        assert_eq!((p.page(), p.selected()), (REPUTATION, false));
+        for _ in 0..10 {
+            p.step(1., true, false, false);
+            assert!(p.selected() && !p.leaving());
+        }
+        p.block(false, false);
+        p.step(0.1, true, false, false);
+        assert!(p.leaving() && !p.passed(1));
+        p.step(0.5, false, false, false);
+        assert!(p.passed(1) && p.page() == "rewards");
+        app.insert_resource(p);
+        assert_eq!(shown_after_event(&app), Shown { standings: true, reputation: true });
     }
 }
 
@@ -168,12 +229,15 @@ pub(crate) fn app(args: &[String], career: Option<CareerLoad>) -> Result<App, Bo
     let labels = Labels::load(&root);
     let text = labels.get("loading").to_owned();
     let exit = career.as_ref().is_some_and(|c| c.exit);
-    let boards = career.as_ref().and_then(|c| c.standings.as_ref())
-        .map_or_else(Vec::new, |snapshot| match crate::career_screen::catalogue(&root, &labels) {
-            Ok(catalogue) => snapshot.pages(&catalogue, &labels, profile.player_label(), &crate::career_screen::car_names(&root, &labels)),
+    let (boards, gain) = career.as_ref().and_then(|c| c.standings.as_ref())
+        .map_or_else(Default::default, |snapshot| match crate::career_screen::catalogue(&root, &labels) {
+            Ok(catalogue) => (
+                snapshot.pages(&catalogue, &labels, profile.player_label(), &crate::career_screen::car_names(&root, &labels)),
+                snapshot.reputation(&catalogue),
+            ),
             Err(error) => {
                 eprintln!("loading screen: cannot read career standings ({error})");
-                Vec::new()
+                Default::default()
             }
         });
     let mut app = App::new();
@@ -214,7 +278,7 @@ pub(crate) fn app(args: &[String], career: Option<CareerLoad>) -> Result<App, Bo
         Err("GRID_LOADING_WORLD=off".to_owned())
     } else {
         let imperial = crate::pause_menu::initial_options(&profile, None).mph;
-        install_world(&mut app, &root, &labels, exit, &boards, imperial)
+        install_world(&mut app, &root, &labels, exit, &boards, gain, imperial)
     };
     let (camera, timings) = match world {
         Ok((camera, timings)) => (Some(camera), timings),
@@ -249,6 +313,7 @@ fn install_world(
     labels: &Labels,
     exit: bool,
     boards: &[crate::results_art::LoadingBoard],
+    gain: Option<grid_tools::career::reputation::Gain>,
     imperial: bool,
 ) -> Result<(Entity, NamedBoards), String> {
     use crate::fe_world::{self, WorldAssets};
@@ -265,7 +330,7 @@ fn install_world(
     let params = String::from_utf8_lossy(&params_bytes);
     let assets = WorldAssets { scene, bundle, params: &params };
     let camera = fe_world::install(app, root, spec, &assets, &tree)?;
-    let timings = if boards.is_empty() {
+    let mut timings: NamedBoards = if boards.is_empty() {
         Vec::new()
     } else {
         match crate::results_art::install_loading_boards(app, root, camera, &assets, boards) {
@@ -276,6 +341,13 @@ fn install_world(
             }
         }
     };
+    // The last page before the rewards (flow.xml `c_exit_rep_reward`) [D].
+    if let Some(gain) = gain {
+        match crate::career_reputation::install(app, root, camera, &assets, &tree, labels, gain, timings.len()) {
+            Ok(timing) => timings.push((REPUTATION, timing)),
+            Err(error) => eprintln!("loading screen: no reputation page ({error})"),
+        }
+    }
     if !exit && !crate::dev::var_os("GRID_LOADING_STATS").is_some_and(|v| v == "off")
         && let Err(e) = crate::loading_stats::install(app, root, camera, &assets, labels, imperial)
     {
@@ -343,7 +415,7 @@ fn advance(
     let auto = progress.board().is_some() && progress.elapsed >= 3. && crate::career_screen::loading_auto();
     progress.step(dt, nav.select || auto, nav.up, nav.down);
     for mut visibility in &mut hint {
-        visibility.set_if_neq(if progress.board().is_some() && !progress.leaving {
+        visibility.set_if_neq(if progress.board().is_some() && !progress.leaving && !progress.blocked {
             Visibility::Visible
         } else {
             Visibility::Hidden

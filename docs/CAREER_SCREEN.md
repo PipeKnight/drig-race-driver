@@ -46,7 +46,9 @@ The original shows the post-event results as a series of screens (`states.xml` `
 3. **Hall of Fame** (`hall_of_fame_*`): only when the win moved the player in it.
 4. **Sponsor Objectives** (`sponsor_objectives_update_title`): the last race's verdict and pay for the player, then a page for the team mate when he raced.
 5. **Driver Offer Update** (`do_update_screen_title`), after a driver offer instead of 1 to 4: objective, wages and reward.
-6. **Reputation Earned** (`eos_rep_earned_header`): only when points were earned.
+6. **Reputation Earned** (`eos_rep_earned_header`): only when points were earned. On the desktop the
+   loading screen shows it with the original's panel (FRONT_END_FLOW.md "The reputation page after an
+   event"); the text page is left for driver offers and Android.
 7. **Bank Account** (`bank_rewards_screen_title`): the bank rows, total, Balance, Season's Earnings.
 8. **New Sponsor Offers** (`rewards_sponsors_title`): name, objective and money of each.
 9. **Team News** (AUTHORED): the founded team, unlocked cars and the eBay sales and bids. The original has garage scenes and popups for them.

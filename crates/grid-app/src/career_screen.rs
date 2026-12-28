@@ -2437,6 +2437,8 @@ struct Screen {
     names: Names,
     /// What the last event brought, for the guide's comment on the Rewards pages.
     rewarded: Option<voice::Rewarded>,
+    /// The loading screen has shown the reputation of `rewarded`.
+    reputation_shown: bool,
     test_layout: usize,
     /// The player's name on the standings ([`crate::settings::Settings::player_label`]).
     player: String,
@@ -2507,6 +2509,7 @@ impl Screen {
             test_layouts: Vec::new(),
             names: Names::default(),
             rewarded: None,
+            reputation_shown: false,
             test_layout: 0,
             player: "You".into(),
             player_name: "Player One".into(),
@@ -4406,7 +4409,6 @@ impl Screen {
             self.page = Page::Rewards(pages, 0);
             return Ok(());
         }
-        let settings = e.settings.unwrap_or_default();
         // The standings and the last race's sponsor objectives, as the
         // reward screens show them, before the event pays.
         let standings = match event_points(&self.cat, &e).filter(|_| !retired) {
@@ -4438,20 +4440,9 @@ impl Screen {
             Some(last) if !head_to_head && (!mate || mate_raced) => self.sponsor_lines(last, mate),
             _ => Vec::new(),
         });
-        // Each car's class: the `vehicle_class_id` of its model (AUTHORED:
-        // the first vehicle row of the stem; the original reads the
-        // driver's livery row, 0x66BBA0). The F424 field has none.
         let cat = &self.cat;
-        let class_of = |who: Entrant| {
-            let stem = &e.field.iter().find(|f| f.entrant == who)?.stem;
-            cat.vehicles.values().find(|v| &v.stem == stem).map(|v| v.class_id)
-        };
         let licences = self.career.licences(cat);
-        let payout = if retired {
-            apply_retired_event(cat, &mut self.career, e.event_id, &e.results, &settings)?
-        } else {
-            apply_event_in_classes(cat, &mut self.career, e.event_id, &e.results, &settings, &class_of)?
-        };
+        let payout = pay_event(cat, &mut self.career, &e, retired)?;
         // The event achievements of its recorded rounds (Gentleman Driver,
         // Winning Streak).
         crate::achievements::race::event_paid(e.event_id, e.results.len(), !retired && payout.position == Some(0));
@@ -4782,6 +4773,23 @@ fn write_next_profile(dir: &Path, cat: &Catalogue, labels: &Labels, career: &Car
     Ok(())
 }
 
+/// Pays the finished or left event `e` to `career`.
+fn pay_event(cat: &Catalogue, career: &mut Career, e: &InProgress, retired: bool) -> Result<Payout, String> {
+    let settings = e.settings.unwrap_or_default();
+    // Each car's class: the `vehicle_class_id` of its model (AUTHORED: the
+    // first vehicle row of the stem; the original reads the driver's livery
+    // row, 0x66BBA0). The F424 field has none.
+    let class_of = |who: Entrant| {
+        let stem = &e.field.iter().find(|f| f.entrant == who)?.stem;
+        cat.vehicles.values().find(|v| &v.stem == stem).map(|v| v.class_id)
+    };
+    if retired {
+        apply_retired_event(cat, career, e.event_id, &e.results, &settings)
+    } else {
+        apply_event_in_classes(cat, career, e.event_id, &e.results, &settings, &class_of)
+    }
+}
+
 /// Read-only snapshot for the loader, taken before the destination Career
 /// app can consume the race result and remove the finished event.
 pub(crate) struct LoadingStandings {
@@ -4840,6 +4848,19 @@ impl LoadingStandings {
             pages.extend(name.and_then(|name| self.sponsors(cat, labels, name, team_mate)).map(LoadingBoard::Sponsors));
         }
         pages
+    }
+
+    /// What the event that ended just now does to the reputation, for the
+    /// last page before the rewards. A driver offer's update comes first,
+    /// and a head-to-head pays none.
+    pub(crate) fn reputation(&self, cat: &Catalogue) -> Option<grid_tools::career::reputation::Gain> {
+        if !self.won_now || self.event.offer.is_some() || options::is_first_race(cat, &self.event) {
+            return None;
+        }
+        // On a copy: the career itself is paid once, by `collect`.
+        let mut after = self.career.clone();
+        let payout = pay_event(cat, &mut after, &self.event, false).ok().filter(|p| !p.head_to_head)?;
+        grid_tools::career::reputation::Gain::new(cat, &self.career, &after, payout.region?, payout.reputation())
     }
 
     fn team_mate_raced(&self) -> bool {
@@ -5082,6 +5103,50 @@ fn loading_standings_snapshot_uses_latest_classification_without_consuming_it() 
     assert!(entry.pages(&cat, &labels, "You", &CarNames::new()).is_empty());
 }
 
+/// The reputation page counts what the event pays, in the career's own
+/// numbers, and leaves the career alone.
+#[cfg(all(test, not(target_os = "android")))]
+#[test]
+#[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+fn the_reputation_page_counts_what_the_event_pays() {
+    let root = PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+    let cat = catalogue(&root, &Labels::load(&root)).unwrap();
+    for region in [Region::Europe, Region::UnitedStates, Region::Japan] {
+        let of = |e: &&grid_tools::career::data::Event| !e.head_to_head && cat.tier(e.tier_id).is_some_and(|t| t.region == region);
+        let id = cat.events.values().filter(of).map(|e| e.id).min().unwrap();
+        let mut event = InProgress::read(&format!(
+            "grid-career-event 1\nevent {id}\ncar bmw\nfield bmw\nrace tracks/europe/donington/route_0 1 0 0 1\n\
+             entrant p 0 0 bmw 0 You\nentrant a 43 2 bmw 0 Rival\n",
+        ))
+        .unwrap();
+        let order = [Entrant::Player, Entrant::Ai { driver: 43, team: 2 }];
+        event.results = vec![RaceResult {
+            order: order.map(|entrant| Classified { entrant, finished: true, undamaged: true }).to_vec(),
+            flashbacks: None,
+        }];
+        // A few points before the region's Pro licence.
+        let limit = cat.ranks[1].reputation_to_unlock;
+        let mut career = Career::new();
+        career.reputation[region as usize] = limit - 500;
+        let mut snapshot = LoadingStandings { event, career: career.clone(), won_now: true };
+        let gain = snapshot.reputation(&cat).unwrap();
+        assert_eq!(snapshot.career, career);
+        let payout = pay_event(&cat, &mut career, &snapshot.event, false).unwrap();
+        println!("event {id} {region:?} pays {}", gain.points);
+        assert_eq!((gain.points, gain.region), (payout.reputation(), region));
+        assert_eq!(gain.before[region as usize] + gain.points, career.reputation[region as usize]);
+        assert_eq!(gain.won.map(|l| (l.region, l.rank, l.limit)), Some((region, 1, limit)));
+        assert_eq!(gain.burst(), Some(500));
+        // Nothing for a licence that is far away, a race in between or an offer.
+        snapshot.career.reputation = [0; 5];
+        assert!(snapshot.reputation(&cat).is_some_and(|g| g.won.is_none() && g.next.is_some_and(|l| l.rank == 1)));
+        snapshot.won_now = false;
+        assert!(snapshot.reputation(&cat).is_none());
+        (snapshot.won_now, snapshot.event.offer) = (true, Some(2));
+        assert!(snapshot.reputation(&cat).is_none());
+    }
+}
+
 /// The optional pages after the standings: the Hall of Fame only for the win
 /// that moves the player, and the sponsors for the player and a team mate who
 /// raced.
@@ -5165,13 +5230,19 @@ pub(crate) fn loading_auto() -> bool {
     auto().is_some()
 }
 
+/// Leaves out the pages the loading screen has shown.
 #[cfg(not(target_os = "android"))]
-pub(crate) fn skip_reward_standings(app: &mut App) {
+pub(crate) fn skip_shown_rewards(app: &mut App, shown: crate::loading_screen::Shown) {
     let Some(mut screen) = app.world_mut().get_resource_mut::<Screen>() else { return };
+    let seen = |p: &RewardPage| {
+        p.on_loading && if matches!(p.reward, Reward::Reputation(_)) { shown.reputation } else { shown.standings }
+    };
     if let Page::Rewards(pages, 0) = &mut screen.page
-        && pages.iter().any(|p| !p.on_loading)
+        && pages.iter().any(|p| !seen(p))
     {
-        pages.retain(|p| !p.on_loading);
+        let count = pages.iter().filter(|p| seen(p) && matches!(p.reward, Reward::Reputation(_))).count();
+        pages.retain(|p| !seen(p));
+        screen.reputation_shown = count > 0;
     }
 }
 
@@ -6434,7 +6505,11 @@ pub fn reward_pages(
     // What the loading screen shows before the rewards where it can
     // (`LoadingStandings::pages`).
     for page in &mut pages {
-        page.on_loading = boards && !matches!(page.reward, Reward::Offer(_) | Reward::Reputation(_) | Reward::Bank(_));
+        page.on_loading = match page.reward {
+            Reward::Reputation(_) => objective.is_none(),
+            Reward::Offer(_) | Reward::Bank(_) => false,
+            _ => boards,
+        };
         if matches!(page.reward, Reward::Reputation(_) | Reward::Bank(_)) {
             break;
         }
@@ -7461,8 +7536,8 @@ speech_wrecked_races = 0
             ]
         );
         assert_eq!((&event[6].lines[0], &event[7].lines[0]), (&"NOS".to_owned(), &"eBay: sold".to_owned()));
-        // The loading screen has shown what comes before the reputation.
-        assert_eq!(event.iter().map(|p| p.on_loading).collect::<Vec<_>>(), [true, true, true, true, false, false, false, false]);
+        // The loading screen has shown what comes before the bank.
+        assert_eq!(event.iter().map(|p| p.on_loading).collect::<Vec<_>>(), [true, true, true, true, true, false, false, false]);
         let offer = reward_pages(text, Vec::new(), Default::default(), Some(true), false, t.clone(), Vec::new());
         assert_eq!(titles(&offer), ["Driver Offer Update", "Reputation Earned", "Bank Account", "New Sponsor Offers"]);
         assert!(offer.iter().all(|p| !p.on_loading));

@@ -3950,14 +3950,19 @@ first changes (0x49E2F0). At the end 0x49E510 stops it by name and plays the las
 | --- | --- | --- |
 | Sponsors (0x53EB80) | `postrace_driveroffer_ticks`, `_finish` | row n: whack at 0.573 + 0.6 n, count from 0.6 (n + 1) at 50,000 a second |
 | Driver offer (0x529A20) | the same | whacks at 0.873 and 1.973, the total from 2.9 to 4.4 |
-| Reputation (0x537740) | `postrace_rep_ticker_ticks`, `_finish` | whoosh at 0.677; count from 0.5 for 2.5 s below 1,000 points, 3.5 s below 10,000, else 4.5 s (0x520710) |
+| Reputation (0x537740) | `postrace_rep_ticker_ticks`, `_finish` | whoosh at 0.677; count from 1.1 (0.5 s of pause, 0.6 s for the line) for 2.5 s below 1,000 points, 3.5 s below 10,000, else 4.5 s (0x520710) |
 | Bank (0x538F80) | `postrace_bank_ticker_ticks`, `_finish` | row n: whoosh at 0.322 + 0.4 n, count from 0.4 (n + 1), 1.5 s after the last amount |
 
 The port shows these screens as text without the animation, so it counts the moments from the first
-frame the page takes input [I]. Leaving a page during a count stops its loop [I]. The original also
-slows the reputation count near a new licence and changes its sounds there (0x520BB0:
-`postrace_slowmo_bullet`, `postrace_slowmo_tick`, `postrace_sponsor_offer_whoosh`); that is not
-ported (row 614).
+frame the page takes input [I]. Leaving a page during a count stops its loop [I].
+
+The reputation page is the exception: `career_reputation` draws the original's panel and plays the
+sounds with it (FRONT_END_FLOW.md "The reputation page after an event"). Towards a licence the loop
+changes to `postrace_slowmo_tick` when the count slows down (0x508A00 [I: the moment]). When the bar
+bursts, `new_license_notification` comes with the licence's name, `postrace_slowmo_bullet` 0.2 s and
+`postrace_sponsor_offer_whoosh` 0.25 s later, in the player's time [D 0x5378BC, states.bin].
+`new_license_cam_move`, `new_license_insert` and `new_license_disappear` belong to the part after Select,
+which is open (row 614).
 
 **Open.** The race intro's samples (backlog row 214): they join the intro camera after its rework in
 rows 380-381. The new licence (row 614). The other panels marked open, the pause menu's Race

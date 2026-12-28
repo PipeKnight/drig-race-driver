@@ -180,26 +180,30 @@ struct Flight {
 /// `<camera_vibration>`: how far (in the garage's units), how often a second
 /// and how long the camera trembles.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Vibration {
+pub(crate) struct Vibration {
     scale: f32,
     rate: f32,
     time: f32,
 }
 
-struct Shake {
+pub(crate) struct Shake {
     noise: crate::camera_noise::CameraNoise,
     left: f32,
     time: f32,
 }
 
 impl Shake {
-    fn new(v: Vibration) -> Self {
+    pub(crate) fn new(v: Vibration) -> Self {
         let tweaks = crate::camera_noise::Tweaks { rotation: [v.scale, v.scale, 0.], rate: v.rate };
         Self { noise: crate::camera_noise::CameraNoise::new(tweaks), left: v.time, time: v.time }
     }
 
+    pub(crate) fn shaking(&self) -> bool {
+        self.left > 0.
+    }
+
     /// The offset of this frame, dying away evenly (0x47E2A0) [D].
-    fn offset(&mut self, delta: f32) -> Vec3 {
+    pub(crate) fn offset(&mut self, delta: f32) -> Vec3 {
         let share = (self.left / self.time).max(0.);
         self.left -= delta;
         let (x, y) = self.noise.angles(delta);
@@ -212,7 +216,8 @@ fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     tail.split_once('"').map(|(value, _)| value.trim().trim_matches(['{', '}']))
 }
 
-fn vibrations(xml: &str) -> HashMap<String, Vibration> {
+/// The camera's shakes by style (`<camera_vibration>`).
+pub(crate) fn vibrations(xml: &str) -> HashMap<String, Vibration> {
     let block = xml.split_once("<camera_vibration>").and_then(|(_, tail)| tail.split_once("</camera_vibration>"));
     let styles = block.map_or("", |(block, _)| block).split("<style ").skip(1);
     styles

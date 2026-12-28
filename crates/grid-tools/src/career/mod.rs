@@ -9,6 +9,7 @@ pub mod guide;
 pub mod intro;
 pub mod leaderboard;
 pub mod podium;
+pub mod reputation;
 pub mod rules;
 pub mod save;
 pub mod state;

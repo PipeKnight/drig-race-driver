@@ -752,6 +752,10 @@ mod host {
         event_menu::UNDER_MAIN_MENU.store(home == Screen::Career, std::sync::atomic::Ordering::Relaxed);
         match race {
             Some(args) => host.build_screen(Screen::Race, args, None),
+            // Diagnostics `GRID_CAREER_RETURN`: open as after the race whose
+            // result waits in the data folder, for its reward pages.
+            #[cfg(not(target_os = "android"))]
+            None if first == Screen::Career && crate::dev::var_os("GRID_CAREER_RETURN").is_some() => host.return_to_career(true),
             None => host.start(first),
         }
         app.world_mut().insert_non_send(host);
@@ -806,6 +810,14 @@ mod host {
                 .then(|| crate::career_screen::LoadingStandings::capture(&self.dir, false))
                 .flatten();
             self.build_screen(Screen::Race, args, Some(crate::loading_screen::CareerLoad { exit: false, standings }));
+        }
+
+        /// The race leads back to the career, over the pages of a `finished`
+        /// one's result.
+        #[cfg(not(target_os = "android"))]
+        fn return_to_career(&mut self, finished: bool) {
+            let standings = finished.then(|| crate::career_screen::LoadingStandings::capture(&self.dir, true)).flatten();
+            self.build_screen(Screen::Career, self.flags.clone(), Some(crate::loading_screen::CareerLoad { exit: true, standings }));
         }
 
         fn start(&mut self, screen: Screen) {
@@ -900,8 +912,8 @@ mod host {
             #[cfg(not(target_os = "android"))]
             let app = {
                 let mut app = app;
-                if screen == Screen::Career && loading.is_some_and(|s| crate::loading_screen::showed_exit_standings(&s.app)) {
-                    crate::career_screen::skip_reward_standings(&mut app);
+                if screen == Screen::Career && let Some(loading) = loading {
+                    crate::career_screen::skip_shown_rewards(&mut app, crate::loading_screen::shown_after_event(&loading.app));
                 }
                 app
             };
@@ -1035,9 +1047,7 @@ mod host {
                     }
                     #[cfg(not(target_os = "android"))]
                     if self.race_return == Screen::Career && code != crate::career_screen::CAREER_SAVE_EXIT {
-                        let standings = (code == event_menu::BACK_TO_MENU)
-                            .then(|| crate::career_screen::LoadingStandings::capture(&self.dir, true)).flatten();
-                        self.build_screen(Screen::Career, self.flags.clone(), Some(crate::loading_screen::CareerLoad { exit: true, standings }));
+                        self.return_to_career(code == event_menu::BACK_TO_MENU);
                     } else {
                         self.start(self.race_return);
                     }

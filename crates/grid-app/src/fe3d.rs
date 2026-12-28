@@ -482,6 +482,8 @@ pub const IGMD: u32 = 6;
 /// A picture that glows by its own brightness; `M` as in [`GMPD`].
 pub const IGM: u32 = 7;
 pub const IGD: u32 = 8;
+/// [`I`] whose light is added to the picture.
+pub const PARTICLE: u32 = 9;
 
 /// The shader family of a front-end effect, `None` for effects this module
 /// does not draw.
@@ -508,6 +510,9 @@ pub fn podium_family(effect: &str) -> Option<u32> {
         "fe3d_genericGP" => Some(GPD),
         "fe3d_genericIGM" => Some(IGM),
         "fe3d_genericIGD" => Some(IGD),
+        // The dust of the reputation page's burst [D: `fp_reflection` shades
+        // as `fe3d_genericI`; its passes blend `SRC_ALPHA`, `ONE`].
+        "fe3d_particle" => Some(PARTICLE),
         _ => family(effect),
     }
 }
@@ -600,19 +605,26 @@ pub struct Sides {
     cull: bool,
     solid: bool,
     per_colour: bool,
+    adds: bool,
 }
 
 impl Sides {
     /// Whether depth is written, and its test. Bevy's depth is reversed:
     /// nearer is greater.
     fn depth(self) -> (bool, CompareFunction) {
-        (self.solid, if self.solid { CompareFunction::GreaterEqual } else { CompareFunction::Always })
+        (self.solid && !self.adds, if self.solid { CompareFunction::GreaterEqual } else { CompareFunction::Always })
     }
 }
 
 impl From<&Fe3dMaterial> for Sides {
     fn from(material: &Fe3dMaterial) -> Self {
-        Self { cull: (material.cull_back_faces || material.solid) && !material.two_sided, solid: material.solid, per_colour: material.constants.letters.w > 1. }
+        let adds = material.values.a.y == PARTICLE as f32;
+        Self {
+            cull: (material.cull_back_faces || material.solid) && !material.two_sided,
+            solid: material.solid,
+            per_colour: material.constants.letters.w > 1. && !adds,
+            adds,
+        }
     }
 }
 
@@ -667,6 +679,12 @@ impl Material for Fe3dMaterial {
                     operation: BlendOperation::Add,
                 },
             });
+        }
+        if key.bind_group_data.adds
+            && let Some(target) = descriptor.fragment.as_mut().and_then(|f| f.targets.first_mut()).and_then(|t| t.as_mut())
+        {
+            let add = |src_factor| BlendComponent { src_factor, dst_factor: BlendFactor::One, operation: BlendOperation::Add };
+            target.blend = Some(BlendState { color: add(BlendFactor::One), alpha: add(BlendFactor::Zero) });
         }
         if key.bind_group_data.per_colour
             && let Some(fragment) = descriptor.fragment.as_mut()
@@ -758,6 +776,11 @@ mod tests {
         let solid = Sides::from(&material(false, true));
         assert!(solid.cull && solid.depth() == (true, CompareFunction::GreaterEqual));
         let flat = Sides::from(&material(false, false));
+        // A glowing particle hides nothing, but solid parts hide it.
+        let mut glowing = material(false, true);
+        (glowing.values.a.y, glowing.constants.letters.w) = (PARTICLE as f32, 2.);
+        let glowing = Sides::from(&glowing);
+        assert!(glowing.adds && !glowing.per_colour && glowing.depth() == (false, CompareFunction::GreaterEqual));
         assert!(!flat.cull && flat.depth() == (false, CompareFunction::Always));
         assert!(Sides::from(&material(true, false)).cull);
     }

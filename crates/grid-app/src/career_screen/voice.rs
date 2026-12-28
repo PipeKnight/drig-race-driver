@@ -111,11 +111,20 @@ pub(super) fn states(from: Option<&Place>, to: &Place, s: &Screen) -> Vec<&'stat
             }
         }
         Page::SeasonStart => vec!["speech_new_season"],
-        Page::Rewards(pages, at) => match pages.get(*at).map(|p| &p.reward) {
-            Some(Reward::Reputation(_)) => vec!["speech_little_rep_remains", "speech_license_unlocks"],
-            Some(Reward::Bank(_)) => vec!["speech_bank_account_reward"],
-            _ => Vec::new(),
-        },
+        Page::Rewards(pages, at) => {
+            // The loading screen has no voice: what the guide says of the
+            // reputation there comes with the first page after it.
+            let late = s.reputation_shown && !matches!(from, Some(Page::Rewards(..)));
+            let own = pages.get(*at).map(|p| &p.reward);
+            let mut all = Vec::new();
+            if late || matches!(own, Some(Reward::Reputation(_))) {
+                all.extend(["speech_little_rep_remains", "speech_license_unlocks"]);
+            }
+            if matches!(own, Some(Reward::Bank(_))) {
+                all.push("speech_bank_account_reward");
+            }
+            all
+        }
         _ => Vec::new(),
     }
 }

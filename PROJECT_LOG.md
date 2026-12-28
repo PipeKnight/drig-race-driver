@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2015](log/F2015.md) | 2026-12-28 | Reputation page after an event with the burst of a new licence |
 | [F2014](log/F2014.md) | 2026-12-28 | Loose boot lids move freely again, without friction |
 | [F2013](log/F2013.md) | 2026-12-28 | The drift meter in every view, if the player wants it |
 | [F2012](log/F2012.md) | 2026-12-28 | Race titles and the introduced car's panel stand in the intro |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1958](log/F1958.md) | 2026-12-27 | Rivals reach the San Francisco walls as often as in the original and lose less speed there |
 | [F1957](log/F1957.md) | 2026-12-27 | The recorded San Francisco races had four car models, not twelve Skylines |
 | [F1956](log/F1956.md) | 2026-12-27 | Dev server dashboard: a status page for any Linux machine |
-| [F1955](log/F1955.md) | 2026-12-27 | Extra content: the Porsche 911 GT3 is on sale, the packs' 18 cars and Bathurst can be raced |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

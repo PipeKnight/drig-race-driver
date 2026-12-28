@@ -161,9 +161,16 @@ pub struct WorldCamera {
     target: Path3,
     noise: Option<crate::camera_noise::CameraNoise>,
     spring: Option<crate::camera_spring::CameraSpring>,
+    /// A page's own view in place of the world's: the eye and the target.
+    pub(crate) aim: Option<[Vec3; 2]>,
 }
 
 impl WorldCamera {
+    /// Where the camera is and what it looks at now, without its noise.
+    pub(crate) fn looks(&self, t: f32) -> [Vec3; 2] {
+        self.aim.unwrap_or_else(|| [self.eye.at(t), self.target.at(t)])
+    }
+
     /// The camera's transform `t` seconds into the world.
     pub fn transform(&self, t: f32) -> Transform {
         Transform::from_translation(self.eye.at(t)).looking_at(self.target.at(t), Vec3::Y)
@@ -173,7 +180,7 @@ impl WorldCamera {
     /// noise orbit on the path's place and then the spring's orbit for the
     /// stick `[Right − Left, Up − Down]` of this frame.
     pub fn advance(&mut self, t: f32, dt: f32, stick: [f32; 2]) -> Transform {
-        let (mut eye, target) = (self.eye.at(t), self.target.at(t));
+        let [mut eye, target] = self.looks(t);
         if let Some(noise) = &mut self.noise {
             let (pitch, yaw) = noise.angles(dt);
             eye = crate::camera_noise::orbit(eye, target, Vec3::Y, pitch, yaw);
@@ -344,6 +351,7 @@ pub fn install(
         target: path(scene, &animations, target),
         noise: Some(crate::camera_noise::CameraNoise::new(tweaks)),
         spring: Some(crate::camera_spring::CameraSpring::new(spring)),
+        aim: None,
     };
     let start = world_camera.transform(0.);
     let projection = Projection::Perspective(PerspectiveProjection {
@@ -456,7 +464,7 @@ pub fn install(
 /// Moves the camera along its paths by the app's clock (each loading screen
 /// is a new app, so the world starts at zero), turned by the Fe View Tweak
 /// stick when the app reads input.
-fn follow(
+pub(crate) fn follow(
     time: Res<Time>,
     actions: Option<Res<crate::input::Actions>>,
     mut cameras: Query<(&mut WorldCamera, &mut Transform)>,
@@ -603,6 +611,7 @@ mod tests {
             target: fixed(Vec3::ZERO),
             noise: None,
             spring: Some(crate::camera_spring::CameraSpring::new(loading)),
+            aim: None,
         };
         let entity = app.world_mut().spawn((camera, Transform::default())).id();
         let run = |app: &mut App, held: bool, frames: usize| {
@@ -650,6 +659,7 @@ mod tests {
             target: path(&scene, &animations, target),
             noise: None,
             spring: None,
+            aim: None,
         };
         // Before its first key (1 s) the camera holds its saved place; its
         // forward axis matches the saved matrix's -Z.

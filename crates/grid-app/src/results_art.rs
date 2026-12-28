@@ -2214,6 +2214,7 @@ pub(crate) fn install_loading_boards(
             enter: play_seconds(&layout.motions, Play::Enter).max(last),
             exit: play_seconds(&layout.motions, Play::Exit),
             max_scroll: rows.saturating_sub(visible),
+            blocked: false,
         });
         let mut handles: HashMap<(usize, bool, u32), Handle<Fe3dMaterial>> = HashMap::new();
         for item in &layout.items {

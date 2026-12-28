@@ -926,6 +926,55 @@ Detroit: an ordinary race and a derby].
   keep such rows without adding points or counting the round, so an earlier
   finish still contributes and an all-DNF entry has no placement reward.
 
+### The reputation page after an event
+
+`ScreenReputationReward` (`c_exit_rep_reward`) is the last page over the loading world, after the
+standings, the Hall of Fame and the sponsors and before the bank [V, recorded 27 December 2026]. Its
+panel is `screen/race_licence` below `loading_root`; its camera is the panel's own,
+`camera=race_licence`, lit by the `loading` group's zone 3 (`l_zone_rewards`) [D].
+
+| Seconds | What happens [D 0x520000, 0x521050, 0x537740, 0x52F740 unless marked] |
+| --- | --- |
+| 0 | `enter` (0.7 s: the bars fly in, a whoosh and the shake `rep_point_vibrate`), `fade_in` of the number, `initial_cam_pan` (7 s) |
+| 0.5 | `initial_pause` is over: `N_digit_lines` (0.6 s) draws the line from the orb to the event's bar; `_itl` with the lines to the total for a region without licences (0x4CAF50) |
+| 1.1 | The count: 2.5 s below 1,000 points, 3.5 s below 10,000, else 4.5 s, in the big number, the region's bar and the total; the orb empties in the same time |
+| the end | `N_digit_lines_off`; Select leaves with `exit` (0.5 s) |
+
+Select during the count ends it at once (`empty_anim_uber_fast`), but not while a licence is being won.
+
+**Towards a licence** the count does more (0x520BB0) [D]. The bar trembles above 0.95 of its limit
+(`jitter`: an `FEEVENTPLAYTOFRAC`, whose frame is `min` + (`max` − `min`) × (1 − share) / 0.05, here
+from 3.33 to 6.67 at the limit). If these points win the licence, time slows down: with
+f = (1 − share) / (1 − start) and the starts 0.954 (Pro), 0.98 (Expert) and 0.994 (International, by
+the total), the page runs at the speed f once f is below 0.1. The least speed is 0.4 below 1,000
+points, 0.08 below 10,000 and 0.001 above. At the limit:
+
+- The count stops, the bar's 56 fragments fly (`explode_usa`, `_eur`, `_jpn`; the total has its own 17),
+  12 pieces of dust glow over the bar (`fe3d_particle`: added light), the licence's name slides in,
+  stays and leaves (`new_licence_text_on`, 1.6 s) and the
+  camera shakes (`licence_box_explode`).
+- All of it runs at a tenth of the speed until `explode_timer` (0.66 s) is over: 6.6 s for the player.
+- Then the speed is normal again (0x521630) and the rest of the points runs on; only after that does
+  Select work.
+
+The recording of the Pro licence of Europe (18,000 points from 79,500) agrees: 441 points left one
+second after the first picture, 62 at 2.5 s, 14 at 4 s, 2 at 6 s, the burst before 7 s. The port's count is
+within 11 points of it from the first second on (`career::reputation`, tested).
+
+**Port.** `career_reputation` draws the panel on the glyph rig it shares with the podium (`fe_graft`)
+and runs this course; the numbers come from `grid_tools::career::reputation`. The loading screen pays
+the event on a copy of the career for them, and the career screen then leaves its text page out. The
+text page stays for a driver offer, whose own update comes before it (row 781), on Android, and
+when the panel cannot be read. The guide's lines for this page are spoken with the next page, because
+the loading screen has no voice. `GRID_CAREER_RETURN=1` with `--career` opens the pages of a result
+that waits in the data folder.
+
+**Open (row 614).** After Select a won licence has a second part: the bars open
+(`race_licence_transform`), the camera goes to them (`cam_transform`, `licence_cam_pan`) and the new
+licence flies into its place (`standard_licence_reveal_N`, `international_licence_reveal`). The spoken
+line for the licence (0x5209B0) and the post effect `fe_rep_explosion` (0.1 s in, 0.5 s out) are
+missing as well; the loading world has no post effect yet (row 63).
+
 ## 4. Open
 
 - Which fact is shown (random, rotating, eligibility by profile data) and how many per load.
