@@ -27,7 +27,7 @@ impl History {
     // Once direct display resumes, blocked acquisitions instead complete
     // just after k-2. Require two consecutive waits in that narrow window.
     pub(super) fn acquired(&mut self, id: usize, waited_until: Option<f64>) {
-        if !self.offset.active {
+        if !self.offset.active || self.offset.direct {
             return;
         }
         let prior = self.offset.returned.take();
@@ -52,7 +52,29 @@ impl History {
         let pending = id.checked_sub(2).is_some_and(|k| {
             self.displayed[k % self.displayed.len()].is_none_or(|(seen, _)| seen < k)
         });
+        // In direct scanout, feedback can arrive on time while Metal
+        // consistently presents each pair one refresh late. Look for
+        // three complete five-refresh pairs and qualified late requests.
+        if target.is_some()
+            && !pending
+            && !self.offset.active
+            && self.offset.pending & 0xff == 0
+            && self.offset.votes >= 8
+            && self.five_refresh_pairs(id)
+            && self.offset.direct_evidence == Some(id - 2)
+        {
+            self.offset.active = true;
+            self.offset.direct = true;
+        }
         self.offset.schedule(id, now, target, pending)
+    }
+
+    fn five_refresh_pairs(&self, id: usize) -> bool {
+        id >= 8 && (0..3).all(|j| {
+            let k = id - 2 - 2 * j;
+            self.timestamp(k).zip(self.timestamp(k - 2))
+                .is_some_and(|(b, a)| (b - a - 5.0 / 120.0).abs() < 0.0007)
+        })
     }
 
     fn next_target(&self, id: usize, now: f64) -> Option<f64> {
@@ -142,6 +164,10 @@ struct DisplayOffset {
     early: u8,
     returned: Option<usize>,
     active: bool,
+    // Returning just after scanout is normal for direct output.
+    // Use prompt presentations to retire this correction.
+    direct: bool,
+    direct_evidence: Option<usize>,
 }
 
 impl DisplayOffset {
@@ -182,9 +208,14 @@ impl DisplayOffset {
         }
 
         // Observed 0.7 ms on the normal path and 9.0 or 13.2 ms
-        // with the extra refresh. Ignore larger stalls. Require at
+        // with the extra refresh. Ignore larger stalls. For the compositor require at
         // least 16 supporting samples and 8 pending pairs in 32 frames.
         const REQUIRED: u8 = 16;
+        // In the five-refresh pattern the request misses by a refresh
+        // plus the quarter-period clamp and scheduling slack (~13.2 ms).
+        if (late - 0.0132).abs() < 0.0007 {
+            self.direct_evidence = Some(id);
+        }
         if late > 0.0079 && late < 0.0145 {
             self.votes = (self.votes + 1).min(REQUIRED);
             if self.votes == REQUIRED && self.pending.count_ones() >= 8 {
@@ -234,6 +265,70 @@ mod tests {
                 offset.observe(id, t + lag);
             }
             assert!(!offset.active);
+        }
+    }
+
+    #[test]
+    fn detect_repeated_five_refresh_pairs_with_no_missing_callbacks() {
+        for (latency, expected) in [(0.004, true), (0.012, false)] {
+            let mut h = History::default();
+            for id in 2..40 {
+                // Display intervals alternate between two and three refreshes.
+                // Every acquisition returns promptly after k-2 scans out.
+                let k = id - 2;
+                let at = 1.0 + ((k / 2) * 5 + (k % 2) * 2) as f64 / 120.0;
+                h.record(k, at);
+                h.acquired(id, Some(at + 0.0003));
+                let sent = h.deadline(id, at + latency);
+                if h.offset.direct {
+                    assert!(expected);
+                    assert!(id >= 12);
+                    assert_eq!(sent, Some(h.requested.unwrap().1 - 1.0 / 120.0));
+                    break;
+                }
+            }
+            assert_eq!(h.offset.direct, expected);
+        }
+    }
+
+    #[test]
+    fn direct_late_pairs_require_matching_feedback_and_recover_on_prompt_display() {
+        for (pair, votes, seen, pending, armed) in [
+            (5., 8, 18, 0, true),
+            (5., 7, 18, 0, false),
+            (5., 8, 17, 0, false),
+            (5., 8, 18, 1, false),
+            (4., 8, 18, 0, false),
+        ] {
+            let mut h = History::default();
+            let period = pair / 120.;
+            for k in 12..=18 {
+                h.record(k, 1.0 + ((k - 12) / 2) as f64 * period + (k % 2) as f64 / 60.);
+            }
+            h.offset.votes = votes;
+            h.offset.pending = pending;
+            h.offset.direct_evidence = Some(seen);
+            let sent = h.deadline(20, 1.0 + 3. * period + 0.004).unwrap();
+            let requested = h.requested.unwrap().1;
+            assert_eq!(h.offset.active, armed);
+            assert_eq!(h.offset.direct, armed);
+            if !armed {
+                assert_eq!(sent, requested);
+                continue;
+            }
+            assert_eq!(sent, requested - 1.0 / 120.);
+            for k in [17, 18] {
+                h.acquired(k + 2, Some(h.timestamp(k).unwrap() + 0.0003));
+            }
+            assert!(h.offset.active);
+            h.record(20, sent + 0.0007);
+            for k in [21, 22] {
+                let t = 1.25 + (k - 21) as f64 / 60.;
+                let adjusted = h.offset.schedule(k, t - 0.022, Some(t), false).unwrap();
+                h.record(k, adjusted + 0.0007);
+            }
+            assert!(!h.offset.active);
+            assert!(!h.offset.direct);
         }
     }
 
