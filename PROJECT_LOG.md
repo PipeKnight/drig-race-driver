@@ -9,9 +9,8 @@ Until 2026-10-21 (F532) the whole log was this one file; `git show d927d415:PROJ
 
 ## Current state (2026-10-21, after F531)
 
-Playable: `target/release/grid-app.exe` e57f2fd391e2 from source 6c8b4fad (origin/main a11cddf7 merged
-locally), the portable copy and APKs a11cddf7de27 (F531). Work paused for several days (F531);
-child sessions resume on the owner's word. Every "Not checked" below is open, not verified.
+Playable: `target/release/grid-app.exe` in the main checkout. The newest log entry titled
+"Playable version of ..." names its source, SHA-256 and checks. Every "Not checked" below is open, not verified.
 
 ### Driving and physics
 - Source-faithful single-car physics (suspension, tyres, steering, gearing, damage, deformation,
@@ -206,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1984](log/F1984.md) | 2026-12-28 | Playable version of 28 December, 8160d54ca |
 | [F1983](log/F1983.md) | 2026-12-27 | A new licence opens its box on the career podium |
 | [F1982](log/F1982.md) | 2026-12-28 | Every car wears its race number |
 | [F1981](log/F1981.md) | 2026-12-28 | Bathurst has its map in the menu, and the original also falls back to default AI data |
@@ -265,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1927](log/F1927.md) | 2026-12-27 | Hits that write rivals off in the original leave the port's wheels almost whole |
 | [F1926](log/F1926.md) | 2026-12-26 | Rivals stuck on tyre heaps follow scripted mistakes |
 | [F1925](log/F1925.md) | 2026-12-27 | The APK's file check races as a phone does |
-| [F1924](log/F1924.md) | 2026-12-27 | Walking spectators and marshals have their own sizes |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
