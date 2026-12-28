@@ -1519,9 +1519,16 @@ speech_no_damage = {}
 /// event's first race tags the race leader (`leader`); a later race tags
 /// the car of the driver who leads the event standings, nothing when that
 /// is the player or a driver not in this race. The race drops a rival who
-/// is the team mate.
+/// is the team mate. A driver offer that asks to beat a team gives a
+/// `rival_team` line instead ([D 0x6BD480]: objective type 2).
 pub fn rival_line(cat: &Catalogue, e: &InProgress, next: &Planned, points: Option<&[i32]>) -> String {
     use crate::name_tag::RivalRule;
+    if let Some(offer) = e.offer.and_then(|o| cat.driver_offers.get(&o))
+        && offer.objective == grid_tools::career::data::OfferObjective::BeatRival
+        && !e.field.is_empty()
+    {
+        return format!("rival_team = {}\n", offer.objective_team_id);
+    }
     if e.offer.is_some() || e.field.is_empty() {
         return String::new();
     }
@@ -6955,7 +6962,16 @@ speech_wrecked_races = 0
         assert_eq!(rival_line(&cat, &ai_won, &planned[1], Some(points)), format!("rival = {k}
 "));
         let offer = InProgress { offer: Some(1), ..e.clone() };
+        let beats = |o: &i32| cat.driver_offers[o].objective == grid_tools::career::data::OfferObjective::BeatRival;
+        assert!(!beats(&1));
         assert_eq!(rival_line(&cat, &offer, &planned[1], Some(points)), "");
+        // An offer to beat a team names the team, and the race profile takes it.
+        let id = *cat.driver_offers.keys().find(|o| beats(o)).unwrap();
+        let offer = InProgress { offer: Some(id), ..e.clone() };
+        let line = rival_line(&cat, &offer, &planned[1], Some(points));
+        assert_eq!(line, format!("rival_team = {}\n", cat.driver_offers[&id].objective_team_id));
+        s.apply(&format!("[game]\n{line}"), Path::new(".")).unwrap();
+        assert_eq!(s.rival_team, Some(cat.driver_offers[&id].objective_team_id));
         let mut c = career.clone();
         let win = out(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], false);
         let p = apply_event(&cat, &mut c, 7, &[win.result.clone(), win.result], &win.settings).unwrap();

@@ -689,6 +689,9 @@ pub struct Settings {
     /// `[game] rival`: the career rival whose name tag shows (`leader`, an opponent number
     /// from 1, or 0 for none; name_tag.rs `RivalRule`, docs/RACE_HUD.md "Driver name tags").
     pub rival: Option<crate::name_tag::RivalRule>,
+    /// `[game] rival_team`: the team (`team.id`, as in `opponent_teams`) that the driver offer
+    /// asks to beat; its cars carry the name tags (name_tag.rs `TeamToBeat`).
+    pub rival_team: Option<i32>,
     /// Generated Career profile: this event uses the generic grid reveal.
     pub career_grid_reveal: bool,
     /// The car a career race's grid intro introduces (port car index, 0 the
@@ -1077,6 +1080,10 @@ impl Settings {
                 ("game", "rival") => {
                     self.rival = crate::name_tag::RivalRule::parse(value)
                         .ok_or_else(|| at("[game] rival needs leader or an opponent number".into()))?
+                }
+                ("game", "rival_team") => {
+                    self.rival_team =
+                        Some(value.parse().map_err(|_| at("[game] rival_team needs a team number".into()))?)
                 }
                 ("game", "career_dirt") => {
                     let dirt: f32 = value.parse().map_err(|_| at("[game] career_dirt needs a number".into()))?;

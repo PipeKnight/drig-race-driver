@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1985](F1985.md) | 2026-12-28 | Name tags over the cars of the team that a driver offer asks to beat |
 | [F1984](F1984.md) | 2026-12-28 | Playable version of 28 December, 8160d54ca |
 | [F1983](F1983.md) | 2026-12-27 | A new licence opens its box on the career podium |
 | [F1982](F1982.md) | 2026-12-28 | Every car wears its race number |

@@ -64,4 +64,12 @@ pub(crate) fn install_race_info(
         println!("osd_tag version=1 event=rival rule={:?} flags={}", rival.rule, rival.flags.iter().flatten().count());
         app.insert_resource(rival);
     }
+    // The team that a driver offer asks to beat (`[game] rival_team`, written by the career).
+    if let (Some(team), Some(teams)) = (profile.rival_team, &profile.opponent_teams)
+        && driving.opponents.is_some()
+    {
+        let team = name_tag::TeamToBeat::load(root, team, teams, opponent_drivers);
+        println!("osd_tag version=1 event=team_to_beat cars={:?}", team.cars);
+        app.insert_resource(team);
+    }
 }

@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1985](log/F1985.md) | 2026-12-28 | Name tags over the cars of the team that a driver offer asks to beat |
 | [F1984](log/F1984.md) | 2026-12-28 | Playable version of 28 December, 8160d54ca |
 | [F1983](log/F1983.md) | 2026-12-27 | A new licence opens its box on the career podium |
 | [F1982](log/F1982.md) | 2026-12-28 | Every car wears its race number |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1928](log/F1928.md) | 2026-12-27 | San Francisco tyre walls: same data, but a clipped corner stops the original's car |
 | [F1927](log/F1927.md) | 2026-12-27 | Hits that write rivals off in the original leave the port's wheels almost whole |
 | [F1926](log/F1926.md) | 2026-12-26 | Rivals stuck on tyre heaps follow scripted mistakes |
-| [F1925](log/F1925.md) | 2026-12-27 | The APK's file check races as a phone does |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -35,6 +35,7 @@ Grammar:
 | | `career_event` | the career race's `event.id`, written by the career; its format, discipline and head-to-head flag set the AI difficulty ([AI_DRIVER_PORT.md](AI_DRIVER_PORT.md)) | – |
 | | `career_no_team` | `on` for a career event or offer driven before the team is founded, written by the career: the opponents' difficulty is 0.05 lower ([AI_DRIVER_PORT.md](AI_DRIVER_PORT.md)) | – |
 | | `rival` | `leader` (the race leader, or second place when the player leads; more than two cars) or opponent number K (the career standings leader); `0` or no key: no rival tag ([RACE_HUD.md](RACE_HUD.md), driver name tags) | – |
+| | `rival_team` | a team number of `opponent_teams`: its cars carry the name tags, seven at most, instead of the rival and the team mate (written by the career for a driver offer that asks to beat a team) | – |
 | `[drive]` | `enabled` | `on`/`off` | `--drive` |
 | | `laps` | `0` (free practice) or 1..99 | `--time-trial-laps` |
 | | `opponents` | `0` or 1..11 | `--opponents` |

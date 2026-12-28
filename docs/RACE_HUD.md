@@ -542,7 +542,8 @@ Driver name tags [D: bind 0x6B0540, update 0x6BF070]:
   - for race index 0 with more than two cars the rival is chosen every frame: provider slot 0x40(0),
     the car in race position 1, or slot 0x40(1) when that car is the player.
 - T 2 with a driver offer of objective type 2 (0x6BD480, 0x6BD6B0): up to seven cars of the named
-  team, nearest first, on tags 0..6.
+  team (0x6AA900, by the driver's team), nearest first along the track, on tags 0..6. Port:
+  `[game] rival_team`, `name_tag::TeamToBeat` (F1985).
 - T 3 (0x6BD900; probably online, it also drives the chat box [I]): the two nearest cars on one
   side and the nearest on the other; the `wrongway` tags when the car's byte +0x1550 is set. Skipped
   for F 3 and 9; the distance is Euclidean for F 4, else signed along the track (0x90BDB0).
