@@ -32,6 +32,8 @@
 //!   counters across the frame. A thread that waited or was descheduled
 //!   shows CPU time far below its wall time; the switch and fault counts
 //!   tell which (docs/PERFORMANCE.md "Frame hitches").
+//! - A render frame that waits 380 ms or more for the GPU prints `gpu_wait`: the phase
+//!   counts of the last three frames and the pipelines (rows 667 and 903).
 //!
 //! `GRID_FRAME_OUTSIDE=1` also times the GPU work before the first and after
 //! the last marker (`outside.rs`).
@@ -65,7 +67,7 @@ use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::ui_render::{TransparentUi, ui_pass};
 use std::any::TypeId;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -347,6 +349,7 @@ fn point<const I: usize>() {
         drop(f);
         if let Some(done) = done {
             LAST_ACQUIRE_NS.store(done[2], Ordering::Relaxed);
+            note_gpu_wait(&done);
             {
                 let mut h = HITCH.lock().unwrap_or_else(|e| e.into_inner());
                 if h.render.is_none_or(|r| done[11] > r.stages[11]) {
@@ -381,6 +384,40 @@ fn point<const I: usize>() {
             });
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Long waits for the GPU (backlog rows 667 and 903).
+
+/// The phase counts of the last three render frames, the newest first: the
+/// frame that hangs the GPU is one of those submitted before the wait.
+static LAST_COUNTS: Mutex<[[u64; COUNTS.len()]; 3]> = Mutex::new([[0; COUNTS.len()]; 3]);
+
+/// A render frame that waits this long for the GPU prints a `gpu_wait` line.
+const GPU_WAIT_NS: u64 = 380_000_000;
+/// At most this many `gpu_wait` lines per run.
+const MAX_GPU_WAITS: u32 = 60;
+
+/// The driver throws a hanging frame away together with its timestamps. This
+/// line keeps what the CPU knows about it: what the last frames drew and how
+/// far the pipelines were. Frames without a long wait only store their counts.
+fn note_gpu_wait(stages: &[u64; 12]) {
+    static LINES: AtomicU32 = AtomicU32::new(0);
+    // acquire, r_present, r_cleanup: the stages that can wait for the GPU.
+    let wait = stages[2].max(stages[9]).max(stages[10]);
+    if wait < GPU_WAIT_NS || LINES.fetch_add(1, Ordering::Relaxed) >= MAX_GPU_WAITS {
+        return;
+    }
+    let counts = *LAST_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+    println!("{}", gpu_wait_line(wait, stages, &counts, crate::pipeline_warmup::pipelines()));
+}
+
+fn gpu_wait_line(wait: u64, stages: &[u64; 12], counts: &[[u64; COUNTS.len()]; 3], (waiting, total): (usize, usize)) -> String {
+    let mut s = format!("gpu_wait ms={:.0} rstages={} pipelines={total} waiting={waiting}", wait as f64 / 1e6, worst_field(stages));
+    for (i, name) in COUNTS.iter().enumerate() {
+        s += &format!(" {name}={}/{}/{}", counts[0][i], counts[1][i], counts[2][i]);
+    }
+    s
 }
 
 // ---------------------------------------------------------------------------
@@ -440,6 +477,11 @@ fn count_phases(
         allocators.as_ref().map_or(0, |a| resources_of::<StandardMaterial>(a)),
         allocators.map_or(0, |a| resources_of::<crate::car_reflection_overlay::Overlay>(&a)),
     ];
+    {
+        let mut last = LAST_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+        last.rotate_right(1);
+        last[0] = counts;
+    }
     with_acc(|a| {
         a.count_frames += 1;
         for (sum, v) in a.counts.iter_mut().zip(counts) {
@@ -2327,6 +2369,21 @@ mod tests {
         let s = h.fields();
         assert!(s.contains(" main_cpu=- ") && s.contains(" r_ms=- r_cpu=- rstages=- "), "{s}");
         assert!(s.contains(" cpu_load=- faults=- major=- ivcsw=- vcsw=- "), "{s}");
+    }
+
+    #[test]
+    fn a_gpu_wait_names_the_last_frames_and_the_pipelines() {
+        let mut stages = [0u64; 12];
+        stages[10] = 1_905_000_000;
+        let mut counts = [[0u64; COUNTS.len()]; 3];
+        for (frame, c) in counts.iter_mut().enumerate() {
+            c[0] = 600 + frame as u64;
+            c[3] = 40 - frame as u64;
+        }
+        let s = gpu_wait_line(stages[10], &stages, &counts, (12, 187));
+        assert!(s.starts_with("gpu_wait ms=1905 rstages=0.0/"), "{s}");
+        assert!(s.contains(" pipelines=187 waiting=12 d_opaque=600/601/602 "), "{s}");
+        assert!(s.contains(" d_transp=40/39/38 "), "{s}");
     }
 
     #[test]

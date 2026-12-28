@@ -427,9 +427,19 @@ fn cover_cameras(
     *was_on = on;
 }
 
+/// Waiting and all pipelines at the end of the last render frame, for the
+/// `gpu_wait` line (`frame_split.rs`).
+static LAST: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+
+pub fn pipelines() -> (usize, usize) {
+    (LAST[0].load(Ordering::Relaxed), LAST[1].load(Ordering::Relaxed))
+}
+
 fn count(cache: Res<PipelineCache>, counters: Res<Counters>) {
-    counters.0[0].store(cache.waiting_pipelines().count(), Ordering::Relaxed);
-    counters.0[1].store(cache.pipelines().count(), Ordering::Relaxed);
+    for (i, n) in [cache.waiting_pipelines().count(), cache.pipelines().count()].into_iter().enumerate() {
+        counters.0[i].store(n, Ordering::Relaxed);
+        LAST[i].store(n, Ordering::Relaxed);
+    }
 }
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]

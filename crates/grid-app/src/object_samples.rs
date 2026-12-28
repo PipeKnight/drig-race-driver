@@ -27,7 +27,13 @@ const TOUCHED: TextureFormat = TextureFormat::R8Unorm;
 const DEPTH: TextureFormat = TextureFormat::Depth32Float;
 const TWO: TextureUsages = TextureUsages::RENDER_ATTACHMENT.union(TextureUsages::TEXTURE_BINDING);
 
+/// `GRID_OBJECT_SAMPLES=0` draws the cutouts without the private target (row 903: on the Adreno every
+/// race that froze had this pass, and the races without it did not freeze).
 pub(crate) fn supported(adapter: &RenderAdapter, device: &RenderDevice) -> bool {
+    if crate::dev::var("GRID_OBJECT_SAMPLES").as_deref() == Ok("0") {
+        println!("object_samples enabled=false switch=0");
+        return false;
+    }
     device
         .features()
         .contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)

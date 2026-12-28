@@ -22,7 +22,10 @@
 //! caster that is in a cascade's final list in frames N-2 and N but not in
 //! N-1 (a shadow missing for one frame), with Bevy's `FrameCount` of N-1,
 //! why it was left out in N-1 (`cause`, see [`cause`]), its distance from
-//! the camera and its box centre.
+//! the camera and its box centre. It also prints `own_shadow` when the player
+//! car is missing from its shadow map or casts with less than half of the
+//! parts it had so far, when it is back, and a summary every 600 frames
+//! (row 669).
 use bevy::camera::primitives::Aabb;
 use bevy::camera::visibility::CascadesVisibleEntities;
 use bevy::light::{CascadeShadowConfig, Cascades, SimulationLightSystems};
@@ -55,7 +58,7 @@ pub fn install(app: &mut App) {
     if traced() {
         app.add_systems(
             PostUpdate,
-            trace_dropouts
+            (trace_dropouts, trace_own_car)
                 .after(SimulationLightSystems::CheckLightVisibility)
                 .after(cull),
         );
@@ -120,6 +123,68 @@ fn cause(
         why += "+bounds";
     }
     why
+}
+
+/// How much of the player car its shadow map got, frame by frame.
+#[derive(Default, Debug, PartialEq)]
+struct OwnShadow {
+    /// The most parts in the list so far in this view of the car.
+    most: usize,
+    lost: bool,
+    frames: u32,
+    without: u32,
+    least: Option<usize>,
+}
+
+impl OwnShadow {
+    /// Counts one frame; true when the shadow goes or comes back.
+    fn frame(&mut self, parts: usize) -> bool {
+        self.most = self.most.max(parts);
+        let lost = 2 * parts < self.most;
+        self.frames += 1;
+        self.without += u32::from(lost);
+        self.least = Some(self.least.map_or(parts, |l| l.min(parts)));
+        std::mem::replace(&mut self.lost, lost) != lost
+    }
+}
+
+fn trace_own_car(
+    lights: Query<&CascadesVisibleEntities, With<crate::source_light_trial::SourceSun>>,
+    car: Option<Res<crate::shadow_layout::CarCasters>>,
+    viewer: Query<Entity, With<crate::ViewerCamera>>,
+    frame: Res<bevy::diagnostic::FrameCount>,
+    mut own: Local<OwnShadow>,
+    mut interior: Local<bool>,
+) {
+    let (Some(car), Ok(viewer)) = (car, viewer.single()) else { return };
+    let cockpit = car.cockpit_viewer().is_some();
+    if std::mem::replace(&mut *interior, cockpit) != cockpit {
+        // The cockpit casts with other parts.
+        own.most = 0;
+    }
+    let Some(lists) = lights.iter().find_map(|l| l.entities.get(&viewer)) else { return };
+    let parts = lists.first().map_or(0, |car_list| car_list.entities.iter().filter(|e| car.owns(**e)).count());
+    if own.frame(parts) {
+        println!(
+            "own_shadow frame={} {} parts={parts} most={} active={} cockpit={cockpit}",
+            frame.0,
+            if own.lost { "lost" } else { "back" },
+            own.most,
+            car.is_active()
+        );
+    }
+    if own.frames == 600 {
+        println!(
+            "own_shadow frame={} frames={} without={} least={} most={} active={} cockpit={cockpit}",
+            frame.0,
+            own.frames,
+            own.without,
+            own.least.unwrap_or(0),
+            own.most,
+            car.is_active()
+        );
+        (own.frames, own.without, own.least) = (0, 0, None);
+    }
 }
 
 #[allow(clippy::type_complexity)]
@@ -290,6 +355,14 @@ pub(crate) fn cull(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_own_shadow_reports_when_it_goes_and_when_it_is_back() {
+        let mut own = OwnShadow::default();
+        // A part that leaves the car is no loss, half of the car is.
+        assert_eq!([40, 40, 38, 19, 0, 0, 21, 40].map(|parts| own.frame(parts)), [false, false, false, true, false, false, true, false]);
+        assert_eq!((own.frames, own.without, own.least, own.most), (8, 3, Some(0), 40));
+    }
 
     /// A unit cube slice from z=-1 to z=-3 (camera looking down -Z).
     fn slice() -> [Plane; 6] {

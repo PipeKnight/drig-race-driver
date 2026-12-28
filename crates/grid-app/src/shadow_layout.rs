@@ -53,6 +53,8 @@ const AUTHORED_PADDING: f32 = 0.09;
 const AUTHORED_RASTER_DEPTH: f32 = 250.;
 /// How far below the car, along the light, receivers take its map [authored].
 const CAR_REACH: f32 = 50.;
+/// A part this far from the car's middle has come off it [authored].
+const OFF_CAR: f32 = 6.;
 const NEAR_WORLD_WIDTH: f32 = 1.3 * 1.02 * (WORLD_FAR[0] - NEAR);
 const NEAR_WORLD_HEIGHT: f32 = 2. * WORLD_FAR[0];
 const WORLD_LIGHT_ORIGIN: f32 = 1600.;
@@ -540,27 +542,34 @@ fn car_map(
     for root in roots {
         set.extend(children.iter_descendants(root));
     }
-    let corners: Vec<Vec3A> = set
+    let boxes: Vec<(Entity, [Vec3A; 8])> = set
         .iter()
-        .filter_map(|e| bounds.get(*e).ok())
-        .flat_map(|(aabb, transform)| box_corners(aabb, transform))
+        .filter_map(|&e| bounds.get(e).ok().map(|(aabb, transform)| (e, box_corners(aabb, transform))))
         .collect();
+    let authored = (*fit.mode == CarFit::Authored).then(|| fit.authored_box()).flatten();
+    // A lost part keeps its entity and stays where it fell. It is the car's no
+    // more: the map went off about 100 m past a lost bumper (row 669). It
+    // casts in the world's cascades like any other body on the road.
+    let middle = authored.as_ref().map(|(_, bounds)| bounds.world_midpoint).or_else(|| car_middle(&boxes));
+    let mut corners = Vec::with_capacity(8 * boxes.len());
+    for (entity, corner) in &boxes {
+        if middle.is_some_and(|m| box_middle(corner).distance(m) <= OFF_CAR) {
+            corners.extend_from_slice(corner);
+        } else {
+            set.remove(entity);
+        }
+    }
     let viewer = camera.single().ok();
-    let near_camera = viewer.is_some_and(|(_, camera)| {
-        let (min, max) = world_bounds(&corners);
-        !corners.is_empty()
-            && camera.translation_vec3a().distance(0.5 * (min + max)) <= CAR_MAP_CAMERA_LIMIT
-    });
+    let near_camera = !(boxes.is_empty() || (authored.is_none() && corners.is_empty()))
+        && viewer
+            .zip(middle)
+            .is_some_and(|((_, camera), m)| camera.translation_vec3a().distance(m) <= CAR_MAP_CAMERA_LIMIT);
+    let authored = authored.filter(|_| near_camera);
     // Character submission is separate in the original. Include the
     // focus driver in the car map without expanding the authored car fit.
     set.extend(drivers.iter());
     casters.active = near_camera;
     casters.cockpit_viewer = viewer.filter(|_| fit.shows_cockpit()).map(|(entity, _)| entity);
-    let authored = if near_camera && *fit.mode == CarFit::Authored {
-        fit.authored_box()
-    } else {
-        None
-    };
     let (fit_points, rectangular, source) = match (&authored, *fit.mode) {
         (Some((source, bounds)), _) => (bounds.corners.as_slice(), true, *source),
         (None, CarFit::MeshRectangular) => (corners.as_slice(), true, "mesh-rectangular"),
@@ -661,6 +670,21 @@ pub(crate) fn box_corners(aabb: &Aabb, transform: &GlobalTransform) -> [Vec3A; 8
         );
         affine.transform_point3a(c + s * h)
     })
+}
+
+fn box_middle(corners: &[Vec3A; 8]) -> Vec3A {
+    0.5 * (corners[0] + corners[7])
+}
+
+/// The middle of the car without its model box: per axis the median of its
+/// parts' middles, which a few lost parts do not move.
+fn car_middle(boxes: &[(Entity, [Vec3A; 8])]) -> Option<Vec3A> {
+    let median = |axis: usize| {
+        let mut at: Vec<f32> = boxes.iter().map(|(_, b)| box_middle(b)[axis]).collect();
+        at.sort_unstable_by(f32::total_cmp);
+        at.get(at.len() / 2).copied()
+    };
+    Some(Vec3A::new(median(0)?, median(1)?, median(2)?))
 }
 
 fn world_bounds(points: &[Vec3A]) -> (Vec3A, Vec3A) {
@@ -1444,6 +1468,49 @@ mod tests {
             let clip = cascade.clip_from_world.project_point3((*p).into());
             clip.x.abs() < 1. && clip.y.abs() < 1. && (0. ..=1.).contains(&clip.z)
         }));
+    }
+
+    /// Row 669: a bumper left on the road took the car's shadow with it.
+    #[test]
+    fn a_lost_part_far_behind_does_not_take_the_cars_shadow() {
+        let mut app = App::new();
+        app.insert_resource(DirectionalLightShadowMap { size: 2048 })
+            .insert_resource(CarFit::Authored)
+            .init_resource::<CarCasters>()
+            .add_systems(Update, car_map);
+        let world = app.world_mut();
+        let viewer = world.spawn((crate::ViewerCamera, GlobalTransform::from_translation(Vec3::Z * 6.))).id();
+        let part = |x: f32| {
+            (
+                crate::track_surface::SourcePart("car0/fixture".into()),
+                GlobalTransform::from_translation(Vec3::X * x),
+                Aabb { center: Vec3A::ZERO, half_extents: Vec3A::ONE },
+            )
+        };
+        world.spawn_batch([part(-1.), part(0.), part(1.)]);
+        let mut cascades = Cascades::default();
+        cascades.cascades.insert(viewer, vec![Cascade::default(); 3]);
+        let sun = world.spawn((GlobalTransform::IDENTITY, cascades)).id();
+        let fit = |app: &mut App| {
+            app.update();
+            let world = app.world();
+            assert!(world.resource::<CarCasters>().active);
+            world.get::<Cascades>(sun).unwrap().cascades[&viewer][0].clip_from_world
+        };
+        let whole = fit(&mut app);
+        assert_ne!(whole, Mat4::ZERO);
+        let bumper = app.world_mut().spawn(part(-3.)).id();
+        fit(&mut app);
+        assert!(app.world().resource::<CarCasters>().owns(bumper), "a loose part on the car is the car's");
+        for lost in [-20., -150., -4000.] {
+            *app.world_mut().get_mut::<GlobalTransform>(bumper).unwrap() = GlobalTransform::from_translation(Vec3::X * lost);
+            assert_eq!(fit(&mut app), whole, "a part {lost} m away");
+            assert!(!app.world().resource::<CarCasters>().owns(bumper), "it casts in the world's cascades");
+        }
+        // The camera's own distance still switches the map off.
+        *app.world_mut().get_mut::<GlobalTransform>(viewer).unwrap() = GlobalTransform::from_translation(Vec3::Z * 60.);
+        app.update();
+        assert!(!app.world().resource::<CarCasters>().active);
     }
 
     #[test]
