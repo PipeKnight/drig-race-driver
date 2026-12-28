@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1990](F1990.md) | 2026-12-28 | The start watch on Windows: dumps, second attempt and the first loops |
 | [F1989](F1989.md) | 2026-12-28 | A start that hangs ends after a deadline, and graphics devices are made one at a time |
 | [F1988](F1988.md) | 2026-12-27 | Lamp clusters keep their spheres and visibility changes are found by whole columns: patched bevy_light and bevy_camera |
 | [F1987](F1987.md) | 2026-12-28 | The drift meter shows only in the bumper and bonnet views, as in the original |
