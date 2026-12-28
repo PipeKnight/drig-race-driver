@@ -148,6 +148,8 @@ mod macos_pad;
 mod event_menu;
 mod front_end_host;
 mod start_watch;
+#[cfg(windows)]
+mod win32;
 mod loading_screen;
 mod loading_stats;
 mod camera_noise;

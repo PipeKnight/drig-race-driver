@@ -1745,41 +1745,9 @@ fn usage() -> Option<Usage> {
 }
 
 #[cfg(windows)]
-#[repr(C)]
-#[derive(Default)]
-struct FileTime {
-    low: u32,
-    high: u32,
-}
-
-#[cfg(windows)]
-impl FileTime {
-    fn ticks(self) -> u64 {
-        (u64::from(self.high) << 32) | u64::from(self.low)
-    }
-}
-
-#[cfg(windows)]
 fn usage() -> Option<Usage> {
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetCurrentProcess() -> isize;
-        fn GetProcessTimes(
-            process: isize,
-            creation: *mut FileTime,
-            exit: *mut FileTime,
-            kernel: *mut FileTime,
-            user: *mut FileTime,
-        ) -> i32;
-    }
-    let [mut c, mut e, mut k, mut u] = std::array::from_fn(|_| FileTime::default());
-    // SAFETY: this process's pseudo handle and four out-pointers to locals.
-    let ok = unsafe { GetProcessTimes(GetCurrentProcess(), &mut c, &mut e, &mut k, &mut u) } != 0;
-    if !ok {
-        return None;
-    }
     Some(Usage {
-        cpu_ns: (k.ticks() + u.ticks()) * 100,
+        cpu_ns: crate::win32::process_ticks()? * 100,
         faults: crate::fixed_ticks::page_faults()?,
         major: None,
         ivcsw: None,
@@ -1797,6 +1765,7 @@ fn usage() -> Option<Usage> {
 /// in kernel time and only covers the calling group on multi-group systems.
 #[cfg(windows)]
 fn system_busy_ticks() -> Option<u64> {
+    use crate::win32::FileTime;
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetActiveProcessorGroupCount() -> u16;

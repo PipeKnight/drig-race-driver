@@ -447,11 +447,7 @@ fn cpu_seconds() -> f64 {
 
 #[cfg(windows)]
 fn cpu_seconds() -> f64 {
-    let mut times = [0u64; 4];
-    let [created, exited, kernel, user] = &mut times;
-    // SAFETY: four FILETIMEs (two 32-bit halves, low first) for this process.
-    unsafe { os::GetProcessTimes(os::GetCurrentProcess(), created, exited, kernel, user) };
-    (times[2] + times[3]) as f64 * 1e-7
+    crate::win32::process_ticks().unwrap_or(0) as f64 * 1e-7
 }
 
 #[cfg(windows)]
@@ -459,18 +455,17 @@ mod os {
     use std::os::windows::io::AsRawHandle;
     use std::path::{Path, PathBuf};
 
+    use crate::win32::{GetCurrentProcess, GetProcAddress};
+
     type Handle = *mut core::ffi::c_void;
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        pub fn GetCurrentProcess() -> Handle;
-        pub fn GetProcessTimes(process: Handle, created: *mut u64, exited: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
-        fn TerminateProcess(process: Handle, code: u32) -> i32;
+        fn TerminateProcess(process: isize, code: u32) -> i32;
         fn LoadLibraryW(name: *const u16) -> Handle;
-        fn GetProcAddress(module: Handle, name: *const u8) -> Option<unsafe extern "system" fn() -> isize>;
     }
 
-    type WriteDump = unsafe extern "system" fn(Handle, u32, Handle, u32, Handle, Handle, Handle) -> i32;
+    type WriteDump = unsafe extern "system" fn(isize, u32, Handle, u32, Handle, Handle, Handle) -> i32;
     /// `MiniDumpWithThreadInfo`: stacks, modules and thread times, no heap.
     const WITH_THREAD_INFO: u32 = 0x1000;
 
@@ -484,10 +479,11 @@ mod os {
             if module.is_null() {
                 return None;
             }
-            let write = std::mem::transmute::<unsafe extern "system" fn() -> isize, WriteDump>(GetProcAddress(
-                module,
-                c"MiniDumpWriteDump".as_ptr().cast(),
-            )?);
+            let write = GetProcAddress(module, c"MiniDumpWriteDump".as_ptr());
+            if write.is_null() {
+                return None;
+            }
+            let write = std::mem::transmute::<Handle, WriteDump>(write);
             let file = std::fs::File::create(path).ok()?;
             let none = std::ptr::null_mut();
             write(GetCurrentProcess(), std::process::id(), file.as_raw_handle(), WITH_THREAD_INFO, none, none, none) != 0
@@ -536,6 +532,17 @@ mod tests {
 
     fn hung_after(watch: &mut Watch, cpu: f64, seconds: u32) -> Option<u32> {
         (1..=seconds).find(|_| watch.tick(cpu).iter().any(|f| matches!(f, Found::Hung { .. })))
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_dump_of_the_threads_is_written() {
+        let path = std::env::temp_dir().join(format!("drig-start-dump-{}.dmp", std::process::id()));
+        let saved = os::save_threads(&path);
+        let start = std::fs::read(&path).unwrap_or_default();
+        let _ = std::fs::remove_file(&path);
+        assert!(saved.is_some() && start.starts_with(b"MDMP"));
+        assert!(cpu_seconds() > 0.);
     }
 
     #[test]

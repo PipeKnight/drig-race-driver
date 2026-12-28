@@ -1506,7 +1506,6 @@ mod host {
         }
         #[link(name = "kernel32")]
         unsafe extern "system" {
-            fn GetCurrentProcess() -> isize;
             fn K32GetProcessMemoryInfo(process: isize, counters: *mut Counters, cb: u32) -> i32;
             fn GetProcessHandleCount(process: isize, count: *mut u32) -> i32;
         }
@@ -1518,7 +1517,7 @@ mod host {
         // SAFETY: the pseudo handle of this process and out-pointers to
         // locals of the sizes the calls are given.
         unsafe {
-            let process = GetCurrentProcess();
+            let process = crate::win32::GetCurrentProcess();
             K32GetProcessMemoryInfo(process, &mut counters, counters.cb);
             GetProcessHandleCount(process, &mut handles);
         }
