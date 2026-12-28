@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2003](F2003.md) | 2026-12-28 | The minimap's brake light works for the V8 cars |
 | [F2002](F2002.md) | 2026-12-28 | Dev server dashboard lists other queues of the same machine |
 | [F2001](F2001.md) | 2026-12-28 | The owner takes the original's two contact rules for rivals; the mass set of each kind of event |
 | [F2000](F2000.md) | 2026-12-28 | The name tag of the nearer car covers the others |

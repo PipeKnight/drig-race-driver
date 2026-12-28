@@ -424,7 +424,8 @@ reading, I meaning]:
   severity; `race_osd::brake_light` seeks that fraction of the `brake_light` animation [I: what slot
   0x2C does with the value is not traced; the needle blur seeks a fraction the same way] and flashes
   the node. Speed is the velocity's magnitude [I: the original reads car+0x1648]. Unit tests on a
-  synthetic pack; an ignored test checks every route with a touring table against its AI line.
+  synthetic pack; an ignored test checks every route with a touring table against its AI line. Classes
+  that only an extra content pack adds: docs/DLC_PACKS.md section 4.1.
 
 Minimap [D]: a camera view of the track drawn by the `rd4minimap` attach.
 - Values: the HUD (0x6BA460) reads the DB `track` columns `minimap_zoom`, `minimap_dist_behind`,

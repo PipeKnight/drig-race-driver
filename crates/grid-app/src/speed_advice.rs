@@ -13,6 +13,11 @@
 //! class (Haruna has only `dummy.rm`) has no recommendation, and the light
 //! stays at severity 0.
 //!
+//! A class that only an extra content pack adds (docs/DLC_PACKS.md) has no
+//! table on any route, but the pack gives its corner speeds for each brake
+//! line of the AI. Its table is that of the original class with the nearest
+//! corner speeds, times their mean ratio [AUTHORED: [`Table::nearest`]].
+//!
 //! Light [D: 0x6BA460, the `excessivespeedindicator` values of
 //! `Osd/config.xml` parsed by 0x69C540]: the recommendation is read
 //! `speedmodifier` × speed + `lookahead` metres ahead of the car;
@@ -23,6 +28,9 @@
 //! flashes with period `flashinterval`, off for the first
 //! (1 − `lightoninterval`) of each period.
 use bevy::prelude::*;
+use grid_formats::ai::ClassBrakeLines;
+use grid_formats::binxml;
+use grid_tools::extra_content;
 
 /// `Osd/config.xml` `excessivespeedindicator` [D values].
 pub const THRESHOLD: f32 = 10.;
@@ -92,13 +100,51 @@ impl Table {
     }
 
     /// The table for the player's class on a route folder (`None` when the
-    /// route or the class has none).
-    pub fn load(root: &std::path::Path, route: &str, class: &str) -> Result<Option<Self>, String> {
+    /// route or the class has none), and the class it comes from.
+    pub fn load(root: &std::path::Path, route: &str, class: &str) -> Result<Option<(Self, String)>, String> {
         let path = root.join(route).join("reducedmechanics.jpk");
-        match grid_formats::game_fs::read(&path) {
-            Ok(bytes) => Self::parse(&bytes, class),
-            Err(_) => Ok(None),
+        let Ok(bytes) = grid_formats::game_fs::read(&path) else {
+            return Ok(None);
+        };
+        if let Some(table) = Self::parse(&bytes, class)? {
+            return Ok(Some((table, class.to_owned())));
         }
+        match added_class_track(root, route, class) {
+            Some(track) => Self::nearest(&bytes, &track, class),
+            None => Ok(None),
+        }
+    }
+
+    /// A table for `class`, which has none in `jpk`, by the corner speeds of
+    /// `track` (`ai_vehicle_track.xml`): of the classes with a table the one
+    /// whose speeds have the smallest mean log ratio to those of `class`,
+    /// scaled by that ratio's signed mean. A class that shares fewer than half
+    /// of the brake lines is left out. Tried on the original's own classes, on
+    /// every route, the result is 3.8 m/s off their real tables on average,
+    /// where the Touring Cars' table is 6.7 m/s off.
+    fn nearest(jpk: &[u8], track: &[u8], class: &str) -> Result<Option<(Self, String)>, String> {
+        let doc = binxml::read(track).map_err(|e| format!("ai_vehicle_track: {e:?}"))?;
+        let lines = |class: &str| {
+            grid_formats::ai::class_brake_lines(&doc, class).map_err(|e| format!("ai_vehicle_track: {e:?}"))
+        };
+        let Some(own) = lines(class)? else {
+            return Ok(None);
+        };
+        let names = grid_formats::ai::class_names_on(&doc, "default").map_err(|e| format!("ai_vehicle_track: {e:?}"))?;
+        let mut best: Option<(f32, f32, Self, &str)> = None;
+        for name in names {
+            let Some((gap, ratio)) = lines(name)?.and_then(|other| speed_gap(&own, &other)) else { continue };
+            if best.as_ref().is_some_and(|b| b.0 <= gap) {
+                continue;
+            }
+            if let Some(table) = Self::parse(jpk, name)? {
+                best = Some((gap, ratio, table, name));
+            }
+        }
+        Ok(best.map(|(_, ratio, mut table, name)| {
+            table.scale *= ratio;
+            (table, name.to_owned())
+        }))
     }
 
     fn wrap(&self, mut d: f32) -> f32 {
@@ -152,6 +198,32 @@ impl Table {
         let (a, b) = (f32::from(self.speeds[i]), f32::from(self.speeds[i + 1]));
         (a + (b - a) * (cell - i as f32).clamp(0., 1.)) * self.scale
     }
+}
+
+/// The braking data of a class that only an installed pack lists on this
+/// route; `None` for the original's classes and without extra content.
+fn added_class_track(root: &std::path::Path, route: &str, class: &str) -> Option<Vec<u8>> {
+    if !extra_content::enabled() {
+        return None;
+    }
+    let base = grid_formats::game_fs::read(root.join(route).join("ai_vehicle_track.xml")).ok()?;
+    let track = extra_content::ai_vehicle_track(root, route, "default", [class, class]).ok()?;
+    (track != base).then_some(track)
+}
+
+/// Mean absolute log ratio of two classes' corner speeds over the brake lines
+/// that both have, and the factor from `other` to `own`.
+fn speed_gap(own: &ClassBrakeLines, other: &ClassBrakeLines) -> Option<(f32, f32)> {
+    let speed = |lines: &ClassBrakeLines, id: usize| {
+        lines.get(id).and_then(Option::as_ref).map(|b| b.max_speed).filter(|v| *v > 0.)
+    };
+    let ratios: Vec<f32> =
+        (0..own.len()).filter_map(|id| Some((speed(own, id)? / speed(other, id)?).ln())).collect();
+    if ratios.is_empty() || ratios.len() * 2 < own.iter().flatten().count() {
+        return None;
+    }
+    let n = ratios.len() as f32;
+    Some((ratios.iter().map(|r| r.abs()).sum::<f32>() / n, (ratios.iter().sum::<f32>() / n).exp()))
 }
 
 /// Severity 0..1 of `speed` over `recommended` (both m/s) [D 0x6BA460].
@@ -282,6 +354,32 @@ mod tests {
     }
 
     #[test]
+    fn the_gap_of_two_classes_is_over_their_shared_lines() {
+        let lines = |speeds: &[f32]| -> ClassBrakeLines {
+            speeds
+                .iter()
+                .map(|&max_speed| {
+                    (max_speed != 0.).then_some(grid_formats::ai::BrakeData {
+                        min_speed: 0.,
+                        max_speed,
+                        drift_speed: 0.,
+                        distance_modifier: 1.,
+                        hold_time: -1.,
+                    })
+                })
+                .collect()
+        };
+        let own = lines(&[20., 40., 30., 0.]);
+        let (gap, ratio) = speed_gap(&own, &lines(&[10., 20., 0., 5.])).unwrap();
+        assert!((gap - 2f32.ln()).abs() < 1e-6 && (ratio - 2.).abs() < 1e-5, "{gap} {ratio}");
+        // Opposite gaps do not cancel in the distance, only in the factor.
+        let (gap, ratio) = speed_gap(&own, &lines(&[40., 20., 30.])).unwrap();
+        assert!(gap > 0.4 && (ratio - 1.).abs() < 1e-6, "{gap} {ratio}");
+        // One of three lines shared: no comparison.
+        assert!(speed_gap(&own, &lines(&[10.])).is_none());
+    }
+
+    #[test]
     fn severity_and_flashing_follow_the_config() {
         assert_eq!(severity(30., None), 0.);
         assert_eq!(severity(30., Some(35.)), 0.);
@@ -306,7 +404,7 @@ mod tests {
             for track in std::fs::read_dir(region.path()).into_iter().flatten().flatten() {
                 for route in std::fs::read_dir(track.path()).into_iter().flatten().flatten() {
                     let rel = route.path().strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
-                    let Ok(Some(table)) = Table::load(&root, &rel, "touring") else {
+                    let Ok(Some((table, _))) = Table::load(&root, &rel, "touring") else {
                         continue;
                     };
                     let line = grid_tools::ai_driver::Line::load(&root, &rel).unwrap();

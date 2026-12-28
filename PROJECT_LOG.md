@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2003](log/F2003.md) | 2026-12-28 | The minimap's brake light works for the V8 cars |
 | [F2002](log/F2002.md) | 2026-12-28 | Dev server dashboard lists other queues of the same machine |
 | [F2001](log/F2001.md) | 2026-12-28 | The owner takes the original's two contact rules for rivals; the mass set of each kind of event |
 | [F2000](log/F2000.md) | 2026-12-28 | The name tag of the nearer car covers the others |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1946](log/F1946.md) | 2026-12-27 | People stand in the light of lamps and headlights at night |
 | [F1945](log/F1945.md) | 2026-12-27 | Playable versions of 27 December, 6c7b2f479 and bb0f3b1a4 |
 | [F1944](log/F1944.md) | 2026-12-27 | Rivals held at a limit jump when it widens |
-| [F1943](log/F1943.md) | 2026-12-27 | The garage's scenes of the career |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -22,11 +22,12 @@ pub(crate) fn install_race_info(
         None
     });
     println!(
-        "speed_advice version=1 event=table route={} class={advice_class} loaded={}",
+        "speed_advice version=1 event=table route={} class={advice_class} loaded={}{}",
         route.path(),
-        advice.is_some()
+        advice.is_some(),
+        advice.as_ref().filter(|(_, from)| *from != advice_class).map(|(_, from)| format!(" from={from}")).unwrap_or_default()
     );
-    app.insert_resource(speed_advice::SpeedAdvice::new(advice));
+    app.insert_resource(speed_advice::SpeedAdvice::new(advice.map(|(table, _)| table)));
     // The minimap camera's per-track values (race_osd::MapView).
     let map_view = race_osd::MapView::load(root, route.path());
     println!(
