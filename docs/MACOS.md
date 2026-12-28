@@ -124,6 +124,13 @@ Open the image and drag `DRIG.app` to Applications
 or another local folder, then double-click it. This is a private build containing
 proprietary game resources: do not upload the image or application to GitHub.
 
+In fullscreen, macOS manages the menu bar and Dock. They can appear at the
+screen edges according to your system settings. This preserves native fullscreen
+and Game Mode. On a Mac running 15.7.7, forcing both hidden before entering
+fullscreen left an extra hidden window behind on each launch. The
+[fullscreen fix](../log/G0527.md) prevents that buildup on the test Mac.
+It does not remove existing windows.
+
 Steam can stay open while you play. If the picture pauses every five seconds,
 note whether it happens again in the same race after your next normal login,
 with the same apps running. On one Mac with thousands of off-screen windows,

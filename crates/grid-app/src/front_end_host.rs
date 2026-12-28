@@ -664,14 +664,14 @@ mod host {
             bevy::time::TimePlugin,
             bevy::input::InputPlugin,
             WindowPlugin {
-                primary_window: Some(Window {
+                primary_window: Some(crate::transition::native_window(Window {
                     title: "DRIG".into(),
                     resolution: (size.x as u32, size.y as u32).into(),
                     position,
                     visible: !hidden,
                     mode: shown,
                     ..default()
-                }),
+                })),
                 exit_condition: ExitCondition::OnAllClosed,
                 ..default()
             },
