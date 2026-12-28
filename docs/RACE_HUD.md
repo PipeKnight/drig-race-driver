@@ -557,13 +557,17 @@ Driver name tags [D: bind 0x6B0540, update 0x6BF070]:
   −1 or a cell outside 0..1 hides the flag. Anchor (0x6B0820): the car position raised by
   1.5 + 0.04 |d| m, projected; behind the camera it goes off screen, with no edge clamp. The tag
   plays the "expand" range (`driver_id_team`'s range also animates the name pill's colour).
-- Open: what T and game mode 2 are, the sources of the parameters +0x2B0/+0x2B4.
+- Depth: the constructor (0x6AA780) sets −20, −40, −60 and −80 at +0x2B0. The nearest car's tag gets the
+  first, the next nearest the second and so on, in all three modes. So a nearer tag covers a further one
+  (the size differs by 0.6 % a step: the layout's camera is far away). Nothing moves tags apart that overlap. With five or more tagged cars T 2
+  reads past the four values. Port: `name_tag::depth`, which goes on in steps of 20 (F2000).
+- Open: what T and game mode 2 are.
 - Port (name_tag.rs, F782): the team-mate's tag in a race with `[game] teammate` (the career
   field's team-mate, F771). d is the signed distance along the AI racing line (the route's
   `reset_line`, wrapped the short way round a closed circuit), |d| for the fade and the lift;
   Euclidean without a line. The lift is along world up [I: the original's up vector is not
   traced]. The anchor is projected with the 3D camera and placed where the OSD camera's ray
-  through the same screen point meets the tag group's plane (its authored depth −20 under the
+  through the same screen point meets the tag group's plane (at its depth under the
   layout). Each part gets its own material copy for the faded alpha and the flag cell
   (`Osd::fade`, `Osd::scroll_x`/`scroll_y`).
 - Port, rival (name_tag.rs, F785): the race takes `[game] rival = leader | K`

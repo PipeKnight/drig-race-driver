@@ -439,7 +439,7 @@ fn a_loose_boot_lid_rests_at_its_stop() {
             let rms = (steps / settled.len() as f32).sqrt();
             let mean = settled.iter().sum::<f32>() / settled.len() as f32;
             eprintln!("boot {name}: {} ticks, to {fast:.1} m/s, turn {mean:.4}, {rate:.1} turns back a second, step {rms:.5}", settled.len());
-            assert!(rate < 2. && rms < 0.002, "{name} trembles: {rate} a second, {rms}");
+            assert!(rate < 0.5 && rms < 0.001, "{name} trembles: {rate} a second, {rms}");
             // It comes off where it hangs.
             let middle = |car: &Runtime| -> [f32; 3] {
                 let props = car.props.as_ref().unwrap();
@@ -457,6 +457,48 @@ fn a_loose_boot_lid_rests_at_its_stop() {
             let now = middle(&car);
             let moved = (0..3).map(|k| (now[k] - at[k]).powi(2)).sum::<f32>().sqrt();
             assert!(moved < fast * DELTA + 0.1, "{name}: it jumped {moved} m");
+        }
+    });
+}
+
+/// The friction in the hinge (`LID_FRICTION`): a lid that starts to turn on a
+/// parked car stops after about 0.03 rad. Without it, it goes on to its stop.
+/// These cars' lids float near the closed stop, where nothing else holds them.
+#[test]
+#[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS"]
+fn a_pushed_boot_lid_stops_by_its_friction() {
+    run(|| {
+        let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+        let root = Path::new(&root);
+        let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        let route = Route::new(crate::route::DONINGTON).unwrap();
+        for name in ["gtr", "lam", "cha"] {
+            // One of the two ways is shut by the closed stop.
+            let mut way = 0f32;
+            for push in [1f32, -1.] {
+                let mut car = Runtime::load(root, &route, &Car::new(name).unwrap(), "slot_00", 200679).unwrap();
+                let geometry = car.prepare_body_geometry(root, &table).unwrap();
+                *car.parts.states.get_mut("boot").unwrap() = State::Loose;
+                car.parts.pending_loose.push("boot");
+                car.add_loose_wheels([false; 4]).unwrap();
+                for _ in 0..60 {
+                    car.tick_with_body_geometry(Controls::default(), &geometry).unwrap();
+                }
+                let rest = state(&car, "boot", [1., 0., 0.]).1;
+                let lid = car.props.as_ref().unwrap().hanging(0, "boot").unwrap().body;
+                let bodies = &mut car.state.world.groups.bodies;
+                let axis = vec3(&bodies[0], 0x1d0);
+                for (k, x) in axis.into_iter().enumerate() {
+                    let at = 0x210 / 4 + k;
+                    bodies[lid][at] = (f32::from_bits(bodies[lid][at]) + push * x).to_bits();
+                }
+                for _ in 0..12 {
+                    car.tick_with_body_geometry(Controls::default(), &geometry).unwrap();
+                    way = way.max((state(&car, "boot", [1., 0., 0.]).1 - rest).abs());
+                }
+            }
+            eprintln!("push {name}: {way:.4} rad");
+            assert!((0.005..0.05).contains(&way), "{name}: {way}");
         }
     });
 }

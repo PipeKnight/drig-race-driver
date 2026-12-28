@@ -50,6 +50,13 @@ const LID_HELD: f32 = 4. * 9.81;
 /// Where the mass centre of a counterweighted boot lies between its node (the
 /// hinge) and the middle of its bounds (9D9F80, CAF88C and CAFE60).
 const COUNTERWEIGHT: f32 = 0.05;
+/// AUTHORED (owner's rule: loose parts must not tremble): the friction in the
+/// hinge of a counterweighted lid takes this share of its turning against the
+/// car every tick. Nothing presses on a balanced lid that lies near its closed
+/// stop: without friction it kept its own turning while the car shook below
+/// it, and jumped at the stop from tick to tick. The wind still opens it.
+/// Whether the original's lid does the same was never recorded.
+pub const LID_FRICTION: f32 = 0.5;
 
 /// Whether the free edge of the lid `part` faces the wind: its middle lies
 /// ahead of its hinge (+Z is the car's front). A bonnet hinged at the front

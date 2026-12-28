@@ -2299,6 +2299,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006A9320	race_intro_records_new	func	crates/grid-tools/src/career/intro.rs	docs/FRONT_END_FLOW.md	F1709	[D]		constructor: record names 0xDB4F70, speech events 0xDB4FA8
 0x006AA200	flashback_manager_publish	func	crates/grid-app/src/flashback.rs:411 grid-app::flashback ; crates/grid-tools/src/flashback.rs:10 grid-tools::flashback	docs/FLASHBACK.md:56	F794 F366	[D]		0x6AA200, from 0x6AF7C0 and `StateNextRace` 0x58ABC0) and the race
 0x006AA260	flashback_manager_reload	func	crates/grid-app/src/flashback.rs:412 grid-app::flashback ; crates/grid-app/src/flashback/race_tests.rs:351 grid-app::flashback::race_tests (in four_flashbacks_at_normal_then_none)	docs/FLASHBACK.md:56	F794	[D]		reset 0x65B2C0 reads it back (0x6AA260) [D].
+0x006AA780	race_osd_driver_tags_new	func	crates/grid-app/src/name_tag.rs grid-app::name_tag::depth	docs/RACE_HUD.md	F2000	[D]		Constructor of the driver tags: depths -20, -40, -60, -80 at +0x2B0, nearest car first.
 0x006AA900	race_osd_team_to_beat_cars	func	crates/grid-app/src/name_tag.rs grid-app::name_tag::TeamToBeat::pick	docs/RACE_HUD.md	F1985	[D]		Collects up to seven race cars whose driver belongs to the given team id into +0x28C..+0x2A4.
 0x006AAB90		func	not ported	docs/RACE_HUD.md:529				`driver_id_team` shows the team-mate (0x6AAB90). A rival who is the team-mate is dropped; no
 0x006AB1A0		func	not ported	docs/RACE_HUD.md:442				billboards on the camera axes, size·zoom) and the player (0x6AB1A0).

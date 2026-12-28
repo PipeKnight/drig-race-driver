@@ -218,6 +218,21 @@ pub(crate) struct TagState {
     started: bool,
 }
 
+/// The depth of the tag of the `rank`th nearest car under the layout: 20 further back for each
+/// nearer one, so the tag of the nearest car covers the others
+/// [D 0x6AA780: -20, -40, -60, -80 at +0x2B0]. AUTHORED from the fifth on: the original reads past
+/// its four values there.
+pub fn depth(rank: usize) -> f32 {
+    -20. * (rank as f32 + 1.)
+}
+
+/// The rank of each tag's car by its distance ahead or behind, 0 the nearest; none without a car.
+pub fn ranks(distances: [Option<f32>; 7]) -> [Option<usize>; 7] {
+    let mut near: Vec<usize> = (0..7).filter(|&i| distances[i].is_some()).collect();
+    near.sort_by(|&a, &b| distances[a].unwrap_or_default().abs().total_cmp(&distances[b].unwrap_or_default().abs()));
+    std::array::from_fn(|i| near.iter().position(|&k| k == i))
+}
+
 /// The car each tag shows: the team-mate, and the rival unless it is the team-mate (0x6BD0B0
 /// drops a rival who is the team-mate).
 pub fn tag_cars(mate: Option<usize>, rival: Option<usize>) -> [Option<usize>; 2] {
@@ -275,6 +290,7 @@ pub(crate) fn name_tags(
             wanted
         }
     };
+    let ranks = ranks(wanted.map(|w| w.and_then(|(car, _)| distance(car))));
     for (i, (tag, car)) in TAGS.into_iter().zip(wanted).enumerate() {
         let Some(root) = osd.entity(tag) else {
             continue;
@@ -293,7 +309,8 @@ pub(crate) fn name_tags(
             // The tag's parent space (the OSD layout), from the root's global and local transforms.
             let local = transforms.get(root).ok()?;
             let parent = globals.get(root).ok()?.affine() * local.compute_affine().inverse();
-            let xy = on_ray(parent, local.translation.z, origin, dir)?;
+            let z = depth(ranks[i]?);
+            let xy = on_ray(parent, z, origin, dir)?.extend(z);
             let position = order.iter().position(|&c| c == car).map_or(0, |i| i + 1);
             Some((car, xy, d, position, race.names.get(car).cloned().unwrap_or_default()))
         });
@@ -305,8 +322,7 @@ pub(crate) fn name_tags(
         match placed {
             Some((car, xy, d, position, name)) => {
                 if let Ok(mut t) = transforms.get_mut(root) {
-                    t.translation.x = xy.x;
-                    t.translation.y = xy.y;
+                    t.translation = xy;
                 }
                 osd.show(tag, true);
                 let alpha = fade(d);
@@ -376,6 +392,17 @@ mod tests {
         assert_eq!(tag_cars(Some(3), Some(3)), [Some(3), None]);
         assert_eq!(tag_cars(Some(3), Some(1)), [Some(3), Some(1)]);
         assert_eq!(tag_cars(None, Some(1)), [None, Some(1)]);
+    }
+
+    #[test]
+    fn the_tag_of_a_nearer_car_lies_in_front() {
+        // The rival on tag 0 is further away than the team-mate on tag 3.
+        let mut d = [None; 7];
+        (d[0], d[3]) = (Some(40.), Some(-15.));
+        assert_eq!(ranks(d), [Some(1), None, None, Some(0), None, None, None]);
+        d[3] = None;
+        assert_eq!(ranks(d)[0], Some(0));
+        assert_eq!([0, 1, 2, 3].map(depth), [-20., -40., -60., -80.]);
     }
 
     #[test]

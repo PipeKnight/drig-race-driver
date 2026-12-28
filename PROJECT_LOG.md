@@ -205,6 +205,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2000](log/F2000.md) | 2026-12-28 | The name tag of the nearer car covers the others |
+| [F1999](log/F1999.md) | 2026-12-28 | Friction in the hinge keeps every loose boot lid calm |
 | [F1998](log/F1998.md) | 2026-12-28 | The race numbers' digits were missing on every phone; a test compares the import list with the sources |
 | [F1997](log/F1997.md) | 2026-12-28 | A hard crash destroys the engine and ends the car's race |
 | [F1996](log/F1996.md) | 2026-12-28 | One driver offer opens below its board, with its event and its car |
@@ -263,8 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1943](log/F1943.md) | 2026-12-27 | The garage's scenes of the career |
 | [F1942](log/F1942.md) | 2026-12-27 | A flat tyre grinds down to its rim, and every tyre sounds from its own wheel |
 | [F1941](log/F1941.md) | 2026-12-27 | Phone freezes: not the time markers and not the camera lists; the search moves to the first eleven changes after ea81293fc |
-| [F1940](log/F1940.md) | 2026-12-27 | Far wrecks leave the track as in the original |
-| [F1939](log/F1939.md) | 2026-12-27 | Career pages in the original's order |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
