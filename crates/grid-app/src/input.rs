@@ -78,6 +78,9 @@ pub enum Action {
     ReplaySlowMotion,
     ReplayStepBack,
     ReplayStepForward,
+    /// Bound to S by the shipped presets and read by nothing there; here it
+    /// saves the race replay (replay/save.rs).
+    ReplaySave,
     // The front-end camera's stick spring (camera_spring.rs): ids 0x2B..0x2E
     // of the shipped presets, read by 0x47F660 [D].
     FeViewTweakLeft,
@@ -88,7 +91,7 @@ pub enum Action {
     MenuButton6,
 }
 
-pub const ACTIONS: usize = 48;
+pub const ACTIONS: usize = 49;
 
 const ALL: [Action; ACTIONS] = {
     use Action::*;
@@ -136,6 +139,7 @@ const ALL: [Action; ACTIONS] = {
         ReplaySlowMotion,
         ReplayStepBack,
         ReplayStepForward,
+        ReplaySave,
         FeViewTweakLeft,
         FeViewTweakRight,
         FeViewTweakUp,
@@ -189,6 +193,7 @@ const NAMES: [&str; ACTIONS] = [
     "Replay Slow Motion",
     "Replay Step Back",
     "Replay Step Forward",
+    "Replay Save",
     "Fe View Tweak Left",
     "Fe View Tweak Right",
     "Fe View Tweak Up",
@@ -373,7 +378,7 @@ impl ActionMap {
             (MenuBack, &[KeyCode::Escape, ANDROID_BACK], button),
             // Preset 0's Instant Replay and `<!-- Replay Actions -->` keys
             // (docs/REPLAY.md); Replay Jump In is Flashback
-            // (docs/FLASHBACK.md). Replay Save (S) is not ported.
+            // (docs/FLASHBACK.md).
             (InstantReplay, &[KeyCode::Enter], button),
             (ReplayRewind, &[KeyCode::F2], button),
             (ReplayFastForward, &[KeyCode::F3], button),
@@ -383,6 +388,7 @@ impl ActionMap {
             (ReplayNextLap, &[KeyCode::F5], button),
             (ReplayPreviousLap, &[KeyCode::F4], button),
             (ReplayExit, &[KeyCode::Escape, ANDROID_BACK], button),
+            (ReplaySave, &[KeyCode::KeyS], button),
             (ReplayJumpIn, &[KeyCode::F12], button),
             // AUTHORED (no shipped key): slow motion and frame step.
             (ReplaySlowMotion, &[KeyCode::F6], button),

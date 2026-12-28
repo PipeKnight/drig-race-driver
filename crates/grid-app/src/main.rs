@@ -807,6 +807,7 @@ fn scene_app(
     };
     let root = game_root(root)?;
     println!("game_root path={}", root.display());
+    let saved_replay = profile.saved_replay.as_deref().map(replay::file::open).transpose()?;
     let garage_camera = if let Some((garage_route, camera, _)) = hosted_garage {
         route = garage_route;
         track = true;
@@ -2303,6 +2304,23 @@ fn scene_app(
     // The full Fira Mono instead of Bevy's ASCII subset ("Nürburgring").
     ui_font::install(&mut app);
     if let Some(mut driving) = driving {
+        let race_scene = replay::scene::Scene::of(&replay::scene::Race {
+            route: &route,
+            car: &player_car,
+            livery: (!use_hero).then_some(player_livery),
+            // Not the staged rival of a Drift GP's opening, who never drives.
+            cars: std::iter::once(player_car.stem())
+                .chain(driving.opponents.iter().flat_map(|o| o.multi.cars[1..].iter().map(|c| c.car().stem())))
+                .collect(),
+            liveries: &opponent_livery_indices[..race_cars.saturating_sub(1).min(opponent_livery_indices.len())],
+            drivers: &opponent_drivers,
+            series: series.as_deref(),
+            discipline: discipline.as_deref(),
+            laps: trial_laps,
+            player_slot,
+            damage: driver_aids.damage,
+            profile: &profile,
+        });
         let offline_grid = windowed && !cfg!(target_os = "android") && (career_result.is_some() || from_menu)
             && trial_laps.is_some() && driving.opponents.is_some();
         let standard_grid = offline_grid && drift_format.is_none() && touge.is_none() && !demolition;
@@ -2535,6 +2553,20 @@ fn scene_app(
         reset_fade::install(&mut app);
         if app.world().contains_resource::<input::Actions>() {
             replay::install(&mut app, &root, &route, other_route.as_ref());
+            if let Some(saved) = saved_replay {
+                if !replay::scene::Scene(saved.meta.scene.clone()).same_cars(&race_scene) {
+                    return Err("the saved replay's cars are not all here (docs/REPLAY.md)".into());
+                }
+                app.world_mut().resource_mut::<Driving>().paused = true;
+                if let Some(mut trial) = app.world_mut().get_resource_mut::<time_trial::Trial>() {
+                    trial.set_go(saved.side.go);
+                }
+                if let Some(mut crowd) = app.world_mut().get_resource_mut::<crowd_recoil::Feed>() {
+                    crowd.play(saved.side.crashes.clone());
+                }
+                app.world_mut().resource_mut::<replay::Replay>().play(saved);
+            }
+            app.insert_resource(race_scene);
             let manager = profile.career_rules.map_or_else(
                 || grid_tools::flashback::Manager::new(ai_settings.star_level(), 2, false),
                 |rules| rules.flashbacks(),
@@ -2673,7 +2705,7 @@ fn scene_app(
     }
     #[cfg(feature = "paint-specular")]
     app.insert_resource(body_specular);
-    if from_menu || to_menu {
+    if from_menu || to_menu || profile.saved_replay.is_some() && hosted {
         app.insert_resource(event_menu::FromMenu);
     }
     // A launcher's race starts the menu itself and hands off to it; in the

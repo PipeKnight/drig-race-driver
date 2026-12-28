@@ -5,7 +5,7 @@ mod playback;
 use crate::{
     Driving, ViewerCamera,
     route_cloth_cache::Prepared,
-    route_cloth_motion::{Clock, Particles, Scratch, View, wind}, wind_history,
+    route_cloth_motion::{Clock, Particles, Scratch, View, wind}, wind_history::{self, Motion},
 };
 use bevy::prelude::*;
 use grid_tools::route::Route;
@@ -23,6 +23,8 @@ pub(crate) struct ActiveWind {
     field: Arc<wind::Field>,
     wakes: Option<Wakes>,
     last: Option<(u64, u64)>,
+    /// The tick a saved replay has brought the wakes to.
+    replayed: Option<f64>,
     fixed_delta: Option<f64>,
 }
 
@@ -47,6 +49,27 @@ impl ActiveWind {
     pub(crate) fn cloth(&self, point: Vec3, elapsed: f64) -> Vec3 {
         self.field.sample(point, elapsed) + self.local(point, elapsed, true)
     }
+
+    /// The wakes behind the cars a saved replay shows.
+    fn follow(&mut self, replay: &crate::replay::Replay, bodies: &mut Vec<Body>) {
+        let Some(tick) = wind_history::playing(Some(replay)) else { return };
+        let Some(shown) = replay.session.as_ref().and_then(|s| s.shown.as_ref()) else { return };
+        let before = self.replayed.replace(tick);
+        let Some(wakes) = &mut self.wakes else { return };
+        let dt = before.map_or(-1., |before| (tick - before) * f64::from(grid_tools::source_vehicle::DELTA));
+        if dt == 0. {
+            return;
+        }
+        // No trail across a jump either way.
+        if !(0. ..0.5).contains(&dt) {
+            return wakes.clear();
+        }
+        bodies.clear();
+        bodies.extend(
+            shown.cars.iter().map(|car| Body { position: car.drawn_pose().w_axis.truncate(), velocity: car.velocity }),
+        );
+        wakes.advance(bodies, dt as f32);
+    }
 }
 
 pub(crate) fn update_wakes(
@@ -57,6 +80,9 @@ pub(crate) fn update_wakes(
     mut bodies: Local<Vec<Body>>,
 ) {
     let Some(driving) = driving else { return };
+    if let Some(replay) = replay.as_deref().filter(|r| r.is_saved()) {
+        return wind.follow(replay, &mut bodies);
+    }
     let drive = Drive::read(&driving, replay.as_deref());
     if drive.paused || drive.failed || drive.replay {
         return;
@@ -261,7 +287,14 @@ impl Drive {
         Self {
             segment: driving.segment,
             tick: driving.runtime.ticks,
-            focus: Vec3::from_slice(&driving.runtime.pose()[12..15]),
+            // The race behind a saved replay stands on its grid.
+            focus: replay
+                .filter(|r| r.is_saved())
+                .and_then(|r| r.session.as_ref()?.shown.as_ref()?.cars.first())
+                .map_or_else(
+                    || Vec3::from_slice(&driving.runtime.pose()[12..15]),
+                    |car| car.drawn_pose().w_axis.truncate(),
+                ),
             paused: driving.paused,
             failed: driving.failure.is_some(),
             replay: replay.is_some_and(|replay| replay.session.is_some()),
@@ -311,6 +344,7 @@ fn activate(world: &mut World) {
         field: field.clone(),
         wakes: grid.map(Wakes::new),
         last: None,
+        replayed: None,
         fixed_delta: fixed_view_delta,
     });
     crate::source_trees::wind::activate(world, fixed_view_delta);
@@ -465,6 +499,7 @@ impl Live {
         prepared: &Prepared,
         field: &ActiveWind,
         delta: f64,
+        camera: Option<View>,
     ) -> Option<(usize, f64)> {
         if !delta.is_finite() || delta <= 0. {
             return None;
@@ -477,7 +512,7 @@ impl Live {
                 continue;
             }
             let head = actor.pose.position[0];
-            let Some(wind) = source.reach.wind_enabled(head, step.previous_view) else {
+            let Some(wind) = source.reach.wind_in(head, camera.into_iter().chain([step.previous_view])) else {
                 continue;
             };
             let airflow = if wind {
@@ -550,13 +585,20 @@ fn present(world: &mut World) {
     let tick = drive.map_or(0, |drive| drive.tick);
     let paused = drive.is_some_and(|drive| drive.paused || drive.failed || drive.replay);
     let replay = world.get_resource::<crate::replay::Replay>();
-    let playing = wind_history::playing(replay);
+    let (playing, saved) = (wind_history::playing(replay), replay.is_some_and(|r| r.is_saved()));
     let record = replay.and_then(|_| world.get_resource::<Driving>()).map(wind_history::live);
     world.resource_scope(|world, mut live: Mut<Live>| {
         let live = &mut *live;
         world.resource_scope(|world, mut prepared: Mut<Prepared>| {
             let restarted = drive.is_some_and(|drive| live.sync_segment(&prepared, drive));
             let hold_rest = std::mem::take(&mut live.first_frame) || restarted;
+            let motion = live.playback.motion(playing, saved);
+            let (playing, paused, record, delta) = match motion {
+                Some(Motion::Step { tick, dt }) => (None, false, Some(tick), dt),
+                Some(Motion::Hold) => (None, true, record, 0.),
+                Some(Motion::Show(tick)) => (Some(tick), true, record, 0.),
+                None => (None, paused, record, live.fixed_view_delta.unwrap_or(delta)),
+            };
             // Keep the pending solve separate from what was actually drawn.
             // Restore the last live upload on exit, even into a paused menu.
             if !restarted {
@@ -587,6 +629,7 @@ fn present(world: &mut World) {
                     transform = *fixed;
                 }
                 let current = view(focus, transform);
+                let near = current.filter(|_| saved).map(|v| View::at_camera(transform.translation, v.back));
                 // Flashback can move the car to a different part of the track.
                 // Rebase the visibility test, not the presentation-time wind.
                 if tick < live.last_tick
@@ -595,9 +638,8 @@ fn present(world: &mut World) {
                     live.clock.publish_view(view);
                 }
                 live.last_tick = tick;
-                let delta = live.fixed_view_delta.unwrap_or(delta);
                 // This view and the elapsed task time feed the next scene update.
-                if !hold_rest && let Some((active, elapsed)) = live.step(&prepared, world.resource::<ActiveWind>(), delta)
+                if !hold_rest && let Some((active, elapsed)) = live.step(&prepared, world.resource::<ActiveWind>(), delta, near)
                     && (live.scene_step == 1 || live.scene_step.is_multiple_of(120))
                 {
                     let countdown = world.get_resource::<crate::time_trial::Trial>()

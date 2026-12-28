@@ -16,7 +16,7 @@ Speech is paraphrased; no original text, sound or picture is stored in this repo
 |---:|---|---|---|---|---|---|
 | 1 | **Restored (F1955).** Porsche 911 GT3, drivable only through four driver offers and the two Le Mans disciplines of Race Day (3.1) | complete | no | a menu entry in the extras mode | the car in GT2 in Race Day and in the own team | row 828 |
 | 2 | About 200 recorded engineer lines that no event plays (5.1) | complete | some derby lines perhaps | a message and a condition for each line | a livelier engineer: lost wings and windscreen, encouragement, derby exits, advice after a bad race | row 829 |
-| 3 | Saving a replay, with a Replay Theatre (6.1) | usable with work: button, icon, key and texts, no function | texts perhaps | our own replay file and a list | save a race and watch it later | row 830 |
+| 3 | Saving a replay, with a Replay Theatre (6.1) | done as an extra; the original has button, icon, key and texts, no function | texts perhaps | our own replay file and a list | save a race and watch it later | row 830 |
 | 4 | **Restored (F2121).** A prize for each of the ten head-to-heads: the rival's car, or money (4.1) | complete as data | no | reading the table; an extras option, since it changes the career's balance | win the champion's car | row 831 |
 | 5 | Two garage lines about the player's earlier off-road racing, and a sponsor that comes with it (5.2) | speech complete; the rule is missing | link to a DiRT save | an own condition and a sponsor offer | an extra sponsor at the start of a career | row 832 |
 | 6 | **Restored with the port of the music.** The switch for race music (6.2) | complete: all three modes and the signal for a key event work in the exe; only the menu entry was hidden | no | – | music in every race, or none | row 833 |
@@ -210,7 +210,7 @@ Of 4,872 texts, 1,022 have no user; 67 of 833 front end states are never reached
 ### 6.1 Replay save and Replay Theatre
 
 - [O] Every replay bar has a save button with an icon (`replay_icons_save`) and the action `save`. The action "Replay Save" is bound to the S key. Nothing asks for it ([REPLAY.md](REPLAY.md)). Texts for a "Replay Theatre" with "all your saved replays" have no screen.
-- To restore: DRIG's replay is its own recording, so it needs a file format with a version, a page in the menu and a limit on disk use.
+- Restored as an extra (row 830): a file of DRIG's own, a list page on Race Day with the original's texts and a limit of 2 GiB ([REPLAY.md](REPLAY.md) section 3.4).
 
 ### 6.2 Race music
 

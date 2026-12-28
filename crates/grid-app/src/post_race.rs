@@ -1254,6 +1254,7 @@ pub fn update(
     mut race: Option<ResMut<crate::achievements::race::RaceAchievements>>,
     mut waited: Local<f32>,
     cine: Option<Res<crate::cine::Cine>>,
+    mut saver: Option<ResMut<crate::replay::save::Saver>>,
 ) {
     let mut pointed = pointer.read(Owner::Page);
     if let Some(pill) = pointed_pill.filter(|pill| pill.0.line.is_some() && !matches!(post.stage, Stage::Confirm(..))) {
@@ -1416,6 +1417,9 @@ pub fn update(
     nav = pointed.merge(nav, &mut actions);
     if let Some(line) = pointed.line {
         post.point(line);
+    }
+    if nav.button3 && post.shows_results() && let Some(saver) = saver.as_mut() {
+        saver.ask();
     }
     // Diagnostics results_continue: a scripted run selects Continue on the
     // stats, drift scoreboard and results screens by itself (unattended checks); on the wreck
@@ -2446,13 +2450,18 @@ type Events<'w> = (
     Option<Res<'w, crate::replay::Replay>>,
 );
 
+#[allow(clippy::type_complexity)]
 fn present_page(
     post: Res<PostRace>,
     replay: Option<Res<crate::replay::Replay>>,
     labels: Res<Labels>,
     actions: Option<Res<Actions>>,
     ready: Option<Res<crate::results_art::Ready>>,
-    tree: Option<Res<crate::career_tree::TreePage>>,
+    (tree, saver, driving): (
+        Option<Res<crate::career_tree::TreePage>>,
+        Option<Res<crate::replay::save::Saver>>,
+        Res<crate::Driving>,
+    ),
     mut painter: Painter,
 ) {
     // The art draws the wreck page once it is loaded.
@@ -2467,8 +2476,12 @@ fn present_page(
         _ => None,
     }
     .filter(|_| !replay.is_some_and(|replay| replay.owns_input()));
+    // Saving the race's replay, an extra (replay/save.rs).
+    let save = saver.filter(|_| post.shows_results()).map(|s| s.state(driving.segment).words(&labels));
     let frame = |hint| Page {
-        prompts: vec![crate::menu_panel::Prompt::new(crate::menu_panel::Key::Select, labels.get(hint))],
+        prompts: std::iter::once(crate::menu_panel::Prompt::new(crate::menu_panel::Key::Select, labels.get(hint)))
+            .chain(save.clone().map(|words| crate::menu_panel::Prompt::new(crate::menu_panel::Key::Button3, words)))
+            .collect(),
         foot: true,
         over: Some(crate::text_layers::TextLayer::Results),
         ..Page::default()
@@ -2477,7 +2490,7 @@ fn present_page(
         Some(tree) => tree.prompts(&labels).map(|prompts| Page { prompts, ..frame("") }),
         None => post.page(&labels),
     };
-    let page = page.filter(|_| !(art && post.stage == Stage::Wreck)).or_else(|| hint.map(frame));
+    let page = page.filter(|_| !(art && post.stage == Stage::Wreck)).or_else(|| hint.map(&frame));
     painter.show(Owner::Page, page, actions.map(|a| a.menu_device()).unwrap_or_default());
 }
 

@@ -131,6 +131,23 @@ pub(super) struct Lane {
 }
 
 impl Lane {
+    /// The recorded changes for a saved replay, or none when their start was
+    /// lost: marshals then stand idle, as in the live replay.
+    pub(super) fn save(&self) -> Vec<(u64, u64)> {
+        if self.recorded.prefix_missing {
+            return Vec::new();
+        }
+        self.recorded.seed.iter().chain(&self.recorded.changes).map(|c| (c.tick, c.zone.bits().into())).collect()
+    }
+
+    pub(super) fn load(saved: &[(u64, u64)]) -> Self {
+        let mut lane = Self { stamp: saved.last().map(|&(tick, _)| (0, tick)), ..Self::default() };
+        for &(tick, bits) in saved {
+            lane.recorded.observe(tick, InZone::from_bits(bits as u8));
+        }
+        lane
+    }
+
     pub(super) fn observe(
         &mut self,
         segment: u64,

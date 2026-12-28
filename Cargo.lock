@@ -2992,6 +2992,7 @@ dependencies = [
  "bevy",
  "cc",
  "cpal",
+ "flate2",
  "grid-formats",
  "grid-tools",
  "grid-world",

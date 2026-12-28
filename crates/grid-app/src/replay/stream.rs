@@ -14,11 +14,17 @@
 //!
 //! The chunk size and the file format are AUTHORED; the file is the port's
 //! own private spool, deleted when the stream is cleared or dropped.
+//!
+//! A finished recording leaves through [`Stream::export`] (a saved replay,
+//! file.rs) and comes back as [`Stream::saved`], which reads its chunks from
+//! that file and records nothing.
+use super::file::SavedChunks;
 use std::{
     collections::VecDeque,
     fs::File,
     io::{Read, Seek, SeekFrom, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
 
 /// [D] in-memory replay buffer, bytes.
@@ -47,11 +53,11 @@ impl Default for Limits {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Entry {
-    tick: u64,
-    chunk: u32,
-    offset: u32,
-    len: u32,
+pub(super) struct Entry {
+    pub tick: u64,
+    pub chunk: u32,
+    pub offset: u32,
+    pub len: u32,
 }
 
 #[derive(Debug)]
@@ -64,14 +70,91 @@ struct Chunk {
 }
 
 struct Spool {
-    path: PathBuf,
-    file: File,
+    file: Arc<SpoolFile>,
     written: u64,
 }
 
-impl Drop for Spool {
+/// The cache file, removed once neither the stream nor an [`Export`] needs it.
+struct SpoolFile {
+    path: PathBuf,
+    file: File,
+}
+
+/// The cache files that streams and exports of this process hold: the next
+/// race must not write over one that is still being saved.
+static HELD: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+impl SpoolFile {
+    /// `path`, or a sibling with a number while an earlier file is held.
+    fn create(path: &Path) -> Option<Arc<Self>> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).ok()?;
+        }
+        let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+        let stem = path.file_stem()?.to_string_lossy().into_owned();
+        let extension = path.extension().map_or(String::new(), |e| format!(".{}", e.to_string_lossy()));
+        let mut free = path.to_owned();
+        let mut n = 2;
+        while held.contains(&free) {
+            free = path.with_file_name(format!("{stem}-{n}{extension}"));
+            n += 1;
+        }
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&free)
+            .ok()?;
+        held.push(free.clone());
+        Some(Arc::new(Self { path: free, file }))
+    }
+}
+
+impl Drop for SpoolFile {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.path);
+        HELD.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| *p != self.path);
+    }
+}
+
+/// A recording to save: its frames and where the bytes of each chunk are.
+/// It stays readable when the stream is cleared or dropped.
+pub struct Export {
+    /// Number of the first frame: frames refer to each other by number.
+    pub(super) first: u32,
+    pub(super) index: Vec<Entry>,
+    chunks: Vec<(u32, Held)>,
+    spool: Option<Arc<SpoolFile>>,
+}
+
+enum Held {
+    Memory(Vec<u8>),
+    Spooled { at: u64, len: usize },
+}
+
+impl Export {
+    pub fn bytes(&self) -> u64 {
+        self.index.iter().map(|e| u64::from(e.len)).sum()
+    }
+
+    /// Every chunk in order, with its number.
+    pub(super) fn each(self, mut take: impl FnMut(u32, &[u8]) -> std::io::Result<()>) -> std::io::Result<()> {
+        // A handle of its own: the stream moves the position of the other.
+        let mut file = self.spool.as_ref().map(|s| File::open(&s.path)).transpose()?;
+        for (number, held) in self.chunks {
+            match (held, &mut file) {
+                (Held::Memory(data), _) => take(number, &data)?,
+                (Held::Spooled { at, len }, Some(file)) => {
+                    let mut data = vec![0; len];
+                    file.seek(SeekFrom::Start(at))?;
+                    file.read_exact(&mut data)?;
+                    take(number, &data)?;
+                }
+                (Held::Spooled { .. }, None) => return Err(std::io::ErrorKind::NotFound.into()),
+            }
+        }
+        Ok(())
     }
 }
 
@@ -82,6 +165,8 @@ pub struct Stream {
     /// Frames before this one are gone (dropped without a spool).
     first: usize,
     spool: Option<Spool>,
+    /// The saved replay the chunks come from; nothing is recorded then.
+    saved: Option<SavedChunks>,
     /// Recording stopped: the spool limit was reached.
     full: bool,
     cache: Option<(u32, Vec<u8>)>,
@@ -90,32 +175,52 @@ pub struct Stream {
 impl Stream {
     /// `spool`: the cache file; `None` keeps memory only.
     pub fn new(limits: Limits, spool: Option<PathBuf>) -> Self {
-        let spool = spool.and_then(|path| {
-            if let Some(dir) = path.parent() {
-                std::fs::create_dir_all(dir).ok()?;
-            }
-            let file = std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .open(&path)
-                .ok()?;
-            Some(Spool {
-                path,
-                file,
-                written: 0,
-            })
-        });
+        let spool = spool.and_then(|path| Some(Spool { file: SpoolFile::create(&path)?, written: 0 }));
         Self {
             limits,
             chunks: VecDeque::new(),
             index: Vec::new(),
             first: 0,
             spool,
+            saved: None,
             full: false,
             cache: None,
         }
+    }
+
+    /// The recording of a saved replay: every frame readable, none recorded.
+    /// `first` is the number of the first one; those before it were gone when
+    /// the race was saved.
+    pub(super) fn saved(first: u32, index: Vec<Entry>, chunks: SavedChunks) -> Self {
+        let mut stream = Self::new(Limits::default(), None);
+        stream.chunks = index
+            .chunk_by(|a, b| a.chunk == b.chunk)
+            .map(|c| Chunk { number: c[0].chunk, data: None, spooled: None, len: c.iter().map(|e| e.len as usize).sum() })
+            .collect();
+        stream.first = first as usize;
+        stream.index = vec![Entry { tick: 0, chunk: 0, offset: 0, len: 0 }; stream.first];
+        stream.index.extend(index);
+        stream.saved = Some(chunks);
+        stream.full = true;
+        stream
+    }
+
+    /// The readable frames for a saved replay; `None` without any.
+    pub fn export(&self) -> Option<Export> {
+        let index = self.index.get(self.first..).filter(|i| !i.is_empty())?.to_vec();
+        let chunks = self
+            .chunks
+            .iter()
+            .filter(|c| c.number >= index[0].chunk && c.len > 0)
+            .map(|c| {
+                Some((c.number, match (&c.data, c.spooled) {
+                    (Some(data), _) => Held::Memory(data.clone()),
+                    (None, Some(at)) => Held::Spooled { at, len: c.len },
+                    (None, None) => return None,
+                }))
+            })
+            .collect::<Option<_>>()?;
+        Some(Export { first: self.first as u32, index, chunks, spool: self.spool.as_ref().map(|s| s.file.clone()) })
     }
 
     pub fn spooling(&self) -> bool {
@@ -133,9 +238,17 @@ impl Stream {
         self.first = 0;
         self.full = false;
         self.cache = None;
+        self.saved = None;
         if let Some(spool) = &mut self.spool {
             spool.written = 0;
-            let _ = spool.file.set_len(0);
+            if Arc::strong_count(&spool.file) == 1 {
+                let _ = spool.file.file.set_len(0);
+            } else if let Some(file) = SpoolFile::create(&spool.file.path) {
+                // A save still reads the old race.
+                spool.file = file;
+            } else {
+                self.spool = None;
+            }
         }
     }
 
@@ -265,8 +378,9 @@ impl Stream {
                 if spool.written + data.len() as u64 > self.limits.spool {
                     return None;
                 }
-                spool.file.seek(SeekFrom::Start(spool.written)).ok()?;
-                spool.file.write_all(&data).ok()?;
+                let mut file = &spool.file.file;
+                file.seek(SeekFrom::Start(spool.written)).ok()?;
+                file.write_all(&data).ok()?;
                 let at = spool.written;
                 spool.written += data.len() as u64;
                 Some(at)
@@ -303,11 +417,16 @@ impl Stream {
             return data.get(range).map(<[u8]>::to_vec);
         }
         if self.cache.as_ref().is_none_or(|(n, _)| *n != e.chunk) {
-            let at = chunk.spooled?;
-            let mut buffer = vec![0; chunk.len];
-            let spool = self.spool.as_mut()?;
-            spool.file.seek(SeekFrom::Start(at)).ok()?;
-            spool.file.read_exact(&mut buffer).ok()?;
+            let buffer = if let Some(saved) = &mut self.saved {
+                saved.read(e.chunk, chunk.len)?
+            } else {
+                let at = chunk.spooled?;
+                let mut buffer = vec![0; chunk.len];
+                let mut file = &self.spool.as_ref()?.file.file;
+                file.seek(SeekFrom::Start(at)).ok()?;
+                file.read_exact(&mut buffer).ok()?;
+                buffer
+            };
             self.cache = Some((e.chunk, buffer));
         }
         self.cache.as_ref()?.1.get(range).map(<[u8]>::to_vec)
@@ -403,6 +522,47 @@ mod tests {
         assert_eq!(s.read(0).unwrap(), bytes(5, 70));
         drop(s);
         assert!(!path.exists());
+        let _ = std::fs::remove_dir(dir);
+    }
+
+    /// The next race may start, and the last one end, while a save still reads.
+    #[test]
+    fn an_export_outlives_the_race_it_came_from() {
+        let dir = std::env::temp_dir().join(format!("grid-replay-export-{}", std::process::id()));
+        let path = dir.join("replay.spool");
+        let limits = Limits { memory: 1000, chunk: 300, spool: 1 << 20 };
+        let mut s = Stream::new(limits, Some(path.clone()));
+        let race = |s: &mut Stream, first: u64| {
+            for n in first..first + 100 {
+                assert!(s.push(n, &bytes(n, 70)));
+            }
+        };
+        let read = |e: Export| {
+            let (index, mut all) = (e.index.clone(), std::collections::HashMap::new());
+            e.each(|n, data| {
+                all.insert(n, data.to_vec());
+                Ok(())
+            })
+            .unwrap();
+            index.iter().map(|e| (e.tick, all[&e.chunk][e.offset as usize..][..e.len as usize].to_vec())).collect::<Vec<_>>()
+        };
+        let want = |first: u64| (first..first + 100).map(|n| (n, bytes(n, 70))).collect::<Vec<_>>();
+        race(&mut s, 0);
+        assert!(s.spooled_bytes() > 0);
+        let one = s.export().unwrap();
+        s.clear();
+        race(&mut s, 500);
+        let two = s.export().unwrap();
+        drop(s);
+        let mut next = Stream::new(limits, Some(path.clone()));
+        race(&mut next, 900);
+        assert_eq!(read(one), want(0));
+        assert_eq!(read(two), want(500));
+        assert_eq!(read(next.export().unwrap()), want(900));
+        next.clear();
+        assert!(next.export().is_none());
+        drop(next);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "every cache file is gone");
         let _ = std::fs::remove_dir(dir);
     }
 

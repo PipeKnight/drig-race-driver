@@ -61,6 +61,16 @@ impl Cue {
 pub struct InZone(u8);
 
 impl InZone {
+    /// The predicates as bits, for a saved replay.
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
+
+    /// From [`Self::bits`]; unknown bits are dropped.
+    pub fn from_bits(bits: u8) -> Self {
+        Self(Role::SOURCE_ORDER.into_iter().map(Role::bit).fold(0, |all, bit| all | (bits & bit)))
+    }
+
     pub fn sample(flags: &RaceFlags, position: f64) -> Self {
         if !position.is_finite() {
             return Self::default();

@@ -111,6 +111,10 @@ pub struct Diagnostics {
     /// The `replay_capture` replay is the terminal-damage replay (the wreck
     /// screen's Replay): TERMINAL cameras without a wreck.
     pub replay_terminal: bool,
+    /// The `replay_capture` replay is the whole race from its start, and with
+    /// `replay_save` it is saved too (replay/save.rs), as after a race.
+    pub replay_full: bool,
+    pub replay_save: bool,
     /// Seconds: in a scripted run, the stats and results screens select
     /// Continue by themselves after this long (unattended career checks,
     /// docs/CAREER_SCREEN.md).
@@ -212,6 +216,8 @@ impl Default for Diagnostics {
             texture_fallback: None,
             device_profile: None,
             replay_capture: None,
+            replay_full: false,
+            replay_save: false,
             flashback_capture: None,
             replay_slow: false,
             replay_terminal: false,
@@ -269,6 +275,8 @@ impl Diagnostics {
             flashback_capture: text("GRID_FLASHBACK_CAPTURE").and_then(|v| v.parse().ok()),
             replay_slow: text("GRID_REPLAY_SLOW").is_some_and(|v| v == "1"),
             replay_terminal: text("GRID_REPLAY_TERMINAL").is_some_and(|v| v == "1"),
+            replay_full: text("GRID_REPLAY_FULL").is_some_and(|v| v == "1"),
+            replay_save: text("GRID_REPLAY_SAVE").is_some_and(|v| v == "1"),
             results_continue: text("GRID_RESULTS_CONTINUE").and_then(|v| v.parse().ok()),
             wreck_restart: text("GRID_WRECK_RESTART").and_then(|v| v.parse().ok()),
             results_shot: text("GRID_RESULTS_SHOT").and_then(|v| v.parse().ok()),
@@ -322,6 +330,8 @@ impl Diagnostics {
             }
             "replay_slow" => self.replay_slow = on(key, value)?,
             "replay_terminal" => self.replay_terminal = on(key, value)?,
+            "replay_full" => self.replay_full = on(key, value)?,
+            "replay_save" => self.replay_save = on(key, value)?,
             "results_continue" => {
                 self.results_continue = Some(value.parse().map_err(|_| number(key))?)
             }
@@ -751,6 +761,9 @@ pub struct Settings {
     /// `[game] series_seed`: the seed of the series' field and grid (career
     /// Le Mans races; `GRID_SERIES_SEED` overrides it, else the clock).
     pub series_seed: Option<u32>,
+    /// A saved race to play instead of driving (`--saved-replay FILE`,
+    /// replay/file.rs); the race above is the one it holds.
+    pub saved_replay: Option<PathBuf>,
     pub drive: bool,
     pub laps: Option<u32>,
     /// `[drive] time_limit`: seconds of a Freestyle drift event (90 in the
@@ -954,6 +967,97 @@ impl Settings {
             diagnostics: Diagnostics::from_env(),
             ..Self::default()
         }
+    }
+
+    /// Forgets the race the files describe (cars, route, rules, the career's
+    /// values) and keeps the player's own settings, for a saved replay.
+    pub fn clear_race(&mut self) {
+        let Self {
+            route,
+            subroute,
+            car,
+            livery,
+            livery_hero,
+            opponent_cars,
+            opponent_liveries,
+            opponent_names,
+            opponent_drivers,
+            opponent_teams,
+            results_team,
+            teammate,
+            career_event,
+            team_livery,
+            career_dirt,
+            career_damage,
+            rival,
+            career_grid_reveal,
+            career_introduces,
+            career_test_offer,
+            race_song,
+            career_rules,
+            career_results_more_races,
+            race_day_circuit_results,
+            career_speech,
+            points,
+            series,
+            series_seed,
+            laps,
+            time_limit,
+            no_time_limit,
+            reset_to_start,
+            drift_rivals,
+            drift_base_result,
+            drift_rival_car,
+            drift_rival_livery,
+            opponents,
+            grid_position,
+            grid_option,
+            discipline,
+            ..
+        } = Self::default();
+        *self = Self {
+            route,
+            subroute,
+            car,
+            livery,
+            livery_hero,
+            opponent_cars,
+            opponent_liveries,
+            opponent_names,
+            opponent_drivers,
+            opponent_teams,
+            results_team,
+            teammate,
+            career_event,
+            team_livery,
+            career_dirt,
+            career_damage,
+            rival,
+            career_grid_reveal,
+            career_introduces,
+            career_test_offer,
+            race_song,
+            career_rules,
+            career_results_more_races,
+            race_day_circuit_results,
+            career_speech,
+            points,
+            series,
+            series_seed,
+            laps,
+            time_limit,
+            no_time_limit,
+            reset_to_start,
+            drift_rivals,
+            drift_base_result,
+            drift_rival_car,
+            drift_rival_livery,
+            opponents,
+            grid_position,
+            grid_option,
+            discipline,
+            ..std::mem::take(self)
+        };
     }
 
     /// Applies one settings file's text over the current values.
@@ -2125,7 +2229,15 @@ pub fn load(args: &[String]) -> Result<Settings, Box<dyn std::error::Error>> {
 /// [`load`] for a race (main.rs `race_app`): its diagnostics replace those of
 /// any screen loaded before or beside it.
 pub fn load_race(args: &[String]) -> Result<Settings, Box<dyn std::error::Error>> {
-    let settings = read(args)?;
+    let mut settings = read(args)?;
+    if let Some(file) = args.windows(2).rfind(|w| w[0] == crate::replay::file::FLAG).map(|w| PathBuf::from(&w[1])) {
+        crate::replay::file::read_meta(&file)
+            .and_then(|meta| crate::replay::scene::Scene(meta.scene).apply(&mut settings, &data_dir_flag(args)))
+            .map_err(|e| format!("saved replay {}: {e}", file.display()))?;
+        settings.saved_replay = Some(file);
+        // No Race Options before it.
+        settings.front_end = Some(false);
+    }
     DIAGNOSTICS.replace(&settings.diagnostics);
     install_paths(args, &settings);
     Ok(settings)

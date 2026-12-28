@@ -1272,6 +1272,8 @@ pub enum Row {
     GoToRace,
     /// The first row while a new DRIG version is known (update.rs).
     Update,
+    /// The saved races (replay/theatre.rs), with the extra content.
+    Replays,
 }
 
 impl Row {
@@ -1301,6 +1303,8 @@ pub enum Command {
     Update,
     /// The answer to the update question (update::answer).
     UpdateAnswer(bool),
+    /// Play the race the Replay Theatre chose (replay::save::choose).
+    Replay,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1354,6 +1358,10 @@ pub struct Menu {
     top: bool,
     /// The update row's value (update::row); None: no row.
     update_row: Option<String>,
+    /// The row for the saved races is offered (`[game] extra_content`).
+    replays: bool,
+    /// Their page is open over this one.
+    theatre: Option<crate::replay::theatre::Theatre>,
 }
 
 fn step_in<T: Clone + PartialEq>(list: &[T], current: &T, right: bool) -> T {
@@ -1407,7 +1415,26 @@ impl Menu {
             difficulties,
             top: !UNDER_MAIN_MENU.load(std::sync::atomic::Ordering::Relaxed),
             update_row: None,
+            replays: false,
+            theatre: None,
         }
+    }
+
+    /// Opens the page of the saved races, the cursor on `at`.
+    fn open_theatre(&mut self, at: Option<&Path>) {
+        use crate::replay::{save, theatre};
+        let routes = self.catalog.routes();
+        let names = theatre::Names {
+            track: &|route| routes.iter().find(|r| r.0 == route).map(|r| r.1.clone()),
+            car: &|stem| self.catalog.car_labels.get(stem).cloned(),
+        };
+        let theatre = theatre::Theatre::open(&save::folder(crate::settings::data_dir()), &names, at);
+        self.theatre = Some(theatre);
+    }
+
+    /// The row from which Select goes on to the next page or the race.
+    fn go_on(&self) -> usize {
+        self.rows().iter().rposition(|r| *r != Row::Replays).unwrap_or(0)
     }
 
     pub fn kind(&self) -> &EventType {
@@ -1459,6 +1486,9 @@ impl Menu {
         }
         if t.directions || custom == Some(Course::Road { both: true }) {
             rows.push(Row::Direction);
+        }
+        if self.replays {
+            rows.push(Row::Replays);
         }
         rows
     }
@@ -1567,7 +1597,7 @@ impl Menu {
                 };
             }
             Row::Grid => c.grid = step_in(&GridOption::MENU, &c.grid, right),
-            Row::DriverAids | Row::Advanced | Row::GoToRace | Row::Update => {}
+            Row::DriverAids | Row::Advanced | Row::GoToRace | Row::Update | Row::Replays => {}
         }
     }
 
@@ -1643,6 +1673,9 @@ impl Menu {
     /// The pointer stands on line `line` of the shared panel.
     fn point(&mut self, line: usize) {
         let row = self.on_panel.get(line).copied();
+        if let Some(theatre) = &mut self.theatre {
+            return theatre.point(line);
+        }
         let moved = if let Some(answer) = &mut self.exit_prompt {
             std::mem::replace(answer, line) != line
         } else if let Some(row) = row {
@@ -1664,6 +1697,17 @@ impl Menu {
     /// Pointer hits belong to the page visible before this frame's navigation.
     /// Never apply one to a page just opened by a key or controller action.
     fn input(&mut self, nav: Nav, hit: Option<usize>) -> Option<Command> {
+        if let Some(theatre) = &mut self.theatre {
+            use crate::replay::theatre::Step;
+            let step = theatre.step(nav);
+            self.sounds.append(&mut theatre.sounds);
+            match step {
+                Step::Stay => {}
+                Step::Back => self.theatre = None,
+                Step::Play => return Some(Command::Replay),
+            }
+            return None;
+        }
         if nav == Nav::default() && let Some(row) = hit {
             trace!("Garage press page={:?} row={row}", self.page);
             self.click(row)
@@ -1679,7 +1723,7 @@ impl Menu {
         let command = self.navigate(nav);
         let side = self.exit_prompt.is_none()
             && (self.page == Page::DriverAids
-                || !matches!(self.rows().get(self.cursor), Some(Row::GoToRace | Row::Update)));
+                || !matches!(self.rows().get(self.cursor), Some(Row::GoToRace | Row::Update | Row::Replays)));
         let place = command.is_some() || page != self.page || prompt.is_some() != self.exit_prompt.is_some();
         let moved = self.cursor != cursor
             || self.aids.focused() != aid_row
@@ -1740,7 +1784,7 @@ impl Menu {
             self.cursor = self.rows().iter().position(|r| *r == row).unwrap_or(0);
         }
         if nav.select {
-            if self.page == Page::Selection && row != Row::Update {
+            if self.page == Page::Selection && !matches!(row, Row::Update | Row::Replays) {
                 self.selection_cursor = self.cursor;
                 self.page = Page::Options;
                 self.cursor = self.rows().len() - 1;
@@ -1769,6 +1813,7 @@ impl Menu {
                 return Some(Command::Go { choice: self.choice.clone(), live_options: row == Row::Advanced });
             }
             Row::Update => return Some(Command::Update),
+            Row::Replays => self.open_theatre(None),
             _ => self.cursor = (self.cursor + 1).min(self.rows().len() - 1),
         }
         None
@@ -1805,7 +1850,7 @@ impl Menu {
             self.cursor = index;
             return None;
         }
-        if matches!(row, Row::DriverAids | Row::GoToRace | Row::Advanced | Row::Update) {
+        if matches!(row, Row::DriverAids | Row::GoToRace | Row::Advanced | Row::Update | Row::Replays) {
             return self.select(row);
         }
         self.change(row, true);
@@ -1898,6 +1943,7 @@ impl Menu {
                         String::new(),
                     ),
                     Row::Update => ("Update".into(), self.update_row.clone().unwrap_or_default()),
+                    Row::Replays => (l(crate::replay::theatre::TITLE, "Replay Theatre"), String::new()),
                 };
                 (name, value, true, i == self.cursor)
             })
@@ -2451,6 +2497,11 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     );
     menu.aids = crate::front_end::DriverAids::new(profile.assists()?);
     menu.live_options = profile.front_end != Some(false);
+    // The one-window front end alone can start a saved race.
+    menu.replays = hosted && grid_tools::extra_content::cut_content();
+    if let Some(played) = crate::replay::save::take_played().filter(|_| menu.replays) {
+        menu.open_theatre(Some(&played));
+    }
     let input_settings = profile.input()?;
     #[cfg(target_os = "android")]
     let touch_screen = crate::android::touch_screen();
@@ -2810,7 +2861,7 @@ fn update(
         && time.elapsed_secs() >= 0.5
     {
         quick.0 = true;
-        menu.cursor = menu.rows().len() - 1;
+        menu.cursor = menu.go_on();
         nav.select = true;
     }
     // Diagnostics GRID_MENU_AUTO: Continue with the current choice 3 s after
@@ -2820,7 +2871,7 @@ fn update(
     #[cfg(not(target_os = "android"))]
     if auto_ticks().is_some() && time.elapsed_secs() >= 3. {
         if auto_continue() {
-            menu.cursor = menu.rows().len() - 1;
+            menu.cursor = menu.go_on();
             nav.select = true;
         } else {
             auto_quit = true;
@@ -2828,9 +2879,10 @@ fn update(
     }
     let prompt = menu.exit_prompt.is_some();
     let page = menu.page;
+    let theatre = menu.theatre.is_some();
     let hit = clicks.iter().find_map(|(interaction, row)| {
         // The garage's rows stay behind a question, which has its own answers.
-        (!prompt && *interaction == Interaction::Pressed).then_some(row.0)
+        (!prompt && !theatre && *interaction == Interaction::Pressed).then_some(row.0)
     });
     let command = if auto_quit { Some(Command::Quit) } else { menu.input(nav, hit) };
     if menu.exit_prompt.is_some() != prompt {
@@ -2846,6 +2898,12 @@ fn update(
     }
     if let Some(art) = art.as_deref_mut() {
         art.asleep = menu.exit_prompt.is_some();
+        // The garage's words make room for the page.
+        if menu.theatre.is_some() {
+            art.show(None);
+        } else if theatre {
+            art.race_day_page(menu.page.garage_screen(), true);
+        }
     }
     crate::hud_sound::drain(&mut menu.sounds, sink.as_deref());
     match command {
@@ -2900,6 +2958,15 @@ fn update(
             if let Some(config) = updates.as_deref() {
                 crate::update::answer(yes, config);
             }
+        }
+        Some(Command::Replay) => {
+            *done = true;
+            log_line!("drive_event_menu version=1 event=replay");
+            fade.leave(
+                crate::transition::Next::Code(MENU_GO as u8),
+                crate::transition::Speed::Quick,
+                "menu_replay",
+            );
         }
         Some(Command::Quit) => {
             // Yes on the exit prompt: the game closes on every platform
@@ -3008,6 +3075,11 @@ fn present(
     warmup: Option<Res<crate::pipeline_warmup::Warmup>>,
 ) {
     let device = actions.map(|a| a.menu_device()).unwrap_or_default();
+    if let Some(theatre) = &menu.theatre {
+        painter.show(crate::menu_panel::Owner::Page, Some(theatre.page(&labels)), device);
+        *shown = None;
+        return;
+    }
     // The page under a question stays and comes back anew.
     if let Some(question) = menu.question(&labels) {
         painter.show(crate::menu_panel::Owner::Page, Some(question), device);

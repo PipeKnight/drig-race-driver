@@ -11,11 +11,27 @@ pub(crate) struct Feed {
     last: Option<(u64, u64)>,
     pending: Recoils,
     current: Vec<Recoil>,
+    /// Every broadcast of this race, tick and place, for a saved replay.
+    log: Vec<(u64, [f32; 3])>,
+    /// Those of the saved race on show, until the stands have them.
+    saved: Vec<(u64, [f32; 3])>,
 }
 
 impl Feed {
     pub(crate) fn broadcasts(&self) -> &[Recoil] {
         &self.current
+    }
+
+    pub(crate) fn log(&self) -> &[(u64, [f32; 3])] {
+        &self.log
+    }
+
+    pub(crate) fn play(&mut self, saved: Vec<(u64, [f32; 3])>) {
+        self.saved = saved;
+    }
+
+    pub(crate) fn take_saved(&mut self) -> Vec<(u64, [f32; 3])> {
+        std::mem::take(&mut self.saved)
     }
 
     fn advance(&mut self, segment: u64, tick: u64, suspended: bool) -> bool {
@@ -26,12 +42,15 @@ impl Feed {
         }
         if self.last.is_some_and(|(s, t)| s != segment || tick < t) {
             self.pending = Recoils::default();
+            let same = self.last.is_some_and(|(s, _)| s == segment);
+            self.log.truncate(if same { self.log.partition_point(|(t, _)| *t <= tick) } else { 0 });
         }
         self.last = Some(now);
         if suspended || tick == 0 {
             return false;
         }
         self.pending.frame(DELTA, &mut self.current);
+        self.log.extend(self.current.iter().map(|r| (tick, r.position)));
         true
     }
 
@@ -93,10 +112,12 @@ mod tests {
         assert!(feed.broadcasts().is_empty());
         assert!(feed.advance(7, 11, false));
         assert_eq!(feed.broadcasts().len(), 1);
+        assert_eq!(feed.log(), [(11, [0.; 3])]);
         assert!(!feed.broadcasts()[0].flag);
         feed.wall_hit([0.; 3]);
         assert!(feed.advance(7, 9, false));
         assert!(feed.broadcasts().is_empty());
+        assert!(feed.log().is_empty());
         feed.wall_hit([0.; 3]);
         assert!(feed.advance(8, 1, false));
         assert!(feed.broadcasts().is_empty());

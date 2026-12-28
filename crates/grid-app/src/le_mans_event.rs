@@ -74,6 +74,35 @@ impl LeMansEvent {
         Some(headlights)
     }
 
+    /// Whether the headlights are on at a time of day.
+    fn wanted(&self, day: f64) -> bool {
+        match self.mode {
+            Mode::Timeline => self.timeline.as_ref().and_then(|tl| tl.flag("enableHeadlights", day)).unwrap_or(false),
+            Mode::ForcedNight => true,
+            Mode::None => false,
+        }
+    }
+
+    /// The headlight switches up to tick `last` of a race that does not run
+    /// here (a saved replay), counted as [`tick`] does. `headlights` are those
+    /// of the start.
+    fn recount(&mut self, last: u64, mut headlights: Headlights, race_time: impl Fn(u64) -> Option<f64>) {
+        if last <= self.known {
+            return;
+        }
+        self.switches.clear();
+        for tick in 0..=last {
+            let time = race_time(tick);
+            let wanted = self.wanted(self.day_at(time));
+            let dt = if tick == 0 { 0. } else { f64::from(grid_tools::source_vehicle::DELTA) };
+            headlights.step(wanted, time.unwrap_or(0.), dt);
+            if self.switches.last().is_none_or(|s| s.wanted != wanted) {
+                self.switches.push(Switch { tick, wanted, headlights: headlights.clone() });
+            }
+        }
+        self.known = last;
+    }
+
     pub fn new(
         limit: Option<f64>,
         mode: Mode,
@@ -233,6 +262,10 @@ pub(crate) fn show(
         }
         return;
     };
+    if event.held.is_none() && replay.as_ref().is_some_and(|r| r.is_saved()) {
+        let last = crate::replay::tick_at(session.player.end) + 1;
+        event.recount(last, lights.headlights.clone(), |tick| trial.as_ref().and_then(|t| t.race_time(tick)));
+    }
     let tick = crate::replay::tick_at(session.player.time);
     let race_time = trial.as_ref().and_then(|t| t.race_time(tick));
     let day = event.day_at(race_time);
@@ -275,15 +308,7 @@ pub(crate) fn tick(
         event.time_of_day = event.day_at(race_time);
     }
     let t = event.time_of_day;
-    let wanted = match event.mode {
-        Mode::Timeline => event
-            .timeline
-            .as_ref()
-            .and_then(|tl| tl.flag("enableHeadlights", t))
-            .unwrap_or(false),
-        Mode::ForcedNight => true,
-        Mode::None => false,
-    };
+    let wanted = event.wanted(t);
     let since_start = race_time.unwrap_or(0.);
     lights.advance(driving.segment, ticks, wanted, since_start);
     if new_segment {
@@ -374,6 +399,36 @@ mod tests {
         assert_eq!(event.hud(Some(360.), 0.), "Le Mans 15:00:00  remaining 12:00:00");
         let lap_race = LeMansEvent::new(None, Mode::Timeline, vec![], None);
         assert_eq!(lap_race.hud(Some(500.), 0.), "Le Mans 15:00:00");
+    }
+
+    /// A saved replay's race never runs: its clock and its lights, counted
+    /// from the tick of GO, are those a race has tick by tick.
+    #[test]
+    fn a_saved_race_gets_its_day_and_lights_back() {
+        use grid_tools::time_of_day::Curve;
+        let dt = f64::from(grid_tools::source_vehicle::DELTA);
+        let on = Curve::new(&[(0, 1.), (283, 1.), (340, 0.), (1213, 0.), (1214, 1.)], None);
+        let timeline = Timeline { curves: [("enableheadlights".to_string(), on)].into() };
+        let mut event = LeMansEvent::new(Some(72.), Mode::Timeline, vec![], Some(timeline));
+        let (go, last) = (250, 250 + (72. / dt) as u64);
+        let race_time = |tick: u64| Some(tick.saturating_sub(go) as f64 * dt);
+        let start = Headlights::new(Mode::Timeline, 3, || 90);
+        event.recount(last, start.clone(), race_time);
+        let mut live = start;
+        let mut changes = 0;
+        for tick in 0..=last {
+            let wanted = event.wanted(event.day_at(race_time(tick)));
+            let before = live.intensity();
+            live.step(wanted, race_time(tick).unwrap(), if tick == 0 { 0. } else { dt });
+            changes += usize::from((before > 0.) != (live.intensity() > 0.));
+            let shown = event.headlights_at(tick, race_time(tick)).unwrap();
+            assert!((shown.intensity() - live.intensity()).abs() < 1e-6, "tick {tick}");
+        }
+        assert!(changes >= 2, "{changes}");
+        // A second look costs nothing and changes nothing.
+        let known = event.switches.len();
+        event.recount(last, Headlights::new(Mode::Timeline, 3, || 0), race_time);
+        assert_eq!(event.switches.len(), known);
     }
 
     /// The day runs 120 times as fast as the race: the line changes ten times
