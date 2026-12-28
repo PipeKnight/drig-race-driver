@@ -2414,13 +2414,20 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006DAF20	net_state_history_pair	func	not ported	docs/ONLINE_REVIVAL_RESEARCH.md	F1954	[D]		the two history states around or before a time
 0x006DE370	replay_poll_jump_in	func	not ported	docs/REPLAY.md:293	F778	[I]		input queries `push ID; call [vtable+0x2C]` exist for Jump In 0x1C (0x57B220, 0x57F630, 0x6DE370)
 0x006E07A0	net_state_pair_level	func	not ported	docs/ONLINE_REVIVAL_RESEARCH.md	F1954	[D]		lower detail level of the last two states, refused at gaps of 500 ms
+0x006E0840	net_state_fill_omitted	func	not ported	docs/NET_CAR_STATE.md	F1975	[D]		velocities a level leaves out: from the change of position, angular 0
+0x006E0C00	net_prediction_time	func	not ported	docs/NET_CAR_STATE.md	F1975	[D]		time before now: 10 ms moving, up to 100 ms standing
+0x006E1800	net_motion_write	func	not ported	docs/NET_CAR_STATE.md	F1975	[D]		motion block: tables 0xCEEE40 use, 0xCEEE88 bits, 0xCEEED0 range
+0x006E1C70	net_motion_read	func	not ported	docs/NET_CAR_STATE.md	F1975	[D]		reads what 0x6E1800 writes
 0x006E2760		func	not ported	docs/TRACK_LOD.md:34	F713	[I]		not a function entry in the master analysis; 225 m output is consumed is not traced [?]: its only reader is the getter 0x6E2760 (slot 0x120
+0x006E27A0	net_rotation_difference	func	not ported	docs/NET_CAR_STATE.md	F1975	[D]		axis and angle; below about 0.9 degrees none
 0x006E2A90	net_vehicle_state_apply	func	not ported	docs/DRIVING_ASSISTS_RESEARCH.md:96	F1936	[D]		remote car: received steering, velocity feedback towards the received state, snap beyond 3.5 m
 0x006E4230		func	not ported	docs/AUDIO_RESEARCH.md:1716				(+0x95), with total 30 and remaining = min(server ms (0x6E4230) / 1000, 30), only in session modes
+0x006E44C0	net_time_write	func	not ported	docs/NET_CAR_STATE.md	F1975	[D]		1 bit, then 21 or 27 bits of ms
 0x006E78A0		func	not ported	docs/AUDIO_RESEARCH.md:1714				The only override found, 0x6F9D70 (vtable 0xCEFE10, constructors 0x6E78A0 and 0x6EC3D0, beside the
 0x006E8780	net_vehicle_state_predict	func	not ported	docs/ONLINE_REVIVAL_RESEARCH.md	F1954	[D]		continues the last two received states: acceleration cut to 36 m/s2, refused at gaps of 500 ms
 0x006E8F30	net_state_history_add	func	not ported	docs/ONLINE_REVIVAL_RESEARCH.md	F1954	[D]		stores a received state with its time
 0x006E9060	net_state_history_init	func	not ported	docs/ONLINE_REVIVAL_RESEARCH.md	F1954	[D]		ring of 8 timed states of 0x60 bytes
+0x006E9130	net_vehicle_state_pack	func	not ported	docs/NET_CAR_STATE.md	F1975	[D]		writes a state at a detail level
 0x006E92B0	net_vehicle_state_unpack	func	not ported	docs/ONLINE_REVIVAL_RESEARCH.md	F1954	[D]		detail levels 0 to 5; omitted fields keep the predicted value
 0x006EA080	net_vehicle_state_sample	func	not ported	docs/ONLINE_REVIVAL_RESEARCH.md	F1936	[D]		own car into a network state: position, quaternion, velocities, steering, brake and throttle flags
 0x006EBDF0		func	not ported	docs/RACE_RULES_RESEARCH.md:332		[V]		`TerminalDamageMessage` (0x44C670, 0x6006E0, 0x6EBDF0, 0x70B030).
@@ -2433,13 +2440,16 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006FC440	net_vehicle_state_receive	func	not ported	docs/ONLINE_REVIVAL_RESEARCH.md	F1954	[D]		predicts, unpacks and stores one received car state
 0x006FC700		func	not ported	docs/TRACK_LOD.md:393	F713	[I]		| 0x00CF089C | vtable whose slot 0x120 reads +0xCC8 (constructors 0x6FC700, 0x6FC7D0, 0x7068F0); [I] the object 0x5FAD10 writes |
 0x006FC7D0		func	not ported	docs/TRACK_LOD.md:393	F713	[I]		| 0x00CF089C | vtable whose slot 0x120 reads +0xCC8 (constructors 0x6FC700, 0x6FC7D0, 0x7068F0); [I] the object 0x5FAD10 writes |
+0x006FDDA0	net_send_slot	func	not ported	docs/NET_CAR_STATE.md	F1975	[D]		marks the cars due in a slot; divisors at 0xCEF6B0
 0x006FF420	net_exe_checksum_compare	func	not ported	docs/ONLINE_REVIVAL_RESEARCH.md	F1936	[D]		reads its own and each player's NetPlayerExeChecksum; consequence not found
 0x007028E0		func	not ported	docs/RACE_RULES_RESEARCH.md:80				vehicle's +0x2E64 = 3; 0x63E4E0 on leaving; 0x7028E0/0x70FC80 in network code);
+0x00703490	net_remote_cars_follow	func	not ported	docs/NET_CAR_STATE.md	F1975	[D]		per step: predicts every remote car, corrects it, or switches its driver without a prediction
 0x007044F0	net_vehicle_detail_levels	func	not ported	docs/ONLINE_REVIVAL_RESEARCH.md	F1954	[D]		detail level per pair of players: 900, 800, 700 m
 0x0070558E		func	not ported	docs/MECHANICAL_DAMAGE.md:203	F340			not a function entry in the master analysis; +7BF1 is set only by game-mode code (70558E, 70574E, 70D316) and cleared by repair 9FF170, so it stays 0.
 0x0070574E		label	not ported	docs/MECHANICAL_DAMAGE.md:203				inside 0x00705690; +7BF1 is set only by game-mode code (70558E, 70574E, 70D316) and cleared by repair 9FF170, so it stays 0.
 0x007068F0	net_player_new	func	not ported	docs/TRACK_LOD.md:393	F1936 F713	[D]		builds the replicated objects of one player
 0x007084D0	net_vehicle_states_message	func	not ported	docs/ONLINE_REVIVAL_RESEARCH.md	F1954	[D]		one time and an entry per player
+0x00708830	net_send_schedule	func	not ported	docs/NET_CAR_STATE.md	F1975	[D]		base rate 10 per second, cycle of 4 slots
 0x00709000	online_race_achievements	func		docs/re/ACHIEVEMENTS_RE.md:41		[D]		Online indexes 0x4f, 0x51, 0x4c, 0x4d.
 0x0070A030		label	not ported	docs/DIRT1_STUDY.md:140	F1097	[O]		inside 0x0070A020; The hardware-info writer `FUN_007471c0` writes `cores` (string at `0x00aae4b0`). It halves the count only when `FUN_0070a030` returns true. `FUN_0070a030` is...
 0x0070B030		func	not ported	docs/RACE_RULES_RESEARCH.md:332		[V]		not a function entry in the master analysis; `TerminalDamageMessage` (0x44C670, 0x6006E0, 0x6EBDF0, 0x70B030).
