@@ -62,7 +62,7 @@ pub fn parse_list<T: std::str::FromStr>(list: &str) -> Result<Vec<T>> {
 }
 
 /// `career_region` [D]: 1 europe, 2 united_states, 3 japan, 4 international,
-/// 5 le_mans.
+/// 5 le_mans; the port's own 6 holds the extra content's championships.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Region {
     Europe,
@@ -70,9 +70,13 @@ pub enum Region {
     Japan,
     International,
     LeMans,
+    /// The championships of the extra content (`crate::extra_content`), outside
+    /// the original's five regions: no licence, reputation or season.
+    Extra,
 }
 
 impl Region {
+    /// The original's regions, each with a reputation.
     pub const ALL: [Region; 5] = [
         Region::Europe,
         Region::UnitedStates,
@@ -87,15 +91,16 @@ impl Region {
 
     pub fn from_id(id: i32) -> Result<Self> {
         Self::ALL
-            .get((id - 1) as usize)
-            .copied()
+            .into_iter()
+            .chain([Self::Extra])
+            .nth((id - 1) as usize)
             .filter(|_| id >= 1)
             .ok_or_else(|| Error(format!("career region id {id}")))
     }
 
     /// The `career_region.name_string_id`.
     pub fn key(self) -> &'static str {
-        ["europe", "united_states", "japan", "international", "le_mans"][self as usize]
+        ["europe", "united_states", "japan", "international", "le_mans", "extra"][self as usize]
     }
 
     pub fn from_key(key: &str) -> Option<Self> {
@@ -613,6 +618,14 @@ impl Catalogue {
         for name in names {
             if let Some(local) = text(&format!("db_{name}")) {
                 *name = local.trim().to_owned();
+            }
+        }
+        // AUTHORED: the packs give most of their drivers a key and no text;
+        // these race under the name of their team.
+        for driver in self.drivers.values_mut().filter(|d| d.first_name.contains('_') && d.surname.contains('_')) {
+            if let Some(team) = self.teams.get(&driver.team_id).and_then(|t| text(&format!("db_{t}"))) {
+                driver.first_name = team.replace('\u{a0}', " ").trim().to_owned();
+                driver.surname.clear();
             }
         }
     }

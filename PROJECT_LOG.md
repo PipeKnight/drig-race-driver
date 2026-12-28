@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1994](log/F1994.md) | 2026-12-28 | The packs' online events are championships of the career |
 | [F1993](log/F1993.md) | 2026-12-28 | Windows functions shared by several modules are declared once |
 | [F1992](log/F1992.md) | 2026-12-28 | Archive the cold soak, playtest and phone logs of local/ to the HSE cloud |
 | [F1991](log/F1991.md) | 2026-12-28 | The push gate fails on compiler warnings, and runs one large compiler at a time when memory is short |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1937](log/F1937.md) | 2026-12-27 | A hard start smokes as thickly as the original's |
 | [F1936](log/F1936.md) | 2026-12-27 | Online play for GRID: revival projects, how the original sent cars, ways for DRIG |
 | [F1935](log/F1935.md) | 2026-12-27 | Study of the downloadable packs (row 137) |
-| [F1934](log/F1934.md) | 2026-12-27 | Career rules follow the recorded original |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

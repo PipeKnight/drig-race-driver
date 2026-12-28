@@ -396,7 +396,7 @@ impl Career {
         if thresholds.len() > 3 && self.total_reputation() >= thresholds[3] {
             return 3;
         }
-        if region == Region::LeMans || region == Region::International {
+        if matches!(region, Region::LeMans | Region::International | Region::Extra) {
             return 0;
         }
         let rep = self.reputation[region as usize];
@@ -579,7 +579,7 @@ impl Career {
                 Region::UnitedStates => slots[0] = 0,
                 Region::Europe => slots[1] = 0,
                 Region::Japan => slots[2] = 0,
-                Region::International | Region::LeMans => {}
+                Region::International | Region::LeMans | Region::Extra => {}
             }
             self.offer_slots = Some(slots);
         }
@@ -642,6 +642,7 @@ impl Career {
                 self.season_state() == SeasonState::LeMansPending
                     && self.overall_rank(catalogue) >= need
             }
+            Region::Extra => true,
             region => self.rank(catalogue, region) >= need,
         }
     }
@@ -1184,6 +1185,7 @@ impl Career {
         catalogue
             .event(event_id)
             .and_then(|e| catalogue.tier(e.tier_id))
+            .filter(|t| t.region != Region::Extra)
             .and_then(|t| catalogue.rank_index(t.rank_id))
             .is_some_and(|r| self.guests_due[r] && !self.guests_raced[r])
     }
@@ -1477,7 +1479,10 @@ fn apply_event_outcome(
     };
     // 0x676C70 → 0x649B70 after the rewards; the flags touch nothing the
     // rewards read.
-    career.update_guests(catalogue, tier.rank_id, races);
+    let extra = tier.region == Region::Extra;
+    if !extra {
+        career.update_guests(catalogue, tier.rank_id, races);
+    }
 
     // Sponsors pay per race (0x66DB80, 0x652010) [V].
     for race in races {
@@ -1612,6 +1617,11 @@ fn apply_event_outcome(
         }
     }
     career.guide.finished(payout.position);
+    if extra {
+        // AUTHORED: an extra championship pays its money and nothing else.
+        payout.team_founded = career.add_money(catalogue, payout.money());
+        return Ok(payout);
+    }
     career.count_in_season(SeasonEntry::Event(event.id));
     career.add_reputation(catalogue, tier.region, payout.reputation());
     career.season_earnings += payout.money();

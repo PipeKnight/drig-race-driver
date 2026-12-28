@@ -28,10 +28,11 @@
 8001	fbf	right	set_01	set_01	none	set_01	set_01	stick
 8002	hve	right	set_01	set_01	none	set_01	set_01	stick
 
+# The prices lie between those of the Touring Cars and of GT2.
 # The AI class `v8` is that of the packs' ai_vehicle_track2.xml and 3.xml.
-[vehicle]	id	file_string	vehicle_model_id	vehicle_class_id	vehicle_interior_id	ai_vehicle_type_config	ai_vehicle_type_statistics	ai_vehicle_type_track	acceleration	top_speed	brakes	grip	cornering	vehicle_drive_type_id	vehicle_grade_id	vehicle_skid_type_id	career_region_id	count_towards_achievement	max_maintained_dirt	max_maintained_scratches
-8001	fbf	8001	8001	8001	v8	fbf	v8	5	5	5	5	5	1	4	4	1	1	1.0	1.0
-8002	hve	8002	8001	8002	v8	hve	v8	5	5	5	5	5	1	4	4	1	1	1.0	1.0
+[vehicle]	id	file_string	vehicle_model_id	vehicle_class_id	vehicle_interior_id	ai_vehicle_type_config	ai_vehicle_type_statistics	ai_vehicle_type_track	acceleration	top_speed	brakes	grip	cornering	vehicle_drive_type_id	vehicle_grade_id	vehicle_skid_type_id	career_region_id	count_towards_achievement	max_maintained_dirt	max_maintained_scratches	purchasable	purchase_price	sale_price
+8001	fbf	8001	8001	8001	v8	fbf	v8	5	5	5	5	5	1	4	4	1	1	1.0	1.0	1	150000	90000
+8002	hve	8002	8001	8002	v8	hve	v8	5	5	5	5	5	1	4	4	1	1	1.0	1.0	1	150000	90000
 
 # The numbers are painted on the liveries (-1). The suits are the nearest of the original's.
 [vehicle_livery]	id	file_string	vehicle_id	livery_name_string_id	number_on_livery	driver_suit_id	light_colour	livery_pattern	livery_tint_1	livery_tint_2	livery_tint_3
@@ -58,23 +59,17 @@
 8030	hve_08	8002	hve livery 08	-1	17	yellow	none	1.0,1.0,1.0	1.0,1.0,1.0	1.0,1.0,1.0
 8031	hve_09	8002	hve livery 09	-1	14	yellow	none	1.0,1.0,1.0	1.0,1.0,1.0	1.0,1.0,1.0
 
+# The texts name a team for each livery; two liveries with the same team share its row.
 [team]	id	name_string_id	livery_file_string	team_type_id
 8001	fbf_team_00	test	1
-8002	fbf_team_01	test	1
 8003	fbf_team_02	test	1
-8004	fbf_team_03	test	1
 8005	fbf_team_04	test	1
-8006	fbf_team_05	test	1
 8007	fbf_team_06	test	1
-8008	fbf_team_07	test	1
 8009	fbf_team_08	test	1
 8010	fbf_team_09	test	1
 8021	hve_team_00	test	1
-8022	hve_team_01	test	1
 8023	hve_team_02	test	1
-8024	hve_team_03	test	1
 8025	hve_team_04	test	1
-8026	hve_team_05	test	1
 8027	hve_team_06	test	1
 8028	hve_team_07	test	1
 8029	hve_team_08	test	1
@@ -85,21 +80,21 @@
 # Ford's surname has the key `driver2f`. Nationality 24 is Australian.
 [driver]	id	first_name_string_id	surname_string_id	team_id	ai_driver_id	nationality_id	driver_type_id	rank_id	region_id	skill
 8001	fbf_00_driver1f	fbf_00_driver1s	8001	1	24	1	1	1	0.8
-8002	fbf_01_driver1f	fbf_01_driver2f	8002	5	24	1	1	1	0.8
+8002	fbf_01_driver1f	fbf_01_driver2f	8001	5	24	1	1	1	0.8
 8003	fbf_02_driver1f	fbf_02_driver1s	8003	7	24	1	1	1	0.8
-8004	fbf_03_driver1f	fbf_03_driver1s	8004	11	24	1	1	1	0.8
+8004	fbf_03_driver1f	fbf_03_driver1s	8003	11	24	1	1	1	0.8
 8005	fbf_04_driver1f	fbf_04_driver1s	8005	13	24	1	1	1	0.8
-8006	fbf_05_driver1f	fbf_05_driver1s	8006	22	24	1	1	1	0.8
+8006	fbf_05_driver1f	fbf_05_driver1s	8005	22	24	1	1	1	0.8
 8007	fbf_06_driver1f	fbf_06_driver1s	8007	23	24	1	1	1	0.8
-8008	fbf_07_driver1f	fbf_07_driver1s	8008	31	24	1	1	1	0.8
+8008	fbf_07_driver1f	fbf_07_driver1s	8007	31	24	1	1	1	0.8
 8009	fbf_08_driver1f	fbf_08_driver1s	8009	34	24	1	1	1	0.8
 8010	fbf_09_driver1f	fbf_09_driver1s	8010	35	24	1	1	1	0.8
 8021	hve_00_driver1f	hve_00_driver1s	8021	37	24	1	1	1	0.8
-8022	hve_01_driver1f	hve_01_driver1s	8022	39	24	1	1	1	0.8
+8022	hve_01_driver1f	hve_01_driver1s	8021	39	24	1	1	1	0.8
 8023	hve_02_driver1f	hve_02_driver1s	8023	66	24	1	1	1	0.8
-8024	hve_03_driver1f	hve_03_driver1s	8024	1	24	1	1	1	0.8
+8024	hve_03_driver1f	hve_03_driver1s	8023	1	24	1	1	1	0.8
 8025	hve_04_driver1f	hve_04_driver1s	8025	5	24	1	1	1	0.8
-8026	hve_05_driver1f	hve_05_driver1s	8026	7	24	1	1	1	0.8
+8026	hve_05_driver1f	hve_05_driver1s	8025	7	24	1	1	1	0.8
 8027	hve_06_driver1f	hve_06_driver1s	8027	11	24	1	1	1	0.8
 8028	hve_07_driver1f	hve_07_driver1s	8028	13	24	1	1	1	0.8
 8029	hve_08_driver1f	hve_08_driver1s	8029	22	24	1	1	1	0.8
@@ -134,3 +129,38 @@
 [free_race_restrictions]	id	free_race_discipline_id	free_race_track_pool_id	vehicle_id	career_rank_id	career_region_id
 8001	8001	8001	8001	1	1
 8002	8001	8001	8002	1	1
+
+# The pack's texts name three series, without rows: V8 BATHURST CHALLENGE, V8 CITY
+# JAM and V8 GLOBAL TOUR. Tracks, laps and prizes are ours. The fields are filled
+# from the drivers above.
+[tier]	id	name_string_id	career_id	career_rank_id	career_region_id
+8001	DLC_V8_tier	1	1	4
+
+[event]	id	name_string_id	tier_id	discipline	competition_format_id	order_index	num_competitions	prize_money_for_first	podium_image_file_string	money_string_id	points_id	sponsor_id	minor_sponsor_id
+8001	V8_Bath_Chall	8001	24	1	0	1	50000	dlc_bathurst	4	6	7	184
+8002	V8_City_Jam	8001	24	1	1	3	150000	dlc_cityjam	4	6	7	184
+8003	V8_Global	8001	24	1	2	5	300000	dlc_v8tour	4	6	7	184
+
+[event_vehicle]	id	event_id	vehicle_id
+8001	8001	8001
+8002	8001	8002
+8003	8002	8001
+8004	8002	8002
+8005	8003	8001
+8006	8003	8002
+
+[event_track_pool]	id	event_id	track_model_id	num_laps	order_index	player_grid_position_base	player_grid_position_range
+8001	8001	3121	5	0	8	4
+8002	8002	2	3	0	8	4
+8003	8002	4	3	1	8	4
+8004	8002	3	3	2	8	4
+8005	8002	1	3	3	8	4
+8006	8002	10	3	4	8	4
+8007	8002	101	5	5	8	4
+8008	8003	3121	3	0	8	4
+8009	8003	7	2	1	8	4
+8010	8003	5	2	2	8	4
+8011	8003	33	3	3	8	4
+8012	8003	12	3	4	8	4
+8013	8003	8	3	5	8	4
+8014	8003	9	3	6	8	4

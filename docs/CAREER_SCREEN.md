@@ -14,6 +14,7 @@ Since F771 the screen follows the original's GRID World page tree (`states.xml`/
 |---|---|---|---|
 | GRID World | `career_menu` | Race Events (n open), Driver Offers (n), My Team, View Cars (n), Event in progress, Main Menu; the status lines below | quit (`career_quit`) |
 | Race Events | `career_podium_choose_region` | Europe, USA, Japan, International, Le Mans, each with its open count | GRID World |
+| a pack of the extra content | none (AUTHORED) | its championships, with races and first prize; the line stands under the regions while the extra content is on ([DLC_PACKS.md](DLC_PACKS.md) section 4.2) | Race Events |
 | a region | `podium_choose_event_*` | its open events, sorted by tier `order_index`, then event `order_index`: "tier: event (n races, first $)" | Race Events |
 | event details | `career_podium_event_details` (Race Info tab) | Select Car; the info shows region, tier, prize for first, reputation pot, each race (route, laps) and the cars | the region |
 | Select Car | `event_vehicle_select`, `buy_vehicle_buttons` | each event car the team owns (starts the event with it), Buy New for each purchasable car it does not own, Buy On eBay | event details |

@@ -51,7 +51,7 @@ fn paint(region: Region) -> Paint {
         Region::Europe => Paint { halves: [rgb(33, 54, 137), rgb(3, 25, 120)], text: rgb(172, 164, 79) },
         Region::UnitedStates => Paint { halves: [rgb(133, 35, 33), rgb(116, 2, 1)], text: rgb(207, 172, 170) },
         Region::Japan => Paint { halves: [rgb(141, 141, 139), rgb(124, 124, 122)], text: rgb(145, 47, 41) },
-        Region::International | Region::LeMans => Paint { halves: [rgb(110, 111, 116), rgb(89, 89, 97)], text: grey(208) },
+        Region::International | Region::LeMans | Region::Extra => Paint { halves: [rgb(110, 111, 116), rgb(89, 89, 97)], text: grey(208) },
     }
 }
 
@@ -85,8 +85,10 @@ impl Screen {
         let of = |i: usize| self.offers.get(i).and_then(|o| self.event_region(o.event_id));
         match &self.page {
             Page::Events(region) => Some(*region),
+            Page::ExtraEvents(_) => Some(Region::Extra),
             Page::Regions => match self.actions().into_iter().nth(self.cursor)?.1 {
                 Action::Go(Page::Events(region)) => Some(region),
+                Action::Go(Page::ExtraEvents(_)) => Some(Region::Extra),
                 _ => None,
             },
             Page::Details(i) | Page::Cars(i) | Page::Ebay(Some(i)) => of(*i),
@@ -104,7 +106,7 @@ impl Screen {
         }
         let dollars = |v: i64| self.cat.money(v);
         let badge = self.career.team_founded.then(|| match self.page_region() {
-            Some(Region::LeMans) => Region::International,
+            Some(Region::LeMans | Region::Extra) => Region::International,
             Some(region) => region,
             None if self.page == Page::Home => LICENCES[(seconds / TURN) as usize % LICENCES.len()].0,
             None => Region::International,

@@ -1660,7 +1660,9 @@ pub fn payout_text(cat: &Catalogue, p: &Payout, c: &Career) -> PayoutText {
         .region
         .and_then(|r| REGIONS.iter().find(|(x, _)| *x == r))
         .map_or("", |(_, n)| *n);
-    let reputation = vec![if offer || p.head_to_head {
+    let reputation = vec![if p.region == Some(Region::Extra) {
+        "Reputation: none for an extra championship".into()
+    } else if offer || p.head_to_head {
         format!("Reputation: {} pts to {region}", thousands(p.reputation()))
     } else {
         format!(
@@ -2118,6 +2120,8 @@ enum Page {
     Regions,
     /// A region's open events by tier (`podium_choose_event_*`).
     Events(Region),
+    /// The open events of one tier of the extra content's championships.
+    ExtraEvents(i32),
     /// One open event (`career_podium_event_details`): `offers[i]`.
     Details(usize),
     /// Select Car (`event_vehicle_select`, `buy_vehicle_buttons`) for
@@ -2433,6 +2437,15 @@ impl Screen {
         self.cat.tier(event.tier_id).map(|t| t.region)
     }
 
+    /// The page that lists the event.
+    fn events_page(&self, event_id: i32) -> Page {
+        match (self.event_region(event_id), self.cat.event(event_id)) {
+            (Some(Region::Extra), Some(event)) => Page::ExtraEvents(event.tier_id),
+            (Some(region), _) => Page::Events(region),
+            _ => Page::Regions,
+        }
+    }
+
     fn tier_name(&self, tier_id: i32) -> String {
         self.cat
             .tier(tier_id)
@@ -2477,7 +2490,7 @@ impl Screen {
             Page::DriverOffers | Page::Events(Region::LeMans) if self.lemans_pending() => Page::LeMans,
             Page::DriverOffers if self.offers_first() => return None,
             Page::Regions | Page::DriverOffers | Page::Team | Page::Garage => Page::Home,
-            Page::Events(_) => Page::Regions,
+            Page::Events(_) | Page::ExtraEvents(_) => Page::Regions,
             Page::ConfirmSkipLeMans => Page::LeMans,
             Page::SellConfirm(i) | Page::SellEbay(i, _) => Page::Car(*i),
             Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk | Page::ExitAsk => Page::Home,
@@ -2485,7 +2498,7 @@ impl Screen {
             Page::Livery(_) | Page::TeamMate if self.on_way_in => Page::Home,
             Page::TeamName(_) | Page::Livery(_) => Page::Team,
             Page::Details(i) => match self.offers.get(*i).and_then(|o| self.event_region(o.event_id)) {
-                Some(region) => Page::Events(region),
+                Some(_) => self.offers.get(*i).map_or(Page::Regions, |o| self.events_page(o.event_id)),
                 None => Page::Regions,
             },
             Page::Cars(i) => Page::Details(*i),
@@ -2577,6 +2590,7 @@ impl Screen {
             Page::Home => self.text("career_menu_screen_title", "GRID World"),
             Page::Regions => self.text("career_menu_choose_region_button_title", "Race Events"),
             Page::Events(r) => self.region_name(*r),
+            Page::ExtraEvents(tier) => self.tier_name(*tier),
             Page::Details(i) => self.offers.get(*i).map_or_else(String::new, |o| o.label.clone()),
             Page::Cars(_) => self.text("vehicle_select_title", "Select Car"),
             Page::DriverOffers | Page::OfferDetails(_) => self.text("driver_offers_screen_title", "Driver Offers"),
@@ -3279,6 +3293,25 @@ impl Screen {
                         .count();
                     rows.push((format!("{} ({n} open)", self.region_name(region)), Action::Go(Page::Events(region))));
                 }
+                // AUTHORED: the extra content's championships, by pack.
+                for tier in self.cat.tiers.iter().filter(|t| t.region == Region::Extra) {
+                    let of_tier = |o: &&Offer| self.cat.event(o.event_id).is_some_and(|e| e.tier_id == tier.id);
+                    let n = self.offers.iter().filter(of_tier).count();
+                    if n > 0 {
+                        rows.push((format!("{} ({n} open)", self.tier_name(tier.id)), Action::Go(Page::ExtraEvents(tier.id))));
+                    }
+                }
+            }
+            Page::ExtraEvents(tier) => {
+                for (i, o) in self.offers.iter().enumerate() {
+                    if let Some(e) = self.cat.event(o.event_id).filter(|e| e.tier_id == *tier) {
+                        let races = if o.races.len() == 1 { "race" } else { "races" };
+                        rows.push((
+                            format!("{}: {} {races} - {}", o.label, o.races.len(), self.cat.money(e.prize_money_for_first)),
+                            Action::Go(Page::Details(i)),
+                        ));
+                    }
+                }
             }
             Page::Events(region) => {
                 let mut list: Vec<(i32, i32, usize)> = self
@@ -3893,16 +3926,23 @@ impl Screen {
             return Vec::new();
         };
         let mut lines = vec![
-            format!(
-                "{} - {}",
-                self.event_region(o.event_id).map_or_else(String::new, |r| self.region_name(r)),
-                self.tier_name(e.tier_id)
-            ),
-            format!(
-                "Prize money for first: {}   Reputation pot: {} pts",
-                self.cat.money(e.prize_money_for_first),
-                thousands(e.reputation_pot)
-            ),
+            match self.event_region(o.event_id) {
+                Some(Region::Extra) => self.tier_name(e.tier_id),
+                region => {
+                    format!("{} - {}", region.map_or_else(String::new, |r| self.region_name(r)), self.tier_name(e.tier_id))
+                }
+            },
+            match self.event_region(o.event_id) {
+                Some(Region::Extra) => format!(
+                    "Prize money for first: {}   No reputation, and it does not count towards the season.",
+                    self.cat.money(e.prize_money_for_first)
+                ),
+                _ => format!(
+                    "Prize money for first: {}   Reputation pot: {} pts",
+                    self.cat.money(e.prize_money_for_first),
+                    thousands(e.reputation_pot)
+                ),
+            },
             format!("{}:", self.text("cpodium_details_raceinfo_tab", "Race Info")),
         ];
         for (i, (r, route)) in o.races.iter().enumerate() {
@@ -3952,7 +3992,7 @@ impl Screen {
             // Pages of values only: the figures stand in the help line.
             Page::Options(_) | Page::Aids(_) | Page::TestTrack(_) => {}
             Page::Regions => lines.push("Choose a region: its open events by tier.".into()),
-            Page::Events(_) => {
+            Page::Events(_) | Page::ExtraEvents(_) => {
                 if self.actions().is_empty() {
                     lines.push("No open event in this region that the port can run.".into());
                 }
@@ -5103,7 +5143,7 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     // Nor does an event whose cars are not in the game now (extra content
     // turned off since).
     let known = |stem: &str| cat.vehicles.values().any(|v| v.stem == stem);
-    let current = current.filter(|e| e.field.iter().all(|f| known(&f.stem)));
+    let current = current.filter(|e| cat.event(e.event_id).is_some() && e.field.iter().all(|f| known(&f.stem)));
     // An event under way still counts its race into the car that drives it.
     if current.is_none() {
         career.park_cars(&cat);
@@ -5336,8 +5376,8 @@ fn auto_action(s: &Screen, target: Auto) -> Action {
         (Page::Home, Auto::Offer(_) | Auto::FirstOffer) if driver_offer().is_some() => {
             Action::Go(Page::DriverOffers)
         }
-        (Page::Regions, Auto::Event(id)) => s.event_region(id).map_or(Action::Quit, |r| Action::Go(Page::Events(r))),
-        (Page::Events(_), Auto::Event(id)) => offer(id).map_or(Action::Quit, |i| Action::Go(Page::Details(i))),
+        (Page::Regions, Auto::Event(id)) => s.event_region(id).map_or(Action::Quit, |_| Action::Go(s.events_page(id))),
+        (Page::Events(_) | Page::ExtraEvents(_), Auto::Event(id)) => offer(id).map_or(Action::Quit, |i| Action::Go(Page::Details(i))),
         (Page::Details(i), _) => Action::Go(Page::Cars(*i)),
         (Page::Cars(i), _) => s
             .actions()
@@ -5363,7 +5403,7 @@ fn auto_action(s: &Screen, target: Auto) -> Action {
         (Page::Event, _) if s.current.as_ref().is_some_and(|e| e.next().is_some()) => Action::NextRace,
         (Page::Rewards(pages, at), _) if at + 1 < pages.len() => Action::Continue,
         (
-            Page::Home | Page::Event | Page::Rewards(..) | Page::Regions | Page::Events(_) | Page::ConfirmSkipLeMans,
+            Page::Home | Page::Event | Page::Rewards(..) | Page::Regions | Page::Events(_) | Page::ExtraEvents(_) | Page::ConfirmSkipLeMans,
             _,
         ) => Action::Quit,
         _ => Action::Go(Page::Home),
@@ -6098,6 +6138,7 @@ fn act(
 fn page_name(page: &Page) -> String {
     match page {
         Page::Events(r) => format!("events:{r:?}"),
+        Page::ExtraEvents(tier) => format!("extra_events:{tier}"),
         Page::Details(i) | Page::Cars(i) | Page::OfferDetails(i) | Page::Car(i) => {
             format!("{}:{i}", format!("{page:?}").split('(').next().unwrap_or("?").to_lowercase())
         }

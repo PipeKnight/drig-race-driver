@@ -23,12 +23,17 @@ use std::sync::{Arc, PoisonError, RwLock};
 /// Pack numbers looked for (`dlc-database-a1.bin`…; the original's
 /// `system/dlc_data.xml` lists 0 to 9).
 const PACKS: std::ops::RangeInclusive<u32> = 1..=9;
-/// Tables taken from a pack. Its events, drivers and teams belong to online
-/// tiers and would enter the career's lists (row 869).
-const MERGED: [&str; 11] = [
-    "country", "free_race_restrictions", "free_race_track_pool", "manufacturer", "track", "track_model",
-    "vehicle", "vehicle_interior", "vehicle_livery", "vehicle_model", "world_record",
+/// Tables taken from a pack.
+const MERGED: [&str; 18] = [
+    "country", "driver", "event", "event_driver", "event_track_pool", "event_vehicle", "free_race_restrictions",
+    "free_race_track_pool", "manufacturer", "team", "tier", "track", "track_model", "vehicle", "vehicle_interior",
+    "vehicle_livery", "vehicle_model", "world_record",
 ];
+/// `tier.career_region_id` of the extra championships
+/// ([`crate::career::Region::Extra`]); the game's own regions are 1 to 5.
+pub const EXTRA_REGION: i32 = 6;
+/// Cars of a championship race: the size of the career's circuit fields.
+const FIELD: usize = 12;
 /// Rows of our own for pack cars that have none (its header explains the form).
 const OWN_ROWS: &str = include_str!("../data/extra_rows.tsv");
 /// First id of a track pool that [`OWN_ROWS`] copies; its rows refer to it.
@@ -45,6 +50,8 @@ struct State {
     /// is missing.
     rows: Vec<Table>,
     cars: BTreeSet<String>,
+    /// Route folders of the packs' tracks.
+    routes: BTreeSet<String>,
     packs: Vec<u32>,
     /// Maker and model of each pack car. Kept for the whole run, as the names in
     /// `car::Car::label` are: a run installs the packs once.
@@ -80,6 +87,11 @@ pub fn enabled() -> bool {
 /// Whether `stem` is a car of an installed pack.
 pub fn is_pack_car(stem: &str) -> bool {
     state().is_some_and(|s| s.cars.contains(stem))
+}
+
+/// Whether `route` (`tracks/…/route_N`) is a route of an installed pack.
+pub fn is_pack_route(route: &str) -> bool {
+    state().is_some_and(|s| s.routes.contains(route))
 }
 
 /// The Race Day disciplines that only the extra content has, as `series` names.
@@ -273,6 +285,8 @@ impl State {
                 if game_fs::is_dir(self.root.join(&folder)) {
                     if name == "vehicle" {
                         self.cars.insert(text("file_string"));
+                    } else {
+                        self.routes.insert(folder);
                     }
                 } else if let Some(id) = row.int("id") {
                     missing.insert(id);
@@ -303,6 +317,7 @@ impl State {
             );
         }
         self.copy_pools(db);
+        self.add_championships(db);
         // The packs' vehicles do not count as models of the base game; Race Day
         // takes a car by its counting row.
         if let Some(table) = db.tables.iter_mut().find(|t| t.name == "vehicle") {
@@ -320,6 +335,66 @@ impl State {
 }
 
 impl State {
+    /// Makes the packs' online events, and those of [`OWN_ROWS`], championships
+    /// of the career in a region of their own. They pay money only: the
+    /// original's licences, seasons and leaderboards stay as they are.
+    fn add_championships(&self, db: &mut Database) {
+        let ids = |name: &str| -> BTreeSet<i32> {
+            let rows = self.rows.iter().filter(|t| t.name == name).flat_map(Table::rows);
+            rows.filter_map(|r| r.int("id")).collect()
+        };
+        let tiers = ids("tier");
+        let events: BTreeSet<i32> = db
+            .table("event")
+            .into_iter()
+            .flat_map(Table::rows)
+            .filter(|e| e.int("tier_id").is_some_and(|t| tiers.contains(&t)))
+            .filter_map(|e| e.int("id"))
+            .collect();
+        let prizes = prizes(db, &events);
+        for table in &mut db.tables {
+            let changes: &[(&str, i32)] = match table.name.as_str() {
+                "tier" => &[("career_id", 1), ("career_region_id", EXTRA_REGION)],
+                // The online drivers and teams all have the same place.
+                "driver" | "team" => &[("leaderboard_rank", 0)],
+                _ => continue,
+            };
+            for id in ids(&table.name) {
+                for (name, value) in changes {
+                    set(table, id, name, *value);
+                }
+            }
+        }
+        if let Some(table) = db.tables.iter_mut().find(|t| t.name == "event") {
+            for &id in &events {
+                for name in ["reputation_pot", "reputation_pot_min", "percentage_towards_completion"] {
+                    set(table, id, name, 0);
+                }
+                if let Some(&prize) = prizes.get(&id) {
+                    set(table, id, "prize_money_for_first", prize);
+                }
+            }
+        }
+        // A driver whose car the player does not have stays away.
+        let liveries: BTreeSet<i32> =
+            db.table("vehicle_livery").into_iter().flat_map(Table::rows).filter_map(|r| r.int("id")).collect();
+        if let Some(table) = db.tables.iter_mut().find(|t| t.name == "event_driver")
+            && let (Some(event), Some(livery)) = (column(table, "event_id"), column(table, "vehicle_livery_id"))
+        {
+            table.rows.retain(|r| {
+                !matches!((&r[event], &r[livery]), (Value::Int(e), Value::Int(l)) if events.contains(e) && !liveries.contains(l))
+            });
+        }
+        for event in events {
+            let more = more_drivers(db, event).unwrap_or_default();
+            if let Some(table) = db.tables.iter_mut().find(|t| t.name == "event_driver") {
+                for row in more {
+                    copy_row(table, row, &[("event_id", event)]);
+                }
+            }
+        }
+    }
+
     /// Adds the track pools of [`OWN_ROWS`]: the rows of another pool under a new
     /// name, the tracks of the packs first.
     fn copy_pools(&self, db: &mut Database) {
@@ -343,6 +418,104 @@ impl State {
             }
         }
     }
+}
+
+/// AUTHORED prizes, to the nearest 500, for the `events` that pay nothing, as online events did. An
+/// event with the name of a career event pays the same, as the packs' own prizes
+/// do; another pays, for each of its races, the lowest prize for a race among
+/// the career events of its discipline.
+fn prizes(db: &Database, events: &BTreeSet<i32>) -> BTreeMap<i32, i32> {
+    let Some(table) = db.table("event") else { return BTreeMap::new() };
+    let career = || {
+        table.rows().filter(|e| {
+            e.int("id").is_some_and(|id| !events.contains(&id))
+                && e.int("head_to_head") != Some(1)
+                && e.int("prize_money_for_first").is_some_and(|p| p > 0)
+        })
+    };
+    let races = |e: &grid_formats::database::Row<'_>| e.int("num_competitions").unwrap_or(1).max(1);
+    let mut out = BTreeMap::new();
+    for e in table.rows().filter(|e| e.int("prize_money_for_first") == Some(0)) {
+        let Some(id) = e.int("id").filter(|id| events.contains(id)) else { continue };
+        let name = e.text("name_string_id");
+        let same = career().find(|c| c.text("name_string_id") == name).and_then(|c| c.int("prize_money_for_first"));
+        let kind = e.int("discipline");
+        let lowest = || {
+            let of_kind = career().filter(|c| c.int("discipline") == kind);
+            let share = |c: grid_formats::database::Row<'_>| Some(c.int("prize_money_for_first")? * races(&e) / races(&c));
+            Some((of_kind.filter_map(share).min()? + 250) / 500 * 500)
+        };
+        if let Some(prize) = same.or_else(lowest) {
+            out.insert(id, prize);
+        }
+    }
+    out
+}
+
+/// `event_driver` rows of other events that fill a circuit championship's
+/// [`FIELD`]: online, players took the places that its own rows leave free.
+/// AUTHORED: first the event's own models, then the classes of its discipline,
+/// then the own models in a livery that is there already; each driver once, and
+/// always the model with the fewest cars so far.
+fn more_drivers(db: &Database, event: i32) -> Option<Vec<Vec<Value>>> {
+    let events = db.table("event")?;
+    let this = events.rows().find(|e| e.int("id") == Some(event))?;
+    let circuit = db.table("competition_format")?.rows().find(|f| f.int("id") == this.int("competition_format_id"))?;
+    if circuit.text("format") != Some("single_race") {
+        return None;
+    }
+    let vehicles: BTreeMap<i32, (&str, Option<i32>)> = db
+        .table("vehicle")?
+        .rows()
+        .filter_map(|v| Some((v.int("id")?, (v.text("file_string")?, v.int("vehicle_class_id")))))
+        .collect();
+    let liveries: BTreeMap<i32, i32> = db
+        .table("vehicle_livery")?
+        .rows()
+        .filter_map(|l| Some((l.int("id")?, l.int("vehicle_id")?)))
+        .collect();
+    let disciplines: BTreeMap<i32, Option<i32>> =
+        events.rows().filter_map(|e| Some((e.int("id")?, e.int("discipline")))).collect();
+    struct Seat<'a> {
+        row: usize,
+        event: i32,
+        driver: i32,
+        livery: i32,
+        model: &'a str,
+        class: Option<i32>,
+    }
+    let table = db.table("event_driver")?;
+    let seats = table.rows().enumerate().filter_map(|(row, r)| {
+        let livery = r.int("vehicle_livery_id")?;
+        let &(model, class) = vehicles.get(liveries.get(&livery)?)?;
+        Some(Seat { row, event: r.int("event_id")?, driver: r.int("driver_id")?, livery, model, class })
+    });
+    let (mut field, mut others): (Vec<Seat<'_>>, Vec<_>) = seats.partition(|s| s.event == event);
+    let have = field.len();
+    let mut models: BTreeSet<&str> = field.iter().map(|s| s.model).collect();
+    let allowed = db.table("event_vehicle")?.rows().filter(|r| r.int("event_id") == Some(event));
+    models.extend(allowed.filter_map(|r| Some(vehicles.get(&r.int("vehicle_id")?)?.0)));
+    let classes: BTreeSet<Option<i32>> = field.iter().map(|s| s.class).collect();
+    let own = |s: &Seat<'_>| models.contains(s.model);
+    let kin = |s: &Seat<'_>| {
+        classes.contains(&s.class) && disciplines.get(&s.event) == Some(&this.int("discipline"))
+    };
+    // Whether a step takes the classes, and whether it repeats liveries.
+    for (by_class, livery_again) in [(false, false), (true, false), (false, true)] {
+        let fits = |s: &Seat<'_>| if by_class { kin(s) } else { own(s) };
+        while field.len() < FIELD {
+            let next = others
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| {
+                    fits(s) && field.iter().all(|f| f.driver != s.driver && (livery_again || f.livery != s.livery))
+                })
+                .min_by_key(|(at, s)| (field.iter().filter(|f| f.model == s.model).count(), *at));
+            let Some((at, _)) = next else { break };
+            field.push(others.remove(at));
+        }
+    }
+    Some(field[have..].iter().map(|s| table.rows[s.row].clone()).collect())
 }
 
 struct OwnRows {
@@ -552,8 +725,16 @@ fn events(db: &Database, vehicle: i32, peers: &BTreeSet<i32>) -> Vec<Vec<Value>>
     let le_mans = db
         .table("lemans_restrictions")
         .is_some_and(|t| t.rows().any(|r| r.int("player_vehicle_id") == Some(vehicle)));
+    let extra: BTreeSet<Option<i32>> = db
+        .table("tier")
+        .into_iter()
+        .flat_map(Table::rows)
+        .filter(|t| t.int("career_region_id") == Some(EXTRA_REGION))
+        .map(|t| t.int("id"))
+        .collect();
     let mut out = Vec::new();
-    for event in events.rows() {
+    // The extra championships keep the cars their pack names.
+    for event in events.rows().filter(|e| !extra.contains(&e.int("tier_id"))) {
         let id = event.int("id");
         let allowed: BTreeSet<i32> =
             table.rows().filter(|r| r.int("event_id") == id).filter_map(|r| r.int("vehicle_id")).collect();
@@ -810,8 +991,24 @@ mod tests {
         let nine = vehicles.rows().find(|r| r.int("id") == Some(9)).unwrap();
         assert_eq!(nine.int("count_towards_achievement"), Some(1));
         assert_eq!(vehicles.rows().find(|r| r.int("id") == Some(1)).unwrap().int("purchasable"), Some(1));
-        assert!(db.table("event").unwrap().rows().all(|r| r.int("id") != Some(70)));
+        assert_eq!(db.table("event").unwrap().rows().filter(|r| r.int("id") == Some(70)).count(), 1);
         assert_eq!(db.table("free_race_restrictions").unwrap().rows.len(), 5);
+    }
+
+    #[test]
+    fn an_online_event_pays_like_its_namesake_or_the_lowest_of_its_kind() {
+        let columns = "id name_string_id discipline num_competitions prize_money_for_first head_to_head";
+        let events: &[&[i32]] = &[
+            &[1, 1, 5, 3, 90000, 0],
+            &[2, 2, 5, 2, 50000, 0],
+            &[3, 3, 5, 1, 9000, 1],
+            &[70, 1, 5, 2, 0, 0],
+            &[71, 9, 5, 3, 0, 0],
+            &[72, 9, 5, 3, 7000, 0],
+            &[73, 9, 6, 3, 0, 0],
+        ];
+        let db = Database { tables: vec![table("event", columns, events)] };
+        assert_eq!(prizes(&db, &[70, 71, 72, 73].into()), [(70, 90000), (71, 75000)].into());
     }
 
     #[test]
@@ -867,6 +1064,15 @@ mod tests {
             ("driver", "nationality_id", "nationality"),
             ("event_driver", "driver_id", "driver"),
             ("event_driver", "vehicle_livery_id", "vehicle_livery"),
+            ("event", "tier_id", "tier"),
+            ("event", "competition_format_id", "competition_format"),
+            ("event", "money_string_id", "event_money_reward"),
+            ("event", "points_id", "points"),
+            ("event", "sponsor_id", "sponsor"),
+            ("event", "minor_sponsor_id", "sponsor"),
+            ("event_vehicle", "event_id", "event"),
+            ("event_vehicle", "vehicle_id", "vehicle"),
+            ("event_track_pool", "event_id", "event"),
             ("free_race_restrictions", "vehicle_id", "vehicle"),
             ("free_race_restrictions", "free_race_discipline_id", "free_race_discipline"),
             ("free_race_restrictions", "free_race_track_pool_id", "free_race_track_pool"),
@@ -888,10 +1094,52 @@ mod tests {
             let drivers: BTreeSet<Option<i32>> = field.entries.iter().map(|e| e.driver).collect();
             assert_eq!((liveries.len(), drivers.len()), (12, 12));
         }
-        // The career sees neither the drivers nor the teams.
-        let (own, was) = [&db, &base].map(|db| crate::career::data::Catalogue::from_database(db).unwrap()).into();
-        assert_eq!((own.driver_leaderboard, own.team_leaderboard), (was.driver_leaderboard, was.team_leaderboard));
-        assert_eq!(own.hireable, was.hireable);
+        // The career's lists have neither the drivers nor the teams.
+        use crate::career::{self, Region};
+        let (own, was) = [&db, &base].map(|db| career::data::Catalogue::from_database(db).unwrap()).into();
+        assert_eq!((&own.driver_leaderboard, &own.team_leaderboard), (&was.driver_leaderboard, &was.team_leaderboard));
+        assert_eq!((&own.hireable, &own.le_mans_teams), (&was.hireable, &was.le_mans_teams));
+        // Its three series are open to every team, with full fields of both cars.
+        let new: Vec<_> = own.events.values().filter(|e| !was.events.contains_key(&e.id)).collect();
+        assert_eq!(new.iter().map(|e| e.num_competitions).collect::<Vec<_>>(), [1, 3, 5]);
+        // The original's events stay, but for the Porsche that joins two.
+        assert!(was.events.iter().all(|(id, e)| {
+            let now = &own.events[id];
+            now.vehicles.starts_with(&e.vehicles) && career::data::Event { vehicles: e.vehicles.clone(), ..now.clone() } == *e
+        }));
+        // A driver whose name is a key without a text has the team's name.
+        let mut named = own.clone();
+        named.localize_names(|key| (key == "db_fbf_team_00").then(|| "Team\u{a0}One ".into()));
+        let name = |id: i32| (named.drivers[&id].first_name.as_str(), named.drivers[&id].surname.as_str());
+        assert_eq!((name(8002), name(8003)), (("Team One", ""), ("fbf_02_driver1f", "fbf_02_driver1s")));
+        let mut team = career::Career::new();
+        assert!(!team.event_open(&own, new[0].id));
+        team.add_money(&own, own.start_money + 150_000);
+        team.ensure_leaderboards(&own);
+        team.buy_car(&own, new[0].vehicles[0]).unwrap();
+        for event in new {
+            assert_eq!(own.tier(event.tier_id).unwrap().region, Region::Extra);
+            assert!(team.event_open(&own, event.id) && event.races.len() >= event.num_competitions as usize);
+            let cars: Vec<i32> = event.drivers.iter().map(|d| own.liveries[&d.livery_id].0).collect();
+            let drivers: BTreeSet<i32> = event.drivers.iter().map(|d| d.driver_id).collect();
+            let teams: BTreeSet<i32> = drivers.iter().map(|d| own.drivers[d].team_id).collect();
+            assert_eq!((cars.len(), drivers.len(), teams.len()), (12, 12, 6));
+            assert!(event.vehicles.iter().all(|v| cars.iter().filter(|c| *c == v).count() == 6));
+            // A win pays its money and leaves the original's career alone.
+            let order = [career::Entrant::Player, career::Entrant::Ai { driver: 8001, team: 8001 }];
+            let race = career::RaceResult {
+                order: order.map(|entrant| career::Classified { entrant, finished: true, undamaged: true }).to_vec(),
+                flashbacks: None,
+            };
+            let before = team.clone();
+            let settings = career::RaceSettings::default();
+            let paid = career::apply_event(&own, &mut team, event.id, &[race], &settings).unwrap();
+            assert_eq!((paid.prize, paid.reputation()), (event.prize_money_for_first, 0));
+            assert_eq!(team.money, before.money + paid.money());
+            assert_eq!((&team.reputation, &team.season), (&before.reputation, &before.season));
+            assert_eq!((&team.leaderboards, team.season_event_wins), (&before.leaderboards, before.season_event_wins));
+            assert_eq!((team.guests_due, team.guests_raced), (before.guests_due, before.guests_raced));
+        }
     }
 
     #[test]
