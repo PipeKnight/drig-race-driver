@@ -1182,14 +1182,9 @@ impl Settings {
                     self.audio_name = Some(name.to_owned());
                 }
                 ("game", "series") => {
-                    let name = value.to_ascii_lowercase();
-                    if !grid_tools::series::is_offered(&name) {
-                        return Err(at(format!(
-                            "`series` needs one of {}",
-                            grid_tools::series::offered()
-                        )));
-                    }
-                    self.series = Some(name);
+                    // `scene_args::parse` checks the name: the extra content, whose
+                    // series count too, is read after the settings.
+                    self.series = Some(value.to_ascii_lowercase());
                 }
                 ("game", "series_seed") => {
                     self.series_seed = Some(value.parse::<u32>().map_err(|_| at(number(&key)))?)

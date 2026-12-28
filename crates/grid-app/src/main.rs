@@ -806,10 +806,13 @@ fn scene_app(
         .into());
     }
     if let Some(name) = &series {
+        if !grid_tools::series::is_offered(name) {
+            return Err(format!("`{name}` is no race series; one of {}", grid_tools::series::offered()).into());
+        }
         // Le Mans Series grid option: the Race Options choice in the
         // original's encoding (0x5BDF10), front of the class group when
         // none is set.
-        let event = grid_tools::series::Event::prepare_on_grid(
+        let mut event = grid_tools::series::Event::prepare_on_grid(
             &root,
             name,
             &route,
@@ -819,6 +822,7 @@ fn scene_app(
             series_seed(profile.series_seed),
             profile.grid_option.map_or(0, settings::GridOption::code),
         )?;
+        event.yield_livery(wanted_livery);
         if let Some(slot) = event.player_slot {
             grid_position = Some(slot + 1);
         }

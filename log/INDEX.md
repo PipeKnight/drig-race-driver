@@ -8,6 +8,11 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1973](F1973.md) | 2026-12-28 | Rows 903 and 904: rare day freezes counted in turn, and the tree card shaders on a desktop card |
+| [F1972](F1972.md) | 2026-12-27 | Phone freezes: the one-call tree card shader hangs the Adreno 740; only Mali keeps it |
+| [F1971](F1971.md) | 2026-12-27 | The main view's commands are finished in two parts on Linux too |
+| [F1970](F1970.md) | 2026-12-27 | The two V8 Supercars race: a series of their own from the player's pack |
+| [F1969](F1969.md) | 2026-12-27 | Playable version of 27 December, 209c429ef |
 | [F1968](F1968.md) | 2026-12-27 | The water fades into the haze and mirrors the bright sky, as in the original |
 | [F1967](F1967.md) | 2026-12-27 | Cars lean as little as in the original |
 | [F1966](F1966.md) | 2026-12-27 | San Francisco recordings hold four car models: rows 658 and 827 corrected |

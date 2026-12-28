@@ -39,8 +39,8 @@ Class and Race Day discipline come from the packs' `vehicle` and `free_race_rest
 | 2 | `xkr` | Jaguar XKR GT3 | GT2 |
 | 2 | `430` | Ferrari F430 GTC | GT2 |
 | 2 | `550` | Ferrari 575 GTC (the folder keeps the name 550) | GT1 |
-| 3, V8 | `fbf` | Ford Falcon BF | none, no rows |
-| 3 | `hve` | Holden Commodore VE | none, no rows |
+| 3, V8 | `fbf` | Ford Falcon BF | no rows; V8 Supercars with ours (section 4.1) |
+| 3 | `hve` | Holden Commodore VE | the same |
 | 2 | `int` | the same Integra again | none, no rows: `teg` is the used one |
 
 - [O] Each car has models in both levels, tuning (`.csv`, `.ned`), damage and shading files, cameras, an interior and at least one team livery plus the player's livery. The Lotus has five liveries, the Nardo two, each V8 car ten.
@@ -51,7 +51,7 @@ Class and Race Day discipline come from the packs' `vehicle` and `free_race_rest
 
 - [O] `tracks/australia/bathurst/route_0`, built on 27 February 2009, 6,206 m, 163 progress gates, three timing splits. It has the same set of files as Spa, and AI lines, sounds triggers, replay cameras and a start grid.
 - [O] Race Day offers it in nine disciplines with 12 cars each: Touring Cars, GT1, GT2, Prestige, Prototype, Open Wheel, GT Club, Pro Muscle and Pro Tuned.
-- [O] The third pack's texts name a second layout, "Mt Panorama Reverse". No files for it exist.
+- [O] The third pack's texts name a second layout, "Mt Panorama Reverse". No route for it exists. The menu files of packs 2 and 3 do hold a second map, `bathurst_1`, beside `bathurst_0`: track, base and start marker have the same places and sizes in both (the marker's own shape was not compared). The reverse layout was begun in the menus, not on the track [I].
 
 ### 1.3 Online events
 
@@ -107,8 +107,22 @@ Put the pack's content (the folders `database`, `cars`, `tracks`, …) into one 
 | Tuning | cells after the 360th are dropped when they are empty or 0; any other text there is still refused |
 | Trees | triangles that use a vertex whose position is not a number are left out |
 | Cameras | a number is read up to the first character that does not belong to it, as the C runtime does: the Lotus has `-1.8280.` in its `cameras.xml` |
+| Cars without rows | rows of our own (section 4.1) |
+| AI braking data | when no class of a car is in the route's `ai_vehicle_track.xml`, the pack's copy `ai_vehicle_trackN.xml` that lists it is read. Only the class `v8` needs it |
 | Saved career | when the setting goes off, the team's extra cars wait in the save (`parked_car` lines) and come back when it is on again |
 
+
+### 4.1 Rows of our own: the V8 Supercars
+
+Pack 3 has everything for the Ford Falcon BF and the Holden Commodore VE except database rows. `crates/grid-tools/data/extra_rows.tsv` holds rows of our own (AUTHORED); its header explains the form. They are used only when the player's folder holds one of the cars and no other database, such as a mod's, has rows for them. The code names no car, so another car without rows needs only lines in this file.
+
+- Race Day gets the discipline **V8 Supercars** (the pack's own text `db_V8`) with both cars. Its track pool is a copy of the Touring Cars' pool under a new name, with Bathurst first, because the field is drawn from every car whose rows name the same pool.
+- The AI class is the pack's `v8`: the packs' copies of the braking data have it for every base route. `ai_vehicle_config.xml` has no such class in any pack, so its `default` values apply [O].
+- Each car has ten liveries of 2007 teams. The pack's texts name a team and a driver for each, and these names are painted on the cars. So a field here has a different livery for every car, each with its own driver. The original's fields repeat liveries and take 16 fixed drivers; they are unchanged. When the player takes a livery, its driver leaves the field.
+- The names are read from the player's own pack. The drivers' temperaments (`ai_driver`) are handed out in turn from those of the original's Race Day drivers and say nothing about the real people. The suits are the nearest of the original's.
+- Checked in full two-lap races against 11 opponents, without a picture, on Bathurst, San Francisco and Milan: all ran to the end. The best lap at Bathurst was 2:05.9 in the Falcon and 2:04.5 in a Touring Cars race with the Lacetti, both with the automatic driver.
+- The minimap's brake light stays off for these cars: no route has its table for the class `v8` (row 900).
+- The cars have no price and no career event: no car of their class is on sale (row 869 has the career part).
 
 ## 5. Steps
 
@@ -123,12 +137,12 @@ The switch and the list of extra cars are shared with the Porsche of row 138.
 | 5, partly | AI braking statistics for the eight cars without an entry of their own | row 865 |
 | 6, partly | Pack cars and Bathurst in Race Day, in the dealer and in the career, with prices | row 866 |
 | 7, partly | Menu pictures, logos and the map of Bathurst | row 867 |
-| 8 | Rows of our own for the two V8 cars, with drivers and a discipline | row 868 |
+| 8, done | Rows of our own for the two V8 cars, with drivers and a discipline | row 868 |
 | 9 | The packs' 34 events, and the three V8 series, as championships | row 869 |
 
 ## 6. Other sources, for comparison
 
-- [O] `GRID_Xtra` 2.55 builds on these packs. It keeps `1.id` to `3.id`, adds its own pack 4 and replaces `database.bin` with one where all rows are merged. It makes the two V8 cars selectable with a new vehicle class, sells the pack's cars, and adds cars from other games or made for the mod (`df1`, `pgt`, `sil`, `srt`, `tsu`) and a reversed Bathurst (`bathurst_rv`) with the original's geometry. This confirms that rows are all that the V8 cars lack. Nothing is taken from it: its rows, prices and models are its author's work.
+- [O] `GRID_Xtra` 2.55 builds on these packs. It keeps `1.id` to `3.id`, adds its own pack 4 and replaces `database.bin` with one where all rows are merged. It makes the two V8 cars selectable with a new vehicle class, sells the pack's cars, and adds cars from other games or made for the mod (`df1`, `pgt`, `sil`, `srt`, `tsu`) and a reversed Bathurst (`bathurst_rv`) with the original's geometry. This confirms that rows are all that the V8 cars lack. Nothing is taken from it: its rows, prices and models are its author's work. Our V8 rows were compared with its rows by table and column only: apart from prices and career places, no column is filled there that ours leave empty except `not_in_free_race`.
 - [O] `Broski's Updated GRID` contains the packs' car folders and Bathurst with the same names and sizes, so the owner's archive was not altered [I].
 
 Evidence (private): the unpacked archive, its decoded tables and the pictures in `local/dlc` of the session's worktree.

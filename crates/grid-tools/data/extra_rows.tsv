@@ -1,0 +1,136 @@
+# Database rows of our own for cars that a downloadable pack holds without rows
+# (docs/DLC_PACKS.md section 5). AUTHORED. Read by grid_tools::extra_content only
+# while the extra content is on and the player's own folder holds the car.
+#
+# A line in brackets names a table and its columns; the lines below it are rows,
+# separated by tabs. Columns that are not named are 0 or empty. Ids 8001 to 8999
+# are ours. A `*_string_id` is a key of the pack's own language files: names of
+# cars, teams and drivers are read from there and are not repeated here.
+#
+# `@pool NEW FROM` copies the track pool FROM under a new name, the tracks of the
+# packs first; its first row gets the id 8001.
+
+# Third pack, "V8 PACK": Ford Falcon BF and Holden Commodore VE. The packs' other
+# cars have 5 in every rating too. Both tunings give 466 kW at 1450 kg.
+@pool	v8	touring
+
+[manufacturer]	id	file_string	name_string_id
+8001	holden	holden
+
+[vehicle_model]	id	manufacturer_id	name_string_id
+8001	23	Falcon
+8002	8001	Commodore
+
+[vehicle_class]	id	file_string	type_string_id	lemans_progress_adjustment
+8001	v8	V8	1.0
+
+[vehicle_interior]	id	file_string	drive	gearstick	gearstick_placement	h_pattern_type	handbrake_type	handbrake_placement	sequential_type
+8001	fbf	right	set_01	set_01	none	set_01	set_01	stick
+8002	hve	right	set_01	set_01	none	set_01	set_01	stick
+
+# The AI class `v8` is that of the packs' ai_vehicle_track2.xml and 3.xml.
+[vehicle]	id	file_string	vehicle_model_id	vehicle_class_id	vehicle_interior_id	ai_vehicle_type_config	ai_vehicle_type_statistics	ai_vehicle_type_track	acceleration	top_speed	brakes	grip	cornering	vehicle_drive_type_id	vehicle_grade_id	vehicle_skid_type_id	career_region_id	count_towards_achievement	max_maintained_dirt	max_maintained_scratches
+8001	fbf	8001	8001	8001	v8	fbf	v8	5	5	5	5	5	1	4	4	1	1	1.0	1.0
+8002	hve	8002	8001	8002	v8	hve	v8	5	5	5	5	5	1	4	4	1	1	1.0	1.0
+
+# The numbers are painted on the liveries (-1). The suits are the nearest of the original's.
+[vehicle_livery]	id	file_string	vehicle_id	livery_name_string_id	number_on_livery	driver_suit_id	light_colour	livery_pattern	livery_tint_1	livery_tint_2	livery_tint_3
+8001	fbf_user	8001	fbf user	00	0	yellow	none	1.0,1.0,1.0	1.0,1.0,1.0	1.0,1.0,1.0
+8002	fbf_00	8001	fbf livery 00	-1	13	yellow	none	1.0,1.0,1.0	1.0,1.0,1.0	1.0,1.0,1.0
+8003	fbf_01	8001	fbf livery 01	-1	4	yellow	none	1.0,1.0,1.0	1.0,1.0,1.0	1.0,1.0,1.0
+8004	fbf_02	8001	fbf livery 02	-1	15	yellow	none	1.0,1.0,1.0	1.0,1.0,1.0	1.0,1.0,1.0
+8005	fbf_03	8001	fbf livery 03	-1	15	yellow	none	1.0,1.0,1.0	1.0,1.0,1.0	1.0,1.0,1.0
+8006	fbf_04	8001	fbf livery 04	-1	5	yellow	none	1.0,1.0,1.0	1.0,1.0,1.0	1.0,1.0,1.0
+8007	fbf_05	8001	fbf livery 05	-1	5	yellow	none	1.0,1.0,1.0	1.0,1.0,1.0	1.0,1.0,1.0
+8008	fbf_06	8001	fbf livery 06	-1	2	yellow	none	1.0,1.0,1.0	1.0,1.0,1.0	1.0,1.0,1.0
+8009	fbf_07	8001	fbf livery 07	-1	17	yellow	none	1.0,1.0,1.0	1.0,1.0,1.0	1.0,1.0,1.0
+8010	fbf_08	8001	fbf livery 08	-1	19	yellow	none	1.0,1.0,1.0	1.0,1.0,1.0	1.0,1.0,1.0
+8011	fbf_09	8001	fbf livery 09	-1	13	yellow	none	1.0,1.0,1.0	1.0,1.0,1.0	1.0,1.0,1.0
+8021	hve_user	8002	hve user	00	0	yellow	none	1.0,1.0,1.0	1.0,1.0,1.0	1.0,1.0,1.0
+8022	hve_00	8002	hve livery 00	-1	15	yellow	none	1.0,1.0,1.0	1.0,1.0,1.0	1.0,1.0,1.0
+8023	hve_01	8002	hve livery 01	-1	15	yellow	none	1.0,1.0,1.0	1.0,1.0,1.0	1.0,1.0,1.0
+8024	hve_02	8002	hve livery 02	-1	9	yellow	none	1.0,1.0,1.0	1.0,1.0,1.0	1.0,1.0,1.0
+8025	hve_03	8002	hve livery 03	-1	17	yellow	none	1.0,1.0,1.0	1.0,1.0,1.0	1.0,1.0,1.0
+8026	hve_04	8002	hve livery 04	-1	13	yellow	none	1.0,1.0,1.0	1.0,1.0,1.0	1.0,1.0,1.0
+8027	hve_05	8002	hve livery 05	-1	13	yellow	none	1.0,1.0,1.0	1.0,1.0,1.0	1.0,1.0,1.0
+8028	hve_06	8002	hve livery 06	-1	14	yellow	none	1.0,1.0,1.0	1.0,1.0,1.0	1.0,1.0,1.0
+8029	hve_07	8002	hve livery 07	-1	5	yellow	none	1.0,1.0,1.0	1.0,1.0,1.0	1.0,1.0,1.0
+8030	hve_08	8002	hve livery 08	-1	17	yellow	none	1.0,1.0,1.0	1.0,1.0,1.0	1.0,1.0,1.0
+8031	hve_09	8002	hve livery 09	-1	14	yellow	none	1.0,1.0,1.0	1.0,1.0,1.0	1.0,1.0,1.0
+
+[team]	id	name_string_id	livery_file_string	team_type_id
+8001	fbf_team_00	test	1
+8002	fbf_team_01	test	1
+8003	fbf_team_02	test	1
+8004	fbf_team_03	test	1
+8005	fbf_team_04	test	1
+8006	fbf_team_05	test	1
+8007	fbf_team_06	test	1
+8008	fbf_team_07	test	1
+8009	fbf_team_08	test	1
+8010	fbf_team_09	test	1
+8021	hve_team_00	test	1
+8022	hve_team_01	test	1
+8023	hve_team_02	test	1
+8024	hve_team_03	test	1
+8025	hve_team_04	test	1
+8026	hve_team_05	test	1
+8027	hve_team_06	test	1
+8028	hve_team_07	test	1
+8029	hve_team_08	test	1
+8030	hve_team_09	test	1
+
+# Each livery has its driver in the pack's texts. The AI temperaments go round the
+# original's Race Day drivers' and say nothing about the real people. The second
+# Ford's surname has the key `driver2f`. Nationality 24 is Australian.
+[driver]	id	first_name_string_id	surname_string_id	team_id	ai_driver_id	nationality_id	driver_type_id	rank_id	region_id	skill
+8001	fbf_00_driver1f	fbf_00_driver1s	8001	1	24	1	1	1	0.8
+8002	fbf_01_driver1f	fbf_01_driver2f	8002	5	24	1	1	1	0.8
+8003	fbf_02_driver1f	fbf_02_driver1s	8003	7	24	1	1	1	0.8
+8004	fbf_03_driver1f	fbf_03_driver1s	8004	11	24	1	1	1	0.8
+8005	fbf_04_driver1f	fbf_04_driver1s	8005	13	24	1	1	1	0.8
+8006	fbf_05_driver1f	fbf_05_driver1s	8006	22	24	1	1	1	0.8
+8007	fbf_06_driver1f	fbf_06_driver1s	8007	23	24	1	1	1	0.8
+8008	fbf_07_driver1f	fbf_07_driver1s	8008	31	24	1	1	1	0.8
+8009	fbf_08_driver1f	fbf_08_driver1s	8009	34	24	1	1	1	0.8
+8010	fbf_09_driver1f	fbf_09_driver1s	8010	35	24	1	1	1	0.8
+8021	hve_00_driver1f	hve_00_driver1s	8021	37	24	1	1	1	0.8
+8022	hve_01_driver1f	hve_01_driver1s	8022	39	24	1	1	1	0.8
+8023	hve_02_driver1f	hve_02_driver1s	8023	66	24	1	1	1	0.8
+8024	hve_03_driver1f	hve_03_driver1s	8024	1	24	1	1	1	0.8
+8025	hve_04_driver1f	hve_04_driver1s	8025	5	24	1	1	1	0.8
+8026	hve_05_driver1f	hve_05_driver1s	8026	7	24	1	1	1	0.8
+8027	hve_06_driver1f	hve_06_driver1s	8027	11	24	1	1	1	0.8
+8028	hve_07_driver1f	hve_07_driver1s	8028	13	24	1	1	1	0.8
+8029	hve_08_driver1f	hve_08_driver1s	8029	22	24	1	1	1	0.8
+8030	hve_09_driver1f	hve_09_driver1s	8030	23	24	1	1	1	0.8
+
+# No event (-1): the driver belongs to the livery wherever it races.
+[event_driver]	id	event_id	driver_id	vehicle_livery_id
+8001	-1	8001	8002
+8002	-1	8002	8003
+8003	-1	8003	8004
+8004	-1	8004	8005
+8005	-1	8005	8006
+8006	-1	8006	8007
+8007	-1	8007	8008
+8008	-1	8008	8009
+8009	-1	8009	8010
+8010	-1	8010	8011
+8021	-1	8021	8022
+8022	-1	8022	8023
+8023	-1	8023	8024
+8024	-1	8024	8025
+8025	-1	8025	8026
+8026	-1	8026	8027
+8027	-1	8027	8028
+8028	-1	8028	8029
+8029	-1	8029	8030
+8030	-1	8030	8031
+
+[free_race_discipline]	id	name_string_id	competition_format_id	sort_order
+8001	V8	1	14
+
+[free_race_restrictions]	id	free_race_discipline_id	free_race_track_pool_id	vehicle_id	career_rank_id	career_region_id
+8001	8001	8001	8001	1	1
+8002	8001	8001	8002	1	1

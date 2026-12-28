@@ -57,17 +57,13 @@ pub const DRIFT_SERIES: [&str; 1] = ["drift_battle"];
 /// Whether `series` / `--series` accepts the name: a circuit series or a
 /// drift format of [`DRIFT_SERIES`].
 pub fn is_offered(name: &str) -> bool {
-    CIRCUIT_SERIES.contains(&name) || DRIFT_SERIES.contains(&name)
+    CIRCUIT_SERIES.contains(&name) || DRIFT_SERIES.contains(&name) || crate::extra_content::is_extra_series(name)
 }
 
 /// The names [`is_offered`] accepts, for error messages.
 pub fn offered() -> String {
-    CIRCUIT_SERIES
-        .iter()
-        .chain(DRIFT_SERIES.iter())
-        .copied()
-        .collect::<Vec<_>>()
-        .join(", ")
+    let own = CIRCUIT_SERIES.iter().chain(&DRIFT_SERIES).map(|n| (*n).to_owned());
+    own.chain(crate::extra_content::extra_series()).collect::<Vec<_>>().join(", ")
 }
 
 /// The time-limited Le Mans 24 Hours (free race `Le_Mans` [V 0x62A5D0]).
@@ -383,6 +379,9 @@ pub struct Entry {
 pub struct Field {
     pub entries: Vec<Entry>,
     pub player: usize,
+    /// Every entry has a livery of its own with that livery's driver
+    /// ([`livery_drivers`]).
+    pub own_drivers: bool,
 }
 
 /// Builds the free-race field of `series` on a pool with `max_cars` cars for
@@ -410,7 +409,7 @@ pub fn build_field(
 ) -> Result<Field, Box<dyn std::error::Error>> {
     let discipline = table(db, "free_race_discipline")?
         .rows()
-        .find(|r| r.text("name_string_id") == Some(series))
+        .find(|r| r.text("name_string_id").is_some_and(|n| n.eq_ignore_ascii_case(series)))
         .ok_or(format!("no free-race discipline `{series}`"))?;
     let match_class = discipline.int("match_vehicle_class").unwrap_or(0) != 0;
     let pools = table(db, "free_race_track_pool")?;
@@ -478,6 +477,10 @@ pub fn build_field(
         list[0] = player_id;
     }
     let mut manager = Mt::new(seed.wrapping_add(1));
+    if let Some(entries) = livery_drivers(db, &list, max_cars, &mut manager)? {
+        let player = (manager.range(0, max_cars as u32) % max_cars as u32) as usize;
+        return Ok(Field { entries, player, own_drivers: true });
+    }
     let mut drivers: Vec<Option<i32>> = table(db, "free_race_drivers")?
         .rows()
         .map(|r| r.int("driver_id"))
@@ -509,7 +512,43 @@ pub fn build_field(
         });
     }
     let player = (manager.range(0, max_cars as u32) % max_cars as u32) as usize;
-    Ok(Field { entries, player })
+    Ok(Field { entries, player, own_drivers: false })
+}
+
+/// AUTHORED, for extra content only: the field of cars whose liveries each have a
+/// driver of their own (`event_driver` rows of [`NO_EVENT`]), as the real drivers
+/// of the V8 pack: `max_cars` different ones in a random order. `None` for the
+/// original's cars and when there are too few.
+///
+/// [`NO_EVENT`]: crate::extra_content::NO_EVENT
+fn livery_drivers(
+    db: &Database,
+    vehicles: &[Option<i32>],
+    max_cars: usize,
+    rng: &mut Mt,
+) -> Result<Option<Vec<Entry>>, Box<dyn std::error::Error>> {
+    let Some(assignments) = db.table("event_driver") else { return Ok(None) };
+    let (cars, liveries) = (table(db, "vehicle")?, table(db, "vehicle_livery")?);
+    let mut all = Vec::new();
+    for row in assignments.rows().filter(|r| r.int("event_id") == Some(crate::extra_content::NO_EVENT)) {
+        let Some(livery) = liveries.rows().find(|l| l.int("id") == row.int("vehicle_livery_id")) else { continue };
+        let vehicle = livery.int("vehicle_id");
+        if !vehicles.contains(&vehicle) {
+            continue;
+        }
+        let stem = cars.rows().find(|v| v.int("id") == vehicle).and_then(|v| v.text("file_string"));
+        let (Some(stem), Some(file)) = (stem, livery.text("file_string")) else { continue };
+        all.push(Entry {
+            car: Car::new(stem)?,
+            livery: file.into(),
+            livery_index: file.strip_prefix(&format!("{stem}_")).and_then(|n| n.parse().ok()),
+            driver: row.int("driver_id"),
+        });
+    }
+    if all.len() < max_cars {
+        return Ok(None);
+    }
+    Ok(Some((0..max_cars).map(|_| all.remove(rng.range(0, all.len() as u32) as usize)).collect()))
 }
 
 /// The Le Mans Series free-race field (0x676F50 → 0x663860 for the mode
@@ -741,9 +780,24 @@ pub struct Event {
     /// caller keeps its own cars ([`lemans_classes`]).
     pub classes: Vec<String>,
     pub seed: u32,
+    /// Extra content whose liveries have drivers of their own: the entry the
+    /// player replaced ([`Self::yield_livery`]).
+    spare: Option<Entry>,
 }
 
 impl Event {
+    /// Where every livery belongs to one driver, the opponent in the player's
+    /// `livery` makes room for the driver whom the player replaced. The original's
+    /// fields repeat liveries and stay as they are.
+    pub fn yield_livery(&mut self, livery: usize) {
+        let taken = |e: &&mut Entry| e.car == self.player && e.livery_index == Some(livery);
+        if let Some(spare) = &self.spare
+            && let Some(entry) = self.opponents.iter_mut().find(taken)
+        {
+            *entry = spare.clone();
+        }
+    }
+
     /// `route` must be a layout of the series' pool; `player` must be one of
     /// its cars (default: its first car). `opponents` is capped at the
     /// layout's `max_cars` − 1 (default: a full grid, as the original). With
@@ -816,14 +870,19 @@ impl Event {
                 player_slot,
                 classes,
                 seed,
+                spare: None,
             });
         }
         // A Le Mans field has no car limit (0x663860); a career race brings
         // its own (`career::field::lemans_field`).
         let limit = if lemans { usize::MAX } else { layout.max_cars - 1 };
         let opponent_count = opponents.unwrap_or(layout.max_cars - 1).min(limit);
+        let mut spare = None;
         let opponents = if fill {
             let field = build_field(&db, name, layout.max_cars, &player, seed)?;
+            if field.own_drivers {
+                spare = field.entries.get(field.player).cloned();
+            }
             let mut rest: Vec<Entry> = field
                 .entries
                 .into_iter()
@@ -846,6 +905,7 @@ impl Event {
             player_slot: None,
             classes: Vec::new(),
             seed,
+            spare,
         })
     }
 

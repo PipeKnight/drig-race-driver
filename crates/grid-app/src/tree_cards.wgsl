@@ -18,6 +18,9 @@
     mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT,
     shadows::fetch_directional_shadow,
 }
+#ifdef GRID_CARD_SHADOW_ONCE
+#import bevy_pbr::pbr_functions::{grid_sun_shadow_light, grid_sun_shadow}
+#endif
 #endif
 #import bevy_pbr::{pbr_bindings, pbr_types, mesh_view_bindings::view}
 #ifdef VISIBILITY_RANGE_DITHER
@@ -167,6 +170,40 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let tb = textureSampleBias(normals, normals_sampler, next_view(in.uv), view.mip_bias + ATLAS_BIAS).xyz * 2.0 - 1.0;
     let t = mix(ta, tb, view_weight(in));
     let n = normalize(R * t.x + vec3(0.0, 1.0, 0.0) * t.y + A * t.z);
+#ifdef GRID_CARD_FLAT
+    // One call of Bevy's lighting, and nothing around it depends on a branch.
+    let lit = brightest > 0.0;
+    let L = lights.directional_lights[sun].direction_to_light;
+    let N = normalize(n + L * lighting.x);
+    pbr.N = select(pbr.N, N, lit);
+    pbr.world_normal = select(pbr.world_normal, N, lit);
+    pbr.material.reflectance = select(pbr.material.reflectance, vec3(0.0), lit);
+    var sun_shadow = 1.0;
+    if (pbr.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u
+            && (lights.directional_lights[sun].flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {
+        let view_z = dot(vec4(
+            view.view_from_world[0].z,
+            view.view_from_world[1].z,
+            view.view_from_world[2].z,
+            view.view_from_world[3].z
+        ), pbr.world_position);
+        sun_shadow = fetch_directional_shadow(sun, pbr.world_position, pbr.world_normal, view_z, pbr.frag_coord.xy);
+#ifdef GRID_CARD_SHADOW_ONCE
+        // Bevy's directional loop takes it from here (GRID_SUN_SHADOW_GIVEN).
+        grid_sun_shadow_light = sun;
+        grid_sun_shadow = sun_shadow;
+#endif
+    }
+    var out: FragmentOutput;
+    out.color = apply_pbr_lighting(pbr);
+    let ndotl = dot(N, L);
+    let lift = saturate(ndotl + lighting.y) - saturate(ndotl);
+    let added = pbr.material.base_color.rgb / 3.14159265 * lights.directional_lights[sun].color.rgb
+        * lift * sun_shadow * view.exposure;
+    out.color = vec4(out.color.rgb + select(vec3(0.0), added, lit), out.color.a);
+    out.color = main_pass_post_lighting_processing(pbr, out.color);
+    return out;
+#else
 #ifdef GRID_CARD_ONE_LIGHTING
     // One call of Bevy's lighting for both cases (issue 102): the code, and so
     // the registers, of the whole lighting function exist once in the shader.
@@ -218,5 +255,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 #endif
     out.color = main_pass_post_lighting_processing(pbr, out.color);
     return out;
+#endif  // GRID_CARD_FLAT
 }
 #endif

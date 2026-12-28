@@ -936,8 +936,10 @@ impl Catalogue {
             .filter(|r| leaderboard_rank(r) != 0)
             .map(|r| Ok((int(&r, "id")?, leaderboard_rank(&r))))
             .collect::<Result<Vec<_>>>()?;
+        // Every team of the original has a rank.
         let team_leaderboard = table(db, "team")?
             .rows()
+            .filter(|r| leaderboard_rank(r) != 0)
             .map(|r| Ok((int(&r, "id")?, leaderboard_rank(&r))))
             .collect::<Result<Vec<_>>>()?;
         let le_mans_teams = {
