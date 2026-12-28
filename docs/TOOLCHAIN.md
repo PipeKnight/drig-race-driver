@@ -181,6 +181,8 @@ fix). Linux tests run only on CI; `cargo t` in WSL takes about 7 min.
 
 **Compiler warnings fail the gate.** A build step fails when its log holds a compiler warning from `crates/` and names the first one (`tools/crate_warnings.ps1`); skipped steps are listed as unchecked. It reads the log only and takes no build time; Clippy's own rules are still checked in CI.
 
+**A program that does not start is named as such.** `0xC0000142` (exit code -1073741502) means that Windows could not start a process; on 28 December 2026 it came when the session held over 560 processes, and cargo, `rust-lld` and `git fetch` failed alike. A step whose log holds only this error still fails, but its status and push_main's last line say so (`tools/start_failures.ps1`): run push_main again, the code needs no change. With another error in the same log the step reads as an ordinary failure.
+
 **One large compiler at a time when memory is short.** With less than 24 GiB of free commit, the gate and the precheck build the grid-app binary before its test program instead of both at once (`tools/build_order.ps1`, about 7.5 GB each); the step's status says which way was taken.
 
 **Clippy only in CI (F1462).** The owner preferred a short push_main to catching every Clippy

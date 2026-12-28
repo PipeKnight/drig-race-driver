@@ -676,6 +676,7 @@ description is the first header found. Rows with a single file are validators wi
 | source_boundary_plans | Scheduled source driving regressions; no whole-original-frame oracle. | [validate_source_boundary_plans.py](validate_source_boundary_plans.py) | [SCHEDULED_DONINGTON_CONTACTS](../docs/SCHEDULED_DONINGTON_CONTACTS.md) |
 | source_drive | Source-only startup, retained original world and independent driving semantics. | [validate_source_drive.py](validate_source_drive.py) |  |
 | stack_sample | Sample a hung thread's call stacks with Windows' own dbghelp (no debugger needed; docs/SCREEN_FLOW.md §2.2). | [stack_sample.ps1](stack_sample.ps1) | [SCREEN_FLOW](../docs/SCREEN_FLOW.md) |
+| start_failures | Tells a program that Windows could not start from a failure of the code (prepush.ps1). | [start_failures.ps1](start_failures.ps1) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | start_loop | Starts the game again and again and reports starts that hang before the first picture (backlog rows 526, 789, 887). | [start_loop.py](start_loop.py) | [FIDELITY_BACKLOG](../docs/FIDELITY_BACKLOG.md) |
 | survey_ego_install | Read-only inventory of an EGO-engine install: file magics and the PSSG node/attribute schema. | [survey_ego_install.py](survey_ego_install.py) | [DIRT3_STUDY](../docs/DIRT3_STUDY.md) |
 | symbols_merge | Resolve a rebase conflict in docs/re/symbols.tsv row by row, keyed by address. | [symbols_merge.py](symbols_merge.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
@@ -690,6 +691,7 @@ description is the first header found. Rows with a single file are validators wi
 | test_progress_features | Rules and dated score of the features checklist (tools/progress_features.py). | [tests/test_progress_features.py](tests/test_progress_features.py) |  |
 | test_progress_rust | Line count and table of DRIG's own Rust code (tools/progress_report.py). | [tests/test_progress_rust.py](tests/test_progress_rust.py) |  |
 | test_seed_build_dir | A seeded build dir keeps unchanged path crates Fresh and never keeps old code. | [tests/test_seed_build_dir.py](tests/test_seed_build_dir.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
+| test_start_failures | The push gate tells a program that Windows could not start from an error in the code. | [tests/test_start_failures.py](tests/test_start_failures.py) |  |
 | test_temporal_audit | Synthetic reverse-Z visibility controls for analyze_temporal_audit history classification. | [test_temporal_audit.py](test_temporal_audit.py) | [TEMPORAL_COLOUR_AUDIT](../docs/TEMPORAL_COLOUR_AUDIT.md) |
 | trace_bundle_files | Lists the GRID files grid-app reads for one bundled Android event (F608, docs/ANDROID.md "Bundle file list"): a desktop run of the event menu and the race, set up as the … | [trace_bundle_files.ps1](trace_bundle_files.ps1) | [FIDELITY_BACKLOG](../docs/FIDELITY_BACKLOG.md) |
 | trace_compare | Compare frame-trace logs (frame_stats windows) side by side: FPS, frame-time percentiles, dips by cause, refresh pacing, dynamic resolution, countdown, loading stalls … | [trace_compare.py](trace_compare.py) | [CAR_REFLECTIONS](../docs/CAR_REFLECTIONS.md) |

@@ -125,6 +125,10 @@ Compiler warnings: a build step whose log holds a warning from crates/ fails and
 one (tools\crate_warnings.ps1). It only reads the log, so it costs no build time. Steps covered by
 a cached pass or skipped print nothing; the summary calls them unchecked.
 
+Programs that do not start: a step that fails only because Windows could not start a process
+(0xC0000142, too many processes in the session) says so in its status instead of looking like a
+build error (tools\start_failures.ps1). It still fails; run the gate again.
+
 Linux Clippy (F1461): the GitHub CI's Linux job runs `cargo clippy --release --workspace
 --all-targets -- -D warnings` on ubuntu-24.04. Desktop Clippy on Windows compiles away
 `cfg(windows)` code, so an item that only Windows code uses (row 198's DX12_LOSS static) is dead
@@ -216,6 +220,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'build_lock.ps1')
 . (Join-Path $PSScriptRoot 'crate_warnings.ps1')
 . (Join-Path $PSScriptRoot 'build_order.ps1')
+. (Join-Path $PSScriptRoot 'start_failures.ps1')
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH" }
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 Set-Location -LiteralPath $repo
@@ -1041,6 +1046,8 @@ foreach ($s in $steps) {
         $failedAny = $true
         Write-Host "prepush: $($s.Name) FAILED (exit $code); last lines of $log"
         if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 30 | ForEach-Object { Write-Host "    $_" } }
+        $noStart = Get-StartFailure $code $log
+        if ($noStart) { $status += " ($noStart)" }
     }
     if ($s.Kind -eq 'cargo' -and (Test-Path -LiteralPath $log)) {
         $summary = @(Get-Content -LiteralPath $log | Where-Object { $_ -match '^test result:' })
