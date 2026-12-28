@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2026](log/F2026.md) | 2026-12-28 | Row 785: no pipeline compiles after the warm-up |
 | [F2025](log/F2025.md) | 2026-12-29 | The race intro has the original's own picture effect |
 | [F2024](log/F2024.md) | 2026-12-29 | The career pages of the loading screen wear their own light and camera |
 | [F2023](log/F2023.md) | 2026-12-28 | The loading screen wears the original's light and picture |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1969](log/F1969.md) | 2026-12-27 | Playable version of 27 December, 209c429ef |
 | [F1968](log/F1968.md) | 2026-12-27 | The water fades into the haze and mirrors the bright sky, as in the original |
 | [F1967](log/F1967.md) | 2026-12-27 | Cars lean as little as in the original |
-| [F1966](log/F1966.md) | 2026-12-27 | San Francisco recordings hold four car models: rows 658 and 827 corrected |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

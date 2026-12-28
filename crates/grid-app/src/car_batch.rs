@@ -303,6 +303,8 @@ struct CarBatches {
     /// fail (0 pose, 1 hidden, 2 layers, 3 shadowless, 4 ranged, 5 material,
     /// 6 mesh, 7 no anchor pose).
     why: Vec<[usize; 8]>,
+    /// Row 785: pipeline keys already registered as warm-up specimens.
+    warm_seen: HashSet<String>,
     /// Cars with a [`ShadowBody`].
     shadow_cars: HashSet<usize>,
     /// Car-frames per level shown, level changes and time in [`refresh`],
@@ -397,6 +399,7 @@ fn refresh(
     time: Option<Res<Time>>,
     stream: Option<Res<crate::mesh_stream::MeshStream>>,
     demoted: Option<ResMut<Demoted>>,
+    specimens: Option<ResMut<crate::pipeline_warmup::WarmSpecimens>>,
 ) {
     let state = &mut *state;
     // A view that hides some of the player car draws its parts on their own
@@ -413,6 +416,7 @@ fn refresh(
     // New parts take their place from the next frame (their marker is
     // inserted by command).
     let known = state.extras.len();
+    let groups_before = state.groups.len();
     let stop = register(
         &mut commands,
         &added,
@@ -427,6 +431,9 @@ fn refresh(
     // A part drawn on its own fades with its car's level.
     for &(_, _, entity) in state.extras.get(known..).unwrap_or_default() {
         commands.entity(entity).try_insert(crate::pipeline_warmup::Fades);
+    }
+    if let Some(mut specimens) = specimens.filter(|s| s.open()) {
+        warm_specimens(state, groups_before, known, &added, &meshes, &mut specimens);
     }
     if stop || state.groups.is_empty() {
         return;
@@ -911,6 +918,56 @@ fn trace_path(
         );
     }
     println!("{line}");
+}
+
+/// Row 785: one warm-up specimen per pipeline-relevant kind of part, so the
+/// pipelines a part needs when it is drawn on its own compile under the cover.
+/// A batched member is drawn through its batch during the warm-up; when it
+/// later leaves the batch (`restore`) it needs its own plain and dithered
+/// pipelines, which otherwise compiled mid-race (Milan, Le Mans 24 by night).
+/// Parts drawn on their own keep their render layers (the reflection views)
+/// and shadow flag; a part waiting on the hidden layer is drawn without it.
+/// Each specimen fades (`Fades`), so the warm-up draws it plain and with a
+/// step-0 fade range; the key is material, vertex layout, layers and shadow
+/// flag.
+fn warm_specimens(
+    state: &mut CarBatches,
+    groups_before: usize,
+    extras_before: usize,
+    added: &Query<Candidate, NewPart>,
+    meshes: &Assets<Mesh>,
+    specimens: &mut crate::pipeline_warmup::WarmSpecimens,
+) {
+    let mut add = |seen: &mut HashSet<String>, mesh: &Handle<Mesh>, material: &Handle<StandardMaterial>, layers: Option<RenderLayers>, no_shadow: bool| {
+        let layout = meshes.get(mesh).map(|m| {
+            m.attributes().map(|(a, v)| format!("{:?}:{:?}", a.id, VertexFormat::from(v))).collect::<Vec<_>>().join(",")
+        });
+        let Some(layout) = layout else { return };
+        let key = format!("{:?}|{layout}|{layers:?}|{no_shadow}", material.id());
+        if !seen.insert(key) {
+            return;
+        }
+        let bundle = (Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), crate::pipeline_warmup::Fades);
+        match (layers, no_shadow) {
+            (Some(l), true) => specimens.add_bundle((bundle, l, NotShadowCaster)),
+            (Some(l), false) => specimens.add_bundle((bundle, l)),
+            (None, true) => specimens.add_bundle((bundle, NotShadowCaster)),
+            (None, false) => specimens.add_bundle(bundle),
+        };
+    };
+    for group in state.groups.get(groups_before..).unwrap_or_default() {
+        if let Some(member) = group.members.first() {
+            add(&mut state.warm_seen, &member.mesh, &group.material, None, group.shadow_body);
+        }
+    }
+    for &(car, _, entity) in state.extras.get(extras_before..).unwrap_or_default() {
+        if let Ok((_, mesh, material, opponent, _, _, _, special, _)) = added.get(entity) {
+            let (layers, shadowless, ..) = special;
+            let no_shadow = shadowless || (opponent.is_some() && state.shadow_cars.contains(&car));
+            // A level's part waits on the hidden layer; it is drawn without it.
+            add(&mut state.warm_seen, &mesh.0, &material.0, layers.filter(|l| !hidden(Some(l))).cloned(), no_shadow);
+        }
+    }
 }
 
 /// New car parts that can share a mesh: no wheel or caliper (they turn on the car), an

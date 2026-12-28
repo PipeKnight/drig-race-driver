@@ -590,9 +590,13 @@ fn step(
                                 ));
                             }
                         }
-                        // A hidden opponent level keeps its reflection child on
-                        // layer 30 even when the cover forces visibility. Draw a
-                        // detached copy on the viewer layer for each pairing.
+                    }
+                    // A hidden opponent level keeps its reflection child on
+                    // layer 30 even when the cover forces visibility. Draw a
+                    // detached copy on the viewer layer for each pairing
+                    // (every backend: row 785 found these compiling mid-race
+                    // on Vulkan, Donington and Le Mans 24 by night).
+                    {
                         let mut seen = std::collections::HashSet::new();
                         for (mesh, overlay, tag, parent, layers) in &overlays {
                             if crate::car_batch::hidden(Some(layers))
@@ -1216,7 +1220,8 @@ mod tests {
             }
         }
         assert!(app.world().resource::<Warmup>().ready());
-        assert_eq!(copies, usize::from(cfg!(target_os = "macos")));
+        // One detached copy for the shared pairing, on every backend (row 785).
+        assert_eq!(copies, 1);
     }
 
     #[test]
