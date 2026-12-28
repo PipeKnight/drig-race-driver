@@ -183,6 +183,24 @@ pub(crate) fn spawn_as(
     })
 }
 
+/// 9D9F80's counterweighted boot: the mass centre of a part on the car goes to
+/// `at` (car axes), its box stays in place, and its turn is damped by half as
+/// much (0.1). The inertia is the box's own, about the new mass centre.
+pub(crate) fn balance(spawn: &mut Spawn, car: &CarMotion, at: V3) -> Result<(), Error> {
+    let moved: V3 = std::array::from_fn(|k| at[k] - spawn.local[k]);
+    let pose = rows(&car.pose);
+    let step: V3 = std::array::from_fn(|c| (0..3).map(|k| moved[k] * pose[k][c]).sum());
+    let w = car.angular;
+    for (k, s) in step.iter().enumerate() {
+        spawn.spec.pose[3][k] += s;
+        let (a, b) = ((k + 1) % 3, (k + 2) % 3);
+        spawn.linear[k] += w[a] * step[b] - w[b] * step[a];
+    }
+    spawn.spec.balance(moved.map(|v| -v))?;
+    spawn.local = at;
+    Ok(())
+}
+
 /// AUTHORED lying rule (owner's reports of 23 October 2026, F563): the
 /// original's box can come to rest on any face, edge or end, but a body
 /// panel is a thin shell that does not stand. While a panel's body touches

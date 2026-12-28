@@ -47,6 +47,10 @@ const LID_LIFT: f32 = 9.81 / (17. * 17.);
 const LID_OPEN: f32 = 0.25;
 const LID_HELD: f32 = 4. * 9.81;
 
+/// Where the mass centre of a counterweighted boot lies between its node (the
+/// hinge) and the middle of its bounds (9D9F80, CAF88C and CAFE60).
+const COUNTERWEIGHT: f32 = 0.05;
+
 /// Whether the free edge of the lid `part` faces the wind: its middle lies
 /// ahead of its hinge (+Z is the car's front). A bonnet hinged at the front
 /// is pressed shut instead.
@@ -122,6 +126,8 @@ pub struct Hinge {
     /// The joint breaks above this much of the car's mass (9AA960: 0.1 for a
     /// front door with an upright hinge, else never).
     pub breaks: Option<f32>,
+    /// The part balances close to its hinge ([`COUNTERWEIGHT`]).
+    pub counterweight: bool,
 }
 
 const X: V3 = [1., 0., 0.];
@@ -139,6 +145,7 @@ pub fn hinge(part: &str, nodes: &PanelNodes, config: &Config, left: bool) -> Opt
         follow,
         light: true,
         breaks: None,
+        counterweight: false,
     };
     let heavy = |axis, turn, low, high, follow| Hinge {
         light: false,
@@ -151,7 +158,10 @@ pub fn hinge(part: &str, nodes: &PanelNodes, config: &Config, left: bool) -> Opt
             let (low, high) = if (lo[2] + hi[2]) * 0.5 <= 0. { (-0.5, 0.) } else { (0., 0.5) };
             light(Z, 0., low, high, Follow::Rest)
         }
-        "boot" => heavy(Z, 0., -config.boot_max_angle.to_radians(), 0., Follow::Dents),
+        "boot" => Hinge {
+            counterweight: config.boot_counterweighted,
+            ..heavy(Z, 0., -config.boot_max_angle.to_radians(), 0., Follow::Dents)
+        },
         "door_fl" | "door_fr" => {
             let side = usize::from(part == "door_fr");
             let d = nodes.door_axes[side];
@@ -296,6 +306,11 @@ pub fn hang(
         let r = (hi[0] - lo[0]) * 0.5;
         let sphere = r * r * spawn.spec.mass * 0.4;
         spawn.spec.inertia = spawn.spec.inertia.map(|i| (sphere - i) * 0.8 + i);
+    }
+    if hinge.counterweight {
+        let middle = std::array::from_fn(|k| (lo[k] + hi[k]) * 0.5 * COUNTERWEIGHT);
+        let balance = grid_formats::scene::transform_point(&node.matrix, middle);
+        loose_panel::balance(&mut spawn, car, std::array::from_fn(|k| balance[k] + car.offset[k]))?;
     }
     // W: the part node in the world.
     let mut at_car = loose_panel::rows(&node.matrix);

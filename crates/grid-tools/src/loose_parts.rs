@@ -110,6 +110,8 @@ pub struct Config {
     pub canopies: [f32; 5],
     /// Boot hinge limit in degrees after the loader's clamp to 5.
     pub boot_max_angle: f32,
+    /// `m_boot_is_counterweighted` (+1C31), set for every car of the game.
+    pub boot_counterweighted: bool,
     pub exhaust: Rule,
     pub exhaust_swing_multiple: f32,
     pub front_doors: Option<f32>,
@@ -255,6 +257,7 @@ impl Config {
                 if part.starts_with("canopy_f") { level.max(3.) } else { level }
             }),
             boot_max_angle: parts("m_boot_max_angle").min(5.),
+            boot_counterweighted: flag("m_boot_is_counterweighted"),
             exhaust: rule(
                 "m_exhaust_swings",
                 "m_exhaust_swing_level",
@@ -1010,6 +1013,7 @@ mod tests {
             canopy_swing: [9999.; 2],
             canopies: [36.; 5],
             boot_max_angle: 5.,
+            boot_counterweighted: true,
             exhaust: Rule::default(),
             exhaust_swing_multiple: 1.,
             front_doors: Some(5.),
@@ -1229,6 +1233,7 @@ mod tests {
             canopy_swing: [9999.; 2],
             canopies: [36.; 5],
             boot_max_angle: 5.,
+            boot_counterweighted: true,
             exhaust: Rule {
                 swing: Some(5.),
                 detach: Some(6.),

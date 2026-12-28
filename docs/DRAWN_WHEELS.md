@@ -37,7 +37,7 @@ The physics moves a wheel along its suspension axis. The scene update 0x9FA6E0 p
 
 **The replay's steps [V].** The original's replay stores the travel in steps of about 0.9 cm (`-1 m + k * (limit + 1 m) / 127`), so a replay picture fixes its travel only to that step.
 
-**What made our wheels look deep [V].** With travel, light and grading equal, wheel and arch look alike in both programs. Two other things differed: the motion blur smeared the rim's ring ([WHEEL_BLUR](WHEEL_BLUR.md)), and in bends the body leaned two to three times too far ([WORLD_BODY_ADVANCE](WORLD_BODY_ADVANCE.md) "A car body ends on the suspension's pose"). Both are corrected. In pictures lined up on the bodywork the 911's rear wheel stands about 1.3 cm lower than the original's at equal travel (row 890). Test pictures need `--graphics enhanced --grade track`, or they are darker than the game.
+**What made our wheels look deep [V].** With travel, light and grading equal, wheel and arch look alike in both programs. Two other things differed: the motion blur smeared the rim's ring ([WHEEL_BLUR](WHEEL_BLUR.md)), and in bends the body leaned two to three times too far ([WORLD_BODY_ADVANCE](WORLD_BODY_ADVANCE.md) "A car body ends on the suspension's pose"). Both are corrected. In pictures lined up on the bodywork the 911's rear wheel stands where the original's does, to 0.2 cm (F1978, row 890). A first comparison found it about a centimetre lower, because the test camera was measured from the body's origin and the original's from the model's origin, 0.25 m lower. Test pictures need `--graphics enhanced --grade track`, or they are darker than the game.
 
 ## Port
 

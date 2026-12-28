@@ -2086,6 +2086,7 @@ mod tests {
             canopy_swing: [9999.; 2],
             canopies: [36.; 5],
             boot_max_angle: 5.,
+            boot_counterweighted: true,
             exhaust: Rule {
                 swing: Some(5.),
                 detach: Some(6.),
