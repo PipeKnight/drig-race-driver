@@ -20,7 +20,7 @@ Speech is paraphrased; no original text, sound or picture is stored in this repo
 | 4 | A prize for each of the ten head-to-heads: the rival's car, or money (4.1) | complete as data | no | reading the table; an extras option, since it changes the career's balance | win the champion's car | row 831 |
 | 5 | Two garage lines about the player's earlier off-road racing, and a sponsor that comes with it (5.2) | speech complete; the rule is missing | link to a DiRT save | an own condition and a sponsor offer | an extra sponsor at the start of a career | row 832 |
 | 6 | Race music "Key Events Only" (6.2) | usable with work: texts and all three modes in the exe; the menu entry and the signal for a key event are missing | perhaps | race music itself, which the owner put last (queue Q15); then a setting and a list of key events | music only in finals and head-to-heads | row 833 |
-| 7 | Ferrari F430 GT2 and Ferrari 550 GT1 (3.2) | sounds, set-up, statistics and livery rows complete; no models | no | a model, an interior and tuning by somebody else | two GT cars with their own original sound | row 834 |
+| 7 | **Playable with the Prestige Pack (F1955).** Ferrari F430 GT2 and Ferrari 550 GT1 (3.2) | sounds, set-up, statistics and livery rows complete; no models | no | a model, an interior and tuning by somebody else | two GT cars with their own original sound | row 834 |
 | 8 | Slow-motion replay of the final crash (6.3) | usable with work: two states, no way to reach them | no | a link from the wreck menu | the crash in slow motion with its own picture effect | row 835 |
 | 9 | Regional points systems (4.2) | complete as data | no | an extras option | Rookie to class A events score differently, as real series do | row 836 |
 | 10 | Teams, drivers and sponsors that never appear (4.3) | complete as data; pictures partly | no | the wider driver roster of the extras mode | bigger and more varied fields | row 837 |
@@ -66,7 +66,7 @@ Limits:
 |---|---|---|
 | The Porsche 911 GT3 is reachable only by contract | **Confirmed for the career, wrong for Race Day** | `vehicle` 21 has `purchasable` 0 and price 0; driver offers 15, 19, 96 and 97 lend it. Race Day offers it in the Le Mans Series and Le Mans 24 Hours |
 | Unused speech offers extra sponsors for earlier off-road racing | **Confirmed** | `00_garage/dirtsave_check` and `dirtsave_sponsor`, in all five languages; no XML and no exe string names them (5.2) |
-| Unused speech about Ferrari | **Not decidable yet** | No garage line mentions it. The candidates are 17 unused lines about a "key team driver" with radio sound, which only a listener can judge (5.1). The two cut Ferraris make it plausible [I] |
+| Unused speech about Ferrari | **Not decidable yet** | No garage line mentions it. The candidates are 17 unused lines about a "key team driver" with radio sound, which only a listener can judge (5.1). The two cut Ferraris make it plausible [I]. The speech tables of the March 2008 preview name no Ferrari line either (section 9) |
 | Unused speech about a "Scooteria" team | **Not decidable yet** | Same lines. The database has two such teams: `Scuderia_Ecosse`, shown as "Scuderia Lombardo", and `Scuderia_Nardo`, shown as "Scuderia Aguirre" |
 | Damage is a pre-race choice with a reputation bonus | **Partly confirmed** | The option's help text promises extra reputation. The value is loaded and never read, so nothing is paid (6.6) |
 | Separate switches for race and menu music | **Partly confirmed** | Texts "Race Music": Off, On, Key Events Only, and a registered code class; no screen uses them (6.2). For the menu there is only a volume slider; no text for a separate switch exists |
@@ -95,7 +95,7 @@ Limits:
 - [O] What exists for both: engine and mechanical sound banks (`audio/eng_430`, `mec_430`, `eng_550`, `mec_550`), `engine.ini` and `gear.ini`, a `carsetup.bin` entry, AI braking statistics, an interior row and four livery rows each. Eight texts without a user name the liveries after real teams of 2006, among them Scuderia Ecosse and Larbre.
 - [O] What is missing: the folders `cars/430` and `cars/550`, interiors, thumbnails and the tuning files.
 - [O] No event, offer, opponent or Race Day row uses them. Only `network_team_vehicle_livery` does, a table that the exe does not name.
-- [I] The Ferrari F430 GT2 and 550 Maranello GT1, removed late because of the licence.
+- [O] The Ferrari F430 GT2 and 550 Maranello GT1: a preview build of March 2008 still names them (section 9). [I] Removed late because of the licence.
 - [O] The Prestige Pack later sold both cars, as "F430 GTC" and "575 GTC". Its rows have new ids, but use the interior rows 26 and 31 of the base game, and it relies on the sounds that the base game holds. So nothing has to be made: the pack's folders complete these cars.
 
 ### 3.3 Tracks
@@ -256,7 +256,21 @@ Of 4,872 texts, 1,022 have no user; 67 of 833 front end states are never reached
 | Prices and tints of liveries, fixed team mates | Columns without a rule; the finished game has a better one |
 | Extra `track.jpk` files | Older versions of data that the routes hold |
 
-## 9. Open questions
+## 9. The preview build of 7 March 2008
+
+Every line of this section comes from the Xbox 360 preview disc that the owner supplied. It was read statically and nothing of it is in the repository (policy: F901). Log: F2004.
+
+- [O] The disc is a trimmed preview. Its database (74 tables; the final game has 78) and six language files are complete. Models exist for six tracks only (Jarama, Milan, Shibuya, Yokohama, San Francisco, Washington) and for 19 cars.
+- [O] **The Ferraris are confirmed (3.2).** `vehicle` 23 and 28 are still called `430` and `550`, their manufacturer `ferrari`, and the texts say F430 GT and 550 GTS Maranello. Both have two rows in `free_race_restrictions`, the table of Race Day's fields; the final game has none. Their interiors and Race Day pictures are on the disc, their bodies are not.
+- [O] Race Day has a discipline `endurance`. The final game has Le Mans, the Le Mans series and the demolition derby instead.
+- [O] Six driver offers against 76. The 71 career events have the same names; prizes and reputation differ. Many invented teams and drivers have other names.
+- [O] **The speech tables ask for lines that the final game never plays (5.1):** the lost wheel, broken headlights at Le Mans, light tyre wear, the drift flag and its zone, the car on its roof, eliminated in the derby, the 24 hours completed, and more barrier hits and wrecks by name. So these lines have original conditions. `ddEliminated` still names the right folder, and the barrier lines carry the same number as their message.
+- [O] The two lines about the off-road past (5.2) are not in the preview's tables either.
+- [O] Rain (7.1): the same settings file of December 2006, with everything off. No rain model was found.
+- [O] No V8 car, no Bathurst, no "Scooteria" and no text that offers damage as a choice before a race.
+- Not read: the archive's index and the executable, which are encrypted and stay closed. So the files have no names, and unused code was not looked for. About 4 % of the archive is of unknown type, and the speech recordings were not found.
+
+## 10. Open questions
 
 - What the 17 "key team driver" lines say: a listener has to judge the Ferrari and "Scooteria" claims.
 - Which race-music mode the finished game runs in. The stored default is 1, which would be silent (MUSIC_RESEARCH.md), but recordings of the original have music in the race ([F1737](../log/F1737.md)).

@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2004](log/F2004.md) | 2026-12-28 | The preview build of March 2008 compared with the final game |
 | [F2003](log/F2003.md) | 2026-12-28 | The minimap's brake light works for the V8 cars |
 | [F2002](log/F2002.md) | 2026-12-28 | Dev server dashboard lists other queues of the same machine |
 | [F2001](log/F2001.md) | 2026-12-28 | The owner takes the original's two contact rules for rivals; the mass set of each kind of event |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1947](log/F1947.md) | 2026-12-27 | A roadside object's level of detail is worked out again only after the camera has moved far enough to change it |
 | [F1946](log/F1946.md) | 2026-12-27 | People stand in the light of lamps and headlights at night |
 | [F1945](log/F1945.md) | 2026-12-27 | Playable versions of 27 December, 6c7b2f479 and bb0f3b1a4 |
-| [F1944](log/F1944.md) | 2026-12-27 | Rivals held at a limit jump when it widens |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
