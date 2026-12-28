@@ -732,16 +732,6 @@ fn preview_keys(keys: Res<ButtonInput<KeyCode>>, mut garage: ResMut<GarageCamera
     }
 }
 
-/// The vertical view the original draws a front-end camera with (0x48F080):
-/// 0.954 of the authored one and, on screens wider than 14:9, no wider than
-/// 14:9 shows, up to 2:1. Its safe-area factor 0.9 / (1 - 0.1) is one.
-fn screen_fov(authored: f32, aspect: f32) -> f32 {
-    const NARROWING: f32 = 0.954;
-    const WIDEST: f32 = 14. / 9.;
-    let scale = NARROWING * (WIDEST / aspect.min(2.)).min(1.);
-    2. * ((authored * 0.5).tan() * scale).atan()
-}
-
 fn update_camera(
     mut commands: Commands,
     time: Res<Time>,
@@ -760,7 +750,7 @@ fn update_camera(
     for (camera, mut transform, mut projection) in &mut viewer {
         *transform = pose.transform();
         if let Projection::Perspective(lens) = &mut *projection {
-            lens.fov = screen_fov(pose.fov, lens.aspect_ratio);
+            lens.fov = crate::camera::front_end_fov(pose.fov, lens.aspect_ratio);
         }
         if let Ok(mut colour) = overlays.single_mut() {
             colour.0 = Color::srgba(0., 0., 0., alpha);
@@ -778,16 +768,6 @@ fn update_camera(
 mod tests {
     use super::*;
     use std::{path::PathBuf, time::Duration};
-
-    #[test]
-    fn wide_screens_keep_the_horizontal_view_of_14_to_9() {
-        let size = |aspect| (30f32.to_radians()).tan() / (screen_fov(60f32.to_radians(), aspect) * 0.5).tan();
-        // Read off the original at 1280x1024 and 2560x1440: about 1.05 and 1.2.
-        assert!((size(5. / 4.) - 1.0482).abs() < 1e-3);
-        assert!((size(16. / 9.) - 1.1980).abs() < 1e-3);
-        assert_eq!(size(14. / 9.), size(1.));
-        assert_eq!(size(2.), size(21. / 9.));
-    }
 
     #[test]
     fn the_travel_blur_fades_from_where_it_stood() {
@@ -959,7 +939,7 @@ mod tests {
             else {
                 panic!("perspective")
             };
-            assert!((lens.fov - screen_fov(pose.fov, lens.aspect_ratio)).abs() < 0.0001);
+            assert!((lens.fov - crate::camera::front_end_fov(pose.fov, lens.aspect_ratio)).abs() < 0.0001);
         };
         check(&app, main);
         press(&mut app, KeyCode::Digit2);

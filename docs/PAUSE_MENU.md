@@ -212,7 +212,8 @@ The heading and the entries are the original's own art (`metal_letters.rs`), on 
   0x4DCFA0 chooses the cube by a mode: 0 the front end's stored one, 1 the garage's, 2 the live map
   the cars use (+0x138, as 0x602FE0 binds it), 3 the track's fixed one (`static_env_map`). The pause
   world sends mode 3 (0x58ADF0, 0x58B0C0). The port takes the same map
-  (`car_reflections::SceneryEnvironment`). The pause
+  (`car_reflections::SceneryEnvironment`), divided by its peak where that passes 1, as the original's
+  texels are. The pause
   world stands in the race's world before the race camera, turned with it (`MovePauseWorldToCamera`,
   0x583E10, 0x4DCDF0), and the letters' normals carry that turn, so the heading mirrors what the race
   camera looks at [D]. The port turns the reflected ray the same way (`fe3d.wgsl` `turned`). [M] With it the

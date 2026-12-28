@@ -139,7 +139,8 @@ pub struct Directional {
     pub bearing: f32,
     pub diff_scale: f32,
     pub spec_scale: f32,
-    /// Camera-relative direction (0x4CFE40 with the camera node).
+    /// Turned by the library's node (0x4CFE40): the camera, or the one a
+    /// `material` cue names.
     pub locked: bool,
 }
 
@@ -222,8 +223,8 @@ impl Lights {
         ParamSet::read(xml, group, zone).map(|p| Lights::from_params(&p))
     }
 
-    /// The shader's global constants (0x4DFC00). `camera` is the viewing
-    /// camera's world matrix (for locked lights), `sun` the race's sun
+    /// The shader's global constants (0x4DFC00). `camera` is the
+    /// world matrix of the library's node (for locked lights), `sun` the race's sun
     /// (bearing, elevation) in turns, for an unlocked third light, `pulse`
     /// the glow phase's triangle value ([`Pulse::value`]).
     pub fn constants(&self, camera: Option<&Mat4>, sun: Option<[f32; 2]>, pulse: f32) -> Constants {
@@ -264,8 +265,8 @@ impl Lights {
 }
 
 /// A light direction from its bearing and elevation in turns (0x4CFE40):
-/// `(sin 2πa cos πb, sin πb, cos 2πa cos πb)`, through the camera's world
-/// matrix when the light is camera-locked.
+/// `(sin 2πa cos πb, sin πb, cos 2πa cos πb)`, through the world matrix
+/// of the library's node when the light is locked to it.
 pub fn direction(bearing: f32, elevation: f32, camera: Option<&Mat4>) -> Vec3 {
     let (a, b) = (std::f32::consts::TAU * bearing, std::f32::consts::PI * elevation);
     let d = Vec3::new(a.sin() * b.cos(), b.sin(), a.cos() * b.cos());

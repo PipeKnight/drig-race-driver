@@ -856,7 +856,7 @@ pre-results scene, or on the grid) was not traced.
     `drift_gp_info`. The port shows none either;
   - the title `SINGLE RACE` / `DETROIT` / `DEMOLITION DERBY` (`drift_gp_info.round`, `track_name`,
     `track_type`) rising from the lower edge during the opening and gone when the approach starts.
-    The port does not draw it (row 613);
+    The port draws it too (row 613; FRONT_END_FLOW.md, "The title and the introduced car's panel");
   - a somewhat brighter opening: mean picture level about 138 of 255 against 108-122 later on
     Stadium Long, 122 against 107-124 on Stadium Short.
 - **Car placement traced (F1370) [D static].** StateDriftGPPreResults

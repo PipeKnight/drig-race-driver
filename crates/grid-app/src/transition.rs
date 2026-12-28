@@ -246,6 +246,7 @@ const VIEW_CENTRE_Y: f32 = 307.908;
 const VIEW_HALF_HEIGHT: f32 = 475.861;
 /// `border_off` plays to this frame; `border_on` to 0 (0.3 s each).
 const BARS_OFF: f32 = 0.6667;
+const BARS_OVER_SCENE: f32 = 0.3333;
 /// The bars' place, under the settings pages, the warm-up cover and the fade.
 pub(crate) const BARS_Z: i32 = i32::MAX - 3;
 pub(crate) const BORDER_SECONDS: f32 = 0.3;
@@ -324,6 +325,13 @@ pub struct Borders {
 impl Borders {
     pub(crate) fn on() -> Self {
         Self { from: 0., to: 0., elapsed: BORDER_SECONDS }
+    }
+
+    /// The slimmer bars over a scene on the track, where the overlay rests
+    /// after its `transition_off` event [D the event's frame; M both recorded
+    /// race intros at 1280x1024: 10.7 and 11.3 per cent of the height].
+    pub(crate) fn over_scene() -> Self {
+        Self { from: BARS_OVER_SCENE, to: BARS_OVER_SCENE, elapsed: BORDER_SECONDS }
     }
 
     pub fn frame(&self) -> f32 {

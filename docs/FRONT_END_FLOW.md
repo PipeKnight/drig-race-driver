@@ -211,7 +211,7 @@ position), `zone_03`, `zone_04`, `tree_cam`. Anchors for the FE panels that appe
   - 0x47C7F0 orbits the camera position about its target by these two angles in radians: the
     first about the camera's side axis (row 0 of the frame from 0x47C2E0, side = up × (eye −
     target), rolled by the camera's roll), the second about its up axis (row 1). Another path
-    (0x47D100, flag byte +0x190) is off by default. Order and signs [E, F820: 0x47C7F0 run in
+    (0x47D100, flag byte +0x190) is off by default and used by the race intros (below). Order and signs [E, F820: 0x47C7F0 run in
     Unicorn 2.1.4 on a camera object with up +Y and roll 0, three mixed angle pairs]: the
     result is the second angle about the camera's up axis, then the first about its original
     side axis; a positive first angle lowers an eye in front of a level target, a positive second
@@ -224,6 +224,18 @@ position), `zone_03`, `zone_04`, `tree_cam`. Anchors for the FE panels that appe
     the dampen share kept at 0 (no setter found on this path [I]), and the orbit with world up,
     yaw then pitch (as emulated, above). With the `loading` values (0.1, 0.1, rate 0.066) the
     camera turns up to about 0.1 rad about its target.
+  - **Race intros (static analysis) [D].** Message `0xDAADD4` (receiver 0x47F020) sets which
+    paths run: +0x191 the orbit, +0x190 the turn, +0x192 the turn's length. StateRaceIntro
+    (0x59DDFD) and StateRaceIntroDrift (0x5A2225, the staged intros and results) send 0, 1, 1;
+    their exits (0x58BCF4, 0x598375) send 1, 0, 0. The turn 0x47D100 computes the same rotation R
+    as the orbit and moves the target to target − k·R(eye − target), k = 100 with +0x192: the eye
+    stays and the whole view turns. With `in_game_cameras` (0.07 rad, rate 0.45) the picture sways
+    by a few degrees within seconds. The `noisedampen` cue (0x471E00) sets the dampen share: 0.5 in
+    the staged clips (0.375 of the angles is left), none in `intro_reveal`; `revert_damping`
+    clears it. In the chain of 0x4AF060 the noise follows the height lock and the look and
+    precedes the spring and the zoom.
+  - Port: `Reveal::swayed` turns every intro and staged results view with `camera_noise::turn`,
+    from a start index drawn anew for each race.
 - **Stick spring (F820, static analysis; orbit emulated).** The `<spring_tweaks>` of the same
   `<camera_tweaks>` block tune a spring component (constructor 0x47E770, vtable 0xCB9B9C) that
   holds a four-lane spring object (constructor 0x47B250, reader 0x47B570) [D]:
@@ -495,7 +507,10 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   calls it only when the route has no `glyph_root` override (`0x57DC20`).
   It finds occupied grid records through slot IDs (`0x9117F0`), including
   front cars 0/1 and the rear pair. With marker corners A/B/C, the origin is
-  `(B1 + A0)/2` and the rear aim is `(B1 − A1 + C1 + C_last)/2`. From the
+  `(B1 + A0)/2` and the rear aim is `(B − A + C + C_last)/2` with A, B, C of
+  the last car but one (`count − 2`): the middle of the last row. Where that
+  car or the last is missing, cars 1 and 0 stand in. (F1063 read A, B, C as
+  car 1's, which turned the scene by 2 to 9 degrees.) From the
   normalized direction `forward` and `right = forward × world_up`, it moves
   `scene_backwards_offset` along `−forward` and `scene_sideways_offset` along
   `right` (authored −40 cm). An upward ground ray at that X/Z sets the
@@ -530,8 +545,11 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   uses the selected slot parity and the route's `inverted_grid` flag to
   choose the side. `0x58D220` dispatches the `center_left`/`center_right`
   family in the `prerace_camera_root` animation (`Anim!179`); these events
-  drive camera roll and the target's local translation independently of the
-  dolly. See F1066.
+  move the target's local translation independently of the dolly (F1066). They
+  also turn the camera node by 0.1746 rad (10 degrees) to either side, and that
+  turn is never seen: `0x47F170` copies the eye and the target as points
+  and reads the up axis from the camera node's parent (`[node+0x18]`,
+  0x47F21E, into `0x47BAA0`). The recorded picture is level as well.
 - [D] `lock_camera_height` sends type `0xDAAE44`. `0x48F380` forwards it
   to `0x487A80`, which captures the eye and target's separate heights
   above the surface. While locked, `0x47E140` sets each point's Y from
@@ -650,9 +668,61 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   the look begins and hands over by the rules above. Every race's draw follows from the
   event's drawn field, so the car of the race before is known without saving it.
   `reveal/zoom.rs` narrows the view from `reveal_end` to the hand-over. [I] The car list
-  is taken to be in grid order (it matters for ties and records 0 and 13). The
-  introduced car's name panel (`C.pre_race_info_1`, `0x58C150`) is row
-  580.
+  is taken to be in grid order (it matters for ties and records 0 and 13).
+
+**The title and the introduced car's panel (rows 613 and 580)** [D static, V recorded 23 December 2026 on
+Detroit: an ordinary race and a derby].
+- **Everything stands in the scene from the first frame.** `0x59DC10` writes the panel of the introduced car
+  (`0x58C150`) and the title (`0x58CC00`) before it sends `intro_reveal`; `0x5A1BD0` calls `0x5A0CC0` for
+  the staged intros. No clip moves the letters: the derby's title "rises" because the camera does.
+- **Title nodes.** Three texts of `prerace_info_track` under the route's camera group:
+  `<glyph_root>.<track_info_glyph>.round`, `.track_name`, `.track_type` (route attributes in
+  `persistentdatacommon.xml`, defaults `straight` and `straight_info`); the staged intros use
+  `drift_gp.drift_gp_info`.
+- **Lines.** `track_name` is the place (`track.name_string_id`, not the layout). `track_type` is the
+  discipline of the career event, in Race Day of the chosen kind of race. The recorded `OPEN WHEEL` is the
+  first row of the `discipline` table, read without a career event [I]. The first line:
+
+  | Intro | Race | Text |
+  |---|---|---|
+  | grid | any | `race_intro_round`, `Round 0[ROUND]`, counted from 1 |
+  | staged | Race Day (mode 5) | `race_intro_single_race` |
+  | staged | Drift GP and both touges (`0x4D11B0`) | the round; the last two are `comp_tree_semifinal_title` and `comp_tree_final_title` (4 rounds for 16 entrants, 3 for 8, else 1, `0x672970`) |
+  | staged | test offer | `test_offer_test_intro_title` (the port plays no intro for these offers) |
+  | staged | derby | the round |
+  | staged | the rest | `cpodium_h2h_title` |
+
+- **Alignment changes nothing.** Both writers send `SetRelativePosition` (`0x489940`) to the shorter lines:
+  the grid intro to the left edge of the longest line, the staged one to the right edge. It moves the text
+  boxes, which already share both edges, so the lines stay centred on each other as recorded.
+- **Panel.** `pre_race_info_1.left` or `.right`: an even grid slot takes the right one, an odd slot the left,
+  swapped where the route has `inverted_grid`. The texts do not match the node names: `team` holds the first
+  name, `name` the surname, `car` the team, `grid` the place on the grid. The panel takes the axes of the
+  car's body, stands `info_glyph_height` (1.1725 m) above the ground under the slot and an eighth of the
+  slot's front edge to its side.
+- **Light.** A race's letters mirror the track's own environment map (reflection mode 3 of `0x4DCFA0`). In
+  zones with `d3_locked=false` (`race_intro`, `race_intro_shibuya`, `race_intro_drift`) the third light follows
+  the race's sun: `0x4DFC00` reads the track lighting's height (+0x278) and rotation (+0x27C), each divided by
+  360, and passes them to `0x4CFE40`. All three lights are turned by one node, not by the camera: the `glyph`
+  of the clip's `material` cue (0x4DCCE0 finds it with 0x480800 and links it at the library's +0x124 with
+  0x480BD0; `0x4CFE40` reads its world matrix with 0x472F80) [D]. The grid and staged clips name
+  `pre_race_info_1`, the introduced car's or first driver's panel, the derby's `drift_gp_info`. So a front
+  face keeps its light while the camera moves. The map's texels hold the light divided by its peak (kept in
+  alpha) where that passes 1; the cars and the water multiply it back, the letters' programs do not [D]. The
+  dirt and the scratches are scaled in centimetres and lie on each letter for itself: the vertex program
+  (`feig3d_genericGPD…vp_instanced`) takes the letter's own file coordinates times the lengths of its
+  instance's rows [D].
+- **Lens.** The last step of the chain 0x4AF060 is the front end's lens 0x48F080 (vtable 0xCB85A0): the
+  intro and the staged results show 0.954 of the authored view, and beyond 14:9 still less (0.835 at 16:9)
+  [D]. [M] On the recorded derby (1280x1024) the skyline is 1.05 times as large as the authored lens gives,
+  1 / 0.954 = 1.048. Port: `camera::front_end_scene`; a window narrower than 5:4 keeps the width of 5:4
+  [authored].
+- **Bars.** They rest at the middle key of their clip (frame 0.3333: 10.7 and 11.3 per cent of the height
+  at 5:4), where the overlay's event `transition_off` leaves them [D the event, M both recorded intros];
+  the garages show them at frame 0. Port: `transition::Borders::over_scene`.
+- **Port.** `race_start/letters.rs` on the shared lettering `scene_letters.rs`, which also draws the staged
+  drivers' panels and the staged results. [I] A driver's alias and the player's own name stand whole on the
+  surname's line, because the port keeps one name where the original's profile has two.
 
 - [V] `StateLoadingScreenSelect` (vtable 0xCD8DE0, GetType 0x5A3FE0). Its enter method 0x57BCC0
   chooses the link. `standings` (string 0xCD8E1C) is chosen only when the **previous loading phase**

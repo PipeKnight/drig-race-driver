@@ -817,6 +817,26 @@ pub struct Shot {
     pub near: Option<f32>,
 }
 
+/// The vertical view the original draws a front-end camera with (0x48F080, the
+/// last step of their chain 0x4AF060): 0.954 of the authored one and, on
+/// screens wider than 14:9, no wider than 14:9 shows, up to 2:1. Its safe-area
+/// factor 0.9 / (1 - 0.1) is one.
+pub(crate) fn front_end_fov(authored: f32, aspect: f32) -> f32 {
+    const NARROWING: f32 = 0.954;
+    const WIDEST: f32 = 14. / 9.;
+    let scale = NARROWING * (WIDEST / aspect.min(2.)).min(1.);
+    2. * ((authored * 0.5).tan() * scale).atan()
+}
+
+/// [`front_end_fov`] for the scenes on the track. A window narrower than 5:4,
+/// the original's narrowest, keeps the width that 5:4 shows [authored].
+pub(crate) fn front_end_scene(mut shot: Shot, aspect: f32) -> Shot {
+    if aspect > 0. {
+        shot.fov = fit_width(front_end_fov(shot.fov, aspect), aspect, 5. / 4.);
+    }
+    shot
+}
+
 /// Preserve the horizontal coverage of a composed shot on narrow
 /// viewports. Do not zoom the shot in when there is room on both sides.
 pub(crate) fn fit_width(vertical_fov: f32, aspect: f32, reference: f32) -> f32 {
@@ -2314,6 +2334,20 @@ fn save_on_exit(cameras: Res<Cameras>, mut exits: MessageReader<AppExit>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn front_end_scenes_are_framed_as_the_original_frames_them() {
+        let size = |aspect| (30f32.to_radians()).tan() / (front_end_fov(60f32.to_radians(), aspect) * 0.5).tan();
+        // Read off the original at 1280x1024 and 2560x1440: about 1.05 and 1.2.
+        assert!((size(5. / 4.) - 1.0482).abs() < 1e-3);
+        assert!((size(16. / 9.) - 1.1980).abs() < 1e-3);
+        assert_eq!(size(14. / 9.), size(1.));
+        assert_eq!(size(2.), size(21. / 9.));
+        let shot = Shot { eye: Vec3::ZERO, rotation: Quat::IDENTITY, fov: 1., near: None };
+        let width = |aspect: f32| (front_end_scene(shot, aspect).fov * 0.5).tan() * aspect;
+        assert!((width(9. / 16.) - width(5. / 4.)).abs() < 1e-5);
+        assert_eq!(front_end_scene(shot, 0.), shot);
+    }
 
     fn chase(position: Vec3, target: Vec3) -> Chase {
         Chase {

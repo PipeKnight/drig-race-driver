@@ -1,11 +1,13 @@
 //! The grid presentation before the route's start-light countdown.
 
+mod letters;
 mod reveal;
 pub(crate) mod drift_stage;
 pub(crate) use reveal::{rival_intro_cue, Grid, Intro, Reveal};
 
 use bevy::prelude::*;
 use grid_formats::{binxml, game_fs, osd, pssg, xml_document};
+use grid_tools::route::Route;
 use std::{collections::HashMap, error::Error, path::Path};
 
 fn attribute<'a>(node: &binxml::Element<'a>, name: &str) -> Option<&'a str> {
@@ -159,7 +161,7 @@ struct Source {
     scripted_intro: bool,
     staged_pair: bool,
     derby: bool,
-    intro_panels: Option<crate::post_race::drift_scene::panels::Design>,
+    letters: Option<letters::Design>,
 }
 
 impl Source {
@@ -200,23 +202,23 @@ impl Source {
         });
         // The derby intro shows no driver panels; its clip lights only the event
         // title [V, original recorded on both stadium routes].
-        let intro_panels = if scripted_intro && !derby && reveal.is_some() {
-            use crate::post_race::drift_scene::panels::Design;
+        let letters = reveal.as_ref().and_then(|reveal| {
             let design = || {
                 let state = states.elements.iter().find(|node| attribute(node, "id") == Some(intro_state))
                     .ok_or("staged intro state missing")?;
                 let setting = |key| seconds(attribute(state, key));
-                Design::load(&tree, &scene, setting("info_glyph_height")?, setting("info_glyph_sideways_offset")?)
+                let pair = (scripted_intro && !derby).then(|| {
+                    Ok::<_, Box<dyn Error>>(crate::post_race::drift_scene::panels::Stand {
+                        height: setting("info_glyph_height")?,
+                        sideways: setting("info_glyph_sideways_offset")?,
+                    })
+                }).transpose()?;
+                letters::Design::load(&tree, &scene, reveal, pair)
             };
-            match design() {
-                Ok(panels) => Some(panels),
-                Err(error) => { warn!("Staged intro panel design unavailable: {error}"); None }
-            }
-        } else {
-            None
-        };
+            design().inspect_err(|error| warn!("Race intro lettering unavailable: {error}")).ok()
+        });
         Ok(Self {
-            intro_panels,
+            letters,
             prepare: pre
                 .get("kf_wait")
                 .copied()
@@ -438,25 +440,22 @@ impl Presentation {
     }
 
     pub(crate) fn framed_reveal(&self, aspect: f32) -> Option<crate::camera::Shot> {
-        let mut shot = self.reveal_shot()?;
-        if self.stages_intro_actors() {
-            // The two world-space name panels can reach both edges at 16:9.
-            shot.fov = crate::camera::fit_width(shot.fov, aspect, 16. / 9.);
-        }
-        Some(shot)
+        Some(crate::camera::front_end_scene(self.reveal_shot()?, aspect))
     }
 
-    pub(crate) fn intro_panel_frame(&self) -> Option<(crate::camera::Shot, f32)> {
-        if !self.fades_after_intro() {
+    /// The time of the intro's lettering, which stands in the
+    /// scene from its first frame until the camera leaves the grid.
+    fn letters_frame(&self) -> Option<f32> {
+        let reveal = self.source.reveal.as_ref()?;
+        if !self.reveals() {
             return None;
         }
-        let reveal = self.source.reveal.as_ref()?;
-        let elapsed = match self.phase {
-            Phase::Reveal => self.elapsed,
-            Phase::Approach | Phase::FadeOut => reveal.duration + self.approach.scripted_time(),
-            _ => return None,
-        };
-        Some((self.reveal_shot()?, elapsed))
+        match self.phase {
+            Phase::Waiting | Phase::Prepare => Some(0.),
+            Phase::Reveal => Some(self.elapsed),
+            Phase::Approach | Phase::FadeOut => Some(reveal.duration + self.approach.seconds()),
+            _ => None,
+        }
     }
 
     pub(crate) fn reveal_shot(&self) -> Option<crate::camera::Shot> {
@@ -574,7 +573,10 @@ pub(crate) fn drift_results(
             pre_fade: time("pre_fade_timeout")?,
         },
         stingers,
-        panels: panels::Design::load(&tree, &scene, time("info_glyph_height")?, time("info_glyph_sideways_offset")?),
+        panels: panels::Design::load(&tree, &scene, panels::Stand {
+            height: time("info_glyph_height")?,
+            sideways: time("info_glyph_sideways_offset")?,
+        }),
     })
 }
 
@@ -593,27 +595,58 @@ pub(crate) fn install(
             .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate));
     }
     crate::transition::borders(app);
+    app.insert_resource(crate::transition::Borders::over_scene());
     Ok(())
 }
 
-pub(crate) fn install_intro_panels(
-    app: &mut App, root: &Path, profile: &crate::settings::Settings, driving: &crate::Driving,
+/// The intro's title and driver panels, once the field and its names are known.
+pub(crate) fn install_letters(
+    app: &mut App, root: &Path, route: &Route, profile: &crate::settings::Settings,
+    driving: &crate::Driving, career_result: Option<&Path>,
 ) -> Result<(), Box<dyn Error>> {
     let world = app.world_mut();
     let Some(mut presentation) = world.get_resource_mut::<Presentation>() else { return Ok(()) };
-    let Some(design) = presentation.source.intro_panels.take() else { return Ok(()) };
-    let zone = presentation.source.reveal.as_ref().and_then(Reveal::panel_lighting)
-        .ok_or("paired intro has no lighting cue")?.to_owned();
+    let Some(design) = presentation.source.letters.take() else { return Ok(()) };
+    let grid_intro = !presentation.source.scripted_intro;
+    let reveal = presentation.source.reveal.as_ref().ok_or("lettering without an intro")?;
+    let zone = reveal.lighting().ok_or("race intro has no lighting cue")?.to_owned();
+    let introduced = reveal.introduced.map(|shown| -> Result<_, Box<dyn Error>> {
+        let body = if shown.car == 0 { Some(&driving.runtime) } else {
+            driving.opponents.as_ref().and_then(|field| field.multi.cars.get(shown.car))
+        }.ok_or("the introduced car is missing")?;
+        let bytes = game_fs::read(root.join(route.file("grids.pssg")))?;
+        let slot = format!("slot_{:02}", shown.slot);
+        let marker = grid_formats::grid::read_slot(&pssg::read_tree(&bytes)?, slot.as_bytes(), route.subroute())?;
+        Ok((Mat4::from_cols_array(&body.pose()), marker.corners))
+    }).transpose()?;
     let world = app.world();
     let stage = world.get_resource::<drift_stage::Stage>()
-        .map(|pair| (&pair.markers, [pair.player_pose, pair.rival_pose]));
+        .map(|pair| (pair.markers.each_ref().map(|marker| marker.corners), [pair.player_pose, pair.rival_pose]));
     let touge = world.get_resource::<drift_stage::LoadedPair>()
-        .map(|pair| (&pair.markers, [pair.player_pose, pair.rival_pose]));
-    let Some((markers, poses)) = stage.or(touge) else { return Ok(()) };
-    let corners = markers.each_ref().map(|marker| marker.corners);
-    let roster = world.resource::<crate::post_race::DriverRoster>();
-    let drivers = roster.paired_drivers(world.resource::<crate::pause_menu::Labels>(), profile, touge.is_some());
-    design.install_intro(app, root, &zone, (driving.runtime.track(), corners, poses), drivers)
+        .map(|pair| (pair.markers.each_ref().map(|marker| marker.corners), [pair.player_pose, pair.rival_pose]));
+    let race = letters::Race {
+        grid_intro,
+        route,
+        event: career_result.and(profile.career_event).map(|event| {
+            let result = crate::career_screen::ResultPath::new(career_result.unwrap().to_owned(), None);
+            // A driver offer is one race.
+            (event, result.round().map_or(0, |(_, round)| round))
+        }),
+        discipline: profile.discipline.as_deref(),
+    };
+    // Taken out while the panels are added to the app, then put back.
+    let (Some(roster), Some(labels)) = (
+        app.world_mut().remove_resource::<crate::post_race::DriverRoster>(),
+        app.world_mut().remove_resource::<crate::pause_menu::Labels>(),
+    ) else {
+        return Err("race intro lettering needs the driver roster".into());
+    };
+    let installed = letters::install(design, app, root, &zone, &race, letters::Cast {
+        track: driving.runtime.track(), roster: &roster, labels: &labels, profile,
+        touge: touge.is_some(), pair: stage.or(touge), introduced,
+    });
+    app.insert_resource(roster).insert_resource(labels);
+    installed
 }
 
 type IntroScene<'w, 's> = (
@@ -650,7 +683,7 @@ fn advance(
             fade.fade_to_clear(Speed::Normal, "discipline_intro_restart");
         }
         presentation.reset(driving.segment);
-        *borders = crate::transition::Borders::on();
+        *borders = crate::transition::Borders::over_scene();
     }
     let before = presentation.phase;
     let head_cam = cameras.as_deref().is_some_and(crate::camera::Cameras::is_head_cam);
@@ -810,7 +843,7 @@ mod tests {
         // Pan enter 0x57A840 holds the field at S = 1 (throttle 0).
         assert_eq!(p.start_state(1), 1);
         p.advance(1.7, true, false, None);
-        let mut bars = crate::transition::Borders::on();
+        let mut bars = crate::transition::Borders::over_scene();
         p.release_bars(&mut bars);
         bars.advance(0.2); // a slow frame: the overlay clamps its step
         assert!(p.hud_hidden());
@@ -899,7 +932,7 @@ mod tests {
             let reveal = source.reveal.as_ref().expect("the derby reveal loads");
             assert_eq!(reveal.opening.name, "dd_intro_reveal");
             // No driver panels, as in the original.
-            assert!(source.intro_panels.is_none() && reveal.panel_lighting().is_none());
+            assert!(!source.letters.as_ref().unwrap().has_pair() && reveal.lighting() == Some("race_intro"));
             let duration = reveal.duration;
             let mut p = Presentation::new(source);
             assert_eq!(p.intro_cue(None), Some("DemoDerbyHighlight"));
@@ -932,6 +965,67 @@ mod tests {
             assert!(eyes[0].distance(*eyes.last().unwrap()) > 1., "{path}");
             p.advance(0.1, true, false, None);
             assert_eq!(p.phase, Phase::Handoff(2));
+        }
+    }
+
+    /// Rows 613 and 580: the opening camera of a grid intro sees the title, on
+    /// the generic camera group and on the tracks' own ones, and the introduced
+    /// car's panel stands beside it.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn every_kind_of_grid_intro_shows_its_title_and_the_introduced_driver() {
+        use crate::{post_race::drift_scene::panels::Stand, scene_letters::Field};
+        use grid_tools::{career::intro::Reason, track::Track};
+
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        // Path, inverted grid.
+        for (path, inverted) in [
+            ("usa/detroit/route_0", true),
+            ("japan/shibuya/route_1", false),
+            ("europe/spa_francorchamps/route_1", true),
+            ("europe/spa_francorchamps/route_3", false),
+            ("europe/milan/route_0", false),
+            ("europe/milan/route_3", false),
+            ("usa/san_fran/route_0", false),
+            ("usa/san_fran/route_4", false),
+        ] {
+            let route = Route::new(&format!("tracks/{path}")).unwrap();
+            let track = Track::read(&game_fs::read(root.join(route.file("track.jpk"))).unwrap()).unwrap();
+            let source = Source::load(&root, Some(Grid {
+                route: &route, track: &track, cars: 12, player_slot: 11,
+                introduces: Some((4, Reason::EventLeader)), intro: Intro::Grid,
+            })).unwrap();
+            let design = source.letters.as_ref().expect("the lettering loads");
+            let (title, anchor) = design.title();
+            let edges: Vec<_> = title.layouts().map(|(field, layout, bounds)| {
+                assert_eq!(layout.h_align, 2, "{path}: {field:?} is centred");
+                bounds[3] - bounds[0]
+            }).collect();
+            assert!(edges.iter().all(|width| (width - 370.).abs() < 0.1), "{path}: {edges:?}");
+            let lines = [Field::Round, Field::TrackName, Field::TrackType].map(|field| title.middle(anchor, field));
+            assert!(lines[0].y > lines[1].y && lines[1].y > lines[2].y, "{path}: {lines:?}");
+            assert!((lines[0] - lines[1]).with_y(0.).length() < 0.1, "{path}: {lines:?}");
+            let reveal = source.reveal.as_ref().unwrap();
+            let seen = (0..20).filter(|step| {
+                let shot = reveal.shot(reveal.duration * *step as f32 / 20.);
+                let local = shot.rotation.inverse() * (lines[1] - shot.eye);
+                let up = (shot.fov / 2.).tan();
+                local.z < -0.5 && local.y.abs() < -local.z * up && local.x.abs() < -local.z * up * 16. / 9.
+            }).count();
+            println!("{path}: title {:?}, seen {seen} of 20 steps", lines[1]);
+            assert!(seen >= 8, "{path}: the camera sees the title in {seen} of 20 steps");
+
+            let (panel, shown) = design.introduced().expect("the introduced car's panel loads");
+            assert_eq!((shown.car, shown.slot), (4, 3), "{path}");
+            assert_eq!(shown.right, inverted, "{path}: slot 3");
+            let grids = game_fs::read(root.join(route.file("grids.pssg"))).unwrap();
+            let slot = grid_formats::grid::read_slot(&pssg::read_tree(&grids).unwrap(), b"slot_03", route.subroute()).unwrap();
+            let stand = Stand { height: shown.height, sideways: 0. };
+            let level = stand.level(&track, slot.corners).unwrap();
+            let centre = Vec3::from_array(slot.center);
+            let place = stand.beside(level, slot.corners, Mat4::from_translation(centre), shown.right);
+            let name = panel.middle(place, Field::Name) - centre;
+            assert!(name.length() < 6. && name.y > 0.5, "{path}: {name:?}");
         }
     }
 
@@ -1059,7 +1153,7 @@ mod tests {
                 })).unwrap();
                 let reveal = source.reveal.as_ref().expect("the reveal loads");
                 assert_eq!(reveal.opening.name, "drift_intro_reveal");
-                assert!(source.intro_panels.is_some() && reveal.panel_lighting().is_some());
+                assert!(source.letters.as_ref().unwrap().has_pair() && reveal.lighting().is_some());
                 let mut p = Presentation::new(source);
                 assert!(p.stages_intro_actors() && !p.uses_drift_stage());
                 p.advance(0., true, false, None);
@@ -1120,10 +1214,11 @@ mod tests {
             assert_eq!(p.intro_cue(Some(24)), Some("DriftGPIntro_Youichi"));
             assert_eq!(p.intro_cue(Some(246)), Some("DriftGPIntro"));
             let opening = p.reveal_shot().unwrap();
-            assert_eq!(p.framed_reveal(21. / 9.), Some(opening));
             let narrow = p.framed_reveal(5. / 4.).unwrap();
+            assert_eq!(narrow.fov, crate::camera::front_end_fov(opening.fov, 5. / 4.));
+            let upright = p.framed_reveal(9. / 16.).unwrap();
             let width = |fov: f32, aspect: f32| (0.5 * fov).tan() * aspect;
-            assert!((width(narrow.fov, 5. / 4.) - width(opening.fov, 16. / 9.)).abs() < 1e-5);
+            assert!((width(upright.fov, 9. / 16.) - width(narrow.fov, 5. / 4.)).abs() < 1e-5);
             assert_eq!(narrow.eye, opening.eye);
             assert_eq!(narrow.rotation, opening.rotation);
             p.advance(0., true, head_cam, None);

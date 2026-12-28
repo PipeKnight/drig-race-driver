@@ -205,6 +205,9 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2012](log/F2012.md) | 2026-12-28 | Race titles and the introduced car's panel stand in the intro |
+| [F2011](log/F2011.md) | 2026-12-28 | Derby starts: five recordings lie within the port's spread, row 584 closed |
+| [F2010](log/F2010.md) | 2026-12-28 | Rivals free themselves from jams as fast as the original's |
 | [F2009](log/F2009.md) | 2026-12-29 | The car keeps its own shadow in every view but the bumper one, as the original; the day freezes come mostly with raw and crowd drawn |
 | [F2008](log/F2008.md) | 2026-12-28 | A gate names programs that Windows could not start |
 | [F2007](log/F2007.md) | 2026-12-28 | Row 903: the scenery cutouts' private target is not the cause of the day freezes; the freezes follow one half of the scene |
@@ -262,9 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1955](log/F1955.md) | 2026-12-27 | Extra content: the Porsche 911 GT3 is on sale, the packs' 18 cars and Bathurst can be raced |
 | [F1954](log/F1954.md) | 2026-12-27 | How the original predicts a remote car between messages |
 | [F1953](log/F1953.md) | 2026-12-27 | Owner decisions of 27 December: online, V8 cars, same result everywhere |
-| [F1952](log/F1952.md) | 2026-12-27 | Cold driving and phone recordings and the last D: files archived |
-| [F1951](log/F1951.md) | 2026-12-27 | Type2 grade bind groups kept between frames; mesh sample phases keep their maps |
-| [F1950](log/F1950.md) | 2026-12-27 | A career head-to-head ends in its own scene |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

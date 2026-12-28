@@ -97,7 +97,7 @@ The loading overlay's sounds (`hud_sound::loading_cues`) follow `Fade::loading`:
 ### 2.6 The bars and the loading circle
 
 - `transition::borders(app)` (after `transition::install`) gives a screen the overlay's bars (§1.4): two black nodes over the screen, under the fade, at the frame-0 shares. When the screen leaves, the fade goes black, then the bars slide off in 0.3 s (`screen_transition version=1 event=border_off seconds=0.30`), then "Loading" shows, as `FUN_004A4560` orders it. The event menu calls it; another front-end screen (the career screens) opts in with the same line.
-- The race has no bars (§1.3).
+- The race has no bars (§1.3). Its intros and staged results have slimmer ones, at frame 0.3333 (`Borders::over_scene`, docs/FRONT_END_FLOW.md).
 - The circle: a 56 x 56 ring texture redrawn each loading frame (`transition::ring_texels`, anti-aliased edges), whose alpha follows the ramp of §1.4 (`transition::ramp_share`) clockwise from the top (direction and start AUTHORED: the ramp coordinate lives in the unread ring mesh), from empty when "Loading" shows, looped every 3.333 s, around the yellow disk.
 
 ## 3. Race Options: Difficulty and Grid Position

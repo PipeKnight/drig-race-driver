@@ -442,7 +442,7 @@ pub(crate) fn install(
     let bodies = [player_pose, staged_rival];
     let panel_corners = markers.each_ref().map(|marker| marker.corners);
     let install_panels = || -> Result<(), Box<dyn Error>> {
-        let zone = reveal.panel_lighting().ok_or("paired scene has no lighting cue")?;
+        let zone = reveal.lighting().ok_or("paired scene has no lighting cue")?;
         let world = app.world();
         let labels = world.resource::<crate::pause_menu::Labels>();
         let drivers = world.resource::<super::DriverRoster>().paired_drivers(labels, profile, live_rival);
@@ -509,7 +509,7 @@ fn advance(
         // StateRaceIntroDrift enables the same overlay bars at scene entry
         // (0x5A2019); teardown takes them off again (0x59845B).
         if let Some(borders) = borders.as_deref_mut() {
-            *borders = Borders::on();
+            *borders = Borders::over_scene();
         }
         scene.clock = Clock::new(scene.timing);
         scene.captured = [false; 2];

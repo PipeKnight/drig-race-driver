@@ -244,6 +244,7 @@ mod post_race;
 mod results_art;
 mod ornament_lod;
 mod osd_scene;
+mod scene_letters;
 mod own_sounds;
 mod shadow_cull;
 mod light_clusters;

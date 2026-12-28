@@ -38,8 +38,9 @@ struct Constants {
     grade_tint: vec4<f32>,
     // x: 1 for a reflection cube with linear light, 0 for one with raw
     // (gamma-space) texels. y: 1 for letters, which see only the corner
-    // of the dirt map. z: how many of the game's units one unit of the
-    // drawn world is, for the scale of dirt and pattern (0: one). w: 1 to
+    // of the dirt map. z: letters in the race's scene; how many of the
+    // game's units one unit of the drawn world is, for the scale of dirt and
+    // pattern. w: 1 to
     // blend on display values, as the original does, 2 to do so for each
     // colour by itself (PER_COLOUR).
     letters: vec4<f32>,
@@ -97,7 +98,11 @@ fn vertex(v: Vertex) -> Out {
     );
     // The original's letters all show one point of the dirt map, its corner
     // [M]: docs/PAUSE_MENU.md section 3.
-    let scaled = select(rows * v.position * select(1.0, k.letters.z, k.letters.z > 0.0), vec3(0.0), k.letters.y > 0.0);
+    // Letters in the scene count from their own corners, which their mesh
+    // brings in the place of texture coordinates.
+    let in_scene = k.letters.z > 0.0;
+    let place = select(v.position, vec3(v.uv, v.position.z) * k.letters.z, in_scene);
+    let scaled = select(rows * place, vec3(0.0), k.letters.y > 0.0);
     return Out(position_world_to_clip(world.xyz), world.xyz, linear * v.normal, v.normal, scaled, v.bounds, v.uv);
 }
 
@@ -166,7 +171,11 @@ fn shade(i: Out) -> vec4<f32> {
     let mirrored = turned(k.turn, r);
     var env = textureSample(reflection, reflection_sampler, vec3(mirrored.x, -mirrored.y, mirrored.z)).rgb;
     if k.letters.x > 0.0 {
+        // The original's map holds the light divided by its peak where that
+        // passes 1. The cars and the water multiply it back, these programs
+        // do not [D].
         env = linear_to_srgb(env);
+        env = env / max(1.0, max(env.r, max(env.g, env.b)));
     }
     let refl = pow(max(env, vec3(1e-6)), vec3(k.ref_min_gamma.w)) * k.ref_max_scale.w;
     let f = saturate(m.b.x + fresnel_term * (m.b.y - m.b.x));

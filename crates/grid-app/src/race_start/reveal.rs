@@ -3,7 +3,7 @@ mod focus;
 mod zoom;
 
 use super::attribute;
-use crate::{camera::Shot, results_art};
+use crate::{camera::Shot, camera_noise::{self, CameraNoise}, results_art};
 use bevy::prelude::*;
 use grid_formats::{binxml, game_fs::read, grid, osd, osd_glyph, pssg, xml_document};
 use grid_tools::{career::intro::Reason, route::Route, track::Track};
@@ -73,14 +73,22 @@ pub(crate) struct Reveal {
     dolly: [f32; 16],
     movement: Vec<osd::Channel>,
     eye: Mat4,
+    /// The glyph root that carries the eye and the target nodes.
+    mount: Mat4,
     target: Vec3,
     fov: f32,
     near: f32,
     motion: Motion,
+    /// The slow sway of the view (`in_game_cameras`) and what the clip's
+    /// `noisedampen` cue leaves of it.
+    sway: (CameraNoise, f32),
     zoom: zoom::Source,
     /// Approach time of the `race_intro`/`drift_intro` `end` cue.
     end_time: f32,
     pub(super) introduces: Option<(usize, Reason)>,
+    pub(super) introduced: Option<super::letters::Introduced>,
+    /// The title's node and its camera group's place in world metres.
+    title: (usize, Mat4),
     /// `audio_woosh_fade_time` of `race_intro`, in milliseconds.
     pub(super) whoosh_fade_ms: u32,
     /// The results scene's two loops (`drift_results_loop_0`/`_1`) and the
@@ -99,12 +107,15 @@ pub(super) struct Playback {
     height: HeightLock,
     pose: Option<Pose>,
     scripted_time: f32,
+    /// Seconds since the approach began; the clip's own time slows down.
+    seconds: f32,
     zoom: zoom::Zoom,
 }
 
 impl Playback {
-    pub(super) fn scripted_time(&self) -> f32 {
-        self.scripted_time
+    /// Seconds of the approach clip, for either kind of intro.
+    pub(super) fn seconds(&self) -> f32 {
+        self.scripted_time + self.focus.animation_time
     }
 
     #[cfg(test)]
@@ -205,15 +216,17 @@ impl Reveal {
                 })
                 .ok_or_else(|| format!("intro camera node {name:?} missing"))
         };
-        let (glyph, dolly, instance) = if scripted {
-            ("drift_gp", "drift_gp_dolly", "drift_gp_cam")
+        let (glyph, dolly, instance, info) = if scripted {
+            ("drift_gp", "drift_gp_dolly", "drift_gp_cam", "drift_gp_info")
         } else {
             (authored_glyph.unwrap_or("straight"),
              name("camera_track").unwrap_or("straight_dolly"),
-             name("camera_name").unwrap_or("straight_cam"))
+             name("camera_name").unwrap_or("straight_cam"),
+             name("track_info_glyph").unwrap_or("straight_info"))
         };
         let glyph = child(camera_root, glyph)?;
         let dolly = child(glyph, dolly)?;
+        let info = child(glyph, info)?;
         let instance = child(dolly, instance)?;
         let nodes =
             osd_glyph::expand_with(&[scene], 0, instance, &results_art::IDENTITY, &|_, n| {
@@ -285,6 +298,10 @@ impl Reveal {
         };
         let loops = loops.map(|loops| (loops, first_loop));
         let (approach_start, cues, _) = opening.at(start, duration);
+        let dampen = opening.sample(start, 0.).1.into_iter()
+            .find(|cue| cue.name == "noisedampen")
+            .and_then(|cue| cue.attribute("dampen")?.parse().ok())
+            .unwrap_or(0.);
         if !results && (duration <= 0. || !cues.contains(&"reveal_end")) {
             return Err("intro_reveal has no timed completion".into());
         }
@@ -333,7 +350,18 @@ impl Reveal {
             // 0x57DC20: only the generic glyph receives the grid placement.
             grid_basis(root, &grid, intro)? * Mat4::from_cols_array(&scene.nodes[glyph].local)
         };
+        let introduced = grid.introduces.filter(|_| !scripted).map(|(car, _)| {
+            let inverted = layout.and_then(|node| attribute(node, "inverted_grid")) == Some("true");
+            Ok::<_, Box<dyn Error>>(super::letters::Introduced {
+                car,
+                slot: focus_slot,
+                right: super::letters::Introduced::right_panel(focus_slot, inverted),
+                height: scalar(intro, "info_glyph_height")?,
+            })
+        }).transpose()?;
         Ok(Self {
+            introduced,
+            title: (info, Mat4::from_scale(Vec3::splat(0.01)) * parent * Mat4::from_scale(Vec3::splat(100.))),
             wheel_locks: ["driver1_wheel_lock_value", "driver2_wheel_lock_value"].map(|key| {
                 attribute(intro, key)
                     .and_then(|s| s.strip_suffix('f').unwrap_or(s).parse::<f32>().ok())
@@ -350,10 +378,12 @@ impl Reveal {
             dolly: scene.nodes[dolly].local,
             movement,
             eye: Mat4::from_cols_array(&eye.world),
+            mount: Mat4::from_cols_array(&nodes[0].world),
             target: Vec3::from_array(target.world[12..15].try_into().unwrap()),
             fov: lens.fov_degrees.to_radians(),
             near: lens.near,
             motion,
+            sway: sway(root, dampen)?,
             zoom: if scripted { zoom::Source::default() } else { zoom::Source::load(intro, layout)? },
             end_time,
             introduces: grid.introduces,
@@ -385,15 +415,29 @@ impl Reveal {
             index = next;
         }
         let frame = loops[index].at(from, rest).0;
-        self.camera(frame, self.eye, self.target).shot(self.fov, self.near)
+        self.swayed(self.camera(frame, self.eye, self.target), elapsed).shot(self.fov, self.near)
     }
 
-    /// The lighting zone of the name panels, from the opening's first cue.
-    pub(crate) fn panel_lighting(&self) -> Option<&str> {
-        self.opening.sample(self.start, 0.).1.into_iter().find(|cue| {
-            cue.name == "material"
-                && cue.attribute("glyph") == Some("pre_race_info_1")
-        })?.attribute("zone")
+    /// The pose with its view turned by the sway `seconds` after the opening
+    /// began. It follows the height lock and the look, before the zoom
+    /// (0x4AF060).
+    fn swayed(&self, mut pose: Pose, seconds: f32) -> Pose {
+        let (noise, left) = &self.sway;
+        let (pitch, yaw) = noise.after(seconds);
+        pose.target = camera_noise::turn(pose.eye, pose.target, pose.up, left * pitch, left * yaw);
+        pose
+    }
+
+    /// The lighting zone of the intro's lettering, from the opening's first
+    /// cue: the grid and staged clips name `pre_race_info_1`, the derby's
+    /// `drift_gp_info`; the group's texts share it.
+    pub(crate) fn lighting(&self) -> Option<&str> {
+        self.opening.sample(self.start, 0.).1.into_iter()
+            .find(|cue| cue.name == "material")?.attribute("zone")
+    }
+
+    pub(super) fn title(&self) -> (usize, Mat4) {
+        self.title
     }
 
     /// The samples the opening's `sfx` keys have fired by `elapsed`.
@@ -412,7 +456,7 @@ impl Reveal {
 
     pub(super) fn shot(&self, elapsed: f32) -> Shot {
         let frame = self.opening.at(self.start, elapsed).0;
-        self.camera(frame, self.eye, self.target)
+        self.swayed(self.camera(frame, self.eye, self.target), elapsed)
             .shot(self.fov, self.near)
     }
 
@@ -441,7 +485,9 @@ impl Reveal {
         Pose {
             eye: camera.w_axis.truncate() * 0.01,
             target: world.transform_point3(target) * 0.01,
-            up: camera.y_axis.truncate(),
+            // 0x47F170 takes up from the camera node's parent, so the turn the
+            // look clips give the node itself does not tilt the picture.
+            up: (world * self.mount).y_axis.truncate(),
         }
     }
 
@@ -453,7 +499,8 @@ impl Reveal {
             }
             Motion::Focus(_) => playback.pose.unwrap_or_else(|| self.approach_camera(&playback.focus)),
         };
-        pose.shot(playback.zoom.narrow(self.fov), self.near)
+        self.swayed(pose, self.duration + playback.seconds)
+            .shot(playback.zoom.narrow(self.fov), self.near)
     }
 
     /// The start state S (drv+0x3168) this intro holds `car` at
@@ -501,6 +548,7 @@ impl Reveal {
         track: Option<&Track>,
         holds: bool,
     ) -> bool {
+        playback.seconds += dt;
         let focus = match &self.motion {
             Motion::Focus(focus) => focus,
             Motion::Scripted { exit_time } => {
@@ -525,6 +573,15 @@ impl Reveal {
         playback.pose = Some(pose);
         complete
     }
+}
+
+/// The intros' `in_game_cameras` noise from a new start, and the share of it
+/// a clip with this `noisedampen` value keeps.
+fn sway(root: &Path, dampen: f32) -> Result<(CameraNoise, f32), Box<dyn Error>> {
+    let render = read(root.join("frontend/persistentdatarender.xml"))?;
+    let tweaks = camera_noise::Tweaks::read(&String::from_utf8_lossy(&render), "in_game_cameras")
+        .ok_or("no in_game_cameras noise tweaks")?;
+    Ok((CameraNoise::seeded(tweaks, zoom::clock_seed().into()), camera_noise::fade(dampen)))
 }
 
 /// A results clip's turn (0x59D4F0 after the race): its first loop cue and
@@ -705,9 +762,12 @@ fn grid_basis(
             pair_basis(&marker(grid.player_slot)?, &marker(1 - grid.player_slot)?)?
         } else {
             let [a0, _, _] = marker(0)?.corners.map(Vec3::from_array);
-            let [a1, b1, c1] = marker(1)?.corners.map(Vec3::from_array);
+            let [_, b1, _] = marker(1)?.corners.map(Vec3::from_array);
+            // The aim is the middle of the last row: the far corner of the
+            // last car but one and the near corner of the last car.
+            let [a, b, c] = marker(grid.cars - 2)?.corners.map(Vec3::from_array);
             let [_, _, last_c] = marker(grid.cars - 1)?.corners.map(Vec3::from_array);
-            (a0.midpoint(b1), (b1 - a1 + c1).midpoint(last_c))
+            (a0.midpoint(b1), (b - a + c).midpoint(last_c))
         }
     };
     let forward = (aim - origin)
@@ -769,6 +829,33 @@ mod tests {
 
     #[test]
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn the_scene_looks_at_the_middle_of_the_last_row() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let bytes = read(root.join("system/states.bin")).unwrap();
+        let states = binxml::read(&bytes).unwrap();
+        let intro = states.elements.iter()
+            .find(|node| attribute(node, "id") == Some("race_intro") && attribute(node, "scene_backwards_offset").is_some())
+            .unwrap();
+        for path in ["usa/detroit/route_0", "europe/milan/route_0", "europe/donington/route_0", "japan/shibuya/route_0"] {
+            let route = Route::new(&format!("tracks/{path}")).unwrap();
+            let track = Track::read(&read(root.join(route.file("track.jpk"))).unwrap()).unwrap();
+            let bytes = read(root.join(route.file("grids.pssg"))).unwrap();
+            let tree = pssg::read_tree(&bytes).unwrap();
+            for cars in [12, 11, 6] {
+                let slot = |n: usize| {
+                    Vec3::from_array(grid::read_slot(&tree, format!("slot_{n:02}").as_bytes(), route.subroute()).unwrap().center)
+                };
+                let grid = Grid { route: &route, track: &track, cars, player_slot: 0, introduces: None, intro: Intro::Grid };
+                let place = grid_basis(&root, &grid, intro).unwrap();
+                let (eye, right) = (place.w_axis.truncate() * 0.01, place.x_axis.truncate());
+                let aside = right.dot(slot(cars - 2).midpoint(slot(cars - 1)) - eye);
+                assert!(aside.abs() < 1.2, "{path}, {cars} cars: {aside} m beside the last row");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
     fn approach_keeps_each_receiver_at_its_cued_height_over_the_track() {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
         for path in [
@@ -818,6 +905,58 @@ mod tests {
             );
             assert_ne!(eye_clearance, target_clearance, "{path}: two receiver offsets");
             assert!(changed.x > 0.005 && changed.y > 0.005, "{path}: {changed:?}");
+        }
+    }
+
+    /// The look clips turn the camera node by ten degrees to either side; the
+    /// original's picture stays level (0x47F170).
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn the_picture_stays_level_beside_the_introduced_car() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        for (path, car) in [
+            ("usa/detroit/route_0", 1),
+            ("usa/detroit/route_0", 2),
+            ("europe/milan/route_0", 1),
+            ("europe/spa_francorchamps/route_1", 2),
+        ] {
+            let route = Route::new(&format!("tracks/{path}")).unwrap();
+            let track = Track::read(&read(root.join(route.file("track.jpk"))).unwrap()).unwrap();
+            let source = super::super::Source::load(
+                &root,
+                Some(Grid {
+                    route: &route,
+                    track: &track,
+                    cars: 12,
+                    player_slot: 11,
+                    introduces: Some((car, Reason::EventLeader)),
+                    intro: Intro::Grid,
+                }),
+            )
+            .unwrap();
+            let reveal = source.reveal.unwrap();
+            let bytes = read(root.join(route.file("grids.pssg"))).unwrap();
+            let slot = format!("slot_{:02}", car - 1);
+            let stands = grid::read_slot(&pssg::read_tree(&bytes).unwrap(), slot.as_bytes(), route.subroute()).unwrap();
+            let body = Vec3::from_array(stands.center) + 0.5 * Vec3::Y;
+            let mut playback = Playback::default();
+            reveal.begin_approach(&mut playback, &track);
+            let (mut lean, mut turned, mut swayed) = (0f32, 0f32, 0f32);
+            for _ in 0..100 {
+                reveal.advance_approach(&mut playback, 0.05, Some(body), Some(&track), true);
+                let shot = reveal.approach_shot(&playback);
+                lean = lean.max((shot.rotation * Vec3::X).y.abs().asin().to_degrees());
+                let still = playback.pose.unwrap().shot(shot.fov, reveal.near);
+                assert_eq!(shot.eye, still.eye);
+                swayed = swayed.max(shot.rotation.angle_between(still.rotation).to_degrees());
+                let Motion::Focus(focus) = &reveal.motion else { panic!("{path}: a staged intro") };
+                let node = focus.pose(&playback.focus).0;
+                turned = turned.max(node.x_axis.y.atan2(node.x_axis.x).to_degrees().abs());
+            }
+            println!("{path} car {car}: the node turns {turned:.1} degrees, the picture leans {lean:.2}");
+            assert!(turned > 9., "{path} car {car}: the look clip did not run ({turned})");
+            assert!(lean < 2., "{path} car {car}: the picture leans by {lean} degrees");
+            assert!((0.5..7.).contains(&swayed), "{path} car {car}: the view sways by {swayed} degrees");
         }
     }
 }

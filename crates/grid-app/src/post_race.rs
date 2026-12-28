@@ -92,6 +92,8 @@ pub struct CarClasses(pub Vec<String>);
 #[derive(Clone, Debug, Default, PartialEq)]
 struct DriverIdentity {
     name: Option<String>,
+    /// The first name and the surname, for the race intro's panel.
+    names: Option<[String; 2]>,
     team: Option<String>,
     flag: Option<String>,
     vehicle: Option<String>,
@@ -180,10 +182,12 @@ impl DriverRoster {
                 let alias = profile.opponent_names.as_ref().and_then(|names| names.get(i))
                     .is_some_and(|alias| !alias.is_empty());
                 if !alias {
-                    let name = ["first_name_string_id", "surname_string_id"].into_iter()
-                        .filter_map(|field| entry.text(field)).map(localized)
+                    let names = ["first_name_string_id", "surname_string_id"]
+                        .map(|field| entry.text(field).map(localized).unwrap_or_default());
+                    let name = names.iter().filter(|name| !name.is_empty()).map(String::as_str)
                         .collect::<Vec<_>>().join(" ");
                     identity.name = (!name.is_empty()).then_some(name);
+                    identity.names = Some(names);
                 }
                 let team_id = profile.opponent_teams.as_ref().and_then(|teams| teams.get(i)).copied()
                     .filter(|&id| id > 0).or_else(|| entry.int("team_id"));
@@ -207,6 +211,23 @@ impl DriverRoster {
     /// where the profile gives an alias or the driver is unknown.
     pub(crate) fn name(&self, car: usize) -> Option<&str> {
         self.drivers.get(car).and_then(|driver| driver.name.as_deref())
+    }
+
+    /// First name, surname and team of the car a grid intro introduces
+    /// (0x58C150). An alias, the player's name and a driver the database does
+    /// not know stand whole on the surname's line.
+    pub(crate) fn introduced(&self, labels: &Labels, profile: &crate::settings::Settings, car: usize) -> [String; 3] {
+        let identity = self.drivers.get(car);
+        let alias = car.checked_sub(1).and_then(|i| profile.opponent_names.as_deref()?.get(i))
+            .filter(|name| !name.is_empty());
+        let [first, name] = match (alias, identity.and_then(|driver| driver.names.clone())) {
+            (Some(alias), _) => [String::new(), alias.clone()],
+            (None, Some(names)) => names,
+            (None, None) => [String::new(), self.name(car).map(str::to_owned).unwrap_or_else(|| {
+                if car == 0 { labels.get("default_player_name").to_owned() } else { format!("AI {car}") }
+            })],
+        };
+        [first, name, identity.and_then(|driver| driver.team.clone()).unwrap_or_default()]
     }
 
     pub(crate) fn paired_drivers(
