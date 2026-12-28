@@ -277,6 +277,7 @@ mod night_lights;
 mod sky;
 mod sky_environment;
 mod sky_motion_projected;
+mod smaa_display;
 mod source_trees;
 mod tree_cards;
 mod speech_sound;
@@ -2260,6 +2261,7 @@ fn scene_app(
         &garage_camera,
     )?;
     sky_motion_projected::install(&app);
+    smaa_display::install(&app);
     #[cfg(feature = "dlaa")]
     native_dlaa::install(&mut app, !headless, graphics.native_aa_mode());
     #[cfg(feature = "dlaa")]

@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2018](log/F2018.md) | 2026-12-28 | SMAA looks for its edges in display values |
 | [F2017](log/F2017.md) | 2026-12-27 | Engineer lines the original never plays |
 | [F2016](log/F2016.md) | 2026-12-28 | The voices in the game's own language and the player's name |
 | [F2015](log/F2015.md) | 2026-12-28 | Reputation page after an event with the burst of a new licence |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1961](log/F1961.md) | 2026-12-27 | My Team and the rankings stand in the garage as the original's |
 | [F1960](log/F1960.md) | 2026-12-27 | Memory in a long race levels off after ten minutes; names of shadow passes are freed |
 | [F1959](log/F1959.md) | 2026-12-27 | Garage people no longer jump between two clips |
-| [F1958](log/F1958.md) | 2026-12-27 | Rivals reach the San Francisco walls as often as in the original and lose less speed there |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

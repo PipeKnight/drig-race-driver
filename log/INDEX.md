@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2018](F2018.md) | 2026-12-28 | SMAA looks for its edges in display values |
 | [F2017](F2017.md) | 2026-12-27 | Engineer lines the original never plays |
 | [F2016](F2016.md) | 2026-12-28 | The voices in the game's own language and the player's name |
 | [F2015](F2015.md) | 2026-12-28 | Reputation page after an event with the burst of a new licence |
