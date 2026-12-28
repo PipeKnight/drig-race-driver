@@ -1,6 +1,13 @@
-//! Opt-in CPU number composition from purchased glyphs/UV slots.
-//! Equal-width digit layout is authored; original runtime selection is not recovered.
+//! Race numbers on the car bodies (docs/CAR_LIVERY_DECALS.md).
+//!
+//! The original's race loader gives every car a number (0x5FF4D0, [`assign`]) and
+//! draws it into the body livery (0x6CF300, 0x6C9930): two digits of
+//! `cars/user_liveries/numbers/font0.pssg` side by side in each `number` box
+//! of `cars/<car>/decals.xml`. A livery whose database number is -1 has its
+//! number in the artwork. The port changes only the texture blocks in the
+//! boxes, so a numbered livery needs no more memory than a plain one.
 use super::CarModel;
+use crate::livery_borders::{encode, header};
 use grid_formats::{
     car_decals::{Number, Placement},
     pssg,
@@ -83,47 +90,6 @@ fn bounds(p: Placement, width: usize, height: usize) -> Result<[usize; 4], Box<d
         ((b[3] * height as f32).ceil() as usize).min(height),
     ])
 }
-fn base(dds: &[u8]) -> Result<(usize, usize, Vec<u8>), Box<dyn Error>> {
-    if dds.len() < 128 || &dds[..4] != b"DDS " {
-        return Err("number base needs classic DDS".into());
-    }
-    let word = |i| u32::from_le_bytes(dds[i..i + 4].try_into().unwrap());
-    let (w, h) = (word(16), word(12));
-    if word(4) != 124
-        || word(76) != 32
-        || !w.is_power_of_two()
-        || !h.is_power_of_two()
-        || w > 8192
-        || h > 8192
-    {
-        return Err("number base dimensions/envelope unsupported".into());
-    }
-    let rgba = match (&dds[84..88], word(80)) {
-        (b"DXT1", 4) => super::texture_upload::decode_levels(&dds[128..], w, h, 1, false),
-        (b"DXT5", 4) => super::texture_upload::decode_levels(&dds[128..], w, h, 1, true),
-        ([0, 0, 0, 0], 0x41)
-            if word(88) == 32
-                && word(92) == 0xff0000
-                && word(96) == 0xff00
-                && word(100) == 0xff
-                && word(104) == 0xff000000 =>
-        {
-            dds.get(128..128 + w as usize * h as usize * 4).map(|b| {
-                let mut b = b.to_vec();
-                for p in b.as_chunks_mut::<4>().0 {
-                    p.swap(0, 2);
-                }
-                b
-            })
-        }
-        _ => None,
-    }
-    .ok_or("unsupported/truncated number base pixels")?;
-    if rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 255) {
-        return Err("number composition only supports opaque body diffuse".into());
-    }
-    Ok((w as usize, h as usize, rgba))
-}
 /// An opaque RGBA8 body texture as a BGRA DDS with its mip chain, filtered
 /// in linear space (the team livery, `team_livery`).
 pub(crate) fn opaque_dds(rgba: Vec<u8>, width: usize, height: usize) -> Vec<u8> {
@@ -180,251 +146,286 @@ fn body_dds(mut rgba: Vec<u8>, width: usize, height: usize, levels: u32) -> Vec<
     .0
 }
 
-fn authored_mips(dds: &[u8], width: usize, height: usize) -> Option<Vec<u8>> {
-    let levels =
-        u32::from_le_bytes(dds[28..32].try_into().ok()?).min(1 + width.max(height).ilog2());
-    if levels <= 1 {
-        return None;
-    }
-    let format = match &dds[84..88] {
-        b"DXT1" => Format::Bc1,
-        b"DXT5" => Format::Bc3,
-        _ => Format::Bgra8,
-    };
-    super::texture_upload::decode_format_levels(
-        &dds[128..],
-        width as u32,
-        height as u32,
-        levels,
-        format,
-    )
+/// Digits over a part of a texture level: premultiplied linear colour and
+/// coverage of each texel.
+struct Overlay {
+    x: usize,
+    y: usize,
+    w: usize,
+    h: usize,
+    texels: Vec<[f32; 4]>,
 }
 
-fn number_mip_dds(
-    authored: Vec<u8>,
-    original_base: Vec<u8>,
-    numbered_base: Vec<u8>,
-    width: usize,
-    height: usize,
-    lut: &[f32; 256],
-) -> Vec<u8> {
-    let base_size = numbered_base.len();
-    let (mut numbered, levels) = mip_rgba(numbered_base, width, height, lut);
-    let (neutral, _) = mip_rgba(original_base, width, height, lut);
-    // Carry only the filtered decal change to the existing lower levels.
-    // Pixels outside the number retain the livery's authored mip colours.
-    for ((output, actual), before) in numbered[base_size..]
-        .as_chunks_mut::<4>()
-        .0
-        .iter_mut()
-        .zip(authored[base_size..].as_chunks::<4>().0)
-        .zip(neutral[base_size..].as_chunks::<4>().0)
-    {
-        if actual[3] != 255 {
-            continue;
+impl Overlay {
+    fn digits(p: Placement, (width, height): (usize, usize), glyphs: &[&Glyph], lut: &[f32; 256]) -> Result<Self, Box<dyn Error>> {
+        let [x0, y0, x1, y1] = bounds(p, width, height)?;
+        let mut texels = Vec::with_capacity((x1 - x0) * (y1 - y0));
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let uv = coordinate(p, (x as f32 + 0.5) / width as f32, 1. - (y as f32 + 0.5) / height as f32);
+                texels.push(if uv.iter().all(|v| (0.0..1.0).contains(v)) {
+                    let across = uv[0] * glyphs.len() as f32;
+                    sample(glyphs[across as usize], across.fract(), uv[1], lut)
+                } else {
+                    [0.; 4]
+                });
+            }
         }
-        for channel in 0..3 {
-            let delta = lut[output[channel] as usize] - lut[before[channel] as usize];
-            output[channel] = if delta == 0. {
-                actual[channel]
-            } else {
-                encoded((lut[actual[channel] as usize] + delta).clamp(0., 1.))
-            };
-        }
+        Ok(Self { x: x0, y: y0, w: x1 - x0, h: y1 - y0, texels })
     }
-    body_dds(numbered, width, height, levels)
-}
 
-fn compose(
-    dds: &[u8],
-    placements: &[Placement],
-    glyphs: &BTreeMap<u8, Glyph>,
-    number: Number,
-) -> Result<Vec<u8>, Box<dyn Error>> {
-    if placements.is_empty() || placements.len() > 70 {
-        return Err("invalid number or number placements".into());
+    /// The next coarser level of a texture; an axis that is one texel long stays.
+    fn halved(&self, wide: bool, high: bool) -> Self {
+        let (sx, sy) = (1 + usize::from(wide), 1 + usize::from(high));
+        let (x, y) = (self.x / sx, self.y / sy);
+        let (w, h) = ((self.x + self.w).div_ceil(sx) - x, (self.y + self.h).div_ceil(sy) - y);
+        let mut texels = vec![[0.; 4]; w * h];
+        for (i, texel) in self.texels.iter().enumerate() {
+            let at = ((self.y + i / self.w) / sy - y) * w + (self.x + i % self.w) / sx - x;
+            for (sum, v) in texels[at].iter_mut().zip(texel) {
+                *sum += v / (sx * sy) as f32;
+            }
+        }
+        Self { x, y, w, h, texels }
     }
-    let digits = number.digits();
-    if digits.iter().any(|d| !glyphs.contains_key(d)) {
-        return Err("number digit missing".into());
+
+    fn at(&self, x: usize, y: usize) -> Option<&[f32; 4]> {
+        let (x, y) = (x.checked_sub(self.x).filter(|x| *x < self.w)?, y.checked_sub(self.y).filter(|y| *y < self.h)?);
+        Some(&self.texels[y * self.w + x]).filter(|t| t[3] > 1. / 512.)
     }
-    let (width, height, mut rgba) = base(dds)?;
-    // Validate all slots before changing any CPU texel.
-    let boxes = placements
-        .iter()
-        .map(|p| bounds(*p, width, height))
-        .collect::<Result<Vec<_>, _>>()?;
-    let lut = table();
-    let authored = authored_mips(dds, width, height).map(|mips| (mips, rgba.clone()));
-    for (p, b) in placements.iter().zip(boxes) {
-        for y in b[1]..b[3] {
-            for x in b[0]..b[2] {
-                let uv = coordinate(
-                    *p,
-                    (x as f32 + 0.5) / width as f32,
-                    1. - (y as f32 + 0.5) / height as f32,
-                );
-                if !(0.0..1.0).contains(&uv[0]) || !(0.0..1.0).contains(&uv[1]) {
+
+    /// Draws the digits over one level. Blocks without a digit keep their bytes.
+    fn draw(&self, level: &mut [u8], (width, height): (usize, usize), format: Format, lut: &[f32; 256]) {
+        let over = |digit: &[f32; 4], c: usize, under: u8| encoded(digit[c] + lut[under as usize] * (1. - digit[3]));
+        if format == Format::Bgra8 {
+            for y in self.y..(self.y + self.h).min(height) {
+                for x in self.x..(self.x + self.w).min(width) {
+                    if let Some(digit) = self.at(x, y) {
+                        let pixel = &mut level[(y * width + x) * 4..][..3];
+                        for (c, value) in pixel.iter_mut().enumerate() {
+                            *value = over(digit, 2 - c, *value);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        let (size, colours) = if format == Format::Bc1 { (8, 0) } else { (16, 8) };
+        let across = width.div_ceil(4);
+        for by in self.y / 4..(self.y + self.h).min(height).div_ceil(4) {
+            for bx in self.x / 4..(self.x + self.w).min(width).div_ceil(4) {
+                let digits: [Option<&[f32; 4]>; 16] = std::array::from_fn(|i| self.at(bx * 4 + i % 4, by * 4 + i / 4));
+                if digits.iter().all(Option::is_none) {
                     continue;
                 }
-                let digit_x = uv[0] * digits.len() as f32;
-                let digit = digits[digit_x.floor() as usize];
-                let src = sample(&glyphs[&digit], digit_x.fract(), uv[1], &lut);
-                if src[3] <= 0. {
-                    continue;
-                }
-                let pixel = &mut rgba[(y * width + x) * 4..][..4];
-                for c in 0..3 {
-                    pixel[c] = encoded(src[c] + lut[pixel[c] as usize] * (1. - src[3]));
-                }
+                let block = &mut level[(by * across + bx) * size + colours..][..8];
+                let under = crate::texture_upload::colour_block(block.first_chunk().unwrap(), format != Format::Bc1);
+                let texels = std::array::from_fn(|i| {
+                    std::array::from_fn(|c| digits[i].map_or(under[i][c], |digit| over(digit, c, under[i][c])))
+                });
+                block.copy_from_slice(&encode(&texels));
             }
         }
     }
-    Ok(match authored {
-        Some((mips, original)) => number_mip_dds(mips, original, rgba, width, height, &lut),
-        None => mip_dds(rgba, width, height, &lut),
-    })
 }
-fn font(root: &Path, number: Number) -> Result<BTreeMap<u8, Glyph>, Box<dyn Error>> {
+
+/// The body livery with the number in every box, in its own format.
+fn stamp(dds: &[u8], placements: &[Placement], glyphs: &BTreeMap<u8, Glyph>, number: Number) -> Result<Vec<u8>, Box<dyn Error>> {
+    let head = header(dds).ok_or("unsupported or truncated body livery")?;
+    if head.format == Format::Bc2 {
+        return Err("unsupported body livery format".into());
+    }
+    let digits = number.digits().iter().map(|d| glyphs.get(d)).collect::<Option<Vec<_>>>().ok_or("number digit missing")?;
+    let (mut width, mut height) = (head.size.0 as usize, head.size.1 as usize);
+    let lut = table();
+    let mut overlays = placements.iter()
+        .map(|p| Overlay::digits(*p, (width, height), &digits, &lut))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut out = dds.to_vec();
+    let mut offset = 128;
+    for _ in 0..head.levels {
+        let size = head.format.level_size(width as u32, height as u32);
+        for overlay in &overlays {
+            overlay.draw(&mut out[offset..offset + size], (width, height), head.format, &lut);
+        }
+        overlays = overlays.iter().map(|o| o.halved(width > 1, height > 1)).collect();
+        (width, height, offset) = ((width / 2).max(1), (height / 2).max(1), offset + size);
+    }
+    Ok(out)
+}
+
+fn font(root: &Path) -> Result<BTreeMap<u8, Glyph>, Box<dyn Error>> {
     let bytes = super::read(&root.join("cars/user_liveries/numbers/font0.pssg"))?;
     let tree = pssg::read_tree(&bytes)?;
-    let names: Vec<_> = number
-        .digits()
-        .iter()
-        .copied()
-        .map(|b| format!("{}.tga", b as char))
-        .collect();
-    let ids: Vec<_> = names.iter().map(|s| s.as_bytes()).collect();
+    let names: [String; 10] = std::array::from_fn(|i| format!("{i}.tga"));
+    let ids: Vec<_> = names.iter().map(String::as_bytes).collect();
     let mut glyphs = BTreeMap::new();
     for t in texture::read_named(&tree, &ids)? {
         if t.format != Format::Bc3 || t.width > 512 || t.height > 512 {
             return Err("unsupported number font texture".into());
         }
-        let rgba = super::texture_upload::decode_levels(t.base_blocks, t.width, t.height, 1, true)
-            .ok_or("invalid number glyph")?;
-        glyphs.insert(
-            t.id[0],
-            Glyph {
-                width: t.width as usize,
-                height: t.height as usize,
-                rgba,
-            },
-        );
+        let rgba = super::texture_upload::decode_levels(t.base_blocks, t.width, t.height, 1, true).ok_or("invalid number glyph")?;
+        glyphs.insert(t.id[0], Glyph { width: t.width as usize, height: t.height as usize, rgba });
     }
     Ok(glyphs)
 }
-/// Stage a single player image atomically; opponent livery banks stay untouched.
-pub fn apply(
-    root: &Path,
-    model: &CarModel,
-    car: &mut super::Car,
-    number: Number,
-    origin: Option<&mut crate::car_load::LiveryOrigin>,
-) -> Result<(), Box<dyn Error>> {
-    let key = format!(
-        "{}{}",
-        if car.track { "car0/" } else { "" },
-        model.texture("main")
-    );
-    let dds = car
-        .textures
-        .get(&key)
-        .ok_or("player body diffuse absent for number composition")?;
-    // A matching model opponent must have its own base, otherwise material fallback
-    // could show the player's number. Fail before mutation rather than leak it.
-    for livery in &car.liveries {
-        if livery.keys().any(|k| k.starts_with("car0/")) && !livery.contains_key(&key) {
-            return Err("opponent body fallback would inherit player number".into());
-        }
-    }
-    let text = super::read(&grid_tools::install::resolve_case(
-        root,
-        &format!("cars/{}/decals.xml", model.stem()),
-    ))?;
+
+/// A body livery with a number on it. A model without number boxes (the 911,
+/// whose liveries bring their own) keeps its livery.
+pub(crate) fn prepared(root: &Path, model: &CarModel, dds: &[u8], number: Number) -> Result<Vec<u8>, Box<dyn Error>> {
+    let text = super::read(&grid_tools::install::resolve_case(root, &format!("cars/{}/decals.xml", model.stem())))?;
     let placements = grid_formats::car_decals::read_numbers(std::str::from_utf8(&text)?)?;
-    let glyphs = font(root, number)?;
-    let result = compose(dds, &placements, &glyphs, number)?;
-    println!(
-        "car_race_number player=0 value={number} key={key:?} slots={} glyphs={} bytes={} selection=manual-prototype layout=authored-equal-width source_uv=true upload=shared-helper",
-        placements.len(),
-        glyphs.len(),
-        result.len()
-    );
-    if let Some(origin) = origin {
-        origin.record_number(&key, &car.textures, number, &result);
-    }
-    car.textures.insert(key, result);
-    Ok(())
+    stamp(dds, &placements, &font(root)?, number)
 }
 
-pub(crate) fn prepared(
-    root: &Path,
-    model: &CarModel,
-    dds: &[u8],
-    number: Number,
-) -> Result<Vec<u8>, Box<dyn Error>> {
-    let text = super::read(&grid_tools::install::resolve_case(
-        root,
-        &format!("cars/{}/decals.xml", model.stem()),
-    ))?;
-    let placements = grid_formats::car_decals::read_numbers(std::str::from_utf8(&text)?)?;
-    compose(dds, &placements, &font(root, number)?, number)
+/// A car of the race as [`assign`] sees it.
+#[derive(Clone, Copy, Debug)]
+struct Entrant<'a> {
+    /// `vehicle_livery.file_string`.
+    file: &'a str,
+    /// `vehicle_livery.number_on_livery`; -1 for a number in the artwork,
+    /// `None` without a database row.
+    own: Option<i32>,
+    /// The team's number, for a car in the team livery.
+    team: Option<i32>,
 }
-/// Source database selection for each loaded bank. No guessed per-driver numbers.
-/// Stage all outputs before replacing any player/opponent CPU image.
-pub fn apply_source(
+
+/// The number of every car, the player's first (0x5FF4D0). A number that is
+/// taken moves on by one; cars in the same livery count on from the first of
+/// them. The team-mate has the number after the player's.
+fn assign(cars: &[Entrant], mate: Option<usize>) -> Vec<Option<u8>> {
+    const OPEN: i32 = -1;
+    const SHARED: i32 = -2;
+    let mut numbers = vec![OPEN; cars.len()];
+    let mut done = vec![false; cars.len()];
+    let free = |numbers: &[i32], mut number: i32| {
+        while number >= 0 && numbers.contains(&number) {
+            number = (number + 1) % 100;
+        }
+        number
+    };
+    if let Some(player) = cars.first() {
+        numbers[0] = player.team.or(player.own).unwrap_or(OPEN);
+        done[0] = true;
+        if player.team.is_none() {
+            for i in 1..cars.len() {
+                if cars[i].file == player.file {
+                    numbers[i] = SHARED;
+                }
+            }
+        } else if let Some(mate) = mate.filter(|m| (1..cars.len()).contains(m)) {
+            numbers[mate] = (numbers[0] + 1) % 100;
+            done[mate] = true;
+        }
+    }
+    for i in 0..cars.len() {
+        if done[i] || numbers[i] == SHARED {
+            continue;
+        }
+        let Some(number) = cars[i].team.or(cars[i].own) else { continue };
+        numbers[i] = free(&numbers, number);
+        done[i] = true;
+        if cars[i].team.is_none() {
+            for j in i + 1..cars.len() {
+                if !done[j] && cars[j].file == cars[i].file {
+                    numbers[j] = SHARED;
+                }
+            }
+        }
+    }
+    for i in 0..cars.len() {
+        let mut number = numbers[i];
+        for j in i + 1..cars.len() {
+            if done[i] && !done[j] && cars[j].file == cars[i].file {
+                if number >= 0 {
+                    number = free(&numbers, (number + 1) % 100);
+                }
+                numbers[j] = number;
+                done[j] = true;
+            }
+        }
+    }
+    // Civilian traffic wears `_user` rows without a team: the loader draws no number (0x6138D0).
+    numbers.iter().zip(cars).map(|(&n, car)| {
+        (n >= 0 && (car.team.is_some() || !car.file.ends_with("_user"))).then_some((n % 100) as u8)
+    }).collect()
+}
+
+/// Which cars of the race get a number and from where.
+pub(crate) struct Race<'a> {
+    /// `vehicle_livery.file_string` of every car, the player's first.
+    pub liveries: &'a [String],
+    /// `--race-number` for the player.
+    pub manual: Option<Number>,
+    /// Off: only the manual number is drawn.
+    pub source: bool,
+    /// The team's number.
+    pub team: Option<Number>,
+    /// Cars that wear the team livery.
+    pub painted: Vec<usize>,
+    pub mate: Option<usize>,
+    /// The livery and model of a rival who only stands in the start scene
+    /// (`race_start::drift_stage`); its textures are among the player's.
+    pub staged: Option<(&'a str, usize)>,
+}
+
+/// Draws the numbers of all cars. A car that cannot take one (a mod's body
+/// texture, missing files) races without it.
+pub(crate) fn apply(
     root: &Path,
     field: &super::Field,
     car: &mut super::Car,
-    manual: Option<Number>,
+    race: &Race,
     origins: &mut [Option<crate::car_load::LiveryOrigin>],
-) -> Result<(), Box<dyn Error>> {
-    if origins.len() != car.liveries.len() + 1 {
-        return Err("race number livery origins missing".into());
-    }
+) -> Result<usize, Box<dyn Error>> {
     let db = grid_tools::read_database(root)?;
-    let numbers = grid_formats::livery_numbers::from_database(&db)?;
-    let mut staged = Vec::new();
-    for (car_index, bank) in std::iter::once(&car.textures).chain(&car.liveries).enumerate() {
-        let m = *field
-            .car_model
-            .get(car_index)
-            .ok_or("race number model mapping absent")?;
-        let model = field.models.get(m).ok_or("race number model absent")?;
-        let prefix = if car.track { super::model_prefix(m) } else { String::new() };
-        let key = format!("{prefix}{}", model.texture("main"));
-        // Never allow a missing opponent base to inherit another car's number.
-        if car_index != 0 && !bank.contains_key(&key) {
-            return Err("opponent number body base absent; player fallback forbidden".into());
+    let rows = grid_formats::livery_numbers::from_database(&db)?;
+    let value = |number: Number| number.as_str().parse::<i32>().unwrap_or(-1);
+    let banks = 1 + car.liveries.len();
+    let entrants: Vec<_> = race.liveries.iter().map(String::as_str).take(banks).chain(race.staged.map(|s| s.0)).enumerate().map(|(i, file)| {
+        let own = grid_formats::livery_numbers::select(&rows, file).ok().map(|n| n.map_or(-1, value));
+        Entrant {
+            file,
+            own: race.manual.filter(|_| i == 0).map(value).or(own),
+            team: race.team.filter(|_| race.painted.contains(&i) && !(i == 0 && race.manual.is_some())).map(value),
         }
-        let file = origins[car_index].as_ref()
-            .and_then(|origin| origin.design(&key, bank))
-            .map(|index| format!("{}_{index:02}", model.stem()));
-        let number = match (car_index, manual, file.as_deref()) {
-            (0, Some(number), _) => number,
-            (_, _, Some(file)) => {
-                let Some(number) = grid_formats::livery_numbers::select(&numbers, file)? else { continue };
-                number
-            }
+    }).collect();
+    let numbers = assign(&entrants, race.mate);
+    let mut drawn = 0;
+    for (i, number) in numbers.into_iter().enumerate() {
+        let number = match (number, race.manual) {
+            (_, Some(manual)) if i == 0 => manual,
+            (Some(n), _) if race.source => Number::two_digits(n),
             _ => continue,
         };
-        let original = bank.get(&key).ok_or("race number body base absent")?;
-        staged.push((car_index, key, prepared(root, model, original, number)?, number, file));
-    }
-    for (index, key, dds, number, file) in staged {
-        let file = file.as_deref().unwrap_or("custom");
-        println!(
-            "car_race_number car={index} value={number} livery={file} key={key:?} bytes={} selection={} layout=authored-equal-width source_uv=true upload=shared-helper",
-            dds.len(),
-            if index == 0 && manual.is_some() { "manual" } else { "source-database" }
-        );
-        let bank = if index == 0 { &mut car.textures } else { &mut car.liveries[index - 1] };
-        if let Some(origin) = &mut origins[index] {
-            origin.record_number(&key, bank, number, &dds);
+        let staged = i >= race.liveries.len().min(banks);
+        let m = if staged { race.staged.map(|s| s.1) } else { field.car_model.get(i).copied() };
+        let Some((m, model)) = m.and_then(|m| Some((m, field.models.get(m)?))) else { continue };
+        let prefix = if car.track { super::model_prefix(m) } else { String::new() };
+        let key = format!("{prefix}{}", model.texture("main"));
+        if i == 0 && let Some(plain) = car.textures.get(&key) {
+            // An opponent without a body of its own would fall back to the player's numbered one.
+            for (bank, m) in car.liveries.iter_mut().zip(field.car_model.iter().skip(1)) {
+                if *m == field.car_model[0] && !bank.contains_key(&key) {
+                    bank.insert(key.clone(), plain.clone());
+                }
+            }
         }
-        bank.insert(key, dds);
+        let bank = if i == 0 || staged { &mut car.textures } else { &mut car.liveries[i - 1] };
+        let stamped = bank.get(&key).ok_or_else(|| "no body livery".into()).and_then(|dds| prepared(root, model, dds, number));
+        match stamped {
+            Ok(dds) => {
+                println!("car_race_number car={i} value={number} livery={}", entrants[i].file);
+                if !staged && let Some(Some(origin)) = origins.get_mut(i) {
+                    origin.record_number(&key, bank, number, &dds);
+                }
+                bank.insert(key, dds);
+                drawn += 1;
+            }
+            Err(error) => eprintln!("race number skipped car={i} livery={}: {error}", entrants[i].file),
+        }
     }
-    Ok(())
+    Ok(drawn)
 }
 
 #[cfg(test)]
@@ -447,25 +448,22 @@ mod tests {
         p.flip = true;
         assert!((coordinate(p, 0.6, 0.5)[0] - 0.25).abs() < 1e-6);
     }
+    fn black(digit: u8) -> BTreeMap<u8, Glyph> {
+        BTreeMap::from([(digit, Glyph { width: 2, height: 2, rgba: [0, 0, 0, 255].repeat(4) })])
+    }
+    /// Every level of a body livery as RGBA.
+    fn levels(dds: &[u8]) -> Vec<u8> {
+        let head = header(dds).unwrap();
+        super::super::texture_upload::decode_format_levels(&dds[128..], head.size.0, head.size.1, head.levels, head.format).unwrap()
+    }
+    const SLOT: Placement = Placement { centre: [0.5, 0.5], size: [0.5, 0.5], rotation_degrees: 0., flip: false };
+
     #[test]
-    fn glyph_alpha_changes_only_its_slot_and_failures_preserve_input() {
+    fn a_digit_changes_only_its_box_and_a_failure_changes_nothing() {
         let dds = plain(8);
-        let p = Placement {
-            centre: [0.5, 0.5],
-            size: [0.5, 0.5],
-            rotation_degrees: 0.,
-            flip: false,
-        };
-        let mut g = BTreeMap::from([(
-            b'7',
-            Glyph {
-                width: 2,
-                height: 2,
-                rgba: [0, 0, 0, 255].repeat(4),
-            },
-        )]);
-        let out = compose(&dds, &[p], &g, Number::parse("7").unwrap()).unwrap();
-        let (_, _, pixels) = base(&out).unwrap();
+        let seven = Number::parse("7").unwrap();
+        let out = stamp(&dds, &[SLOT], &black(b'7'), seven).unwrap();
+        let pixels = levels(&out);
         for y in 0..8 {
             for x in 0..8 {
                 let pixel = &pixels[(y * 8 + x) * 4..][..4];
@@ -476,17 +474,77 @@ mod tests {
                 }
             }
         }
-        g.get_mut(&b'7').unwrap().rgba.fill(0);
-        assert_eq!(
-            compose(&dds, &[p], &g, Number::parse("7").unwrap()).unwrap(),
-            dds
-        );
-        let mut invalid = p;
-        invalid.centre = [0., 0.];
-        assert!(compose(&dds, &[invalid], &g, Number::parse("7").unwrap()).is_err());
-        assert!(compose(&dds, &[p], &g, Number::parse("8").unwrap()).is_err());
-        assert!(compose(&dds[..127], &[p], &g, Number::parse("7").unwrap()).is_err());
-        assert_eq!(dds, plain(8));
+        let clear = BTreeMap::from([(b'7', Glyph { width: 2, height: 2, rgba: vec![0; 16] })]);
+        assert_eq!(stamp(&dds, &[SLOT], &clear, seven).unwrap(), dds);
+        assert!(stamp(&dds, &[Placement { centre: [0., 0.], ..SLOT }], &black(b'7'), seven).is_err());
+        assert!(stamp(&dds, &[SLOT], &black(b'7'), Number::parse("8").unwrap()).is_err());
+        assert!(stamp(&dds[..127], &[SLOT], &black(b'7'), seven).is_err());
+    }
+
+    /// BC1 and BC3 stay in their format, and only blocks under the box change,
+    /// on every level.
+    #[test]
+    fn compressed_liveries_change_only_the_blocks_under_the_box() {
+        const SIZE: usize = 64;
+        for format in [Format::Bc1, Format::Bc3] {
+            let (size, colours) = if format == Format::Bc1 { (8, 0) } else { (16, 8) };
+            let mut data = Vec::new();
+            let mut edge = SIZE;
+            loop {
+                for i in 0..edge.div_ceil(4) * edge.div_ceil(4) {
+                    let mut block = vec![0x5a; size];
+                    block[colours..].copy_from_slice(&encode(&[[200, 60 + (i % 7) as u8 * 20, 40]; 16]));
+                    data.extend(block);
+                }
+                if edge == 1 { break }
+                edge /= 2;
+            }
+            let first = format.level_size(SIZE as u32, SIZE as u32);
+            let dds = Texture {
+                id: b"body", width: SIZE as u32, height: SIZE as u32, format, declared_mip_levels: 6,
+                base_blocks: &data[..first], remaining_data: &data[first..],
+            }.validated_dds().0;
+            let out = stamp(&dds, &[Placement { size: [0.25, 0.25], ..SLOT }], &black(b'7'), Number::parse("7").unwrap()).unwrap();
+            assert_eq!((out.len(), &out[..128]), (dds.len(), &dds[..128]));
+            let across = SIZE / 4;
+            for (i, (a, b)) in dds[128..128 + first].chunks(size).zip(out[128..].chunks(size)).enumerate() {
+                let inside = [i % across, i / across].iter().all(|v| (6..10).contains(v));
+                assert_eq!(a != b, inside, "{format:?} block {i}");
+                assert_eq!(a[..colours], b[..colours], "the alpha half stays");
+            }
+            let (before, after) = (levels(&dds), levels(&out));
+            assert!(after[(32 * SIZE + 32) * 4] < 40);
+            // The 8x8 level: the digit covers the four middle texels, each to 77 %:
+            // a glyph's outer texels fade out over half their width.
+            let level = 4 * (64 * 64 + 32 * 32 + 16 * 16);
+            for i in 0..64 {
+                let inside = [i % 8, i / 8].iter().all(|v| (3..5).contains(v));
+                let (a, b) = (before[level + i * 4], after[level + i * 4]);
+                if inside { assert!((90..110).contains(&b), "{i} {b}") } else if i % 8 < 2 { assert!(a.abs_diff(b) < 40, "{i} {a} {b}") }
+            }
+        }
+    }
+
+    /// The tables behind each case are the original's rule (0x5FF4D0).
+    #[test]
+    fn numbers_follow_the_original_rule() {
+        let car = |file, own| Entrant { file, own, team: None };
+        let some = |n: &[i32]| n.iter().map(|n| u8::try_from(*n).ok()).collect::<Vec<_>>();
+        // A shared number moves on by one, past every number that is taken; -1 draws nothing.
+        assert_eq!(assign(&[car("a_00", Some(7)), car("b_00", Some(7)), car("c_00", Some(8)), car("d_00", Some(-1)), car("e_00", Some(8))], None),
+            some(&[7, 8, 9, -1, 10]));
+        assert_eq!(assign(&[car("a_00", Some(99)), car("b_00", Some(99)), car("c_00", Some(0))], None), some(&[99, 0, 1]));
+        // Cars in one livery count on from the first of them, after all others have theirs.
+        assert_eq!(assign(&[car("a_00", Some(5)), car("a_00", Some(5)), car("b_00", Some(6)), car("a_00", Some(5)), car("b_00", Some(6))], None),
+            some(&[5, 7, 6, 8, 9]));
+        assert_eq!(assign(&[car("a_00", Some(-1)), car("a_00", Some(-1))], None), some(&[-1, -1]));
+        // The team livery: the profile's number, and the next for the team-mate.
+        let team = |file| Entrant { file, own: Some(-1), team: Some(99) };
+        assert_eq!(assign(&[team("a_user"), car("b_00", Some(0)), team("a_user")], Some(2)), some(&[99, 1, 0]));
+        // Traffic wears `_user` rows and has no number; no database row, no number.
+        assert_eq!(assign(&[car("a_00", Some(3)), car("b_user", Some(0)), car("c_00", None)], None), some(&[3, -1, -1]));
+        assert_eq!(assign(&[], None), some(&[]));
+        assert_eq!(Number::two_digits(7).as_str(), "07");
     }
     #[test]
     fn generated_mips_average_in_linear_light_and_keep_alpha_opaque() {
@@ -502,31 +560,13 @@ mod tests {
         assert_eq!(u32::from_le_bytes(dds[28..32].try_into().unwrap()), 2);
     }
     #[test]
-    fn number_stamp_preserves_authored_mips_elsewhere_on_the_body() {
-        let base = [200, 200, 200, 255].repeat(64);
+    fn a_number_keeps_the_authored_coarser_levels_around_it() {
+        let mut chain = [200, 200, 200, 255].repeat(64);
         let authored = [92, 85, 110, 255];
-        let mut chain = base;
         chain.extend(authored.repeat(16 + 4 + 1));
         let dds = body_dds(chain, 8, 8, 4);
-        let slot = Placement {
-            centre: [0.25, 0.75],
-            size: [0.5, 0.5],
-            rotation_degrees: 0.,
-            flip: false,
-        };
-        let glyph = Glyph {
-            width: 2,
-            height: 2,
-            rgba: [0, 0, 0, 255].repeat(4),
-        };
-        let result = compose(
-            &dds,
-            &[slot],
-            &BTreeMap::from([(b'7', glyph)]),
-            Number::parse("7").unwrap(),
-        )
-        .unwrap();
-        let mip = authored_mips(&result, 8, 8).unwrap();
+        let slot = Placement { centre: [0.25, 0.75], ..SLOT };
+        let mip = levels(&stamp(&dds, &[slot], &black(b'7'), Number::parse("7").unwrap()).unwrap());
         assert_eq!(mip.len(), 4 * (64 + 16 + 4 + 1));
         assert_eq!(&mip[4 * 79..4 * 80], authored);
         assert_eq!(&mip[4 * 83..4 * 84], authored);
@@ -562,37 +602,72 @@ mod tests {
         }
     }
 
+    fn race(liveries: &[String]) -> Race<'_> {
+        Race { liveries, manual: None, source: true, team: None, painted: Vec::new(), mate: None, staged: None }
+    }
+
     #[test]
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
-    fn source_banks_are_independent_and_a_late_failure_publishes_nothing() {
-        let root = std::path::PathBuf::from(
-            std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required"),
-        );
+    fn every_car_gets_its_own_number_and_a_bare_bank_never_the_players() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required"));
         let key = "car0/lac_main.tga".to_owned();
-        let field = crate::Field {
-            models: vec![CarModel::new("lac").unwrap()],
-            car_model: vec![0, 0],
-        };
-        let mut car = field_car(BTreeMap::from([
-            (key.clone(), plain(128)),
-            ("sentinel".to_owned(), vec![1, 2, 3]),
-        ]));
+        let field = crate::Field { models: vec![CarModel::new("lac").unwrap()], car_model: vec![0, 0, 0] };
+        let mut car = field_car(BTreeMap::from([(key.clone(), plain(128)), ("sentinel".to_owned(), vec![1, 2, 3])]));
+        car.liveries = vec![BTreeMap::from([(key.clone(), plain(128))]), BTreeMap::new()];
         let before = car.textures.clone();
-        let banks_before = car.liveries.clone();
-        let mut origins = [0, 1].map(|index| {
-            crate::car_load::LiveryOrigin::installed(&root, &field.models[0], Some(0), index, &before)
-        });
-        assert!(apply_source(&root, &field, &mut car, None, &mut origins).is_err());
-        assert_eq!(car.textures, before);
-        assert_eq!(car.liveries, banks_before);
-        car.liveries[0].insert(key.clone(), before[&key].clone());
-        car.liveries[0].insert("sentinel".to_owned(), vec![4, 5, 6]);
-        apply_source(&root, &field, &mut car, None, &mut origins).unwrap();
-        assert_ne!(car.textures[&key], before[&key]);
-        assert_ne!(car.liveries[0][&key], before[&key]);
-        assert_ne!(car.textures[&key], car.liveries[0][&key]);
+        let mut origins = [0, 1, 1].map(|index| crate::car_load::LiveryOrigin::installed(&root, &field.models[0], Some(0), index, &before));
+        // 01 and 25; the third car has a livery without a database row.
+        let files = ["lac_00", "lac_01", "lac_77"].map(str::to_owned);
+        assert_eq!(apply(&root, &field, &mut car, &race(&files), &mut origins).unwrap(), 2);
+        for (bank, number) in [(&car.textures, "01"), (&car.liveries[0], "25")] {
+            assert!(bank[&key] == prepared(&root, &field.models[0], &before[&key], Number::parse(number).unwrap()).unwrap(), "{number}");
+        }
+        assert!(car.liveries[1][&key] == before[&key]);
         assert_eq!(car.textures["sentinel"], [1, 2, 3]);
-        assert_eq!(car.liveries[0]["sentinel"], [4, 5, 6]);
+        // Off, with a number of the player's own.
+        car.textures = before.clone();
+        let own = Race { manual: Some(Number::parse("123").unwrap()), source: false, ..race(&files) };
+        assert_eq!(apply(&root, &field, &mut car, &own, &mut origins).unwrap(), 1);
+        assert!(car.textures[&key] == prepared(&root, &field.models[0], &before[&key], Number::parse("123").unwrap()).unwrap());
+    }
+
+    /// Every car with a number in the database takes it on every livery:
+    /// only blocks under the boxes change, and the digits are there.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn all_installed_liveries_take_their_numbers() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required"));
+        let db = grid_tools::read_database(&root).unwrap();
+        let (mut done, mut bare) = (0, std::collections::BTreeSet::new());
+        for row in grid_formats::livery_numbers::from_database(&db).unwrap() {
+            let (Some(number), Some((stem, index))) = (row.number, row.file.split_once('_')) else { continue };
+            let Ok(index) = index.parse::<usize>() else { continue };
+            let model = CarModel::new(stem).unwrap();
+            let bank = crate::car_load::load_livery(&root, &model, 0, index).unwrap_or_else(|e| panic!("{}: {e}", row.file));
+            let dds = &bank[&format!("car0/{}", model.texture("main"))];
+            let number = Number::two_digits(number.as_str().parse().unwrap());
+            let out = prepared(&root, &model, dds, number).unwrap_or_else(|e| panic!("{}: {e}", row.file));
+            assert_eq!(out.len(), dds.len(), "{}", row.file);
+            let head = header(dds).unwrap();
+            let (w, h) = (head.size.0 as usize, head.size.1 as usize);
+            let text = grid_formats::game_fs::read_to_string(root.join(format!("cars/{stem}/decals.xml"))).unwrap();
+            let boxes: Vec<_> = grid_formats::car_decals::read_numbers(&text).unwrap().iter().map(|p| bounds(*p, w, h).unwrap()).collect();
+            if boxes.is_empty() {
+                bare.insert(stem.to_owned());
+                continue;
+            }
+            let (a, b) = (levels(dds), levels(&out));
+            let mut changes = vec![0; boxes.len()];
+            for i in (0..w * h).filter(|i| a[i * 4..i * 4 + 3] != b[i * 4..i * 4 + 3]) {
+                let (x, y) = (i % w, i / w);
+                let k = boxes.iter().position(|b| (b[0] / 4 * 4..b[2].next_multiple_of(4)).contains(&x) && (b[1] / 4 * 4..b[3].next_multiple_of(4)).contains(&y));
+                changes[k.unwrap_or_else(|| panic!("{} changed at {x},{y}", row.file))] += 1;
+            }
+            assert!(changes.iter().all(|n| *n > 100), "{} {changes:?}", row.file);
+            done += 1;
+        }
+        println!("numbered liveries {done}, no boxes {bare:?}");
+        assert!(done > 150 && bare.is_empty(), "{done} {bare:?}");
     }
 
     #[test]
@@ -627,7 +702,8 @@ mod tests {
         let dry = low_livery_banks(&root, &car, &field, &origins, false);
         assert!(dry[0].is_empty() && !dry[1].contains_key("car1/nsx_cabin.tga"));
         assert!(stock[1].contains_key("car1/nsx_cabin.tga"));
-        apply_source(&root, &field, &mut car, None, &mut origins).unwrap();
+        let files = ["lac_01", "nsx_03", "nsx_01", "nsx_01"].map(str::to_owned);
+        assert_eq!(apply(&root, &field, &mut car, &race(&files), &mut origins).unwrap(), 4);
         let stamped = low_livery_banks(&root, &car, &field, &origins, true);
         for (k, number) in ["25", "23", "16"].into_iter().enumerate() {
             let m = field.car_model[k];
@@ -636,7 +712,9 @@ mod tests {
             let expected = prepared(&root, model, &stock[k][&body], Number::parse(number).unwrap()).unwrap();
             assert!(stamped[k][&body] == expected);
         }
-        assert!(car.liveries[2] == team && !stamped[3].contains_key(key));
+        // Art of its own in a database livery takes the number too, but only its high body has it.
+        assert!(car.liveries[2][key] == prepared(&root, rival, &team[key], Number::parse("17").unwrap()).unwrap());
+        assert!(!stamped[3].contains_key(key));
         assert!(stamped[3]["car1/nsx_wheel_tm.tga"] == stock[3]["car1/nsx_wheel_tm.tga"]);
         car.liveries[0].get_mut(key).unwrap()[128] ^= 1;
         origins[0].as_mut().unwrap().exclude_overrides(&["car0/lac_wheel_tm.tga".to_owned()].into());
@@ -644,51 +722,5 @@ mod tests {
         let edited = low_livery_banks(&root, &car, &field, &origins, true);
         assert!(!edited[0].contains_key("car0/lac_wheel_tm.tga"));
         assert!(!edited[1].contains_key(key) && edited[2].is_empty() && edited[3] == stamped[3]);
-    }
-    #[test]
-    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
-    fn purchased_glyphs_compose_all_saved_lacetti_slots() {
-        let root = std::path::PathBuf::from(
-            std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required"),
-        );
-        let bytes =
-            super::super::read(&root.join("cars/lac/livery_00/textures_high/lac_tex_high_00.pssg"))
-                .unwrap();
-        let tree = pssg::read_tree(&bytes).unwrap();
-        let textures = texture::read_named(&tree, &[b"lac_main.tga"]).unwrap();
-        let original = textures[0].validated_dds().0;
-        let (w, h, before) = base(&original).unwrap();
-        let text = grid_formats::game_fs::read_to_string(root.join("cars/lac/decals.xml")).unwrap();
-        let p = grid_formats::car_decals::read_numbers(&text).unwrap();
-        let glyphs = font(&root, Number::parse("01").unwrap()).unwrap();
-        let output = compose(&original, &p, &glyphs, Number::parse("01").unwrap()).unwrap();
-        let (_, _, after) = base(&output).unwrap();
-        assert_eq!(p.len(), 3);
-        assert_eq!(glyphs.len(), 2);
-        assert_eq!((w, h), (2048, 2048));
-        let mut changes = [0usize; 3];
-        for (i, (a, b)) in before
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .zip(after.as_chunks::<4>().0)
-            .enumerate()
-        {
-            if a == b {
-                continue;
-            }
-            let (x, y) = (i % w, i / w);
-            let mut found = false;
-            for (j, p) in p.iter().enumerate() {
-                let b = bounds(*p, w, h).unwrap();
-                if (b[0]..b[2]).contains(&x) && (b[1]..b[3]).contains(&y) {
-                    changes[j] += 1;
-                    found = true;
-                }
-            }
-            assert!(found, "changed texel outside source number slots");
-        }
-        assert!(changes.iter().all(|n| *n > 100));
-        assert_eq!(u32::from_le_bytes(output[28..32].try_into().unwrap()), 12);
     }
 }

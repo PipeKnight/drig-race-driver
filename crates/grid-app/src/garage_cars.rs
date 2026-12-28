@@ -131,7 +131,7 @@ mod tests {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
         let team = Team::load(&Catalogue::load(&root).unwrap(), None).unwrap();
         assert_eq!(team.car.stem(), "bos");
-        assert_eq!(team.design.write(), "blank.pssg,d99126,2a2a2a,fcfcfc");
+        assert_eq!(team.design.write(), "blank.pssg,d99126,2a2a2a,fcfcfc,07");
         assert_eq!(team.numbers, [Number::parse("07").unwrap(), Number::parse("08").unwrap()]);
     }
 }

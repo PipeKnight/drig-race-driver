@@ -4,9 +4,9 @@
 //! Each triangle of `<car>_livery.pssg` is drawn in its first ST space onto
 //! the body texture; the pattern is sampled at the second ST, tinted by the
 //! team's three colours and laid under the base by the base's alpha. Not
-//! ported: the sponsor and number passes.
+//! ported: the sponsor pass. `car_numbers` draws the number.
 use super::CarModel;
-use grid_formats::{livery_map, pssg, texture};
+use grid_formats::{car_decals::Number, livery_map, pssg, texture};
 use std::{collections::BTreeMap, error::Error, path::Path};
 
 /// The livery a team designed: the `livery_pattern.livery_image_name` file
@@ -15,6 +15,8 @@ use std::{collections::BTreeMap, error::Error, path::Path};
 pub struct Design {
     pub pattern: String,
     pub colours: [[u8; 3]; 3],
+    /// The team's race number (`livery_number.number_string`).
+    pub number: Option<Number>,
 }
 
 impl Design {
@@ -26,10 +28,12 @@ impl Design {
         let [Some(a), Some(b), Some(c)] = livery.colours.map(|index| choices.colour(index)) else {
             return None;
         };
-        Some(Self { pattern, colours: [a, b, c] })
+        let number = choices.numbers.iter().find(|n| n.0 == livery.number).and_then(|n| Number::parse(&n.1).ok());
+        Some(Self { pattern, colours: [a, b, c], number })
     }
 
-    /// `simple_01.pssg,RRGGBB,RRGGBB,RRGGBB` (the race profile's `team_livery`).
+    /// `simple_01.pssg,RRGGBB,RRGGBB,RRGGBB,07` (the race profile's `team_livery`);
+    /// the number may be missing.
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut parts = text.split(',').map(str::trim);
         let pattern = parts.next().filter(|p| !p.is_empty() && !p.contains(['/', '\\'])).ok_or("team_livery needs a pattern file")?;
@@ -39,15 +43,17 @@ impl Design {
             let v = u32::from_str_radix(hex, 16).map_err(|_| "bad team_livery colour")?;
             *c = [(v >> 16) as u8, (v >> 8) as u8, v as u8];
         }
+        let number = parts.next().map(Number::parse).transpose().map_err(|_| "bad team_livery number")?;
         if parts.next().is_some() {
             return Err("team_livery has extra fields".into());
         }
-        Ok(Self { pattern: pattern.to_owned(), colours })
+        Ok(Self { pattern: pattern.to_owned(), colours, number })
     }
 
     pub fn write(&self) -> String {
         let [a, b, c] = self.colours.map(|[r, g, b]| format!("{r:02x}{g:02x}{b:02x}"));
-        format!("{},{a},{b},{c}", self.pattern)
+        let number = self.number.map(|n| format!(",{n}")).unwrap_or_default();
+        format!("{},{a},{b},{c}{number}", self.pattern)
     }
 }
 
@@ -229,7 +235,7 @@ pub fn available(root: &Path, model: &CarModel) -> bool {
 /// package keeps its shipped livery. Other opponents of the player's model
 /// fall back to `car.textures` for a texture their bank lacks, so those
 /// banks first get the player's shipped texture. Everything is staged
-/// before any bank changes. Returns the number of cars repainted.
+/// before any bank changes. Returns the repainted cars, 0 for the player.
 pub fn apply(
     root: &Path,
     models: &[CarModel],
@@ -238,7 +244,7 @@ pub fn apply(
     teammate: Option<usize>,
     paint_player: bool,
     design: &Design,
-) -> Result<usize, Box<dyn Error>> {
+) -> Result<Vec<usize>, Box<dyn Error>> {
     let player = (paint_player && available(root, &models[0]))
         .then(|| load(root, &models[0], if car.track { "car0/" } else { "" }, design))
         .transpose()?;
@@ -248,7 +254,7 @@ pub fn apply(
         }
         _ => None,
     };
-    let mut painted = 0;
+    let mut painted = Vec::new();
     if let Some(player) = player {
         for (bank, _) in car.liveries.iter_mut().zip(1..).filter(|&(_, k)| car_model[k] == 0 && Some(k) != teammate) {
             for key in player.keys() {
@@ -258,11 +264,11 @@ pub fn apply(
             }
         }
         car.textures.extend(player);
-        painted += 1;
+        painted.push(0);
     }
     if let Some((k, textures)) = mate {
         car.liveries[k - 1].extend(textures);
-        painted += 1;
+        painted.push(k);
     }
     Ok(painted)
 }
@@ -274,11 +280,28 @@ mod tests {
     #[test]
     fn design_round_trips_and_rejects_malformed_text() {
         let d = Design::parse("simple_01.pssg,ff0000,00Ff80,000001").unwrap();
-        assert_eq!(d, Design { pattern: "simple_01.pssg".into(), colours: [[255, 0, 0], [0, 255, 128], [0, 0, 1]] });
+        assert_eq!(d, Design { pattern: "simple_01.pssg".into(), colours: [[255, 0, 0], [0, 255, 128], [0, 0, 1]], number: None });
+        let numbered = Design { number: Some(Number::parse("07").unwrap()), ..d.clone() };
+        assert_eq!(numbered.write(), "simple_01.pssg,ff0000,00ff80,000001,07");
+        assert_eq!(Design::parse(&numbered.write()).unwrap(), numbered);
         assert_eq!(Design::parse(&d.write()).unwrap(), d);
-        for bad in ["", "simple_01.pssg", "a/b.pssg,000000,000000,000000", "p,000000,000000", "p,000000,000000,00000g", "p,0,0,0", "p,000000,000000,000000,000000"] {
+        for bad in ["", "simple_01.pssg", "a/b.pssg,000000,000000,000000", "p,000000,000000", "p,000000,000000,00000g", "p,0,0,0", "p,000000,000000,000000,000000", "p,000000,000000,000000,07,1"] {
             assert!(Design::parse(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn the_teams_choice_brings_its_number() {
+        let choices = grid_tools::career::data::LiveryChoices {
+            patterns: vec![(4, "simple".into())],
+            pattern_files: vec![(4, "simple_01.pssg".into())],
+            colours: vec![(1, [1, 2, 3])],
+            numbers: vec![(17, "06".into()), (18, "07".into())],
+        };
+        let team = grid_tools::career::TeamLivery { pattern: 4, colours: [1; 3], number: 18 };
+        assert_eq!(Design::from_choice(&choices, team).unwrap().write(), "simple_01.pssg,010203,010203,010203,07");
+        let unknown = grid_tools::career::TeamLivery { number: 5, ..team };
+        assert_eq!(Design::from_choice(&choices, unknown).unwrap().number, None);
     }
 
     #[test]
@@ -334,7 +357,7 @@ mod tests {
         }
         for (i, model) in models.iter().enumerate() {
             // Each car with one pattern; the patterns rotate over the cars.
-            let design = Design { pattern: patterns[i % patterns.len()].clone(), colours: [[200, 30, 30], [240, 240, 240], [20, 40, 160]] };
+            let design = Design { pattern: patterns[i % patterns.len()].clone(), colours: [[200, 30, 30], [240, 240, 240], [20, 40, 160]], number: None };
             let out = load(&root, model, "car0/", &design).unwrap_or_else(|e| panic!("{}: {e}", model.stem()));
             let main = &out[&format!("car0/{}", model.texture("main"))];
             let bevy_image = super::super::texture_upload::image(main, Default::default(), bevy::asset::RenderAssetUsages::MAIN_WORLD).unwrap();
@@ -365,7 +388,7 @@ mod tests {
             }
         }
         for pattern in &patterns {
-            let design = Design { pattern: pattern.clone(), colours: [[255, 0, 0], [0, 255, 0], [0, 0, 255]] };
+            let design = Design { pattern: pattern.clone(), colours: [[255, 0, 0], [0, 255, 0], [0, 0, 255]], number: None };
             load(&root, &models[0], "", &design).unwrap_or_else(|e| panic!("{pattern}: {e}"));
         }
     }

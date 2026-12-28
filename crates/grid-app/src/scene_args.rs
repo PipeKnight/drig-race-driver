@@ -1029,7 +1029,7 @@ pub(crate) fn parse(
                 println!("--surface-mip-bias off|view: default-off diagnostic; source surface samples follow the camera mip bias.");
                 println!("--body-occlusion off|source-ambient: optional source green paint mask adapted to PBR ambient occlusion; off default, not the original full lighting model.");
                 println!(
-                    "--numbers source|off: compose saved per-livery race numbers in enhanced graphics; off default.\n--race-number DIGITS: override the player's number with 1..3 decimal digits; leading zeroes are preserved."
+                    "--numbers source|off: the race numbers of the liveries and the team on the cars; source default.\n--race-number DIGITS: override the player's number with 1..3 decimal digits; leading zeroes are preserved."
                 );
                 println!(
                     "--no-type2: disable source race postprocessing (the default in a playable race). --no-tint, --no-bloom, --no-vignette: disable individual effects. --grade authored|track: explicitly select the display path for diagnostic captures."

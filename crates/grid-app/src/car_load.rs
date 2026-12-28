@@ -469,10 +469,6 @@ impl LiveryOrigin {
         })
     }
 
-    pub(crate) fn design(&self, key: &str, high: &BTreeMap<String, Vec<u8>>) -> Option<usize> {
-        self.still_shipped(key, high).then_some(self.index)
-    }
-
     pub(crate) fn exclude_overrides(&mut self, keys: &std::collections::BTreeSet<String>) {
         self.diffuse.retain(|key, _| !keys.contains(key));
     }

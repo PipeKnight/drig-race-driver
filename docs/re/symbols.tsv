@@ -1640,6 +1640,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x005FD4C0	scene_update_organism_inputs	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md#spectator-slot-selection		[A]		Update member at plugin +0xF0 with scene step and car manager.
 0x005FD640	frame_scene_and_reflection_plane	func	not ported	docs/CAMERA_VIEWS.md:419 ; docs/ROAD_MATERIAL_RESPONSE.md:69		[D]		Writes reflection height and live-minus-selected offset; caches a lower 40-unit bottom-centre sight-ray hit on eligible Static transitions.
 0x005FED34	track_reflection_plane_store	label	not ported	docs/ROAD_MATERIAL_RESPONSE.md#planar-camera-height-and-its-clip-plane	F1521	[D]		Writes wheel-ground Y minus plane Y at pass +0x580; 0x005FED3C writes the horizontal plane vector at +0x570.
+0x005FF4D0	race_numbers_assign	func	crates/grid-app/src/car_numbers.rs	docs/CAR_LIVERY_DECALS.md	F1982	[V]		fills one number a car: player first, team livery = profile number, mate +1, shared numbers move on, one livery counts on last; called by 0x6138D0
 0x00600520	load_place_field	func	not ported	docs/START_FORMATION.md	F1421	[I]		called from load_vehicles_task_update 0x615850 state 8; calls 0x6333C0 then place_field 0x916F20 (FIDELITY_BACKLOG row 291)
 0x006005A0	crowd_contact_listeners_begin	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md#spectator-slot-selection		[D]		Visit cars except kind 3 for the contact callback.
 0x00600620	crowd_contact_listeners_end	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md#spectator-slot-selection		[D]		Matching iteration calling the second listener helper.
@@ -1731,6 +1732,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0062AC70		func	crates/grid-tools/src/career/field.rs:58 grid-tools::career::field	docs/CAREER_RESEARCH.md:683 ; docs/SPEECH_AUDIO_RESEARCH.md:667	F614	[I]		The car's team (0x62AC70): the original driver's team for a legend
 0x0062ACC0	entity_ai_driver_id	func	grid_tools::ai_skills::of_driver	docs/AI_DRIVER_PORT.md	F1679	[D]		driver.ai_driver_id of an entity
 0x0062B170		func	crates/grid-app/src/main.rs:3823 grid-app::main (in scene_app) ; crates/grid-app/src/drift_event.rs:39 grid-app::drift_event ; crates/grid-tools/src/drift.rs:974 grid-tools::drift::finish_race	docs/DISCIPLINES.md:480	F386	[V]		The virtual race's driver skill: the player 1.0 (0x62B170 without a | note: merge retained additional port provenance: crates/grid-app/src/main.rs:2962 grid-app::main (in run)
+0x0062B240	livery_number_on_livery	func	crates/grid-app/src/car_numbers.rs	docs/CAR_LIVERY_DECALS.md	F1982	[V]		vehicle_livery.number_on_livery through _atol; negative = none drawn
 0x0062B490	format_name	func	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md	F1923	[V]		competition format 0..10 to its name, table 0xDB39CC
 0x0062BCD0		func	not ported	docs/VEHICLE_TUNING.md:45		[D]		Sets byte +0x9E8 of the race state (with +4/+8/+0xC) once; enables the civilian traffic drivers of 0x663650.
 0x0062BD60	hero_livery	func	crates/grid-tools/src/career/data.rs:573 grid-tools::career::data::hero_livery	docs/CAREER_RESEARCH.md:692 ; docs/LEFTOVER_AUDIT_2026-12-02.md:86	F1134	[V]		(0x62BD60) [V]: the guest group's livery on that car.
@@ -2403,12 +2405,15 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006C2D30	standing_entry	func	not ported	docs/RACE_HUD.md:536	F785	[D]		standing (0x66FF70) and takes its entry 0 (0x6C2D30, 20-byte entries), the championship leader.
 0x006C4130	livery_scene_visitor_select_body_paint	func	crates/grid-formats/src/livery_map.rs:33 grid-formats::livery_map::BODY_PARTS	docs/TEAM_LIVERY.md:63	F798	[V]	BODY_PARTS	(0x6C4130, table 0xDB5308) accepts; a joint qualifies when its id also
 0x006C53C0	livery_compositor_bind	func	not ported	docs/TEAM_LIVERY.md:32	F798	[V]		[V] 0x6C53C0 binds `TDiffuseAlphaMap` (the car's `livery_user` main
+0x006C6CE0	livery_decal_cell	func	crates/grid-app/src/car_numbers.rs	docs/CAR_LIVERY_DECALS.md	F1982	[V]		places one cell of a decal grid
 0x006C7D40	livery_compositor_run	func	crates/grid-app/src/team_livery.rs:2 grid-app::team_livery	docs/TEAM_LIVERY.md:34 ; docs/FIDELITY_BACKLOG.md:120	F798	[V]		compositor (0x6C7D40, shaders `livery_map_livery_and_blend` and
+0x006C9930	livery_number_draw	func	crates/grid-app/src/car_numbers.rs	docs/CAR_LIVERY_DECALS.md	F1982	[V]		binds the digit textures in a 2x1 grid for each `number` instance of decals.xml
 0x006CC080	livery_compositor_release	func	not ported	docs/TEAM_LIVERY.md:34	F798	[V]		constants; 0x6C7D40 runs the passes below; 0x6CC080 releases them.
 0x006CE070	start_lights_advance	func	crates/grid-app/src/start_lights.rs	docs/RACE_MODE.md:69	F1602	[D]		With the board loaded, binds the pre-green TEmissiveMap range in one call and clamps the index up to at least numStages-3; the final advance binds green alone.
 0x006CE260	start_lights_update	func	crates/grid-app/src/start_lights.rs ; crates/grid-tools/src/hud_audio.rs	docs/RACE_MODE.md:69 ; docs/AUDIO_RESEARCH.md:246	F1602	[D]		Timed advance; posts green and stops on the final index.
 0x006CE350	light_cue	func	crates/grid-app/src/start_lights.rs ; crates/grid-tools/src/hud_audio.rs	docs/RACE_MODE.md:69 ; docs/AUDIO_RESEARCH.md:246	F1602	[D]		Normal start sets a one-second interval and advances from zero; skip selects the last stage.
 0x006CE383		label	crates/grid-tools/src/hud_audio.rs:299 grid-tools::hud_audio::light_cue	docs/AUDIO_RESEARCH.md:246	F452 G130	[O]		inside 0x006CE350; update): the stage advances every 1.0 s (0x6CE383) from stage 1 at the
+0x006CF300	livery_number_digits	func	crates/grid-app/src/car_numbers.rs	docs/CAR_LIVERY_DECALS.md	F1982	[V]		n/10%10 and n%10 of font0, always two digits
 0x006D0000		label	not ported	docs/REPLAY.md:295				inside 0x006CFB50; and of the replay code (0x570000–0x5A0000, 0x930000–0x950000, 0x6D0000–0x6F0000) for an
 0x006D7070	subscribe_begin_start_light_sequence	func	not ported	docs/AUDIO_RESEARCH.md (§51 Stop flag)	F1416	[D]		message subscription helper used by 0x44C670 at 0x44C6A8; prototype vtable 0xD1014C, name getter 0x468E90 → "BeginStartLightSequence" (0xCB1110)
 0x006D9B20	online_session_get	func	not ported	docs/RACE_HUD.md:604	F810	[D]		drive), or 3 when the online session `[[[x+0x1048]+0x1058]+0x1CC]` (0x6D9B20, as in 0x6572D0 and

@@ -674,7 +674,7 @@ pub struct Settings {
     /// `[game] career_event`: the career race's `event.id`, whose format, discipline and
     /// head-to-head flag set the AI difficulty (`grid_tools::ai_difficulty`).
     pub career_event: Option<i32>,
-    /// `[game] team_livery`: the player's team livery, `pattern file,RRGGBB,RRGGBB,RRGGBB`
+    /// `[game] team_livery`: the player's team livery, `pattern file,RRGGBB,RRGGBB,RRGGBB,number`
     /// (docs/TEAM_LIVERY.md). The player and the `teammate` car wear it when their model has a
     /// `livery_user` package.
     pub team_livery: Option<crate::team_livery::Design>,

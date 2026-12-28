@@ -191,7 +191,6 @@ struct Watch {
     slow: u32,
     seconds: f32,
     gpu_ms: f32,
-    frame_ms: f32,
     frames: u32,
 }
 

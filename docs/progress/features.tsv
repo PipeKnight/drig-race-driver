@@ -40,7 +40,7 @@ cars-stock-liveries	cars	Original liveries on the player's and rivals' cars	data
 cars-livery-choice	cars	Choice of livery for the player's car on Race Day	EVENT_MENU.md Player liveries (IBLiveryCombo)	working			2026-12-10	F1290		
 cars-team-livery	cars	Own team pattern and colours on the race cars	TEAM_LIVERY.md; livery_user packages	working			2026-11-10	F798	691	Before a team livery is chosen the first colours differ from the original's.
 cars-team-sponsors	cars	Sponsor decals on the team's cars	TEAM_LIVERY.md (sponsor pass)	missing					251	Sponsors are chosen in the career but not drawn on the cars.
-cars-race-numbers	cars	Race numbers on the cars	CAR_LIVERY_DECALS.md; database.bin livery_number	partial	2026-10-18	F384			81,251,738	In a normal start the cars carry no race numbers; only the graphics launchers and --numbers source draw them. The team livery's number and the career's overrides are missing too.
+cars-race-numbers	cars	Race numbers on the cars	CAR_LIVERY_DECALS.md; database.bin livery_number	working	2026-10-18	F384	2026-12-28	F1982		Every livery and the player's team, on by default.
 cars-dashboards	cars	Live dashboard: rev counter, shift lights and digits	COCKPIT.md Gauges	working			2026-10-27	F630	249,713	Boost and drift dials stay at zero.
 cars-drivers	cars	Drivers in all cars, moving, in their team colours	COCKPIT.md Driver, Suit tint	working	2026-10-28	F631	2026-11-02	F684		
 events-race-day	events	Race Day: a single event with any class and layout	SERIES.md; EVENT_MENU.md (free_race_discipline)	working	2026-10-18	F414	2026-12-18	F1605	63	All 17 Race Day disciplines are offered; the lap range is the port's own.

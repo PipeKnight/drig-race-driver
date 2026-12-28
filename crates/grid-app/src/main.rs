@@ -1957,6 +1957,7 @@ fn scene_app(
     // Whether the player wears the team's user livery: the original carries
     // an owned car's wear only for a `_user` livery (0x60F950, row 144).
     let mut user_livery = false;
+    let mut team_painted = Vec::new();
     if let Some(design) = &profile.team_livery {
         // A mod livery the player chose for the car (docs/MODS.md section 5) stays on the player.
         let paint_player = !use_hero && player_livery < livery_count(&root, &player_car);
@@ -1966,7 +1967,8 @@ fn scene_app(
                 if user_livery {
                     result_liveries[0] = format!("{}_user", player_car.stem());
                 }
-                println!("team_livery_applied cars={painted}");
+                println!("team_livery_applied cars={}", painted.len());
+                team_painted = painted;
             }
             Err(error) => eprintln!("team livery skipped: {error}"),
         }
@@ -2033,12 +2035,19 @@ fn scene_app(
     if let Some(keys) = &texture_override_keys && let Some(origin) = &mut livery_origins[0] {
         origin.exclude_overrides(keys);
     }
-    if graphics.source_race_numbers || graphics.player_race_number.is_some() {
-        if !graphics.enhanced() { return Err("race-number pilot requires enhanced graphics".into()); }
-        if graphics.source_race_numbers {
-            car_numbers::apply_source(&root, &field, &mut car, graphics.player_race_number, &mut livery_origins)?;
-        } else if let Some(number) = graphics.player_race_number {
-            car_numbers::apply(&root, &player_car, &mut car, number, livery_origins[0].as_mut())?;
+    if garage_team.is_none() && (graphics.source_race_numbers || graphics.player_race_number.is_some()) {
+        let race = car_numbers::Race {
+            liveries: &result_liveries,
+            manual: graphics.player_race_number,
+            source: graphics.source_race_numbers,
+            team: profile.team_livery.as_ref().and_then(|design| design.number),
+            painted: team_painted,
+            mate: profile.teammate.filter(|mate| *mate > 0),
+            staged: drift_stage.as_ref().map(|stage| (stage.rival_livery.as_str(), stage.rival_model)),
+        };
+        match car_numbers::apply(&root, &field, &mut car, &race, &mut livery_origins) {
+            Ok(cars) => println!("car_race_numbers cars={cars}"),
+            Err(error) => eprintln!("race numbers skipped: {error}"),
         }
     }
     #[cfg(feature = "paint-specular")]
