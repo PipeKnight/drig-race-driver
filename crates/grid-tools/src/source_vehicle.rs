@@ -1727,7 +1727,7 @@ impl Runtime {
 
     /// The windscreen's glass rule at the car's dents of this tick (9D12B0,
     /// car +C8A0); an undented car costs one flag read.
-    fn windscreen_smashed(&self) -> bool {
+    pub fn windscreen_smashed(&self) -> bool {
         use crate::loose_parts::{Glass, WINDOWS, glass_state};
         let Some(rest) = self.panel_nodes.as_ref().and_then(|n| n.windscreen) else { return false };
         let points = rest.map(|[x, y, z]| [x, y, z, 1.]);

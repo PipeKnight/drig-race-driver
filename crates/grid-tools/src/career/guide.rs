@@ -259,6 +259,17 @@ impl Guide {
         None
     }
 
+    /// Not the original's: what the guide says on the way back from a retired own event, where it
+    /// is silent there. `None` unless extra content is on (docs/EXTRA_SPEECH.md).
+    pub fn extra_after_event(&self, career: &Career, moment: &Moment) -> Option<&'static str> {
+        crate::extra_content::enabled().then(|| Self::after_retirement(career, moment)).flatten()
+    }
+
+    fn after_retirement(career: &Career, moment: &Moment) -> Option<&'static str> {
+        let retired = moment.reward.is_some_and(|r| r.event.is_some() && r.payout.position.is_none());
+        retired.then(|| crate::speech::extra::RETIRED[usize::from(career.race_options.star_level > 0)])
+    }
+
     /// 0x542E70.
     fn bank(&self, s: &State, cat: &Catalogue, career: &mut Career, moment: &Moment) -> Option<String> {
         let r = moment.reward?;
@@ -350,6 +361,27 @@ mod tests {
         assert_eq!(m.podiums, [true; 3]);
         m.finished(Some(3));
         assert_eq!(m.podiums, [true, true, false]);
+    }
+
+    /// Extra content is off in the tests: a retirement stays silent, as in the original. The
+    /// line itself depends on the event's result and on whether an easier level is left.
+    #[test]
+    fn a_retired_event_has_an_extra_line_only_with_extra_content() {
+        let mut career = Career::new();
+        let (retired, finished) = (Payout::default(), Payout { position: Some(0), ..Default::default() });
+        let moment = |payout, event| Moment {
+            reward: Some(Reward { payout, event, offer: None, first: false, sponsors_met: 0, licence: false }),
+            ..Default::default()
+        };
+        assert_eq!(Guide::default().extra_after_event(&career, &moment(&retired, Some(1))), None);
+        for (level, line) in [(0, "End_Event_Retired_Easy"), (2, "extra_End_Event_Retired_Hard")] {
+            career.race_options.star_level = level;
+            assert_eq!(Guide::after_retirement(&career, &moment(&retired, Some(1))), Some(line));
+            // Finished, a driver offer, or no event at all.
+            assert_eq!(Guide::after_retirement(&career, &moment(&finished, Some(1))), None);
+            assert_eq!(Guide::after_retirement(&career, &moment(&retired, None)), None);
+            assert_eq!(Guide::after_retirement(&career, &Moment::default()), None);
+        }
     }
 
     /// Every rule against the shipped states, messages and sounds.

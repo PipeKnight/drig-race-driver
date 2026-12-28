@@ -23,7 +23,7 @@ Grammar:
 |---|---|---|---|
 | `[game]` | `root` | `auto` (Steam first, then registered GOG on Windows) or a folder | `--game-root` |
 | | `mods` | `auto` (default: `<data dir>/mods`), `off` or a folder (relative to the data dir): files there shadow the install's files ([MODS.md](MODS.md)) | – |
-| | `extra_content` | `off` (default) or `on`: offers cars and tracks that the original game mode does not, such as the Porsche 911 GT3, and reads the downloadable packs that the player's own folder holds ([DLC_PACKS.md](DLC_PACKS.md)) | – |
+| | `extra_content` | `off` (default) or `on`: offers cars and tracks that the original game mode does not, such as the Porsche 911 GT3, reads the downloadable packs that the player's own folder holds ([DLC_PACKS.md](DLC_PACKS.md)), and lets the race engineer say recorded lines that the original never plays ([EXTRA_SPEECH.md](EXTRA_SPEECH.md)) | – |
 | | `route` | `tracks/<region>/<track>/<route>` | `--route` |
 | | `car` | `cars/<stem>` name, e.g. `lac` (default) or `bmw` | `--car` |
 | | `livery` | the player's livery number `NN` of `cars/<stem>/livery_NN` (default 0, the original's). A number whose high-detail package is missing falls back to 0 with a log line. The event menu writes it for a mod livery ([MODS.md](MODS.md) section 5) | `--livery` |

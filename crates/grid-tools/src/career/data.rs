@@ -336,6 +336,8 @@ pub struct DriverOffer {
     pub objective_team_id: i32,
     pub objective_money_bonus: i64,
     pub objective_reputation_bonus: i64,
+    /// `race_intro_speech`: the speech over the race's intro (0x4CF680), empty for none.
+    pub intro_speech: String,
     /// `target_time_secs`: the lap time to beat per difficulty star level
     /// 0..5 (six values, e.g. `108, 107, 106, 105, 104, 103`) [D].
     pub target_times: Vec<f32>,
@@ -923,6 +925,7 @@ impl Catalogue {
                     objective_team_id: int(&r, "objective_team_id")?,
                     objective_money_bonus: int(&r, "objective_money_bonus")? as i64,
                     objective_reputation_bonus: int(&r, "objective_reputation_bonus")? as i64,
+                    intro_speech: r.text("race_intro_speech").unwrap_or("").trim().to_owned(),
                     target_times: targets("target_time_secs")?,
                     target_speeds_mph: targets("target_speed_mph")?,
                     races,

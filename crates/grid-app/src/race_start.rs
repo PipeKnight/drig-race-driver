@@ -307,6 +307,11 @@ impl Presentation {
         self.source.scripted_intro && self.reveals()
     }
 
+    /// Whether an intro runs that a line can be spoken over.
+    pub(crate) fn has_intro(&self) -> bool {
+        self.source.reveal.is_some()
+    }
+
     pub(crate) fn intro_cue(&self, rival_driver: Option<i32>) -> Option<&'static str> {
         let reveal = self.source.reveal.as_ref()?;
         if !self.source.scripted_intro {

@@ -56,7 +56,7 @@ An item counts as unused only when all of these stay empty:
 Limits:
 
 - An index can hide a use. Names that differ only by a number from used ones (gear samples 07 and 08) are therefore left out.
-- Speech was read by an offline speech recogniser. It works for the clean garage lines and fails for the radio lines of the race (300–3500 Hz), so their content is known only from file names.
+- Speech was read by an offline speech recogniser. It works for the clean garage lines and fails for the radio lines of the race (300–3500 Hz). Whisper large-v3 reads those too ([EXTRA_SPEECH.md](EXTRA_SPEECH.md) section 1).
 - DiRT itself is no longer installed on the PC. "DiRT leftover" rests on names and dates inside the files, not on a comparison.
 - "No reader" of a string was checked by its references in the exe, not by running the game.
 
@@ -176,7 +176,8 @@ Eleven tables have names that the exe does not hold: `career_license`, `driver_p
 - [O] The line after the international final, `Reward_Head_To_Head_Won_Final`, is recorded, and the exe asks for it, but the event file has no message for it: silent in the original too (DISCIPLINES.md section 7).
 - [O] `Reward_Head_To_Head_Won` is spoken only over the scene of a car won, and no head-to-head gives a car: the original never says it (row 883, [GARAGE_WORLD.md](GARAGE_WORLD.md) "Presentations").
 - [O] Some conditions that look usable never come true: [SPEECH_CAREER_PARAMETERS.md](SPEECH_CAREER_PARAMETERS.md) lists them.
-- To restore: each line needs a message, a condition and a priority. In the extras mode only, because the original stays silent.
+- Restored with "Extra content" on: [EXTRA_SPEECH.md](EXTRA_SPEECH.md) has what the lines say, where each plays and which are left out.
+- [R] The 17 "key team driver" lines warn of a strong rival at the start; they name no team. The "Scooteria" of row 138 is Scuderia Ecosse, in a Le Mans retirement line.
 
 ### 5.2 The off-road past
 

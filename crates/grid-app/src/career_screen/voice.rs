@@ -184,6 +184,9 @@ pub(super) fn speak(
         return;
     }
     let mut ids = Vec::new();
+    // The race leads to GRID World at once, or over the team's news.
+    let back = matches!(place, Place::Page(Page::Home))
+        && matches!(seen.place, None | Some(Place::Page(Page::Rewards(..))));
     if moved {
         voice.leave();
         ids = states(seen.place.as_ref(), &place, &screen);
@@ -220,6 +223,9 @@ pub(super) fn speak(
     let mut changed = false;
     for id in ids {
         changed |= voice.open(id, &s.cat, &mut s.career, &moment);
+    }
+    if moved && back {
+        voice.extra_after_event(&s.career, &moment);
     }
     if changed && let Err(error) = s.save() {
         warn!("career: {error}");

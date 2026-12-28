@@ -154,6 +154,7 @@ fn view(green: Option<f64>, ids: &Identities, career: Option<&CareerRace>) -> Ra
             .collect(),
         teammate: ids.teammate,
         teammate_number: ids.teammate_number,
+        extra: None,
     }
 }
 

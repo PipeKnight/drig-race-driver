@@ -34,6 +34,8 @@ const COUNTS: &str = "speech-counts.txt";
 const COUNTS_HEADER: &str = "grid-speech-counts 1";
 /// The manager's generator seed [AUTHORED: the original's state is not reproducible].
 const SEED: u32 = 5489;
+/// The lamp clusters at the front, left and right in turn (`lamp_clusters`).
+const FRONT_LAMPS: std::ops::Range<u8> = 0..6;
 
 pub(crate) enum Command {
     Play(Arc<[i16]>, bool),
@@ -60,6 +62,8 @@ pub(crate) struct SpeechSound {
     /// The line playing ends at this vehicle time (s) [I: the voice's state is taken from the
     /// line's length at 32 kHz rather than from the device, so a run without one still advances].
     ends: f64,
+    /// Seconds of speech after the race's last tick ([`speaks_on`]).
+    after: f64,
     /// Talking was set for the line playing.
     talking: bool,
     last: Option<(u64, u64)>,
@@ -274,6 +278,7 @@ pub(crate) fn install(
         commands,
         group_db,
         ends: 0.,
+        after: 0.,
         talking: false,
         last: None,
         flashbacks: 0,
@@ -375,9 +380,7 @@ pub(crate) fn install_intro(
     cue: &str,
     seed: u32,
 ) -> Result<(), String> {
-    let bytes = grid_formats::game_fs::read(root.join("audio/audioEventSpeech.bin"))
-        .map_err(|error| error.to_string())?;
-    let bank = speech::Bank::parse(&bytes)?;
+    let bank = speech::Bank::load(root)?;
     let speech = bank.speeches.into_iter().find(|line| line.name == cue && !line.variations.is_empty())
         .ok_or_else(|| format!("intro speech {cue} missing from the bank"))?;
     let index = grid_tools::series::Mt::new(seed).range(0, speech.variations.len() as u32) as usize;
@@ -522,6 +525,49 @@ fn parts_lost(player: &grid_tools::source_vehicle::Runtime) -> Vec<u32> {
         .collect()
 }
 
+/// What the extra lines ask of the race (`speech::extra`, docs/EXTRA_SPEECH.md).
+fn extra_view(
+    driving: &super::Driving,
+    drift: Option<&super::drift_event::DriftEvent>,
+    touge: Option<&super::touge_event::TougeEvent>,
+    career: Option<&speech::CareerRace>,
+) -> speech::extra::View {
+    use grid_tools::loose_parts::State;
+    let player = &driving.runtime;
+    let vehicle = &player.state.car.owner.vehicle;
+    let pose = player.pose();
+    let loose = |end: &str| player.parts().changes.iter().any(|c| c.state == State::Loose && c.part.starts_with(end));
+    let mut headlights = [0; 2];
+    if player.deformation_enabled {
+        for side in 0..2 {
+            // A side is dark once all its lamps are smashed.
+            let lamps = FRONT_LAMPS.skip(side).step_by(2);
+            let mut known = lamps.filter_map(|c| grid_world::deformation_publication::lamp_cluster_smashed(vehicle, c)).peekable();
+            if known.peek().is_some() {
+                headlights[0] += u32::from(known.all(|smashed| smashed));
+                headlights[1] += 1;
+            }
+        }
+    }
+    let [flag_touched, flag_zone] = drift.map_or([false; 2], |d| d.speech_flags());
+    speech::extra::View {
+        windscreen: player.windscreen_smashed(),
+        headlights,
+        bumpers: [loose("bumper_f"), loose("bumper_b")],
+        // The car's up axis is level or points down.
+        on_roof: pose[5] < 0.3,
+        line_distance: drift
+            .and(driving.reset_line.as_ref())
+            .map_or(0., |line| line.limits_near([pose[12], pose[13], pose[14]]).1.abs()),
+        flag_touched,
+        flag_zone,
+        penalty_cost: touge.is_some_and(|event| event.penalties_cost_the_win()),
+        sponsor_limit: career.is_some_and(|c| c.sponsor_no_damage)
+            && grid_tools::source_vehicle::assists::mechanical_damage::indicators(vehicle).is_some_and(|s| s.any),
+        places: driving.opponents.as_ref().map_or(Vec::new(), |o| o.positions(player)),
+    }
+}
+
 /// The race as the collector sees it, from the shared-world standings.
 fn view(
     driving: &super::Driving,
@@ -621,6 +667,7 @@ fn view(
         ai_events: Vec::new(),
         teammate: ids.teammate,
         teammate_number: ids.teammate_number,
+        extra: None,
     })
 }
 
@@ -630,6 +677,12 @@ fn dense(sort: &[i32]) -> Vec<i32> {
     values.sort_unstable();
     values.dedup();
     sort.iter().map(|v| values.binary_search(v).unwrap_or(0) as i32).collect()
+}
+
+/// A Pro Touge stands still with its last car's finish, and only then it is known that the
+/// penalties cost the win: with the extras the engineer gets a few seconds more to say it.
+fn speaks_on(penalties_cost: bool, after: f64, busy: bool) -> bool {
+    penalties_cost && grid_tools::extra_content::enabled() && (after < 8. || busy)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -651,16 +704,25 @@ fn tick(
     }
     let sound = &mut *sound;
     let now = (driving.segment, driving.runtime.ticks);
-    let time = now.1 as f64 * f64::from(DELTA);
     if sound.last.is_some_and(|(segment, _)| segment != now.0) {
         // Restart Race: 0x452520(1) and 0x444E30(1).
         sound.collector.restart();
         sound.manager.reset_race();
         let _ = sound.commands.send(Command::Stop);
         sound.ends = 0.;
+        sound.after = 0.;
         sound.statuses.clear();
     }
-    let busy = time < sound.ends;
+    let mut time = now.1 as f64 * f64::from(DELTA) + sound.after;
+    let mut busy = time < sound.ends;
+    let speaks_on = sound.last == Some(now)
+        && !driving.paused
+        && speaks_on(touge.as_ref().is_some_and(|event| event.penalties_cost_the_win()), sound.after, busy);
+    if speaks_on {
+        sound.after += f64::from(DELTA);
+        time += f64::from(DELTA);
+        busy = time < sound.ends;
+    }
     // 427ED0: Talking returns to the remembered mode once the voice has stopped.
     if sound.talking && !busy {
         sound.talking = false;
@@ -676,7 +738,7 @@ fn tick(
         let level = sound.table.as_ref().map_or(-9., |t| modes.group_db(t, camera, group, trim));
         sound.group_db[slot].store(level.to_bits(), Ordering::Relaxed);
     }
-    let fresh = sound.last != Some(now) && now.1 != 0 && driving.failure.is_none();
+    let fresh = (sound.last != Some(now) || speaks_on) && now.1 != 0 && driving.failure.is_none();
     let since = sound.last.replace(now);
     let root = sound.root.clone();
     let exists = |line: &Line| grid_formats::game_fs::is_file(line.path(&root, LANGUAGE));
@@ -729,6 +791,9 @@ fn tick(
         v.touge_penalties = touge.as_ref().map(|event| event.penalties[0].counts[event.run]);
         // 0x438C10 copies the player's drift scorer (car 0) into its record (0x4390F7).
         v.drift = drift.as_ref().and_then(|d| d.speech_state());
+        if grid_tools::extra_content::enabled() {
+            v.extra = Some(extra_view(&driving, drift.as_deref(), touge.as_deref(), sound.career.as_ref()));
+        }
         // The choreographer's messages since the last speech frame (several ticks can pass).
         if let Some(o) = driving.opponents.as_ref() {
             v.ai_events = o

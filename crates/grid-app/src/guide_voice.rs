@@ -107,6 +107,17 @@ impl GuideVoice {
         before != career.guide || boards != (career.leaderboards.best_driver, career.leaderboards.best_team)
     }
 
+    /// An extra line after an event, only where the original's pages said nothing.
+    pub(crate) fn extra_after_event(&mut self, career: &Career, moment: &Moment) {
+        if !self.manager.busy()
+            && self.playing <= 0.
+            && let Some(line) = self.guide.extra_after_event(career, moment)
+        {
+            let queued = self.manager.post(line);
+            log_line!("guide_voice version=1 event=extra line={line} queued={queued}");
+        }
+    }
+
     /// The page is left (0x57EF30).
     pub(crate) fn leave(&mut self) {
         if std::mem::take(&mut self.stops) {

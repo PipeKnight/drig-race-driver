@@ -1585,6 +1585,13 @@ speech_no_damage = {}
             if place { offer.objective_finishing_place } else { 0 },
             on(offer.objective == OfferObjective::NoDamage)
         );
+        if !offer.intro_speech.is_empty() {
+            lines += &format!("speech_offer_intro = {}
+", offer.intro_speech);
+        }
+    } else if grid_tools::extra_content::enabled() && career.sponsor_forbids_damage(cat) {
+        lines += "speech_sponsor_no_damage = on
+";
     }
     lines
 }

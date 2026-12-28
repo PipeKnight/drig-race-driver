@@ -180,6 +180,12 @@ impl TougeEvent {
         ])
     }
 
+    /// Both legs driven: the player was the faster car, and the penalties turned the result.
+    pub(crate) fn penalties_cost_the_win(&self) -> bool {
+        let fines = [0, 1].map(|car| [0, 1].map(|leg| self.penalties[car].seconds(&self.settings, leg)).iter().sum());
+        self.run == 1 && penalties_turned(self.times, fines)
+    }
+
     pub(crate) fn leg_results(&self, rows: Vec<crate::post_race::Row>) -> Vec<crate::post_race::Row> {
         leg_rows(rows, self.times[self.run], [0, 1].map(|car| self.penalty_seconds(car)))
     }
@@ -290,6 +296,15 @@ impl TougeEvent {
             })
             .collect()
     }
+}
+
+/// `times[leg][car]`, car 0 the player: ahead on the road over both legs, behind with the penalties.
+fn penalties_turned(times: [[Option<f64>; 2]; 2], fines: [f64; 2]) -> bool {
+    let driven = |car: usize| Some(times[0][car]? + times[1][car]?);
+    let (Some(me), Some(rival)) = (driven(0), driven(1)) else {
+        return false;
+    };
+    me < rival && me + fines[0] > rival + fines[1]
 }
 
 /// The rows of one leg, ordered by its times with the penalties. A car
@@ -466,6 +481,15 @@ mod tests {
             alongside_length_offset: 0.,
             alongside_threshold_tweak_max: 0.,
         }
+    }
+
+    #[test]
+    fn the_penalties_cost_the_win_only_after_two_legs_won_on_the_road() {
+        let won = [[Some(53.0), Some(52.9)], [Some(53.0), Some(53.9)]];
+        assert!(penalties_turned(won, [2., 0.]));
+        assert!(!penalties_turned(won, [0., 0.]) && !penalties_turned(won, [2., 2.]));
+        assert!(!penalties_turned([won[0], [Some(53.0), None]], [2., 0.]), "the rival still drives");
+        assert!(!penalties_turned([won[0], [Some(54.0), Some(53.0)]], [2., 0.]), "lost on the road");
     }
 
     #[test]

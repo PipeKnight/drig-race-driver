@@ -956,6 +956,7 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [DLC_PACKS.md](DLC_PACKS.md) Downloadable packs of Race Driver: GRID (2008) — What the three downloadable packs hold, how the original loads them, what DRIG can already read, and the steps to play …
 - [EDGE_ATLAS_DRY_RESPONSE.md](EDGE_ATLAS_DRY_RESPONSE.md) Optional dry response in mixed edge atlases — 19October2026.
 - [EGO_MODDING_TOOLS.md](EGO_MODDING_TOOLS.md) EGO engine modding tools (community index) — Recorded 27 November 2026 (F970) at the owner's request: a pointer to the community's list of EGO engine modding tools …
+- [EXTRA_SPEECH.md](EXTRA_SPEECH.md) Engineer lines the original never plays — 27 December 2026, Claude Code (audio-prop-sounds).
 - [FLOATING_AUDIT.md](FLOATING_AUDIT.md) Floating and untextured track pieces: the all-route audit (row 102) — Owner's request (F657): on Washington some pieces hang in the air and part of a kerb seems slightly above the road.
 - [FRONT_END_FLOW.md](FRONT_END_FLOW.md) Front-end flow: menu, loading, race, results — 9 November 2026, Claude Code.
 - [gamefaqs-achievements/achievements.csv](gamefaqs-achievements/achievements.csv) achievements.csv — data file

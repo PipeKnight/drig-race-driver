@@ -1144,6 +1144,8 @@ impl Settings {
                         "speech_head_to_head" => c.head_to_head = on(key, value).map_err(at)?,
                         "speech_one_two" => c.one_two = on(key, value).map_err(at)?,
                         "speech_no_damage" => c.no_damage = on(key, value).map_err(at)?,
+                        "speech_offer_intro" => c.offer_intro = value.to_string(),
+                        "speech_sponsor_no_damage" => c.sponsor_no_damage = on(key, value).map_err(at)?,
                         "speech_standing" => {
                             c.standing = value.split(',').filter(|v| !v.trim().is_empty()).map(int).collect::<Result<_, _>>()?
                         }

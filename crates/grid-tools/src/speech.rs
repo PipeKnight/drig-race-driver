@@ -12,6 +12,8 @@ use crate::series::Mt;
 use grid_formats::binxml;
 use std::{collections::VecDeque, path::Path};
 
+pub mod extra;
+
 /// The `.raw` lines are PCM16 mono at 32 kHz (stream setup 0x42BD4B: 32000, AL_FORMAT_MONO16).
 pub const LINE_RATE: u32 = 32_000;
 /// Events evaluated [AUTHORED scope: part 1 the race start, position calls and finish; part 2
@@ -214,6 +216,25 @@ params!(
     NumTermCarsAtOnce = "numTermCarsAtOnce",
     NumPiledUpCars = "numPiledUpCars",
     PileUpTime = "pileUpTime",
+    // Not the original's: read by the messages of [`extra`] only.
+    ExtraWindscreen = "extraWindscreen",
+    ExtraHeadlights = "extraHeadlights",
+    ExtraBumperFront = "extraBumperFront",
+    ExtraBumperRear = "extraBumperRear",
+    ExtraSponsorLimit = "extraSponsorLimit",
+    ExtraGapAhead = "extraGapAhead",
+    ExtraGapBehind = "extraGapBehind",
+    ExtraGaining = "extraGaining",
+    ExtraMateFastest = "extraMateFastest",
+    ExtraPenaltyCost = "extraPenaltyCost",
+    ExtraFlagTouched = "extraFlagTouched",
+    ExtraFlagZone = "extraFlagZone",
+    ExtraLineDistance = "extraLineDistance",
+    ExtraRoofTime = "extraRoofTime",
+    ExtraOut = "extraOut",
+    ExtraWallDriver = "extraWallDriver",
+    ExtraTeamOut = "extraTeamOut",
+    ExtraTeamOutCars = "extraTeamOutCars",
 );
 
 /// The numbered getter families of 0x45F590: `AI1…AI20` (race entries 0…19) and `Key1…Key24`
@@ -424,6 +445,13 @@ pub struct Speech {
     /// `isPA`: played as a public-address line (group 15) without the Talking mix.
     pub pa: bool,
 }
+impl Speech {
+    /// The line of one of its files. A file of [`extra`] may name a folder of its own.
+    fn line(&self, message: &str, file: &str) -> Line {
+        let (folder, file) = file.split_once('/').unwrap_or((self.folder.as_str(), file));
+        Line { message: message.to_owned(), folder: folder.to_owned(), file: file.to_owned(), pa: self.pa }
+    }
+}
 
 /// `isPlayerCarOpenCockpit` [O static]: speech block +0xB72C is copied at 0x452A07 (0x451A20)
 /// from the player car's description byte +0xD4. The car description is built by 0x41E1A0, whose
@@ -436,12 +464,25 @@ pub fn open_cockpit(root: &Path, car: &crate::car::Car) -> Result<bool, String> 
     Ok(setup.open_cockpit)
 }
 
+fn read(root: &Path, name: &str) -> Result<Vec<u8>, String> {
+    let path = root.join("audio").join(name);
+    grid_formats::game_fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// `audio/audioEventSpeech.bin` (0x45C5C0).
 #[derive(Clone, Debug, Default)]
 pub struct Bank {
     pub speeches: Vec<Speech>,
 }
 impl Bank {
+    /// From the installation, with the takes and speeches of [`extra`] while extra content is on.
+    pub fn load(root: &Path) -> Result<Self, String> {
+        let mut bank = Self::parse(&read(root, "audioEventSpeech.bin")?)?;
+        if crate::extra_content::enabled() {
+            extra::extend_bank(&mut bank);
+        }
+        Ok(bank)
+    }
     pub fn parse(bytes: &[u8]) -> Result<Self, String> {
         let doc = binxml::read(bytes).map_err(|e| format!("audioEventSpeech: {e:?}"))?;
         let top = root(&doc, "Speeches")?;
@@ -620,13 +661,14 @@ pub struct Rules {
     pub bank: Bank,
 }
 impl Rules {
-    /// Both files from the installation.
+    /// Both files from the installation, with the messages of [`extra`] while extra content is
+    /// on.
     pub fn load(root: &Path) -> Result<Self, String> {
-        let read = |name: &str| {
-            let path = root.join("audio").join(name);
-            grid_formats::game_fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
-        };
-        Self::parse(&read("eventSpeech.bin")?, Bank::parse(&read("audioEventSpeech.bin")?)?)
+        let mut rules = Self::parse(&read(root, "eventSpeech.bin")?, Bank::load(root)?)?;
+        if crate::extra_content::enabled() {
+            extra::extend(&mut rules);
+        }
+        Ok(rules)
     }
     /// Every line the [`SLICE`] events and the menus' guide (the external event) can play: each message's long version
     /// and variations (`try_start`). The bundled APKs carry these files, as a
@@ -637,13 +679,9 @@ impl Rules {
             let Some(s) = msg.speech else { continue };
             let speech = &self.bank.speeches[s];
             for file in speech.long.iter().chain(&speech.variations) {
-                if !lines.iter().any(|l| l.folder == speech.folder && &l.file == file) {
-                    lines.push(Line {
-                        message: msg.name.clone(),
-                        folder: speech.folder.clone(),
-                        file: file.clone(),
-                        pa: speech.pa,
-                    });
+                let line = speech.line(&msg.name, file);
+                if !lines.iter().any(|l| l.folder == line.folder && l.file == line.file) {
+                    lines.push(line);
                 }
             }
         }
@@ -1270,12 +1308,7 @@ impl Manager {
             Some(speech.variations[int_between(&mut self.rng, 0, n) as usize].clone())
         };
         let Some(file) = file else { return Start::Drop };
-        let line = Line {
-            message: msg.name.clone(),
-            folder: speech.folder.clone(),
-            file,
-            pa: speech.pa,
-        };
+        let line = speech.line(&msg.name, &file);
         // The same file as the line stream's: not played twice in a row.
         if self.stream.as_ref().is_some_and(|l| l.folder == line.folder && l.file == line.file) {
             return Start::Drop;
@@ -1732,6 +1765,8 @@ pub struct RaceView {
     /// [`Identities::teammate`] and [`Identities::teammate_number`].
     pub teammate: Option<usize>,
     pub teammate_number: i32,
+    /// What the lines of [`extra`] ask for; `None` without extra content.
+    pub extra: Option<extra::View>,
 }
 
 /// What a career race tells the race block (0x451A20) and 0x452991 (§19).
@@ -1758,6 +1793,11 @@ pub struct CareerRace {
     pub bonus_place: i32,
     /// `hasNoDamageObj`: a race driver offer with the no-damage objective.
     pub no_damage: bool,
+    /// The race driver offer's own introduction (`driver_offer.race_intro_speech`), spoken over
+    /// the race intro in place of its general line (0x59E302, 0x5A23F9). Empty for none.
+    pub offer_intro: String,
+    /// A sponsor on the car pays only without damage; read by [`extra`] alone.
+    pub sponsor_no_damage: bool,
     /// `numRaceWins` (race history +0x44, 0x6105F0): the career races the player won before this
     /// race. `None` keeps the default ([`Params::default`]).
     pub race_wins: Option<u32>,
@@ -2041,6 +2081,7 @@ pub struct Collector {
     /// +0xB414 the track place reference and +0xB424 `playerMovedTrackPos`.
     track_reference: i32,
     moved: bool,
+    extra: extra::Collector,
     params: Params,
 }
 impl Default for Collector {
@@ -2139,6 +2180,7 @@ impl Default for Collector {
             behind: Default::default(),
             track_reference: 0,
             moved: false,
+            extra: Default::default(),
             params: Params::default(),
         }
     }
@@ -2154,6 +2196,7 @@ impl Collector {
         // again, as for a new race.
         self.terminal_count = 0;
         self.terminal_edge = false;
+        self.extra = Default::default();
         // [I] The load handler 0x4391E0 enables the collector at a race set-up; whether a
         // restart runs it is not established (§5). The port enables it, or a terminal damage
         // would silence the speech for every later restart.
@@ -2358,6 +2401,8 @@ impl Collector {
             self.frame(v, dt);
         }
         self.publish();
+        self.extra.update(v, dt);
+        self.extra.publish(v, &mut self.params);
         self.clear_events();
         &self.params
     }

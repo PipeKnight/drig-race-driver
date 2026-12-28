@@ -155,6 +155,7 @@ mod tests {
             objective_team_id: 0,
             objective_money_bonus: 1500,
             objective_reputation_bonus: 150,
+            intro_speech: "driverofferintro_11".into(),
             target_times: Vec::new(),
             target_speeds_mph: Vec::new(),
             races: vec![race(1), race(2), race(3)],

@@ -1275,6 +1275,14 @@ impl Career {
         Some(best)
     }
 
+    /// Whether a sponsor on the car pays only for a race without damage.
+    pub fn sponsor_forbids_damage(&self, catalogue: &Catalogue) -> bool {
+        use super::data::SponsorObjective::{FinishNoDamage, FinishingPlaceNoDamage};
+        self.sponsor_slots()
+            .filter_map(|(offer, _)| catalogue.sponsor_offer(offer))
+            .any(|o| matches!(o.objective, FinishNoDamage | FinishingPlaceNoDamage))
+    }
+
     fn sponsor_slots(&self) -> impl Iterator<Item = (i32, bool)> + '_ {
         self.major_sponsor
             .map(|o| (o, true))
