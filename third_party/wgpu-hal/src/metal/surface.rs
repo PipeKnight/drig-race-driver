@@ -187,6 +187,8 @@ impl crate::Surface for super::Surface {
             }
         }
 
+        #[cfg(target_os = "macos")]
+        let start = objc2_quartz_core::CACurrentMediaTime();
         let (drawable, texture) = match autoreleasepool(|_| {
             render_layer
                 .nextDrawable()
@@ -196,9 +198,13 @@ impl crate::Surface for super::Surface {
             None => return Err(crate::SurfaceError::Timeout),
         };
 
+        #[cfg(target_os = "macos")]
+        let ready = objc2_quartz_core::CACurrentMediaTime();
         let swapchain_format = self.swapchain_format.read().unwrap();
         let extent = self.extent.read();
         let suf_texture = super::SurfaceTexture {
+            #[cfg(target_os = "macos")]
+            waited_until: (ready - start > 0.0005).then_some(ready),
             texture: super::Texture {
                 raw: texture,
                 format: swapchain_format,

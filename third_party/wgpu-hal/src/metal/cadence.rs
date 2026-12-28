@@ -23,6 +23,26 @@ impl History {
         (key == id && time > 0.0 && time.is_finite()).then_some(time)
     }
 
+    // With composition, a drawable can return before k-2 scans out.
+    // Once direct display resumes, blocked acquisitions instead complete
+    // just after k-2. Require two consecutive waits in that narrow window.
+    pub(super) fn acquired(&mut self, id: usize, waited_until: Option<f64>) {
+        if !self.offset.active {
+            return;
+        }
+        let prior = self.offset.returned.take();
+        let at = id.checked_sub(2).and_then(|k| self.timestamp(k));
+        if waited_until.zip(at).is_some_and(|(ready, time)| {
+            (0.0..0.001).contains(&(ready - time))
+        }) {
+            if prior == Some(id - 1) {
+                self.offset = DisplayOffset::default();
+            } else {
+                self.offset.returned = Some(id);
+            }
+        }
+    }
+
     pub(super) fn deadline(&mut self, id: usize, now: f64) -> Option<f64> {
         let target = self.next_target(id, now);
         // An untimed present breaks the chain, including after a stall.
@@ -120,6 +140,7 @@ struct DisplayOffset {
     pending: u32,
     votes: u8,
     early: u8,
+    returned: Option<usize>,
     active: bool,
 }
 
@@ -132,10 +153,10 @@ impl DisplayOffset {
         if self.active && time - now > 0.009 {
             time -= 1.0 / 120.0;
         }
-        // Score only requests with enough lead. The adjusted ones have
-        // already given up one refresh of lead time.
-        let minimum = if self.active { 0.015 } else { 0.023 };
-        if time - now >= minimum {
+        // A late submission could mimic the extra refresh when arming.
+        // Once active, even a short-lead request can prove recovery if
+        // it reaches the screen before that refresh would have elapsed.
+        if self.active || time - now >= 0.023 {
             *slot = Some((id, time));
         }
         Some(time)
@@ -149,22 +170,28 @@ impl DisplayOffset {
         }
         *slot = None;
         let late = displayed - target;
+        let prompt = (0.0..0.0079).contains(&late);
+        if self.active {
+            // GPU-bound frames can interrupt a run of early replies.
+            // Require three prompt replies among the last eight samples.
+            self.early = (self.early << 1) | u8::from(prompt);
+            if self.early.count_ones() >= 3 {
+                *self = Self::default();
+            }
+            return;
+        }
+
         // Observed 0.7 ms on the normal path and 9.0 or 13.2 ms
         // with the extra refresh. Ignore larger stalls. Require at
-        // least 24 supporting samples and 8 pending pairs in 32 frames.
+        // least 16 supporting samples and 8 pending pairs in 32 frames.
+        const REQUIRED: u8 = 16;
         if late > 0.0079 && late < 0.0145 {
-            self.votes = (self.votes + 1).min(24);
-            self.early = 0;
-            if self.votes == 24 && self.pending.count_ones() >= 8 {
+            self.votes = (self.votes + 1).min(REQUIRED);
+            if self.votes == REQUIRED && self.pending.count_ones() >= 8 {
                 self.active = true;
             }
-        } else if (0.0..0.0079).contains(&late) {
+        } else if prompt {
             self.votes = self.votes.saturating_sub(3);
-            self.early = self.early.saturating_add(1);
-            if self.active && self.early >= 3 {
-                self.active = false;
-                self.votes = 0;
-            }
         }
     }
 }
@@ -213,7 +240,7 @@ mod tests {
     #[test]
     fn compensate_one_refresh_and_restore_the_clock_after_recovery() {
         let mut offset = super::DisplayOffset::default();
-        for id in 0..24 {
+        for id in 0..16 {
             let t = 1.0 + id as f64 / 60.0;
             assert_eq!(offset.schedule(id, t - 0.030, Some(t), true), Some(t));
             offset.observe(id, t + 0.009);
@@ -231,6 +258,47 @@ mod tests {
         }
         assert!(!offset.active);
         assert_eq!(offset.schedule(29, 1.46, Some(1.49), false), Some(1.49));
+    }
+
+    #[test]
+    fn short_lead_evidence_can_only_disarm_a_sustained_offset() {
+        let mut offset = super::DisplayOffset::default();
+        for id in 0..16 {
+            let time = 1.0 + id as f64 / 60.0;
+            assert!(!offset.active);
+            let sent = offset.schedule(id, time - 0.029, Some(time), true).unwrap();
+            offset.observe(id, sent + 0.009);
+        }
+        // Two isolated fast replies age out. Then three fast replies,
+        // separated by slow frames, arrive on just 14 ms of lead.
+        for id in 16..31 {
+            assert!(offset.active);
+            let time = 1.0 + id as f64 / 60.0;
+            let sent = offset.schedule(id, time - 0.022, Some(time), false).unwrap();
+            assert!(sent < time);
+            let lag = if matches!(id, 16 | 17 | 26 | 28 | 30) { 0.00487 } else { 0.00903 };
+            offset.observe(id, sent + lag);
+        }
+        assert!(!offset.active);
+        for id in 31..64 {
+            let time = 1.0 + id as f64 / 60.0;
+            assert_eq!(offset.schedule(id, time - 0.014, Some(time), true), Some(time));
+            offset.observe(id, time + 0.00903);
+        }
+        assert!(!offset.active);
+    }
+
+    #[test]
+    fn only_consecutive_waits_ending_just_after_display_restore_the_phase() {
+        let mut h = History::default();
+        h.offset.active = true;
+        for (id, delta) in [(7, 0.0003), (9, 0.0003), (10, -0.001), (11, 0.0003),
+                            (12, 0.002), (13, 0.0003), (14, 0.0004)] {
+            let at = id as f64 / 60.0;
+            h.record(id - 2, at);
+            h.acquired(id, Some(at + delta));
+            assert_eq!(h.offset.active, id != 14);
+        }
     }
 
     #[test]
